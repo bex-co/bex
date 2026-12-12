@@ -1677,6 +1677,16 @@ EOF' >/dev/null
     bound_service_account_names=bex-api,bex-s3gw \
     bound_service_account_namespaces=bex-system \
     policies=tenants-rw ttl=1h >/dev/null
+  # The log forwarder reads log stream tokens and nothing else (ADR129 D4).
+  agent_bao sh -c 'bao policy write log-streams-read - <<EOF
+path "tenants/data/default/log-streams/*" {
+  capabilities = ["read"]
+}
+EOF' >/dev/null
+  agent_bao bao write auth/kubernetes/role/bex-log-forwarder \
+    bound_service_account_names=bex-log-forwarder \
+    bound_service_account_namespaces=bex-system \
+    policies=log-streams-read ttl=1h >/dev/null
 }
 
 # agent_gateway_secrets — the gateway's DB credential, host key and the HMAC keys

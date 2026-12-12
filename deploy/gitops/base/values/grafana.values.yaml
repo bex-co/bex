@@ -4165,6 +4165,62 @@ dashboards:
             },
             {
              "type": "timeseries",
+             "title": "Log stream forwarder",
+             "description": "The log stream forwarder (ADR129 D9, w6/m1002): scrape up, destinations it holds, destinations whose last dial or write failed, the age of the oldest line waiting for any destination, and lines dropped past a destination's buffer per second. LogForwarderDown, LogForwarderDestinationsFailing and LogForwarderLagging read these series. One failing destination is a customer's endpoint; most of them failing is the forwarder's egress.",
+             "gridPos": {
+              "h": 8,
+              "w": 12,
+              "x": 12,
+              "y": 156
+             },
+             "datasource": {
+              "type": "prometheus",
+              "uid": "prometheus"
+             },
+             "links": [
+              {
+               "title": "Telemetry streams (ADR129)",
+               "url": "https://github.com/bex-co/bex/blob/main/docs/ADR129-telemetry-streams.md",
+               "targetBlank": true
+              }
+             ],
+             "fieldConfig": {
+              "defaults": {
+               "unit": "short",
+               "min": 0
+              },
+              "overrides": []
+             },
+             "targets": [
+              {
+               "refId": "A",
+               "expr": "max(up{job=\"bex-log-forwarder\"})",
+               "legendFormat": "forwarder up"
+              },
+              {
+               "refId": "B",
+               "expr": "max(bex_log_forwarder_destinations)",
+               "legendFormat": "destinations"
+              },
+              {
+               "refId": "C",
+               "expr": "max(bex_log_forwarder_destinations_failing)",
+               "legendFormat": "destinations failing"
+              },
+              {
+               "refId": "D",
+               "expr": "max(bex_log_forwarder_oldest_buffered_age_seconds)",
+               "legendFormat": "oldest buffered line (s)"
+              },
+              {
+               "refId": "E",
+               "expr": "sum by (reason) (rate(bex_log_forwarder_lines_dropped_total[5m]))",
+               "legendFormat": "dropped lines/s: {{reason}}"
+              }
+             ]
+            },
+            {
+             "type": "timeseries",
              "title": "Alert pipeline health",
              "description": "Failures inside the alerting path itself (w3/m174): notifications Alertmanager could not deliver, rule groups Prometheus could not evaluate, and alerts Prometheus dropped or failed to hand to Alertmanager. Any non-zero line means other alerts may be firing unseen. Whole-pipeline death is caught outside the cluster by the Watchdog heartbeat check.",
              "gridPos": {

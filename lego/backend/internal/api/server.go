@@ -77,6 +77,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/jobs"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
+	"github.com/bex-co/bex/lego/backend/internal/logstreams"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/members"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
@@ -200,6 +201,7 @@ type Server struct {
 	Environments    *environments.Service
 	RegistryCreds   *registrycreds.Service
 	Webhooks        *webhooks.Service
+	LogStreams      *logstreams.Service
 	Jobs            *jobs.Service
 	RenderObjects   *renderObjects
 	ObjectAdmin     *objectStorageAdmin // ADR112 D3, D4: access keys, a bucket's facts and publishing
@@ -913,6 +915,9 @@ type Deps struct {
 	// core.ErrRegistryCredentialsUnavailable. The secret store is the shared
 	// `Secrets` field above (same OpenBao instance the env-vars feature uses).
 	RegistryCredsStore registrycreds.CredentialStore
+	// LogStreamStore, when set, backs Render's log stream settings
+	// (/logs/streams, w6/m1002); nil answers 503. Tokens go to `Secrets`.
+	LogStreamStore logstreams.Store
 	// MaxRegistryCredentialsPerWorkspace caps stored external-registry
 	// credentials per workspace (default 50, 0 disables). Over-cap creates are
 	// refused with REGISTRY_CREDENTIAL_LIMIT across all surfaces.
@@ -1667,6 +1672,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Environments:     environmentsSvc,
 		GitHub:           gh,
 		RegistryCreds:    rc,
+		LogStreams:       &logstreams.Service{Base: base, Store: d.LogStreamStore, Secret: d.Secrets},
 		Webhooks:         &webhooks.Service{Base: base, Store: d.WebhookStore, Metrics: d.WebhookMetrics, UserIDs: userIDLookup(d.EventStore)},
 		Jobs:             jobsSvc,
 		RenderObjects:    &renderObjects{base: base, svc: d.ObjectStorage},
@@ -1883,6 +1889,7 @@ func (s *Server) features() []any {
 	out = appendFeature(out, s.RegistryCreds)
 	out = appendFeature(out, s.CLITelemetry)
 	out = appendFeature(out, s.Webhooks)
+	out = appendFeature(out, s.LogStreams)
 	out = appendFeature(out, s.Jobs)
 	out = appendFeature(out, s.RenderObjects)
 	out = appendFeature(out, s.ObjectAdmin)

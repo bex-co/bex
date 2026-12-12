@@ -45,6 +45,11 @@ resources:
 # 503 (still Ready) until the control plane's database and the
 # bex-system/bex-object-storage Secret exist.
 - ../s3gw
+# The log stream forwarder (w6/m1002, docs/ADR129-telemetry-streams.md): the
+# bex-api image's /log-forwarder entrypoint as a Deployment of its own, because
+# it dials endpoints tenants choose. Egress is confined by
+# deploy/gitops/base/log-forwarder-egress.yaml.
+- ../logforwarder
 # The sandbox ports edge (w22/m937, docs/ADR104-sandbox-render-parity.md
 # § Ports and public URLs): serves <sandboxId>--<port>.<base domain>. Same image
 # as the manager, different entrypoint (/sandbox-ports); it holds no secret and

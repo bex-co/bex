@@ -94,6 +94,14 @@ const (
 	// workspace's billing email to the account email and disables editing
 	// (docs/render-artifacts/billing-email.md).
 	FeatureBillingEmail PlanFeature = "a separate billing email"
+	// FeatureLogStreamDrop is a log stream override that leaves one resource
+	// out of the workspace's stream: "Pro workspaces can … exclude a service"
+	// (render.com/docs/log-streams, read 2026-12-10; w6/m1002, ADR129).
+	FeatureLogStreamDrop PlanFeature = "log stream drop overrides"
+	// FeatureLogStreamRedirect is a log stream override that sends one
+	// resource's logs to another destination: "Forwarding to a different
+	// destination requires a Scale workspace or higher" (same page).
+	FeatureLogStreamRedirect PlanFeature = "log stream overrides to another destination"
 )
 
 // planFeatures is the one table of each gated feature's lowest plan and its
@@ -124,6 +132,8 @@ var planFeatures = map[PlanFeature]struct {
 	FeatureLogicalReplication:     {minimum: planPro, key: "logicalReplication", singular: true},
 	FeatureAgentIdleTimeout:       {minimum: planEnterprise, key: "agentIdleTimeout"},
 	FeatureBillingEmail:           {minimum: planPro, key: "billingEmail", singular: true},
+	FeatureLogStreamDrop:          {minimum: planPro, key: "logStreamDrop"},
+	FeatureLogStreamRedirect:      {minimum: planScale, key: "logStreamRedirect"},
 }
 
 // Machine codes for the workspace-plan refusals (w8/m138 t013), on REST's

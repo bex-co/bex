@@ -1,0 +1,90 @@
+# The log forwarder sends tenant data to endpoints tenants choose
+# (docs/ADR129-telemetry-streams.md D3), so its egress is the least that works:
+#
+#   - DNS;
+#   - Loki (the lines), OpenBao (the tokens), the control plane's Postgres (the
+#     settings) and the Kubernetes API (which resource a line is);
+#   - the public internet, as a CIDR rule that leaves out every private,
+#     loopback, link-local and carrier-grade range. A CIDR rule matches only
+#     world traffic, so a pod, a node or the host is never reached through it.
+#
+# The forwarder's own dialer refuses a non-public address at every dial as well
+# (internal/logforward, netutil.SafeDialContext): this policy holds if it ever
+# did not. No tenant namespace, no other bex-system pod and no node address is
+# listed, so a tenant who points a stream at one reaches nothing.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: log-forwarder-egress
+  namespace: bex-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: log-forwarder
+  enableDefaultDeny:
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            k8s:app.kubernetes.io/name: loki
+      toPorts:
+        - ports:
+            - port: "3100"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: secrets
+            k8s:app.kubernetes.io/name: openbao
+      toPorts:
+        - ports:
+            - port: "8200"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            k8s:cnpg.io/cluster: bex-db
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 0.0.0.0/8
+            - 10.0.0.0/8
+            - 100.64.0.0/10
+            - 127.0.0.0/8
+            - 169.254.0.0/16
+            - 172.16.0.0/12
+            - 192.0.0.0/24
+            - 192.168.0.0/16
+            - 198.18.0.0/15
+            - 224.0.0.0/3
+        - cidr: ::/0
+          except:
+            - ::1/128
+            - fc00::/7
+            - fe80::/10
+            - ff00::/8
+      toPorts:
+        - ports:
+            - port: "1"
+              endPort: 65535
+              protocol: TCP

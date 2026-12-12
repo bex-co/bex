@@ -59,6 +59,7 @@ var servedListHandlers = map[string]listHandlerRoot{
 	"list-routes":                        {"apps", "registerDomainRoutes", "GET /v1/services/{id}/routes"},
 	"list-headers":                       {"apps", "registerDomainRoutes", "GET /v1/services/{id}/headers"},
 	"list-disks":                         {"apps", "registerDiskRoutes", "GET /v1/disks"},
+	"list-resource-log-streams":          {"logstreams", "RegisterREST", "GET /v1/logs/streams/resource"},
 	"list-postgres":                      {"postgres", "RegisterREST", "GET /v1/postgres"},
 	"list-key-value":                     {"keyvalue", "handleListKeyValues", ""},
 	"list-redis":                         {"keyvalue", "handleListKeyValues", ""},

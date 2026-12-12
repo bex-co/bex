@@ -1,0 +1,111 @@
+# w6/m1002 t005: the log stream forwarder's alerts (docs/ADR129-telemetry-streams.md D9).
+rule_files:
+- alerting_rules.yml
+evaluation_interval: 1m
+tests:
+- name: a forwarder that answers its scrape raises nothing
+  interval: 1m
+  input_series:
+  - series: up{job="bex-log-forwarder",pod="log-forwarder-a"}
+    values: 1x30
+  - series: bex_log_forwarder_destinations{job="bex-log-forwarder"}
+    values: 6x30
+  - series: bex_log_forwarder_destinations_failing{job="bex-log-forwarder"}
+    values: 1x30
+  - series: bex_log_forwarder_oldest_buffered_age_seconds{job="bex-log-forwarder"}
+    values: 2x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: LogForwarderDown
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: LogForwarderDestinationsFailing
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: LogForwarderLagging
+    exp_alerts: []
+- name: a forwarder that stops answering its scrape fires after ten minutes
+  interval: 1m
+  input_series:
+  - series: up{job="bex-log-forwarder",pod="log-forwarder-a"}
+    values: 1x5 0x30
+  - series: bex_log_forwarder_destinations{job="bex-log-forwarder"}
+    values: 6x5
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: LogForwarderDown
+    exp_alerts: []
+  - eval_time: 28m
+    alertname: LogForwarderDown
+    exp_alerts:
+    - exp_labels:
+        job: bex-log-forwarder
+        severity: warning
+      exp_annotations:
+        summary: "The log stream forwarder is down"
+        description: "No bex-log-forwarder pod has answered its scrape for ten minutes, so no workspace's logs reach its log stream endpoint. Lines written meanwhile are not replayed (ADR129 D5). Check kubectl -n bex-system get pods -l app.bex.co/component=log-forwarder and its log; the forwarder needs Postgres, OpenBao, Loki and the API server."
+- name: a forwarder with no target at all is down too
+  interval: 1m
+  input_series:
+  - series: up{job="prometheus"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: LogForwarderDown
+    exp_alerts:
+    - exp_labels:
+        job: bex-log-forwarder
+        severity: warning
+      exp_annotations:
+        summary: "The log stream forwarder is down"
+        description: "No bex-log-forwarder pod has answered its scrape for ten minutes, so no workspace's logs reach its log stream endpoint. Lines written meanwhile are not replayed (ADR129 D5). Check kubectl -n bex-system get pods -l app.bex.co/component=log-forwarder and its log; the forwarder needs Postgres, OpenBao, Loki and the API server."
+- name: a burst of failing destinations fires after fifteen minutes, one failing destination never does
+  interval: 1m
+  input_series:
+  - series: bex_log_forwarder_destinations{job="bex-log-forwarder"}
+    values: 8x40
+  - series: bex_log_forwarder_destinations_failing{job="bex-log-forwarder"}
+    values: 1x10 6x30
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: LogForwarderDestinationsFailing
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: LogForwarderDestinationsFailing
+    exp_alerts: []
+  - eval_time: 30m
+    alertname: LogForwarderDestinationsFailing
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "75% of log stream destinations are failing"
+        description: "More than half of the log stream destinations the forwarder holds failed their last dial or write, for fifteen minutes. See bex_log_forwarder_send_failures_total by reason: blocked_address is the dialer refusing (a resolver answering private addresses), dial or timeout is the network (the log-forwarder-egress policy, DNS), tls is the endpoints' certificates."
+- name: two failing destinations of two are too few to say the forwarder is at fault
+  interval: 1m
+  input_series:
+  - series: bex_log_forwarder_destinations{job="bex-log-forwarder"}
+    values: 2x40
+  - series: bex_log_forwarder_destinations_failing{job="bex-log-forwarder"}
+    values: 2x40
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: LogForwarderDestinationsFailing
+    exp_alerts: []
+- name: a line held over five minutes for ten minutes fires
+  interval: 1m
+  input_series:
+  - series: bex_log_forwarder_oldest_buffered_age_seconds{job="bex-log-forwarder"}
+    values: 10x5 400x30
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: LogForwarderLagging
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: LogForwarderLagging
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: "A log stream destination is 6m 40s behind"
+        description: "The oldest line waiting for any log stream destination is over five minutes old, and has been for ten minutes. The destination's buffer is bounded and drops its oldest lines past it (bex_log_forwarder_lines_dropped_total), so no other workspace waits on it. Find the destination in the forwarder's log; if it is one customer's endpoint, nothing is owed."

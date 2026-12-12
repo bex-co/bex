@@ -2168,6 +2168,26 @@ type LogRetention {
   visibleFrom: String
 }
 
+type LogStreamEligibility {
+  canDrop: Boolean!
+  canRedirect: Boolean!
+  ownerId: String
+  plan: String
+}
+
+type LogStreamOverride {
+  endpoint: String
+  resourceId: String
+  setting: String
+}
+
+type LogStreamSettings {
+  endpoint: String
+  overrides: [LogStreamOverride!]!
+  ownerId: String
+  preview: String
+}
+
 enum LogThemeSetting {
   ALWAYS_DARK
   ALWAYS_LIGHT
@@ -2403,6 +2423,7 @@ type Mutation {
   deleteEnvVar(key: String!, serviceId: String!): Boolean
   deleteEnvironment(id: String!): String
   deleteKeyValue(confirm: String, id: String!): Boolean
+  deleteLogStreamSetting(ownerId: String, resourceId: String): Boolean
   deleteProject(id: String!): String
   deleteQueuedAgentSessionMessage(id: String!, messageId: String!): Boolean
   deleteRegistryCredential(id: String!, ownerId: String): Boolean
@@ -2588,6 +2609,7 @@ type Mutation {
   updateEnvironment(id: String!, ipAllowList: [String!], ipAllowListEntries: [IPAllowListEntryInput!], name: String, networkIsolationEnabled: Boolean, protectedStatus: String): Environment
   updateIs2FARequiredForOrg(enable: Boolean!, orgId: String!): Organization
   updateKeyValuePlan(confirm: String, dryRun: Boolean, id: String!, plan: String!): KeyValue
+  updateLogStream(endpoint: String, ownerId: String, preview: String, resourceId: String, setting: String, token: String): LogStreamSettings
   updateNotificationSettings(deployFailed: Boolean!, deployStarted: Boolean!, deploySucceeded: Boolean, ownerId: String): NotificationSettings
   updateOrgAllowedLoginMethods(loginMethods: [String!], orgId: String!): Organization
   updateOwnerNotificationSettings(input: OwnerNotificationSettingsInput!, ownerId: String): OwnerNotificationSettings!
@@ -3071,6 +3093,7 @@ type Query {
   keyValues(cursor: String, limit: Int, ownerId: String): [KeyValue]
   logLabelValues(build: [String!], direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], label: String!, level: [String!], method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): [String!]
   logRetention(resource: String!): LogRetention
+  logStreamSettings(ownerId: String): LogStreamSettings
   logs(build: [String!], deployId: String, direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], level: [String!], limit: Int, method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): LogList
   managedOidcRecommendedProviders: [String!]!
   metrics(query: MetricsQueryInput!): MetricsResult
@@ -3093,6 +3116,7 @@ type Query {
   organizationMembers(organizationId: String!): [OrganizationMember!]!
   organizations: [Organization!]!
   owner(ownerId: String!): Owner
+  ownerLogStreamEligability(ownerId: String): LogStreamEligibility
   ownerNotificationSettings(ownerId: String): OwnerNotificationSettings!
   pipelineSettings(workspaceId: String!): PipelineSettings
   postgresAdminApps(databaseId: String!): [PostgresAdminApp]

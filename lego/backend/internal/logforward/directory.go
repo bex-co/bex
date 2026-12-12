@@ -1,0 +1,149 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logforward
+
+import (
+	"context"
+	"strings"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// Resource is a streamable resource of a workspace.
+type Resource struct {
+	// ID is the public id the settings are keyed by (srv-, dpg-, red-).
+	ID string
+	// Slug is the name the syslog line carries as its host.
+	Slug string
+	// Type is the type word of the line's app name.
+	Type string
+}
+
+// Kinds of Loki stream a resource is found by.
+const (
+	kindApp      = "app"
+	kindDatabase = "database"
+	kindKeyValue = "keyvalue"
+)
+
+// Directory is a workspace's resources by the Loki label that names them:
+// workspace id, then kind + "/" + label value.
+type Directory map[string]map[string]Resource
+
+// Lister reads the resources of every workspace.
+type Lister interface {
+	Resources(ctx context.Context) (Directory, error)
+}
+
+func dirKey(kind, name string) string { return kind + "/" + name }
+
+// resource finds the resource a Loki line belongs to, by the labels the log
+// shipper put on its stream (log-shipper.yaml): `app` for an application,
+// `database` for Postgres (a read replica's cluster name extends the
+// database's), `keyvalue` for Key Value. A line of an application's sidecar or
+// init container is not the application's own and is not streamed.
+func (d Directory) resource(ws string, labels map[string]string) (Resource, bool) {
+	byName := d[ws]
+	switch labels["type"] {
+	case "app":
+		if c := labels["container"]; c != "" && c != core.AppContainer {
+			return Resource{}, false
+		}
+		r, ok := byName[dirKey(kindApp, labels["app"])]
+		return r, ok
+	case "postgres":
+		name := labels["database"]
+		if r, ok := byName[dirKey(kindDatabase, name)]; ok {
+			return r, true
+		}
+		var best Resource
+		for k, r := range byName {
+			if id, ok := strings.CutPrefix(k, kindDatabase+"/"); ok && strings.HasPrefix(name, id+"-") && len(id) > len(best.ID) {
+				best = r
+			}
+		}
+		return best, best.ID != ""
+	case "keyvalue":
+		r, ok := byName[dirKey(kindKeyValue, labels["keyvalue"])]
+		return r, ok
+	}
+	return Resource{}, false
+}
+
+// K8sLister lists resources from the cluster's App, Database and KeyValue
+// objects. Static sites emit no logs and are left out (ADR129 D2).
+type K8sLister struct{ Client client.Reader }
+
+var appTypeWords = map[string]string{
+	"": "web", appv1alpha1.TypeWebService: "web", appv1alpha1.TypePrivateService: "pserv",
+	appv1alpha1.TypeBackgroundWorker: "worker", appv1alpha1.TypeCronJob: "cron",
+}
+
+// Resources implements Lister.
+func (k K8sLister) Resources(ctx context.Context) (Directory, error) {
+	out := Directory{}
+	add := func(ws, key string, r Resource) {
+		if ws == "" || r.ID == "" {
+			return
+		}
+		if out[ws] == nil {
+			out[ws] = map[string]Resource{}
+		}
+		out[ws][key] = r
+	}
+	var apps appv1alpha1.AppList
+	if err := k.Client.List(ctx, &apps); err != nil {
+		return nil, err
+	}
+	// A build source carrier is built, never run, and has no logs to stream.
+	apps.Items = core.ServiceApps(apps.Items)
+	for i := range apps.Items {
+		a := &apps.Items[i]
+		word, ok := appTypeWords[a.Spec.Type]
+		if !ok {
+			continue
+		}
+		add(a.Labels[core.LabelTenant], dirKey(kindApp, a.Name), Resource{ID: core.AppPublicID(a), Slug: core.AppPublicName(a), Type: word})
+	}
+	var dbs appv1alpha1.DatabaseList
+	if err := k.Client.List(ctx, &dbs); err != nil {
+		return nil, err
+	}
+	for i := range dbs.Items {
+		d := &dbs.Items[i]
+		add(d.Labels[core.LabelTenant], dirKey(kindDatabase, d.Name), Resource{ID: d.Name, Slug: slugOf(d.Labels, d.Name), Type: "postgres"})
+	}
+	var kvs appv1alpha1.KeyValueList
+	if err := k.Client.List(ctx, &kvs); err != nil {
+		return nil, err
+	}
+	for i := range kvs.Items {
+		kv := &kvs.Items[i]
+		add(kv.Labels[core.LabelTenant], dirKey(kindKeyValue, kv.Name), Resource{ID: kv.Name, Slug: slugOf(kv.Labels, kv.Name), Type: "keyvalue"})
+	}
+	return out, nil
+}
+
+func slugOf(labels map[string]string, fallback string) string {
+	if n := labels[core.LabelServiceName]; n != "" {
+		return n
+	}
+	return fallback
+}

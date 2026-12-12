@@ -140,12 +140,19 @@ func sanitizeVersionedStoreError(action string, err error) error {
 // so bex-api can run off-cluster (local dev, scripts/secrets-verify.sh) against a
 // token minted with `kubectl create token bex-api`.
 func NewOpenBaoStore(addr, jwtPath string) core.SecretKV {
+	return NewOpenBaoStoreAs(addr, jwtPath, baoRole)
+}
+
+// NewOpenBaoStoreAs is NewOpenBaoStore logging in as role instead of bex-api's:
+// a component that needs less than tenants/* read-write (the log forwarder,
+// whose role reads log stream tokens only, ADR129 D4) gets its own.
+func NewOpenBaoStoreAs(addr, jwtPath, role string) core.SecretKV {
 	if jwtPath == "" {
 		jwtPath = baoJWTPath
 	}
 	return &openBaoStore{
 		addr:    strings.TrimSuffix(addr, "/"),
-		role:    baoRole,
+		role:    role,
 		mount:   baoMount,
 		jwtPath: jwtPath,
 		client:  &http.Client{Timeout: 10 * time.Second, Transport: core.OryTransport},

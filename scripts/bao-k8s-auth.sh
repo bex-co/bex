@@ -110,3 +110,16 @@ echo "wrote policy snapshot"
 bao POST "auth/kubernetes/role/bao-snapshot" \
   '{"bound_service_account_names":"bao-snapshot","bound_service_account_namespaces":"secrets","token_policies":"snapshot","token_ttl":"15m"}' >/dev/null
 echo "wrote role bao-snapshot (bao-snapshot.secrets -> snapshot)"
+
+# --- 5. log stream tokens: read-only, nothing else (w6/m1002, ADR129 D4) ------------
+# The log forwarder dials endpoints tenants choose, so it does not get bex-api's
+# read-write tenants/* policy. It reads the tokens the log stream settings store
+# at log-streams/<workspace>/<resource> (internal/logstreams.SecretPath, under
+# the default tenant prefix), and nothing else.
+bao PUT "sys/policies/acl/log-streams-read" \
+  '{"policy":"path \"tenants/data/default/log-streams/*\" { capabilities = [\"read\"] }"}' >/dev/null
+echo "wrote policy log-streams-read"
+
+bao POST "auth/kubernetes/role/bex-log-forwarder" \
+  '{"bound_service_account_names":"bex-log-forwarder","bound_service_account_namespaces":"bex-system","token_policies":"log-streams-read","token_ttl":"1h"}' >/dev/null
+echo "wrote role bex-log-forwarder (bex-log-forwarder.bex-system -> log-streams-read)"

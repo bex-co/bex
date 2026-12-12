@@ -50,6 +50,8 @@ resources:
   - datastore-priority.yaml # bex-datastore PriorityClass (value 0): datastore Pods carry it so the workspace compute quota excludes them (w2/m247)
   - bex-api-apps-rbac.yaml # bex-api's apps-namespace-scoped secrets/pods/logs/metrics grants (w6/002)
   - bex-ssh-apps-rbac.yaml # SSH gateway's namespace-scoped pod read + exec grant
+  - log-forwarder-rbac.yaml # the log stream forwarder's read-only App/Database/KeyValue list (ADR129, w6/m1002)
+  - log-forwarder-egress.yaml # its egress: DNS, its four sources and the public internet only (ADR129 D3)
   - operator-apps-rbac.yaml # operator's apps-namespace-scoped secrets grants (w7/m7)
   - operator-backup-minter-rbac.yaml
   - operator-registry-rbac.yaml # operator's bex-registry-namespace secrets grants for per-App pull creds (w7/m36)

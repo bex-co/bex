@@ -1,0 +1,26 @@
+# The log forwarder (docs/ADR129-telemetry-streams.md, w6/m1002) resolves a Loki
+# line to its resource: it lists the cluster's Apps, Databases and KeyValues to
+# learn each one's public id, name and type. Read-only, nothing else. App specs
+# carry no credentials. It holds no Role in any tenant namespace and no pod or
+# exec grant.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-log-forwarder-read
+rules:
+  - apiGroups: ["app.bex.co"]
+    resources: ["apps", "databases", "keyvalues"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-log-forwarder-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-log-forwarder-read
+subjects:
+  - kind: ServiceAccount
+    name: bex-log-forwarder
+    namespace: bex-system

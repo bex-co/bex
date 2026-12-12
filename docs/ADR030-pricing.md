@@ -199,11 +199,11 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Non-goal | Parallel task compute (pricing), New task compute per minute (pricing), Increased per-minute task provisioning for Render Workflows (features by plan) | DO_NOT_DO: Workflows & tasks |
 | Non-goal | Dedicated IPs (pricing) | DO_NOT_DO: dedicated outbound IPs; ADR018 Dedicated outbound IPs |
 | Non-goal | Previews (pricing), Single-service previews (pricing), Full-stack preview environments (pricing), Preview environments (features by plan) | DO_NOT_DO: PR preview environments |
-| Non-goal | Log streams (pricing) | DO_NOT_DO: external log/metric drains; ADR018 Log streams |
-| Non-goal | OpenTelemetry metrics stream (pricing) | DO_NOT_DO: external log/metric drains; ADR018 Metric streams |
+| Open gap | Log streams (pricing) | ADR018 Log streams, w6/m1002 (every plan, as Render's pricing table has it) |
+| Open gap | OpenTelemetry metrics stream (pricing) | ADR018 Metric streams, w6/m1003 (Pro and higher) |
 | Non-goal | SAML SSO (pricing), SCIM (pricing) | DO_NOT_DO: SSO/SAML · SCIM; ADR018 SSO / SAML · SCIM |
 | Non-goal | Dedicated outbound IPs (features by plan) | DO_NOT_DO: dedicated outbound IPs |
-| Non-goal | Metrics streaming (features by plan), Log stream overrides (features by plan) | DO_NOT_DO: external log/metric drains |
+| Open gap | Metrics streaming (features by plan), Log stream overrides (features by plan) | ADR129; w6/m1003 (metrics streaming), w6/m1002 (overrides: `drop` on Pro and higher, `send` elsewhere on Scale and higher) |
 | Non-goal | SAML SSO and SCIM (features by plan) | DO_NOT_DO: SSO/SAML · SCIM |
 | Open gap | Performance build pipeline (pricing), Performance build pipeline (features by plan) | ADR018 Performance pipeline tier, w6/m310 |
 | Open gap | OIDC authentication (pricing), OIDC (features by plan) | ADR018 Managed OIDC for AI providers, w2/m476–m480 |

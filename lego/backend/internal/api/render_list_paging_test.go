@@ -47,6 +47,7 @@ var unpagedListPages = map[string]string{
 	"list-organization-audit-logs":       "audit RegisterREST, the owner route's store.DefaultAuditPageSize (auditLogLimitParam, max 1000; w7/m464)",
 	"list-notification-overrides":        "apps notification overrides, core.PageParams",
 	"list-registry-credentials":          "registrycreds RegisterREST, core.PageParams",
+	"list-resource-log-streams":          "logstreams RegisterREST, core.PageParams",
 	"get-env-vars-for-service":           "secrets listPaged",
 	"list-secret-files-for-service":      "secrets listPaged",
 	"get-env-vars-for-build-source":      "secrets listPaged",

@@ -141,6 +141,10 @@ func TestRenderGatedBexBodiesReachTheirHandlers(t *testing.T) {
 		{"update-env-group-env-var", http.MethodPut, "/v1/env-groups/" + evg + "/env-vars/KEY", `{"value":"v"}`},
 		{"update-env-group-secret-file", http.MethodPut, "/v1/env-groups/" + evg + "/secret-files/ca.pem", `{"content":"c"}`},
 
+		// Log streams
+		{"update-owner-log-stream", http.MethodPut, "/v1/logs/streams/owner/" + own, `{"endpoint":"logs.example.com:6514","preview":"send"}`},
+		{"update-resource-log-stream", http.MethodPut, "/v1/logs/streams/resource/" + srv, `{"setting":"drop"}`},
+
 		// Webhooks
 		{"create-webhook", http.MethodPost, "/v1/webhooks", `{"name":"hook","url":"https://example.com/hook"}`},
 		{"update-webhook", http.MethodPatch, "/v1/webhooks/" + whk, `{"name":"hook2"}`},

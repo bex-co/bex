@@ -527,27 +527,27 @@ Render's External URL warning in the same editor ("This variable references an E
 
 | Operation | Kind | Disposition | Pointer |
 | --- | --- | --- | --- |
-| `createOtelIntegration` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
+| `createOtelIntegration` | mutation | gap | ADR018 § Metrics: Metric streams (external), w6/m1003 (ADR129; the user reopened it 2026-12-10) |
 | `createSavedSearch` | mutation | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
-| `deleteLogStreamSetting` | mutation | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
-| `deleteOtelIntegration` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
+| `deleteLogStreamSetting` | mutation | partial | ADR018 § Logs: Log streams (external drains): bex's GraphQL serves the operation under this name with its own arguments (w6/m1002, ADR129); the dashboard's argument shapes are read when w6/m1004 builds its page |
+| `deleteOtelIntegration` | mutation | gap | ADR018 § Metrics: Metric streams (external), w6/m1003 (ADR129; the user reopened it 2026-12-10) |
 | `deleteSavedSearch` | mutation | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
 | `logAdded` | subscription | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757) |
 | `logs` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757); Download logs, read `FORWARD` a page at a time to 200,000 lines on a deploy's and a build's page ([ADR018 Log explorer row](../ADR018/logs.md), w4/m885) |
-| `logStreamSettings` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
+| `logStreamSettings` | query | partial | ADR018 § Logs: Log streams (external drains): bex's GraphQL serves the operation under this name with its own arguments (w6/m1002, ADR129); the dashboard's argument shapes are read when w6/m1004 builds its page |
 | `logValues` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757) |
 | `metrics` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `metricsFilters` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `metricsSearch` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `monthToDateBandwidth` | query | matched | ADR018 § Metrics: Extended metrics (bandwidth); ADR018 § Billing & invoicing: included usage (outbound bandwidth) |
 | `mostRecentLog` | query | matched | ADR018 § Logs: Log explorer display and shortcuts (w4/m884): an empty explorer's newest line, read through bex's `logs` as the dashboard's `MostRecentLog` (`dashboard/src/features/logs/api/logs.graphql`), on a service's, a Postgres's and a Key Value's Logs and a project's log views |
-| `otelIntegrationForOwner` | query | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
-| `ownerLogStreamEligability` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
+| `otelIntegrationForOwner` | query | gap | ADR018 § Metrics: Metric streams (external), w6/m1003 (ADR129; the user reopened it 2026-12-10) |
+| `ownerLogStreamEligability` | query | partial | ADR018 § Logs: Log streams (external drains): bex's GraphQL serves the operation under this name with its own arguments (w6/m1002, ADR129); the dashboard's argument shapes are read when w6/m1004 builds its page |
 | `savedSearch` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
 | `savedSearches` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
 | `ServerVerifiedDomains` | query | matched | ADR018 § Logs: Request / HTTP logs + structured filters (GraphQL `Service.verifiedDomains`, the service's platform subdomain and verified custom domains, feeds the Log Explorer's Request host hint and the search box's `host:` example in Render's `formatLabelValue` form; `w3-routine/201`, [w4/817](../../.pm/w4/done/817.md)) |
-| `updateLogStream` | mutation | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
-| `updateOtelIntegration` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
+| `updateLogStream` | mutation | partial | ADR018 § Logs: Log streams (external drains): bex's GraphQL serves the operation under this name with its own arguments (w6/m1002, ADR129); the dashboard's argument shapes are read when w6/m1004 builds its page |
+| `updateOtelIntegration` | mutation | gap | ADR018 § Metrics: Metric streams (external), w6/m1003 (ADR129; the user reopened it 2026-12-10) |
 | `updateSavedSearch` | mutation | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
 | `usageOwnerBuildBandwidth` | query | matched | ADR018 § Metrics: Extended metrics (bandwidth); ADR018 § Billing & invoicing: included usage (outbound bandwidth) |
 

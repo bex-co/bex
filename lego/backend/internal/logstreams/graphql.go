@@ -1,0 +1,162 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logstreams
+
+import (
+	"fmt"
+
+	"github.com/graphql-go/graphql"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+)
+
+// graphql.go serves the operations Render's dashboard reads and writes the
+// settings with (logStreamSettings, updateLogStream, deleteLogStreamSetting,
+// ownerLogStreamEligability), with the same rules as REST. No type has a
+// token field.
+
+type settingsView struct {
+	OwnerID, Endpoint, Preview string
+	Overrides                  []ResourceView
+}
+
+func newSettingsView(owner OwnerView, overrides []ResourceView) settingsView {
+	return settingsView{OwnerID: owner.OwnerID, Endpoint: owner.Endpoint, Preview: owner.Preview, Overrides: overrides}
+}
+
+var (
+	logStreamOverrideGQLType = graphql.NewObject(graphql.ObjectConfig{
+		Name: "LogStreamOverride",
+		Fields: graphql.Fields{
+			"resourceId": gqlutil.StrField(func(v ResourceView) any { return v.ResourceID }),
+			"setting":    gqlutil.StrField(func(v ResourceView) any { return v.Setting }),
+			"endpoint":   gqlutil.StrField(func(v ResourceView) any { return v.Endpoint }),
+		},
+	})
+	logStreamSettingsGQLType = graphql.NewObject(graphql.ObjectConfig{
+		Name: "LogStreamSettings",
+		Fields: graphql.Fields{
+			"ownerId":   gqlutil.StrField(func(v settingsView) any { return v.OwnerID }),
+			"endpoint":  gqlutil.StrField(func(v settingsView) any { return v.Endpoint }),
+			"preview":   gqlutil.StrField(func(v settingsView) any { return v.Preview }),
+			"overrides": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(logStreamOverrideGQLType))), func(v settingsView) any { return v.Overrides }),
+		},
+	})
+	logStreamEligibilityGQLType = graphql.NewObject(graphql.ObjectConfig{
+		Name: "LogStreamEligibility",
+		Fields: graphql.Fields{
+			"ownerId":     gqlutil.StrField(func(v Eligibility) any { return v.OwnerID }),
+			"plan":        gqlutil.StrField(func(v Eligibility) any { return v.Plan }),
+			"canDrop":     gqlutil.ReqBoolField(func(v Eligibility) any { return v.CanDrop }),
+			"canRedirect": gqlutil.ReqBoolField(func(v Eligibility) any { return v.CanRedirect }),
+		},
+	})
+)
+
+// GraphQLQuery returns logStreamSettings and ownerLogStreamEligability.
+func (s *Service) GraphQLQuery() graphql.Fields {
+	return graphql.Fields{
+		"logStreamSettings": &graphql.Field{
+			Type: logStreamSettingsGQLType,
+			Args: graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				owner, err := s.GetOwner(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
+				overrides, err := s.ListResources(p.Context, owner.OwnerID)
+				if err != nil {
+					return nil, err
+				}
+				return newSettingsView(owner, overrides), nil
+			},
+		},
+		"ownerLogStreamEligability": &graphql.Field{
+			Type: logStreamEligibilityGQLType,
+			Args: graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.Eligibility(p.Context, gqlutil.Str(p.Args, "ownerId"))
+			},
+		},
+	}
+}
+
+// GraphQLMutation returns updateLogStream and deleteLogStreamSetting. Naming a
+// resourceId acts on that resource's override (setting, endpoint, token);
+// without one it acts on the workspace default (preview, endpoint, token).
+func (s *Service) GraphQLMutation() graphql.Fields {
+	return graphql.Fields{
+		"updateLogStream": &graphql.Field{
+			Type: logStreamSettingsGQLType,
+			Args: graphql.FieldConfigArgument{
+				"ownerId":    gqlutil.Arg(graphql.String),
+				"resourceId": gqlutil.Arg(graphql.String),
+				"endpoint":   gqlutil.Arg(graphql.String),
+				"token":      gqlutil.Arg(graphql.String),
+				"setting":    gqlutil.Arg(graphql.String),
+				"preview":    gqlutil.Arg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				endpoint, token := gqlutil.StrPtr(p.Args, "endpoint"), gqlutil.StrPtr(p.Args, "token")
+				owner := gqlutil.Str(p.Args, "ownerId")
+				if resource := gqlutil.Str(p.Args, "resourceId"); resource != "" {
+					setting := gqlutil.Str(p.Args, "setting")
+					v, err := s.PutResource(p.Context, resource, ResourceInput{Setting: setting, Endpoint: endpoint, Token: token})
+					if err != nil {
+						return nil, err
+					}
+					owner = v.OwnerID
+				} else {
+					preview := gqlutil.Str(p.Args, "preview")
+					if preview == "" {
+						return nil, fmt.Errorf("%w: preview is required", core.ErrBadRequest)
+					}
+					if _, err := s.PutOwner(p.Context, owner, OwnerInput{Endpoint: endpoint, Token: token, Preview: preview}); err != nil {
+						return nil, err
+					}
+				}
+				return s.settings(p, owner)
+			},
+		},
+		"deleteLogStreamSetting": &graphql.Field{
+			Type: graphql.Boolean,
+			Args: graphql.FieldConfigArgument{
+				"ownerId":    gqlutil.Arg(graphql.String),
+				"resourceId": gqlutil.Arg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				var err error
+				if resource := gqlutil.Str(p.Args, "resourceId"); resource != "" {
+					err = s.DeleteResource(p.Context, resource)
+				} else {
+					err = s.DeleteOwner(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				}
+				return err == nil, err
+			},
+		},
+	}
+}
+
+func (s *Service) settings(p graphql.ResolveParams, ownerID string) (settingsView, error) {
+	owner, err := s.GetOwner(p.Context, ownerID)
+	if err != nil {
+		return settingsView{}, err
+	}
+	overrides, err := s.ListResources(p.Context, owner.OwnerID)
+	return newSettingsView(owner, overrides), err
+}

@@ -248,6 +248,8 @@ func TestRenderDeclaredRequestFieldsAreHandledOrRefusedByName(t *testing.T) {
 		{op: "update-registry-credential", method: http.MethodPatch, path: "/v1/registrycredentials/" + rgc, base: map[string]any{"name": "renamed"}},
 		{op: "create-webhook", method: http.MethodPost, path: "/v1/webhooks", base: map[string]any{"ownerId": own, "name": "hook", "url": "https://example.com/hook", "enabled": true, "eventFilter": []string{}}},
 		{op: "update-webhook", method: http.MethodPatch, path: "/v1/webhooks/" + whk, base: map[string]any{"name": "hook2"}},
+		{op: "update-owner-log-stream", method: http.MethodPut, path: "/v1/logs/streams/owner/" + own, base: map[string]any{"endpoint": "logs.example.com:6514", "token": "t", "preview": "send"}},
+		{op: "update-resource-log-stream", method: http.MethodPut, path: "/v1/logs/streams/resource/" + srv, base: map[string]any{"setting": "drop"}},
 		{op: "update-blueprint", method: http.MethodPatch, path: "/v1/blueprints/" + blp, base: map[string]any{"name": "stack"}},
 		{op: "patch-owner-notification-settings", method: http.MethodPatch, path: "/v1/notification-settings/owners/" + own, base: map[string]any{}},
 		{op: "patch-service-notification-overrides", method: http.MethodPatch, path: "/v1/notification-settings/overrides/services/" + srv, base: map[string]any{}},

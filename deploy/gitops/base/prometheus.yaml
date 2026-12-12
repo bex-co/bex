@@ -624,6 +624,29 @@ spec:
                   - source_labels: [__name__]
                     regex: bex_s3gw_.*
                     action: keep
+              # The log stream forwarder (w6/m1002, ADR129 D9): lines sent and
+              # dropped, failed dials and writes by bounded reason, the
+              # destinations it holds and the age of the oldest buffered line.
+              # No workspace is a label.
+              - job_name: bex-log-forwarder
+                scrape_interval: 15s
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [bex-system]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app_bex_co_component]
+                    action: keep
+                    regex: log-forwarder
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:9090
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: bex_log_forwarder_.*
+                    action: keep
               # The sandbox ports edge (w22/m937, ADR104 § Ports and public
               # URLs): requests by result (forwarded, not_exposed, not_running,
               # unavailable, no_listener, held, over_capacity), open requests

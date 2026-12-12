@@ -67,6 +67,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/identityclaims"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
+	"github.com/bex-co/bex/lego/backend/internal/logstreams"
 	"github.com/bex-co/bex/lego/backend/internal/mailer"
 	"github.com/bex-co/bex/lego/backend/internal/managedoidc"
 	"github.com/bex-co/bex/lego/backend/internal/members"
@@ -1159,6 +1160,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	deps.NotificationsStore = st        // deploy notifications (w3/m9): settings read/write + the reconciler's recipient fan-out
 	deps.ProjectsStore = st             // project groupings (w1/m31): project CRUD + service-assignment
 	deps.EnvironmentsStore = st         // environment groupings (layered on w1/m31): environment CRUD + service-assignment
+	deps.LogStreamStore = st            // log stream settings (w6/m1002, ADR129); tokens live in OpenBao (deps.Secrets)
 	deps.RegistryCredsStore = st        // registry credentials (w2/m14): CRUD metadata rows; secrets live in OpenBao (deps.Secrets)
 	deps.EnvGroupsStore = st            // environment-group metadata (w8/m114); values stay in OpenBao
 	deps.CLITelemetryStore = st         // CLI telemetry ingest (w5/m92): one row per cli-telemetry-events delivery (nil-safe: *store.PGStore stays a comparable nil when the store is off)
@@ -1242,6 +1244,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 		&secrets.WorkspacePurger{Service: &secrets.Service{Base: base, Store: deps.Secrets}},
 		&envgroups.WorkspacePurger{Service: &envgroups.Service{Base: base, Store: deps.Secrets, Groups: st}},
 		&registrycreds.WorkspacePurger{Service: &registrycreds.Service{Base: base, Store: st, Secret: deps.Secrets}},
+		&logstreams.WorkspacePurger{Service: &logstreams.Service{Base: base, Store: st, Secret: deps.Secrets}},
 		&postgres.WorkspacePurger{Service: &postgres.Service{Base: base}},
 		&keyvalue.WorkspacePurger{Service: &keyvalue.Service{Base: base}},
 	}

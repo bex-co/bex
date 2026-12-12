@@ -2154,6 +2154,51 @@ groups:
           summary: "The object storage sweep read {{ $value | humanize }}B of listings in three days"
           description: "The hourly sweep's listings of Wasabi read over 1 GB in the last three days, a pace above the 10 GB a month it is budgeted (ADR112 D8). Wasabi counts what a listing reads as egress, and the account's free egress is its active storage (67 GB when measured on 2026-11-16), shared with the platform's backups. Find the workspaces on the Billing and metering dashboard (Object storage sweep: listing bytes) and in bex-api's logs (the pass line says what its listings read). The sweep already lists a region less often the more objects it held (at most every 72 hours); the next step is keeping object counts incrementally on writes so a listing is only a reconciliation, or a lower object cap, both named in ADR112 D8."
 
+      # w6/m1002 t005: the log stream forwarder (docs/ADR129-telemetry-streams.md D9).
+      # Its labels are bounded reasons, never a workspace (ADR010's series budget), so a
+      # customer's down destination is a count here and a log line there. A single
+      # failing destination is the customer's; these three are the platform's.
+      #
+      # LogForwarderDown: no forwarder answers its scrape (a pod that is down, or never
+      # started, leaves no destinations series), so no workspace's logs stream.
+      - alert: LogForwarderDown
+        expr: |
+          absent(bex_log_forwarder_destinations{job="bex-log-forwarder"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The log stream forwarder is down"
+          description: "No bex-log-forwarder pod has answered its scrape for ten minutes, so no workspace's logs reach its log stream endpoint. Lines written meanwhile are not replayed (ADR129 D5). Check kubectl -n bex-system get pods -l app.bex.co/component=log-forwarder and its log; the forwarder needs Postgres, OpenBao, Loki and the API server."
+
+      # LogForwarderDestinationsFailing: more than half of at least four destinations
+      # failed their last dial or write, for fifteen minutes. One customer's endpoint being
+      # down is not this; most of them failing at once is the forwarder's egress (its
+      # CiliumNetworkPolicy, DNS, a node's route) or its dialer.
+      - alert: LogForwarderDestinationsFailing
+        expr: |
+          max(bex_log_forwarder_destinations_failing) / max(bex_log_forwarder_destinations) > 0.5
+          and max(bex_log_forwarder_destinations) >= 4
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of log stream destinations are failing"
+          description: "More than half of the log stream destinations the forwarder holds failed their last dial or write, for fifteen minutes. See bex_log_forwarder_send_failures_total by reason: blocked_address is the dialer refusing (a resolver answering private addresses), dial or timeout is the network (the log-forwarder-egress policy, DNS), tls is the endpoints' certificates."
+
+      # LogForwarderLagging: a destination has held a line for over five minutes, for ten.
+      # A slow customer endpoint does this alone, so it is a warning to look, not a page:
+      # the buffer bound (ADR129 D5) is what keeps it from costing anyone else.
+      - alert: LogForwarderLagging
+        expr: |
+          max(bex_log_forwarder_oldest_buffered_age_seconds) > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A log stream destination is {{ $value | humanizeDuration }} behind"
+          description: "The oldest line waiting for any log stream destination is over five minutes old, and has been for ten minutes. The destination's buffer is bounded and drops its oldest lines past it (bex_log_forwarder_lines_dropped_total), so no other workspace waits on it. Find the destination in the forwarder's log; if it is one customer's endpoint, nothing is owed."
+
       # w21/m498 t014: the S3 entry point (bex-s3, ADR112 D3 "What watches it"). It
       # carries customer bytes through the shared Wasabi account, so what it answers,
       # who fails to authenticate, how full its stream slots are and how much it reads
