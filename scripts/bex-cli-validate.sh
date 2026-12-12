@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verify the deliberately narrow boundary between bex and render-oss/cli.
-# This script is hermetic: it checks the resolved module graph only and does
-# not contact Bex or Render.
+# Check the local pin records, build and resolved module graph without
+# contacting Bex or Render.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,6 +25,8 @@ grep -Fq "**Go module version:** \`$EXPECTED_VERSION\`" "$PIN_RECORD" \
   || fail "pin record must name Go module version $EXPECTED_VERSION"
 grep -Fq "readonly upstream_version=${EXPECTED_RELEASE#v}" scripts/bex-cli-build.sh \
   || fail "build script must embed upstream version ${EXPECTED_RELEASE#v}"
+grep -Fq "current pin (**$EXPECTED_RELEASE**, \`${EXPECTED_COMMIT:0:12}\`)" docs/bex-cli.md \
+  || fail "refresh the branding inventory in docs/bex-cli.md for $EXPECTED_RELEASE (${EXPECTED_COMMIT:0:12}) as described in $PIN_RECORD"
 
 actual_version="$(cd lego/cli && go list -m -f '{{.Version}}' "$UPSTREAM_MODULE")"
 [ "$actual_version" = "$EXPECTED_VERSION" ] \
