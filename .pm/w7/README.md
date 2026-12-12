@@ -184,7 +184,7 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 - [ ] **103** — [Return Render’s Postgres minorVersion and refresh the public OpenAPI pin](103.md) (~50m) ← w7/m905 drift check, 2026-12-12.
 - [ ] **102** — [Read w8-routine/394's operator log and kubelet journal from 2026-11-22 before Loki drops them on 2026-12-22](102.md) (~45m; deadline 2026-12-22) ← moved from [w8-routine/394](../w8-routine/done/394.md), 2026-12-11.
-- [ ] **101** — [Recheck w8-routine/283 on production now that w4/661 holds a deploy behind a restart](101.md) (~45m; promote if it reproduces) ← moved from [w8-routine/283](../w8-routine/done/283.md), 2026-12-11.
+- [x] **101** — [Recheck w8-routine/283 on production now that w4/661 holds a deploy behind a restart](done/101.md) — **DONE 2026-12-12** 131/131 HTTP 200, restart live then deactivated at both gaps (w4/661) ← moved from [w8-routine/283](../w8-routine/done/283.md), 2026-12-11.
 - [x] **100** — [Keep Postgres metrics available while a table is locked](done/100.md) — **DONE 2026-12-11**. Main `c9dcd3402ce0` bounds the index query's lock wait. Load stayed available and the index series recovered on production pin `6cd8f5d7e37c`.
 - [x] **099** — [`replication-lag` labels each series `host` with the read replica's ID, as Render now documents](done/099.md) — **DONE 2026-12-10**. Main `4f06624131` covers REST and MCP for each read replica.
 - [x] **098** — [Link the service that already holds a custom domain](done/098.md) — **DONE 2026-12-09**. Already shipped in `446d5bd75b` via [w2/099](../w2/done/099.md) and verified on dev-2.
