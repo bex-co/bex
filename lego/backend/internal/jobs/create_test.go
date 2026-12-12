@@ -87,7 +87,7 @@ func newMemJobStore(seed ...store.Job) *memJobStore {
 	return s
 }
 
-func (s *memJobStore) ListJobs(_ context.Context, serviceName, tenantID string, _ store.JobListFilter) ([]store.Job, error) {
+func (s *memJobStore) ListJobs(_ context.Context, serviceName, tenantID string, filter store.JobListFilter) ([]store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.Job
@@ -96,7 +96,7 @@ func (s *memJobStore) ListJobs(_ context.Context, serviceName, tenantID string, 
 			out = append(out, j)
 		}
 	}
-	return out, nil
+	return core.Page(out, filter.Cursor, filter.PageSize(), func(j store.Job) string { return j.ID }), nil
 }
 
 func (s *memJobStore) GetJob(_ context.Context, serviceName, tenantID, jobID string) (store.Job, error) {
@@ -521,6 +521,40 @@ func mcpText(out *mcp.CallToolResult) string {
 		}
 	}
 	return text
+}
+
+func TestJobsListFollowsRunsOnGraphQLAndMCP(t *testing.T) {
+	h := newJobsHarness(t, nil, nil)
+	newJob := func() string {
+		return decodeJob(t, h.do(t, http.MethodPost, jobsPath, `{"startCommand":"sleep 60"}`)).ID
+	}
+	older, newer := newJob(), newJob()
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(time.Minute)
+	h.setPhase(t, newer, appv1alpha1.AppJobRunning, &start, nil)
+	res := graphql.Do(graphql.Params{Schema: gqlSchema(t, h.svc), Context: t.Context(),
+		RequestString: `{ jobs(serviceId: "` + jobsServiceID + `", limit: 1) { id status } }`})
+	if len(res.Errors) != 0 {
+		t.Fatal(res.Errors)
+	}
+	rows := res.Data.(map[string]any)["jobs"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != newer || rows[0].(map[string]any)["status"] != store.JobRunning {
+		t.Fatalf("GraphQL jobs = %v", rows)
+	}
+
+	h.setPhase(t, older, appv1alpha1.AppJobSucceeded, &start, &end)
+	result, err := mcpSession(t, h.svc).CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "list_jobs", Arguments: map[string]any{"serviceId": jobsServiceID, "cursor": newer, "limit": 1},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("MCP list_jobs = %v, %v", result, err)
+	}
+	data, _ := json.Marshal(result.StructuredContent)
+	var page listJobsResult
+	if err := json.Unmarshal(data, &page); err != nil || len(page.Jobs) != 1 || page.Cursor != older ||
+		page.Jobs[0].ID != older || page.Jobs[0].Status == nil || *page.Jobs[0].Status != store.JobSucceeded {
+		t.Fatalf("MCP list_jobs = %s (%v)", data, err)
+	}
 }
 
 // TestStatusFollowsTheRun: a read reports the AppJob's phase with the run's

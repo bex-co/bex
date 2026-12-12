@@ -187,8 +187,7 @@ func TestNegativeLimitIsRejectedOnEverySurface(t *testing.T) {
 	}
 }
 
-// TestOmittedLimitKeepsFullHistoryOnGraphQLAndMCP pins that omitting limit
-// keeps the full history on GraphQL and MCP while explicit 0 is rejected.
+// An omitted limit leaves the page size to the store. Explicit zero is invalid.
 func TestExplicitZeroLimitIsRejectedWhereItIsDistinguishable(t *testing.T) {
 	t.Run("GraphQL rejects limit: 0", func(t *testing.T) {
 		h := newSurfaceHarness(t)
@@ -208,7 +207,7 @@ func TestExplicitZeroLimitIsRejectedWhereItIsDistinguishable(t *testing.T) {
 		assertRejectedForLimitRange(t, h, err)
 	})
 
-	t.Run("an omitted limit is still the full history", func(t *testing.T) {
+	t.Run("an omitted limit uses the store cap", func(t *testing.T) {
 		h := newSurfaceHarness(t)
 		if err := h.listJobsGraphQL(t, ""); err != nil {
 			t.Fatalf("GraphQL omitted limit = %v, want accepted", err)

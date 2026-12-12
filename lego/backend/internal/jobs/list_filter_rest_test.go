@@ -18,6 +18,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -205,4 +206,110 @@ func TestListJobsFilterEdgeCases(t *testing.T) {
 			t.Fatalf("Statuses = %v, want [pending running succeeded]", st.filter.Statuses)
 		}
 	})
+}
+
+func (h *jobsHarness) listPage(t *testing.T, query string) []jobWithCursor {
+	t.Helper()
+	rec := h.do(t, http.MethodGet, jobsPath+"?"+query, "")
+	var page []jobWithCursor
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("list %q = %d %s (%v)", query, rec.Code, rec.Body.String(), err)
+	}
+	return page
+}
+
+func TestListJobsFirstReadPG(t *testing.T) {
+	start := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	for _, tc := range []struct {
+		query     string
+		completed bool
+		match     bool
+	}{
+		{"status=succeeded", true, true},
+		{"finishedAfter=2026-12-11T10:00:59Z&finishedBefore=2026-12-11T10:01:01Z", true, true},
+		{"status=running", true, false},
+		{"finishedAfter=2026-12-11T10:01:00Z", true, false},
+		// Timestamp predicates have PostgreSQL's microsecond precision.
+		{"finishedBefore=2026-12-11T10:01:00.000000001Z", true, false},
+		{"startedAfter=2026-12-11T09:59:59Z&startedBefore=2026-12-11T10:00:01Z", false, true},
+		{"startedBefore=2026-12-11T10:00:00Z", false, false},
+		{"finishedBefore=2026-12-11T10:01:01Z", false, false},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			// Each request must discover the transition without a prior read.
+			h, pg, id := persistedJob(t)
+			want := store.JobRunning
+			if tc.completed {
+				if _, err := pg.ObserveJob(t.Context(), id, store.JobRunning, &start, nil); err != nil {
+					t.Fatal(err)
+				}
+				h.setPhase(t, id, appv1alpha1.AppJobSucceeded, &start, &end)
+				want = store.JobSucceeded
+			} else {
+				h.setPhase(t, id, appv1alpha1.AppJobRunning, &start, nil)
+			}
+			page := h.listPage(t, tc.query)
+			if again := h.listPage(t, tc.query); len(again) != len(page) {
+				t.Fatalf("first read returned %d jobs, second returned %d", len(page), len(again))
+			}
+			if !tc.match {
+				if len(page) != 0 {
+					t.Fatalf("unexpected match: %+v", page)
+				}
+				return
+			}
+			if len(page) != 1 || page[0].Job.ID != id {
+				t.Fatalf("page = %+v, want %s", page, id)
+			}
+			j := page[0].Job
+			if j.Status == nil || *j.Status != want || j.StartedAt == nil || !j.StartedAt.Equal(start) ||
+				tc.completed && (j.FinishedAt == nil || !j.FinishedAt.Equal(end)) {
+				t.Fatalf("job = %+v, want %s and its run times", j, want)
+			}
+		})
+	}
+}
+
+func TestListJobsFilteredPagesPG(t *testing.T) {
+	h, pg, first := persistedJob(t)
+	ids := []string{first}
+	for len(ids) < 5 {
+		rec := h.do(t, http.MethodPost, jobsPath, `{"startCommand":"sleep 60"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
+		}
+		ids = append(ids, decodeJob(t, rec).ID)
+	}
+	// Equal creation times force the cursor to use the descending ID tie-break.
+	slices.Sort(ids)
+	slices.Reverse(ids)
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
+	end := start.Add(time.Second)
+	if _, err := pg.Pool.Exec(t.Context(), "UPDATE jobs SET created_at = $1 WHERE id = ANY($2)", start, ids); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range ids {
+		if _, err := pg.ObserveJob(t.Context(), id, store.JobRunning, &start, nil); err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			h.setPhase(t, id, appv1alpha1.AppJobSucceeded, &start, &end)
+		} else {
+			h.setPhase(t, id, appv1alpha1.AppJobRunning, &start, nil)
+		}
+	}
+
+	const query = "status=failed&status=running&limit=1"
+	cursor := ""
+	for _, want := range []string{ids[1], ids[3]} {
+		page := h.listPage(t, query+"&cursor="+cursor)
+		if len(page) != 1 || page[0].Job.ID != want || page[0].Cursor != want || page[0].Job.Status == nil || *page[0].Job.Status != store.JobRunning {
+			t.Fatalf("after %q got %+v, want running %s", cursor, page, want)
+		}
+		cursor = page[0].Cursor
+	}
+	if page := h.listPage(t, query+"&cursor="+cursor); len(page) != 0 {
+		t.Fatalf("expected end after %q, got %+v", cursor, page)
+	}
 }
