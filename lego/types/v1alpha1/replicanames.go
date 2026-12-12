@@ -81,6 +81,10 @@ func ReadReplicaPoolerName(db, replica string) string {
 	return readReplicaLabel(db, "rp", replica)
 }
 
+// DatabasePoolerName is a Database's own PgBouncer, the CNPG Pooler and its
+// Service "<db>-pooler" fronting its primary.
+func DatabasePoolerName(db string) string { return db + "-pooler" }
+
 // readReplicaLabel is "<db>-<kind>-<name>", or the name's digest in place of a
 // name that cannot form a DNS label: admission has refused one since
 // 2026-10-19 (w5/m138), but a replica declared before keeps its name.

@@ -853,7 +853,7 @@ const cnpgReadWrite = "rw"
 
 // poolerName is the primary's CNPG Pooler, and so the Service, behind its
 // pooled URL. Each read replica's is appv1alpha1.ReadReplicaPoolerName.
-func poolerName(db string) string { return db + "-pooler" }
+func poolerName(db string) string { return appv1alpha1.DatabasePoolerName(db) }
 
 // legacyReplicaPoolerName is the one PgBouncer w6/m458 shared among a
 // database's replicas, fronting the primary Cluster's -ro Service. Each

@@ -38,11 +38,15 @@ type PostgresStream struct {
 	// ConnectionLimit is the plan's connection limit and DiskBytes its
 	// provisioned storage, both answered from the spec.
 	ConnectionLimit, DiskBytes float64
+	// Pooler is the cluster's CNPG Pooler (PgBouncer), empty when it has none,
+	// and PoolSize the server connections it opens to the database.
+	Pooler   string
+	PoolSize float64
 }
 
 // StreamPostgresQueries are the reads for one Postgres cluster: Render's
 // render.postgres.* series with a source in bex, and its disk series. Series
-// Render has and bex does not (the connection pool's and the slow locks') are
+// Render has and bex does not (the slow locks') are
 // absent, never sent under a made-up value (ADR129 D13).
 func StreamPostgresQueries(t PostgresStream) []StreamQuery {
 	cluster := fmt.Sprintf(`namespace=%q,cnpg_io_cluster=%q`, t.Namespace, t.Cluster)
@@ -100,7 +104,34 @@ func StreamPostgresQueries(t PostgresStream) []StreamQuery {
 	if len(t.ReplicaClusters) > 0 {
 		q = append(q, streamReplicationQueries(t.Namespace, t.Cluster, t.ReplicaClusters)...)
 	}
+	if t.Pooler != "" {
+		q = append(q, streamPoolerQueries(t.Namespace, t.Pooler, t.PoolSize)...)
+	}
 	return append(q, streamDiskQueries(t.Namespace, instancePods(t.Cluster), pvcPattern(DatastoreDatabase, t.Cluster), t.DiskBytes)...)
+}
+
+// streamPoolerQueries are Render's eight render.postgres.connection.pool.*
+// series of a pooled database, read from PgBouncer's own pools and stats
+// (CNPG's cnpg_pgbouncer_* exporter, scraped for tenant poolers only). Each is
+// summed over the pooler's databases, excluding PgBouncer's admin database;
+// server.limit is the pool size the plan configures (default_pool_size).
+func streamPoolerQueries(namespace, pooler string, poolSize float64) []StreamQuery {
+	sel := fmt.Sprintf(`namespace=%q,pooler=%q,database!="pgbouncer"`, namespace, pooler)
+	pool := func(column string) string { return fmt.Sprintf(`cnpg_pgbouncer_pools_%s{%s}`, column, sel) }
+	gauge := func(name, unit, expr string) StreamQuery {
+		return StreamQuery{Name: "render.postgres.connection.pool." + name, Unit: unit, Query: expr}
+	}
+	return []StreamQuery{
+		gauge("client.active", "{connection}", fmt.Sprintf(`sum by (pod) (%s)`, pool("cl_active"))),
+		gauge("client.max_wait", "s", fmt.Sprintf(`max by (pod) (%s)`, pool("maxwait"))),
+		gauge("client.waiting", "{connection}", fmt.Sprintf(`sum by (pod) (%s)`, pool("cl_waiting"))),
+		gauge("server.active", "{connection}", fmt.Sprintf(`sum by (pod) (%s)`, pool("sv_active"))),
+		gauge("server.idle", "{connection}", fmt.Sprintf(`sum by (pod) (%s)`, pool("sv_idle"))),
+		{Name: "render.postgres.connection.pool.server.limit", Unit: "{connection}", Constant: poolSize},
+		gauge("server.total", "{connection}", fmt.Sprintf(`sum by (pod) (%s + %s + %s)`, pool("sv_active"), pool("sv_idle"), pool("sv_used"))),
+		{Name: "render.postgres.connection.pool.wait_time", Unit: "s", Cumulative: true,
+			Query: fmt.Sprintf(`sum by (pod) (cnpg_pgbouncer_stats_total_wait_time{%s}) / 1e6`, sel)},
+	}
 }
 
 // checkpointCounter reads a checkpoint counter under both names CloudNativePG

@@ -1139,6 +1139,33 @@ spec:
                     action: drop
                   - regex: __tmp_tenant_instance
                     action: labeldrop
+              # PgBouncer metrics (:9127) of a tenant Postgres's and read
+              # replica's CNPG Pooler (w6/269): the pool series of the metrics
+              # stream (render.postgres.connection.pool.*). A Pooler pod
+              # carries cnpg.io/poolerName, not cnpg.io/cluster, so the
+              # cnpg-tenant-db job never selects it. Only the pools and the
+              # wait time are kept, and the pooler's name is stamped as `pooler`.
+              - job_name: cnpg-tenant-pooler
+                scrape_interval: 60s
+                kubernetes_sd_configs:
+                  - role: pod
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_pod_label_cnpg_io_poolerName, __meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_phase]
+                    regex: tea-[0-9a-z]+;dpg-[0-9a-z]+-(pooler|rp-[0-9a-z-]+);metrics;Running
+                    action: keep
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:9127
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                  - source_labels: [__meta_kubernetes_namespace]
+                    target_label: namespace
+                  - source_labels: [__meta_kubernetes_pod_label_cnpg_io_poolerName]
+                    target_label: pooler
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: cnpg_pgbouncer_pools_(cl_active|cl_waiting|maxwait|sv_active|sv_idle|sv_used)|cnpg_pgbouncer_stats_total_wait_time
+                    action: keep
               # Database load uses 30-second observations. Keep only its own
               # metrics at this cadence so other series retain their resolution.
               - job_name: cnpg-tenant-db-load

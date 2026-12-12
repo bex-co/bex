@@ -43,9 +43,14 @@ var renderPostgresSeries = []string{
 // streamUnsourced are the series bex has no source for yet (ADR129 D13).
 // They are filed, never sent under a made-up value.
 var streamUnsourced = []string{
+	"slow.lock.count", "slow.lock.time",
+}
+
+// streamPooled are the eight pool series, sent for a pooled Postgres only.
+var streamPooled = []string{
 	"connection.pool.client.active", "connection.pool.client.max_wait", "connection.pool.client.waiting",
 	"connection.pool.server.active", "connection.pool.server.idle", "connection.pool.server.limit",
-	"connection.pool.server.total", "connection.pool.wait_time", "slow.lock.count", "slow.lock.time",
+	"connection.pool.server.total", "connection.pool.wait_time",
 }
 
 func queryNames(qs []StreamQuery) []string {
@@ -62,6 +67,12 @@ func TestStreamPostgresQueriesCoverRendersListExceptWhatBexCannotSource(t *testi
 	replica := StreamPostgresQueries(PostgresStream{Namespace: "tea-a", Cluster: "dpg-1-r-0123456789", Replica: true, ConnectionLimit: 100, DiskBytes: 1 << 30})
 	got := map[string]bool{}
 	for _, name := range append(queryNames(primary), queryNames(replica)...) {
+		if rest, ok := strings.CutPrefix(name, "render.postgres."); ok && slices.Contains(streamPooled, rest) {
+			t.Errorf("%s is sent for a Postgres with no pooler", name)
+		}
+	}
+	pooled := StreamPostgresQueries(PostgresStream{Namespace: "tea-a", Cluster: "dpg-1", Pooler: "dpg-1-pooler", PoolSize: 90})
+	for _, name := range slices.Concat(queryNames(primary), queryNames(replica), queryNames(pooled)) {
 		if rest, ok := strings.CutPrefix(name, "render.postgres."); ok {
 			got[rest] = true
 		}
@@ -200,5 +211,31 @@ func TestStreamKeyValueQueriesAndDisk(t *testing.T) {
 		if q.Name == "render.keyvalue.connection.limit" && q.Constant != 50 {
 			t.Errorf("connection limit = %v", q.Constant)
 		}
+	}
+}
+
+func TestStreamPostgresPoolSeriesReadTheTenantsPooler(t *testing.T) {
+	qs := StreamPostgresQueries(PostgresStream{Namespace: "tea-a", Cluster: "dpg-1", Pooler: "dpg-1-pooler", PoolSize: 90})
+	byName := map[string]StreamQuery{}
+	for _, q := range qs {
+		byName[q.Name] = q
+	}
+	for _, name := range streamPooled {
+		q, ok := byName["render.postgres."+name]
+		if !ok {
+			t.Fatalf("%s is not read for a pooled Postgres", name)
+		}
+		if q.Constant == 0 && (!strings.Contains(q.Query, `namespace="tea-a",pooler="dpg-1-pooler",database!="pgbouncer"`)) {
+			t.Errorf("%s leaves the tenant's pooler: %s", name, q.Query)
+		}
+	}
+	if q := byName["render.postgres.connection.pool.server.limit"]; q.Constant != 90 {
+		t.Errorf("server.limit = %v, want the pool size 90", q.Constant)
+	}
+	if q := byName["render.postgres.connection.pool.wait_time"]; !q.Cumulative || q.Unit != "s" || !strings.HasSuffix(q.Query, "/ 1e6") {
+		t.Errorf("wait_time = %+v, want cumulative seconds from microseconds", q)
+	}
+	if q := byName["render.postgres.connection.pool.server.total"]; !strings.Contains(q.Query, "sv_used") {
+		t.Errorf("server.total omits used servers: %s", q.Query)
 	}
 }

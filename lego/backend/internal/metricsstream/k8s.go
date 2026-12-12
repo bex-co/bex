@@ -123,14 +123,22 @@ func postgresDatastore(db *appv1alpha1.Database) Datastore {
 	disk := float64(tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB)) * metrics.BytesPerGiB
 	name := cmp.Or(db.Spec.Name, db.Name)
 	d := Datastore{ID: db.Name, Name: name, ReplicaIDs: map[string]string{}}
+	var pool float64
 	target := metrics.PostgresStream{Namespace: db.Namespace, Cluster: db.Name, ConnectionLimit: limit, DiskBytes: disk}
+	if db.Spec.Pooler {
+		pool = float64(tiers.Postgres.Resolve(db.Spec.Plan).PoolerPoolSize())
+		target.Pooler, target.PoolSize = appv1alpha1.DatabasePoolerName(db.Name), pool
+	}
 	for _, r := range db.Spec.ReadReplicas {
 		cluster := appv1alpha1.ReadReplicaClusterName(db.Name, r.Name)
 		id := core.ReadReplicaID(db.Name, r.Name)
 		target.ReplicaClusters = append(target.ReplicaClusters, cluster)
 		d.ReplicaIDs[cluster] = id
-		d.Replicas = append(d.Replicas, Datastore{ID: id, Name: name + "-" + r.Name, Queries: metrics.StreamPostgresQueries(
-			metrics.PostgresStream{Namespace: db.Namespace, Cluster: cluster, Replica: true, ConnectionLimit: limit, DiskBytes: disk})})
+		replica := metrics.PostgresStream{Namespace: db.Namespace, Cluster: cluster, Replica: true, ConnectionLimit: limit, DiskBytes: disk}
+		if db.Spec.Pooler {
+			replica.Pooler, replica.PoolSize = appv1alpha1.ReadReplicaPoolerName(db.Name, r.Name), pool
+		}
+		d.Replicas = append(d.Replicas, Datastore{ID: id, Name: name + "-" + r.Name, Queries: metrics.StreamPostgresQueries(replica)})
 	}
 	d.Queries = metrics.StreamPostgresQueries(target)
 	return d

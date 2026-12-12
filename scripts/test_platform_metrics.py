@@ -306,6 +306,31 @@ def verify_datastore_activity_scrapes(prometheus):
     assert relabel(cnpg, load_sample) is None
     assert relabel(load["metric_relabel_configs"], backends) is None
 
+    # w6/269: PgBouncer's pool series, for a tenant Postgres's and read
+    # replica's Pooler pods only.
+    pooler = jobs["cnpg-tenant-pooler"]
+    assert pooler["scrape_interval"] == "60s"
+    for name in ("dpg-d9nqg95cavls73fp8m20-pooler", "dpg-d9nqg95cavls73fp8m20-rp-analytics",
+                 "dpg-d9nqg95cavls73fp8m20-rp-0123456789"):
+        found = {"__meta_kubernetes_namespace": "tea-a", "__meta_kubernetes_pod_label_cnpg_io_poolerName": name,
+                 "__meta_kubernetes_pod_name": name + "-6b7f9c-x2k4p", "__meta_kubernetes_pod_ip": "10.0.0.1",
+                 "__meta_kubernetes_pod_container_port_name": "metrics", "__meta_kubernetes_pod_phase": "Running"}
+        picked = relabel(pooler["relabel_configs"], found)
+        assert picked is not None and picked["pooler"] == name and picked["namespace"] == "tea-a", name
+        assert picked["__address__"] == "10.0.0.1:9127"
+        for drop in ({"__meta_kubernetes_namespace": "auth"}, {"__meta_kubernetes_namespace": "bex-system"},
+                     {"__meta_kubernetes_pod_container_port_name": "pgbouncer"},
+                     {"__meta_kubernetes_pod_label_cnpg_io_poolerName": "kratos-db-pooler"}):
+            assert relabel(pooler["relabel_configs"], dict(found, **drop)) is None, drop
+    for name in ("cnpg_pgbouncer_pools_cl_active", "cnpg_pgbouncer_pools_cl_waiting", "cnpg_pgbouncer_pools_maxwait",
+                 "cnpg_pgbouncer_pools_sv_active", "cnpg_pgbouncer_pools_sv_idle", "cnpg_pgbouncer_pools_sv_used",
+                 "cnpg_pgbouncer_stats_total_wait_time"):
+        row = {"__name__": name, "namespace": "tea-a", "pod": "dpg-x-pooler-1", "pooler": "dpg-x-pooler", "database": "app"}
+        assert relabel(pooler["metric_relabel_configs"], row) == row, name
+    other = {"__name__": "cnpg_pgbouncer_stats_total_query_time", "namespace": "tea-a"}
+    assert relabel(pooler["metric_relabel_configs"], other) is None
+    assert relabel(cnpg, dict(identity, __name__="cnpg_pgbouncer_pools_cl_active")) is None
+
 
 def verify_sandbox_pod_scrape(prometheus):
     """A gVisor sandbox's CPU exists only on its pod-level cAdvisor row, which

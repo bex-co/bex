@@ -641,7 +641,7 @@ func TestK8sDatastoresListsPostgresReplicasAndKeyValuesOfTheWorkspaceOnly(t *tes
 	_ = appv1alpha1.AddToScheme(scheme)
 	db := func(ws, id string) *appv1alpha1.Database {
 		return &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws}},
-			Spec: appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-256mb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reports"}}}}
+			Spec: appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-256mb", Pooler: true, ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reports"}}}}
 	}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		db("tea-a", "dpg-1"), db("tea-b", "dpg-2"),
@@ -660,5 +660,20 @@ func TestK8sDatastoresListsPostgresReplicasAndKeyValuesOfTheWorkspaceOnly(t *tes
 	}
 	if id := got[0].ReplicaIDs[appv1alpha1.ReadReplicaClusterName("dpg-1", "reports")]; id != "dpg-1-ro-reports" {
 		t.Errorf("replica ids = %v", got[0].ReplicaIDs)
+	}
+	for resource, pooler := range map[string]string{"primary": "dpg-1-pooler", "replica": "dpg-1-rp-reports"} {
+		queries := got[0].Queries
+		if resource == "replica" {
+			queries = got[0].Replicas[0].Queries
+		}
+		found := false
+		for _, q := range queries {
+			if q.Name == "render.postgres.connection.pool.client.active" {
+				found = strings.Contains(q.Query, `pooler="`+pooler+`"`)
+			}
+		}
+		if !found {
+			t.Errorf("%s does not read pooler %s", resource, pooler)
+		}
 	}
 }
