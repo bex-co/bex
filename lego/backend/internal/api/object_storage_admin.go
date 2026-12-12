@@ -43,6 +43,8 @@ type objectStorageAdmin struct {
 	keys       *objectstorage.AccessKeys
 	baseDomain string
 	now        func() time.Time
+	// userIDs names a key's creator by usr- id; nil leaves it unnamed.
+	userIDs core.UserIDLookup
 }
 
 func newObjectStorageAdmin(base *core.Base, svc *objectstorage.Service, keys *objectstorage.AccessKeys, baseDomain string) *objectStorageAdmin {
@@ -64,6 +66,29 @@ type accessKeyWire struct {
 	Status string `json:"status"`
 	// Secret is shown once, in the create answer, and is empty in every other.
 	Secret string `json:"secret,omitempty"`
+}
+
+// nameCreators shows each key's creator as the person's usr- id, in place. A
+// key made through an API key names that key's creator; one that names no
+// person reads empty, never a client UUID (w9/m1017).
+func (a *objectStorageAdmin) nameCreators(ctx context.Context, keys []accessKeyWire) error {
+	subjects := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if k.CreatedBy != "" {
+			subjects = append(subjects, k.CreatedBy)
+		}
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	named, err := core.PersonUserIDs(ctx, a.base.KeyCreators, a.userIDs, subjects)
+	if err != nil {
+		return err
+	}
+	for i := range keys {
+		keys[i].CreatedBy = named[keys[i].CreatedBy]
+	}
+	return nil
 }
 
 func (a *objectStorageAdmin) keyWire(k store.ObjectAccessKey) accessKeyWire {
@@ -224,9 +249,12 @@ func (a *objectStorageAdmin) CreateAccessKey(ctx context.Context, ownerID string
 	if err != nil {
 		return accessKeyWire{}, err
 	}
-	out := a.keyWire(created.Key)
-	out.Secret = created.Secret
-	return out, nil
+	out := []accessKeyWire{a.keyWire(created.Key)}
+	if err := a.nameCreators(ctx, out); err != nil {
+		return accessKeyWire{}, err
+	}
+	out[0].Secret = created.Secret
+	return out[0], nil
 }
 
 // ListAccessKeys lists the workspace's keys, which any member may read.
@@ -245,6 +273,9 @@ func (a *objectStorageAdmin) ListAccessKeys(ctx context.Context, ownerID string)
 	out := make([]accessKeyWire, 0, len(rows))
 	for _, k := range rows {
 		out = append(out, a.keyWire(k))
+	}
+	if err := a.nameCreators(ctx, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

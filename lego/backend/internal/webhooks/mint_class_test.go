@@ -232,7 +232,8 @@ func TestAnAdminsAPIKeyManagesWebhooksAsTheAdminDoes(t *testing.T) {
 				"key-admin": "user-a", "key-dev": "user-d", "key-old": "",
 			},
 		},
-		Store: st,
+		Store:   st,
+		UserIDs: coretest.UserIDs{"user-a": "own-a1a2b3c4d5e6f7g8h9i0"},
 	}
 	keyCtx := func(id string) context.Context {
 		return core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
@@ -248,8 +249,11 @@ func TestAnAdminsAPIKeyManagesWebhooksAsTheAdminDoes(t *testing.T) {
 	if created.Secret == "" {
 		t.Fatal("an Admin's key got no signing secret back")
 	}
-	if created.CreatedBy != "user-a" {
-		t.Fatalf("an Admin's key Create recorded createdBy = %q, want human creator %q", created.CreatedBy, "user-a")
+	if created.CreatedBy != "usr-a1a2b3c4d5e6f7g8h9i0" {
+		t.Fatalf("an Admin's key Create answered createdBy = %q, want its human creator's usr- id", created.CreatedBy)
+	}
+	if got := st.rows[created.ID].CreatedBy; got != "user-a" {
+		t.Fatalf("an Admin's key Create stored createdBy = %q, want human creator %q", got, "user-a")
 	}
 	elsewhere := "https://example.com/elsewhere"
 	if _, err := s.Update(keyCtx("key-admin"), "", created.ID, UpdateRequest{URL: &elsewhere}); err != nil {

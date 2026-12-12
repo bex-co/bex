@@ -24,12 +24,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/fakekeys"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/fakes3"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 func newAdminForTest() (*objectStorageAdmin, *fakekeys.Repo, *fakekeys.KV) {
@@ -45,12 +48,13 @@ func sessionCtx(workspace string) context.Context {
 
 func TestObjectAdminCreatesListsAndRevokesAKeyAndShowsTheSecretOnce(t *testing.T) {
 	a, repo, kv := newAdminForTest()
+	a.userIDs = coretest.UserIDs{"usr-alice": "own-a1a2b3c4d5e6f7g8h9i0"}
 	ctx := sessionCtx("tea-aaaaaaaaaaaaaaaaaaaa")
 	created, err := a.CreateAccessKey(ctx, "tea-aaaaaaaaaaaaaaaaaaaa", createAccessKeyRequest{Name: "ci", Permission: "readwrite"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(created.Secret) != objectstorage.KeySecretLength || created.CreatedBy != "usr-alice" || created.Status != "active" {
+	if len(created.Secret) != objectstorage.KeySecretLength || created.CreatedBy != "usr-a1a2b3c4d5e6f7g8h9i0" || created.Status != "active" {
 		t.Fatalf("created = %+v", created)
 	}
 	if row := repo.Keys[created.ID]; row.CreatedSignIn != core.SignInGoogle {
@@ -230,5 +234,27 @@ func TestPublishingABucketNeedsCanManageAndABucketIsResolvedInsideTheCallersWork
 	}
 	if _, err := admin.BucketInfo(callCtx, ws, "nope"); !errors.Is(err, objectstorage.ErrBucketNotFound) {
 		t.Errorf("a missing bucket = %v, want ErrBucketNotFound", err)
+	}
+}
+
+// w9/m1017: a key made through an API key names that key's creator, and one
+// whose creator names no person reads empty, never the client UUID.
+func TestObjectAdminNamesAKeysCreatorByUsrID(t *testing.T) {
+	a, repo, _ := newAdminForTest()
+	const ws = "tea-aaaaaaaaaaaaaaaaaaaa"
+	a.base.KeyCreators = coretest.KeyCreators{"key-live": "usr-alice", "key-orphan": ""}
+	a.userIDs = coretest.UserIDs{"usr-alice": "own-a1a2b3c4d5e6f7g8h9i0"}
+	for id, creator := range map[string]string{"s3k-1": "usr-alice", "s3k-2": "key-live", "s3k-3": "key-orphan", "s3k-4": "9f0c1d2e-0000-4000-8000-000000000000"} {
+		repo.Keys[id] = store.ObjectAccessKey{ID: id, WorkspaceID: ws, Name: id, Permission: "readwrite", CreatedBy: creator, CreatedAt: time.Now()}
+	}
+	listed, err := a.ListAccessKeys(sessionCtx(ws), ws)
+	if err != nil || len(listed) != 4 {
+		t.Fatalf("list = %+v, %v", listed, err)
+	}
+	for _, k := range listed {
+		want := map[string]string{"s3k-1": "usr-a1a2b3c4d5e6f7g8h9i0", "s3k-2": "usr-a1a2b3c4d5e6f7g8h9i0", "s3k-3": "", "s3k-4": ""}[k.ID]
+		if k.CreatedBy != want {
+			t.Errorf("key %s createdBy = %q, want %q", k.ID, k.CreatedBy, want)
+		}
 	}
 }

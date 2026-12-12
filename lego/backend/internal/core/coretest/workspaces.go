@@ -62,6 +62,20 @@ func (k KeyCreators) APIKeyCreator(_ context.Context, clientID string) (string, 
 	return creator, ok, nil
 }
 
+// UserIDs is a core.UserIDLookup from a fixed map of identity subject to the
+// own- id minted for it; a subject not in it has none.
+type UserIDs map[string]string
+
+func (u UserIDs) LookupOwnerIDs(_ context.Context, subjects []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, subject := range subjects {
+		if own, ok := u[subject]; ok {
+			out[subject] = own
+		}
+	}
+	return out, nil
+}
+
 // PlatformClients is a core.PlatformClientResolver from a fixed set of client
 // ids, for the AuthorizeMintClass tests.
 type PlatformClients map[string]bool

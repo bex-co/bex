@@ -274,7 +274,10 @@ type Service struct {
 	// Organizations, when set (the store is on), holds an org's audit-log
 	// keys (organizations.go, w1/m657). nil => org keys are unavailable.
 	Organizations OrganizationKeyStore
-	createMu      sync.Mutex
+	// UserIDs names a key's creator by usr- id on every read (w9/m1017); the
+	// stored subject stays the input to the service's own checks.
+	UserIDs  core.UserIDLookup
+	createMu sync.Mutex
 	// touch throttle: earliest next last-used write per key id. Guards against a
 	// chatty caller turning every introspection into a Hydra write (w4/m13).
 	touchMu   sync.Mutex
@@ -321,7 +324,8 @@ const relOwnKeys = core.RelCanManageSSHKeys
 // session-less machine caller with no tenant is refused rather than minting an
 // orphaned, tuple-less key. A bind failure rolls the Hydra client back so no
 // half-bound credential lingers.
-func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permissions *core.KeyGrant) (APIKey, error) {
+func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permissions *core.KeyGrant) (key APIKey, err error) {
+	defer func() { key, err = s.namedKey(ctx, key, err) }()
 	// codex round-7 F3: minting a durable credential is reserved for direct
 	// human callers (AuthorizeMintClass) — a machine token must not
 	// self-replicate, and a consented third-party client must not persist past
@@ -346,7 +350,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permis
 	// The one free-form label rule (no control characters, at most 100 code
 	// points), applied before any credential is minted so a refused name
 	// creates no OAuth client (w21/023).
-	name, err := core.TrimmedLabel(name)
+	name, err = core.TrimmedLabel(name)
 	if err != nil {
 		return APIKey{}, err
 	}
@@ -400,7 +404,6 @@ func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permis
 			map[string]any{"ownerId": tenantID},
 		)
 	}
-	var key APIKey
 	create := func() error {
 		var err error
 		if key, err = s.createBoundAPIKey(ctx, tenantID, name, createdBy); err != nil {
@@ -425,6 +428,41 @@ func (s *Service) CreateAPIKey(ctx context.Context, ownerID, name string, permis
 		return APIKey{}, err
 	}
 	return withBearerKey(key), nil
+}
+
+// nameCreators shows each key's creator as the person's usr- id, in place;
+// one that names no person reads empty, never a Kratos subject or a client
+// UUID. It runs at the read boundary, after the checks that match CreatedBy
+// against the caller's subject.
+func (s *Service) nameCreators(ctx context.Context, keys []APIKey) error {
+	subjects := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if k.CreatedBy != "" {
+			subjects = append(subjects, k.CreatedBy)
+		}
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	named, err := core.PersonUserIDs(ctx, s.KeyCreators, s.UserIDs, subjects)
+	if err != nil {
+		return err
+	}
+	for i := range keys {
+		keys[i].CreatedBy = named[keys[i].CreatedBy]
+	}
+	return nil
+}
+
+// namedKey is nameCreators for the one key a write answers, passing a failed
+// write's error through.
+func (s *Service) namedKey(ctx context.Context, key APIKey, err error) (APIKey, error) {
+	if err != nil {
+		return APIKey{}, err
+	}
+	keys := []APIKey{key}
+	err = s.nameCreators(ctx, keys)
+	return keys[0], err
 }
 
 // withBearerKey adds the bearer form to a freshly minted key. Only
@@ -553,7 +591,12 @@ func (s *Service) TouchAPIKey(id string) {
 // — the legacy single-tenant mode. With the store on, a caller who resolves
 // to no tenant sees an empty list rather than every workspace's keys (the
 // same pattern apps.List uses).
-func (s *Service) ListAPIKeys(ctx context.Context, ownerID string, allMembers bool) ([]APIKey, error) {
+func (s *Service) ListAPIKeys(ctx context.Context, ownerID string, allMembers bool) (keys []APIKey, err error) {
+	defer func() {
+		if err == nil {
+			err = s.nameCreators(ctx, keys)
+		}
+	}()
 	ctx = core.WithWorkspace(ctx, ownerID)
 	relation := relOwnKeys
 	if allMembers {
@@ -565,7 +608,7 @@ func (s *Service) ListAPIKeys(ctx context.Context, ownerID string, allMembers bo
 	if s.APIKeys == nil {
 		return nil, core.ErrAPIKeysUnavailable
 	}
-	keys, err := s.APIKeys.List(ctx)
+	keys, err = s.APIKeys.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -739,11 +782,12 @@ func (s *Service) requireKeyIn(ctx context.Context, tenantID, id string) error {
 // instead. The grant is validated against the creator's current role,
 // uncached. The dispatch gate reads the grant uncached, so the change applies
 // on the key's next request.
-func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id string, permissions core.KeyGrant) (APIKey, error) {
+func (s *Service) UpdateAPIKeyPermissions(ctx context.Context, ownerID, id string, permissions core.KeyGrant) (key APIKey, err error) {
+	defer func() { key, err = s.namedKey(ctx, key, err) }()
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return APIKey{}, err
 	}
-	ctx, err := s.revokeScope(ctx, ownerID, id)
+	ctx, err = s.revokeScope(ctx, ownerID, id)
 	if err != nil {
 		return APIKey{}, err
 	}

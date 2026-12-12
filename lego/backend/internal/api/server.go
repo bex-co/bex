@@ -1458,6 +1458,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	apiKeysSvc := &apikeys.Service{
 		Base: base, APIKeys: d.APIKeys, Binding: d.KeyBinder, AccountWorkspaces: accountKeyStore,
 		CreationLimiter: apikeys.NewCreationRateLimiter(), Organizations: d.OrganizationKeys,
+		UserIDs: userIDLookup(d.EventStore),
 	}
 	if d.OrganizationKeys != nil && d.APIKeys != nil {
 		workspaceSvc.OrganizationKeys = organizationKeys{list: apiKeysSvc,
@@ -1582,6 +1583,8 @@ func NewServer(base *core.Base, d Deps) *Server {
 	accountSvc.Members = members.AccountOffboarder{
 		Store: d.AccountStore, Revoker: d.MembersRevoker, Workspace: workspaceResolver, Sessions: memberExit,
 	}
+	objectAdmin := newObjectStorageAdmin(base, d.ObjectStorage, d.ObjectAccessKeys, d.BaseDomain)
+	objectAdmin.userIDs = userIDLookup(d.EventStore)
 	srv := &Server{
 		Apps: appsSvc,
 		Logs: logSvc,
@@ -1662,10 +1665,10 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Environments:     environmentsSvc,
 		GitHub:           gh,
 		RegistryCreds:    rc,
-		Webhooks:         &webhooks.Service{Base: base, Store: d.WebhookStore, Metrics: d.WebhookMetrics},
+		Webhooks:         &webhooks.Service{Base: base, Store: d.WebhookStore, Metrics: d.WebhookMetrics, UserIDs: userIDLookup(d.EventStore)},
 		Jobs:             &jobs.Service{Base: base, Store: d.JobStore, EventFacts: d.EventFacts},
 		RenderObjects:    &renderObjects{base: base, svc: d.ObjectStorage},
-		ObjectAdmin:      newObjectStorageAdmin(base, d.ObjectStorage, d.ObjectAccessKeys, d.BaseDomain),
+		ObjectAdmin:      objectAdmin,
 		CLITelemetry:     telSvc,
 		Onboard:          d.Onboard,
 		OAuthRevocations: d.OAuthRevocations,

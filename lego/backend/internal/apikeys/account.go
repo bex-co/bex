@@ -125,5 +125,15 @@ func (s *Service) listAccountAPIKeys(ctx context.Context) ([]accountAPIKey, erro
 		}
 		out = append(out, accountAPIKey{Key: key, WorkspaceID: owner, WorkspaceName: workspace.name})
 	}
+	named := make([]APIKey, len(out))
+	for i, k := range out {
+		named[i] = k.Key
+	}
+	if err := s.nameCreators(ctx, named); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Key = named[i]
+	}
 	return out, nil
 }

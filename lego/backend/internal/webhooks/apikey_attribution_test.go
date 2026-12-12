@@ -61,6 +61,8 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 		adminSub = "11111111-1111-4111-8111-111111111111"
 		keyUUID  = "33333333-3333-4333-8333-333333333333"
 		wsID     = "tea-default"
+		adminOwn = "own-a1a2b3c4d5e6f7g8h9i0"
+		adminUsr = "usr-a1a2b3c4d5e6f7g8h9i0"
 	)
 	st := newFakeEndpointStore()
 	sink := &auditSink{}
@@ -73,7 +75,8 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 			KeyCreators: creators,
 			Audit:       sink,
 		},
-		Store: st,
+		Store:   st,
+		UserIDs: coretest.UserIDs{adminSub: adminOwn},
 	}
 
 	humanCtx := core.WithIdentity(context.Background(), core.Identity{
@@ -104,8 +107,8 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 		t.Fatalf("human REST create = %d %s", humanRec.Code, humanRec.Body.String())
 	}
 	humanID := decodeObject(t, humanRec)["id"].(string)
-	if got := gqlCreatedBy(humanCtx, humanID); got != adminSub {
-		t.Fatalf("human REST createdBy = %q, want %q", got, adminSub)
+	if got := gqlCreatedBy(humanCtx, humanID); got != adminUsr {
+		t.Fatalf("human REST createdBy = %q, want %q", got, adminUsr)
 	}
 
 	// 1. MCP create_webhook_endpoint with API key.
@@ -144,8 +147,8 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 	}
 	gqlCreated := gqlCreate.Data.(map[string]any)["createWebhookEndpoint"].(map[string]any)
 	gqlID := gqlCreated["id"].(string)
-	if got := gqlCreated["createdBy"].(string); got != adminSub {
-		t.Fatalf("GraphQL createWebhookEndpoint.createdBy = %q, want %q", got, adminSub)
+	if got := gqlCreated["createdBy"].(string); got != adminUsr {
+		t.Fatalf("GraphQL createWebhookEndpoint.createdBy = %q, want %q", got, adminUsr)
 	}
 
 	for surface, id := range map[string]string{"MCP": mcpWire.ID, "REST": restID, "GraphQL": gqlID} {
@@ -153,8 +156,8 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 		if row.CreatedBy != adminSub {
 			t.Errorf("%s stored created_by = %q, want human creator %q", surface, row.CreatedBy, adminSub)
 		}
-		if got := gqlCreatedBy(keyCtx, id); got != adminSub {
-			t.Errorf("%s GraphQL webhookEndpoint.createdBy = %q, want %q", surface, got, adminSub)
+		if got := gqlCreatedBy(keyCtx, id); got != adminUsr {
+			t.Errorf("%s GraphQL webhookEndpoint.createdBy = %q, want %q", surface, got, adminUsr)
 		}
 	}
 

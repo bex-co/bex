@@ -116,7 +116,7 @@ describe("WebhookDetailHeader", () => {
   it("uses the resolved creator identity instead of the stored subject", () => {
     render(
       <WebhookDetailHeader
-        endpoint={endpoint({ createdBy: "identity-123" })}
+        endpoint={endpoint({ createdBy: "usr-ada" })}
         creator={member("alice@example.com", "/v1/avatars/a1")}
       />,
     );
@@ -161,7 +161,7 @@ describe("WebhookDetailHeader — the creator's avatar (w1/m756)", () => {
   it("puts the creator's upload between 'Created by' and their email", () => {
     render(
       <WebhookDetailHeader
-        endpoint={endpoint({ createdBy: "kratos-1" })}
+        endpoint={endpoint({ createdBy: "usr-ada" })}
         creator={member("alice@example.com", "/v1/avatars/a1")}
       />,
     );
@@ -181,7 +181,7 @@ describe("WebhookDetailHeader — the creator's avatar (w1/m756)", () => {
     try {
       render(
         <WebhookDetailHeader
-          endpoint={endpoint({ createdBy: "kratos-1" })}
+          endpoint={endpoint({ createdBy: "usr-ada" })}
           creator={member("alice@example.com", "/v1/avatars/a1")}
         />,
       );
@@ -198,7 +198,7 @@ describe("WebhookDetailHeader — the creator's avatar (w1/m756)", () => {
     gravatar.answer(true);
     render(
       <WebhookDetailHeader
-        endpoint={endpoint({ createdBy: "kratos-1" })}
+        endpoint={endpoint({ createdBy: "usr-ada" })}
         creator={member("alice@example.com")}
       />,
     );
@@ -212,7 +212,7 @@ describe("WebhookDetailHeader — the creator's avatar (w1/m756)", () => {
   it("shows the creator's monogram when they have neither", async () => {
     render(
       <WebhookDetailHeader
-        endpoint={endpoint({ createdBy: "kratos-1" })}
+        endpoint={endpoint({ createdBy: "usr-ada" })}
         creator={member("alice@example.com")}
       />,
     );
@@ -225,7 +225,7 @@ describe("WebhookDetailHeader — the creator's avatar (w1/m756)", () => {
   it("holds the avatar's circle while the roster loads", () => {
     render(
       <WebhookDetailHeader
-        endpoint={endpoint({ createdBy: "kratos-1" })}
+        endpoint={endpoint({ createdBy: "usr-ada" })}
         creator={{ label: "…", member: null, pending: true }}
       />,
     );
@@ -237,7 +237,7 @@ describe("WebhookDetailHeader — the creator's avatar (w1/m756)", () => {
   it("names an unresolved creator by its stored value, with no avatar and no Gravatar request", async () => {
     render(
       <WebhookDetailHeader
-        endpoint={endpoint({ createdBy: "kratos-gone" })}
+        endpoint={endpoint({ createdBy: "usr-gone" })}
         creator={{ label: "kratos-gone", member: null, pending: false }}
       />,
     );
@@ -257,7 +257,7 @@ describe("WebhookDetailHeader — before hydration (w1/m756)", () => {
     const { html, recovered } = hydrateAcrossBoundary(
       <WebhookDetailHeader
         endpoint={endpoint({
-          createdBy: "kratos-1",
+          createdBy: "usr-ada",
           createdAt: "2026-07-16T12:00:00Z",
         })}
         creator={member("alice@example.com", "/v1/avatars/a1")}

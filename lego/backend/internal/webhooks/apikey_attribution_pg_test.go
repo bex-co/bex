@@ -104,8 +104,15 @@ func TestAPIKeyWebhookCreatedByAndFailureNoticesPG(t *testing.T) {
 			Authz:       adminsChecker{adminSub: true, keyUUID: true},
 			KeyCreators: coretest.KeyCreators{keyUUID: adminSub},
 		},
-		Store: st,
+		Store:   st,
+		UserIDs: st,
 	}
+	// The members list mints the Admin's user id; createdBy then reads it.
+	adminOwn, err := st.OwnerIDForSubject(ctx, adminSub)
+	if err != nil {
+		t.Fatalf("OwnerIDForSubject: %v", err)
+	}
+	adminUsr := ids.UserPublicID(adminOwn)
 	humanCtx := core.WithIdentity(ctx, core.Identity{Subject: adminSub, Method: core.MethodSession, Human: true})
 	keyCtx := core.WithIdentity(ctx, core.Identity{Subject: keyUUID, ClientID: keyUUID, Method: core.MethodOAuth2})
 	schema := webhookGraphQLSchema(t, svc)
@@ -169,8 +176,8 @@ func TestAPIKeyWebhookCreatedByAndFailureNoticesPG(t *testing.T) {
 		if len(q.Errors) > 0 {
 			t.Fatalf("%s GraphQL webhookEndpoint: %v", label, q.Errors)
 		}
-		if got := q.Data.(map[string]any)["webhookEndpoint"].(map[string]any)["createdBy"].(string); got != adminSub {
-			t.Fatalf("%s GraphQL createdBy = %q, want %q", label, got, adminSub)
+		if got := q.Data.(map[string]any)["webhookEndpoint"].(map[string]any)["createdBy"].(string); got != adminUsr {
+			t.Fatalf("%s GraphQL createdBy = %q, want the Admin's usr- id %q", label, got, adminUsr)
 		}
 	}
 

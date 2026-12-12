@@ -213,8 +213,8 @@ func TestCreateAPIKeyBindsToCallerTenant(t *testing.T) {
 	}
 	// The binder seats the key at its creator's role (w9/m481), so it must be
 	// told who that is: the caller, the same subject Hydra's stamp names.
-	if binder.creators[created.ID] != "identity-a" || created.CreatedBy != "identity-a" {
-		t.Errorf("bound for creator %q (stamped %q), want identity-a", binder.creators[created.ID], created.CreatedBy)
+	if binder.creators[created.ID] != "identity-a" {
+		t.Errorf("bound for creator %q, want identity-a", binder.creators[created.ID])
 	}
 }
 
@@ -1064,8 +1064,11 @@ func TestCreateAPIKeyStampsCaller(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAPIKey: %v", err)
 	}
-	if created.CreatedBy != "user:alice" {
-		t.Fatalf("createdBy = %q, want user:alice", created.CreatedBy)
+	if got := store.keys[created.ID].CreatedBy; got != "user:alice" {
+		t.Fatalf("stored createdBy = %q, want user:alice", got)
+	}
+	if created.CreatedBy != "" {
+		t.Fatalf("createdBy = %q for a person with no usr- id, want empty", created.CreatedBy)
 	}
 	// With no identity in context, created-by is simply empty (no crash).
 	anon, err := svc.CreateAPIKey(context.Background(), "", "anon", nil)

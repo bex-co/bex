@@ -13,7 +13,7 @@ export interface SelfSubjects {
 /**
  * Who the caller is in the selected workspace: the subject and user id of
  * their own roster row, which a resource's `createdBy` (an identity subject)
- * is matched against to tell the caller's own automations and API keys.
+ * is matched against to tell the caller's own automations and API keys (a `usr-` id since w9/m1017).
  */
 export function useSelfSubjects(enabled = true): SelfSubjects {
   const { currentWorkspaceId } = useWorkspace();

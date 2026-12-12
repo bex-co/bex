@@ -392,6 +392,38 @@ type Service struct {
 	*core.Base
 	Store   EndpointStore
 	Metrics *Metrics
+	// UserIDs names an endpoint's creator by usr- id (w9/m1017).
+	UserIDs core.UserIDLookup
+}
+
+// nameCreators shows each endpoint's creator as the person's usr- id, in
+// place: an endpoint an API key made names that key's creator, and one that
+// names no person reads empty, never a client UUID.
+func (s *Service) nameCreators(ctx context.Context, views []EndpointView) error {
+	subjects := make([]string, 0, len(views))
+	for _, v := range views {
+		if v.CreatedBy != "" {
+			subjects = append(subjects, v.CreatedBy)
+		}
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	named, err := core.PersonUserIDs(ctx, s.KeyCreators, s.UserIDs, subjects)
+	if err != nil {
+		return err
+	}
+	for i := range views {
+		views[i].CreatedBy = named[views[i].CreatedBy]
+	}
+	return nil
+}
+
+// named is nameCreators for one view.
+func (s *Service) named(ctx context.Context, v EndpointView) (EndpointView, error) {
+	views := []EndpointView{v}
+	err := s.nameCreators(ctx, views)
+	return views[0], err
 }
 
 // EndpointView is the neutral shape every adapter renders. Secret is
@@ -616,7 +648,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	}
 	v := toView(e, true)
 	s.RecordAllowedWrite(ctx, "webhooks.Create", core.RelCanManage, workspaceID, core.WebhookTarget(v.ID), v.Name)
-	return v, nil // Create is admin-gated: echo the exact destination
+	return s.named(ctx, v) // Create is admin-gated: echo the exact destination
 }
 
 // actorSubject resolves the subject stored for a webhook write
@@ -766,6 +798,9 @@ func (s *Service) ListPage(ctx context.Context, ownerIDs []string, cursor string
 	for _, e := range rows {
 		out = append(out, toView(e, exact[e.TenantID]))
 	}
+	if err := s.nameCreators(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -802,7 +837,7 @@ func (s *Service) Get(ctx context.Context, ownerID, id string) (EndpointView, er
 	if err != nil {
 		return EndpointView{}, mapStoreErr(err)
 	}
-	return toView(e, s.mayManageWorkspace(ctx, e.TenantID)), nil
+	return s.named(ctx, toView(e, s.mayManageWorkspace(ctx, e.TenantID)))
 }
 
 // SetEnabled flips an endpoint on or off — also how an auto-disabled endpoint
@@ -827,7 +862,7 @@ func (s *Service) SetEnabled(ctx context.Context, ownerID, id string, enabled bo
 	// predicate sees the exact destination and the signing secret, so a
 	// disable round-trip by a delegated caller cannot disclose the durable
 	// secret the read verbs withhold.
-	return toView(e, s.mayManageWorkspace(ctx, e.TenantID)), nil
+	return s.named(ctx, toView(e, s.mayManageWorkspace(ctx, e.TenantID)))
 }
 
 // Delete removes an endpoint and (by cascade) its delivery history.
@@ -1063,7 +1098,7 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, req UpdateRequ
 	// non-repoint Update by a delegated caller cannot disclose the durable
 	// secret the read verbs withhold. A repoint already passed
 	// AuthorizeExportClass above, so its echo is unchanged.
-	return toView(e, s.mayManageWorkspace(ctx, e.TenantID)), nil
+	return s.named(ctx, toView(e, s.mayManageWorkspace(ctx, e.TenantID)))
 }
 
 // parseDestination validates a destination URL: absolute HTTPS, with a host

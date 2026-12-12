@@ -18,7 +18,6 @@ package sandbox
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -71,30 +70,7 @@ func (s *Service) createdByCaller(ctx context.Context, owner, acting string) boo
 // never listed, "local", a hashed label) is absent, so no read carries a client
 // UUID.
 func (s *Service) personIDs(ctx context.Context, subjects []string) (map[string]string, error) {
-	creators := core.KeyCreatorSubjects(ctx, s.keyCreators(), subjects)
-	people := make([]string, 0, len(subjects))
-	for _, subject := range subjects {
-		if creator, ok := creators[subject]; ok {
-			subject = creator
-		}
-		people = append(people, subject)
-	}
-	slices.Sort(people)
-	users, err := core.PublicUserIDs(ctx, s.UserIDs, slices.Compact(people))
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(subjects))
-	for _, subject := range subjects {
-		person := subject
-		if creator, ok := creators[subject]; ok {
-			person = creator
-		}
-		if id, ok := users[person]; ok {
-			out[subject] = id
-		}
-	}
-	return out, nil
+	return core.PersonUserIDs(ctx, s.keyCreators(), s.UserIDs, subjects)
 }
 
 // nameOwners shows each sandbox's owner as its person's usr- id, in place; one

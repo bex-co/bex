@@ -17,7 +17,9 @@ limitations under the License.
 package core
 
 import (
+	"cmp"
 	"context"
+	"slices"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
@@ -43,6 +45,32 @@ func PublicUserIDs(ctx context.Context, lookup UserIDLookup, subjects []string) 
 	out := make(map[string]string, len(ownIDs))
 	for subject, own := range ownIDs {
 		out[subject] = ids.UserPublicID(own)
+	}
+	return out, nil
+}
+
+// PersonUserIDs maps each stored subject that names a person to that person's
+// usr- id. A live API key's client id names the member who minted it
+// (KeyCreatorSubjects), so a row an API key made reads as its creator. A
+// subject that names no one (a key with no recorded creator or a revoked one,
+// a person never listed) is absent, so no read carries a client UUID. keys and
+// userIDs may be nil.
+func PersonUserIDs(ctx context.Context, keys KeyCreatorResolver, userIDs UserIDLookup, subjects []string) (map[string]string, error) {
+	creators := KeyCreatorSubjects(ctx, keys, subjects)
+	people := make([]string, 0, len(subjects))
+	for _, subject := range subjects {
+		people = append(people, cmp.Or(creators[subject], subject))
+	}
+	slices.Sort(people)
+	users, err := PublicUserIDs(ctx, userIDs, slices.Compact(people))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(subjects))
+	for _, subject := range subjects {
+		if id, ok := users[cmp.Or(creators[subject], subject)]; ok {
+			out[subject] = id
+		}
 	}
 	return out, nil
 }
