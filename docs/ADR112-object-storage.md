@@ -126,6 +126,7 @@ Remove the four entries from `notOfferedRefusals` and the `objectStorageNotOffer
 - **get and delete.** `HeadObject` first, and a missing key answers `404`: S3's `DeleteObject` answers 204 for a missing key, while the CLI treats 404 as "object not found".
 - **get URL.** Pin `response-content-disposition: attachment`, as [ADR095](ADR095-agent-attachments.md) D7 does for anything that is not a raster image, so a browser opening the URL does not render tenant HTML on Wasabi's origin. Do not pin `response-content-type`.
 - **Metering.** The bytes bypass bex, so egress is a shadow estimate from the size `HeadObject` returns when a GET URL is minted: exact for a complete download, an upper bound for a ranged one.
+- **Both SDKs walked on production (w22/074, 2026-12-12, pin `a4603109f310`).** The Python and TypeScript object clients (`render.experimental.storage.objects` in `render-sdk==1.14.0` and `@renderinc/sdk@1.15.0`) put, list, get and delete 0 B, 1 B and 5 MiB objects in `frankfurt` and `oregon` in `bex-canary`. The size check against `maxSizeBytes`, sha256, the stored `Content-Type` and the MD5 `ETag` all held, a key's `/` arrives as `%2F` and reads back unchanged, and a get of a deleted key is each SDK's `ClientError` 404. `SDK_COMPAT_SUITE=objects bash scripts/render-sdk-compat.sh` reruns it ([checklist § Render SDK (object storage)](cli-compatibility-checklist.md#render-sdk-object-storage)).
 
 ### D3 — The S3-compatible API: SigV4 verified by bex, the bytes streamed through `bex-s3`, and `bex s3` as the command
 
@@ -415,7 +416,7 @@ The split filed by `/pmx adr 112`: three milestones, in this order. m498 (the S3
 ## Not verified
 
 - **Render:** the EA region set, price, quotas, presign lifetime, the list default and cap, key rules, delete-missing status, overwrite semantics, whether roles or fine-grained keys treat object operations as a permission of their own, and whether buckets will ever be added. The evidence is the pinned CLI and SDK source and a few feedback-board posts.
-- **The SDKs:** whether they can be pointed at a non-Render base URL (D11).
+- **The SDKs:** whether they can be pointed at a non-Render base URL (D11). _Settled 2026-12-12 (w22/074):_ both take one (`base_url` / `baseUrl`), and their object clients walked bex's Contract A on production (D2).
 - **S3 clients (this amendment).** The probes the amendment listed were answered on production by the walks of 2026-11-19: w21/m498 t019 (the S3 core), w21/m499 t004 and t009 (the contract suite and `bex s3`) and w21/m500 t001 (the full walk), in the blocks "bex, settled 2026-11-19 …" below. What is still open:
   - AWS's streaming-payload and SigV4 canonicalization rules (encoded paths, `+`, doubled slashes, header folding) were not read page for page on 2026-11-19; D11's known-answer tests are the check.
   - **A key whose creator lost the role, live.** Not observable on production: the QA user is the only human in every workspace, and the last admin cannot be demoted (`members/service.go`, `ErrorLastAdmin`). `TestSDKAKeyWhoseCreatorWasRemovedIsRefusedEverywhere` and the demotion cases of the key tests cover it.

@@ -218,12 +218,17 @@ jobs:
       # field value, pages a list to its end, and exits non-zero on a failure.
       # w22/m987: the corpus check fails on a failure models_known.txt does
       # not list and on a listed one no response reproduces.
-      - name: Render SDK hosting leg and models check self-test
+      # w22/074: both SDKs' objects walks pass a fake of Contract A, and fail a
+      # corrupted download, a wrong listing and a delete that keeps the object.
+      - name: Render SDK hosting leg, objects walks and models check self-test
         run: |
           version="$(sed -nE 's/^python_sdk_version=([0-9][0-9.]*)$/\1/p' scripts/render-sdk-compat.sh)"
+          ts_version="$(sed -nE 's/^typescript_sdk_version=([0-9][0-9.]*)$/\1/p' scripts/render-sdk-compat.sh)"
           python3 -m venv "$RUNNER_TEMP/render-sdk"
           "$RUNNER_TEMP/render-sdk/bin/pip" install --quiet --disable-pip-version-check "render-sdk==$version"
-          "$RUNNER_TEMP/render-sdk/bin/python" -B -m unittest discover -s scripts/render-sdk-compat -p 'test_*.py' -v
+          mkdir -p "$RUNNER_TEMP/render-sdk-ts"
+          (cd "$RUNNER_TEMP/render-sdk-ts" && npm init -y >/dev/null && npm install --silent --no-audit --no-fund "@renderinc/sdk@$ts_version")
+          SDK_COMPAT_TS_DIR="$RUNNER_TEMP/render-sdk-ts" "$RUNNER_TEMP/render-sdk/bin/python" -B -m unittest discover -s scripts/render-sdk-compat -p 'test_*.py' -v
       - name: CSI reviewed pin and scoped rollout guards
         run: |
           bash scripts/install-hcloud-csi.test.sh

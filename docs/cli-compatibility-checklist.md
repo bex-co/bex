@@ -462,7 +462,7 @@ The interactive-only Key Value client has a separate, opt-in full-edge verifier:
 
 - [x] **`docs`** — unmodified `render docs` opens `render.com/docs` (client-side; no bex call). The `bex` launcher overrides this command to open the public Bex docs site, `https://bex.co/docs` (`lego/cli/internal/branding.DocsURL`); that is a launcher branding overlay, not a change to the unmodified-CLI grade above.
 - [x] **`completion [bash|zsh|fish|powershell]`** — **w2/m79 / v2.24.0:** generates shell autocompletion scripts client-side (no bex call); help + local smoke on the unmodified pin
-- [~] **`ea`** — early-access surfaces: `ea blueprints` (v2.35.0) and `ea objects` (served since w21/m415, [ADR112](ADR112-object-storage.md), walked on production 2026-11-15, w21/m415 t010, and with the released `bex` v0.7.0 on 2026-11-16, w32/029). Sandboxes and sandbox groups left `ea` for the root at v2.32.0 with no alias (see the Core `sandboxes` row); `bex ea sandboxes …` now exits 1 with `unknown command "sandboxes" for "bex ea"`. Re-diff the `ea` `Use:` names on every pin bump.
+- [~] **`ea`** — early-access surfaces: `ea blueprints` (v2.35.0) and `ea objects` (served since w21/m415, [ADR112](ADR112-object-storage.md), walked on production 2026-11-15, w21/m415 t010, and with the released `bex` v0.7.0 on 2026-11-16, w32/029; both SDKs' object clients walked it on 2026-12-12, w22/074, [§ Render SDK (object storage)](#render-sdk-object-storage)). Sandboxes and sandbox groups left `ea` for the root at v2.32.0 with no alias (see the Core `sandboxes` row); `bex ea sandboxes …` now exits 1 with `unknown command "sandboxes" for "bex ea"`. Re-diff the `ea` `Use:` names on every pin bump.
   - [x] `ea blueprints create` — Render's `CreateBlueprintRequest`; plans the first sync without applying it. The CLI always sends `existingResources`, `create_new` by default. Served since w2/m256 and w2/m261 ([ADR049 § Blueprint onboarding](ADR049-render-yaml-parity.md#blueprint-onboarding-plan-then-approve-w2m256-2026-11-03)). Walked on production on 2026-11-08 (w2/m256 t007): `--existing-resources adopt` planned without applying.
   - [x] `ea blueprints plan <blueprintId>` — `POST /v1/blueprints/{id}/syncs`: 201 with the planned sync, or 200 `no_changes`. Served since w2/m256; walked on production on 2026-11-08 (t007): `no_changes` after the approval.
   - [x] `ea blueprints approve <blueprintId> [--manual-env-vars-file]` — `POST /v1/blueprints/{id}/approve` with `manualEnvVars` from `~/.bex/state/manual-env-vars/<id>.json` by default. Served since w2/m256; walked on production on 2026-11-08 (t007): the planned sync reached `success` and created the service.
@@ -660,3 +660,23 @@ The counts are the production run's unless a row says dev-10.
 | `metrics.list_application_filter_values` | [x] | 3 calls |
 | `metrics.list_http_filter_values` | [x] | 3 calls |
 | `metrics.list_path_filter_values` | [x] | 3 calls |
+
+## Render SDK (object storage)
+
+Both SDKs carry an experimental object storage client over Contract A's four routes ([ADR112](ADR112-object-storage.md) D2), and each SDK's README documents it: Python's `render.experimental.storage.objects` (`render.experimental.object` in `render-sdk==1.14.0`) and TypeScript's `render.experimental.storage.objects` (`dist/experimental/object` in `@renderinc/sdk@1.15.0`). `SDK_COMPAT_SUITE=objects bash scripts/render-sdk-compat.sh` runs the objects walk of both SDKs alone (`scripts/render-sdk-compat/objects.py` and `objects.mjs`); the default, `sandboxes,objects`, runs it after the sandbox walk.
+
+- **What it does:** in `frankfurt` and in `oregon` it puts a 0 B, a 1 B and a 5 MiB object under `sdk-compat/<py|ts>-<run>/`, the 5 MiB one as a stream with its size, the README's second form. It lists them two to a page, gets each back comparing sha256, size and content type, checks that the `ETag` is the MD5 of the bytes, deletes them, and gets a deleted key. Whatever failed, it then deletes every key it put and lists the region to check that none is left.
+- **Its own test:** `scripts/render-sdk-compat/test_objects.py` runs both walks in the scripts workflow against a fake of Contract A. A corrupted download, a listing with a wrong size and a delete that keeps the object each fail the steps that see them.
+
+**Production walk (w22/074, 2026-12-12 07:23:50–07:24:41 UTC, and 07:27:53–07:28:43 UTC with the harness as shipped, verified):**
+
+- **Setup:** `SDK_COMPAT_SUITE=objects bash scripts/render-sdk-compat.sh` against `https://api.bex.co` at production pin `a4603109f310` (the running `bex-api` image is the one pin commit `18ca8b568c` writes), in `bex-canary` (`tea-daif693dqjvc73e7as3g`). Each run's temporary API key was minted through the QA user's session (`scripts/qa-mcp.py mint-key`) and revoked afterwards (it answers 401), and its Kratos session was logged out.
+- **Result:** in each run Python passed **24 of 24** steps and TypeScript **24 of 24**, exit 0. Each region's last list read 0 objects, so the workspace holds no object either run created.
+
+| SDK method (Python / TypeScript) | Grade | Notes |
+| --- | --- | --- |
+| `put` | [x] | 0 B, 1 B and 5 MiB (bytes / a `Buffer`, and the 5 MiB one as a `BytesIO` / a `Readable` with its `size`) in both regions. The minted URL's `maxSizeBytes` equals the size, so neither SDK refuses it, and the `ETag` it reads back is the MD5 of the bytes. Both SDKs send a key's `/` as `%2F`, and the key lists and reads back with its slashes |
+| `list` | [x] | `limit` 2, following `nextCursor` to the last page: the run's three keys with their `sizeBytes`, on 2 pages |
+| `get` | [x] | sha256 and size match for all three sizes, and the `Content-Type` the put sent (`text/plain`, `application/octet-stream`) comes back |
+| `delete` | [x] | each key, then each region's list holds none of the run's |
+| `get` of a deleted key | [x] | 404: Python raises `ClientError` with `status_code` 404 ("object not found", id `not_found`), TypeScript `ClientError` with `statusCode` 404 |

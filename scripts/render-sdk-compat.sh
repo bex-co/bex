@@ -14,6 +14,8 @@ set -euo pipefail
 #                         (with SDK_COMPAT_HOSTING=1, the workspace to read)
 # Optional:
 #   SDK_COMPAT_ONLY=python|typescript   run one SDK
+#   SDK_COMPAT_SUITE=sandboxes,objects  the walks to run, comma-separated
+#                                       (default both)
 #   SDK_COMPAT_PYTHON                   the interpreter for the Python SDK, 3.11
 #                                       or newer as render-sdk requires
 #                                       (default python3)
@@ -49,6 +51,12 @@ set -euo pipefail
 # one stays in the fixture workspace and every run reuses it; use a disposable
 # workspace for RENDER_WORKSPACE_ID. The Python leg then pages the workspace's
 # audit log over the run, which the TypeScript SDK has no call for.
+#
+# The objects walk (w22/074, render-sdk-compat/objects.py and objects.mjs) puts,
+# lists, gets and deletes a 0 B, a 1 B and a 5 MiB object in frankfurt and
+# oregon through each SDK's experimental object storage client, comparing
+# sha256, then gets a deleted key. It deletes every key it put and checks that
+# none is left.
 
 cd "$(dirname "$0")/.."
 : "${BEX_API_URL:?set BEX_API_URL to the bex-api origin}"
@@ -60,6 +68,15 @@ export BEX_API_URL="${BEX_API_URL%/}"
 python_sdk_version=1.14.0
 typescript_sdk_version=1.15.0
 only="${SDK_COMPAT_ONLY:-}"
+suites=",${SDK_COMPAT_SUITE:-sandboxes,objects},"
+for suite in ${suites//,/ }; do
+  case "$suite" in sandboxes | objects) ;; *)
+    echo "SDK_COMPAT_SUITE lists sandboxes and objects, comma-separated; got $suite" >&2
+    exit 2
+    ;;
+  esac
+done
+has_suite() { [[ "$suites" == *",$1,"* ]]; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 status=0
@@ -75,15 +92,27 @@ if [ -z "$only" ] || [ "$only" = python ]; then
   fi
   "$python" -m venv "$work/venv"
   "$work/venv/bin/pip" install --quiet --disable-pip-version-check "render-sdk==$python_sdk_version"
-  scenario=scenario.py
-  [ -z "$hosting" ] || scenario=hosting.py
-  "$work/venv/bin/python" -I "scripts/render-sdk-compat/$scenario" || status=$((status + $?))
+  if [ -n "$hosting" ]; then
+    "$work/venv/bin/python" -I scripts/render-sdk-compat/hosting.py || status=$((status + $?))
+  else
+    if has_suite sandboxes; then
+      "$work/venv/bin/python" -I scripts/render-sdk-compat/scenario.py || status=$((status + $?))
+    fi
+    if has_suite objects; then
+      "$work/venv/bin/python" -I scripts/render-sdk-compat/objects.py || status=$((status + $?))
+    fi
+  fi
 fi
 if [ -z "$only" ] || [ "$only" = typescript ]; then
   echo "==> Render TypeScript SDK @renderinc/sdk@$typescript_sdk_version"
   mkdir -p "$work/ts"
-  cp scripts/render-sdk-compat/scenario.mjs "$work/ts/"
+  cp scripts/render-sdk-compat/scenario.mjs scripts/render-sdk-compat/objects.mjs "$work/ts/"
   (cd "$work/ts" && npm init -y >/dev/null && npm install --silent --no-audit --no-fund "@renderinc/sdk@$typescript_sdk_version" >/dev/null)
-  (cd "$work/ts" && node scenario.mjs) || status=$((status + $?))
+  if has_suite sandboxes; then
+    (cd "$work/ts" && node scenario.mjs) || status=$((status + $?))
+  fi
+  if has_suite objects; then
+    (cd "$work/ts" && node objects.mjs) || status=$((status + $?))
+  fi
 fi
 exit "$status"
