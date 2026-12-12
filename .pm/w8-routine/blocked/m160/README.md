@@ -1,6 +1,6 @@
 # w8-routine · m160 — A cancel that races the traffic switch: the canceled release never serves, or the deploy is live
 
-**Worker:** worker8 **Goal:** a cancel has Render's two outcomes and no third: accepted, the canceled release never answers a request and the live instance is not replaced; too late, the deploy is live and the cancel answers 409 `already live`. **Status:** in progress
+**Worker:** worker8 **Goal:** a cancel has Render's two outcomes and no third: accepted, the canceled release never answers a request and the live instance is not replaced; too late, the deploy is live and the cancel answers 409 `already live`. **Status:** blocked on t003 (t001, t002, t004 and t005 done)
 
 ## Tasks (in order)
 
@@ -181,3 +181,11 @@ A prebuilt-image service, not a build: a free web service, `docker.io/traefik/wh
 ## 2026-12-11 — w7/m1026 verification
 
 Both Docker VM inotify limits read 1048576. All three local CAPD nodes and Machines are Ready and dev-7 passed its verification inventory. Resume the outstanding work on the local cluster in this workstream’s own environment.
+
+## 2026-12-11 — dev-8 needs a real traffic switch for t003
+
+`routesEarly` still covers port changes and held web images only. For an ordinary Node deploy, `reportRolloutProgress` can write the active revision after traffic moves. `CancelUnservedRelease` reads that revision under the optimistic lock. The focused deploy, store and operator tests passed for an already serving release, retry, the annotation predicate and a held image. None observes the Deployment controller switching traffic.
+
+The Docker Desktop check for dev-7 ran on a different host. On the Linux host for dev-8 the inotify limits are 128 instances and 65,536 watches. `scripts/mock-cluster.sh` requires at least 512 instances for eight containers and stops before provisioning. Neither CAPD worker has joined and the dev-8 endpoints are down. The host administrator can run `sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576` or provide a working isolated dev-8 cluster, then run `/unblock w8-routine` after verifying the workers and dev-8.
+
+Time a fast Node release against the status write before picking the switch logic. Finish t006 with that race and replay t007 on production, including the image-service control.
