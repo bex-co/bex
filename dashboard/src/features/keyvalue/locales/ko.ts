@@ -366,10 +366,6 @@ const koKeyValue: Record<string, TranslationEntry> = {
     message: "외부 호스트",
     description: "Key Value detail metadata row label (SNI hostname)",
   },
-  "keyvalue.metaRegion": {
-    message: "리전",
-    description: "Key Value detail metadata row label (platform placement)",
-  },
   "keyvalue.metaCreated": {
     message: "생성",
     description: "Key Value detail metadata row label (relative age)",

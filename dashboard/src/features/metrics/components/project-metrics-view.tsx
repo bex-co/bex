@@ -97,18 +97,6 @@ const REFUSAL_KEYS: Record<
   ProjectMetricsRefusal,
   { title: MessageKey; body: MessageKey }
 > = {
-  regions_unavailable: {
-    title: "metrics.projectUnavailableTitle",
-    body: "metrics.projectRegionsUnavailableBody",
-  },
-  multiple_regions: {
-    title: "metrics.projectUnavailableTitle",
-    body: "metrics.projectMultipleRegionsBody",
-  },
-  unsupported_region: {
-    title: "metrics.projectRegionUnavailableTitle",
-    body: "metrics.projectUnsupportedRegionBody",
-  },
   too_many_resources: {
     title: "metrics.projectUnavailableTitle",
     body: "metrics.projectTooManyResourcesBody",
@@ -117,36 +105,28 @@ const REFUSAL_KEYS: Record<
 
 export interface ProjectMetricsViewProps {
   scope: ProjectMetricsScope;
-  /** The view's Region picker (w8/427), at the toolbar's end as on Render;
-   *  null for a project in one region. */
-  regionPicker?: ReactNode;
-  /** The project's regions could not be read, so a read over several is
-   *  refused for it (Render's `regions_unavailable`). */
-  regionsFailed?: boolean;
 }
 
 /**
  * A project's Service Metrics page (w3/m508, w2/m853, w2/m854), drawn as
  * Render's (project-observability.md § Service Metrics, once the gate left):
- * a toolbar of the time range, Environment (with two environments or more),
- * Resource type and Region, then Application Metrics (Memory, CPU, Disk
- * Usage, with its Aggregation), Network Metrics (Total Requests with its
- * Group by, Response Times at p90, Outbound Bandwidth), Postgres Metrics
- * (Active Connections, Memory, CPU, Disk Usage) and Key Value Metrics (Active
+ * a toolbar of the time range, Environment (with two environments or more)
+ * and Resource type, then Application Metrics (Memory, CPU, Disk Usage, with
+ * its Aggregation), Network Metrics (Total Requests with its Group by,
+ * Response Times at p90, Outbound Bandwidth), Postgres Metrics (Active
+ * Connections, Memory, CPU, Disk Usage) and Key Value Metrics (Active
  * Connections, Memory, CPU). A section shows when the project has a resource
- * of its kind in the region and the Resource type control keeps one of its
- * types. Every chart is one GraphQL `metrics(query:)` as Render's page sends
- * it; its series are named as Render's page names them.
+ * of its kind and the Resource type control keeps one of its types. Every
+ * chart is one GraphQL `metrics(query:)` as Render's page sends it; its
+ * series are named as Render's page names them. There is no Region control:
+ * every resource runs in bex's one data center (ADR128 D5), so the page
+ * charts the whole project.
  *
  * The toolbar's choices are the page's own, as Render's are: they open on
  * the view's stored ones, Reset filters returns them to the defaults, and
  * nothing is written to the URL.
  */
-export function ProjectMetricsView({
-  scope,
-  regionPicker,
-  regionsFailed = false,
-}: ProjectMetricsViewProps) {
+export function ProjectMetricsView({ scope }: ProjectMetricsViewProps) {
   const { t } = useTranslations();
   const [choices, setChoices] = useState<ProjectMetricsChoices>(() =>
     viewChoices(scope.filterDocument),
@@ -188,13 +168,12 @@ export function ProjectMetricsView({
 
   const shown = project.failed
     ? UNKNOWN_PROJECT_SECTIONS
-    : projectMetricsSections(project.resources, scope.region);
+    : projectMetricsSections(project.resources);
   const sectionTypes = PROJECT_METRICS_SECTIONS.map((section) =>
     sectionResourceTypes(section, shown, choices.resourceTypes),
   );
   const read = (resourceTypes: readonly ProjectResourceType[]) => ({
     project: scope.project,
-    region: scope.region,
     environmentId,
     resourceTypes,
     filterDocument,
@@ -312,8 +291,6 @@ export function ProjectMetricsView({
   const drawn = visible.flatMap((section) => charts[section]);
   const refusal = projectMetricsRefusal(
     drawn.flatMap((result) => graphQLErrorCodes(result.error)),
-    scope.region,
-    regionsFailed,
   );
   // Every drawn chart answered, none failed, and none has a point: Render's
   // No metrics yet. A chart its plan does not read counts as answered.
@@ -332,7 +309,7 @@ export function ProjectMetricsView({
   // While the window's tick reads the same choices again, the page keeps the
   // state it last settled on rather than flashing the charts' loading frames
   // over it.
-  const selection = JSON.stringify([choices, environmentId, scope.region]);
+  const selection = JSON.stringify([choices, environmentId]);
   const [held, setHeld] = useState<{
     selection: string;
     state: typeof fresh;
@@ -437,8 +414,8 @@ export function ProjectMetricsView({
     </Button>
   );
 
-  // A project with nothing to chart in the region draws no toolbar, as
-  // Render's page draws none.
+  // A project with nothing to chart draws no toolbar, as Render's page draws
+  // none.
   if (!project.loading && shown.length === 0) {
     return (
       <EmptyState
@@ -522,7 +499,6 @@ export function ProjectMetricsView({
           value={choices.resourceTypes}
           onChange={(resourceTypes) => choose({ resourceTypes })}
         />
-        {regionPicker ? <div className="ml-auto">{regionPicker}</div> : null}
       </div>
       {body}
     </div>

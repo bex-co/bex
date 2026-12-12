@@ -86,10 +86,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "来源",
     description: "Table column header for Git repo/branch or Docker image",
   },
-  "buildSources.colRegion": {
-    message: "区域",
-    description: "Table column header for Build Source region",
-  },
   "buildSources.colLinkedServices": {
     message: "已关联服务",
     description: "Table column header for linked service count",
@@ -237,18 +233,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
   "buildSources.fieldBranchDescription": {
     message: "用于构建的 Git 分支，默认使用仓库的默认分支。",
     description: "Help text for Git branch input",
-  },
-  "buildSources.fieldRegion": {
-    message: "区域",
-    description: "Create form label for Git build source region",
-  },
-  "buildSources.fieldRegionDescription": {
-    message: "Git 构建源的区域必须与其关联的服务一致。",
-    description: "Help text for Git build source region selector",
-  },
-  "buildSources.fieldRegionDefault": {
-    message: "默认工作区区域",
-    description: "Option leaving the build source region unset to use the platform default",
   },
   "buildSources.fieldGitRegistryDescription": {
     message: "可选：用于在 Docker 构建期间拉取私有基础镜像的凭据。",
@@ -494,10 +478,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkDialogServicePlaceholder": {
     message: "选择一个服务…",
     description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogRegionMismatch": {
-    message: "区域不匹配：此 Git 构建源位于 {sourceRegion}，而所选服务位于 {serviceRegion}。",
-    description: "Inline error when linking a Git build source to a service in another region",
   },
   "buildSources.linkDialogStartCommandHint": {
     message: "原生运行时构建源必填，用于指定服务的启动命令。",
@@ -798,10 +778,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
   "buildSources.ineligibleNotInProject": {
     message: "不在任何项目中",
     description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
-  },
-  "buildSources.ineligibleDifferentRegion": {
-    message: "位于不同区域",
-    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "使用的运行时与此构建源不同",

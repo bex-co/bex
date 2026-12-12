@@ -1,21 +1,21 @@
 # w10 · m1021 — The dashboard shows bex's one data center, Falkenstein, Germany, where it showed a region, and Blueprints say their regions map to it
 
-**Worker:** worker10 **Goal:** a customer reading the dashboard, the CLI's help or an MCP tool learns the truth: bex runs every resource in one data center, in Falkenstein, Germany, and a Render region is accepted only for compatibility. **Status:** todo
+**Worker:** worker10 **Goal:** a customer reading the dashboard, the CLI's help or an MCP tool learns the truth: bex runs every resource in one data center, in Falkenstein, Germany, and a Render region is accepted only for compatibility. **Status:** todo (t001–t006 and t008–t010 done; t007's production walk and t011 wait for production to run this milestone)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Dashboard queries read each resource's data center | 45m | w10/m1020 t002 |
-| [t002](t002.md) | Where the dashboard showed a region, it shows "Data center: Falkenstein, Germany" | 1h30m | t001 |
-| [t003](t003.md) | Create pages choose no region and state the data center | 1h | t001, w10/m1020 t006 |
-| [t004](t004.md) | Logs and metrics have no Region picker | 45m | w10/m1020 t005 |
-| [t005](t005.md) | Blueprint import and sync plans say the file's regions run in Falkenstein, Germany | 45m | w10/m1020 t002 |
-| [t006](t006.md) | The CLI's `--region` help and MCP's create tools say regions map to Falkenstein, Germany; draft the public docs page | 1h | w10/m1020 t001 |
+| [t001](done/t001.md) | Dashboard queries read each resource's data center — **DONE** | 45m | w10/m1020 t002 |
+| [t002](done/t002.md) | Where the dashboard showed a region, it shows "Data center: Falkenstein, Germany" — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Create pages choose no region and state the data center — **DONE** | 1h | t001, w10/m1020 t006 |
+| [t004](done/t004.md) | Logs and metrics have no Region picker — **DONE** | 45m | w10/m1020 t005 |
+| [t005](done/t005.md) | Blueprint import and sync plans say the file's regions run in Falkenstein, Germany — **DONE** | 45m | w10/m1020 t002 |
+| [t006](done/t006.md) | The CLI's `--region` help and MCP's create tools say regions map to Falkenstein, Germany; draft the public docs page — **DONE** | 1h | w10/m1020 t001 |
 | [t007](t007.md) | Eight locales, then a walk on production | 1h | t002, t003, t004, t005, t006 |
-| [t008](t008.md) | Render parity | 30m | t007 |
-| [t009](t009.md) | Simplify | 20m | t008 |
-| [t010](t010.md) | Test coverage | 45m | t008, t009 |
+| [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
+| [t009](done/t009.md) | Simplify — **DONE** | 20m | t008 |
+| [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008, t009 |
 | [t011](t011.md) | Closeout | 15m | t010 |
 
 ## Definition of done
@@ -34,3 +34,16 @@
 - **Expected outcome:** the dashboard stops saying "Oregon, USA" for resources in Germany; customers and agents see one data center and are told how Render regions map to it.
 - **Why now:** the dashboard currently names a US place for most resources (the default region is `oregon`), which misstates where customer data lives. It follows w10/m1020, which supplies the data center and removes the region splits the pickers existed for.
 - **Render parity:** included (t008): the dashboard, CLI help and MCP descriptions change.
+
+## Implementation record (2026-12-11, `/loopx w10`)
+
+- **t001:** the dashboard's documents select `dataCenter { id name }` on the service list and detail, the Postgres and Key Value lists and details, Build Sources, the linkable services, sandbox groups and sandboxes, and a new `DefaultDataCenter` query (`common/api/data-centers.graphql`). bex-api adds `Query.defaultDataCenter` (the data center `DefaultRegion` maps to, for the create pages) and `Sandbox.dataCenter`, both bex extensions on GraphQL only.
+- **t002:** `common/lib/data-center.ts` (`dataCenterLabel`: the catalog id `fsn1` in the dashboard's language, an unknown id as the API's name) replaces `regionLabel`, which is deleted with the `common.region*` strings. "Data center" replaces Region on a service's Settings → General card (every service type, static sites included), the Postgres and Key Value info cards, the project, environment and Blueprint resource tables (column and sort), the Build Source header, list, project section, settings and services tab, and the sandbox group settings, list and drawer.
+- **t003:** the service, Postgres, Key Value and Build Source create pages show `CreateDataCenterField` (and the loading frames reserve it); the Build Source Region picker, the service page's Build Source region-match notice and the link list's different-region ineligibility are gone, and no create sends a region.
+- **t004:** the project and environment log and metric views have no Region picker and send no region; `ProjectRegions`, `use-project-regions` and `use-project-view-region` are deleted, and the log page tells a project with no resources from the project's own resource ids. Saved views never stored a region.
+- **t005:** GraphQL's `BlueprintValidationPlan`, `BlueprintPlannedSync` and `BlueprintSyncDetail` answer `regions: [BlueprintRegion { region dataCenter }]` (REST and MCP unchanged); a planned sync stores them (migration `0407_blueprint_sync_plan_regions`). The new-Blueprint review and the sync page while a plan waits say once, per data center, "`region: oregon` and `virginia` in this file run in bex's data center in Falkenstein, Germany."
+- **t006:** the CLI's `--region` help on `services create`, `postgres create` and `keyvalues create`, and the MCP create tools' `region` descriptions (`create_web_service`, `create_cron_job`, `create_postgres`, `create_key_value`), say "Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany." The public Data centers page and the pricing line are drafted in [ADR128 § Appendix](../../../docs/ADR128-regions-and-data-centers.md#appendix--public-docs-drafts-w10m1021-t006); their push to `eden-cms-v2` is [w10/065](../blocked/065.md) (blocked).
+- **t007 (part):** every new string is in all eight locales. The production walk waits for the pin.
+- **t008:** ADR128 D7 records what the dashboard, CLI and MCP say; ADR018 § Services & lifecycle has the "Region display and pickers (dashboard)" row with the user's decision; ADR010's project-view sections and the `regions` row of `docs/render-artifacts/docs-pages.md` name w10/m1021. Drift left for its own item: w10/064 (the Connect menus' and admin-app dialog's region wording; `services.regionHint`, its fourth string, is gone with the Region row).
+- **t009:** `/simplify` (reuse, quality and efficiency reviews). Applied: the create pages' loaders warm `DefaultDataCenter` from the cache (`prefetchCreatePage`'s `dataCenter`), so the row does not draw a skeleton after the page opens; GraphQL `projectRegions` and `savedsearch.Regions`, which only the Region picker read, are removed (with their registry entries, golden and tests); `region` is no longer selected where nothing reads it (the Postgres, Key Value, service and sandbox group lists and details; the service detail keeps it for w1/m699's External URL warning); `projectResourceCount` replaces three copies of the project resource count; the regions note returns early and groups without copying; the Go region list sorts and compacts; redundant guards, a no-op wrapper, call-site comments, the orphaned `buildSources.linkDialogRegionMismatch` and stale descriptions are gone. Not applied: building the MCP `region` description from the catalog (struct tags are static; `TestMCPCreateToolsRegionNamesTheDataCenter` fails if it drifts from `datacenters.Default().Name`), a shared `DataCenter` GraphQL fragment for a two-field selection, a list-to-nodes helper for two call sites, and typing `BuildSourceView.dataCenter` non-null (the guards are harmless).
+- **t010:** tests that fail without the change (each mutation-checked): `data-center.test.ts` (the localized `fsn1`, an unknown id shows the API's name); the info cards, the project resource table and the Postgres create page with an unknown-id fixture; each create page shows the Data center row from `DefaultDataCenter` and no Region control (`new.database`, `keyvalue.new`, `services.new`, `create-build-source-page`); `buildCreateBuildSourceParams` and `buildCreateServiceInput` send no `region`; no Build Source region-match notice and no different-region ineligibility; the static site's Settings row; `create-page-prefetch.test.ts` (the data center warmed from the cache); `project-views-one-data-center.test.tsx` (a project with an `oregon` service and a `frankfurt` Postgres: no Region picker, no `region` on logs, label values, metrics or the tail, both resources shown); the Blueprint review summary and sync page show the regions line once or not at all; backend `TestDefaultDataCenterIsWhereARegionlessCreateRuns`, `TestSandboxServesItsDataCenter`, the Blueprint regions tests (GraphQL on every plan surface, REST without `regions`, the stored sync's regions), `TestMCPCreateToolsRegionNamesTheDataCenter`, `TestCLIRegionHelpNamesTheDataCenter`; CLI `TestRegionHelpNamesTheDataCenter`.

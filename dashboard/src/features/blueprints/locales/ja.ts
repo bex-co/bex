@@ -403,6 +403,12 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section note for a repo whose pushes can't reach bex (the preview's autoSync is false): the Blueprint is created without auto-sync",
   },
+  "blueprints.regionsDataCenter_other": {
+    message:
+      "このファイルで {regions} を指定したリソースは、{dataCenter}にある bex のデータセンターで動作します。",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128)",
+  },
   "blueprints.previewAutoSyncNote": {
     message:
       "このブランチ上の Blueprint ファイルへの今後の更新は、すべて自動的に同期されます。作成後に、自動同期を一時停止できます。",

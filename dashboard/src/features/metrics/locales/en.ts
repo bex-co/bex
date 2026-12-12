@@ -1311,30 +1311,7 @@ const enMetrics: Record<string, TranslationEntry> = {
   "metrics.projectUnavailableTitle": {
     message: "Metrics aren't available for this project",
     description:
-      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
-  },
-  "metrics.projectRegionUnavailableTitle": {
-    message: "Metrics aren't available for this region",
-    description:
-      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
-  },
-  "metrics.projectRegionsUnavailableBody": {
-    message:
-      "This project's resources span more than one region, and its regions couldn't be loaded. Reload the page to try again.",
-    description:
-      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
-  },
-  "metrics.projectMultipleRegionsBody": {
-    message:
-      "This project's resources are hosted separately from each other, and metrics can only be charted for resources hosted together. Combining them isn't supported yet.",
-    description:
-      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
-  },
-  "metrics.projectUnsupportedRegionBody": {
-    message:
-      "Some of this region's resources are hosted separately from the rest, and metrics can only be charted for resources hosted together. Combining them isn't supported yet.",
-    description:
-      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+      "Title when a project's metrics are refused for too many resources (Render's words, w2/m854)",
   },
   "metrics.projectTooManyResourcesBody": {
     message:

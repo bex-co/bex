@@ -41,6 +41,10 @@ import type { RegistryCredentialView } from "@/features/registry-credentials/typ
 import type { UseCreateServiceResult } from "@/features/services/hooks/use-create-service";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { BranchCheck } from "@/features/git/lib/branch-lookup";
+import {
+  answerDefaultDataCenter,
+  expectDataCenterRowAndNoRegion,
+} from "@/test/mocks/data-center";
 
 // The form tells Apollo's cache about its create (useFirstProject); its reads
 // are mocked below.
@@ -161,6 +165,7 @@ const buildSourcesState: {
     source: string;
     kind: "git" | "image";
     branch?: string | null;
+    /** The git source's Render region, which an option once carried. */
     region?: string | null;
     nativeRuntime: "node" | null;
   }>;
@@ -2590,6 +2595,8 @@ describe("NewServicePage Build Source tab (w2/m612 t003)", () => {
         source: "https://github.com/acme/mono",
         kind: "git",
         branch: "main",
+        // Its Render region, which the page neither shows nor sends: the
+        // service runs in bex's one data center (w10/m1021).
         region: "oregon",
         nativeRuntime: "node",
       },
@@ -2626,37 +2633,52 @@ describe("NewServicePage Build Source tab (w2/m612 t003)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("adapts fields for a native git Build Source and submits buildSourceId + region + startCommand", async () => {
-    create.mockResolvedValue({ id: "srv-bds-1", deployId: "dep-bds-1" });
-    const user = userEvent.setup();
-    renderPage("/?type=web_service");
+  // w10/m1021: a service links a Build Source whatever region each names
+  // (ADR128 D5), so the page has no region-match notice, states the data
+  // center the service will run in, and the create names no region.
+  it("adapts fields for a native git Build Source and submits buildSourceId + startCommand, and no region", async () => {
+    const forget = answerDefaultDataCenter(client);
+    try {
+      create.mockResolvedValue({ id: "srv-bds-1", deployId: "dep-bds-1" });
+      const user = userEvent.setup();
+      renderPage("/?type=web_service");
 
-    await user.click(await screen.findByRole("tab", { name: "Build source" }));
-    await user.click(screen.getByRole("combobox", { name: "Build source" }));
-    await user.click(await screen.findByRole("option", { name: /Mono Node/ }));
+      await user.click(
+        await screen.findByRole("tab", { name: "Build source" }),
+      );
+      await user.click(screen.getByRole("combobox", { name: "Build source" }));
+      await user.click(
+        await screen.findByRole("option", { name: /Mono Node/ }),
+      );
 
-    // Source-owned fields are hidden; region notice + Start Command are shown.
-    expect(screen.queryByLabelText("Runtime")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/^Branch/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Build Command")).not.toBeInTheDocument();
-    expect(screen.getByTestId("build-source-region-notice")).toHaveTextContent(
-      "oregon",
-    );
-    const startInput = screen.getByLabelText("Start Command");
-    expect(startInput).toHaveValue("npm start");
+      // Source-owned fields are hidden; Start Command is shown, and no
+      // region notice.
+      expect(screen.queryByLabelText("Runtime")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Branch/)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Build Command")).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("build-source-region-notice"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/oregon/i)).not.toBeInTheDocument();
+      await expectDataCenterRowAndNoRegion();
+      const startInput = screen.getByLabelText("Start Command");
+      expect(startInput).toHaveValue("npm start");
 
-    await user.click(screen.getByRole("button", { name: /^Deploy / }));
-    await waitFor(() =>
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          buildSourceId: "bds-native",
-          region: "oregon",
-          startCommand: "npm start",
-          runtime: undefined,
-        }),
-      ),
-    );
-    expect(create.mock.calls[0]?.[0]?.repo).toBeUndefined();
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            buildSourceId: "bds-native",
+            startCommand: "npm start",
+            runtime: undefined,
+          }),
+        ),
+      );
+      expect(create.mock.calls[0]?.[0]?.repo).toBeUndefined();
+      expect(create.mock.calls[0]?.[0]).not.toHaveProperty("region");
+    } finally {
+      forget();
+    }
   });
 
   it("hides Start Command and submits optional dockerCommand for an image Build Source", async () => {
@@ -2688,10 +2710,10 @@ describe("NewServicePage Build Source tab (w2/m612 t003)", () => {
           buildSourceId: "bds-image",
           dockerCommand: "nginx -g 'daemon off;'",
           startCommand: undefined,
-          region: undefined,
         }),
       ),
     );
+    expect(create.mock.calls[0]?.[0]).not.toHaveProperty("region");
   });
 });
 

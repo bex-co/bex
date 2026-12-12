@@ -31,7 +31,11 @@ query Services($ownerId: String) {
     createdAt
     updatedAt
     runtime
-    region
+    # Where it runs (ADR128); the dashboard shows it in place of the region (w10/m1021).
+    dataCenter {
+      id
+      name
+    }
     phase
     replicas
     # Reserve the Shell's offline message from the cached list before Server returns.
@@ -142,7 +146,6 @@ mutation CreateService(
   $dockerContext: String
   $buildFilter: BuildFilterInput
   $plan: String
-  $region: String
   $autoDeploy: Boolean
   $schedule: String
   $command: String
@@ -175,7 +178,6 @@ mutation CreateService(
     dockerContext: $dockerContext
     buildFilter: $buildFilter
     plan: $plan
-    region: $region
     autoDeploy: $autoDeploy
     schedule: $schedule
     command: $command

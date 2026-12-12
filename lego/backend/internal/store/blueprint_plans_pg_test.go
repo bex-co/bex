@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,7 @@ func TestPlannedBlueprintSyncsPG(t *testing.T) {
 		Branch:                "release",
 		RequiredManualEnvVars: json.RawMessage(`[{"serviceType":"web","serviceName":"api","key":"K"}]`),
 		PlanActions:           json.RawMessage(`[{"operation":"create","kind":"service","name":"api"}]`),
+		Regions:               []string{"oregon", "virginia"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +111,10 @@ func TestPlannedBlueprintSyncsPG(t *testing.T) {
 	}
 	if older, err := st.BlueprintPlannedSync(ctx, b.ID, planned.ID); err != nil || older.Branch != "" || older.Path != "render.yaml" {
 		t.Fatalf("a plan with no recorded branch = %+v err=%v, want branch empty and its path", older, err)
+	}
+	// The regions the planned file names read back as recorded (w10/m1021).
+	if !slices.Equal(latest.Regions, []string{"oregon", "virginia"}) {
+		t.Fatalf("latest plan's regions = %v, want [oregon virginia]", latest.Regions)
 	}
 
 	admitted, run, err := st.AdmitBlueprintSyncRun(ctx, b.ID, ws.ID, store.BlueprintSync{ID: planned.ID, CommitID: commit, State: store.BlueprintSyncStateRunning, StartedAt: time.Now().UTC()})

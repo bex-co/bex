@@ -29,6 +29,7 @@ import {
   PlanTierSlots,
 } from "@/common/components/datastore-plan-preview";
 import { PlanCatalogUnavailable } from "@/common/components/plan-catalog-unavailable";
+import { CreateDataCenterField } from "@/common/components/create-data-center-field";
 import {
   CREATE_PLAN_ROWS,
   ComputePlanList,
@@ -50,8 +51,9 @@ import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
  * a full page, not a dialog — bex's subset covers name, plan (tier cards from
  * the shared tiers catalog), the public (external endpoint) toggle, and the
  * Maxmemory Policy / Persistence Mode settings (w5/011, now backed by the
- * KeyValue CR). Project/Environment assignment uses the shared create selector;
- * region remains omitted because it is not caller-selectable in bex's contract.
+ * KeyValue CR). Project/Environment assignment uses the shared create selector.
+ * In place of Render's Region it states the data center the store will run in
+ * (ADR128, w10/m1021).
  * There is no version field, as Render's form has none: a new instance always
  * runs Valkey 8 (w4/743).
  */
@@ -189,6 +191,8 @@ export function NewKeyValuePage({
               onEnvironmentChange={setEnvironmentId}
             />
           )}
+
+          <CreateDataCenterField />
 
           <CreateSelectField
             id="kv-maxmemory"

@@ -34,9 +34,14 @@ query Server($id: String!) {
     # "free_tier_high_egress" (w5/m777).
     billingSuspension
     dashboardUrl
-    # region is the platform placement projected from BEX_REGION (w1/m53); shown
-    # read-only in the Settings → General card, hidden when the install sets none.
+    # The Render region the service reads back (ADR128): compatibility metadata,
+    # which the Environment page's External URL warning still compares (w1/m699).
     region
+    # Where it runs, the Settings → General card's Data center row (w10/m1021).
+    dataCenter {
+      id
+      name
+    }
     url
     # publicRoutingNotice explains why an exposed service has NO url (w7/m79):
     # the platform subdomain is unavailable on this installation and no custom

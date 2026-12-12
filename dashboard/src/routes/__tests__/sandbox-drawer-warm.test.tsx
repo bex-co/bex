@@ -36,7 +36,11 @@ const ENDED = {
   timeoutSeconds: 3600,
   timeoutAt: null,
   idleTimeoutSeconds: 900,
-  region: "frankfurt",
+  dataCenter: {
+    __typename: "DataCenter",
+    id: "fsn1",
+    name: "Falkenstein, Germany",
+  },
   image: null,
   plan: "starter",
   planSpec: {
@@ -107,6 +111,11 @@ function group(ownerId: string) {
     id: GROUP,
     name: "agents",
     region: "frankfurt",
+    dataCenter: {
+      __typename: "DataCenter",
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     isDefault: false,
     environmentId: null,
     concurrencyLimit: 20,

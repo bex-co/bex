@@ -464,13 +464,7 @@ export function buildCreateServiceInput(
 
   const source =
     shape.isBuildSource && form.selectedBuildSource
-      ? {
-          buildSourceId: form.selectedBuildSource.id,
-          region:
-            form.selectedBuildSource.kind === "git"
-              ? form.selectedBuildSource.region || undefined
-              : undefined,
-        }
+      ? { buildSourceId: form.selectedBuildSource.id }
       : shape.isImageSource
         ? { image: form.image.trim() }
         : form.tab === "github" && form.selectedRepo

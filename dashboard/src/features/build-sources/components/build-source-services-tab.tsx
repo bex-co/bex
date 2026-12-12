@@ -6,7 +6,7 @@ import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useServices } from "@/features/services/hooks/use-services";
@@ -26,7 +26,7 @@ import { MAX_BUILD_SOURCE_LINKED_SERVICES } from "@/features/build-sources/lib/l
 /**
  * Linked Services tab (`/build-sources/$buildSourceId/services`, `w2/m614/t005`,
  * upgraded to Render's multi-select Link services modal in `w36/m838`):
- * displays all linked services with type/region/auto-deploy info, navigation to
+ * displays all linked services with type/data center/auto-deploy info, navigation to
  * change/unlink source, and a `can_create` + 150-cap gated Link services modal.
  */
 export function BuildSourceServicesTab() {
@@ -134,9 +134,9 @@ export function BuildSourceServicesTab() {
                           {t(SERVICE_TYPE_LABEL[typeKey])}
                         </Badge>
                       ) : null}
-                      {svc?.region ? (
+                      {svc?.dataCenter ? (
                         <Badge variant="secondary">
-                          {regionLabel(svc.region, t)}
+                          {dataCenterLabel(svc.dataCenter, t)}
                         </Badge>
                       ) : null}
                       {svc ? (

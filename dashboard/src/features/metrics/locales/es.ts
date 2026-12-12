@@ -1367,30 +1367,7 @@ const esMetrics: Record<string, TranslationEntry> = {
   "metrics.projectUnavailableTitle": {
     message: "Las métricas no están disponibles para este proyecto",
     description:
-      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
-  },
-  "metrics.projectRegionUnavailableTitle": {
-    message: "Las métricas no están disponibles para esta región",
-    description:
-      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
-  },
-  "metrics.projectRegionsUnavailableBody": {
-    message:
-      "Los recursos de este proyecto abarcan más de una región y no se pudieron cargar sus regiones. Vuelve a cargar la página para intentarlo de nuevo.",
-    description:
-      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
-  },
-  "metrics.projectMultipleRegionsBody": {
-    message:
-      "Los recursos de este proyecto están alojados por separado, y solo se pueden graficar métricas de recursos alojados juntos. Todavía no se pueden combinar.",
-    description:
-      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
-  },
-  "metrics.projectUnsupportedRegionBody": {
-    message:
-      "Algunos recursos de esta región están alojados aparte del resto, y solo se pueden graficar métricas de recursos alojados juntos. Todavía no se pueden combinar.",
-    description:
-      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+      "Title when a project's metrics are refused for too many resources (Render's words, w2/m854)",
   },
   "metrics.projectTooManyResourcesBody": {
     message:

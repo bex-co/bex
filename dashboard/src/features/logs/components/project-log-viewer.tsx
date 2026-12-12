@@ -90,9 +90,6 @@ export interface ProjectLogViewerProps {
   contextHref?: (line: LogLine) => string | undefined;
   /** Injectable SSE factory — threaded through for tests. */
   createEventSource?: EventSourceFactory;
-  /** The view's Region picker (w8/427), at the toolbar's end as on Render;
-   *  null for a project in one region. */
-  regionPicker?: ReactNode;
 }
 
 /**
@@ -119,7 +116,6 @@ export function ProjectLogViewer({
   contextLine,
   contextHref,
   createEventSource,
-  regionPicker,
 }: ProjectLogViewerProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
@@ -164,7 +160,6 @@ export function ProjectLogViewer({
     scope.project,
     valueField ?? "",
     logType,
-    scope.region,
     { skip: !valueField },
   );
 
@@ -443,7 +438,6 @@ export function ProjectLogViewer({
           canCopy={listShown}
           className={LOG_ACTIONS_CLASS}
         />
-        {regionPicker}
       </div>
       {body}
     </LogThemeFrame>

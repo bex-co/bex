@@ -1058,30 +1058,21 @@ const deCommon: Record<string, TranslationEntry> = {
     message: "Rechnung bezahlen",
     description: "Link to Stripe's hosted invoice page, opens in a new tab",
   },
-  "common.regionFrankfurt": {
-    message: "Frankfurt, Deutschland",
+  "common.dataCenterLabel": {
+    message: "Rechenzentrum",
     description:
-      "Display name of Render's `frankfurt` region, shown where a resource's region is read (w4/693)",
+      "Label of the row or column naming the data center a resource runs in, where Render shows its Region (w10/m1021, ADR128)",
   },
-  "common.regionOhio": {
-    message: "Ohio, USA",
+  "common.dataCenterFsn1": {
+    message: "Falkenstein, Deutschland",
     description:
-      "Display name of Render's `ohio` region, shown where a resource's region is read (w4/693)",
+      "Display name of bex's data center `fsn1` (Hetzner, Falkenstein, Germany), shown where a resource's data center is read (w10/m1021, ADR128)",
   },
-  "common.regionOregon": {
-    message: "Oregon, USA",
+  "common.dataCenterCreateDescription": {
+    message:
+      "Jede bex-Ressource läuft hier. Eine Region aus einem Blueprint, der API oder der CLI wird akzeptiert und diesem Rechenzentrum zugeordnet.",
     description:
-      "Display name of Render's `oregon` region, shown where a resource's region is read (w4/693)",
-  },
-  "common.regionSingapore": {
-    message: "Singapur",
-    description:
-      "Display name of Render's `singapore` region, shown where a resource's region is read (w4/693)",
-  },
-  "common.regionVirginia": {
-    message: "Virginia, USA",
-    description:
-      "Display name of Render's `virginia` region, shown where a resource's region is read (w4/693)",
+      "Description of the create pages' Data center row, which states where the new resource will run; they offer no region (w10/m1021, ADR128)",
   },
   "common.createOptional": {
     message: "Optional",

@@ -449,6 +449,24 @@ const esBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section note for a repo whose pushes can't reach bex (the preview's autoSync is false): the Blueprint is created without auto-sync",
   },
+  "blueprints.regionsDataCenter_one": {
+    message:
+      "Lo que este archivo declara con {regions} se ejecuta en el centro de datos de bex en {dataCenter}.",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128) (one region)",
+  },
+  "blueprints.regionsDataCenter_many": {
+    message:
+      "Lo que este archivo declara con {regions} se ejecuta en el centro de datos de bex en {dataCenter}.",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128) (many regions)",
+  },
+  "blueprints.regionsDataCenter_other": {
+    message:
+      "Lo que este archivo declara con {regions} se ejecuta en el centro de datos de bex en {dataCenter}.",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128) (several regions)",
+  },
   "blueprints.previewAutoSyncNote": {
     message:
       "Todas las actualizaciones futuras de tu archivo Blueprint en esta rama se sincronizarán automáticamente. Puedes pausar la sincronización automática después de la creación.",

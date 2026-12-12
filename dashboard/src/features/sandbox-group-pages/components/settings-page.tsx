@@ -11,7 +11,7 @@ import {
 } from "@/common/components/ui/card";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { refusalReason } from "@/common/lib/graphql-error";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   DeleteSandboxGroupDocument,
@@ -28,7 +28,7 @@ import { DetailRow } from "./parts";
  * A sandbox group's Settings page (w1/m658), as Render's holds the group's
  * settings and its delete: the group's name, edited in place as Render's is
  * (w1/m760), then its concurrency limit, read-only as Render's is (w1/229),
- * its region and default flag, and Delete sandbox group with Render's list of
+ * its data center and default flag, and Delete sandbox group with Render's list of
  * what goes with it. Its brokered credentials have their own page since
  * w6/m865, as Render's do. A member who cannot change
  * the group sees the name row's reason and the other changes held.
@@ -105,8 +105,10 @@ export function SandboxGroupSettingsPage() {
             <SandboxGroupLimitRow limit={group.concurrencyLimit} />
           </div>
           <dl className="divide-y">
-            <DetailRow label={t("sandboxGroups.fieldRegion")}>
-              {regionLabel(group.region, t)}
+            {/* Where its sandboxes run, in place of Render's Region (ADR128,
+            w10/m1021). */}
+            <DetailRow label={t("common.dataCenterLabel")}>
+              {dataCenterLabel(group.dataCenter, t)}
             </DetailRow>
             <DetailRow label={t("sandboxGroups.fieldDefault")}>
               <span className="inline-flex items-center gap-2">

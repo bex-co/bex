@@ -185,6 +185,11 @@ export function placementServer() {
     id,
     name: id,
     region: "oregon",
+    dataCenter: {
+      __typename: "DataCenter",
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     isDefault: false,
     environmentId: sandboxGroups[id],
     concurrencyLimit: 1,

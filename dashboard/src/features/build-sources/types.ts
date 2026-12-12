@@ -3,6 +3,7 @@ import type {
   BuildSourceFieldsFragment,
 } from "@/graphql/definitions";
 import { nonNull } from "@/common/lib/non-null";
+import { toDataCenterRef, type DataCenterRef } from "@/common/lib/data-center";
 
 export type BuildSourceKind = "git" | "image";
 
@@ -15,7 +16,6 @@ export interface BuildSourceGitView {
   repoUrl: string;
   branch: string;
   runtime: string | null;
-  region: string | null;
   buildCommand: string | null;
   rootDir: string | null;
   dockerfilePath: string | null;
@@ -51,6 +51,11 @@ export interface BuildSourceView {
   ownerId: string;
   projectId: string | null;
   kind: BuildSourceKind;
+  /**
+   * Where it builds (GraphQL `dataCenter`, ADR128), shown in place of the git
+   * source's Render region (w10/m1021); null when the API answers none.
+   */
+  dataCenter: DataCenterRef | null;
   git: BuildSourceGitView | null;
   image: BuildSourceImageView | null;
   serviceLinks: BuildSourceServiceLinkView[];
@@ -128,7 +133,6 @@ export function mapBuildSource(
         repoUrl: raw.git.repoUrl ?? "",
         branch: raw.git.branch ?? "",
         runtime: raw.git.runtime ?? null,
-        region: raw.git.region ?? null,
         buildCommand: raw.git.buildCommand ?? null,
         rootDir: raw.git.rootDir ?? null,
         dockerfilePath: raw.git.dockerfilePath ?? null,
@@ -169,6 +173,7 @@ export function mapBuildSource(
     ownerId: raw.ownerId ?? "",
     projectId: raw.projectId || null,
     kind: git ? "git" : "image",
+    dataCenter: toDataCenterRef(raw.dataCenter),
     git,
     image,
     serviceLinks,

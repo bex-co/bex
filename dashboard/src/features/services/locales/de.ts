@@ -1724,15 +1724,11 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: first card heading, Render's 'General' section (w5/m52)",
   },
-  "services.regionLabel": {
-    message: "Region",
-    description:
-      "Settings General card: read-only platform placement row label",
-  },
-  "services.regionHint": {
+  "services.dataCenterHint": {
     message:
-      "Die Region, in der dein Service läuft. Services in derselben Region können über das private Netzwerk kommunizieren.",
-    description: "Settings General card: Region row explanatory copy",
+      "Wo dein Service läuft. Jede bex-Ressource läuft in diesem Rechenzentrum, unabhängig von der Region, mit der sie erstellt wurde.",
+    description:
+      "Hint under the service Settings → General card's read-only Data center row, which replaces Render's Region row (w10/m1021, ADR128)",
   },
   "services.editRowSave": {
     message: "Änderungen speichern",
@@ -7933,12 +7929,6 @@ const deServices: Record<string, TranslationEntry> = {
       "Geben Sie einen gültigen Mount-Pfad und eine gültige Größe für die Disk ein, um fortzufahren.",
     description:
       "Create-wizard action bar: Deploy is held while a drafted disk has no valid mount path or size (w4/m652)",
-  },
-  "services.createBuildSourceRegionNotice": {
-    message:
-      "Services, die mit dieser Git-Build-Quelle verknüpft sind, werden passend zur Build-Quelle in {region} erstellt.",
-    description:
-      "Create service wizard: notice explaining that a git Build Source determines the new service's region; {region} is the Render region name",
   },
   "services.createBuildSourceAutoDeployHint": {
     message:

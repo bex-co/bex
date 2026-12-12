@@ -3,8 +3,12 @@ import {
   toDatabaseRow,
   toEnvGroupRow,
   toKeyValueRow,
+  toSandboxGroupRow,
   toServiceRow,
 } from "../use-grouped-resources";
+
+/** A data center the API answers (ADR128), carried onto the row as it is. */
+const ELSEWHERE = { id: "xyz9", name: "Elsewhere, Mars" };
 
 describe("Project resource metadata normalization", () => {
   it("uses authoritative service facts and never substitutes createdAt", () => {
@@ -12,29 +16,33 @@ describe("Project resource metadata normalization", () => {
       id: "srv-api",
       name: "API",
       runtime: "node",
-      region: "fsn1",
+      region: "oregon",
+      dataCenter: ELSEWHERE,
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: "2026-07-01T00:00:00Z",
     } as never);
 
     expect(row.runtime).toBe("Node");
-    expect(row.region).toBe("fsn1");
+    // The Data center column reads the service's data center, never its
+    // Render region (w10/m1021).
+    expect(row.dataCenter).toEqual(ELSEWHERE);
+    expect(row).not.toHaveProperty("region");
     expect(row.updatedAt).toBe("2026-07-01T00:00:00Z");
     expect(row.updatedAt).not.toBe(row.createdAt);
   });
 
-  it("keeps missing service runtime, region, and updatedAt unavailable", () => {
+  it("keeps missing service runtime, data center, and updatedAt unavailable", () => {
     const row = toServiceRow({
       id: "srv-legacy",
       name: "Legacy",
       runtime: null,
-      region: null,
+      dataCenter: null,
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: null,
     } as never);
 
     expect(row.runtime).toBeNull();
-    expect(row.region).toBeNull();
+    expect(row.dataCenter).toBeNull();
     expect(row.updatedAt).toBeNull();
   });
 
@@ -43,7 +51,7 @@ describe("Project resource metadata normalization", () => {
       id: "srv-s",
       name: "Site",
       runtime: "",
-      region: "frankfurt",
+      dataCenter: ELSEWHERE,
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: null,
     };
@@ -63,9 +71,9 @@ describe("Project resource metadata normalization", () => {
         version: "16",
         createdAt: null,
         updatedAt: null,
-        region: "fsn1",
+        dataCenter: ELSEWHERE,
       } as never),
-    ).toMatchObject({ runtime: "PostgreSQL 16", region: "fsn1" });
+    ).toMatchObject({ runtime: "PostgreSQL 16", dataCenter: ELSEWHERE });
     expect(
       toKeyValueRow({
         id: "red-cache",
@@ -73,9 +81,9 @@ describe("Project resource metadata normalization", () => {
         version: "8.1",
         createdAt: null,
         updatedAt: null,
-        region: "fsn1",
+        dataCenter: ELSEWHERE,
       } as never),
-    ).toMatchObject({ runtime: "Valkey 8.1", region: "fsn1" });
+    ).toMatchObject({ runtime: "Valkey 8.1", dataCenter: ELSEWHERE });
     expect(
       toEnvGroupRow({
         id: "evg-shared",
@@ -83,6 +91,20 @@ describe("Project resource metadata normalization", () => {
         createdAt: null,
         updatedAt: null,
       } as never),
-    ).toMatchObject({ runtime: null, region: null });
+    ).toMatchObject({ runtime: null, dataCenter: null });
+  });
+
+  // w10/m1021: a sandbox group's row names the data center its wire answer
+  // carries, without the wire's __typename.
+  it("carries a sandbox group's data center from the wire", () => {
+    const row = toSandboxGroupRow({
+      __typename: "SandboxGroup",
+      id: "sbg-agents",
+      name: "agents",
+      region: "oregon",
+      dataCenter: { __typename: "DataCenter", ...ELSEWHERE },
+    } as never);
+    expect(row.runtime).toBeNull();
+    expect(row.dataCenter).toStrictEqual(ELSEWHERE);
   });
 });

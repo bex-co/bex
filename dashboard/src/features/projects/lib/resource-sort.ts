@@ -1,3 +1,4 @@
+import type { DataCenterRef } from "@/common/lib/data-center";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { deriveStatus as deriveServiceStatus } from "@/features/services/lib/status";
 import {
@@ -39,7 +40,7 @@ export type ResourceSortKey =
   | "name"
   | "status"
   | "runtime"
-  | "region"
+  | "dataCenter"
   | "updatedAt";
 
 export const RESOURCE_SORT_KEYS: readonly ResourceSortKey[] = [
@@ -47,7 +48,7 @@ export const RESOURCE_SORT_KEYS: readonly ResourceSortKey[] = [
   "name",
   "status",
   "runtime",
-  "region",
+  "dataCenter",
   "updatedAt",
 ];
 
@@ -361,7 +362,7 @@ export function sortResourceRows(
   rows: readonly ResourceRow[],
   sort: SortState<ResourceSortKey>,
   labelForType: (row: ResourceRow) => string,
-  labelForRegion: (region: string) => string,
+  labelForDataCenter: (dataCenter: DataCenterRef) => string,
 ): ResourceRow[] {
   return [...rows].sort((a, b) => {
     let diff = 0;
@@ -393,10 +394,10 @@ export function sortResourceRows(
           compareText,
         );
         break;
-      case "region":
+      case "dataCenter":
         diff = compareNullable(
-          a.region ? labelForRegion(a.region) : null,
-          b.region ? labelForRegion(b.region) : null,
+          a.dataCenter ? labelForDataCenter(a.dataCenter) : null,
+          b.dataCenter ? labelForDataCenter(b.dataCenter) : null,
           sort.direction,
           compareText,
         );

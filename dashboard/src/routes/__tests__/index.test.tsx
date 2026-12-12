@@ -341,7 +341,11 @@ function sandboxGroup(
     id,
     name,
     ownerId: "tea-test",
-    region: "oregon",
+    dataCenter: {
+      __typename: "DataCenter" as const,
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     isDefault,
     environmentId,
     concurrencyLimit: 1000,
@@ -412,7 +416,10 @@ beforeEach(() => {
   placementState.placement = null;
   moveServices.mockReset();
   moveServices.mockImplementation(
-    async (_envId: string, candidates: Array<{ key: string; row: unknown }>) => ({
+    async (
+      _envId: string,
+      candidates: Array<{ key: string; row: unknown }>,
+    ) => ({
       moved: candidates,
       refused: new Map(),
     }),
@@ -605,7 +612,9 @@ describe("HomePage", () => {
     await user.click(screen.getByRole("button", { name: "Move" }));
     const moveDialog = await screen.findByRole("dialog", { name: "Move" });
     // No project page, so no workspace item: an ungrouped row is in none.
-    expect(within(moveDialog).queryByRole("button", { name: "Test" })).toBeNull();
+    expect(
+      within(moveDialog).queryByRole("button", { name: "Test" }),
+    ).toBeNull();
     await user.click(within(moveDialog).getByRole("button", { name: "Shop" }));
     await user.click(
       within(moveDialog).getByRole("button", { name: "Production" }),

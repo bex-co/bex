@@ -3,9 +3,10 @@ import { renderHook } from "@testing-library/react";
 import { useProjectChart } from "../use-project-metrics";
 
 // One chart of a project's Service Metrics page (w2/m853, w2/m854) sends
-// GraphQL `metrics(query:)` as Render's page does: PROJECT, REGION when the
-// Region picker names one, ENVIRONMENT when one is picked, and the section's
-// RESOURCE_TYPE in `filters`, the page's document beside them.
+// GraphQL `metrics(query:)` as Render's page does: PROJECT, ENVIRONMENT when
+// one is picked, and the section's RESOURCE_TYPE in `filters`, the page's
+// document beside them. It names no REGION: every resource runs in bex's one
+// data center (ADR128 D5).
 
 const mockUseQuery = vi.fn();
 vi.mock("@apollo/client/react", () => ({
@@ -45,7 +46,6 @@ describe("useProjectChart", () => {
       useProjectChart(
         {
           project: "prj-1",
-          region: "frankfurt",
           environmentId: "evm-prod",
           resourceTypes: ["server"],
           filterDocument: DOC,
@@ -57,7 +57,6 @@ describe("useProjectChart", () => {
     expect(lastOptions().variables.query).toEqual({
       filters: [
         { field: "PROJECT", values: ["prj-1"] },
-        { field: "REGION", values: ["frankfurt"] },
         { field: "ENVIRONMENT", values: ["evm-prod"] },
         { field: "RESOURCE_TYPE", values: ["server"] },
       ],
@@ -75,7 +74,7 @@ describe("useProjectChart", () => {
     expect(result.current.answered).toBe(false);
   });
 
-  it("names no region or environment unless picked, no percentile off latency, and no document on a custom range", () => {
+  it("names no environment unless picked, no percentile off latency, and no document on a custom range", () => {
     renderHook(() =>
       useProjectChart(
         { project: "prj-1", resourceTypes: ["postgres"] },

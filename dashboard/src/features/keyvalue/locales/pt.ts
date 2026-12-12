@@ -375,10 +375,6 @@ const ptKeyValue: Record<string, TranslationEntry> = {
     message: "Host externo",
     description: "Key Value detail metadata row label (SNI hostname)",
   },
-  "keyvalue.metaRegion": {
-    message: "Região",
-    description: "Key Value detail metadata row label (platform placement)",
-  },
   "keyvalue.metaCreated": {
     message: "Criado",
     description: "Key Value detail metadata row label (relative age)",

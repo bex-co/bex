@@ -25,11 +25,6 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Description for the Project/Environment selector on the New Sandbox Group page",
   },
-  "sandboxGroups.fieldRegion": {
-    message: "Регион",
-    description:
-      "Label of the region row in the created sandbox group's confirmation",
-  },
   "sandboxGroups.createCancel": {
     message: "Отменить",
     description: "Cancel button of the new-sandbox-group page",

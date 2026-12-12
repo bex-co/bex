@@ -23,13 +23,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -192,5 +195,61 @@ func TestCLIDefaultKeyValueSharesANoRegionServicesNetwork(t *testing.T) {
 		if got := obj.GetAnnotations()[resourcemeta.AnnotDataCenter]; got != "fsn1" {
 			t.Errorf("%T records data center %q, want fsn1, the one data center every region maps to", obj, got)
 		}
+	}
+}
+
+// regionDataCenterSentence is what the CLI's --region help and MCP's create
+// tools say a region is (ADR128, w10/m1021): accepted for Render
+// compatibility, while every resource runs in the catalog's one data center.
+func regionDataCenterSentence() string {
+	return "Accepted for Render compatibility; bex runs every resource in its data center in " + datacenters.Default().Name + "."
+}
+
+// TestMCPCreateToolsRegionNamesTheDataCenter: the region of each create tool
+// of a resource that runs in a data center tells an agent what a region is on
+// bex. The place is read from lego/types/datacenters, so a catalog change that
+// leaves a description behind fails here, as does a description that drops the
+// sentence; Render's MCP pin excludes descriptions, so its drift check sees
+// neither.
+func TestMCPCreateToolsRegionNamesTheDataCenter(t *testing.T) {
+	tools := map[string]*mcp.Tool{}
+	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
+		tools[tool.Name] = tool
+	}
+	for _, name := range []string{"create_web_service", "create_cron_job", "create_postgres", "create_key_value"} {
+		tool := tools[name]
+		if tool == nil {
+			t.Errorf("bex no longer registers %s", name)
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal %s input schema: %v", name, err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("parse %s input schema: %v", name, err)
+		}
+		if got, want := schema.Properties["region"].Description, regionDataCenterSentence(); !strings.Contains(got, want) {
+			t.Errorf("%s region description = %q, want it to say %q", name, got, want)
+		}
+	}
+}
+
+// TestCLIRegionHelpNamesTheDataCenter: lego/cli imports no lego module, so the
+// sentence its --region help ends with (branding.regionHelp, which lego/cli's
+// TestRegionHelpNamesTheDataCenter renders) is a literal copy. This fails when
+// the catalog's name moves and the copy does not.
+func TestCLIRegionHelpNamesTheDataCenter(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "internal", "branding", "branding.go"))
+	if err != nil {
+		t.Fatalf("read the CLI's branding overlay: %v", err)
+	}
+	if want := strconv.Quote(regionDataCenterSentence()); !strings.Contains(string(raw), want) {
+		t.Errorf("lego/cli/internal/branding/branding.go does not hold %s", want)
 	}
 }

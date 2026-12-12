@@ -46,7 +46,11 @@ function service(
     createdAt: null,
     updatedAt: null,
     runtime: null,
-    region: "frankfurt",
+    dataCenter: {
+      __typename: "DataCenter",
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     phase: "Running",
     replicas: 1,
     runningInstances: null,
@@ -118,24 +122,24 @@ describe("useCachedLinkableServices", () => {
     await read;
     await waitFor(() =>
       expect(
-        result.current?.map(({ id, name, type, region }) => ({
+        result.current?.map(({ id, name, type, dataCenter }) => ({
           id,
           name,
           type,
-          region,
+          dataCenter,
         })),
       ).toEqual([
         {
           id: "api-web",
           name: "API",
           type: "web_service",
-          region: "frankfurt",
+          dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         },
         {
           id: "jobs",
           name: "jobs",
           type: "background_worker",
-          region: "frankfurt",
+          dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         },
       ]),
     );

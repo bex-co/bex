@@ -17,7 +17,7 @@ export interface ResourceColumnHeadsProps {
 
 /**
  * Render's unified `ServicesTable` columns (w3/m721): Type icon, Service Name,
- * Status, Runtime, Region, and Updated. Shared with every pending frame that
+ * Status, Runtime, Data center (Render's Region, w10/m1021), and Updated. Shared with every pending frame that
  * previews the resource table (Overview, project environment, Blueprint
  * Resources), so pending and ready lay out the exact same columns at every
  * viewport width.
@@ -63,10 +63,10 @@ export function ResourceColumnHeads({
         className="hidden md:table-cell"
       />
       <SortableTableHead
-        label={t("projects.colRegion")}
-        sortDirection={directionFor("region")}
+        label={t("common.dataCenterLabel")}
+        sortDirection={directionFor("dataCenter")}
         touch={touch}
-        onSort={handlerFor("region")}
+        onSort={handlerFor("dataCenter")}
         className="hidden lg:table-cell"
       />
       <SortableTableHead

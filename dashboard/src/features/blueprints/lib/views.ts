@@ -9,6 +9,7 @@ import type {
   BlueprintPreviewReason,
   BlueprintPreviewResult,
   BlueprintPreviewValidation,
+  BlueprintRegion,
   BlueprintSyncDetailView,
   BlueprintSyncView,
   BlueprintValidationError,
@@ -141,6 +142,7 @@ export function toBlueprintSyncDetailView(
         serviceName: v.serviceName ?? "",
         key: v.key ?? "",
       })),
+    regions: toRegions(row.regions),
   };
 }
 
@@ -195,7 +197,18 @@ function toPreviewPlan(plan: PlanData) {
       : null,
     totalActions: plan.totalActions,
     actions: plan.actions ? toPlanActions(plan.actions) : null,
+    regions: toRegions(plan.regions),
   };
+}
+
+/** The regions a plan's file names, each with its data center (w10/m1021). */
+function toRegions(
+  regions: ReadonlyArray<BlueprintRegion> | null | undefined,
+): BlueprintRegion[] {
+  return (regions ?? []).map(({ region, dataCenter }) => ({
+    region,
+    dataCenter: { id: dataCenter.id, name: dataCenter.name },
+  }));
 }
 
 type PlanActionData = NonNullable<PlanData["actions"]>[number];

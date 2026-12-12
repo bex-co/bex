@@ -24,7 +24,7 @@ export interface UseProjectMetricsResourcesResult {
 /**
  * What a project's Service Metrics page knows of the project's resources
  * (w2/m853), as Render's page reads them from its project query: each one's
- * name, type, environment and region, joined from the project's and its
+ * name, type and environment, joined from the project's and its
  * environments' member ids and the workspace's resource lists the app has
  * already read. None of these reads polls: another page's reader keeps them
  * fresh.
@@ -57,7 +57,7 @@ export function useProjectMetricsResources(
     ]);
     const out: ProjectResource[] = [];
     const add = (
-      r: { id: string; name: string; region?: string | null },
+      r: { id: string; name: string },
       type: string,
       environmentId?: string | null,
     ) => {
@@ -67,7 +67,6 @@ export function useProjectMetricsResources(
         name: r.name,
         type,
         environmentId: environmentOf.get(r.id) ?? environmentId ?? null,
-        region: r.region ?? null,
       });
     };
     for (const s of services.services) add(s, s.type, s.environmentId);

@@ -51,6 +51,11 @@ const GROUP = {
   id: "sbg-dc44tha9086ovmjtv6c0",
   name: "agents",
   region: "oregon",
+  dataCenter: {
+    __typename: "DataCenter" as const,
+    id: "fsn1",
+    name: "Falkenstein, Germany",
+  },
   isDefault: false,
   environmentId: null,
   concurrencyLimit: 20,
@@ -325,9 +330,15 @@ describe("SandboxGroupSettingsPage: the concurrency limit (w1/229)", () => {
     expect(limit).toHaveAccessibleDescription(
       "The maximum number of sandboxes that can run at the same time in this group.",
     );
-    // Render's order: the name row, then the limit.
+    // Render's order: the name row, then the limit, then where the group's
+    // sandboxes run: the data center, where Render's has Region (w10/m1021).
     const name = screen.getByRole("textbox", { name: "Name" });
-    const rows = [name, limit, screen.getByText("Region")];
+    const dataCenter = screen.getByText("Data center", { selector: "dt" });
+    expect(dataCenter.nextElementSibling).toHaveTextContent(
+      "Falkenstein, Germany",
+    );
+    expect(screen.queryByText("Region")).not.toBeInTheDocument();
+    const rows = [name, limit, dataCenter];
     for (let k = 1; k < rows.length; k++) {
       expect(
         rows[k - 1].compareDocumentPosition(rows[k]) &

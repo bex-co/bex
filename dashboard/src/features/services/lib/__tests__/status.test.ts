@@ -33,7 +33,11 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: null,
     runtime: null,
-    region: null,
+    dataCenter: {
+      __typename: "DataCenter" as const,
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     phase: "Running",
     replicas: 1,
     runningInstances: null,
@@ -121,6 +125,11 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     billingSuspension: null,
     dashboardUrl: null,
     region: null,
+    dataCenter: {
+      __typename: "DataCenter" as const,
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     url: null,
     publicRoutingNotice: null,
     undeployedChangesApplying: null,
@@ -328,6 +337,7 @@ describe("toServiceView", () => {
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: null,
       region: null,
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
       sshAddress: null,
       undeployedChangesReason: undefined,
       servingImage: null,
@@ -408,18 +418,30 @@ describe("toServiceView", () => {
     ).toBeNull();
   });
 
-  it("keeps server runtime/region/update facts and normalizes an omitted region", () => {
+  it("keeps server runtime/region/data center/update facts and normalizes an omitted region", () => {
     const populated = toServiceView(
-      node({
+      server({
         runtime: "node",
-        region: "fsn1",
-        updatedAt: "2026-07-02T00:00:00Z",
+        region: "oregon",
+        dataCenter: {
+          __typename: "DataCenter",
+          id: "xyz9",
+          name: "Elsewhere, Mars",
+        },
       }),
     );
     expect(populated.runtime).toBe("node");
-    expect(populated.region).toBe("fsn1");
-    expect(populated.updatedAt).toBe("2026-07-02T00:00:00Z");
-    expect(toServiceView(node({ region: "" })).region).toBeNull();
+    // The Render region stays compatibility metadata; the data center, as the
+    // API names it, is where it runs (w10/m1021).
+    expect(populated.region).toBe("oregon");
+    expect(populated.dataCenter).toStrictEqual({
+      id: "xyz9",
+      name: "Elsewhere, Mars",
+    });
+    expect(
+      toServiceView(node({ updatedAt: "2026-07-02T00:00:00Z" })).updatedAt,
+    ).toBe("2026-07-02T00:00:00Z");
+    expect(toServiceView(server({ region: "" })).region).toBeNull();
   });
 
   // w2/m253, w3/m555, w3/107: each of the suspenders bex reports sets its

@@ -5,6 +5,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useServiceLifecycle } from "@/features/services/hooks/use-service-lifecycle";
 import { useProjectResourceCatalog } from "@/features/projects/hooks/use-project-resource-catalog";
+import { projectResourceCount } from "@/features/projects/lib/resource-count";
 import {
   AddEnvironmentButton,
   ProjectPageHeader,
@@ -101,12 +102,7 @@ export function ProjectPage() {
             databases={databases}
             keyValues={keyValues}
             environmentIds={project?.environmentIds}
-            resourceCount={
-              project &&
-              project.serviceIds.length +
-                project.databaseIds.length +
-                project.keyValueIds.length
-            }
+            resourceCount={project && projectResourceCount(project)}
             catalog={catalog}
             servicePending={pending}
             onRunServiceAction={run}

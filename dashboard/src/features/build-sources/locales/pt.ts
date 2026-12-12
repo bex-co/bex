@@ -88,10 +88,6 @@ const ptBuildSources: Record<string, TranslationEntry> = {
     message: "Fonte",
     description: "Table column header for Git repo/branch or Docker image",
   },
-  "buildSources.colRegion": {
-    message: "Região",
-    description: "Table column header for Build Source region",
-  },
   "buildSources.colLinkedServices": {
     message: "Serviços vinculados",
     description: "Table column header for linked service count",
@@ -252,19 +248,6 @@ const ptBuildSources: Record<string, TranslationEntry> = {
     message:
       "Branch Git usada para compilar. Por padrão usa a branch principal do repositório.",
     description: "Help text for Git branch input",
-  },
-  "buildSources.fieldRegion": {
-    message: "Região",
-    description: "Create form label for Git build source region",
-  },
-  "buildSources.fieldRegionDescription": {
-    message:
-      "Fontes de build Git devem estar na mesma região dos serviços vinculados.",
-    description: "Help text for Git build source region selector",
-  },
-  "buildSources.fieldRegionDefault": {
-    message: "Região padrão do workspace",
-    description: "Option leaving the build source region unset to use the platform default",
   },
   "buildSources.fieldGitRegistryDescription": {
     message:
@@ -536,10 +519,6 @@ const ptBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkDialogServicePlaceholder": {
     message: "Escolha um serviço…",
     description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogRegionMismatch": {
-    message: "Região incompatível: esta fonte Git está em {sourceRegion}, enquanto o serviço selecionado está em {serviceRegion}.",
-    description: "Inline error when linking a Git build source to a service in another region",
   },
   "buildSources.linkDialogStartCommandHint": {
     message: "Obrigatório para fontes com runtime nativo para indicar como o serviço deve iniciar.",
@@ -880,10 +859,6 @@ const ptBuildSources: Record<string, TranslationEntry> = {
   "buildSources.ineligibleNotInProject": {
     message: "Não está em nenhum projeto",
     description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
-  },
-  "buildSources.ineligibleDifferentRegion": {
-    message: "Em uma região diferente",
-    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "Usa um runtime diferente desta fonte de build",

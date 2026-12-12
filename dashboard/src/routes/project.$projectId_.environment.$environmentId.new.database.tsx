@@ -23,6 +23,7 @@ export const Route = createFileRoute(
       prefetchCreatePage(args, {
         catalog: DatabaseInstanceTypesDocument,
         framed: true,
+        dataCenter: true,
       }),
     ]),
   head: ({ match }) => translatedTitleHead("databases.createTitle", match),

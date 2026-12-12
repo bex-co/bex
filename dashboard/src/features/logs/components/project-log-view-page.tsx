@@ -71,20 +71,12 @@ export function ProjectLogViewPage({
         skeleton={<ProjectLogViewPageSkeleton />}
         noResources={<NoResourcesWithLogs />}
       >
-        {({
-          viewId,
-          missingView,
-          scope,
-          viewRange,
-          onRangeChange,
-          regionPicker,
-        }) => (
+        {({ viewId, missingView, scope, viewRange, onRangeChange }) => (
           <>
             {missingView ? <MissingViewWarning /> : null}
             <ProjectLogViewer
               key={viewId}
               scope={scope}
-              regionPicker={regionPicker}
               logType={viewLogType(viewType)}
               range={projectLogRange(search, viewRange ?? DEFAULT_LOG_RANGE)}
               onRangeChange={onRangeChange}

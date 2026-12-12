@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { SandboxGroupsDocument } from "@/graphql/definitions";
 import {
   SandboxGroupsListContentSkeleton,
@@ -121,7 +122,7 @@ function SandboxGroupsPage() {
                       {t("sandboxGroups.fieldId")}
                     </TableHead>
                     <TableHead className="w-[16%]">
-                      {t("sandboxGroups.fieldRegion")}
+                      {t("common.dataCenterLabel")}
                     </TableHead>
                     <TableHead className="w-[18%]">
                       {t("sandboxGroups.fieldConcurrencyLimit")}
@@ -162,7 +163,7 @@ function SandboxGroupsPage() {
                         </div>
                       </TableCell>
                       <TableCell className="py-3.5 text-sm">
-                        {group.region}
+                        {dataCenterLabel(group.dataCenter, t)}
                       </TableCell>
                       <TableCell className="py-3.5 tabular-nums text-sm">
                         {group.concurrencyLimit}
@@ -213,7 +214,7 @@ function SandboxGroupsPage() {
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
                       <span className="text-muted-foreground">
-                        {group.region} ·{" "}
+                        {dataCenterLabel(group.dataCenter, t)} ·{" "}
                         {t("sandboxGroups.fieldConcurrencyLimit")}:{" "}
                         {group.concurrencyLimit}
                       </span>

@@ -1406,30 +1406,7 @@ const ruMetrics: Record<string, TranslationEntry> = {
   "metrics.projectUnavailableTitle": {
     message: "Метрики для этого проекта недоступны",
     description:
-      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
-  },
-  "metrics.projectRegionUnavailableTitle": {
-    message: "Метрики для этого региона недоступны",
-    description:
-      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
-  },
-  "metrics.projectRegionsUnavailableBody": {
-    message:
-      "Ресурсы этого проекта находятся в нескольких регионах, и загрузить его регионы не удалось. Перезагрузите страницу, чтобы попробовать снова.",
-    description:
-      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
-  },
-  "metrics.projectMultipleRegionsBody": {
-    message:
-      "Ресурсы этого проекта размещены отдельно друг от друга, а метрики можно показать на графиках только для ресурсов, размещённых вместе. Объединять их пока нельзя.",
-    description:
-      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
-  },
-  "metrics.projectUnsupportedRegionBody": {
-    message:
-      "Часть ресурсов этого региона размещена отдельно от остальных, а метрики можно показать на графиках только для ресурсов, размещённых вместе. Объединять их пока нельзя.",
-    description:
-      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+      "Title when a project's metrics are refused for too many resources (Render's words, w2/m854)",
   },
   "metrics.projectTooManyResourcesBody": {
     message:

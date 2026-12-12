@@ -695,10 +695,6 @@ const de: Record<string, TranslationEntry> = {
     message: "Zulassungsliste",
     description: "Network policy",
   },
-  "sandboxGroupPages.detailRegion": {
-    message: "Region",
-    description: "Detail label",
-  },
   "sandboxGroupPages.detailSource": {
     message: "Gestartet aus",
     description: "Detail label",

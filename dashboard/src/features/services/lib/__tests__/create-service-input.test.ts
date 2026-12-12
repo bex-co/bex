@@ -679,7 +679,6 @@ describe("command drafts on create (w8/m68)", () => {
           kind: "git",
           source: "https://github.com/acme/mono",
           nativeRuntime: "node",
-          region: "oregon",
         },
         command: "node cron.js",
       }),
@@ -704,7 +703,6 @@ describe("command drafts on create (w8/m68)", () => {
           kind: "git",
           source: "https://github.com/acme/mono",
           nativeRuntime: null,
-          region: "oregon",
         },
         command: "/bin/run",
       }),
@@ -964,7 +962,6 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     source: "https://github.com/acme/mono",
     kind: "git" as const,
     branch: "main",
-    region: "oregon",
     nativeRuntime: "node" as const,
   };
   const dockerGitSource = {
@@ -973,7 +970,6 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     source: "https://github.com/acme/docker",
     kind: "git" as const,
     branch: "main",
-    region: "frankfurt",
     nativeRuntime: null,
   };
   const imageSource = {
@@ -982,11 +978,10 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     source: "ghcr.io/acme/api:1",
     kind: "image" as const,
     branch: null,
-    region: null,
     nativeRuntime: null,
   };
 
-  it("emits buildSourceId, region, and startCommand for a native git Build Source while omitting source-owned fields", () => {
+  it("emits buildSourceId and startCommand, and no region, for a native git Build Source while omitting source-owned fields", () => {
     const f = form({
       tab: "build-source",
       buildSourceId: nativeGitSource.id,
@@ -1000,10 +995,12 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     const input = buildCreateServiceInput(f);
     expect(input).toMatchObject({
       buildSourceId: "bds-native",
-      region: "oregon",
       startCommand: "node api.js",
       autoDeploy: true,
     });
+    // The create names no region: the service runs in bex's one data center
+    // whatever region its Build Source names (ADR128 D5, w10/m1021).
+    expect(input).not.toHaveProperty("region");
     expect(input.repo).toBeUndefined();
     expect(input.branch).toBeUndefined();
     expect(input.image).toBeUndefined();
@@ -1030,9 +1027,9 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     const dockerIn = buildCreateServiceInput(dockerForm);
     expect(dockerIn).toMatchObject({
       buildSourceId: "bds-docker",
-      region: "frankfurt",
       dockerCommand: "./serve --port 8080",
     });
+    expect(dockerIn).not.toHaveProperty("region");
     expect(dockerIn.startCommand).toBeUndefined();
     expect(dockerIn.port).toBeUndefined();
 
@@ -1046,7 +1043,7 @@ describe("Build Source service creation (w2/m612 t003)", () => {
     expect(isSubmittable(imgForm)).toBe(true);
     const imgIn = buildCreateServiceInput(imgForm);
     expect(imgIn.buildSourceId).toBe("bds-image");
-    expect(imgIn.region).toBeUndefined();
+    expect(imgIn).not.toHaveProperty("region");
     expect(imgIn.dockerCommand).toBeUndefined();
     expect(imgIn.startCommand).toBeUndefined();
   });
@@ -1117,7 +1114,6 @@ describe("Advanced fields at create (w4/m651)", () => {
         source: "ghcr.io/acme/api:1",
         kind: "image",
         branch: null,
-        region: null,
         nativeRuntime: null,
       },
       ...overrides,

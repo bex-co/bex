@@ -374,10 +374,6 @@ const jaKeyValue: Record<string, TranslationEntry> = {
     message: "外部ホスト",
     description: "Key Value detail metadata row label (SNI hostname)",
   },
-  "keyvalue.metaRegion": {
-    message: "リージョン",
-    description: "Key Value detail metadata row label (platform placement)",
-  },
   "keyvalue.metaCreated": {
     message: "作成日時",
     description: "Key Value detail metadata row label (relative age)",

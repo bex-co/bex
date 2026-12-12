@@ -55,11 +55,11 @@ const GIT_SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: "prj-1",
   kind: "git",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
   git: {
     repoUrl: "https://github.com/acme/mono",
     branch: "main",
     runtime: "go",
-    region: "frankfurt",
     buildCommand: "go build .",
     rootDir: null,
     dockerfilePath: null,
@@ -81,6 +81,7 @@ const IMAGE_SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: null,
   kind: "image",
+  dataCenter: null,
   git: null,
   image: {
     ownerId: "tea-1",
@@ -176,7 +177,7 @@ describe("BuildSourceLayout (w2/m614/t001)", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Git")).toBeInTheDocument();
     expect(screen.getByText("go")).toBeInTheDocument();
-    expect(screen.getByText("Frankfurt, Germany")).toBeInTheDocument();
+    expect(screen.getByText("Falkenstein, Germany")).toBeInTheDocument();
     expect(screen.getByText("Core")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Builds" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Services/ })).toBeInTheDocument();

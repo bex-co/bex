@@ -24,9 +24,13 @@ query Databases($ownerId: String) {
     updatedAt
     # Render's free-database expiry; null for a paid plan (w8/m126).
     expiresAt
-    region
     public
     blueprintId
+    # Where it runs (ADR128); the dashboard shows it in place of the region (w10/m1021).
+    dataCenter {
+      id
+      name
+    }
   }
 }
 
@@ -82,7 +86,10 @@ query Database($id: String!) {
     poolerEnabled
     backupsEnabled
     ipAllowList
-    region
+    dataCenter {
+      id
+      name
+    }
     # The guided version-upgrade page (w3/m676): the last upgrade's attempt
     # (null before one) and the one major an in-place upgrade targets.
     lastUpgradeRun {
@@ -652,7 +659,10 @@ query PostgresAdminApps($databaseId: String!) {
       createdAt
       updatedAt
       runtime
-      region
+      dataCenter {
+        id
+        name
+      }
       phase
       replicas
       revision

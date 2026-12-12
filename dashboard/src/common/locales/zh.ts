@@ -1011,30 +1011,21 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "支付账单",
     description: "Link to Stripe's hosted invoice page, opens in a new tab",
   },
-  "common.regionFrankfurt": {
-    message: "法兰克福（德国）",
+  "common.dataCenterLabel": {
+    message: "数据中心",
     description:
-      "Display name of Render's `frankfurt` region, shown where a resource's region is read (w4/693)",
+      "Label of the row or column naming the data center a resource runs in, where Render shows its Region (w10/m1021, ADR128)",
   },
-  "common.regionOhio": {
-    message: "俄亥俄州（美国）",
+  "common.dataCenterFsn1": {
+    message: "法尔肯施泰因（德国）",
     description:
-      "Display name of Render's `ohio` region, shown where a resource's region is read (w4/693)",
+      "Display name of bex's data center `fsn1` (Hetzner, Falkenstein, Germany), shown where a resource's data center is read (w10/m1021, ADR128)",
   },
-  "common.regionOregon": {
-    message: "俄勒冈州（美国）",
+  "common.dataCenterCreateDescription": {
+    message:
+      "bex 的所有资源都在这里运行。Blueprint、API 或 CLI 设置的区域会被接受，并映射到此数据中心。",
     description:
-      "Display name of Render's `oregon` region, shown where a resource's region is read (w4/693)",
-  },
-  "common.regionSingapore": {
-    message: "新加坡",
-    description:
-      "Display name of Render's `singapore` region, shown where a resource's region is read (w4/693)",
-  },
-  "common.regionVirginia": {
-    message: "弗吉尼亚州（美国）",
-    description:
-      "Display name of Render's `virginia` region, shown where a resource's region is read (w4/693)",
+      "Description of the create pages' Data center row, which states where the new resource will run; they offer no region (w10/m1021, ADR128)",
   },
   "common.createOptional": {
     message: "可选",

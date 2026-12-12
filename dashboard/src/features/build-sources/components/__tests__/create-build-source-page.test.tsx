@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createContext, useContext } from "react";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -18,6 +20,18 @@ import { CREATE_FIELD_GRID_CLASS } from "@/common/components/create-form";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
 import { CreateBuildSourceRouteSkeleton } from "../build-source-skeletons";
+import {
+  answerDefaultDataCenter,
+  expectDataCenterRowAndNoRegion,
+} from "@/test/mocks/data-center";
+
+// The page's own reads are mocked below; its Data center row reads bex-api's
+// DefaultDataCenter answer from the cache (w10/m1021).
+const client = new ApolloClient({
+  link: ApolloLink.empty(),
+  cache: new InMemoryCache(),
+});
+answerDefaultDataCenter(client);
 
 // A create row's grid, as a selector (its `@2xl:` column template escaped).
 const ROW_CLASS = CSS.escape(CREATE_FIELD_GRID_CLASS.split(" ").at(-1) ?? "");
@@ -44,19 +58,19 @@ const servicesState = vi.hoisted(() => ({
       id: "srv-web",
       name: "api-web",
       type: "web_service",
-      region: "frankfurt",
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
     },
     {
       id: "srv-worker",
       name: "jobs-worker",
       type: "background_worker",
-      region: "frankfurt",
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
     },
     {
       id: "srv-static",
       name: "marketing-docs",
       type: "static_site",
-      region: null,
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
     },
   ],
 }));
@@ -130,13 +144,16 @@ vi.mock("@/features/git/hooks/use-on-git-connections-change", () => ({
 vi.mock("@/features/git/hooks/use-connect-git", () => ({
   useConnectGitAccount: () => ({ connect: vi.fn(), busy: false }),
 }));
-vi.mock("@/features/registry-credentials/hooks/use-registry-credentials", () => ({
-  useRegistryCredentials: () => ({
-    credentials: [{ id: "rgc-1", name: "ghcr", host: "ghcr.io" }],
-    loading: false,
-    error: undefined,
+vi.mock(
+  "@/features/registry-credentials/hooks/use-registry-credentials",
+  () => ({
+    useRegistryCredentials: () => ({
+      credentials: [{ id: "rgc-1", name: "ghcr", host: "ghcr.io" }],
+      loading: false,
+      error: undefined,
+    }),
   }),
-}));
+);
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "tea-1" }),
 }));
@@ -176,9 +193,11 @@ function renderWizard(ui: React.ReactNode) {
     context: { client: {} as never, session: null },
   });
   const page = (capabilities: Partial<Capabilities>) => (
-    <CapabilityOverrides.Provider value={capabilities}>
-      <RouterProvider router={router} />
-    </CapabilityOverrides.Provider>
+    <ApolloProvider client={client}>
+      <CapabilityOverrides.Provider value={capabilities}>
+        <RouterProvider router={router} />
+      </CapabilityOverrides.Provider>
+    </ApolloProvider>
   );
   const view = render(page({}));
   return {
@@ -203,7 +222,9 @@ describe("CreateBuildSourcePage", () => {
   it("submits a Git native build source with workspace env group and linked service, excluding static sites and env-scoped groups", async () => {
     mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
     const user = userEvent.setup();
-    const { router } = renderWizard(<CreateBuildSourcePage initialProjectId="prj-1" />);
+    const { router } = renderWizard(
+      <CreateBuildSourcePage initialProjectId="prj-1" />,
+    );
 
     await screen.findByRole("heading", { name: "New Build Source" });
 
@@ -226,7 +247,9 @@ describe("CreateBuildSourcePage", () => {
 
     // Native runtime shows Build Command and hides Docker Context.
     expect(screen.getByLabelText(/Build Command/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Docker Build Context/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/Docker Build Context/i),
+    ).not.toBeInTheDocument();
     await user.type(screen.getByLabelText(/Build Command/i), "npm run build");
 
     // Expand Advanced -> workspace env group shown, environment-scoped group excluded.
@@ -254,6 +277,30 @@ describe("CreateBuildSourcePage", () => {
       serviceIds: ["srv-web"],
     });
     expect(router.state.location.pathname).toBe("/build-sources/bds-new");
+  });
+
+  // w10/m1021: where Render's form has a Region picker, the page states the
+  // data center the source will build in, from bex-api's DefaultDataCenter,
+  // and the create names no region (ADR128).
+  it("states the data center, offers no region, and creates without one", async () => {
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    await screen.findByRole("heading", { name: "New Build Source" });
+    await user.click(screen.getByRole("tab", { name: /Public Git/i }));
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/acme/my-api",
+    );
+    // The git build settings are open, and none of them is a region.
+    expect(screen.getByLabelText(/^Branch/)).toBeInTheDocument();
+    await expectDataCenterRowAndNoRegion();
+
+    await user.click(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    );
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(mockCreate.mock.calls[0][0].git).not.toHaveProperty("region");
   });
 
   // w2/m863: Render looks a typed branch up before it creates, refuses one
@@ -350,7 +397,9 @@ describe("CreateBuildSourcePage", () => {
     // Switch to Existing Image tab.
     await user.click(screen.getByRole("tab", { name: /Existing Image/i }));
     expect(screen.queryByLabelText(/Build Command/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Advanced/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Advanced/i }),
+    ).not.toBeInTheDocument();
 
     await user.type(
       screen.getByLabelText("Image URL"),
@@ -392,9 +441,7 @@ describe("CreateBuildSourcePage", () => {
     expect(
       screen.getByText("Build source created with partial service links"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/bds-partial-1/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/bds-partial-1/)).toBeInTheDocument();
     expect(screen.getByText("Linked: api-web")).toBeInTheDocument();
     expect(screen.getByText("Failed to link: jobs-worker")).toBeInTheDocument();
     expect(
@@ -542,9 +589,9 @@ describe("CreateBuildSourcePage", () => {
     for (const region of entry.regions) {
       expect(skeletonRegions).toContain(region);
     }
-    expect(
-      Boolean(pending.container.querySelector("[data-page-footer]")),
-    ).toBe(true);
+    expect(Boolean(pending.container.querySelector("[data-page-footer]"))).toBe(
+      true,
+    );
     // The form opens with Submit held until a source is chosen: the frame's
     // pinned bar holds that reason's line, inkless (w1/190).
     expect(

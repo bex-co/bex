@@ -207,3 +207,32 @@ describe("BlueprintSyncPage for a plan that is gone", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+// w10/m1021 (ADR128): a plan waiting for approval says once where the regions
+// its file names run; a file naming none says nothing of regions.
+describe("BlueprintSyncPage regions", () => {
+  const falkenstein = { id: "fsn1", name: "Falkenstein, Germany" };
+  const regions = [
+    { region: "oregon", dataCenter: falkenstein },
+    { region: "virginia", dataCenter: falkenstein },
+  ];
+
+  it("says once that a waiting plan's regions run in Falkenstein, Germany", () => {
+    read = { sync: { ...waitingSync, regions }, error: undefined };
+    render(<BlueprintSyncPage syncId="exe-wait" />);
+    expect(
+      screen
+        .getAllByTestId("blueprint-regions-note")
+        .map((line) => line.textContent),
+    ).toEqual([
+      "region: oregon and virginia in this file run in bex's data center in Falkenstein, Germany.",
+    ]);
+  });
+
+  it("says nothing of regions for a plan whose file names none", () => {
+    read = { sync: { ...waitingSync, regions: [] }, error: undefined };
+    render(<BlueprintSyncPage syncId="exe-wait" />);
+    expect(screen.queryByTestId("blueprint-regions-note")).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+});

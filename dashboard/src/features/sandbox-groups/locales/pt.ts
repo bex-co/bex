@@ -25,11 +25,6 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Description for the Project/Environment selector on the New Sandbox Group page",
   },
-  "sandboxGroups.fieldRegion": {
-    message: "Região",
-    description:
-      "Label of the region row in the created sandbox group's confirmation",
-  },
   "sandboxGroups.createCancel": {
     message: "Cancelar",
     description: "Cancel button of the new-sandbox-group page",

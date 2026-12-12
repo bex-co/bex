@@ -118,6 +118,9 @@ type SyncWithPlan struct {
 	RequiredManualEnvVars []ManualEnvVar     `json:"requiredManualEnvVars"`
 	// Actions are rawPlan's actions, typed for bex's own GraphQL.
 	Actions []BlueprintPlanAction `json:"-"`
+	// Regions are the Render regions the planned file's resources name
+	// (blueprintFileRegions). GraphQL only: Render's sync answers none.
+	Regions []string `json:"-"`
 }
 
 // BlueprintPlanResult is Render's createBlueprintSyncResponse; the create
@@ -388,7 +391,7 @@ func (s *Service) planBlueprintSync(ctx context.Context, plans blueprintPlanStor
 	planned, err := plans.InsertPlannedBlueprintSync(ctx, store.PlannedBlueprintSync{
 		BlueprintSync: store.BlueprintSync{BlueprintID: b.ID, CommitID: commitSHA, State: store.BlueprintSyncStateCreated, StartedAt: now,
 			CommitMessage: s.blueprintCommitMessage(ctx, b.TenantID, b.Repo, commitSHA)},
-		Path: b.Path, Branch: b.Branch, RequiredManualEnvVars: rawRequired, PlanActions: rawActions,
+		Path: b.Path, Branch: b.Branch, RequiredManualEnvVars: rawRequired, PlanActions: rawActions, Regions: validation.Plan.Regions,
 	})
 	if err != nil {
 		return BlueprintPlanResult{}, err
@@ -534,7 +537,7 @@ func (s *Service) syncWithPlan(b store.Blueprint, p store.PlannedBlueprintSync, 
 		StartedAt: &started, CompletedAt: p.CompletedAt,
 		// Render: "Link to this Sync in the Render Dashboard" (w3/m678).
 		DashboardURL: s.blueprintSyncDashboardURL(b.ID, p.ID),
-		RawPlan:      rawPlan, RequiredManualEnvVars: required, Actions: actions,
+		RawPlan:      rawPlan, RequiredManualEnvVars: required, Actions: actions, Regions: p.Regions,
 	}
 }
 
@@ -841,6 +844,7 @@ var syncWithPlanGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"requiredManualEnvVars": gqlutil.Typed(graphql.NewList(manualEnvVarGQLType),
 			func(s SyncWithPlan) any { return s.RequiredManualEnvVars }),
 		"actions": gqlutil.Typed(graphql.NewList(blueprintPlanActionGQLType), func(s SyncWithPlan) any { return s.Actions }),
+		"regions": blueprintRegionsField(func(s SyncWithPlan) []string { return s.Regions }),
 	},
 })
 

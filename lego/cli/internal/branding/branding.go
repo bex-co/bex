@@ -54,6 +54,22 @@ var helpDocsLinks = map[string]struct{ render, bex string }{
 	"ea blueprints": {"https://render.com/docs/infrastructure-as-code", DocsURL + "/platform/blueprints"},
 }
 
+// regionHelp ends the --region flag help of each regionHelpCommands command:
+// bex accepts a Render region so Render's commands and scripts work unchanged,
+// and runs every resource in its one data center (ADR128, w10/m1021). The
+// CLI imports no lego module (.golangci.yml), so the place is a literal copy
+// of lego/types/datacenters' Default().Name, which lego/backend's
+// TestCLIRegionHelpNamesTheDataCenter holds to the catalog.
+const regionHelp = "Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany."
+
+// regionHelpCommands are the create commands, by path below the root, of the
+// resources that run in a data center: a service, Postgres and Key Value.
+var regionHelpCommands = map[string]bool{
+	"services create":  true,
+	"postgres create":  true,
+	"keyvalues create": true,
+}
+
 // Apply mutates root in place: Use/examples/Short/Long read as Bex, help
 // chrome uses bexVersion, and `docs` opens DocsURL. Upstream setupCommands
 // adds more children during Execute (after this returns), so HelpFunc and
@@ -174,11 +190,16 @@ treated as unset.`
 			c.Example = strings.ReplaceAll(c.Example,
 				"  # See https://render.com/docs/one-off-jobs for available job plans\n", "")
 		}
-		if link, ok := helpDocsLinks[strings.TrimPrefix(c.CommandPath(), root.CommandPath()+" ")]; ok {
+		path := strings.TrimPrefix(c.CommandPath(), root.CommandPath()+" ")
+		if link, ok := helpDocsLinks[path]; ok {
 			c.Long = strings.ReplaceAll(c.Long, link.render, link.bex)
 		}
 		c.Flags().VisitAll(rewriteFlag)
 		c.PersistentFlags().VisitAll(rewriteFlag)
+		// Upstream's own text (and its list of Render's regions) stays first.
+		if f := c.Flags().Lookup("region"); f != nil && regionHelpCommands[path] && !strings.HasSuffix(f.Usage, regionHelp) {
+			f.Usage = strings.TrimSuffix(f.Usage, ".") + ". " + regionHelp
+		}
 		c.Example = RewriteText(c.Example)
 		c.Short = RewriteText(c.Short)
 		c.Long = RewriteText(c.Long)

@@ -143,7 +143,6 @@ describe("useMostRecentLog", () => {
     const scope = {
       project: "prj-1",
       filterDocument: { filters: [], version: 1 },
-      region: "oregon",
     };
     const asked = mount(
       { newest: null, retention: { days: 14, upgradePlan: "scale" } },
@@ -154,7 +153,6 @@ describe("useMostRecentLog", () => {
       {
         project: "prj-1",
         filterDocument: { filters: [], version: 1 },
-        region: "oregon",
         startTime: THIRTY_DAYS_BEFORE,
         endTime: END,
       },

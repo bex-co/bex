@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { DataCenterRef } from "@/common/lib/data-center";
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -71,7 +72,7 @@ import {
 /** What a service's Settings skeleton reads from the parent route's service. */
 export type SettingsSkeletonService = SettingsSectionsService & {
   id?: string;
-  region?: string | null;
+  dataCenter?: DataCenterRef | null;
   /** Its environment, whose inbound IP rules its Networking card lists. */
   environmentId?: string | null;
   plan?: string | null;
@@ -337,7 +338,7 @@ function GeneralCardSkeleton({
   const { t } = useTranslations();
   const staticSite = isStaticSiteType(service.type);
   const cron = isCronType(service.type);
-  const showRegion = Boolean(service.region) && !staticSite;
+  const showDataCenter = Boolean(service.dataCenter);
   const showInstanceType = !staticSite && !cron;
   const showIdleTimeout = autoSleepEligibleType(service.type);
   const showMaxShutdown = supportsMaxShutdownDelay(service);
@@ -357,10 +358,10 @@ function GeneralCardSkeleton({
               id: service.id || PLACEHOLDER_SERVICE_ID,
             })}
           />
-          {showRegion ? (
+          {showDataCenter ? (
             <EditableFieldRowSkeleton
-              label={t("services.regionLabel")}
-              hint={t("services.regionHint")}
+              label={t("common.dataCenterLabel")}
+              hint={t("services.dataCenterHint")}
               disabled
             />
           ) : null}

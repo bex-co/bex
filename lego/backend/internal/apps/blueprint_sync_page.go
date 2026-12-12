@@ -345,6 +345,9 @@ type BlueprintSyncDetail struct {
 	Errors                []BlueprintNotice
 	RequiredManualEnvVars []ManualEnvVar
 	DashboardURL          string
+	// Regions are the Render regions the file of a planned sync names, as
+	// recorded when it was planned; empty for a sync nobody planned first.
+	Regions []string
 }
 
 // GetBlueprintSync reads one sync of a Blueprint by id (either spelling),
@@ -410,6 +413,7 @@ func (s *Service) blueprintSyncDetail(b store.Blueprint, p store.PlannedBlueprin
 		ActionStates:          make([]BlueprintSyncActionState, len(actions)),
 		RequiredManualEnvVars: required,
 		DashboardURL:          s.blueprintSyncDashboardURL(b.ID, p.ID),
+		Regions:               p.Regions,
 	}
 	var recorded []BlueprintSyncActionState
 	if len(p.ActionStates) > 0 {
@@ -562,6 +566,7 @@ var blueprintSyncDetailGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"requiredManualEnvVars": gqlutil.Typed(graphql.NewList(manualEnvVarGQLType),
 			func(d BlueprintSyncDetail) any { return d.RequiredManualEnvVars }),
 		"dashboardUrl": gqlutil.StrField(func(d BlueprintSyncDetail) any { return d.DashboardURL }),
+		"regions":      blueprintRegionsField(func(d BlueprintSyncDetail) []string { return d.Regions }),
 	},
 })
 

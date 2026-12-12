@@ -90,7 +90,6 @@ export function subscribeUrl(opts: {
       : { resource },
   );
   params.set("ownerId", ownerId);
-  if (project?.region) params.set("region", project.region);
   if (build) params.set("build", build);
   if (sandbox) params.set("sandbox", sandbox);
   if (type !== LOG_TYPE_ALL) params.set("type", type);

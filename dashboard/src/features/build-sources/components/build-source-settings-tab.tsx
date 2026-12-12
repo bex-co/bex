@@ -35,10 +35,13 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { isValidDockerImageRef } from "@/common/lib/utils/docker-image";
 import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
-import { isInvalidLabel, isValidLabel } from "@/common/lib/utils/resource-label";
+import {
+  isInvalidLabel,
+  isValidLabel,
+} from "@/common/lib/utils/resource-label";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useProjects } from "@/features/projects/hooks/use-projects";
@@ -100,8 +103,12 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
   const createReasonKey = capabilities.reasonKey("can_create");
   const createReason = createReasonKey ? t(createReasonKey) : undefined;
   const { projects } = useProjects({ poll: false });
-  const { update, busy: saving, nameTaken, clearNameTaken } =
-    useUpdateBuildSource();
+  const {
+    update,
+    busy: saving,
+    nameTaken,
+    clearNameTaken,
+  } = useUpdateBuildSource();
   const { remove, busy: deleting } = useDeleteBuildSource();
 
   const [draft, setDraft] = useState(() => initialDraft(source));
@@ -113,7 +120,9 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
   const project = source.projectId
     ? projects.find((p) => p.id === source.projectId)
     : undefined;
-  const region = source.git?.region ? regionLabel(source.git.region, t) : null;
+  const dataCenter = source.dataCenter
+    ? dataCenterLabel(source.dataCenter, t)
+    : null;
 
   const patch = (next: Partial<typeof draft>) =>
     setDraft((prev) => ({ ...prev, ...next }));
@@ -301,12 +310,12 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
               </dd>
             </div>
 
-            {region ? (
+            {dataCenter ? (
               <div className="space-y-1">
                 <dt className="text-muted-foreground text-xs">
-                  {t("buildSources.colRegion")}
+                  {t("common.dataCenterLabel")}
                 </dt>
-                <dd className="font-medium">{region}</dd>
+                <dd className="font-medium">{dataCenter}</dd>
               </div>
             ) : null}
 

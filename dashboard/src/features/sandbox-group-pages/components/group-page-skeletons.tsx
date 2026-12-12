@@ -313,7 +313,7 @@ export function SandboxGroupSettingsSkeleton({
           </div>
           <DetailRowsFrame
             rows={[
-              { label: "sandboxGroups.fieldRegion" },
+              { label: "common.dataCenterLabel" },
               // Its value carries Make default, a 32 px button, unless the
               // group is known to be the default already.
               {

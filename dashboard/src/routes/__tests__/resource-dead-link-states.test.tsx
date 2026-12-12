@@ -461,6 +461,7 @@ describe("dead deploy and build SSR HTML (w3/171)", () => {
       ownerId: "tea-mine",
       projectId: null,
       kind: "git",
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
       git: null,
       image: null,
       serviceLinks: [],

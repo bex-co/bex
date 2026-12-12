@@ -165,11 +165,6 @@ const koProjects: Record<string, TranslationEntry> = {
     description:
       "Authoritative runtime/product column in a Project resource table",
   },
-  "projects.colRegion": {
-    message: "리전",
-    description:
-      "Explicit installation placement column in a Project resource table",
-  },
   "projects.colUpdated": {
     message: "업데이트됨",
     description:

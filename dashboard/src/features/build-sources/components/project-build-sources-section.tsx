@@ -14,7 +14,7 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { BuildSourceKindSummary } from "@/features/build-sources/components/build-source-kind-summary";
 import { useBuildSourcesList } from "@/features/build-sources/hooks/use-build-sources-list";
@@ -109,7 +109,7 @@ export function ProjectBuildSourcesSection({
                 <TableRow>
                   <TableHead>{t("buildSources.colName")}</TableHead>
                   <TableHead>{t("buildSources.colSource")}</TableHead>
-                  <TableHead>{t("buildSources.colRegion")}</TableHead>
+                  <TableHead>{t("common.dataCenterLabel")}</TableHead>
                   <TableHead>{t("buildSources.colLinkedServices")}</TableHead>
                   <TableHead className="text-right">
                     {t("buildSources.colUpdated")}
@@ -132,8 +132,8 @@ export function ProjectBuildSourcesSection({
                       <BuildSourceKindSummary source={source} />
                     </TableCell>
                     <TableCell className="py-3 text-sm">
-                      {source.git?.region
-                        ? regionLabel(source.git.region, t)
+                      {source.dataCenter
+                        ? dataCenterLabel(source.dataCenter, t)
                         : "—"}
                     </TableCell>
                     <TableCell className="py-3 text-sm tabular-nums">

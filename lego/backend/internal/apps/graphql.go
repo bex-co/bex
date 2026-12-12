@@ -28,6 +28,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/managedoidc"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -1274,6 +1275,7 @@ var blueprintValidationPlanGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"requiredManualEnvVars": gqlutil.Typed(graphql.NewList(manualEnvVarGQLType), func(p BlueprintValidationPlan) any { return p.RequiredManualEnvVars }),
 		"totalActions":          gqlutil.IntField(func(p BlueprintValidationPlan) any { return p.TotalActions }),
 		"actions":               gqlutil.Typed(graphql.NewList(blueprintPlanActionGQLType), func(p BlueprintValidationPlan) any { return p.Actions }),
+		"regions":               blueprintRegionsField(func(p BlueprintValidationPlan) []string { return p.Regions }),
 	},
 })
 
@@ -1560,6 +1562,16 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		"instanceTypes": &graphql.Field{ // bex extension backing the plan picker (see InstanceType)
 			Type:    graphql.NewList(instanceTypeGQLType),
 			Resolve: func(p graphql.ResolveParams) (any, error) { return s.InstanceTypes(p.Context) },
+		},
+		// defaultDataCenter is where a resource whose create names no region
+		// runs (ADR128 D4): the data center DefaultRegion maps to. A bex
+		// extension the dashboard's create pages name, since they choose no
+		// region (w10/m1021); identical for every workspace.
+		"defaultDataCenter": &graphql.Field{
+			Type: graphql.NewNonNull(gqlutil.DataCenterType),
+			Resolve: func(graphql.ResolveParams) (any, error) {
+				return datacenters.ForRegion(resourcemeta.DefaultRegion), nil
+			},
 		},
 		// serviceInstances: Render's per-service instance list ({id, createdAt}) —
 		// the source for the Web Shell instance picker (w2/m55). Mirrors REST

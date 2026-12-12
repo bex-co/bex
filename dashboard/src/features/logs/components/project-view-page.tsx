@@ -8,7 +8,8 @@ import {
 import { PageFrame } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SavedSearchType } from "@/graphql/definitions";
-import { useProjectViewRegion } from "@/features/projects/hooks/use-project-view-region";
+import { useProject } from "@/features/projects/hooks/use-project";
+import { projectResourceCount } from "@/features/projects/lib/resource-count";
 import {
   useSavedSearches,
   type SavedSearch,
@@ -28,7 +29,6 @@ import {
 import type { ProjectLogScope } from "../types";
 import { ObservabilityViewActions } from "./observability-view-actions";
 import { ObservabilityViewHeader } from "./observability-view-header";
-import { RegionPicker } from "./region-picker";
 
 /** What a page with no view reads: no filters, so the whole project (all
  *  logs, or the metrics page's default filters). One object, so the body's
@@ -38,20 +38,16 @@ const NO_VIEW_FILTERS: ViewFilterDocument = {
   version: VIEW_FILTER_VERSION,
 };
 
-/** What a view page's body reads: the view's scope (its region included), the
- *  time range the view saves when its Time Range lists it (the range when the
- *  URL names none), the range's writer, the Region picker for its toolbar
- *  (null for a project in one region), whether the project's regions could
- *  not be read, and whether the URL named a view the page could not load
- *  (`missingView`, its scope then the whole project's). */
+/** What a view page's body reads: the view's scope, the time range the view
+ *  saves when its Time Range lists it (the range when the URL names none),
+ *  the range's writer, and whether the URL named a view the page could not
+ *  load (`missingView`, its scope then the whole project's). */
 export interface ProjectViewBody {
   viewId: string;
   missingView: boolean;
   scope: ProjectLogScope;
   viewRange: RangePreset | null;
   onRangeChange: (range: LogRange) => void;
-  regionPicker: ReactNode;
-  regionsFailed: boolean;
 }
 
 /**
@@ -60,8 +56,8 @@ export interface ProjectViewBody {
  * found in the project's saved searches by its URL id and type; its name
  * heads the page with its Edit view, Duplicate and Delete (w3/m507), and its
  * `timeRange` is the range when the URL names none. The page holds
- * `skeleton` while the views and the project's regions load and while the
- * view it deletes leaves.
+ * `skeleton` while the views and the project load and while the view it
+ * deletes leaves.
  *
  * A URL naming no view of the project, or one whose views could not be read,
  * opens the project with no filters, headed by the type's name and with no
@@ -71,9 +67,9 @@ export interface ProjectViewBody {
  * shows `noResources` in place of the page when the caller passes one, as
  * Render's logs page does.
  *
- * The view reads one region at a time, as Render's (w8/427): the project's
- * first region (the one holding the most resources) until the Region picker
- * names another.
+ * The view reads the whole project, whatever regions its resources name:
+ * every resource runs in bex's one data center, so there is no Region picker
+ * (ADR128 D5, w10/m1021).
  *
  * A log view's page keeps its range in the URL's `r`, as Render's
  * `ProjectLogs` does (w2/102): it writes the view's stored range there when
@@ -101,7 +97,9 @@ export function ProjectViewPage({
 }) {
   const { t } = useTranslations();
   const { views, loading } = useSavedSearches(projectId);
-  const viewRegion = useProjectViewRegion(projectId);
+  // The project the route's loader read: its resources say whether there is
+  // anything to read.
+  const project = useProject(projectId);
   // The view this page is deleting: once it leaves the list the page holds
   // its pending state until the next view opens, not the page with no view.
   const [leaving, setLeaving] = useState<string | null>(null);
@@ -109,12 +107,11 @@ export function ProjectViewPage({
     (v) => v.id === search.savedSearchId && v.type === viewType,
   );
   // The body's identity: it changes only with the view's own filter document
-  // (the cache keeps that object) and its region, not with another view's.
-  const region = viewRegion.region;
+  // (the cache keeps that object), not with another view's.
   const filterDocument = view?.filters ?? NO_VIEW_FILTERS;
   const scope = useMemo(
-    () => ({ project: projectId, filterDocument, region }),
-    [projectId, filterDocument, region],
+    () => ({ project: projectId, filterDocument }),
+    [projectId, filterDocument],
   );
   const viewRange = viewTimeRange(filterDocument, viewType);
   const rangeInUrl = viewType !== SavedSearchType.Metrics;
@@ -131,10 +128,14 @@ export function ProjectViewPage({
     if (range) writeRange(range);
   };
 
-  if (loading || leaving === search.savedSearchId || viewRegion.loading) {
+  if (loading || leaving === search.savedSearchId || project.loading) {
     return skeleton;
   }
-  if (noResources && !viewRegion.failed && viewRegion.regions.length === 0) {
+  // A project that could not be read is not known to be empty.
+  const resources = project.project
+    ? projectResourceCount(project.project)
+    : undefined;
+  if (noResources && resources === 0) {
     return noResources;
   }
 
@@ -148,7 +149,6 @@ export function ProjectViewPage({
             view && (
               <ObservabilityViewActions
                 projectId={projectId}
-                region={region}
                 view={view}
                 onLeaving={setLeaving}
                 onSaved={rangeInUrl ? writeSavedRange : undefined}
@@ -164,16 +164,6 @@ export function ProjectViewPage({
         scope,
         viewRange,
         onRangeChange: writeRange,
-        // Render draws its picker only while there is a region to switch to.
-        regionPicker:
-          region && viewRegion.regions.length > 1 ? (
-            <RegionPicker
-              regions={viewRegion.regions}
-              region={region}
-              onRegionChange={viewRegion.setRegion}
-            />
-          ) : null,
-        regionsFailed: viewRegion.failed,
       })}
     </PageFrame>
   );

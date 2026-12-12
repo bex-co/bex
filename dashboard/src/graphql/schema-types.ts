@@ -1304,6 +1304,8 @@ export type BlueprintPlannedSync = {
   dashboardUrl: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
   rawPlan: Maybe<Scalars['String']['output']>;
+  /** Each Render region the file's resources name, sorted, with the data center it maps to; empty when the file names none. */
+  regions: Array<BlueprintRegion>;
   requiredManualEnvVars: Maybe<Array<Maybe<BlueprintManualEnvVar>>>;
   startedAt: Maybe<Scalars['String']['output']>;
   state: Maybe<Scalars['String']['output']>;
@@ -1337,6 +1339,13 @@ export type BlueprintPricingLine = {
   storageUsd: Maybe<Scalars['String']['output']>;
   tier: Maybe<Scalars['String']['output']>;
   tierLabel: Maybe<Scalars['String']['output']>;
+};
+
+/** A Render region a Blueprint file's resources name, accepted for compatibility, and the data center the resources that name it run in. */
+export type BlueprintRegion = {
+  __typename: 'BlueprintRegion';
+  dataCenter: DataCenter;
+  region: Scalars['String']['output'];
 };
 
 export type BlueprintResource = {
@@ -1385,6 +1394,8 @@ export type BlueprintSyncDetail = {
   failureReason: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
   note: Maybe<Scalars['String']['output']>;
+  /** Each Render region the file's resources name, sorted, with the data center it maps to; empty when the file names none. */
+  regions: Array<BlueprintRegion>;
   requiredManualEnvVars: Maybe<Array<Maybe<BlueprintManualEnvVar>>>;
   startedAt: Maybe<Scalars['String']['output']>;
   state: Maybe<Scalars['String']['output']>;
@@ -1415,6 +1426,8 @@ export type BlueprintValidationPlan = {
   envGroups: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   keyValue: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   mode: Maybe<Scalars['String']['output']>;
+  /** Each Render region the file's resources name, sorted, with the data center it maps to; empty when the file names none. */
+  regions: Array<BlueprintRegion>;
   requiredManualEnvVars: Maybe<Array<Maybe<BlueprintManualEnvVar>>>;
   services: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   syncFalseVars: Maybe<Array<Maybe<Scalars['String']['output']>>>;
@@ -1511,6 +1524,7 @@ export type BuildSource = {
   __typename: 'BuildSource';
   createdAt: Maybe<Scalars['String']['output']>;
   cursor: Maybe<Scalars['String']['output']>;
+  dataCenter: DataCenter;
   envVar: Maybe<EnvVar>;
   git: Maybe<BuildSourceGit>;
   id: Maybe<Scalars['String']['output']>;
@@ -1711,6 +1725,16 @@ export type DnsRecord = {
   value: Maybe<Scalars['String']['output']>;
 };
 
+/** The data center a resource runs in. A Render region is accepted and read back for compatibility; every region maps to a data center. */
+export type DataCenter = {
+  __typename: 'DataCenter';
+  city: Scalars['String']['output'];
+  country: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  provider: Scalars['String']['output'];
+};
+
 export type Database = {
   __typename: 'Database';
   backupsEnabled: Maybe<Scalars['Boolean']['output']>;
@@ -1718,6 +1742,7 @@ export type Database = {
   connectionPool: Maybe<Scalars['String']['output']>;
   createdAt: Maybe<Scalars['String']['output']>;
   dashboardUrl: Maybe<Scalars['String']['output']>;
+  dataCenter: DataCenter;
   databaseName: Maybe<Scalars['String']['output']>;
   databaseUser: Maybe<Scalars['String']['output']>;
   defaultUser: Maybe<Scalars['String']['output']>;
@@ -2439,6 +2464,7 @@ export type KeyValue = {
   blueprintId: Maybe<Scalars['String']['output']>;
   createdAt: Maybe<Scalars['String']['output']>;
   dashboardUrl: Maybe<Scalars['String']['output']>;
+  dataCenter: DataCenter;
   environmentId: Maybe<Scalars['String']['output']>;
   externalAccessRestarts: Maybe<Scalars['Boolean']['output']>;
   externalCertificate: Maybe<Scalars['String']['output']>;
@@ -5314,7 +5340,7 @@ export type ProjectMetricsQueryInput = {
   name: Scalars['String']['input'];
   parameters?: InputMaybe<Array<InputMaybe<MetricsParameterInput>>>;
   project: Scalars['String']['input'];
-  /** The region the view's Region picker names (projectRegions). Omitted reads only a view whose resources are in one region; another is 400 multiple_regions. */
+  /** A Render region to keep only the resources that read it back. Omitted reads every resource the view keeps, whatever regions they name (every region maps to one data center, ADR128). */
   region?: InputMaybe<Scalars['String']['input']>;
   resolution?: InputMaybe<Scalars['Int']['input']>;
   start?: InputMaybe<Scalars['String']['input']>;
@@ -5522,6 +5548,7 @@ export type Query = {
   databaseUsers: Maybe<Array<Maybe<DatabaseUser>>>;
   databases: Maybe<Array<Maybe<Database>>>;
   datastoreMetrics: Maybe<Array<Maybe<MetricSeries>>>;
+  defaultDataCenter: DataCenter;
   deploy: Maybe<Deploy>;
   deployActions: Array<ActionDecision>;
   deployHook: Maybe<DeployHook>;
@@ -5590,7 +5617,6 @@ export type Query = {
   postgresAdminApps: Maybe<Array<Maybe<PostgresAdminApp>>>;
   project: Maybe<Project>;
   projectMetrics: Maybe<ProjectMetrics>;
-  projectRegions: Array<Scalars['String']['output']>;
   projects: Maybe<Array<Maybe<Project>>>;
   pushEventUrgencies: Array<PushEventUrgency>;
   pushNotificationSettings: Maybe<PushNotificationSettings>;
@@ -6453,11 +6479,6 @@ export type QueryProjectMetricsArgs = {
 };
 
 
-export type QueryProjectRegionsArgs = {
-  projectId: Scalars['String']['input'];
-};
-
-
 export type QueryProjectsArgs = {
   cursor?: InputMaybe<Scalars['String']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
@@ -7040,6 +7061,7 @@ export type Sandbox = {
   /** What the bill charges this sandbox so far. Answered on sandbox(id) alone (null on every list), and null for a caller who cannot read the workspace's billing. */
   cost: Maybe<SandboxCost>;
   createdAt: Maybe<Scalars['String']['output']>;
+  dataCenter: DataCenter;
   endedAt: Maybe<Scalars['String']['output']>;
   errorReason: Maybe<Scalars['String']['output']>;
   exposedPorts: Maybe<Array<SandboxExposedPort>>;
@@ -7155,6 +7177,7 @@ export type SandboxGroup = {
   concurrencyLimit: Scalars['Int']['output'];
   createdAt: Maybe<Scalars['String']['output']>;
   credentialCount: Maybe<Scalars['Int']['output']>;
+  dataCenter: DataCenter;
   environmentId: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   isDefault: Scalars['Boolean']['output'];
@@ -7429,6 +7452,7 @@ export type Service = {
   configuredPort: Maybe<Scalars['Int']['output']>;
   createdAt: Maybe<Scalars['String']['output']>;
   dashboardUrl: Maybe<Scalars['String']['output']>;
+  dataCenter: DataCenter;
   disk: Maybe<ServiceDisk>;
   displayName: Maybe<Scalars['String']['output']>;
   dockerContext: Maybe<Scalars['String']['output']>;

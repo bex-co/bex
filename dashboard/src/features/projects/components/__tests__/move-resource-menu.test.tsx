@@ -108,7 +108,7 @@ const web: ResourceRow = {
   createdAt: null,
   updatedAt: null,
   runtime: null,
-  region: null,
+  dataCenter: null,
 };
 
 /** web in shop's staging; tools has ops and protected vault; empty has none. */
@@ -316,9 +316,7 @@ describe("the row menu's Move (`OverflowMove`, w2/m814)", () => {
     renderMenu();
     const panel = await openMovePanel(user);
     await user.click(within(panel).getByRole("button", { name: "shop" }));
-    await user.click(
-      within(panel).getByRole("button", { name: "production" }),
-    );
+    await user.click(within(panel).getByRole("button", { name: "production" }));
     await user.click(
       within(panel).getByRole("button", { name: "Move service" }),
     );
@@ -336,9 +334,7 @@ describe("the row menu's Move (`OverflowMove`, w2/m814)", () => {
     renderMenu();
     const panel = await openMovePanel(user);
     await user.click(within(panel).getByRole("button", { name: "shop" }));
-    await user.click(
-      within(panel).getByRole("button", { name: "production" }),
-    );
+    await user.click(within(panel).getByRole("button", { name: "production" }));
     await user.click(
       within(panel).getByRole("button", { name: "Move service" }),
     );

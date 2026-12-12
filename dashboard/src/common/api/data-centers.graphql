@@ -1,0 +1,9 @@
+# Where a resource whose create names no region runs (ADR128 D4): the create
+# pages state it, since they offer no region (w10/m1021). The same for every
+# workspace, so it is read once and kept.
+query DefaultDataCenter {
+  defaultDataCenter {
+    id
+    name
+  }
+}

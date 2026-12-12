@@ -14,7 +14,8 @@ export const Route = createFileRoute("/build-sources_/new")({
   component: BuildSourcesNewRoutePage,
   pendingComponent: CreateBuildSourceRouteSkeleton,
   beforeLoad: requireAuth(),
-  loader: (args) => prefetchCreatePage(args, { git: true, services: true }),
+  loader: (args) =>
+    prefetchCreatePage(args, { git: true, services: true, dataCenter: true }),
   validateSearch: parseNewBuildSourceSearch,
   head: ({ match }) => translatedTitleHead("buildSources.createTitle", match),
 });

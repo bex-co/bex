@@ -24,11 +24,11 @@ export interface ProjectChartInput {
 }
 
 /** What a section's charts read (Render's `Z` input): the project, the
- *  Region picker's region, the Environment picked, the section's resource
- *  types, and the document the page's controls make. */
+ *  Environment picked, the section's resource types, and the document the
+ *  page's controls make. No region: every resource runs in bex's one data
+ *  center (ADR128 D5). */
 export interface ProjectChartScope {
   project: string;
-  region?: string;
   environmentId?: string;
   /** None: the section reads nothing. */
   resourceTypes: readonly ProjectResourceType[];
@@ -45,9 +45,9 @@ export interface ProjectChartResult extends UseMetricsResult {
 
 /**
  * One chart of a project's Service Metrics page (w2/m853, w2/m854): GraphQL
- * `metrics(query:)` as Render's page sends it, the project, the Region
- * picker's region, the Environment picked and the section's resource types
- * in `filters`, the page's document beside them. A section with no resource
+ * `metrics(query:)` as Render's page sends it, the project, the Environment
+ * picked and the section's resource types in `filters`, the page's document
+ * beside them. A section with no resource
  * type to read reads nothing. The result has `useMetrics`' shape, so a chart
  * shows the same loading, unavailable, throttled and plan states as a
  * service page's.
@@ -65,9 +65,6 @@ export function useProjectChart(
       query: {
         filters: [
           { field: "PROJECT", values: [scope.project] },
-          ...(scope.region
-            ? [{ field: "REGION", values: [scope.region] }]
-            : []),
           ...(scope.environmentId
             ? [{ field: "ENVIRONMENT", values: [scope.environmentId] }]
             : []),

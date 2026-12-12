@@ -780,10 +780,6 @@ const ru: Record<string, TranslationEntry> = {
     message: "Список разрешённых",
     description: "Network policy",
   },
-  "sandboxGroupPages.detailRegion": {
-    message: "Регион",
-    description: "Detail label",
-  },
   "sandboxGroupPages.detailSource": {
     message: "Источник запуска",
     description: "Detail label",

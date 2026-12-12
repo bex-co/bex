@@ -12,17 +12,19 @@ import {
 } from "@/features/build-sources/lib/linkable-services";
 import type { BuildSourceView } from "@/features/build-sources/types";
 
+const FSN1 = { id: "fsn1", name: "Falkenstein, Germany" };
+
 const GIT_NODE_SOURCE: BuildSourceView = {
   id: "bds-git-node",
   name: "node-mono",
   ownerId: "tea-1",
   projectId: "prj-1",
   kind: "git",
+  dataCenter: FSN1,
   git: {
     repoUrl: "https://github.com/acme/mono",
     branch: "main",
     runtime: "node",
-    region: "frankfurt",
     buildCommand: "npm ci && npm run build",
     rootDir: null,
     dockerfilePath: null,
@@ -44,6 +46,7 @@ const IMAGE_SOURCE: BuildSourceView = {
   name: "img-src",
   projectId: null,
   kind: "image",
+  dataCenter: null,
   git: null,
   image: {
     ownerId: "tea-1",
@@ -98,7 +101,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-ok-web",
         name: "api-web",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node server.js",
         autoDeploy: true,
@@ -110,7 +113,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-ok-cron",
         name: "nightly-cron",
         type: "cron_job",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         command: "node cron.js",
         autoDeploy: false,
@@ -122,7 +125,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-protected",
         name: "prod-api",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node prod.js",
         autoDeploy: true,
@@ -134,7 +137,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-linked-this",
         name: "already-here",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node a.js",
         buildSourceId: "bds-git-node",
@@ -145,7 +148,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-linked-other",
         name: "elsewhere",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node b.js",
         buildSourceId: "bds-other",
@@ -156,7 +159,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-static",
         name: "docs-site",
         type: "static_site",
-        region: "frankfurt",
+        dataCenter: FSN1,
         projectId: "prj-1",
         environmentId: "env-dev",
       },
@@ -164,7 +167,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-no-project",
         name: "ungrouped-svc",
         type: "background_worker",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node w.js",
       },
@@ -172,17 +175,19 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-diff-project",
         name: "other-project-svc",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node o.js",
         projectId: "prj-2",
         environmentId: "env-other",
       },
+      // Created in Render's oregon: a region partitions nothing, so it links a
+      // Build Source whatever region each names (ADR128 D5, w10/m1021).
       {
         id: "srv-diff-region",
         name: "oregon-web",
         type: "web_service",
-        region: "oregon",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node or.js",
         projectId: "prj-1",
@@ -192,7 +197,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-diff-runtime",
         name: "python-worker",
         type: "background_worker",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "python",
         startCommand: "python worker.py",
         projectId: "prj-1",
@@ -202,7 +207,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-no-start",
         name: "missing-start",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "   ",
         projectId: "prj-1",
@@ -222,6 +227,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
     expect(asMember.eligible.map((s) => s.id)).toEqual([
       "srv-ok-web",
       "srv-ok-cron",
+      "srv-diff-region",
     ]);
     expect(asMember.remainingCapacity).toBe(
       MAX_BUILD_SOURCE_LINKED_SERVICES - 1,
@@ -235,7 +241,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
     expect(reasonById.get("srv-static")).toBe("staticSite");
     expect(reasonById.get("srv-no-project")).toBe("notInProject");
     expect(reasonById.get("srv-diff-project")).toBe("differentProject");
-    expect(reasonById.get("srv-diff-region")).toBe("differentRegion");
+    expect(reasonById.has("srv-diff-region")).toBe(false);
     expect(reasonById.get("srv-diff-runtime")).toBe("differentRuntime");
     expect(reasonById.get("srv-no-start")).toBe("noStartCommand");
     expect(reasonById.get("srv-protected")).toBe("noPermission");
@@ -245,7 +251,6 @@ describe("classifyLinkableServices (w36/m838)", () => {
       { reason: "alreadyLinkedOther", count: 1 },
       { reason: "differentProject", count: 1 },
       { reason: "notInProject", count: 1 },
-      { reason: "differentRegion", count: 1 },
       { reason: "differentRuntime", count: 1 },
       { reason: "noStartCommand", count: 1 },
       { reason: "staticSite", count: 1 },
@@ -263,8 +268,13 @@ describe("classifyLinkableServices (w36/m838)", () => {
     expect(asAdmin.eligible.map((s) => s.id)).toEqual([
       "srv-ok-web",
       "srv-ok-cron",
+      "srv-diff-region",
       "srv-protected",
     ]);
+    // Each row carries the service's data center, which the modal lists.
+    expect(
+      asAdmin.eligible.find((s) => s.id === "srv-diff-region")?.dataCenter,
+    ).toEqual(FSN1);
     const prod = asAdmin.eligible.find((s) => s.id === "srv-protected");
     expect(prod?.isProtectedEnvironment).toBe(true);
     expect(protectedEnvironmentNamesFor(asAdmin.eligible)).toEqual([
@@ -272,13 +282,13 @@ describe("classifyLinkableServices (w36/m838)", () => {
     ]);
   });
 
-  it("allows any region and docker/image runtimes without startCommand on an Image Build Source", () => {
+  it("allows docker/image runtimes without startCommand on an Image Build Source", () => {
     const services: LinkableServiceInput[] = [
       {
         id: "srv-img",
         name: "prebuilt",
         type: "web_service",
-        region: "singapore",
+        dataCenter: FSN1,
         runtime: "image",
         startCommand: "",
         autoDeploy: false,
@@ -287,7 +297,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-docker",
         name: "dockerfile-svc",
         type: "background_worker",
-        region: "oregon",
+        dataCenter: FSN1,
         runtime: "docker",
         startCommand: "",
         autoDeploy: true,
@@ -296,7 +306,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
         id: "srv-node",
         name: "node-svc",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: FSN1,
         runtime: "node",
         startCommand: "node index.js",
       },
@@ -321,7 +331,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
           id: "srv-ok",
           name: "alpha-api",
           type: "web_service",
-          region: "frankfurt",
+          dataCenter: FSN1,
           runtime: "node",
           startCommand: "node a.js",
           projectId: "prj-1",
@@ -329,11 +339,11 @@ describe("classifyLinkableServices (w36/m838)", () => {
         },
         {
           id: "srv-bad",
-          name: "alpha-oregon",
+          name: "alpha-python",
           type: "web_service",
-          region: "oregon",
-          runtime: "node",
-          startCommand: "node o.js",
+          dataCenter: FSN1,
+          runtime: "python",
+          startCommand: "python o.py",
           projectId: "prj-1",
           environmentId: "env-dev",
         },
@@ -364,7 +374,7 @@ describe("summarizeLinkServices (w2/m914)", () => {
   ): ClassifiedService {
     return {
       type: "web_service",
-      region: "frankfurt",
+      dataCenter: FSN1,
       runtime: "node",
       effectiveStartCommand: "node server.js",
       autoDeploy: true,

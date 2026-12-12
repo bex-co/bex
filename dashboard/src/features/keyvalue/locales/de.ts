@@ -381,10 +381,6 @@ const deKeyValue: Record<string, TranslationEntry> = {
     message: "Externer Host",
     description: "Key Value detail metadata row label (SNI hostname)",
   },
-  "keyvalue.metaRegion": {
-    message: "Region",
-    description: "Key Value detail metadata row label (platform placement)",
-  },
   "keyvalue.metaCreated": {
     message: "Erstellt",
     description: "Key Value detail metadata row label (relative age)",

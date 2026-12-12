@@ -82,11 +82,11 @@ describe("ProjectBuildSourcesSection", () => {
         ownerId: "tea-1",
         projectId: "prj-1",
         kind: "git",
+        dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         git: {
           repoUrl: "https://github.com/acme/storefront",
           branch: "main",
           runtime: "node",
-          region: "oregon",
           buildCommand: null,
           rootDir: null,
           dockerfilePath: null,
@@ -107,6 +107,7 @@ describe("ProjectBuildSourcesSection", () => {
         ownerId: "tea-1",
         projectId: "prj-other",
         kind: "image",
+        dataCenter: null,
         git: null,
         image: {
           ownerId: "tea-1",

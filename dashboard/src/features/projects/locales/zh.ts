@@ -164,11 +164,6 @@ const zhProjects: Record<string, TranslationEntry> = {
     description:
       "Authoritative runtime/product column in a Project resource table",
   },
-  "projects.colRegion": {
-    message: "区域",
-    description:
-      "Explicit installation placement column in a Project resource table",
-  },
   "projects.colUpdated": {
     message: "更新时间",
     description:

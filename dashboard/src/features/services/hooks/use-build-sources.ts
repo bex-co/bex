@@ -24,8 +24,6 @@ export interface BuildSourceOption {
   kind: "git" | "image";
   /** Tracked git branch for git-backed build sources; null for image sources. */
   branch?: string | null;
-  /** Declared Render region for git-backed build sources; null for image sources. */
-  region?: string | null;
   /**
    * The native runtime it builds with, so a linked service supplies its own
    * start command (Render); null for a Docker or image source, which takes
@@ -34,7 +32,9 @@ export interface BuildSourceOption {
   nativeRuntime: NativeRuntime | null;
 }
 
-function toOption(b: BuildSourceView | null | undefined): BuildSourceOption | null {
+function toOption(
+  b: BuildSourceView | null | undefined,
+): BuildSourceOption | null {
   if (!b?.id) return null;
   const runtime = b.git?.runtime;
   return {
@@ -43,7 +43,6 @@ function toOption(b: BuildSourceView | null | undefined): BuildSourceOption | nu
     source: b.git?.repoUrl ?? b.image?.imageUrl ?? "",
     kind: b.kind,
     branch: b.git?.branch || null,
-    region: b.git?.region || null,
     nativeRuntime: b.git && isNativeRuntime(runtime) ? runtime : null,
   };
 }

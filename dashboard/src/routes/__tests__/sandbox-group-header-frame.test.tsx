@@ -46,6 +46,11 @@ function group(name: string, isDefault: boolean) {
     id: ID,
     name,
     region: "oregon",
+    dataCenter: {
+      __typename: "DataCenter" as const,
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     isDefault,
     environmentId: null,
     concurrencyLimit: 20,

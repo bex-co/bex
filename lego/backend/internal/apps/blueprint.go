@@ -598,6 +598,9 @@ type BlueprintValidationPlan struct {
 	RequiredManualEnvVars []ManualEnvVar        `json:"requiredManualEnvVars,omitempty"`
 	TotalActions          int                   `json:"totalActions"`
 	Actions               []BlueprintPlanAction `json:"actions,omitempty"`
+	// Regions are the Render regions the file's resources name
+	// (blueprintFileRegions). GraphQL only: Render's validate answers none.
+	Regions []string `json:"-"`
 }
 
 // BlueprintValidation is the result of a dry-run validate.
@@ -3021,6 +3024,7 @@ func blueprintValidationPlanFromIR(ir BlueprintIR, st parsedStack) BlueprintVali
 		Databases: make([]string, 0, len(st.databases)),
 		KeyValue:  make([]string, 0, len(st.keyValues)),
 		EnvGroups: make([]string, 0, len(st.envGroups)),
+		Regions:   blueprintFileRegions(ir),
 	}
 	for _, svc := range st.services {
 		plan.Services = append(plan.Services, svc.req.Name)

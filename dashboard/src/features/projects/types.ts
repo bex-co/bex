@@ -1,3 +1,4 @@
+import type { DataCenterRef } from "@/common/lib/data-center";
 import type { ServiceView } from "@/features/services/types";
 import type { DatabaseView } from "@/features/databases/types";
 import type { KeyValueView } from "@/features/keyvalue/types";
@@ -32,8 +33,11 @@ export interface ResourceRow {
   updatedAt: string | null;
   /** Server-backed runtime/product label; null means the fact is unavailable. */
   runtime: string | null;
-  /** Explicit installation placement; null means the fact is unavailable. */
-  region: string | null;
+  /**
+   * Where it runs (ADR128), shown in the Data center column in place of
+   * Render's Region (w10/m1021); null means the fact is unavailable.
+   */
+  dataCenter: DataCenterRef | null;
   /** The Blueprint managing this resource, or null when unmanaged (w3/m721). */
   blueprintId?: string | null;
   /** The Build Source this service builds from, or null when standalone (w2/m814). */

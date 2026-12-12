@@ -88,10 +88,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Источник",
     description: "Table column header for Git repo/branch or Docker image",
   },
-  "buildSources.colRegion": {
-    message: "Регион",
-    description: "Table column header for Build Source region",
-  },
   "buildSources.colLinkedServices": {
     message: "Связанные сервисы",
     description: "Table column header for linked service count",
@@ -257,19 +253,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message:
       "Ветка Git для сборки. По умолчанию используется основная ветка репозитория.",
     description: "Help text for Git branch input",
-  },
-  "buildSources.fieldRegion": {
-    message: "Регион",
-    description: "Create form label for Git build source region",
-  },
-  "buildSources.fieldRegionDescription": {
-    message:
-      "Регион источника сборки Git должен совпадать с регионом связанных сервисов.",
-    description: "Help text for Git build source region selector",
-  },
-  "buildSources.fieldRegionDefault": {
-    message: "Регион рабочего пространства по умолчанию",
-    description: "Option leaving the build source region unset to use the platform default",
   },
   "buildSources.fieldGitRegistryDescription": {
     message:
@@ -553,10 +536,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkDialogServicePlaceholder": {
     message: "Выберите сервис…",
     description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogRegionMismatch": {
-    message: "Регионы не совпадают: этот Git-источник сборки находится в {sourceRegion}, а выбранный сервис — в {serviceRegion}.",
-    description: "Inline error when linking a Git build source to a service in another region",
   },
   "buildSources.linkDialogStartCommandHint": {
     message: "Обязательно для источников с нативной средой выполнения, чтобы сервис знал, как запускаться.",
@@ -917,10 +896,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
   "buildSources.ineligibleNotInProject": {
     message: "Не состоит ни в одном проекте",
     description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
-  },
-  "buildSources.ineligibleDifferentRegion": {
-    message: "Находится в другом регионе",
-    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "Использует другую среду выполнения, чем этот источник сборки",

@@ -1,3 +1,4 @@
+import { toDataCenterRef } from "@/common/lib/data-center";
 import { autoSleepEligible } from "@/features/services/lib/idle-timeout";
 import type { ServicesQuery, ServerQuery } from "@/graphql/definitions";
 import type {
@@ -192,6 +193,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     createdAt: s.createdAt ?? null,
     updatedAt: "updatedAt" in s ? (s.updatedAt ?? null) : null,
     region: "region" in s ? s.region || null : null,
+    dataCenter: toDataCenterRef(s.dataCenter),
     sshAddress: "sshAddress" in s ? (s.sshAddress ?? null) : null,
     replicas: s.replicas ?? null,
     runningInstances:

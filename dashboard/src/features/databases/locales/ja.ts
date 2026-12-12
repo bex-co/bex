@@ -708,10 +708,6 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "外部ホスト",
     description: "Database detail metadata row label (SNI hostname)",
   },
-  "databases.metaRegion": {
-    message: "リージョン",
-    description: "Database detail metadata row label (platform placement)",
-  },
   "databases.metaCreated": {
     message: "作成日時",
     description: "Database detail metadata row label (relative age)",
@@ -1892,7 +1888,7 @@ const jaDatabases: Record<string, TranslationEntry> = {
   "databases.storageCooldownLead": {
     message: "ストレージは最近増加されたため、再び増加できます",
     description:
-      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+      'Plan page note while the server\'s 6-hour storage cooldown runs; a relative time ("in 3 hours") follows the sentence',
   },
   "databases.storageEditStep": {
     message: "{step} GB の整数倍を入力してください。",

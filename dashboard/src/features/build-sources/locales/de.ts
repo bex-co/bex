@@ -88,10 +88,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Quelle",
     description: "Table column header for Git repo/branch or Docker image",
   },
-  "buildSources.colRegion": {
-    message: "Region",
-    description: "Table column header for Build Source region",
-  },
   "buildSources.colLinkedServices": {
     message: "Verknüpfte Dienste",
     description: "Table column header for linked service count",
@@ -252,19 +248,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message:
       "Der Git-Branch für den Build. Standardmäßig der Standard-Branch des Repositories.",
     description: "Help text for Git branch input",
-  },
-  "buildSources.fieldRegion": {
-    message: "Region",
-    description: "Create form label for Git build source region",
-  },
-  "buildSources.fieldRegionDescription": {
-    message:
-      "Git-Build-Quellen müssen in derselben Region liegen wie verknüpfte Dienste.",
-    description: "Help text for Git build source region selector",
-  },
-  "buildSources.fieldRegionDefault": {
-    message: "Standardregion des Workspaces",
-    description: "Option leaving the build source region unset to use the platform default",
   },
   "buildSources.fieldGitRegistryDescription": {
     message:
@@ -524,10 +507,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkDialogServicePlaceholder": {
     message: "Dienst auswählen…",
     description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogRegionMismatch": {
-    message: "Region stimmt nicht überein: Diese Git-Build-Quelle liegt in {sourceRegion}, der ausgewählte Dienst jedoch in {serviceRegion}.",
-    description: "Inline error when linking a Git build source to a service in another region",
   },
   "buildSources.linkDialogStartCommandHint": {
     message: "Für Build-Quellen mit nativer Runtime erforderlich, damit der Dienst gestartet werden kann.",
@@ -848,10 +827,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
   "buildSources.ineligibleNotInProject": {
     message: "In keinem Projekt",
     description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
-  },
-  "buildSources.ineligibleDifferentRegion": {
-    message: "In einer anderen Region",
-    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "Verwendet eine andere Laufzeitumgebung als diese Build-Quelle",

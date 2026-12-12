@@ -88,10 +88,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "ソース",
     description: "Table column header for Git repo/branch or Docker image",
   },
-  "buildSources.colRegion": {
-    message: "リージョン",
-    description: "Table column header for Build Source region",
-  },
   "buildSources.colLinkedServices": {
     message: "リンク済みサービス",
     description: "Table column header for linked service count",
@@ -244,18 +240,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message:
       "ビルド対象の Git ブランチです。未指定の場合はリポジトリのデフォルトブランチが使われます。",
     description: "Help text for Git branch input",
-  },
-  "buildSources.fieldRegion": {
-    message: "リージョン",
-    description: "Create form label for Git build source region",
-  },
-  "buildSources.fieldRegionDescription": {
-    message: "Git ビルドソースはリンク先サービスと同じリージョンである必要があります。",
-    description: "Help text for Git build source region selector",
-  },
-  "buildSources.fieldRegionDefault": {
-    message: "ワークスペースのデフォルトリージョン",
-    description: "Option leaving the build source region unset to use the platform default",
   },
   "buildSources.fieldGitRegistryDescription": {
     message: "Docker ビルド中にプライベートベースイメージを取得するための任意認証情報です。",
@@ -502,10 +486,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkDialogServicePlaceholder": {
     message: "サービスを選択…",
     description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogRegionMismatch": {
-    message: "リージョンが一致しません：この Git ビルドソースは {sourceRegion} ですが、選択したサービスは {serviceRegion} です。",
-    description: "Inline error when linking a Git build source to a service in another region",
   },
   "buildSources.linkDialogStartCommandHint": {
     message: "ネイティブランタイムのビルドソースでは、サービスの起動コマンドが必須です。",
@@ -806,10 +786,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
   "buildSources.ineligibleNotInProject": {
     message: "プロジェクトに未所属",
     description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
-  },
-  "buildSources.ineligibleDifferentRegion": {
-    message: "別のリージョンにあります",
-    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "このビルドソースとは異なるランタイムを使用",

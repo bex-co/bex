@@ -371,10 +371,6 @@ const ruKeyValue: Record<string, TranslationEntry> = {
     message: "Внешний хост",
     description: "Key Value detail metadata row label (SNI hostname)",
   },
-  "keyvalue.metaRegion": {
-    message: "Регион",
-    description: "Key Value detail metadata row label (platform placement)",
-  },
   "keyvalue.metaCreated": {
     message: "Создано",
     description: "Key Value detail metadata row label (relative age)",

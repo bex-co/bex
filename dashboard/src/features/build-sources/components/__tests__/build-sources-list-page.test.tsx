@@ -52,11 +52,11 @@ const GIT_SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: "prj-1",
   kind: "git",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
   git: {
     repoUrl: "https://github.com/acme/mono",
     branch: "main",
     runtime: "go",
-    region: "frankfurt",
     buildCommand: "go build .",
     rootDir: null,
     dockerfilePath: null,
@@ -81,6 +81,7 @@ const IMAGE_SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: null,
   kind: "image",
+  dataCenter: null,
   git: null,
   image: {
     ownerId: "tea-1",
@@ -153,7 +154,9 @@ describe("BuildSourcesListPage", () => {
     expect(screen.getAllByText("2 services").length).toBeGreaterThan(0);
     expect(screen.getAllByText("1 service").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Core Platform").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Frankfurt, Germany").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Falkenstein, Germany").length).toBeGreaterThan(
+      0,
+    );
     expect(
       screen.getAllByRole("link", { name: "monorepo-backend" })[0],
     ).toHaveAttribute("href", "/build-sources/bds-git-1");

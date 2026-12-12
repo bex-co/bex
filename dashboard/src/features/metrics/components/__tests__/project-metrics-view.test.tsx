@@ -23,8 +23,9 @@ import type {
 import type { ChartSeries } from "@/features/metrics/types";
 
 // A project's Service Metrics page (w2/m853, w2/m854), drawn as Render's: its
-// toolbar (range, Environment, Resource type, Region), its four sections,
-// each shown for a resource of its kind in the region and read through
+// toolbar (range, Environment, Resource type; no Region, since every resource
+// runs in bex's one data center, ADR128 D5), its four sections, each shown
+// for a resource of its kind and read through
 // `metrics(query:)` as Render's page reads it, with Render's series names,
 // Application Metrics' Aggregation, Total Requests' Group by, the Response
 // Times plan gate, and Render's empty states and refusals.
@@ -81,7 +82,6 @@ const mockResources = vi.mocked(useProjectMetricsResources);
 const SCOPE: ProjectMetricsScope = {
   project: "prj-1",
   filterDocument: { filters: [], version: 1 },
-  region: "oregon",
 };
 
 const resource = (
@@ -94,7 +94,6 @@ const resource = (
   name,
   type,
   environmentId: "evm-prod",
-  region: "oregon",
   ...over,
 });
 
@@ -185,11 +184,8 @@ beforeEach(() => {
   );
 });
 
-function renderView(
-  scope: ProjectMetricsScope = SCOPE,
-  props: { regionsFailed?: boolean } = {},
-) {
-  return render(<ProjectMetricsView scope={scope} {...props} />);
+function renderView(scope: ProjectMetricsScope = SCOPE) {
+  return render(<ProjectMetricsView scope={scope} />);
 }
 
 /** A view whose document stores `over` beside no filters. */
@@ -300,12 +296,12 @@ describe("ProjectMetricsView", () => {
       [{ name: "MEMORY", ...app }, ["redis"]],
       [{ name: "CPU", ...app }, ["redis"]],
     ]);
-    // Every chart reads the project and region, and sends the document the
-    // page's controls make, as Render's page does.
+    // Every chart reads the whole project, naming no region, and sends the
+    // document the page's controls make, as Render's page does.
     for (const { scope } of sent()) {
+      expect(scope).not.toHaveProperty("region");
       expect(scope).toMatchObject({
         project: "prj-1",
-        region: "oregon",
         environmentId: undefined,
         filterDocument: {
           version: 1,
@@ -333,19 +329,10 @@ describe("ProjectMetricsView", () => {
     );
   });
 
-  it("shows Network Metrics alone for a project with only a static site, in any region", () => {
-    mockResources.mockReturnValue(project([{ ...SITE, region: "frankfurt" }]));
+  it("shows Network Metrics alone for a project with only a static site", () => {
+    mockResources.mockReturnValue(project([SITE]));
     renderView();
     expect(sectionTitles()).toEqual(["Network Metrics"]);
-  });
-
-  it("leaves out a section whose only resource is in another region", () => {
-    mockResources.mockReturnValue(
-      project([WEB, { ...PG, region: "frankfurt" }]),
-    );
-    renderView();
-    expect(sectionTitles()).toEqual(["Application Metrics", "Network Metrics"]);
-    expect(sent().some((r) => r.types.includes("postgres"))).toBe(false);
   });
 
   it("reads only the sections the view's Resource Type keeps, in bex's spelling or Render's", () => {
@@ -498,7 +485,7 @@ describe("ProjectMetricsView", () => {
     expect(screen.queryByText("Application Metrics")).not.toBeInTheDocument();
   });
 
-  it("says a project with nothing in the region has nothing to chart, with no toolbar, and reads nothing", () => {
+  it("says a project with nothing in it has nothing to chart, with no toolbar, and reads nothing", () => {
     mockResources.mockReturnValue(project([]));
     renderView();
     expect(screen.getByText("Nothing to chart yet")).toBeInTheDocument();
@@ -567,7 +554,8 @@ describe("ProjectMetricsView's choices", () => {
     ]);
     await user.click(screen.getByRole("option", { name: "Staging" }));
     // Every chart reads the one environment, in its filters and its
-    // document; the sections stay, as Render's page counts them by region.
+    // document; the sections stay, as Render's page counts them over the
+    // whole project.
     expect(sent()).toHaveLength(13);
     for (const { scope } of sent()) {
       expect(scope.environmentId).toBe("evm-staging");
@@ -875,52 +863,4 @@ describe("ProjectMetricsView's choices", () => {
     expect(screen.queryByText("No metrics yet")).not.toBeInTheDocument();
     expect(sectionTitles()).toHaveLength(4);
   });
-
-  /** Where the refusal meets the page. */
-  type Where = { region?: string; regionsFailed?: boolean };
-  it.each<[string, string, Where, string, string]>([
-    [
-      "a region picked",
-      "multiple_regions",
-      { region: "oregon" },
-      "Metrics aren't available for this region",
-      "Some of this region's resources are hosted separately from the rest",
-    ],
-    [
-      "no region, and the regions unread",
-      "multiple_regions",
-      { region: undefined, regionsFailed: true },
-      "Metrics aren't available for this project",
-      "This project's resources span more than one region, and its regions couldn't be loaded.",
-    ],
-    [
-      "no region",
-      "multiple_regions",
-      { region: undefined },
-      "Metrics aren't available for this project",
-      "This project's resources are hosted separately from each other",
-    ],
-    [
-      "a region the read does not support",
-      "unsupported_region",
-      { region: "oregon" },
-      "Metrics aren't available for this region",
-      "Some of this region's resources are hosted separately from the rest",
-    ],
-  ])(
-    "gives Render's reason for a region refusal with %s",
-    (_, code, where, title, body) => {
-      answer = (_types, name) => (name === "CPU" ? refused(code) : undefined);
-      renderView(
-        { ...SCOPE, region: where.region },
-        { regionsFailed: where.regionsFailed },
-      );
-      const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent(title);
-      expect(alert).toHaveTextContent(body);
-      expect(
-        within(alert).getByRole("link", { name: "Back to project" }),
-      ).toBeInTheDocument();
-    },
-  );
 });

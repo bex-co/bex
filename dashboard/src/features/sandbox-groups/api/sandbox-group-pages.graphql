@@ -13,7 +13,10 @@ fragment SandboxListFields on Sandbox {
   timeoutSeconds
   timeoutAt
   idleTimeoutSeconds
-  region
+  dataCenter {
+    id
+    name
+  }
   image
   plan
   planSpec {

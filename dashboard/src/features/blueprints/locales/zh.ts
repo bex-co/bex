@@ -396,6 +396,12 @@ const zhBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section note for a repo whose pushes can't reach bex (the preview's autoSync is false): the Blueprint is created without auto-sync",
   },
+  "blueprints.regionsDataCenter_other": {
+    message:
+      "此文件中设为 {regions} 的资源都在 bex 位于{dataCenter}的数据中心运行。",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128)",
+  },
   "blueprints.previewAutoSyncNote": {
     message:
       "此后该分支上蓝图文件的所有更新都会自动同步。创建后可暂停自动同步。",

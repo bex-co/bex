@@ -708,10 +708,6 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Внешний хост",
     description: "Database detail metadata row label (SNI hostname)",
   },
-  "databases.metaRegion": {
-    message: "Регион",
-    description: "Database detail metadata row label (platform placement)",
-  },
   "databases.metaCreated": {
     message: "Создана",
     description: "Database detail metadata row label (relative age)",
@@ -1961,7 +1957,7 @@ const ruDatabases: Record<string, TranslationEntry> = {
   "databases.storageCooldownLead": {
     message: "Хранилище недавно увеличили, повторное увеличение возможно",
     description:
-      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+      'Plan page note while the server\'s 6-hour storage cooldown runs; a relative time ("in 3 hours") follows the sentence',
   },
   "databases.storageEditStep": {
     message: "Введите целое число, кратное {step} ГБ.",

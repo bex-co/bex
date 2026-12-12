@@ -26,6 +26,7 @@ import {
 } from "@/common/lib/utils/resource-label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useRenameProject } from "@/features/projects/hooks/use-rename-project";
+import { projectResourceCount } from "@/features/projects/lib/resource-count";
 import { useDeleteProject } from "@/features/projects/hooks/use-delete-project";
 
 const projectRoute = getRouteApi("/project/$projectId");
@@ -79,10 +80,7 @@ export function ProjectSettingsPage() {
   const deletingThis = deleting === projectId;
   // Services, databases and key value stores are deleted with the project
   // (w4/m264, w6/m290).
-  const doomedResourceCount =
-    (project?.serviceIds.length ?? 0) +
-    (project?.databaseIds.length ?? 0) +
-    (project?.keyValueIds.length ?? 0);
+  const doomedResourceCount = project ? projectResourceCount(project) : 0;
 
   function startEdit() {
     setDraft(project?.name ?? "");

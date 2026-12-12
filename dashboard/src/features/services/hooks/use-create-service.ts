@@ -45,7 +45,6 @@ export interface CreateServiceInput {
   /** Render's Build Filters (glob paths/ignoredPaths) gating git-push auto-deploys. */
   buildFilter?: { paths: string[]; ignoredPaths: string[] };
   plan?: string;
-  region?: string;
   autoDeploy?: boolean;
   schedule?: string;
   command?: string;

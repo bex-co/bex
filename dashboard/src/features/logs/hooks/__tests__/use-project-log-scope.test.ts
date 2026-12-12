@@ -101,6 +101,8 @@ describe("useLogHistory with a project scope", () => {
       type: "app",
     });
     expect(variables).not.toHaveProperty("resource");
+    // The whole project, whatever regions its resources name (ADR128 D5).
+    expect(variables).not.toHaveProperty("region");
     expect(result.current.lines.map((l) => [l.resource, l.message])).toEqual([
       ["dpg-orders", "checkpoint complete"],
     ]);
@@ -118,40 +120,6 @@ describe("useLogHistory with a project scope", () => {
         environmentId: "evm-prod",
       },
     ]);
-  });
-
-  it("reads the region the view's picker names (w8/427), and pages back in it", async () => {
-    mockClientQuery.mockResolvedValueOnce({
-      data: { logs: { ...page.logs, hasMore: false, logs: [] } },
-    });
-    const { result, rerender } = renderHook(
-      (scope: ProjectLogScope) =>
-        useLogHistory(
-          "",
-          EMPTY_LOG_FILTERS,
-          WINDOW,
-          undefined,
-          undefined,
-          scope,
-        ),
-      { initialProps: { ...SCOPE, region: "frankfurt" } },
-    );
-    expect(mockUseQuery.mock.calls.at(-1)?.[1].variables).toMatchObject({
-      project: "prj-observed",
-      region: "frankfurt",
-    });
-    await act(async () => result.current.loadOlder());
-    expect(mockClientQuery.mock.calls[0][0].variables).toMatchObject({
-      project: "prj-observed",
-      region: "frankfurt",
-      endTime: "2026-11-19T00:30:00Z",
-    });
-
-    // Another region is another read.
-    rerender({ ...SCOPE, region: "oregon" });
-    expect(mockUseQuery.mock.calls.at(-1)?.[1].variables).toMatchObject({
-      region: "oregon",
-    });
   });
 
   it("pages back over the same project scope", async () => {
@@ -216,6 +184,8 @@ describe("useLiveLogs with a project scope", () => {
     );
     expect(url.searchParams.get("type")).toBe("request");
     expect(url.searchParams.has("resource")).toBe(false);
+    // The whole project, whatever regions its resources name (ADR128 D5).
+    expect(url.searchParams.has("region")).toBe(false);
 
     act(() => {
       last!.frame({
@@ -251,37 +221,6 @@ describe("useLiveLogs with a project scope", () => {
     expect(first?.closed).toBe(true);
   });
 
-  it("tails the region the view's picker names (w8/427), and reopens on another", () => {
-    const frankfurt: ProjectLogScope = { ...SCOPE, region: "frankfurt" };
-    const { rerender } = renderHook(
-      (scope: ProjectLogScope) =>
-        useLiveLogs({
-          resource: "",
-          project: scope,
-          enabled: true,
-          type: "app",
-          text: "",
-          instance: "",
-          createEventSource: factory,
-        }),
-      { initialProps: frankfurt },
-    );
-    const first = last!;
-    expect(
-      new URL(first.url, "http://dashboard.test").searchParams.get("region"),
-    ).toBe("frankfurt");
-    rerender({ ...SCOPE, region: "oregon" });
-    expect(first.closed).toBe(true);
-    expect(
-      new URL(last!.url, "http://dashboard.test").searchParams.get("region"),
-    ).toBe("oregon");
-    // A project in one region (no picker) names none.
-    rerender(SCOPE);
-    expect(
-      new URL(last!.url, "http://dashboard.test").searchParams.has("region"),
-    ).toBe(false);
-  });
-
   it("includes the resource and owner in a service tail URL", () => {
     const url = subscribeUrl({
       ownerId: "tea-a",
@@ -299,6 +238,8 @@ describe("useLiveLogs with a project scope", () => {
         host: "",
       },
     });
-    expect(url).toMatch(/\/v1\/logs\/subscribe\?resource=srv-web&ownerId=tea-a$/);
+    expect(url).toMatch(
+      /\/v1\/logs\/subscribe\?resource=srv-web&ownerId=tea-a$/,
+    );
   });
 });

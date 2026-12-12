@@ -7,6 +7,8 @@
 // is no separate detail-only field set — `keyValue(id)` returns the same
 // shape as the list, so one view covers both.
 
+import type { DataCenterRef } from "@/common/lib/data-center";
+
 export interface KeyValueView {
   /** Key Value store name — Render's opaque id; also the detail-page deep-link param. */
   id: string;
@@ -36,8 +38,11 @@ export interface KeyValueView {
   public: boolean;
   /** Derived from Render's string `suspended` enum (services/lib/status's isSuspended), not a raw boolean field. */
   suspended: boolean;
-  /** Explicit installation placement (`BEX_REGION`), never browser-inferred. */
-  region?: string | null;
+  /**
+   * Where it runs (GraphQL `dataCenter`, ADR128), shown in place of Render's
+   * region (w10/m1021); null when the API answers none.
+   */
+  dataCenter?: DataCenterRef | null;
   /** Why an unavailable store is unavailable (bex-api statusReason), else null; detail query only. */
   statusReason?: string | null;
   /** The code of statusReason (the operator's Ready reason), else null. */

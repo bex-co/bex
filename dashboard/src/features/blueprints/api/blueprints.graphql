@@ -134,6 +134,15 @@ query BlueprintSync($id: String!, $syncId: String!, $ownerId: String) {
       serviceName
       key
     }
+    # The Render regions the planned file names, each with the data center it
+    # maps to, which a waiting plan states once (w10/m1021, ADR128).
+    regions {
+      region
+      dataCenter {
+        id
+        name
+      }
+    }
   }
 }
 
@@ -243,6 +252,15 @@ query BlueprintPreview(
           }
           message
           associate
+        }
+        # The Render regions the file names, each with the data center it
+        # maps to, which the review states once (w10/m1021, ADR128).
+        regions {
+          region
+          dataCenter {
+            id
+            name
+          }
         }
       }
       estimatedPricing {

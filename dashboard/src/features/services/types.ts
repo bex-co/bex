@@ -4,6 +4,8 @@
 // `phase` (Running/Hibernated/Failed/…); this view normalizes both so the UI
 // never re-derives Render's encoding.
 
+import type { DataCenterRef } from "@/common/lib/data-center";
+
 export interface ServiceView {
   /** App name — Render's opaque service id; also the metrics deep-link param. */
   id: string;
@@ -101,8 +103,16 @@ export interface ServiceView {
   createdAt: string | null;
   /** Authoritative last resource mutation time; absent on legacy list fixtures. */
   updatedAt?: string | null;
-  /** Explicit installation placement (`BEX_REGION`), never browser-inferred. */
+  /**
+   * The Render region the service reads back (ADR128): compatibility
+   * metadata, which the External URL warning still compares (w1/m699).
+   */
   region?: string | null;
+  /**
+   * Where it runs (GraphQL `dataCenter`, ADR128), shown in place of Render's
+   * region (w10/m1021); null when the API answers none.
+   */
+  dataCenter?: DataCenterRef | null;
   /** Copy-ready Render-compatible raw OpenSSH target, or null when unavailable. */
   sshAddress: string | null;
   replicas: number | null;

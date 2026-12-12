@@ -10,6 +10,12 @@ import {
 } from "@/features/databases/lib/status";
 import { statusLabel } from "@/features/databases/lib/labels";
 
+const FSN1 = {
+  __typename: "DataCenter" as const,
+  id: "fsn1",
+  name: "Falkenstein, Germany",
+};
+
 describe("toDatabaseViews", () => {
   it("maps wire Database nodes onto normalized views and drops nulls", () => {
     const views = toDatabaseViews([
@@ -26,7 +32,7 @@ describe("toDatabaseViews", () => {
         suspended: "not_suspended",
         createdAt: "2026-07-01T00:00:00Z",
         updatedAt: "2026-07-02T00:00:00Z",
-        region: "fsn1",
+        dataCenter: FSN1,
         public: true,
         blueprintId: null,
       },
@@ -44,7 +50,7 @@ describe("toDatabaseViews", () => {
       createdAt: "2026-07-01T00:00:00Z",
       updatedAt: "2026-07-02T00:00:00Z",
       expiresAt: null,
-      region: "fsn1",
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
       public: true,
       suspended: "not_suspended",
       blueprintId: null,
@@ -69,7 +75,8 @@ describe("toDatabaseViews", () => {
       suspended: null,
       createdAt: null,
       updatedAt: null,
-      region: "",
+      // An older bex-api answers no data center.
+      dataCenter: null as never,
       public: null,
       blueprintId: null,
     });
@@ -78,7 +85,7 @@ describe("toDatabaseViews", () => {
     expect(v.plan).toBeNull();
     expect(v.public).toBe(false);
     expect(v.updatedAt).toBeNull();
-    expect(v.region).toBeNull();
+    expect(v.dataCenter).toBeNull();
   });
 });
 
@@ -113,7 +120,7 @@ describe("toDatabaseDetailView", () => {
       poolerEnabled: true,
       backupsEnabled: null,
       ipAllowList: null,
-      region: null,
+      dataCenter: FSN1,
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
@@ -130,7 +137,7 @@ describe("toDatabaseDetailView", () => {
     // An older bex-api with no spec-intent field reads as the observed state.
     expect(d.highAvailabilityRequested).toBe(false);
     expect(d.poolerEnabled).toBe(true);
-    expect(d.region).toBeNull();
+    expect(d.dataCenter).toEqual({ id: "fsn1", name: "Falkenstein, Germany" });
   });
 
   it("normalizes the private-database empty-string externalHost to null (w6/052)", () => {
@@ -164,7 +171,7 @@ describe("toDatabaseDetailView", () => {
       poolerEnabled: null,
       backupsEnabled: null,
       ipAllowList: null,
-      region: null,
+      dataCenter: FSN1,
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
@@ -173,7 +180,7 @@ describe("toDatabaseDetailView", () => {
     expect(d.externalHost).toBeNull();
   });
 
-  it("carries region through from the wire type when configured (w9/m42/t004)", () => {
+  it("carries the API's data center through, as the API names it (w10/m1021)", () => {
     const d = toDatabaseDetailView({
       __typename: "Database",
       expiresAt: null,
@@ -203,13 +210,18 @@ describe("toDatabaseDetailView", () => {
       poolerEnabled: null,
       backupsEnabled: null,
       ipAllowList: null,
-      region: "fsn1",
+      dataCenter: {
+        __typename: "DataCenter",
+        id: "xyz9",
+        name: "Elsewhere, Mars",
+      },
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
       nextStorageIncreaseAt: null,
     });
-    expect(d.region).toBe("fsn1");
+    expect(d.dataCenter).toEqual({ id: "xyz9", name: "Elsewhere, Mars" });
+    expect(d).not.toHaveProperty("region");
   });
 
   // w5/079: the card translates by code, so dropping it here would silently
@@ -244,7 +256,7 @@ describe("toDatabaseDetailView", () => {
       poolerEnabled: true,
       backupsEnabled: null,
       ipAllowList: null,
-      region: null,
+      dataCenter: FSN1,
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
@@ -288,6 +300,7 @@ describe("toDatabaseDetailView", () => {
       backupsEnabled: null,
       ipAllowList: null,
       region: null,
+      dataCenter: FSN1,
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
@@ -464,7 +477,7 @@ describe("toDatabaseDetailView high availability (w2/059)", () => {
       poolerEnabled: false,
       backupsEnabled: null,
       ipAllowList: null,
-      region: null,
+      dataCenter: FSN1,
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,

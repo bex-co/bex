@@ -17,7 +17,6 @@ limitations under the License.
 package savedsearch
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -285,53 +284,6 @@ func ResolveNamed(ctx context.Context, names []string, resolve func(context.Cont
 		}
 	}
 	return Distinct(ids), nil
-}
-
-// Regions lists the regions a project's resources are in, as Render's
-// project observability views list and default their Region picker (w8/427,
-// read from its dashboard bundle on 2026-12-02): the region holding the most
-// resources first, ties in the resources' order, and the first is the one a
-// view opens on. Render reads a static site back in its Global region and
-// lists that after every other; bex reads a static site back in its own
-// region, so a region holding nothing but static sites, which a log view
-// never reads, is listed after every region that holds anything else.
-func Regions(resources []Resource) []string {
-	// A region's place: by how many resources a log view reads it holds, then
-	// (for those holding none) by how many static sites.
-	type tally struct {
-		region        string
-		others, sites int
-	}
-	var tallies []*tally
-	byRegion := map[string]*tally{}
-	for _, r := range resources {
-		if isRegionlessResource(r) {
-			continue
-		}
-		region := resourcemeta.EffectiveRegion(r.Region)
-		t := byRegion[region]
-		if t == nil {
-			t = &tally{region: region}
-			byRegion[region] = t
-			tallies = append(tallies, t)
-		}
-		if r.ResourceType() == "" {
-			t.sites++
-		} else {
-			t.others++
-		}
-	}
-	slices.SortStableFunc(tallies, func(a, b *tally) int {
-		if c := cmp.Compare(b.others, a.others); c != 0 || a.others > 0 {
-			return c
-		}
-		return cmp.Compare(b.sites, a.sites)
-	})
-	out := make([]string, len(tallies))
-	for i, t := range tallies {
-		out[i] = t.region
-	}
-	return out
 }
 
 // Distinct is in without repeats, in first-seen order. It is linear, so a

@@ -645,10 +645,6 @@ const zh: Record<string, TranslationEntry> = {
     message: "允许列表",
     description: "Network policy",
   },
-  "sandboxGroupPages.detailRegion": {
-    message: "区域",
-    description: "Detail label",
-  },
   "sandboxGroupPages.detailSource": {
     message: "启动来源",
     description: "Detail label",

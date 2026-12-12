@@ -1234,6 +1234,35 @@ func TestBexNestedHelp(t *testing.T) {
 	}
 }
 
+// The --region flag of a service's, a Postgres's and a Key Value's create says
+// what a region is on bex: accepted for Render compatibility, while the
+// resource runs in bex's one data center (ADR128, w10/m1021). Upstream's text,
+// and Render's region list where it prints one, stay first, and the sentence
+// appears once however many times help re-walks the tree. The CLI imports no
+// lego module (.golangci.yml), so the place is a copy of
+// lego/types/datacenters' Default().Name, which lego/backend's
+// TestCLIRegionHelpNamesTheDataCenter holds to the catalog. Upstream drops a
+// flag help's final period.
+func TestRegionHelpNamesTheDataCenter(t *testing.T) {
+	const sentence = "Accepted for Render compatibility; bex runs every resource in its data center in Falkenstein, Germany"
+	for _, tc := range []struct{ command, upstream string }{
+		{"services create", "Set the deployment region."},
+		{"postgres create", "Set the region: frankfurt | ohio | oregon | singapore | virginia (server picks if unset)."},
+		{"keyvalues create", "Set the region: frankfurt | ohio | oregon | singapore | virginia."},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			stdout, _ := runBex(t, append(strings.Fields(tc.command), "--help")...)
+			text := strings.Join(strings.Fields(stdout), " ")
+			if want := "--region <REGION> " + tc.upstream + " " + sentence; !strings.Contains(text, want) {
+				t.Errorf("help is missing %q:\n%s", want, stdout)
+			}
+			if n := strings.Count(text, sentence); n != 1 {
+				t.Errorf("help says the data center sentence %d times, want once:\n%s", n, stdout)
+			}
+		})
+	}
+}
+
 // helpSubcommand matches one row of a help page's command list.
 var helpSubcommand = regexp.MustCompile(`(?m)^  ([a-z][a-z0-9-]*) `)
 

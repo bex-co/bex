@@ -235,9 +235,8 @@ func TestProjectScopeReadsEveryRegionAndRegionStillFilters(t *testing.T) {
 }
 
 // TestProjectViewReadsEveryRegionUnlessItNamesOne (w8/427, w10/m1020): a
-// project holding an unstamped (oregon) web service and two frankfurt ones
-// lists frankfurt then oregon to the picker (projectRegions, the region
-// holding the most first), and its Application Logs view (GraphQL logs with a
+// project holding an unstamped (oregon) web service and two frankfurt ones:
+// its Application Logs view (GraphQL logs with a
 // filterDocument), the Edit view's value discovery (logLabelValues), the live
 // tail and the Service Metrics view (projectMetrics) each read only the
 // region they name. With no region each reads all three, never Render's
@@ -334,12 +333,6 @@ func TestProjectViewReadsEveryRegionUnlessItNamesOne(t *testing.T) {
 		}
 	}
 	all := []string{oregonID, frankfurtID, frankfurt2ID}
-
-	// The picker: frankfurt holds two of the three, so it is listed, and a
-	// view opens, first.
-	if body := gql(`{"query":"{ projectRegions(projectId:\"` + prjID + `\") }"}`); !strings.Contains(body, `"projectRegions":["frankfurt","oregon"]`) {
-		t.Fatalf("projectRegions = %s, want [frankfurt oregon]", body)
-	}
 
 	// Application Logs, the view's filter document beside the region.
 	const doc = `filterDocument:{version:1, filters:[]}`
@@ -759,7 +752,7 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 		}
 	}
 
-	// GraphQL: projectRegions lists only frankfurt; project and named queries with static_site + frankfurt succeed.
+	// GraphQL: project and named queries with static_site + frankfurt succeed.
 	gql := func(query string) string {
 		t.Helper()
 		rec := do(t, h, http.MethodPost, "/graphql", testToken, query)
@@ -767,9 +760,6 @@ func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 			t.Fatalf("GraphQL %s = %d %s", query, rec.Code, rec.Body.String())
 		}
 		return rec.Body.String()
-	}
-	if body := gql(`{"query":"{ projectRegions(projectId:\"` + prjID + `\") }"}`); !strings.Contains(body, `"projectRegions":["frankfurt"]`) {
-		t.Fatalf("projectRegions(static_site + frankfurt) = %s, want [frankfurt]", body)
 	}
 	for _, query := range []string{
 		`{"query":"{ logs(project:\"` + prjID + `\", startTime:\"` + start + `\", endTime:\"` + end + `\"){ logs { resource } } }"}`,

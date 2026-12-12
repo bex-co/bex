@@ -101,7 +101,9 @@ beforeEach(() => {
 });
 
 describe("useProjectMetricsResources", () => {
-  it("lists the project's resources, each with its kind, environment and region", () => {
+  // The lists name two regions; every resource runs in bex's one data center
+  // (ADR128 D5), so the page charts them all and reads no region.
+  it("lists the project's resources, each with its kind and environment, whatever region it names", () => {
     const { result } = renderHook(() => useProjectMetricsResources("prj-1"));
     expect(result.current.resources).toEqual([
       {
@@ -109,28 +111,24 @@ describe("useProjectMetricsResources", () => {
         name: "web",
         type: "web_service",
         environmentId: "evm-prod",
-        region: "oregon",
       },
       {
         id: "srv-loose",
         name: "loose",
         type: "cron_job",
         environmentId: null,
-        region: "oregon",
       },
       {
         id: "dpg-main",
         name: "main-db",
         type: "postgres",
         environmentId: "evm-prod",
-        region: "frankfurt",
       },
       {
         id: "red-cache",
         name: "cache",
         type: "key_value",
         environmentId: "evm-staging",
-        region: null,
       },
     ]);
     expect(result.current.environmentNames.get("evm-staging")).toBe("Staging");

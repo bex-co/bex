@@ -396,20 +396,15 @@ describe("ProjectLogViewer", () => {
     const user = userEvent.setup();
     viewer(LOG_TYPE_APP);
     // Nothing is read while no chip is typed.
-    expect(discoverySpy).toHaveBeenLastCalledWith(
-      "prj-observed",
-      "",
-      "app",
-      undefined,
-      { skip: true },
-    );
+    expect(discoverySpy).toHaveBeenLastCalledWith("prj-observed", "", "app", {
+      skip: true,
+    });
     await user.click(screen.getByRole("textbox", { name: "Search logs" }));
     await user.keyboard("instance:");
     expect(discoverySpy).toHaveBeenLastCalledWith(
       "prj-observed",
       "instance",
       "app",
-      undefined,
       { skip: false },
     );
     const values = screen.getByRole("listbox", {

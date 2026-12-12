@@ -52,3 +52,33 @@ func TestSandboxGroupServesItsDataCenter(t *testing.T) {
 		}
 	}
 }
+
+// A sandbox reports the data center it runs in too, the one its region maps
+// to: the group page's drawer names it in place of the region (ADR128,
+// w10/m1021).
+func TestSandboxServesItsDataCenter(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{"sandbox": &graphql.Field{
+			Type: sandboxGQLType,
+			Args: graphql.FieldConfigArgument{"region": &graphql.ArgumentConfig{Type: graphql.String}},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return Sandbox{ID: "sbx-1", Region: p.Args["region"].(string)}, nil
+			},
+		}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, region := range []string{"oregon", "fsn1", ""} {
+		res := graphql.Do(graphql.Params{Schema: schema, RequestString: `query($r: String) { sandbox(region: $r) { dataCenter { id name } } }`,
+			VariableValues: map[string]any{"r": region}})
+		if len(res.Errors) > 0 {
+			t.Fatalf("region %q: %v", region, res.Errors)
+		}
+		dc, _ := res.Data.(map[string]any)["sandbox"].(map[string]any)["dataCenter"].(map[string]any)
+		if dc["id"] != "fsn1" || dc["name"] != "Falkenstein, Germany" {
+			t.Errorf("region %q: dataCenter = %v, want fsn1, Falkenstein, Germany", region, dc)
+		}
+	}
+}

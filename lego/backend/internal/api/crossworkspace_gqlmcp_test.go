@@ -152,6 +152,7 @@ var callerScopedGQLFields = map[string]bool{
 	"Query.instanceTypes":         true,
 	"Query.databaseInstanceTypes": true,
 	"Query.keyValueInstanceTypes": true,
+	"Query.defaultDataCenter":     true,
 	// Name-availability probe — checks the CALLER's own workspace (apps.NameAvailable).
 	"Query.serviceNameAvailable": true,
 	// The image check before create (w1/m673) takes one input object, which the

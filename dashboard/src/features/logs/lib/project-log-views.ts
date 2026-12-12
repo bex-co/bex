@@ -3,7 +3,7 @@ import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import type { en } from "@/i18n";
 import {
-  ProjectRegionsDocument,
+  ProjectDocument,
   SavedSearchesDocument,
   SavedSearchType,
 } from "@/graphql/definitions";
@@ -54,9 +54,10 @@ export async function defaultSavedSearchId(
 
 /**
  * A view route's loader: warms the project's views, which the page and the
- * sidebar read, and its regions (w8/427), so the page mounts with its view and
- * the region it opens on instead of holding its skeleton for another read. A
- * failed read is the page's to show.
+ * sidebar read, and reads the project afresh on entry, so the page mounts with
+ * its view and knows whether the project has resources (a resource created or
+ * moved since the last visit counts) instead of holding its skeleton for
+ * another read. A failed read is the page's to show.
  */
 export async function warmProjectView(
   client: RouterContext["client"],
@@ -68,8 +69,8 @@ export async function warmProjectView(
     () => defaultSavedSearchId(client, projectId, type, cause),
     () =>
       client.query({
-        query: ProjectRegionsDocument,
-        variables: { projectId },
+        query: ProjectDocument,
+        variables: { id: projectId },
         fetchPolicy: titleLoaderFetchPolicy(cause),
         errorPolicy: "all",
       }),

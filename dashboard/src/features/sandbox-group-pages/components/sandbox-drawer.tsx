@@ -18,7 +18,7 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { LocalDate, LocalDateTime } from "@/common/components/local-time";
 import { formatBytes } from "@/common/lib/format/format-bytes";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -550,8 +550,9 @@ function DetailsTab({ sandbox }: { sandbox: SandboxDetail }) {
           </span>
         ) : null}
       </DetailRow>
-      <DetailRow label={t("sandboxGroupPages.detailRegion")}>
-        {sandbox.region ? regionLabel(sandbox.region, t) : "—"}
+      {/* Where it runs, in place of Render's Region (ADR128, w10/m1021). */}
+      <DetailRow label={t("common.dataCenterLabel")}>
+        {sandbox.dataCenter ? dataCenterLabel(sandbox.dataCenter, t) : "—"}
       </DetailRow>
       <DetailRow label={t("sandboxGroupPages.detailSource")}>
         {sandbox.sourceSnapshotId ? (

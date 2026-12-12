@@ -34,8 +34,12 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
-import { isInvalidLabel, isValidLabel } from "@/common/lib/utils/resource-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
+import { CreateDataCenterField } from "@/common/components/create-data-center-field";
+import {
+  isInvalidLabel,
+  isValidLabel,
+} from "@/common/lib/utils/resource-label";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useWorkspaceFormVisibility } from "@/features/capabilities/hooks/use-workspace-form-visibility";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
@@ -68,7 +72,6 @@ import { useCreateBuildSource } from "@/features/build-sources/hooks/use-create-
 import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
 import { branchToCheck } from "@/features/git/lib/branch-lookup";
 import {
-  BUILD_SOURCE_REGIONS,
   buildCreateBuildSourceParams,
   getCreateBuildSourceFieldErrors,
   isBuildSourceSourceChosen,
@@ -81,7 +84,6 @@ import {
 } from "@/features/build-sources/lib/create-build-source-input";
 
 const NONE_VALUE = "__none__";
-const DEFAULT_REGION_VALUE = "__default__";
 
 export interface CreateBuildSourcePageProps {
   initialProjectId?: string;
@@ -100,7 +102,6 @@ function initialFormState(
     projectId: initialProjectId ?? null,
     runtime: "node",
     branch: "",
-    region: "",
     buildCommand: "",
     rootDir: "",
     dockerfilePath: "",
@@ -198,7 +199,9 @@ export function CreateBuildSourcePage({
   function patch(
     update:
       | Partial<CreateBuildSourceFormState>
-      | ((prev: CreateBuildSourceFormState) => Partial<CreateBuildSourceFormState>),
+      | ((
+          prev: CreateBuildSourceFormState,
+        ) => Partial<CreateBuildSourceFormState>),
   ) {
     setForm((prev) => ({
       ...prev,
@@ -517,6 +520,8 @@ export function CreateBuildSourcePage({
                 </Select>
               </div>
             </CreateField>
+
+            <CreateDataCenterField />
           </div>
 
           {isGit ? (
@@ -552,41 +557,6 @@ export function CreateBuildSourcePage({
                 error={branchCheck.error ?? undefined}
               />
 
-              <CreateField
-                label={t("buildSources.fieldRegion")}
-                htmlFor="bds-region"
-                optional
-                description={t("buildSources.fieldRegionDescription")}
-              >
-                <div>
-                  <Select
-                    value={form.region || DEFAULT_REGION_VALUE}
-                    onValueChange={(value) =>
-                      patch({
-                        region: value === DEFAULT_REGION_VALUE ? "" : value,
-                      })
-                    }
-                  >
-                    <SelectTrigger
-                      id="bds-region"
-                      className={CREATE_SELECT_CLASS}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={DEFAULT_REGION_VALUE}>
-                        {t("buildSources.fieldRegionDefault")}
-                      </SelectItem>
-                      {BUILD_SOURCE_REGIONS.map((region) => (
-                        <SelectItem key={region} value={region}>
-                          {regionLabel(region, t)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </CreateField>
-
               {!isDocker ? (
                 <CreateTextField
                   id="bds-build-command"
@@ -596,9 +566,7 @@ export function CreateBuildSourcePage({
                   value={form.buildCommand}
                   onChange={(buildCommand) => patch({ buildCommand })}
                   placeholder={buildCommandPlaceholder}
-                  description={t(
-                    "services.createFieldBuildCommandDescription",
-                  )}
+                  description={t("services.createFieldBuildCommandDescription")}
                 />
               ) : (
                 <>
@@ -792,9 +760,9 @@ export function CreateBuildSourcePage({
                             <Badge variant="outline">
                               {t(SERVICE_TYPE_LABEL[typeKey])}
                             </Badge>
-                            {service.region ? (
+                            {service.dataCenter ? (
                               <Badge variant="secondary">
-                                {regionLabel(service.region, t)}
+                                {dataCenterLabel(service.dataCenter, t)}
                               </Badge>
                             ) : null}
                           </span>

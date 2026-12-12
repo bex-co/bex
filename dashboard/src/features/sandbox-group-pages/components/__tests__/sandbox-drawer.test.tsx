@@ -89,6 +89,11 @@ const GROUP = {
   id: "sbg-dc44tha9086ovmjtv6c0",
   name: "agents",
   region: "oregon",
+  dataCenter: {
+    __typename: "DataCenter" as const,
+    id: "fsn1",
+    name: "Falkenstein, Germany",
+  },
   isDefault: false,
   environmentId: null,
   concurrencyLimit: 20,
@@ -110,7 +115,11 @@ const SANDBOX = {
   timeoutSeconds: 3600,
   timeoutAt: "2026-11-26T11:00:05Z",
   idleTimeoutSeconds: 0,
-  region: "oregon",
+  dataCenter: {
+    __typename: "DataCenter" as const,
+    id: "fsn1",
+    name: "Falkenstein, Germany",
+  },
   image: "snp-0000000000000000000s",
   plan: "2c-4g",
   planSpec: {
@@ -347,6 +356,12 @@ describe("SandboxDrawer (w1/m658)", () => {
     expect(within(dialog).getByText("Off")).toBeInTheDocument();
     expect(within(dialog).getByText("Allow list")).toBeInTheDocument();
     expect(within(dialog).getByText("api.example.com")).toBeInTheDocument();
+    // Where it runs: its data center, where Render's has Region (w10/m1021).
+    expect(
+      within(dialog).getByText("Data center", { selector: "dt" })
+        .nextElementSibling,
+    ).toHaveTextContent("Falkenstein, Germany");
+    expect(detailLabels(dialog)).not.toContain("Region");
     expect(
       within(dialog).getByRole("link", { name: "Go to snapshot" }),
     ).toHaveAttribute(

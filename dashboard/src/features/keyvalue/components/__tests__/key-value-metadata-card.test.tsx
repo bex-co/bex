@@ -57,7 +57,7 @@ function kv(overrides: Partial<KeyValueView> = {}): KeyValueView {
     externalHost: null,
     public: false,
     suspended: false,
-    region: null,
+    dataCenter: null,
     ...overrides,
   };
 }
@@ -159,30 +159,52 @@ describe("KeyValueMetadataCard", () => {
     }
   });
 
-  // w4/693: the region is Render's slug on the API; the card names the place,
-  // in the dashboard language, and an unknown slug renders verbatim.
-  describe("region", () => {
+  // w10/m1021: where Render's card has Region, the card names the data center
+  // the API answers (ADR128), in the dashboard language for an id it knows
+  // and as the API names it otherwise; no row when the API answers none.
+  describe("data center", () => {
     afterEach(async () => {
       await i18n.changeLanguage("en");
     });
 
-    it("names a Render region in English", () => {
-      renderCard(kv({ region: "frankfurt" }));
-      expect(screen.getByText("Frankfurt, Germany")).toBeInTheDocument();
-      expect(screen.queryByText("frankfurt")).not.toBeInTheDocument();
+    /** The value beside the card's "Data center" label (`label` in `ja`). */
+    function dataCenterValue(label = "Data center") {
+      return screen.getByText(label, { selector: "dt" }).nextElementSibling;
+    }
+
+    it("names fsn1 in English", () => {
+      renderCard(
+        kv({ dataCenter: { id: "fsn1", name: "Falkenstein, Germany" } }),
+      );
+      expect(dataCenterValue()).toHaveTextContent("Falkenstein, Germany");
+      expect(screen.queryByText("Region")).not.toBeInTheDocument();
     });
 
-    it("names a Render region in Japanese", async () => {
+    it("names fsn1 in Japanese, not as the API's English name", async () => {
       await ensureLanguage("ja");
       await i18n.changeLanguage("ja");
-      renderCard(kv({ region: "frankfurt" }));
-      expect(screen.getByText("フランクフルト（ドイツ）")).toBeInTheDocument();
-      expect(screen.queryByText("frankfurt")).not.toBeInTheDocument();
+      renderCard(
+        kv({ dataCenter: { id: "fsn1", name: "Falkenstein, Germany" } }),
+      );
+      expect(dataCenterValue("データセンター")).toHaveTextContent(
+        "ファルケンシュタイン（ドイツ）",
+      );
+      expect(
+        screen.queryByText("Falkenstein, Germany"),
+      ).not.toBeInTheDocument();
     });
 
-    it("shows a region it does not know verbatim", () => {
-      renderCard(kv({ region: "fsn1" }));
-      expect(screen.getByText("fsn1")).toBeInTheDocument();
+    it("shows the API's name for a data center it does not know", () => {
+      renderCard(kv({ dataCenter: { id: "xyz9", name: "Elsewhere, Mars" } }));
+      expect(dataCenterValue()).toHaveTextContent("Elsewhere, Mars");
+      expect(
+        screen.queryByText("Falkenstein, Germany"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("omits the row when the API answers none", () => {
+      renderCard(kv({ dataCenter: null }));
+      expect(screen.queryByText("Data center")).not.toBeInTheDocument();
     });
   });
 });

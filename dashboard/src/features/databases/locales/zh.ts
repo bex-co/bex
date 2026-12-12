@@ -688,10 +688,6 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "外部主机",
     description: "Database detail metadata row label (SNI hostname)",
   },
-  "databases.metaRegion": {
-    message: "区域",
-    description: "Database detail metadata row label (platform placement)",
-  },
   "databases.metaCreated": {
     message: "创建时间",
     description: "Database detail metadata row label (relative age)",
@@ -1840,7 +1836,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
   "databases.storageCooldownLead": {
     message: "存储最近已扩容，可以再次扩容",
     description:
-      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+      'Plan page note while the server\'s 6-hour storage cooldown runs; a relative time ("in 3 hours") follows the sentence',
   },
   "databases.storageEditStep": {
     message: "请输入 {step} GB 的整数倍。",

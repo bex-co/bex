@@ -11,7 +11,7 @@ function row(kind: ResourceRow["kind"], id: string): ResourceRow {
     createdAt: null,
     updatedAt: null,
     runtime: null,
-    region: null,
+    dataCenter: null,
   };
 }
 

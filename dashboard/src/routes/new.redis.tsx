@@ -22,6 +22,7 @@ export const Route = createFileRoute("/new/redis")({
       catalog: KeyValueInstanceTypesDocument,
       framed: true,
       firstResource: true,
+      dataCenter: true,
     }),
   head: ({ match }) => translatedTitleHead("keyvalue.createTitle", match),
 });

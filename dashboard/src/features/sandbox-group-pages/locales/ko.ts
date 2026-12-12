@@ -651,10 +651,6 @@ const ko: Record<string, TranslationEntry> = {
     message: "허용 목록",
     description: "Network policy",
   },
-  "sandboxGroupPages.detailRegion": {
-    message: "리전",
-    description: "Detail label",
-  },
   "sandboxGroupPages.detailSource": {
     message: "시작 원본",
     description: "Detail label",

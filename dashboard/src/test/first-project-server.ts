@@ -110,6 +110,15 @@ export class FirstProjectServer {
         );
         return { createProject: this.project(id) };
       }
+      // Where a new resource runs, which the create pages state (w10/m1021).
+      case "DefaultDataCenter":
+        return {
+          defaultDataCenter: {
+            __typename: "DataCenter",
+            id: "fsn1",
+            name: "Falkenstein, Germany",
+          },
+        };
       default:
         throw new Error(`unexpected operation ${name}`);
     }

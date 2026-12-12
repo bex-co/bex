@@ -54,7 +54,11 @@ export const Route = createFileRoute(
   loader: (args) =>
     Promise.all([
       loadCreateEnvironment(args),
-      prefetchCreatePage(args, { catalog: InstanceTypesDocument, git: true }),
+      prefetchCreatePage(args, {
+        catalog: InstanceTypesDocument,
+        git: true,
+        dataCenter: true,
+      }),
     ]),
   head: ({ match }) =>
     translatedTitleHead(

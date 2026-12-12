@@ -1,3 +1,5 @@
+import type { DataCenterRef } from "@/common/lib/data-center";
+
 export interface BlueprintResource {
   id: string;
   name: string;
@@ -69,6 +71,17 @@ export interface BlueprintSyncDetailView extends BlueprintSyncView {
   errors: BlueprintValidationError[];
   /** Set only while the sync waits for approval. */
   requiredManualEnvVars: BlueprintManualEnvVar[];
+  /** The Render regions a planned sync's file names (w10/m1021). */
+  regions?: BlueprintRegion[];
+}
+
+/**
+ * A Render region a Blueprint file's resources name, and the data center
+ * those resources run in (w10/m1021, docs/ADR128-regions-and-data-centers.md).
+ */
+export interface BlueprintRegion {
+  region: string;
+  dataCenter: DataCenterRef;
 }
 
 /** One validation error with its source location (w8/019). line/column are 0
@@ -101,6 +114,8 @@ export interface BlueprintPreviewPlan {
   requiredManualEnvVars?: BlueprintManualEnvVar[] | null;
   totalActions: number | null;
   actions: BlueprintPlanAction[] | null;
+  /** The Render regions the file names, sorted (w10/m1021). */
+  regions?: BlueprintRegion[];
 }
 
 export interface BlueprintFieldChange {

@@ -4,6 +4,8 @@
 // and a string `suspended` enum; this view normalizes what the UI renders so
 // pages never re-derive Render's encoding (mirrors services' ServiceView).
 
+import type { DataCenterRef } from "@/common/lib/data-center";
+
 export interface DatabaseView {
   /** Immutable Postgres id (dpg-... for new resources); detail-page deep-link param. */
   id: string;
@@ -24,8 +26,11 @@ export interface DatabaseView {
    * ADR009 §Free-plan expiry). Absent on legacy fixtures.
    */
   expiresAt?: string | null;
-  /** Explicit installation placement (`BEX_REGION`), never browser-inferred. */
-  region?: string | null;
+  /**
+   * Where it runs (GraphQL `dataCenter`, ADR128), shown in place of Render's
+   * region (w10/m1021); null when the API answers none.
+   */
+  dataCenter?: DataCenterRef | null;
   /** Whether the external (public) endpoint is enabled. */
   public: boolean;
   /** Render's string suspended enum ("suspended" / "not_suspended"). */

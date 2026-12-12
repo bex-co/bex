@@ -1,6 +1,6 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { MetadataList } from "@/common/components/metadata-list";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { StatusWithReason } from "@/common/components/status-with-reason";
 import { RelativeAge } from "@/common/components/relative-time";
 import { KeyValueNameRow } from "@/features/keyvalue/components/key-value-name-row";
@@ -81,7 +81,7 @@ export function KeyValueMetadataCard({
         },
         // Render shows external connection details only when public access is
         // on; the backend sends "" (not null) for a private store (w6/052), so
-        // gate on truthiness and omit the row entirely — the region-row
+        // gate on truthiness and omit the row entirely — the data-center-row
         // pattern below.
         ...(keyValue.externalHost
           ? [
@@ -91,11 +91,13 @@ export function KeyValueMetadataCard({
               },
             ]
           : []),
-        ...(keyValue.region
+        // Where it runs (ADR128), in place of Render's Region row: every
+        // region maps to bex's one data center (w10/m1021).
+        ...(keyValue.dataCenter
           ? [
               {
-                label: t("keyvalue.metaRegion"),
-                value: regionLabel(keyValue.region, t),
+                label: t("common.dataCenterLabel"),
+                value: dataCenterLabel(keyValue.dataCenter, t),
               },
             ]
           : []),

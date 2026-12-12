@@ -16,7 +16,7 @@ import {
 } from "@/common/lib/resource-read-state";
 import type { RouteResource } from "@/common/lib/document-head";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { cn } from "@/common/lib/utils/utils";
 import { useTriggerBuildGate } from "@/features/build-sources/hooks/use-trigger-build-gate";
 import { useProjects } from "@/features/projects/hooks/use-projects";
@@ -36,7 +36,7 @@ export interface BuildSourceLayoutProps {
 
 /**
  * Shared detail shell for `/build-sources/$buildSourceId` (`w2/m614/t001`):
- * header with source kind/runtime/region metadata, copyable `bds-…` ID,
+ * header with source kind/runtime/data center metadata, copyable `bds-…` ID,
  * Render's Manual Build menu (git sources only, `can_create`-gated, w2/m862),
  * and tab navigation (`Builds`, `Services`, `Environment` [git only],
  * `Settings`).
@@ -92,8 +92,8 @@ export function BuildSourceLayout({
   }
 
   const isGit = buildSource.kind === "git";
-  const region = buildSource.git?.region
-    ? regionLabel(buildSource.git.region, t)
+  const dataCenter = buildSource.dataCenter
+    ? dataCenterLabel(buildSource.dataCenter, t)
     : null;
   const project = buildSource.projectId
     ? projects.find((p) => p.id === buildSource.projectId)
@@ -161,7 +161,9 @@ export function BuildSourceLayout({
                       {buildSource.git.runtime}
                     </Badge>
                   ) : null}
-                  {region ? <Badge variant="outline">{region}</Badge> : null}
+                  {dataCenter ? (
+                    <Badge variant="outline">{dataCenter}</Badge>
+                  ) : null}
                   {buildSource.projectId ? (
                     <Badge variant="outline" asChild className="gap-1">
                       <Link

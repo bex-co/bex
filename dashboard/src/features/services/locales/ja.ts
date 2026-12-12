@@ -1703,15 +1703,11 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: first card heading, Render's 'General' section (w5/m52)",
   },
-  "services.regionLabel": {
-    message: "リージョン",
-    description:
-      "Settings General card: read-only platform placement row label",
-  },
-  "services.regionHint": {
+  "services.dataCenterHint": {
     message:
-      "サービスが実行されるリージョンです。同じリージョンのサービス同士は、プライベートネットワークで通信できます。",
-    description: "Settings General card: Region row explanatory copy",
+      "サービスが実行される場所です。bex のすべてのリソースは、作成時のリージョンにかかわらず、このデータセンターで実行されます。",
+    description:
+      "Hint under the service Settings → General card's read-only Data center row, which replaces Render's Region row (w10/m1021, ADR128)",
   },
   "services.editRowSave": {
     message: "変更を保存",
@@ -7824,12 +7820,6 @@ const jaServices: Record<string, TranslationEntry> = {
       "続行するには有効なディスクのマウントパスとサイズを入力してください。",
     description:
       "Create-wizard action bar: Deploy is held while a drafted disk has no valid mount path or size (w4/m652)",
-  },
-  "services.createBuildSourceRegionNotice": {
-    message:
-      "この Git ビルドソースにリンクされたサービスは、ビルドソースに合わせて {region} に作成されます。",
-    description:
-      "Create service wizard: notice explaining that a git Build Source determines the new service's region; {region} is the Render region name",
   },
   "services.createBuildSourceAutoDeployHint": {
     message:

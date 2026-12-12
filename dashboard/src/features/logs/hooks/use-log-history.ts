@@ -93,12 +93,9 @@ export function useLogHistory(
 ): UseLogHistoryResult {
   const projectID = project?.project;
   const filterDocument = project?.filterDocument;
-  const region = project?.region;
   const variables = useMemo(
     () => ({
-      ...(projectID
-        ? { project: projectID, filterDocument, region }
-        : { resource }),
+      ...(projectID ? { project: projectID, filterDocument } : { resource }),
       sandbox: list(sandbox ?? ""),
       type: filters.type === LOG_TYPE_ALL ? undefined : filters.type,
       text: filters.text || undefined,
@@ -117,7 +114,6 @@ export function useLogHistory(
       resource,
       projectID,
       filterDocument,
-      region,
       sandbox,
       filters.type,
       filters.text,
@@ -140,7 +136,7 @@ export function useLogHistory(
   });
 
   const readerKey = JSON.stringify([
-    projectID ? [projectID, filterDocument, region] : resource,
+    projectID ? [projectID, filterDocument] : resource,
     sandbox,
     filters.type,
     filters.text,

@@ -87,10 +87,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Source",
     description: "Table column header for Git repo/branch or Docker image",
   },
-  "buildSources.colRegion": {
-    message: "Region",
-    description: "Table column header for Build Source region",
-  },
   "buildSources.colLinkedServices": {
     message: "Linked Services",
     description: "Table column header for linked service count",
@@ -245,18 +241,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
   "buildSources.fieldBranchDescription": {
     message: "The Git branch to build from. Defaults to the repository default branch.",
     description: "Help text for Git branch input",
-  },
-  "buildSources.fieldRegion": {
-    message: "Region",
-    description: "Create form label for Git build source region",
-  },
-  "buildSources.fieldRegionDescription": {
-    message: "Git build sources must match the region of linked services.",
-    description: "Help text for Git build source region selector",
-  },
-  "buildSources.fieldRegionDefault": {
-    message: "Default workspace region",
-    description: "Option leaving the build source region unset to use the platform default",
   },
   "buildSources.fieldGitRegistryDescription": {
     message: "Optional credential for pulling private base images during Docker builds.",
@@ -515,10 +499,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkDialogServicePlaceholder": {
     message: "Choose a service…",
     description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogRegionMismatch": {
-    message: "Region mismatch: this Git build source is in {sourceRegion}, while the selected service is in {serviceRegion}.",
-    description: "Inline error when linking a Git build source to a service in another region",
   },
   "buildSources.linkDialogStartCommandHint": {
     message: "Required for native-runtime build sources so the service knows how to start.",
@@ -839,10 +819,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
   "buildSources.ineligibleNotInProject": {
     message: "Not in a project",
     description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
-  },
-  "buildSources.ineligibleDifferentRegion": {
-    message: "In a different region",
-    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "Uses a different runtime than this Build Source",

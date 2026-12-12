@@ -225,51 +225,6 @@ func TestResolveScopeRegion(t *testing.T) {
 	}
 }
 
-// TestRegionsOrdersRendersRegionPicker (w8/427): a project view's Region
-// picker lists the regions its resources are in as Render's bundle does
-// (project-metrics-config, 2026-12-02): the region holding the most resources
-// first, ties in the resources' order, with an unstamped resource in oregon.
-// Render reads static sites back in Global, listed last; a bex region holding
-// only static sites is listed after every other the same way, while a static
-// site beside other resources is just another resource of its region.
-func TestRegionsOrdersRendersRegionPicker(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		resources []Resource
-		want      []string
-	}{
-		{"no resources, no regions", nil, []string{}},
-		{"one region", []Resource{{ID: "srv-1", Type: "web_service"}, {ID: "dpg-1", Type: KindPostgres, Region: "oregon"}}, []string{"oregon"}},
-		{"most resources first", []Resource{
-			{ID: "srv-1", Type: "web_service"},
-			{ID: "srv-2", Type: "background_worker", Region: "frankfurt"},
-			{ID: "dpg-1", Type: KindPostgres, Region: "frankfurt"},
-		}, []string{"frankfurt", "oregon"}},
-		{"ties keep the resources' order", []Resource{
-			{ID: "srv-1", Type: "web_service", Region: "virginia"},
-			{ID: "red-1", Type: KindKeyValue, Region: "ohio"},
-			{ID: "srv-2", Type: "cron_job", Region: "ohio"},
-			{ID: "srv-3", Type: "web_service", Region: "virginia"},
-			{ID: "dpg-1", Type: KindPostgres, Region: "singapore"},
-		}, []string{"virginia", "ohio", "singapore"}},
-		{"static sites alone go last, however many", []Resource{
-			{ID: "srv-s1", Type: "static_site", Region: "frankfurt"},
-			{ID: "srv-s2", Type: "static_site", Region: "frankfurt"},
-			{ID: "srv-s3", Type: "static_site", Region: "ohio"},
-			{ID: "srv-1", Type: "web_service"},
-		}, []string{"oregon", "frankfurt", "ohio"}},
-		{"a static site beside others counts with them", []Resource{
-			{ID: "srv-1", Type: "web_service", Region: "frankfurt"},
-			{ID: "srv-s1", Type: "static_site", Region: "oregon"},
-			{ID: "srv-2", Type: "web_service", Region: "oregon"},
-		}, []string{"frankfurt", "oregon"}},
-	} {
-		if got := Regions(tc.resources); !slices.Equal(got, tc.want) {
-			t.Errorf("%s: Regions = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 // TestInRegion (w8/427, w10/m1020): a project view reads a named region's
 // resources in order, and all of them when it names none, whatever regions
 // they are in.
@@ -385,8 +340,8 @@ func TestScopeRequestTrimmed(t *testing.T) {
 }
 
 // TestRegionlessStaticSiteScopeAndRegions pins w9/m800/t003 (w31/494, w31/501):
-// unstamped global static sites never synthesize an oregon region in
-// Regions() and stay in scope when narrowing a project by region; a scope or
+// unstamped global static sites stay in scope when narrowing a project by
+// region; a scope or
 // named list holding them beside services in two regions is read whole
 // (w10/m1020), and ResolveNamed keeps authorization error ordering.
 func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
@@ -413,11 +368,6 @@ func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
 	res, err = ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-site"}}, ScopePolicy{MaxResources: 50})
 	if err != nil || !slices.Equal(res.IDs, []string{"srv-site"}) {
 		t.Fatalf("ResolveScope(region=frankfurt, resource=srv-site) = %v, %v; want [srv-site]", res.IDs, err)
-	}
-
-	// Regions() omits unstamped static sites so no phantom oregon appears.
-	if got := Regions(lister.resources); !slices.Equal(got, []string{"frankfurt"}) {
-		t.Errorf("Regions(static_site + frankfurt) = %v, want [frankfurt]", got)
 	}
 
 	// Static site + two regional services reads all three.

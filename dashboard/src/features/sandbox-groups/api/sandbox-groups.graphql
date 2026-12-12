@@ -2,7 +2,11 @@
 fragment SandboxGroupFields on SandboxGroup {
   id
   name
-  region
+  # Where its sandboxes run (ADR128), shown in place of the region (w10/m1021).
+  dataCenter {
+    id
+    name
+  }
   isDefault
   environmentId
   concurrencyLimit

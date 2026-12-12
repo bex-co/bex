@@ -11,6 +11,7 @@ import { isNotFoundError } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { BlueprintErrorFile } from "@/features/blueprints/components/blueprint-error-file";
+import { BlueprintRegionsNote } from "@/features/blueprints/components/blueprint-regions-note";
 import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintSyncCard } from "@/features/blueprints/components/blueprint-sync-card";
 import { BlueprintSyncActions } from "@/features/blueprints/components/blueprint-sync-actions";
@@ -108,8 +109,9 @@ function ApproveSync({
 
 /**
  * What a sync did, in Render's order (docs/render-artifacts/blueprint-pages.md
- * § A sync's page): its heading and card, the card of its actions with
- * Approve while it waits, then its errors. The actions' card shows when the
+ * § A sync's page): its heading and card, the card of its actions with, while
+ * it waits, where the regions its file names run (w10/m1021) and Approve, then
+ * its errors. The actions' card shows when the
  * sync planned changes or has no errors, so a failed plan shows its errors
  * alone.
  */
@@ -151,11 +153,14 @@ function BlueprintSyncDetail({
               resources={blueprint.resources}
             />
             {sync.state === "created" ? (
-              <ApproveSync
-                key={sync.id}
-                required={sync.requiredManualEnvVars}
-                {...approve}
-              />
+              <>
+                <BlueprintRegionsNote regions={sync.regions} />
+                <ApproveSync
+                  key={sync.id}
+                  required={sync.requiredManualEnvVars}
+                  {...approve}
+                />
+              </>
             ) : null}
           </CardContent>
         </Card>

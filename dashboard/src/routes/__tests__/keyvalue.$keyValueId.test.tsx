@@ -237,7 +237,7 @@ function kv(overrides: Partial<KeyValueView> = {}): KeyValueView {
     externalHost: null,
     public: false,
     suspended: false,
-    region: null,
+    dataCenter: null,
     ...overrides,
   };
 }
@@ -433,20 +433,27 @@ describe("a Key Value instance's Info page", () => {
     expect(screen.getByText("sessions-cache.kv.bex.co")).toBeInTheDocument();
   });
 
-  it("renders the Region row when region is configured (w9/m42/t004)", async () => {
-    keyValueState.keyValue = kv({ region: "fsn1" });
+  // w10/m1021: where Render's card has Region, the page names the data center
+  // the API answers (ADR128).
+  it("renders the Data center row from the API's data center", async () => {
+    keyValueState.keyValue = kv({
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
+    });
     renderPage();
 
-    expect(await screen.findByText("Region")).toBeInTheDocument();
-    expect(screen.getByText("fsn1")).toBeInTheDocument();
+    expect(
+      (await screen.findByText("Data center", { selector: "dt" }))
+        .nextElementSibling,
+    ).toHaveTextContent("Falkenstein, Germany");
+    expect(screen.queryByText("Region")).not.toBeInTheDocument();
   });
 
-  it("omits the Region row when region is null (BEX_REGION unset)", async () => {
-    keyValueState.keyValue = kv({ region: null });
+  it("omits the Data center row when the API answers none", async () => {
+    keyValueState.keyValue = kv({ dataCenter: null });
     renderPage();
 
     await screen.findByRole("heading", { name: "sessions-cache" });
-    expect(screen.queryByText("Region")).not.toBeInTheDocument();
+    expect(screen.queryByText("Data center")).not.toBeInTheDocument();
   });
 
   it("renders the metrics panel on its own page, feeding it the typed id (w5/m71)", async () => {

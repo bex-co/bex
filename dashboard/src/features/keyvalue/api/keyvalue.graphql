@@ -21,8 +21,12 @@ query KeyValues($ownerId: String) {
     suspended
     createdAt
     updatedAt
-    region
     externalHost
+    # Where it runs (ADR128); the dashboard shows it in place of the region (w10/m1021).
+    dataCenter {
+      id
+      name
+    }
     public
     blueprintId
   }
@@ -51,7 +55,10 @@ query KeyValue($id: String!) {
     updatedAt
     externalHost
     public
-    region
+    dataCenter {
+      id
+      name
+    }
     # The persistence and eviction editors observe these through the cache, so
     # the polled detail read keeps them current: a store another client set to
     # Off must ask for the data-loss confirmation here too (w4/m226).

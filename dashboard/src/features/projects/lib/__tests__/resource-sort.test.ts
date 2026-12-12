@@ -21,6 +21,9 @@ import type { ResourceRow } from "@/features/projects/types";
 import type { ServiceView } from "@/features/services/types";
 import type { DatabaseView } from "@/features/databases/types";
 import type { KeyValueView } from "@/features/keyvalue/types";
+import type { DataCenterRef } from "@/common/lib/data-center";
+
+const FSN1: DataCenterRef = { id: "fsn1", name: "Falkenstein, Germany" };
 
 function serviceRow(
   id: string,
@@ -36,7 +39,7 @@ function serviceRow(
     type: "web_service",
     phase: "Running",
     suspended: false,
-    region: "fsn1",
+    dataCenter: FSN1,
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-06-01T00:00:00Z",
     blueprintId: null,
@@ -49,7 +52,7 @@ function serviceRow(
     createdAt: service.createdAt,
     updatedAt: service.updatedAt ?? null,
     runtime: "Node",
-    region: service.region ?? null,
+    dataCenter: service.dataCenter ?? null,
     blueprintId: service.blueprintId ?? null,
     service,
     ...rowOverrides,
@@ -74,7 +77,7 @@ function databaseRow(
     suspended: "not_suspended",
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-06-02T00:00:00Z",
-    region: "fsn1",
+    dataCenter: FSN1,
     public: true,
     expiresAt: null,
     blueprintId: null,
@@ -87,7 +90,7 @@ function databaseRow(
     createdAt: database.createdAt,
     updatedAt: database.updatedAt ?? null,
     runtime: `PostgreSQL ${database.version ?? "16"}`,
-    region: database.region ?? null,
+    dataCenter: database.dataCenter ?? null,
     blueprintId: database.blueprintId ?? null,
     database,
     ...rowOverrides,
@@ -113,7 +116,7 @@ function keyValueRow(
     updatedAt: "2026-06-03T00:00:00Z",
     externalHost: null,
     public: false,
-    region: "fsn1",
+    dataCenter: FSN1,
     blueprintId: null,
     ...kvOverrides,
   };
@@ -124,7 +127,7 @@ function keyValueRow(
     createdAt: keyValue.createdAt,
     updatedAt: keyValue.updatedAt ?? null,
     runtime: `Valkey ${keyValue.version ?? "8"}`,
-    region: keyValue.region ?? null,
+    dataCenter: keyValue.dataCenter ?? null,
     blueprintId: keyValue.blueprintId ?? null,
     keyValue,
     ...rowOverrides,
@@ -143,7 +146,7 @@ function sandboxRow(
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-06-04T00:00:00Z",
     runtime: null,
-    region: "fsn1",
+    dataCenter: FSN1,
     blueprintId: null,
     ...overrides,
   };
@@ -185,7 +188,9 @@ describe("resource-sort", () => {
         key: "name",
         direction: "descending",
       });
-      expect(nextSortState({ key: "name", direction: "descending" }, "name")).toEqual({
+      expect(
+        nextSortState({ key: "name", direction: "descending" }, "name"),
+      ).toEqual({
         key: "name",
         direction: "ascending",
       });
@@ -295,46 +300,46 @@ describe("resource-sort", () => {
       if (row.kind === "keyvalue") return "Key Value";
       return "Sandbox Group";
     };
-    const regionLabel = (region: string) =>
-      region === "fsn1" ? "Falkenstein" : region === "nbg1" ? "Nuremberg" : region;
+    // The Data center column sorts by the label it shows, not by id: abc1's
+    // id sorts before fsn1's, its label after.
+    const dataCenterLabel = (dataCenter: DataCenterRef) =>
+      dataCenter.id === "fsn1" ? "Falkenstein" : dataCenter.name;
+    const abc1: DataCenterRef = { id: "abc1", name: "Nuremberg, Germany" };
 
     const rows: ResourceRow[] = [
       serviceRow("srv-2", "Zeta", {
         runtime: "Python",
-        region: "nbg1",
+        dataCenter: abc1,
         updatedAt: "2026-06-02T00:00:00Z",
         service: { phase: "Failed" },
       }),
       serviceRow("srv-1", "alpha", {
         runtime: "Docker",
-        region: "fsn1",
+        dataCenter: FSN1,
         updatedAt: "2026-06-05T00:00:00Z",
         service: { phase: "Running" },
       }),
       databaseRow("dpg-1", "Beta", {
         runtime: "PostgreSQL 16",
-        region: null,
+        dataCenter: null,
         updatedAt: "not-a-timestamp",
         database: { status: "creating" },
       }),
       sandboxRow("sbg-1", "Gamma", {
         runtime: null,
-        region: "fsn1",
+        dataCenter: FSN1,
         updatedAt: null,
       }),
     ];
 
     it("sorts by name case-insensitively and tie-breaks identically named rows by id", () => {
-      const dupes = [
-        serviceRow("srv-b", "Same"),
-        serviceRow("srv-a", "same"),
-      ];
+      const dupes = [serviceRow("srv-b", "Same"), serviceRow("srv-a", "same")];
       expect(
         sortResourceRows(
           dupes,
           { key: "name", direction: "ascending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-a", "srv-b"]);
 
@@ -343,7 +348,7 @@ describe("resource-sort", () => {
           rows,
           { key: "name", direction: "ascending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.name),
       ).toEqual(["alpha", "Beta", "Gamma", "Zeta"]);
 
@@ -352,7 +357,7 @@ describe("resource-sort", () => {
           rows,
           { key: "name", direction: "descending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.name),
       ).toEqual(["Zeta", "Gamma", "Beta", "alpha"]);
     });
@@ -363,7 +368,7 @@ describe("resource-sort", () => {
           rows,
           { key: "type", direction: "ascending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["dpg-1", "sbg-1", "srv-1", "srv-2"]);
 
@@ -372,7 +377,7 @@ describe("resource-sort", () => {
           rows,
           { key: "type", direction: "descending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-1", "srv-2", "sbg-1", "dpg-1"]);
     });
@@ -383,7 +388,7 @@ describe("resource-sort", () => {
           rows,
           { key: "status", direction: "ascending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["dpg-1", "srv-2", "srv-1", "sbg-1"]);
 
@@ -392,18 +397,18 @@ describe("resource-sort", () => {
           rows,
           { key: "status", direction: "descending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-1", "srv-2", "dpg-1", "sbg-1"]);
     });
 
-    it("sorts by runtime, region, and updatedAt with null or invalid values always last", () => {
+    it("sorts by runtime, data center, and updatedAt with null or invalid values always last", () => {
       expect(
         sortResourceRows(
           rows,
           { key: "runtime", direction: "ascending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-1", "dpg-1", "srv-2", "sbg-1"]);
       expect(
@@ -411,16 +416,16 @@ describe("resource-sort", () => {
           rows,
           { key: "runtime", direction: "descending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-2", "dpg-1", "srv-1", "sbg-1"]);
 
       expect(
         sortResourceRows(
           rows,
-          { key: "region", direction: "descending" },
+          { key: "dataCenter", direction: "descending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-2", "srv-1", "sbg-1", "dpg-1"]);
 
@@ -429,7 +434,7 @@ describe("resource-sort", () => {
           rows,
           { key: "updatedAt", direction: "descending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-1", "srv-2", "dpg-1", "sbg-1"]);
       expect(
@@ -437,7 +442,7 @@ describe("resource-sort", () => {
           rows,
           { key: "updatedAt", direction: "ascending" },
           typeLabel,
-          regionLabel,
+          dataCenterLabel,
         ).map((r) => r.id),
       ).toEqual(["srv-2", "srv-1", "dpg-1", "sbg-1"]);
     });

@@ -184,11 +184,6 @@ const ptProjects: Record<string, TranslationEntry> = {
     description:
       "Authoritative runtime/product column in a Project resource table",
   },
-  "projects.colRegion": {
-    message: "Região",
-    description:
-      "Explicit installation placement column in a Project resource table",
-  },
   "projects.colUpdated": {
     message: "Atualizado em",
     description:

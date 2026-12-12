@@ -119,7 +119,7 @@ const api = {
   suspended: false,
   createdAt: null,
   runtime: "node",
-  region: "oregon",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
 } as unknown as ServiceView;
 
 function group(
@@ -133,7 +133,11 @@ function group(
     id,
     name,
     ownerId: "tea-1",
-    region: "oregon",
+    dataCenter: {
+      __typename: "DataCenter" as const,
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     isDefault,
     environmentId,
     concurrencyLimit: 1000,
@@ -228,7 +232,10 @@ beforeEach(() => {
   };
   moveServices.mockReset();
   moveServices.mockImplementation(
-    async (_envId: string, candidates: Array<{ key: string; row: unknown }>) => ({
+    async (
+      _envId: string,
+      candidates: Array<{ key: string; row: unknown }>,
+    ) => ({
       moved: candidates,
       refused: new Map(),
     }),
@@ -295,7 +302,9 @@ describe("EnvironmentSection sandbox groups", () => {
     ).toBeInTheDocument();
     expect(within(agents).getByText("Default")).toBeInTheDocument();
     expect(within(agents).getByText("Ready")).toBeInTheDocument();
-    expect(within(agents).getByText("Oregon, USA")).toBeInTheDocument();
+    expect(
+      within(agents).getByText("Falkenstein, Germany"),
+    ).toBeInTheDocument();
     expect(within(agents).getByLabelText("Not applicable")).toBeInTheDocument();
     expect(
       within(agents).getByRole("checkbox", { name: "Select agents" }),

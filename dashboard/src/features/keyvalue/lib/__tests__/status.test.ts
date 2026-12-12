@@ -8,6 +8,12 @@ import {
 } from "@/features/keyvalue/lib/status";
 import { statusLabel } from "@/features/keyvalue/lib/labels";
 
+const FSN1 = {
+  __typename: "DataCenter" as const,
+  id: "fsn1",
+  name: "Falkenstein, Germany",
+};
+
 describe("toKeyValueViews", () => {
   it("maps wire KeyValue nodes onto normalized views and drops nulls", () => {
     const views = toKeyValueViews([
@@ -21,7 +27,7 @@ describe("toKeyValueViews", () => {
         suspended: "not_suspended",
         createdAt: "2026-07-01T00:00:00Z",
         updatedAt: "2026-07-02T00:00:00Z",
-        region: null,
+        dataCenter: FSN1,
         externalHost: "sessions-cache.kv.bex.co",
         public: true,
         blueprintId: null,
@@ -41,7 +47,7 @@ describe("toKeyValueViews", () => {
       externalHost: "sessions-cache.kv.bex.co",
       public: true,
       suspended: false,
-      region: null,
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
       statusReason: null,
       statusReasonCode: null,
       blueprintId: null,
@@ -63,7 +69,7 @@ describe("toKeyValueViews", () => {
       suspended: "suspended",
       createdAt: null,
       updatedAt: null,
-      region: null,
+      dataCenter: FSN1,
       externalHost: null,
       public: null,
       blueprintId: null,
@@ -88,7 +94,7 @@ describe("toKeyValueViews", () => {
       suspended: "not_suspended",
       createdAt: null,
       updatedAt: null,
-      region: null,
+      dataCenter: FSN1,
       externalHost: "",
       public: false,
       blueprintId: null,
@@ -115,7 +121,7 @@ describe("toKeyValueViews", () => {
       updatedAt: null,
       externalHost: null,
       public: false,
-      region: null,
+      dataCenter: FSN1,
       maxmemoryPolicy: null,
       persistenceMode: null,
       internalAuth: false,

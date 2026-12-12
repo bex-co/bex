@@ -712,10 +712,6 @@ const esDatabases: Record<string, TranslationEntry> = {
     message: "Host externo",
     description: "Database detail metadata row label (SNI hostname)",
   },
-  "databases.metaRegion": {
-    message: "Región",
-    description: "Database detail metadata row label (platform placement)",
-  },
   "databases.metaCreated": {
     message: "Creada",
     description: "Database detail metadata row label (relative age)",
@@ -1948,7 +1944,7 @@ const esDatabases: Record<string, TranslationEntry> = {
   "databases.storageCooldownLead": {
     message: "El almacenamiento se aumentó recientemente y puede volver a aumentar",
     description:
-      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+      'Plan page note while the server\'s 6-hour storage cooldown runs; a relative time ("in 3 hours") follows the sentence',
   },
   "databases.storageEditStep": {
     message: "Introduce un múltiplo entero de {step} GB.",

@@ -152,7 +152,7 @@ const web: ResourceRow = {
   createdAt: null,
   updatedAt: null,
   runtime: "Node",
-  region: "oregon",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
 };
 
 const linkedService: ResourceRow = {
@@ -169,7 +169,7 @@ const db: ResourceRow = {
   createdAt: null,
   updatedAt: null,
   runtime: "PostgreSQL 16",
-  region: "oregon",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
 };
 
 function renderToastNode(index = 0) {
@@ -251,7 +251,10 @@ describe("OverflowMovePanel two-step flow and plan caps (w2/m814)", () => {
   const placement: WorkspacePlacement = {
     projects: [project("prj-shop", "Shop"), project("prj-ops", "Ops")],
     environments: [
-      env("evm-stage", "prj-shop", { name: "Staging", serviceIds: ["srv-web"] }),
+      env("evm-stage", "prj-shop", {
+        name: "Staging",
+        serviceIds: ["srv-web"],
+      }),
       env("evm-prod", "prj-shop", {
         name: "Production",
         protectedStatus: "protected",
@@ -324,7 +327,10 @@ describe("OverflowMovePanel inline Create new project & Create new environment (
   const placement: WorkspacePlacement = {
     projects: [project("prj-shop", "Shop")],
     environments: [
-      env("evm-stage", "prj-shop", { name: "Staging", serviceIds: ["srv-web"] }),
+      env("evm-stage", "prj-shop", {
+        name: "Staging",
+        serviceIds: ["srv-web"],
+      }),
     ],
   };
 
@@ -350,7 +356,9 @@ describe("OverflowMovePanel inline Create new project & Create new environment (
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Create new project" }));
+    await user.click(
+      screen.getByRole("button", { name: "Create new project" }),
+    );
     expect(onClose).toHaveBeenCalledOnce();
 
     const dialog = await screen.findByRole("dialog");
@@ -436,7 +444,9 @@ describe("OverflowMovePanel inline Create new project & Create new environment (
     const user = userEvent.setup();
     render(<ControllerHarness rows={[web]} placement={placement} />);
 
-    await user.click(screen.getByRole("button", { name: "Create new project" }));
+    await user.click(
+      screen.getByRole("button", { name: "Create new project" }),
+    );
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Billing");
     await user.click(
@@ -512,7 +522,9 @@ describe("Build Source protected-environment confirmation dialog (t003)", () => 
     const user = userEvent.setup();
 
     // Ordinary service into protected environment → no dialog.
-    const first = render(<ControllerHarness rows={[web]} placement={placement} />);
+    const first = render(
+      <ControllerHarness rows={[web]} placement={placement} />,
+    );
     await user.click(screen.getByRole("button", { name: "Shop" }));
     await user.click(screen.getByRole("button", { name: /Production/ }));
     await user.click(screen.getByRole("button", { name: "Move service" }));
@@ -522,7 +534,9 @@ describe("Build Source protected-environment confirmation dialog (t003)", () => 
 
     // Datastore into protected environment → no dialog.
     moveServices.mockClear();
-    const second = render(<ControllerHarness rows={[db]} placement={placement} />);
+    const second = render(
+      <ControllerHarness rows={[db]} placement={placement} />,
+    );
     await user.click(screen.getByRole("button", { name: "Shop" }));
     await user.click(screen.getByRole("button", { name: /Production/ }));
     await user.click(screen.getByRole("button", { name: "Move service" }));

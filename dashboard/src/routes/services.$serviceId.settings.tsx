@@ -14,7 +14,7 @@ import {
 } from "@/common/components/ui/card";
 import { FieldRowsSkeleton } from "@/common/components/detail-skeletons";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { useServer } from "@/features/services/hooks/use-server";
 import { InstanceTypeRow } from "@/features/services/components/instance-type-row";
 import { FreeUsageNotice } from "@/features/services/components/free-service-notices";
@@ -171,19 +171,18 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                     displayName={service?.displayName}
                     name={service?.name}
                   />
-                  {/* Region: read-only platform placement (Render's General row),
-                  projected from BEX_REGION (w1/m53). Hidden when the install
-                  sets no region — never inferred. Permanently disabled (no
-                  pencil): region is installation-stamped, not tenant-editable.
-                  A static_site is region-agnostic — it serves from the object
-                  store via the shared static-server (docs/ADR029-static-sites.md),
-                  so Render's static Settings omits Region entirely (w5/m57/t003). */}
-                  {service?.region && !staticSite && (
+                  {/* Data center, where Render's General card has Region: where
+                  the service runs, from the API (ADR128, w10/m1021). Every
+                  region maps to it, so a static site, whose files bex serves
+                  from the same data center, shows it too, where Render's
+                  static Settings omit Region (w5/m57/t003). Permanently
+                  disabled (no pencil): it is fixed at creation. */}
+                  {service?.dataCenter && (
                     <EditableFieldRow
-                      label={t("services.regionLabel")}
-                      hint={t("services.regionHint")}
-                      value={regionLabel(service.region, t)}
-                      editLabel={t("services.regionLabel")}
+                      label={t("common.dataCenterLabel")}
+                      hint={t("services.dataCenterHint")}
+                      value={dataCenterLabel(service.dataCenter, t)}
+                      editLabel={t("common.dataCenterLabel")}
                       disabled
                       onSave={async () => false}
                     />

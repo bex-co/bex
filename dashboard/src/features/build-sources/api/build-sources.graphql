@@ -7,6 +7,11 @@ fragment BuildSourceFields on BuildSource {
   projectId
   createdAt
   updatedAt
+  # Where it builds (ADR128); shown in place of the git source's region (w10/m1021).
+  dataCenter {
+    id
+    name
+  }
   git {
     repoUrl
     branch
@@ -19,7 +24,6 @@ fragment BuildSourceFields on BuildSource {
     dockerfilePath
     runtime
     registryCredentialId
-    region
     rootDir
   }
   image {
@@ -291,7 +295,10 @@ query LinkableServices($ownerId: String!) {
     name
     displayName
     type
-    region
+    dataCenter {
+      id
+      name
+    }
     runtime
     builder
     startCommand

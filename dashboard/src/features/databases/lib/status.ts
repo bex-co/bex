@@ -1,3 +1,4 @@
+import { toDataCenterRef } from "@/common/lib/data-center";
 import type { DatabasesQuery, DatabaseQuery } from "@/graphql/definitions";
 import type {
   DatabaseView,
@@ -46,7 +47,7 @@ export function toDatabaseView(
     createdAt: d.createdAt ?? null,
     updatedAt: "updatedAt" in d ? (d.updatedAt ?? null) : null,
     expiresAt: "expiresAt" in d ? (d.expiresAt ?? null) : null,
-    region: "region" in d ? d.region || null : null,
+    dataCenter: toDataCenterRef(d.dataCenter),
     public: d.public ?? false,
     suspended: d.suspended ?? "",
     blueprintId: "blueprintId" in d ? d.blueprintId || null : null,

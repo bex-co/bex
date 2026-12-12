@@ -59,11 +59,11 @@ const SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: null,
   kind: "git",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
   git: {
     repoUrl: "https://github.com/acme/mono",
     branch: "main",
     runtime: "node",
-    region: "oregon",
     buildCommand: "npm ci",
     rootDir: null,
     dockerfilePath: null,

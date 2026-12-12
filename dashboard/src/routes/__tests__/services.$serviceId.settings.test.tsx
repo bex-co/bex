@@ -1270,26 +1270,36 @@ describe("ServiceSettingsPage", () => {
     ).toHaveLength(1);
   });
 
-  // Settings IA alignment with Render's section layout (w5/m52).
-  it("titles the first card 'General' with a read-only Region row when set", async () => {
-    serverState.service = svc({ region: "fsn1" });
+  // Settings IA alignment with Render's section layout (w5/m52). Where
+  // Render's General card has Region, it names the data center the API
+  // answers (ADR128, w10/m1021).
+  it("titles the first card 'General' with a read-only Data center row", async () => {
+    serverState.service = svc({
+      region: "oregon",
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
+    });
     renderSettings();
 
     expect(
       await screen.findByText("General", { selector: ":not(a)" }),
     ).toBeInTheDocument();
-    const region = screen.getByRole("textbox", { name: "Region" });
-    expect(region).toHaveValue("fsn1");
-    expect(region).toBeDisabled();
+    const dataCenter = screen.getByRole("textbox", { name: "Data center" });
+    expect(dataCenter).toHaveValue("Falkenstein, Germany");
+    expect(dataCenter).toBeDisabled();
+    expect(
+      screen.queryByRole("textbox", { name: "Region" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue(/oregon/i)).not.toBeInTheDocument();
   });
 
-  // w4/693: Render's slug names the place, in the dashboard language.
-  it("names a Render region in English and Japanese", async () => {
-    serverState.service = svc({ region: "frankfurt" });
+  it("names fsn1 in English and Japanese", async () => {
+    serverState.service = svc({
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
+    });
     const { unmount } = renderSettings();
-    expect(await screen.findByRole("textbox", { name: "Region" })).toHaveValue(
-      "Frankfurt, Germany",
-    );
+    expect(
+      await screen.findByRole("textbox", { name: "Data center" }),
+    ).toHaveValue("Falkenstein, Germany");
     unmount();
 
     await ensureLanguage("ja");
@@ -1298,18 +1308,45 @@ describe("ServiceSettingsPage", () => {
     try {
       renderSettings();
       expect(
-        await screen.findByRole("textbox", { name: "リージョン" }),
-      ).toHaveValue("フランクフルト（ドイツ）");
+        await screen.findByRole("textbox", { name: "データセンター" }),
+      ).toHaveValue("ファルケンシュタイン（ドイツ）");
     } finally {
       await i18n.changeLanguage("en");
     }
   });
 
-  it("hides the Region row when no region is configured", async () => {
-    serverState.service = svc({ region: null });
+  it("shows the API's name for a data center it does not know", async () => {
+    serverState.service = svc({
+      dataCenter: { id: "xyz9", name: "Elsewhere, Mars" },
+    });
+    renderSettings();
+    expect(
+      await screen.findByRole("textbox", { name: "Data center" }),
+    ).toHaveValue("Elsewhere, Mars");
+  });
+
+  // A static site runs in the data center too, so its General card names it
+  // where Render's static Settings omit Region (w5/m57/t003).
+  it("shows a static site's Data center row", async () => {
+    serverState.service = svc({
+      type: "static_site",
+      repo: null,
+      dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
+    });
+    renderSettings();
+    expect(
+      await screen.findByRole("textbox", { name: "Data center" }),
+    ).toHaveValue("Falkenstein, Germany");
+  });
+
+  it("hides the Data center row when the API answers none", async () => {
+    serverState.service = svc({ region: "oregon", dataCenter: null });
     renderSettings();
 
     await screen.findByText("General", { selector: ":not(a)" });
+    expect(
+      screen.queryByRole("textbox", { name: "Data center" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("textbox", { name: "Region" }),
     ).not.toBeInTheDocument();

@@ -29,12 +29,12 @@ import {
  * named.
  */
 
-/** The view a page opens: the project, the view's stored filter document and
- *  the region its Region picker names (w8/427). */
+/** The view a page opens: the project and the view's stored filter
+ *  document. No region: every resource runs in bex's one data center (ADR128
+ *  D5), so the page charts the whole project. */
 export interface ProjectMetricsScope {
   project: string;
   filterDocument: Record<string, unknown>;
-  region?: string;
 }
 
 /** Render's Resource Type values, in its order: Services (every service, a
@@ -70,8 +70,6 @@ export interface ProjectResource {
   /** A service type (web_service, …, static_site), `postgres` or `key_value`. */
   type: string;
   environmentId: string | null;
-  /** The region it reads back; null when the list did not say. */
-  region: string | null;
 }
 
 export const POSTGRES_TYPE = "postgres";
@@ -81,32 +79,19 @@ const isDatastore = (r: ProjectResource) =>
   r.type === POSTGRES_TYPE || r.type === KEY_VALUE_TYPE;
 
 /**
- * Whether a resource counts in the region the Region picker names: every
- * resource when none is named, and a static site in every region, as bex-api
- * reads a project's static sites (savedsearch.inRegion).
- */
-function inRegion(r: ProjectResource, region: string | undefined): boolean {
-  return (
-    !region || !r.region || r.type === "static_site" || r.region === region
-  );
-}
-
-/**
- * The sections a project shows in a region (Render's `Ot`): Application for a
- * service other than a static site, or a cron job; Network for a service
- * other than a cron job; Postgres and Key Value for one of their own.
+ * The sections a project shows (Render's `Ot`): Application for a service
+ * other than a static site, or a cron job; Network for a service other than a
+ * cron job; Postgres and Key Value for one of their own.
  */
 export function projectMetricsSections(
   resources: readonly ProjectResource[],
-  region: string | undefined,
 ): ProjectMetricsSection[] {
-  const here = resources.filter((r) => inRegion(r, region));
-  const services = here.filter((r) => !isDatastore(r));
+  const services = resources.filter((r) => !isDatastore(r));
   const has: Record<ProjectMetricsSection, boolean> = {
     application: services.some((r) => r.type !== "static_site"),
     network: services.some((r) => r.type !== "cron_job"),
-    postgres: here.some((r) => r.type === POSTGRES_TYPE),
-    redis: here.some((r) => r.type === KEY_VALUE_TYPE),
+    postgres: resources.some((r) => r.type === POSTGRES_TYPE),
+    redis: resources.some((r) => r.type === KEY_VALUE_TYPE),
   };
   return PROJECT_METRICS_SECTIONS.filter((section) => has[section]);
 }
@@ -239,33 +224,19 @@ export function sectionResourceTypes(
 
 /**
  * Why the page shows a reason in place of its charts (Render's `Ue`
- * reasons), from the first chart refused with one of Render's codes:
- * `multiple_regions` reads as `unsupported_region` once a region is picked,
- * and as `regions_unavailable` when the project's regions could not be read.
+ * reasons), from the first chart refused with one of Render's codes. bex-api
+ * never answers Render's region refusals (`multiple_regions`,
+ * `unsupported_region`): every resource runs in its one data center (ADR128
+ * D5).
  */
-export type ProjectMetricsRefusal =
-  | "regions_unavailable"
-  | "multiple_regions"
-  | "unsupported_region"
-  | "too_many_resources";
+export type ProjectMetricsRefusal = "too_many_resources";
 
 export function projectMetricsRefusal(
   codes: readonly (string | undefined)[],
-  region: string | undefined,
-  regionsFailed: boolean,
 ): ProjectMetricsRefusal | undefined {
-  for (const code of codes) {
-    if (code === "unsupported_region") return code;
-    if (code === "multiple_regions") {
-      return region
-        ? "unsupported_region"
-        : regionsFailed
-          ? "regions_unavailable"
-          : "multiple_regions";
-    }
-    if (code === "too_many_resources") return code;
-  }
-  return undefined;
+  return codes.find(
+    (code): code is ProjectMetricsRefusal => code === "too_many_resources",
+  );
 }
 
 /**

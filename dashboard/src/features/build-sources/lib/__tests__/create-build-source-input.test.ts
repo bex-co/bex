@@ -23,7 +23,6 @@ function baseForm(
     projectId: null,
     runtime: "go",
     branch: "main",
-    region: "frankfurt",
     buildCommand: "go build -o app .",
     rootDir: "services/api",
     dockerfilePath: "Dockerfile.prod",
@@ -32,7 +31,9 @@ function baseForm(
     buildFilterPaths: ["services/api/**"],
     buildFilterIgnored: ["**/*.md"],
     envVars: [{ key: "CGO_ENABLED", value: "0" }],
-    secretFiles: [{ name: "npmrc", content: "//registry.npmjs.org/:_authToken=x" }],
+    secretFiles: [
+      { name: "npmrc", content: "//registry.npmjs.org/:_authToken=x" },
+    ],
     envGroupIds: ["evg-1"],
     serviceIds: ["srv-1"],
     ...overrides,
@@ -49,7 +50,6 @@ describe("buildCreateBuildSourceParams", () => {
         repoUrl: "https://github.com/acme/monorepo",
         runtime: "go",
         branch: "main",
-        region: "frankfurt",
         rootDir: "services/api",
         buildCommand: "go build -o app .",
         buildFilter: {
@@ -78,7 +78,6 @@ describe("buildCreateBuildSourceParams", () => {
       repoUrl: "https://github.com/acme/monorepo",
       runtime: "docker",
       branch: "main",
-      region: "frankfurt",
       rootDir: "services/api",
       dockerfilePath: "Dockerfile.prod",
       dockerContext: "docker",
@@ -89,6 +88,22 @@ describe("buildCreateBuildSourceParams", () => {
       },
     });
     expect(params.git?.buildCommand).toBeUndefined();
+  });
+
+  // w10/m1021: the create page offers no region and states the data center
+  // instead (ADR128); the create sends no region, so the source builds in
+  // bex's one data center. A form a stale draft left a region on sends none.
+  it("never sends a region, even from a form that still carries one", () => {
+    const stale = {
+      ...baseForm(),
+      region: "frankfurt",
+    } as CreateBuildSourceFormState;
+    for (const runtime of ["go", "docker"] as const) {
+      const params = buildCreateBuildSourceParams({ ...stale, runtime });
+      expect(params.git).toBeDefined();
+      expect(params.git).not.toHaveProperty("region");
+      expect(params).not.toHaveProperty("region");
+    }
   });
 
   it("omits git and all build-time environment fields for Docker image sources", () => {

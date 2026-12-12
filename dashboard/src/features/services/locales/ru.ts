@@ -1720,15 +1720,11 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: first card heading, Render's 'General' section (w5/m52)",
   },
-  "services.regionLabel": {
-    message: "Регион",
-    description:
-      "Settings General card: read-only platform placement row label",
-  },
-  "services.regionHint": {
+  "services.dataCenterHint": {
     message:
-      "Регион, в котором работает ваш сервис. Сервисы в одном регионе могут общаться по приватной сети.",
-    description: "Settings General card: Region row explanatory copy",
+      "Где работает ваш сервис. Все ресурсы bex работают в этом дата-центре, независимо от региона, указанного при создании.",
+    description:
+      "Hint under the service Settings → General card's read-only Data center row, which replaces Render's Region row (w10/m1021, ADR128)",
   },
   "services.editRowSave": {
     message: "Сохранить изменения",
@@ -7970,12 +7966,6 @@ const ruServices: Record<string, TranslationEntry> = {
       "Укажите корректный путь монтирования и размер диска, чтобы продолжить.",
     description:
       "Create-wizard action bar: Deploy is held while a drafted disk has no valid mount path or size (w4/m652)",
-  },
-  "services.createBuildSourceRegionNotice": {
-    message:
-      "Сервисы, привязанные к этому Git-источнику сборки, создаются в регионе {region}, чтобы совпадать с источником сборки.",
-    description:
-      "Create service wizard: notice explaining that a git Build Source determines the new service's region; {region} is the Render region name",
   },
   "services.createBuildSourceAutoDeployHint": {
     message:

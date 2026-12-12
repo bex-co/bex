@@ -13,7 +13,7 @@ function row(over: Partial<ResourceRow>): ResourceRow {
     createdAt: null,
     updatedAt: null,
     runtime: null,
-    region: null,
+    dataCenter: null,
     ...over,
   };
 }

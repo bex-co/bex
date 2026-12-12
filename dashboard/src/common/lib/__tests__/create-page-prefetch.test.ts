@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DatabaseInstanceTypesDocument,
+  DefaultDataCenterDocument,
   FirstServiceCreationCompletedDocument,
   GitConnectionsDocument,
   ProjectsDocument,
@@ -62,6 +63,28 @@ describe("prefetchCreatePage", () => {
       ProjectsDocument,
       GitConnectionsDocument,
     ]);
+  });
+
+  // w10/m1021: a create page's Data center row reads the catalog's default
+  // data center, the same for every workspace and never changing, so the
+  // loader warms it from the cache once held, even on entry.
+  it("warms the default data center from the cache for a form that states it", async () => {
+    const { context, query } = contextWith("tea-1");
+    await prefetchCreatePage(
+      { context, cause: "enter" },
+      { catalog: DatabaseInstanceTypesDocument, dataCenter: true },
+    );
+    expect(query.mock.calls.map(([options]) => options)).toContainEqual(
+      expect.objectContaining({
+        query: DefaultDataCenterDocument,
+        fetchPolicy: "cache-first",
+      }),
+    );
+    const { context: other, query: otherQuery } = contextWith("tea-1");
+    await prefetchCreatePage({ context: other, cause: "enter" }, {});
+    expect(otherQuery.mock.calls.map(([options]) => options.query)).not.toContain(
+      DefaultDataCenterDocument,
+    );
   });
 
   // w1/247: New Build Source's frame draws its Link Services rows from the

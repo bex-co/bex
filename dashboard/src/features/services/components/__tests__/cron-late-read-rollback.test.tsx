@@ -148,6 +148,11 @@ const link = new ApolloLink(
               billingSuspension: null,
               dashboardUrl: "",
               region: "fsn1",
+              dataCenter: {
+                __typename: "DataCenter",
+                id: "fsn1",
+                name: "Falkenstein, Germany",
+              },
               url: "",
               publicRoutingNotice: "",
               undeployedChanges: false,

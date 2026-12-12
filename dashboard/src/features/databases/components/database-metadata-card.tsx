@@ -1,6 +1,6 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { MetadataList } from "@/common/components/metadata-list";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { StatusWithReason } from "@/common/components/status-with-reason";
 import { RelativeAge } from "@/common/components/relative-time";
 import { DatabaseExpiryValue } from "@/features/databases/components/database-expiry";
@@ -102,7 +102,7 @@ export function DatabaseMetadataCard({
         },
         // Render shows external connection details only when public access is
         // on; the backend sends "" (not null) for a private database (w6/052),
-        // so gate on truthiness and omit the row entirely — the region-row
+        // so gate on truthiness and omit the row entirely — the data-center-row
         // pattern below.
         ...(database.externalHost
           ? [
@@ -112,11 +112,13 @@ export function DatabaseMetadataCard({
               },
             ]
           : []),
-        ...(database.region
+        // Where it runs (ADR128), in place of Render's Region row: every
+        // region maps to bex's one data center (w10/m1021).
+        ...(database.dataCenter
           ? [
               {
-                label: t("databases.metaRegion"),
-                value: regionLabel(database.region, t),
+                label: t("common.dataCenterLabel"),
+                value: dataCenterLabel(database.dataCenter, t),
               },
             ]
           : []),

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { toDataCenterRef } from "@/common/lib/data-center";
 import type { ServiceView } from "@/features/services/types";
 import type { DatabaseView } from "@/features/databases/types";
 import type { KeyValueView } from "@/features/keyvalue/types";
@@ -33,7 +34,7 @@ export function toServiceRow(s: ServiceView): ResourceRow {
     // its kind is the one fact the row certainly knows (w4/481).
     runtime:
       formatRuntime(s.runtime) ?? (s.type === "static_site" ? "Static" : null),
-    region: s.region ?? null,
+    dataCenter: s.dataCenter ?? null,
     blueprintId: s.blueprintId ?? null,
     buildSourceId: s.buildSourceId ?? null,
     service: s,
@@ -49,7 +50,7 @@ export function toDatabaseRow(d: DatabaseView): ResourceRow {
     createdAt: d.createdAt,
     updatedAt: d.updatedAt ?? null,
     runtime: d.version ? `PostgreSQL ${d.version}` : "PostgreSQL",
-    region: d.region ?? null,
+    dataCenter: d.dataCenter ?? null,
     blueprintId: d.blueprintId ?? null,
     database: d,
   };
@@ -64,7 +65,7 @@ export function toKeyValueRow(k: KeyValueView): ResourceRow {
     createdAt: k.createdAt,
     updatedAt: k.updatedAt ?? null,
     runtime: k.version ? `Valkey ${k.version}` : "Valkey",
-    region: k.region ?? null,
+    dataCenter: k.dataCenter ?? null,
     blueprintId: k.blueprintId ?? null,
     keyValue: k,
   };
@@ -79,7 +80,7 @@ export function toEnvGroupRow(group: EnvGroupView): ResourceRow {
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
     runtime: null,
-    region: null,
+    dataCenter: null,
     blueprintId: null,
     envGroup: group,
   };
@@ -87,8 +88,8 @@ export function toEnvGroupRow(group: EnvGroupView): ResourceRow {
 
 /**
  * Normalize a sandbox group into the same table (w22/m603): Render lists an
- * environment's groups with its services. A group runs in its region and has
- * no runtime.
+ * environment's groups with its services. A group runs in its data center
+ * and has no runtime.
  */
 export function toSandboxGroupRow(group: SandboxGroupItem): ResourceRow {
   return {
@@ -98,7 +99,7 @@ export function toSandboxGroupRow(group: SandboxGroupItem): ResourceRow {
     createdAt: group.createdAt ?? null,
     updatedAt: group.updatedAt ?? null,
     runtime: null,
-    region: group.region || null,
+    dataCenter: toDataCenterRef(group.dataCenter),
     blueprintId: null,
     sandboxGroup: group,
   };

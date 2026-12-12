@@ -38,6 +38,10 @@ vi.mock("@/features/keyvalue/components/key-value-row-actions", () => ({
 
 const createdAt = "2020-01-01T00:00:00Z";
 const updatedAt = "2026-07-01T00:00:00Z";
+/** bex's data center, which the dashboard names in its own language. */
+const FSN1 = { id: "fsn1", name: "Falkenstein, Germany" };
+/** A data center this dashboard does not know: shown as the API names it. */
+const ELSEWHERE = { id: "xyz9", name: "Elsewhere, Mars" };
 const rows: ResourceRow[] = [
   {
     kind: "service",
@@ -46,7 +50,7 @@ const rows: ResourceRow[] = [
     createdAt,
     updatedAt,
     runtime: "Node",
-    region: "fsn1",
+    dataCenter: ELSEWHERE,
     blueprintId: "exs-bp1",
     service: {
       id: "srv-api",
@@ -63,7 +67,7 @@ const rows: ResourceRow[] = [
     createdAt,
     updatedAt: null,
     runtime: "PostgreSQL 16",
-    region: null,
+    dataCenter: null,
     blueprintId: null,
     database: {
       id: "dpg-main",
@@ -79,7 +83,7 @@ const rows: ResourceRow[] = [
     createdAt,
     updatedAt: "2026-07-02T00:00:00Z",
     runtime: "Valkey 8.1",
-    region: "fsn1",
+    dataCenter: ELSEWHERE,
     blueprintId: null,
     keyValue: {
       id: "red-cache",
@@ -95,7 +99,7 @@ const rows: ResourceRow[] = [
     createdAt,
     updatedAt,
     runtime: null,
-    region: null,
+    dataCenter: null,
     blueprintId: null,
     envGroup: { id: "evg-shared", name: "Shared config" } as never,
   },
@@ -112,7 +116,7 @@ beforeEach(() => {
 });
 
 describe("ResourceTable", () => {
-  it("renders Render's unified ServicesTable columns: Type icon, Service Name, Blueprint badge, Status, Runtime pill, Region, Updated", () => {
+  it("renders Render's unified ServicesTable columns: Type icon, Service Name, Blueprint badge, Status, Runtime pill, Data center (Render's Region), Updated", () => {
     render(<ResourceTable rows={rows} {...commonProps} />);
 
     expect(
@@ -128,8 +132,9 @@ describe("ResourceTable", () => {
       screen.getByRole("columnheader", { name: "Runtime" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("columnheader", { name: "Region" }),
+      screen.getByRole("columnheader", { name: "Data center" }),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Region" })).toBeNull();
     expect(
       screen.getByRole("columnheader", { name: "Updated" }),
     ).toBeInTheDocument();
@@ -158,15 +163,16 @@ describe("ResourceTable", () => {
     ).not.toBeInTheDocument();
   });
 
-  // w4/549: an env group has no status, runtime or region, so its dashes say
-  // the columns don't apply; a datastore's missing region is still missing.
+  // w4/549: an env group has no status, runtime or data center, so its dashes
+  // say the columns don't apply; a datastore's missing data center is still
+  // missing.
   it("reads an env group's empty cells as not applicable", () => {
     render(<ResourceTable rows={rows} {...commonProps} />);
     const group = screen.getByRole("row", { name: /Shared config/ });
     expect(within(group).getAllByLabelText("Not applicable")).toHaveLength(3);
     expect(within(group).queryByLabelText("Not available")).toBeNull();
     const database = screen.getByRole("row", { name: /Main DB/ });
-    // Its region and update time are genuinely missing.
+    // Its data center and update time are genuinely missing.
     expect(within(database).getAllByLabelText("Not available")).toHaveLength(2);
   });
 
@@ -182,7 +188,7 @@ describe("ResourceTable", () => {
         createdAt,
         updatedAt,
         runtime: "Node",
-        region: "fsn1",
+        dataCenter: FSN1,
         service: { id: "srv-web", name: "Web", type: "web_service" } as never,
       },
       {
@@ -192,7 +198,7 @@ describe("ResourceTable", () => {
         createdAt,
         updatedAt,
         runtime: "Node",
-        region: "fsn1",
+        dataCenter: FSN1,
         service: { id: "srv-cron", name: "Cron", type: "cron_job" } as never,
       },
       {
@@ -202,7 +208,7 @@ describe("ResourceTable", () => {
         createdAt,
         updatedAt,
         runtime: "Node",
-        region: "fsn1",
+        dataCenter: FSN1,
         service: {
           id: "srv-priv",
           name: "Priv",
@@ -327,36 +333,41 @@ describe("ResourceTable", () => {
     );
   });
 
-  // w4/693: the Region column names the place in the dashboard language; the
-  // fixture's other rows keep an unknown slug, which renders verbatim.
-  it("names a Render region in the dashboard language", async () => {
-    const frankfurt: ResourceRow[] = [{ ...rows[0], region: "frankfurt" }];
-    const { unmount } = render(
-      <ResourceTable rows={frankfurt} {...commonProps} />,
-    );
-    expect(screen.getByText("Frankfurt, Germany")).toBeInTheDocument();
-    expect(screen.queryByText("frankfurt")).not.toBeInTheDocument();
+  // w10/m1021: the Data center column, where Render's table has Region, names
+  // the data center the API answers (ADR128): in the dashboard language for
+  // an id it knows, as the API names it otherwise.
+  it("names fsn1 in the dashboard language", async () => {
+    const fsn1: ResourceRow[] = [{ ...rows[0], dataCenter: FSN1 }];
+    const { unmount } = render(<ResourceTable rows={fsn1} {...commonProps} />);
+    expect(screen.getByText("Falkenstein, Germany")).toBeInTheDocument();
     unmount();
 
     await ensureLanguage("ja");
 
     await i18n.changeLanguage("ja");
     try {
-      render(<ResourceTable rows={frankfurt} {...commonProps} />);
-      expect(screen.getByText("フランクフルト（ドイツ）")).toBeInTheDocument();
+      render(<ResourceTable rows={fsn1} {...commonProps} />);
+      expect(
+        screen.getByText("ファルケンシュタイン（ドイツ）"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Falkenstein, Germany")).toBeNull();
     } finally {
       await i18n.changeLanguage("en");
     }
   });
 
-  it("shows a region it does not know verbatim", () => {
+  it("shows the API's name for a data center it does not know", () => {
     render(<ResourceTable rows={rows} {...commonProps} />);
-    expect(screen.getAllByText("fsn1").length).toBeGreaterThan(0);
+    const api = screen.getByRole("row", { name: /API/ });
+    expect(within(api).getByText("Elsewhere, Mars")).toBeInTheDocument();
+    expect(screen.getAllByText("Elsewhere, Mars")).toHaveLength(2);
+    expect(screen.queryByText("xyz9")).toBeNull();
+    expect(screen.queryByText("Falkenstein, Germany")).toBeNull();
   });
 
   // w22/m603 + w3/m721: Render lists an environment's sandbox groups with its
   // services: icon tooltip "Sandbox Group", status Ready, the Default badge on
-  // the workspace's default group, its region, no runtime, and no row Options menu.
+  // the workspace's default group, its data center, no runtime, and no row Options menu.
   it("renders a sandbox group row as Render lists one", () => {
     const groupRow = (id: string, isDefault: boolean): ResourceRow => ({
       kind: "sandboxgroup",
@@ -365,7 +376,7 @@ describe("ResourceTable", () => {
       createdAt,
       updatedAt,
       runtime: null,
-      region: "oregon",
+      dataCenter: FSN1,
       sandboxGroup: { id, isDefault } as never,
     });
     render(
@@ -386,7 +397,9 @@ describe("ResourceTable", () => {
     ).toBeInTheDocument();
     expect(within(agents).getByText("Default")).toBeInTheDocument();
     expect(within(agents).getByText("Ready")).toBeInTheDocument();
-    expect(within(agents).getByText("Oregon, USA")).toBeInTheDocument();
+    expect(
+      within(agents).getByText("Falkenstein, Germany"),
+    ).toBeInTheDocument();
     // Only the runtime does not apply; nothing is missing.
     expect(within(agents).getAllByLabelText("Not applicable")).toHaveLength(1);
     expect(within(agents).queryByLabelText("Not available")).toBeNull();
@@ -411,7 +424,7 @@ describe("ResourceTable", () => {
       createdAt,
       updatedAt,
       runtime: null,
-      region: null,
+      dataCenter: null,
       envGroup: {
         id: "evg-shared",
         name: "Shared config",
@@ -456,7 +469,7 @@ describe("ResourceTable", () => {
       createdAt,
       updatedAt,
       runtime: null,
-      region: null,
+      dataCenter: null,
       envGroup: {
         id,
         name: id,
@@ -526,7 +539,7 @@ describe("ResourceTable", () => {
       createdAt,
       updatedAt,
       runtime: null,
-      region: null,
+      dataCenter: null,
       envGroup: {
         id: "evg-dbeqqeho11ns7394187g",
         name: "shared-config",

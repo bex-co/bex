@@ -2062,6 +2062,7 @@ function settingsCard(
   ][index];
 }
 const imageSource = { repo: null, runtime: "image" };
+const FSN1 = { id: "fsn1", name: "Falkenstein, Germany" };
 const nativeSource = {
   repo: "https://github.com/example/app",
   runtime: "node",
@@ -2082,17 +2083,20 @@ describe("service settings structural card skeletons (w3/175)", () => {
   const staticSite = { type: "static_site", ...nativeSource };
 
   it.each<[string, SettingsService]>([
-    ["native web service", { ...web, region: "fsn1" }],
-    ["free native web service", { ...web, plan: "free", region: "fsn1" }],
+    ["native web service", { ...web, dataCenter: FSN1 }],
+    ["free native web service", { ...web, plan: "free", dataCenter: FSN1 }],
     ["Dockerfile web service", { ...web, ...dockerSource, plan: "free" }],
     [
       "image web service",
       { type: "web_service", plan: "free", ...imageSource },
     ],
     ["private service", { type: "private_service", ...nativeSource }],
-    ["worker", { type: "background_worker", ...imageSource, region: "fsn1" }],
-    ["native cron job", { type: "cron_job", ...nativeSource, region: "fsn1" }],
-    ["image cron job", { type: "cron_job", ...imageSource, region: "fsn1" }],
+    ["worker", { type: "background_worker", ...imageSource, dataCenter: FSN1 }],
+    [
+      "native cron job",
+      { type: "cron_job", ...nativeSource, dataCenter: FSN1 },
+    ],
+    ["image cron job", { type: "cron_job", ...imageSource, dataCenter: FSN1 }],
     ["static site", staticSite],
   ])("draws every card of a %s without fixed pixel heights", (_, service) => {
     const { container } = render(<ServiceSettingsSkeleton service={service} />);
@@ -2108,13 +2112,14 @@ describe("service settings structural card skeletons (w3/175)", () => {
     }
   });
 
-  it("reserves General rows for each service shape: Region, Compute Plan, Idle timeout and Max Shutdown Delay", () => {
+  it("reserves General rows for each service shape: Data center, Compute Plan, Idle timeout and Max Shutdown Delay", () => {
     const paidWeb = settingsCard(
-      { ...web, id: "srv-1234567890abcdefghij", region: "fsn1" },
+      { ...web, id: "srv-1234567890abcdefghij", dataCenter: FSN1 },
       "general",
     );
     expect(paidWeb?.textContent).toContain("srv-1234567890abcdefghij");
-    expect(paidWeb?.textContent).toContain("Region");
+    expect(paidWeb?.textContent).toContain("Data center");
+    expect(paidWeb?.textContent).not.toContain("Region");
     expect(paidWeb?.textContent).toContain("Compute Plan");
     expect(paidWeb?.textContent).toContain(
       "Paid services stay always-on and never sleep.",
@@ -2122,23 +2127,26 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(paidWeb?.textContent).toContain("Max shutdown delay");
 
     const freeWeb = settingsCard({ ...web, plan: "free" }, "general");
-    expect(freeWeb?.textContent).not.toContain("Region");
+    // No data center known yet: no row to reserve.
+    expect(freeWeb?.textContent).not.toContain("Data center");
     expect(freeWeb?.textContent).toContain("Idle timeout");
     expect(freeWeb?.textContent).toContain("Platform default");
 
     const cron = settingsCard(
-      { type: "cron_job", ...imageSource, region: "fsn1" },
+      { type: "cron_job", ...imageSource, dataCenter: FSN1 },
       "general",
     );
-    expect(cron?.textContent).toContain("Region");
+    expect(cron?.textContent).toContain("Data center");
     expect(cron?.textContent).not.toContain("Compute Plan");
     expect(cron?.textContent).not.toContain("Max shutdown delay");
 
     const staticCard = settingsCard(
-      { ...staticSite, region: "fsn1" },
+      { ...staticSite, dataCenter: FSN1 },
       "general",
     );
-    expect(staticCard?.textContent).not.toContain("Region");
+    // A static site runs in the data center too, so its card reserves the
+    // row Render's omits with Region (w10/m1021).
+    expect(staticCard?.textContent).toContain("Data center");
     expect(staticCard?.textContent).not.toContain("Compute Plan");
   });
 
@@ -2295,7 +2303,7 @@ describe("unified resource-table pending frames (w3/m721)", () => {
     "Service Name",
     "Status",
     "Runtime",
-    "Region",
+    "Data center",
     "Updated",
     "Actions",
   ];

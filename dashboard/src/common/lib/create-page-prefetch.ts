@@ -3,6 +3,7 @@ import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import type { RouterContext } from "@/common/types/router-context";
 import {
+  DefaultDataCenterDocument,
   FirstServiceCreationCompletedDocument,
   GitConnectionsDocument,
   ProjectsDocument,
@@ -34,6 +35,7 @@ export function prefetchCreatePage(
     git = false,
     firstResource = false,
     services = false,
+    dataCenter = false,
   }: {
     catalog?: DocumentNode;
     /** The page's loading frame reserves rows from the catalog, read from the
@@ -49,6 +51,10 @@ export function prefetchCreatePage(
      *  Source's Link Services card), and its frame draws them from the cache
      *  (w1/247). */
     services?: boolean;
+    /** The form states the data center a new resource runs in
+     *  (CreateDataCenterField, w10/m1021). Its answer is the same for every
+     *  workspace and never changes, so it is read from the cache once held. */
+    dataCenter?: boolean;
   },
 ): Promise<void> {
   const ownerId = context.workspaceId;
@@ -69,6 +75,16 @@ export function prefetchCreatePage(
       });
   return prefetchInParallel([
     ...(catalog ? [query(catalog, undefined, framed)] : []),
+    ...(dataCenter
+      ? [
+          () =>
+            context.client.query({
+              query: DefaultDataCenterDocument,
+              fetchPolicy: "cache-first",
+              errorPolicy: "all",
+            }),
+        ]
+      : []),
     ...(ownerId == null
       ? []
       : [

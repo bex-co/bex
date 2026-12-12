@@ -23,7 +23,7 @@ function serviceRow(id: string, suspended: boolean): ResourceRow {
     createdAt: null,
     updatedAt: null,
     runtime: null,
-    region: null,
+    dataCenter: null,
     service: { id, name: id, suspended } as ServiceView,
   };
 }

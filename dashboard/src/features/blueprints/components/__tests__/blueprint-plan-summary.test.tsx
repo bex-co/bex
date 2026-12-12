@@ -351,12 +351,51 @@ describe("BlueprintPlanSummary operations", () => {
       />,
     );
     expect(screen.getByText("Enter secret values below")).toBeInTheDocument();
-    expect(screen.getByText("Blank values deploy as unset")).toBeInTheDocument();
+    expect(
+      screen.getByText("Blank values deploy as unset"),
+    ).toBeInTheDocument();
     const rows = screen.getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("pgAdmin");
     expect(rows[0]).toHaveTextContent("PGADMIN_DEFAULT_PASSWORD");
     expect(rows[1]).toHaveTextContent("worker");
     expect(rows[1]).not.toHaveTextContent("PGADMIN_DEFAULT_PASSWORD");
+  });
+});
+
+// w10/m1021 (ADR128): a file naming regions is accepted as before, and its
+// plan says once where those resources run, from the regions the API lists.
+describe("BlueprintPlanSummary regions", () => {
+  const falkenstein = { id: "fsn1", name: "Falkenstein, Germany" };
+
+  it("says once that the file's regions run in Falkenstein, Germany", () => {
+    render(
+      <BlueprintPlanSummary
+        plan={{
+          ...plan,
+          regions: [
+            { region: "oregon", dataCenter: falkenstein },
+            { region: "virginia", dataCenter: falkenstein },
+          ],
+        }}
+        pricing={null}
+      />,
+    );
+    const lines = screen.getAllByTestId("blueprint-regions-note");
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "region: oregon and virginia in this file run in bex's data center in Falkenstein, Germany.",
+    ]);
+    expect(
+      Array.from(lines[0].querySelectorAll("code"), (code) => code.textContent),
+    ).toEqual(["region: oregon", "virginia"]);
+  });
+
+  it("says nothing of regions for a file that names none", () => {
+    const { rerender } = render(
+      <BlueprintPlanSummary plan={{ ...plan, regions: [] }} pricing={null} />,
+    );
+    expect(screen.queryByTestId("blueprint-regions-note")).toBeNull();
+    rerender(<BlueprintPlanSummary plan={plan} pricing={null} />);
+    expect(screen.queryByTestId("blueprint-regions-note")).toBeNull();
   });
 });

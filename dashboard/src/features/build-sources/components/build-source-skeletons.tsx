@@ -32,7 +32,8 @@ import {
 } from "@/features/services/lib/service-type";
 import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
+import { CreateDataCenterFieldSkeleton } from "@/common/components/create-data-center-field";
 import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
 import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
 import {
@@ -238,6 +239,7 @@ export function CreateBuildSourceRouteSkeleton() {
               description={t("buildSources.fieldProjectDescription")}
               optional
             />
+            <CreateDataCenterFieldSkeleton />
           </div>
 
           <div data-skeleton-region="build-settings" className="space-y-8">
@@ -248,11 +250,6 @@ export function CreateBuildSourceRouteSkeleton() {
             <CreateFieldSkeleton
               label={t("buildSources.fieldBranch")}
               description={t("buildSources.fieldBranchDescription")}
-              optional
-            />
-            <CreateFieldSkeleton
-              label={t("buildSources.fieldRegion")}
-              description={t("buildSources.fieldRegionDescription")}
               optional
             />
             <CreateFieldSkeleton
@@ -318,9 +315,9 @@ function LinkServicesCardSkeleton() {
                   <ReservedBadge variant="outline">
                     {t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)])}
                   </ReservedBadge>
-                  {service.region ? (
+                  {service.dataCenter ? (
                     <ReservedBadge variant="secondary">
-                      {regionLabel(service.region, t)}
+                      {dataCenterLabel(service.dataCenter, t)}
                     </ReservedBadge>
                   ) : null}
                 </span>

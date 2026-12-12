@@ -1261,29 +1261,7 @@ const zhMetrics: Record<string, TranslationEntry> = {
   "metrics.projectUnavailableTitle": {
     message: "该项目的指标不可用",
     description:
-      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
-  },
-  "metrics.projectRegionUnavailableTitle": {
-    message: "该区域的指标不可用",
-    description:
-      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
-  },
-  "metrics.projectRegionsUnavailableBody": {
-    message: "该项目的资源分布在多个区域，且无法加载其区域。请刷新页面重试。",
-    description:
-      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
-  },
-  "metrics.projectMultipleRegionsBody": {
-    message:
-      "该项目的资源彼此分开托管，而指标只能为托管在一起的资源绘制。目前还不支持将它们合并。",
-    description:
-      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
-  },
-  "metrics.projectUnsupportedRegionBody": {
-    message:
-      "该区域的部分资源与其余资源分开托管，而指标只能为托管在一起的资源绘制。目前还不支持将它们合并。",
-    description:
-      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+      "Title when a project's metrics are refused for too many resources (Render's words, w2/m854)",
   },
   "metrics.projectTooManyResourcesBody": {
     message: "该项目的资源太多，指标暂时无法在一个视图中涵盖。",

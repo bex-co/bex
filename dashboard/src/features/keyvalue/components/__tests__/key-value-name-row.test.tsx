@@ -19,7 +19,7 @@ const keyValue: KeyValueView = {
   externalHost: null,
   public: false,
   suspended: false,
-  region: null,
+  dataCenter: null,
 };
 
 beforeEach(() => {

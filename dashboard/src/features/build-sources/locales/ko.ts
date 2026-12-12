@@ -87,10 +87,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "소스",
     description: "Table column header for Git repo/branch or Docker image",
   },
-  "buildSources.colRegion": {
-    message: "리전",
-    description: "Table column header for Build Source region",
-  },
   "buildSources.colLinkedServices": {
     message: "연결된 서비스",
     description: "Table column header for linked service count",
@@ -242,18 +238,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
   "buildSources.fieldBranchDescription": {
     message: "빌드할 Git 브랜치입니다. 비워 두면 저장소 기본 브랜치를 사용합니다.",
     description: "Help text for Git branch input",
-  },
-  "buildSources.fieldRegion": {
-    message: "리전",
-    description: "Create form label for Git build source region",
-  },
-  "buildSources.fieldRegionDescription": {
-    message: "Git 빌드 소스는 연결된 서비스와 동일한 리전이어야 합니다.",
-    description: "Help text for Git build source region selector",
-  },
-  "buildSources.fieldRegionDefault": {
-    message: "기본 워크스페이스 리전",
-    description: "Option leaving the build source region unset to use the platform default",
   },
   "buildSources.fieldGitRegistryDescription": {
     message: "Docker 빌드 중 비공개 베이스 이미지를 가져올 때 사용할 선택 자격 증명입니다.",
@@ -500,10 +484,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkDialogServicePlaceholder": {
     message: "서비스 선택…",
     description: "Select placeholder in Link Existing Service dialog",
-  },
-  "buildSources.linkDialogRegionMismatch": {
-    message: "리전 불일치: 이 Git 빌드 소스는 {sourceRegion}에 있지만 선택한 서비스는 {serviceRegion}에 있습니다.",
-    description: "Inline error when linking a Git build source to a service in another region",
   },
   "buildSources.linkDialogStartCommandHint": {
     message: "네이티브 런타임 빌드 소스에서는 서비스 시작 명령어가 필수입니다.",
@@ -804,10 +784,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
   "buildSources.ineligibleNotInProject": {
     message: "프로젝트에 속하지 않음",
     description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
-  },
-  "buildSources.ineligibleDifferentRegion": {
-    message: "다른 리전에 있음",
-    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
   },
   "buildSources.ineligibleDifferentRuntime": {
     message: "이 빌드 소스와 다른 런타임을 사용함",

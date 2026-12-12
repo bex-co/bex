@@ -110,7 +110,7 @@ function service(
     createdAt: null,
     updatedAt: null,
     runtime: null,
-    region: null,
+    dataCenter: null,
     service: { id, name: id, type, suspended } as ServiceView,
   };
 }
@@ -125,7 +125,7 @@ const postgres: ResourceRow = {
   createdAt: null,
   updatedAt: null,
   runtime: null,
-  region: null,
+  dataCenter: null,
   database: {
     id: "pg",
     name: "pg",
@@ -521,7 +521,7 @@ describe("BulkResourceToolbar Generate Blueprint (w3/m681)", () => {
     createdAt: null,
     updatedAt: null,
     runtime: null,
-    region: null,
+    dataCenter: null,
   };
   const envGroup: ResourceRow = {
     ...sandboxGroup,

@@ -27,6 +27,11 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     billingSuspension: null,
     dashboardUrl: null,
     region: null,
+    dataCenter: {
+      __typename: "DataCenter" as const,
+      id: "fsn1",
+      name: "Falkenstein, Germany",
+    },
     url: null,
     publicRoutingNotice: null,
     undeployedChanges,

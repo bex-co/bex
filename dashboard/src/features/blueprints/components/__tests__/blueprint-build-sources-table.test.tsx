@@ -41,11 +41,11 @@ function makeSource(
     ownerId: "tea-ws1",
     projectId: null,
     kind: "git",
+    dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
     git: {
       repoUrl: "https://github.com/acme/mono",
       branch: "main",
       runtime: "node",
-      region: "oregon",
       buildCommand: "npm ci",
       rootDir: null,
       dockerfilePath: null,
@@ -64,7 +64,10 @@ function makeSource(
 }
 
 function makeBuild(
-  overrides: Partial<BuildSourceLatestBuildView> & { id: string; status: string },
+  overrides: Partial<BuildSourceLatestBuildView> & {
+    id: string;
+    status: string;
+  },
 ): BuildSourceLatestBuildView {
   return {
     createdAt: "2026-11-28T12:00:00Z",

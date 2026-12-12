@@ -19,22 +19,20 @@ import {
 
 type Reply = { values?: string[]; fail?: boolean };
 
-// `regions` answers the project's Region picker read (w8/427), which a
-// project discovery without the open view's region asks first; every other
-// operation is a label read, counted and recorded.
-function transport(replies: Reply[], regions: string[] = ["oregon"]) {
+// Every operation is named in `operations`; a label read is counted and its
+// variables recorded, and anything else is refused.
+function transport(replies: Reply[]) {
   let calls = 0;
   const variables: Record<string, unknown>[] = [];
-  const regionReads: Record<string, unknown>[] = [];
+  const operations: string[] = [];
   const client = new ApolloClient({
     cache: new InMemoryCache(),
     link: new ApolloLink(
       (operation) =>
         new Observable<ApolloLink.Result>((observer) => {
-          if (operation.operationName === "ProjectRegions") {
-            regionReads.push(operation.variables);
-            observer.next({ data: { projectRegions: regions } });
-            observer.complete();
+          operations.push(operation.operationName ?? "");
+          if (!/LogLabelValues$/.test(operation.operationName ?? "")) {
+            observer.error(new Error("unexpected operation"));
             return;
           }
           variables.push(operation.variables);
@@ -49,7 +47,7 @@ function transport(replies: Reply[], regions: string[] = ["oregon"]) {
         }),
     ),
   });
-  return { client, calls: () => calls, variables, regionReads };
+  return { client, calls: () => calls, variables, operations };
 }
 
 function Probe() {
@@ -226,12 +224,11 @@ describe("useLogLabelDiscovery window", () => {
 // w3/079: the Edit view's Instance picker reads the project's values once,
 // over the same seven days, for the view's log type.
 describe("useProjectLogLabelDiscovery", () => {
-  function ProjectProbe({ region }: { region?: string }) {
+  function ProjectProbe() {
     const { values, status } = useProjectLogLabelDiscovery(
       "prj-1",
       "instance",
       "request",
-      region,
     );
     return (
       <p data-testid="probe">
@@ -240,51 +237,38 @@ describe("useProjectLogLabelDiscovery", () => {
     );
   }
 
-  function mountProject(client: ApolloClient, region?: string) {
+  function mountProject(client: ApolloClient) {
     render(
       <ApolloProvider client={client}>
-        <ProjectProbe region={region} />
+        <ProjectProbe />
       </ApolloProvider>,
     );
   }
 
-  it("reads the project's values for the view's log type in its first region, once", async () => {
+  // Every resource runs in bex's one data center (ADR128 D5): the picker
+  // reads the whole project, whatever regions its resources name, and asks
+  // for no region first.
+  it("reads the project's values for the view's log type with no region, once", async () => {
     vi.setSystemTime(new Date("2026-11-19T12:34:56Z"));
-    const { client, calls, variables, regionReads } = transport(
-      [{ values: ["srv-1-a", "dpg-2-b"] }],
-      ["frankfurt", "oregon"],
-    );
+    const { client, calls, variables, operations } = transport([
+      { values: ["srv-1-a", "dpg-2-b"] },
+    ]);
     mountProject(client);
     expect(probe()).toBe("loading:");
     await tick(0);
     await tick(0);
     expect(probe()).toBe("ready:srv-1-a,dpg-2-b");
-    // New View from the sidebar has no open view: Render's logValues reads
-    // one region, so the picker reads the region a view opens on (w8/427).
-    expect(regionReads).toEqual([{ projectId: "prj-1" }]);
+    expect(operations).toEqual(["ProjectLogLabelValues"]);
     expect(variables).toEqual([
       {
         project: "prj-1",
         label: "instance",
         type: "request",
         startTime: "2026-11-12T13:00:00.000Z",
-        region: "frankfurt",
       },
     ]);
     await tick(RESOURCE_POLL_INTERVAL_MS * 3);
     expect(calls()).toBe(1);
-  });
-
-  it("reads the region the open view's picker names, without asking for the project's", async () => {
-    vi.setSystemTime(new Date("2026-11-19T12:34:56Z"));
-    const { client, variables, regionReads } = transport([
-      { values: ["srv-9-a"] },
-    ]);
-    mountProject(client, "singapore");
-    await tick(0);
-    expect(probe()).toBe("ready:srv-9-a");
-    expect(regionReads).toEqual([]);
-    expect(variables).toMatchObject([{ region: "singapore" }]);
   });
 
   it("reports a read that failed", async () => {

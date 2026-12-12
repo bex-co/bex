@@ -35,17 +35,6 @@ export const BUILD_SOURCE_NAME_TAKEN_CODE = "BUILD_SOURCE_NAME_TAKEN";
 export const BUILD_SOURCE_PARTIALLY_LINKED_CODE =
   "BUILD_SOURCE_PARTIALLY_LINKED";
 
-/** Render's five Build Source / Service regions (resourcemeta.RenderRegions). */
-export const BUILD_SOURCE_REGIONS = [
-  "oregon",
-  "ohio",
-  "virginia",
-  "frankfurt",
-  "singapore",
-] as const;
-
-export type BuildSourceRegion = (typeof BUILD_SOURCE_REGIONS)[number];
-
 /**
  * Service types Render allows linking to a Build Source (`buildSourceLinkTypes`
  * in `lego/backend/internal/apps/build_sources.go`). `static_site` is excluded.
@@ -76,7 +65,6 @@ export interface CreateBuildSourceFormState {
   projectId: string | null;
   runtime: GitRuntime;
   branch: string;
-  region: string;
   buildCommand: string;
   rootDir: string;
   dockerfilePath: string;
@@ -244,7 +232,6 @@ export function buildCreateBuildSourceParams(
       repoUrl,
       runtime: form.runtime,
       ...(nonEmpty(form.branch) ? { branch: form.branch.trim() } : {}),
-      ...(nonEmpty(form.region) ? { region: form.region.trim() } : {}),
       ...(nonEmpty(form.rootDir) ? { rootDir: form.rootDir.trim() } : {}),
       ...(!isDocker && nonEmpty(form.buildCommand)
         ? { buildCommand: form.buildCommand.trim() }

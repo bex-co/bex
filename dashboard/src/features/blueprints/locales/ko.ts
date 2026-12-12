@@ -403,6 +403,12 @@ const koBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section note for a repo whose pushes can't reach bex (the preview's autoSync is false): the Blueprint is created without auto-sync",
   },
+  "blueprints.regionsDataCenter_other": {
+    message:
+      "이 파일에서 {regions}에 해당하는 리소스는 {dataCenter}에 있는 bex 데이터 센터에서 실행됩니다.",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128)",
+  },
   "blueprints.previewAutoSyncNote": {
     message:
       "이 브랜치에서 Blueprint 파일에 대한 이후의 모든 업데이트가 자동으로 동기화됩니다. 생성 후 자동 동기화를 일시 중지할 수 있습니다.",

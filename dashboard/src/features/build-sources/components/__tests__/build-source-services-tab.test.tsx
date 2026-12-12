@@ -95,7 +95,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
         id: "srv-linked",
         name: "api-web",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         autoDeploy: true,
         suspended: false,
       },
@@ -113,11 +113,11 @@ const BASE_SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: "prj-1",
   kind: "git",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
   git: {
     repoUrl: "https://github.com/acme/shared-api",
     branch: "main",
     runtime: "node",
-    region: "frankfurt",
     buildCommand: "npm ci && npm run build",
     rootDir: null,
     dockerfilePath: null,
@@ -166,7 +166,11 @@ const DEFAULT_LINKABLE_DATA = {
       name: "api-web",
       displayName: null,
       type: "web_service",
-      region: "frankfurt",
+      dataCenter: {
+        __typename: "DataCenter",
+        id: "fsn1",
+        name: "Falkenstein, Germany",
+      },
       runtime: "node",
       builder: null,
       startCommand: "node api.js",
@@ -184,7 +188,11 @@ const DEFAULT_LINKABLE_DATA = {
       name: "prod-api",
       displayName: null,
       type: "web_service",
-      region: "frankfurt",
+      dataCenter: {
+        __typename: "DataCenter",
+        id: "fsn1",
+        name: "Falkenstein, Germany",
+      },
       runtime: "node",
       builder: null,
       startCommand: "node prod.js",
@@ -202,7 +210,11 @@ const DEFAULT_LINKABLE_DATA = {
       name: "nightly-cron",
       displayName: null,
       type: "cron_job",
-      region: "frankfurt",
+      dataCenter: {
+        __typename: "DataCenter",
+        id: "fsn1",
+        name: "Falkenstein, Germany",
+      },
       runtime: "node",
       builder: null,
       startCommand: null,
@@ -220,7 +232,11 @@ const DEFAULT_LINKABLE_DATA = {
       name: "paused-worker",
       displayName: null,
       type: "background_worker",
-      region: "frankfurt",
+      dataCenter: {
+        __typename: "DataCenter",
+        id: "fsn1",
+        name: "Falkenstein, Germany",
+      },
       runtime: "node",
       builder: null,
       startCommand: "node worker.js",
@@ -238,7 +254,11 @@ const DEFAULT_LINKABLE_DATA = {
       name: "oregon-svc",
       displayName: null,
       type: "web_service",
-      region: "oregon",
+      dataCenter: {
+        __typename: "DataCenter",
+        id: "fsn1",
+        name: "Falkenstein, Germany",
+      },
       runtime: "node",
       builder: null,
       startCommand: "node oregon.js",
@@ -256,7 +276,11 @@ const DEFAULT_LINKABLE_DATA = {
       name: "docs-site",
       displayName: null,
       type: "static_site",
-      region: "frankfurt",
+      dataCenter: {
+        __typename: "DataCenter",
+        id: "fsn1",
+        name: "Falkenstein, Germany",
+      },
       runtime: null,
       builder: null,
       startCommand: null,
@@ -356,33 +380,40 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
     );
     const dialog = await screen.findByRole("dialog");
 
-    // Unsearched: eligible services visible, ineligible rows hidden.
+    // Unsearched: eligible services visible, ineligible rows hidden. The
+    // service created in Render's oregon is eligible: a region partitions
+    // nothing, so a service links a Build Source whatever region each names
+    // (ADR128 D5, w10/m1021).
     expect(within(dialog).getByText("prod-api")).toBeInTheDocument();
     expect(within(dialog).getByText("nightly-cron")).toBeInTheDocument();
     expect(within(dialog).getByText("paused-worker")).toBeInTheDocument();
-    expect(within(dialog).queryByText("oregon-svc")).toBeNull();
+    expect(within(dialog).getByText("oregon-svc")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Select oregon-svc" }),
+    ).toBeEnabled();
     expect(within(dialog).queryByText("docs-site")).toBeNull();
 
-    // Unsearched summary sentence lists ineligible reasons with counts.
+    // Unsearched summary sentence lists ineligible reasons with counts, and
+    // no region reason.
     const summary = within(dialog).getByTestId("ineligible-summary");
     expect(summary).toHaveTextContent("Not seeing a service?");
     expect(summary).toHaveTextContent(
       "Already linked to this Build Source (1)",
     );
-    expect(summary).toHaveTextContent("In a different region (1)");
     expect(summary).toHaveTextContent(
       "Static sites can't link to a Build Source (1)",
     );
+    expect(summary.textContent).not.toMatch(/region/i);
 
     // Search reveals disabled ineligible row with its per-row reason.
     const searchInput = within(dialog).getByPlaceholderText("Search services…");
-    await user.type(searchInput, "oregon");
-    expect(within(dialog).getByText("oregon-svc")).toBeInTheDocument();
+    await user.type(searchInput, "docs");
+    expect(within(dialog).getByText("docs-site")).toBeInTheDocument();
     expect(
-      within(dialog).getByTestId("ineligible-reason-srv-oregon"),
-    ).toHaveTextContent("In a different region");
+      within(dialog).getByTestId("ineligible-reason-srv-static"),
+    ).toHaveTextContent("Static sites can't link to a Build Source");
     expect(
-      within(dialog).getByRole("checkbox", { name: "Select oregon-svc" }),
+      within(dialog).getByRole("checkbox", { name: "Select docs-site" }),
     ).toBeDisabled();
   });
 

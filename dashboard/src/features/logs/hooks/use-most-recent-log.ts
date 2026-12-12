@@ -49,20 +49,17 @@ export function useMostRecentLog(
   const { resource, project, type, retentionResource } = scope;
   const projectID = project?.project;
   const filterDocument = project?.filterDocument;
-  const region = project?.region;
   const variables = useMemo(() => {
     const end = Date.parse(endTime);
     return {
-      ...(projectID
-        ? { project: projectID, filterDocument, region }
-        : { resource }),
+      ...(projectID ? { project: projectID, filterDocument } : { resource }),
       type: type === LOG_TYPE_ALL ? undefined : type,
       startTime: Number.isNaN(end)
         ? undefined
         : new Date(end - MOST_RECENT_LOG_WINDOW_MS).toISOString(),
       endTime,
     };
-  }, [projectID, filterDocument, region, resource, type, endTime]);
+  }, [projectID, filterDocument, resource, type, endTime]);
   const newest = useQuery(MostRecentLogDocument, {
     variables,
     skip,

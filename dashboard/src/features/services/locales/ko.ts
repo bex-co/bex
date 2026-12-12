@@ -1694,15 +1694,11 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: first card heading, Render's 'General' section (w5/m52)",
   },
-  "services.regionLabel": {
-    message: "리전",
-    description:
-      "Settings General card: read-only platform placement row label",
-  },
-  "services.regionHint": {
+  "services.dataCenterHint": {
     message:
-      "서비스가 실행되는 리전입니다. 같은 리전의 서비스끼리는 프라이빗 네트워크로 통신할 수 있습니다.",
-    description: "Settings General card: Region row explanatory copy",
+      "서비스가 실행되는 위치입니다. 모든 bex 리소스는 생성 시 지정한 리전과 관계없이 이 데이터 센터에서 실행됩니다.",
+    description:
+      "Hint under the service Settings → General card's read-only Data center row, which replaces Render's Region row (w10/m1021, ADR128)",
   },
   "services.editRowSave": {
     message: "변경 사항 저장",
@@ -7785,12 +7781,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "계속하려면 올바른 디스크 마운트 경로와 크기를 입력하세요.",
     description:
       "Create-wizard action bar: Deploy is held while a drafted disk has no valid mount path or size (w4/m652)",
-  },
-  "services.createBuildSourceRegionNotice": {
-    message:
-      "이 Git 빌드 소스에 연결된 서비스는 빌드 소스와 일치하도록 {region} 리전에 생성됩니다.",
-    description:
-      "Create service wizard: notice explaining that a git Build Source determines the new service's region; {region} is the Render region name",
   },
   "services.createBuildSourceAutoDeployHint": {
     message:

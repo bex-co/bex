@@ -301,7 +301,7 @@ const SANDBOX_DETAIL_ROWS = [
   { label: "sandboxGroupPages.detailTimeout", twoLine: true },
   { label: "sandboxGroupPages.detailIdleTimeout" },
   { label: "sandboxGroupPages.detailNetwork" },
-  { label: "sandboxGroupPages.detailRegion" },
+  { label: "common.dataCenterLabel" },
   { label: "sandboxGroupPages.detailSource" },
   { label: "sandboxGroupPages.detailTrigger" },
   { label: "sandboxGroupPages.detailUser" },

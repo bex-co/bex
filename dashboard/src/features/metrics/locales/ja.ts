@@ -1269,30 +1269,7 @@ const jaMetrics: Record<string, TranslationEntry> = {
   "metrics.projectUnavailableTitle": {
     message: "このプロジェクトのメトリクスは利用できません",
     description:
-      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
-  },
-  "metrics.projectRegionUnavailableTitle": {
-    message: "このリージョンのメトリクスは利用できません",
-    description:
-      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
-  },
-  "metrics.projectRegionsUnavailableBody": {
-    message:
-      "このプロジェクトのリソースは複数のリージョンにまたがっており、リージョンを読み込めませんでした。ページを再読み込みして、もう一度お試しください。",
-    description:
-      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
-  },
-  "metrics.projectMultipleRegionsBody": {
-    message:
-      "このプロジェクトのリソースは互いに別々にホストされており、メトリクスは一緒にホストされたリソースについてのみグラフにできます。組み合わせはまだサポートされていません。",
-    description:
-      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
-  },
-  "metrics.projectUnsupportedRegionBody": {
-    message:
-      "このリージョンの一部のリソースは他と別にホストされており、メトリクスは一緒にホストされたリソースについてのみグラフにできます。組み合わせはまだサポートされていません。",
-    description:
-      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+      "Title when a project's metrics are refused for too many resources (Render's words, w2/m854)",
   },
   "metrics.projectTooManyResourcesBody": {
     message:

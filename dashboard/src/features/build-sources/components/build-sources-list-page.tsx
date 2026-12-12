@@ -29,7 +29,7 @@ import {
 } from "@/common/components/ui/table";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
@@ -129,7 +129,6 @@ export function BuildSourcesListPage({
           item.git?.repoUrl,
           item.git?.branch,
           item.git?.runtime,
-          item.git?.region,
           item.image?.imageUrl,
           projectName,
         ]
@@ -306,7 +305,7 @@ export function BuildSourcesListPage({
                             {t("buildSources.colSource")}
                           </TableHead>
                           <TableHead className="w-[13%]">
-                            {t("buildSources.colRegion")}
+                            {t("common.dataCenterLabel")}
                           </TableHead>
                           <TableHead className="w-[13%]">
                             {t("buildSources.colLinkedServices")}
@@ -369,7 +368,9 @@ function BuildSourceTableRow({
   projectName: string | null;
 }) {
   const { t } = useTranslations();
-  const region = source.git?.region ? regionLabel(source.git.region, t) : "—";
+  const dataCenter = source.dataCenter
+    ? dataCenterLabel(source.dataCenter, t)
+    : "—";
 
   return (
     <TableRow>
@@ -396,7 +397,7 @@ function BuildSourceTableRow({
       <TableCell className="py-3.5">
         <BuildSourceKindSummary source={source} />
       </TableCell>
-      <TableCell className="py-3.5 text-sm">{region}</TableCell>
+      <TableCell className="py-3.5 text-sm">{dataCenter}</TableCell>
       <TableCell className="py-3.5 text-sm tabular-nums">
         {t("buildSources.linkedServicesCount", {
           count: source.serviceLinks.length,
@@ -435,7 +436,9 @@ function BuildSourceMobileCard({
   projectName: string | null;
 }) {
   const { t } = useTranslations();
-  const region = source.git?.region ? regionLabel(source.git.region, t) : null;
+  const dataCenter = source.dataCenter
+    ? dataCenterLabel(source.dataCenter, t)
+    : null;
 
   return (
     <Card className="gap-3 py-4">
@@ -480,7 +483,7 @@ function BuildSourceMobileCard({
             {t("buildSources.linkedServicesCount", {
               count: source.serviceLinks.length,
             })}
-            {region ? ` · ${region}` : ""}
+            {dataCenter ? ` · ${dataCenter}` : ""}
           </span>
           <LocalDateTime value={source.updatedAt} />
         </div>

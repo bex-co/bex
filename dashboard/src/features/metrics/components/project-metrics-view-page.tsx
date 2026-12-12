@@ -50,7 +50,7 @@ export function ProjectMetricsViewPage({
         onSearchChange={onSearchChange}
         skeleton={<ProjectMetricsViewPageSkeleton />}
       >
-        {({ viewId, missingView, scope, regionPicker, regionsFailed }) => (
+        {({ viewId, missingView, scope }) => (
           <>
             {missingView && search.savedSearchId ? (
               <MissingViewToast savedSearchId={search.savedSearchId} />
@@ -59,8 +59,6 @@ export function ProjectMetricsViewPage({
               // A view saved with new choices opens on them.
               key={`${viewId}:${JSON.stringify(scope.filterDocument)}`}
               scope={scope}
-              regionPicker={regionPicker}
-              regionsFailed={regionsFailed}
             />
           </>
         )}

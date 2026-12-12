@@ -18,7 +18,7 @@ import {
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { regionLabel } from "@/common/lib/region-label";
+import { dataCenterLabel } from "@/common/lib/data-center";
 import { RelativeAge } from "@/common/components/relative-time";
 import { canonicalBlueprintLinkId } from "@/features/blueprints/lib/link-id";
 import { ServiceStatusBadge } from "@/features/services/components/service-status-badge";
@@ -131,7 +131,7 @@ export function ResourceTable({
       rows,
       resourceSort,
       (row) => t(resourceTypeLabelKey(row)),
-      (region) => regionLabel(region, t),
+      (dataCenter) => dataCenterLabel(dataCenter, t),
     );
   }, [
     envGroupColumns,
@@ -384,8 +384,8 @@ function ResourceTableRow({
         )}
       </TableCell>
       <TableCell className="hidden text-muted-foreground lg:table-cell">
-        {row.region !== null ? (
-          regionLabel(row.region, t)
+        {row.dataCenter !== null ? (
+          dataCenterLabel(row.dataCenter, t)
         ) : (
           <UnknownValue notApplicable={row.kind === "envgroup"} />
         )}
@@ -494,7 +494,7 @@ function ResourceActions({
 
 /**
  * A dash for a value the row lacks. An environment group has no status,
- * runtime or region at all, and a sandbox group no runtime, so its dash says
+ * runtime or data center at all, and a sandbox group no runtime, so its dash says
  * the column doesn't apply rather than that something failed to load (w4/549).
  */
 function UnknownValue({ notApplicable = false }: { notApplicable?: boolean }) {

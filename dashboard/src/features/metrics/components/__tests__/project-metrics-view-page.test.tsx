@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ProjectMetricsViewPage } from "../project-metrics-view-page";
@@ -30,10 +29,17 @@ vi.mock("@/features/projects/hooks/use-saved-searches", () => ({
     return { ...savedSearches, error: undefined };
   },
 }));
-// The project's regions (w8/427), the one holding the most first.
-const projectRegions = { regions: ["oregon"], loading: false, failed: false };
-vi.mock("@/features/projects/hooks/use-project-regions", () => ({
-  useProjectRegions: () => projectRegions,
+// The project the route's loader read.
+const project: {
+  project: {
+    serviceIds: string[];
+    databaseIds: string[];
+    keyValueIds: string[];
+  } | null;
+  loading: boolean;
+} = { project: null, loading: false };
+vi.mock("@/features/projects/hooks/use-project", () => ({
+  useProject: () => project,
 }));
 // The view's actions, and whether the page asked to hear Edit view's Done.
 const actions: { onSaved?: unknown } = {};
@@ -60,12 +66,7 @@ vi.mock("../project-metrics-view", () => ({
   ProjectMetricsView: (props: ProjectMetricsViewProps) => {
     viewProps.push(props);
     useState(() => ++mounts.count);
-    return (
-      <>
-        <span>charts</span>
-        {props.regionPicker}
-      </>
-    );
+    return <span>charts</span>;
   },
 }));
 
@@ -86,9 +87,12 @@ beforeEach(() => {
   viewProps.length = 0;
   mounts.count = 0;
   useSavedSearches.mockClear();
-  projectRegions.regions = ["oregon"];
-  projectRegions.loading = false;
-  projectRegions.failed = false;
+  project.project = {
+    serviceIds: ["srv-web"],
+    databaseIds: ["dpg-main"],
+    keyValueIds: [],
+  };
+  project.loading = false;
   savedSearches.loading = false;
   savedSearches.views = [
     view("svs-app", "Application Logs", SavedSearchType.ApplicationLogs),
@@ -97,7 +101,7 @@ beforeEach(() => {
 });
 
 describe("ProjectMetricsViewPage", () => {
-  it("opens the view's own document in the project's region", () => {
+  it("opens the view's own document over the whole project", () => {
     render(
       <ProjectMetricsViewPage
         projectId="prj-observed"
@@ -110,13 +114,11 @@ describe("ProjectMetricsViewPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("actions for Staging metrics")).toBeInTheDocument();
     const props = viewProps.at(-1)!;
+    // No region: every resource runs in bex's one data center (ADR128 D5).
     expect(props.scope).toEqual({
       project: "prj-observed",
       filterDocument: STAGING,
-      region: "oregon",
     });
-    expect(props.regionPicker).toBeNull();
-    expect(props.regionsFailed).toBe(false);
   });
 
   it("opens the view again on the choices Edit view saves, and only then", () => {
@@ -172,44 +174,6 @@ describe("ProjectMetricsViewPage", () => {
     expect(onSearchChange).not.toHaveBeenCalled();
   });
 
-  it("tells the page when the project's regions could not be read", () => {
-    projectRegions.regions = [];
-    projectRegions.failed = true;
-    render(
-      <ProjectMetricsViewPage
-        projectId="prj-observed"
-        search={{ savedSearchId: "svs-met" }}
-        onSearchChange={() => undefined}
-      />,
-    );
-    expect(viewProps.at(-1)!.regionsFailed).toBe(true);
-    expect(viewProps.at(-1)!.scope.region).toBeUndefined();
-  });
-
-  it("charts one region at a time, picked as Render's Region picker picks it (w8/427)", async () => {
-    projectRegions.regions = ["virginia", "frankfurt"];
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    render(
-      <ProjectMetricsViewPage
-        projectId="prj-observed"
-        search={{ savedSearchId: "svs-met" }}
-        onSearchChange={() => undefined}
-      />,
-    );
-    expect(viewProps.at(-1)!.scope.region).toBe("virginia");
-    await user.click(
-      screen.getByRole("combobox", { name: "Region: Virginia, USA" }),
-    );
-    await user.click(
-      screen.getByRole("option", { name: "Frankfurt, Germany" }),
-    );
-    expect(viewProps.at(-1)!.scope).toEqual({
-      project: "prj-observed",
-      filterDocument: STAGING,
-      region: "frankfurt",
-    });
-  });
-
   it.each([
     ["an id the project does not have", "svs-gone"],
     ["a log view's id", "svs-app"],
@@ -236,7 +200,6 @@ describe("ProjectMetricsViewPage", () => {
       expect(viewProps.at(-1)!.scope).toEqual({
         project: "prj-observed",
         filterDocument: { filters: [], version: 1 },
-        region: "oregon",
       });
     },
   );
@@ -271,7 +234,7 @@ describe("ProjectMetricsViewPage", () => {
   });
 
   it("leaves a project with no resources to the charts' own empty state", () => {
-    projectRegions.regions = [];
+    project.project = { serviceIds: [], databaseIds: [], keyValueIds: [] };
     render(
       <ProjectMetricsViewPage
         projectId="prj-observed"

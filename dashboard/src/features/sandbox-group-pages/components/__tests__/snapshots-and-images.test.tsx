@@ -77,6 +77,11 @@ const GROUP = {
   id: "sbg-dc44tha9086ovmjtv6c0",
   name: "agents",
   region: "oregon",
+  dataCenter: {
+    __typename: "DataCenter" as const,
+    id: "fsn1",
+    name: "Falkenstein, Germany",
+  },
   isDefault: false,
   environmentId: null,
   concurrencyLimit: 20,

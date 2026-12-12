@@ -99,6 +99,7 @@ import {
   ProjectSelectsSkeleton,
   SwitchSkeleton,
 } from "@/common/components/create-form";
+import { CreateDataCenterFieldSkeleton } from "@/common/components/create-data-center-field";
 import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
 import {
   DatastorePlanPreview,
@@ -2405,6 +2406,9 @@ export function KeyValueCreatePageSkeleton({
           />
         </Region>
         <ProjectRowSkeleton environmentChosen={environmentChosen} />
+        <Region name="data-center">
+          <CreateDataCenterFieldSkeleton />
+        </Region>
         <Region name="memory-policy">
           <CreateFieldSkeleton
             label={t("keyvalue.fieldMaxmemoryPolicy")}
@@ -2500,6 +2504,9 @@ export function DatabaseCreatePageSkeleton({
             description={t("databases.fieldDatabaseUserDescription")}
             optional
           />
+        </Region>
+        <Region name="data-center">
+          <CreateDataCenterFieldSkeleton />
         </Region>
         <Region name="version">
           <CreateFieldSkeleton

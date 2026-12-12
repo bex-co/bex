@@ -40,6 +40,7 @@ export const Route = createFileRoute("/_serviceCreate")({
       catalog: InstanceTypesDocument,
       git: true,
       firstResource: true,
+      dataCenter: true,
     }),
   validateSearch: parseNewServiceSearch,
 });

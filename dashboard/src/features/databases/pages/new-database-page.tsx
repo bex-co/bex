@@ -42,6 +42,7 @@ import {
   isValidPostgresIdentifier,
 } from "@/features/databases/lib/identifiers";
 import { planStorageFixed } from "@/features/databases/lib/storage";
+import { CreateDataCenterField } from "@/common/components/create-data-center-field";
 import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
@@ -51,8 +52,9 @@ import { useFirstProject } from "@/features/projects/hooks/use-first-project";
  * physical database and user, version, plan (from the shared tiers catalog —
  * never a hardcoded ladder), storage, high availability, offered on the plans
  * the catalog marks as supporting it (w2/m171), and the public (external
- * endpoint) toggle. The deferred axes (region, Datadog, storage autoscaling at
- * create) are omitted, not faked.
+ * endpoint) toggle. In place of Render's Region it states the data center the
+ * database will run in (ADR128, w10/m1021). The deferred axes (Datadog,
+ * storage autoscaling at create) are omitted, not faked.
  */
 export function NewDatabasePage({
   initialProjectId = null,
@@ -280,6 +282,8 @@ export function NewDatabasePage({
                   : t("databases.fieldPhysicalNameError")
             }
           />
+
+          <CreateDataCenterField />
 
           <CreateSelectField
             id="db-version"

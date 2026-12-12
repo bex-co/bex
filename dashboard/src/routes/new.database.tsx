@@ -25,6 +25,7 @@ export const Route = createFileRoute("/new/database")({
       catalog: DatabaseInstanceTypesDocument,
       framed: true,
       firstResource: true,
+      dataCenter: true,
     }),
   head: ({ match }) => translatedTitleHead("databases.createTitle", match),
 });

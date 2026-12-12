@@ -107,7 +107,11 @@ vi.mock("@apollo/client/react", () => ({
           name: "api-web",
           displayName: null,
           type: "web_service",
-          region: "frankfurt",
+          dataCenter: {
+            __typename: "DataCenter",
+            id: "fsn1",
+            name: "Falkenstein, Germany",
+          },
           runtime: "node",
           builder: null,
           startCommand: "npm start",
@@ -125,7 +129,11 @@ vi.mock("@apollo/client/react", () => ({
           name: "worker-eligible",
           displayName: null,
           type: "background_worker",
-          region: "frankfurt",
+          dataCenter: {
+            __typename: "DataCenter",
+            id: "fsn1",
+            name: "Falkenstein, Germany",
+          },
           runtime: "node",
           builder: null,
           startCommand: "npm run worker",
@@ -143,7 +151,11 @@ vi.mock("@apollo/client/react", () => ({
           name: "oregon-svc",
           displayName: null,
           type: "web_service",
-          region: "oregon",
+          dataCenter: {
+            __typename: "DataCenter",
+            id: "fsn1",
+            name: "Falkenstein, Germany",
+          },
           runtime: "node",
           builder: null,
           startCommand: "npm start",
@@ -161,7 +173,11 @@ vi.mock("@apollo/client/react", () => ({
           name: "docs-site",
           displayName: null,
           type: "static_site",
-          region: "frankfurt",
+          dataCenter: {
+            __typename: "DataCenter",
+            id: "fsn1",
+            name: "Falkenstein, Germany",
+          },
           runtime: null,
           builder: null,
           startCommand: null,
@@ -198,7 +214,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
         id: "srv-linked",
         name: "api-web",
         type: "web_service",
-        region: "frankfurt",
+        dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         autoDeploy: true,
         suspended: false,
         startCommand: "npm start",
@@ -207,7 +223,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
         id: "srv-eligible",
         name: "worker-eligible",
         type: "background_worker",
-        region: "frankfurt",
+        dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         autoDeploy: false,
         suspended: false,
         startCommand: "npm run worker",
@@ -216,7 +232,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
         id: "srv-other-region",
         name: "oregon-svc",
         type: "web_service",
-        region: "oregon",
+        dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         autoDeploy: true,
         suspended: false,
         startCommand: "npm start",
@@ -225,7 +241,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
         id: "srv-static",
         name: "docs-site",
         type: "static_site",
-        region: "frankfurt",
+        dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
         autoDeploy: true,
         suspended: false,
       },
@@ -352,11 +368,11 @@ const GIT_SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: "prj-1",
   kind: "git",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
   git: {
     repoUrl: "https://github.com/acme/shared-api",
     branch: "main",
     runtime: "node",
-    region: "frankfurt",
     buildCommand: "npm run build",
     rootDir: null,
     dockerfilePath: null,
@@ -452,6 +468,8 @@ describe("BuildSourceServicesTab (w2/m614/t005)", () => {
       await screen.findByRole("link", { name: "api-web" }),
     ).toHaveAttribute("href", "/services/srv-linked");
     expect(screen.getByText("Auto-deploy on")).toBeInTheDocument();
+    // The linked service's data center, where it showed its region (w10/m1021).
+    expect(screen.getByText("Falkenstein, Germany")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /Change source/i }),
     ).toHaveAttribute("href", "/services/srv-linked/settings");
@@ -472,9 +490,14 @@ describe("BuildSourceServicesTab (w2/m614/t005)", () => {
     await user.click(
       await screen.findByRole("button", { name: "Link services" }),
     );
-    // Static sites, already-linked, and different-region services are excluded unsearched.
+    // Static sites and already-linked services are excluded unsearched. The
+    // service created in Render's oregon is listed: a service links a Build
+    // Source whatever region each names (ADR128 D5, w10/m1021).
     expect(screen.queryByText("docs-site")).toBeNull();
-    expect(screen.queryByText("oregon-svc")).toBeNull();
+    expect(screen.getByText("oregon-svc")).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select oregon-svc" }),
+    ).toBeEnabled();
     expect(screen.getByText("worker-eligible")).toBeInTheDocument();
 
     await user.click(
@@ -907,6 +930,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       ...GIT_SOURCE,
       id: "bds-img-1",
       kind: "image",
+      dataCenter: null,
       git: null,
       image: {
         ownerId: "tea-1",
@@ -959,6 +983,10 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     renderTab(<BuildSourceSettingsTab />);
 
     const nameInput = await screen.findByLabelText("Name");
+    // Its data center, read-only, where it showed the git region (w10/m1021).
+    expect(
+      screen.getByText("Data center").nextElementSibling,
+    ).toHaveTextContent("Falkenstein, Germany");
     await user.clear(nameInput);
     await user.type(nameInput, "renamed-api");
 
@@ -1084,6 +1112,7 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       id: "bds-img-1",
       name: "nginx-base",
       kind: "image",
+      dataCenter: null,
       git: null,
       image: {
         ownerId: "tea-1",

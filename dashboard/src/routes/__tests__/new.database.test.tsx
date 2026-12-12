@@ -14,6 +14,10 @@ import {
 import { NewDatabasePage } from "@/features/databases/pages/new-database-page";
 import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 import type { UseCreateDatabaseResult } from "@/features/databases/hooks/use-create-database";
+import {
+  answerDefaultDataCenter,
+  expectDataCenterRowAndNoRegion,
+} from "@/test/mocks/data-center";
 
 // The form tells Apollo's cache about its create (useFirstProject); its reads
 // are mocked below.
@@ -185,6 +189,31 @@ describe("NewDatabasePage", () => {
     ).toBeInTheDocument();
     // Database and User are optional, as on Render.
     expect(screen.getAllByText("Optional").length).toBeGreaterThanOrEqual(2);
+  });
+
+  // w10/m1021: where Render's form has a Region picker, the page states the
+  // data center the database will run in, as bex-api's DefaultDataCenter
+  // names it, and offers no region (ADR128).
+  it("states the data center the database will run in, and offers no region", async () => {
+    let forget = answerDefaultDataCenter(client);
+    try {
+      const { unmount } = renderPage();
+      await screen.findByRole("heading", { level: 1, name: "New Postgres" });
+      await expectDataCenterRowAndNoRegion("Falkenstein, Germany");
+      unmount();
+      forget();
+
+      // A data center this dashboard does not know reads as the API names it.
+      forget = answerDefaultDataCenter(client, {
+        __typename: "DataCenter",
+        id: "xyz9",
+        name: "Elsewhere, Mars",
+      });
+      renderPage();
+      await expectDataCenterRowAndNoRegion("Elsewhere, Mars");
+    } finally {
+      forget();
+    }
   });
 
   it("validates the name and keeps submit disabled until it's valid", async () => {

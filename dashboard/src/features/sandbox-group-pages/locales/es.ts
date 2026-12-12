@@ -735,10 +735,6 @@ const es: Record<string, TranslationEntry> = {
     message: "Lista de permitidos",
     description: "Network policy",
   },
-  "sandboxGroupPages.detailRegion": {
-    message: "Región",
-    description: "Detail label",
-  },
   "sandboxGroupPages.detailSource": {
     message: "Iniciado desde",
     description: "Detail label",

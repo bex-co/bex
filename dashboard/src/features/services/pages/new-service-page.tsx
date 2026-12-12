@@ -44,6 +44,7 @@ import {
   cronScheduleProblem,
   describeCron,
 } from "@/features/services/lib/cron";
+import { CreateDataCenterField } from "@/common/components/create-data-center-field";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
@@ -509,6 +510,8 @@ export function NewServicePage({
                   }
                 />
               )}
+
+              <CreateDataCenterField />
 
               {shape.isBuildableGit ? (
                 <CreateSelectField
@@ -1021,7 +1024,8 @@ export function NewServicePage({
 /**
  * Build Source selector inside `/services/new`'s `ServiceSourcePicker`
  * (`build-source` tab, w2/m612 t003). Shows workspace Build Sources with kind
- * and repo/image info, plus a region-match notice for git-backed sources.
+ * and repo/image info. It names no region: a service links a Build Source
+ * whatever region each names (ADR128 D5, w10/m1021).
  */
 function BuildSourceCreatePicker({
   sources,
@@ -1103,16 +1107,6 @@ function BuildSourceCreatePicker({
           ) : null}
           <span className="font-mono">{selected.id}</span>
         </div>
-      ) : null}
-      {selected?.kind === "git" && selected.region ? (
-        <p
-          className="text-xs text-muted-foreground"
-          data-testid="build-source-region-notice"
-        >
-          {t("services.createBuildSourceRegionNotice", {
-            region: selected.region,
-          })}
-        </p>
       ) : null}
     </div>
   );

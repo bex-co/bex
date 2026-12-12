@@ -719,12 +719,14 @@ describe("a Blueprint's pages (w3/m677)", () => {
 // and Key Value, with the selection toolbar and row menus offering no Move;
 // Build Sources; Environment Groups; each only with rows.
 describe("a Blueprint's Resources (w3/m680)", () => {
+  const fsn1 = { id: "fsn1", name: "Falkenstein, Germany" };
   const api = {
     id: "srv-api",
     name: "api",
     type: "web_service",
     runtime: "go",
     region: "oregon",
+    dataCenter: fsn1,
     phase: "Running",
     suspended: false,
     createdAt: "2026-11-01T00:00:00Z",
@@ -735,7 +737,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     name: "orders",
     status: "available",
     version: "16",
-    region: "oregon",
+    dataCenter: fsn1,
     createdAt: "2026-11-01T00:00:00Z",
     updatedAt: "2026-11-02T00:00:00Z",
     suspended: "not_suspended",
@@ -745,7 +747,7 @@ describe("a Blueprint's Resources (w3/m680)", () => {
     name: "cache",
     status: "available",
     version: "8",
-    region: "oregon",
+    dataCenter: fsn1,
     createdAt: "2026-11-01T00:00:00Z",
     updatedAt: "2026-11-02T00:00:00Z",
     suspended: false,
@@ -836,12 +838,17 @@ describe("a Blueprint's Resources (w3/m680)", () => {
       "Service Name",
       "Status",
       "Runtime",
-      "Region",
+      "Data center",
       "Updated",
       "Actions",
     ]);
-    // The file's resources only, in its order, each linked to its page.
+    // The file's resources only, in its order, each linked to its page, each
+    // in the data center the API answers, whatever region the file names
+    // (w10/m1021).
     expect(resources.rows).toHaveLength(3);
+    for (const row of resources.rows) {
+      expect(row).toContain("Falkenstein, Germany");
+    }
     expect(screen.getByRole("link", { name: "api" })).toHaveAttribute(
       "href",
       "/services/srv-api",

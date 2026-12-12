@@ -1034,6 +1034,7 @@ type BlueprintPlannedSync {
   dashboardUrl: String
   id: String
   rawPlan: String
+  regions: [BlueprintRegion!]!
   requiredManualEnvVars: [BlueprintManualEnvVar]
   startedAt: String
   state: String
@@ -1065,6 +1066,11 @@ type BlueprintPricingLine {
   storageUsd: String
   tier: String
   tierLabel: String
+}
+
+type BlueprintRegion {
+  dataCenter: DataCenter!
+  region: String!
 }
 
 type BlueprintResource {
@@ -1108,6 +1114,7 @@ type BlueprintSyncDetail {
   failureReason: String
   id: String
   note: String
+  regions: [BlueprintRegion!]!
   requiredManualEnvVars: [BlueprintManualEnvVar]
   startedAt: String
   state: String
@@ -1135,6 +1142,7 @@ type BlueprintValidationPlan {
   envGroups: [String]
   keyValue: [String]
   mode: String
+  regions: [BlueprintRegion!]!
   requiredManualEnvVars: [BlueprintManualEnvVar]
   services: [String]
   syncFalseVars: [String]
@@ -3028,6 +3036,7 @@ type Query {
   databaseUsers(id: String!): [DatabaseUser]
   databases(cursor: String, limit: Int, ownerId: String): [Database]
   datastoreMetrics(query: DatastoreMetricsQueryInput!): [MetricSeries]
+  defaultDataCenter: DataCenter!
   deploy(deployId: String!, serviceId: String!): Deploy
   deployActions(ownerId: String, serviceId: String!): [ActionDecision!]!
   deployHook(serviceId: String!): DeployHook
@@ -3090,7 +3099,6 @@ type Query {
   postgresAdminApps(databaseId: String!): [PostgresAdminApp]
   project(id: String!): Project
   projectMetrics(query: ProjectMetricsQueryInput!): ProjectMetrics
-  projectRegions(projectId: String!): [String!]!
   projects(cursor: String, limit: Int, ownerId: String!): [Project]
   pushEventUrgencies: [PushEventUrgency!]!
   pushNotificationSettings: PushNotificationSettings
@@ -3315,6 +3323,7 @@ type SSHKey {
 type Sandbox {
   cost: SandboxCost
   createdAt: String
+  dataCenter: DataCenter!
   endedAt: String
   errorReason: String
   exposedPorts: [SandboxExposedPort!]

@@ -665,10 +665,6 @@ const ja: Record<string, TranslationEntry> = {
     message: "許可リスト",
     description: "Network policy",
   },
-  "sandboxGroupPages.detailRegion": {
-    message: "リージョン",
-    description: "Detail label",
-  },
   "sandboxGroupPages.detailSource": {
     message: "起動元",
     description: "Detail label",

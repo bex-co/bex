@@ -25,6 +25,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
 // networkPolicyTypeField resolves both `type` and its `default` alias.
@@ -124,6 +125,9 @@ var sandboxGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"workspace": gqlutil.StrField(func(s Sandbox) any { return s.Workspace }),
 		"image":     gqlutil.StrField(func(s Sandbox) any { return s.Image }),
 		"region":    gqlutil.StrField(func(s Sandbox) any { return s.Region }),
+		// The data center the sandbox runs in, the one its region maps to
+		// (ADR128); the drawer names it in place of the region (w10/m1021).
+		"dataCenter": gqlutil.DataCenterField(func(s Sandbox) datacenters.DataCenter { return datacenters.ForRegion(s.Region) }),
 		// Render's createdAt and nullable terminatedAt (w3/m318), RFC3339.
 		"createdAt":    gqlutil.TimeField(func(s Sandbox) any { return s.CreatedAt }),
 		"terminatedAt": gqlutil.TimeField(func(s Sandbox) any { return s.TerminatedAt }),

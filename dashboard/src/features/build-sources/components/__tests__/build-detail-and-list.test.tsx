@@ -102,11 +102,11 @@ const GIT_SOURCE: BuildSourceView = {
   ownerId: "tea-1",
   projectId: null,
   kind: "git",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
   git: {
     repoUrl: "https://github.com/acme/shared-api",
     branch: "main",
     runtime: "go",
-    region: "frankfurt",
     buildCommand: "go build .",
     rootDir: null,
     dockerfilePath: null,
@@ -381,6 +381,7 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
         ...GIT_SOURCE,
         id: "bds-img-1",
         kind: "image",
+        dataCenter: null,
         git: null,
         image: {
           ownerId: "tea-1",

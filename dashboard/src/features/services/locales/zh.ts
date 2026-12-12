@@ -1663,14 +1663,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Settings tab: first card heading, Render's 'General' section (w5/m52)",
   },
-  "services.regionLabel": {
-    message: "区域",
+  "services.dataCenterHint": {
+    message:
+      "服务运行的位置。无论创建时指定了哪个区域，bex 的所有资源都在此数据中心运行。",
     description:
-      "Settings General card: read-only platform placement row label",
-  },
-  "services.regionHint": {
-    message: "服务运行所在的区域。同一区域内的服务可通过专用网络互相通信。",
-    description: "Settings General card: Region row explanatory copy",
+      "Hint under the service Settings → General card's read-only Data center row, which replaces Render's Region row (w10/m1021, ADR128)",
   },
   "services.editRowSave": {
     message: "保存更改",
@@ -7630,12 +7627,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "请输入有效的磁盘挂载路径和大小后继续。",
     description:
       "Create-wizard action bar: Deploy is held while a drafted disk has no valid mount path or size (w4/m652)",
-  },
-  "services.createBuildSourceRegionNotice": {
-    message:
-      "关联到此 Git 构建源的服务将在 {region} 创建，以与该构建源的区域保持一致。",
-    description:
-      "Create service wizard: notice explaining that a git Build Source determines the new service's region; {region} is the Render region name",
   },
   "services.createBuildSourceAutoDeployHint": {
     message: "每当所关联构建源的新构建成功时，自动部署此服务。",

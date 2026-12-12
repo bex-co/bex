@@ -95,7 +95,7 @@ const database: DatabaseDetailView = {
   poolerEnabled: false,
   readReplicas: [],
   externalHost: null,
-  region: "oregon",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
   backupsEnabled: false,
 };
 
@@ -109,7 +109,7 @@ const keyValue: KeyValueView = {
   externalHost: null,
   public: false,
   suspended: false,
-  region: "oregon",
+  dataCenter: { id: "fsn1", name: "Falkenstein, Germany" },
 };
 
 /**

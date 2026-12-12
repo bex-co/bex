@@ -22,6 +22,10 @@ import { NewKeyValuePage } from "@/features/keyvalue/pages/new-key-value-page";
 import type { KeyValueInstanceTypeView } from "@/features/keyvalue/types";
 import { CREATE_PLAN_ROWS } from "@/common/components/compute-plan-list";
 import { KEY_VALUE_PLAN_SLOTS } from "@/common/components/datastore-plan-preview";
+import {
+  answerDefaultDataCenter,
+  expectDataCenterRowAndNoRegion,
+} from "@/test/mocks/data-center";
 
 // The form tells Apollo's cache about its create (useFirstProject); its reads
 // are mocked below.
@@ -131,6 +135,20 @@ beforeEach(() => {
 });
 
 describe("NewKeyValuePage", () => {
+  // w10/m1021: where Render's form has a Region picker, the page states the
+  // data center the instance will run in, from bex-api's DefaultDataCenter,
+  // and offers no region (ADR128).
+  it("states the data center the instance will run in, and offers no region", async () => {
+    const forget = answerDefaultDataCenter(client);
+    try {
+      renderPage();
+      await screen.findByRole("button", { name: "Create Key Value Instance" });
+      await expectDataCenterRowAndNoRegion();
+    } finally {
+      forget();
+    }
+  });
+
   it("validates the name and keeps submit disabled until it's valid", async () => {
     const user = userEvent.setup();
     renderPage();

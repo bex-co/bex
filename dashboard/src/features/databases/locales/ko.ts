@@ -700,10 +700,6 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "외부 호스트",
     description: "Database detail metadata row label (SNI hostname)",
   },
-  "databases.metaRegion": {
-    message: "리전",
-    description: "Database detail metadata row label (platform placement)",
-  },
   "databases.metaCreated": {
     message: "생성",
     description: "Database detail metadata row label (relative age)",
@@ -1882,7 +1878,7 @@ const koDatabases: Record<string, TranslationEntry> = {
   "databases.storageCooldownLead": {
     message: "스토리지가 최근에 증가했으며 다시 증가할 수 있습니다",
     description:
-      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+      'Plan page note while the server\'s 6-hour storage cooldown runs; a relative time ("in 3 hours") follows the sentence',
   },
   "databases.storageEditStep": {
     message: "{step} GB의 정수 배수를 입력하세요.",

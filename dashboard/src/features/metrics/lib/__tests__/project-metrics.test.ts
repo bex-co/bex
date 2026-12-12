@@ -27,8 +27,7 @@ const resource = (
   name: string,
   type: string,
   environmentId: string | null = "evm-prod",
-  region: string | null = "oregon",
-): ProjectResource => ({ id, name, type, environmentId, region });
+): ProjectResource => ({ id, name, type, environmentId });
 
 const series = (labels: Record<string, string>): ChartSeries => ({
   unit: "cpu",
@@ -52,27 +51,7 @@ describe("projectMetricsSections", () => {
     ["nothing", [], []],
   ])("shows %s Render's sections for it", (_, types, sections) => {
     const resources = types.map((type, i) => resource(`r-${i}`, type, type));
-    expect(projectMetricsSections(resources, "oregon")).toEqual(sections);
-  });
-
-  it("counts only what is in the picked region, a static site in every one", () => {
-    const resources = [
-      resource("dpg-eu", "db", "postgres", "evm-prod", "frankfurt"),
-      resource("srv-docs", "docs", "static_site", "evm-prod", "frankfurt"),
-      resource("srv-api", "api", "web_service", "evm-prod", "frankfurt"),
-    ];
-    expect(projectMetricsSections(resources, "oregon")).toEqual(["network"]);
-    expect(projectMetricsSections(resources, "frankfurt")).toEqual([
-      "application",
-      "network",
-      "postgres",
-    ]);
-    // No region named: every resource counts.
-    expect(projectMetricsSections(resources, undefined)).toEqual([
-      "application",
-      "network",
-      "postgres",
-    ]);
+    expect(projectMetricsSections(resources)).toEqual(sections);
   });
 });
 
@@ -228,36 +207,13 @@ describe("sectionResourceTypes", () => {
 });
 
 describe("projectMetricsRefusal", () => {
-  it("names the first of Render's refusals among the charts, and nothing else", () => {
+  it("names Render's too_many_resources among the charts, and nothing else", () => {
     expect(
-      projectMetricsRefusal(
-        [undefined, "BAD_REQUEST", "too_many_resources"],
-        "oregon",
-        false,
-      ),
+      projectMetricsRefusal([undefined, "BAD_REQUEST", "too_many_resources"]),
     ).toBe("too_many_resources");
-    expect(projectMetricsRefusal(["unsupported_region"], "oregon", false)).toBe(
-      "unsupported_region",
-    );
     expect(
-      projectMetricsRefusal(
-        [undefined, "PLAN_FEATURE_REQUIRED"],
-        "oregon",
-        false,
-      ),
+      projectMetricsRefusal([undefined, "PLAN_FEATURE_REQUIRED"]),
     ).toBeUndefined();
-  });
-
-  it("reads multiple_regions as Render does: the region picked, else whether the regions loaded", () => {
-    expect(projectMetricsRefusal(["multiple_regions"], "oregon", false)).toBe(
-      "unsupported_region",
-    );
-    expect(projectMetricsRefusal(["multiple_regions"], undefined, true)).toBe(
-      "regions_unavailable",
-    );
-    expect(projectMetricsRefusal(["multiple_regions"], undefined, false)).toBe(
-      "multiple_regions",
-    );
   });
 });
 

@@ -195,11 +195,6 @@ const ruProjects: Record<string, TranslationEntry> = {
     description:
       "Authoritative runtime/product column in a Project resource table",
   },
-  "projects.colRegion": {
-    message: "Регион",
-    description:
-      "Explicit installation placement column in a Project resource table",
-  },
   "projects.colUpdated": {
     message: "Обновлён",
     description:

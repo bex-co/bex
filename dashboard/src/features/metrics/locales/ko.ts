@@ -1268,30 +1268,7 @@ const koMetrics: Record<string, TranslationEntry> = {
   "metrics.projectUnavailableTitle": {
     message: "이 프로젝트의 메트릭을 사용할 수 없습니다",
     description:
-      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
-  },
-  "metrics.projectRegionUnavailableTitle": {
-    message: "이 리전의 메트릭을 사용할 수 없습니다",
-    description:
-      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
-  },
-  "metrics.projectRegionsUnavailableBody": {
-    message:
-      "이 프로젝트의 리소스가 둘 이상의 리전에 걸쳐 있으며 리전을 불러오지 못했습니다. 페이지를 새로 고쳐 다시 시도하세요.",
-    description:
-      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
-  },
-  "metrics.projectMultipleRegionsBody": {
-    message:
-      "이 프로젝트의 리소스는 서로 따로 호스팅되며, 메트릭은 함께 호스팅된 리소스에 대해서만 차트로 표시할 수 있습니다. 이를 합치는 기능은 아직 지원되지 않습니다.",
-    description:
-      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
-  },
-  "metrics.projectUnsupportedRegionBody": {
-    message:
-      "이 리전의 일부 리소스는 나머지와 따로 호스팅되며, 메트릭은 함께 호스팅된 리소스에 대해서만 차트로 표시할 수 있습니다. 이를 합치는 기능은 아직 지원되지 않습니다.",
-    description:
-      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+      "Title when a project's metrics are refused for too many resources (Render's words, w2/m854)",
   },
   "metrics.projectTooManyResourcesBody": {
     message:

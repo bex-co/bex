@@ -429,6 +429,17 @@ const enBlueprints: Record<string, TranslationEntry> = {
     description:
       "Review section note for a repo whose pushes can't reach bex (the preview's autoSync is false): the Blueprint is created without auto-sync",
   },
+  "blueprints.regionsDataCenter_one": {
+    message:
+      "{regions} in this file runs in bex's data center in {dataCenter}.",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128) (one region)",
+  },
+  "blueprints.regionsDataCenter_other": {
+    message: "{regions} in this file run in bex's data center in {dataCenter}.",
+    description:
+      "Blueprint plan (the new Blueprint review, a sync waiting for approval): says once where the resources run whose Render region the file names. {regions} is the region slugs in code style, the first written `region: <slug>`; {dataCenter} is the data center's name (w10/m1021, ADR128) (several regions)",
+  },
   "blueprints.previewAutoSyncNote": {
     message:
       "All future updates to your Blueprint file on this branch will be synced automatically. You can pause auto-sync after creation.",

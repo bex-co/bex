@@ -1,4 +1,5 @@
 import { refusalSentence } from "@/common/lib/graphql-error";
+import { toDataCenterRef, type DataCenterRef } from "@/common/lib/data-center";
 import { protectedEnvironment } from "@/features/environments/lib/placement";
 import { isNativeRuntime } from "@/features/services/lib/runtime";
 import { isSuspended } from "@/features/services/lib/status";
@@ -16,14 +17,15 @@ const CONTAINER_RUNTIMES = new Set(["docker", "image"]);
 /**
  * Render's per-service ineligibility reasons in canonical display order
  * (omitting Pull request previews, which is a signed-off non-goal in
- * `.pm/DO_NOT_DO.md`).
+ * `.pm/DO_NOT_DO.md`, and Render's different-region reason: a region
+ * partitions nothing on bex, so a service links a Build Source whatever
+ * region each names, ADR128 D5).
  */
 export const INELIGIBLE_REASON_ORDER = [
   "alreadyLinkedThis",
   "alreadyLinkedOther",
   "differentProject",
   "notInProject",
-  "differentRegion",
   "differentRuntime",
   "noStartCommand",
   "staticSite",
@@ -38,7 +40,6 @@ export const INELIGIBLE_REASON_KEY: Record<IneligibleReason, string> = {
   alreadyLinkedOther: "buildSources.ineligibleAlreadyLinkedOther",
   differentProject: "buildSources.ineligibleDifferentProject",
   notInProject: "buildSources.ineligibleNotInProject",
-  differentRegion: "buildSources.ineligibleDifferentRegion",
   differentRuntime: "buildSources.ineligibleDifferentRuntime",
   noStartCommand: "buildSources.ineligibleNoStartCommand",
   staticSite: "buildSources.ineligibleStaticSite",
@@ -50,7 +51,7 @@ export interface LinkableServiceInput {
   name: string;
   displayName?: string | null;
   type: string;
-  region?: string | null;
+  dataCenter?: DataCenterRef | null;
   runtime?: string | null;
   builder?: string | null;
   startCommand?: string | null;
@@ -85,7 +86,8 @@ export interface ClassifiedService {
   id: string;
   name: string;
   type: string;
-  region: string | null;
+  /** Where the service runs (ADR128), listed beside it (w10/m1021). */
+  dataCenter: DataCenterRef | null;
   runtime: string | null;
   /** Start command (or cron command) a native Git Build Source's link keeps. */
   effectiveStartCommand: string | null;
@@ -231,16 +233,6 @@ export function classifyLinkableServices(
       }
     }
 
-    if (
-      reason === null &&
-      buildSource.kind === "git" &&
-      buildSource.git?.region &&
-      svc.region &&
-      svc.region !== buildSource.git.region
-    ) {
-      reason = "differentRegion";
-    }
-
     if (reason === null && !isRuntimeCompatible(buildSource, serviceRuntime)) {
       reason = "differentRuntime";
     }
@@ -261,7 +253,7 @@ export function classifyLinkableServices(
       id: svc.id,
       name: svc.displayName?.trim() || svc.name || svc.id,
       type: svc.type,
-      region: svc.region || null,
+      dataCenter: svc.dataCenter ?? null,
       runtime: serviceRuntime || null,
       effectiveStartCommand: startCommand,
       autoDeploy: isServiceAutoDeployOn(svc),
@@ -349,7 +341,7 @@ export function extractLinkableQueryInputs(
       name: svc.name ?? svc.id,
       displayName: svc.displayName,
       type: svc.type ?? "web_service",
-      region: svc.region,
+      dataCenter: toDataCenterRef(svc.dataCenter),
       runtime: svc.runtime,
       builder: svc.builder,
       startCommand: svc.startCommand,
