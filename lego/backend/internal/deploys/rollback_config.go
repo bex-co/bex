@@ -210,6 +210,10 @@ type selectedOpening struct {
 	// triggeredBy stamps a deploy_only row (rowTrigger api, manual or
 	// deploy_hook), which names no earlier deploy as its origin.
 	triggeredBy string
+	// liftSuspension lifts a Free-plan suspension a saved paid plan waits to
+	// end (core.DeployLiftsFreePlanSuspension), as a standard deploy does: the
+	// selected release runs the saved spec, paid plan included (w6/m609).
+	liftSuspension bool
 }
 
 // openSelectedRelease is shared by rollback and snapshot-backed Restart. The
@@ -220,10 +224,22 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 	appID := appStoreID(a)
 	var target store.Deploy
 	var selected *appv1alpha1.ReleaseConfigReference
-	return s.openRelease(ctx, a, appID, nil, func(a *appv1alpha1.App, release int64) error {
+	// Decided once, like triggerFetched's lift: the store write below may
+	// reach the App before the release write re-reads it.
+	lift := o.liftSuspension && core.DeployLiftsFreePlanSuspension(a)
+	var rowWrite func() error
+	if lift {
+		rowWrite = func() error {
+			return s.Store.SetAppSuspended(ctx, appID, false)
+		}
+	}
+	d, err := s.openRelease(ctx, a, appID, rowWrite, func(a *appv1alpha1.App, release int64) error {
 		var err error
 		if target, selected, err = selectRelease(a); err != nil {
 			return err
+		}
+		if lift {
+			a.LiftSuspension(core.FreePlanHolds()...)
 		}
 		core.StampReleaseGeneration(a, release)
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
@@ -249,6 +265,14 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 			return store.Deploy{}, fmt.Errorf("a selected release opens no %q deploy", o.rowTrigger)
 		}
 	})
+	if err != nil {
+		return store.Deploy{}, err
+	}
+	if lift {
+		// The billing suspender the deploy lifted (w5/m776).
+		store.RecordPlatformSuspenders(ctx, s.Store, appID, []string{core.SuspenderBilling}, core.AppSuspenders(a), s.Now())
+	}
+	return d, nil
 }
 
 // restartSelectedRelease restarts the artifact and configuration serving now:

@@ -284,6 +284,73 @@ func repoServiceRollingOut(t *testing.T) (deferringStore, *Service) {
 	return ds, &Service{Base: &core.Base{Client: generationBumpingClient(app), Namespace: "default", Clock: fixedNow}, Store: ds}
 }
 
+// w6/m609 on deploy_only: a paid plan saved through Render's Update Service on
+// a service the Free instance hours suspended applies with the deploy that
+// opens a release on the saved spec — deploy_only opens one, so it lifts the
+// suspension exactly as build_and_deploy does (store resume, App lift, one
+// billing suspender_removed) and runs the stored build. A service still saved
+// on Free stays refused.
+func TestDeployOnlyAppliesASavedPaidPlanOverTheFreeHoursSuspension(t *testing.T) {
+	ctx := context.Background()
+	suspended := func(name, id, saved string) *appv1alpha1.App {
+		a := repoApp(name, id, "main")
+		a.Spec.Tier, a.Spec.Suspended = saved, true
+		a.Annotations = map[string]string{core.AnnotFreeHoursSuspended: "2026-11"}
+		a.Status.ServedTier = "free"
+		return a
+	}
+	seedStoredBuild := func(t *testing.T, ds *fakeStore, id string) {
+		t.Helper()
+		first, _ := ds.CreateDeploy(ctx, id, store.TriggerCreate, "", 1, store.CommitInfo{Hash: "1111111"}, "")
+		ds.CloseDeploy(ctx, first.ID, store.DeployLive, onlyImage)
+	}
+	t.Run("lifts and runs the stored build", func(t *testing.T) {
+		ds := newFakeStore()
+		seedStoredBuild(t, ds, "srv-1")
+		svc, cl := newService(ds, suspended("web", "srv-1", "starter"))
+
+		d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+		if err != nil {
+			t.Fatalf("deploy_only over the saved paid plan: %v", err)
+		}
+		if row := mustDeploy(t, ds, "srv-1", d.ID); row.Image != onlyImage {
+			t.Fatalf("row image = %q, want the stored build %q", row.Image, onlyImage)
+		}
+		got := getApp(t, cl, "web")
+		if got.Spec.Suspended || got.Annotations[core.AnnotFreeHoursSuspended] != "" {
+			t.Fatalf("suspended %v annotations %v; want the suspension lifted with the release", got.Spec.Suspended, got.Annotations)
+		}
+		if len(ds.resumed) != 1 || ds.resumed[0] != "srv-1" {
+			t.Fatalf("store resumes = %v, want srv-1", ds.resumed)
+		}
+		var lifts []store.ServiceEventFact
+		for _, f := range ds.facts {
+			if f.Type == store.EventFactSuspenderRemoved || f.Type == store.EventFactSuspenderAdded {
+				lifts = append(lifts, f)
+			}
+		}
+		if len(lifts) != 1 || lifts[0].Type != store.EventFactSuspenderRemoved || lifts[0].ReasonCode != core.SuspenderBilling {
+			t.Fatalf("suspender facts = %+v, want one billing suspender_removed", lifts)
+		}
+	})
+	t.Run("still refused without a saved paid plan", func(t *testing.T) {
+		ds := newFakeStore()
+		seedStoredBuild(t, ds, "srv-1")
+		svc, cl := newService(ds, suspended("web", "srv-1", "free"))
+		before := getApp(t, cl, "web")
+
+		if _, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"}); !errors.Is(err, core.ErrConflict) {
+			t.Fatalf("deploy_only while still saved on Free: want core.ErrConflict, got %v", err)
+		}
+		if got := getApp(t, cl, "web"); !got.Spec.Suspended || got.ResourceVersion != before.ResourceVersion {
+			t.Fatal("a refused deploy_only must leave the suspension alone")
+		}
+		if len(ds.resumed) != 0 {
+			t.Fatalf("store resumes = %v, want none", ds.resumed)
+		}
+	})
+}
+
 // REST answers Render's 202 "Queued" for the wait, and no deploy opens twice.
 func TestRESTDeployOnlyBehindADeployInFlightIs202(t *testing.T) {
 	ds, svc := repoServiceRollingOut(t)
