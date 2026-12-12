@@ -244,6 +244,38 @@ func asJSON(t *testing.T, v any) string {
 	return string(encoded)
 }
 
+func TestAutomationCompletionOffersBothReferencesButPickerHasOneRow(t *testing.T) {
+	f := newFakeAutomations(t)
+	id := f.seed("triage", daily(), tpl("Triage"))
+	d := f.deps()
+	get, _, err := newCommand(d).Find([]string{"aut", "get"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := get.ValidArgsFunction(get, nil, "")
+	var values []string
+	for _, candidate := range got {
+		value, _, _ := strings.Cut(candidate, "\t")
+		values = append(values, value)
+	}
+	if len(values) != 2 || !slices.Contains(values, "triage") || !slices.Contains(values, id) {
+		t.Errorf("completions %v, want triage and %s", got, id)
+	}
+	if calls := f.calls(http.MethodGet); len(calls) != 1 || calls[0].path != "/v1/agent-automations" {
+		t.Fatalf("expected one list call, got %+v", calls)
+	}
+
+	d.interactive = func() bool { return true }
+	d.stdin = strings.NewReader("1\n")
+	_, stderr, code := run(t, d, "-o", "text", "automation", "get")
+	if code != 0 || !strings.Contains(stderr, "1  triage") || !strings.Contains(stderr, "[1-1]") {
+		t.Fatalf("picker exit %d: %s", code, stderr)
+	}
+	if calls := f.calls(http.MethodGet); len(calls) != 3 || calls[2].path != "/v1/agent-automations/triage" {
+		t.Fatalf("expected picker to select by name, got %+v", calls)
+	}
+}
+
 func TestAutomationCreateSendsTheRESTBody(t *testing.T) {
 	f := newFakeAutomations(t)
 	_, stderr, code := run(t, f.deps(), "automations", "create", "--name", "error-triage",

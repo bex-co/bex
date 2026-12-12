@@ -38,7 +38,11 @@ import (
 // stalls the shell.
 const completionBudget = 2 * time.Second
 
-type pickItem struct{ value, label string }
+type pickItem struct {
+	value, label string
+	// An automation also accepts its ID. Keep one numbered row in the picker.
+	automationID string
+}
 
 // pickKind is what an argument names and how to list candidates for it.
 type pickKind struct {
@@ -66,7 +70,7 @@ var (
 			if !s.CreatedAt.IsZero() {
 				label = append(label, s.CreatedAt.Local().Format(minuteLayout))
 			}
-			items = append(items, pickItem{s.ID, strings.Join(label, " · ")})
+			items = append(items, pickItem{value: s.ID, label: strings.Join(label, " · ")})
 		}
 		return items, nil
 	}}
@@ -81,7 +85,11 @@ var (
 		}
 		items := make([]pickItem, 0, len(list.Automations))
 		for _, au := range list.Automations {
-			items = append(items, pickItem{au.Name, scheduleWords(firstSchedule(au)) + " · " + automationStatus(au)})
+			items = append(items, pickItem{
+				value:        au.Name,
+				label:        scheduleWords(firstSchedule(au)) + " · " + automationStatus(au),
+				automationID: au.ID,
+			})
 		}
 		return items, nil
 	}}
@@ -163,6 +171,9 @@ func (d deps) withCompletion(kind pickKind, upTo int, c *cobra.Command) *cobra.C
 		out := make([]cobra.Completion, 0, len(items))
 		for _, item := range items {
 			out = append(out, cobra.CompletionWithDesc(item.value, item.label))
+			if item.automationID != "" && item.automationID != item.value {
+				out = append(out, cobra.CompletionWithDesc(item.automationID, item.label))
+			}
 		}
 		return out, cobra.ShellCompDirectiveNoFileComp
 	}
