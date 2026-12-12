@@ -449,7 +449,10 @@ func extractPack() (string, func(), error) {
 // resolveNames maps --skill values (a name or a directory name) to pack
 // directory names. With no filter it selects the whole pack: upstream's
 // installer treats an empty selection as "replace every render-* skill", so
-// a selection is always explicit.
+// a selection is always explicit. An unknown bex-* name is skipped with a
+// warning, as upstream skips what its repository does not hold; a name that
+// is no bex skill is refused, so an explicit request for a foreign skill
+// never installs beside it.
 func resolveNames(available []upstream.SkillInfo, filter []string) ([]string, error) {
 	if len(filter) == 0 {
 		names := make([]string, 0, len(available))
@@ -459,8 +462,16 @@ func resolveNames(available []upstream.SkillInfo, filter []string) ([]string, er
 		return names, nil
 	}
 	resolved, unmatched := upstream.ResolveSkillNames(available, filter)
-	if len(unmatched) > 0 {
+	if len(resolved) == 0 {
 		return nil, fmt.Errorf("no bex skill named %s", strings.Join(unmatched, ", "))
+	}
+	if len(unmatched) > 0 {
+		if err := guardSelection(unmatched); err != nil {
+			return nil, err
+		}
+		for _, name := range unmatched {
+			fmt.Fprintf(os.Stderr, "warning: no bex skill named %s; skipping\n", name)
+		}
 	}
 	return resolved, nil
 }
@@ -640,8 +651,17 @@ func remove(t target, tools []upstream.Tool, filter []string, all bool) (*upstre
 	} else {
 		var unmatched []string
 		names, unmatched = upstream.ResolveInstalledSkillNames(installed, filter)
+		// An installed skill beside an unknown one is still removed, as
+		// upstream removes beside a name it skips as not installed. A name
+		// that is no bex skill is refused, so a render-* skill is never
+		// removed (w8/m143 DoD).
 		if len(unmatched) > 0 {
-			return nil, fmt.Errorf("bex skill %s is not installed at %s scope", strings.Join(unmatched, ", "), t.scope)
+			if err := guardSelection(unmatched); err != nil {
+				return nil, err
+			}
+			for _, name := range unmatched {
+				fmt.Fprintf(os.Stderr, "warning: bex skill %s is not installed at %s scope; skipping\n", name, t.scope)
+			}
 		}
 	}
 	result := &upstream.RemoveResult{Tools: tools, RemovedSkills: names}

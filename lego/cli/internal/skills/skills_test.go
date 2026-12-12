@@ -620,6 +620,106 @@ func TestLifecycleLeavesRenderSkillsAlone(t *testing.T) {
 	}
 }
 
+// An unknown --skill entry never blocks the known ones, as in Render:
+// install errors only when nothing matches, and remove skips what is not
+// installed at the scope. Entries that name no bex skill stay fatal, so a
+// render-* skill is still refused, never removed (w8/m143 DoD).
+func TestMixedSkillFilterSkipsUnknown(t *testing.T) {
+	home := sandbox(t)
+	tools, err := detectTools("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := target{scope: upstream.ScopeUser}
+
+	// install: one known skill plus one unknown installs the known one.
+	result, err := install(user, tools, []string{"bex-cli", "bex-no-such-skill"}, true)
+	if err != nil {
+		t.Fatalf("install with an unknown name = %v, want bex-cli installed", err)
+	}
+	if len(result.Skills) != 1 || result.Skills[0].DirName != "bex-cli" {
+		t.Fatalf("install with an unknown name = %v, want [bex-cli]", result.Skills)
+	}
+	// install: nothing known is still an error.
+	if _, err := install(user, tools, []string{"bex-no-such-skill"}, true); err == nil {
+		t.Fatal("install of only unknown names succeeded")
+	}
+	// install: a non-bex name is still refused, not skipped.
+	if _, err := install(user, tools, []string{"bex-cli", "render-deploy"}, true); err == nil {
+		t.Fatal("install naming a Render skill succeeded")
+	}
+
+	if _, err := install(user, tools, []string{"bex-cli", "bex-mcp"}, false); err != nil {
+		t.Fatal(err)
+	}
+	// remove: one installed skill plus one unknown removes the installed one.
+	removed, err := remove(user, tools, []string{"bex-cli", "bex-no-such-skill"}, false)
+	if err != nil {
+		t.Fatalf("remove with an unknown name = %v, want bex-cli removed", err)
+	}
+	if !slices.Equal(removed.RemovedSkills, []string{"bex-cli"}) {
+		t.Fatalf("remove with an unknown name removed %v, want [bex-cli]", removed.RemovedSkills)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "bex-cli")); !os.IsNotExist(err) {
+		t.Fatal("remove with an unknown name left bex-cli on disk")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "bex-mcp", "SKILL.md")); err != nil {
+		t.Fatalf("remove with an unknown name touched bex-mcp: %v", err)
+	}
+	if state, _ := loadState(); !slices.ContainsFunc(state.Skills, func(s upstream.InstalledSkill) bool { return s.DirName == "bex-mcp" }) ||
+		slices.ContainsFunc(state.Skills, func(s upstream.InstalledSkill) bool { return s.DirName == "bex-cli" }) {
+		t.Fatalf("remove with an unknown name left state = %+v, want bex-mcp without bex-cli", state.Skills)
+	}
+	// remove: only unknown names removes nothing and succeeds.
+	before, _ := loadState()
+	if removed, err := remove(user, tools, []string{"bex-no-such-skill"}, false); err != nil || len(removed.RemovedSkills) != 0 {
+		t.Fatalf("remove of only unknown names = %v, %v; want success removing nothing", removed.RemovedSkills, err)
+	}
+	if after, _ := loadState(); !reflect.DeepEqual(before.Skills, after.Skills) {
+		t.Fatal("remove of only unknown names changed state")
+	}
+	// remove: a Render skill is still refused, never skipped.
+	if _, err := remove(user, tools, []string{"render-deploy"}, false); err == nil {
+		t.Fatal("remove accepted a Render skill")
+	}
+	if got := installedSkills(t, home); !slices.Contains(got, "render-deploy") {
+		t.Fatalf("after refused remove: %v, Render's skill touched", got)
+	}
+}
+
+// Every pack skill installs beside an unknown name: the loop bound is the
+// pack itself, and the counter proves each skill was hit.
+func TestMixedSkillFilterAcrossPack(t *testing.T) {
+	sandbox(t)
+	tools, err := detectTools("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := target{scope: upstream.ScopeUser}
+	src, cleanup, err := extractPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	available := upstream.ReadSkillsFromRepo(src)
+	hit := 0
+	for _, s := range available {
+		result, err := install(user, tools, []string{s.DirName, "bex-no-such-skill"}, true)
+		if err != nil {
+			t.Errorf("install [%s bex-no-such-skill] = %v", s.DirName, err)
+			continue
+		}
+		if len(result.Skills) != 1 || result.Skills[0].DirName != s.DirName {
+			t.Errorf("install [%s bex-no-such-skill] = %v, want [%s]", s.DirName, result.Skills, s.DirName)
+			continue
+		}
+		hit++
+	}
+	if hit != len(available) || hit == 0 {
+		t.Fatalf("mixed filter hit %d of %d pack skills", hit, len(available))
+	}
+}
+
 // Upstream's installer deletes every render-* skill for an empty selection;
 // no path may hand it one.
 func TestGuardSelection(t *testing.T) {
