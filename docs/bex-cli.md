@@ -383,7 +383,24 @@ The dashboard's Upload files reads a file as text, as Render's does, so a binary
 ```sh
 bex ea objects put backups/users.ndjson --file ./users.ndjson --region oregon
 bex ea objects list --region oregon --limit 200
-bex ea objects get backups/users.ndjson --file ./out.ndjson --region oregon
+```
+
+**A failed download can delete an existing file.** `bex ea objects get --file` opens and truncates the destination before fetching the object. If the key is missing or the transfer fails, the CLI removes that file. This also applies to `--local`. Redirecting stdout with `> out.ndjson` also truncates the file before the download starts.
+
+To replace `out.ndjson` only after a successful download, use a temporary file in the same directory.
+
+```sh
+(
+  tmp=$(mktemp ./out.ndjson.XXXXXXXX) || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  bex ea objects get backups/users.ndjson --file "$tmp" --region oregon &&
+    mv -f "$tmp" ./out.ndjson
+)
+```
+
+When you no longer need the remote backup, delete it separately.
+
+```sh
 bex ea objects delete backups/users.ndjson --region oregon --yes
 ```
 
