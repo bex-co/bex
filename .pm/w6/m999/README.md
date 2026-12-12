@@ -37,7 +37,7 @@
     - `dashboard-routes.md` sends `/web|pserv|worker|cron/:param/jobs` to the service's root as a non-goal;
     - `dashboard/src/features/services/components/service-nav.tsx:42-45` says "Previews and One-Off Jobs remain DO_NOT_DO non-goals";
     - `UPGRADE_INCLUDES` in `dashboard/src/features/services/lib/free-upgrade.ts:57` has no One-off jobs line ([w1/204](../../w1/done/204.md)).
-- **User decision:** w1/204 B (2026-12-10). See [m998](../m998/README.md#source--goal-linkage).
+- **User decision:** w1/204 B (2026-12-10). See [m998](../blocked/m998/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a user who runs a job from the CLI follows it, reads its logs and stops it in the dashboard, as on Render. The upgrade dialog no longer omits a Starter feature.
 - **Why now:** it follows m998's API directly, and it is where w1/204's own difference, the dialog line, closes.

@@ -34,7 +34,7 @@
 
     Render's cron sidebar has Manage › Environment, Shell, One-Off Jobs ([cron-dashboard.md](../../../docs/render-artifacts/cron-dashboard.md)).
   - **bex at `a2b515b56a`:** the cron sidebar has Shell, but cron shells are a `.pm/DO_NOT_DO.md` non-goal (`cron-dashboard.md`: "cron shells are a `.pm/DO_NOT_DO.md` non-goal"). `sshTypeHasInstances` (`lego/backend/internal/apps/service.go:1589`) leaves cron jobs out, so `CreateShellSession` (`:2349`) has no instance to attach to.
-- **User decision:** w1/204 B (2026-12-10). See [m998](../m998/README.md#source--goal-linkage).
+- **User decision:** w1/204 B (2026-12-10). See [m998](../blocked/m998/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a cron job's environment can be inspected or its command tried by hand from the dashboard, as on Render.
 - **Why now:** [m1000](../m1000/README.md)'s ephemeral instance is the mechanism, so this is its last, small use.

@@ -1,6 +1,6 @@
 # w6 · m998 — `POST /v1/services/{id}/jobs` runs the command, as Render's one-off jobs do
 
-**Worker:** worker6 **Goal:** a one-off job runs its `startCommand` on the base service's last successful build with the service's configuration as it was at creation, on the service's plan or the `planId` given. It reports Render's statuses, its logs read by its id, it is billed per second, and the pinned CLI's `jobs create`, `list` and `cancel` work unmodified, as on [render.com/docs/one-off-jobs](https://render.com/docs/one-off-jobs). **Status:** in progress (t001–t005 and t007–t009 done; t006's production walk and t010 remain)
+**Worker:** worker6 **Goal:** a one-off job runs its `startCommand` on the base service's last successful build with the service's configuration as it was at creation, on the service's plan or the `planId` given. It reports Render's statuses, its logs read by its id, it is billed per second, and the pinned CLI's `jobs create`, `list` and `cancel` work unmodified, as on [render.com/docs/one-off-jobs](https://render.com/docs/one-off-jobs). **Status:** blocked (t001–t005 and t007–t009 done in `7eb7a55f7c`; t006's production walk waits for production to carry it, then t010)
 
 ## Tasks (in order)
 
@@ -26,7 +26,7 @@
 - A job on a disk-backed service does not see the disk. A job on a cron job (`crn-…`) runs on a cron plan.
 - A Free service's create is refused with a named error. The job's run time appears in the workspace's usage at its plan's per-second rate.
 - REST, GraphQL and MCP agree on the job's fields and errors. bex-api's RBAC still has no `jobs: create` or `pods: create` in tenant namespaces.
-- ADR018's One-off jobs row is ✅ on REST, GraphQL and MCP, with the dashboard column left to [m999](../m999/README.md). The CLI checklist's `jobs` rows cite the production walk.
+- ADR018's One-off jobs row is ✅ on REST, GraphQL and MCP, with the dashboard column left to [m999](../../m999/README.md). The CLI checklist's `jobs` rows cite the production walk.
 
 ## Source + Goal linkage
 
@@ -40,11 +40,11 @@
     - logs on the service's One-Off Jobs page and in the workspace log stream.
 
     [render.com/docs/disks](https://render.com/docs/disks): "You can't access a service's disk from a one-off job you run for the service". Render's pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`) has `/services/{serviceId}/jobs` (GET, POST), `/jobs/{jobId}` and `/jobs/{jobId}/cancel`, and its logs `resource` filter takes "the id of a server, cronjob, job, …".
-  - **bex at `a2b515b56a`:** `lego/backend/internal/jobs/service.go:195` (`Create`) answers `410 ONE_OFF_JOBS_UNSUPPORTED` once the caller is authorized. List, get and cancel serve pre-gate history. Before the gate (w4/m116 t003, 2026-10-02), bex-api submitted Kubernetes Jobs itself and production RBAC refused every one. [ADR018 § Services & lifecycle](../../../docs/ADR018/services-lifecycle.md) "One-off jobs (run a command)" is `—`, "off-roadmap (`DO_NOT_DO` §pillar 5)", with no user sign-off.
-- **User decision (2026-12-10):** the user chose B on [w1/204](../../w1/done/204.md) by filing this proposal with `/pm them to w6`, after the proposal named the filing as that choice. The filing amends `.pm/DO_NOT_DO.md` and archives w1/204. t001 amends the design records.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+  - **bex at `a2b515b56a`:** `lego/backend/internal/jobs/service.go:195` (`Create`) answers `410 ONE_OFF_JOBS_UNSUPPORTED` once the caller is authorized. List, get and cancel serve pre-gate history. Before the gate (w4/m116 t003, 2026-10-02), bex-api submitted Kubernetes Jobs itself and production RBAC refused every one. [ADR018 § Services & lifecycle](../../../../docs/ADR018/services-lifecycle.md) "One-off jobs (run a command)" is `—`, "off-roadmap (`DO_NOT_DO` §pillar 5)", with no user sign-off.
+- **User decision (2026-12-10):** the user chose B on [w1/204](../../../w1/done/204.md) by filing this proposal with `/pm them to w6`, after the proposal named the filing as that choice. The filing amends `.pm/DO_NOT_DO.md` and archives w1/204. t001 amends the design records.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a database migration, an asset build or a check such as Render's `deploy-yc-qm` template's `qm check --live` runs on bex as on Render, from the API, the pinned CLI or MCP. The run is billed and its logs are kept.
-- **Why now:** the pinned CLI ships `jobs create`, which answers 410 on bex today. w1/204 waited five days on this choice. [m999](../m999/README.md), [m1000](../m1000/README.md) and [m1001](../m1001/README.md) all build on t002's `AppJob`.
+- **Why now:** the pinned CLI ships `jobs create`, which answers 410 on bex today. w1/204 waited five days on this choice. [m999](../../m999/README.md), [m1000](../../m1000/README.md) and [m1001](../../m1001/README.md) all build on t002's `AppJob`.
 - **Security:** a job runs a caller's command in the service's image, which a Developer can already do with `bex ssh`. The create keeps the `can_create` gate (`service.go:195-205`, codex round-5 F2). bex-api still never authors a Pod: as with a cron job's Trigger Run (`lego/operator/internal/controller/cron_manual_intent.go`), bex-api records an intent and the operator, constrained by `deploy/gitops/base/operator-workload-admission.yaml`, creates the Job, so the codex round-9 #2 boundary holds. Every second is billed.
 - **Related, not folded in:** w34-routine/256 (the Billing role reads job history), 203 and 189 (validation before authorization) and 159 (inverted time ranges) stay with their own queue.
 - **Render parity task included (t007):** the change is customer-facing on REST, GraphQL, MCP, the CLI and logs.

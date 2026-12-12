@@ -43,7 +43,7 @@
     - it reads `{"id": …}` from the answer;
     - it then runs `ssh <id>.<serviceId>@<host of sshAddress>`.
   - **bex at `a2b515b56a`:** `lego/backend/internal/jobs/service.go:226` (`CreateEphemeralShell`) answers `410 EPHEMERAL_SHELLS_UNSUPPORTED` (w8-routine/304).
-- **User decision:** w1/204 B (2026-12-10). See [m998](../m998/README.md#source--goal-linkage).
+- **User decision:** w1/204 B (2026-12-10). See [m998](../blocked/m998/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a developer debugs, runs a migration by hand or inspects the environment without touching the live instances, as on Render.
 - **Why now:** the pinned CLI's `--ephemeral` and `--plan` answer 410 today. m998's `AppJob` and [m996](../done/m996/README.md)'s `/bex-ssh` helper make it a small step, and [m1001](../m1001/README.md) needs it.
