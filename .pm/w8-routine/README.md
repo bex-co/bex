@@ -619,7 +619,7 @@ Develop against `.pm/w8-routine/dev-8/`, this worker's own isolated stack on the
   - **Mechanism:** Argo syncs `lego/operator/config` from `main` while the image digest moves only on a pin; the old binary's `flag.Parse()` exits on `--pprof-bind-address`.
   - **Fix:** a gitops-validate guard against manifest flags the pinned image does not define, so a flag ships code-first and manifest-second.
 
-- [x] **330** — [A slow request that wakes a free web service is cut with the activator's 502 12–33 s after the wake, in 4 of 5 runs; Render holds it through the spin-up and serves it](done/330.md) (~1–2h once diagnosable, major) ← `/qa-find-bugs-cli` sweep 1298 2026-11-14. — 2026-12-11: promoted to [**w7/m1027**](../w7/m1027/README.md).
+- [x] **330** — [A slow request that wakes a free web service is cut with the activator's 502 12–33 s after the wake, in 4 of 5 runs; Render holds it through the spin-up and serves it](done/330.md) (~1–2h once diagnosable, major) ← `/qa-find-bugs-cli` sweep 1298 2026-11-14. — 2026-12-11: promoted to [**w7/m1027**](../w7/blocked/m1027/README.md).
   - **bex:** free whoami (port 80, and a port-10000 control), hibernated, `curl …/?wait=130s` → `502 {"error":"bad gateway"}`, `x-render-routing: no-server`, the activator's non-dial proxy error, in 4 of 5 runs. The pod stays up.
   - **Ruled out:** w8-routine/329's header bound, port discovery, the hold-slot release and pod replacement.
 
