@@ -93,7 +93,7 @@ The customer reads where a resource runs, never a Render region as a place:
 
 - Blueprints, the Render CLI and Render's Terraform provider keep working unchanged: every region is accepted and read back as named.
 - REST, GraphQL and MCP answer differently from Render in four places, each recorded in ADR018 with the decision above: an omitted region reads back `frankfurt`, not `oregon`; services in different regions share a private network; logs and metrics never answer `multiple_regions`; Build Sources never answer `build_source_region_mismatch`.
-- The dashboard, the CLI's `--region` help, the MCP create tools' descriptions and Blueprint plans say that regions map to Falkenstein, Germany ([w10/m1021](../.pm/w10/m1021/README.md)).
+- The dashboard, the CLI's `--region` help, the MCP create tools' descriptions and Blueprint plans say that regions map to Falkenstein, Germany ([w10/m1021](../.pm/w10/blocked/m1021/README.md)).
 
 ## Appendix — public docs drafts (w10/m1021 t006)
 
