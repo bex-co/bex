@@ -23,7 +23,6 @@ import (
 	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
@@ -397,24 +396,18 @@ func (s *Service) handleSetIPAllowList(w http.ResponseWriter, r *http.Request) {
 
 // handleKeyValueLogs is GET /v1/key-value/{id}/logs (w3/m30).
 func (s *Service) handleKeyValueLogs(w http.ResponseWriter, r *http.Request) {
+	// The raw filter strings travel to the verb, which resolves them AFTER
+	// authorizing the store (like postgres's QueryDatabaseLogs): an
+	// unauthorized or nonexistent-ID caller reads 403/404, never a filter's
+	// 400.
 	q := r.URL.Query()
-	limit, err := core.QueryLimitRange64(q, "limit", datastorelogs.MaxLimit)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	since, end, err := core.ParseTimeWindow(q.Get("startTime"), q.Get("endTime"))
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
 	entries, err := s.QueryKeyValueLogs(r.Context(), r.PathValue("id"), KeyValueLogQuery{
-		Search:    q.Get("text"),
-		Since:     since,
-		End:       end,
-		Limit:     limit,
-		Direction: q.Get("direction"),
-		Instance:  q["instance"],
+		Search:       q.Get("text"),
+		StartTimeRaw: q.Get("startTime"),
+		EndTimeRaw:   q.Get("endTime"),
+		LimitRaw:     q.Get("limit"),
+		Direction:    q.Get("direction"),
+		Instance:     q["instance"],
 	})
 	if err != nil {
 		core.WriteErr(w, err)

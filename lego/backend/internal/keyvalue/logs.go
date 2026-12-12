@@ -51,6 +51,12 @@ func (s *Service) QueryKeyValueLogs(ctx context.Context, name string, q KeyValue
 	if err != nil {
 		return nil, err
 	}
+	// Deferred raw transport inputs resolve here, AFTER the store is
+	// authorized, so an unauthorized or nonexistent-ID caller reads 403/404
+	// instead of a filter's 400 (like postgres's QueryDatabaseLogs).
+	if err := q.Resolve(); err != nil {
+		return nil, err
+	}
 	if s.PodLogs == nil {
 		return nil, core.ErrLogsUnavailable
 	}

@@ -20,7 +20,6 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 )
 
@@ -177,25 +176,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"direction": gqlutil.Arg(graphql.String),
 				"instance":  gqlutil.Arg(graphql.NewList(graphql.String)),
 			}),
+			// Raw filter inputs travel to the verb, which resolves them AFTER
+			// authorizing the store (like postgres's databaseLogs).
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				since, end, err := core.ParseTimeWindow(gqlutil.Str(p.Args, "startTime"), gqlutil.Str(p.Args, "endTime"))
-				if err != nil {
-					return nil, err
-				}
-				var limit int64
+				var limitPtr *int
 				if v, ok := p.Args["limit"].(int); ok {
-					if err := core.CheckLimitRange(int64(v), datastorelogs.MaxLimit); err != nil {
-						return nil, err
-					}
-					limit = int64(v)
+					limitPtr = &v
 				}
 				return s.QueryKeyValueLogs(p.Context, p.Args["id"].(string), KeyValueLogQuery{
-					Search:    gqlutil.Str(p.Args, "text"),
-					Since:     since,
-					End:       end,
-					Limit:     limit,
-					Direction: gqlutil.Str(p.Args, "direction"),
-					Instance:  gqlutil.StringList(p.Args["instance"]),
+					Search:       gqlutil.Str(p.Args, "text"),
+					StartTimeRaw: gqlutil.Str(p.Args, "startTime"),
+					EndTimeRaw:   gqlutil.Str(p.Args, "endTime"),
+					LimitPtr:     limitPtr,
+					Direction:    gqlutil.Str(p.Args, "direction"),
+					Instance:     gqlutil.StringList(p.Args["instance"]),
 				})
 			},
 		},
