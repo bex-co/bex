@@ -216,11 +216,14 @@ func (s *Service) enqueueSteer(ctx context.Context, record store.AgentSession, r
 	if err != nil {
 		return View{}, mapQueueError(record, err)
 	}
-	view, err := s.toView(record)
+	view, err := s.toView(ctx, record)
 	if err != nil {
 		return View{}, err
 	}
 	message := queuedMessageOf(row)
+	if err := s.namePeople(ctx, &message.Author); err != nil {
+		return View{}, err
+	}
 	view.Queued = &message
 	view.PendingMessages = message.Position
 	return view, nil
@@ -262,12 +265,15 @@ func (s *Service) replaySteer(ctx context.Context, record store.AgentSession, ke
 	if err != nil {
 		return View{}, false, mapStoreError(record.ID, err)
 	}
-	view, err = s.toView(current)
+	view, err = s.toView(ctx, current)
 	if err != nil {
 		return View{}, false, err
 	}
 	if found.Message != nil {
 		message := queuedMessageOf(*found.Message)
+		if err := s.namePeople(ctx, &message.Author); err != nil {
+			return View{}, false, err
+		}
 		view.Queued = &message
 		s.fillQueueCount(ctx, &view)
 	}
@@ -329,7 +335,7 @@ func (s *Service) QueuedMessages(ctx context.Context, sessionID string) (QueuedM
 	if err != nil {
 		return QueuedMessageList{}, err
 	}
-	return QueuedMessageList{QueuedMessages: queuedMessagesOf(rows)}, nil
+	return s.queuedMessageList(ctx, rows)
 }
 
 // EditQueuedMessage replaces a pending message's prompt. The turn then runs
@@ -359,7 +365,8 @@ func (s *Service) EditQueuedMessage(ctx context.Context, sessionID, messageID, p
 	if err != nil {
 		return QueuedMessage{}, mapQueueError(record, err)
 	}
-	return queuedMessageOf(row), nil
+	message := queuedMessageOf(row)
+	return message, s.namePeople(ctx, &message.Author)
 }
 
 // DeleteQueuedMessage removes a pending message so it never runs.
@@ -395,7 +402,7 @@ func (s *Service) MoveQueuedMessage(ctx context.Context, sessionID, messageID st
 	if err != nil {
 		return QueuedMessageList{}, mapQueueError(record, err)
 	}
-	return QueuedMessageList{QueuedMessages: queuedMessagesOf(rows)}, nil
+	return s.queuedMessageList(ctx, rows)
 }
 
 // Interrupt ends the session's running turn and nothing else (ADR047 D12,
@@ -440,7 +447,7 @@ func (s *Service) Interrupt(ctx context.Context, sessionID string) (View, error)
 	}
 	// On the service's own clock, the one the Completer reads Pending with.
 	s.Stops.Note(record.ID, s.Now())
-	return s.toView(record)
+	return s.toView(ctx, record)
 }
 
 // QueueRunnable reports whether a queued message could start a turn, so the
@@ -457,7 +464,23 @@ func (s *Service) listQueued(ctx context.Context, sessionID string) []QueuedMess
 		log.Printf("agent-session read %s: queued messages: %v", sessionID, err)
 		return nil
 	}
-	return queuedMessagesOf(rows)
+	list, err := s.queuedMessageList(ctx, rows)
+	if err != nil {
+		log.Printf("agent-session read %s: naming queued authors: %v", sessionID, err)
+		return nil
+	}
+	return list.QueuedMessages
+}
+
+// queuedMessageList is the list a queue verb answers, its authors named as
+// usr- ids (w9/m1018).
+func (s *Service) queuedMessageList(ctx context.Context, rows []store.QueuedAgentMessage) (QueuedMessageList, error) {
+	messages := queuedMessagesOf(rows)
+	authors := make([]*string, 0, len(messages))
+	for i := range messages {
+		authors = append(authors, &messages[i].Author)
+	}
+	return QueuedMessageList{QueuedMessages: messages}, s.namePeople(ctx, authors...)
 }
 
 // fillQueueCount sets how many messages wait on a single-session read: one

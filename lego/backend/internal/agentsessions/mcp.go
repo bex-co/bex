@@ -73,7 +73,7 @@ type listArgs struct {
 	AutomationID    string   `json:"automationId,omitempty" jsonschema:"only the sessions this agent automation (aut-…) started"`
 	ParentSessionID string   `json:"parentSessionId,omitempty" jsonschema:"only the direct children of this session (ags-…); read the whole tree with get_agent_session_tree"`
 	Mine            bool     `json:"mine,omitempty" jsonschema:"only the sessions you started"`
-	CreatedBy       []string `json:"createdBy,omitempty" jsonschema:"only the sessions these subjects started (a session's createdBy); at most 20"`
+	CreatedBy       []string `json:"createdBy,omitempty" jsonschema:"only the sessions these members started, by usr- id as a session's createdBy reads (a raw subject still works); at most 20"`
 	PRStates        []string `json:"prStates,omitempty" jsonschema:"only the sessions whose pull request is in one of these states: open, merged, closed"`
 	CreatedBefore   string   `json:"createdBefore,omitempty"`
 	CreatedAfter    string   `json:"createdAfter,omitempty"`

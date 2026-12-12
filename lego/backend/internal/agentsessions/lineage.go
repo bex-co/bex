@@ -381,15 +381,11 @@ func (s *Service) Tree(ctx context.Context, sessionID string) (Tree, error) {
 	if err != nil {
 		return Tree{}, mapStoreError(sessionID, err)
 	}
-	out := Tree{RootSessionID: rootID, Sessions: make([]View, 0, len(rows))}
-	for _, row := range rows {
-		view, err := s.toView(row)
-		if err != nil {
-			return Tree{}, err
-		}
-		out.Sessions = append(out.Sessions, view)
+	views, err := s.toViews(ctx, rows)
+	if err != nil {
+		return Tree{}, err
 	}
-	return out, nil
+	return Tree{RootSessionID: rootID, Sessions: views}, nil
 }
 
 // validateLineageFilters refuses a parentSessionId or automationId that is not

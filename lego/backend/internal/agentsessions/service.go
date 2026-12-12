@@ -837,7 +837,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 		turn:          record.Turns,
 	}
 	s.detach(ctx, func(ctx context.Context) { s.runDispatch(ctx, record, spec) })
-	view, err := s.toView(record)
+	view, err := s.toView(ctx, record)
 	if err != nil {
 		return View{}, err
 	}
@@ -1359,6 +1359,9 @@ func (s *Service) List(ctx context.Context, req ListRequest) ([]View, error) {
 	if err != nil {
 		return nil, err
 	}
+	if query.CreatedBy, err = s.resolveCreatedBy(ctx, query.CreatedBy); err != nil {
+		return nil, err
+	}
 	if req.Mine {
 		subject, err := s.actingSubject(ctx, false)
 		if err != nil {
@@ -1377,13 +1380,9 @@ func (s *Service) List(ctx context.Context, req ListRequest) ([]View, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]View, 0, len(rows))
-	for _, row := range rows {
-		view, err := s.toView(row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, view)
+	out, err := s.toViews(ctx, rows)
+	if err != nil {
+		return nil, err
 	}
 	s.fillPendingMessages(ctx, out)
 	return out, nil
@@ -1443,7 +1442,7 @@ func (s *Service) setArchived(ctx context.Context, sessionID string, archived bo
 		// write; delete the image now instead of at the next sweep.
 		s.Retention.purge(ctx, s.Now(), sessionID)
 	}
-	return s.toView(record)
+	return s.toView(ctx, record)
 }
 
 // ReplaceTags replaces a session's whole tag set (w7/m296), Devin v3's
@@ -1471,7 +1470,7 @@ func (s *Service) ReplaceTags(ctx context.Context, sessionID string, tags []stri
 	if record.ArchivedAt != nil {
 		return View{}, errArchived(record.Phase)
 	}
-	return s.toView(record)
+	return s.toView(ctx, record)
 }
 
 // finishedPhase reports a session past all live work: terminal (completed/
@@ -1691,7 +1690,7 @@ func (s *Service) Get(ctx context.Context, sessionID string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	view, err := s.toView(record)
+	view, err := s.toView(ctx, record)
 	if err != nil {
 		return View{}, err
 	}
@@ -1711,13 +1710,13 @@ func (s *Service) Cancel(ctx context.Context, sessionID string) (View, error) {
 		return View{}, err
 	}
 	if record.Phase == PhaseCanceled {
-		return s.toView(record) // idempotent public cancel
+		return s.toView(ctx, record) // idempotent public cancel
 	}
 	record, err = s.cancelTree(ctx, record, true)
 	if err != nil {
 		return View{}, err
 	}
-	return s.toView(record)
+	return s.toView(ctx, record)
 }
 
 // finishCancel takes a canceling session to canceled: its sandbox is torn
@@ -2299,7 +2298,7 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	// client sees redispatching immediately and the new turn streams once it
 	// attaches; the Completer updates the same pull request.
 	s.detach(ctx, func(ctx context.Context) { s.runSteerDispatch(ctx, record, spec) })
-	return s.toView(record)
+	return s.toView(ctx, record)
 }
 
 // runSteerDispatch tears the previous turn's sandbox down (idempotent) then
@@ -2463,7 +2462,7 @@ func (s *Service) withTicket(ctx context.Context, record store.AgentSession, act
 	if err != nil {
 		return View{}, err
 	}
-	view, err := s.toView(record)
+	view, err := s.toView(ctx, record)
 	if err != nil {
 		return View{}, err
 	}
@@ -2487,13 +2486,34 @@ func decodeAgentConfig(record store.AgentSession) (AgentConfig, error) {
 // toView projects a stored session to its cross-surface View and enriches it
 // with the SSH address (ADR054 D5). Every verb that returns a View routes
 // through it, so REST, GraphQL, and MCP surface sshAddress identically.
-func (s *Service) toView(record store.AgentSession) (View, error) {
-	view, err := viewOf(record)
+func (s *Service) toView(ctx context.Context, record store.AgentSession) (View, error) {
+	views, err := s.toViews(ctx, []store.AgentSession{record})
 	if err != nil {
 		return View{}, err
 	}
-	view.SSHAddress = s.sshAddress(record)
-	return view, nil
+	return views[0], nil
+}
+
+// toViews is toView for a page: the creators of every row are named in one
+// lookup, as usr- ids (w9/m1018).
+func (s *Service) toViews(ctx context.Context, records []store.AgentSession) ([]View, error) {
+	views := make([]View, 0, len(records))
+	creators := make([]*string, 0, len(records))
+	for _, record := range records {
+		view, err := viewOf(record)
+		if err != nil {
+			return nil, err
+		}
+		view.SSHAddress = s.sshAddress(record)
+		views = append(views, view)
+	}
+	for i := range views {
+		creators = append(creators, &views[i].CreatedBy)
+	}
+	if err := s.namePeople(ctx, creators...); err != nil {
+		return nil, err
+	}
+	return views, nil
 }
 
 // sshAddress returns `ags-<xid>@<BEX_SSH_HOST>` when an editor's SSH login

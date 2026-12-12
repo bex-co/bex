@@ -299,7 +299,7 @@ func TestSSHRefusalTellsTheGatewayWhatAWakeCanDo(t *testing.T) {
 func viewFor(t *testing.T, host string, record store.AgentSession) View {
 	t.Helper()
 	svc := &Service{SSHHost: host}
-	v, err := svc.toView(record)
+	v, err := svc.toView(context.Background(), record)
 	if err != nil {
 		t.Fatalf("toView: %v", err)
 	}

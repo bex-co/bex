@@ -106,7 +106,7 @@ func (s *Service) replayCreate(ctx context.Context, workspaceID, key, hash strin
 		return View{}, false, core.NewConflictError(codeIdempotencyKeyReused,
 			"this idempotency key was already used for a different agent session request", map[string]any{"id": existing.ID})
 	}
-	view, err := s.toView(existing)
+	view, err := s.toView(ctx, existing)
 	if err != nil {
 		return View{}, false, err
 	}

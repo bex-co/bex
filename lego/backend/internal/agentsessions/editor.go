@@ -77,7 +77,7 @@ func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
 			if err != nil {
 				return View{}, mapStoreError(record.ID, err)
 			}
-			return s.toView(kept)
+			return s.toView(ctx, kept)
 		}
 		// It closed, or a turn began, since the read.
 		if record, err = s.Store.GetAgentSession(ctx, sessionID); err != nil {
@@ -90,7 +90,7 @@ func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
 	case record.Phase == PhaseCanceled || record.Phase == PhaseCanceling:
 		return View{}, core.NewConflictError("AGENT_SESSION_NOT_RESUMABLE", "agent session cannot be resumed from its current phase", map[string]any{"phase": record.Phase})
 	case liveSandboxPhase(record.Phase) || record.SandboxID != "":
-		return s.toView(record)
+		return s.toView(ctx, record)
 	}
 	// A fresh sandbox is admitted as a turn's is: payment method, billing and
 	// the live-sandbox cap.
@@ -103,13 +103,13 @@ func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
 		if started, err = s.Store.GetAgentSession(ctx, sessionID); err != nil {
 			return View{}, mapStoreError(sessionID, err)
 		}
-		return s.toView(started)
+		return s.toView(ctx, started)
 	}
 	if err != nil {
 		return View{}, mapStoreError(sessionID, err)
 	}
 	s.detach(ctx, func(ctx context.Context) { s.runEditorStart(ctx, started) })
-	return s.toView(started)
+	return s.toView(ctx, started)
 }
 
 // runEditorStart starts the editor's sandbox in the background. A start that

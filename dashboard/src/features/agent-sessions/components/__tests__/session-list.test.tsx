@@ -57,7 +57,7 @@ vi.mock("@/features/agent-sessions/hooks/use-agent-session-mutations", () => ({
 
 vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
   useWorkspaceSubjectLabel: (subject: string) =>
-    subject === "kratos-carol" ? "carol@example.com" : subject,
+    subject === "usr-carol00000000000000" ? "carol@example.com" : subject,
 }));
 
 /** `task` is a convenience override for the nested `agentConfig.task`. */
@@ -116,7 +116,7 @@ describe("SessionList", () => {
   it("names who started each session in the row's meta line", () => {
     render(
       <SessionList
-        sessions={[view({ createdBy: "kratos-carol" })]}
+        sessions={[view({ createdBy: "usr-carol00000000000000" })]}
         loading={false}
       />,
     );

@@ -450,6 +450,14 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			`UPDATE agent_skill_versions SET created_by = $2 WHERE created_by = $1`,
 			`UPDATE agent_automations SET created_by = $2 WHERE created_by = $1`,
 			`UPDATE agent_sessions SET created_by = $2 WHERE created_by = $1`,
+			// Each data-use acknowledgement the account gave keeps its time and
+			// agent and names the marker (w9/m1018). A workspace's acks are a
+			// jsonb object of {at, by}; only a row naming the subject is
+			// rewritten.
+			`UPDATE agent_environments SET agent_data_use_acks = (
+				SELECT jsonb_object_agg(k, CASE WHEN v->>'by' = $1 THEN jsonb_set(v, '{by}', to_jsonb($2::text)) ELSE v END)
+				FROM jsonb_each(agent_data_use_acks) AS e(k, v))
+				WHERE EXISTS (SELECT 1 FROM jsonb_each(agent_data_use_acks) AS e(k, v) WHERE v->>'by' = $1)`,
 			`UPDATE agent_session_feedback SET actor = $2 WHERE actor = $1`,
 			`UPDATE webhook_delivery_attempts SET requested_by = $2 WHERE requested_by = $1`,
 			`UPDATE deploys SET triggered_by = $2 WHERE triggered_by = $1`,

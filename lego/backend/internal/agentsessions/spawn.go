@@ -324,7 +324,7 @@ func (s *Service) childView(ctx context.Context, childID string) (agentsession.C
 	if err != nil {
 		return agentsession.ChildView{}, agentsession.NewSpawnError(agentsession.SpawnNotFound, "no such child session")
 	}
-	view, err := s.toView(record)
+	view, err := s.toView(ctx, record)
 	if err != nil {
 		return agentsession.ChildView{}, agentsession.NewSpawnError(agentsession.SpawnUnavailable, "the child session could not be read")
 	}

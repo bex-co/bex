@@ -372,6 +372,13 @@ func (s *Service) AgentAutomations(ctx context.Context, ownerID string, mine boo
 		}
 		out.Automations = append(out.Automations, view)
 	}
+	creators := make([]*string, 0, len(out.Automations))
+	for i := range out.Automations {
+		creators = append(creators, &out.Automations[i].CreatedBy)
+	}
+	if err := s.namePeople(ctx, creators...); err != nil {
+		return AgentAutomationList{}, err
+	}
 	return out, nil
 }
 
@@ -381,7 +388,7 @@ func (s *Service) AgentAutomation(ctx context.Context, ownerID, ref string) (Age
 	if err != nil {
 		return AgentAutomation{}, err
 	}
-	return automationView(row)
+	return s.namedAutomation(ctx, row)
 }
 
 // CreateAgentAutomation adds an automation owned by the caller (can_create).
@@ -451,7 +458,7 @@ func (s *Service) CreateAgentAutomation(ctx context.Context, ownerID string, in 
 		return AgentAutomation{}, err
 	}
 	s.ObserveProductActivity(ctx, core.ProductActivity{WorkspaceID: workspaceID, ResourceID: created.ID, ResourceType: "agent_automation", EventType: "created"})
-	return automationView(created)
+	return s.namedAutomation(ctx, created)
 }
 
 // UpdateAgentAutomation patches an automation. Only its creator may: a
@@ -548,10 +555,10 @@ func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string
 		if in.IfVersion != nil && *in.IfVersion != before.Version {
 			return AgentAutomation{}, errAutomationConflict("the automation changed since that version; read it again")
 		}
-		return automationView(before)
+		return s.namedAutomation(ctx, before)
 	}
 	updated, err := s.Automations.UpdateAgentAutomation(ctx, row, version)
-	return s.automationResult(updated, err, ref)
+	return s.automationResult(ctx, updated, err, ref)
 }
 
 func automationScalarUnchanged(before, after store.AgentAutomation) bool {
@@ -594,7 +601,7 @@ func (s *Service) PauseAgentAutomation(ctx context.Context, ownerID, ref string)
 		return AgentAutomation{}, err
 	}
 	updated, err := s.Automations.SetAgentAutomationPaused(ctx, row.ID, true, "")
-	return s.automationResult(updated, err, ref)
+	return s.automationResult(ctx, updated, err, ref)
 }
 
 // ResumeAgentAutomation re-enables an automation (the creator or an admin):
@@ -648,7 +655,7 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 		}
 	}
 	updated, err := s.Automations.UpdateAgentAutomation(ctx, row, row.Version)
-	return s.automationResult(updated, err, ref)
+	return s.automationResult(ctx, updated, err, ref)
 }
 
 // reactivate validates row, clears its pause and writes the new nextFireAt
@@ -664,10 +671,10 @@ func (s *Service) reactivate(ctx context.Context, workspaceID string, row store.
 		return AgentAutomation{}, err
 	}
 	resumed, err := s.Automations.ResumeAgentAutomation(ctx, row.ID, row.WorkspaceID, row.Version, createdBy, *next)
-	return s.automationResult(resumed, err, ref)
+	return s.automationResult(ctx, resumed, err, ref)
 }
 
-func (s *Service) automationResult(row store.AgentAutomation, err error, ref string) (AgentAutomation, error) {
+func (s *Service) automationResult(ctx context.Context, row store.AgentAutomation, err error, ref string) (AgentAutomation, error) {
 	switch {
 	case errors.Is(err, store.ErrAgentAutomationVersion):
 		return AgentAutomation{}, errAutomationConflict("the automation changed since that version; read it again")
@@ -678,7 +685,17 @@ func (s *Service) automationResult(row store.AgentAutomation, err error, ref str
 	case err != nil:
 		return AgentAutomation{}, err
 	}
-	return automationView(row)
+	return s.namedAutomation(ctx, row)
+}
+
+// namedAutomation is automationView with its creator named as a usr- id
+// (w9/m1018). The scheduler and the edit paths read the stored subject.
+func (s *Service) namedAutomation(ctx context.Context, row store.AgentAutomation) (AgentAutomation, error) {
+	view, err := automationView(row)
+	if err != nil {
+		return AgentAutomation{}, err
+	}
+	return view, s.namePeople(ctx, &view.CreatedBy)
 }
 
 // scopeAutomation authorizes relation on the workspace owning ref and loads

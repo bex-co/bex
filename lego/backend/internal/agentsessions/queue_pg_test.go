@@ -33,6 +33,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -886,4 +887,35 @@ func histogramCount(t *testing.T, h prometheus.Histogram) uint64 {
 		t.Fatal(err)
 	}
 	return m.GetHistogram().GetSampleCount()
+}
+
+// A queued message's author reads as the person's usr- id on every verb that
+// returns it, a key's message as the member who minted the key, and the
+// stored author stays the subject the dispatcher runs the turn as (w9/m1018).
+func TestQueuedMessageAuthorsReadUsrIDs(t *testing.T) {
+	e := newQueueEnv(t)
+	nameThePeople(e.svc)
+	e.svc.UserIDs = subjectOwners{coretest.UserIDs{"alice": "own-ae0000000000000000aa", "bob": "own-be0000000000000000bb"}}
+	e.send(t, "alice", "one")
+	e.send(t, "bob", "two")
+	list, err := e.svc.QueuedMessages(caller("alice"), e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range list.QueuedMessages {
+		got = append(got, m.Author)
+	}
+	if !slices.Equal(got, []string{usrAlice, "usr-be0000000000000000bb"}) {
+		t.Fatalf("authors = %v, want usr- ids", got)
+	}
+	stored, err := e.pg.ListQueuedAgentMessages(context.Background(), e.id)
+	if err != nil || stored[0].Author != "alice" {
+		t.Fatalf("stored author = %+v, %v; the dispatcher needs the subject", stored, err)
+	}
+	for _, m := range e.svc.listQueued(caller("alice"), e.id) {
+		if !strings.HasPrefix(m.Author, "usr-") {
+			t.Errorf("session read names author %q", m.Author)
+		}
+	}
 }

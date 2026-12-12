@@ -75,7 +75,7 @@ vi.mock("@/features/agent-sessions/hooks/use-agent-session-tree", () => ({
 // Who started it (w7/m296) resolves through the workspace roster.
 vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
   useWorkspaceSubjectLabel: (subject: string) =>
-    subject === "kratos-alice" ? "alice@example.com" : subject,
+    subject === "usr-alice00000000000000" ? "alice@example.com" : subject,
 }));
 
 // "Started by automation" reads the automation's name on its own (ADR101 D9).
@@ -264,17 +264,17 @@ describe("SessionDetailHeader", () => {
   // w7/m296: every session says who started it, as Devin's sessions do.
   it("names the member who started the session", () => {
     render(
-      <SessionDetailHeader session={view({ createdBy: "kratos-alice" })} />,
+      <SessionDetailHeader session={view({ createdBy: "usr-alice00000000000000" })} />,
     );
     expect(screen.getByTestId("started-by")).toHaveTextContent(
       "Started by alice@example.com",
     );
   });
 
-  it("falls back to the raw subject when no member matches (an API key)", () => {
-    render(<SessionDetailHeader session={view({ createdBy: "client-ci" })} />);
+  it("falls back to the usr- id when no member matches (a removed member)", () => {
+    render(<SessionDetailHeader session={view({ createdBy: "usr-gone000000000000000" })} />);
     expect(screen.getByTestId("started-by")).toHaveTextContent(
-      "Started by client-ci",
+      "Started by usr-gone000000000000000",
     );
   });
 
@@ -282,7 +282,7 @@ describe("SessionDetailHeader", () => {
     automationName.name = "nightly-deps";
     render(
       <SessionDetailHeader
-        session={view({ automationId: "aut-1", createdBy: "kratos-alice" })}
+        session={view({ automationId: "aut-1", createdBy: "usr-alice00000000000000" })}
       />,
     );
     expect(screen.getByTestId("started-by")).toHaveTextContent(

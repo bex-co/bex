@@ -428,6 +428,9 @@ func (s *Service) Environment(ctx context.Context, ownerID string) (Environment,
 		return Environment{}, err
 	}
 	view := s.withIdleTimeout(s.environmentView(row), row, configurable)
+	if err := s.nameAcknowledgers(ctx, &view); err != nil {
+		return Environment{}, err
+	}
 	if s.Spend == nil {
 		return view, nil
 	}
@@ -512,7 +515,12 @@ func (s *Service) UpdateEnvironment(ctx context.Context, ownerID string, input E
 			return Environment{}, err
 		}
 		if agentsChanged {
-			if err := agentAvailabilityPatch(current, input, core.SubjectFrom(ctx), &patch); err != nil {
+			// A key acknowledges as the member who minted it (w9/m1018).
+			acknowledger, err := s.actingSubject(ctx, false)
+			if err != nil {
+				return Environment{}, err
+			}
+			if err := agentAvailabilityPatch(current, input, acknowledger, &patch); err != nil {
 				return Environment{}, err
 			}
 		}
@@ -549,6 +557,9 @@ func (s *Service) UpdateEnvironment(ctx context.Context, ownerID string, input E
 		return Environment{}, core.NewAgentSessionDependencyUnavailableError()
 	}
 	view := s.withIdleTimeout(s.environmentView(row), row, idleRefusal == nil)
+	if err := s.nameAcknowledgers(ctx, &view); err != nil {
+		return Environment{}, err
+	}
 	if s.Spend == nil {
 		return view, nil
 	}
@@ -841,6 +852,18 @@ func (s *Service) workspaceEnvironment(ctx context.Context, workspaceID string) 
 		return store.AgentEnvironment{}, core.NewAgentSessionDependencyUnavailableError()
 	}
 	return row, nil
+}
+
+// nameAcknowledgers shows each data-use acknowledger as the person's usr- id;
+// one that names no person (a deleted account) reads empty (w9/m1018).
+func (s *Service) nameAcknowledgers(ctx context.Context, view *Environment) error {
+	var by []*string
+	for i := range view.AgentDataUse {
+		if view.AgentDataUse[i].AcknowledgedBy != nil {
+			by = append(by, view.AgentDataUse[i].AcknowledgedBy)
+		}
+	}
+	return s.namePeople(ctx, by...)
 }
 
 func (s *Service) environmentView(row store.AgentEnvironment) Environment {

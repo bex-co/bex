@@ -191,7 +191,7 @@ func (s *Service) UpdateSession(ctx context.Context, sessionID string, in Sessio
 		return View{}, errArchived(record.Phase)
 	}
 	if !named {
-		return s.toView(record)
+		return s.toView(ctx, record)
 	}
 	stored, err := agentsession.SessionGitHubCLI(record.AgentConfig)
 	if err != nil {
@@ -201,7 +201,7 @@ func (s *Service) UpdateSession(ctx context.Context, sessionID string, in Sessio
 		return View{}, err
 	}
 	if sameBinding(stored, binding) {
-		return s.toView(record)
+		return s.toView(ctx, record)
 	}
 	if record, err = s.Store.SetAgentSessionGitHubCLI(ctx, sessionID, binding); err != nil {
 		return View{}, mapStoreError(sessionID, err)
@@ -211,7 +211,7 @@ func (s *Service) UpdateSession(ctx context.Context, sessionID string, in Sessio
 	}
 	log.Printf("agent-session gh binding changed (session=%s workspace=%s by=%s from=%s to=%s)",
 		sessionID, record.WorkspaceID, core.SubjectFrom(ctx), bindingName(stored), bindingName(binding))
-	return s.toView(record)
+	return s.toView(ctx, record)
 }
 
 // bindingName is a `gh` binding in a log line.

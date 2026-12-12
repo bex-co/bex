@@ -18,12 +18,15 @@ package agentsessions
 
 import (
 	"context"
+	"errors"
 	"log"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -218,6 +221,72 @@ func (s *Service) publicActors(ctx context.Context, raw []string) (map[string]st
 		default:
 			out[subj] = subj
 		}
+	}
+	return out, nil
+}
+
+// personIDs maps each stored creator subject that names a person to that
+// person's usr- id (core.PersonUserIDs): a live API key's client id reads as
+// the member who minted it. A subject that names no one is absent.
+func (s *Service) personIDs(ctx context.Context, subjects []string) (map[string]string, error) {
+	var keys core.KeyCreatorResolver
+	if s.Base != nil {
+		keys = s.KeyCreators
+	}
+	return core.PersonUserIDs(ctx, keys, s.UserIDs, subjects)
+}
+
+// namePeople rewrites each stored person subject the fields name to the
+// person's usr- id, in one lookup for all of them. A subject that names no
+// person reads empty (a deployment without user ids leaves subjects as
+// stored), so no read carries a client UUID or a Kratos subject; a
+// value already a usr- id stays, so a view built from named parts is safe to
+// name again.
+func (s *Service) namePeople(ctx context.Context, fields ...*string) error {
+	if s.UserIDs == nil {
+		return nil // no user-id table wired (unit tests): subjects stay as stored
+	}
+	var subjects []string
+	for _, f := range fields {
+		if *f != "" && !strings.HasPrefix(*f, "usr-") {
+			subjects = append(subjects, *f)
+		}
+	}
+	if len(subjects) == 0 {
+		return nil
+	}
+	named, err := s.personIDs(ctx, subjects)
+	if err != nil {
+		return err
+	}
+	for _, f := range fields {
+		if *f != "" && !strings.HasPrefix(*f, "usr-") {
+			*f = named[*f]
+		}
+	}
+	return nil
+}
+
+// resolveCreatedBy turns each usr- value of a createdBy filter into the stored
+// subject of the person it names; a raw subject stays. A usr- id that names no
+// member stays as written, which no row stores, so it filters to nothing.
+func (s *Service) resolveCreatedBy(ctx context.Context, values []string) ([]string, error) {
+	owners, _ := s.UserIDs.(interface {
+		SubjectForOwnerID(ctx context.Context, ownID string) (string, error)
+	})
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if strings.HasPrefix(v, "usr-") && owners != nil {
+			subject, err := owners.SubjectForOwnerID(ctx, ids.UserStorageID(v))
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+			case err != nil:
+				return nil, err
+			default:
+				v = subject
+			}
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
