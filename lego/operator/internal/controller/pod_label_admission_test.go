@@ -142,7 +142,7 @@ var _ = Describe("Operator pod label admission", func() {
 		got = relabel(nil)
 		Expect(got).NotTo(HaveKey(labelEnvironment))
 		Expect(got).To(HaveKeyWithValue(labelKeyValue, kvName))
-		// w4/m712: a running store gains its private-network region in place.
+		// w4/m712: a running store gains its region in place.
 		inRegion := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: kvName, Namespace: "default",
 			Annotations: map[string]string{appv1alpha1.AnnotationRegion: "oregon"}}}
 		Expect(r.syncKeyValuePodIsolation(ctx, inRegion)).To(Succeed())

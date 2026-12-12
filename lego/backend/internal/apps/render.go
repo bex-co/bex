@@ -416,9 +416,9 @@ func toRenderServiceWithMetadata(a AppView, metadata resourcemeta.Config) render
 		publicID = a.Name // hand-applied/store-less compatibility
 	}
 	svcType := effectiveType(a.Type) // defensive; view() already defaults this
-	// The view's region is the service's own (resourcemeta.ResourceRegion:
-	// the Render region it was created with, else Render's default, w9/105,
-	// w8/m784); a view built without one reads the default too.
+	// The view's region is the service's own (resourcemeta.ResourceRegion,
+	// w9/105); a view built without one reads oregon, as a resource that
+	// records none does (resourcemeta.LegacyRegion).
 	region := resourcemeta.EffectiveRegion(a.Region)
 	dashboardURL := metadata.DashboardURL(resourcemeta.ServiceDashboardRoute(svcType), publicID)
 	if dashboardURL == "" {

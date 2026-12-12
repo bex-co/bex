@@ -241,7 +241,7 @@ type ProjectMetricQuery struct {
 	// Render's empty default (every resource of the project).
 	FilterDocument any
 	// Region is the region the view's Region picker names (w8/427), Render's
-	// REGION filter beside PROJECT; "" reads only a view in one region.
+	// REGION filter beside PROJECT; "" reads every region (w10/m1020).
 	Region     string
 	Metric     string
 	Start, End time.Time
@@ -329,13 +329,12 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
 		return ProjectMetrics{}, err
 	}
-	// One region at a time, as Render's project metrics read REGION beside
-	// PROJECT and its docs say a project's services "must be in the same
-	// region to appear" (w8/427).
-	scoped, err := savedsearch.OneRegion(doc.Scope(savedsearch.TypeMetrics, all), q.Region)
-	if err != nil {
-		return ProjectMetrics{}, err
-	}
+	// Every region the view keeps, or only the one its Region picker names
+	// (w8/427): every resource runs in bex's one data center, so a view whose
+	// resources name several regions is read whole (ADR128, w10/m1020), where
+	// Render's docs say a project's services "must be in the same region to
+	// appear".
+	scoped := savedsearch.InRegion(doc.Scope(savedsearch.TypeMetrics, all), q.Region)
 	if len(scoped) > maxProjectMetricResources {
 		return ProjectMetrics{}, core.NewBadRequestError(ProjectViewTooLargeCode,
 			fmt.Sprintf("%s: this view charts %d resources, and one project metrics query reads at most %d; narrow it with an Environment, Resource or Resource Type filter", core.ErrBadRequest, len(scoped), maxProjectMetricResources),
@@ -460,40 +459,39 @@ func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r save
 }
 
 // authorizeProjectResource is the view check a read of r would make, and
-// answers what r resolves to: its id (a service's own, whichever form of its
-// name r.ID is), and the region it reads back, regional=false for regionless
-// apps (global static sites, image-backed Build Sources).
-func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (savedsearch.Named, error) {
+// answers the id r resolves to (a service's own, whichever form of its name
+// r.ID is).
+func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (string, error) {
 	switch r.Type {
 	case savedsearch.KindPostgres:
 		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(r.ID))
 		if err != nil {
-			return savedsearch.Named{}, err
+			return "", err
 		}
 		_, err = postgresTargetOf(db, r.ID)
-		return savedsearch.Named{ID: r.ID, Region: resourcemeta.ResourceRegion(db), Regional: true}, err
+		return r.ID, err
 	case savedsearch.KindKeyValue:
 		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return savedsearch.Named{}, err
+			return "", err
 		}
-		return savedsearch.Named{ID: r.ID, Region: resourcemeta.ResourceRegion(kv), Regional: true}, core.NotFoundIfDeleting(kv)
+		return r.ID, core.NotFoundIfDeleting(kv)
 	default:
 		app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return savedsearch.Named{}, err
+			return "", err
 		}
-		return savedsearch.NamedApp(app), nil
+		return core.AppPublicID(app), nil
 	}
 }
 
 // namedResources is the resources a read names with no project or
 // environment, as it is to read them (savedsearch.ResolveNamed): each once,
 // by its id, so a service named by its srv- id and by its name is read once
-// and its series are not doubled (w37/m923), and in one region, else Render's
-// `multiple_regions` (w8/428). The window comes first, as each resource's
-// read checks it before naming the resource; then each is authorized as its
-// read authorizes it. A single resource named by its id is read as named; one
+// and its series are not doubled (w37/m923), whatever regions they name
+// (w10/m1020). The window comes first, as each resource's read checks it
+// before naming the resource; then each is authorized as its read authorizes
+// it. A single resource named by its id is read as named; one
 // named by its name is resolved too, so what the answer labels it with is its
 // id. A scope is resolved as it is listed.
 func (s *Service) namedResources(ctx context.Context, resolved savedsearch.ResolvedScope, start, end time.Time) ([]string, error) {
@@ -504,7 +502,7 @@ func (s *Service) namedResources(ctx context.Context, resolved savedsearch.Resol
 		return nil, err
 	}
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
-	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (savedsearch.Named, error) {
+	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
 		r := savedsearch.Resource{ID: id}
 		switch kind, _ := ids.KindOf(id); {
 		case kind == ids.KeyValue:
@@ -526,10 +524,10 @@ func namesAService(resource string) bool {
 // namedDatastoreResources is namedResources for serveDatastoreResources
 // (w9/m800/t004): each named resource resolves its kind via cmp.Or(baseKind,
 // datastoreKindFor(id)), authorizes under that kind, and validates metricFor
-// and unknown kind before comparing regions so bare CR names work and
-// mismatched/invalid kinds or active-connections on services return their own
-// refusal rather than multiple_regions. A service's disk is read once by its
-// id, whichever form of its name each entry is (w37/m923).
+// and unknown kind, so bare CR names work and mismatched/invalid kinds or
+// active-connections on services return their own refusal. A service's disk
+// is read once by its id, whichever form of its name each entry is
+// (w37/m923).
 func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string, start, end time.Time, metricFor func(kind, resource string) (string, error)) ([]string, error) {
 	if resolved.Scoped || len(resolved.IDs) < 2 {
 		return resolved.IDs, nil
@@ -537,22 +535,22 @@ func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsea
 	if err := core.ValidateQueryRange(start, end); err != nil {
 		return nil, err
 	}
-	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (savedsearch.Named, error) {
+	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
 		kind := cmp.Or(baseKind, datastoreKindFor(id))
-		named, err := s.authorizeDatastoreResourceRegion(ctx, kind, id)
+		named, err := s.authorizeDatastoreResourceID(ctx, kind, id)
 		if err != nil {
-			return savedsearch.Named{}, err
+			return "", err
 		}
 		if metricFor != nil {
 			if _, err := metricFor(kind, id); err != nil {
-				return savedsearch.Named{}, err
+				return "", err
 			}
 		}
 		switch kind {
 		case DatastoreDatabase, DatastoreKeyValue, DatastoreService:
 			return named, nil
 		default:
-			return savedsearch.Named{}, fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, kind)
+			return "", fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, kind)
 		}
 	})
 }

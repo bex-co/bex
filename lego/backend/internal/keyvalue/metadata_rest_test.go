@@ -114,7 +114,7 @@ func TestRESTKeyValueMetadataParity_Present(t *testing.T) {
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerPresent(t, step, body, wantOwner)
-		assertStringField(t, step, body, "region", "oregon")
+		assertStringField(t, step, body, "region", "frankfurt")
 		assertNonEmptyString(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
 	}
@@ -172,14 +172,14 @@ func TestRESTKeyValueMetadataParity_Present(t *testing.T) {
 // no owner resolver and no dashboard base URL configured. owner/dashboardUrl
 // must be OMITTED (absent keys), never faked as zero values — while updatedAt
 // still stamps on every mutation, and region, which needs no configuration,
-// reads Render's default, oregon (w8/m784).
+// reads back frankfurt (ADR128, w10/m1020).
 func TestRESTKeyValueMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	svc, _ := newService() // no Workspace, no Owners, no Metadata
 
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerAbsent(t, step, body)
-		assertStringField(t, step, body, "region", "oregon")
+		assertStringField(t, step, body, "region", "frankfurt")
 		assertFieldAbsent(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
 	}

@@ -1398,9 +1398,9 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 		if env := db.Labels[labelNetworkIsolation]; env != "" {
 			inheritedLabels[labelNetworkIsolation] = env
 		}
-		// The private network admits only the database's own region
-		// (w4/m712). CNPG carries it onto the instances and their Jobs (a
-		// replica's join streams from the primary), read replicas copy it
+		// Every pod of the database carries its region, as metadata (w4/m712;
+		// no policy selects it since w10/m1020). CNPG carries it onto the
+		// instances and their Jobs, read replicas copy it
 		// (readReplicaClusterSpec), and the Poolers get it themselves
 		// (upsertPooler).
 		if region := regionOf(db); region != "" {
@@ -1775,11 +1775,11 @@ func (r *DatabaseReconciler) upsertPooler(ctx context.Context, db *appv1alpha1.D
 const cnpgPoolerNameLabel = "cnpg.io/poolerName"
 
 // holdPoolerRegion puts region on the PgBouncer pod template of a new
-// Pooler, or of one whose template carries it already. PgBouncer dials the
-// database's instances and its clients dial it, so it must be in the
-// database's private network (w4/m712). An existing Pooler without it keeps
-// its template, since a template change rolls PgBouncer: relabelPoolerPods
-// gives its running pods the label in place instead.
+// Pooler, or of one whose template carries it already: PgBouncer is one of the
+// database's pods, so it carries the database's region (w4/m712; metadata
+// only since w10/m1020). An existing Pooler without it keeps its template,
+// since a template change rolls PgBouncer: relabelPoolerPods gives its
+// running pods the label in place instead.
 func holdPoolerRegion(spec map[string]any, live *unstructured.Unstructured, region string) {
 	if region == "" {
 		return

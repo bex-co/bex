@@ -794,9 +794,9 @@ services:
 	}
 }
 
-// w36/m837 t001: buildSources[].git.region threads through parse, cross-region
-// link validation, apply, region-immutability checks, and generate_blueprint
-// round-trips.
+// w36/m837 t001, w10/m1020: buildSources[].git.region threads through parse,
+// apply, region-immutability checks, and generate_blueprint round-trips, and
+// a service links a git build source whatever region each names.
 func TestBlueprintBuildSourceGitRegionLifecycle(t *testing.T) {
 	const matchingFrankfurt = `buildSources:
   - name: mono
@@ -879,10 +879,14 @@ services:
 		t.Fatalf("omitting git.region on existing frankfurt carrier = %+v, %v", vOmitted, err)
 	}
 
-	// 3. Mismatched newly declared Git build source vs linked service is
-	//    refused at validate and DeployStack before writing any resource.
-	for name, manifest := range map[string]string{
-		"explicit mismatch (frankfurt vs oregon)": `buildSources:
+	// 3. A newly declared Git build source and a linked service in different
+	//    regions validate and apply: the service links the source, and each
+	//    reads back its own region.
+	for name, tc := range map[string]struct {
+		manifest                string
+		sourceRegion, webRegion string
+	}{
+		"explicit regions (frankfurt source, oregon service)": {sourceRegion: "frankfurt", webRegion: "oregon", manifest: `buildSources:
   - name: fresh-bds
     git:
       repo: https://github.com/acme/mono
@@ -893,8 +897,8 @@ services:
     name: fresh-web
     region: oregon
     buildSource: fresh-bds
-`,
-		"defaulted buildSource (oregon) vs explicit service (frankfurt)": `buildSources:
+`},
+		"defaulted buildSource vs explicit service (ohio)": {sourceRegion: resourcemeta.DefaultRegion, webRegion: "ohio", manifest: `buildSources:
   - name: fresh-bds
     git:
       repo: https://github.com/acme/mono
@@ -902,31 +906,31 @@ services:
 services:
   - type: web
     name: fresh-web
-    region: frankfurt
+    region: ohio
     buildSource: fresh-bds
-`,
+`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			freshSvc, _, freshCtx := newBuildSourceService(t)
 			freshCtx = core.WithWorkspace(freshCtx, "tea-a")
-			v, err := freshSvc.ValidateBlueprint(freshCtx, "tea-a", manifest, "")
+			v, err := freshSvc.ValidateBlueprint(freshCtx, "tea-a", tc.manifest, "")
+			if err != nil || !v.Valid {
+				t.Fatalf("ValidateBlueprint = %+v, %v; want valid", v, err)
+			}
+			res, err := freshSvc.DeployStack(freshCtx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest})
 			if err != nil {
-				t.Fatalf("ValidateBlueprint: %v", err)
+				t.Fatalf("DeployStack: %v", err)
 			}
-			if v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != BuildSourceRegionMismatchCode {
-				t.Fatalf("validate = %+v, want single %s error", v, BuildSourceRegionMismatchCode)
+			carrier := getTenantApp(t, freshSvc.Client, "tea-a", res.BuildSources[0].ID)
+			web := getTenantApp(t, freshSvc.Client, "tea-a", "fresh-web")
+			if web.Spec.BuildSource == nil || web.Spec.BuildSource.Name != carrier.Name {
+				t.Fatalf("fresh-web buildSource = %+v, want %s", web.Spec.BuildSource, carrier.Name)
 			}
-			_, err = freshSvc.DeployStack(freshCtx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
-			var coded *core.CodedError
-			if !errors.As(err, &coded) || coded.Code != BuildSourceRegionMismatchCode {
-				t.Fatalf("DeployStack = %v, want %s", err, BuildSourceRegionMismatchCode)
+			if got := resourcemeta.ResourceRegion(carrier); got != tc.sourceRegion {
+				t.Fatalf("carrier region = %q, want %q", got, tc.sourceRegion)
 			}
-			var apps appv1alpha1.AppList
-			if err := freshSvc.Client.List(freshCtx, &apps); err != nil {
-				t.Fatal(err)
-			}
-			if len(apps.Items) != 0 {
-				t.Fatalf("refused DeployStack created %d Apps, want 0", len(apps.Items))
+			if got := resourcemeta.ResourceRegion(web); got != tc.webRegion {
+				t.Fatalf("fresh-web region = %q, want %q", got, tc.webRegion)
 			}
 		})
 	}
@@ -957,6 +961,37 @@ services:
 	}
 	if strings.Count(imgExport.Manifest, "region:") != 1 {
 		t.Fatalf("expected only services[0].region and no region on image buildSource:\n%s", imgExport.Manifest)
+	}
+
+	// 5. Redeclaring the image source as git records the git.region it names,
+	//    whatever region the image source recorded at its create and the
+	//    linked service names (w10/m1020).
+	const gitOregon = `buildSources:
+  - name: img-src
+    git:
+      repo: https://github.com/acme/mono
+      runtime: docker
+      region: oregon
+services:
+  - type: web
+    name: img-web
+    region: frankfurt
+    buildSource: img-src
+`
+	if v, err := imgSvc.ValidateBlueprint(imgCtx, "tea-a", gitOregon, ""); err != nil || !v.Valid {
+		t.Fatalf("validate image->git in oregon = %+v, %v", v, err)
+	}
+	switched, err := imgSvc.DeployStack(imgCtx, DeployRequest{OwnerID: "tea-a", Manifest: gitOregon})
+	if err != nil {
+		t.Fatalf("DeployStack(image->git in oregon): %v", err)
+	}
+	switchedCarrier := getTenantApp(t, imgSvc.Client, "tea-a", switched.BuildSources[0].ID)
+	if switchedCarrier.Spec.Image != "" || resourcemeta.ResourceRegion(switchedCarrier) != "oregon" {
+		t.Fatalf("switched carrier = image %q in %q, want git in oregon", switchedCarrier.Spec.Image, resourcemeta.ResourceRegion(switchedCarrier))
+	}
+	imgWeb := getTenantApp(t, imgSvc.Client, "tea-a", "img-web")
+	if imgWeb.Spec.BuildSource == nil || imgWeb.Spec.BuildSource.Name != switchedCarrier.Name || resourcemeta.ResourceRegion(imgWeb) != "frankfurt" {
+		t.Fatalf("img-web = %+v in %q, want linked to %s in frankfurt", imgWeb.Spec.BuildSource, resourcemeta.ResourceRegion(imgWeb), switchedCarrier.Name)
 	}
 }
 
@@ -1537,11 +1572,12 @@ func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
 	}
 }
 
-// w36/m837 t007: cross-surface agreement across REST, GraphQL, and MCP for
-// buildSources git.region mismatch refusal and sync:false plan reporting, plus
-// legacy (pre-annotation) renamed build-source carrier resolution.
+// w36/m837 t007, w10/m1020: cross-surface agreement across REST, GraphQL,
+// and MCP that a service links a git build source in another region and on
+// sync:false plan reporting, plus legacy (pre-annotation) renamed
+// build-source carrier resolution.
 func TestBlueprintBuildSourceCrossSurfaceParityAndLegacyRename(t *testing.T) {
-	const mismatchYAML = `buildSources:
+	const crossRegionYAML = `buildSources:
   - name: bds-fr
     git:
       repo: https://github.com/acme/mono
@@ -1587,8 +1623,8 @@ services:
 		}
 		return out
 	}
-	if v := restValidate(mismatchYAML); v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != BuildSourceRegionMismatchCode {
-		t.Fatalf("REST mismatch = %+v, want %s", v, BuildSourceRegionMismatchCode)
+	if v := restValidate(crossRegionYAML); !v.Valid || len(v.Errors) != 0 {
+		t.Fatalf("REST oregon service on a frankfurt source = %+v, want valid", v)
 	}
 	if v := restValidate(syncFalseYAML); !v.Valid || v.Plan == nil || !slices.Contains(v.Plan.SyncFalseVars, "BUILD_SECRET") {
 		t.Fatalf("REST sync:false = %+v, want BUILD_SECRET in syncFalseVars", v)
@@ -1615,8 +1651,8 @@ services:
 		}
 		return res.Data.(map[string]any)["validateBlueprint"].(map[string]any)
 	}
-	if got := gqlValidate(mismatchYAML); got["valid"] != false {
-		t.Fatalf("GraphQL mismatch = %+v, want valid=false", got)
+	if got := gqlValidate(crossRegionYAML); got["valid"] != true {
+		t.Fatalf("GraphQL oregon service on a frankfurt source = %+v, want valid=true", got)
 	}
 	if got := gqlValidate(syncFalseYAML); got["valid"] != true {
 		t.Fatalf("GraphQL sync:false = %+v, want valid=true", got)
@@ -1650,8 +1686,8 @@ services:
 		}
 		return out
 	}
-	if v := mcpValidate(mismatchYAML); v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != BuildSourceRegionMismatchCode {
-		t.Fatalf("MCP mismatch = %+v, want %s", v, BuildSourceRegionMismatchCode)
+	if v := mcpValidate(crossRegionYAML); !v.Valid || len(v.Errors) != 0 {
+		t.Fatalf("MCP oregon service on a frankfurt source = %+v, want valid", v)
 	}
 	if v := mcpValidate(syncFalseYAML); !v.Valid || v.Plan == nil || !slices.Contains(v.Plan.SyncFalseVars, "BUILD_SECRET") {
 		t.Fatalf("MCP sync:false = %+v, want BUILD_SECRET in syncFalseVars", v)

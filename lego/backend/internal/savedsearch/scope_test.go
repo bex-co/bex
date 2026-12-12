@@ -148,9 +148,10 @@ func TestResolveScopeRules(t *testing.T) {
 	}
 }
 
-// TestResolveScopeRegion (w8/426): `region` keeps the resources in that region,
-// the region each reads back, with an unstamped one in oregon; with no region
-// a scope over more than one region is Render's 400 `multiple_regions`.
+// TestResolveScopeRegion (w8/426, w10/m1020): `region` keeps the resources in
+// that region, the region each reads back, with an unstamped one in oregon;
+// with no region a scope over more than one region is read whole, never
+// Render's 400 `multiple_regions`: every resource runs in one data center.
 func TestResolveScopeRegion(t *testing.T) {
 	lister := stubScopeLister{
 		workspace: "tea-1",
@@ -188,22 +189,25 @@ func TestResolveScopeRegion(t *testing.T) {
 	if _, err := resolve(ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-unstamped"}}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("oregon resource with region=frankfurt = %v, want 400", err)
 	}
-	// No region over two regions is multiple_regions, ahead of the cap the
-	// region would have brought the scope under, and names both regions.
-	for _, req := range []ScopeRequest{
-		{Project: "prj-1"},
-		{Environment: "evm-prod"},
-		{Project: "prj-1", Resources: []string{"srv-unstamped", "srv-fra"}},
+	// No region over two regions reads every resource, in order.
+	for _, tc := range []struct {
+		req  ScopeRequest
+		want []string
+	}{
+		{ScopeRequest{Project: "prj-1"}, []string{"srv-unstamped", "srv-fra", "dpg-fra", "red-ore"}},
+		{ScopeRequest{Environment: "evm-prod"}, []string{"srv-unstamped", "srv-fra", "dpg-fra"}},
+		{ScopeRequest{Project: "prj-1", Resources: []string{"srv-unstamped", "srv-fra"}}, []string{"srv-unstamped", "srv-fra"}},
 	} {
-		_, err := resolve(req)
-		var coded *core.CodedError
-		if !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !errors.Is(err, core.ErrBadRequest) {
-			t.Errorf("%+v = %v, want 400 %s", req, err, MultipleRegionsCode)
-			continue
+		got, err := ResolveScope(context.Background(), lister, tc.req, ScopePolicy{MaxResources: 50})
+		if err != nil || !slices.Equal(got.IDs, tc.want) {
+			t.Errorf("%+v = %v, %v; want %v", tc.req, got.IDs, err, tc.want)
 		}
-		if regions, _ := coded.Params["regions"].([]string); !slices.Equal(regions, []string{"frankfurt", "oregon"}) {
-			t.Errorf("%+v regions = %v, want [frankfurt oregon]", req, coded.Params["regions"])
-		}
+	}
+	// No region counts every region against the cap.
+	_, err := resolve(ScopeRequest{Project: "prj-1"})
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != TooManyResourcesCode || coded.Params["resources"] != 4 {
+		t.Errorf("4 resources in two regions over a cap of 2 = %v, want %s over 4", err, TooManyResourcesCode)
 	}
 	// A region still counts against the cap once it narrows.
 	many := stubScopeLister{workspace: "tea-1", resources: []Resource{
@@ -212,8 +216,7 @@ func TestResolveScopeRegion(t *testing.T) {
 		{ID: "srv-3", Type: "web_service", Region: "frankfurt"},
 		{ID: "srv-4", Type: "web_service"},
 	}}
-	_, err := ResolveScope(context.Background(), many, ScopeRequest{Project: "prj-1", Region: "frankfurt"}, policy)
-	var coded *core.CodedError
+	_, err = ResolveScope(context.Background(), many, ScopeRequest{Project: "prj-1", Region: "frankfurt"}, policy)
 	if !errors.As(err, &coded) || coded.Code != TooManyResourcesCode {
 		t.Errorf("3 frankfurt resources over a cap of 2 = %v, want %s", err, TooManyResourcesCode)
 	}
@@ -267,10 +270,10 @@ func TestRegionsOrdersRendersRegionPicker(t *testing.T) {
 	}
 }
 
-// TestOneRegion (w8/427): a project view reads a named region's resources in
-// order, all of them while they are in one region, and refuses a read over
-// two regions with Render's multiple_regions naming both.
-func TestOneRegion(t *testing.T) {
+// TestInRegion (w8/427, w10/m1020): a project view reads a named region's
+// resources in order, and all of them when it names none, whatever regions
+// they are in.
+func TestInRegion(t *testing.T) {
 	resources := []Resource{
 		{ID: "srv-unstamped", Type: "web_service"},
 		{ID: "srv-fra", Type: "web_service", Region: "frankfurt"},
@@ -291,44 +294,38 @@ func TestOneRegion(t *testing.T) {
 		{resources, "oregon", []string{"srv-unstamped", "dpg-ore"}},
 		{resources, "frankfurt", []string{"srv-fra"}},
 		{resources, "virginia", []string{}},
+		{resources, "", []string{"srv-unstamped", "srv-fra", "dpg-ore"}},
 		{resources[:1], "", []string{"srv-unstamped"}},
 		{resources[1:2], "", []string{"srv-fra"}},
 		{nil, "", []string{}},
 	} {
-		got, err := OneRegion(tc.resources, tc.region)
-		if err != nil || !slices.Equal(ids(got), tc.want) {
-			t.Errorf("OneRegion(%v, %q) = %v, %v; want %v", ids(tc.resources), tc.region, ids(got), err, tc.want)
+		if got := InRegion(tc.resources, tc.region); !slices.Equal(ids(got), tc.want) {
+			t.Errorf("InRegion(%v, %q) = %v; want %v", ids(tc.resources), tc.region, ids(got), tc.want)
 		}
 	}
 	if len(resources) != 3 || resources[1].ID != "srv-fra" {
-		t.Fatalf("OneRegion changed its input: %v", resources)
-	}
-	var coded *core.CodedError
-	if _, err := OneRegion(resources, ""); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
-		t.Errorf("OneRegion over two regions = %v, want %s naming frankfurt and oregon", err, MultipleRegionsCode)
+		t.Fatalf("InRegion changed its input: %v", resources)
 	}
 }
 
-// TestResolveNamed (w8/428, w37/m923): resources named with no project are
-// read in one region, each once by the id it resolves to. Each is authorized
-// before its region counts: the first refusal in the list's order is the
-// answer, never a 400 naming a region.
+// TestResolveNamed (w8/428, w37/m923, w10/m1020): resources named with no
+// project are read each once by the id it resolves to, whatever regions they
+// are in. Each is authorized: the first refusal in the list's order is the
+// answer.
 func TestResolveNamed(t *testing.T) {
-	regions := map[string]string{"srv-unstamped": "", "srv-ore": "oregon", "srv-fra": "frankfurt", "dpg-fra": "frankfurt"}
 	// A service's name resolves to its id, as AuthorizeApp resolves it.
 	aliases := map[string]string{"web-fra": "srv-fra", "web-ore": "srv-ore"}
 	refused := map[string]error{"srv-hidden": core.NotFound("service"), "srv-forbidden": core.ErrForbidden}
 	var mu sync.Mutex
 	var read []string
-	resolve := func(_ context.Context, name string) (Named, error) {
+	resolve := func(_ context.Context, name string) (string, error) {
 		mu.Lock()
 		read = append(read, name)
 		mu.Unlock()
 		if err := refused[name]; err != nil {
-			return Named{}, err
+			return "", err
 		}
-		id := cmp.Or(aliases[name], name)
-		return Named{ID: id, Region: regions[id], Regional: true}, nil
+		return cmp.Or(aliases[name], name), nil
 	}
 	resolveNamed := func(names ...string) ([]string, error) {
 		read = nil
@@ -345,6 +342,10 @@ func TestResolveNamed(t *testing.T) {
 		{[]string{"srv-fra", "web-fra"}, []string{"srv-fra"}},
 		{[]string{"web-fra", "dpg-fra", "srv-fra"}, []string{"srv-fra", "dpg-fra"}},
 		{[]string{"web-ore"}, []string{"srv-ore"}},
+		// An unstamped (oregon) resource and a frankfurt one, and a
+		// frankfurt id beside an oregon name, read together.
+		{[]string{"srv-unstamped", "dpg-fra"}, []string{"srv-unstamped", "dpg-fra"}},
+		{[]string{"srv-fra", "web-ore", "srv-ore"}, []string{"srv-fra", "srv-ore"}},
 	} {
 		got, err := resolveNamed(tc.names...)
 		if err != nil || !slices.Equal(got, tc.want) {
@@ -353,17 +354,6 @@ func TestResolveNamed(t *testing.T) {
 		if len(read) != len(tc.names) {
 			t.Errorf("ResolveNamed(%v) authorized %v, want every name", tc.names, read)
 		}
-	}
-
-	_, err := resolveNamed("srv-unstamped", "dpg-fra")
-	var coded *core.CodedError
-	if !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !errors.Is(err, core.ErrBadRequest) ||
-		!slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
-		t.Errorf("an unstamped and a frankfurt resource = %v, want 400 %s naming frankfurt and oregon", err, MultipleRegionsCode)
-	}
-	// The name of an oregon service beside a frankfurt one is in two regions.
-	if _, err := resolveNamed("srv-fra", "web-ore"); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
-		t.Errorf("a frankfurt id and an oregon name = %v, want %s", err, MultipleRegionsCode)
 	}
 
 	for _, tc := range []struct {
@@ -378,13 +368,6 @@ func TestResolveNamed(t *testing.T) {
 		if _, err := resolveNamed(tc.ids...); !errors.Is(err, tc.want) {
 			t.Errorf("%v = %v, want the first refusal %v", tc.ids, err, tc.want)
 		}
-	}
-
-	if err := SameRegion([]string{"oregon", ""}); err != nil {
-		t.Errorf("SameRegion(oregon, unstamped) = %v", err)
-	}
-	if err := SameRegion([]string{"ohio", "frankfurt"}); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
-		t.Errorf("SameRegion(ohio, frankfurt) = %v, want %s", err, MultipleRegionsCode)
 	}
 }
 
@@ -402,10 +385,10 @@ func TestScopeRequestTrimmed(t *testing.T) {
 }
 
 // TestRegionlessStaticSiteScopeAndRegions pins w9/m800/t003 (w31/494, w31/501):
-// unstamped global static sites never trigger multiple_regions or synthesize an
-// oregon region in Regions(), stay in scope when narrowing a project by region,
-// and ResolveNamed ignores regional=false entries while preserving
-// authorization error ordering and genuine multi-region refusals.
+// unstamped global static sites never synthesize an oregon region in
+// Regions() and stay in scope when narrowing a project by region; a scope or
+// named list holding them beside services in two regions is read whole
+// (w10/m1020), and ResolveNamed keeps authorization error ordering.
 func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
 	lister := stubScopeLister{
 		workspace: "tea-global",
@@ -437,7 +420,7 @@ func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
 		t.Errorf("Regions(static_site + frankfurt) = %v, want [frankfurt]", got)
 	}
 
-	// Static site + two regional services still fails multiple_regions naming only those two regions.
+	// Static site + two regional services reads all three.
 	multi := stubScopeLister{
 		workspace: "tea-global",
 		resources: []Resource{
@@ -446,32 +429,23 @@ func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
 			{ID: "srv-fra", Type: "web_service", Region: "frankfurt"},
 		},
 	}
-	var coded *core.CodedError
-	if _, err := ResolveScope(context.Background(), multi, ScopeRequest{Project: "prj-1"}, ScopePolicy{MaxResources: 50}); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
-		t.Errorf("ResolveScope(static_site + oregon + frankfurt) = %v, want %s(frankfurt, oregon)", err, MultipleRegionsCode)
+	if res, err := ResolveScope(context.Background(), multi, ScopeRequest{Project: "prj-1"}, ScopePolicy{MaxResources: 50}); err != nil || !slices.Equal(res.IDs, []string{"srv-site", "srv-ore", "srv-fra"}) {
+		t.Errorf("ResolveScope(static_site + oregon + frankfurt) = %v, %v; want all three", res.IDs, err)
 	}
 
-	// ResolveNamed: regionless + frankfurt succeeds; regionless + oregon + frankfurt fails; authz error wins.
-	lookup := func(_ context.Context, id string) (Named, error) {
+	// ResolveNamed: regionless + frankfurt and regionless + oregon + frankfurt read; authz error wins.
+	lookup := func(_ context.Context, id string) (string, error) {
 		switch id {
-		case "srv-site", "bds-img":
-			return Named{ID: id}, nil
-		case "srv-fra":
-			return Named{ID: id, Region: "frankfurt", Regional: true}, nil
-		case "srv-ore":
-			return Named{ID: id, Region: "oregon", Regional: true}, nil
+		case "srv-site", "bds-img", "srv-fra", "srv-ore":
+			return id, nil
 		default:
-			return Named{}, core.ErrForbidden
+			return "", core.ErrForbidden
 		}
 	}
-	if _, err := ResolveNamed(context.Background(), []string{"srv-site", "srv-fra"}, lookup); err != nil {
-		t.Errorf("ResolveNamed(site, fra) = %v, want nil", err)
-	}
-	if _, err := ResolveNamed(context.Background(), []string{"bds-img", "srv-fra"}, lookup); err != nil {
-		t.Errorf("ResolveNamed(bds-img, fra) = %v, want nil", err)
-	}
-	if _, err := ResolveNamed(context.Background(), []string{"srv-site", "srv-ore", "srv-fra"}, lookup); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
-		t.Errorf("ResolveNamed(site, ore, fra) = %v, want %s", err, MultipleRegionsCode)
+	for _, names := range [][]string{{"srv-site", "srv-fra"}, {"bds-img", "srv-fra"}, {"srv-site", "srv-ore", "srv-fra"}} {
+		if got, err := ResolveNamed(context.Background(), names, lookup); err != nil || !slices.Equal(got, names) {
+			t.Errorf("ResolveNamed(%v) = %v, %v; want every one", names, got, err)
+		}
 	}
 	if _, err := ResolveNamed(context.Background(), []string{"srv-site", "srv-forbidden"}, lookup); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("ResolveNamed(site, forbidden) = %v, want ErrForbidden", err)

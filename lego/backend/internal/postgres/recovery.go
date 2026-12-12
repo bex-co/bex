@@ -641,8 +641,9 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	}
 	newDB.Spec.WorkspaceIPAllowList = workspaceLayer
 	// It reads back its source's region, as it lives in the same placement
-	// (w9/105).
-	resourcemeta.StampRegion(newDB, src.Annotations[resourcemeta.AnnotRegion])
+	// (w9/105): the one the source reads back, so a source that records none
+	// passes on oregon, not the default for a new create (w10/m1020).
+	resourcemeta.StampRegion(newDB, resourcemeta.ResourceRegion(src))
 	// The shared create invariants, before the billing gate as on create, so a
 	// plan too small for the source's data is refused here instead of failing
 	// mid-restore (w4/360). An inherited plan since retired from the catalog

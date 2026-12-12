@@ -34,6 +34,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -129,6 +130,9 @@ type BuildSourceView struct {
 	UpdatedAt    string                   `json:"updatedAt"`
 	ServiceLinks []BuildSourceServiceLink `json:"serviceLinks"`
 	LatestBuild  *BuildSourceLatestBuild  `json:"-"`
+	// DataCenter is where the carrier builds, served on GraphQL only
+	// (resourcemeta.ResourceDataCenter, ADR128).
+	DataCenter datacenters.DataCenter `json:"-"`
 }
 
 // CreateBuildSourceRequest is Render's create-build-source body.
@@ -203,23 +207,6 @@ const BuildSourceNameTakenCode = "BUILD_SOURCE_NAME_TAKEN"
 // BuildSourcePartiallyLinkedCode reports a create that wrote its build source
 // and linked some of its serviceIds before a later link failed.
 const BuildSourcePartiallyLinkedCode = "BUILD_SOURCE_PARTIALLY_LINKED"
-
-// BuildSourceRegionMismatchCode is Render's errorCode when a service create or
-// update links a git-backed build source in a different Render region than the
-// service (POST /v1/services, PATCH /v1/services/{id}).
-const BuildSourceRegionMismatchCode = "build_source_region_mismatch"
-
-// checkBuildSourceRegion refuses linking a service in serviceRegion to a
-// git-backed build source in sourceRegion when their effective Render regions
-// differ. Image-backed build sources are region-independent.
-func checkBuildSourceRegion(gitBacked bool, sourceRegion, serviceRegion, buildSourceRef string) error {
-	if !gitBacked || sourceRegion == "" || serviceRegion == "" || sourceRegion == serviceRegion {
-		return nil
-	}
-	return core.NewBadRequestError(BuildSourceRegionMismatchCode,
-		fmt.Sprintf("build source %s is in region %q, which differs from the service's region %q", buildSourceRef, sourceRegion, serviceRegion),
-		map[string]any{"buildSourceRegion": sourceRegion, "serviceRegion": serviceRegion})
-}
 
 func errBuildSourceNameTaken(name string) error {
 	return core.NewConflictError(BuildSourceNameTakenCode,
@@ -333,13 +320,8 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if err := resourcemeta.CheckRequestedRegion(create.Region); err != nil {
 		return BuildSourceView{}, err
 	}
-	if req.Git != nil {
-		// Record the effective build region on every git build source so a
-		// later git->image->git switch still knows the prior build region.
-		create.Region = resourcemeta.EffectiveRegion(create.Region)
-	}
 	native := req.Git != nil && blueprintNativeRuntime(req.Git.Runtime)
-	links, err := s.checkBuildSourceCreateLinks(ctx, targetTenantID, req.ServiceIDs, native, req.Git != nil, resourcemeta.EffectiveRegion(create.Region))
+	links, err := s.checkBuildSourceCreateLinks(ctx, targetTenantID, req.ServiceIDs, native)
 	if err != nil {
 		return BuildSourceView{}, err
 	}
@@ -402,10 +384,12 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 }
 
 // checkBuildSourceCreateLinks checks each service a create links before the
-// carrier exists, so a refused link writes nothing: linkableService's checks,
-// Render's git-source region match, plus Render's start-command rule for a
-// source that is native or not.
-func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantID string, serviceIDs []string, native, gitBacked bool, sourceRegion string) ([]string, error) {
+// carrier exists, so a refused link writes nothing: linkableService's checks
+// plus Render's start-command rule for a source that is native or not. A
+// service links whatever region it and the source name: builds and services
+// run in one data center, so a region partitions nothing (ADR128, w10/m1020),
+// where Render answers 400 build_source_region_mismatch.
+func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantID string, serviceIDs []string, native bool) ([]string, error) {
 	if len(serviceIDs) > MaxBuildSourceLinkedServices {
 		return nil, errBuildSourceLinkedServicesLimit()
 	}
@@ -421,9 +405,6 @@ func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantI
 		}
 		if targetTenantID != "" && a.Labels[core.LabelTenant] != targetTenantID {
 			return nil, fmt.Errorf("%w: serviceIds[%d] does not name a service in this workspace", core.ErrBadRequest, i)
-		}
-		if err := checkBuildSourceRegion(gitBacked, sourceRegion, resourcemeta.ResourceRegion(a), "being created"); err != nil {
-			return nil, fmt.Errorf("service %s: %w", id, err)
 		}
 		existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
 		if _, err := buildSourceLinkCommand(native, nil, false, existing, "being created"); err != nil {
@@ -783,7 +764,7 @@ func (s *Service) buildSourceViewBase(ctx context.Context, a *appv1alpha1.App) (
 	out := BuildSourceView{
 		ID: v.ID, Name: buildSourceName(a), OwnerID: v.OwnerID,
 		CreatedAt: v.CreatedAt, UpdatedAt: cmp.Or(v.UpdatedAt, v.CreatedAt),
-		ServiceLinks: []BuildSourceServiceLink{},
+		ServiceLinks: []BuildSourceServiceLink{}, DataCenter: v.DataCenter,
 	}
 	if a.Spec.Image != "" {
 		out.Image = &BuildSourceImage{OwnerID: v.OwnerID, ImageURL: a.Spec.Image, RegistryCredentialID: v.RegistryCredentialID}
@@ -925,9 +906,8 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	if targetRegion != "" {
 		resourcemeta.StampRegion(probe, targetRegion)
 	}
-	switchingToGit := a.Spec.Image != "" && req.Git != nil
-	if switchingToGit || buildSourceNative(probe.Spec) != buildSourceNative(a.Spec) {
-		if err := s.checkBuildSourceUpdateLinks(ctx, a, probe, tenantID, id, switchingToGit, targetRegion); err != nil {
+	if buildSourceNative(probe.Spec) != buildSourceNative(a.Spec) {
+		if err := s.checkBuildSourceUpdateLinks(ctx, a, probe, tenantID, id); err != nil {
 			return BuildSourceView{}, err
 		}
 	}
@@ -991,9 +971,10 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 }
 
 // checkBuildSourceUpdateLinks verifies every service currently linked to build
-// source a remains compatible after an image→git switch (region match) or a
-// native↔Docker/image runtime transition (start/docker command rule).
-func (s *Service) checkBuildSourceUpdateLinks(ctx context.Context, a, probe *appv1alpha1.App, tenantID, id string, switchingToGit bool, targetRegion string) error {
+// source a remains compatible after a native↔Docker/image runtime transition
+// (start/docker command rule). An image→git switch keeps every link whatever
+// region the source and each service name (ADR128, w10/m1020).
+func (s *Service) checkBuildSourceUpdateLinks(ctx context.Context, a, probe *appv1alpha1.App, tenantID, id string) error {
 	tenantID = s.resolveCarrierTenant(ctx, tenantID)
 	var list appv1alpha1.AppList
 	if err := s.ListByTenant(ctx, &list, tenantID); err != nil {
@@ -1004,11 +985,6 @@ func (s *Service) checkBuildSourceUpdateLinks(ctx context.Context, a, probe *app
 	for _, svc := range core.ServiceApps(list.Items) {
 		if !svc.DeletionTimestamp.IsZero() || svc.Spec.BuildSource == nil || svc.Spec.BuildSource.Name != a.Name {
 			continue
-		}
-		if switchingToGit {
-			if err := checkBuildSourceRegion(true, targetRegion, resourcemeta.ResourceRegion(&svc), id); err != nil {
-				return fmt.Errorf("service %s: %w", core.AppPublicID(&svc), err)
-			}
 		}
 		if nextNative != prevNative {
 			cmd := strings.TrimSpace(linkStartCommand(svc.Spec.Type, svc.Spec.StartCommand, svc.Spec.Command))
@@ -1112,8 +1088,13 @@ func equalBuildSettings(a, b appv1alpha1.AppSpec) bool {
 
 // buildSourcePatch splits a patch into its source change (repo/image/branch/
 // credential, switching backing when git or image is supplied), its build
-// settings, and any region to stamp on image↔git transitions, refusing what
-// Render refuses.
+// settings, and any region to stamp on an image→git switch, refusing what
+// Render refuses, but for one rule: Render's git.region "must match the prior
+// build region when switching back to build", since its build cluster is
+// pinned to a region. bex builds in one data center, and every carrier
+// records a region from its create (resourcemeta.StampRegion), so a prior
+// build region cannot be told from an image source's own; a switch to git
+// records whichever Render region it names (ADR128, w10/m1020).
 func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourcePatch, buildSettings, string, error) {
 	var patch sourcePatch
 	var build buildSettings
@@ -1125,7 +1106,6 @@ func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourceP
 		return &v
 	}
 	imageBacked := a.Spec.Image != ""
-	priorBuildRegion := a.GetAnnotations()[resourcemeta.AnnotRegion]
 	if g := req.Git; g != nil {
 		if g.Runtime != nil && !slices.Contains(buildSourceRuntimes, *g.Runtime) {
 			return patch, build, "", fmt.Errorf("%w: git.runtime must be one of %s", core.ErrBadRequest, strings.Join(buildSourceRuntimes, "|"))
@@ -1141,9 +1121,6 @@ func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourceP
 			if err := resourcemeta.CheckRequestedRegion(region); err != nil {
 				return patch, build, "", err
 			}
-			if priorBuildRegion != "" && region != priorBuildRegion {
-				return patch, build, "", fmt.Errorf("%w: git.region must match the prior build region %q when switching back to git", core.ErrBadRequest, priorBuildRegion)
-			}
 			targetRegion = region
 		}
 		if imageBacked {
@@ -1151,7 +1128,7 @@ func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourceP
 				return patch, build, "", fmt.Errorf("%w: git.repoUrl is required to switch an image build source to git", core.ErrBadRequest)
 			}
 			if targetRegion == "" {
-				targetRegion = cmp.Or(priorBuildRegion, resourcemeta.DefaultRegion)
+				targetRegion = resourcemeta.ResourceRegion(a)
 			}
 		}
 		patch.Repo, patch.Branch, patch.RegistryCredentialID = g.RepoURL, g.Branch, g.RegistryCredentialID
@@ -1164,11 +1141,6 @@ func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourceP
 		}
 		if strings.TrimSpace(img.ImageURL) == "" && !imageBacked {
 			return patch, build, "", fmt.Errorf("%w: image.imageUrl is required to switch a git build source to an image", core.ErrBadRequest)
-		}
-		if !imageBacked && priorBuildRegion == "" {
-			// Preserve the prior build region on legacy git carriers so a
-			// later switch back to git still enforces the same build region.
-			targetRegion = resourcemeta.ResourceRegion(a)
 		}
 		patch.Image, patch.RegistryCredentialID = opt(img.ImageURL), img.RegistryCredentialID
 	}
@@ -1415,7 +1387,7 @@ func (s *Service) checkBuildSourceLinks(ctx context.Context, carrier *appv1alpha
 	return linked, nil
 }
 
-func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType, serviceRegion string, start *string, docker bool, existing string) (*appv1alpha1.BuildSourceLink, string, *appv1alpha1.App, error) {
+func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType string, start *string, docker bool, existing string) (*appv1alpha1.BuildSourceLink, string, *appv1alpha1.App, error) {
 	if err := linkableType(svcType); err != nil {
 		return nil, "", nil, err
 	}
@@ -1437,9 +1409,6 @@ func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType, se
 	}
 	if tenantID != "" && carrier.Labels[core.LabelTenant] != tenantID {
 		return nil, "", nil, fmt.Errorf("%w: buildSourceId names no build source in this workspace", core.ErrBadRequest)
-	}
-	if err := checkBuildSourceRegion(carrier.Spec.Image == "", resourcemeta.ResourceRegion(carrier), serviceRegion, id); err != nil {
-		return nil, "", nil, err
 	}
 	command, err := buildSourceLinkCommand(buildSourceNative(carrier.Spec), start, docker, existing, id)
 	if err != nil {
@@ -1612,7 +1581,7 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	}
 	cron := a.Spec.Type == appv1alpha1.TypeCronJob
 	existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
-	link, start, carrier, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, resourcemeta.ResourceRegion(a), startCommand, false, existing)
+	link, start, carrier, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, startCommand, false, existing)
 	if err != nil {
 		return AppView{}, err
 	}

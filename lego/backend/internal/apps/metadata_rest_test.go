@@ -125,8 +125,8 @@ func TestRESTServiceMetadataParity_Present(t *testing.T) {
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerPresent(t, step, body, wantOwner)
-		if region, ok := serviceDetailsRegion(body); !ok || region != "oregon" {
-			t.Fatalf("%s: serviceDetails.region = %q (present=%v), want oregon (body=%#v)", step, region, ok, body)
+		if region, ok := serviceDetailsRegion(body); !ok || region != "frankfurt" {
+			t.Fatalf("%s: serviceDetails.region = %q (present=%v), want frankfurt (body=%#v)", step, region, ok, body)
 		}
 		assertNonEmptyString(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
@@ -204,7 +204,7 @@ func TestRESTServiceMetadataParity_Present(t *testing.T) {
 // no owner resolver and no dashboard base URL configured. owner/dashboardUrl
 // must be OMITTED (absent keys), never faked as zero values — while updatedAt
 // still stamps on every mutation, and serviceDetails.region, which needs no
-// configuration, reads Render's default, oregon (w8/m784).
+// configuration, reads back frankfurt (ADR128, w10/m1020).
 func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	svc := danaService() // Owners/Metadata left zero-valued
 	mux := http.NewServeMux()
@@ -213,8 +213,8 @@ func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerAbsent(t, step, body)
-		if region, ok := serviceDetailsRegion(body); !ok || region != "oregon" {
-			t.Fatalf("%s: serviceDetails.region = %q (present=%v), want oregon", step, region, ok)
+		if region, ok := serviceDetailsRegion(body); !ok || region != "frankfurt" {
+			t.Fatalf("%s: serviceDetails.region = %q (present=%v), want frankfurt", step, region, ok)
 		}
 		assertFieldAbsent(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
@@ -287,7 +287,7 @@ func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 
 // TestGraphQLServiceListMetadata exposes the same region and update-time
 // facts the REST Service shape carries. A service created without a region
-// reads Render's default, oregon, whatever BEX_REGION places it in (w8/m784);
+// reads back frankfurt, whatever BEX_REGION places it in (ADR128, w10/m1020);
 // updatedAt and runtime remain independent server facts rather than dashboard
 // derivations.
 func TestGraphQLServiceListMetadata(t *testing.T) {
@@ -296,7 +296,7 @@ func TestGraphQLServiceListMetadata(t *testing.T) {
 		region     string
 		wantRegion any
 	}{
-		{name: "no region", wantRegion: "oregon"},
+		{name: "no region", wantRegion: "frankfurt"},
 		{name: "frankfurt", region: `,"region":"frankfurt"`, wantRegion: "frankfurt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,7 +338,8 @@ func TestGraphQLServiceListMetadata(t *testing.T) {
 }
 
 // A view whose region is not one of Render's (built without one, or carrying
-// a placement such as fsn1) reads Render's default, never the placement.
+// a placement such as fsn1) reads oregon, what a resource that records no
+// region reads back (resourcemeta.LegacyRegion), never the placement.
 func TestRenderServiceViewReadsARenderRegion(t *testing.T) {
 	for _, tc := range []struct{ region, want string }{
 		{"", "oregon"}, {"fsn1", "oregon"}, {"ohio", "ohio"}, {"frankfurt", "frankfurt"},

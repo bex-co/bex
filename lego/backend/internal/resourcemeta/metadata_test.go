@@ -19,7 +19,6 @@ package resourcemeta
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -203,14 +202,16 @@ func TestCheckRequestedRegionSpeaksOnlyRendersVocabulary(t *testing.T) {
 	}
 }
 
-// TestResourceRegionReadsBackTheCreatedRegion pins w9/105: a resource reads
-// back the Render region it was created with, as on Render, and one created
-// without a region reads back Render's default, oregon (w8/m784; it read
-// BEX_REGION's alias, frankfurt on production, under D7 of w8/218), whatever
-// the platform places it in. A value outside Render's enum is never stamped.
+// TestResourceRegionReadsBackTheCreatedRegion pins w9/105 and w10/m1020: a
+// resource reads back the Render region it was created with, as on Render, and
+// one whose create named none (or a value outside Render's enum, which the
+// create refuses before it stamps) is recorded and reads back frankfurt, the
+// alias of the one data center bex runs in (ADR128), whatever the platform
+// places it in. Every create records the data center its region maps to,
+// fsn1.
 func TestResourceRegionReadsBackTheCreatedRegion(t *testing.T) {
-	if DefaultRegion != "oregon" {
-		t.Fatalf("DefaultRegion = %q, want Render's default oregon", DefaultRegion)
+	if DefaultRegion != "frankfurt" {
+		t.Fatalf("DefaultRegion = %q, want frankfurt (ADR128)", DefaultRegion)
 	}
 	for _, tc := range []struct {
 		requested, want string
@@ -220,26 +221,62 @@ func TestResourceRegionReadsBackTheCreatedRegion(t *testing.T) {
 		{"frankfurt", "frankfurt"},
 		{"singapore", "singapore"},
 		{"virginia", "virginia"},
-		{"", "oregon"},
-		{"fsn1", "oregon"},
-		{"Vietnam", "oregon"},
-		{"local-capd", "oregon"},
+		{"", "frankfurt"},
+		{"fsn1", "frankfurt"},
+		{"Vietnam", "frankfurt"},
+		{"local-capd", "frankfurt"},
 	} {
 		obj := &metav1.ObjectMeta{}
 		StampRegion(obj, tc.requested)
 		if got := ResourceRegion(obj); got != tc.want {
 			t.Errorf("created with %q: region = %q, want %q", tc.requested, got, tc.want)
 		}
-		if got := EffectiveRegion(tc.requested); got != tc.want {
-			t.Errorf("effective(%q) = %q, want %q", tc.requested, got, tc.want)
+		if got := CreateRegion(tc.requested); got != tc.want {
+			t.Errorf("CreateRegion(%q) = %q, want %q", tc.requested, got, tc.want)
 		}
-		if _, stamped := obj.Annotations[AnnotRegion]; stamped != slices.Contains(RenderRegions, tc.requested) {
-			t.Errorf("created with %q: stamped = %v", tc.requested, stamped)
+		if got := obj.Annotations[AnnotRegion]; got != tc.want {
+			t.Errorf("created with %q: recorded region = %q, want %q", tc.requested, got, tc.want)
+		}
+		if got := obj.Annotations[AnnotDataCenter]; got != "fsn1" {
+			t.Errorf("created with %q: recorded data center = %q, want fsn1", tc.requested, got)
+		}
+		if got := ResourceDataCenter(obj); got.ID != "fsn1" || got.Name != "Falkenstein, Germany" {
+			t.Errorf("created with %q: data center = %+v, want fsn1, Falkenstein, Germany", tc.requested, got)
 		}
 	}
-	// A hand-edited annotation outside Render's enum is never echoed.
-	obj := &metav1.ObjectMeta{Annotations: map[string]string{AnnotRegion: "mars"}}
-	if got := ResourceRegion(obj); got != "oregon" {
-		t.Errorf("annotation mars: region = %q, want oregon", got)
+}
+
+// TestALegacyResourceReadsBackOregon pins what w10/m1020 keeps: a resource
+// that records no region (created without one before the default moved)
+// reads back oregon, as it did, and is in fsn1; a hand-edited annotation
+// outside Render's enum is never echoed.
+func TestALegacyResourceReadsBackOregon(t *testing.T) {
+	for _, annotations := range []map[string]string{nil, {AnnotRegion: ""}, {AnnotRegion: "mars"}, {AnnotRegion: "fsn1"}} {
+		obj := &metav1.ObjectMeta{Annotations: annotations}
+		if got := ResourceRegion(obj); got != "oregon" {
+			t.Errorf("annotations %v: region = %q, want oregon", annotations, got)
+		}
+		if got := ResourceDataCenter(obj); got.ID != "fsn1" {
+			t.Errorf("annotations %v: data center = %q, want fsn1", annotations, got.ID)
+		}
+	}
+	if got := EffectiveRegion(""); got != LegacyRegion || LegacyRegion != "oregon" {
+		t.Errorf("EffectiveRegion(\"\") = %q, LegacyRegion = %q, want oregon", got, LegacyRegion)
+	}
+}
+
+// TestStampRegionKeepsARecordedDataCenter: the data center never changes
+// after creation, so a later stamp (a build source's git build region) keeps
+// the one recorded, and replaces only one the catalog does not hold.
+func TestStampRegionKeepsARecordedDataCenter(t *testing.T) {
+	obj := &metav1.ObjectMeta{Annotations: map[string]string{AnnotDataCenter: "fsn1", AnnotRegion: "oregon"}}
+	StampRegion(obj, "virginia")
+	if obj.Annotations[AnnotRegion] != "virginia" || obj.Annotations[AnnotDataCenter] != "fsn1" {
+		t.Fatalf("annotations = %v, want region virginia and data center fsn1", obj.Annotations)
+	}
+	obj = &metav1.ObjectMeta{Annotations: map[string]string{AnnotDataCenter: "nowhere"}}
+	StampRegion(obj, "")
+	if obj.Annotations[AnnotDataCenter] != "fsn1" {
+		t.Fatalf("an unknown recorded data center = %q after a stamp, want fsn1", obj.Annotations[AnnotDataCenter])
 	}
 }

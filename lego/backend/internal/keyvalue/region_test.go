@@ -26,6 +26,9 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestCreateKeyValueRegionPolicyAcrossSurfaces pins w8/152's one region
@@ -35,7 +38,9 @@ import (
 // GraphQL and MCP alike (w8/415). The create's answer and every later read
 // report the Render region it was created with, as Render's do (w9/105:
 // Render's Terraform provider aborts an apply that reads back another
-// region), and Render's default, oregon, when it named none (w8/m784).
+// region), and frankfurt when it named none (ADR128, w10/m1020; it was
+// Render's default, oregon, under w8/m784). Every create records the data
+// center its region maps to, fsn1.
 func TestCreateKeyValueRegionPolicyAcrossSurfaces(t *testing.T) {
 	type outcome struct{ id, region, err string }
 	surfaces := map[string]func(t *testing.T, svc *Service, name, region string) outcome{
@@ -110,7 +115,7 @@ func TestCreateKeyValueRegionPolicyAcrossSurfaces(t *testing.T) {
 				{"oregon", true, "oregon"},
 				{"frankfurt", true, "frankfurt"},
 				{"singapore", true, "singapore"},
-				{"", true, "oregon"},
+				{"", true, "frankfurt"},
 				{"fsn1", false, ""},
 				{"Vietnam", false, ""},
 			} {
@@ -139,6 +144,16 @@ func TestCreateKeyValueRegionPolicyAcrossSurfaces(t *testing.T) {
 				v, err := svc.GetKeyValue(context.Background(), got.id)
 				if err != nil || v.Region != tc.want {
 					t.Errorf("region %q: readback region = %q (err %v), want %q", tc.region, v.Region, err, tc.want)
+				}
+				if v.DataCenter.ID != "fsn1" {
+					t.Errorf("region %q: readback data center = %q, want fsn1", tc.region, v.DataCenter.ID)
+				}
+				var stored appv1alpha1.KeyValueList
+				if err := svc.Client.List(context.Background(), &stored); err != nil || len(stored.Items) != 1 {
+					t.Fatalf("region %q: stored %d (err %v), want 1", tc.region, len(stored.Items), err)
+				}
+				if got := stored.Items[0].Annotations; got[resourcemeta.AnnotRegion] != tc.want || got[resourcemeta.AnnotDataCenter] != "fsn1" {
+					t.Errorf("region %q: the created resource records %v, want region %q and data center fsn1", tc.region, got, tc.want)
 				}
 			}
 		})

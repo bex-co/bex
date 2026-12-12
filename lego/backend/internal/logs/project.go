@@ -62,7 +62,7 @@ const DefaultProjectRescopeInterval = 30 * time.Second
 
 // projectView is a project-scoped read: the view type its log type names, the
 // filter document, the project, and the region its Region picker names ("":
-// none, which reads only a scope in one region, w8/427).
+// none, which reads every region, w8/427, w10/m1020).
 type projectView struct {
 	project  string
 	region   string
@@ -133,14 +133,13 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 }
 
 // resolveProjectView is the view's scope as the caller may read it: the project's
-// resources in the view's region that the document keeps, each one whose logs
-// the caller may read. A caller without log access to the workspace reads an
-// empty scope, decided by one quiet probe so the denial is not audited once
-// per resource; a resource that then refuses or is gone is dropped. Neither is
-// ever named. A view that names no region and keeps resources in more than one
-// is Render's `multiple_regions` (w8/427), a scope above
-// maxLogResources is refused, and Request Logs answers the workspace
-// plan's request-log rule first.
+// resources that the document keeps, in the view's region when it names one
+// (w8/427) and in every region when it does not (w10/m1020), each one whose
+// logs the caller may read. A caller without log access to the workspace
+// reads an empty scope, decided by one quiet probe so the denial is not
+// audited once per resource; a resource that then refuses or is gone is
+// dropped. Neither is ever named. A scope above maxLogResources is refused,
+// and Request Logs answers the workspace plan's request-log rule first.
 //
 // A resource in followed is one a live tail already follows: its follower
 // re-checks its access on its own watchdog, so a re-resolution keeps it
@@ -162,10 +161,7 @@ func (s *Service) resolveProjectView(ctx context.Context, v projectView, followe
 			return "", nil, core.NewPlanFeatureError("type", wp.plan, core.FeatureRequestLogs)
 		}
 	}
-	scoped, err := savedsearch.OneRegion(v.doc.Scope(v.viewType, all), v.region)
-	if err != nil {
-		return "", nil, err
-	}
+	scoped := savedsearch.InRegion(v.doc.Scope(v.viewType, all), v.region)
 	if len(scoped) > maxLogResources {
 		return "", nil, core.NewBadRequestError(
 			savedsearch.TooManyResourcesCode,
@@ -336,12 +332,11 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 // resolveNamedResources is the resources a read names with no project, each
 // once by its id (savedsearch.ResolveNamed): a service named by its srv- id
 // and by its name is read once, its tail takes one slot, and a `limit` holds
-// (w37/m923). Each is authorized as its read authorizes it before its region
-// is read, for Render's `multiple_regions`, since its logs read only "in the
-// same region" (w8/428). One resource is read as named: its lines carry its
-// id either way. A sandbox group's read is not resolved, nor a `sandbox`
-// filter, which checkSandboxResources refuses on any other: a group is named
-// only by its sbg- id.
+// (w37/m923). Each is authorized as its read authorizes it, and they are read
+// whatever regions they name (w10/m1020). One resource is read as named: its
+// lines carry its id either way. A sandbox group's read is not resolved, nor a
+// `sandbox` filter, which checkSandboxResources refuses on any other: a group
+// is named only by its sbg- id.
 func (s *Service) resolveNamedResources(ctx context.Context, resources []string, q LogQuery) ([]string, error) {
 	if len(resources) < 2 || len(q.Sandbox) > 0 || slices.ContainsFunc(resources, isSandboxGroupResource) {
 		return resources, nil
@@ -349,20 +344,19 @@ func (s *Service) resolveNamedResources(ctx context.Context, resources []string,
 	if core.CurrentVerb(ctx) == "" {
 		ctx = core.WithAuditVerb(ctx, AuditVerbQueryLogs)
 	}
-	return savedsearch.ResolveNamed(ctx, resources, func(ctx context.Context, id string) (savedsearch.Named, error) {
+	return savedsearch.ResolveNamed(ctx, resources, func(ctx context.Context, id string) (string, error) {
 		owner, err := s.authorizeLogOwner(ctx, id)
 		if err != nil {
-			return savedsearch.Named{}, err
+			return "", err
 		}
 		if app, ok := owner.(*appv1alpha1.App); ok {
-			named := savedsearch.NamedApp(app)
 			if isJobResource(id) {
-				// A job is its own resource, in its service's region.
-				named.ID = id
+				// A job is its own resource.
+				return id, nil
 			}
-			return named, nil
+			return core.AppPublicID(app), nil
 		}
-		return savedsearch.Named{ID: id, Region: resourcemeta.ResourceRegion(owner), Regional: true}, nil
+		return id, nil
 	})
 }
 
@@ -378,8 +372,8 @@ func (q LogQuery) forResource(id string) LogQuery {
 	return q
 }
 
-// queryProjectLogPage reads one page of a project view in one region, and the
-// resources it read: what LogList.resources names.
+// queryProjectLogPage reads one page of a project view, and the resources it
+// read: what LogList.resources names.
 func (s *Service) queryProjectLogPage(ctx context.Context, project, region string, rawDoc any, q LogQuery) (logPage, []savedsearch.Resource, error) {
 	// Reached from the GraphQL resolver's closure: the reads record as the
 	// resource read they are.

@@ -715,10 +715,11 @@ func TestCNPGWorkspaceLabelPropagated(t *testing.T) {
 	if got := meta["app.bex.co/component"]; got != "database" {
 		t.Errorf("inheritedMetadata.labels[app.bex.co/component] = %q, want database — the log shipper must distinguish tenant databases from platform CNPG clusters", got)
 	}
-	// w4/m712: the database is in its own region's private network, and CNPG
-	// relabels running instances from inheritedMetadata without a restart.
+	// w4/m712: the database's pods carry its region (metadata only since
+	// w10/m1020), and CNPG relabels running instances from inheritedMetadata
+	// without a restart.
 	if got := meta[labelRegion]; got != "oregon" {
-		t.Errorf("inheritedMetadata.labels[%q] = %q, want oregon — an oregon database's pods must be in oregon's private network", labelRegion, got)
+		t.Errorf("inheritedMetadata.labels[%q] = %q, want oregon — an oregon database's pods must carry its region", labelRegion, got)
 	}
 	// w8/m136: an isolated environment's database leaves allow-same-namespace.
 	if got := meta[labelNetworkIsolation]; got != env {

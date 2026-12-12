@@ -20,8 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -35,7 +35,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -261,22 +260,22 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, t Tenant, reg
 	// allow-dns-egress would leave those broad allows active forever in existing
 	// sandbox namespaces. Prune before adding allows so a partial reconcile fails
 	// closed behind default-deny. Environment boundaries are pruned last: each
-	// admits only its own environment's pods to each other. So is a region's
-	// allow that is no longer desired (allow-same-region-oregon, once
-	// unstamped resources are oregon's, w8/m784): until allow-same-namespace
-	// widens to its pods it is their only private network, and it admits no
-	// pair that allow-same-namespace does not admit afterwards.
-	keepRegionAllows := maps.Clone(desiredPolicies)
-	for _, region := range resourcemeta.RenderRegions {
-		keepRegionAllows[regionAllowName(region)] = true
-	}
-	if err := r.pruneManagedNetworkPolicies(ctx, name, keepRegionAllows, false); err != nil {
+	// admits only its own environment's pods to each other. So are the
+	// per-region allows w4/m712 wrote (isRegionAllow): until
+	// allow-same-namespace widens to every region's pods (w10/m1020) they are
+	// those pods' only private network, so applyIsolationOrdered deletes them
+	// after it.
+	if err := r.pruneManagedNetworkPolicies(ctx, name, func(np *networkingv1.NetworkPolicy) bool {
+		return !isBoundary(np) && !desiredPolicies[np.Name] && !isRegionAllow(np)
+	}); err != nil {
 		return fmt.Errorf("networkpolicy prune: %w", err)
 	}
 	if err := r.applyIsolationOrdered(ctx, name, boundaries, allows); err != nil {
 		return err
 	}
-	if err := r.pruneManagedNetworkPolicies(ctx, name, desiredPolicies, false); err != nil {
+	if err := r.pruneManagedNetworkPolicies(ctx, name, func(np *networkingv1.NetworkPolicy) bool {
+		return !isBoundary(np) && !desiredPolicies[np.Name]
+	}); err != nil {
 		return fmt.Errorf("networkpolicy prune: %w", err)
 	}
 	desiredBindings := tenantRoleBindings(name, regime)
@@ -292,9 +291,9 @@ func (r *NamespaceReconciler) ensureNamespace(ctx context.Context, t Tenant, reg
 }
 
 // EnsureEnvironmentIsolation synchronously converges only the policies an
-// environment's network isolation consists of — the private-network allows
-// (privateNetworkPolicies) and the isolate-<env> boundaries in the workspace's
-// hosting namespace. An isolation
+// environment's network isolation consists of — allow-same-namespace
+// (sameNamespaceNetworkPolicy) and the isolate-<env> boundaries in the
+// workspace's hosting namespace. An isolation
 // toggle (and an isolated environment's create or delete) changes nothing
 // else, so it no longer pays for EnsureWorkspace's quotas, LimitRange, other
 // allows and RoleBindings inside the request (w4/648); the periodic resync
@@ -312,7 +311,7 @@ func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, wo
 	if err != nil {
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
-	allows := privateNetworkPolicies(name, isolated)
+	allows := []*networkingv1.NetworkPolicy{sameNamespaceNetworkPolicy(name, isolated)}
 	if err := r.applyIsolationOrdered(ctx, name, environmentIsolationPolicies(name, isolated), allows); err != nil {
 		return fmt.Errorf("workspace %s: %w", workspaceID, err)
 	}
@@ -321,10 +320,15 @@ func (r *NamespaceReconciler) EnsureEnvironmentIsolation(ctx context.Context, wo
 
 // applyIsolationOrdered applies the environment boundaries, then the allows,
 // then prunes the boundaries no longer desired. An isolated environment's
-// boundaries land before the private-network allows narrow to exclude it, and
-// a lifted boundary goes only after the allows widened to readmit its pods, so
-// the environment's own pods keep a path to each other through either toggle
-// (w4/m342).
+// boundary lands before allow-same-namespace narrows to exclude it, and a
+// lifted boundary goes only after allow-same-namespace widened to readmit its
+// pods, so the environment's own pods keep a path to each other through
+// either toggle (w4/m342). A per-region boundary w4/m712 wrote
+// (isolate-<env>-<region>) goes only after isolate-<env> admits its pods, and
+// a per-region allow (isRegionAllow) only after allow-same-namespace admits
+// every pair it did: it still excludes only the environments isolated when it
+// was written, so on an isolation toggle it would keep admitting a newly
+// isolated environment's pods of its region (w10/m1020).
 func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, namespace string, boundaries, allows []*networkingv1.NetworkPolicy) error {
 	desired := make(map[string]bool, len(boundaries))
 	for _, np := range boundaries {
@@ -335,7 +339,9 @@ func (r *NamespaceReconciler) applyIsolationOrdered(ctx context.Context, namespa
 			return fmt.Errorf("networkpolicy %s: %w", np.Name, err)
 		}
 	}
-	if err := r.pruneManagedNetworkPolicies(ctx, namespace, desired, true); err != nil {
+	if err := r.pruneManagedNetworkPolicies(ctx, namespace, func(np *networkingv1.NetworkPolicy) bool {
+		return isBoundary(np) && !desired[np.Name] || isRegionAllow(np)
+	}); err != nil {
 		return fmt.Errorf("networkpolicy prune: %w", err)
 	}
 	return nil
@@ -366,12 +372,11 @@ func (r *NamespaceReconciler) pruneManagedRoleBindings(ctx context.Context, name
 	return errors.Join(errs...)
 }
 
-// pruneManagedNetworkPolicies deletes obsolete projections from one tenant
-// namespace: the environment boundaries when boundaries is set, every other
-// managed policy otherwise. The managed-by selector is the ownership boundary:
-// a tenant's hand-written policy is never touched even when its name is not
-// desired.
-func (r *NamespaceReconciler) pruneManagedNetworkPolicies(ctx context.Context, namespace string, desired map[string]bool, boundaries bool) error {
+// pruneManagedNetworkPolicies deletes the obsolete projections of one tenant
+// namespace: the bex-managed policies obsolete picks. The managed-by selector
+// is the ownership boundary: a tenant's hand-written policy is never touched,
+// whatever its name.
+func (r *NamespaceReconciler) pruneManagedNetworkPolicies(ctx context.Context, namespace string, obsolete func(*networkingv1.NetworkPolicy) bool) error {
 	var list networkingv1.NetworkPolicyList
 	if err := r.Client.List(ctx, &list,
 		client.InNamespace(namespace),
@@ -381,8 +386,7 @@ func (r *NamespaceReconciler) pruneManagedNetworkPolicies(ctx context.Context, n
 	var errs []error
 	for i := range list.Items {
 		policy := &list.Items[i]
-		_, boundary := policy.Labels[isolatedEnvironmentLabel]
-		if desired[policy.Name] || boundary != boundaries {
+		if !obsolete(policy) {
 			continue
 		}
 		if err := r.Client.Delete(ctx, policy); err != nil && !apierrors.IsNotFound(err) {
@@ -929,14 +933,15 @@ func baseLimitRange(namespace, ephemeralMax string) *corev1.LimitRange {
 func allowNetworkPolicies(namespace, regime string, isolated []string) []*networkingv1.NetworkPolicy {
 	switch regime {
 	case RegimeHosting:
-		return append(privateNetworkPolicies(namespace, isolated),
+		return []*networkingv1.NetworkPolicy{
+			sameNamespaceNetworkPolicy(namespace, isolated),
 			dnsEgressNetworkPolicy(namespace),
 			traefikIngressNetworkPolicy(namespace),
 			activatorIngressNetworkPolicy(namespace),
 			operatorProbeIngressNetworkPolicy(namespace),
 			internetEgressNetworkPolicy(namespace),
 			datastoreControlIngressNetworkPolicy(namespace),
-		)
+		}
 	case RegimeSandbox:
 		// Sandboxes stay k8s-NetworkPolicy default-deny. The one sanctioned inbound
 		// path — the isolated gateway dialing the in-sandbox agent-session driver's
@@ -958,100 +963,47 @@ func npMeta(namespace, name string) metav1.ObjectMeta {
 	}
 }
 
-// A workspace's private network is split by region (w4/m712), as Render's
-// is: "Each region provides a separate private network … services in
-// different regions can't communicate directly over a private network"
-// (render.com/docs/regions). Every pod belongs to one region: the value of its
-// appv1alpha1.LabelRegion, which the operator copies from the resource's
-// region annotation, or, without the label, the region an unstamped resource
-// is in (resourcemeta.DefaultRegion, w8/m784). A pod's private traffic is admitted
-// only within its region, and within its environment when that environment is
-// isolated. Kubernetes cannot select "the same value as mine", so each region
-// has its own policies. All of Render's regions get theirs whether or not the
-// workspace uses them, so a resource's first pod has its network from its
-// first moment and the converge lists no resource.
+// A workspace has one private network per environment scope: its pods
+// outside every isolated environment share allow-same-namespace
+// (sameNamespaceNetworkPolicy), and each isolated environment's pods share
+// its isolate-<env> (environmentIsolationPolicies). Since w10/m1020 a region
+// partitions nothing: every resource runs in bex's one data center (fsn1,
+// Falkenstein), so a pod reaches its network's pods privately whatever Render
+// region their resources name; a pod's appv1alpha1.LabelRegion is metadata
+// that no policy selects (docs/ADR128-regions-and-data-centers.md). From
+// w4/m712 until then bex-api split each network by region, as Render's
+// per-region private networks are; a converge deletes the policies that split
+// wrote once these admit their pods (isRegionAllow, applyIsolationOrdered).
 
-// regionScope is one region's share of the private-network policies: the
-// region its policies are named for ("" for the region unstamped resources
-// are in, so its policies keep the names they had before the split and the
-// converge to it drops no traffic) and the selector requirement its pods
-// match.
-type regionScope struct {
-	region string
-	member metav1.LabelSelectorRequirement
+// regionAllowPrefix begins the name of each per-region private-network allow
+// bex-api wrote from w4/m712 until w10/m1020 (allow-same-region-<region>).
+const regionAllowPrefix = "allow-same-region-"
+
+// isRegionAllow reports whether np is one of those per-region allows. Only
+// bex-managed policies are ever pruned (pruneManagedNetworkPolicies).
+func isRegionAllow(np *networkingv1.NetworkPolicy) bool {
+	return !isBoundary(np) && strings.HasPrefix(np.Name, regionAllowPrefix)
 }
 
-// suffix is what the scope's policy names end with: "-<region>", or nothing
-// for the default region's.
-func (s regionScope) suffix() string {
-	if s.region == "" {
-		return ""
-	}
-	return "-" + s.region
-}
-
-// regionAllowName names a Render region's own private-network allow. Every
-// region but resourcemeta.DefaultRegion has one; the default's pods share
-// allow-same-namespace with the unstamped ones.
-func regionAllowName(region string) string { return "allow-same-region-" + region }
-
-// regionScopes lists every private network a workspace's pods can be in:
-// each Render region other than resourcemeta.DefaultRegion, by its label
-// alone, then the default's own, which takes the pods without a label (NotIn
-// admits a pod without the key) as well as those labelled with it. Policies
-// are written in this order, so a pod of another region gains its own
-// region's policy before the one it was in before stops admitting it: at the
-// split (w4/m712), and when the default moved from BEX_REGION's alias to
-// Render's (w8/m784).
-func regionScopes() []regionScope {
-	var others []string
-	var scopes []regionScope
-	for _, r := range resourcemeta.RenderRegions {
-		if r == resourcemeta.DefaultRegion {
-			continue
-		}
-		others = append(others, r)
-		scopes = append(scopes, regionScope{region: r, member: metav1.LabelSelectorRequirement{
-			Key: appv1alpha1.LabelRegion, Operator: metav1.LabelSelectorOpIn, Values: []string{r},
-		}})
-	}
-	return append(scopes, regionScope{member: metav1.LabelSelectorRequirement{
-		Key: appv1alpha1.LabelRegion, Operator: metav1.LabelSelectorOpNotIn, Values: others,
-	}})
-}
-
-// privateNetworkPolicies are the hosting namespace's ordinary private
-// network: one allow per region (regionScopes), selecting that region's pods
-// outside the workspace's isolated environments (isolated, their ids) and
-// admitting traffic only among them. The region unstamped resources are in
-// keeps the name allow-same-namespace; each other Render region's is
-// allow-same-region-<region> (regionAllowName). A pod belongs to an environment by its
+// sameNamespaceNetworkPolicy is the hosting namespace's ordinary private
+// network, allow-same-namespace: it selects every pod outside the workspace's
+// isolated environments (isolated, their ids), whatever its region, and
+// admits traffic only among them. A pod belongs to an environment by its
 // environment-id label, which App, Postgres and Key Value pods carry whether
-// or not the environment is isolated, so an isolation toggle rewrites these
-// selectors and never a pod (w4/m342); NotIn admits a pod without
-// environment-id, and makes a stale network-isolation pod label harmless. With
-// nothing isolated the selectors carry only the region, since NotIn with no
-// values is invalid. Each isolated environment's own pods reach each other
+// or not the environment is isolated, so an isolation toggle rewrites this
+// selector and never a pod (w4/m342); NotIn admits a pod without
+// environment-id, and makes a stale network-isolation pod label harmless.
+// With nothing isolated the selector is empty (every pod), since NotIn with
+// no values is invalid. Each isolated environment's own pods reach each other
 // through environmentIsolationPolicies instead.
-func privateNetworkPolicies(namespace string, isolated []string) []*networkingv1.NetworkPolicy {
-	scopes := regionScopes()
-	policies := make([]*networkingv1.NetworkPolicy, 0, len(scopes))
-	for _, scope := range scopes {
-		var outsideIsolated []metav1.LabelSelectorRequirement
-		if len(isolated) > 0 {
-			outsideIsolated = []metav1.LabelSelectorRequirement{{
-				Key: core.LabelEnvironment, Operator: metav1.LabelSelectorOpNotIn, Values: slices.Clone(isolated),
-			}}
-		}
-		name := "allow-same-namespace"
-		if scope.region != "" {
-			name = regionAllowName(scope.region)
-		}
-		policies = append(policies, privateNetworkPolicy(npMeta(namespace, name), metav1.LabelSelector{
-			MatchExpressions: append(outsideIsolated, scope.member),
-		}))
+func sameNamespaceNetworkPolicy(namespace string, isolated []string) *networkingv1.NetworkPolicy {
+	var members metav1.LabelSelector
+	if len(isolated) > 0 {
+		members.MatchExpressions = []metav1.LabelSelectorRequirement{{
+			Key: core.LabelEnvironment, Operator: metav1.LabelSelectorOpNotIn, Values: slices.Clone(isolated),
+		}}
 	}
-	return policies
+	return privateNetworkPolicy(npMeta(namespace, "allow-same-namespace"), members)
 }
 
 // privateNetworkPolicy selects members and lets them reach, and be reached
@@ -1070,28 +1022,31 @@ func privateNetworkPolicy(meta metav1.ObjectMeta, members metav1.LabelSelector) 
 }
 
 // isolatedEnvironmentLabel marks an environment boundary policy with its
-// environment id; pruneManagedNetworkPolicies prunes those last.
+// environment id; applyIsolationOrdered prunes those last.
 const isolatedEnvironmentLabel = "app.bex.co/isolated-environment"
 
+// isBoundary reports whether np is an environment boundary, which only
+// applyIsolationOrdered prunes.
+func isBoundary(np *networkingv1.NetworkPolicy) bool {
+	_, boundary := np.Labels[isolatedEnvironmentLabel]
+	return boundary
+}
+
 // environmentIsolationPolicies is the private network of each isolated
-// environment, split by region as the workspace's is (privateNetworkPolicies):
-// "isolate-<env>" selects its pods of the region unstamped resources are in,
-// "isolate-<env>-<region>" those of each other Render region, and they
-// admit traffic from, and send it to, only the pods of the same environment
-// and region. The "-legacy" twin w4/m342 kept for pods from before
-// environment-id is gone (w4/647); the boundary prune deletes a leftover one.
+// environment: "isolate-<env>" selects its pods by environment-id, whatever
+// their region, and they admit traffic from, and send it to, only that
+// environment's pods. The boundary prune deletes the boundaries this no
+// longer writes once isolate-<env> holds: the "-legacy" twin w4/m342 kept for
+// pods from before environment-id (w4/647), and the per-region
+// isolate-<env>-<region> w4/m712 split it into (w10/m1020).
 func environmentIsolationPolicies(namespace string, isolated []string) []*networkingv1.NetworkPolicy {
-	scopes := regionScopes()
-	policies := make([]*networkingv1.NetworkPolicy, 0, len(isolated)*len(scopes))
+	policies := make([]*networkingv1.NetworkPolicy, 0, len(isolated))
 	for _, env := range isolated {
-		for _, scope := range scopes {
-			meta := npMeta(namespace, "isolate-"+env+scope.suffix())
-			meta.Labels[isolatedEnvironmentLabel] = env
-			policies = append(policies, privateNetworkPolicy(meta, metav1.LabelSelector{
-				MatchLabels:      map[string]string{core.LabelEnvironment: env},
-				MatchExpressions: []metav1.LabelSelectorRequirement{scope.member},
-			}))
-		}
+		meta := npMeta(namespace, "isolate-"+env)
+		meta.Labels[isolatedEnvironmentLabel] = env
+		policies = append(policies, privateNetworkPolicy(meta, metav1.LabelSelector{
+			MatchLabels: map[string]string{core.LabelEnvironment: env},
+		}))
 	}
 	return policies
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
 // The GraphQL noun is "keyValue" — matching bex's own KeyValue CRD and Render's
@@ -43,6 +44,7 @@ var keyValueGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"createdAt":        gqlutil.StrField(func(v KeyValueView) any { return v.CreatedAt }),
 		"updatedAt":        gqlutil.StrField(func(v KeyValueView) any { return v.UpdatedAt }),
 		"region":           gqlutil.StrField(func(v KeyValueView) any { return v.Region }),
+		"dataCenter":       gqlutil.DataCenterField(func(v KeyValueView) datacenters.DataCenter { return v.DataCenter }),
 		"dashboardUrl":     gqlutil.StrField(func(v KeyValueView) any { return v.DashboardURL }),
 		"externalHost":     gqlutil.StrField(func(v KeyValueView) any { return v.ExternalHost }),
 		// externalUrlHost: the host the External URL names, private or not;

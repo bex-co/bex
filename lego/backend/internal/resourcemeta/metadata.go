@@ -32,6 +32,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -128,75 +129,99 @@ func (c Config) dashboardBase() (*url.URL, bool) {
 // its own region (ResourceRegion).
 func RenderRegion(region string) string {
 	region = strings.TrimSpace(region)
-	if region == "fsn1" {
-		return "frankfurt"
+	if region == datacenters.Falkenstein {
+		return DefaultRegion
 	}
 	return region
 }
 
 // RenderRegions is Render's region enum, as pinned in both its OpenAPI spec
-// and its Blueprint schema.
-var RenderRegions = []string{"frankfurt", "ohio", "oregon", "singapore", "virginia"}
+// and its Blueprint schema (datacenters.RenderRegions).
+var RenderRegions = datacenters.RenderRegions
 
-// DefaultRegion is the region a resource created without one is in: Render's
-// default, `"default": "oregon"` in its OpenAPI region schema and "If omitted,
-// the default value is oregon" for services, Postgres and Key Value in its
-// Blueprint spec. The pinned Render CLI sends it itself from `kv create` with
-// no --region, so a resource from any default path shares the private network
-// with that Key Value, as on Render (w8/m784; amends D7 of w8/218, which read
-// back BEX_REGION's alias).
-const DefaultRegion = "oregon"
+// DefaultRegion is the region a new resource that names none is created with
+// and reads back: frankfurt, the Render region bex's one data center (fsn1,
+// Falkenstein, Germany) is the alias of (ADR049 D7). Render's own default is
+// oregon; bex departs from it so the readback names the region nearest where
+// the resource runs (docs/ADR128-regions-and-data-centers.md, user decision
+// 2026-12-10/11, w10/m1020). StampRegion records it at creation, so what a
+// resource reads back never depends on this constant again.
+const DefaultRegion = "frankfurt"
 
-// AnnotRegion records the Render region a service, Postgres or Key Value was
-// created with. Placement stays BEX_REGION; the annotation is only what the
-// resource reads back, as Render reads back the region it was created in
-// (w9/105: Render's Terraform provider stores the response's region and
-// aborts an apply that reads back another). The operator copies it onto the
-// resource's pods as their private-network region (appv1alpha1.LabelRegion,
-// w4/m712).
+// LegacyRegion is what a resource that records no region reads back:
+// Render's default, oregon, which every resource created without a region
+// read back before w10/m1020 (w8/m784). The startup backfill
+// (BackfillRegionsAndDataCenters) records it on each of them, so it reads
+// back the same region after the default moved; this fallback covers only a
+// hand-written CR or one an older bex-api replica creates during a rollout.
+const LegacyRegion = datacenters.LegacyRegion
+
+// AnnotRegion records the Render region a service, Postgres or Key Value reads
+// back. It is compatibility metadata only: Render reads back the region a
+// resource was created in, and its Terraform provider stores the response's
+// region and aborts an apply that reads back another (w9/105). The region
+// places nothing and partitions nothing; the data center (AnnotDataCenter)
+// is where the resource runs (ADR128).
 const AnnotRegion = appv1alpha1.AnnotationRegion
 
-// StampRegion records requested on a new resource when it is a Render region.
-// An omitted region records nothing, so the resource reads back DefaultRegion.
-// Render's region is fixed at creation
-// (render.com/docs/blueprint-spec: "You can't modify this value after
-// creation"), so only creates call this.
+// AnnotDataCenter records the data center a service, Postgres or Key Value
+// was created in, mapped from its region (datacenters.ForRegion). It never
+// changes after creation.
+const AnnotDataCenter = appv1alpha1.AnnotationDataCenter
+
+// StampRegion records, on a new resource, the region it reads back,
+// CreateRegion(requested), and the data center that region maps to. Render's
+// region is fixed at creation (render.com/docs/blueprint-spec: "You can't
+// modify this value after creation"), so only creates call this, and a build
+// source whose git build region a switch sets. The data center is kept when
+// the resource already records one: it never changes after creation.
 func StampRegion(obj metav1.Object, requested string) {
-	if !slices.Contains(RenderRegions, requested) {
-		return
-	}
 	annotations := obj.GetAnnotations()
 	if annotations == nil {
 		annotations = map[string]string{}
 	}
-	annotations[AnnotRegion] = requested
+	region := CreateRegion(requested)
+	annotations[AnnotRegion] = region
+	if _, ok := datacenters.Lookup(annotations[AnnotDataCenter]); !ok {
+		annotations[AnnotDataCenter] = datacenters.ForRegion(region).ID
+	}
 	obj.SetAnnotations(annotations)
 }
 
-// EffectiveRegion returns the Render region a resource created with requested
-// is in: requested when it is a Render region, else DefaultRegion. It is the
-// region the resource reads back on every surface and the private network its
-// pods join (w4/m712), whatever BEX_REGION places it in.
-func EffectiveRegion(requested string) string {
+// CreateRegion is the region a resource whose create names requested reads
+// back: requested when it is a Render region, else DefaultRegion.
+func CreateRegion(requested string) string {
 	if slices.Contains(RenderRegions, requested) {
 		return requested
 	}
 	return DefaultRegion
 }
 
+// EffectiveRegion is the region a resource that records region reads back:
+// region when it is a Render region, else LegacyRegion.
+func EffectiveRegion(region string) string {
+	return datacenters.EffectiveRegion(region)
+}
+
 // ResourceRegion is the region a resource reads back on every surface: the
-// Render region it was created with (StampRegion), else DefaultRegion.
+// Render region it records (StampRegion), else LegacyRegion.
 func ResourceRegion(obj metav1.Object) string {
 	return EffectiveRegion(obj.GetAnnotations()[AnnotRegion])
 }
 
+// ResourceDataCenter is the data center a resource runs in: the one it
+// records (StampRegion), else the one its region maps to.
+func ResourceDataCenter(obj metav1.Object) datacenters.DataCenter {
+	annotations := obj.GetAnnotations()
+	return datacenters.Recorded(annotations[AnnotDataCenter], ResourceRegion(obj))
+}
+
 // CheckRequestedRegion is bex's one region policy for every create surface
 // (REST, GraphQL, MCP; Blueprints apply the same rule through the schema enum
-// and the capability registry). bex runs one region per control plane, so any
-// Render region is accepted and the resource is placed in BEX_REGION; the
-// region is recorded so the resource reads it back and joins that region's
-// private network (StampRegion; ADR049 D7, user decision D1 2026-10-29,
-// w8/152; w9/105; w4/m712). BEX_REGION's own spelling
+// and the capability registry). Any Render region is accepted, recorded so the
+// resource reads it back, and mapped to the data center the resource runs in
+// (StampRegion; ADR049 D7, user decision D1 2026-10-29, w8/152; w9/105;
+// ADR128). BEX_REGION's own spelling
 // is not one of Render's regions and no surface reads it back (D7, w8/218),
 // so it is refused like any other value outside Render's enum (w8/415).
 func CheckRequestedRegion(region string) error {

@@ -465,20 +465,26 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	if err := s.seedBuildSourceEnv(ctx, b, current); err != nil {
 		return nil, err
 	}
-	target := current
 	// Preserve or establish the build region annotation across image<->git
-	// switches, matching UpdateBuildSource (ADR097 §7).
-	if current.Spec.Image != "" && req.Image == "" && b.region != "" && current.GetAnnotations()[resourcemeta.AnnotRegion] == "" {
-		target = current.DeepCopy()
-		resourcemeta.StampRegion(target, b.region)
-	} else if current.Spec.Image == "" && req.Image != "" && current.GetAnnotations()[resourcemeta.AnnotRegion] == "" {
-		target = current.DeepCopy()
-		resourcemeta.StampRegion(target, resourcemeta.ResourceRegion(current))
+	// switches, matching UpdateBuildSource (ADR097 §7): a switch to git
+	// records the region it names, whatever the image source recorded
+	// (ADR128, w10/m1020). It is written once the update lands, since the
+	// update patches only what it changes from current.
+	region := ""
+	if current.Spec.Image != "" && req.Image == "" {
+		region = b.region
 	}
-	if _, err := s.updateStackService(ctx, req, b.svc.fields, desired, target); err != nil {
+	if _, err := s.updateStackService(ctx, req, b.svc.fields, desired, current); err != nil {
 		return nil, err
 	}
-	return s.currentStackService(ctx, target)
+	updated, err := s.currentStackService(ctx, current)
+	if err != nil || updated == nil || region == "" || updated.GetAnnotations()[resourcemeta.AnnotRegion] == region {
+		return updated, err
+	}
+	if _, err := s.patchUntracked(ctx, updated, func(app *appv1alpha1.App) { resourcemeta.StampRegion(app, region) }); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 // seedBuildSourceEnv seeds a carrier's sync: false and generateValue
@@ -659,7 +665,7 @@ func (s *Service) blueprintServiceLink(ctx context.Context, req CreateRequest, f
 		command := linkStartCommand(existing.Spec.Type, req.StartCommand, req.Command)
 		start = &command
 	}
-	link, _, _, err := s.buildSourceLink(ctx, existing.Labels[core.LabelTenant], req.BuildSourceID, existing.Spec.Type, resourcemeta.ResourceRegion(existing), start, dockerDeclared, current)
+	link, _, _, err := s.buildSourceLink(ctx, existing.Labels[core.LabelTenant], req.BuildSourceID, existing.Spec.Type, start, dockerDeclared, current)
 	if err != nil {
 		return nil, fmt.Errorf("service %q: %w", req.Name, err)
 	}
@@ -699,8 +705,11 @@ func (s *Service) validateBlueprintBuildSources(ctx context.Context, st parsedSt
 		if carrier == nil || b.svc.req.Image != "" || b.region == "" {
 			continue
 		}
+		// A git source's region is fixed after creation, as Render's is; an
+		// image source switching to git records the region it names, as
+		// UpdateBuildSource does (ADR128, w10/m1020).
 		if carrier.Spec.Image == "" {
-			if currentRegion := resourcemeta.ResourceRegion(carrier); resourcemeta.EffectiveRegion(b.region) != currentRegion {
+			if currentRegion := resourcemeta.ResourceRegion(carrier); b.region != currentRegion {
 				problems = append(problems, blueprintResourceError{
 					kind: BlueprintResourceBuildSource,
 					name: b.name,
@@ -708,13 +717,6 @@ func (s *Service) validateBlueprintBuildSources(ctx context.Context, st parsedSt
 						core.ErrBadRequest, b.name, currentRegion, b.region),
 				})
 			}
-		} else if prior := carrier.GetAnnotations()[resourcemeta.AnnotRegion]; prior != "" && b.region != prior {
-			problems = append(problems, blueprintResourceError{
-				kind: BlueprintResourceBuildSource,
-				name: b.name,
-				err: fmt.Errorf("%w: build source %q: git.region must match the prior build region %q when switching back to git",
-					core.ErrBadRequest, b.name, prior),
-			})
 		}
 	}
 	if st.linksBuildSources() {
@@ -724,7 +726,6 @@ func (s *Service) validateBlueprintBuildSources(ctx context.Context, st parsedSt
 				problems = append(problems, refused...)
 			}
 		}
-		problems = append(problems, blueprintBuildSourceRegionProblems(st, carriers, existingServices)...)
 		capProblems, err := s.blueprintBuildSourceLinkCapProblems(ctx, st, carriers, existingServices)
 		if err != nil {
 			return err
@@ -735,60 +736,6 @@ func (s *Service) validateBlueprintBuildSources(ctx context.Context, st parsedSt
 		return problems
 	}
 	return nil
-}
-
-// blueprintBuildSourceRegionProblems checks Render's git-source region match
-// between every linked service and its target Git build source — whether
-// newly declared in st.buildSources or already existing in carriers — so a
-// mismatch fails validate/plan before any write.
-func blueprintBuildSourceRegionProblems(st parsedStack, carriers, existingServices map[string]*appv1alpha1.App) blueprintResourceErrors {
-	var problems blueprintResourceErrors
-	for _, svc := range st.services {
-		name := svc.req.blueprintBuildSource
-		if name == "" {
-			continue
-		}
-		b, declared := parsedBlueprintBuildSource(st, name)
-		carrier := carriers[name]
-		var sourceRegion, ref string
-		switch {
-		case declared:
-			if b.svc.req.Image != "" {
-				continue // image-backed build sources are region-independent
-			}
-			if carrier != nil {
-				ref = core.AppPublicID(carrier)
-				if carrier.Spec.Image == "" || carrier.GetAnnotations()[resourcemeta.AnnotRegion] != "" {
-					sourceRegion = resourcemeta.ResourceRegion(carrier)
-				} else {
-					sourceRegion = resourcemeta.EffectiveRegion(b.region)
-				}
-			} else {
-				ref = fmt.Sprintf("%q", b.name)
-				sourceRegion = resourcemeta.EffectiveRegion(b.region)
-			}
-		case carrier != nil:
-			if carrier.Spec.Image != "" {
-				continue
-			}
-			ref = core.AppPublicID(carrier)
-			sourceRegion = resourcemeta.ResourceRegion(carrier)
-		default:
-			continue // missing build source is already reported by blueprintBuildSourceLinks
-		}
-		serviceRegion := resourcemeta.EffectiveRegion(svc.req.Region)
-		if existing := existingServices[svc.req.Name]; existing != nil {
-			serviceRegion = resourcemeta.ResourceRegion(existing)
-		}
-		if err := checkBuildSourceRegion(true, sourceRegion, serviceRegion, ref); err != nil {
-			problems = append(problems, blueprintResourceError{
-				kind: BlueprintResourceService,
-				name: svc.req.Name,
-				err:  fmt.Errorf("service %q: %w", svc.req.Name, err),
-			})
-		}
-	}
-	return problems
 }
 
 // blueprintBuildSourceLinkCapProblems checks Render's 150-linked-services

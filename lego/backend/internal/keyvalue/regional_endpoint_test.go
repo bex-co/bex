@@ -47,7 +47,9 @@ func TestRegionalExternalEndpointMatchesRenderAcrossSurfacesAndRegions(t *testin
 	for _, stamped := range cases {
 		wantRegion := stamped
 		if wantRegion == "" {
-			wantRegion = resourcemeta.DefaultRegion
+			// A store that records no region (created before w10/m1020)
+			// reads back oregon (resourcemeta.LegacyRegion).
+			wantRegion = resourcemeta.LegacyRegion
 		}
 		t.Run("region="+wantRegion+"_stamped="+stamped, func(t *testing.T) {
 			name := "red-reg-" + wantRegion

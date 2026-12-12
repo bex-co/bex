@@ -52,6 +52,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	"github.com/bex-co/bex/lego/types/netutil"
 	"github.com/bex-co/bex/lego/types/routepattern"
 	"github.com/bex-co/bex/lego/types/tiers"
@@ -780,6 +781,9 @@ type AppView struct {
 	// the two are never interchangeable.
 	DashboardURL string `json:"dashboardUrl,omitempty"`
 	Region       string `json:"region,omitempty"`
+	// DataCenter is where the App runs (resourcemeta.ResourceDataCenter),
+	// served on GraphQL only (ADR128).
+	DataCenter datacenters.DataCenter `json:"-"`
 	// IdleTTLSeconds is how long a free-tier App may be idle before it
 	// auto-hibernates ("sleep = free", spec.idleTTLSeconds). 0 (or unset) means
 	// the platform default idle window (15 min); a positive value overrides it.
@@ -1523,6 +1527,7 @@ func (s *Service) view(a *appv1alpha1.App) AppView {
 	}
 	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.ServiceDashboardRoute(v.Type), v.ID)
 	v.Region = resourcemeta.ResourceRegion(a)
+	v.DataCenter = resourcemeta.ResourceDataCenter(a)
 	host := strings.ToLower(strings.TrimSpace(s.SSHHost))
 	if strings.Contains(host, ".") && len(validation.IsDNS1123Subdomain(host)) == 0 && sshEligible(v) {
 		if kind, ok := ids.KindOf(v.ID); ok && kind == ids.Service {
@@ -2575,10 +2580,10 @@ type CreateRequest struct {
 	// GraphQL/MCP region argument, a Blueprint's region). bex runs one region,
 	// so Create checks it against the shared policy
 	// (resourcemeta.CheckRequestedRegion: Render's region enum only) and
-	// places the service in BEX_REGION. A Render region is recorded on the App
-	// (resourcemeta.StampRegion) and read back, as on Render; an omitted one
-	// reads back Render's default, oregon (resourcemeta.DefaultRegion, w9/105,
-	// w8/m784).
+	// records it on the App with the data center it maps to
+	// (resourcemeta.StampRegion), so it is read back, as on Render; an omitted
+	// one is recorded and read back as frankfurt (resourcemeta.DefaultRegion,
+	// ADR128, w10/m1020).
 	Region string
 	Name   string
 	// Type is the Render serviceType: web_service (default), private_service,
@@ -2891,7 +2896,7 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 	var carrier *appv1alpha1.App
 	if req.BuildSourceID != "" {
 		start := linkStartCommand(desired.Type, req.StartCommand, req.Command)
-		link, normalized, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, desired.Type, resourcemeta.EffectiveRegion(req.Region), &start, req.startIsDockerCommand, "")
+		link, normalized, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, desired.Type, &start, req.startIsDockerCommand, "")
 		if err != nil {
 			return AppView{}, err
 		}
@@ -3420,7 +3425,7 @@ func (s *Service) planStackApp(ctx context.Context, req CreateRequest, desired a
 	var carrier *appv1alpha1.App
 	if req.BuildSourceID != "" {
 		start := linkStartCommand(a.Spec.Type, req.StartCommand, req.Command)
-		link, _, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, a.Spec.Type, resourcemeta.ResourceRegion(a), &start, req.startIsDockerCommand, "")
+		link, _, linked, err := s.buildSourceLink(ctx, tenantID, req.BuildSourceID, a.Spec.Type, &start, req.startIsDockerCommand, "")
 		if err != nil {
 			return stackAppPlan{}, err
 		}

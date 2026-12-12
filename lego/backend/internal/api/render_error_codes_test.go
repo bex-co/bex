@@ -34,11 +34,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -339,13 +339,16 @@ func TestBandwidthSourcesTooManyResourcesCode(t *testing.T) {
 	}
 }
 
-// TestBuildSourceRegionMismatchAcrossSurfaces pins w5/m583 t002: linking a
-// git-backed build source in a different declared Render region returns
-// `build_source_region_mismatch` across REST (POST /v1/services and
-// PATCH /v1/services/{id}), GraphQL (linkBuildSource), and MCP
-// (link_service_to_build_source), while matching regions and image-backed
-// build sources succeed.
-func TestBuildSourceRegionMismatchAcrossSurfaces(t *testing.T) {
+// TestBuildSourceLinksAcrossRegionsOnEverySurface pins w5/m583 t002 as
+// w10/m1020 amends it: a service links a git-backed build source whatever
+// region each names, across REST (POST /v1/services, PATCH
+// /v1/services/{id} and POST /v1/build-sources serviceIds), GraphQL
+// (linkBuildSource), and MCP (link_service_to_build_source), where Render
+// answers `build_source_region_mismatch`: builds and services run in one data
+// center (docs/ADR128-regions-and-data-centers.md). Each service keeps the
+// region it reads back; matching regions and image-backed build sources link
+// as before.
+func TestBuildSourceLinksAcrossRegionsOnEverySurface(t *testing.T) {
 	ws := ids.New(ids.Workspace)
 	base := &core.Base{
 		Client:    fakeClient(),
@@ -372,28 +375,55 @@ func TestBuildSourceRegionMismatchAcrossSurfaces(t *testing.T) {
 	frankfurtGit := createBS(`{"ownerId":"` + ws + `","name":"fra-git","git":{"runtime":"node","repoUrl":"https://github.com/acme/mono","branch":"main","buildCommand":"npm ci","region":"frankfurt"}}`)
 	imageSrc := createBS(`{"ownerId":"` + ws + `","name":"img-src","image":{"ownerId":"` + ws + `","imageUrl":"docker.io/library/nginx:1"}}`)
 
-	assertRESTErrorCode := func(label string, res *httptest.ResponseRecorder, wantStatus int, wantCode string) {
+	// service reads a service on REST: its build source and region.
+	type serviceBody struct {
+		ID             string `json:"id"`
+		BuildSourceID  string `json:"buildSourceId"`
+		ServiceDetails struct {
+			Region string `json:"region"`
+		} `json:"serviceDetails"`
+	}
+	service := func(id string) serviceBody {
 		t.Helper()
-		var body map[string]any
-		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
-			t.Fatalf("%s body = %s: %v", label, res.Body.String(), err)
+		res := do(t, h, http.MethodGet, "/v1/services/"+id, testToken, "")
+		var out serviceBody
+		if err := json.Unmarshal(res.Body.Bytes(), &out); res.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET /v1/services/%s = %d %s", id, res.Code, res.Body.String())
 		}
-		if res.Code != wantStatus || body["code"] != wantCode {
-			t.Fatalf("%s = %d %s, want %d %q", label, res.Code, res.Body.String(), wantStatus, wantCode)
+		return out
+	}
+	linked := func(label, id, buildSource, region string) {
+		t.Helper()
+		if got := service(id); got.BuildSourceID != buildSource || got.ServiceDetails.Region != region {
+			t.Fatalf("%s: service %s reads %+v, want buildSourceId %s in %s", label, id, got, buildSource, region)
 		}
 	}
+	createdID := func(label string, res *httptest.ResponseRecorder) string {
+		t.Helper()
+		var out struct {
+			Service struct{ ID string } `json:"service"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &out); res.Code != http.StatusCreated || err != nil || out.Service.ID == "" {
+			t.Fatalf("%s = %d %s, want 201", label, res.Code, res.Body.String())
+		}
+		return out.Service.ID
+	}
 
-	// REST POST /v1/services: an explicit frankfurt + oregon git source, and
-	// the default region (oregon, whatever BEX_REGION is; w8/m784) + frankfurt
-	// git source → 400 build_source_region_mismatch.
-	assertRESTErrorCode("POST /v1/services explicit mismatch",
+	// REST POST /v1/services: an oregon service on a frankfurt git source, a
+	// frankfurt one on an oregon source, and one naming no region (frankfurt,
+	// resourcemeta.DefaultRegion) on an oregon source all link.
+	linked("POST /v1/services oregon on frankfurt", createdID("POST /v1/services oregon on frankfurt",
 		do(t, h, http.MethodPost, "/v1/services", testToken,
-			`{"type":"web_service","name":"web-mismatch","ownerId":"`+ws+`","serviceDetails":{"region":"frankfurt","buildSourceId":"`+oregonGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`),
-		http.StatusBadRequest, apps.BuildSourceRegionMismatchCode)
-	assertRESTErrorCode("POST /v1/services default-region mismatch",
+			`{"type":"web_service","name":"web-ore-on-fra","ownerId":"`+ws+`","serviceDetails":{"region":"oregon","buildSourceId":"`+frankfurtGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`)),
+		frankfurtGit, "oregon")
+	linked("POST /v1/services frankfurt on oregon", createdID("POST /v1/services frankfurt on oregon",
 		do(t, h, http.MethodPost, "/v1/services", testToken,
-			`{"type":"web_service","name":"web-default-mismatch","ownerId":"`+ws+`","serviceDetails":{"buildSourceId":"`+frankfurtGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`),
-		http.StatusBadRequest, apps.BuildSourceRegionMismatchCode)
+			`{"type":"web_service","name":"web-fra-on-ore","ownerId":"`+ws+`","serviceDetails":{"region":"frankfurt","buildSourceId":"`+oregonGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`)),
+		oregonGit, "frankfurt")
+	linked("POST /v1/services default region on oregon", createdID("POST /v1/services default region on oregon",
+		do(t, h, http.MethodPost, "/v1/services", testToken,
+			`{"type":"web_service","name":"web-default-on-ore","ownerId":"`+ws+`","serviceDetails":{"buildSourceId":"`+oregonGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`)),
+		oregonGit, resourcemeta.DefaultRegion)
 
 	// REST POST /v1/services: matching region and image-backed build source succeed.
 	okCreate := do(t, h, http.MethodPost, "/v1/services", testToken,
@@ -421,35 +451,42 @@ func TestBuildSourceRegionMismatchAcrossSurfaces(t *testing.T) {
 	}
 	svcID := created.Service.ID
 
-	// REST POST /v1/build-sources with serviceIds in another region → 400 build_source_region_mismatch.
-	assertRESTErrorCode("POST /v1/build-sources serviceIds mismatch",
-		do(t, h, http.MethodPost, "/v1/build-sources", testToken,
-			`{"ownerId":"`+ws+`","name":"ohio-git","git":{"runtime":"node","repoUrl":"https://github.com/acme/mono","branch":"main","buildCommand":"npm ci","region":"ohio"},"serviceIds":["`+svcID+`"]}`),
-		http.StatusBadRequest, apps.BuildSourceRegionMismatchCode)
+	// REST POST /v1/build-sources: an ohio git source links the frankfurt
+	// service named in serviceIds.
+	ohioRes := do(t, h, http.MethodPost, "/v1/build-sources", testToken,
+		`{"ownerId":"`+ws+`","name":"ohio-git","git":{"runtime":"node","repoUrl":"https://github.com/acme/mono","branch":"main","buildCommand":"npm ci","region":"ohio"},"serviceIds":["`+svcID+`"]}`)
+	var ohioGit struct {
+		ID  string
+		Git struct{ Region string }
+	}
+	if err := json.Unmarshal(ohioRes.Body.Bytes(), &ohioGit); ohioRes.Code != http.StatusCreated || err != nil || ohioGit.Git.Region != "ohio" {
+		t.Fatalf("POST /v1/build-sources ohio with a frankfurt service = %d %s, want 201 in ohio", ohioRes.Code, ohioRes.Body.String())
+	}
+	linked("POST /v1/build-sources serviceIds", svcID, ohioGit.ID, "frankfurt")
 
-	// REST PATCH /v1/services/{id}: mismatched region → 400 build_source_region_mismatch.
-	assertRESTErrorCode("PATCH /v1/services/{id} mismatch",
-		do(t, h, http.MethodPatch, "/v1/services/"+svcID, testToken,
-			`{"buildSourceId":"`+oregonGit+`","serviceDetails":{"envSpecificDetails":{"startCommand":"node server.js"}}}`),
-		http.StatusBadRequest, apps.BuildSourceRegionMismatchCode)
+	// REST PATCH /v1/services/{id}: the frankfurt service links the oregon source.
+	if res := do(t, h, http.MethodPatch, "/v1/services/"+svcID, testToken,
+		`{"buildSourceId":"`+oregonGit+`","serviceDetails":{"envSpecificDetails":{"startCommand":"node server.js"}}}`); res.Code != http.StatusOK {
+		t.Fatalf("PATCH /v1/services/{id} frankfurt on oregon = %d %s, want 200", res.Code, res.Body.String())
+	}
+	linked("PATCH /v1/services/{id}", svcID, oregonGit, "frankfurt")
 
-	// GraphQL linkBuildSource: mismatched region → extensions.code == build_source_region_mismatch.
-	gqlBody := `{"query":"mutation { linkBuildSource(serviceId:\"` + svcID + `\", buildSourceId:\"` + oregonGit + `\", startCommand:\"node server.js\") { id } }"}`
+	// GraphQL linkBuildSource: the frankfurt service links the ohio source.
+	gqlBody := `{"query":"mutation { linkBuildSource(serviceId:\"` + svcID + `\", buildSourceId:\"` + ohioGit.ID + `\", startCommand:\"node server.js\") { id buildSourceId region } }"}`
 	gqlRes := do(t, h, http.MethodPost, "/graphql", testToken, gqlBody)
 	var gqlOut struct {
-		Errors []struct {
-			Message    string         `json:"message"`
-			Extensions map[string]any `json:"extensions"`
-		} `json:"errors"`
+		Data struct {
+			LinkBuildSource struct{ BuildSourceID, Region string } `json:"linkBuildSource"`
+		} `json:"data"`
+		Errors []any `json:"errors"`
 	}
-	if err := json.Unmarshal(gqlRes.Body.Bytes(), &gqlOut); err != nil || len(gqlOut.Errors) == 0 {
-		t.Fatalf("GraphQL linkBuildSource mismatch = %d %s, want error", gqlRes.Code, gqlRes.Body.String())
+	if err := json.Unmarshal(gqlRes.Body.Bytes(), &gqlOut); err != nil || len(gqlOut.Errors) > 0 ||
+		gqlOut.Data.LinkBuildSource.BuildSourceID != ohioGit.ID || gqlOut.Data.LinkBuildSource.Region != "frankfurt" {
+		t.Fatalf("GraphQL linkBuildSource frankfurt on ohio = %d %s, want it linked in frankfurt", gqlRes.Code, gqlRes.Body.String())
 	}
-	if got := gqlOut.Errors[0].Extensions["code"]; got != apps.BuildSourceRegionMismatchCode {
-		t.Fatalf("GraphQL linkBuildSource extensions.code = %v, want %q (body: %s)", got, apps.BuildSourceRegionMismatchCode, gqlRes.Body.String())
-	}
+	linked("GraphQL linkBuildSource", svcID, ohioGit.ID, "frankfurt")
 
-	// MCP link_service_to_build_source: mismatched region → tool error prefixed with build_source_region_mismatch.
+	// MCP link_service_to_build_source: the frankfurt service links the oregon source.
 	mcpPayload := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"link_service_to_build_source","arguments":{"serviceId":"` + svcID + `","buildSourceId":"` + oregonGit + `","startCommand":"node server.js"}}}`
 	mcpReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(mcpPayload))
 	mcpReq.Header.Set("Authorization", "Bearer "+testToken)
@@ -457,9 +494,10 @@ func TestBuildSourceRegionMismatchAcrossSurfaces(t *testing.T) {
 	mcpReq.Header.Set("Accept", "application/json, text/event-stream")
 	mcpRec := httptest.NewRecorder()
 	h.ServeHTTP(mcpRec, mcpReq)
-	if !strings.Contains(mcpRec.Body.String(), `"isError":true`) || !strings.Contains(mcpRec.Body.String(), apps.BuildSourceRegionMismatchCode+": ") {
-		t.Fatalf("MCP link_service_to_build_source mismatch = %d %s, want isError:true with %q prefix", mcpRec.Code, mcpRec.Body.String(), apps.BuildSourceRegionMismatchCode)
+	if strings.Contains(mcpRec.Body.String(), `"isError":true`) || strings.Contains(mcpRec.Body.String(), "build_source_region_mismatch") || !strings.Contains(mcpRec.Body.String(), oregonGit) {
+		t.Fatalf("MCP link_service_to_build_source frankfurt on oregon = %d %s, want it linked", mcpRec.Code, mcpRec.Body.String())
 	}
+	linked("MCP link_service_to_build_source", svcID, oregonGit, "frankfurt")
 
 	// REST PATCH /v1/services/{id}: same region and image-backed build source succeed.
 	if patchOK := do(t, h, http.MethodPatch, "/v1/services/"+svcID, testToken,
@@ -485,7 +523,6 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 	"insufficient_token_scope":            {file: "core/errors.go", symbol: "core.InsufficientScopeCode"},
 	"duplicate_saved_search_name":         {file: "projects/savedsearches.go", symbol: "projects.DuplicateSavedSearchNameCode"},
 	"too_many_resources":                  {file: "savedsearch/scope.go", symbol: "savedsearch.TooManyResourcesCode"},
-	"multiple_regions":                    {file: "savedsearch/scope.go", symbol: "savedsearch.MultipleRegionsCode"},
 	"sandbox_not_running":                 {file: "sandbox/records.go", symbol: "sandbox.CodeSandboxNotRunning"},
 	"snapshot_creating":                   {file: "sandbox/snapshots.go", symbol: "sandbox.CodeSnapshotCreating"},
 	"snapshot_not_available":              {file: "sandbox/snapshots.go", symbol: "sandbox.CodeSnapshotNotAvailable"},
@@ -505,7 +542,6 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 	"invalid_sandbox_plan":                {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidSandboxPlan"},
 	"invalid_idle_timeout_seconds":        {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidIdleTimeoutSeconds"},
 	"invalid_timeout_seconds":             {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidTimeoutSeconds"},
-	"build_source_region_mismatch":        {file: "apps/build_sources.go", symbol: "apps.BuildSourceRegionMismatchCode"},
 	"image_in_use":                        {file: "sandbox/images.go", symbol: "sandbox.CodeImageInUse"},
 }
 
@@ -523,6 +559,8 @@ var notApplicableRenderErrorCodes = map[string]string{
 	"preauth_unavailable":           "Render card spend-preauthorization billing flow; bex uses Stripe SetupIntent + metered billing (ADR040)",
 	"cursor_origin_receipt_expired": "Render Cursor Origin partner-installation receipt flow; bex does not offer Cursor Origin integration",
 	"cursor_origin_receipt_invalid": "Render Cursor Origin partner-installation receipt flow; bex does not offer Cursor Origin integration",
+	"multiple_regions":              "deliberate divergence: every bex resource runs in one data center, so a logs or metrics read whose resources name several regions is answered whole, never refused (docs/ADR128-regions-and-data-centers.md, w10/m1020)",
+	"build_source_region_mismatch":  "deliberate divergence: builds and services run in one data center, so a service links a git build source whatever region each names (docs/ADR128-regions-and-data-centers.md, w10/m1020)",
 }
 
 // TestEveryPinnedRenderErrorCodeIsClassified guards all values of Render's

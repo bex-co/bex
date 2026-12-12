@@ -123,15 +123,16 @@ func readBackRegion(t *testing.T, h http.Handler, path string) string {
 }
 
 // TestCLIDefaultKeyValueSharesANoRegionServicesNetwork is w8/m784's contract
-// through the composed server: `bex kv create` with no --region sends
-// Render's default, oregon (lego/cli/testdata/kv-create-default-request.json,
-// which lego/cli's TestKeyValueCreateWithNoRegionSendsRendersDefault records
-// from the pinned client), while `services create`, `pg create`, the
-// dashboard, GraphQL, MCP and Blueprints send no region. All three read back
-// the same region on a production-shaped server (BEX_REGION=fsn1), so their
-// pods share one private network: the Key Value carries oregon, which the
-// operator copies onto its pods, and the unstamped service and Postgres are
-// in the network of the region they read back (store's region matrix).
+// as w10/m1020 leaves it, through the composed server: `bex kv create` with no
+// --region sends Render's default, oregon (lego/cli/testdata/
+// kv-create-default-request.json, which lego/cli's
+// TestKeyValueCreateWithNoRegionSendsRendersDefault records from the pinned
+// client), while `services create`, `pg create`, the dashboard, GraphQL, MCP
+// and Blueprints send no region and read back frankfurt (ADR128 D4). They read
+// back different regions and still share one private network: every region
+// maps to the one data center, fsn1, which each records, and the private
+// network has no region requirement (store's TestAnOregonServiceReachesAFrankfurtKeyValue,
+// ADR128 D5).
 func TestCLIDefaultKeyValueSharesANoRegionServicesNetwork(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "kv-create-default-request.json"))
 	if err != nil {
@@ -161,9 +162,9 @@ func TestCLIDefaultKeyValueSharesANoRegionServicesNetwork(t *testing.T) {
 	kv := created("/v1/key-value", string(kvBody), "")
 	srv := created("/v1/services", `{"name":"web","ownerId":"tea-cli","type":"web_service","image":{"imagePath":"nginx:alpine","ownerId":""},"serviceDetails":{"plan":"starter","runtime":"image"}}`, "service")
 	pg := created("/v1/postgres", `{"name":"db","ownerId":"tea-cli","plan":"free"}`, "")
-	for path, want := range map[string]string{"/v1/key-value/" + kv: "oregon", "/v1/services/" + srv: "oregon", "/v1/postgres/" + pg: "oregon"} {
+	for path, want := range map[string]string{"/v1/key-value/" + kv: "oregon", "/v1/services/" + srv: "frankfurt", "/v1/postgres/" + pg: "frankfurt"} {
 		if got := readBackRegion(t, h, path); got != want {
-			t.Errorf("GET %s region = %q, want %q: the CLI's default Key Value and the no-region resources must share one region", path, got, want)
+			t.Errorf("GET %s region = %q, want %q", path, got, want)
 		}
 	}
 
@@ -180,14 +181,16 @@ func TestCLIDefaultKeyValueSharesANoRegionServicesNetwork(t *testing.T) {
 		t.Fatalf("stored %d Key Values, %d Apps, %d Databases, want 1 each", len(kvs.Items), len(apps.Items), len(dbs.Items))
 	}
 	if got := kvs.Items[0].Annotations[resourcemeta.AnnotRegion]; got != "oregon" {
-		t.Errorf("the Key Value's region annotation = %q, want oregon, the label its pods carry", got)
+		t.Errorf("the Key Value's region annotation = %q, want oregon", got)
 	}
 	for _, obj := range []client.Object{&apps.Items[0], &dbs.Items[0]} {
-		if got, stamped := obj.GetAnnotations()[resourcemeta.AnnotRegion]; stamped {
-			t.Errorf("%T created with no region was stamped %q", obj, got)
+		if got := obj.GetAnnotations()[resourcemeta.AnnotRegion]; got != "frankfurt" {
+			t.Errorf("%T created with no region records region %q, want frankfurt", obj, got)
 		}
-		if got := resourcemeta.ResourceRegion(obj); got != resourcemeta.ResourceRegion(&kvs.Items[0]) {
-			t.Errorf("%T is in %q's private network, the Key Value in %q's", obj, got, resourcemeta.ResourceRegion(&kvs.Items[0]))
+	}
+	for _, obj := range []client.Object{&kvs.Items[0], &apps.Items[0], &dbs.Items[0]} {
+		if got := obj.GetAnnotations()[resourcemeta.AnnotDataCenter]; got != "fsn1" {
+			t.Errorf("%T records data center %q, want fsn1, the one data center every region maps to", obj, got)
 		}
 	}
 }

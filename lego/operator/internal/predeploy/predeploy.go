@@ -145,7 +145,7 @@ type Options struct {
 	Namespace    string   // namespace the pre-deploy Job runs in
 	Workspace    string   // owning tenant id (app.bex.co/workspace label); empty = omitted
 	Environment  string   // the App's environment id (pod label only); empty = omitted
-	Region       string   // the App's private-network region (appv1alpha1.LabelRegion, w4/m712); empty = omitted
+	Region       string   // the App's region, pod metadata only since w10/m1020 (appv1alpha1.LabelRegion); empty = omitted
 	AppNamespace string   // namespace the App CR lives in; used for log attribution
 	VerifyImage  bool     // select the Pod for signature admission when signing is enabled
 	Image        string   // the new revision's image (same ref the Deployment will run)
@@ -283,8 +283,8 @@ func Job(o Options) *batchv1.Job {
 	if o.Environment != "" {
 		podLabels[execution.LabelEnvironment] = o.Environment
 	}
-	// It dials its service's region's datastores, and no other region's
-	// (w4/m712).
+	// It carries its service's region, as metadata (w4/m712; no policy
+	// selects it since w10/m1020).
 	if o.Region != "" {
 		podLabels[appv1alpha1.LabelRegion] = o.Region
 	}

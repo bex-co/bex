@@ -40,7 +40,8 @@ func keyValueInternalProxyPodLabels(kv *appv1alpha1.KeyValue) map[string]string 
 			labels[key] = value
 		}
 	}
-	// Its clients reach it only within the store's region (w4/m712).
+	// It carries the store's region, as every pod of the store does (w4/m712;
+	// metadata only since w10/m1020).
 	return withRegion(labels, kv)
 }
 

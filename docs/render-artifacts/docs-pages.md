@@ -124,7 +124,7 @@ A page makes many claims. For a page read in full, the disposition is the weakes
 
 | Page | Disposition | Pointer | Hash |
 | --- | --- | --- | --- |
-| [`regions`](https://render.com/docs/regions) | partial | the five region names are accepted and read back, and every resource runs in one placement ([ADR049](../ADR049-render-yaml-parity.md) D7, signed off); bex's own placement `fsn1` is still accepted, `w8-routine/415` | `5f7fa439346c` |
+| [`regions`](https://render.com/docs/regions) | partial | the five region names are accepted and read back, and every resource runs in bex's one data center, `fsn1` (Falkenstein, Germany); a region partitions nothing (private network, project logs and metrics, Build Source links) and an omitted one reads back `frankfurt` ([ADR128](../ADR128-regions-and-data-centers.md), `w10/m1020`, signed off; [ADR049](../ADR049-render-yaml-parity.md) D7) | `5f7fa439346c` |
 | [`inbound-ip-rules`](https://render.com/docs/inbound-ip-rules) | matched | ADR018 § Custom domains: Inbound IP allowlist (`ipAllowList`) for web services + static sites; ADR018 § Identity, workspaces & account: Workspace inbound IP rules | `aeefb09ac98c` |
 | [`web-service-caching`](https://render.com/docs/web-service-caching) | partial | ADR018 § Services & lifecycle: Edge caching (`serviceDetails.cache.profile`), Cache purge, whose row records the cache as one origin tier, not a global CDN: `w4/742` | `e03cd98d3687` |
 | [`websocket`](https://render.com/docs/websocket) | matched | ADR018 § Services & lifecycle: WebSockets (no maximum duration) | `a0c5216e4239` |

@@ -54,14 +54,14 @@ func TestCodedErrorEnvelope(t *testing.T) {
 // dashboard reads it (w2/087), and keeps code and its params; REST's body and
 // MCP's text carry the code as before, with no errorCode.
 func TestCodedErrorCarriesRendersErrorCodeOnGraphQLOnly(t *testing.T) {
-	err := NewBadRequestError("multiple_regions", "the queried resources span more than one region (frankfurt, oregon)", map[string]any{"regions": []string{"frankfurt", "oregon"}})
+	err := NewBadRequestError("too_many_resources", "query covers 51 resources; at most 50 resources are allowed", map[string]any{"resources": 51, "maxResources": 50})
 
 	ext := err.Extensions()
-	if ext["code"] != "multiple_regions" || ext["errorCode"] != "multiple_regions" {
-		t.Fatalf("GraphQL extensions = %#v, want code and errorCode multiple_regions", ext)
+	if ext["code"] != "too_many_resources" || ext["errorCode"] != "too_many_resources" {
+		t.Fatalf("GraphQL extensions = %#v, want code and errorCode too_many_resources", ext)
 	}
-	if regions, _ := ext["regions"].([]string); len(regions) != 2 {
-		t.Fatalf("GraphQL extensions = %#v, want the regions param kept", ext)
+	if ext["resources"] != 51 || ext["maxResources"] != 50 {
+		t.Fatalf("GraphQL extensions = %#v, want the params kept", ext)
 	}
 	// The join-hinted refusal carries both keys whether or not it wraps a
 	// coded error.
@@ -78,10 +78,10 @@ func TestCodedErrorCarriesRendersErrorCodeOnGraphQLOnly(t *testing.T) {
 	if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
 		t.Fatal(decodeErr)
 	}
-	if _, has := body["errorCode"]; has || body["code"] != "multiple_regions" {
-		t.Fatalf("REST body = %#v, want code multiple_regions and no errorCode", body)
+	if _, has := body["errorCode"]; has || body["code"] != "too_many_resources" {
+		t.Fatalf("REST body = %#v, want code too_many_resources and no errorCode", body)
 	}
-	if got := MCPError(err).Error(); got != "multiple_regions: the queried resources span more than one region (frankfurt, oregon)" {
+	if got := MCPError(err).Error(); got != "too_many_resources: query covers 51 resources; at most 50 resources are allowed" {
 		t.Fatalf("MCP text = %q", got)
 	}
 }

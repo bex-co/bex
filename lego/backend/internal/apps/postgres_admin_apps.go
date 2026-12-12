@@ -332,7 +332,7 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 	create.Plan = app.plan
 	create.OwnerID = d.Labels[core.LabelTenant]
 	create.EnvironmentID = d.Labels[core.LabelEnvironment]
-	create.Region = d.Annotations[resourcemeta.AnnotRegion]
+	create.Region = resourcemeta.ResourceRegion(d)
 	create.adminApp = &postgresAdminAppLink{app: app.id, database: d.Name}
 	return s.Create(ctx, create)
 }

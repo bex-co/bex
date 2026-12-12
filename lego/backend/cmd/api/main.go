@@ -82,6 +82,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/registrycreds"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
@@ -804,6 +805,12 @@ func main() {
 	if err := deploys.BackfillDeployHookTokenDigests(ctx, base.Client); err != nil {
 		log.Fatalf("bex-api: deploy-hook token index backfill: %v", err)
 	}
+
+	// Services, Postgres and Key Value created before w10/m1020 without a region
+	// record none; they are stamped with the region they read back (oregon) and
+	// with their data center, in the background: until it reaches one, a
+	// resource reads back the same region and data center from the fallbacks.
+	go backfillRegionsAndDataCenters(ctx, base.Client)
 
 	// API-key bindings written before w5/m103 added tenant_members.kind default
 	// to 'user', so they still look like members. Hydra is the only registry of
@@ -2592,6 +2599,19 @@ func compactAgentTranscripts(ctx context.Context, st *store.PGStore) {
 		log.Printf("bex-api: agent transcript compaction stopped (retrying next start): %v", err)
 	}
 	report("applied", done)
+}
+
+// backfillRegionsAndDataCenters is the one-shot startup pass that records the
+// region and data center of every resource that records neither
+// (resourcemeta.BackfillRegionsAndDataCenters). It logs counts only; a
+// failure is retried on the next start.
+func backfillRegionsAndDataCenters(ctx context.Context, cl client.Client) {
+	n, err := resourcemeta.BackfillRegionsAndDataCenters(ctx, cl)
+	if err != nil {
+		log.Printf("bex-api: region and data center backfill failed after %d resources (retrying next start): %v", n, err)
+		return
+	}
+	log.Printf("bex-api: region and data center backfill: patched=%d", n)
 }
 
 // backfillModelKeyFlags is the one-shot startup reconcile that records the
