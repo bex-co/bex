@@ -28,9 +28,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/email"
@@ -98,16 +99,9 @@ const (
 	// requestTimeout is Render's documented per-attempt budget: respond 2xx
 	// within 15s or the attempt failed.
 	requestTimeout = 15 * time.Second
-	// claimLease is how long ClaimDueWebhookAttempts hides a claimed row from
-	// other workers while this one POSTs it. It must exceed the WORST-CASE time a
-	// row can wait inside one send pass before its own POST completes, not just a
-	// single requestTimeout: a row claimed in the first wave may not be POSTed
-	// until the last of ceil(sendBatch/senderConcurrency) concurrency waves, each
-	// up to requestTimeout. A lease shorter than that whole window lets the other
-	// replica re-claim a still-in-flight row and double-POST it — double-counting
-	// the attempt and burning the retry schedule roughly twice as fast (scan
-	// finding #3, adjacent bug). One wave of headroom above the worst case; a
-	// crashed worker still releases the row after this window (at-least-once).
+	// The initial lease covers every wave of a full batch, plus one wave
+	// of headroom. Renew it when a slot opens so even a delayed sender has
+	// time to post and record its result before another replica can reclaim it.
 	sendWaves  = (sendBatch + senderConcurrency - 1) / senderConcurrency
 	claimLease = (sendWaves + 1) * requestTimeout
 	// emailAfterFailures is when the failure notice goes out (Render: "after 3
@@ -133,7 +127,8 @@ type WorkerStore interface {
 	ListWebhookDispatchEndpoints(ctx context.Context, since time.Time) ([]store.WebhookEndpoint, error)
 	PruneWebhookEligibility(ctx context.Context, before time.Time) (int64, error)
 	EnqueueWebhookDeliveries(ctx context.Context, deliveries []store.WebhookDelivery, at time.Time, key string, maxPerWorkspace int) (store.WebhookEnqueueResult, error)
-	ClaimDueWebhookAttempts(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.DueWebhookAttempt, error)
+	ClaimDueWebhookAttempts(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.WebhookAttemptClaim, error)
+	PrepareWebhookAttempt(ctx context.Context, claim store.WebhookAttemptClaim, now, leaseUntil time.Time) (*store.DueWebhookAttempt, error)
 	SweepWebhookDeliveries(ctx context.Context, before time.Time, keepPerEndpoint, limit int) (int64, error)
 	CompleteWebhookAttempt(ctx context.Context, completion store.WebhookAttemptCompletion) (bool, error)
 	ClaimWebhookFailureNotice(ctx context.Context, endpointID string, now, threshold time.Time) (bool, error)
@@ -643,19 +638,22 @@ func (w *Worker) send(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("claim due deliveries: %w", err)
 	}
-	sem := make(chan struct{}, senderConcurrency)
-	var wg sync.WaitGroup
-	for _, d := range due {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			w.attempt(ctx, d)
-		}()
+	var senders errgroup.Group
+	senders.SetLimit(senderConcurrency)
+	for _, claim := range due {
+		senders.Go(func() error {
+			at := w.now()
+			attempt, err := w.Store.PrepareWebhookAttempt(ctx, claim, at, at.Add(claimLease))
+			if err != nil {
+				return fmt.Errorf("prepare webhook attempt %s: %w", claim.ID, err)
+			}
+			if attempt != nil {
+				w.attempt(ctx, *attempt)
+			}
+			return nil
+		})
 	}
-	wg.Wait()
-	return nil
+	return senders.Wait()
 }
 
 // attempt makes one POST and books its outcome: delivered, rescheduled on
@@ -666,7 +664,7 @@ func (w *Worker) attempt(ctx context.Context, d store.DueWebhookAttempt) {
 	at := w.now()
 	status, responseBody, err := w.post(ctx, d, at)
 	completion := store.WebhookAttemptCompletion{
-		AttemptID: d.ID, StatusCode: status, ResponseBody: responseBody,
+		AttemptID: d.ID, LeaseUntil: d.LeaseUntil, StatusCode: status, ResponseBody: responseBody,
 		CompletedAt: at, NextAttemptAt: at,
 	}
 	if err == nil {

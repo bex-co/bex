@@ -161,7 +161,7 @@ func TestWebhookAttemptClaimIsFairAndDisjointAcrossReplicas(t *testing.T) {
 	}
 	start := make(chan struct{})
 	type claimResult struct {
-		attempts []DueWebhookAttempt
+		attempts []WebhookAttemptClaim
 		err      error
 	}
 	results := make(chan claimResult, 2)
@@ -240,7 +240,7 @@ func fairnessDeliveries(endpointID, prefix string, count int, availableAt time.T
 	return deliveries
 }
 
-func claimedTenants(attempts []DueWebhookAttempt) map[string]int {
+func claimedTenants(attempts []WebhookAttemptClaim) map[string]int {
 	counts := map[string]int{}
 	for _, attempt := range attempts {
 		counts[attempt.TenantID]++

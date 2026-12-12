@@ -253,7 +253,7 @@ func (f *fakeWorkerStore) EnqueueWebhookDeliveries(_ context.Context, deliveries
 	return result, nil
 }
 
-func (f *fakeWorkerStore) ClaimDueWebhookAttempts(_ context.Context, now, leaseUntil time.Time, limit int) ([]store.DueWebhookAttempt, error) {
+func (f *fakeWorkerStore) ClaimDueWebhookAttempts(_ context.Context, now, leaseUntil time.Time, limit int) ([]store.WebhookAttemptClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	// Older tests seed the parent map directly. Materialize their initial
@@ -264,7 +264,7 @@ func (f *fakeWorkerStore) ClaimDueWebhookAttempts(_ context.Context, now, leaseU
 			f.attempts[id] = &fakeAttempt{parentID: id, origin: store.WebhookAttemptAutomatic, available: d.NextAttemptAt}
 		}
 	}
-	var out []store.DueWebhookAttempt
+	var out []store.WebhookAttemptClaim
 	for _, id := range f.queueOrder {
 		a := f.attempts[id]
 		if a == nil || a.done || a.available.After(now) || (!a.lease.IsZero() && a.lease.After(now)) {
@@ -279,22 +279,36 @@ func (f *fakeWorkerStore) ClaimDueWebhookAttempts(_ context.Context, now, leaseU
 			continue
 		}
 		a.lease = leaseUntil
-		nextAt := a.available
-		out = append(out, store.DueWebhookAttempt{
-			WebhookAttempt: store.WebhookAttempt{
-				ID: id, NotificationID: a.parentID, EndpointID: d.EndpointID,
-				EventID: d.EventID, EventType: d.EventType, ServiceID: d.ServiceID,
-				Payload: d.Payload, Status: store.WebhookAttemptPending,
-				Origin: a.origin, NextAttemptAt: &nextAt, ResumeAutomaticAt: a.resume,
-			},
-			URL: ep.URL, Secret: ep.Secret, TenantID: ep.TenantID,
-			EndpointName: ep.Name, CreatedBy: ep.CreatedBy, AutomaticAttemptCount: d.AttemptCount,
-		})
+		out = append(out, store.WebhookAttemptClaim{ID: id, TenantID: ep.TenantID, LeaseUntil: leaseUntil})
 		if len(out) == limit {
 			break
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeWorkerStore) PrepareWebhookAttempt(_ context.Context, claim store.WebhookAttemptClaim, now, leaseUntil time.Time) (*store.DueWebhookAttempt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.attempts[claim.ID]
+	if a == nil || a.done || !a.lease.Equal(claim.LeaseUntil) || !a.lease.After(now) {
+		return nil, nil
+	}
+	d := f.queue[a.parentID]
+	ep, ok := f.endpointByID(d.EndpointID)
+	if _, off := f.disabled[ep.ID]; !ok || off || !ep.Enabled {
+		a.lease = time.Time{}
+		return nil, nil
+	}
+	a.lease = leaseUntil
+	return &store.DueWebhookAttempt{
+		WebhookAttempt: store.WebhookAttempt{
+			ID: claim.ID, NotificationID: a.parentID, EndpointID: d.EndpointID,
+			EventID: d.EventID, Payload: d.Payload, Origin: a.origin, ResumeAutomaticAt: a.resume,
+		},
+		LeaseUntil: leaseUntil, URL: ep.URL, Secret: ep.Secret, TenantID: ep.TenantID,
+		EndpointName: ep.Name, CreatedBy: ep.CreatedBy, AutomaticAttemptCount: d.AttemptCount,
+	}, nil
 }
 
 func (f *fakeWorkerStore) ClaimWebhookFailureNotice(_ context.Context, endpointID string, now, threshold time.Time) (bool, error) {
@@ -320,7 +334,7 @@ func (f *fakeWorkerStore) CompleteWebhookAttempt(_ context.Context, completion s
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a := f.attempts[completion.AttemptID]
-	if a == nil || a.done {
+	if a == nil || a.done || !a.lease.Equal(completion.LeaseUntil) {
 		return false, nil
 	}
 	a.done = true

@@ -45,6 +45,14 @@ The richer GraphQL/MCP `WebhookDelivery` view carries `attemptNumber`, attempt `
 
 The durable model mirrors that distinction: `webhook_deliveries` owns notification uniqueness, payload, retry schedule, and terminal state; append-only attempt evidence owns each exchange outcome. The migration preserves every legacy row as one logical notification and backfills its latest recorded exchange as one attempt. Endpoint deletion cascades through both levels. Retention deletes whole notification subtrees, so attempts and payloads cannot be orphaned.
 
+### Changes during delivery
+
+[Render's update API](https://api-docs.render.com/reference/update-webhook) accepts `enabled` and `url`. Its [webhook guide](https://render.com/docs/webhooks#delivery-failures-and-retries) describes automatic disable after a notification exhausts its attempts and re-enabling from Settings. Neither defines a cutoff for a batch that a worker has already claimed. No authenticated Render race was run.
+
+bex makes that decision when a sender becomes available, before signing. A request that passes this check can finish. Disabling releases the leases on waiting attempts without recording a send or spending a retry. Re-enabling lets the next poll deliver them to the current URL. Deletion removes the reservations. Events that occur during a disabled interval remain ineligible ([ADR052](../ADR052-notifications.md)).
+
+Verified locally on 2026-12-12 (w5/m1029) with PostgreSQL 17 and an HTTPS receiver. `TestWebhookChangesWhileWaitingForASendSlot` held eight requests out of 50. REST `PATCH`, GraphQL `setWebhookEndpointEnabled` and MCP `update_webhook_endpoint` each stopped the other 42. The dashboard's `webhookDeliveries` query returned eight rows while disabled and 50 after re-enable. Two workers sent each remaining event ID and body once. The same test covers a URL edit while enabled, deletion and automatic disable on the eighth failure. `TestWebhookAttemptLedgerAndResend` checks the manual reservation and its parked automatic retry. Dashboard Settings and Activity were exercised separately in component tests with mocked hooks.
+
 ### Bounded admission and fair scheduling (bex extension)
 
 Render's public guide promises destination plan gates (one URL on Pro and up to 100 on Scale/Enterprise), the 15-second/eight-attempt retry contract, and the delivery-history behavior above. Its public API describes history as events that have actually been sent. Neither source exposes a notification-backlog quota, an overflow object/status, or a cross-workspace claim order. The exact implementation behind those boundaries is therefore not a capturable Render contract.

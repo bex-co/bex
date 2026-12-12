@@ -85,7 +85,7 @@ func TestWebhookAttemptLedgerAndResend(t *testing.T) {
 	// A legal unusual 7xx response is failed evidence, not a constraint error
 	// that leaves the reservation stuck forever.
 	if completed, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-		AttemptID: notification.ID, NextAttemptID: retryID, StatusCode: 700,
+		AttemptID: notification.ID, LeaseUntil: claimed[0].LeaseUntil, NextAttemptID: retryID, StatusCode: 700,
 		TransportError: "receiver returned an unusual status", ResponseBody: "odd",
 		CompletedAt: base.Add(time.Minute), NextAttemptAt: retryAt,
 	}); err != nil || !completed {
@@ -151,12 +151,43 @@ func TestWebhookAttemptLedgerAndResend(t *testing.T) {
 	}
 
 	manualDue, err := s.ClaimDueWebhookAttempts(ctx, base.Add(4*time.Minute), base.Add(5*time.Minute), 10)
-	if err != nil || len(manualDue) != 1 || manualDue[0].ID != manualID || manualDue[0].Origin != WebhookAttemptManual {
+	if err != nil || len(manualDue) != 1 || manualDue[0].ID != manualID {
 		t.Fatalf("manual claim = %+v, %v", manualDue, err)
+	}
+	// A disable after admission holds the manual reservation too. Re-enable
+	// before its lease expires: even the parked retry's due time must survive.
+	if _, err := s.SetWebhookEndpointEnabled(ctx, tenant.ID, endpoint.ID, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	at := base.Add(4 * time.Minute)
+	if held, err := s.PrepareWebhookAttempt(ctx, manualDue[0], at, at.Add(time.Minute)); err != nil || held != nil {
+		t.Fatalf("disabled manual send = %+v, %v", held, err)
+	}
+	if _, err := s.SetWebhookEndpointEnabled(ctx, tenant.ID, endpoint.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := s.ClaimDueWebhookAttempts(ctx, at, at.Add(2*time.Minute), 10)
+	if err != nil || len(resumed) != 1 {
+		t.Fatalf("re-enabled manual claim = %+v, %v", resumed, err)
+	}
+	// The old worker must neither send using the new lease nor clear it,
+	// even while its own original deadline lies in the future.
+	if stale, err := s.PrepareWebhookAttempt(ctx, manualDue[0], at, at.Add(time.Minute)); err != nil || stale != nil {
+		t.Fatalf("stale manual send = %+v, %v", stale, err)
+	}
+	if ok, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
+		AttemptID: manualID, LeaseUntil: manualDue[0].LeaseUntil, StatusCode: 204, CompletedAt: at, Delivered: true,
+	}); err != nil || ok {
+		t.Fatalf("stale completion = %t, %v", ok, err)
+	}
+	send, err := s.PrepareWebhookAttempt(ctx, resumed[0], at, at.Add(2*time.Minute))
+	if err != nil || send == nil || send.ID != manualID || send.Origin != WebhookAttemptManual ||
+		send.ResumeAutomaticAt == nil || !send.ResumeAutomaticAt.Equal(retryAt) || send.AutomaticAttemptCount != 1 {
+		t.Fatalf("re-enabled manual send = %+v, %v", send, err)
 	}
 	resumedID := ids.New(ids.WebhookDelivery)
 	if completed, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-		AttemptID: manualID, NextAttemptID: resumedID, StatusCode: 500,
+		AttemptID: manualID, LeaseUntil: send.LeaseUntil, NextAttemptID: resumedID, StatusCode: 500,
 		TransportError: "manual receiver failure", ResponseBody: "failed",
 		CompletedAt: base.Add(4 * time.Minute), NextAttemptAt: base.Add(4 * time.Minute),
 	}); err != nil || !completed {
@@ -309,7 +340,7 @@ func TestWebhookAttemptResendClaimAndCompletionRaces(t *testing.T) {
 		}
 		retryID := ids.New(ids.WebhookDelivery)
 		if completed, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-			AttemptID: notification.ID, NextAttemptID: retryID, StatusCode: 500,
+			AttemptID: notification.ID, LeaseUntil: claimed[0].LeaseUntil, NextAttemptID: retryID, StatusCode: 500,
 			TransportError: "initial failure", ResponseBody: "failed",
 			CompletedAt: at.Add(time.Second), NextAttemptAt: retryAt,
 		}); err != nil || !completed {
@@ -403,7 +434,7 @@ func TestWebhookAttemptResendClaimAndCompletionRaces(t *testing.T) {
 	go func() {
 		<-start
 		completed, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-			AttemptID: retryID, StatusCode: 204, ResponseBody: "ok",
+			AttemptID: retryID, LeaseUntil: claimed[0].LeaseUntil, StatusCode: 204, ResponseBody: "ok",
 			CompletedAt: base.Add(time.Hour + time.Second), NextAttemptAt: base.Add(time.Hour + time.Second), Delivered: true,
 		})
 		completionCh <- completionResult{completed: completed, err: err}
@@ -455,7 +486,7 @@ func TestWebhookAttemptResendClaimAndCompletionRaces(t *testing.T) {
 	go func() {
 		<-start
 		completed, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-			AttemptID: exhaustedRetryID, StatusCode: 503,
+			AttemptID: exhaustedRetryID, LeaseUntil: claimed[0].LeaseUntil, StatusCode: 503,
 			TransportError: "exhausted", ResponseBody: "failed",
 			CompletedAt: base.Add(3*time.Hour + time.Second), NextAttemptAt: base.Add(3*time.Hour + time.Second),
 			Exhausted: true, DisableReason: "disabled automatically after repeated delivery failures",
@@ -571,11 +602,15 @@ func TestWebhookAttemptRollingCompatibility(t *testing.T) {
 		t.Fatalf("legacy completion bridge = failed:%d pending:%d err:%v", failedEvidence, retryReservations, err)
 	}
 	claimed, err := s.ClaimDueWebhookAttempts(ctx, retryAt, retryAt.Add(time.Minute), 10)
-	if err != nil || len(claimed) != 1 || claimed[0].NotificationID != notificationID {
+	if err != nil || len(claimed) != 1 {
 		t.Fatalf("new worker claim after legacy completion = %+v, %v", claimed, err)
 	}
+	send, err := s.PrepareWebhookAttempt(ctx, claimed[0], retryAt, retryAt.Add(time.Minute))
+	if err != nil || send == nil || send.NotificationID != notificationID {
+		t.Fatalf("prepare retry after legacy completion = %+v, %v", send, err)
+	}
 	if completed, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-		AttemptID: claimed[0].ID, StatusCode: 204, ResponseBody: "ok",
+		AttemptID: claimed[0].ID, LeaseUntil: send.LeaseUntil, StatusCode: 204, ResponseBody: "ok",
 		CompletedAt: retryAt.Add(time.Second), NextAttemptAt: retryAt.Add(time.Second), Delivered: true,
 	}); err != nil || !completed {
 		t.Fatalf("new completion after legacy path = %v, %v", completed, err)

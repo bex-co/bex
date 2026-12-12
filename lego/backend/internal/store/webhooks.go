@@ -1148,12 +1148,22 @@ func (s *PGStore) EnqueueWebhookDeliveries(ctx context.Context, deliveries []Web
 	return result, nil
 }
 
+// A WebhookAttemptClaim reserves a place in a batch. Resolve the destination
+// only when a sender is available. The exact lease returned by Postgres
+// distinguishes this claim from a later worker's claim on the same pending row.
+type WebhookAttemptClaim struct {
+	ID         string
+	TenantID   string
+	LeaseUntil time.Time
+}
+
 // DueWebhookAttempt is one pending attempt joined with its immutable parent
 // request and endpoint delivery capability. AutomaticAttemptCount is the
 // completed automatic-send count used by the worker's fixed retry budget;
 // manual attempts never increment it.
 type DueWebhookAttempt struct {
 	WebhookAttempt
+	LeaseUntil            time.Time
 	URL                   string
 	Secret                string
 	TenantID              string
@@ -1166,7 +1176,7 @@ type DueWebhookAttempt struct {
 // replicas. The attempt identity already exists before the claim; a crashed
 // worker leaves it pending and reclaimable after leaseUntil rather than
 // inventing evidence for a network exchange that might never have happened.
-func (s *PGStore) ClaimDueWebhookAttempts(ctx context.Context, now, leaseUntil time.Time, limit int) ([]DueWebhookAttempt, error) {
+func (s *PGStore) ClaimDueWebhookAttempts(ctx context.Context, now, leaseUntil time.Time, limit int) ([]WebhookAttemptClaim, error) {
 	rows, err := s.Pool.Query(ctx,
 		`WITH eligible AS MATERIALIZED (
 		     SELECT a.id, a.available_at, a.created_at, e.tenant_id,
@@ -1180,7 +1190,7 @@ func (s *PGStore) ClaimDueWebhookAttempts(ctx context.Context, now, leaseUntil t
 		        AND (a.lease_until IS NULL OR a.lease_until <= $1)
 		        AND e.enabled
 		 ), due AS (
-		     SELECT a.id
+		     SELECT a.id, fair.tenant_id
 		       FROM webhook_delivery_attempts a
 		       JOIN webhook_endpoints e ON e.id = a.endpoint_id
 		       JOIN eligible fair ON fair.id = a.id
@@ -1196,42 +1206,50 @@ func (s *PGStore) ClaimDueWebhookAttempts(ctx context.Context, now, leaseUntil t
 		     SET lease_until = $2
 		     FROM due
 		     WHERE a.id = due.id
-		     RETURNING a.*
+		     RETURNING a.id, a.available_at, a.lease_until, due.tenant_id
 		 )
-		 SELECT `+webhookAttemptProjection+`,
-		        e.url, e.secret, e.tenant_id, e.name, e.created_by,
-		        d.attempt_count
-		 FROM claimed a
-		 JOIN webhook_deliveries d ON d.id = a.notification_id
-		 JOIN webhook_endpoints e ON e.id = a.endpoint_id
-		 ORDER BY a.available_at, a.id`, now, leaseUntil, WebhookAttemptPending, limit)
+		 SELECT id, tenant_id, lease_until FROM claimed
+		 ORDER BY available_at, id`, now, leaseUntil, WebhookAttemptPending, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []DueWebhookAttempt
-	for rows.Next() {
-		var a DueWebhookAttempt
-		if err := rows.Scan(
-			&a.ID, &a.NotificationID, &a.EndpointID,
-			&a.EventID, &a.EventType, &a.ServiceID,
-			&a.AttemptNumber, &a.Status, &a.StatusCode, &a.TransportError,
-			&a.ResponseBody, &a.Payload, &a.SentAt, &a.Origin, &a.RequestedBy,
-			&a.IdempotencyKey, &a.ParentStatus, &a.NextAttemptAt,
-			&a.ResumeAutomaticAt, &a.CreatedAt,
-			&a.URL, &a.Secret, &a.TenantID, &a.EndpointName, &a.CreatedBy,
-			&a.AutomaticAttemptCount,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[WebhookAttemptClaim])
+}
+
+// PrepareWebhookAttempt is the send cutoff. Renew a still-owned reservation
+// for the POST, or release just its lease if the endpoint has been disabled.
+// A deleted, completed or reclaimed attempt also returns nil. The statement
+// finishes before signing, so no lock spans network I/O.
+func (s *PGStore) PrepareWebhookAttempt(ctx context.Context, claim WebhookAttemptClaim, now, leaseUntil time.Time) (*DueWebhookAttempt, error) {
+	var a DueWebhookAttempt
+	var enabled bool
+	err := s.Pool.QueryRow(ctx, `
+		UPDATE webhook_delivery_attempts a
+		   SET lease_until = CASE WHEN e.enabled THEN $5::timestamptz END
+		  FROM webhook_endpoints e, webhook_deliveries d
+		 WHERE a.id = $1 AND a.status = $2 AND a.lease_until = $3 AND a.lease_until > $4
+		   AND e.id = a.endpoint_id AND d.id = a.notification_id
+		 RETURNING e.enabled, e.url, e.secret, e.tenant_id, e.name, e.created_by,
+		           a.id, a.notification_id, a.endpoint_id, a.origin, a.resume_automatic_at,
+		           d.event_id, d.payload, d.attempt_count`,
+		claim.ID, WebhookAttemptPending, claim.LeaseUntil, now, leaseUntil,
+	).Scan(&enabled, &a.URL, &a.Secret, &a.TenantID, &a.EndpointName, &a.CreatedBy,
+		&a.ID, &a.NotificationID, &a.EndpointID, &a.Origin, &a.ResumeAutomaticAt,
+		&a.EventID, &a.Payload, &a.AutomaticAttemptCount)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !enabled) {
+		return nil, nil
 	}
-	return out, rows.Err()
+	if err != nil {
+		return nil, err
+	}
+	a.LeaseUntil = leaseUntil
+	return &a, nil
 }
 
 // WebhookAttemptCompletion names terminal evidence and parent-transition
 // controls that would otherwise be ambiguous adjacent values and booleans.
 type WebhookAttemptCompletion struct {
+	LeaseUntil     time.Time
 	AttemptID      string
 	NextAttemptID  string
 	StatusCode     int
@@ -1294,10 +1312,10 @@ func (s *PGStore) CompleteWebhookAttempt(ctx context.Context, completion Webhook
 			`UPDATE webhook_delivery_attempts
 			 SET status = $2, sent_at = $3, status_code = $4,
 			     transport_error = $5, response_body = $6, lease_until = NULL
-			 WHERE id = $1 AND status = $7
+			 WHERE id = $1 AND status = $7 AND lease_until IS NOT DISTINCT FROM $8
 			 RETURNING attempt_number, origin, resume_automatic_at`,
 			completion.AttemptID, terminalStatus, completion.CompletedAt, completion.StatusCode, completion.TransportError, completion.ResponseBody,
-			WebhookAttemptPending,
+			WebhookAttemptPending, nullTime(completion.LeaseUntil),
 		).Scan(&attemptNumber, &origin, &resumeAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

@@ -35,13 +35,8 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-// TestEveryEnabledStateAdapterShapesTheSameEligibility (w4/m212 t004): REST
-// create(enabled:false) and PATCH, GraphQL setWebhookEndpointEnabled and
-// updateWebhookEndpoint, and MCP update_webhook_endpoint all change an
-// endpoint's eligibility history through the one store rule — over real
-// Postgres, so the trigger behind every writer is what is exercised. A save
-// that omits enabled, and a toggle the caller is refused, leave it unchanged.
-func TestEveryEnabledStateAdapterShapesTheSameEligibility(t *testing.T) {
+func webhookPGService(t *testing.T) (*Service, *store.PGStore, string) {
+	t.Helper()
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -56,13 +51,25 @@ func TestEveryEnabledStateAdapterShapesTheSameEligibility(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	st := store.NewPGStore(pool)
-	ten, err := st.CreateTenant(ctx, fmt.Sprintf("wh-m212-adapters-%d", time.Now().UnixNano()%1e9), store.PlanHobby)
+	ten, err := st.CreateTenant(ctx, fmt.Sprintf("wh-adapters-%d", time.Now().UnixNano()%1e9), store.PlanHobby)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), ten.ID) })
 	svc := &Service{Base: &core.Base{Namespace: "default", Workspace: coretest.Workspaces{ten.ID}}, Store: st}
-	ctx = core.WithIdentity(ctx, core.Identity{Subject: "user-1", Method: "session"})
+	return svc, st, ten.ID
+}
+
+// TestEveryEnabledStateAdapterShapesTheSameEligibility (w4/m212 t004): REST
+// create(enabled:false) and PATCH, GraphQL setWebhookEndpointEnabled and
+// updateWebhookEndpoint, and MCP update_webhook_endpoint all change an
+// endpoint's eligibility history through the one store rule — over real
+// Postgres, so the trigger behind every writer is what is exercised. A save
+// that omits enabled, and a toggle the caller is refused, leave it unchanged.
+func TestEveryEnabledStateAdapterShapesTheSameEligibility(t *testing.T) {
+	svc, st, tenantID := webhookPGService(t)
+	pool := st.Pool
+	ctx := core.WithIdentity(t.Context(), core.Identity{Subject: "user-1", Method: "session"})
 	rest := func(svc *Service, method, target, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		return webhookRESTAs(t, ctx, svc, method, target, body, nil)
@@ -83,20 +90,14 @@ func TestEveryEnabledStateAdapterShapesTheSameEligibility(t *testing.T) {
 	}
 
 	created := rest(svc, http.MethodPost, "/v1/webhooks",
-		`{"ownerId":"`+ten.ID+`","name":"m212","url":"https://hooks.example.com/m212","enabled":false,"eventFilter":["deploy_ended"]}`)
+		`{"ownerId":"`+tenantID+`","name":"m212","url":"https://hooks.example.com/m212","enabled":false,"eventFilter":["deploy_ended"]}`)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("REST create = %d %s", created.Code, created.Body.String())
 	}
 	id = decodeObject(t, created)["id"].(string)
 	intervals(false, 0)
 
-	schema := webhookGraphQLSchema(t, svc)
-	gql := func(query string) {
-		t.Helper()
-		if res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query}); len(res.Errors) > 0 {
-			t.Fatalf("GraphQL %s: %v", query, res.Errors)
-		}
-	}
+	gql := webhookGraphQLAs(t, ctx, svc)
 	gql(`mutation { setWebhookEndpointEnabled(id:"` + id + `", enabled:true) { id enabled } }`)
 	intervals(true, 1)
 
@@ -125,4 +126,17 @@ func TestEveryEnabledStateAdapterShapesTheSameEligibility(t *testing.T) {
 		t.Fatalf("outsider enable = %d %s, want a refusal", rr.Code, rr.Body.String())
 	}
 	intervals(false, 2)
+}
+
+func webhookGraphQLAs(t *testing.T, ctx context.Context, svc *Service) func(string) map[string]any {
+	t.Helper()
+	schema := webhookGraphQLSchema(t, svc)
+	return func(query string) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL %s: %v", query, res.Errors)
+		}
+		return res.Data.(map[string]any)
+	}
 }

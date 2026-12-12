@@ -81,7 +81,7 @@ func TestWebhookEndpointLatestDeliveryIsTheSameOnEveryRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ok, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-		AttemptID: delivery.ID, StatusCode: 200, Delivered: true,
+		AttemptID: delivery.ID, LeaseUntil: base.Add(time.Minute), StatusCode: 200, Delivered: true,
 		CompletedAt: base.Add(time.Second),
 	}); err != nil || !ok {
 		t.Fatalf("complete attempt = %v, %v", ok, err)

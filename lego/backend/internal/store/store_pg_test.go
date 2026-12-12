@@ -2817,14 +2817,15 @@ func assertWebhooks(ctx context.Context, t *testing.T, s *PGStore, pool *pgxpool
 	if err != nil || len(due) != 1 {
 		t.Fatalf("due = %+v (err %v), want the one enqueued delivery", due, err)
 	}
-	if due[0].Secret != "whsec_secret-a" || due[0].URL != "https://hooks.example.com/a" || due[0].CreatedBy != "user-x" {
-		t.Errorf("due join = %+v, want the endpoint's secret/url/creator", due[0])
+	prepared, err := s.PrepareWebhookAttempt(ctx, due[0], now.Add(time.Second), now.Add(2*time.Minute))
+	if err != nil || prepared == nil || prepared.Secret != "whsec_secret-a" || prepared.URL != "https://hooks.example.com/a" || prepared.CreatedBy != "user-x" {
+		t.Fatalf("prepare attempt = %+v, %v, want the endpoint's secret/url/creator", prepared, err)
 	}
 	// A failed attempt becomes immutable evidence and atomically reserves its
 	// future retry; the logical notification stays open.
 	retryID := ids.New(ids.WebhookDelivery)
 	if completed, err := s.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-		AttemptID: d.ID, NextAttemptID: retryID, StatusCode: 502,
+		AttemptID: d.ID, LeaseUntil: prepared.LeaseUntil, NextAttemptID: retryID, StatusCode: 502,
 		TransportError: "bad gateway", ResponseBody: "upstream down",
 		CompletedAt: now, NextAttemptAt: now.Add(time.Hour),
 	}); err != nil || !completed {
@@ -2994,6 +2995,10 @@ func assertWebhooks(ctx context.Context, t *testing.T, s *PGStore, pool *pgxpool
 	if got, _ := s.ClaimDueWebhookAttempts(ctx, leaseUntil.Add(-time.Second), leaseUntil.Add(time.Minute), 100); containsAttempt(got, lease.ID) {
 		t.Error("leased row must not be re-claimable before the lease expires")
 	}
+	expired := WebhookAttemptClaim{ID: lease.ID, LeaseUntil: leaseUntil}
+	if got, err := s.PrepareWebhookAttempt(ctx, expired, leaseUntil, leaseUntil.Add(time.Minute)); err != nil || got != nil {
+		t.Fatalf("expired lease prepared a send = %+v, %v", got, err)
+	}
 	if got, err := s.ClaimDueWebhookAttempts(ctx, leaseUntil.Add(time.Second), leaseUntil.Add(time.Minute), 100); err != nil || !containsAttempt(got, lease.ID) {
 		t.Fatalf("expired lease must be re-claimable (err %v)", err)
 	}
@@ -3056,7 +3061,7 @@ func assertWebhooks(ctx context.Context, t *testing.T, s *PGStore, pool *pgxpool
 	}
 }
 
-func containsAttempt(due []DueWebhookAttempt, id string) bool {
+func containsAttempt(due []WebhookAttemptClaim, id string) bool {
 	for _, d := range due {
 		if d.ID == id {
 			return true

@@ -175,11 +175,12 @@ func TestWebhookAttemptsAccountCleanupPreservesEvidencePG(t *testing.T) {
 	if pendingID == "" {
 		t.Fatal("missing departing requester pending fixture")
 	}
-	if _, err := st.Pool.Exec(ctx, `UPDATE webhook_delivery_attempts SET lease_until=now()+interval '2 minutes' WHERE id=$1`, pendingID); err != nil {
+	leaseUntil := base.Add(5 * time.Minute)
+	if _, err := st.Pool.Exec(ctx, `UPDATE webhook_delivery_attempts SET lease_until=$2 WHERE id=$1`, pendingID, leaseUntil); err != nil {
 		t.Fatalf("lease anonymized reservation: %v", err)
 	}
 	if ok, err := st.CompleteWebhookAttempt(ctx, WebhookAttemptCompletion{
-		AttemptID: pendingID, StatusCode: 204, CompletedAt: base.Add(4 * time.Minute), Delivered: true,
+		AttemptID: pendingID, LeaseUntil: leaseUntil, StatusCode: 204, CompletedAt: base.Add(4 * time.Minute), Delivered: true,
 	}); err != nil || !ok {
 		t.Fatalf("complete anonymized reservation: %v, %v", ok, err)
 	}
