@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import {
   ArrowRightLeft,
   ChevronDown,
-  ExternalLink,
   Plus,
   RotateCw,
   Tags,
@@ -24,7 +23,6 @@ import {
 } from "@/common/components/reserved-skeleton";
 import { InboundIPLevelsSkeleton } from "@/common/components/inbound-ip-levels";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { safeHttpHref } from "@/common/lib/external-url";
 import {
   TOUCH_TARGET_HEIGHT,
   TOUCH_TARGET_SIZE,
@@ -1009,7 +1007,6 @@ function DomainsCardSkeleton({
 }) {
   const { t } = useTranslations();
   const enabled = (service.renderSubdomainPolicy ?? "enabled") === "enabled";
-  const safeUrl = safeHttpHref(service.url ?? null);
 
   return (
     <Card>
@@ -1050,33 +1047,20 @@ function DomainsCardSkeleton({
             </p>
           </div>
           <div className="flex items-center justify-between gap-4">
-            {enabled ? (
-              safeUrl ? (
-                <span className="relative inline-flex items-center gap-1 font-medium break-all">
-                  <span className="invisible inline-flex items-center gap-1">
-                    {service.url}
-                    <ExternalLink className="size-3 shrink-0" />
-                  </span>
-                  <SkeletonSpan />
-                </span>
-              ) : service.url ? (
-                <span className="relative text-sm break-all">
-                  <ReservedText>{service.url}</ReservedText>
-                </span>
-              ) : (
-                <span className="relative text-sm">
-                  <ReservedText>
-                    {t("services.platformSubdomainPending")}
-                  </ReservedText>
-                </span>
-              )
-            ) : (
-              <span className="relative text-sm">
-                <ReservedText>
-                  {t("services.platformSubdomainDisabledNote")}
-                </ReservedText>
-              </span>
-            )}
+            <span className="relative text-sm break-all">
+              <ReservedText>
+                {t(
+                  enabled
+                    ? "services.platformSubdomainReachable"
+                    : "services.platformSubdomainNotReachable",
+                  {
+                    url:
+                      service.url ??
+                      t("services.platformSubdomainItsSubdomain"),
+                  },
+                )}
+              </ReservedText>
+            </span>
             <div className="flex shrink-0 items-center gap-2">
               <span className="relative text-sm leading-none font-medium">
                 <ReservedText>
