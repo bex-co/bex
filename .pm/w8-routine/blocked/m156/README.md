@@ -1,6 +1,6 @@
 # w8-routine · m156 — A running service's build stays in the registry, and a rollback is offered only where its build is stored
 
-**Worker:** worker8 **Goal:** the image a service is running, and the ten most recent builds it has run on, stay in the cluster registry whatever else is pushed, so failed deploys never cost a service its ability to start; a deploy whose build is gone is not offered as a rollback target and is refused at once with a sentence that says so. **Status:** in progress
+**Worker:** worker8 **Goal:** the image a service is running, and the ten most recent builds it has run on, stay in the cluster registry whatever else is pushed, so failed deploys never cost a service its ability to start; a deploy whose build is gone is not offered as a rollback target and is refused at once with a sentence that says so. **Status:** blocked on t010 (t001–t005 done)
 
 ## Tasks (in order)
 
@@ -173,3 +173,9 @@ The service was deleted after the recovery deploy; `GET /v1/services/<id>` answe
 ## 2026-12-11 — w7/m1026 verification
 
 Both Docker VM inotify limits read 1048576. All three local CAPD nodes and Machines are Ready and dev-7 passed its verification inventory. Resume the outstanding work on the local cluster in this workstream’s own environment.
+
+## 2026-12-11 — dev-8 still needs a cluster for t010
+
+`settleFailedRolloutMessage` still calls `settleFailureOverPriorRelease` for a failure of the served generation. In `app_controller.go`, `settlePriorRelease` can report Running even when the ready count is zero. The separate Serving condition does not change this phase. Resume t010 against an actual missing image at wake, check that one ready replica keeps a two-instance service running, then verify recovery on redeploy. The closing tasks depend on t010.
+
+The Docker Desktop check for dev-7 ran on a different host. On the Linux host for dev-8 the inotify limits are 128 instances and 65,536 watches. `scripts/mock-cluster.sh` requires at least 512 instances for eight containers and stops before provisioning. Neither CAPD worker has joined and the dev-8 endpoints are down. The host administrator can run `sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576` or provide a working isolated dev-8 cluster, then run `/unblock w8-routine` after verifying the workers and dev-8.
