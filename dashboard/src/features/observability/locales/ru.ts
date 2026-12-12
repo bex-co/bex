@@ -365,6 +365,137 @@ const ruObservability: Record<string, TranslationEntry> = {
     message: "Переопределить",
     description: "Menu item that overrides the service's log stream",
   },
+  "observability.metricsTitle": {
+    message: "Поток метрик",
+    description: "Metrics Stream section card title",
+  },
+  "observability.metricsDescription": {
+    message:
+      "Отправляйте метрики сервисов в формате OpenTelemetry своему провайдеру наблюдаемости.",
+    description: "Metrics Stream card description",
+  },
+  "observability.metricsDestinationLabel": {
+    message: "Назначение",
+    description: "Row label of the metrics stream destination",
+  },
+  "observability.metricsDestinationHelp": {
+    message:
+      "Сервисы рабочего пространства будут отправлять метрики в это назначение.",
+    description: "Help under the metrics stream destination label",
+  },
+  "observability.metricsAdd": {
+    message: "Добавить назначение",
+    description: "Button that adds the metrics stream destination",
+  },
+  "observability.metricsManage": {
+    message: "Управление назначением метрик",
+    description: "aria-label of the metrics destination card's menu",
+  },
+  "observability.metricsEdit": {
+    message: "Изменить назначение",
+    description: "Menu item that edits the metrics stream",
+  },
+  "observability.metricsDelete": {
+    message: "Удалить назначение",
+    description: "Menu item that deletes the metrics stream",
+  },
+  "observability.metricsEndpoint": {
+    message: "Эндпоинт",
+    description: "Metrics destination card's endpoint label",
+  },
+  "observability.metricsNeedPro": {
+    message:
+      "На тарифе Professional метрики сервисов можно отправлять провайдеру наблюдаемости.",
+    description: "Notice on a Hobby workspace's Metrics Stream section",
+  },
+  "observability.metricsUpgrade": {
+    message: "Повысить тариф",
+    description: "Link to billing after the Metrics Stream plan notice",
+  },
+  "observability.metricsAddTitle": {
+    message: "Добавить поток метрик",
+    description: "Add metrics stream dialog title",
+  },
+  "observability.metricsEditTitle": {
+    message: "Изменить поток метрик {provider}",
+    description:
+      "Edit metrics stream dialog title; {provider} is the provider's name",
+  },
+  "observability.metricsDialogDescription": {
+    message:
+      "bex отправляет метрики OpenTelemetry ваших сервисов в это назначение в течение нескольких минут.",
+    description: "Add and edit metrics stream dialog description",
+  },
+  "observability.metricsProvider": {
+    message: "Провайдер наблюдаемости",
+    description: "Label of the provider dropdown",
+  },
+  "observability.metricsProviderPlaceholder": {
+    message: "Выберите провайдера",
+    description: "Placeholder of the provider dropdown",
+  },
+  "observability.metricsSelect": {
+    message: "Выберите: {field}",
+    description:
+      "Placeholder of a provider's dropdown field; {field} is the field's label",
+  },
+  "observability.metricsRequired": {
+    message: "Обязательное поле",
+    description: "Error under an empty metrics stream field",
+  },
+  "observability.metricsUrlInvalid": {
+    message: "Некорректный URL",
+    description: "Error under a metrics stream URL that is not a URL",
+  },
+  "observability.metricsTokenStoredPlaceholder": {
+    message: "Оставьте пустым, чтобы сохранить текущий токен",
+    description: "Token placeholder when editing a metrics stream",
+  },
+  "observability.metricsTokenKeep": {
+    message: "Токен сохранён. Оставьте поле пустым, чтобы сохранить его.",
+    description: "Help in the edit dialog's token field",
+  },
+  "observability.metricsAddConfirm": {
+    message: "Добавить назначение",
+    description: "Add metrics stream dialog confirm button",
+  },
+  "observability.metricsDeleteTitle": {
+    message: "Удалить поток метрик",
+    description: "Delete metrics stream dialog title",
+  },
+  "observability.metricsDeleteBody": {
+    message:
+      "Сервисы перестанут отправлять метрики в {provider}. Это нельзя отменить.",
+    description:
+      "Delete metrics stream dialog body; {provider} is the provider's name",
+  },
+  "observability.metricsDeleteConfirm": {
+    message: "Удалить поток метрик",
+    description: "Delete metrics stream confirm button",
+  },
+  "observability.metricsAdded": {
+    message:
+      "Поток метрик добавлен. Провайдер начнёт получать метрики в течение нескольких минут.",
+    description: "Toast after the metrics stream is added",
+  },
+  "observability.metricsUpdated": {
+    message:
+      "Поток метрик обновлён. Изменения вступят в силу в течение нескольких минут.",
+    description: "Toast after the metrics stream is edited",
+  },
+  "observability.metricsRemoved": {
+    message:
+      "Поток метрик удалён. Изменения вступят в силу в течение нескольких минут.",
+    description: "Toast after the metrics stream is deleted",
+  },
+  "observability.metricsSaveError": {
+    message: "Не удалось сохранить поток метрик.",
+    description: "Fallback error when saving the metrics stream fails",
+  },
+  "observability.metricsDeleteError": {
+    message: "Не удалось удалить поток метрик.",
+    description: "Fallback error when deleting the metrics stream fails",
+  },
 };
 
 export default ruObservability;

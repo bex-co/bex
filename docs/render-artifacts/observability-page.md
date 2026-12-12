@@ -1,6 +1,6 @@
 # Render artifact — the Integrations › Observability page
 
-**Captured:** 2026-12-12 from Render's public dashboard bundle (505 chunks, read without signing in, as text), for [w6/m1004](../../.pm/w6/blocked/m1004/README.md). Chunk hashes change with every Render deploy, so find the code by the names and strings below. Render documents the page in [log-streams](https://render.com/docs/log-streams) and [metrics-streams](https://render.com/docs/metrics-streams).
+**Captured:** 2026-12-12 from Render's public dashboard bundle (505 chunks, read without signing in, as text), for [w6/m1004](../../.pm/w6/m1004/README.md). Chunk hashes change with every Render deploy, so find the code by the names and strings below. Render documents the page in [log-streams](https://render.com/docs/log-streams) and [metrics-streams](https://render.com/docs/metrics-streams).
 
 ## Placement
 

@@ -364,6 +364,136 @@ const enObservability: Record<string, TranslationEntry> = {
     message: "Override",
     description: "Menu item that overrides the service's log stream",
   },
+  "observability.metricsTitle": {
+    message: "Metrics Stream",
+    description: "Metrics Stream section card title",
+  },
+  "observability.metricsDescription": {
+    message:
+      "Push OpenTelemetry-formatted service metrics to your observability provider.",
+    description: "Metrics Stream card description",
+  },
+  "observability.metricsDestinationLabel": {
+    message: "Destination",
+    description: "Row label of the metrics stream destination",
+  },
+  "observability.metricsDestinationHelp": {
+    message: "Services in the workspace will push metrics to this destination.",
+    description: "Help under the metrics stream destination label",
+  },
+  "observability.metricsAdd": {
+    message: "Add destination",
+    description: "Button that adds the metrics stream destination",
+  },
+  "observability.metricsManage": {
+    message: "Manage metrics destination",
+    description: "aria-label of the metrics destination card's menu",
+  },
+  "observability.metricsEdit": {
+    message: "Edit destination",
+    description: "Menu item that edits the metrics stream",
+  },
+  "observability.metricsDelete": {
+    message: "Delete destination",
+    description: "Menu item that deletes the metrics stream",
+  },
+  "observability.metricsEndpoint": {
+    message: "Endpoint",
+    description: "Metrics destination card's endpoint label",
+  },
+  "observability.metricsNeedPro": {
+    message:
+      "Push service metrics to your observability provider with the Professional plan.",
+    description: "Notice on a Hobby workspace's Metrics Stream section",
+  },
+  "observability.metricsUpgrade": {
+    message: "Upgrade",
+    description: "Link to billing after the Metrics Stream plan notice",
+  },
+  "observability.metricsAddTitle": {
+    message: "Add Metrics Stream",
+    description: "Add metrics stream dialog title",
+  },
+  "observability.metricsEditTitle": {
+    message: "Edit {provider} Metrics Stream",
+    description:
+      "Edit metrics stream dialog title; {provider} is the provider's name",
+  },
+  "observability.metricsDialogDescription": {
+    message:
+      "bex pushes your services' OpenTelemetry metrics to this destination within a couple of minutes.",
+    description: "Add and edit metrics stream dialog description",
+  },
+  "observability.metricsProvider": {
+    message: "Observability provider",
+    description: "Label of the provider dropdown",
+  },
+  "observability.metricsProviderPlaceholder": {
+    message: "Select a provider",
+    description: "Placeholder of the provider dropdown",
+  },
+  "observability.metricsSelect": {
+    message: "Select {field}",
+    description:
+      "Placeholder of a provider's dropdown field; {field} is the field's label",
+  },
+  "observability.metricsRequired": {
+    message: "Required field",
+    description: "Error under an empty metrics stream field",
+  },
+  "observability.metricsUrlInvalid": {
+    message: "Not a valid URL",
+    description: "Error under a metrics stream URL that is not a URL",
+  },
+  "observability.metricsTokenStoredPlaceholder": {
+    message: "Leave blank to keep the stored token",
+    description: "Token placeholder when editing a metrics stream",
+  },
+  "observability.metricsTokenKeep": {
+    message: "A token is stored. Leave this blank to keep it.",
+    description: "Help in the edit dialog's token field",
+  },
+  "observability.metricsAddConfirm": {
+    message: "Add destination",
+    description: "Add metrics stream dialog confirm button",
+  },
+  "observability.metricsDeleteTitle": {
+    message: "Delete Metrics Stream",
+    description: "Delete metrics stream dialog title",
+  },
+  "observability.metricsDeleteBody": {
+    message:
+      "Services will stop pushing metrics to {provider}. This can't be undone.",
+    description:
+      "Delete metrics stream dialog body; {provider} is the provider's name",
+  },
+  "observability.metricsDeleteConfirm": {
+    message: "Delete metrics stream",
+    description: "Delete metrics stream confirm button",
+  },
+  "observability.metricsAdded": {
+    message:
+      "Metrics stream added. Your observability provider will start receiving service metrics within a couple minutes.",
+    description: "Toast after the metrics stream is added",
+  },
+  "observability.metricsUpdated": {
+    message:
+      "Metrics stream updated. Changes will take effect within a couple minutes.",
+    description: "Toast after the metrics stream is edited",
+  },
+  "observability.metricsRemoved": {
+    message:
+      "Metrics stream removed. Changes will take effect within a couple minutes.",
+    description: "Toast after the metrics stream is deleted",
+  },
+  "observability.metricsSaveError": {
+    message: "Couldn't save the metrics stream.",
+    description: "Fallback error when saving the metrics stream fails",
+  },
+  "observability.metricsDeleteError": {
+    message: "Couldn't delete the metrics stream.",
+    description: "Fallback error when deleting the metrics stream fails",
+  },
 };
 
 export default enObservability;

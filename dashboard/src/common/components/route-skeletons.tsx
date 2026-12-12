@@ -1859,6 +1859,9 @@ export function EnvGroupDetailContentSkeleton({
 export function ObservabilityPageSkeleton() {
   return (
     <PageFrame pending="observability" header={<ObservabilityPageHeader />}>
+      <Region name="metrics-stream">
+        <CardSkeleton rows={3} />
+      </Region>
       <Region name="log-streams">
         <CardSkeleton rows={6} />
       </Region>

@@ -356,6 +356,130 @@ const zhObservability: Record<string, TranslationEntry> = {
     message: "覆盖",
     description: "Menu item that overrides the service's log stream",
   },
+  "observability.metricsTitle": {
+    message: "指标流",
+    description: "Metrics Stream section card title",
+  },
+  "observability.metricsDescription": {
+    message: "将 OpenTelemetry 格式的服务指标推送到你的可观测性提供商。",
+    description: "Metrics Stream card description",
+  },
+  "observability.metricsDestinationLabel": {
+    message: "目标",
+    description: "Row label of the metrics stream destination",
+  },
+  "observability.metricsDestinationHelp": {
+    message: "工作区中的服务会把指标推送到此目标。",
+    description: "Help under the metrics stream destination label",
+  },
+  "observability.metricsAdd": {
+    message: "添加目标",
+    description: "Button that adds the metrics stream destination",
+  },
+  "observability.metricsManage": {
+    message: "管理指标目标",
+    description: "aria-label of the metrics destination card's menu",
+  },
+  "observability.metricsEdit": {
+    message: "编辑目标",
+    description: "Menu item that edits the metrics stream",
+  },
+  "observability.metricsDelete": {
+    message: "删除目标",
+    description: "Menu item that deletes the metrics stream",
+  },
+  "observability.metricsEndpoint": {
+    message: "端点",
+    description: "Metrics destination card's endpoint label",
+  },
+  "observability.metricsNeedPro": {
+    message:
+      "升级到 Professional 套餐，即可把服务指标推送到你的可观测性提供商。",
+    description: "Notice on a Hobby workspace's Metrics Stream section",
+  },
+  "observability.metricsUpgrade": {
+    message: "升级",
+    description: "Link to billing after the Metrics Stream plan notice",
+  },
+  "observability.metricsAddTitle": {
+    message: "添加指标流",
+    description: "Add metrics stream dialog title",
+  },
+  "observability.metricsEditTitle": {
+    message: "编辑 {provider} 指标流",
+    description:
+      "Edit metrics stream dialog title; {provider} is the provider's name",
+  },
+  "observability.metricsDialogDescription": {
+    message: "bex 会在几分钟内把你服务的 OpenTelemetry 指标推送到此目标。",
+    description: "Add and edit metrics stream dialog description",
+  },
+  "observability.metricsProvider": {
+    message: "可观测性提供商",
+    description: "Label of the provider dropdown",
+  },
+  "observability.metricsProviderPlaceholder": {
+    message: "选择提供商",
+    description: "Placeholder of the provider dropdown",
+  },
+  "observability.metricsSelect": {
+    message: "选择{field}",
+    description:
+      "Placeholder of a provider's dropdown field; {field} is the field's label",
+  },
+  "observability.metricsRequired": {
+    message: "必填项",
+    description: "Error under an empty metrics stream field",
+  },
+  "observability.metricsUrlInvalid": {
+    message: "不是有效的 URL",
+    description: "Error under a metrics stream URL that is not a URL",
+  },
+  "observability.metricsTokenStoredPlaceholder": {
+    message: "留空以保留已保存的令牌",
+    description: "Token placeholder when editing a metrics stream",
+  },
+  "observability.metricsTokenKeep": {
+    message: "已保存令牌。留空以保留。",
+    description: "Help in the edit dialog's token field",
+  },
+  "observability.metricsAddConfirm": {
+    message: "添加目标",
+    description: "Add metrics stream dialog confirm button",
+  },
+  "observability.metricsDeleteTitle": {
+    message: "删除指标流",
+    description: "Delete metrics stream dialog title",
+  },
+  "observability.metricsDeleteBody": {
+    message: "服务将停止向 {provider} 推送指标。此操作无法撤销。",
+    description:
+      "Delete metrics stream dialog body; {provider} is the provider's name",
+  },
+  "observability.metricsDeleteConfirm": {
+    message: "删除指标流",
+    description: "Delete metrics stream confirm button",
+  },
+  "observability.metricsAdded": {
+    message: "指标流已添加。你的提供商将在几分钟内开始接收指标。",
+    description: "Toast after the metrics stream is added",
+  },
+  "observability.metricsUpdated": {
+    message: "指标流已更新。更改将在几分钟内生效。",
+    description: "Toast after the metrics stream is edited",
+  },
+  "observability.metricsRemoved": {
+    message: "指标流已移除。更改将在几分钟内生效。",
+    description: "Toast after the metrics stream is deleted",
+  },
+  "observability.metricsSaveError": {
+    message: "无法保存指标流。",
+    description: "Fallback error when saving the metrics stream fails",
+  },
+  "observability.metricsDeleteError": {
+    message: "无法删除指标流。",
+    description: "Fallback error when deleting the metrics stream fails",
+  },
 };
 
 export default zhObservability;

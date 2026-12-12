@@ -2842,6 +2842,7 @@ export type Mutation = {
   createObjectAccessKey: Maybe<CreatedObjectAccessKey>;
   /** Create a workspace in an organization (Owner only): it takes the org's plan, with no plan fee or payment step. privacy is public or invite_only (the default). */
   createOrganizationWorkspace: Maybe<Workspace>;
+  createOtelIntegration: Maybe<OtelIntegration>;
   createPlannedBlueprint: Maybe<BlueprintPlanResult>;
   createProject: Maybe<Project>;
   createRegistryCredential: Maybe<RegistryCredential>;
@@ -2885,6 +2886,7 @@ export type Mutation = {
   deleteEnvironment: Maybe<Scalars['String']['output']>;
   deleteKeyValue: Maybe<Scalars['Boolean']['output']>;
   deleteLogStreamSetting: Maybe<Scalars['Boolean']['output']>;
+  deleteOtelIntegration: Maybe<Scalars['Boolean']['output']>;
   deleteProject: Maybe<Scalars['String']['output']>;
   /** Removes a pending message so it never runs. */
   deleteQueuedAgentSessionMessage: Maybe<Scalars['Boolean']['output']>;
@@ -3098,6 +3100,7 @@ export type Mutation = {
   updateNotificationSettings: Maybe<NotificationSettings>;
   /** Set an organization's allowed login methods, pwd and google, or none for any method (Owner only; Render's ChangeOrgAllowedLoginMethodsEvent). A null list is none. Requiring methods the acting Owner is not signed in with is refused (WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN, WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN); saml-sso is not offered. */
   updateOrgAllowedLoginMethods: Maybe<Organization>;
+  updateOtelIntegration: Maybe<OtelIntegration>;
   updateOwnerNotificationSettings: OwnerNotificationSettings;
   updatePushNotificationSettings: Maybe<PushNotificationSettings>;
   updateRegistryCredential: Maybe<RegistryCredential>;
@@ -3418,6 +3421,14 @@ export type MutationCreateOrganizationWorkspaceArgs = {
 };
 
 
+export type MutationCreateOtelIntegrationArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  provider?: InputMaybe<Scalars['String']['input']>;
+  token?: InputMaybe<Scalars['String']['input']>;
+  url?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type MutationCreatePlannedBlueprintArgs = {
   autoSync?: InputMaybe<Scalars['Boolean']['input']>;
   branch?: InputMaybe<Scalars['String']['input']>;
@@ -3693,6 +3704,11 @@ export type MutationDeleteKeyValueArgs = {
 export type MutationDeleteLogStreamSettingArgs = {
   ownerId?: InputMaybe<Scalars['String']['input']>;
   resourceId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationDeleteOtelIntegrationArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -4985,6 +5001,14 @@ export type MutationUpdateOrgAllowedLoginMethodsArgs = {
 };
 
 
+export type MutationUpdateOtelIntegrationArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  provider?: InputMaybe<Scalars['String']['input']>;
+  token?: InputMaybe<Scalars['String']['input']>;
+  url?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type MutationUpdateOwnerNotificationSettingsArgs = {
   input: OwnerNotificationSettingsInput;
   ownerId?: InputMaybe<Scalars['String']['input']>;
@@ -5243,6 +5267,13 @@ export type OrganizationWorkspace = {
   privacy: Scalars['String']['output'];
   slug: Scalars['String']['output'];
   viewerIsMember: Scalars['Boolean']['output'];
+};
+
+export type OtelIntegration = {
+  __typename: 'OtelIntegration';
+  ownerId: Maybe<Scalars['String']['output']>;
+  provider: Maybe<Scalars['String']['output']>;
+  url: Maybe<Scalars['String']['output']>;
 };
 
 export type OutboundIPs = {
@@ -5651,6 +5682,7 @@ export type Query = {
   organizationLoginRequirementImpact: LoginRequirementImpact;
   organizationMembers: Array<OrganizationMember>;
   organizations: Array<Organization>;
+  otelIntegrationForOwner: Maybe<OtelIntegration>;
   owner: Maybe<Owner>;
   ownerLogStreamEligability: Maybe<LogStreamEligibility>;
   ownerNotificationSettings: OwnerNotificationSettings;
@@ -6499,6 +6531,11 @@ export type QueryOrganizationLoginRequirementImpactArgs = {
 
 export type QueryOrganizationMembersArgs = {
   organizationId: Scalars['String']['input'];
+};
+
+
+export type QueryOtelIntegrationForOwnerArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 
 

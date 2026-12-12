@@ -365,6 +365,136 @@ const jaObservability: Record<string, TranslationEntry> = {
     message: "上書き",
     description: "Menu item that overrides the service's log stream",
   },
+  "observability.metricsTitle": {
+    message: "メトリクスストリーム",
+    description: "Metrics Stream section card title",
+  },
+  "observability.metricsDescription": {
+    message:
+      "OpenTelemetry 形式のサービスメトリクスをオブザーバビリティプロバイダーへ送信します。",
+    description: "Metrics Stream card description",
+  },
+  "observability.metricsDestinationLabel": {
+    message: "送信先",
+    description: "Row label of the metrics stream destination",
+  },
+  "observability.metricsDestinationHelp": {
+    message: "ワークスペースのサービスはこの送信先へメトリクスを送ります。",
+    description: "Help under the metrics stream destination label",
+  },
+  "observability.metricsAdd": {
+    message: "送信先を追加",
+    description: "Button that adds the metrics stream destination",
+  },
+  "observability.metricsManage": {
+    message: "メトリクス送信先を管理",
+    description: "aria-label of the metrics destination card's menu",
+  },
+  "observability.metricsEdit": {
+    message: "送信先を編集",
+    description: "Menu item that edits the metrics stream",
+  },
+  "observability.metricsDelete": {
+    message: "送信先を削除",
+    description: "Menu item that deletes the metrics stream",
+  },
+  "observability.metricsEndpoint": {
+    message: "エンドポイント",
+    description: "Metrics destination card's endpoint label",
+  },
+  "observability.metricsNeedPro": {
+    message:
+      "Professional プランで、サービスメトリクスをオブザーバビリティプロバイダーへ送信できます。",
+    description: "Notice on a Hobby workspace's Metrics Stream section",
+  },
+  "observability.metricsUpgrade": {
+    message: "アップグレード",
+    description: "Link to billing after the Metrics Stream plan notice",
+  },
+  "observability.metricsAddTitle": {
+    message: "メトリクスストリームを追加",
+    description: "Add metrics stream dialog title",
+  },
+  "observability.metricsEditTitle": {
+    message: "{provider} のメトリクスストリームを編集",
+    description:
+      "Edit metrics stream dialog title; {provider} is the provider's name",
+  },
+  "observability.metricsDialogDescription": {
+    message:
+      "bex はサービスの OpenTelemetry メトリクスを数分以内にこの送信先へ送ります。",
+    description: "Add and edit metrics stream dialog description",
+  },
+  "observability.metricsProvider": {
+    message: "オブザーバビリティプロバイダー",
+    description: "Label of the provider dropdown",
+  },
+  "observability.metricsProviderPlaceholder": {
+    message: "プロバイダーを選択",
+    description: "Placeholder of the provider dropdown",
+  },
+  "observability.metricsSelect": {
+    message: "{field} を選択",
+    description:
+      "Placeholder of a provider's dropdown field; {field} is the field's label",
+  },
+  "observability.metricsRequired": {
+    message: "必須項目です",
+    description: "Error under an empty metrics stream field",
+  },
+  "observability.metricsUrlInvalid": {
+    message: "有効な URL ではありません",
+    description: "Error under a metrics stream URL that is not a URL",
+  },
+  "observability.metricsTokenStoredPlaceholder": {
+    message: "保存済みのトークンを使う場合は空欄のままにします",
+    description: "Token placeholder when editing a metrics stream",
+  },
+  "observability.metricsTokenKeep": {
+    message: "トークンが保存されています。維持するには空欄のままにします。",
+    description: "Help in the edit dialog's token field",
+  },
+  "observability.metricsAddConfirm": {
+    message: "送信先を追加",
+    description: "Add metrics stream dialog confirm button",
+  },
+  "observability.metricsDeleteTitle": {
+    message: "メトリクスストリームを削除",
+    description: "Delete metrics stream dialog title",
+  },
+  "observability.metricsDeleteBody": {
+    message:
+      "サービスは {provider} へのメトリクス送信を停止します。この操作は元に戻せません。",
+    description:
+      "Delete metrics stream dialog body; {provider} is the provider's name",
+  },
+  "observability.metricsDeleteConfirm": {
+    message: "メトリクスストリームを削除",
+    description: "Delete metrics stream confirm button",
+  },
+  "observability.metricsAdded": {
+    message:
+      "メトリクスストリームを追加しました。数分以内にプロバイダーがメトリクスを受信し始めます。",
+    description: "Toast after the metrics stream is added",
+  },
+  "observability.metricsUpdated": {
+    message:
+      "メトリクスストリームを更新しました。変更は数分以内に反映されます。",
+    description: "Toast after the metrics stream is edited",
+  },
+  "observability.metricsRemoved": {
+    message:
+      "メトリクスストリームを削除しました。変更は数分以内に反映されます。",
+    description: "Toast after the metrics stream is deleted",
+  },
+  "observability.metricsSaveError": {
+    message: "メトリクスストリームを保存できませんでした。",
+    description: "Fallback error when saving the metrics stream fails",
+  },
+  "observability.metricsDeleteError": {
+    message: "メトリクスストリームを削除できませんでした。",
+    description: "Fallback error when deleting the metrics stream fails",
+  },
 };
 
 export default jaObservability;

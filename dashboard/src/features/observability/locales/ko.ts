@@ -364,6 +364,134 @@ const koObservability: Record<string, TranslationEntry> = {
     message: "재정의",
     description: "Menu item that overrides the service's log stream",
   },
+  "observability.metricsTitle": {
+    message: "메트릭 스트림",
+    description: "Metrics Stream section card title",
+  },
+  "observability.metricsDescription": {
+    message: "OpenTelemetry 형식의 서비스 메트릭을 관측성 제공업체로 보냅니다.",
+    description: "Metrics Stream card description",
+  },
+  "observability.metricsDestinationLabel": {
+    message: "대상",
+    description: "Row label of the metrics stream destination",
+  },
+  "observability.metricsDestinationHelp": {
+    message: "워크스페이스의 서비스는 이 대상으로 메트릭을 보냅니다.",
+    description: "Help under the metrics stream destination label",
+  },
+  "observability.metricsAdd": {
+    message: "대상 추가",
+    description: "Button that adds the metrics stream destination",
+  },
+  "observability.metricsManage": {
+    message: "메트릭 대상 관리",
+    description: "aria-label of the metrics destination card's menu",
+  },
+  "observability.metricsEdit": {
+    message: "대상 편집",
+    description: "Menu item that edits the metrics stream",
+  },
+  "observability.metricsDelete": {
+    message: "대상 삭제",
+    description: "Menu item that deletes the metrics stream",
+  },
+  "observability.metricsEndpoint": {
+    message: "엔드포인트",
+    description: "Metrics destination card's endpoint label",
+  },
+  "observability.metricsNeedPro": {
+    message:
+      "Professional 플랜으로 서비스 메트릭을 관측성 제공업체에 보낼 수 있습니다.",
+    description: "Notice on a Hobby workspace's Metrics Stream section",
+  },
+  "observability.metricsUpgrade": {
+    message: "업그레이드",
+    description: "Link to billing after the Metrics Stream plan notice",
+  },
+  "observability.metricsAddTitle": {
+    message: "메트릭 스트림 추가",
+    description: "Add metrics stream dialog title",
+  },
+  "observability.metricsEditTitle": {
+    message: "{provider} 메트릭 스트림 편집",
+    description:
+      "Edit metrics stream dialog title; {provider} is the provider's name",
+  },
+  "observability.metricsDialogDescription": {
+    message:
+      "bex는 서비스의 OpenTelemetry 메트릭을 몇 분 안에 이 대상으로 보냅니다.",
+    description: "Add and edit metrics stream dialog description",
+  },
+  "observability.metricsProvider": {
+    message: "관측성 제공업체",
+    description: "Label of the provider dropdown",
+  },
+  "observability.metricsProviderPlaceholder": {
+    message: "제공업체 선택",
+    description: "Placeholder of the provider dropdown",
+  },
+  "observability.metricsSelect": {
+    message: "{field} 선택",
+    description:
+      "Placeholder of a provider's dropdown field; {field} is the field's label",
+  },
+  "observability.metricsRequired": {
+    message: "필수 항목입니다",
+    description: "Error under an empty metrics stream field",
+  },
+  "observability.metricsUrlInvalid": {
+    message: "올바른 URL이 아닙니다",
+    description: "Error under a metrics stream URL that is not a URL",
+  },
+  "observability.metricsTokenStoredPlaceholder": {
+    message: "저장된 토큰을 유지하려면 비워 두세요",
+    description: "Token placeholder when editing a metrics stream",
+  },
+  "observability.metricsTokenKeep": {
+    message: "저장된 토큰이 있습니다. 유지하려면 비워 두세요.",
+    description: "Help in the edit dialog's token field",
+  },
+  "observability.metricsAddConfirm": {
+    message: "대상 추가",
+    description: "Add metrics stream dialog confirm button",
+  },
+  "observability.metricsDeleteTitle": {
+    message: "메트릭 스트림 삭제",
+    description: "Delete metrics stream dialog title",
+  },
+  "observability.metricsDeleteBody": {
+    message:
+      "서비스가 {provider}(으)로 메트릭을 보내지 않게 됩니다. 되돌릴 수 없습니다.",
+    description:
+      "Delete metrics stream dialog body; {provider} is the provider's name",
+  },
+  "observability.metricsDeleteConfirm": {
+    message: "메트릭 스트림 삭제",
+    description: "Delete metrics stream confirm button",
+  },
+  "observability.metricsAdded": {
+    message:
+      "메트릭 스트림을 추가했습니다. 몇 분 안에 제공업체가 메트릭을 받기 시작합니다.",
+    description: "Toast after the metrics stream is added",
+  },
+  "observability.metricsUpdated": {
+    message:
+      "메트릭 스트림을 업데이트했습니다. 변경 사항은 몇 분 안에 적용됩니다.",
+    description: "Toast after the metrics stream is edited",
+  },
+  "observability.metricsRemoved": {
+    message: "메트릭 스트림을 삭제했습니다. 변경 사항은 몇 분 안에 적용됩니다.",
+    description: "Toast after the metrics stream is deleted",
+  },
+  "observability.metricsSaveError": {
+    message: "메트릭 스트림을 저장하지 못했습니다.",
+    description: "Fallback error when saving the metrics stream fails",
+  },
+  "observability.metricsDeleteError": {
+    message: "메트릭 스트림을 삭제하지 못했습니다.",
+    description: "Fallback error when deleting the metrics stream fails",
+  },
 };
 
 export default koObservability;

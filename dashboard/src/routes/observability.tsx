@@ -8,18 +8,21 @@ import {
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import {
   LogStreamEligibilityDocument,
+  OtelIntegrationDocument,
   LogStreamSettingsDocument,
 } from "@/graphql/definitions";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame } from "@/common/components/page-frame";
 import { LogStreamsPanel } from "@/features/observability/components/log-streams-panel";
+import { MetricsStreamPanel } from "@/features/observability/components/metrics-stream-panel";
 import { ObservabilityPageHeader } from "@/features/observability/components/observability-page-header";
 
 /**
  * Integrations › Observability (w6/m1004): Render's `/observability`, where a
- * workspace sets its default log stream and its per-service overrides
- * (docs/render-artifacts/observability-page.md). The `#log-streams` section is
- * the page's anchor.
+ * workspace sets its metrics stream, its default log stream and its
+ * per-service overrides (docs/render-artifacts/observability-page.md), in
+ * Render's order. `#metrics-stream` and `#log-streams` are the sections'
+ * anchors.
  */
 export const Route = createFileRoute("/observability")({
   staticData: { chrome: true },
@@ -45,6 +48,13 @@ export const Route = createFileRoute("/observability")({
           fetchPolicy,
           errorPolicy: "all",
         }),
+      () =>
+        context.client.query({
+          query: OtelIntegrationDocument,
+          variables: { ownerId },
+          fetchPolicy,
+          errorPolicy: "all",
+        }),
     ]);
   },
   head: ({ match }) => translatedTitleHead("observability.pageTitle", match),
@@ -54,7 +64,10 @@ function ObservabilityPage() {
   return (
     <DashboardLayout>
       <PageFrame header={<ObservabilityPageHeader />}>
-        <LogStreamsPanel />
+        <div className="space-y-6">
+          <MetricsStreamPanel />
+          <LogStreamsPanel />
+        </div>
       </PageFrame>
     </DashboardLayout>
   );

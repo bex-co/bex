@@ -1,0 +1,52 @@
+# bex-api's metrics stream (backend/internal/metricsstream/graphql.go, w6/m1003):
+# Render's otelIntegrationForOwner, createOtelIntegration, updateOtelIntegration
+# and deleteOtelIntegration, with bex's flat arguments. No type carries the
+# token: the dashboard sends one as a mutation argument and never reads it back.
+
+query OtelIntegration($ownerId: String) {
+  otelIntegrationForOwner(ownerId: $ownerId) {
+    ownerId
+    provider
+    url
+  }
+}
+
+mutation CreateOtelIntegration(
+  $ownerId: String
+  $provider: String
+  $url: String
+  $token: String
+) {
+  createOtelIntegration(
+    ownerId: $ownerId
+    provider: $provider
+    url: $url
+    token: $token
+  ) {
+    ownerId
+    provider
+    url
+  }
+}
+
+mutation UpdateOtelIntegration(
+  $ownerId: String
+  $provider: String
+  $url: String
+  $token: String
+) {
+  updateOtelIntegration(
+    ownerId: $ownerId
+    provider: $provider
+    url: $url
+    token: $token
+  ) {
+    ownerId
+    provider
+    url
+  }
+}
+
+mutation DeleteOtelIntegration($ownerId: String) {
+  deleteOtelIntegration(ownerId: $ownerId)
+}
