@@ -97,9 +97,16 @@ describe("a database header's Connect ▸ External while its certificate is not 
       expect(
         within(url).getByRole("button", { name: "Copy External Database URL" }),
       ).toBeVisible();
-      expect(
-        within(note).getByRole("link", { name: "Connections" }),
-      ).toHaveAttribute("href", `/databases/${ID}/info#connection`);
+      const connections = within(note).getByRole("link", {
+        name: "Connections",
+      });
+      expect(connections).toHaveAttribute(
+        "href",
+        `/databases/${ID}/info#connection`,
+      );
+      // The link sits inside one paragraph with the rest of the body: bare in
+      // the grid AlertDescription, it took a line of its own on production.
+      expect(connections.closest("p")).toHaveTextContent(body);
     },
   );
 

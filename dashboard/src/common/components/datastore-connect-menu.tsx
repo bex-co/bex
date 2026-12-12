@@ -302,7 +302,11 @@ function ConnectPanel({
                       {certificateNote.title}
                     </AlertTitle>
                   ) : null}
-                  <AlertDescription>{certificateNote.body}</AlertDescription>
+                  {/* One paragraph: the description is a grid, so a bare
+                      text-link-text body would take a row per part. */}
+                  <AlertDescription>
+                    <p>{certificateNote.body}</p>
+                  </AlertDescription>
                 </Alert>
               ) : null}
               {valueRow(
