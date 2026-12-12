@@ -330,11 +330,19 @@ func (s *Service) automationQueries() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the deploy, jobs and audit
+				// lists: the list's workspace is authorized before the limit
+				// is judged, so an unauthorized caller reads the authz
+				// refusal, never the limit's 400.
+				workspaceID, err := s.authorizeAutomationsList(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
 				limit, err := automationLimitArg(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				return s.AgentAutomations(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Bool(p.Args, "mine"), gqlutil.Str(p.Args, "cursor"), limit)
+				return s.agentAutomationsFetched(p.Context, workspaceID, gqlutil.Bool(p.Args, "mine"), gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"agentAutomation": &graphql.Field{
@@ -350,11 +358,19 @@ func (s *Service) automationQueries() graphql.Fields {
 			Description: "An automation's runs, newest first.",
 			Args:        runsArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the deploy, jobs and audit
+				// lists: the runs read is authorized before the limit is
+				// judged, so an unauthorized caller reads the authz refusal,
+				// never the limit's 400.
+				row, err := s.authorizeAutomationRuns(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "id"))
+				if err != nil {
+					return nil, err
+				}
 				limit, err := automationLimitArg(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				return s.AgentAutomationRuns(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "id"), gqlutil.Str(p.Args, "cursor"), limit)
+				return s.automationRunsFetched(p.Context, row, gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 	}

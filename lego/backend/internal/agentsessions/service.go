@@ -1348,10 +1348,30 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 // next page's cursor is the returned page's last item id (Render's idiom: a
 // shorter or empty page signals the end).
 func (s *Service) List(ctx context.Context, req ListRequest) ([]View, error) {
-	ctx = core.WithWorkspace(ctx, req.OwnerID)
-	if err := s.Authorize(ctx, core.RelCanOperate); err != nil {
+	ctx, err := s.authorizeList(ctx, req.OwnerID)
+	if err != nil {
 		return nil, err
 	}
+	return s.listFetched(ctx, req)
+}
+
+// authorizeList is List's head: it binds the named workspace and authorizes
+// the list's read there. Adapters run it before judging filter arguments so
+// an unauthorized caller reads the authz refusal, never a 400 naming which
+// argument was wrong. The As seam keeps the agentsessions.List audit verb the
+// s.List call recorded instead of the closure's frame.
+func (s *Service) authorizeList(ctx context.Context, ownerID string) (context.Context, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if err := s.AuthorizeAs(ctx, "agentsessions.List", core.RelCanOperate); err != nil {
+		return nil, err
+	}
+	return ctx, nil
+}
+
+// listFetched is List for a workspace the caller already authorized
+// (authorizeList): the enabled check, the filter, and the rows, without the
+// gate.
+func (s *Service) listFetched(ctx context.Context, req ListRequest) ([]View, error) {
 	if !s.enabled() {
 		return nil, core.ErrAgentSessionsUnavailable
 	}

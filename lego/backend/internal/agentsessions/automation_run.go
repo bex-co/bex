@@ -103,11 +103,33 @@ func (s *Service) RunAgentAutomationNow(ctx context.Context, ownerID, ref string
 // AgentAutomationRuns lists an automation's runs, newest first, a page at a
 // time: cursor is the previous page's nextCursor (RFC 3339 with nanoseconds).
 func (s *Service) AgentAutomationRuns(ctx context.Context, ownerID, ref, cursor string, limit int) (AgentAutomationRunList, error) {
-	row, _, err := s.scopeAutomation(ctx, ownerID, ref, core.RelCanCreate, "")
+	row, err := s.authorizeAutomationRuns(ctx, ownerID, ref)
 	if err != nil {
 		return AgentAutomationRunList{}, err
 	}
+	return s.automationRunsFetched(ctx, row, cursor, limit)
+}
+
+// authorizeAutomationRuns is AgentAutomationRuns' head: it routes the ref to
+// its workspace and authorizes the runs read there. Adapters run it before
+// judging the limit so an unauthorized caller reads the authz refusal, never
+// the limit's 400. WithAuditVerb keeps the agentsessions.AgentAutomationRuns
+// audit verb the s.AgentAutomationRuns call recorded: through scopeAutomation
+// callerVerb would otherwise read the adapter closure's frame.
+func (s *Service) authorizeAutomationRuns(ctx context.Context, ownerID, ref string) (store.AgentAutomation, error) {
+	row, _, err := s.scopeAutomation(core.WithAuditVerb(ctx, "agentsessions.AgentAutomationRuns"), ownerID, ref, core.RelCanCreate, "")
+	if err != nil {
+		return store.AgentAutomation{}, err
+	}
+	return row, nil
+}
+
+// automationRunsFetched is AgentAutomationRuns for an automation the caller
+// already scoped and authorized (authorizeAutomationRuns): the cursor, the
+// page, and the views, without the gate.
+func (s *Service) automationRunsFetched(ctx context.Context, row store.AgentAutomation, cursor string, limit int) (AgentAutomationRunList, error) {
 	var after time.Time
+	var err error
 	if cursor != "" {
 		if after, err = time.Parse(time.RFC3339Nano, cursor); err != nil {
 			return AgentAutomationRunList{}, automationInvalid("cursor", "cursor must be a value returned as nextCursor (RFC 3339 time)")

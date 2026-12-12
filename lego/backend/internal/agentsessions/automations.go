@@ -336,14 +336,31 @@ func automationView(row store.AgentAutomation) (AgentAutomation, error) {
 // keeps the caller's own (the dashboard's Mine tab). Anyone who can start a
 // session may list: they see what runs in their workspace.
 func (s *Service) AgentAutomations(ctx context.Context, ownerID string, mine bool, cursor string, limit int) (AgentAutomationList, error) {
-	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanCreate, ownerID)
+	workspaceID, err := s.authorizeAutomationsList(ctx, ownerID)
 	if err != nil {
 		return AgentAutomationList{}, err
 	}
+	return s.agentAutomationsFetched(ctx, workspaceID, mine, cursor, limit)
+}
+
+// authorizeAutomationsList is AgentAutomations' head: it resolves the listed
+// workspace and authorizes the list's read there. Adapters run it before
+// judging filter arguments so an unauthorized caller reads the authz refusal,
+// never a 400 naming which argument was wrong. The As seam keeps the
+// agentsessions.AgentAutomations audit verb the s.AgentAutomations call
+// recorded instead of the closure's frame.
+func (s *Service) authorizeAutomationsList(ctx context.Context, ownerID string) (string, error) {
+	return s.AuthorizeWorkspaceAs(ctx, "agentsessions.AgentAutomations", core.RelCanCreate, ownerID)
+}
+
+// agentAutomationsFetched is AgentAutomations for a workspace the caller
+// already authorized (authorizeAutomationsList): the page and the views,
+// without the gate.
+func (s *Service) agentAutomationsFetched(ctx context.Context, workspaceID string, mine bool, cursor string, limit int) (AgentAutomationList, error) {
 	if s.Automations == nil {
 		return AgentAutomationList{}, errAutomationsUnavailable()
 	}
-	limit, err = normalizePageLimit(limit, defaultAutomationPageSize, 200)
+	limit, err := normalizePageLimit(limit, defaultAutomationPageSize, 200)
 	if err != nil {
 		return AgentAutomationList{}, err
 	}
