@@ -641,7 +641,7 @@ The counts are the production run's unless a row says dev-10.
 | `disks.retrieve_disk` | [ ] | not reached: no disk in either workspace |
 | `disks.list_snapshots` | [ ] | not reached: no disk. The SDK reads this list's answer only as `201`, as Render's OpenAPI declares it |
 | `logs.list_logs` | [x] | 50 pages of the services' and the Key Value's last hour, the leg's bound |
-| `logs.list_logs_values` | [ ] | each of the six labels passed on production, for the three services and the Key Value together. On dev-10, for a Key Value alone, `host`, `method`, `statusCode` and `type` answer `HTTP 400` ("managed datastore log label … is unsupported"), where Render documents every label for every resource. [w22/076](../.pm/w22/076.md) |
+| `logs.list_logs_values` | [ ] | each of the six labels passed on production, for the three services and the Key Value together. On dev-10, for a Key Value alone, `host`, `method`, `statusCode` and `type` answer `HTTP 400` ("managed datastore log label … is unsupported"), where Render documents every label for every resource. [w22/076](../.pm/w22/blocked/076.md) |
 | `metrics.get_cpu` | [x] | 4 calls: each service and the Key Value |
 | `metrics.get_cpu_limit` | [x] | 4 calls |
 | `metrics.get_cpu_target` | [x] | 3 calls: each service |
