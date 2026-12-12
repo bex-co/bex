@@ -799,8 +799,8 @@ const (
 	AuditVerbPreviewBlueprint    = "apps.PreviewBlueprint"
 	AuditVerbBlueprintNameExists = "apps.BlueprintNameExists"
 	// AuditVerbListBlueprintSyncs names the sync history's read on every
-	// surface, GraphQL's included, which reaches it through
-	// dashboardBlueprintSyncs (w3/m678).
+	// surface, GraphQL's included, which reaches it through the
+	// authorize-first listBlueprintSyncsFetched tail (w3/m678).
 	AuditVerbListBlueprintSyncs = "apps.ListBlueprintSyncs"
 	// AuditVerbUpdateBlueprint is the verb of MCP's update_blueprint edit check,
 	// the one UpdateBlueprint derives for the write itself.
@@ -2404,13 +2404,31 @@ func (s *Service) ListBlueprintSyncs(ctx context.Context, bpID, ownerID, cursor 
 }
 
 // listBlueprintSyncs is ListBlueprintSyncs, with, when withWaiting is set, the
-// plan waiting for approval placed on the first page (dashboardBlueprintSyncs,
-// w3/m678).
+// plan waiting for approval placed on the first page (GraphQL's blueprintSyncs
+// field, w3/m678).
 func (s *Service) listBlueprintSyncs(ctx context.Context, bpID, ownerID, cursor string, limit int, withWaiting bool) ([]BlueprintSyncView, error) {
-	ctx, bpID, err := s.blueprintScopeAs(ctx, AuditVerbListBlueprintSyncs, core.RelCanView, bpID, ownerID)
+	ctx, bpID, err := s.authorizeBlueprintSyncsList(ctx, bpID, ownerID)
 	if err != nil {
 		return nil, err
 	}
+	return s.listBlueprintSyncsFetched(ctx, bpID, cursor, limit, withWaiting)
+}
+
+// authorizeBlueprintSyncsList is the sync-history list head: it authorizes
+// can_view on the blueprint before any limit argument is judged, returning
+// the scoped context and storage-form id the fetched tail reads. Adapters
+// run it before judging the limit so an unauthorized caller reads the authz
+// refusal, never the limit's 400. The verb is explicit so every path audits
+// as the listBlueprintSyncs call recorded.
+func (s *Service) authorizeBlueprintSyncsList(ctx context.Context, bpID, ownerID string) (context.Context, string, error) {
+	return s.blueprintScopeAs(ctx, AuditVerbListBlueprintSyncs, core.RelCanView, bpID, ownerID)
+}
+
+// listBlueprintSyncsFetched is listBlueprintSyncs for a caller the adapter
+// already authorized (authorizeBlueprintSyncsList): it reads the history
+// without another audit row, exactly as listBlueprintSyncs would past its own
+// check.
+func (s *Service) listBlueprintSyncsFetched(ctx context.Context, bpID, cursor string, limit int, withWaiting bool) ([]BlueprintSyncView, error) {
 	tenantID := s.resolveTenantID(ctx)
 	if _, err := s.Blueprints.GetBlueprint(ctx, bpID, tenantID); err != nil {
 		return nil, store.MapError(err)

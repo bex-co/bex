@@ -419,10 +419,35 @@ func (s *Service) listBare(ctx context.Context, workspaceID string) (string, []P
 // all), so membership is read for the returned page only, never for every
 // project in the workspace (w5/155).
 func (s *Service) List(ctx context.Context, workspaceID string, page func([]ProjectView) []ProjectView) ([]ProjectView, error) {
-	workspaceID, vs, err := s.listBare(ctx, workspaceID)
+	workspaceID, err := s.authorizeProjectsList(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
+	return s.listProjectsFetched(ctx, workspaceID, page)
+}
+
+// authorizeProjectsList is List's head: it authorizes can_view on the named
+// workspace before any limit argument is judged, returning the resolved
+// workspace the fetched tail reads. Adapters run it before judging the limit
+// so an unauthorized caller reads the authz refusal, never the limit's 400.
+// The verb is explicit so every path audits as projects.List, as the
+// listBare call recorded.
+func (s *Service) authorizeProjectsList(ctx context.Context, workspaceID string) (string, error) {
+	return s.AuthorizeWorkspaceAs(ctx, AuditVerbList, core.RelCanView, workspaceID)
+}
+
+// listProjectsFetched reads the projects an already-authorized caller asked
+// for: List for a caller the adapter already authorized
+// (authorizeProjectsList), with the same bare-views-then-membership shape.
+func (s *Service) listProjectsFetched(ctx context.Context, workspaceID string, page func([]ProjectView) []ProjectView) ([]ProjectView, error) {
+	if s.Store == nil {
+		return nil, ErrProjectsUnavailable
+	}
+	ps, err := s.Store.ListProjects(ctx, workspaceID)
+	if err != nil {
+		return nil, store.MapError(err)
+	}
+	vs := bareViews(ps)
 	if page != nil {
 		vs = page(vs)
 	}

@@ -627,7 +627,29 @@ func (s *Service) ListEnvVarsPage(ctx context.Context, service, after string, li
 // field, which records only when the query selects values and resolves
 // references only then. Both surfaces authorize under AuditVerbListEnvVarsPage.
 func (s *Service) listEnvVarsPage(ctx context.Context, service, after string, limit int, withValues bool) ([]EnvVarView, *appv1alpha1.App, error) {
-	env, a, revision, err := s.readAuthorizedEnvAs(ctx, AuditVerbListEnvVarsPage, service)
+	sctx, a, storeName, err := s.authorizeEnvPage(ctx, AuditVerbListEnvVarsPage, service)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.listEnvVarsPageFetched(sctx, a, storeName, after, limit, withValues)
+}
+
+// authorizeEnvPage is a paged env-var/secret-file read's head: it authorizes
+// can_view_sensitive on the service (verb) before the adapter judges any
+// paging argument, returning the scoped context, app and canonical store
+// name the fetched tail reads. Adapters run it first so an unauthorized
+// caller reads the authz refusal, never the argument's 400. The verb is
+// explicit so every path audits as the service verb recorded.
+func (s *Service) authorizeEnvPage(ctx context.Context, verb, service string) (context.Context, *appv1alpha1.App, string, error) {
+	a, sctx, storeName, err := s.scopeAs(ctx, verb, core.RelCanViewSensitive, service)
+	return sctx, a, storeName, err
+}
+
+// listEnvVarsPageFetched is listEnvVarsPage for a caller the adapter already
+// authorized (authorizeEnvPage): it re-asserts the relation fresh (unaudited,
+// as readScopedEnv always has) and reads, without another audit row.
+func (s *Service) listEnvVarsPageFetched(ctx context.Context, a *appv1alpha1.App, storeName, after string, limit int, withValues bool) ([]EnvVarView, *appv1alpha1.App, error) {
+	env, a, revision, err := s.readScopedEnv(ctx, a, storeName)
 	if err != nil {
 		return nil, nil, err
 	}
