@@ -1,6 +1,6 @@
 # w6 · m1001 — A cron job's Shell page opens a temporary instance of it, as Render's does
 
-**Worker:** worker6 **Goal:** opening a cron job's **Shell** in the dashboard starts a temporary instance with the cron job's latest build and configuration, without running its command, and attaches the in-browser terminal to it. Closing the shell deletes the instance, as [render.com/docs/ssh](https://render.com/docs/ssh) describes. SSH to a cron job stays unsupported, as on Render. **Status:** blocked (t001, t002 and t004–t006 done in `9416c5668a`; t003's walk waits for production to carry it, then t007)
+**Worker:** worker6 **Goal:** opening a cron job's **Shell** in the dashboard starts a temporary instance with the cron job's latest build and configuration, without running its command, and attaches the in-browser terminal to it. Closing the shell deletes the instance, as [render.com/docs/ssh](https://render.com/docs/ssh) describes. SSH to a cron job stays unsupported, as on Render. **Status:** done (walked on production 2026-12-12, pin `09b9f37289bc`)
 
 ## Tasks (in order)
 
@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | t001 | [A cron job's Web Shell session starts a temporary instance and deletes it when the shell closes](done/t001.md) — **DONE** | 1h30m | w6/m1000/t003 |
 | t002 | [The cron job's Shell page opens that terminal](done/t002.md) — **DONE** | 1h | t001 |
-| t003 | [Walk on dev-6 and production, then the ledgers say what shipped](t003.md) | 45m | t002 |
+| t003 | [Walk on dev-6 and production, then the ledgers say what shipped](done/t003.md) — **DONE** | 45m | t002 |
 | t004 | [Render parity](done/t004.md) — **DONE** | 30m | t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
 | t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
-| t007 | [Closeout](t007.md) | 10m | t005, t006 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 10m | t005, t006 |
 
 ## Definition of done
 
@@ -39,3 +39,7 @@
 - **Expected outcome:** a cron job's environment can be inspected or its command tried by hand from the dashboard, as on Render.
 - **Why now:** [m1000](../../done/m1000/README.md)'s ephemeral instance is the mechanism, so this is its last, small use.
 - **Render parity task included (t004):** the change is customer-facing in the dashboard and the shell session API.
+
+## Unblocked 2026-12-12
+
+Verified: production's newest pin `09b9f37289bc` carries `9416c5668a` (`git merge-base --is-ancestor`). Next: t003's walk on production in `bex-canary` (the QA user's `createWorkspace` answers `PAYMENT_REQUIRED`, as in m1000 t005), then the ledgers and t007. dev-6 cannot be walked (as m1000: its operator predates the `shell` AppJob kind).

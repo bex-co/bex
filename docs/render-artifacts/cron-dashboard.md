@@ -97,7 +97,7 @@ The docs and the changelog still say Builds. The signed-in dashboard says **Depl
 
 | Render | bex (w3-routine/m554) |
 | --- | --- |
-| Sidebar: Runs, Deploys, Settings / Events, Logs, Metrics / Environment, Shell, One-Off Jobs | `service-nav.tsx`: a cron job's top level is Runs, Deploys, Settings; Monitor is Events, Logs, Metrics; Manage is Environment, Shell (a temporary instance of the cron job with its latest build and configuration, deleted when the shell closes, w6/m1001; its production walk is t003). One-Off Jobs stays out (`.pm/DO_NOT_DO.md`), and a cron job has no Disk and no Compute entry |
+| Sidebar: Runs, Deploys, Settings / Events, Logs, Metrics / Environment, Shell, One-Off Jobs | `service-nav.tsx`: a cron job's top level is Runs, Deploys, Settings; Monitor is Events, Logs, Metrics; Manage is Environment, Shell (a temporary instance of the cron job with its latest build and configuration, deleted when the shell closes, w6/m1001, walked on production 2026-12-12 at pin `09b9f37289bc`). One-Off Jobs stays out (`.pm/DO_NOT_DO.md`), and a cron job has no Disk and no Compute entry |
 | `/cron/<id>` shows Runs | `/services/<id>` (and the alias `/cron/<id>`) redirects to `/services/<id>/runs`; bex lands every bare service URL on its type's primary tab (w5/m57), so the sidebar highlights Runs either way |
 | Runs page | `/services/<id>/runs`: the run list and cancel (w2/m360; its rows are w3-routine/m556's); Trigger Run is the header's since w3-routine/m555 |
 | Deploys page | `/services/<id>/deploys`: the deploy history every compute type has, titled Deploys; rows open `/services/<id>/deploys/<dep>`, with Deploys highlighted |
