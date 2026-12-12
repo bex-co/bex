@@ -1,6 +1,6 @@
 # w6 · m999 — A service's One-Off Jobs page lists its jobs, their logs and Cancel, as Render's dashboard does
 
-**Worker:** worker6 **Goal:** web services, private services, background workers and cron jobs have Render's **Manage › One-Off Jobs** page at `/{type}/{id}/jobs`. It lists the service's jobs and shows a job's logs, as Render's does (it has no Cancel). The Free upgrade dialog lists "One-off jobs" as Render's does, which settles w1/204. **Status:** blocked (t001–t004, t007 and t008 done in `dcc0b34841`; t005's production walk waits for production to carry it, then t006 and t009)
+**Worker:** worker6 **Goal:** web services, private services, background workers and cron jobs have Render's **Manage › One-Off Jobs** page at `/{type}/{id}/jobs`. It lists the service's jobs and shows a job's logs, as Render's does (it has no Cancel). The Free upgrade dialog lists "One-off jobs" as Render's does, which settles w1/204. **Status:** done (2026-12-12; built in `dcc0b34841`, walked on production pin `a4603109f310`)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | [The One-Off Jobs page and its sidebar entry for web, private, worker and cron services](done/t002.md) — **DONE** | 1h45m | t001, w6/m998/t003 |
 | t003 | [A job's logs and Cancel on the page](done/t003.md) — **DONE** | 1h | t002, w6/m998/t004 |
 | t004 | [The Free upgrade dialog and the Free web notice list One-off jobs, as Render's do](done/t004.md) — **DONE** | 30m | t002 |
-| t005 | [Walk the page on production, then the dashboard ledgers say what shipped](t005.md) | 45m | t003, t004 |
-| t006 | [Render parity](t006.md) | 30m | t005 |
+| t005 | [Walk the page on production, then the dashboard ledgers say what shipped](done/t005.md) — **DONE** | 45m | t003, t004 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -37,7 +37,7 @@
     - `dashboard-routes.md` sends `/web|pserv|worker|cron/:param/jobs` to the service's root as a non-goal;
     - `dashboard/src/features/services/components/service-nav.tsx:42-45` says "Previews and One-Off Jobs remain DO_NOT_DO non-goals";
     - `UPGRADE_INCLUDES` in `dashboard/src/features/services/lib/free-upgrade.ts:57` has no One-off jobs line ([w1/204](../../../w1/done/204.md)).
-- **User decision:** w1/204 B (2026-12-10). See [m998](../done/m998/README.md#source--goal-linkage).
+- **User decision:** w1/204 B (2026-12-10). See [m998](../m998/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a user who runs a job from the CLI follows it, reads its logs and stops it in the dashboard, as on Render. The upgrade dialog no longer omits a Starter feature.
 - **Why now:** it follows m998's API directly, and it is where w1/204's own difference, the dialog line, closes.

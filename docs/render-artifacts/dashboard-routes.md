@@ -49,7 +49,7 @@ Render's service route table (its `v0` in `index-D5V4ZgbE.js`, read 2026-11-27) 
 | `plan` | the plan chooser | `services.$serviceId.plan.tsx` → Compute; a cron job's own plan page | match (w6/m483, w3-routine/105) |
 | `scaling` | Scaling | `services.$serviceId.scaling.tsx` → `/compute#manual-scaling` | match (w6/m483) |
 | `compute` | Compute | `services.$serviceId.compute.tsx` | match ([compute-page.md](compute-page.md)) |
-| `jobs` | One-Off Jobs | the service's root | non-goal (DO_NOT_DO: one-off jobs) |
+| `jobs` | One-Off Jobs | `services.$serviceId.jobs.tsx` (web, private, worker and cron; none for a static site) | match (w6/m999) |
 | `pulls`, `previews` | Previews | the service's root | non-goal (DO_NOT_DO: PR preview environments) |
 | `sharing` | Render's deprecated per-resource sharing | the service's root | flagged (`grandfather-owners-into-sharing`) |
 
@@ -196,7 +196,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/cron/:param/deploys/:param` | `cron.$` → `/services/$serviceId/deploys/$deployId` | matched | `services.$serviceId.deploys.$deployId.tsx` |
 | `/cron/:param/env` | `cron.$` → `/services/$serviceId/env` | matched | `services.$serviceId.env.tsx` |
 | `/cron/:param/events` | `cron.$` → `/services/$serviceId/events` | matched | `services.$serviceId.events.tsx` |
-| `/cron/:param/jobs` | `cron.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: one-off jobs (ADR018 parity non-goals) |
+| `/cron/:param/jobs` | `cron.$` → `/services/$serviceId/jobs` | matched | `services.$serviceId.jobs.tsx` (w6/m999; walked on production pin `a4603109f310` 2026-12-12, [one-off-jobs-page.md](one-off-jobs-page.md)) |
 | `/cron/:param/logs` | `cron.$` → `/services/$serviceId/logs` | matched | `services.$serviceId.logs.tsx` |
 | `/cron/:param/metrics` | `cron.$` → `/services/$serviceId/metrics` | matched | `services.$serviceId.metrics.tsx` |
 | `/cron/:param/metrics/:param` | `cron.$` → `services.$serviceId.$` → `/services/$serviceId/metrics?range=…` | matched | `serviceSubpathLanding` (w3-routine/m707): the window Render's period table maps the period to |
@@ -333,7 +333,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/pserv/:param/env` | `pserv.$` → `/services/$serviceId/env` | matched | `services.$serviceId.env.tsx` |
 | `/pserv/:param/events` | `pserv.$` → `/services/$serviceId/events` | matched | `services.$serviceId.events.tsx` |
 | `/pserv/:param/headers` | `pserv.$` → `/services/$serviceId/headers` | matched | `services.$serviceId.headers.tsx` |
-| `/pserv/:param/jobs` | `pserv.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: one-off jobs (ADR018 parity non-goals) |
+| `/pserv/:param/jobs` | `pserv.$` → `/services/$serviceId/jobs` | matched | `services.$serviceId.jobs.tsx` (w6/m999; walked on production pin `a4603109f310` 2026-12-12, [one-off-jobs-page.md](one-off-jobs-page.md)) |
 | `/pserv/:param/logs` | `pserv.$` → `/services/$serviceId/logs` | matched | `services.$serviceId.logs.tsx` |
 | `/pserv/:param/metrics` | `pserv.$` → `/services/$serviceId/metrics` | matched | `services.$serviceId.metrics.tsx` |
 | `/pserv/:param/metrics/:param` | `pserv.$` → `services.$serviceId.$` → `/services/$serviceId/metrics?range=…` | matched | `serviceSubpathLanding` (w3-routine/m707): the window [Render's period table](#renders-legacy-metrics-periods) maps the period to |
@@ -396,7 +396,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/static/:param/env` | `/static/$serviceId/env` | matched | bex's static-site pages, `routes/static.$serviceId*.tsx` (w5/m39) |
 | `/static/:param/events` | `/static/$serviceId/events` | matched | bex's static-site pages, `routes/static.$serviceId*.tsx` (w5/m39) |
 | `/static/:param/headers` | `/static/$serviceId/headers` | matched | bex's static-site pages, `routes/static.$serviceId*.tsx` (w5/m39) |
-| `/static/:param/jobs` | `static.$serviceId.$` → the static site's root, Deploys, as Render's `*` route | non-goal | DO_NOT_DO: one-off jobs (ADR018 parity non-goals) |
+| `/static/:param/jobs` | `static.$serviceId.$` → the static site's root, Deploys, as Render's `*` route | matched | a static site has no One-Off Jobs entry; its `/jobs` lands on Deploys (w6/m999; walked on production pin `a4603109f310` 2026-12-12) |
 | `/static/:param/logs` | `/static/$serviceId/logs`; another type's page under `/services` | matched | Render's service tree routes `logs` to its ServerLogs for every type, a static site's on its application logs alone with no type dropdown and no sidebar entry; bex's `routes/static.$serviceId.logs.tsx` is the same explorer, where the static site's Metrics' Open in logs lands (w4/828) |
 | `/static/:param/metrics` | `/static/$serviceId/metrics` | matched | bex's static-site pages, `routes/static.$serviceId*.tsx` (w5/m39) |
 | `/static/:param/metrics/:param` | `static.$serviceId.$` → `/static/$serviceId/metrics?range=…` | matched | `serviceSubpathLanding` (w3-routine/m707): the window Render's period table maps the period to |
@@ -472,7 +472,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/web/:param/env` | `web.$` → `/services/$serviceId/env` | matched | `services.$serviceId.env.tsx` |
 | `/web/:param/events` | `web.$` → `/services/$serviceId/events` | matched | `services.$serviceId.events.tsx` |
 | `/web/:param/headers` | `web.$` → `/services/$serviceId/headers` | matched | `services.$serviceId.headers.tsx` |
-| `/web/:param/jobs` | `web.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: one-off jobs (ADR018 parity non-goals) |
+| `/web/:param/jobs` | `web.$` → `/services/$serviceId/jobs` | matched | `services.$serviceId.jobs.tsx` (w6/m999; walked on production pin `a4603109f310` 2026-12-12, [one-off-jobs-page.md](one-off-jobs-page.md)) |
 | `/web/:param/logs` | `web.$` → `/services/$serviceId/logs` | matched | `services.$serviceId.logs.tsx` |
 | `/web/:param/metrics` | `web.$` → `/services/$serviceId/metrics` | matched | `services.$serviceId.metrics.tsx` |
 | `/web/:param/metrics/:param` | `web.$` → `services.$serviceId.$` → `/services/$serviceId/metrics?range=…` | matched | `serviceSubpathLanding` (w3-routine/m707): the window [Render's period table](#renders-legacy-metrics-periods) maps the period to |
@@ -516,7 +516,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/worker/:param/env` | `worker.$` → `/services/$serviceId/env` | matched | `services.$serviceId.env.tsx` |
 | `/worker/:param/events` | `worker.$` → `/services/$serviceId/events` | matched | `services.$serviceId.events.tsx` |
 | `/worker/:param/headers` | `worker.$` → `/services/$serviceId/headers` | matched | `services.$serviceId.headers.tsx` |
-| `/worker/:param/jobs` | `worker.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: one-off jobs (ADR018 parity non-goals) |
+| `/worker/:param/jobs` | `worker.$` → `/services/$serviceId/jobs` | matched | `services.$serviceId.jobs.tsx` (w6/m999; walked on production pin `a4603109f310` 2026-12-12, [one-off-jobs-page.md](one-off-jobs-page.md)) |
 | `/worker/:param/logs` | `worker.$` → `/services/$serviceId/logs` | matched | `services.$serviceId.logs.tsx` |
 | `/worker/:param/metrics` | `worker.$` → `/services/$serviceId/metrics` | matched | `services.$serviceId.metrics.tsx` |
 | `/worker/:param/metrics/:param` | `worker.$` → `services.$serviceId.$` → `/services/$serviceId/metrics?range=…` | matched | `serviceSubpathLanding` (w3-routine/m707): the window [Render's period table](#renders-legacy-metrics-periods) maps the period to |

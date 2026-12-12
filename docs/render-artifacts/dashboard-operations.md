@@ -94,7 +94,7 @@ Grouped by product area, then sorted by name.
 | `headersForService` | query | matched | ADR018 § Deployment sources & IaC: Header rules · redirects / rewrites |
 | `isDeployableImage` | query | matched | ADR018 § Services & lifecycle: Create service (the image check before create, `w1/m673`) |
 | `isServiceNameAvailable` | query | matched | ADR018 § Services & lifecycle: Create service (name availability); service display-name validation (`w8-routine/034`) |
-| `jobs` | query | non-goal | ADR018 § Services & lifecycle: One-off jobs (run a command) (—) |
+| `jobs` | query | matched | ADR018 § Services & lifecycle: One-off jobs (run a command); the One-Off Jobs page, [one-off-jobs-page.md](one-off-jobs-page.md) (w6/m999, walked on production 2026-12-12) |
 | `minimalResourcesForOwner` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
 | `minimalServer` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
 | `minimalServerMetadata` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
