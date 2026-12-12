@@ -253,7 +253,7 @@ func main() {
 	}
 
 	gateway := &nativessh.Server{
-		Store: st, Apps: sshResolver,
+		Store: st, Apps: sshResolver, Shells: &apps.EphemeralShells{Client: kubeClient},
 		Executor:         executor,
 		Signer:           signer,
 		Metrics:          metrics,

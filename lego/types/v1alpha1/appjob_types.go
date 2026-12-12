@@ -36,12 +36,19 @@ import (
 
 // AppJobKind is what an AppJob runs. A kind field from the start, so
 // ephemeral shells (w6/m1000) are a second kind of the same resource.
-// +kubebuilder:validation:Enum=command
+// +kubebuilder:validation:Enum=command;shell
 type AppJobKind string
 
 const (
 	// AppJobKindCommand runs spec.command to completion: a one-off job.
 	AppJobKindCommand AppJobKind = "command"
+	// AppJobKindShell is an ephemeral shell instance (render.com/docs/ssh §
+	// Ephemeral shell instances): the release's image, configuration and plan
+	// running bex's idle helper instead of the start command, so the pod
+	// stays up for the SSH gateway to open a shell in. It takes no traffic,
+	// has no disk, and ends when the gateway deletes the AppJob or after
+	// AppJobShellDeadlineSeconds.
+	AppJobKindShell AppJobKind = "shell"
 )
 
 // AppJobPhase is an AppJob's lifecycle, Render's job statuses
@@ -77,6 +84,11 @@ const (
 // (render.com/docs/one-off-jobs).
 const AppJobDeadlineSeconds int64 = 30 * 24 * 60 * 60
 
+// AppJobShellDeadlineSeconds is how long an ephemeral shell may live: "Render
+// cleans up any ephemeral instance that has been running for 24 hours"
+// (render.com/docs/ssh).
+const AppJobShellDeadlineSeconds int64 = 24 * 60 * 60
+
 // ComponentJob is LabelComponent's value on a one-off job's Job and pod. The
 // component label keeps the pod out of the service's instances (bex-api's
 // OwnAppPods, the operator's instancePods), as for a pre-deploy pod.
@@ -105,6 +117,7 @@ type AppJobRelease struct {
 
 // AppJobSpec is immutable: a job is defined once, when it is created.
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="an AppJob's spec is immutable"
+// +kubebuilder:validation:XValidation:rule="(has(self.kind) && self.kind == 'shell') || (has(self.command) && size(self.command) > 0)",message="a command job needs a command"
 type AppJobSpec struct {
 	// AppName is the base service: the App, in this namespace, whose release
 	// and configuration the job runs.
@@ -119,9 +132,9 @@ type AppJobSpec struct {
 
 	// Command is Render's startCommand: the command the job runs, launched as
 	// the base service launches its own start command. No length cap, like
-	// App.spec.startCommand.
-	// +kubebuilder:validation:MinLength=1
-	Command string `json:"command"`
+	// App.spec.startCommand. A shell runs no command: it is empty.
+	// +optional
+	Command string `json:"command,omitempty"`
 
 	// Tier is the compute tier (lego/types/tiers) the job runs on, resolved
 	// by bex-api from Render's planId.
@@ -154,6 +167,11 @@ type AppJobStatus struct {
 	// Image is the image the job runs, resolved from its release.
 	// +optional
 	Image string `json:"image,omitempty"`
+
+	// PodName is the pod a shell's session is opened in, set once that pod
+	// is running.
+	// +optional
+	PodName string `json:"podName,omitempty"`
 
 	// StartedAt is when the job's command started running.
 	// +optional

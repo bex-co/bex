@@ -80,6 +80,12 @@ rules:
   - apiGroups: ["app.bex.co"]
     resources: ["apps"]
     verbs: ["get", "list"]
+  # An ephemeral shell instance (w6/m1000) is an AppJob of kind shell: the
+  # gateway reads it to find its pod and deletes it when the connection ends.
+  # Never create: only bex-api writes an AppJob, and only the operator runs it.
+  - apiGroups: ["app.bex.co"]
+    resources: ["appjobs"]
+    verbs: ["get", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]

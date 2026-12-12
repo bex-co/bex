@@ -66,7 +66,7 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		"apps.ConfigureMaintenanceMode": "one atomic write records its typed field effects only after the patch succeeds",
 		"apps.ApplyServicePatch":        "w9/m166: its AuthorizeApp is the read-only preflight that decides whether the WHOLE patch may proceed; each present field's own verb still records that field's effect, so naming this one too would double-count every multi-field save",
 		"deploys.Trigger":               "the deploys row it opens IS the deploy_started event — mapping the verb too would double-count",
-		"jobs.CreateEphemeralShell":     "always refuses with 410 EPHEMERAL_SHELLS_UNSUPPORTED after authorization (w8/304): no shell is ever created, so nothing happens to record",
+		"jobs.CreateEphemeralShell":     "starts an instance, not a change to the service: the connection to it records the gateway's StartShellEvent and EndShellEvent (w6/m1000)",
 		"deploys.TriggerBuild":          "a build is its build source carrier's deploy row; carriers have no service feed (ADR097)",
 		"deploys.LinkServices":          "each link records apps.LinkBuildSource's artifact_source_changed and each deploy it opens is a deploys row, the deploy_started event (w2/m914); mapping the verb too would double-count",
 		"deploys.TriggerManual":         "the dashboard twin of deploys.Trigger: the deploys row it opens IS the deploy_started event — mapping the verb too would double-count",
@@ -83,6 +83,7 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		"apps.CancelCronRun":        "the run it stops IS the cron_job_run_ended fact, which alone carries the canceled terminal status — mapping the verb too would double-count",
 		"apps.CancelCurrentCronRun": "same as apps.CancelCronRun, for the active run",
 		"deploys.Rebuild":           "an environment save's rebuild opens a config_change deploys row (w4/347); that row IS the deploy_started event, as for Trigger",
+		"apps.EndEphemeralShell":    "deletes the instance of a closed connection; the connection's ssh_sessions row and EndShellEvent are the record (w6/m1000)",
 		"apps.ResolveSSHSession":    "the dedicated ssh_sessions row records the real stream start/end; authorization may succeed before a channel opens",
 		"apps.CreateShellSession":   "mints a Browser Web Shell exec ticket only; the gateway's ssh_sessions row records the real stream when (and if) the terminal connects — mirrors apps.ResolveSSHSession",
 		// w6/m20: new verbs from scratch (not a w6/m17 seam-collapse side

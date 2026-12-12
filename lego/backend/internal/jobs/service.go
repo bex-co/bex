@@ -24,8 +24,8 @@ limitations under the License.
 // its AppJob on every read and by Run's sync, which keeps the job record
 // complete for billing after the AppJob is gone. The store (BEX_CP_DB_URI) is
 // required: without it every verb returns ErrJobsUnavailable (503), the
-// standard bex degrade shape. Ephemeral shells still refuse here
-// (CreateEphemeralShell, REST only) until w6/m1000.
+// standard bex degrade shape. Ephemeral shells (shell.go, REST only) are the
+// same AppJob in its shell kind (w6/m1000).
 package jobs
 
 import (
@@ -63,6 +63,9 @@ type JobStore interface {
 	ListUnfinishedJobs(ctx context.Context, limit int) ([]store.Job, error)
 	// JobByID reads a job by its id alone, for a log read of `job-…`.
 	JobByID(ctx context.Context, jobID string) (store.Job, error)
+	// SSHSessionByInstance reads the SSH connection to an ephemeral shell
+	// (w6/m1000), for the sync of its record.
+	SSHSessionByInstance(ctx context.Context, serviceID, instanceID string) (time.Time, *time.Time, bool, error)
 }
 
 // Service is the one-off jobs feature service. It embeds *core.Base for the
@@ -77,6 +80,11 @@ type Service struct {
 	// ⇒ no fact (store-off / feature-off, byte-identical). Idempotent by
 	// source_key, so re-observing a finished job never double-records.
 	EventFacts store.EventFactWriter
+	// ShellReadyTimeout bounds how long an ephemeral shell's create waits for
+	// its instance to run; 0 is defaultShellReadyTimeout.
+	ShellReadyTimeout time.Duration
+	// shellPoll is how often that wait reads the instance (tests shorten it).
+	shellPoll time.Duration
 }
 
 // JobView is the presentation projection of a store.Job: the Render-shaped
@@ -332,35 +340,6 @@ func unfinished(j store.Job) bool {
 	return j.Status == store.JobPending || j.Status == store.JobRunning
 }
 
-// CodeEphemeralShellsUnsupported is the stable refusal code for an ephemeral
-// shell: REST answers 410 with it in `code`, GraphQL in `extensions.code`, and
-// MCP prefixes it onto the tool error.
-const CodeEphemeralShellsUnsupported = "EPHEMERAL_SHELLS_UNSUPPORTED"
-
-// ErrEphemeralShellsUnsupported is what CreateEphemeralShell returns until
-// ephemeral shells ship (w8/304). They were off-roadmap with one-off jobs until
-// the user chose B on w1/204 (2026-12-10, .pm/DO_NOT_DO.md, ADR035 § Explicit
-// non-goals); w6/m1000 builds them on the AppJob one-off jobs run on. The
-// pinned CLI prints this message after its "failed to create ephemeral shell: "
-// prefix.
-var ErrEphemeralShellsUnsupported = core.NewGoneError(
-	CodeEphemeralShellsUnsupported,
-	"ephemeral shells are not supported on bex; connect to the running service with `bex ssh <service>` (without --ephemeral)",
-	map[string]any{"feature": "ephemeral shells"},
-)
-
-// CreateEphemeralShell is Render's ephemeral shell create. bex refuses it with
-// ErrEphemeralShellsUnsupported (410) once the caller is authorized for the
-// service, under the same can_create gate as Create: a shell would run the
-// caller's commands in the service's image. As in Create, a refusal records no
-// audit event (deferred audit).
-func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID string) error {
-	if _, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, serviceID); err != nil {
-		return err
-	}
-	return ErrEphemeralShellsUnsupported
-}
-
 // Get fetches a single job by id, reading its run first while it is in flight.
 func (s *Service) Get(ctx context.Context, serviceID, jobID string) (JobView, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, serviceID)
@@ -532,6 +511,10 @@ func (s *Service) syncOnce(ctx context.Context) error {
 		job := byID[j.ID]
 		if job != nil && job.Labels[core.LabelWorkspace] != "" && job.Labels[core.LabelWorkspace] != j.TenantID {
 			job = nil
+		}
+		if j.Kind == store.JobKindShell {
+			s.observeShell(ctx, j, job, now)
+			continue
 		}
 		appID := ""
 		if kind, ok := ids.KindOf(j.ServiceName); ok && kind == ids.Service {

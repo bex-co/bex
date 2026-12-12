@@ -18,7 +18,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // How an audited gateway session reached its target (ssh_sessions.transport,
@@ -65,6 +68,22 @@ func (s *PGStore) EndSSHSession(ctx context.Context, sessionID, result string, e
 		UPDATE ssh_sessions SET ended_at = $2, result = $3 WHERE id = $1`,
 		sessionID, endedAt, result)
 	return err
+}
+
+// SSHSessionByInstance is the SSH connection to the ephemeral shell whose id
+// is instanceID on service serviceID (w6/m1000): when it started and, once the
+// gateway closed it, when it ended. ok is false while nobody has connected.
+// The gateway records a shell's id as the session's instance id.
+func (s *PGStore) SSHSessionByInstance(ctx context.Context, serviceID, instanceID string) (started time.Time, ended *time.Time, ok bool, err error) {
+	// The LIKE restates the partial index's predicate so the planner uses it.
+	err = s.Pool.QueryRow(ctx, `
+		SELECT started_at, ended_at FROM ssh_sessions
+		WHERE instance_id = $2 AND instance_id LIKE 'shl-%' AND service_id = $1
+		ORDER BY started_at LIMIT 1`, serviceID, instanceID).Scan(&started, &ended)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil, false, nil
+	}
+	return started, ended, err == nil, err
 }
 
 // AgentSessionSSHActivity summarizes a resource's editor-SSH activity for the

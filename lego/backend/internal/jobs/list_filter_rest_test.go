@@ -61,6 +61,10 @@ func (readOnlyJobs) ListUnfinishedJobs(context.Context, int) ([]store.Job, error
 	return nil, errors.New("readOnlyJobs: ListUnfinishedJobs")
 }
 
+func (readOnlyJobs) SSHSessionByInstance(context.Context, string, string) (time.Time, *time.Time, bool, error) {
+	return time.Time{}, nil, false, errors.New("readOnlyJobs: SSHSessionByInstance")
+}
+
 func (readOnlyJobs) JobByID(context.Context, string) (store.Job, error) {
 	return store.Job{}, store.ErrNotFound
 }

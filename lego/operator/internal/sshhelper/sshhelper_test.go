@@ -17,12 +17,14 @@ limitations under the License.
 package sshhelper
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/pkg/sftp"
 )
@@ -171,5 +173,25 @@ func TestServeSFTPAnswersPermissionDenied(t *testing.T) {
 	_, err := client.Create("locked/x.txt")
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("Create in a read-only directory = %v, want permission denied", err)
+	}
+}
+
+func TestIdleBlocksUntilStopped(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		Idle(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("Idle returned before it was stopped")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Idle did not return after it was stopped")
 	}
 }

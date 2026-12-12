@@ -2236,6 +2236,11 @@ type SSHInstanceTarget struct {
 	// image's sftp-server rather than bex's ssh-helper (w6/m996). Resolved
 	// server-side (never from caller input) by the agent-session SSH resolver.
 	Sandbox bool `json:"Sandbox,omitempty"`
+	// Ephemeral marks an ephemeral shell instance (w6/m1000): ID is then the
+	// username that selected it (`<shellId>.<serviceId>`), PodName its pod,
+	// and the gateway deletes the instance when the connection ends
+	// (EndEphemeralShell).
+	Ephemeral bool `json:"Ephemeral,omitempty"`
 }
 
 // ResolveSSHSession performs resource-scoped authorization and resolves a raw
@@ -2243,6 +2248,10 @@ type SSHInstanceTarget struct {
 // replica; a compound id returned by ListInstances targets that exact replica.
 func (s *Service) ResolveSSHSession(ctx context.Context, username string) (SSHInstanceTarget, error) {
 	serviceID, instanceID, parseErr := parseSSHUsername(username)
+	shellID, shellService, ephemeral := parseShellUsername(username)
+	if ephemeral {
+		serviceID, instanceID, parseErr = shellService, "", nil
+	}
 	lookup := serviceID
 	if parseErr != nil {
 		// AuthorizeApp remains the first policy boundary even for a malformed
@@ -2280,6 +2289,9 @@ func (s *Service) ResolveSSHSession(ctx context.Context, username string) (SSHIn
 	v := s.view(a)
 	if err := sshSessionReady(v); err != nil {
 		return SSHInstanceTarget{}, err
+	}
+	if ephemeral {
+		return s.resolveEphemeralShell(ctx, a, v, shellID)
 	}
 	targets, err := s.readySSHInstances(ctx, a, v)
 	if err != nil {
@@ -2412,6 +2424,86 @@ func (s *Service) CreateShellSession(ctx context.Context, name, instanceID strin
 		return ShellSessionView{}, err
 	}
 	return ShellSessionView{Ticket: token, URL: s.ShellWSURL, ExpiresAt: expires.UTC().Format(time.RFC3339)}, nil
+}
+
+// parseShellUsername reads `<shellId>.<serviceId>`, the username the pinned
+// CLI's `ssh --ephemeral` dials (render-oss/cli pkg/tui/views/ssh.go).
+func parseShellUsername(username string) (shellID, serviceID string, ok bool) {
+	shellID, rest, found := strings.Cut(strings.TrimSpace(username), ".")
+	if !found {
+		return "", "", false
+	}
+	if kind, isKind := ids.KindOf(shellID); !isKind || kind != ids.Shell {
+		return "", "", false
+	}
+	serviceID, instanceID, err := parseSSHUsername(rest)
+	if err != nil || instanceID != "" {
+		return "", "", false
+	}
+	return shellID, serviceID, true
+}
+
+// EphemeralShellUsername is the username that selects shellID on a service.
+func EphemeralShellUsername(shellID, serviceID string) string { return shellID + "." + serviceID }
+
+// resolveEphemeralShell is ResolveSSHSession's target for an ephemeral shell
+// instance: the pod of the `shell` AppJob shellID, which must belong to the
+// authorized service and be running. The instance is reached under the same
+// authorization as the service's own instances (the caller passed it).
+func (s *Service) resolveEphemeralShell(ctx context.Context, a *appv1alpha1.App, v AppView, shellID string) (SSHInstanceTarget, error) {
+	job := &appv1alpha1.AppJob{}
+	err := s.Client.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: shellID}, job)
+	switch {
+	case apierrors.IsNotFound(err):
+		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
+	case err != nil:
+		return SSHInstanceTarget{}, err
+	case job.Spec.Kind != appv1alpha1.AppJobKindShell || job.Spec.AppName != a.Name || !job.DeletionTimestamp.IsZero():
+		// Another service's shell, or not a shell: as if it did not exist.
+		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
+	case job.Status.Phase.Terminal():
+		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
+	case job.Status.Phase != appv1alpha1.AppJobRunning || job.Status.PodName == "":
+		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, fmt.Errorf("%w: the ephemeral instance is still starting", core.ErrConflict))
+	}
+	return SSHInstanceTarget{
+		ID:        EphemeralShellUsername(shellID, v.ID),
+		CreatedAt: job.CreationTimestamp.UTC().Format(time.RFC3339),
+		ServiceID: v.ID,
+		OwnerID:   v.OwnerID,
+		Namespace: a.Namespace,
+		PodName:   job.Status.PodName,
+		Container: core.AppContainer,
+		Ephemeral: true,
+	}, nil
+}
+
+// EphemeralShells is the gateway's end of an ephemeral shell instance's
+// life (w6/m1000). It is its own type, not a verb of Service: it authorizes
+// nothing, because a connection that opened the shell already passed
+// ResolveSSHSession, and only the gateway holds it.
+type EphemeralShells struct {
+	Client client.Client
+}
+
+// EndEphemeralShell deletes the ephemeral shell instance a connection to
+// target opened, as the connection ends (render.com/docs/ssh: "immediately
+// deletes the ephemeral instance"). The operator's finalizer stops its pod;
+// bex-api's sync bills the connection from the session's own record. A
+// target that is not a shell, or an instance already gone, is not an error.
+func (e *EphemeralShells) EndEphemeralShell(ctx context.Context, target SSHInstanceTarget) error {
+	if !target.Ephemeral {
+		return nil
+	}
+	shellID, _, ok := parseShellUsername(target.ID)
+	if !ok {
+		return nil
+	}
+	job := &appv1alpha1.AppJob{ObjectMeta: metav1.ObjectMeta{Namespace: target.Namespace, Name: shellID}}
+	if err := e.Client.Delete(ctx, job); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete ephemeral shell %s: %w", shellID, err)
+	}
+	return nil
 }
 
 func parseSSHUsername(username string) (serviceID, instanceID string, err error) {
@@ -4962,6 +5054,14 @@ func errPausedTier(tierID, current string) error {
 // tier, so a one-off job's planId (w6/m998) is refused with the plan
 // change's own code and sentence.
 func PausedTierError(tierID, current string) error { return errPausedTier(tierID, current) }
+
+// ShellTier is the compute tier an ephemeral shell's --plan names (w6/m1000),
+// resolved as a plan change resolves it: an unknown plan is refused with the
+// change's sentence, and a plan bex has no nodes for with its own
+// INSTANCE_TYPE_UNAVAILABLE, unless it is the tier the service runs (current).
+func ShellTier(svcType, plan, current string) (string, error) {
+	return normalizeTierForType(svcType, plan, current)
+}
 
 // selectableRenderPlans is the catalog's Render plan spellings a caller may
 // choose, so no hint advertises a paused tier.

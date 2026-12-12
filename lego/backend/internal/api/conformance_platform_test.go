@@ -251,6 +251,10 @@ func (s *conformJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job,
 	return nil, nil
 }
 
+func (s *conformJobStore) SSHSessionByInstance(context.Context, string, string) (time.Time, *time.Time, bool, error) {
+	return time.Time{}, nil, false, nil
+}
+
 func (s *conformJobStore) JobByID(_ context.Context, jobID string) (store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

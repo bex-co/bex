@@ -70,6 +70,16 @@ type Store interface {
 	EndSSHSession(context.Context, string, string, time.Time) error
 }
 
+// ShellEnder deletes an ephemeral shell instance when the connection that
+// opened it ends (w6/m1000): *apps.Service.
+type ShellEnder interface {
+	EndEphemeralShell(context.Context, apps.SSHInstanceTarget) error
+}
+
+// shellEndTimeout bounds the delete of an ephemeral instance at a
+// connection's end.
+const shellEndTimeout = 10 * time.Second
+
 type Server struct {
 	Store    Store
 	Apps     sshgateway.TargetResolver
@@ -159,6 +169,12 @@ type Server struct {
 	// definite answer, so a live session retries any other error (w6/147).
 	// nil skips the check (BEX_REQUIRE_VERIFIED_EMAIL=0).
 	EmailVerified func(ctx context.Context, subject string) error
+
+	// Shells deletes an ephemeral shell instance the moment its connection
+	// ends, as Render does ("immediately deletes the ephemeral instance",
+	// render.com/docs/ssh). nil leaves it to bex-api's sync and its 24-hour
+	// deadline.
+	Shells ShellEnder
 
 	// Audit receives each service shell session's StartShellEvent and
 	// EndShellEvent rows (w9/m451, sshgateway.RecordShellEvent). nil records
@@ -603,6 +619,16 @@ func (s *Server) serveConn(ctx context.Context, raw net.Conn, config *ssh.Server
 		return errors.New("session limit reached")
 	}
 	defer s.Limits.Release(subject)
+	if target.Ephemeral && s.Shells != nil {
+		// However the connection ends, its instance goes with it.
+		defer func() {
+			endCtx, cancel := context.WithTimeout(context.Background(), shellEndTimeout)
+			defer cancel()
+			if err := s.Shells.EndEphemeralShell(endCtx, target); err != nil {
+				log.Printf("ssh gateway: %s", boundedError(err))
+			}
+		}()
+	}
 
 	sessionID := ids.New(ids.SSHSession)
 	started := time.Now().UTC()

@@ -63,14 +63,14 @@ spec:
                 description: |-
                   Command is Render's startCommand: the command the job runs, launched as
                   the base service launches its own start command. No length cap, like
-                  App.spec.startCommand.
-                minLength: 1
+                  App.spec.startCommand. A shell runs no command: it is empty.
                 type: string
               kind:
                 default: command
                 description: Kind is what the job runs.
                 enum:
                 - command
+                - shell
                 type: string
               planId:
                 description: |-
@@ -106,13 +106,15 @@ spec:
                 type: string
             required:
             - appName
-            - command
             - release
             - tier
             type: object
             x-kubernetes-validations:
             - message: an AppJob's spec is immutable
               rule: self == oldSelf
+            - message: a command job needs a command
+              rule: (has(self.kind) && self.kind == 'shell') || (has(self.command)
+                && size(self.command) > 0)
           status:
             description: AppJobStatus mirrors the job's Kubernetes Job.
             properties:
@@ -139,6 +141,11 @@ spec:
                 type: string
               phase:
                 description: Phase is the job's state, Render's job status.
+                type: string
+              podName:
+                description: |-
+                  PodName is the pod a shell's session is opened in, set once that pod
+                  is running.
                 type: string
               reason:
                 description: |-

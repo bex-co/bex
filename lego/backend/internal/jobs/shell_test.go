@@ -1,0 +1,337 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	"github.com/bex-co/bex/lego/backend/internal/apps"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// shell_test.go pins w6/m1000 t002 and t004: POST /v1/services/{id}/ephemeral-shell
+// starts a `shell` AppJob of the service's latest build, waits for it to run
+// and answers its id; every refusal follows authorization and writes nothing;
+// and the shell's record is billed for its SSH connection (the pod's lifetime
+// when nobody connected).
+
+const shellPath = "/v1/services/" + jobsServiceID + "/ephemeral-shell"
+
+// runShells plays the operator: every shell AppJob that appears starts running
+// on a pod of its own, as the cluster would.
+func (h *jobsHarness) runShells(t *testing.T) {
+	t.Helper()
+	h.svc.shellPoll = 5 * time.Millisecond
+	h.svc.ShellReadyTimeout = 5 * time.Second
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		for ctx.Err() == nil {
+			var list appv1alpha1.AppJobList
+			if h.cl.List(ctx, &list) == nil {
+				for i := range list.Items {
+					job := &list.Items[i]
+					if job.Spec.Kind == appv1alpha1.AppJobKindShell && job.Status.Phase != appv1alpha1.AppJobRunning {
+						job.Status.Phase = appv1alpha1.AppJobRunning
+						job.Status.PodName = job.Name + "-pod"
+						job.Status.StartedAt = new(metav1.NewTime(time.Now()))
+						_ = h.cl.Status().Update(ctx, job)
+					}
+				}
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+}
+
+func TestEphemeralShellStartsAnInstanceAndAnswersItsId(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	h.runShells(t)
+	rec := h.do(t, http.MethodPost, shellPath, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || !strings.HasPrefix(body.ID, "shl-") {
+		t.Fatalf("body = %s (%v), want {id: shl-…}", rec.Body.String(), err)
+	}
+	jobs := h.appJobs(t)
+	if len(jobs) != 1 {
+		t.Fatalf("AppJobs = %d, want 1", len(jobs))
+	}
+	want := appv1alpha1.AppJobSpec{
+		AppName: "web", Kind: appv1alpha1.AppJobKindShell, Tier: "starter", PlanID: "plan-srv-006",
+		Release: appv1alpha1.AppJobRelease{Generation: 3, Image: "registry.test/web@sha256:3"},
+	}
+	if jobs[0].Name != body.ID || jobs[0].Spec != want {
+		t.Fatalf("AppJob = %s %+v, want %s %+v", jobs[0].Name, jobs[0].Spec, body.ID, want)
+	}
+	row := h.store.jobs[body.ID]
+	if row.Kind != store.JobKindShell || row.Status != store.JobPending || row.StartedAt != nil || row.PlanID != "plan-srv-006" {
+		t.Fatalf("record = %+v, want a pending shell on the service's plan, not yet billed", row)
+	}
+	if h.batchJobs != 0 {
+		t.Fatalf("bex-api created %d Kubernetes Jobs; the operator creates them", h.batchJobs)
+	}
+	// It is not a one-off job: the jobs API never lists or reads it.
+	if list := h.do(t, http.MethodGet, "/v1/services/"+jobsServiceID+"/jobs", ""); strings.Contains(list.Body.String(), body.ID) {
+		t.Errorf("the jobs list shows the shell: %s", list.Body.String())
+	}
+	if get := h.do(t, http.MethodGet, "/v1/services/"+jobsServiceID+"/jobs/"+body.ID, ""); get.Code != http.StatusNotFound {
+		t.Errorf("GET shell as a job = %d, want 404", get.Code)
+	}
+}
+
+func TestEphemeralShellRunsOnTheGivenPlan(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	h.runShells(t)
+	rec := h.do(t, http.MethodPost, shellPath, `{"plan":"standard"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	job := h.appJobs(t)[0]
+	if job.Spec.Tier != "standard" || job.Spec.PlanID != "plan-srv-008" {
+		t.Fatalf("AppJob tier/plan = %q/%q, want standard/plan-srv-008", job.Spec.Tier, job.Spec.PlanID)
+	}
+}
+
+func TestEphemeralShellRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*appv1alpha1.App)
+		body   string
+		status int
+		want   string
+	}{
+		"free":            {change: func(a *appv1alpha1.App) { a.Spec.Tier = "free" }, status: http.StatusBadRequest, want: CodeEphemeralShellsFreePlan},
+		"free plan given": {body: `{"plan":"free"}`, status: http.StatusBadRequest, want: CodeEphemeralShellsFreePlan},
+		"cron job":        {change: func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob }, status: http.StatusBadRequest, want: "web services, private services and background workers"},
+		"static site":     {change: func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeStaticSite }, status: http.StatusBadRequest, want: "web services, private services and background workers"},
+		"no deploy":       {change: func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }, status: http.StatusConflict, want: "no successful deploy"},
+		"suspended":       {change: func(a *appv1alpha1.App) { a.Spec.Suspended = true }, status: http.StatusConflict, want: "suspended"},
+		"unknown plan":    {body: `{"plan":"nonsense"}`, status: http.StatusBadRequest, want: "plan must be one of"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newJobsHarness(t, allowAllChecker{}, tc.change)
+			rec := h.do(t, http.MethodPost, shellPath, tc.body)
+			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) {
+				t.Fatalf("status = %d body = %s, want %d naming %q", rec.Code, rec.Body.String(), tc.status, tc.want)
+			}
+			if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 || h.batchJobs != 0 {
+				t.Error("a refused ephemeral shell wrote something")
+			}
+		})
+	}
+}
+
+// Authorization runs before any validation: a caller who may not create reads
+// the authz refusal even for a Free service, and an unknown service is 404.
+func TestEphemeralShellAuthorizationComesFirst(t *testing.T) {
+	denied := newJobsHarness(t, denyAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Tier = "free" })
+	if rec := denied.do(t, http.MethodPost, shellPath, `{"plan":"nonsense"}`); rec.Code < 400 || rec.Code == http.StatusBadRequest || strings.Contains(rec.Body.String(), CodeEphemeralShellsFreePlan) {
+		t.Errorf("unauthorized ephemeral shell = %d %s, want an authz refusal before any validation", rec.Code, rec.Body.String())
+	}
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	if rec := h.do(t, http.MethodPost, "/v1/services/nope/ephemeral-shell", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("ephemeral shell on a missing service = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEphemeralShellThatNeverRunsIsRemoved(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	h.svc.shellPoll = 5 * time.Millisecond
+	h.svc.ShellReadyTimeout = 60 * time.Millisecond
+	rec := h.do(t, http.MethodPost, shellPath, "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if len(h.appJobs(t)) != 0 {
+		t.Error("the instance that never ran is still there")
+	}
+	for id, row := range h.store.jobs {
+		if row.Status != store.JobCanceled || row.StartedAt != nil {
+			t.Errorf("record %s = %+v, want canceled and never started, so never billed", id, row)
+		}
+	}
+}
+
+func TestEphemeralShellThatFailsToStartIsRefusedWithItsReason(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	h.svc.shellPoll = 5 * time.Millisecond
+	h.svc.ShellReadyTimeout = 5 * time.Second
+	go func() {
+		for i := 0; i < 1000; i++ {
+			for _, job := range h.appJobsQuiet() {
+				job.Status.Phase = appv1alpha1.AppJobFailed
+				job.Status.Message = "The job's image could not be pulled"
+				_ = h.cl.Status().Update(context.Background(), &job)
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	rec := h.do(t, http.MethodPost, shellPath, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "image could not be pulled") {
+		t.Fatalf("status = %d body = %s, want 409 with the instance's reason", rec.Code, rec.Body.String())
+	}
+}
+
+func (h *jobsHarness) appJobsQuiet() []appv1alpha1.AppJob {
+	var list appv1alpha1.AppJobList
+	if err := h.cl.List(context.Background(), &list); err != nil {
+		return nil
+	}
+	return list.Items
+}
+
+// shellRecord seeds a shell's record and its AppJob, as the create left them.
+func (h *jobsHarness) shellRecord(t *testing.T, id string, created time.Time, phase appv1alpha1.AppJobPhase, started, finished *time.Time) store.Job {
+	t.Helper()
+	row := store.Job{ID: id, ServiceName: jobsServiceID, TenantID: jobsWorkspace, PlanID: "plan-srv-006", Status: store.JobPending, Kind: store.JobKindShell, CreatedAt: created}
+	h.store.jobs[id] = row
+	h.store.order = append(h.store.order, id)
+	if phase == "" {
+		return row
+	}
+	job := appShellFor(h.app(t), row, jobPlan{id: "plan-srv-006", tier: "starter"}, 3)
+	if err := h.cl.Create(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	h.setPhase(t, id, phase, started, finished)
+	return row
+}
+
+func (h *jobsHarness) app(t *testing.T) *appv1alpha1.App {
+	t.Helper()
+	app := &appv1alpha1.App{}
+	if err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: jobsWorkspace, Name: "web"}, app); err != nil {
+		t.Fatal(err)
+	}
+	return app
+}
+
+func TestShellIsBilledForItsConnection(t *testing.T) {
+	at := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	h.svc.Base.Clock = func() time.Time { return at.Add(time.Hour) }
+	id := "shl-connected0000000001"
+	h.shellRecord(t, id, at, appv1alpha1.AppJobRunning, new(at), nil)
+
+	// Connected and still open: billed from the connection's start (not the
+	// pod's), to the window's end while it runs.
+	connect := at.Add(20 * time.Second)
+	h.store.sessions = map[string]memSession{apps.EphemeralShellUsername(id, jobsServiceID): {started: connect}}
+	if err := h.svc.syncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := h.store.jobs[id]; row.Status != store.JobRunning || row.StartedAt == nil || !row.StartedAt.Equal(connect) || row.FinishedAt != nil {
+		t.Fatalf("open connection = %+v, want running from the connection's start", row)
+	}
+
+	// The connection ends 10 minutes later: 600 seconds, whatever the pod's
+	// own times say. The leftover instance goes.
+	end := connect.Add(10 * time.Minute)
+	h.store.sessions[apps.EphemeralShellUsername(id, jobsServiceID)] = memSession{started: connect, ended: &end}
+	if err := h.svc.syncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	row := h.store.jobs[id]
+	if row.Status != store.JobSucceeded || !row.StartedAt.Equal(connect) || !row.FinishedAt.Equal(end) {
+		t.Fatalf("closed connection = %+v, want %s to %s", row, connect, end)
+	}
+	if got := row.FinishedAt.Sub(*row.StartedAt); got != 600*time.Second {
+		t.Fatalf("billed %s, want 600s", got)
+	}
+	if len(h.appJobs(t)) != 0 {
+		t.Error("the instance outlived its connection")
+	}
+}
+
+func TestShellNobodyConnectedToIsBilledForItsLifetime(t *testing.T) {
+	at := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+
+	// Past the connect grace: the instance is ended and deleted, and billed
+	// from its pod's start to now.
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	now := at.Add(shellConnectGrace + time.Minute)
+	h.svc.Base.Clock = func() time.Time { return now }
+	id := "shl-idle00000000000001"
+	h.shellRecord(t, id, at, appv1alpha1.AppJobRunning, new(at.Add(5*time.Second)), nil)
+	if err := h.svc.syncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	row := h.store.jobs[id]
+	if row.Status != store.JobCanceled || row.StartedAt == nil || !row.StartedAt.Equal(at.Add(5*time.Second)) || !row.FinishedAt.Equal(now) {
+		t.Fatalf("idle shell = %+v, want canceled, billed from its pod's start to now", row)
+	}
+	if len(h.appJobs(t)) != 0 {
+		t.Error("an idle shell is left running")
+	}
+
+	// A shell inside the grace is left alone.
+	h2 := newJobsHarness(t, allowAllChecker{}, nil)
+	h2.svc.Base.Clock = func() time.Time { return at.Add(time.Minute) }
+	h2.shellRecord(t, id, at, appv1alpha1.AppJobRunning, new(at), nil)
+	if err := h2.svc.syncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := h2.store.jobs[id]; row.Status != store.JobPending || len(h2.appJobs(t)) != 1 {
+		t.Fatalf("a shell about to be connected = %+v", row)
+	}
+
+	// The 24-hour deadline ends an instance nobody connected to: its
+	// lifetime is billed.
+	h3 := newJobsHarness(t, allowAllChecker{}, nil)
+	h3.svc.Base.Clock = func() time.Time { return at.Add(25 * time.Hour) }
+	deadline := at.Add(24 * time.Hour)
+	h3.shellRecord(t, id, at, appv1alpha1.AppJobFailed, new(at), &deadline)
+	if err := h3.svc.syncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	row = h3.store.jobs[id]
+	if row.Status != store.JobFailed || !row.StartedAt.Equal(at) || !row.FinishedAt.Equal(deadline) {
+		t.Fatalf("expired shell = %+v, want its 24 hours billed", row)
+	}
+}
+
+func TestShellOpenPastItsDeadlineEndsWithItsInstance(t *testing.T) {
+	at := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	h.svc.Base.Clock = func() time.Time { return at.Add(25 * time.Hour) }
+	id := "shl-expired0000000000001"
+	deadline := at.Add(24 * time.Hour)
+	h.shellRecord(t, id, at, appv1alpha1.AppJobFailed, new(at), &deadline)
+	connect := at.Add(time.Minute)
+	h.store.sessions = map[string]memSession{apps.EphemeralShellUsername(id, jobsServiceID): {started: connect}}
+	if err := h.svc.syncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := h.store.jobs[id]; row.Status != store.JobSucceeded || !row.StartedAt.Equal(connect) || !row.FinishedAt.Equal(deadline) {
+		t.Fatalf("a connection the 24-hour deadline ended = %+v, want it billed to the deadline", row)
+	}
+}

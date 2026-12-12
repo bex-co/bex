@@ -1,19 +1,19 @@
 # w6 · m1000 — `render ssh <srv> --ephemeral` opens a temporary instance of the service, as on Render
 
-**Worker:** worker6 **Goal:** `POST /v1/services/{id}/ephemeral-shell` (optionally with a `plan`) starts a temporary instance of a paid service's latest build. The instance gets no traffic and does not run the start command. The pinned CLI then reaches it over SSH as `<shellId>.<srv-id>@ssh.bex.co`, it is deleted the moment the session ends (or after 24 hours), and the connection time is billed at its plan's rate, as [render.com/docs/ssh § Ephemeral shell instances](https://render.com/docs/ssh) describes. **Status:** todo
+**Worker:** worker6 **Goal:** `POST /v1/services/{id}/ephemeral-shell` (optionally with a `plan`) starts a temporary instance of a paid service's latest build. The instance gets no traffic and does not run the start command. The pinned CLI then reaches it over SSH as `<shellId>.<srv-id>@ssh.bex.co`, it is deleted the moment the session ends (or after 24 hours), and the connection time is billed at its plan's rate, as [render.com/docs/ssh § Ephemeral shell instances](https://render.com/docs/ssh) describes. **Status:** todo (t001–t004 and t006–t008 done; t005 waits for production, then t009)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A `shell` kind of `AppJob`, an idle instance of the service's last successful release](t001.md) | 1h30m | w6/m998/t002, w6/m996/t002 |
-| t002 | [`POST /v1/services/{id}/ephemeral-shell` answers `{id}` instead of 410](t002.md) | 1h | t001 |
-| t003 | [The gateway routes `<shellId>.<srv-id>` to that instance, and deletes it when the session ends](t003.md) | 2h | t002 |
-| t004 | [An ephemeral shell is billed for its connection time at its plan's rate](t004.md) | 45m | t003, w6/m998/t005 |
+| t001 | [A `shell` kind of `AppJob`, an idle instance of the service's last successful release](done/t001.md) — **DONE** | 1h30m | w6/m998/t002, w6/m996/t002 |
+| t002 | [`POST /v1/services/{id}/ephemeral-shell` answers `{id}` instead of 410](done/t002.md) — **DONE** | 1h | t001 |
+| t003 | [The gateway routes `<shellId>.<srv-id>` to that instance, and deletes it when the session ends](done/t003.md) — **DONE** | 2h | t002 |
+| t004 | [An ephemeral shell is billed for its connection time at its plan's rate](done/t004.md) — **DONE** | 45m | t003, w6/m998/t005 |
 | t005 | [Walk on dev-6 and production with the pinned CLI, then the ledgers say what shipped](t005.md) | 1h15m | t004 |
-| t006 | [Render parity](t006.md) | 30m | t005 |
-| t007 | [Simplify](t007.md) | 20m | t006 |
-| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t007, t008 |
 
 ## Definition of done

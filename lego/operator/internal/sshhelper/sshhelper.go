@@ -27,6 +27,7 @@ package sshhelper
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -35,6 +36,12 @@ import (
 
 	"github.com/pkg/sftp"
 )
+
+// Idle blocks until ctx is done: the whole process of an ephemeral shell
+// instance (w6/m1000), which exists only to be exec'd into.
+func Idle(ctx context.Context) {
+	<-ctx.Done()
+}
 
 // Home is the directory sshd starts a subsystem in: the home directory of the
 // first passwd entry with uid, as getpwuid finds it. sshd falls back to / when

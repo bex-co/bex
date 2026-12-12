@@ -99,6 +99,10 @@ func (s *listQueryJobStore) ObserveJob(context.Context, string, string, *time.Ti
 	return store.Job{}, store.ErrNotFound
 }
 
+func (s *listQueryJobStore) SSHSessionByInstance(context.Context, string, string) (time.Time, *time.Time, bool, error) {
+	return time.Time{}, nil, false, nil
+}
+
 func (s *listQueryJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
 	return nil, nil
 }

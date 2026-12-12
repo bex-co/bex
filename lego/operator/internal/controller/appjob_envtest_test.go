@@ -18,6 +18,7 @@ package controller
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -223,6 +224,95 @@ var _ = Describe("One-off jobs (AppJob)", func() {
 		Expect(job.Status.FinishedAt.Time).To(BeTemporally("==", finished.Time))
 		err := k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: copyName}, &corev1.Secret{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "an ended job's configuration copy is deleted")
+	})
+
+	// w6/m1000 t001: an ephemeral shell is the same release and plan running
+	// bex's idle helper in place of the start command.
+	for _, imageVolume := range []bool{true, false} {
+		It("runs an ephemeral shell as the idle helper on the release's plan, with no disk, no traffic and a 24-hour deadline", func() {
+			name := "appjob-shell-install"
+			if imageVolume {
+				name = "appjob-shell-volume"
+			}
+			f := setUp(name)
+			f.apps.BackupHelperImage = "ghcr.io/bex-co/bex-operator@sha256:" + strings.Repeat("2", 64)
+			f.apps.HealthProbeImageVolume = imageVolume
+			id := "job-" + strings.TrimPrefix(name, "appjob-")
+			shell := &appv1alpha1.AppJob{
+				ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: "default"},
+				Spec: appv1alpha1.AppJobSpec{
+					AppName: f.app.Name, Kind: appv1alpha1.AppJobKindShell, Tier: "standard",
+					Release: appv1alpha1.AppJobRelease{Generation: 1},
+				},
+			}
+			Expect(k8sClient.Create(ctx, shell)).To(Succeed(), "a shell has no command")
+			reconcileJob(f, id)
+
+			kj := kubeJob(id)
+			pod := kj.Spec.Template
+			c := pod.Spec.Containers[0]
+			Expect(c.Image).To(Equal(servedImage), "an image with no shell still starts: the helper is the process")
+			Expect(c.Command).To(Equal([]string{appv1alpha1.SSHHelperPath, "idle"}))
+			Expect(c.Args).To(BeEmpty())
+			Expect(c.Resources).To(Equal(resourcesForTier("standard")))
+			Expect(c.Ports).To(BeEmpty())
+			Expect(c.ReadinessProbe).To(BeNil())
+			Expect(c.VolumeMounts).To(ContainElement(healthProbeMount(imageVolume)))
+			var helper *corev1.Volume
+			for i, v := range pod.Spec.Volumes {
+				Expect(v.PersistentVolumeClaim).To(BeNil(), "a shell never mounts its service's disk")
+				if v.Name == healthProbeVolumeName {
+					helper = &pod.Spec.Volumes[i]
+				}
+			}
+			Expect(helper).NotTo(BeNil())
+			if imageVolume {
+				Expect(helper.Image).NotTo(BeNil())
+				Expect(pod.Spec.InitContainers).To(BeEmpty())
+			} else {
+				Expect(pod.Spec.InitContainers).To(HaveLen(1))
+				Expect(pod.Spec.InitContainers[0].Name).To(Equal(healthProbeInitName))
+			}
+			Expect(pod.Labels).To(HaveKeyWithValue(execution.LabelPrivateNetwork, execution.PrivateNetworkSendOnly))
+			Expect(pod.Labels).To(HaveKeyWithValue(appv1alpha1.LabelJob, id))
+			Expect(pod.Labels).NotTo(HaveKey(labelAppID), "the service's Services select bex.co/app-id")
+			Expect(*kj.Spec.ActiveDeadlineSeconds).To(Equal(int64(24 * 60 * 60)))
+			Expect(*kj.Spec.BackoffLimit).To(BeZero())
+
+			// Running, it reports its pod for the gateway to open a shell in.
+			started := metav1.NewTime(time.Now().Add(-5 * time.Second).Truncate(time.Second))
+			p := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: id + "-abcde", Namespace: "default", Labels: pod.Labels},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Image: servedImage}}},
+			}
+			Expect(k8sClient.Create(ctx, p)).To(Succeed())
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: appContainerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}}
+			Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+			reconcileJob(f, id)
+			job := appJob(id)
+			Expect(job.Status.Phase).To(Equal(appv1alpha1.AppJobRunning))
+			Expect(job.Status.PodName).To(Equal(p.Name))
+
+			// Deleting the AppJob ends the session's instance.
+			Expect(k8sClient.Delete(ctx, job)).To(Succeed())
+			reconcileJob(f, id)
+			err := k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: id}, &batchv1.Job{})
+			if err == nil {
+				Expect(kubeJob(id).DeletionTimestamp).NotTo(BeNil())
+			} else {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			}
+		})
+	}
+
+	It("refuses a command job with no command", func() {
+		f := setUp("appjob-nocmd")
+		err := k8sClient.Create(ctx, &appv1alpha1.AppJob{
+			ObjectMeta: metav1.ObjectMeta{Name: "job-nocmd0000000000000001", Namespace: "default"},
+			Spec:       appv1alpha1.AppJobSpec{AppName: f.app.Name, Tier: "starter", Release: appv1alpha1.AppJobRelease{Generation: 1}},
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("a command job needs a command"))
 	})
 
 	It("is canceled by deleting its AppJob, which deletes its Job", func() {

@@ -160,3 +160,22 @@ func TestJobStoreFailureHoldsTheHour(t *testing.T) {
 		t.Fatal("the hour was written without its jobs")
 	}
 }
+
+// w6/m1000 t004: "You are billed for the duration of your SSH connection at
+// the instance's rate" (render.com/docs/ssh). An ephemeral shell's record
+// carries its connection's start and end and its plan, which the meter bills
+// as it does a one-off job's run: a 10-minute connection is 600 seconds.
+func TestEphemeralShellConnectionBillsAtItsPlansRate(t *testing.T) {
+	app := store.App{ID: "srv-jobs", TenantID: "tea-jobs", Name: "web", Tier: "starter"}
+	window := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	started, finished := window.Add(5*time.Minute), window.Add(15*time.Minute)
+	shell := jobAt("shl-connected", "plan-srv-008", &started, &finished)
+	shell.Kind = store.JobKindShell
+	st := meterJobsWindow(t, app, []store.Job{shell}, window)
+	if row, ok := instanceRow(st, app, store.UsageKindInstanceSeconds, "standard", window); !ok || row.Quantity != 600 {
+		t.Fatalf("standard row = %+v (present %v), want the 10-minute connection as 600 s at Standard's rate", row, ok)
+	}
+	if row, ok := instanceRow(st, app, store.UsageKindInstanceSeconds, "starter", window); ok && row.Quantity != 0 {
+		t.Fatalf("starter row = %+v, want the shell billed on its own plan only", row)
+	}
+}

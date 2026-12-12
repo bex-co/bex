@@ -234,7 +234,7 @@ func TestRenderCLIOperationsOutsideSpecErrorCodes(t *testing.T) {
 		// Other Render CLI operations outside the pinned spec
 		{h, "postgres parameter-overrides unknown db", http.MethodGet, "/v1/postgres/dpg-00000000000000000000/parameter-overrides", "", http.StatusNotFound, ""},
 		{h, "ephemeral-shell unknown service", http.MethodPost, "/v1/services/srv-doesnotexist000000000/ephemeral-shell", "", http.StatusNotFound, ""},
-		{h, "ephemeral-shell unsupported drops bex code", http.MethodPost, "/v1/services/web/ephemeral-shell", "", http.StatusGone, ""},
+		{h, "ephemeral-shell without a store drops bex code", http.MethodPost, "/v1/services/web/ephemeral-shell", "", http.StatusServiceUnavailable, ""},
 		{hDeny, "cli-telemetry-events forbidden", http.MethodPost, "/v1/cli-telemetry-events", `{"command":"services"}`, http.StatusForbidden, ""},
 
 		// Controls: bex-native REST routes keep bex's own codes

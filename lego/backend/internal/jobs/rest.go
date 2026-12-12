@@ -30,10 +30,10 @@ import (
 //	POST /v1/services/{id}/jobs                  → create job (job 201, w6/m998)
 //	GET  /v1/services/{id}/jobs/{jobId}          → get job (job 200)
 //	POST /v1/services/{id}/jobs/{jobId}/cancel   → cancel job (job 200)
-//	POST /v1/services/{id}/ephemeral-shell       → 410 EPHEMERAL_SHELLS_UNSUPPORTED (gated, w8/304)
+//	POST /v1/services/{id}/ephemeral-shell       → create ephemeral shell ({id} 201, w6/m1000)
 //
 // Behavior lives in the Service so GraphQL and MCP stay identical. The
-// ephemeral-shell refusal is REST only: its one client is the pinned CLI's
+// ephemeral shell is REST only: its one client is the pinned CLI's
 // `ssh --ephemeral`, and Render's MCP has no such tool.
 
 // renderJobStatus maps Render's job status values — the same set the CLI's
@@ -146,7 +146,25 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("POST "+base+"/{id}/ephemeral-shell", func(w http.ResponseWriter, r *http.Request) {
-		core.WriteErr(w, s.CreateEphemeralShell(r.Context(), r.PathValue("id")))
+		var body struct {
+			Plan string `json:"plan"`
+		}
+		// The CLI sends a body only with --plan.
+		if r.ContentLength != 0 {
+			var err error
+			if body, err = core.DecodeBody[struct {
+				Plan string `json:"plan"`
+			}](r); err != nil {
+				core.WriteErr(w, err)
+				return
+			}
+		}
+		id, err := s.CreateEphemeralShell(r.Context(), r.PathValue("id"), body.Plan)
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		core.WriteJSON(w, http.StatusCreated, map[string]string{"id": id})
 	})
 
 	mux.HandleFunc("GET "+base+"/{id}/jobs/{jobId}", func(w http.ResponseWriter, r *http.Request) {

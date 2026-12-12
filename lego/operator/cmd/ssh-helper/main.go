@@ -26,11 +26,19 @@ limitations under the License.
 //     copies bytes between it and stdin and stdout, which is how `ssh -L`
 //     and `render ssh … -- -L` forward a local port, as Render's CLI
 //     reference shows (w6/m997).
+//   - "idle" is the process of an ephemeral shell instance, which runs the
+//     service's image "but does not run your service's start command"
+//     (render.com/docs/ssh, w6/m1000): it blocks until the pod is stopped, so
+//     the instance stays up for the gateway to open a shell in. It needs no
+//     shell or sleep in the image.
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/bex-co/bex/lego/operator/internal/sshhelper"
 )
@@ -56,8 +64,12 @@ func main() {
 		if err := sshhelper.Relay(conn, os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)
 		}
+	case len(os.Args) == 2 && os.Args[1] == "idle":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		sshhelper.Idle(ctx)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: ssh-helper sftp | ssh-helper relay HOST PORT")
+		fmt.Fprintln(os.Stderr, "usage: ssh-helper sftp | ssh-helper relay HOST PORT | ssh-helper idle")
 		os.Exit(sshhelper.ExitUsage)
 	}
 }

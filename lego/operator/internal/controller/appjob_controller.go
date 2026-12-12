@@ -176,7 +176,7 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 	if err := r.List(ctx, &pods, client.InNamespace(job.Namespace), client.MatchingLabels{appv1alpha1.LabelJob: job.Name}); err != nil {
 		return ctrl.Result{}, err
 	}
-	seen := observeAppJob(kj, pods.Items, r.now())
+	seen := observeAppJob(kj, pods.Items, r.now(), job.Spec.Kind == appv1alpha1.AppJobKindShell)
 	if seen.phase.Terminal() {
 		return ctrl.Result{}, r.end(ctx, job, seen.phase, seen.reason, seen.message, &seen)
 	}
@@ -196,6 +196,9 @@ func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob)
 	}
 	if seen.startedAt != nil && job.Status.StartedAt == nil {
 		job.Status.StartedAt = seen.startedAt
+	}
+	if seen.podName != "" {
+		job.Status.PodName = seen.podName
 	}
 	if !equalAppJobStatus(before, &job.Status) {
 		if err := r.Status().Update(ctx, job); err != nil {
@@ -262,7 +265,7 @@ func (r *AppJobReconciler) finalize(ctx context.Context, job *appv1alpha1.AppJob
 }
 
 func equalAppJobStatus(a, b *appv1alpha1.AppJobStatus) bool {
-	return a.Phase == b.Phase && a.StartedAt.Equal(b.StartedAt)
+	return a.Phase == b.Phase && a.StartedAt.Equal(b.StartedAt) && a.PodName == b.PodName
 }
 
 // appJobObservation is what the Kubernetes Job and its pod show.
@@ -272,6 +275,7 @@ type appJobObservation struct {
 	startedAt            *metav1.Time
 	finishedAt           *metav1.Time
 	exitCode             *int32
+	podName              string
 	permanentPullFailure bool
 }
 
@@ -279,7 +283,7 @@ type appJobObservation struct {
 // once its command started, then Succeeded on a zero exit and Failed on any
 // other end. Its run is timed by the app container, as Render times a job
 // from its command's start (and bills it from there).
-func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time) appJobObservation {
+func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool) appJobObservation {
 	seen := appJobObservation{phase: appv1alpha1.AppJobPending}
 	var terminated *corev1.ContainerStateTerminated
 	for i := range pods {
@@ -292,6 +296,7 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time) appJobObse
 				terminated = cs.State.Terminated
 				seen.startedAt = startedOrNil(terminated.StartedAt)
 			case cs.State.Running != nil:
+				seen.podName = pods[i].Name
 				seen.phase = appv1alpha1.AppJobRunning
 				seen.startedAt = startedOrNil(cs.State.Running.StartedAt)
 			case cs.State.Waiting != nil && predeploy.PermanentPullFailure(cs.State.Waiting, pods[i].CreationTimestamp.Time, now):
@@ -315,7 +320,7 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time) appJobObse
 		}
 	case execution.JobHasCondition(kj, batchv1.JobFailed):
 		seen.phase = appv1alpha1.AppJobFailed
-		seen.reason, seen.message = appJobFailure(kj, pods)
+		seen.reason, seen.message = appJobFailure(kj, pods, shell)
 		if seen.finishedAt == nil {
 			seen.finishedAt = &metav1.Time{Time: execution.JobFailedAt(kj)}
 		}
@@ -329,8 +334,11 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time) appJobObse
 
 // appJobFailure explains a failed job in the service owner's terms, in a
 // cron run's vocabulary (cronPodFailure).
-func appJobFailure(kj *batchv1.Job, pods []corev1.Pod) (string, string) {
+func appJobFailure(kj *batchv1.Job, pods []corev1.Pod, shell bool) (string, string) {
 	if execution.JobFailedReason(kj) == batchv1.JobReasonDeadlineExceeded {
+		if shell {
+			return appv1alpha1.CronRunReasonDeadlineExceeded, "The ephemeral shell ran for 24 hours and was stopped."
+		}
 		return appv1alpha1.CronRunReasonDeadlineExceeded, "The job ran for 30 days and was stopped, as a one-off job is."
 	}
 	for i := range pods {
@@ -359,6 +367,9 @@ func startedOrNil(t metav1.Time) *metav1.Time {
 // (see the file comment) and owned by its AppJob.
 func appJobKubernetesJob(app *appv1alpha1.App, job *appv1alpha1.AppJob, tmpl corev1.PodTemplateSpec) *batchv1.Job {
 	deadline := appv1alpha1.AppJobDeadlineSeconds
+	if job.Spec.Kind == appv1alpha1.AppJobKindShell {
+		deadline = appv1alpha1.AppJobShellDeadlineSeconds
+	}
 	backoff := int32(0)
 	ttl := int32(appJobTTLSeconds)
 	return &batchv1.Job{
@@ -408,7 +419,13 @@ func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.
 	port := detectedServingPort(view, int(releaseRuntimeSpec(view).EffectivePort()))
 	tmpl := r.cronPodSpec(view, image, port, r.appJobPodLabels(app, job), launch, r.imageProvenance(ctx, app, image).Commit)
 	container := &tmpl.Spec.Containers[0]
-	container.Command, container.Args = appJobLaunch(view, image, launch, job.Spec.Command)
+	if job.Spec.Kind == appv1alpha1.AppJobKindShell {
+		if err := r.shellPod(&tmpl, view, image, launch); err != nil {
+			return corev1.PodTemplateSpec{}, "", err
+		}
+	} else {
+		container.Command, container.Args = appJobLaunch(view, image, launch, job.Spec.Command)
+	}
 	renderAPIURL, err := r.renderAPIURLDefault(ctx, view)
 	if err != nil {
 		return corev1.PodTemplateSpec{}, "", err
@@ -421,6 +438,37 @@ func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.
 	}
 	withManagedOIDCPod(&tmpl, view, oidc)
 	return tmpl, image, nil
+}
+
+// shellPod turns the job's pod into an ephemeral shell instance (w6/m1000):
+// the release's image and configuration, but bex's idle helper in place of the
+// start command, so the pod stays up with nothing running and takes no traffic
+// ("does not run your service's start command", render.com/docs/ssh). The
+// helper is mounted as a service's pods mount it (carriesHelpers): the gateway
+// execs the user's login shell, SFTP and port-forward relays through it, and
+// `idle` needs no shell or sleep in the image.
+func (r *AppReconciler) shellPod(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.App, image string, launch launchMode) error {
+	if r.BackupHelperImage == "" {
+		return fmt.Errorf("%w: this cluster has no helper image for a shell instance", errAppJobNotRunnable)
+	}
+	spec := &tmpl.Spec
+	container := &spec.Containers[0]
+	container.Command, container.Args = nil, nil
+	idle := appv1alpha1.SSHHelperPath + " idle"
+	if runsNativeEntrypoint(app, image, launch) {
+		container.Args = nativeStartArgs(idle)
+	} else {
+		container.Command = []string{appv1alpha1.SSHHelperPath, "idle"}
+	}
+	container.VolumeMounts = append(container.VolumeMounts, healthProbeMount(r.HealthProbeImageVolume))
+	if r.HealthProbeImageVolume {
+		spec.Volumes = append(spec.Volumes, healthProbeImageVolume(r.BackupHelperImage))
+		return nil
+	}
+	spec.Volumes = append(spec.Volumes, healthProbeVolume())
+	spec.InitContainers = append(spec.InitContainers,
+		healthProbeInstallContainer(r.BackupHelperImage, healthProbeInstallResources(container.Resources)))
+	return nil
 }
 
 // appJobRelease is the image a job runs and how that release launched its

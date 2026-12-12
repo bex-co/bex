@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -38,7 +39,17 @@ type Job struct {
 	CreatedAt    time.Time  `json:"createdAt"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	// Kind is JobKindCommand for a one-off job and JobKindShell for an
+	// ephemeral shell (w6/m1000); empty reads as a command.
+	Kind string `json:"kind,omitempty"`
 }
+
+// Job kinds. A shell's row exists for billing and cleanup: the jobs API never
+// lists or reads one.
+const (
+	JobKindCommand = "command"
+	JobKindShell   = "shell"
+)
 
 // Job status constants — the Render job status enum.
 const (
@@ -49,11 +60,11 @@ const (
 	JobCanceled  = "canceled"
 )
 
-const jobColumns = `id, service_name, tenant_id, start_command, plan_id, status, created_at, started_at, finished_at`
+const jobColumns = `id, service_name, tenant_id, start_command, plan_id, status, created_at, started_at, finished_at, kind`
 
 func scanJob(row pgx.Row) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.ServiceName, &j.TenantID, &j.StartCommand, &j.PlanID, &j.Status, &j.CreatedAt, &j.StartedAt, &j.FinishedAt)
+	err := row.Scan(&j.ID, &j.ServiceName, &j.TenantID, &j.StartCommand, &j.PlanID, &j.Status, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Kind)
 	return j, err
 }
 
@@ -62,8 +73,8 @@ func scanJob(row pgx.Row) (Job, error) {
 // reading through the same verbs.
 func (s *PGStore) CreateJob(ctx context.Context, j Job) (Job, error) {
 	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO jobs (id, service_name, tenant_id, start_command, plan_id, status) VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`,
-		j.ID, j.ServiceName, j.TenantID, j.StartCommand, j.PlanID, j.Status,
+		`INSERT INTO jobs (id, service_name, tenant_id, start_command, plan_id, status, kind) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`,
+		j.ID, j.ServiceName, j.TenantID, j.StartCommand, j.PlanID, j.Status, cmp.Or(j.Kind, JobKindCommand),
 	).Scan(&j.CreatedAt)
 	if err != nil {
 		return Job{}, classify("job", err)
@@ -127,7 +138,7 @@ type JobListFilter struct {
 }
 
 func (s *PGStore) ListJobs(ctx context.Context, serviceName, tenantID string, filter JobListFilter) ([]Job, error) {
-	query := `SELECT ` + jobColumns + ` FROM jobs WHERE service_name = $1 AND tenant_id = $2`
+	query := `SELECT ` + jobColumns + ` FROM jobs WHERE service_name = $1 AND tenant_id = $2 AND kind = 'command'`
 	args := []any{serviceName, tenantID}
 
 	if len(filter.Statuses) > 0 {
@@ -180,7 +191,7 @@ func (s *PGStore) ListJobs(ctx context.Context, serviceName, tenantID string, fi
 
 func (s *PGStore) GetJob(ctx context.Context, serviceName, tenantID, jobID string) (Job, error) {
 	j, err := scanJob(s.Pool.QueryRow(ctx,
-		`SELECT `+jobColumns+` FROM jobs WHERE id = $1 AND service_name = $2 AND tenant_id = $3`,
+		`SELECT `+jobColumns+` FROM jobs WHERE id = $1 AND service_name = $2 AND tenant_id = $3 AND kind = 'command'`,
 		jobID, serviceName, tenantID,
 	))
 	if err != nil {

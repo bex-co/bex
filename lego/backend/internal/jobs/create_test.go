@@ -60,6 +60,21 @@ type memJobStore struct {
 	mu    sync.Mutex
 	jobs  map[string]store.Job
 	order []string
+	// sessions are the SSH connections to ephemeral shells, by the username
+	// that selected them.
+	sessions map[string]memSession
+}
+
+type memSession struct {
+	started time.Time
+	ended   *time.Time
+}
+
+func (s *memJobStore) SSHSessionByInstance(_ context.Context, _, instanceID string) (time.Time, *time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[instanceID]
+	return sess.started, sess.ended, ok, nil
 }
 
 func newMemJobStore(seed ...store.Job) *memJobStore {
@@ -76,7 +91,7 @@ func (s *memJobStore) ListJobs(_ context.Context, serviceName, tenantID string, 
 	defer s.mu.Unlock()
 	var out []store.Job
 	for _, id := range slices.Backward(s.order) {
-		if j := s.jobs[id]; j.ServiceName == serviceName && j.TenantID == tenantID {
+		if j := s.jobs[id]; j.ServiceName == serviceName && j.TenantID == tenantID && j.Kind != store.JobKindShell {
 			out = append(out, j)
 		}
 	}
@@ -87,7 +102,7 @@ func (s *memJobStore) GetJob(_ context.Context, serviceName, tenantID, jobID str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, ok := s.jobs[jobID]
-	if !ok || j.ServiceName != serviceName || j.TenantID != tenantID {
+	if !ok || j.ServiceName != serviceName || j.TenantID != tenantID || j.Kind == store.JobKindShell {
 		return store.Job{}, store.ErrNotFound
 	}
 	return j, nil
@@ -597,40 +612,4 @@ type denyAllChecker struct{}
 
 func (denyAllChecker) Check(context.Context, string, string, string) (bool, error) {
 	return false, nil
-}
-
-// w8/304: the pinned CLI's `ssh --ephemeral` reached a route that did not
-// exist, printing "failed to create ephemeral shell: not found". It refuses by
-// name, after authorization, and submits nothing, until w6/m1000.
-func TestEphemeralShellIsRefusedWithNamedGone(t *testing.T) {
-	h := newJobsHarness(t, allowAllChecker{}, nil)
-	// The pinned CLI sends no body, or {"plan": …} with --plan; neither is read.
-	if rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/ephemeral-shell", `{"plan":"pro"}`); rec.Code != http.StatusGone {
-		t.Errorf("with --plan: status = %d, want 410 (body: %s)", rec.Code, rec.Body.String())
-	}
-	rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/ephemeral-shell", "")
-	if rec.Code != http.StatusGone {
-		t.Fatalf("status = %d, want 410 (body: %s)", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		ID      string `json:"id"`
-		Message string `json:"message"`
-		Code    string `json:"code"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode body: %v (%s)", err, rec.Body.String())
-	}
-	if body.ID != "gone" || body.Code != CodeEphemeralShellsUnsupported || !strings.Contains(body.Message, "bex ssh <service>") {
-		t.Errorf("body = %+v, want gone/%s naming plain bex ssh", body, CodeEphemeralShellsUnsupported)
-	}
-	if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 || h.batchJobs != 0 {
-		t.Error("an ephemeral shell refusal wrote something")
-	}
-	denied := newJobsHarness(t, denyAllChecker{}, nil)
-	if rec := denied.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/ephemeral-shell", ""); rec.Code == http.StatusGone || rec.Code < 400 {
-		t.Errorf("unauthorized ephemeral shell = %d, want an authz refusal, not 410 (body: %s)", rec.Code, rec.Body.String())
-	}
-	if rec := h.do(t, http.MethodPost, "/v1/services/nope/ephemeral-shell", ""); rec.Code != http.StatusNotFound {
-		t.Errorf("ephemeral shell on a missing service = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
-	}
 }

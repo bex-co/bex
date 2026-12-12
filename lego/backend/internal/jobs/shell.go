@@ -1,0 +1,270 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package jobs
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bex-co/bex/lego/backend/internal/apps"
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// shell.go is Render's ephemeral shell instance (render.com/docs/ssh §
+// Ephemeral shell instances, w6/m1000): POST /v1/services/{id}/ephemeral-shell
+// starts a temporary instance of a paid service's latest build, which takes no
+// traffic and runs no start command, and answers its id. The pinned CLI then
+// dials `<id>.<serviceId>` on the SSH gateway, which deletes the instance when
+// the connection ends. Like a one-off job, the instance is an AppJob (kind
+// shell) the operator runs; bex-api writes it and never creates a Pod. The
+// instance is billed for its connection (a `jobs` row of kind shell, which the
+// usage meter bills at the plan's per-second rate beside one-off jobs).
+
+// CodeEphemeralShellsFreePlan is the stable refusal code for an ephemeral
+// shell on a Free service: Render's "require a compatible service running on a
+// paid compute plan". REST answers 400 with the message.
+const CodeEphemeralShellsFreePlan = "EPHEMERAL_SHELLS_REQUIRE_PAID_PLAN"
+
+// ErrEphemeralShellsFreePlan refuses an ephemeral shell on a Free service,
+// after authorization.
+var ErrEphemeralShellsFreePlan = core.NewBadRequestError(
+	CodeEphemeralShellsFreePlan,
+	"ephemeral shell instances require a service running on a paid compute plan; upgrade the service to a paid compute plan to open one",
+	map[string]any{"feature": "ephemeral shells"},
+)
+
+var (
+	errShellNeedsInstances = fmt.Errorf("%w: ephemeral shell instances are available for web services, private services and background workers", core.ErrBadRequest)
+	errShellSuspended      = fmt.Errorf("%w: ephemeral shell instances are unavailable while the service is suspended; resume it first", core.ErrConflict)
+	errShellNoDeploy       = fmt.Errorf("%w: the service has no successful deploy to start an ephemeral instance from; deploy it first", core.ErrConflict)
+)
+
+const (
+	// defaultShellReadyTimeout is how long a create waits for the instance to
+	// run, so the CLI's SSH dial that follows finds it up. A first pull of the
+	// image on a node is the long part.
+	defaultShellReadyTimeout = 90 * time.Second
+	defaultShellPoll         = time.Second
+	// shellConnectGrace is how long an instance nobody connected to may live:
+	// a client that gave up after the create must not leave it running, and
+	// billed for its lifetime, until its 24-hour deadline.
+	shellConnectGrace = 10 * time.Minute
+)
+
+// shellPlan resolves the plan an ephemeral shell runs on: plan when given
+// (Render's --plan, resolved as a plan change resolves it), else the plan the
+// service's instances run. Every refusal comes before anything is written.
+func shellPlan(a *appv1alpha1.App, plan string) (jobPlan, error) {
+	switch a.Spec.Type {
+	case appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker:
+	default:
+		return jobPlan{}, errShellNeedsInstances
+	}
+	current := cmp.Or(a.RunningTier(), tiers.Compute.Default().ID)
+	if !core.PaidPlan(current) || !core.PaidPlan(cmp.Or(a.Spec.Tier, current)) {
+		return jobPlan{}, ErrEphemeralShellsFreePlan
+	}
+	if a.Spec.Suspended {
+		return jobPlan{}, errShellSuspended
+	}
+	tier := current
+	if plan != "" {
+		var err error
+		if tier, err = apps.ShellTier(a.Spec.Type, plan, current); err != nil {
+			return jobPlan{}, err
+		}
+		if !core.PaidPlan(tier) {
+			return jobPlan{}, ErrEphemeralShellsFreePlan
+		}
+	}
+	out := jobPlan{tier: tier}
+	out.id, _ = tiers.JobPlanID(tier, false)
+	if out.id == "" {
+		if t, ok := tiers.Compute.ByID(tier); ok {
+			out.id = t.RenderPlan
+		}
+	}
+	return out, nil
+}
+
+// CreateEphemeralShell is Render's ephemeral shell create: it starts an
+// instance of the service's latest successful build on plan (the service's own
+// when empty), waits for it to run, and answers its id. It is gated like a
+// one-off job's create (can_create), since a shell runs the caller's commands
+// in the service's image; the connection's own StartShellEvent is the audit
+// row, so the create records none.
+func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan string) (string, error) {
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, serviceID)
+	if err != nil {
+		return "", err
+	}
+	if s.Store == nil {
+		return "", ErrJobsUnavailable
+	}
+	p, err := shellPlan(a, plan)
+	if err != nil {
+		return "", err
+	}
+	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
+	if !ok {
+		return "", errShellNoDeploy
+	}
+	j, err := s.Store.CreateJob(ctx, store.Job{
+		ID: ids.New(ids.Shell), ServiceName: jobKey(a, serviceID), TenantID: tenantOf(a),
+		PlanID: p.id, Status: store.JobPending, Kind: store.JobKindShell,
+	})
+	if err != nil {
+		return "", err
+	}
+	shell := appShellFor(a, j, p, generation)
+	if err := s.Client.Create(ctx, shell); err != nil && !s.appJobExists(ctx, shell) {
+		s.finishShellRecord(ctx, j, nil, store.JobFailed, nil, nil)
+		return "", fmt.Errorf("start ephemeral shell %s: %w", j.ID, err)
+	}
+	if err := s.awaitShell(ctx, a.Namespace, j.ID); err != nil {
+		// Whatever ended the wait, the instance goes: nothing was told its id.
+		s.endShell(context.WithoutCancel(ctx), a.Namespace, j)
+		return "", err
+	}
+	return j.ID, nil
+}
+
+// appShellFor is the AppJob a shell runs as (appJobFor's, of kind shell).
+func appShellFor(a *appv1alpha1.App, j store.Job, plan jobPlan, generation int64) *appv1alpha1.AppJob {
+	job := appJobFor(a, j, plan, generation)
+	job.Spec.Kind = appv1alpha1.AppJobKindShell
+	job.Spec.Command = ""
+	return job
+}
+
+// awaitShell waits until the shell's instance runs, the instance ends, or the
+// wait's bound passes.
+func (s *Service) awaitShell(ctx context.Context, namespace, id string) error {
+	timeout := cmp.Or(s.ShellReadyTimeout, defaultShellReadyTimeout)
+	poll := cmp.Or(s.shellPoll, defaultShellPoll)
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	for {
+		job := &appv1alpha1.AppJob{}
+		err := s.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: id}, job)
+		switch {
+		case err == nil && job.Status.Phase == appv1alpha1.AppJobRunning && job.Status.PodName != "":
+			return nil
+		case err == nil && job.Status.Phase.Terminal():
+			return fmt.Errorf("%w: the ephemeral instance could not start: %s", core.ErrConflict, cmp.Or(job.Status.Message, job.Status.Reason))
+		case err != nil && !apierrors.IsNotFound(err) && ctx.Err() == nil:
+			// A brief read failure is waited out, bounded by the deadline.
+		case ctx.Err() != nil:
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return core.Unavailable(fmt.Sprintf("the ephemeral instance did not start within %s; try again", timeout))
+		case <-tick.C:
+		}
+	}
+}
+
+// endShell ends a shell nobody will use: it records what its instance ran
+// (a pod that started is billed for its lifetime) and deletes the AppJob.
+func (s *Service) endShell(ctx context.Context, namespace string, j store.Job) {
+	job := &appv1alpha1.AppJob{}
+	key := client.ObjectKey{Namespace: namespace, Name: j.ID}
+	if err := s.Client.Get(ctx, key, job); err != nil {
+		job = nil
+	}
+	s.finishShellRecord(ctx, j, job, store.JobCanceled, nil, nil)
+	s.deleteShell(ctx, namespace, j.ID)
+}
+
+// finishShellRecord ends a shell's record. A connected shell is billed from
+// its connection's start to its end (started, finished); one nobody connected
+// to, from its instance's start to its end, so a client that never connects
+// does not run for free.
+func (s *Service) finishShellRecord(ctx context.Context, j store.Job, job *appv1alpha1.AppJob, status string, started, finished *time.Time) {
+	if started == nil && job != nil {
+		started, finished = timeOrNil(job.Status.StartedAt), cmp.Or(finished, timeOrNil(job.Status.FinishedAt))
+	}
+	if finished == nil {
+		finished = new(s.Now().UTC())
+	}
+	// A record already ended answers ErrNotFound; either way it is as recorded.
+	_, _ = s.Store.ObserveJob(ctx, j.ID, status, started, finished)
+}
+
+// observeShell is the sync of one shell's record: what its SSH connection and
+// its instance show. The gateway deletes the instance when the connection
+// ends; bex-api records the connection's times, ends the record, and cleans
+// up after a gateway that never did (an instance left past its connection, one
+// nobody connected to, an expired one).
+func (s *Service) observeShell(ctx context.Context, j store.Job, job *appv1alpha1.AppJob, now time.Time) {
+	connStart, connEnd, connected, err := s.Store.SSHSessionByInstance(ctx, j.ServiceName, apps.EphemeralShellUsername(j.ID, j.ServiceName))
+	if err != nil {
+		return
+	}
+	gone := job == nil || job.Status.Phase.Terminal()
+	switch {
+	case connected && connEnd != nil:
+		s.finishShellRecord(ctx, j, nil, store.JobSucceeded, &connStart, connEnd)
+		if job != nil {
+			s.deleteShell(ctx, job.Namespace, j.ID)
+		}
+	case connected && gone:
+		// The instance ended under a connection the gateway never closed
+		// (a crashed gateway, the 24-hour deadline): the connection ran until
+		// then.
+		var finished *time.Time
+		if job != nil {
+			finished = timeOrNil(job.Status.FinishedAt)
+		}
+		s.finishShellRecord(ctx, j, nil, store.JobSucceeded, &connStart, finished)
+	case connected:
+		if j.StartedAt == nil {
+			// Open: billed from the connection's start to the window's end.
+			_, _ = s.Store.ObserveJob(ctx, j.ID, store.JobRunning, &connStart, nil)
+		}
+	case gone:
+		if job == nil && now.Sub(j.CreatedAt) < appJobGrace {
+			return
+		}
+		s.finishShellRecord(ctx, j, job, store.JobFailed, nil, nil)
+	case now.Sub(j.CreatedAt) > shellConnectGrace:
+		s.finishShellRecord(ctx, j, job, store.JobCanceled, nil, nil)
+		if job != nil {
+			s.deleteShell(ctx, job.Namespace, j.ID)
+		}
+	}
+}
+
+// deleteShell deletes a shell's AppJob; one already gone is as intended.
+func (s *Service) deleteShell(ctx context.Context, namespace, id string) {
+	_ = s.Client.Delete(ctx, &appv1alpha1.AppJob{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: id}})
+}
