@@ -60,9 +60,16 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		"jobs": &graphql.Field{
 			Type: graphql.NewList(jobGQLType),
 			Args: graphql.FieldConfigArgument{
-				"serviceId": gqlutil.ReqArg(graphql.String),
-				"cursor":    gqlutil.Arg(graphql.String),
-				"limit":     gqlutil.Arg(graphql.Int),
+				"serviceId":      gqlutil.ReqArg(graphql.String),
+				"status":         gqlutil.Arg(graphql.NewList(graphql.String)),
+				"createdBefore":  gqlutil.Arg(graphql.String),
+				"createdAfter":   gqlutil.Arg(graphql.String),
+				"startedBefore":  gqlutil.Arg(graphql.String),
+				"startedAfter":   gqlutil.Arg(graphql.String),
+				"finishedBefore": gqlutil.Arg(graphql.String),
+				"finishedAfter":  gqlutil.Arg(graphql.String),
+				"cursor":         gqlutil.Arg(graphql.String),
+				"limit":          gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				// Authorize before judging the limit, like the REST list:
@@ -78,7 +85,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				cursor := gqlutil.Str(p.Args, "cursor")
-				filter, err := FilterFromStrings(nil, "", "", "", "", "", "", cursor, limit)
+				filter, err := FilterFromStrings(
+					gqlutil.StringList(p.Args["status"]),
+					gqlutil.Str(p.Args, "createdBefore"), gqlutil.Str(p.Args, "createdAfter"),
+					gqlutil.Str(p.Args, "startedBefore"), gqlutil.Str(p.Args, "startedAfter"),
+					gqlutil.Str(p.Args, "finishedBefore"), gqlutil.Str(p.Args, "finishedAfter"),
+					cursor, limit,
+				)
 				if err != nil {
 					return nil, err
 				}

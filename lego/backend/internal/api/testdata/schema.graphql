@@ -3086,7 +3086,7 @@ type Query {
   instanceTypes: [InstanceType]
   isDeployableImage(externalImageReference: ExternalImageReferenceInput!): IsDeployableImageResult!
   job(jobId: String!, serviceId: String!): Job
-  jobs(cursor: String, limit: Int, serviceId: String!): [Job]
+  jobs(createdAfter: String, createdBefore: String, cursor: String, finishedAfter: String, finishedBefore: String, limit: Int, serviceId: String!, startedAfter: String, startedBefore: String, status: [String]): [Job]
   keyValue(id: String!): KeyValue
   keyValueActions(id: String!, ownerId: String): [ActionDecision!]!
   keyValueConnectionInfo(id: String!): KeyValueConnectionInfo

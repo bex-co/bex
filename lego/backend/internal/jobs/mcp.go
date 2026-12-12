@@ -32,9 +32,16 @@ import (
 // w6/m998.
 
 type listJobsArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
-	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default: 100)"`
-	Cursor    string `json:"cursor,omitempty" jsonschema:"keyset cursor from the previous list_jobs call; omit for the first page"`
+	ServiceID      string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	Statuses       []string `json:"status,omitempty" jsonschema:"include jobs in any of these statuses (pending, running, succeeded, failed, canceled)"`
+	CreatedBefore  string   `json:"createdBefore,omitempty" jsonschema:"include jobs created before this RFC3339 timestamp"`
+	CreatedAfter   string   `json:"createdAfter,omitempty" jsonschema:"include jobs created after this RFC3339 timestamp"`
+	StartedBefore  string   `json:"startedBefore,omitempty" jsonschema:"include jobs started before this RFC3339 timestamp"`
+	StartedAfter   string   `json:"startedAfter,omitempty" jsonschema:"include jobs started after this RFC3339 timestamp"`
+	FinishedBefore string   `json:"finishedBefore,omitempty" jsonschema:"include jobs finished before this RFC3339 timestamp"`
+	FinishedAfter  string   `json:"finishedAfter,omitempty" jsonschema:"include jobs finished after this RFC3339 timestamp"`
+	Limit          *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default: 100)"`
+	Cursor         string   `json:"cursor,omitempty" jsonschema:"keyset cursor from the previous list_jobs call; omit for the first page"`
 }
 
 type listJobsResult struct {
@@ -58,7 +65,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_jobs",
 		Title:       "List one-off jobs",
-		Description: "bex extension: list one-off jobs for a service, newest first. Returns up to 100 jobs. Pass the returned `cursor` to fetch the next page.",
+		Description: "bex extension: list one-off jobs for a service, newest first, optionally filtered by status and created/started/finished timestamps. Returns up to 100 jobs. Pass the returned `cursor` to fetch the next page.",
 		InputSchema: mcputil.InputSchema[listJobsArgs](
 			mcputil.NonNullProps("limit"),
 		),
@@ -75,7 +82,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}
-		filter, err := FilterFromStrings(nil, "", "", "", "", "", "", in.Cursor, limit)
+		filter, err := FilterFromStrings(
+			in.Statuses,
+			in.CreatedBefore, in.CreatedAfter,
+			in.StartedBefore, in.StartedAfter,
+			in.FinishedBefore, in.FinishedAfter,
+			in.Cursor, limit,
+		)
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}
