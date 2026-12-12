@@ -53,12 +53,15 @@ describe("the URL", () => {
     );
   });
 
-  it("requires a URL that is http(s)", () => {
+  it("requires an https:// URL, as the API's CheckURL does", () => {
     expect(metricsUrlError("CUSTOM", "")).toBe("observability.metricsRequired");
     expect(metricsUrlError("CUSTOM", "nope")).toBe(
       "observability.metricsUrlInvalid",
     );
     expect(metricsUrlError("CUSTOM", "ftp://x.example")).toBe(
+      "observability.metricsUrlInvalid",
+    );
+    expect(metricsUrlError("CUSTOM", "http://x.example:8000")).toBe(
       "observability.metricsUrlInvalid",
     );
     expect(metricsUrlError("CUSTOM", "https://x.example:8000")).toBeNull();

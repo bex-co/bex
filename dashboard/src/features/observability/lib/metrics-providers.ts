@@ -200,7 +200,12 @@ export function normalizeMetricsUrl(
   return url;
 }
 
-/** The i18n key of why the URL cannot be sent, or null when it can. */
+/**
+ * The i18n key of why the URL cannot be sent, or null when it can. Mirrors
+ * the API's static gate (`CheckURL` in metricsstream/service.go): an https://
+ * URL only. An http:// URL passes this check's shape but the write refuses
+ * it, so it is refused here too.
+ */
 export function metricsUrlError(
   provider: MetricsProvider,
   raw: string,
@@ -209,7 +214,7 @@ export function metricsUrlError(
   if (url === "") return "observability.metricsRequired";
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    if (parsed.protocol !== "https:") {
       return "observability.metricsUrlInvalid";
     }
   } catch {
