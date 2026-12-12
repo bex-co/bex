@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -508,5 +509,156 @@ func TestMergeHTTPAddsCountsAndKeepsTheSlowestQuantile(t *testing.T) {
 	}
 	if got := mergeHTTP(append([]Point{}, pts...), false); len(got) != 2 || got[0].Value != 4 {
 		t.Errorf("quantiles = %+v", got)
+	}
+}
+
+type fakeDatastores []Datastore
+
+func (f fakeDatastores) Datastores(context.Context, string) ([]Datastore, error) { return f, nil }
+
+// datastoreProm answers a datastore's reads by the series each names.
+func datastoreProm(q string) []Sample {
+	pod := map[string]string{"pod": "dpg-1-1"}
+	switch {
+	case strings.Contains(q, "cnpg_pg_database_size_bytes"):
+		return []Sample{{Labels: map[string]string{"pod": "dpg-1-1", "datname": "app"}, Value: 4096}}
+	case strings.Contains(q, "cnpg_pg_stat_database_conflicts"):
+		return []Sample{{Labels: map[string]string{"pod": "dpg-1-r-0123456789-1", "datname": "app"}, Value: 3}}
+	case strings.Contains(q, "cnpg_pg_replication_lag"):
+		return []Sample{
+			{Labels: map[string]string{"cnpg_io_cluster": "dpg-1-r-0123456789"}, Value: 1500},
+			{Labels: map[string]string{"cnpg_io_cluster": "dpg-1-r-removed00000"}, Value: 9000},
+		}
+	case strings.Contains(q, "cnpg_pg_stat_replication_replay_lag_seconds"):
+		return []Sample{{Labels: map[string]string{"cnpg_io_cluster": "dpg-1-r-0123456789"}, Value: 250}}
+	case strings.Contains(q, "kubelet_volume_stats_used_bytes"):
+		return []Sample{{Labels: map[string]string{}, Value: 512}}
+	case strings.Contains(q, "redis_connected_clients"):
+		return []Sample{{Labels: map[string]string{"pod": "red-1-0"}, Value: 4}}
+	}
+	return []Sample{{Labels: pod, Value: 7}}
+}
+
+func postgresFixture() Datastore {
+	cluster, replica := "dpg-1-r-0123456789", "dpg-1-ro-reports"
+	return Datastore{
+		ID: "dpg-1", Name: "orders", ReplicaIDs: map[string]string{cluster: replica},
+		Queries: metrics.StreamPostgresQueries(metrics.PostgresStream{Namespace: "tea-a", Cluster: "dpg-1",
+			ReplicaClusters: []string{cluster}, ConnectionLimit: 100, DiskBytes: 1 << 30}),
+		Replicas: []Datastore{{ID: replica, Name: "orders-reports",
+			Queries: metrics.StreamPostgresQueries(metrics.PostgresStream{Namespace: "tea-a", Cluster: cluster, Replica: true, ConnectionLimit: 100, DiskBytes: 1 << 30})}},
+	}
+}
+
+func pushDatastores(t *testing.T, stores ...Datastore) map[string][]decoded {
+	t.Helper()
+	rec := &recorder{}
+	e, srv := newExporter(rec, ProviderCustom)
+	defer srv.Close()
+	e.Datastores = fakeDatastores(stores)
+	e.Query = func(_ context.Context, q string) ([]Sample, error) { return datastoreProm(q), nil }
+	e.Tick(context.Background())
+	if len(rec.bodies) != 1 {
+		t.Fatalf("want one delivery, got %d", len(rec.bodies))
+	}
+	byName := map[string][]decoded{}
+	for _, d := range decodeOTLP(t, rec.bodies[0]) {
+		byName[d.metric] = append(byName[d.metric], d)
+	}
+	return byName
+}
+
+func TestExporterSendsAPostgresAndItsReplicaUnderTheirOwnIDs(t *testing.T) {
+	byName := pushDatastores(t, postgresFixture())
+
+	var size []decoded
+	for _, d := range byName["render.postgres.database.size"] {
+		if d.resource["service.id"] == "dpg-1" {
+			size = append(size, d)
+		}
+	}
+	if len(size) != 1 || size[0].resource["service.id"] != "dpg-1" || size[0].resource["service.name"] != "orders" ||
+		size[0].resource["service.instance.id"] != "dpg-1-1" {
+		t.Fatalf("database size = %+v", size)
+	}
+	if p := size[0].points[0]; p.attrs["database_name"] != "app" || p.value != 4096 || size[0].unit != "By" {
+		t.Errorf("database size point = %+v unit %s", p, size[0].unit)
+	}
+	// recovery.conflicts is the replica's, under the replica's id.
+	conflicts := byName["render.postgres.recovery.conflicts"]
+	if len(conflicts) != 1 || conflicts[0].resource["service.id"] != "dpg-1-ro-reports" || !conflicts[0].cumul {
+		t.Errorf("recovery conflicts = %+v", conflicts)
+	}
+	// Lag is milliseconds from the primary, one point per live replica; a
+	// replica that is gone is dropped, not sent under its cluster name.
+	for name, want := range map[string]float64{"render.postgres.replication.lag": 1500, "render.postgres.replication.apply.lag": 250} {
+		lag := byName[name]
+		if len(lag) != 1 || lag[0].resource["service.id"] != "dpg-1" || len(lag[0].points) != 1 {
+			t.Fatalf("%s = %+v", name, lag)
+		}
+		if p := lag[0].points[0]; p.attrs["replication_host"] != "dpg-1-ro-reports" || p.value != want || lag[0].unit != "ms" {
+			t.Errorf("%s point = %+v unit %s", name, p, lag[0].unit)
+		}
+	}
+	// The limit and the disk's capacity and usage are the service's, not an instance's.
+	for name, want := range map[string]float64{"render.postgres.connection.limit": 100, "render.service.disk.capacity": 1 << 30, "render.service.disk.usage": 512} {
+		var primary *decoded
+		for i, d := range byName[name] {
+			if d.resource["service.id"] == "dpg-1" {
+				primary = &byName[name][i]
+			}
+		}
+		if primary == nil || primary.resource["service.instance.id"] != "dpg-1" || primary.points[0].value != want {
+			t.Errorf("%s = %+v, want %v under the service id", name, primary, want)
+		}
+	}
+	for _, name := range []string{"render.postgres.connection.pool.client.active", "render.postgres.slow.lock.count"} {
+		if len(byName[name]) != 0 {
+			t.Errorf("%s has no source in bex and must not be sent", name)
+		}
+	}
+}
+
+func TestExporterSendsAKeyValueUnderItsRedID(t *testing.T) {
+	kv := Datastore{ID: "red-1", Name: "cache", Queries: metrics.StreamKeyValueQueries(
+		metrics.KeyValueStream{Namespace: "tea-a", Name: "red-1", ConnectionLimit: 50})}
+	byName := pushDatastores(t, kv)
+	conns, limit := byName["render.keyvalue.connections"], byName["render.keyvalue.connection.limit"]
+	if len(conns) != 1 || conns[0].resource["service.id"] != "red-1" || conns[0].resource["service.instance.id"] != "red-1-0" || conns[0].points[0].value != 4 {
+		t.Errorf("connections = %+v", conns)
+	}
+	if len(limit) != 1 || limit[0].points[0].value != 50 {
+		t.Errorf("connection limit = %+v", limit)
+	}
+	if len(byName["render.service.disk.capacity"]) != 0 || len(byName["render.service.disk.read.bytes"]) != 1 {
+		t.Error("an in-memory Key Value sends disk I/O and no capacity")
+	}
+}
+
+func TestK8sDatastoresListsPostgresReplicasAndKeyValuesOfTheWorkspaceOnly(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+	db := func(ws, id string) *appv1alpha1.Database {
+		return &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws}},
+			Spec: appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-256mb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reports"}}}}
+	}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		db("tea-a", "dpg-1"), db("tea-b", "dpg-2"),
+		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-1", Namespace: "tea-a", Labels: map[string]string{core.LabelTenant: "tea-a"}},
+			Spec: appv1alpha1.KeyValueSpec{Name: "cache", Plan: "starter"}},
+	).Build()
+	got, err := K8sWorkloads{Client: kube}.Datastores(context.Background(), "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "dpg-1" || got[0].Name != "orders" || got[1].ID != "red-1" || got[1].Name != "cache" {
+		t.Fatalf("datastores = %+v", got)
+	}
+	if len(got[0].Replicas) != 1 || got[0].Replicas[0].ID != "dpg-1-ro-reports" || got[0].Replicas[0].Name != "orders-reports" {
+		t.Errorf("replicas = %+v", got[0].Replicas)
+	}
+	if id := got[0].ReplicaIDs[appv1alpha1.ReadReplicaClusterName("dpg-1", "reports")]; id != "dpg-1-ro-reports" {
+		t.Errorf("replica ids = %v", got[0].ReplicaIDs)
 	}
 }

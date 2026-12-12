@@ -74,8 +74,39 @@ Render's documents do not say, and the pinned contracts do not show, so these fo
 
 Provider auth headers (`metricsstream.AuthHeader`): `CUSTOM`, `GRAFANA` and `BETTER_STACK` `Authorization: Bearer`; `HONEYCOMB` `x-honeycomb-team`; `NEW_RELIC` `api-key`; `SIGNOZ` `signoz-ingestion-key`; `GROUNDCOVER` `apikey`; `LOGFIRE` `Authorization: <token>`; `DATADOG` `DD-API-KEY`.
 
+**D13. Datastore series (w6/m1006).** The exporter also streams each workspace's Postgres, read replicas and Key Values (`metricsstream.Datastores`, from the Database and KeyValue objects; the forwarder's role already lists both). A Postgres is a resource with `service.id` its `dpg-` id, `service.name` its name and `service.instance.id` the pod; each read replica is a resource of its own with `service.id` `<dpg-id>-ro-<replica>` and `service.name` `<name>-<replica>`; a Key Value's id is its `red-` id. The limit and disk capacity and usage are the service's (instance id the service id), the rest an instance's. Cumulative series start at the exporter's start time as the service series do. Every read is in `metrics/stream_datastore_queries.go`, scoped to the workspace's namespace and the cluster, and a user database's series exclude `postgres` and the templates. Render's reference lists 42 `render.postgres.*` series (the milestone brief said 37), 2 `render.keyvalue.*` and the disk series. The map, with each series' bex source:
+
+| Render series | Unit | Source in bex | Attributes |
+| --- | --- | --- | --- |
+| `checkpoints.timed`, `checkpoints.requested` | `{checkpoint}` sum | CNPG default `cnpg_pg_stat_bgwriter_checkpoints_{timed,req}` (before PostgreSQL 17) or `cnpg_pg_stat_checkpointer_checkpoints_{timed,req}` | - |
+| `checkpoint.age` | `s` | new custom query `bex_checkpoint` (`pg_control_checkpoint()`) | - |
+| `connections` | `{connection}` | `cnpg_backends_total` by `datname` | `database_name` |
+| `connection.limit` | `{connection}` | the plan's `MaxConnections` (`tiers.Postgres`) | - |
+| `connection.pool.*` (8) | none | **none**: PgBouncer's metrics are not scraped | filed |
+| `blocks.hit`, `blocks.read` | `{block}` sum | CNPG default `cnpg_pg_stat_database_blks_{hit,read}` | `database_name` |
+| `index.blocks.hit`, `index.blocks.read`, `table.scans` | `{block}`, `{scan}` sum | new custom query `bex_database_activity` (`pg_statio_user_indexes`, `pg_stat_user_tables`) | `database_name` |
+| `tuples.inserted`, `updated`, `deleted`, `fetched` | `{tuple}` sum | CNPG default `cnpg_pg_stat_database_tup_*` | `database_name` |
+| `database.size`, `indexes.size` | `By` | `cnpg_pg_database_size_bytes`, `cnpg_bex_database_indexes_size_bytes` | `database_name` |
+| `deadlocks` | `{deadlock}` sum | `cnpg_pg_stat_database_deadlocks` | `database_name` |
+| `slow.lock.count`, `slow.lock.time` | none | **none** in Prometheus: the lock-wait graphs read `log_lock_waits` lines in Loki | filed |
+| `replication.slot.active`, `lag.bytes`, `retained.bytes` | `1`, `By` | `cnpg_bex_replication_slots_*` | `slot_name`, `database_name` |
+| `replication.slot.safe_wal.bytes`, `throughput` | `By`, `By/s` | the same custom query, extended with `safe_wal_bytes` and `confirmed_flush_bytes` (throughput is its 2-minute rate) | `slot_name`, `database_name` |
+| `replication.lag` | `ms` | replica-side `cnpg_pg_replication_lag` (seconds, as the Replication Lag chart) times 1000 | `replication_host` |
+| `replication.apply.lag` | `ms` | primary-side replay minus flush lag (as the chart) times 1000 | `replication_host` |
+| `recovery.conflicts` | `{conflict}` sum | `cnpg_pg_stat_database_conflicts`, sent for a read replica's resource only | `database_name` |
+| `temp.bytes`, `temp.files` | `By`, `{file}` sum | `cnpg_pg_stat_database_temp_{bytes,files}` | `database_name` |
+| `transaction.exhaustion` | `%` | `cnpg_pg_database_xid_age` over 2 billion (as the Transaction ID Exhaustion chart) | - |
+| `transaction.volume` | `{transaction}` sum | commits plus rollbacks of the user databases | - |
+| `transactions.committed`, `rolled.back` | `{transaction}` sum | `cnpg_pg_stat_database_xact_{commit,rollback}` | `database_name` |
+| `archiver.failures` | `{failure}` sum | CNPG default `cnpg_pg_stat_archiver_failed_count` | - |
+| `keyvalue.connections`, `keyvalue.connection.limit` | `{connection}` | `redis_connected_clients`; the plan's `ConnectionLimit` | - |
+| `service.disk.capacity`, `usage` | `By` | the provisioned size (spec); `kubelet_volume_stats_used_bytes`. Not sent for an in-memory Key Value | - |
+| `service.disk.read.bytes`, `read.count`, `write.bytes`, `write.count` | `By`, `{operation}` sum | cAdvisor `container_fs_*`, as the Disk Activity graphs | - |
+
+`replication_host` is the replica's public id (`dpg-…-ro-<name>`); a lag sample of a replica that has been removed is dropped. Prometheus now keeps the CNPG default series above for a tenant's instance pods only (`deploy/gitops/base/prometheus.yaml`, pinned by `scripts/test_platform_metrics.py`), and a database's counters are dropped for `postgres` and the templates as the transaction counters were. **Unsourced series are not sent**: the eight pool series (a PgBouncer scrape) and the two slow-lock series (a Loki-derived count) are filed as their own notes; `service.project` and `service.environment` are not yet set on a datastore's resource. **Not verified:** the CNPG default series' names on the production CNPG version (checkpoints, archiver, `pg_stat_database`), the new queries' SQL on a live Postgres, the units, and `service.instance.id` for a datastore: the production walk (w6/m1006 t003) checks each.
+
 **Not verified against Render or a provider (metrics):** the push interval; the units (`By`, `s`, `{cpu}`, `{request}`: Render's page states bytes and seconds only); whether Render's cumulative series are sums with these start times; each non-custom provider's header above, which follows that provider's own OTLP documentation and not a live account (Grafana Cloud's OTLP gateway takes the instance id and token as Basic auth, which a single token cannot express); Datadog's metric type for cumulative values; `service.instance.id` for disk series; the 404 of an unset stream.
 
 ## Not decided here
 
-HTTPS providers and their JSON (m1005), datastore metrics (m1006) and the dashboard page (m1004) build on D1 to D6.
+HTTPS providers and their JSON (m1005) and the dashboard page (m1004) build on D1 to D6.

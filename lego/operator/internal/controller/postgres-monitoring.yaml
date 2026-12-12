@@ -10,13 +10,16 @@ bex_replication_slots:
       WHERE NOT pg_catalog.pg_is_in_recovery()
     )
     SELECT slot_name,
+           database,
            active,
            COALESCE(pg_catalog.pg_wal_lsn_diff(wal.position, confirmed_flush_lsn), -1) AS lag_bytes,
            CASE WHEN wal_status <> 'lost'
                      AND pg_catalog.to_jsonb(slot)->>'invalidation_reason' IS NULL
                 THEN COALESCE(pg_catalog.pg_wal_lsn_diff(wal.position, restart_lsn), -1)
                 ELSE -1
-           END AS retained_wal_bytes
+           END AS retained_wal_bytes,
+           COALESCE(pg_catalog.pg_wal_lsn_diff(confirmed_flush_lsn, '0/0'), 0) AS confirmed_flush_bytes,
+           COALESCE(pg_catalog.to_jsonb(slot)->>'safe_wal_size', '-1')::bigint AS safe_wal_bytes
     FROM pg_catalog.pg_replication_slots AS slot
     CROSS JOIN wal
     WHERE slot_type = 'logical' AND NOT temporary;
@@ -24,6 +27,9 @@ bex_replication_slots:
     - slot_name:
         usage: LABEL
         description: Logical replication slot name
+    - database:
+        usage: LABEL
+        description: Database the logical replication slot is associated with
     - active:
         usage: GAUGE
         description: Whether the logical replication slot is active
@@ -33,6 +39,12 @@ bex_replication_slots:
     - retained_wal_bytes:
         usage: GAUGE
         description: WAL bytes held by the slot, or -1 if unavailable
+    - confirmed_flush_bytes:
+        usage: GAUGE
+        description: The slot's confirmed flush position as a byte offset, whose rate is its throughput
+    - safe_wal_bytes:
+        usage: GAUGE
+        description: WAL bytes that can be written before the slot is invalidated, or -1 if unbounded or unavailable
 
 # The empty wait group marks each successful observation. A missing group
 # contributes zero to that observation, while a missed scrape contributes
@@ -94,3 +106,39 @@ bex_database_indexes_size:
     - bytes:
         usage: GAUGE
         description: Total bytes used by indexes on user tables and materialized views
+
+# Render's render.postgres.checkpoint.age: seconds since the last completed
+# checkpoint, from the control file.
+bex_checkpoint:
+  query: |
+    SELECT pg_catalog.date_part('epoch', pg_catalog.now() - checkpoint_time)::float8 AS age_seconds
+    FROM pg_catalog.pg_control_checkpoint();
+  metrics:
+    - age_seconds:
+        usage: GAUGE
+        description: Seconds since the last completed checkpoint
+
+# Index cache blocks and sequential scans of a database's user tables, for
+# Render's render.postgres.index.blocks.* and render.postgres.table.scans.
+bex_database_activity:
+  target_databases: ["*"]
+  predicate_query: SELECT pg_catalog.set_config('lock_timeout', '200ms', true) IS NOT NULL
+  query: |
+    SELECT pg_catalog.current_database() AS datname,
+           (SELECT COALESCE(pg_catalog.sum(idx_blks_hit), 0)::bigint FROM pg_catalog.pg_statio_user_indexes) AS index_blks_hit,
+           (SELECT COALESCE(pg_catalog.sum(idx_blks_read), 0)::bigint FROM pg_catalog.pg_statio_user_indexes) AS index_blks_read,
+           (SELECT COALESCE(pg_catalog.sum(seq_scan), 0)::bigint FROM pg_catalog.pg_stat_user_tables) AS table_seq_scans
+    WHERE pg_catalog.current_database() NOT IN ('postgres', 'template0', 'template1');
+  metrics:
+    - datname:
+        usage: LABEL
+        description: Name of the database
+    - index_blks_hit:
+        usage: COUNTER
+        description: Block reads served from shared buffers across the database's user indexes
+    - index_blks_read:
+        usage: COUNTER
+        description: Block reads that went to disk or the page cache across the database's user indexes
+    - table_seq_scans:
+        usage: COUNTER
+        description: Sequential scans across the database's user tables

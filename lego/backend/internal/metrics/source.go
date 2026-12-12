@@ -907,12 +907,17 @@ func NewPrometheusReplicationLagSource(base string, hc *http.Client) Replication
 }
 
 func promReplicationLagQuery(namespace string, clusters []string) string {
+	return promReplicationLagBy("pod", namespace, clusters)
+}
+
+// promReplicationLagBy is promReplicationLagQuery grouped by label.
+func promReplicationLagBy(label, namespace string, clusters []string) string {
 	quoted := make([]string, len(clusters))
 	for i, c := range clusters {
 		quoted[i] = egressquery.RegexEscape(c)
 	}
 	matchers := fmt.Sprintf(`namespace=%q,cnpg_io_cluster=~%q`, namespace, strings.Join(quoted, "|"))
-	return fmt.Sprintf(`max by (pod) (cnpg_pg_replication_lag{%s} and on (pod) cnpg_pg_replication_in_recovery{%s} == 1)`, matchers, matchers)
+	return fmt.Sprintf(`max by (%s) (cnpg_pg_replication_lag{%s} and on (pod) cnpg_pg_replication_in_recovery{%s} == 1)`, label, matchers, matchers)
 }
 
 // Both sender-side lag samples have identical labels, so subtract before

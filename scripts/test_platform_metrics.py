@@ -224,7 +224,9 @@ def verify_datastore_activity_scrapes(prometheus):
 
     cnpg = jobs["cnpg-tenant-db"]["metric_relabel_configs"]
     identity = {"namespace": "tea-a", "pod": "dpg-d9nqg95cavls73fp8m20-1", "cnpg_io_cluster": "dpg-d9nqg95cavls73fp8m20"}
-    for name in ("cnpg_pg_stat_database_xact_commit", "cnpg_pg_stat_database_xact_rollback"):
+    stats = ("xact_commit", "xact_rollback", "blks_hit", "blks_read", "tup_inserted", "tup_updated", "tup_deleted",
+             "tup_fetched", "deadlocks", "conflicts", "temp_files", "temp_bytes")
+    for name in tuple(f"cnpg_pg_stat_database_{stat}" for stat in stats):
         row = dict(identity, __name__=name, datname="app")
         assert relabel(cnpg, row) == row, f"{name} for the tenant's database must be stored unchanged"
         for system in ("postgres", "template0", "template1", ""):
@@ -260,8 +262,27 @@ def verify_datastore_activity_scrapes(prometheus):
         assert relabel(cnpg, dict(row, namespace="auth")) is None
         assert relabel(cnpg, dict(row, pod="kratos-db-1")) is None
         assert relabel(cnpg, dict(replica, __name__=name, slot_name="cdc")) is None
-    for name in ("cnpg_pg_stat_database_tup_inserted", "cnpg_pg_stat_database_blks_read"):
+    for name in ("cnpg_pg_stat_database_tup_returned", "cnpg_pg_stat_database_blk_read_time"):
         assert relabel(cnpg, dict(identity, __name__=name, datname="dpg_x")) is None, f"{name} is not kept"
+    # w6/m1006: the datastore series of the metrics stream.
+    for name in ("cnpg_bex_database_activity_index_blks_hit", "cnpg_bex_database_activity_index_blks_read",
+                 "cnpg_bex_database_activity_table_seq_scans"):
+        for instance in (identity, replica):
+            row = dict(instance, __name__=name, datname="app")
+            assert relabel(cnpg, row) == row, f"{name} must reach both Postgres clusters"
+            assert relabel(cnpg, dict(row, namespace="auth")) is None
+            assert relabel(cnpg, dict(row, pod="kratos-db-1")) is None
+    for name in ("cnpg_pg_stat_bgwriter_checkpoints_timed", "cnpg_pg_stat_checkpointer_checkpoints_req",
+                 "cnpg_pg_stat_archiver_failed_count", "cnpg_bex_checkpoint_age_seconds"):
+        for instance in (identity, replica):
+            row = dict(instance, __name__=name)
+            assert relabel(cnpg, row) == row, f"{name} is kept for a tenant instance"
+            assert relabel(cnpg, dict(row, namespace="auth")) is None
+            assert relabel(cnpg, dict(row, pod="kratos-db-1")) is None
+    for gauge in ("safe_wal_bytes", "confirmed_flush_bytes"):
+        row = dict(identity, __name__=f"cnpg_bex_replication_slots_{gauge}", slot_name="cdc")
+        assert relabel(cnpg, row) == row, f"{gauge} is kept for a tenant primary cluster"
+        assert relabel(cnpg, dict(replica, __name__=row["__name__"], slot_name="cdc")) is None
     backends = dict(identity, __name__="cnpg_backends_total", datname="dpg_x")
     assert relabel(cnpg, backends) == backends, "The existing connection series is unchanged"
 

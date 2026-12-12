@@ -46,6 +46,10 @@ type StreamQuery struct {
 	// Prometheus (a disk's capacity); Query is empty then.
 	Constant float64
 	Query    string
+	// Attrs names the result labels that become the point's attributes:
+	// Prometheus label to Render's attribute key (a datastore's datname is
+	// database_name). A series with none carries none.
+	Attrs map[string]string
 }
 
 // streamHTTPWindow is the lookback of the latency quantile's rate.

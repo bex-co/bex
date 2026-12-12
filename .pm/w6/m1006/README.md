@@ -1,17 +1,17 @@
 # w6 · m1006 — Postgres and Key Value metrics join the metrics stream, under Render's names
 
-**Worker:** worker6 **Goal:** a workspace's metrics stream also carries its managed Postgres's and Key Value's metrics as Render's reference lists them: the 37 `render.postgres.*` series, the 2 `render.keyvalue.*` series, and the disk capacity, usage and I/O series for both. Each has Render's attributes (`database_name`, `replication_host`), and every series bex cannot source is named and filed. **Status:** todo
+**Worker:** worker6 **Goal:** a workspace's metrics stream also carries its managed Postgres's and Key Value's metrics as Render's reference lists them: the 37 `render.postgres.*` series, the 2 `render.keyvalue.*` series, and the disk capacity, usage and I/O series for both. Each has Render's attributes (`database_name`, `replication_host`), and every series bex cannot source is named and filed. **Status:** in progress (t001, t002, t005, t006 done 2026-12-12; Render's reference lists 42 `render.postgres.*` series, of which 32 are sent and 10 are filed as [269](../269.md) and [270](../270.md); t003 walks production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Map each Render datastore series to its bex source, and list the ones bex lacks](t001.md) | 1h | w6/m1003/t002 |
-| t002 | [The exporter sends the mapped Postgres and Key Value series with Render's attributes](t002.md) | 2h | t001 |
+| t001 | [Map each Render datastore series to its bex source, and list the ones bex lacks](done/t001.md) — **DONE** | 1h | w6/m1003/t002 |
+| t002 | [The exporter sends the mapped Postgres and Key Value series with Render's attributes](done/t002.md) — **DONE** | 2h | t001 |
 | t003 | [Walk on dev-6 and production, a read replica included, and file each missing series](t003.md) | 45m | t002 |
 | t004 | [Render parity](t004.md) | 30m | t003 |
-| t005 | [Simplify](t005.md) | 20m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
 | t007 | [Closeout](t007.md) | 10m | t005, t006 |
 
 ## Definition of done

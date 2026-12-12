@@ -17,6 +17,7 @@ limitations under the License.
 package metricsstream
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -25,6 +26,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -86,4 +89,57 @@ func routerHosts(ingresses []networkingv1.Ingress, routers []string) map[string]
 		}
 	}
 	return hosts
+}
+
+// Datastores lists a workspace's running Postgres and Key Value instances from
+// their Database and KeyValue objects, each with the reads of its own series.
+// A Postgres's read replicas are resources of their own, named after the
+// replica, and a deleting datastore streams nothing.
+func (k K8sWorkloads) Datastores(ctx context.Context, workspaceID string) ([]Datastore, error) {
+	var dbs appv1alpha1.DatabaseList
+	if err := k.Client.List(ctx, &dbs, client.InNamespace(workspaceID)); err != nil {
+		return nil, err
+	}
+	var kvs appv1alpha1.KeyValueList
+	if err := k.Client.List(ctx, &kvs, client.InNamespace(workspaceID)); err != nil {
+		return nil, fmt.Errorf("list key values: %w", err)
+	}
+	var out []Datastore
+	for i := range dbs.Items {
+		if db := &dbs.Items[i]; db.DeletionTimestamp.IsZero() && db.Labels[core.LabelTenant] == workspaceID {
+			out = append(out, postgresDatastore(db))
+		}
+	}
+	for i := range kvs.Items {
+		if kv := &kvs.Items[i]; kv.DeletionTimestamp.IsZero() && kv.Labels[core.LabelTenant] == workspaceID {
+			out = append(out, keyValueDatastore(kv))
+		}
+	}
+	return out, nil
+}
+
+func postgresDatastore(db *appv1alpha1.Database) Datastore {
+	limit := float64(tiers.Postgres.Resolve(db.Spec.Plan).MaxConnections)
+	disk := float64(tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB)) * metrics.BytesPerGiB
+	name := cmp.Or(db.Spec.Name, db.Name)
+	d := Datastore{ID: db.Name, Name: name, ReplicaIDs: map[string]string{}}
+	target := metrics.PostgresStream{Namespace: db.Namespace, Cluster: db.Name, ConnectionLimit: limit, DiskBytes: disk}
+	for _, r := range db.Spec.ReadReplicas {
+		cluster := appv1alpha1.ReadReplicaClusterName(db.Name, r.Name)
+		id := core.ReadReplicaID(db.Name, r.Name)
+		target.ReplicaClusters = append(target.ReplicaClusters, cluster)
+		d.ReplicaIDs[cluster] = id
+		d.Replicas = append(d.Replicas, Datastore{ID: id, Name: name + "-" + r.Name, Queries: metrics.StreamPostgresQueries(
+			metrics.PostgresStream{Namespace: db.Namespace, Cluster: cluster, Replica: true, ConnectionLimit: limit, DiskBytes: disk})})
+	}
+	d.Queries = metrics.StreamPostgresQueries(target)
+	return d
+}
+
+func keyValueDatastore(kv *appv1alpha1.KeyValue) Datastore {
+	return Datastore{ID: kv.Name, Name: cmp.Or(kv.Spec.Name, kv.Name), Queries: metrics.StreamKeyValueQueries(metrics.KeyValueStream{
+		Namespace: kv.Namespace, Name: kv.Name,
+		ConnectionLimit: float64(tiers.Valkey.Resolve(kv.Spec.Plan).ConnectionLimit),
+		DiskBytes:       float64(tiers.Valkey.EffectiveStorageGB(kv.Spec.Plan, kv.Spec.StorageGB, kv.Status.AllocatedStorageGB)) * metrics.BytesPerGiB,
+	})}
 }

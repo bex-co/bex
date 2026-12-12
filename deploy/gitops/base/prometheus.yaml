@@ -1081,7 +1081,7 @@ spec:
                   # its own databases: postgres and the templates hold the
                   # instance manager's and this exporter's queries.
                   - source_labels: [__name__]
-                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)|cnpg_pg_database_(size_bytes|xid_age)|cnpg_pg_settings_setting|cnpg_bex_database_indexes_size_bytes|cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes)
+                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_(xact_commit|xact_rollback|blks_hit|blks_read|tup_inserted|tup_updated|tup_deleted|tup_fetched|deadlocks|conflicts|temp_files|temp_bytes)|cnpg_pg_database_(size_bytes|xid_age)|cnpg_pg_settings_setting|cnpg_bex_database_indexes_size_bytes|cnpg_bex_database_activity_(index_blks_hit|index_blks_read|table_seq_scans)|cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes|safe_wal_bytes|confirmed_flush_bytes)|cnpg_pg_stat_(bgwriter|checkpointer)_checkpoints_(timed|req)|cnpg_pg_stat_archiver_failed_count|cnpg_bex_checkpoint_age_seconds
                     action: keep
                   # Keep sender lag only for bex-managed read replicas.
                   - source_labels: [__name__, usename, application_name]
@@ -1094,22 +1094,22 @@ spec:
                   - regex: __tmp_read_replica
                     action: labeldrop
                   - source_labels: [__name__, pod]
-                    regex: cnpg_pg_stat_database_xact_(commit|rollback);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+
+                    regex: cnpg_pg_stat_database_(xact_commit|xact_rollback|blks_hit|blks_read|tup_inserted|tup_updated|tup_deleted|tup_fetched|deadlocks|conflicts|temp_files|temp_bytes);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+
                     target_label: __tmp_tenant_xact
                     replacement: "1"
                   - source_labels: [__name__, __tmp_tenant_xact, datname]
-                    regex: cnpg_pg_stat_database_xact_(commit|rollback);(;.*|1;(postgres|template0|template1)?)
+                    regex: cnpg_pg_stat_database_(xact_commit|xact_rollback|blks_hit|blks_read|tup_inserted|tup_updated|tup_deleted|tup_fetched|deadlocks|conflicts|temp_files|temp_bytes);(;.*|1;(postgres|template0|template1)?)
                     action: drop
                   - regex: __tmp_tenant_xact
                     action: labeldrop
                   # Database size and xid age are gauges for each database.
                   # Keep only the freeze threshold from pg_settings.
                   - source_labels: [__name__, name, pod, namespace]
-                    regex: (cnpg_(pg_database_(size_bytes|xid_age)|bex_database_indexes_size_bytes);[^;]*|cnpg_pg_settings_setting;autovacuum_freeze_max_age);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+;tea-[0-9a-z]+
+                    regex: (cnpg_(pg_database_(size_bytes|xid_age)|bex_database_indexes_size_bytes|bex_database_activity_(index_blks_hit|index_blks_read|table_seq_scans));[^;]*|cnpg_pg_settings_setting;autovacuum_freeze_max_age);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+;tea-[0-9a-z]+
                     target_label: __tmp_tenant_db_gauge
                     replacement: "1"
                   - source_labels: [__name__, __tmp_tenant_db_gauge]
-                    regex: cnpg_(pg_database_(size_bytes|xid_age)|pg_settings_setting|bex_database_indexes_size_bytes);
+                    regex: cnpg_(pg_database_(size_bytes|xid_age)|pg_settings_setting|bex_database_indexes_size_bytes|bex_database_activity_(index_blks_hit|index_blks_read|table_seq_scans));
                     action: drop
                   # Size excludes maintenance databases. Their age still
                   # contributes to the oldest unfrozen transaction.
@@ -1120,13 +1120,24 @@ spec:
                     action: labeldrop
                   # Only the tenant's primary cluster can report logical slots.
                   - source_labels: [__name__, pod, namespace]
-                    regex: cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes);dpg-[0-9a-z]+-[0-9]+;tea-[0-9a-z]+
+                    regex: cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes|safe_wal_bytes|confirmed_flush_bytes);dpg-[0-9a-z]+-[0-9]+;tea-[0-9a-z]+
                     target_label: __tmp_tenant_logical_slot
                     replacement: "1"
                   - source_labels: [__name__, __tmp_tenant_logical_slot]
-                    regex: cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes);
+                    regex: cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes|safe_wal_bytes|confirmed_flush_bytes);
                     action: drop
                   - regex: __tmp_tenant_logical_slot
+                    action: labeldrop
+                  # Checkpoint and archiver series (w6/m1006) are kept for a
+                  # tenant Postgres's instance pods only.
+                  - source_labels: [__name__, pod, namespace]
+                    regex: (cnpg_pg_stat_(bgwriter|checkpointer)_checkpoints_(timed|req)|cnpg_pg_stat_archiver_failed_count|cnpg_bex_checkpoint_age_seconds);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+;tea-[0-9a-z]+
+                    target_label: __tmp_tenant_instance
+                    replacement: "1"
+                  - source_labels: [__name__, __tmp_tenant_instance]
+                    regex: (cnpg_pg_stat_(bgwriter|checkpointer)_checkpoints_(timed|req)|cnpg_pg_stat_archiver_failed_count|cnpg_bex_checkpoint_age_seconds);
+                    action: drop
+                  - regex: __tmp_tenant_instance
                     action: labeldrop
               # Database load uses 30-second observations. Keep only its own
               # metrics at this cadence so other series retain their resolution.

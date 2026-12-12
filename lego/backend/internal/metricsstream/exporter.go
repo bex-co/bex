@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -66,6 +67,25 @@ type Workloads interface {
 	Workloads(ctx context.Context, workspaceID string) ([]Workload, error)
 }
 
+// Datastore is one managed Postgres or Key Value of a workspace, as the
+// exporter reads it: its public id and name, and the queries that read it.
+type Datastore struct {
+	ID, Name string
+	// Queries are the datastore's own reads (metrics.StreamPostgresQueries
+	// or StreamKeyValueQueries).
+	Queries []metrics.StreamQuery
+	// ReplicaIDs maps a read replica's CNPG cluster to its public id, the
+	// replication_host of its lag series. A cluster not in it is dropped.
+	ReplicaIDs map[string]string
+	// Replicas are the Postgres's read replicas, each its own resource.
+	Replicas []Datastore
+}
+
+// Datastores lists a workspace's streamable Postgres and Key Value instances.
+type Datastores interface {
+	Datastores(ctx context.Context, workspaceID string) ([]Datastore, error)
+}
+
 // Query runs an instant query against Prometheus.
 type Query func(ctx context.Context, promql string) ([]Sample, error)
 
@@ -81,7 +101,10 @@ type Exporter struct {
 	Settings  Settings
 	Tokens    Tokens
 	Workloads Workloads
-	Query     Query
+	// Datastores adds the workspace's Postgres and Key Value series; nil
+	// streams services only.
+	Datastores Datastores
+	Query      Query
 	// HTTP is the client every delivery goes through: its dialer refuses
 	// non-public addresses (netutil.SafeDialContext).
 	HTTP    *http.Client
@@ -287,16 +310,43 @@ func (e *Exporter) Collect(ctx context.Context, workspaceID string) ([]Resource,
 		}
 		out = append(out, resources...)
 	}
+	if e.Datastores == nil {
+		return out, nil
+	}
+	stores, err := e.Datastores.Datastores(ctx, workspaceID)
+	if err != nil {
+		e.Metrics.failure("services")
+		log.Printf("metrics-exporter: workspace %s: list datastores: %v", workspaceID, err)
+		return out, nil
+	}
+	for _, d := range stores {
+		for _, target := range append([]Datastore{d}, d.Replicas...) {
+			resources, err := e.collect(ctx, target.ID, target.Name, store.ServiceGrouping{}, target.Queries, nil, target.ReplicaIDs)
+			if err != nil {
+				e.Metrics.failure("query")
+				log.Printf("metrics-exporter: workspace %s datastore %s: %v", workspaceID, target.ID, err)
+				continue
+			}
+			out = append(out, resources...)
+		}
+	}
 	return out, nil
 }
 
 func (e *Exporter) collectService(ctx context.Context, svc Workload, g store.ServiceGrouping) ([]Resource, error) {
+	return e.collect(ctx, svc.ID, svc.Name, g, metrics.StreamServiceQueries(svc.App, svc.Routers), svc.RouterHost, nil)
+}
+
+// collect runs one resource's queries and shapes their samples as its
+// instances' resources. routerHost resolves the HTTP series' host and
+// replicaID the lag series' replication_host.
+func (e *Exporter) collect(ctx context.Context, svcID, svcName string, g store.ServiceGrouping, queries []metrics.StreamQuery, routerHost, replicaID map[string]string) ([]Resource, error) {
 	byInstance := map[string]*Resource{}
 	var order []string
 	instance := func(id string) *Resource {
 		r := byInstance[id]
 		if r == nil {
-			attrs := []Attr{{"service.name", svc.Name}, {"service.id", svc.ID}, {"service.instance.id", id}}
+			attrs := []Attr{{"service.name", svcName}, {"service.id", svcID}, {"service.instance.id", id}}
 			if g.Project != "" {
 				attrs = append(attrs, Attr{"service.project", g.Project})
 			}
@@ -310,7 +360,7 @@ func (e *Exporter) collectService(ctx context.Context, svc Workload, g store.Ser
 		return r
 	}
 	var firstErr error
-	for _, q := range metrics.StreamServiceQueries(svc.App, svc.Routers) {
+	for _, q := range queries {
 		samples := []Sample{{Labels: map[string]string{}, Value: q.Constant}}
 		if q.Query != "" {
 			var err error
@@ -329,16 +379,19 @@ func (e *Exporter) collectService(ctx context.Context, svc Workload, g store.Ser
 				continue
 			}
 			id := s.Labels["pod"]
-			var attrs []Attr
+			attrs, ok := labelAttrs(q.Attrs, s.Labels, replicaID)
+			if !ok {
+				continue
+			}
 			if q.HTTP {
-				id = svc.ID
-				attrs = []Attr{{"host", svc.RouterHost[s.Labels["router"]]}, {"status_code", s.Labels["code"]}}
+				id = svcID
+				attrs = []Attr{{"host", routerHost[s.Labels["router"]]}, {"status_code", s.Labels["code"]}}
 				if q.Quantile != "" {
 					attrs = append([]Attr{{"quantile", q.Quantile}}, attrs...)
 				}
 			}
-			if id == "" {
-				id = svc.ID
+			if id == "" || q.Disk {
+				id = svcID
 			}
 			points[id] = append(points[id], Point{Attrs: attrs, Value: s.Value})
 		}
@@ -359,6 +412,25 @@ func (e *Exporter) collectService(ctx context.Context, svc Workload, g store.Ser
 		return nil, firstErr
 	}
 	return out, nil
+}
+
+// labelAttrs turns a sample's labels into the attributes a query names, in
+// key order. A replication_host is the replica's public id, and a sample of a
+// replica that is gone reports false and is dropped.
+func labelAttrs(names, labels, replicaID map[string]string) ([]Attr, bool) {
+	var attrs []Attr
+	for _, label := range slices.Sorted(maps.Keys(names)) {
+		key, value := names[label], labels[label]
+		if key == metrics.StreamAttrReplicationHost {
+			if value = replicaID[value]; value == "" {
+				return nil, false
+			}
+		}
+		if value != "" {
+			attrs = append(attrs, Attr{key, value})
+		}
+	}
+	return attrs, true
 }
 
 // mergeHTTP joins the points of routers that serve one host (a service's

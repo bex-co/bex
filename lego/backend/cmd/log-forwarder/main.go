@@ -121,10 +121,11 @@ func main() {
 	if cfg.PromURL != "" {
 		pg := store.NewPGStore(pool)
 		exporter := &metricsstream.Exporter{
-			Settings:  pg,
-			Tokens:    tokens,
-			Workloads: metricsstream.K8sWorkloads{Client: kube},
-			Query:     metricsstream.PrometheusQuery(&http.Client{Timeout: 30 * time.Second}, cfg.PromURL),
+			Settings:   pg,
+			Tokens:     tokens,
+			Workloads:  metricsstream.K8sWorkloads{Client: kube},
+			Datastores: metricsstream.K8sWorkloads{Client: kube},
+			Query:      metricsstream.PrometheusQuery(&http.Client{Timeout: 30 * time.Second}, cfg.PromURL),
 			// Deliveries dial public addresses only, as the log senders do (ADR129 D3).
 			HTTP: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
 				DialContext:         netutil.SafeDialContext(10 * time.Second),
