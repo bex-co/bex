@@ -1316,8 +1316,7 @@ deploy_operator() {
 #
 # recover_after_docker_restart runs first in every bring-up. On a healthy
 # cluster it reads state and changes nothing. Otherwise it stops the cluster's
-# containers and starts them in creation order (mgmt, load balancer, control
-# plane, workers), which hands each its address back; it then regenerates a
+# containers and starts the pinned endpoints before dynamic nodes. It repairs a
 # missing apiserver certificate from the same kubeadm ClusterConfiguration the
 # node was bootstrapped with (CAPI's bootstrap Secret), against the cluster's
 # existing CA, and waits for the API and every node. Anything it cannot put
@@ -1357,16 +1356,18 @@ expected_cp_ip() {
 }
 
 cp_has_apiserver_cert() {
-  docker exec "$1" test -s /etc/kubernetes/pki/apiserver.crt -a -s /etc/kubernetes/pki/apiserver.key 2>/dev/null
+  docker exec "$1" test -s /etc/kubernetes/pki/apiserver.crt -a -s /etc/kubernetes/pki/apiserver.key 2>/dev/null || return 1
+  [ -z "$2" ] || docker exec "$1" openssl x509 -in /etc/kubernetes/pki/apiserver.crt -noout -checkip "$2" |
+    grep -q ' does match certificate'
 }
 
 # restart_problems prints one "KIND|NODE|what" line per problem: KIND `order`
-# is fixed by restarting in creation order, `start` by starting that worker,
+# is fixed by restoring addresses, `start` by starting that worker,
 # `cert` by regenerating NODE's apiserver certificate, `fatal` by neither. No
 # output means the cluster is intact.
 restart_problems() {
-  local role name state ip want lb=
-  local -a cps=()
+  local role name state ip want endpoint lb=
+  local -a cps=() running_workers=()
   state=$(container_state "$MGMT_NODE")
   [ "$state" = running ] || echo "order|$MGMT_NODE|management node $MGMT_NODE is ${state:-missing}"
   while read -r role name; do
@@ -1383,14 +1384,15 @@ restart_problems() {
     case $role in
     external-load-balancer) lb=$name ;;
     control-plane) cps+=("$name") ;;
+    worker) if [ "$state" = running ]; then running_workers+=("$name"); fi ;;
     esac
   done < <(wl_containers)
   [ -n "$lb" ] || { echo "fatal|-|cluster 'bex' has node containers but no load balancer container"; return 0; }
   [ "${#cps[@]}" -gt 0 ] || { echo "fatal|-|cluster 'bex' has node containers but no control-plane container"; return 0; }
-  want=$(expected_lb_ip "${cps[0]}")
-  if [ "$(container_state "$lb")" = running ] && [ -n "$want" ]; then
+  endpoint=$(expected_lb_ip "${cps[0]}")
+  if [ "$(container_state "$lb")" = running ] && [ -n "$endpoint" ]; then
     ip=$(container_ipv4 "$lb")
-    [ "$ip" = "$want" ] || echo "order|$lb|load balancer $lb is on ${ip:-no address}, but every kubeconfig in the cluster names $want"
+    [ "$ip" = "$endpoint" ] || echo "order|$lb|load balancer $lb is on ${ip:-no address}, but every kubeconfig in the cluster names $endpoint"
   fi
   for name in "${cps[@]}"; do
     [ "$(container_state "$name")" = running ] || continue
@@ -1399,8 +1401,18 @@ restart_problems() {
     if [ -n "$want" ] && [ "$ip" != "$want" ]; then
       echo "order|$name|control plane $name is on ${ip:-no address}, but the load balancer sends the API to $want"
     fi
-    cp_has_apiserver_cert "$name" ||
-      echo "cert|$name|control plane $name has no /etc/kubernetes/pki/apiserver.crt (kind's entrypoint deletes it when the node's address changes)"
+    cp_has_apiserver_cert "$name" "$endpoint" ||
+      echo "cert|$name|control plane $name lacks an apiserver certificate for $endpoint"
+  done
+  # kind replaces the previous node IP even in kubelet.conf. A worker
+  # that briefly owned the endpoint can end up dialing itself.
+  [ -n "$endpoint" ] || return 0
+  for name in ${running_workers[@]+"${running_workers[@]}"}; do
+    ip=$(container_ipv4 "$name")
+    if [ -n "$ip" ] && [ "$ip" != "$endpoint" ] &&
+      node_file "$name" /etc/kubernetes/kubelet.conf | grep -Fq "server: https://$ip:6443"; then
+      echo "kubelet|$name|worker $name points at itself instead of $endpoint"
+    fi
   done
 }
 
@@ -1420,8 +1432,19 @@ restart_unrecoverable() {
   exit 1
 }
 
-# restart_in_order stops every container of both clusters, then starts them in
-# creation order, checking the two addresses the workload cluster depends on.
+# Docker releases dynamic addresses on stop, but reserves static ones
+# only at start. Start both fixed endpoints before any dynamic node.
+start_endpoint() {
+  local name=$1 want=$2
+  if [ -n "$want" ]; then
+    docker network disconnect kind "$name" || return 1
+    docker network connect --ip "$want" kind "$name" || return 1
+  fi
+  docker start "$name" >/dev/null || return 1
+  echo "    started $name on $(container_ipv4 "$name")"
+  [ -z "$want" ] || [ "$(container_ipv4 "$name")" = "$want" ]
+}
+
 restart_in_order() {
   local role name want holder i lb='' want_lb=''
   local -a cps=() workers=() cp_want=()
@@ -1437,7 +1460,7 @@ restart_in_order() {
   want_lb=$(expected_lb_ip "${cps[0]}")
   for name in "${cps[@]}"; do cp_want+=("$(expected_cp_ip "$lb" "$name")"); done
 
-  echo "    stopping both clusters' containers to start them again in creation order"
+  echo "    stopping both clusters' containers to restore the API addresses"
   docker stop "${workers[@]}" "${cps[@]}" "$lb" "$MGMT_NODE" >/dev/null || return 1
   # An address held by a container outside these clusters cannot be won back
   # by ordering; name the holder instead of guessing.
@@ -1450,22 +1473,12 @@ restart_in_order() {
       return 1
     fi
   done
+  start_endpoint "$lb" "$want_lb" || return 1
+  for i in "${!cps[@]}"; do
+    start_endpoint "${cps[$i]}" "${cp_want[$i]}" || return 1
+  done
   docker start "$MGMT_NODE" >/dev/null || return 1
   echo "    started $MGMT_NODE on $(container_ipv4 "$MGMT_NODE")"
-  docker start "$lb" >/dev/null || return 1
-  if [ -n "$want_lb" ] && [ "$(container_ipv4 "$lb")" != "$want_lb" ]; then
-    echo "error: load balancer $lb came back on $(container_ipv4 "$lb"), not $want_lb" >&2
-    return 1
-  fi
-  echo "    started $lb on $(container_ipv4 "$lb")"
-  for i in "${!cps[@]}"; do
-    docker start "${cps[$i]}" >/dev/null || return 1
-    if [ -n "${cp_want[$i]}" ] && [ "$(container_ipv4 "${cps[$i]}")" != "${cp_want[$i]}" ]; then
-      echo "error: control plane ${cps[$i]} came back on $(container_ipv4 "${cps[$i]}"), not ${cp_want[$i]}" >&2
-      return 1
-    fi
-    echo "    started ${cps[$i]} on $(container_ipv4 "${cps[$i]}")"
-  done
   for name in "${workers[@]}"; do
     docker start "$name" >/dev/null || return 1
     echo "    started $name on $(container_ipv4 "$name")"
@@ -1521,7 +1534,19 @@ write_kind_kubeadm_conf() {
 # kubelet so the crashlooping static pod starts now, not after its backoff.
 repair_apiserver_cert() {
   write_kind_kubeadm_conf "$1" &&
-    docker exec "$1" kubeadm init phase certs apiserver --config /kind/kubeadm.conf >/dev/null &&
+    docker exec "$1" sh -ec '
+      cd /etc/kubernetes/pki
+      # kubeadm skips an existing pair, even one with the wrong SAN.
+      backup=$(mktemp -d)
+      for f in apiserver.crt apiserver.key; do
+        if [ -f "$f" ]; then mv "$f" "$backup/"; fi
+      done
+      if ! kubeadm init phase certs apiserver --config /kind/kubeadm.conf; then
+        mv "$backup"/* . 2>/dev/null || true
+        exit 1
+      fi
+      rm -rf "$backup"
+    ' >/dev/null &&
     docker exec "$1" systemctl restart kubelet
 }
 
@@ -1574,7 +1599,7 @@ recover_after_docker_restart() {
   printf '%s\n' "$RESTART_PROBLEMS" | cut -d'|' -f3- | sed 's/^/    - /'
   grep -q '^fatal|' <<<"$RESTART_PROBLEMS" && restart_unrecoverable "a cluster container is missing"
   if grep -q '^order|' <<<"$RESTART_PROBLEMS"; then
-    restart_in_order || restart_unrecoverable "restarting the containers in creation order did not restore their addresses"
+    restart_in_order || restart_unrecoverable "restarting the containers with pinned endpoints did not restore their addresses"
   else
     while IFS='|' read -r kind name _; do
       [ "$kind" = start ] || continue
@@ -1584,7 +1609,8 @@ recover_after_docker_restart() {
   fi
   refresh_mgmt_kubeconfig && wait_until 180 mgmt_api_ready ||
     restart_unrecoverable "the management cluster's apiserver did not answer within 3m"
-  cluster_paused true || restart_unrecoverable "could not pause cluster 'bex' for the repair"
+  # The admission webhook can lag the management API after a restart.
+  wait_until 180 cluster_paused true || restart_unrecoverable "could not pause cluster 'bex' for the repair"
 
   # Re-read: a restart moves things, and the CP has only now come back.
   RESTART_PROBLEMS=$(restart_problems)
@@ -1593,6 +1619,16 @@ recover_after_docker_restart() {
     restart_unrecoverable "the containers' addresses are still wrong after the ordered restart"
   fi
   while IFS='|' read -r kind name _; do
+    if [ "$kind" = kubelet ]; then
+      local endpoint
+      if ! endpoint=$(mgmt_kubectl get cluster bex -o jsonpath='{.spec.controlPlaneEndpoint.host}') ||
+        ! [[ $endpoint =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        ! docker exec "$name" sed -i "s|server: https://[0-9.]*:6443|server: https://$endpoint:6443|" /etc/kubernetes/kubelet.conf ||
+        ! docker exec "$name" systemctl restart kubelet; then
+        cluster_paused false || true
+        restart_unrecoverable "could not restore $name's kubelet endpoint"
+      fi
+    fi
     [ "$kind" = cert ] || continue
     echo "    regenerating $name's apiserver certificate (existing CA, bootstrap ClusterConfiguration)"
     repair_apiserver_cert "$name" || { cluster_paused false || true; restart_unrecoverable "regenerating $name's apiserver certificate failed"; }

@@ -766,12 +766,21 @@ docker() {
   start)
     s=$(short "$2")
     [ -z "${START_FAILS:-}" ] || [ "$START_FAILS" != "$s" ] || return 1
-    echo running >"$dk/$s.state"; lowest_free >"$dk/$s.ip.new"; mv "$dk/$s.ip.new" "$dk/$s.ip"
+    echo running >"$dk/$s.state"
+    if [ -s "$dk/$s.pin" ]; then
+      cp "$dk/$s.pin" "$dk/$s.ip"
+    else
+      lowest_free >"$dk/$s.ip.new"; mv "$dk/$s.ip.new" "$dk/$s.ip"
+    fi
     # kind's entrypoint: a control plane whose address changed loses its cert
     # unless /kind/kubeadm.conf lets it regenerate one.
     if [ "$s" = cp ] && [ "$(cat "$dk/cp.ip")" != "$(cat "$dk/cp.lastip" 2>/dev/null || cat "$dk/cp.ip")" ] && [ ! -f "$dk/cp.kubeadmconf" ]; then rm -f "$dk/cp.cert"; fi
     cp "$dk/$s.ip" "$dk/$s.lastip" ;;
   network)
+    case $2 in
+    disconnect) rm -f "$dk/$(short "$4").pin"; return ;;
+    connect) echo "$4" >"$dk/$(short "$6").pin"; return ;;
+    esac
     for s in mgmt lb cp w1 foreign; do
       [ -s "$dk/$s.ip" ] && [ "$(cat "$dk/$s.state")" = running ] && echo "$(cname "$s") $(cat "$dk/$s.ip")/16"
     done ;;
@@ -782,7 +791,8 @@ docker() {
     "test -s /etc/kubernetes/pki/apiserver.crt"*) [ -f "$dk/$s.cert" ] ;;
     "test -s /kind/kubeadm.conf") [ -f "$dk/$s.kubeadmconf" ] ;;
     "sh -c "*kubeadm.conf*) cat >"$dk/$s.kubeadmconf" ;;
-    "kubeadm init phase certs apiserver --config /kind/kubeadm.conf") [ -z "${KUBEADM_FAILS:-}" ] && : >"$dk/$s.cert" ;;
+    "openssl x509 "*) [ -f "$dk/bad-san" ] || echo "IP 172.22.0.3 does match certificate" ;;
+    "sh -ec "*'kubeadm init phase certs apiserver'*) [ -z "${KUBEADM_FAILS:-}" ] && : >"$dk/$s.cert" ;;
     "systemctl restart kubelet") return 0 ;;
     *"get --raw /readyz") [ -f "$dk/cp.cert" ] && [ "$(cat "$dk/lb.ip")" = 172.22.0.3 ] && [ "$(cat "$dk/cp.ip")" = 172.22.0.4 ] ;;
     *"get nodes --no-headers") echo "bex-cp-a Ready control-plane"; echo "bex-worker-0-a Ready <none>" ;;
@@ -792,6 +802,7 @@ docker() {
 }
 node_file() {
   case $2 in
+  /etc/kubernetes/kubelet.conf) [ ! -f "$dk/self" ] || echo "server: https://$(cat "$dk/w1.ip"):6443" ;;
   /etc/kubernetes/admin.conf) printf 'apiVersion: v1\nclusters:\n- cluster:\n    server: https://172.22.0.3:6443\nusers:\n- user:\n    client-key-data: SECRET-CLIENT-KEY\n' ;;
   /usr/local/etc/haproxy/haproxy.cfg) printf 'backend kube-apiservers\n  server bex-cp-a 172.22.0.4:6443 weight 100 check\n' ;;
   esac
@@ -820,7 +831,10 @@ mgmt_kubectl() {
   echo "mgmt $*" >>"$dk/calls"
   case "$*" in
   *"get --raw /readyz") [ "$(cat "$dk/mgmt.state")" = running ] ;;
-  "patch cluster bex"*) echo "$*" | grep -o '"paused":[a-z]*' >>"$dk/paused" ;;
+  "patch cluster bex"*)
+    if [ -f "$dk/webhook-starting" ]; then rm "$dk/webhook-starting"; return 1; fi
+    echo "$*" | grep -o '"paused":[a-z]*' >>"$dk/paused" ;;
+  "get cluster bex -o jsonpath="*) echo 172.22.0.3 ;;
   "get machines -o json") printf '{"items":[{"metadata":{"name":"bex-cp-a"},"spec":{"bootstrap":{"dataSecretName":"bex-cp-a-boot"}},"status":{"nodeRef":{"name":"bex-cp-a"}}}]}' ;;
   "get secret bex-cp-a-boot -o json") printf '{"data":{"value":"%s"}}' "$(bootstrap_value)" ;;
   esac
@@ -849,7 +863,7 @@ rc=$(recover)
 check "a scrambled restart is recovered" "$rc" "0"
 check "the diagnosis names the down mgmt node and both misplaced addresses" \
   "$(grep -cE 'management node bex-mgmt-control-plane is exited|load balancer bex-lb is on 172.22.0.4, but every kubeconfig in the cluster names 172.22.0.3|control plane bex-cp-a is on 172.22.0.3, but the load balancer sends the API to 172.22.0.4' "$dk/out")" "3"
-check "everything is stopped first, then started in creation order" "$(starts)" "mgmt lb cp w1 "
+check "fixed endpoints start before dynamic nodes" "$(starts)" "lb cp mgmt w1 "
 check "the lb and control plane get their own addresses back" "$(cat "$dk/lb.ip") $(cat "$dk/cp.ip")" "172.22.0.3 172.22.0.4"
 check "the lost apiserver certificate is regenerated" "$([ -f "$dk/cp.cert" ] && echo present)" "present"
 check "the kubelet restarts onto it" "$(grep -c '^docker exec bex-cp-a systemctl restart kubelet' "$dk/calls")" "1"
@@ -863,6 +877,22 @@ check "no CA key or bootstrap token from the Secret reaches the node or the log"
 check "the cluster is paused for the repair and unpaused after" "$(tr '\n' ' ' <"$dk/paused")" '"paused":true "paused":false '
 check "the repair happens while paused" \
   "$(awk '/patch cluster bex.*true/{p=NR} /kubeadm init phase certs/{k=NR} /patch cluster bex.*false/{u=NR} END{print (p<k && k<u) ? "ordered" : "unordered"}' "$dk/calls")" "ordered"
+# A worker took the endpoint and Docker now allocates from the other end.
+fake_host mgmt=running:172.22.0.5 w1=running:172.22.0.3 cp=running:172.22.0.6:cert lb=running:172.22.0.4
+(
+  lowest_free() { for n in 9 8 7 6 5; do grep -qx "172.22.0.$n" "$dk"/*.ip || { echo "172.22.0.$n"; return; }; done; }
+  : >"$dk/webhook-starting"
+  echo "$(recover)"
+) >"$dk/result"
+check "a reshuffle and slow webhook recover" "$(cat "$dk/result")" "0"
+check "both endpoint addresses survive a different allocator" "$(cat "$dk/lb.ip") $(cat "$dk/cp.ip")" "172.22.0.3 172.22.0.4"
+# kind can rewrite both the certificate SAN and the worker's kubelet URL.
+fake_host mgmt=running:172.22.0.2 lb=running:172.22.0.3 cp=running:172.22.0.4:cert w1=running:172.22.0.5
+touch "$dk/self" "$dk/bad-san"
+check "a wrong SAN and a self-pointing worker trigger recovery" "$(recover)" "0"
+check "the existing certificate is replaced" "$(grep -c 'kubeadm init phase certs apiserver' "$dk/calls")" "1"
+check "the worker gets the CAPI endpoint" "$(grep -c 'docker exec bex-worker-0-a sed .*https://172.22.0.3:6443' "$dk/calls")" "1"
+check "the worker reloads its kubelet config" "$(grep -c 'docker exec bex-worker-0-a systemctl restart kubelet' "$dk/calls")" "1"
 # 4. Only the certificate is gone (the addresses are right): no restart.
 fake_host mgmt=running:172.22.0.2 lb=running:172.22.0.3 cp=running:172.22.0.4 w1=running:172.22.0.5
 check "a lost certificate alone is repaired" "$(recover)" "0"
@@ -1216,7 +1246,7 @@ unset -f kubectl
 check "the DaemonSet tolerates every taint and selects no nodes" \
   "$(yq '.spec.template.spec.tolerations[0].operator + "|" + (.spec.template.spec.nodeSelector // "none")' "$userns_ds")" "Exists|none"
 check "it enters PID 1's mount namespace on the host's PID namespace" \
-  "$(yq '(.spec.template.spec.hostPID | tostring) + " " + (.spec.template.spec.containers[0].command[0:4] | join(" "))' "$userns_ds")" "true nsenter -t 1 -m"
+  "$(yq '(.spec.template.spec.hostPID | tostring) + " " + (.spec.template.spec.containers[0].command | .[0:4] | join(" "))' "$userns_ds")" "true nsenter -t 1 -m"
 # 2. Its loop mounts the sysfs read-only where it is missing, and only there.
 #    Run the script it ships with shims; `sleep` ends the loop after one pass
 #    (USR1, which the test traps to a clean exit).
