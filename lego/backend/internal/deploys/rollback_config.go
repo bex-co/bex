@@ -207,6 +207,9 @@ type releaseSelector func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.Releas
 type selectedOpening struct {
 	rowTrigger        string
 	disableAutoDeploy bool
+	// triggeredBy stamps a deploy_only row (rowTrigger api, manual or
+	// deploy_hook), which names no earlier deploy as its origin.
+	triggeredBy string
 }
 
 // openSelectedRelease is shared by rollback and snapshot-backed Restart. The
@@ -240,6 +243,8 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 			return s.Store.CreateRollbackDeploy(ctx, appID, selected.Image, target.ID, release, commit, s.ActingSubject(ctx))
 		case store.TriggerRestart:
 			return s.Store.CreateRestartDeploy(ctx, appID, selected.Image, release, commit, s.ActingSubject(ctx))
+		case store.TriggerAPI, store.TriggerManual, store.TriggerDeployHook:
+			return s.Store.CreateDeploy(ctx, appID, o.rowTrigger, selected.Image, release, commit, o.triggeredBy)
 		default:
 			return store.Deploy{}, fmt.Errorf("a selected release opens no %q deploy", o.rowTrigger)
 		}

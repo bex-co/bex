@@ -597,8 +597,9 @@ func TestTriggerBuildHonorsClearCache(t *testing.T) {
 	}
 }
 
-// w36/m834 t001: a service linked to a build source rejects imageUrl, commitId,
-// and deployMode: "deploy_only" across REST, GraphQL, MCP, and deploy hooks,
+// w36/m834 t001: a service linked to a build source rejects imageUrl and
+// commitId across REST, GraphQL, MCP, and deploy hooks (its deploy_only is the
+// deploy it already makes, w4/m991),
 // sameImageRepository fails closed on an empty configured image, and Rollback
 // and Restart still succeed.
 func TestBuildSourceLinkedServiceRefusesInvalidTriggerParams(t *testing.T) {
@@ -628,7 +629,6 @@ func TestBuildSourceLinkedServiceRefusesInvalidTriggerParams(t *testing.T) {
 	}{
 		{"imageUrl", map[string]string{"imageUrl": "traefik/whoami:v1.10"}, "use buildId instead"},
 		{"commitId", map[string]string{"commitId": "deadbeef"}, "build the commit on the build source"},
-		{"deploy_only", map[string]string{"deployMode": "deploy_only"}, `deployMode "deploy_only" is not supported`},
 	}
 	for _, tc := range cases {
 		for _, adapter := range []string{"REST", "GraphQL", "MCP"} {

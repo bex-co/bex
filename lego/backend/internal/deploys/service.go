@@ -756,8 +756,11 @@ type TriggerParams struct {
 // commit instead of the branch head.
 //
 // p.DeployMode "deploy_only" is an explicit request NOT to rebuild:
-//   - repo-backed service: rejected with ErrBadRequest (this public trigger does
-//     not expose cached-artifact deployment; use build_and_deploy).
+//   - repo-backed service, static sites included: goes live on the last
+//     successful build with no build step (deployStoredBuild, w4/m991); with
+//     no stored build it is refused with ErrBadRequest.
+//   - build-source-linked service: accepted (it builds nothing itself; it
+//     ships the source's current build, as every deploy of it does).
 //   - image-backed service: accepted (nothing to build regardless of mode).
 //   - with commitId, imageUrl or clearCache "clear": rejected with
 //     ErrBadRequest on any service, as Render's contract says (w8/377).
@@ -1022,16 +1025,14 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	}
 	// A service linked to a build source has both Spec.Repo and Spec.Image
 	// empty; it deploys only builds from its linked build source (optionally
-	// naming buildId), never an ad-hoc imageUrl, commitId, or deploy_only mode.
+	// naming buildId), never an ad-hoc imageUrl or commitId. It builds nothing
+	// itself, so deploy_only is the deploy it already makes (w4/m991).
 	if a.Spec.BuildSource != nil {
 		if p.ImageURL != "" {
 			return fmt.Errorf("%w: imageUrl is not supported for services linked to a build source; use buildId instead", core.ErrBadRequest)
 		}
 		if p.CommitID != "" && !p.restart {
 			return fmt.Errorf("%w: commitId is not supported for services linked to a build source; build the commit on the build source and deploy with buildId", core.ErrBadRequest)
-		}
-		if p.DeployMode == "deploy_only" {
-			return fmt.Errorf("%w: deployMode \"deploy_only\" is not supported for services linked to a build source", core.ErrBadRequest)
 		}
 	}
 	// Render's create-deploy contract: "deploy_only cannot be combined with
@@ -1041,13 +1042,6 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	if p.DeployMode == "deploy_only" && (p.CommitID != "" || p.ImageURL != "" || p.ClearCache == "clear") {
 		return fmt.Errorf("%w: deployMode \"deploy_only\" cannot be combined with commitId, imageUrl, or clearCache, "+
 			"as those are build related fields", core.ErrBadRequest)
-	}
-	// deploy_only for a repo-backed service is rejected: this public trigger does
-	// not expose cached-artifact deployment. Operational spec changes reuse the
-	// active artifact, but a deploy trigger deliberately rebuilds from source.
-	if p.DeployMode == "deploy_only" && a.Spec.Repo != "" {
-		return fmt.Errorf("%w: deployMode \"deploy_only\" is not supported for repo-backed services — "+
-			"use \"build_and_deploy\" (or omit deployMode) to rebuild from source", core.ErrBadRequest)
 	}
 	// imageUrl is rejected for repo-backed services: bex rebuilds from source on
 	// every trigger; swapping the image would silently divorce the running
@@ -1192,6 +1186,11 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	}
 	if err := s.validateTrigger(service, a, p); err != nil {
 		return DeployView{}, err
+	}
+	// deploy_only on a service built from its repository redeploys its last
+	// successful build instead of building (w4/m991).
+	if p.DeployMode == "deploy_only" && a.Spec.Repo != "" && !p.restart {
+		return s.deployStoredBuild(ctx, a, trigger)
 	}
 	// Resolve the triggering ref to its exact commit BEFORE anything is
 	// written (w9/001): best-effort provenance, so a GitHub hiccup never

@@ -1024,19 +1024,6 @@ func TestTriggerAcceptsClearCacheEnum(t *testing.T) {
 
 // --- deployMode reject/accept paths (t009) ------------------------------------
 
-func TestTriggerDeployOnlyRejectsRepoBacked(t *testing.T) {
-	ds := newFakeStore()
-	app := sampleApp("svc", "srv-3")
-	app.Spec.Image = "" // repo-backed: no prebuilt image
-	app.Spec.Repo = "https://github.com/bex-co/hello.git"
-	svc, _ := newService(ds, app)
-
-	_, err := svc.Trigger(context.Background(), "svc", TriggerParams{DeployMode: "deploy_only"})
-	if !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("deploy_only for repo-backed: want core.ErrBadRequest, got %v", err)
-	}
-}
-
 func TestTriggerDeployOnlyAcceptsImageBacked(t *testing.T) {
 	ds := newFakeStore()
 	svc, _ := newService(ds, sampleApp("svc", "srv-4"))
@@ -1342,26 +1329,6 @@ func TestRESTTriggerClearCacheEnum(t *testing.T) {
 	}
 	if code := trigger(`{"clearCache":true}`); code != http.StatusBadRequest {
 		t.Errorf("bool clearCache (the old, wrong wire type): want 400 (JSON decode failure), got %d", code)
-	}
-}
-
-func TestRESTTriggerDeployOnlyRejectsRepoBacked(t *testing.T) {
-	ds := newFakeStore()
-	app := sampleApp("svc", "srv-2")
-	app.Spec.Image = ""
-	app.Spec.Repo = "https://github.com/bex-co/hello.git"
-	svc, _ := newService(ds, app)
-	mux := http.NewServeMux()
-	svc.RegisterREST(mux)
-
-	body := `{"deployMode":"deploy_only"}`
-	req := httptest.NewRequest("POST", "/v1/services/svc/deploys", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("deploy_only for repo-backed: want 400, got %d; body=%s", rec.Code, rec.Body)
 	}
 }
 
