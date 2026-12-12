@@ -1,23 +1,23 @@
 # w9 · m1015 — A sandbox an API key creates is its creator's, and a sandbox's `owner` and an execution's `userId` name that person by `usr-` id, as Render's execution `userId` does
 
-**Worker:** worker9 **Goal:** a person reaches every sandbox they created, through their session or any key of theirs, and every sandbox and execution read names them by the `usr-` id the members list and `GET /v1/users` give, on REST, GraphQL and MCP. **Status:** todo
+**Worker:** worker9 **Goal:** a person reaches every sandbox they created, through their session or any key of theirs, and every sandbox and execution read names them by the `usr-` id the members list and `GET /v1/users` give, on REST, GraphQL and MCP. **Status:** blocked
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record the acting person: a key's sandbox and its executions name the key's creator | 60m | — |
-| [t002](t002.md) | Reads name the person: `owner` and `userId` are `usr-` on REST, GraphQL and MCP, rows from before t001 included | 60m | t001 |
-| [t003](t003.md) | Ownership checks compare the person, so a Developer reaches what their own key created | 45m | t001 |
+| [t001](done/t001.md) | Record the acting person: a key's sandbox and its executions name the key's creator — **DONE** | 60m | — |
+| [t002](done/t002.md) | Reads name the person: `owner` and `userId` are `usr-` on REST, GraphQL and MCP, rows from before t001 included — **DONE** | 60m | t001 |
+| [t003](done/t003.md) | Ownership checks compare the person, so a Developer reaches what their own key created — **DONE** | 45m | t001 |
 | [t004](t004.md) | Live check on dev-9 | 30m | t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 40m | t005 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 ## Definition of done
 
-- On dev-9, a Developer (not an Admin) creates a sandbox with their own API key, then lists it, runs a command in it and suspends it from a dashboard session; a sandbox the same Developer created from the dashboard is reachable through their key. Another Developer's sandbox is still refused, as today.
+- On a live bex-api (production `bex-canary`, since dev-9 has no StorageClass), a Developer (not an Admin) creates a sandbox with their own API key, then lists it, runs a command in it and suspends it from a dashboard session; a sandbox the same Developer created from the dashboard is reachable through their key. Another Developer's sandbox is still refused, as today.
 - REST `GET /v1/sandboxes` and `GET /v1/sandboxes/{id}`, GraphQL `sandboxes`/`sandbox` and MCP `list_sandboxes` read `owner` as that person's `usr-` id. Execution reads on REST, GraphQL and MCP give `userId` the same `usr-` id for a run made through the key and through the session. No response carries a 36-character UUID.
 - A sandbox or execution recorded before this milestone by a live key reads its creator's `usr-` id; one whose key has no recorded creator, or is revoked, names no person (empty), never the client UUID.
 - `go test ./...` passes in `lego/backend`.
