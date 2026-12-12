@@ -1,6 +1,6 @@
 # w6 · m998 — `POST /v1/services/{id}/jobs` runs the command, as Render's one-off jobs do
 
-**Worker:** worker6 **Goal:** a one-off job runs its `startCommand` on the base service's last successful build with the service's configuration as it was at creation, on the service's plan or the `planId` given. It reports Render's statuses, its logs read by its id, it is billed per second, and the pinned CLI's `jobs create`, `list` and `cancel` work unmodified, as on [render.com/docs/one-off-jobs](https://render.com/docs/one-off-jobs). **Status:** blocked (t001–t005 and t007–t009 done in `7eb7a55f7c`; t006's production walk waits for production to carry it, then t010)
+**Worker:** worker6 **Goal:** a one-off job runs its `startCommand` on the base service's last successful build with the service's configuration as it was at creation, on the service's plan or the `planId` given. It reports Render's statuses, its logs read by its id, it is billed per second, and the pinned CLI's `jobs create`, `list` and `cancel` work unmodified, as on [render.com/docs/one-off-jobs](https://render.com/docs/one-off-jobs). **Status:** done (production walk 2026-12-12 on pin `a4603109f310`, t006)
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | t003 | [bex-api creates, reads and cancels jobs on REST, GraphQL and MCP instead of answering 410](done/t003.md) — **DONE** | 2h | t002 |
 | t004 | [A job's logs read by its id, and appear in the workspace's logs](done/t004.md) — **DONE** | 1h | t002 |
 | t005 | [A job's run time is billed per second at its plan's rate](done/t005.md) — **DONE** | 1h30m | t003 |
-| t006 | [Walk on dev-6 and production with the pinned CLI, then the ledgers say what shipped](t006.md) | 1h30m | t003, t004, t005 |
+| t006 | [Walk on dev-6 and production with the pinned CLI, then the ledgers say what shipped](done/t006.md) — **DONE** | 1h30m | t003, t004, t005 |
 | t007 | [Render parity](done/t007.md) — **DONE** | 45m | t006 |
 | t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
 | t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
-| t010 | [Closeout](t010.md) | 10m | t008, t009 |
+| t010 | [Closeout](done/t010.md) — **DONE** | 10m | t008, t009 |
 
 ## Definition of done
 
@@ -48,3 +48,8 @@
 - **Security:** a job runs a caller's command in the service's image, which a Developer can already do with `bex ssh`. The create keeps the `can_create` gate (`service.go:195-205`, codex round-5 F2). bex-api still never authors a Pod: as with a cron job's Trigger Run (`lego/operator/internal/controller/cron_manual_intent.go`), bex-api records an intent and the operator, constrained by `deploy/gitops/base/operator-workload-admission.yaml`, creates the Job, so the codex round-9 #2 boundary holds. Every second is billed.
 - **Related, not folded in:** w34-routine/256 (the Billing role reads job history), 203 and 189 (validation before authorization) and 159 (inverted time ranges) stay with their own queue.
 - **Render parity task included (t007):** the change is customer-facing on REST, GraphQL, MCP, the CLI and logs.
+
+## Unblock record (2026-12-12)
+
+- **Source:** verified evidence. `git merge-base --is-ancestor 7eb7a55f7c a4603109f310` holds, and production's `appjobs.app.bex.co` CRD exists with `bex-api` and the controller manager up on the pin.
+- **Next:** t006's production walk with the unmodified pinned Render CLI v2.43.0 (a fixture in `bex-canary` if `createWorkspace` still answers `PAYMENT_REQUIRED`, as in m996 t006 and m997 t004), then ADR018's row, the CLI checklist and t010.
