@@ -701,7 +701,8 @@ const zhCommon: Record<string, TranslationEntry> = {
       "Second paragraph on Access denied when the refused resource belongs to a public workspace in one of the caller's organizations (w3/158)",
   },
   "common.accessDeniedJoinPrivate": {
-    message: "它属于 {organization} 中的私有工作区 {workspace}。请向管理员请求邀请。",
+    message:
+      "它属于 {organization} 中的私有工作区 {workspace}。请向管理员请求邀请。",
     description:
       "Second paragraph on Access denied when the refused resource belongs to an invite-only workspace in one of the caller's organizations (w3/158)",
   },
@@ -1138,9 +1139,10 @@ const zhCommon: Record<string, TranslationEntry> = {
       "Connect menu tab: the public URL and the CLI command (Render's External tab)",
   },
   "common.datastoreConnectInternalBody": {
-    message: "同一区域内你所有的 bex 服务都可以通过私有网络{link}。",
+    message:
+      "此工作区内你所有的 bex 服务都可以通过私有网络{link}，阻止跨边界流量的环境除外。",
     description:
-      "Connect menu's Internal line; {link} is common.datastoreConnectInternalLink, linking the docs",
+      "Connect menu's Internal line: Render's line with bex's network scope in place of 'in the same region' (one private network per workspace; an environment that blocks traffic across its boundary is its own, ADR128 D5, w10/064); {link} is common.datastoreConnectInternalLink, linking the docs",
   },
   "common.datastoreConnectInternalLink": {
     message: "在内部通信",

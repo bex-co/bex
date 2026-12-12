@@ -619,12 +619,19 @@ describe("ServiceDetailHeader", () => {
     expect(
       screen.getByRole("button", { name: "Copy internal address" }),
     ).toBeInTheDocument();
-    // Render's line: the private network is per region (w4/m712).
+    // Render's line with bex's scope: one private network per workspace, or
+    // per environment that blocks traffic across its boundary, whatever
+    // region a resource names (ADR128 D5, w10/064).
     expect(
       screen.getByText(
-        "All of your bex services in the same region can communicate internally over their private network.",
+        "All of your bex services in this workspace can communicate internally over their private network, unless an environment blocks traffic across its boundary.",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("dialog", { name: "Connect" })).queryByText(
+        /region/i,
+      ),
+    ).not.toBeInTheDocument();
   });
 
   describe("Free web service private-network guidance (w4/252, w8/m130)", () => {
@@ -680,7 +687,7 @@ describe("ServiceDetailHeader", () => {
       screen.queryByRole("button", { name: "Copy internal address" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByText(/same region can communicate internally/),
+      screen.queryByText(/can communicate internally/),
     ).not.toBeInTheDocument();
   });
 

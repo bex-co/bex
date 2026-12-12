@@ -1206,9 +1206,9 @@ const esCommon: Record<string, TranslationEntry> = {
   },
   "common.datastoreConnectInternalBody": {
     message:
-      "Todos tus servicios de bex en la misma región pueden {link} a través de su red privada.",
+      "Todos tus servicios de bex en este espacio de trabajo pueden {link} a través de su red privada, salvo que un entorno bloquee el tráfico que cruza su límite.",
     description:
-      "Connect menu's Internal line; {link} is common.datastoreConnectInternalLink, linking the docs",
+      "Connect menu's Internal line: Render's line with bex's network scope in place of 'in the same region' (one private network per workspace; an environment that blocks traffic across its boundary is its own, ADR128 D5, w10/064); {link} is common.datastoreConnectInternalLink, linking the docs",
   },
   "common.datastoreConnectInternalLink": {
     message: "comunicarse internamente",

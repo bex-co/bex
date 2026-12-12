@@ -2286,8 +2286,9 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppsDescription": {
     message:
-      "在此数据库所在的区域和环境中将管理应用部署为 Web 服务，并通过专用网络连接到数据库。",
-    description: "Database page Apps section description",
+      "在此数据库所在的环境中将管理应用部署为 Web 服务，并通过专用网络连接到数据库。",
+    description:
+      "Database page Apps section description; names no region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppsErrorTitle": {
     message: "无法加载应用",
@@ -2330,8 +2331,9 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppDialogDescription": {
     message:
-      "这将在与数据库相同的区域和环境中部署一个新的 Web 服务。你可以像配置其他 Web 服务一样配置它。",
-    description: "Admin app deploy dialog body",
+      "这将在与数据库相同的环境中部署一个新的 Web 服务。你可以像配置其他 Web 服务一样配置它。",
+    description:
+      "Admin app deploy dialog body: Render's sentence without the word region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppAuthentication": {
     message: "身份验证",

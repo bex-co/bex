@@ -35,9 +35,9 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.connectInternalLead": {
     message:
-      "Все ваши сервисы bex в одном регионе могут взаимодействовать друг с другом по частной сети.",
+      "Все ваши сервисы bex в этом рабочем пространстве могут взаимодействовать друг с другом по частной сети, если окружение не блокирует трафик через свою границу.",
     description:
-      "Connect menu's Internal section, under its title: Render's line on its Connect → Internal tab. The private network is per region, so a service in another region cannot reach this address (w4/m712)",
+      "Connect menu's Internal section, under its title: Render's line on its Connect → Internal tab, with bex's network scope in place of Render's 'in the same region'. The private network is one per workspace, and an environment that blocks traffic across its boundary is its own (ADR128 D5, w10/064)",
   },
   "services.connectInternalFreeNote": {
     message:

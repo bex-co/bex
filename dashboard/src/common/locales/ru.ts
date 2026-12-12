@@ -1226,9 +1226,9 @@ const ruCommon: Record<string, TranslationEntry> = {
   },
   "common.datastoreConnectInternalBody": {
     message:
-      "Все ваши сервисы bex в том же регионе могут {link} по частной сети.",
+      "Все ваши сервисы bex в этом рабочем пространстве могут {link} по частной сети, если окружение не блокирует трафик через свою границу.",
     description:
-      "Connect menu's Internal line; {link} is common.datastoreConnectInternalLink, linking the docs",
+      "Connect menu's Internal line: Render's line with bex's network scope in place of 'in the same region' (one private network per workspace; an environment that blocks traffic across its boundary is its own, ADR128 D5, w10/064); {link} is common.datastoreConnectInternalLink, linking the docs",
   },
   "common.datastoreConnectInternalLink": {
     message: "обмениваться данными внутри",

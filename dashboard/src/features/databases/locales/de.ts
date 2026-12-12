@@ -1929,7 +1929,8 @@ const deDatabases: Record<string, TranslationEntry> = {
     description: "Storage dialog size field label",
   },
   "databases.storageCooldownLead": {
-    message: "Der Speicher wurde kürzlich vergrößert und kann wieder vergrößert werden",
+    message:
+      "Der Speicher wurde kürzlich vergrößert und kann wieder vergrößert werden",
     description:
       'Plan page note while the server\'s 6-hour storage cooldown runs; a relative time ("in 3 hours") follows the sentence',
   },
@@ -2406,8 +2407,9 @@ const deDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppsDescription": {
     message:
-      "Stelle eine Admin-App als Webservice in der Region und Umgebung dieser Datenbank bereit, über das private Netzwerk mit ihr verbunden.",
-    description: "Database page Apps section description",
+      "Stelle eine Admin-App als Webservice in der Umgebung dieser Datenbank bereit, über das private Netzwerk mit ihr verbunden.",
+    description:
+      "Database page Apps section description; names no region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppsErrorTitle": {
     message: "Apps konnten nicht geladen werden",
@@ -2451,8 +2453,9 @@ const deDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppDialogDescription": {
     message:
-      "Dadurch wird ein neuer Webservice in derselben Region und Umgebung wie deine Datenbank bereitgestellt. Du kannst ihn wie jeden anderen Webservice konfigurieren.",
-    description: "Admin app deploy dialog body",
+      "Dadurch wird ein neuer Webservice in derselben Umgebung wie deine Datenbank bereitgestellt. Du kannst ihn wie jeden anderen Webservice konfigurieren.",
+    description:
+      "Admin app deploy dialog body: Render's sentence without the word region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppAuthentication": {
     message: "Authentifizierung",

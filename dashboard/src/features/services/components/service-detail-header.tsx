@@ -742,8 +742,9 @@ function ServiceConnectButton({
           // Render's Connect → Internal tab: the private-network
           // `<slug>:<port>` sibling services dial (ADR041 D4, w9/m58), plus
           // an image-port service's other open ports (w6/m148). Render's
-          // line says the private network is per region, which bex enforces
-          // (w4/m712).
+          // line scopes the private network to a region; bex's line names
+          // its own scope, the workspace, or an environment that blocks
+          // traffic across its boundary (ADR128 D5, w10/064).
           <>
             <ConnectSectionTitle icon={Network}>
               {t("services.connectInternal")}

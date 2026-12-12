@@ -1156,9 +1156,9 @@ const koCommon: Record<string, TranslationEntry> = {
   },
   "common.datastoreConnectInternalBody": {
     message:
-      "같은 리전의 모든 bex 서비스는 사설 네트워크로 {link}할 수 있습니다.",
+      "이 워크스페이스의 모든 bex 서비스는 사설 네트워크로 {link}할 수 있습니다. 단, 경계를 넘는 트래픽을 차단한 환경은 예외입니다.",
     description:
-      "Connect menu's Internal line; {link} is common.datastoreConnectInternalLink, linking the docs",
+      "Connect menu's Internal line: Render's line with bex's network scope in place of 'in the same region' (one private network per workspace; an environment that blocks traffic across its boundary is its own, ADR128 D5, w10/064); {link} is common.datastoreConnectInternalLink, linking the docs",
   },
   "common.datastoreConnectInternalLink": {
     message: "내부 통신",

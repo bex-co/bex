@@ -89,9 +89,19 @@ describe("a datastore's Connect menu (w3/m675)", () => {
       expect(element).toHaveTextContent(VALUES.internalConnectionString);
       return element;
     });
-    expect(
-      screen.getByRole("link", { name: "communicate internally" }),
-    ).toHaveAttribute("href", "https://bex.co/docs/platform/postgres#internal");
+    const docsLink = screen.getByRole("link", {
+      name: "communicate internally",
+    });
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/postgres#internal",
+    );
+    // Render's line with bex's scope: one private network per workspace, or
+    // per environment that blocks traffic across its boundary, whatever
+    // region a resource names (ADR128 D5, w10/064).
+    expect(docsLink.closest("p")).toHaveTextContent(
+      /^All of your bex services in this workspace can communicate internally over their private network, unless an environment blocks traffic across its boundary\.$/,
+    );
 
     await user.click(
       within(internal).getByRole("button", {

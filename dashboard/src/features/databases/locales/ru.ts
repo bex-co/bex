@@ -2444,8 +2444,9 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppsDescription": {
     message:
-      "Разверните приложение для администрирования как веб-сервис в регионе и окружении этой базы данных, подключённое к ней по частной сети.",
-    description: "Database page Apps section description",
+      "Разверните приложение для администрирования как веб-сервис в окружении этой базы данных, подключённое к ней по частной сети.",
+    description:
+      "Database page Apps section description; names no region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppsErrorTitle": {
     message: "Не удалось загрузить приложения",
@@ -2489,8 +2490,9 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppDialogDescription": {
     message:
-      "Будет развёрнут новый веб-сервис в том же регионе и окружении, что и ваша база данных. Его можно настраивать как любой другой веб-сервис.",
-    description: "Admin app deploy dialog body",
+      "Будет развёрнут новый веб-сервис в том же окружении, что и ваша база данных. Его можно настраивать как любой другой веб-сервис.",
+    description:
+      "Admin app deploy dialog body: Render's sentence without the word region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppAuthentication": {
     message: "Аутентификация",

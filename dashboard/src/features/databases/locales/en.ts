@@ -2386,8 +2386,9 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppsDescription": {
     message:
-      "Deploy an admin app as a web service in this database's region and environment, connected to it over the private network.",
-    description: "Database page Apps section description",
+      "Deploy an admin app as a web service in this database's environment, connected to it over the private network.",
+    description:
+      "Database page Apps section description; names no region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppsErrorTitle": {
     message: "Couldn't load apps",
@@ -2431,8 +2432,9 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppDialogDescription": {
     message:
-      "This will deploy a new web service to the same region and environment as your database. You can configure it like any other web service.",
-    description: "Admin app deploy dialog body",
+      "This will deploy a new web service to the same environment as your database. You can configure it like any other web service.",
+    description:
+      "Admin app deploy dialog body: Render's sentence without the word region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppAuthentication": {
     message: "Authentication",

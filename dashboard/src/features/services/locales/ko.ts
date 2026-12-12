@@ -35,9 +35,9 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.connectInternalLead": {
     message:
-      "같은 리전의 모든 bex 서비스는 사설 네트워크로 내부 통신할 수 있습니다.",
+      "이 워크스페이스의 모든 bex 서비스는 사설 네트워크로 내부 통신할 수 있습니다. 단, 경계를 넘는 트래픽을 차단한 환경은 예외입니다.",
     description:
-      "Connect menu's Internal section, under its title: Render's line on its Connect → Internal tab. The private network is per region, so a service in another region cannot reach this address (w4/m712)",
+      "Connect menu's Internal section, under its title: Render's line on its Connect → Internal tab, with bex's network scope in place of Render's 'in the same region'. The private network is one per workspace, and an environment that blocks traffic across its boundary is its own (ADR128 D5, w10/064)",
   },
   "services.connectInternalFreeNote": {
     message:

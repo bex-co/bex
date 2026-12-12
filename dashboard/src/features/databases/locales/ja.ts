@@ -2350,8 +2350,9 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppsDescription": {
     message:
-      "このデータベースと同じリージョンと環境に、管理アプリを Web サービスとしてデプロイし、プライベートネットワーク経由で接続します。",
-    description: "Database page Apps section description",
+      "このデータベースと同じ環境に、管理アプリを Web サービスとしてデプロイし、プライベートネットワーク経由で接続します。",
+    description:
+      "Database page Apps section description; names no region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppsErrorTitle": {
     message: "アプリを読み込めませんでした",
@@ -2395,8 +2396,9 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppDialogDescription": {
     message:
-      "データベースと同じリージョンと環境に新しい Web サービスをデプロイします。他の Web サービスと同じように設定できます。",
-    description: "Admin app deploy dialog body",
+      "データベースと同じ環境に新しい Web サービスをデプロイします。他の Web サービスと同じように設定できます。",
+    description:
+      "Admin app deploy dialog body: Render's sentence without the word region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppAuthentication": {
     message: "認証",

@@ -1937,7 +1937,8 @@ const ptDatabases: Record<string, TranslationEntry> = {
     description: "Storage dialog size field label",
   },
   "databases.storageCooldownLead": {
-    message: "O armazenamento foi aumentado recentemente e pode aumentar novamente",
+    message:
+      "O armazenamento foi aumentado recentemente e pode aumentar novamente",
     description:
       'Plan page note while the server\'s 6-hour storage cooldown runs; a relative time ("in 3 hours") follows the sentence',
   },
@@ -2418,8 +2419,9 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppsDescription": {
     message:
-      "Implante um app de administração como serviço web na região e no ambiente deste banco de dados, conectado a ele pela rede privada.",
-    description: "Database page Apps section description",
+      "Implante um app de administração como serviço web no ambiente deste banco de dados, conectado a ele pela rede privada.",
+    description:
+      "Database page Apps section description; names no region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppsErrorTitle": {
     message: "Não foi possível carregar os apps",
@@ -2463,8 +2465,9 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppDialogDescription": {
     message:
-      "Isso implantará um novo serviço web na mesma região e ambiente do seu banco de dados. Você pode configurá-lo como qualquer outro serviço web.",
-    description: "Admin app deploy dialog body",
+      "Isso implantará um novo serviço web no mesmo ambiente do seu banco de dados. Você pode configurá-lo como qualquer outro serviço web.",
+    description:
+      "Admin app deploy dialog body: Render's sentence without the word region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppAuthentication": {
     message: "Autenticação",

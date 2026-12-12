@@ -2339,8 +2339,9 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppsDescription": {
     message:
-      "이 데이터베이스와 같은 리전과 환경에 관리 앱을 웹 서비스로 배포하고 프라이빗 네트워크로 연결합니다.",
-    description: "Database page Apps section description",
+      "이 데이터베이스와 같은 환경에 관리 앱을 웹 서비스로 배포하고 프라이빗 네트워크로 연결합니다.",
+    description:
+      "Database page Apps section description; names no region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppsErrorTitle": {
     message: "앱을 불러올 수 없습니다",
@@ -2384,8 +2385,9 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.adminAppDialogDescription": {
     message:
-      "데이터베이스와 같은 리전과 환경에 새 웹 서비스를 배포합니다. 다른 웹 서비스처럼 구성할 수 있습니다.",
-    description: "Admin app deploy dialog body",
+      "데이터베이스와 같은 환경에 새 웹 서비스를 배포합니다. 다른 웹 서비스처럼 구성할 수 있습니다.",
+    description:
+      "Admin app deploy dialog body: Render's sentence without the word region, which in bex places nothing (ADR128 D7, w10/064)",
   },
   "databases.adminAppAuthentication": {
     message: "인증",

@@ -34,9 +34,10 @@ const zhServices: Record<string, TranslationEntry> = {
       "Internal-address section label in the service connection menu (Render's Connect → Internal tab)",
   },
   "services.connectInternalLead": {
-    message: "同一区域内你所有的 bex 服务都可以通过私有网络在内部通信。",
+    message:
+      "此工作区内你所有的 bex 服务都可以通过私有网络在内部通信，阻止跨边界流量的环境除外。",
     description:
-      "Connect menu's Internal section, under its title: Render's line on its Connect → Internal tab. The private network is per region, so a service in another region cannot reach this address (w4/m712)",
+      "Connect menu's Internal section, under its title: Render's line on its Connect → Internal tab, with bex's network scope in place of Render's 'in the same region'. The private network is one per workspace, and an environment that blocks traffic across its boundary is its own (ADR128 D5, w10/064)",
   },
   "services.connectInternalFreeNote": {
     message: "免费 Web 服务无法接收私有网络流量。升级后即可使用内部地址。",

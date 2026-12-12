@@ -718,7 +718,8 @@ const jaCommon: Record<string, TranslationEntry> = {
       "Primary button on Access denied that joins the public org workspace holding the refused resource (w3/158)",
   },
   "common.accessDeniedJoinError": {
-    message: "このワークスペースに追加できませんでした。もう一度お試しください。",
+    message:
+      "このワークスペースに追加できませんでした。もう一度お試しください。",
     description:
       "Error toast when Join workspace from Access denied fails (w3/158)",
   },
@@ -1159,9 +1160,9 @@ const jaCommon: Record<string, TranslationEntry> = {
   },
   "common.datastoreConnectInternalBody": {
     message:
-      "同じリージョンにあるすべての bex サービスは、プライベートネットワーク経由で{link}できます。",
+      "このワークスペースのすべての bex サービスは、プライベートネットワーク経由で{link}できます。ただし、境界を越えるトラフィックをブロックしている環境は除きます。",
     description:
-      "Connect menu's Internal line; {link} is common.datastoreConnectInternalLink, linking the docs",
+      "Connect menu's Internal line: Render's line with bex's network scope in place of 'in the same region' (one private network per workspace; an environment that blocks traffic across its boundary is its own, ADR128 D5, w10/064); {link} is common.datastoreConnectInternalLink, linking the docs",
   },
   "common.datastoreConnectInternalLink": {
     message: "内部通信",

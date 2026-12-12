@@ -101,7 +101,12 @@ describe("AdminAppsPanel", () => {
     expect(
       screen.queryByRole("heading", { level: 2, name: "Apps" }),
     ).toBeNull();
-    expect(screen.getByText(/private network/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Deploy an admin app as a web service in this database's environment, connected to it over the private network.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/region/i)).toBeNull();
     const pgadmin = screen.getByTestId("admin-app-pgadmin");
     expect(within(pgadmin).getByText("pgAdmin")).toBeInTheDocument();
     expect(
@@ -132,6 +137,11 @@ describe("AdminAppsPanel", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "Create a pgAdmin app" });
+    // Render's sentence names the region too; in bex a region places
+    // nothing, so the dialog names only the environment (ADR128 D7, w10/064).
+    expect(dialog).toHaveAccessibleDescription(
+      "This will deploy a new web service to the same environment as your database. You can configure it like any other web service.",
+    );
     const username = within(dialog).getByLabelText(
       "Username",
     ) as HTMLInputElement;
