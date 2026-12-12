@@ -131,6 +131,13 @@ func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan stri
 	if err != nil {
 		return "", err
 	}
+	// A bex API key starts an ephemeral instance only when its grant covers
+	// the pair the connection needs (apps.ShellKeyActions, w33/m974): native
+	// SSH admits a key's owner only under the same pair, so a key it would
+	// refuse must not leave a billed instance behind.
+	if err := s.RequireMissingKeyGrants(ctx, apps.ShellKeyActions...); err != nil {
+		return "", err
+	}
 	if s.Store == nil {
 		return "", ErrJobsUnavailable
 	}

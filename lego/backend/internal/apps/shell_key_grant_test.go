@@ -1,0 +1,114 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package apps
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// A scoped API key holds a service shell only when its grant covers the
+// shell's whole action pair (services.jobs and services.env.view, w33/m974):
+// the gateway holds every connection to each named action, and native SSH
+// admits a key's owner only under the same pair. The mint and the capability
+// preview must refuse a key the connection would refuse, instead of handing
+// it a ticket (or a started cron instance) that can never open.
+
+func shellKeyCtx() context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+}
+
+func shellKeyGrants(entries ...string) keyGrantsFunc {
+	grant := core.KeyGrantFromEntries(entries)
+	return keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) { return grant, nil })
+}
+
+func TestShellMintRefusesAKeyWithoutEnvView(t *testing.T) {
+	key := shellKeyCtx()
+	jobsOnly := shellKeyGrants("services:read_write")
+	if got := core.KeyGrantFromEntries([]string{"services:read_write"}).Allows(core.KeyServicesJobs, core.KeyServicesEnv); got {
+		t.Fatal("test setup: services:read_write covers services.env.view, pick a narrower grant")
+	}
+
+	t.Run("service", func(t *testing.T) {
+		svc := shellService()
+		svc.KeyGrants = jobsOnly
+		if _, err := svc.CreateShellSession(key, sshServiceID, ""); !isKeyPermissionDenied(err) {
+			t.Fatalf("CreateShellSession = %v, want api_key_permission_denied", err)
+		}
+	})
+
+	t.Run("cron starts nothing", func(t *testing.T) {
+		started := 0
+		svc := cronShellService(cronShellApp(), &started)
+		svc.KeyGrants = jobsOnly
+		if _, err := svc.CreateShellSession(key, sshServiceID, ""); !isKeyPermissionDenied(err) {
+			t.Fatalf("CreateShellSession = %v, want api_key_permission_denied", err)
+		}
+		if started != 0 {
+			t.Fatalf("started %d temporary instances for a refused key", started)
+		}
+	})
+
+	t.Run("pair covered", func(t *testing.T) {
+		svc := shellService()
+		svc.KeyGrants = shellKeyGrants("services:read_write", "services_env:read")
+		if _, err := svc.CreateShellSession(key, sshServiceID, ""); err != nil {
+			t.Fatalf("a key covering the pair = %v, want a ticket", err)
+		}
+	})
+}
+
+func TestShellCapabilityDeniesAKeyWithoutEnvView(t *testing.T) {
+	key := shellKeyCtx()
+	for _, typ := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeCronJob} {
+		t.Run("type "+typ, func(t *testing.T) {
+			a := managedApp("web", "srv-1")
+			a.Spec.Type = typ
+			svc, _ := newService(&recordingStore{}, a)
+			svc.KeyGrants = shellKeyGrants("services:read_write")
+			acts, err := svc.ActionCapabilities(key, "web")
+			if err != nil {
+				t.Fatalf("ActionCapabilities: %v", err)
+			}
+			if got := actionByID(t, acts, core.ActionShell); got.Outcome != core.DecisionDenied || got.Reason != core.ReasonInsufficientPermission {
+				t.Fatalf("shell = %+v, want denied/insufficient_permission", got)
+			}
+		})
+	}
+
+	t.Run("pair covered", func(t *testing.T) {
+		svc, _ := newService(&recordingStore{}, managedApp("web", "srv-1"))
+		svc.KeyGrants = shellKeyGrants("services:read_write", "services_env:read")
+		acts, err := svc.ActionCapabilities(key, "web")
+		if err != nil {
+			t.Fatalf("ActionCapabilities: %v", err)
+		}
+		if got := actionByID(t, acts, core.ActionShell); got.Outcome != core.DecisionAllowed {
+			t.Fatalf("shell = %+v, want allowed for a key covering the pair", got)
+		}
+	})
+}
+
+func isKeyPermissionDenied(err error) bool {
+	var coded *core.CodedError
+	return errors.As(err, &coded) && coded.Code == core.KeyPermissionDeniedCode
+}
