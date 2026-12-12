@@ -204,7 +204,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/cron/:param/runs` | `cron.$` → `/services/$serviceId/runs` | matched | `services.$serviceId.runs.tsx` |
 | `/cron/:param/settings` | `cron.$` → `/services/$serviceId/settings` | matched | `services.$serviceId.settings.tsx` |
 | `/cron/:param/sharing` | `cron.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | flagged | Render's deprecated per-resource sharing, `grandfather-owners-into-sharing` |
-| `/cron/:param/shell` | — | non-goal | DO_NOT_DO: cron and ephemeral shells (ADR018 parity non-goals) |
+| `/cron/:param/shell` | `cron.$` → `/services/$serviceId/shell` | matched | `services.$serviceId.shell.tsx` opens a temporary instance of the cron job (w6/m1001; its production walk is t003) |
 | `/cron/new` | `/cron/new` | matched | `routes/_serviceCreate.cron.new.tsx` (w1/m45) |
 | `/d/:param` | `d.$` → `/databases/$databaseId` | matched | w5/m39 alias; `databases.$databaseId.tsx` |
 | `/d/:param#delete-database` | `d.$` → `/databases/$databaseId#delete-database` → the Danger Zone section | matched | `DATABASE_HASH_ALIASES` in `features/databases/lib/database-pages.ts` (w3-routine/147): Render's delete-database anchor scrolls to `#danger-zone` on Info |

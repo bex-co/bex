@@ -95,10 +95,16 @@ type Server struct {
 	// ticket. A ticket is routed by the field it names, never by an id's
 	// prefix, so a service ticket keeps Apps byte-identically.
 	AgentSessions sshgateway.TargetResolver
-	Executor      sshgateway.Executor
-	Metrics       *sshgateway.Metrics
-	Limits        *sshgateway.SessionLimiter
-	Nonces        *sshgateway.NonceGuard
+	// Shells ends the temporary instance a cron job's Shell opened
+	// (w6/m1001) when its terminal closes: apps.EphemeralShells. nil leaves
+	// it to bex-api's sync, which deletes one nobody connected to.
+	Shells interface {
+		EndEphemeralShell(context.Context, apps.SSHInstanceTarget) error
+	}
+	Executor sshgateway.Executor
+	Metrics  *sshgateway.Metrics
+	Limits   *sshgateway.SessionLimiter
+	Nonces   *sshgateway.NonceGuard
 
 	// HandshakeTimeout bounds the upgrade. A shell itself has no time limit,
 	// as on Render (w6/174): it ends with the browser, its access, its
@@ -346,6 +352,11 @@ func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims she
 	resolveCtx, cancelResolve := context.WithTimeout(t.as(ctx), s.HandshakeTimeout)
 	target, err := t.resolve(resolveCtx)
 	starting := false
+	// The temporary instance of a cron job's Shell, whether it runs yet or not.
+	shellTarget := target
+	if pending := (*apps.ShellStarting)(nil); errors.As(err, &pending) {
+		shellTarget = pending.Target
+	}
 	if err != nil {
 		switch t.sandboxState(err) {
 		case agentsessions.SSHSandboxStarting:
@@ -368,6 +379,11 @@ func (s *Server) runWebSocketSession(ctx context.Context, ws *wsConn, claims she
 	// A key's shell also needs the key's grant, as its mint did (w9/125).
 	err = t.keyGrant(resolveCtx)
 	cancelResolve()
+	if t.shell && s.Shells != nil {
+		// However the terminal ends, its temporary instance goes with it,
+		// including one still starting when the browser leaves.
+		defer s.endShell(shellTarget)
+	}
 	if err != nil {
 		s.Metrics.Authentication("rejected_target")
 		ws.fail(keyGrantRefusal(err, t.noun()))

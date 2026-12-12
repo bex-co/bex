@@ -62,6 +62,11 @@ type Claims struct {
 	// names, never by an id's prefix, so a service ticket keeps exactly the
 	// service path and a session ticket reaches only the session resolver.
 	SessionID string `json:"ags,omitempty"`
+	// ShellID is the shl-… temporary instance a cron job's Shell opened on
+	// ServiceID (w6/m1001): bex-api started it as it minted the ticket, and
+	// the gateway waits for it, attaches, and deletes it when the terminal
+	// closes. Never with InstanceID or SessionID.
+	ShellID string `json:"shl,omitempty"`
 	// KeyActions are the API-key actions (core.KeyAction) the ticket was
 	// minted under when its subject is a bex API key, none for a person
 	// (w9/125): Services Read & write's and View environment variables for a
@@ -106,6 +111,10 @@ func Verify(secret []byte, token string, now time.Time) (Claims, error) {
 // oneTarget reports whether the claims name exactly one target: a service
 // (optionally one of its instances), or an agent session by its ags-… id.
 func (c Claims) oneTarget() bool {
+	if c.ShellID != "" {
+		kind, ok := ids.KindOf(c.ShellID)
+		return c.SessionID == "" && c.InstanceID == "" && c.ServiceID != "" && ok && kind == ids.Shell
+	}
 	if c.SessionID == "" {
 		return c.ServiceID != ""
 	}
@@ -119,12 +128,16 @@ func (c Claims) oneTarget() bool {
 func (c Claims) NonceExpiry() time.Time { return hmacticket.NonceExpiry(c.ExpiresAt) }
 
 // Username returns the SSH-style username the gateway feeds ResolveSSHSession:
-// the agent session's id for a session ticket, else the specific instance id
+// the agent session's id for a session ticket, `<shellId>.<serviceId>` for
+// a cron job's temporary instance, else the specific instance id
 // when the ticket pins one, else the bare service id (which selects a random
 // Ready replica, matching native SSH).
 func (c Claims) Username() string {
 	if c.SessionID != "" {
 		return c.SessionID
+	}
+	if c.ShellID != "" {
+		return c.ShellID + "." + c.ServiceID
 	}
 	if c.InstanceID != "" {
 		return c.InstanceID

@@ -90,6 +90,9 @@ var sessionEndMessages = map[string]string{
 // The ticket's field decides, never the id's prefix.
 type ticketTarget struct {
 	session bool
+	// shell is a cron job's temporary instance (w6/m1001): its ticket names
+	// the shell bex-api started, which the gateway waits for and deletes.
+	shell bool
 	// pinned is whether the ticket names one of the service's instances.
 	pinned   bool
 	username string
@@ -106,6 +109,7 @@ func (s *Server) ticketTarget(claims shellticket.Claims) ticketTarget {
 	if claims.SessionID != "" {
 		t.session, t.resolver = true, s.AgentSessions
 	}
+	t.shell = claims.ShellID != ""
 	return t
 }
 
@@ -142,6 +146,13 @@ func (t ticketTarget) keyGrant(ctx context.Context) error {
 // or bex-api's mint is starting one, which the Terminal waits for) or
 // SSHSandboxClosed (that start ended without one); "" for any other refusal.
 func (t ticketTarget) sandboxState(err error) string {
+	if t.shell {
+		// A temporary instance that has no running pod yet is waited for.
+		if pending := (*apps.ShellStarting)(nil); errors.As(err, &pending) {
+			return agentsessions.SSHSandboxStarting
+		}
+		return ""
+	}
 	if !t.session {
 		return ""
 	}
@@ -412,3 +423,17 @@ func (s *Server) readSandbox(ctx context.Context, t ticketTarget) (apps.SSHInsta
 	}
 	return t.resolve(readCtx)
 }
+
+// endShell deletes the temporary instance a cron job's terminal ran on, or
+// was waiting for, however the terminal ended (w6/m1001). The terminal may
+// already be gone, so it does not use the request's context.
+func (s *Server) endShell(target apps.SSHInstanceTarget) {
+	ctx, cancel := context.WithTimeout(context.Background(), shellEndTimeout)
+	defer cancel()
+	if err := s.Shells.EndEphemeralShell(ctx, target); err != nil {
+		log.Printf("web shell: %v", err)
+	}
+}
+
+// shellEndTimeout bounds the delete of a temporary instance.
+const shellEndTimeout = 10 * time.Second

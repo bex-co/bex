@@ -189,7 +189,9 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		core.DecideAction(core.ActionDelete, remove, ""),
 	)
 	typ := effectiveType(a.Spec.Type)
-	if sshTypeHasInstances(typ) {
+	// A cron job's Shell opens a temporary instance (w6/m1001), so its row
+	// follows the same gates; it has no disk.
+	if sshTypeHasInstances(typ) || typ == appv1alpha1.TypeCronJob {
 		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyServicesJobs)
 		shell, _ := core.RestrictedDecision("shell", shellBase, protected, admin)
 		// The runtime gates CreateShellSession and ResolveSSHSession enforce
@@ -212,6 +214,8 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			}
 		}
 		out = append(out, core.DecideAction(core.ActionShell, shell, shellPre))
+	}
+	if sshTypeHasInstances(typ) {
 		addDisk, _ := core.RestrictedDecision("create", create, protected, admin)
 		out = append(out,
 			core.DecideAction(core.ActionAddDisk, addDisk, ""),

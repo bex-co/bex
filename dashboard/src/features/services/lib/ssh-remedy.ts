@@ -27,6 +27,25 @@ const SSH_TYPES = new Set([
   "background_worker",
 ]);
 
+/**
+ * A cron job's Shell opens a temporary instance of it (w6/m1001,
+ * render.com/docs/ssh), so it needs no SSH address: a paid, running cron job
+ * has one. SSH to a cron job stays unsupported.
+ */
+export function isCronShellEligible(
+  service:
+    | { type?: string | null; plan?: string | null; suspended?: boolean }
+    | null
+    | undefined,
+): boolean {
+  return (
+    service?.type === "cron_job" &&
+    !service.suspended &&
+    service.plan != null &&
+    service.plan !== "free"
+  );
+}
+
 export function sshRemedy(
   service: Pick<ServiceView, "suspended" | "plan" | "type">,
 ): SshRemedy {
@@ -131,16 +150,19 @@ export function shellAccess(
     return { eligible: false, upgrade: true };
   }
   const eligible =
-    service.sshAddress !== undefined
-      ? Boolean(service.sshAddress)
-      : SSH_TYPES.has(service.type) &&
-        !suspended &&
-        plan != null &&
-        plan !== "free";
+    service.type === "cron_job"
+      ? isCronShellEligible({ type: service.type, plan, suspended })
+      : service.sshAddress !== undefined
+        ? Boolean(service.sshAddress)
+        : SSH_TYPES.has(service.type) &&
+          !suspended &&
+          plan != null &&
+          plan !== "free";
   if (eligible) {
     if (awaitsFirstRelease(service))
       return { eligible: true, unreleased: true };
-    if (isReleasedServiceOffline(service))
+    // A cron job runs no instance between runs, so it is never offline.
+    if (service.type !== "cron_job" && isReleasedServiceOffline(service))
       return { eligible: true, offline: true };
     return { eligible: true };
   }

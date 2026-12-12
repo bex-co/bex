@@ -335,3 +335,48 @@ func TestShellOpenPastItsDeadlineEndsWithItsInstance(t *testing.T) {
 		t.Fatalf("a connection the 24-hour deadline ended = %+v, want it billed to the deadline", row)
 	}
 }
+
+// w6/m1001: a cron job's Shell page starts a temporary instance of the cron
+// job. It answers at once (the gateway waits for the instance), runs the
+// cron job's release at its cron plan, and is billed as any shell is.
+func TestCronJobShellStartsATemporaryInstanceOfItsLatestBuild(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob })
+	a := &appv1alpha1.App{}
+	if err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: jobsWorkspace, Name: "web"}, a); err != nil {
+		t.Fatal(err)
+	}
+	id, err := h.svc.startCronShell(context.Background(), a)
+	if err != nil || !strings.HasPrefix(id, "shl-") {
+		t.Fatalf("startCronShell = %q, %v", id, err)
+	}
+	jobs := h.appJobs(t)
+	if len(jobs) != 1 || jobs[0].Name != id || jobs[0].Spec.Kind != appv1alpha1.AppJobKindShell || jobs[0].Spec.Command != "" ||
+		jobs[0].Spec.Release.Generation != 3 || jobs[0].Spec.Release.Image != "registry.test/web@sha256:3" || jobs[0].Spec.Tier != "starter" {
+		t.Fatalf("AppJobs = %+v, want one shell on the cron job's release, with no command", jobs)
+	}
+	if row := h.store.jobs[id]; row.Kind != store.JobKindShell || row.Status != store.JobPending || row.StartedAt != nil {
+		t.Fatalf("record = %+v, want a pending shell, billed from its connection", row)
+	}
+}
+
+func TestCronJobShellRefusalsStartNothing(t *testing.T) {
+	for name, change := range map[string]func(*appv1alpha1.App){
+		"free":      func(a *appv1alpha1.App) { a.Spec.Tier = "free" },
+		"suspended": func(a *appv1alpha1.App) { a.Spec.Suspended = true },
+		"no deploy": func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob; change(a) })
+			a := &appv1alpha1.App{}
+			if err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: jobsWorkspace, Name: "web"}, a); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.svc.startCronShell(context.Background(), a); err == nil {
+				t.Fatal("started")
+			}
+			if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+				t.Error("a refused shell wrote something")
+			}
+		})
+	}
+}

@@ -18,6 +18,7 @@ import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key"
 import { useServer } from "@/features/services/hooks/use-server";
 import {
   awaitsFirstRelease,
+  isCronShellEligible,
   isReleasedServiceOffline,
   sshRemedy,
 } from "@/features/services/lib/ssh-remedy";
@@ -33,9 +34,23 @@ import { ShellSampleTerminal } from "@/features/services/components/shell-sample
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
 import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
-import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
+import {
+  useShellInstance,
+  type ShellInstance,
+} from "@/features/services/hooks/use-shell-instance";
 import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
 import type { ActionGate } from "@/features/capabilities/lib/resource-actions";
+
+// A cron job's Shell has no instances to pick from: each terminal opens its own
+// temporary one (w6/m1001), so the picker has nothing to show.
+const CRON_SHELL_INSTANCE: ShellInstance = {
+  instances: [],
+  selected: null,
+  named: null,
+  select: () => {},
+  drop: () => {},
+  refresh: () => {},
+};
 
 /** What the shell decision lets the header's line say. */
 type SshLineAnswer =
@@ -99,7 +114,10 @@ export function ServiceShellPage({
 }) {
   const { service, loading, refetch } = useServer(serviceId, { poll: false });
   const { t } = useTranslations();
-  const eligible = Boolean(service?.sshAddress);
+  const cron = service?.type === "cron_job";
+  const eligible = cron
+    ? isCronShellEligible(service)
+    : Boolean(service?.sshAddress);
   // A Free service opens Render's upgrade dialog over a sample terminal
   // (w1/m693), suspended or not.
   const upgrade = opensUpgradeDialog(service);
@@ -108,7 +126,7 @@ export function ServiceShellPage({
   const unreleased = eligible && awaitsFirstRelease(service);
   const serviceReason = unreleased
     ? "services.shellHeaderRedeploy"
-    : eligible && isReleasedServiceOffline(service)
+    : eligible && !cron && isReleasedServiceOffline(service)
       ? "services.shellHeaderOffline"
       : null;
   // A suspended service says exactly why, and links to that remedy.
@@ -124,13 +142,14 @@ export function ServiceShellPage({
     const answer = sshLineAnswer(shell.gate);
     if (answer !== sshAnswer) setSshAnswer(answer);
   }
-  const instance = useShellInstance({
+  const serviceInstance = useShellInstance({
     serviceId,
     param,
-    skip: !eligible,
+    skip: !eligible || cron,
     announce: shell.gate.kind === "ready",
     onParamChange: onInstanceChange,
   });
+  const instance = cron ? CRON_SHELL_INSTANCE : serviceInstance;
   // The command names the instance on screen, so it waits for the list that
   // says which, as the terminal does, and is drawn once (w1/250).
   const command =
@@ -139,7 +158,10 @@ export function ServiceShellPage({
       : null;
 
   // The status messages share an introduction while access and keys load.
-  const sshLine = (
+  // A cron job has no SSH: its header line is Render's sentence alone.
+  const sshLine = cron ? (
+    <>{t("services.shellHeaderWithoutSsh")}</>
+  ) : (
     <ShellSshLine
       command={command}
       answer={sshAnswer ?? (serviceReason ? "refused" : null)}

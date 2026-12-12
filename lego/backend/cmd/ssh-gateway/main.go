@@ -299,6 +299,9 @@ func main() {
 		TicketSecret: []byte(os.Getenv("BEX_SHELL_TICKET_SECRET")),
 		Store:        st,
 		Apps:         appService,
+		// A cron job's Shell opens a temporary instance, deleted when the
+		// terminal closes (w6/m1001).
+		Shells: &apps.EphemeralShells{Client: kubeClient},
 		// An agent session's Terminal (w10/m615, ADR054 D10): its ticket
 		// names the session, which the same sandbox resolver native SSH uses
 		// opens, waiting while a sandbox bex-api's mint started comes up, and

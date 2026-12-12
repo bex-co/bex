@@ -311,11 +311,11 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 	t.Run("serverActions cron job", func(t *testing.T) {
 		allCron := map[string]bool{
 			core.ActionSuspend: true, core.ActionResume: true, core.ActionDelete: true,
-			core.ActionCronRunNow: true, core.ActionCronCancelRun: true,
+			core.ActionCronRunNow: true, core.ActionCronCancelRun: true, core.ActionShell: true,
 		}
 		noneCron := map[string]bool{
 			core.ActionSuspend: false, core.ActionResume: false, core.ActionDelete: false,
-			core.ActionCronRunNow: false, core.ActionCronCancelRun: false,
+			core.ActionCronRunNow: false, core.ActionCronCancelRun: false, core.ActionShell: false,
 		}
 		assertOutcomes(t, "services:read", queryActions(t, newScopedKey("k-cron-ro", "services:read"), "serverActions", "id", cronID), noneCron)
 		assertOutcomes(t, "services:read_write", queryActions(t, newScopedKey("k-cron-rw", "services:read_write"), "serverActions", "id", cronID), allCron)

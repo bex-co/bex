@@ -412,9 +412,10 @@ func TestActionCapabilities_MaintenanceToggleOnlyOnWebServices(t *testing.T) {
 }
 
 // TestActionCapabilities_ShellOnlyForTypesWithInstances: a shell row exists
-// exactly for the types CreateShellSession serves (web, private, worker, and
-// an untyped service, which is a web service); a cron job or a static site
-// has none, which reads as "not offered here".
+// exactly for the types CreateShellSession serves (web, private, worker, an
+// untyped service, which is a web service, and a cron job, whose Shell opens
+// a temporary instance, w6/m1001); a static site has none, which reads as
+// "not offered here".
 func TestActionCapabilities_ShellOnlyForTypesWithInstances(t *testing.T) {
 	for _, typ := range []string{
 		"", appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker,
@@ -427,7 +428,7 @@ func TestActionCapabilities_ShellOnlyForTypesWithInstances(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ActionCapabilities(%s): %v", typ, err)
 		}
-		if got, want := hasAction(acts, core.ActionShell), typ != appv1alpha1.TypeCronJob && typ != appv1alpha1.TypeStaticSite; got != want {
+		if got, want := hasAction(acts, core.ActionShell), typ != appv1alpha1.TypeStaticSite; got != want {
 			t.Errorf("%s projects shell = %t, want %t", typ, got, want)
 		}
 	}

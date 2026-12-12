@@ -86,7 +86,9 @@ describe("shellAccess", () => {
     ["web_service", "free", "not_suspended", false],
     ["web_service", "starter", "suspended", false],
     ["web_service", null, "not_suspended", false],
-    ["cron_job", "starter", "not_suspended", false],
+    ["cron_job", "starter", "not_suspended", true],
+    ["cron_job", "starter", "suspended", false],
+    ["cron_job", "free", "not_suspended", false],
   ])(
     "predicts %s on %s (%s) as eligible: %s, without a read address",
     (type, plan, suspended, eligible) => {
@@ -225,6 +227,30 @@ describe("shellAccess", () => {
         remedy: { reason: "services.sshUnavailableHint", action: null },
       });
     }
+  });
+
+  // w6/m1001: a cron job's Shell opens a temporary instance, so it needs no
+  // SSH address, and is never offline between runs.
+  it("opens a paid cron job's Shell with no SSH address, offline or not", () => {
+    expect(
+      shellAccess({
+        type: "cron_job",
+        plan: "starter",
+        suspended: "not_suspended",
+        sshAddress: null,
+        revision: "rev-1",
+        phase: "running",
+        runningInstances: 0,
+      }),
+    ).toEqual({ eligible: true });
+    expect(
+      shellAccess({
+        type: "cron_job",
+        plan: "starter",
+        suspended: "not_suspended",
+        revision: "",
+      }),
+    ).toEqual({ eligible: true, unreleased: true });
   });
 
   it("is undecided until the type is known", () => {

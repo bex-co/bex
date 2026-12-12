@@ -6,12 +6,12 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A cron job's Web Shell session starts a temporary instance and deletes it when the shell closes](t001.md) | 1h30m | w6/m1000/t003 |
-| t002 | [The cron job's Shell page opens that terminal](t002.md) | 1h | t001 |
+| t001 | [A cron job's Web Shell session starts a temporary instance and deletes it when the shell closes](done/t001.md) — **DONE** | 1h30m | w6/m1000/t003 |
+| t002 | [The cron job's Shell page opens that terminal](done/t002.md) — **DONE** | 1h | t001 |
 | t003 | [Walk on dev-6 and production, then the ledgers say what shipped](t003.md) | 45m | t002 |
-| t004 | [Render parity](t004.md) | 30m | t003 |
-| t005 | [Simplify](t005.md) | 20m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 30m | t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
 | t007 | [Closeout](t007.md) | 10m | t005, t006 |
 
 ## Definition of done

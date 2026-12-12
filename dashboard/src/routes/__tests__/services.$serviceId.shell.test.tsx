@@ -257,6 +257,32 @@ describe("service Shell page", () => {
     expect(screen.getAllByText(/^ssh /)).toHaveLength(1);
   });
 
+  // w6/m1001: a cron job's Shell opens a temporary instance of it, as
+  // Render's does, so the terminal opens with no SSH address, no command and
+  // no instance picker, and the service's instances are never listed.
+  it("opens a paid cron job's terminal without an SSH command or instances", async () => {
+    serverState.service = {
+      id: "srv-example",
+      name: "example",
+      type: "cron_job",
+      plan: "starter",
+      suspended: false,
+      sshAddress: null,
+      revision: "rev-1",
+    } as ServiceView;
+    renderPage();
+    const terminal = await screen.findByTestId("web-shell-terminal");
+    expect(terminal).toHaveAttribute("data-shell", "ready");
+    expect(terminal).not.toHaveAttribute("data-instance");
+    expect(commandLine()).toHaveTextContent(
+      "Run commands inside your service without setting up SSH.",
+    );
+    expect(screen.queryByText(/ssh srv-example/)).toBeNull();
+    expect(
+      instances.asked.mock.calls.every(([, options]) => options.skip),
+    ).toBe(true);
+  });
+
   it("explains why Shell is unavailable without inventing an address or terminal", async () => {
     serverState.service = {
       ...serverState.service!,

@@ -173,6 +173,11 @@ type Service struct {
 	// ticket but never gains pods/exec.
 	ShellTicketSecret []byte
 	ShellWSURL        string
+	// StartCronShell starts the temporary instance a cron job's Shell opens
+	// (jobs.Service.StartCronShell, w6/m1001) for a cron job the caller is
+	// authorized to shell into, and answers its shl-… id. nil => a cron job's
+	// Shell is refused as unavailable.
+	StartCronShell func(ctx context.Context, a *appv1alpha1.App) (shellID string, err error)
 	// Store is the Postgres source of truth for store-managed Apps (those carrying
 	// both the managed-by and app-id labels). Suspend/Resume write the row first — the row owns
 	// spec.suspended, and the projection loop reverts CR patches it didn't
@@ -1669,11 +1674,18 @@ func shellRefusal(reason string, err error) error {
 // Every refusal stays a 409 but names its own blocker, so a client can tell
 // which remedy applies (w4/506). The type is checked before the plan because a
 // static site or cron job is not helped by a paid plan.
-func sshSessionReady(v AppView) error {
+func sshSessionReady(v AppView) error { return sessionReady(v, sshTypeHasInstances(v.Type)) }
+
+// cronShellReady is sshSessionReady for a cron job's temporary instance
+// (w6/m1001): a cron job has no instances of its own, so only its type and
+// the same suspension, plan and live-release gates apply.
+func cronShellReady(v AppView) error { return sessionReady(v, v.Type == appv1alpha1.TypeCronJob) }
+
+func sessionReady(v AppView, typeOK bool) error {
 	switch {
 	case v.Suspended:
 		return shellRefusal(ShellRefusalSuspended, fmt.Errorf("%w: shell access is unavailable while the service is suspended; resume it first", core.ErrConflict))
-	case !sshTypeHasInstances(v.Type):
+	case !typeOK:
 		return shellRefusal(ShellRefusalIneligible, fmt.Errorf("%w: shell access is available for web services, private services and background workers", core.ErrConflict))
 	case !sshPaidPlan(v.Plan):
 		return shellRefusal(ShellRefusalIneligible, fmt.Errorf("%w: shell access needs a paid compute plan; Free services have no SSH or shell", core.ErrConflict))
@@ -2295,6 +2307,17 @@ func (s *Service) ResolveSSHSession(ctx context.Context, username string) (SSHIn
 		return SSHInstanceTarget{}, parseErr
 	}
 	v := s.view(a)
+	if ephemeral && v.Type == appv1alpha1.TypeCronJob {
+		// A cron job's temporary instance is the Web Shell's alone: SSH to a
+		// cron job stays unsupported, as on Render.
+		if id, _ := core.IdentityFrom(ctx); id.Method != core.MethodShell {
+			return SSHInstanceTarget{}, shellRefusal(ShellRefusalIneligible, fmt.Errorf("%w: shell access is available for web services, private services and background workers over SSH", core.ErrConflict))
+		}
+		if err := cronShellReady(v); err != nil {
+			return SSHInstanceTarget{}, err
+		}
+		return s.resolveEphemeralShell(ctx, a, v, shellID)
+	}
 	if err := sshSessionReady(v); err != nil {
 		return SSHInstanceTarget{}, err
 	}
@@ -2401,10 +2424,18 @@ func (s *Service) CreateShellSession(ctx context.Context, name, instanceID strin
 		return ShellSessionView{}, core.ErrShellUnavailable
 	}
 	v := s.view(a)
-	if err := sshSessionReady(v); err != nil {
+	cron := v.Type == appv1alpha1.TypeCronJob
+	ready := sshSessionReady
+	if cron {
+		ready = cronShellReady
+	}
+	if err := ready(v); err != nil {
 		return ShellSessionView{}, err
 	}
 	instanceID = strings.TrimSpace(instanceID)
+	if cron && (instanceID != "" || s.StartCronShell == nil) {
+		return ShellSessionView{}, fmt.Errorf("%w: a cron job has no instance to pick; its Shell opens a temporary one", core.ErrBadRequest)
+	}
 	if instanceID != "" && !strings.HasPrefix(instanceID, v.ID+"-") {
 		return ShellSessionView{}, fmt.Errorf("%w: instance does not belong to this service", core.ErrBadRequest)
 	}
@@ -2418,12 +2449,21 @@ func (s *Service) CreateShellSession(ctx context.Context, name, instanceID strin
 	if err := s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a); err != nil {
 		return ShellSessionView{}, err
 	}
+	// A cron job's Shell starts its temporary instance now; the gateway waits
+	// for it to run (render.com/docs/ssh).
+	var shellID string
+	if cron {
+		if shellID, err = s.StartCronShell(ctx, a); err != nil {
+			return ShellSessionView{}, err
+		}
+	}
 	now := s.Now()
 	expires := now.Add(shellTicketTTL)
 	token, err := shellticket.Mint(s.ShellTicketSecret, shellticket.Claims{
 		Subject:    id.Subject,
 		ServiceID:  v.ID,
 		InstanceID: instanceID,
+		ShellID:    shellID,
 		KeyActions: core.KeyStreamActions(ctx, ShellKeyActions),
 		IssuedAt:   now.Unix(),
 		ExpiresAt:  expires.Unix(),
@@ -2471,20 +2511,32 @@ func (s *Service) resolveEphemeralShell(ctx context.Context, a *appv1alpha1.App,
 		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
 	case job.Status.Phase.Terminal():
 		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
-	case job.Status.Phase != appv1alpha1.AppJobRunning || job.Status.PodName == "":
-		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, fmt.Errorf("%w: the ephemeral instance is still starting", core.ErrConflict))
 	}
-	return SSHInstanceTarget{
+	target := SSHInstanceTarget{
 		ID:        EphemeralShellUsername(shellID, v.ID),
 		CreatedAt: job.CreationTimestamp.UTC().Format(time.RFC3339),
 		ServiceID: v.ID,
 		OwnerID:   v.OwnerID,
 		Namespace: a.Namespace,
-		PodName:   job.Status.PodName,
 		Container: core.AppContainer,
 		Ephemeral: true,
-	}, nil
+	}
+	if job.Status.Phase != appv1alpha1.AppJobRunning || job.Status.PodName == "" {
+		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, &ShellStarting{Target: target})
+	}
+	target.PodName = job.Status.PodName
+	return target, nil
 }
+
+// ShellStarting is a resolution's refusal while the ephemeral instance has
+// no running pod yet. It carries the instance, so a gateway that gives up
+// waiting can still delete it.
+type ShellStarting struct{ Target SSHInstanceTarget }
+
+func (e *ShellStarting) Error() string {
+	return fmt.Sprintf("%v: the ephemeral instance is still starting", core.ErrConflict)
+}
+func (e *ShellStarting) Unwrap() error { return core.ErrConflict }
 
 // EphemeralShells is the gateway's end of an ephemeral shell instance's
 // life (w6/m1000). It is its own type, not a verb of Service: it authorizes

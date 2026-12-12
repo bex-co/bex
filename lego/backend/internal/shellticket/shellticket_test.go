@@ -208,3 +208,31 @@ func TestVerifyRefusesATicketNamingOneActionAsAString(t *testing.T) {
 		t.Fatalf("Verify a listed ticket = %+v, %v; want both actions", got, err)
 	}
 }
+
+// w6/m1001: a cron job's Shell ticket names the temporary instance bex-api
+// started on the service, and nothing else.
+func TestShellTicketNamesOneTemporaryInstance(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	const svc, shell = "srv-d4ae2ab0f8cs73a9ejo0", "shl-d4ae2ab0f8cs73a9ejo0"
+	claims := func(c Claims) Claims {
+		c.Subject, c.IssuedAt, c.ExpiresAt = "user-1", now.Unix(), now.Add(time.Minute).Unix()
+		return c
+	}
+	got, err := Verify(testSecret, mint(t, claims(Claims{ServiceID: svc, ShellID: shell})), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Username() != shell+"."+svc {
+		t.Fatalf("Username() = %q, want <shellId>.<serviceId>", got.Username())
+	}
+	for name, c := range map[string]Claims{
+		"no service":         {ShellID: shell},
+		"an instance too":    {ServiceID: svc, InstanceID: svc + "-abcde", ShellID: shell},
+		"a session too":      {ServiceID: svc, SessionID: "ags-d4ae2ab0f8cs73a9ejo0", ShellID: shell},
+		"a service id shell": {ServiceID: svc, ShellID: svc},
+	} {
+		if _, err := Verify(testSecret, mint(t, claims(c)), now); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: Verify = %v, want ErrMalformed", name, err)
+		}
+	}
+}

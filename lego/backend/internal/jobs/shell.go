@@ -78,9 +78,18 @@ const (
 // shellPlan resolves the plan an ephemeral shell runs on: plan when given
 // (Render's --plan, resolved as a plan change resolves it), else the plan the
 // service's instances run. Every refusal comes before anything is written.
-func shellPlan(a *appv1alpha1.App, plan string) (jobPlan, error) {
+// cron is a cron job's Shell page (w6/m1001), the one use of a shell on a
+// cron job: Render's `--ephemeral` refuses it, so it is never asked for one.
+func shellPlan(a *appv1alpha1.App, plan string, cron bool) (jobPlan, error) {
 	switch a.Spec.Type {
 	case appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker:
+		if cron {
+			return jobPlan{}, errShellNeedsInstances
+		}
+	case appv1alpha1.TypeCronJob:
+		if !cron {
+			return jobPlan{}, errShellNeedsInstances
+		}
 	default:
 		return jobPlan{}, errShellNeedsInstances
 	}
@@ -102,7 +111,7 @@ func shellPlan(a *appv1alpha1.App, plan string) (jobPlan, error) {
 		}
 	}
 	out := jobPlan{tier: tier}
-	out.id, _ = tiers.JobPlanID(tier, false)
+	out.id, _ = tiers.JobPlanID(tier, cron)
 	if out.id == "" {
 		if t, ok := tiers.Compute.ByID(tier); ok {
 			out.id = t.RenderPlan
@@ -125,7 +134,7 @@ func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan stri
 	if s.Store == nil {
 		return "", ErrJobsUnavailable
 	}
-	p, err := shellPlan(a, plan)
+	p, err := shellPlan(a, plan, false)
 	if err != nil {
 		return "", err
 	}
@@ -133,17 +142,9 @@ func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan stri
 	if !ok {
 		return "", errShellNoDeploy
 	}
-	j, err := s.Store.CreateJob(ctx, store.Job{
-		ID: ids.New(ids.Shell), ServiceName: jobKey(a, serviceID), TenantID: tenantOf(a),
-		PlanID: p.id, Status: store.JobPending, Kind: store.JobKindShell,
-	})
+	j, err := s.startShell(ctx, a, serviceID, p, generation)
 	if err != nil {
 		return "", err
-	}
-	shell := appShellFor(a, j, p, generation)
-	if err := s.Client.Create(ctx, shell); err != nil && !s.appJobExists(ctx, shell) {
-		s.finishShellRecord(ctx, j, nil, store.JobFailed, nil, nil)
-		return "", fmt.Errorf("start ephemeral shell %s: %w", j.ID, err)
 	}
 	if err := s.awaitShell(ctx, a.Namespace, j.ID); err != nil {
 		// Whatever ended the wait, the instance goes: nothing was told its id.
@@ -151,6 +152,56 @@ func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan stri
 		return "", err
 	}
 	return j.ID, nil
+}
+
+// startShell records a shell and writes the AppJob the operator runs it as.
+func (s *Service) startShell(ctx context.Context, a *appv1alpha1.App, serviceID string, p jobPlan, generation int64) (store.Job, error) {
+	j, err := s.Store.CreateJob(ctx, store.Job{
+		ID: ids.New(ids.Shell), ServiceName: jobKey(a, serviceID), TenantID: tenantOf(a),
+		PlanID: p.id, Status: store.JobPending, Kind: store.JobKindShell,
+	})
+	if err != nil {
+		return store.Job{}, err
+	}
+	shell := appShellFor(a, j, p, generation)
+	if err := s.Client.Create(ctx, shell); err != nil && !s.appJobExists(ctx, shell) {
+		s.finishShellRecord(ctx, j, nil, store.JobFailed, nil, nil)
+		return store.Job{}, fmt.Errorf("start ephemeral shell %s: %w", j.ID, err)
+	}
+	return j, nil
+}
+
+// startCronShell starts the temporary instance a cron job's Shell page opens
+// (render.com/docs/ssh: "spins up a new, temporary instance of the service",
+// with the cron job's latest build and configuration, and without running its
+// command). a is the cron job, already authorized by the caller for a shell
+// (apps.CreateShellSession); the instance is billed at the cron plan's rate
+// for the connection that follows, as an ephemeral shell is. It answers the
+// shell's id without waiting: the gateway holds the browser's terminal until
+// the instance runs, and deletes it when the terminal closes.
+func (s *Service) startCronShell(ctx context.Context, a *appv1alpha1.App) (string, error) {
+	if s.Store == nil {
+		return "", ErrJobsUnavailable
+	}
+	p, err := shellPlan(a, "", true)
+	if err != nil {
+		return "", err
+	}
+	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
+	if !ok {
+		return "", errShellNoDeploy
+	}
+	j, err := s.startShell(ctx, a, a.Name, p, generation)
+	if err != nil {
+		return "", err
+	}
+	return j.ID, nil
+}
+
+// CronShellStarter is a method value, not a verb: it authorizes nothing, the
+// caller having passed the shell's own gate.
+func (s *Service) CronShellStarter() func(context.Context, *appv1alpha1.App) (string, error) {
+	return s.startCronShell
 }
 
 // appShellFor is the AppJob a shell runs as (appJobFor's, of kind shell).
