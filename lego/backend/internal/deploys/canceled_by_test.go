@@ -27,6 +27,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -118,6 +119,7 @@ func canceledByOf(t *testing.T, svc *Service, ctx context.Context, deployID stri
 	if len(res.Errors) > 0 {
 		t.Fatalf("GraphQL: %v", res.Errors)
 	}
+	coretest.AssertNoIdentityLeak(t, "GraphQL deploy canceledBy", res.Data, deployLeaks...)
 	d := res.Data.(map[string]any)["deploy"].(map[string]any)
 	return d["canceledBy"], d["canceledWithApiKey"]
 }
@@ -289,6 +291,7 @@ func TestCancelDeployMutationAnswersItsCanceler(t *testing.T) {
 			if len(res.Errors) > 0 {
 				t.Fatalf("GraphQL: %v", res.Errors)
 			}
+			coretest.AssertNoIdentityLeak(t, "GraphQL cancelDeploy", res.Data, deployLeaks...)
 			d := res.Data.(map[string]any)["cancelDeploy"].(map[string]any)
 			var user any
 			if u, ok := d["canceledBy"].(map[string]any); ok {

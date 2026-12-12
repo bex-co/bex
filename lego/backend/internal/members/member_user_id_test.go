@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
@@ -57,9 +58,7 @@ func TestMemberMutationsTakeUsrOwnAndRawSubjectOnREST(t *testing.T) {
 			if st.members["dev-3"].Role != "admin" {
 				t.Fatalf("role = %q, want admin", st.members["dev-3"].Role)
 			}
-			if strings.Contains(rec.Body.String(), "dev-3") {
-				t.Fatalf("PATCH body carries the raw subject: %s", rec.Body)
-			}
+			coretest.AssertNoIdentityLeak(t, "PATCH member", json.RawMessage(rec.Body.Bytes()), "dev-3", "admin-2", "owner-1")
 			var changed struct {
 				UserID string `json:"userId"`
 			}
@@ -142,9 +141,7 @@ func TestMemberReadsCarryNoSubject(t *testing.T) {
 			t.Fatalf("userId = %q, want usr-", id)
 		}
 	}
-	if strings.Contains(string(raw), "owner-1") || strings.Contains(string(raw), "admin-2") {
-		t.Fatalf("body leaks a raw subject: %s", raw)
-	}
+	coretest.AssertNoIdentityLeak(t, "GET members", json.RawMessage(raw), "owner-1", "admin-2")
 }
 
 func TestMemberMutationNeedsAUserID(t *testing.T) {

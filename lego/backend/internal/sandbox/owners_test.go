@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -93,6 +94,10 @@ func TestReadsNameThePersonByUsrID(t *testing.T) {
 	if err := s.nameOwners(context.Background(), boxes); err != nil {
 		t.Fatal(err)
 	}
+	// The identity subject, the key's client id, a key whose creator is gone and
+	// the unattributed client UUID never reach a reply (w9/158).
+	leaks := []string{"kratos-dev", "key-dev", "key-orphan-owner", "2f22861b-7522-4538-9ef7-3e6aa4d2f4a1", "own-cph1rs3idesc73a2b2mg"}
+	coretest.AssertNoIdentityLeak(t, "sandbox list", boxes, leaks...)
 	want := []string{"usr-cph1rs3idesc73a2b2mg", "usr-cph1rs3idesc73a2b2mg", "", "", "", "usr-cph1rs3idesc73a2b2mg"}
 	for i, box := range boxes {
 		if box.Owner != want[i] {
@@ -105,6 +110,7 @@ func TestReadsNameThePersonByUsrID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	coretest.AssertNoIdentityLeak(t, "sandbox executions", views, append(leaks, "unregistered-uuid")...)
 	for i, wantUser := range []string{"usr-cph1rs3idesc73a2b2mg", "usr-cph1rs3idesc73a2b2mg", ""} {
 		if views[i].UserID != wantUser {
 			t.Errorf("execution %s userId = %q, want %q", views[i].ID, views[i].UserID, wantUser)

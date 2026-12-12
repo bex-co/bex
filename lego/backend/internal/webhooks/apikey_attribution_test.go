@@ -96,6 +96,7 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 		if len(res.Errors) > 0 {
 			t.Fatalf("GraphQL webhookEndpoint(%s): %v", id, res.Errors)
 		}
+		coretest.AssertNoIdentityLeak(t, "GraphQL webhookEndpoint", res.Data, adminSub, keyUUID, adminOwn)
 		data := res.Data.(map[string]any)["webhookEndpoint"].(map[string]any)
 		return data["createdBy"].(string)
 	}
@@ -106,6 +107,7 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 	if humanRec.Code != http.StatusCreated {
 		t.Fatalf("human REST create = %d %s", humanRec.Code, humanRec.Body.String())
 	}
+	coretest.AssertNoIdentityLeak(t, "REST create (session)", json.RawMessage(humanRec.Body.Bytes()), adminSub, keyUUID, adminOwn)
 	humanID := decodeObject(t, humanRec)["id"].(string)
 	if got := gqlCreatedBy(humanCtx, humanID); got != adminUsr {
 		t.Fatalf("human REST createdBy = %q, want %q", got, adminUsr)
@@ -124,6 +126,7 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 		t.Fatalf("MCP create_webhook_endpoint: err=%v res=%+v", err, mcpRes)
 	}
 	rawMCP, _ := json.Marshal(mcpRes.StructuredContent)
+	coretest.AssertNoIdentityLeak(t, "MCP create_webhook_endpoint", json.RawMessage(rawMCP), adminSub, keyUUID, adminOwn)
 	var mcpWire endpointWire
 	if err := json.Unmarshal(rawMCP, &mcpWire); err != nil {
 		t.Fatal(err)
@@ -135,6 +138,7 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 	if restRec.Code != http.StatusCreated {
 		t.Fatalf("API-key REST create = %d %s", restRec.Code, restRec.Body.String())
 	}
+	coretest.AssertNoIdentityLeak(t, "REST create (key)", json.RawMessage(restRec.Body.Bytes()), adminSub, keyUUID, adminOwn)
 	restID := decodeObject(t, restRec)["id"].(string)
 
 	// 3. GraphQL createWebhookEndpoint with API key.
@@ -145,6 +149,7 @@ func TestAPIKeyWebhookCreateAttributesHumanCreatorAcrossSurfaces(t *testing.T) {
 	if len(gqlCreate.Errors) > 0 {
 		t.Fatalf("API-key GraphQL createWebhookEndpoint: %v", gqlCreate.Errors)
 	}
+	coretest.AssertNoIdentityLeak(t, "GraphQL createWebhookEndpoint", gqlCreate.Data, adminSub, keyUUID, adminOwn)
 	gqlCreated := gqlCreate.Data.(map[string]any)["createWebhookEndpoint"].(map[string]any)
 	gqlID := gqlCreated["id"].(string)
 	if got := gqlCreated["createdBy"].(string); got != adminUsr {
