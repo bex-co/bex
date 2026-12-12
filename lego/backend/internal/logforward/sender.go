@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,6 +86,9 @@ type Options struct {
 	MinBackoff, MaxBackoff time.Duration
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// HTTP posts to a Datadog or Loggly intake (https.go); nil is
+	// NewHTTPClient.
+	HTTP *http.Client
 }
 
 func (o Options) withDefaults() Options {
@@ -107,8 +111,8 @@ func (o Options) withDefaults() Options {
 }
 
 type queued struct {
-	frame []byte
-	at    time.Time
+	msg []byte
+	at  time.Time
 }
 
 // Sender delivers framed lines to one destination over one TLS connection,
@@ -118,6 +122,7 @@ type queued struct {
 // reconnect is dropped and counted, never replayed.
 type Sender struct {
 	spec Spec
+	prov *provider // nil for a syslog destination
 	dial Dialer
 	opt  Options
 	m    *Metrics
@@ -133,15 +138,17 @@ type Sender struct {
 
 // NewSender starts a sender for spec; Close stops it.
 func NewSender(spec Spec, dial Dialer, opt Options, m *Metrics) *Sender {
-	s := &Sender{spec: spec, dial: dial, opt: opt.withDefaults(), m: m, wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+	s := &Sender{spec: spec, prov: providerOf(spec.Endpoint), dial: dial, opt: opt.withDefaults(), m: m, wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+	if s.prov != nil && s.opt.HTTP == nil {
+		s.opt.HTTP = NewHTTPClient(10 * time.Second)
+	}
 	go s.run()
 	return s
 }
 
-// Enqueue queues a message for delivery, dropping the oldest queued line when
-// the buffer is full. It never blocks.
+// Enqueue queues an encoded message (Encode) for delivery, dropping the
+// oldest queued line when the buffer is full. It never blocks.
 func (s *Sender) Enqueue(msg []byte) {
-	frame := Frame(msg)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -151,7 +158,7 @@ func (s *Sender) Enqueue(msg []byte) {
 		s.queue = s.queue[1:]
 		s.m.dropped("overflow")
 	}
-	s.queue = append(s.queue, queued{frame: frame, at: s.opt.Now()})
+	s.queue = append(s.queue, queued{msg: msg, at: s.opt.Now()})
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
@@ -190,6 +197,35 @@ func (s *Sender) Close() {
 	<-s.done
 }
 
+// putBackBatch returns an undelivered batch to the head of the queue; lines
+// past the bound, the oldest of them, are dropped and counted.
+func (s *Sender) putBackBatch(batch []queued) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queue = append(append(make([]queued, 0, len(batch)+len(s.queue)), batch...), s.queue...)
+	for len(s.queue) > s.opt.Buffer {
+		s.queue = s.queue[1:]
+		s.m.dropped("overflow")
+	}
+}
+
+// takeBatch removes up to the provider's line and byte limits from the head
+// of the queue; at least one line is always taken when any is waiting.
+func (s *Sender) takeBatch() []queued {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, size := 0, 0
+	for n < len(s.queue) && n < s.prov.maxLines {
+		if size += len(s.queue[n].msg) + 1; n > 0 && size > s.prov.maxBytes {
+			break
+		}
+		n++
+	}
+	batch := append([]queued(nil), s.queue[:n]...)
+	s.queue = s.queue[n:]
+	return batch
+}
+
 // putBack returns a line to the head of the queue after a failed dial, unless
 // the queue has filled meanwhile, when it is the oldest and so the one dropped.
 func (s *Sender) putBack(q queued) {
@@ -215,6 +251,10 @@ func (s *Sender) take() (queued, bool) {
 
 func (s *Sender) run() {
 	defer close(s.done)
+	if s.prov != nil {
+		s.runHTTPS()
+		return
+	}
 	var conn net.Conn
 	defer func() {
 		if conn != nil {
@@ -258,7 +298,7 @@ func (s *Sender) run() {
 				conn, backoff = c, s.opt.MinBackoff
 			}
 			_ = conn.SetWriteDeadline(s.opt.Now().Add(s.opt.WriteTimeout))
-			if _, err := conn.Write(q.frame); err != nil {
+			if _, err := conn.Write(Frame(q.msg)); err != nil {
 				s.m.failure("write")
 				s.failing.Store(true)
 				s.m.dropped("write")

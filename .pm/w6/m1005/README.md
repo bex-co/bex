@@ -6,13 +6,13 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record how Render recognizes an HTTPS provider and the fields it sends to each](t001.md) | 45m | w6/m1002/t002 |
-| t002 | [Datadog's HTTPS log intake, with the token as its API key](t002.md) | 1h15m | t001, w6/m1002/t003 |
-| t003 | [Loggly's HTTPS bulk intake](t003.md) | 45m | t001, w6/m1002/t003 |
+| t001 | [Record how Render recognizes an HTTPS provider and the fields it sends to each](done/t001.md) — **DONE** | 45m | w6/m1002/t002 |
+| t002 | [Datadog's HTTPS log intake, with the token as its API key](done/t002.md) — **DONE** | 1h15m | t001, w6/m1002/t003 |
+| t003 | [Loggly's HTTPS bulk intake](done/t003.md) — **DONE** | 45m | t001, w6/m1002/t003 |
 | t004 | [Check both encodings against recording receivers, and against a live Datadog account if one is provided](t004.md) | 45m | t002, t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done

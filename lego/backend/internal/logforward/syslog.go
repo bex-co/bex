@@ -62,6 +62,14 @@ func Severity(level string) int {
 	return 6
 }
 
+// clip cuts a message to maxMessageBytes at a rune boundary.
+func clip(msg string) string {
+	if len(msg) > maxMessageBytes {
+		return strings.ToValidUTF8(msg[:maxMessageBytes], "")
+	}
+	return msg
+}
+
 // header cleans a syslog header field: printable US-ASCII without spaces, at
 // most max bytes, "-" when nothing is left.
 func header(v string, max int) string {
@@ -110,10 +118,7 @@ func Format(l Line, token string) []byte {
 	if name := sdName(token); name != "" {
 		sd = "[" + name + "]"
 	}
-	msg := strings.TrimRight(l.Message, "\r\n")
-	if len(msg) > maxMessageBytes {
-		msg = strings.ToValidUTF8(msg[:maxMessageBytes], "")
-	}
+	msg := clip(strings.TrimRight(l.Message, "\r\n"))
 	return fmt.Appendf(nil, "<%d>1 %s %s %s - %s %s %s",
 		Severity(l.Level), l.Time.UTC().Format(time.RFC3339Nano), header(l.Slug, 255), app, header(l.ResourceID, 32), sd, msg)
 }

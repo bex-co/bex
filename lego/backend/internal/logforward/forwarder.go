@@ -19,6 +19,7 @@ package logforward
 import (
 	"context"
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -79,8 +80,10 @@ type Forwarder struct {
 	Resources Lister
 	Source    Source
 	Dial      Dialer
-	Metrics   *Metrics
-	Config    Config
+	// HTTP posts to Datadog and Loggly intakes; nil is NewHTTPClient.
+	HTTP    *http.Client
+	Metrics *Metrics
+	Config  Config
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
@@ -114,7 +117,12 @@ func (f *Forwarder) now() time.Time {
 }
 
 // defaults fills the zero values of Config, once, before any reader runs.
-func (f *Forwarder) defaults() { f.once.Do(func() { f.Config = f.Config.withDefaults() }) }
+func (f *Forwarder) defaults() {
+	f.once.Do(func() {
+		f.Config = f.Config.withDefaults()
+		f.Config.Sender.HTTP = f.HTTP
+	})
+}
 
 // Run syncs and polls until ctx ends.
 func (f *Forwarder) Run(ctx context.Context) {
@@ -183,13 +191,13 @@ func (f *Forwarder) Sync(ctx context.Context) {
 		}
 		switch {
 		case r.ResourceID == logstreams.OwnerResource:
-			if r.Endpoint != "" && !strings.HasPrefix(r.Endpoint, "https://") {
+			if Deliverable(r.Endpoint) {
 				p.def = &spec
 				wanted[spec.key()] = spec
 			}
 		case r.Setting == logstreams.SettingDrop:
 			p.overrides[r.ResourceID] = override{drop: true}
-		case r.Endpoint != "" && !strings.HasPrefix(r.Endpoint, "https://"):
+		case Deliverable(r.Endpoint):
 			p.overrides[r.ResourceID] = override{spec: spec}
 			wanted[spec.key()] = spec
 		}
@@ -339,10 +347,10 @@ func (f *Forwarder) route(ws string, e Entry) {
 	if sender == nil {
 		return
 	}
-	sender.Enqueue(Format(Line{
+	sender.Enqueue(Encode(*spec, Line{
 		Time: e.Time, Level: e.Labels["level"], Slug: res.Slug, Type: res.Type,
 		Instance: instanceOf(e.Labels["pod"]), ResourceID: res.ID, Message: e.Line,
-	}, spec.Token))
+	}))
 }
 
 // instanceOf is a pod's instance: its name after the last dash, or "0".

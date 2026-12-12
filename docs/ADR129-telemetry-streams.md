@@ -8,7 +8,7 @@
 
 Render streams a workspace's logs to a provider the workspace names ([log-streams](https://render.com/docs/log-streams), read 2026-12-10):
 
-- "Render streams logs over TLS-encrypted TCP" as RFC 5424 syslog lines, for example `<6>1 2021-03-31T16:00:00-08:00 test-service cron-12345 74440 cron-12345 - hello this is a test`. The endpoint is `host:port`, with an optional token. Datadog and Loggly endpoints use HTTPS and JSON (m1005).
+- "Render streams logs over TLS-encrypted TCP" as RFC 5424 syslog lines, for example `<6>1 2021-03-31T16:00:00-08:00 test-service cron-12345 74440 cron-12345 - hello this is a test`. The endpoint is `host:port`, with an optional token. Datadog and Loggly endpoints use HTTPS and JSON (m1005, below).
 - A workspace sets a default (send or drop) for every service and datastore, as every plan does ([render.com/pricing](https://render.com/pricing): "Log streams ✓ ✓ ✓ ✓"). A Pro workspace can leave one resource out, and "Forwarding to a different destination requires a Scale workspace or higher".
 - "Render does not emit logs for static sites", and "Log streaming traffic does not count against your workspace's outbound bandwidth usage".
 - The pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`) has `/logs/streams/owner/{ownerId}` (GET, PUT, DELETE; `endpoint`, `token`, required `preview: send|drop`), `/logs/streams/resource` (GET) and `/logs/streams/resource/{resourceId}` (GET, PUT, DELETE; `setting`, `endpoint`, `token`).
@@ -39,6 +39,19 @@ bex already holds the data per workspace: Alloy ships every pod's lines into Lok
 
 **D9. Health.** The forwarder exposes `bex_log_forwarder_lines_sent_total`, `_lines_dropped_total`, `_send_failures_total`, `_oldest_buffered_age_seconds` and `_destinations`, aggregated: a workspace label would exceed ADR010's series budget, so the per-workspace detail is a log line. Alerts: `LogForwarderDown` and `LogForwarderDestinationsFailing` (`deploy/gitops/base/rules/`). The customer is told nothing of a failure, as Render documents no notice.
 
+## HTTPS providers (w6/m1005)
+
+Render: "Render streams encrypted logs over HTTPS as JSON payloads. These JSON payloads have provider-specific schemas", HTTPS is "only available for the specified providers" (Datadog and Loggly), and "if an endpoint doesn't match a supported HTTPS provider, Render treats it as a syslog destination" ([log-streams](https://render.com/docs/log-streams#https-endpoints), [datadog](https://render.com/docs/datadog#stream-logs), read 2026-12-12). `logforward.providerOf` decides by the endpoint's host, and the sender shares the syslog sender's bounded queue, drop counters, failure gauge and dial-time address check.
+
+| Provider | Endpoint recognized | Request | Payload |
+| --- | --- | --- | --- |
+| Datadog | `https://http-intake.logs.<site>/...` for the sites Render lists (`datadoghq.com`, `us3.`, `us5.`, `ap1.datadoghq.com`, `datadoghq.eu`, `ddog-gov.com`); the full URL is posted to as given, `/api/v2/logs` when it has no path | `POST`, `DD-API-KEY: <token>`, `application/json` | A JSON array of `{"message", "ddsource": "render", "service": <resource id>, "hostname": <type>-<instance>, "ddtags": "level:<level>"}`, Render's own example. At most 1000 entries and 4 MB a request (Datadog accepts 1000 and 5 MB). |
+| Loggly | `https://logs-NN.loggly.com[:443]` | `POST /bulk/<token>/tag/render`, `text/plain` | Newline-delimited JSON: `{"render_service": <slug>, "render_instance": <resource id>-<instance>, "level", "log"}`; a line that is itself a JSON object keeps its own fields, with those three added where it has none. At most 1000 events and 4 MB a request (Loggly accepts 5 MB). |
+
+Any other `https://` URL is not sent (it would be syslog to a host that is not `host:port`). A 5xx, 429, 408 or network failure puts the batch back at the head of the bounded queue and retries after the sender's backoff (or the intake's `Retry-After`, at most a minute); any other 4xx drops the batch, counted as `rejected`. The HTTP client resolves and checks every address at dial (D3), ignores proxy settings and follows no redirect, so a token is never sent to a second host.
+
+Not verified against Render: Render's published examples are all there is, so the Datadog `service` is the resource id as in its example (not the service name, which Datadog users may expect), Loggly's tag is `render`, and a line's level is the lower-cased level label with `info` when it has none. A live Datadog account was not available (w6/m1005 t004).
+
 ## Not verified against Render
 
 Render's documents do not say, and the pinned contracts do not show, so these follow the RFC and the example line. They are the first things to check against a real provider (t007 of w6/m1002 files a follow-up for each that a provider contradicts):
@@ -53,4 +66,4 @@ Render's documents do not say, and the pinned contracts do not show, so these fo
 
 ## Not decided here
 
-HTTPS providers and their JSON (m1005), the OpenTelemetry metrics stream (m1003, m1006) and the dashboard page (m1004) build on D1 to D6.
+The OpenTelemetry metrics stream (m1003, m1006) and the dashboard page (m1004) build on D1 to D6.

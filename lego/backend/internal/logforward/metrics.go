@@ -39,7 +39,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		sent: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "bex_log_forwarder_lines_sent_total", Help: "Log lines written to a destination."}),
 		droppedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "bex_log_forwarder_lines_dropped_total", Help: "Log lines dropped before delivery, by reason (overflow, write, closed)."}, []string{"reason"}),
+			Name: "bex_log_forwarder_lines_dropped_total", Help: "Log lines dropped before delivery, by reason (overflow, write, closed, rejected)."}, []string{"reason"}),
 		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bex_log_forwarder_send_failures_total", Help: "Failed dials and writes, by reason."}, []string{"reason"}),
 		pollErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
