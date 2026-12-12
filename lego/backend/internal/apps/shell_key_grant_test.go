@@ -22,15 +22,16 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // A scoped API key holds a service shell only when its grant covers the
 // shell's whole action pair (services.jobs and services.env.view, w33/m974):
 // the gateway holds every connection to each named action, and native SSH
-// admits a key's owner only under the same pair. The mint and the capability
-// preview must refuse a key the connection would refuse, instead of handing
-// it a ticket (or a started cron instance) that can never open.
+// admits a key's owner only under the same pair. The mint must refuse a key
+// the connection would refuse, before anything is written: no ticket (or
+// started cron instance) that can never open. The serverActions shell preview
+// row stays on services.jobs alone, per
+// TestScopedAPIKeyActionCapabilitiesProjections.
 
 func shellKeyCtx() context.Context {
 	return core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
@@ -73,37 +74,6 @@ func TestShellMintRefusesAKeyWithoutEnvView(t *testing.T) {
 		svc.KeyGrants = shellKeyGrants("services:read_write", "services_env:read")
 		if _, err := svc.CreateShellSession(key, sshServiceID, ""); err != nil {
 			t.Fatalf("a key covering the pair = %v, want a ticket", err)
-		}
-	})
-}
-
-func TestShellCapabilityDeniesAKeyWithoutEnvView(t *testing.T) {
-	key := shellKeyCtx()
-	for _, typ := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeCronJob} {
-		t.Run("type "+typ, func(t *testing.T) {
-			a := managedApp("web", "srv-1")
-			a.Spec.Type = typ
-			svc, _ := newService(&recordingStore{}, a)
-			svc.KeyGrants = shellKeyGrants("services:read_write")
-			acts, err := svc.ActionCapabilities(key, "web")
-			if err != nil {
-				t.Fatalf("ActionCapabilities: %v", err)
-			}
-			if got := actionByID(t, acts, core.ActionShell); got.Outcome != core.DecisionDenied || got.Reason != core.ReasonInsufficientPermission {
-				t.Fatalf("shell = %+v, want denied/insufficient_permission", got)
-			}
-		})
-	}
-
-	t.Run("pair covered", func(t *testing.T) {
-		svc, _ := newService(&recordingStore{}, managedApp("web", "srv-1"))
-		svc.KeyGrants = shellKeyGrants("services:read_write", "services_env:read")
-		acts, err := svc.ActionCapabilities(key, "web")
-		if err != nil {
-			t.Fatalf("ActionCapabilities: %v", err)
-		}
-		if got := actionByID(t, acts, core.ActionShell); got.Outcome != core.DecisionAllowed {
-			t.Fatalf("shell = %+v, want allowed for a key covering the pair", got)
 		}
 	})
 }
