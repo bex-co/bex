@@ -14,6 +14,7 @@ on:
       # render-schema-drift.test.sh reads its fixture here; the ADR registry
       # check that read all of docs/ moved to docs.yml.
       - "docs/render-artifacts/**"
+      - "docs/bex-cli.md"
       # agent-context-budget.py reads every agent instruction file and skill description.
       - "**/AGENTS.md"
       - "**/CLAUDE.md"
@@ -55,6 +56,7 @@ on:
       # render-schema-drift.test.sh reads its fixture here; the ADR registry
       # check that read all of docs/ moved to docs.yml.
       - "docs/render-artifacts/**"
+      - "docs/bex-cli.md"
       # agent-context-budget.py reads every agent instruction file and skill description.
       - "**/AGENTS.md"
       - "**/CLAUDE.md"
