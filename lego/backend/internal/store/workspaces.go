@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -694,6 +695,35 @@ func (s *PGStore) SubjectForOwnerID(ctx context.Context, ownID string) (string, 
 		return "", classify("owner_id", err)
 	}
 	return subject, nil
+}
+
+// OwnerSubjects resolves an own- id to its subject; *PGStore implements it.
+type OwnerSubjects interface {
+	SubjectForOwnerID(ctx context.Context, ownID string) (string, error)
+}
+
+// PersonSubject turns the person id a caller sent into the stored subject:
+// the usr- id every read hands out, or an own- id minted before it. Any other
+// value is a raw subject and answers itself. known is false when a usr- or own-
+// id names nobody (or owners is nil), and subject is then the id as sent, so a
+// caller either treats it as an unknown person or passes it on to match
+// nothing, and the reply reveals which ids exist to no one. Every input that
+// names a person (member mutations, createdBy filters) resolves through it.
+func PersonSubject(ctx context.Context, owners OwnerSubjects, id string) (subject string, known bool, err error) {
+	if !strings.HasPrefix(id, ids.UserPublicPrefix+"-") && !strings.HasPrefix(id, "own-") {
+		return id, true, nil
+	}
+	if owners == nil {
+		return id, false, nil
+	}
+	subject, err = owners.SubjectForOwnerID(ctx, ids.UserStorageID(id))
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return id, false, nil
+	case err != nil:
+		return "", false, err
+	}
+	return subject, true, nil
 }
 
 // OwnerIDsForSubjects returns each subject's opaque own- id, minting one on

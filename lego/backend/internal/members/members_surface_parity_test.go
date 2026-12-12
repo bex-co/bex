@@ -66,7 +66,7 @@ func TestThreeSurfaceParity_UserIDAndEmail(t *testing.T) {
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:         schema,
-		RequestString:  `query($w: String!) { workspaceMembers(workspaceId: $w) { subject userId email role identityResolved } }`,
+		RequestString:  `query($w: String!) { workspaceMembers(workspaceId: $w) { userId email role identityResolved } }`,
 		VariableValues: map[string]any{"w": "tea-1"},
 		Context:        ctx,
 	})

@@ -40,10 +40,7 @@ export function useWorkspaceSubject(
   return useMemo(() => {
     if (known) return { label: known, member: null, pending: false };
     const member =
-      members.find(
-        (candidate) =>
-          candidate?.subject === subject || candidate?.userId === subject,
-      ) ?? null;
+      members.find((candidate) => candidate?.userId === subject) ?? null;
     const label = member?.email || member?.userId;
     if (label) return { label, member, pending: false };
     return loading

@@ -28,6 +28,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -211,6 +212,7 @@ func TestEveryKeyReadsPeopleByTheirUsrID(t *testing.T) {
 			svc.RegisterREST(mux)
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/owners/tea-owner/audit-logs?direction=forward", nil).WithContext(ctx))
+			coretest.AssertNoIdentityLeak(t, "REST audit-logs", json.RawMessage(rec.Body.Bytes()), person, deleted)
 			var page []struct {
 				AuditLog struct {
 					ID    string `json:"id"`
@@ -246,6 +248,7 @@ func TestEveryKeyReadsPeopleByTheirUsrID(t *testing.T) {
 				t.Fatalf("GraphQL: %v", res.Errors)
 			}
 			body, _ := json.Marshal(res.Data)
+			coretest.AssertNoIdentityLeak(t, "GraphQL auditLogs", json.RawMessage(body), person, deleted)
 			var data struct {
 				AuditLogs []struct {
 					ID, Actor, ActorID string

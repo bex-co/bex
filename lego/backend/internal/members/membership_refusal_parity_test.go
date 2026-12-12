@@ -122,11 +122,11 @@ func refusalOverGraphQL(t *testing.T, s *Service, ctx context.Context, verb, tar
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	req := `mutation($w: String!, $s: String!) { removeWorkspaceMember(workspaceId: $w, subject: $s) }`
+	req := `mutation($w: String!, $s: String!) { removeWorkspaceMember(workspaceId: $w, userId: $s) }`
 	vars := map[string]any{"w": "tea-1", "s": target}
 	if verb != "remove" {
 		req = `mutation($w: String!, $s: String!, $r: String!) {
-			changeWorkspaceMemberRole(workspaceId: $w, subject: $s, role: $r) { subject role } }`
+			changeWorkspaceMemberRole(workspaceId: $w, userId: $s, role: $r) { userId role } }`
 		vars["r"] = role
 	}
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: req, VariableValues: vars, Context: ctx})
@@ -153,11 +153,11 @@ func refusalOverMCP(t *testing.T, s *Service, ctx context.Context, verb, target,
 	}
 	defer cs.Close()
 
-	params := &mcp.CallToolParams{Name: "remove_workspace_member", Arguments: map[string]any{"subject": target}}
+	params := &mcp.CallToolParams{Name: "remove_workspace_member", Arguments: map[string]any{"userId": target}}
 	if verb != "remove" {
 		params = &mcp.CallToolParams{
 			Name:      "change_workspace_member_role",
-			Arguments: map[string]any{"subject": target, "role": role},
+			Arguments: map[string]any{"userId": target, "role": role},
 		}
 	}
 	res, err := cs.CallTool(context.Background(), params)

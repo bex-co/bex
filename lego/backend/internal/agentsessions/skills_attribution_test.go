@@ -128,6 +128,7 @@ func TestAgentSkillAttributionAndPublicUserIDsAcrossSurfaces(t *testing.T) {
 				t.Fatalf("%s %s: %v (%s)", method, path, err, rec.Body.String())
 			}
 		}
+		coretest.AssertNoIdentityLeak(t, method+" "+path, out, adminSub, adminKeyID, devSub, adminOwnID, devOwnID)
 		return rec.Code, out
 	}
 	gqlAs := func(ctx context.Context, query string) map[string]any {
@@ -136,6 +137,7 @@ func TestAgentSkillAttributionAndPublicUserIDsAcrossSurfaces(t *testing.T) {
 		if len(res.Errors) > 0 {
 			t.Fatalf("GraphQL %s: %v", query, res.Errors)
 		}
+		coretest.AssertNoIdentityLeak(t, "GraphQL "+query, res.Data, adminSub, adminKeyID, devSub, adminOwnID, devOwnID)
 		return res.Data.(map[string]any)
 	}
 	mcpAs := func(ctx context.Context, tool string, args map[string]any) map[string]any {
@@ -147,6 +149,7 @@ func TestAgentSkillAttributionAndPublicUserIDsAcrossSurfaces(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("MCP %s error: %s", tool, res.Content[0].(*mcp.TextContent).Text)
 		}
+		coretest.AssertNoIdentityLeak(t, "MCP "+tool, res.StructuredContent, adminSub, adminKeyID, devSub, adminOwnID, devOwnID)
 		return res.StructuredContent.(map[string]any)
 	}
 

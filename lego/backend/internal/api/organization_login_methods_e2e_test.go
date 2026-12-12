@@ -342,7 +342,7 @@ func TestRendersOrganizationLoginOperationsE2E(t *testing.T) {
 		fmt.Sprint(params["allowedLoginMethods"]) != "[pwd]" {
 		t.Fatalf("carol on REST = %d %v, want 403 %s naming the org and [pwd]", status, body, core.CodeWorkspaceLoginMethodRequired)
 	}
-	e.refused(carolGoogle, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { subject } }`, orgID), core.CodeWorkspaceLoginMethodRequired)
+	e.refused(carolGoogle, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { userId } }`, orgID), core.CodeWorkspaceLoginMethodRequired)
 	if o := e.ok(carolGoogle, `{ organizations { allowedLoginMethods } }`)["organizations"].([]any); fmt.Sprint(o) != "[map[allowedLoginMethods:[pwd]]]" {
 		t.Fatalf("carol's exempt org list = %v", o)
 	}

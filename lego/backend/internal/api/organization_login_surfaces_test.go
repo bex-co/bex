@@ -122,7 +122,7 @@ func TestAnOrganizationsTwoFactorRequirementRefusesOnEverySurfaceNamingTheOrg(t 
 			t.Fatalf("the org audit log = %d %v", status, body)
 		}
 		wantOrgRefusal(t, "the org audit log", twoFactorCode, code, params, "")
-		out := graphqlDo(t, srv, member, `{ organizationMembers(organizationId: "`+orgLoginOrg+`") { subject } }`)
+		out := graphqlDo(t, srv, member, `{ organizationMembers(organizationId: "`+orgLoginOrg+`") { userId } }`)
 		if got := graphqlCode(out); got != twoFactorCode {
 			t.Fatalf("GraphQL organizationMembers = %v, want %s", out, twoFactorCode)
 		}

@@ -11,9 +11,10 @@ export interface SelfSubjects {
 }
 
 /**
- * Who the caller is in the selected workspace: the subject and user id of
- * their own roster row, which a resource's `createdBy` (an identity subject)
- * is matched against to tell the caller's own automations and API keys (a `usr-` id since w9/m1017).
+ * Who the caller is in the selected workspace: the user id of their own
+ * roster row, which a resource's `createdBy` (a `usr-` id on every surface,
+ * w9/m1015-m1019) is matched against to tell the caller's own automations and
+ * API keys.
  */
 export function useSelfSubjects(enabled = true): SelfSubjects {
   const { currentWorkspaceId } = useWorkspace();
@@ -26,9 +27,7 @@ export function useSelfSubjects(enabled = true): SelfSubjects {
   return useMemo(() => {
     const self = (data?.workspaceMembers ?? []).find((m) => m?.isSelf);
     return {
-      subjects: new Set(
-        [self?.subject, self?.userId].filter((v): v is string => !!v),
-      ),
+      subjects: new Set(self?.userId ? [self.userId] : []),
       resolving: loading && data == null,
     };
   }, [data, loading]);

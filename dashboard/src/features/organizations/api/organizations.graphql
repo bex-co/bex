@@ -282,7 +282,7 @@ mutation revokeOrganizationAPIToken(
 }
 
 # An org member's login methods and 2FA (w1/m657), Render's View details;
-# Org Owners only. userId is the member's usr- id, or their subject.
+# Org Owners only. userId is the member's usr- id.
 query orgUserAuthStatus($userId: String!, $organizationId: String!) {
   orgUserAuthStatus(userID: $userId, orgID: $organizationId) {
     loginMethodStatuses {

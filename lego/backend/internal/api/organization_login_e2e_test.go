@@ -105,7 +105,7 @@ func TestOrganizationLoginRequirementsE2E(t *testing.T) {
 		e.mcpRefused(bob, "list_services", map[string]any{"workspaceId": ws}, twoFactorCode)
 	}
 	// The org's own objects refuse him too; the org list still shows why.
-	e.refused(bob, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { subject } }`, orgID), twoFactorCode)
+	e.refused(bob, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { userId } }`, orgID), twoFactorCode)
 	e.mcpRefused(bob, "list_organization_members", map[string]any{"organizationId": orgID}, twoFactorCode)
 	orgs := e.ok(bob, `{ organizations { id requireTwoFactor } }`)["organizations"].([]any)
 	if len(orgs) != 1 || orgs[0].(map[string]any)["requireTwoFactor"] != true {

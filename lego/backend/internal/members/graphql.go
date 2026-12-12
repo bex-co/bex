@@ -36,7 +36,6 @@ import (
 var memberGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "WorkspaceMember",
 	Fields: graphql.Fields{
-		"subject":          withDeprecation(gqlutil.StrField(func(m MemberView) any { return m.Subject })),
 		"userId":           gqlutil.StrField(func(m MemberView) any { return m.UserID }),
 		"email":            gqlutil.StrField(func(m MemberView) any { return m.Email }),
 		"role":             gqlutil.StrField(func(m MemberView) any { return m.Role }),
@@ -52,42 +51,26 @@ var memberGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// subjectDeprecation is the reason both member types give their subject field.
-const subjectDeprecation = "The raw identity subject stays on the server (ADR020); read and change members by userId. Removed in a later release."
-
-func withDeprecation(f *graphql.Field) *graphql.Field {
-	f.DeprecationReason = subjectDeprecation
-	return f
-}
-
-// memberUserIDArg and memberSubjectArg are the two spellings a member
-// mutation accepts: userId (usr-…) is the one to send; subject (or an own-
-// id) still resolves for callers written before w9/m1016. GraphQL cannot mark
-// an argument deprecated, so its description says so.
-var (
-	memberUserIDArg = &graphql.ArgumentConfig{Type: graphql.String,
-		Description: "The member's user id, usr-…, as userId reads on the members list. Send this."}
-	memberSubjectArg = &graphql.ArgumentConfig{Type: graphql.String,
-		Description: "Deprecated: send userId. The member's raw subject or own- id, still resolved."}
-)
+// memberUserIDArg is the person a member mutation names: the usr-… id the
+// members list reads as userId. The raw subject and own- id spellings that
+// w9/m1016 kept as a deprecated `subject` argument are gone (w9/m1019); a
+// userId carrying either still resolves (store.PersonSubject).
+var memberUserIDArg = &graphql.ArgumentConfig{Type: graphql.String,
+	Description: "The member's user id, usr-…, as userId reads on the members list."}
 
 // memberArg reads the member out of a mutation's GraphQL arguments.
 func memberArg(args map[string]any) (string, error) {
 	userID, _ := args["userId"].(string)
-	subject, _ := args["subject"].(string)
-	return pickMember(userID, subject)
+	return pickMember(userID)
 }
 
-// pickMember is the member a mutation names on any surface: userId, else the
-// legacy subject. Neither is a bad request.
-func pickMember(userID, subject string) (string, error) {
-	switch {
-	case userID != "":
-		return userID, nil
-	case subject != "":
-		return subject, nil
+// pickMember is the member a mutation names on any surface: its userId. An
+// empty one is a bad request.
+func pickMember(userID string) (string, error) {
+	if userID == "" {
+		return "", fmt.Errorf("%w: userId: required", core.ErrBadRequest)
 	}
-	return "", fmt.Errorf("%w: userId: required", core.ErrBadRequest)
+	return userID, nil
 }
 
 // seatUsageGQLType mirrors Render's owner.usage.users {used, limit}
@@ -273,7 +256,6 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"workspaceId": gqlutil.ReqArg(graphql.String),
 				"userId":      memberUserIDArg,
-				"subject":     memberSubjectArg,
 				"role":        gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
@@ -291,7 +273,6 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"workspaceId": gqlutil.ReqArg(graphql.String),
 				"userId":      memberUserIDArg,
-				"subject":     memberSubjectArg,
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				member, err := memberArg(p.Args)

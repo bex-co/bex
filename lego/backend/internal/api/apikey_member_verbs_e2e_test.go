@@ -240,15 +240,15 @@ func TestAPIKeyManagesMembersAsItsCreatorE2E(t *testing.T) {
 			return restCode(rest(id, http.MethodDelete, "/v1/workspaces/"+ws.ID+"/members/"+subject, ""))
 		}},
 		{"GraphQL", func(id core.Identity, subject, role string) string {
-			return gqlCode(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, subject: %q, role: %q) { subject role } }`, ws.ID, subject, role)))
+			return gqlCode(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, userId: %q, role: %q) { userId role } }`, ws.ID, subject, role)))
 		}, func(id core.Identity, subject string) string {
-			return gqlCode(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { removeWorkspaceMember(workspaceId: %q, subject: %q) }`, ws.ID, subject)))
+			return gqlCode(graphqlDo(t, srv, id, fmt.Sprintf(`mutation { removeWorkspaceMember(workspaceId: %q, userId: %q) }`, ws.ID, subject)))
 		}},
 		{"MCP", func(id core.Identity, subject, role string) string {
-			res := mcpCall(t, srv, id, "change_workspace_member_role", map[string]any{"subject": subject, "role": role})
+			res := mcpCall(t, srv, id, "change_workspace_member_role", map[string]any{"userId": subject, "role": role})
 			return mcpCode(mcpText(res), res.IsError)
 		}, func(id core.Identity, subject string) string {
-			res := mcpCall(t, srv, id, "remove_workspace_member", map[string]any{"subject": subject})
+			res := mcpCall(t, srv, id, "remove_workspace_member", map[string]any{"userId": subject})
 			return mcpCode(mcpText(res), res.IsError)
 		}},
 	}

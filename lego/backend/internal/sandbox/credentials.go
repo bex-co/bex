@@ -24,8 +24,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -186,89 +184,25 @@ func (s *Service) credentialActorSubject(ctx context.Context) (string, error) {
 	return id.Subject, nil
 }
 
-func isInternalUUID(s string) bool {
-	return len(s) == 36 && uuid.Validate(s) == nil
-}
-
 func (s *Service) credentialVersionViews(ctx context.Context, versions []store.SandboxCredentialVersion) ([]GroupCredentialVersion, error) {
 	subjects := make([]string, 0, len(versions))
 	for _, v := range versions {
-		if v.UpdatedBy != "" {
-			subjects = append(subjects, v.UpdatedBy)
-		}
+		subjects = append(subjects, v.UpdatedBy)
 	}
-	slices.Sort(subjects)
-	subjects = slices.Compact(subjects)
-
-	users, err := core.PublicUserIDs(ctx, s.UserIDs, subjects)
+	// Legacy rows written before API-key attribution may store a bex API key's
+	// Hydra client UUID in updated_by: ActorIDs reads a live key as its creator
+	// and never lets an unattributed or revoked key's UUID out.
+	actors, err := core.ActorIDs(ctx, s.keyCreators(), s.UserIDs, subjects)
 	if err != nil {
 		return nil, err
 	}
-
-	// Legacy rows written before API-key attribution may store a bex API key's
-	// Hydra client UUID in updated_by. Resolve subjects missing from owner_ids
-	// through KeyCreators so live legacy keys project to their human creator's
-	// usr-… ID and unattributed/revoked key UUIDs never leak on the wire.
-	var keyCreators map[string]string
-	var unattributedKeys map[string]bool
-	var creatorUsers map[string]string
-	if s.Base != nil && s.KeyCreators != nil {
-		var creatorSubjects []string
-		for _, subj := range subjects {
-			if users[subj] != "" {
-				continue
-			}
-			creator, isKey, keyErr := s.KeyCreators.APIKeyCreator(ctx, subj)
-			if keyErr != nil {
-				log.Printf("sandbox credentials: legacy key creator lookup unavailable: %v", keyErr)
-				continue
-			}
-			if !isKey {
-				continue
-			}
-			if creator != "" {
-				if keyCreators == nil {
-					keyCreators = make(map[string]string)
-				}
-				keyCreators[subj] = creator
-				creatorSubjects = append(creatorSubjects, creator)
-			} else {
-				if unattributedKeys == nil {
-					unattributedKeys = make(map[string]bool)
-				}
-				unattributedKeys[subj] = true
-			}
-		}
-		if len(creatorSubjects) > 0 {
-			slices.Sort(creatorSubjects)
-			creatorUsers, err = core.PublicUserIDs(ctx, s.UserIDs, slices.Compact(creatorSubjects))
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-
 	out := make([]GroupCredentialVersion, len(versions))
 	for i, v := range versions {
 		updatedBy := v.UpdatedBy
-		switch {
-		case users[v.UpdatedBy] != "":
-			updatedBy = users[v.UpdatedBy]
-		case keyCreators[v.UpdatedBy] != "":
-			creator := keyCreators[v.UpdatedBy]
-			if pub := creatorUsers[creator]; pub != "" {
-				updatedBy = pub
-			} else if s.UserIDs == nil {
-				updatedBy = creator
-			} else if isInternalUUID(creator) {
+		if v.UpdatedBy != "" {
+			if updatedBy = actors[v.UpdatedBy]; updatedBy == "" {
 				updatedBy = "unknown"
-			} else {
-				updatedBy = creator
 			}
-		case unattributedKeys[v.UpdatedBy]:
-			updatedBy = "unknown"
-		case s.UserIDs != nil && isInternalUUID(v.UpdatedBy):
-			updatedBy = "unknown"
 		}
 		out[i] = GroupCredentialVersion{
 			ID:                    v.ID,

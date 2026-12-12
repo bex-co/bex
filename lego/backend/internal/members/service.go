@@ -408,21 +408,9 @@ type CapabilityGrant struct {
 // member lookup answer for it exactly as for any other unknown member, and
 // the reply says nothing about which ids exist.
 func (s *Service) resolveMember(ctx context.Context, member string) (string, error) {
-	if !strings.HasPrefix(member, ids.UserPublicPrefix+"-") && !strings.HasPrefix(member, "own-") {
-		return member, nil
-	}
-	owners, ok := s.Store.(ownerSubjects)
-	if !ok {
-		return member, nil
-	}
-	subject, err := owners.SubjectForOwnerID(ctx, ids.UserStorageID(member))
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return member, nil
-	case err != nil:
-		return "", err
-	}
-	return subject, nil
+	owners, _ := s.Store.(store.OwnerSubjects)
+	subject, _, err := store.PersonSubject(ctx, owners, member)
+	return subject, err
 }
 
 func memberView(m store.TenantMember) MemberView {

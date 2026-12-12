@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/workspaces"
 )
@@ -103,9 +104,13 @@ func TestOrgUserAuthStatusE2E(t *testing.T) {
 	}
 	// By the userId the members list shows, Render's user.id.
 	var bobUserID string
-	for _, m := range e.ok(alice, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { subject userId } }`, orgID))["organizationMembers"].([]any) {
-		if m.(map[string]any)["subject"] == bob.Subject {
-			bobUserID, _ = m.(map[string]any)["userId"].(string)
+	owned, err := e.st.OwnerIDsForSubjects(ctx, []string{bob.Subject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range e.ok(alice, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { userId } }`, orgID))["organizationMembers"].([]any) {
+		if id, _ := m.(map[string]any)["userId"].(string); id == ids.UserPublicID(owned[bob.Subject]) {
+			bobUserID = id
 		}
 	}
 	if !strings.HasPrefix(bobUserID, "usr-") {

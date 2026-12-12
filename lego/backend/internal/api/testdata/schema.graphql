@@ -2344,8 +2344,8 @@ type Mutation {
   cancelDeploy(deployId: String!, serviceId: String!): Deploy
   cancelJob(jobId: String!, serviceId: String!): Job
   cancelWorkspaceCreation(attemptId: String!): Boolean
-  changeOrganizationMemberRole(organizationId: String!, role: String!, subject: String, userId: String): OrganizationMember
-  changeWorkspaceMemberRole(role: String!, subject: String, userId: String, workspaceId: String!): WorkspaceMember
+  changeOrganizationMemberRole(organizationId: String!, role: String!, userId: String): OrganizationMember
+  changeWorkspaceMemberRole(role: String!, userId: String, workspaceId: String!): WorkspaceMember
   changeWorkspacePlan(id: String!, plan: String!): Workspace
   claimGit(chooser: Boolean, installationId: Float, ownerId: String): GitClaim
   cloneEnvGroup(environmentId: String, id: String!, name: String!, ownerId: String): EnvGroup
@@ -2454,8 +2454,8 @@ type Mutation {
   regenerateDeployHook(serviceId: String!): DeployHook
   registerNotificationDeviceSubscription(deviceId: String!, ownerId: String, platform: String!, provider: String!, sessionId: String!, token: String!): NotificationDeviceSubscription
   registerNotificationWebPushSubscription(auth: String!, browserId: String!, endpoint: String!, p256dh: String!): NotificationWebPushSubscription
-  removeOrganizationMember(organizationId: String!, subject: String, userId: String): Boolean
-  removeWorkspaceMember(subject: String, userId: String, workspaceId: String!): String
+  removeOrganizationMember(organizationId: String!, userId: String): Boolean
+  removeWorkspaceMember(userId: String, workspaceId: String!): String
   renameDatabase(confirm: String, dryRun: Boolean, id: String!, name: String!): Database
   renameEnvGroup(confirm: String, id: String!, name: String!): EnvGroup
   renameEnvironment(confirm: String, id: String!, name: String!): Environment
@@ -2718,7 +2718,6 @@ type OrganizationMember {
   email: String
   isSelf: Boolean!
   role: String!
-  subject: String!
   userId: String!
   workspaceRoles: [OrganizationMemberWorkspace!]!
   workspaces: [String!]!
@@ -4168,7 +4167,6 @@ type WorkspaceMember {
   isSelf: Boolean!
   mfaEnabled: Boolean
   role: String
-  subject: String
   userId: String
 }
 

@@ -286,12 +286,12 @@ func TestOrganizationsE2E(t *testing.T) {
 	}
 	// The changed member reads back with their email and user id, as the
 	// members list names them (w7/087), on GraphQL and MCP.
-	changed := e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, subject: %q, role: "GUEST") { role email userId } }`, orgID, carol.Subject))["changeOrganizationMemberRole"].(map[string]any)
+	changed := e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "GUEST") { role email userId } }`, orgID, carol.Subject))["changeOrganizationMemberRole"].(map[string]any)
 	if changed["role"] != "GUEST" || changed["email"] != carol.Subject+"@example.com" || !strings.HasPrefix(fmt.Sprint(changed["userId"]), "usr-") {
 		t.Fatalf("changeOrganizationMemberRole = %v, want carol's email and user id", changed)
 	}
 	var mcpChanged members.OrganizationMemberView
-	raw, _ = json.Marshal(mcpCall(t, e.srv, alice, "change_organization_member_role", map[string]any{"organizationId": orgID, "subject": carol.Subject, "role": "GUEST"}).StructuredContent)
+	raw, _ = json.Marshal(mcpCall(t, e.srv, alice, "change_organization_member_role", map[string]any{"organizationId": orgID, "userId": carol.Subject, "role": "GUEST"}).StructuredContent)
 	if err := json.Unmarshal(raw, &mcpChanged); err != nil || mcpChanged.Email != changed["email"] || mcpChanged.UserID != changed["userId"] {
 		t.Fatalf("MCP change_organization_member_role = %+v %v, want %v", mcpChanged, err, changed)
 	}
@@ -299,23 +299,23 @@ func TestOrganizationsE2E(t *testing.T) {
 	if ws := guestView["workspaces"].([]any); guestView["viewerRole"] != "GUEST" || len(ws) != 1 || ws[0].(map[string]any)["id"] != pubID {
 		t.Fatalf("carol's view as a Guest = %v", guestView)
 	}
-	if out := e.gql(carol, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { subject } }`, orgID)); out["errors"] == nil {
+	if out := e.gql(carol, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { userId } }`, orgID)); out["errors"] == nil {
 		t.Fatalf("a Guest listed the org's members: %v", out)
 	}
 	e.refused(alice, fmt.Sprintf(`mutation { inviteWorkspaceMember(workspaceId: %q, email: %q, role: "DEVELOPER") { id } }`, priv.ID, carol.Subject+"@example.com"), core.CodeOrganizationGuestSingleWorkspace)
 	// Members and Owners see the members, with each one's workspaces.
-	listed := e.ok(bob, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { subject role workspaces } }`, orgID))["organizationMembers"].([]any)
+	listed := e.ok(bob, fmt.Sprintf(`{ organizationMembers(organizationId: %q) { userId role workspaces } }`, orgID))["organizationMembers"].([]any)
 	if len(listed) != 4 {
 		t.Fatalf("org members = %v", listed)
 	}
 
 	// Two Billing people per org: bob in acme and a pending invite to the
 	// Public workspace; a third is refused on GraphQL, REST and MCP alike.
-	e.ok(alice, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, subject: %q, role: "BILLING") { role } }`, acme.ID, bob.Subject))
+	e.ok(alice, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, userId: %q, role: "BILLING") { role } }`, acme.ID, bob.Subject))
 	e.ok(alice, fmt.Sprintf(`mutation { inviteWorkspaceMember(workspaceId: %q, email: "billing2-%s@example.com", role: "BILLING") { id } }`, pubID, e.stamp))
 	e.refused(alice, fmt.Sprintf(`mutation { inviteWorkspaceMember(workspaceId: %q, email: "billing3-%s@example.com", role: "BILLING") { id } }`, priv.ID, e.stamp), core.CodeOrganizationBillingLimit)
-	e.refused(alice, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, subject: %q, role: "BILLING") { role } }`, pubID, carol.Subject), core.CodeOrganizationBillingLimit)
-	e.mcpRefused(alice, "change_workspace_member_role", map[string]any{"workspaceId": pubID, "subject": carol.Subject, "role": "BILLING"}, core.CodeOrganizationBillingLimit)
+	e.refused(alice, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, userId: %q, role: "BILLING") { role } }`, pubID, carol.Subject), core.CodeOrganizationBillingLimit)
+	e.mcpRefused(alice, "change_workspace_member_role", map[string]any{"workspaceId": pubID, "userId": carol.Subject, "role": "BILLING"}, core.CodeOrganizationBillingLimit)
 	ownIDs, err := e.st.OwnerIDsForSubjects(ctx, []string{carol.Subject})
 	if err != nil {
 		t.Fatal(err)
@@ -425,7 +425,7 @@ func TestOrganizationsE2E(t *testing.T) {
 		ws, _ := e.st.GetTenant(ctx, w)
 		e.ok(alice, fmt.Sprintf(`mutation { deleteWorkspace(id: %q, confirmation: %q) }`, w, workspaces.DeleteConfirmation(ws.Label())))
 	}
-	e.ok(alice, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, subject: %q, role: "DEVELOPER") { role } }`, acme.ID, bob.Subject))
+	e.ok(alice, fmt.Sprintf(`mutation { changeWorkspaceMemberRole(workspaceId: %q, userId: %q, role: "DEVELOPER") { role } }`, acme.ID, bob.Subject))
 	done := e.ok(alice, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "pro") { plan organization { id } primary privacy } }`, acme.ID))["changeWorkspacePlan"].(map[string]any)
 	if done["plan"] != "pro" || done["organization"] != nil || done["primary"] != false {
 		t.Fatalf("after the downgrade = %v", done)

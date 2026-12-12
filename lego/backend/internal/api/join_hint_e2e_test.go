@@ -90,7 +90,7 @@ func TestJoinHintGraphQLAndRESTE2E(t *testing.T) {
 	orgID := orgs[0].(map[string]any)["id"].(string)
 
 	// Demote guest to org GUEST (belongs only to acme).
-	e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, subject: %q, role: "GUEST") { role } }`, orgID, guest.Subject))
+	e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "GUEST") { role } }`, orgID, guest.Subject))
 
 	// alice creates one public and one invite-only org workspace (bob is in neither).
 	pubID := e.ok(alice, fmt.Sprintf(`mutation { createOrganizationWorkspace(organizationId: %q, name: "pub-%s", privacy: "public") { id } }`, orgID, e.stamp))["createOrganizationWorkspace"].(map[string]any)["id"].(string)

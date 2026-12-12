@@ -456,7 +456,7 @@ func TestMintClassDeployHookAndInviteRefuseScopedKeysWithKeyNoGrant(t *testing.T
 			grantEntry string
 			wantAction core.KeyAction
 		}{
-			{"change_workspace_member_role", map[string]any{"subject": "user-2", "role": "viewer"}, "workspaces:read_write", core.KeyWorkspaceMembersManage},
+			{"change_workspace_member_role", map[string]any{"userId": "user-2", "role": "viewer"}, "workspaces:read_write", core.KeyWorkspaceMembersManage},
 			{"create_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "alice"}, "postgres_credentials:read_write", core.KeyPostgresCredentialsManage},
 			{"create_webhook_endpoint", map[string]any{"name": "h", "url": "https://example.com/hook", "eventTypes": []string{"deploy_ended"}}, "workspaces:read_write", core.KeyWorkspaceWebhooksManage},
 		}

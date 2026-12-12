@@ -39,14 +39,12 @@ type inviteMemberArgs struct {
 }
 
 type changeRoleArgs struct {
-	UserID  string `json:"userId,omitempty" jsonschema:"the member's user id, usr-…, as list_workspace_members returns it"`
-	Subject string `json:"subject,omitempty" jsonschema:"deprecated, send userId: the raw subject or own- id, still resolved"`
-	Role    string `json:"role" jsonschema:"the new role: VIEWER, CONTRIBUTOR, DEVELOPER, ADMIN, or BILLING"`
+	UserID string `json:"userId,omitempty" jsonschema:"the member's user id, usr-…, as list_workspace_members returns it"`
+	Role   string `json:"role" jsonschema:"the new role: VIEWER, CONTRIBUTOR, DEVELOPER, ADMIN, or BILLING"`
 }
 
 type removeMemberArgs struct {
-	UserID  string `json:"userId,omitempty" jsonschema:"the member's user id, usr-…, as list_workspace_members returns it"`
-	Subject string `json:"subject,omitempty" jsonschema:"deprecated, send userId: the raw subject or own- id, still resolved"`
+	UserID string `json:"userId,omitempty" jsonschema:"the member's user id, usr-…, as list_workspace_members returns it"`
 }
 
 type listInvitesResult struct {
@@ -104,7 +102,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Change workspace member role",
 		Description: "Change a member's role in a workspace. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in changeRoleArgs) (*mcp.CallToolResult, MemberView, error) {
-		member, err := pickMember(in.UserID, in.Subject)
+		member, err := pickMember(in.UserID)
 		if err != nil {
 			return nil, MemberView{}, err
 		}
@@ -117,7 +115,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Remove workspace member",
 		Description: "Remove a member from a workspace; their access is revoked. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in removeMemberArgs) (*mcp.CallToolResult, okResult, error) {
-		member, err := pickMember(in.UserID, in.Subject)
+		member, err := pickMember(in.UserID)
 		if err != nil {
 			return nil, okResult{}, err
 		}

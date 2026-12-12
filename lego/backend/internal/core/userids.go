@@ -19,7 +19,11 @@ package core
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
+	"strings"
+
+	"github.com/google/uuid"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
@@ -136,4 +140,71 @@ func ResolveUserRefs(ctx context.Context, emails EmailLookup, userIDs UserIDLook
 		}
 	}
 	return public
+}
+
+// IsInternalUUID reports whether s is a canonical UUID: the shape of a Kratos
+// identity subject and a Hydra client id, which never leave the server.
+func IsInternalUUID(s string) bool {
+	return len(s) == 36 && uuid.Validate(s) == nil
+}
+
+// ActorIDs maps each stored actor subject (an agent skill's updatedBy, a
+// sandbox credential version's updatedBy) to what a read shows for it, in one
+// read of each lookup:
+//
+//   - a person, or a live API key's creator who is one, reads as the person's
+//     usr- id (PersonUserIDs);
+//   - a key with no recorded creator, a revoked one and any other internal UUID
+//     read empty once userIDs is wired, so no read carries a client or Kratos
+//     UUID;
+//   - anything else (a deleted person's "deleted:own-…" marker, a name such as
+//     "system") stays as stored, and so does everything when userIDs is nil
+//     (unit tests with no user-id table), except that a key reads as its
+//     creator.
+//
+// Every non-empty subject has an entry. A lookup that cannot answer fails the
+// call.
+func ActorIDs(ctx context.Context, keys KeyCreatorResolver, userIDs UserIDLookup, subjects []string) (map[string]string, error) {
+	asked := make([]string, 0, len(subjects))
+	for _, subject := range subjects {
+		if subject != "" {
+			asked = append(asked, subject)
+		}
+	}
+	slices.Sort(asked)
+	asked = slices.Compact(asked)
+	if len(asked) == 0 {
+		return nil, nil
+	}
+	users, err := PublicUserIDs(ctx, userIDs, asked)
+	if err != nil {
+		return nil, err
+	}
+	// A key's client id and a deleted person's marker never have a user id and
+	// a person already has one, so only the rest is asked of the key registry.
+	var unnamed []string
+	for _, subject := range asked {
+		if users[subject] == "" && !strings.HasPrefix(subject, "deleted:") {
+			unnamed = append(unnamed, subject)
+		}
+	}
+	creators := KeyCreatorSubjects(ctx, keys, unnamed)
+	creatorUsers, err := PublicUserIDs(ctx, userIDs, slices.Compact(slices.Sorted(maps.Values(creators))))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(asked))
+	for _, subject := range asked {
+		shown := cmp.Or(creators[subject], subject)
+		switch {
+		case users[subject] != "":
+			shown = users[subject]
+		case creatorUsers[creators[subject]] != "":
+			shown = creatorUsers[creators[subject]]
+		case userIDs != nil && IsInternalUUID(shown):
+			shown = ""
+		}
+		out[subject] = shown
+	}
+	return out, nil
 }

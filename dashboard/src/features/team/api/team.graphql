@@ -11,10 +11,6 @@
 # members plus outstanding invites; limit 0 means unlimited.
 query WorkspaceMembers($workspaceId: String!) {
   workspaceMembers(workspaceId: $workspaceId) {
-    # Read only by the person-label hooks, which still match stored raw
-    # createdBy subjects; the Team page keys on userId. Removed with the field
-    # in w9/m1019.
-    subject
     userId
     email
     role

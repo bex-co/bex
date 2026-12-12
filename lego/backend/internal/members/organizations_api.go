@@ -34,7 +34,6 @@ import (
 var organizationMemberGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "OrganizationMember",
 	Fields: graphql.Fields{
-		"subject":    withDeprecation(gqlutil.ReqStrField(func(m OrganizationMemberView) any { return m.Subject })),
 		"userId":     gqlutil.ReqStrField(func(m OrganizationMemberView) any { return m.UserID }),
 		"email":      gqlutil.StrField(func(m OrganizationMemberView) any { return m.Email }),
 		"role":       gqlutil.ReqStrField(func(m OrganizationMemberView) any { return m.Role }),
@@ -135,7 +134,7 @@ func (s *Service) organizationGraphQLQuery() graphql.Fields {
 		// methods and second factor, for the org's Owners.
 		"orgUserAuthStatus": &graphql.Field{
 			Type:        graphql.NewNonNull(orgUserAuthStatusGQLType),
-			Description: "An organization member's login methods (pwd, google, github), whether they have signed in with each, and whether they have two-factor authentication (Org Owners). userID is the member's userId, usr-…, or their subject.",
+			Description: "An organization member's login methods (pwd, google, github), whether they have signed in with each, and whether they have two-factor authentication (Org Owners). userID is the member's userId, usr-….",
 			Args: graphql.FieldConfigArgument{
 				"userID": gqlutil.ReqArg(graphql.String),
 				"orgID":  gqlutil.ReqArg(graphql.String),
@@ -195,7 +194,6 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"organizationId": gqlutil.ReqArg(graphql.String),
 				"userId":         memberUserIDArg,
-				"subject":        memberSubjectArg,
 				"role":           gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
@@ -211,7 +209,6 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"organizationId": gqlutil.ReqArg(graphql.String),
 				"userId":         memberUserIDArg,
-				"subject":        memberSubjectArg,
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				member, err := memberArg(p.Args)
@@ -264,14 +261,12 @@ type orgInviteRefArgs struct {
 type orgRoleArgs struct {
 	OrganizationID string `json:"organizationId" jsonschema:"the organization id, org-…"`
 	UserID         string `json:"userId,omitempty" jsonschema:"the person's user id, usr-…, as list_organization_members returns it"`
-	Subject        string `json:"subject,omitempty" jsonschema:"deprecated, send userId: the raw subject or own- id, still resolved"`
 	Role           string `json:"role" jsonschema:"the org role: OWNER, MEMBER or GUEST"`
 }
 
 type orgMemberArgs struct {
 	OrganizationID string `json:"organizationId" jsonschema:"the organization id, org-…"`
 	UserID         string `json:"userId,omitempty" jsonschema:"the person's user id, usr-…, as list_organization_members returns it"`
-	Subject        string `json:"subject,omitempty" jsonschema:"deprecated, send userId: the raw subject or own- id, still resolved"`
 }
 
 type joinArgs struct {
@@ -333,7 +328,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 		Title:       "Change organization member role",
 		Description: "Change a person's org role to OWNER, MEMBER or GUEST (Owner only). The last Owner cannot be demoted, and a Guest belongs to at most one org workspace. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgRoleArgs) (*mcp.CallToolResult, OrganizationMemberView, error) {
-		member, err := pickMember(in.UserID, in.Subject)
+		member, err := pickMember(in.UserID)
 		if err != nil {
 			return nil, OrganizationMemberView{}, err
 		}
@@ -345,7 +340,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 		Title:       "Remove organization member",
 		Description: "Remove a person from an organization and from every one of its workspaces (Owner only). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgMemberArgs) (*mcp.CallToolResult, okResult, error) {
-		member, err := pickMember(in.UserID, in.Subject)
+		member, err := pickMember(in.UserID)
 		if err != nil {
 			return nil, okResult{}, err
 		}

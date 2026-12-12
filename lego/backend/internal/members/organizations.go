@@ -898,20 +898,13 @@ func (s *Service) OrgUserAuthStatus(ctx context.Context, userID, orgID string) (
 // usr- id, to the subject of a person orgID holds; anyone else, and an id
 // this store cannot resolve, is ErrForbidden.
 func (s *Service) organizationMemberSubject(ctx context.Context, orgs OrganizationStore, orgID, userID string) (string, error) {
-	subject := userID
-	if strings.HasPrefix(userID, ids.UserPublicPrefix+"-") {
-		owners, ok := s.Store.(ownerSubjects)
-		if !ok {
-			return "", core.ErrForbidden
-		}
-		resolved, err := owners.SubjectForOwnerID(ctx, ids.UserStorageID(userID))
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			return "", core.ErrForbidden
-		case err != nil:
-			return "", err
-		}
-		subject = resolved
+	owners, _ := s.Store.(store.OwnerSubjects)
+	subject, known, err := store.PersonSubject(ctx, owners, userID)
+	switch {
+	case err != nil:
+		return "", err
+	case !known:
+		return "", core.ErrForbidden
 	}
 	if _, err := orgs.GetOrganizationMember(ctx, orgID, subject); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -920,10 +913,4 @@ func (s *Service) organizationMemberSubject(ctx context.Context, orgs Organizati
 		return "", err
 	}
 	return subject, nil
-}
-
-// ownerSubjects resolves an own- id to its subject; *store.PGStore
-// implements it.
-type ownerSubjects interface {
-	SubjectForOwnerID(ctx context.Context, ownID string) (string, error)
 }
