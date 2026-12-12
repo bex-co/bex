@@ -140,3 +140,12 @@ func TestMemberReadsCarryNoSubject(t *testing.T) {
 		t.Fatalf("body leaks a raw subject: %s", raw)
 	}
 }
+
+func TestMemberMutationNeedsAUserID(t *testing.T) {
+	if _, err := memberArg(map[string]any{"workspaceId": "tea-1"}); err == nil {
+		t.Fatal("memberArg with neither userId nor subject = nil error, want a bad request")
+	}
+	if got, err := memberArg(map[string]any{"userId": "usr-a", "subject": "kratos-a"}); err != nil || got != "usr-a" {
+		t.Fatalf("memberArg = %q, %v; userId wins over the deprecated subject", got, err)
+	}
+}

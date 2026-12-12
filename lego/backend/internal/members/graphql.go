@@ -17,6 +17,7 @@ limitations under the License.
 package members
 
 import (
+	"fmt"
 	"maps"
 
 	"github.com/graphql-go/graphql"
@@ -86,7 +87,7 @@ func pickMember(userID, subject string) (string, error) {
 	case subject != "":
 		return subject, nil
 	}
-	return "", core.ErrBadRequest
+	return "", fmt.Errorf("%w: userId: required", core.ErrBadRequest)
 }
 
 // seatUsageGQLType mirrors Render's owner.usage.users {used, limit}
