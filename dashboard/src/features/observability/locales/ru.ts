@@ -169,7 +169,8 @@ const ruObservability: Record<string, TranslationEntry> = {
     description: "Edit Log Stream dialog title",
   },
   "observability.dialogDescription": {
-    message: "Логи отправляются как syslog RFC 5424 по TCP с шифрованием TLS.",
+    message:
+      "Конечные точки syslog (HOST:PORT) получают строки RFC 5424 по TCP с шифрованием TLS. Конечные точки HTTPS Datadog и Loggly получают JSON по HTTPS.",
     description: "Add Log Stream dialog description",
   },
   "observability.fieldEndpoint": {

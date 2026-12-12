@@ -169,7 +169,8 @@ const enObservability: Record<string, TranslationEntry> = {
     description: "Edit Log Stream dialog title",
   },
   "observability.dialogDescription": {
-    message: "Logs are sent as RFC 5424 syslog over TLS-encrypted TCP.",
+    message:
+      "Syslog endpoints (HOST:PORT) receive RFC 5424 lines over TLS-encrypted TCP. Datadog and Loggly HTTPS endpoints receive JSON over HTTPS.",
     description: "Add Log Stream dialog description",
   },
   "observability.fieldEndpoint": {

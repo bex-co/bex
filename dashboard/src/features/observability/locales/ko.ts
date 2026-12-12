@@ -169,7 +169,8 @@ const koObservability: Record<string, TranslationEntry> = {
     description: "Edit Log Stream dialog title",
   },
   "observability.dialogDescription": {
-    message: "로그는 TLS로 암호화된 TCP를 통해 RFC 5424 syslog로 전송됩니다.",
+    message:
+      "syslog 엔드포인트(HOST:PORT)는 TLS로 암호화된 TCP를 통해 RFC 5424 로그를 받습니다. Datadog 및 Loggly HTTPS 엔드포인트는 HTTPS를 통해 JSON을 받습니다.",
     description: "Add Log Stream dialog description",
   },
   "observability.fieldEndpoint": {

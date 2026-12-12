@@ -170,7 +170,7 @@ const jaObservability: Record<string, TranslationEntry> = {
   },
   "observability.dialogDescription": {
     message:
-      "ログは TLS 暗号化された TCP 上で RFC 5424 の syslog として送信されます。",
+      "syslog エンドポイント(HOST:PORT)は TLS 暗号化された TCP 上で RFC 5424 のログを受け取ります。Datadog と Loggly の HTTPS エンドポイントは HTTPS 上で JSON を受け取ります。",
     description: "Add Log Stream dialog description",
   },
   "observability.fieldEndpoint": {

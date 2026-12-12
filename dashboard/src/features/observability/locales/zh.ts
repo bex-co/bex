@@ -165,7 +165,8 @@ const zhObservability: Record<string, TranslationEntry> = {
     description: "Edit Log Stream dialog title",
   },
   "observability.dialogDescription": {
-    message: "日志以 RFC 5424 syslog 格式通过 TLS 加密的 TCP 发送。",
+    message:
+      "syslog 端点(HOST:PORT)通过 TLS 加密的 TCP 接收 RFC 5424 日志。Datadog 和 Loggly 的 HTTPS 端点通过 HTTPS 接收 JSON。",
     description: "Add Log Stream dialog description",
   },
   "observability.fieldEndpoint": {
