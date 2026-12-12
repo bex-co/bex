@@ -129,6 +129,7 @@ func TestLoginRequirementImpactE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bobUserID = ids.UserPublicID(bobUserID)
 
 	// The workspace read: bob with both keys, the unattributed key alone.
 	q := fmt.Sprintf(`{ workspaceLoginRequirementImpact(workspaceId: %q, requirement: TWO_FACTOR) %s }`, acme.ID, impactE2EFields)
@@ -236,7 +237,7 @@ func TestLoginRequirementMemberAvatarsE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = e.st.DeleteAvatar(context.Background(), core.AccountAvatar(bobID)) })
-	want := map[string]string{bobID: "https://api.bex.test/v1/avatars/" + key, carolID: ""}
+	want := map[string]string{ids.UserPublicID(bobID): "https://api.bex.test/v1/avatars/" + key, ids.UserPublicID(carolID): ""}
 
 	avatars := func(list []any) map[string]string {
 		got := map[string]string{}
