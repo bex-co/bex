@@ -618,20 +618,14 @@ func update(t target, force bool) (*upstream.InstallResult, error) {
 	return result, record(state, t, result.Tools, outdated, src)
 }
 
-// remove deletes bex skills from the given tools. A skill leaves state only
-// when it left every tool state records: a --tool removal, or one a tool
-// failed, leaves it installed somewhere that update must still reach.
+// remove deletes bex skills from the given tools. A skill leaves state
+// when its last copy at the selected scope is gone.
 func remove(t target, tools []upstream.Tool, filter []string, all bool) (*upstream.RemoveResult, error) {
 	state, err := loadState()
 	if err != nil {
 		return nil, err
 	}
-	var installed []upstream.InstalledSkill
-	for _, s := range state.Skills {
-		if s.EffectiveScope() == t.scope {
-			installed = append(installed, s)
-		}
-	}
+	installed := state.SkillsInScope(t.scope)
 	var names []string
 	if all {
 		for _, s := range installed {
@@ -651,21 +645,44 @@ func remove(t target, tools []upstream.Tool, filter []string, all bool) (*upstre
 	if err := guardSelection(names); err != nil {
 		return nil, err
 	}
+	root := t.repoRoot
+	if t.scope == upstream.ScopeUser {
+		root, err = os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, tool := range tools {
 		if err := upstream.RemoveSkills(t.dir(tool), names); err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %s", tool.Name, err))
 		}
 	}
-	everywhere := len(result.Errors) == 0
-	for _, name := range state.Tools {
-		everywhere = everywhere && slices.ContainsFunc(tools, func(tool upstream.Tool) bool { return tool.Name == name })
-	}
-	if everywhere {
+	if len(result.Errors) == 0 {
 		state.Skills = slices.DeleteFunc(state.Skills, func(s upstream.InstalledSkill) bool {
-			return s.EffectiveScope() == t.scope && slices.Contains(names, s.EffectiveDirName())
+			name := s.EffectiveDirName()
+			return s.EffectiveScope() == t.scope && slices.Contains(names, name) && !hasCopy(root, state.Tools, name)
 		})
 	}
 	return result, saveState(state)
+}
+
+// state.Tools spans every skill and scope. Check the recorded tools under
+// this scope's root, including project copies of tools no longer detected.
+func hasCopy(root string, tools []string, name string) bool {
+	for _, tool := range tools {
+		config, ok := upstream.GetToolConfig(tool)
+		if !ok {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(root, config.ParentDir, "skills", name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || info.IsDir() { // Preserve inaccessible copies for a later update.
+			return true
+		}
+	}
+	return false
 }
 
 // statePath is in the bex config directory the launcher's bridge exports as

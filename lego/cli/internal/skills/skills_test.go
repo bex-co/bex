@@ -23,6 +23,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -618,6 +619,61 @@ func TestLifecycleLeavesRenderSkillsAlone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".bex", stateFile)); err != nil {
 		t.Fatalf("bex state not in the bex config dir: %v", err)
 	}
+}
+
+// Tools are recorded once across all scopes and skills. Only a copy of
+// the same skill at the same scope should keep a removed entry listed.
+func TestRemoveTracksCopiesByScope(t *testing.T) {
+	home := sandbox(t)
+	t.Chdir(t.TempDir())
+	if err := exec.Command("git", "init", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	do := func(args ...string) {
+		t.Helper()
+		if _, err := run(t, command.JSON, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	check := func(scope string, want ...string) {
+		t.Helper()
+		for _, format := range []command.Output{command.JSON, command.YAML} {
+			out, err := run(t, format, "list", "--scope", scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var listed upstream.ListResult
+			if err := yaml.Unmarshal([]byte(out), &listed); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, skill := range listed.Skills {
+				got = append(got, skill.Name)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s list at %s scope = %v, want %v", format, scope, got, want)
+			}
+		}
+	}
+
+	do("install", "--tool", "claude", "--scope", "user", "--skill", "bex-cli")
+	do("install", "--tool", "codex", "--scope", "project", "--skill", "bex-debug")
+	do("remove", "--tool", "codex", "--scope", "project", "--skill", "bex-debug")
+	check("project")
+	check("user", "bex-cli")
+
+	do("install", "--tool", "codex", "--scope", "project", "--skill", "bex-cli,bex-debug")
+	do("install", "--tool", "claude", "--scope", "project", "--skill", "bex-debug")
+	do("remove", "--tool", "codex", "--scope", "project", "--all")
+	check("project", "bex-debug")
+	do("remove", "--tool", "claude", "--scope", "project", "--skill", "bex-debug")
+	check("project")
+	check("user", "bex-cli")
+	if got := installedSkills(t, home); !slices.Equal(got, []string{"bex-cli", "render-deploy"}) {
+		t.Errorf("after project removals, user skills = %v", got)
+	}
+	do("remove", "--tool", "claude", "--scope", "user", "--all")
+	check("user")
 }
 
 // Upstream's installer deletes every render-* skill for an empty selection;
