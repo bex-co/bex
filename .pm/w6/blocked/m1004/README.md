@@ -1,6 +1,6 @@
 # w6 · m1004 — The workspace's Integrations › Observability page sets log streams and the metrics stream, as Render's dashboard does
 
-**Worker:** worker6 **Goal:** the dashboard has Render's **Integrations › Observability** page at `/observability`. On it a workspace sets its default log stream, overrides a service's stream, and adds a metrics stream destination with each provider's fields, under Render's plan and role rules. Render's docs configure both features only there ([log-streams](https://render.com/docs/log-streams), [metrics-streams](https://render.com/docs/metrics-streams)). **Status:** todo (t001–t004 done; t005 waits for the production pin carrying t004's commit)
+**Worker:** worker6 **Goal:** the dashboard has Render's **Integrations › Observability** page at `/observability`. On it a workspace sets its default log stream, overrides a service's stream, and adds a metrics stream destination with each provider's fields, under Render's plan and role rules. Render's docs configure both features only there ([log-streams](https://render.com/docs/log-streams), [metrics-streams](https://render.com/docs/metrics-streams)). **Status:** blocked (t001–t004 done; t005 waits for the production pin carrying 6caa150e0c, then t006–t009 follow)
 
 ## Tasks (in order)
 
@@ -32,9 +32,9 @@
     - [metrics-streams](https://render.com/docs/metrics-streams): "Under *Metrics Stream*, click *+ Add destination*", the provider's fields, and Admins only.
     - The bundle's operations: `logStreamSettings`, `updateLogStream`, `deleteLogStreamSetting`, `ownerLogStreamEligability`, `otelIntegrationForOwner`, `createOtelIntegration`, `updateOtelIntegration` and `deleteOtelIntegration`.
   - **bex at `2e21afd198`:** `/observability` answers 404 and its rows are non-goals (`docs/render-artifacts/dashboard-routes.md:110,273-274`). The operations above are non-goal rows in `dashboard-operations.md`.
-- **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+- **User decision:** see [m1002](../../blocked/m1002/README.md#source--goal-linkage).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a user follows Render's own setup steps on bex's dashboard, with no API call.
-- **Why now:** Render documents no other way to configure either feature, so without this page the APIs from [m1002](../blocked/m1002/README.md) and [m1003](../blocked/m1003/README.md) are invisible to most users.
+- **Why now:** Render documents no other way to configure either feature, so without this page the APIs from [m1002](../../blocked/m1002/README.md) and [m1003](../../blocked/m1003/README.md) are invisible to most users.
 - **Not built:** the "Include logs from preview instances" toggle. PR previews are a signed-off divergence (`.pm/DO_NOT_DO.md`), and `updateLogStreamPreviewSetting` keeps its non-goal row.
 - **Render parity task included (t006):** the change is the dashboard surface of m1002 and m1003.
