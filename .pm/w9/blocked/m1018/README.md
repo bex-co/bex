@@ -1,20 +1,20 @@
 # w9 · m1018 — Agent sessions, automations, queued messages and data-use acknowledgements name people by `usr-` id, and `createdBy` filters take it
 
-**Worker:** worker9 **Goal:** every person a cloud-agent surface names, on `/mcp`, `/mcp/cloud-agents`, REST, GraphQL and the dashboard, is the `usr-` id the members list gives, and a caller can filter sessions by that id. **Status:** todo
+**Worker:** worker9 **Goal:** every person a cloud-agent surface names, on `/mcp`, `/mcp/cloud-agents`, REST, GraphQL and the dashboard, is the `usr-` id the members list gives, and a caller can filter sessions by that id. **Status:** blocked
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Reads name people: sessions, automations, queued messages and acknowledgements answer `usr-` | 60m | — |
-| [t002](t002.md) | An acknowledgement made with an API key records the key's creator | 30m | — |
-| [t003](t003.md) | `createdBy` filters take a `usr-` id on every surface | 45m | t001 |
-| [t004](t004.md) | Account deletion anonymizes data-use acknowledgements | 30m | t002 |
-| [t005](t005.md) | Dashboard: session and automation creators read `usr-` | 45m | t001, t003 |
+| [t001](done/t001.md) | Reads name people: sessions, automations, queued messages and acknowledgements answer `usr-` — **DONE** | 60m | — |
+| [t002](done/t002.md) | An acknowledgement made with an API key records the key's creator — **DONE** | 30m | — |
+| [t003](done/t003.md) | `createdBy` filters take a `usr-` id on every surface — **DONE** | 45m | t001 |
+| [t004](done/t004.md) | Account deletion anonymizes data-use acknowledgements — **DONE** | 30m | t002 |
+| [t005](done/t005.md) | Dashboard: session and automation creators read `usr-` — **DONE** | 45m | t001, t003 |
 | [t006](t006.md) | Live check on dev-9 | 30m | t004, t005 |
 | [t007](t007.md) | Render parity | 20m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 40m | t007 |
+| [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 40m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 ## Definition of done
@@ -24,6 +24,12 @@
 - Deleting an account anonymizes its rows in `agent_environments.agent_data_use_acks`.
 - The dashboard's session list, session header and automation settings name each creator.
 - `go test ./...` passes in `lego/backend`, and `yarn lint && yarn test` in `dashboard/`.
+
+## Outcome (2026-12-11)
+
+- t001-t005, t008 and t009 shipped in `eb9ed0c91a`: `createdBy` on sessions (REST, GraphQL, MCP, including lists and lineage trees) and automations, `author` on queued messages and `acknowledgedBy` on an environment's data-use rows are projected at the read boundary through `core.PersonUserIDs` (a live API key reads as its creator; a subject that names no one reads empty). A `createdBy` filter resolves a `usr-` id to the stored subject (`SubjectForOwnerID`) before SQL; a raw subject still works and an unknown `usr-` id lists nothing. `UpdateEnvironment` records the key's creator as the acknowledger, and `CleanupAccountSubject` rewrites the deleted person's `agent_data_use_acks` entries to the deletion marker (a real-Postgres test, shown to fail without the statement). The stored subjects still drive the scheduler, spawn and queue dispatch. A Service with no user-id table (unit tests) leaves subjects as stored. ADR020 names the agent fields. The dashboard needed no code change: its creator labels already match a member's `userId`; the fixtures now use `usr-` ids.
+- Deviation: a filter by a person's `usr-` id matches the rows stored as that person's subject, which includes everything a key made since w34-routine/040 stored the creator. A row from before that, which holds a key's own client id, is not matched (the `mine` filter has never matched them either); it still reads as the creator. File a follow-up if production holds such rows.
+- Gates: `bash scripts/ship-gates.sh` (real-dependency backend suite, dashboard lint and tests) and `make lint` passed. `TestComposedMCPQueryKeepsExactNumbers` in `internal/api` fails against a bare local Postgres ("could not connect to the database", a read-only role the local setup lacks) and does not touch this code. Live check (t006) waits for the production pin to carry the code; Render parity (t007) and Closeout (t010) follow it. Absorbed notes w34-routine/144, 108 and 149 close with t010.
 
 ## Source + Goal linkage
 
