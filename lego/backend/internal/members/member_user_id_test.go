@@ -60,6 +60,12 @@ func TestMemberMutationsTakeUsrOwnAndRawSubjectOnREST(t *testing.T) {
 			if strings.Contains(rec.Body.String(), "dev-3") {
 				t.Fatalf("PATCH body carries the raw subject: %s", rec.Body)
 			}
+			var changed struct {
+				UserID string `json:"userId"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &changed); err != nil || changed.UserID != memberSpellings(t, st, "dev-3")["usr"] {
+				t.Fatalf("PATCH answers userId %q (%v), want the member's usr- id: %s", changed.UserID, err, rec.Body)
+			}
 
 			req = httptest.NewRequest(http.MethodDelete, "/v1/workspaces/tea-1/members/"+id, nil)
 			rec = httptest.NewRecorder()

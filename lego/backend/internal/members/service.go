@@ -434,6 +434,28 @@ func memberView(m store.TenantMember) MemberView {
 	}
 }
 
+// mutatedMemberView is the member a role change answers with: the same usr-
+// id, email and two-factor state the members list shows (Render's update
+// answers the member, userId included), so a caller learns who changed
+// without a second read.
+func (s *Service) mutatedMemberView(ctx context.Context, m store.TenantMember) (MemberView, error) {
+	mv := memberView(m)
+	ownIDs, err := s.Store.OwnerIDsForSubjects(ctx, []string{m.Subject})
+	if err != nil {
+		return MemberView{}, err
+	}
+	mv.UserID = ids.UserPublicID(ownIDs[m.Subject])
+	if s.Identities != nil {
+		if attrs, ok := s.Identities.LookupIdentities(ctx, []string{m.Subject})[m.Subject]; ok {
+			mv.Email = attrs.Email
+			mv.MFAEnabled = attrs.MFAEnabled
+		} else {
+			mv.IdentityResolved = false
+		}
+	}
+	return mv, nil
+}
+
 func inviteView(inv store.Invite) InviteView {
 	return InviteView{
 		ID: inv.ID, Email: inv.Email, Role: wireRole(inv.Role),
@@ -1089,7 +1111,7 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 				return MemberView{}, err
 			}
 		}
-		return memberView(m), nil
+		return s.mutatedMemberView(ctx, m)
 	}
 	tenant, err := s.Store.GetTenant(ctx, workspaceID)
 	if err != nil {
@@ -1141,7 +1163,7 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 	}
 	s.RecordMemberRoleChanged(ctx, workspaceID, subject, m.Role, role)
 	m.Role = role
-	return memberView(m), nil
+	return s.mutatedMemberView(ctx, m)
 }
 
 // reconcileQueuedRole applies the exact source-of-truth role, then acknowledges
