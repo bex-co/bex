@@ -548,20 +548,26 @@ func validateRegion(region string) error {
 // unusual subject is represented by a non-reversible digest instead of being
 // rejected or written into metadata in an invalid form.
 func ownerID(ctx context.Context) string {
-	id, ok := core.IdentityFrom(ctx)
-	if !ok || id.Subject == "" {
+	id, _ := core.IdentityFrom(ctx)
+	return ownerLabel(id.Subject)
+}
+
+// ownerLabel is a subject as a sandbox's owner label: the subject when it is a
+// valid label value, else a stable hash of it; "local" for none.
+func ownerLabel(subject string) string {
+	if subject == "" {
 		return "local"
 	}
-	if len(validation.IsValidLabelValue(id.Subject)) == 0 {
-		return id.Subject
+	if len(validation.IsValidLabelValue(subject)) == 0 {
+		return subject
 	}
-	sum := sha256.Sum256([]byte(id.Subject))
+	sum := sha256.Sum256([]byte(subject))
 	return "subject-" + hex.EncodeToString(sum[:20])
 }
 
-func sandboxMetadata(ctx context.Context, workspace, template string, plan Plan, timeout int, policy *NetworkPolicy, weight, memoryMiB int64) map[string]string {
+func (s *Service) sandboxMetadata(ctx context.Context, workspace, template string, plan Plan, timeout int, policy *NetworkPolicy, weight, memoryMiB int64) map[string]string {
 	metadata := map[string]string{
-		metadataOwner:         ownerID(ctx),
+		metadataOwner:         s.actingOwner(ctx),
 		metadataWorkspace:     workspace,
 		metadataNetworkPolicy: string(policy.Default),
 		metadataPlan:          string(plan),
@@ -747,10 +753,10 @@ func (s *Service) mayAccessSandbox(ctx context.Context, workspace string, raw os
 // members' sandboxes, so the admin check runs once, on the first of them, not
 // once per sandbox.
 func (s *Service) ownerCheck(ctx context.Context, workspace string) func(owner string) (bool, error) {
-	caller := ownerID(ctx)
+	acting, credential := s.actingOwner(ctx), ownerID(ctx)
 	admin, checked := false, false
 	return func(owner string) (bool, error) {
-		if owner == caller {
+		if owner == acting || owner == credential || s.createdByCaller(ctx, owner, acting) {
 			return true, nil
 		}
 		if !checked {
@@ -943,6 +949,9 @@ func sandboxFromOpenSandbox(raw osSandbox, workspace string) Sandbox {
 func (s *Service) Create(ctx context.Context, req CreateRequest) (Sandbox, error) {
 	started := s.Now()
 	box, err := s.create(ctx, req, started)
+	if err == nil {
+		box, err = s.nameOwner(ctx, box)
+	}
 	// Measured here rather than in createResolved so agent-session sandboxes,
 	// which enter through their own dispatch path, stay out of this surface's
 	// signal (see Metrics). A create that starts its sandbox is measured when
@@ -1191,7 +1200,7 @@ func (s *Service) resolveCreate(ctx context.Context, workspace, template string,
 	if len(entry) == 0 {
 		entry = []string{"sleep", "infinity"}
 	}
-	metadata := sandboxMetadata(ctx, workspace, template, plan, timeout, policy, weight, memoryMiBOf(mem))
+	metadata := s.sandboxMetadata(ctx, workspace, template, plan, timeout, policy, weight, memoryMiBOf(mem))
 	for k, v := range extraMetadata {
 		metadata[k] = v
 	}
@@ -1855,7 +1864,11 @@ func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return nil, err
 	}
-	return s.list(ctx, true, s.agentSessionGate(ctx))
+	out, err := s.list(ctx, true, s.agentSessionGate(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return out, s.nameOwners(ctx, out)
 }
 
 // list is List for a caller that has authorized the read; rules false leaves
@@ -2048,6 +2061,9 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 	if out, err = s.withSharedFilesystems(ctx, s.WorkspaceOrDefault(ctx), out); err != nil {
 		return nil, err
 	}
+	if err := s.nameOwners(ctx, out); err != nil {
+		return nil, err
+	}
 	slices.SortFunc(out, newestFirst)
 	return out, nil
 }
@@ -2085,7 +2101,7 @@ func (s *Service) Get(ctx context.Context, id string) (Sandbox, error) {
 	if err != nil {
 		return Sandbox{}, err
 	}
-	return out[0], nil
+	return s.nameOwner(ctx, out[0])
 }
 
 // getLive is Get, with the live sandbox it read: nil for one still being

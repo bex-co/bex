@@ -177,7 +177,7 @@ func (s *Service) ConnectRun(ctx context.Context, req ConnectRequest, baseURL st
 	s.recordExecution(ctx, store.SandboxExecution{
 		ID: claims.ExecutionID, WorkspaceID: ws, SandboxID: sandboxID,
 		Type: ExecutionTypeRuns, Operation: req.Operation, Command: req.Command,
-		Subject: idn.Subject, StartedAt: now,
+		Subject: s.actingSubject(ctx), StartedAt: now,
 	})
 	return ConnectResponse{
 		ExecutionID: claims.ExecutionID,

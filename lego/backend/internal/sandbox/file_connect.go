@@ -193,7 +193,7 @@ func (s *Service) ConnectFile(ctx context.Context, req FileConnectRequest, baseU
 	s.recordExecution(ctx, store.SandboxExecution{
 		ID: claims.ExecutionID, WorkspaceID: ws, SandboxID: claims.SandboxID,
 		Type: ExecutionTypeFiles, Operation: claims.Operation, Command: claims.Path,
-		Subject: identity.Subject, StartedAt: now,
+		Subject: s.actingSubject(ctx), StartedAt: now,
 	})
 	return ConnectResponse{
 		ExecutionID: claims.ExecutionID, ExpiresAt: time.Unix(claims.ExpiresAt, 0).UTC(),

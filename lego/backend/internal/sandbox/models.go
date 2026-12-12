@@ -177,7 +177,7 @@ type Sandbox struct {
 	// resolveIdleTimeout.
 	IdleTimeoutSeconds int            `json:"idleTimeoutSeconds"`
 	NetworkPolicy      *NetworkPolicy `json:"networkPolicy,omitempty"`
-	Owner              string         `json:"owner,omitempty"`
+	Owner              string         `json:"owner"`
 	Workspace          string         `json:"workspace,omitempty"`
 	CreatedAt          *time.Time     `json:"createdAt,omitempty"`
 	// TerminatedAt is when an ended sandbox ended (Render's nullable

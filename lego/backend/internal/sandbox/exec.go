@@ -383,14 +383,10 @@ func (s *Service) openExecution(ctx context.Context, req ExecRequest, target exe
 	if req.ExecutionID != "" {
 		return executionID
 	}
-	subject := ""
-	if idn, ok := core.IdentityFrom(ctx); ok {
-		subject = idn.Subject
-	}
 	s.recordExecution(ctx, store.SandboxExecution{
 		ID: executionID, WorkspaceID: target.workspace, SandboxID: target.sandboxID,
 		Type: ExecutionTypeRuns, Operation: operation, Command: req.Command,
-		Subject: subject, StartedAt: s.Now(),
+		Subject: s.actingSubject(ctx), StartedAt: s.Now(),
 	})
 	return executionID
 }

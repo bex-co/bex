@@ -138,6 +138,7 @@ func TestCreateUsesTemplateImageAndEchoesPlan(t *testing.T) {
 		// the immediate public response.
 		_, _ = w.Write([]byte(`{"id":"os-1","metadata":{"bex.co/owner":"wrong"},"status":{"state":"Creating"}}`))
 	})
+	svc.UserIDs = fakeUserIDs{"id-a": "own-cph1rs3idesc73a2b2mg"}
 	sb, err := svc.Create(callerCtx(), CreateRequest{Template: "node", Plan: PlanStandard})
 	if err != nil {
 		t.Fatal(err)
@@ -150,8 +151,8 @@ func TestCreateUsesTemplateImageAndEchoesPlan(t *testing.T) {
 	if sb.Image != "node:20" {
 		t.Errorf("image = %q, want node:20 (from template)", sb.Image)
 	}
-	if sb.Owner != "id-a" {
-		t.Errorf("owner = %q, want id-a", sb.Owner)
+	if sb.Owner != "usr-cph1rs3idesc73a2b2mg" {
+		t.Errorf("owner = %q, want the creator's usr- id", sb.Owner)
 	}
 	if got.Image.URI != "node:20" {
 		t.Errorf("create image = %q, want node:20", got.Image.URI)

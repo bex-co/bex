@@ -432,16 +432,13 @@ func (s *Service) executionViews(ctx context.Context, rows []store.SandboxExecut
 		subjects = append(subjects, r.Subject)
 	}
 	slices.Sort(subjects)
-	users, err := core.PublicUserIDs(ctx, s.UserIDs, slices.Compact(subjects))
+	users, err := s.personIDs(ctx, slices.Compact(subjects))
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Execution, len(rows))
 	for i, r := range rows {
-		user := r.Subject
-		if id, ok := users[r.Subject]; ok {
-			user = id
-		}
+		user := users[r.Subject]
 		out[i] = Execution{
 			ID: r.ID, SandboxID: r.SandboxID, Type: r.Type, Operation: r.Operation,
 			Command: r.Command, UserID: user, StartedAt: r.StartedAt.UTC(),
