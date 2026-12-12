@@ -47,7 +47,7 @@ Done. `SDK_COMPAT_HOSTING=1 bash scripts/render-sdk-compat.sh` reads every hosti
 - **Production, 2026-12-11, pin `74e0dd66cd07`, `bex-canary`:** 47 passed, 5 failed and 24 had nothing to read. dev-10 covered five of those.
 - **Where each failure went:** [checklist § Render SDK (hosting)](../../../docs/cli-compatibility-checklist.md#render-sdk-hosting).
   - The event enums: w22/m984.
-  - The routes and headers `400` on a web service: [w22/075](../075.md).
+  - The routes and headers `400` on a web service: [w22/075](../../blocked/075.md).
   - Datastore log label values: [w22/076](../076.md).
   - The env group list's `KeyError: 'id'`: graded as on Render (w6/m32 t001).
 - **Not reached:** `bex-canary` holds no Postgres, webhook, Blueprint, disk, custom domain or secret file, so 19 reads have no grade yet. dev-10 did not fill the gap: a Postgres would pull its image onto the shared Docker VM, which is nearly full, and a webhook needs a Pro workspace.

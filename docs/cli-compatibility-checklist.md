@@ -605,8 +605,8 @@ The counts are the production run's unless a row says dev-10.
 | `deploys.retrieve_deploy` | [x] | 12 calls |
 | `custom_domains.list_custom_domains` | [x] | 3 calls |
 | `custom_domains.retrieve_custom_domain` | [ ] | not reached: no custom domain in either workspace |
-| `services_routes.list_routes` | [ ] | `HTTP 400`, 3 of 3 calls: "service … is not a static_site" for each web service, where Render documents the list for any service and no 400. [w22/075](../.pm/w22/075.md) |
-| `services_headers.list_headers` | [ ] | `HTTP 400`, 3 of 3 calls, the same refusal. [w22/075](../.pm/w22/075.md) |
+| `services_routes.list_routes` | [ ] | `HTTP 400`, 3 of 3 calls: "service … is not a static_site" for each web service, where Render documents the list for any service and no 400. [w22/075](../.pm/w22/blocked/075.md) |
+| `services_headers.list_headers` | [ ] | `HTTP 400`, 3 of 3 calls, the same refusal. [w22/075](../.pm/w22/blocked/075.md) |
 | `environment_groups.list_env_groups` | [~] | `EnvGroupMeta: KeyError at $[*].id (missing)`, 1 of 1 calls, on production and dev-10. **As on Render:** bex answers Render's live `[{envGroup, cursor}]` list ([w6/m32 t001](../.pm/w6/done/m32/done/t001.md)), and the SDK's model comes from Render's OpenAPI, which declares a bare `[]envGroupMeta`, so the SDK raises the same against render.com |
 | `environment_groups.retrieve_env_group` | [x] | 1 call |
 | `environment_groups.retrieve_env_group_env_var` | [x] | 1 call |
