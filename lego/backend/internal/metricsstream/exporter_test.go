@@ -191,6 +191,11 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 type fakeSettings struct {
 	rows      []store.MetricsStreamSetting
 	groupings map[string]store.ServiceGrouping
+	names     store.PlacementNames
+}
+
+func (f fakeSettings) ListPlacementNames(context.Context, string) (store.PlacementNames, error) {
+	return f.names, nil
 }
 
 func (f fakeSettings) ListAllMetricsStreamSettings(context.Context) ([]store.MetricsStreamSetting, error) {
@@ -248,6 +253,10 @@ func newExporter(rec *recorder, provider string, w ...Workload) (*Exporter, *htt
 		Settings: fakeSettings{
 			rows:      []store.MetricsStreamSetting{{WorkspaceID: "tea-a", Provider: provider, URL: srv.URL, HasToken: true}},
 			groupings: map[string]store.ServiceGrouping{"srv-1": {Project: "shop", Environment: "prod"}},
+			names: store.PlacementNames{
+				Projects:     map[string]string{"prj-1": "shop"},
+				Environments: map[string]string{"env-1": "prod"},
+			},
 		},
 		Tokens:    fakeTokens{SecretPath("tea-a"): "s3cret"},
 		Workloads: fakeWorkloads(w),
@@ -620,6 +629,37 @@ func TestExporterSendsAPostgresAndItsReplicaUnderTheirOwnIDs(t *testing.T) {
 	}
 }
 
+// TestExporterGroupsDatastoresByProjectAndEnvironment pins service.project and
+// service.environment on a Postgres, its read replica (which takes the
+// Postgres's) and a Key Value, and their absence on an unplaced datastore.
+func TestExporterGroupsDatastoresByProjectAndEnvironment(t *testing.T) {
+	pg := postgresFixture()
+	pg.ProjectID, pg.EnvironmentID = "prj-1", "env-1"
+	kv := Datastore{ID: "red-1", Name: "cache", ProjectID: "prj-1", EnvironmentID: "env-1", Queries: metrics.StreamKeyValueQueries(
+		metrics.KeyValueStream{Namespace: "tea-a", Name: "red-1", ConnectionLimit: 50})}
+	byName := pushDatastores(t, pg, kv)
+	seen := map[string]bool{}
+	for _, ds := range byName {
+		for _, d := range ds {
+			seen[d.resource["service.id"]] = true
+			if d.resource["service.project"] != "shop" || d.resource["service.environment"] != "prod" {
+				t.Fatalf("%s resource = %v, want project shop and environment prod", d.resource["service.id"], d.resource)
+			}
+		}
+	}
+	for _, id := range []string{"dpg-1", "dpg-1-ro-reports", "red-1"} {
+		if !seen[id] {
+			t.Errorf("no resource for %s", id)
+		}
+	}
+	unplaced := pushDatastores(t, postgresFixture())
+	for _, d := range unplaced["render.postgres.database.size"] {
+		if _, ok := d.resource["service.project"]; ok {
+			t.Errorf("an unplaced Postgres carries a project: %v", d.resource)
+		}
+	}
+}
+
 func TestExporterSendsAKeyValueUnderItsRedID(t *testing.T) {
 	kv := Datastore{ID: "red-1", Name: "cache", Queries: metrics.StreamKeyValueQueries(
 		metrics.KeyValueStream{Namespace: "tea-a", Name: "red-1", ConnectionLimit: 50})}
@@ -641,12 +681,12 @@ func TestK8sDatastoresListsPostgresReplicasAndKeyValuesOfTheWorkspaceOnly(t *tes
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = appv1alpha1.AddToScheme(scheme)
 	db := func(ws, id string) *appv1alpha1.Database {
-		return &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws}},
+		return &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws, core.LabelProject: "prj-1", core.LabelEnvironment: "env-1"}},
 			Spec: appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-256mb", Pooler: true, ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "reports"}}}}
 	}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		db("tea-a", "dpg-1"), db("tea-b", "dpg-2"),
-		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-1", Namespace: "tea-a", Labels: map[string]string{core.LabelTenant: "tea-a"}},
+		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-1", Namespace: "tea-a", Labels: map[string]string{core.LabelTenant: "tea-a", core.LabelProject: "prj-1", core.LabelEnvironment: "env-1"}},
 			Spec: appv1alpha1.KeyValueSpec{Name: "cache", Plan: "starter"}},
 	).Build()
 	got, err := K8sWorkloads{Client: kube}.Datastores(context.Background(), "tea-a")
@@ -655,6 +695,9 @@ func TestK8sDatastoresListsPostgresReplicasAndKeyValuesOfTheWorkspaceOnly(t *tes
 	}
 	if len(got) != 2 || got[0].ID != "dpg-1" || got[0].Name != "orders" || got[1].ID != "red-1" || got[1].Name != "cache" {
 		t.Fatalf("datastores = %+v", got)
+	}
+	if got[0].ProjectID != "prj-1" || got[0].EnvironmentID != "env-1" || got[1].ProjectID != "prj-1" || got[1].EnvironmentID != "env-1" {
+		t.Errorf("placement labels = %q/%q and %q/%q", got[0].ProjectID, got[0].EnvironmentID, got[1].ProjectID, got[1].EnvironmentID)
 	}
 	if len(got[0].Replicas) != 1 || got[0].Replicas[0].ID != "dpg-1-ro-reports" || got[0].Replicas[0].Name != "orders-reports" {
 		t.Errorf("replicas = %+v", got[0].Replicas)

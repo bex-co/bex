@@ -63,6 +63,27 @@ func TestPGMetricsStreamSettingsRoundTrip(t *testing.T) {
 	if groupings, err := st.ListServiceGroupings(ctx, tenant.ID); err != nil || len(groupings) != 0 {
 		t.Fatalf("groupings of a workspace with no projects = %v (%v)", groupings, err)
 	}
+	if names, err := st.ListPlacementNames(ctx, tenant.ID); err != nil || len(names.Projects) != 0 || len(names.Environments) != 0 {
+		t.Fatalf("placement names of a workspace with no projects = %+v (%v)", names, err)
+	}
+	proj, err := st.CreateProject(ctx, tenant.ID, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := st.CreateEnvironment(ctx, proj.ID, tenant.ID, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := st.ListPlacementNames(ctx, tenant.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := names.Grouping(proj.ID, env.ID); g != (ServiceGrouping{Project: "shop", Environment: "prod"}) {
+		t.Fatalf("grouping = %+v", g)
+	}
+	if g := names.Grouping("", ""); g != (ServiceGrouping{}) {
+		t.Fatalf("an unplaced datastore's grouping = %+v", g)
+	}
 	if _, err := st.PutMetricsStreamSetting(ctx, MetricsStreamSetting{WorkspaceID: tenant.ID, Provider: "SPLUNK", URL: "https://x"}); err == nil {
 		t.Fatal("an unknown provider was stored")
 	}

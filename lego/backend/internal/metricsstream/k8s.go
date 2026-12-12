@@ -122,7 +122,7 @@ func postgresDatastore(db *appv1alpha1.Database) Datastore {
 	limit := float64(tiers.Postgres.Resolve(db.Spec.Plan).MaxConnections)
 	disk := float64(tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB)) * metrics.BytesPerGiB
 	name := cmp.Or(db.Spec.Name, db.Name)
-	d := Datastore{ID: db.Name, Name: name, Cluster: db.Name, ReplicaIDs: map[string]string{}}
+	d := Datastore{ID: db.Name, Name: name, ProjectID: db.Labels[core.LabelProject], EnvironmentID: db.Labels[core.LabelEnvironment], Cluster: db.Name, ReplicaIDs: map[string]string{}}
 	var pool float64
 	target := metrics.PostgresStream{Namespace: db.Namespace, Cluster: db.Name, ConnectionLimit: limit, DiskBytes: disk}
 	if db.Spec.Pooler {
@@ -145,7 +145,7 @@ func postgresDatastore(db *appv1alpha1.Database) Datastore {
 }
 
 func keyValueDatastore(kv *appv1alpha1.KeyValue) Datastore {
-	return Datastore{ID: kv.Name, Name: cmp.Or(kv.Spec.Name, kv.Name), Queries: metrics.StreamKeyValueQueries(metrics.KeyValueStream{
+	return Datastore{ID: kv.Name, Name: cmp.Or(kv.Spec.Name, kv.Name), ProjectID: kv.Labels[core.LabelProject], EnvironmentID: kv.Labels[core.LabelEnvironment], Queries: metrics.StreamKeyValueQueries(metrics.KeyValueStream{
 		Namespace: kv.Namespace, Name: kv.Name,
 		ConnectionLimit: float64(tiers.Valkey.Resolve(kv.Spec.Plan).ConnectionLimit),
 		DiskBytes:       float64(tiers.Valkey.EffectiveStorageGB(kv.Spec.Plan, kv.Spec.StorageGB, kv.Status.AllocatedStorageGB)) * metrics.BytesPerGiB,

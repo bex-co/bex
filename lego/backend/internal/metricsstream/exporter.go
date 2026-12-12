@@ -43,6 +43,9 @@ import (
 type Settings interface {
 	ListAllMetricsStreamSettings(ctx context.Context) ([]store.MetricsStreamSetting, error)
 	ListServiceGroupings(ctx context.Context, workspaceID string) (map[string]store.ServiceGrouping, error)
+	// ListPlacementNames names the workspace's projects and environments, for
+	// a Postgres's and Key Value's labels, which carry ids.
+	ListPlacementNames(ctx context.Context, workspaceID string) (store.PlacementNames, error)
 }
 
 // Tokens reads a stream's token from OpenBao (SecretPath).
@@ -71,6 +74,9 @@ type Workloads interface {
 // exporter reads it: its public id and name, and the queries that read it.
 type Datastore struct {
 	ID, Name string
+	// ProjectID and EnvironmentID are its CR's placement labels (empty when
+	// unplaced); a read replica takes its Postgres's.
+	ProjectID, EnvironmentID string
 	// Queries are the datastore's own reads (metrics.StreamPostgresQueries
 	// or StreamKeyValueQueries).
 	Queries []metrics.StreamQuery
@@ -326,9 +332,15 @@ func (e *Exporter) Collect(ctx context.Context, workspaceID string) ([]Resource,
 		log.Printf("metrics-exporter: workspace %s: list datastores: %v", workspaceID, err)
 		return out, nil
 	}
+	names, err := e.Settings.ListPlacementNames(ctx, workspaceID)
+	if err != nil {
+		// Project and environment are optional attributes; push without them.
+		log.Printf("metrics-exporter: workspace %s: read placement names: %v", workspaceID, err)
+	}
 	for _, d := range stores {
+		g := names.Grouping(d.ProjectID, d.EnvironmentID)
 		for _, target := range append([]Datastore{d}, d.Replicas...) {
-			resources, err := e.collect(ctx, target.ID, target.Name, store.ServiceGrouping{}, target.Queries, nil, target.ReplicaIDs)
+			resources, err := e.collect(ctx, target.ID, target.Name, g, target.Queries, nil, target.ReplicaIDs)
 			if err != nil {
 				e.Metrics.failure("query")
 				log.Printf("metrics-exporter: workspace %s datastore %s: %v", workspaceID, target.ID, err)

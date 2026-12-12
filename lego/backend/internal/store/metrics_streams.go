@@ -122,3 +122,45 @@ func (s *PGStore) ListServiceGroupings(ctx context.Context, workspaceID string) 
 	}
 	return out, classify("service groupings", rows.Err())
 }
+
+// PlacementNames names a workspace's projects and environments by id.
+type PlacementNames struct{ Projects, Environments map[string]string }
+
+// Grouping is the project and environment a project id and an environment id
+// (as a Database or KeyValue CR's labels carry them) name; an unknown id
+// yields an empty name.
+func (n PlacementNames) Grouping(projectID, environmentID string) ServiceGrouping {
+	return ServiceGrouping{Project: n.Projects[projectID], Environment: n.Environments[environmentID]}
+}
+
+// ListPlacementNames names every project and environment of a workspace, for
+// the metrics exporter to resolve a Postgres's or Key Value's labels, which
+// carry ids only.
+func (s *PGStore) ListPlacementNames(ctx context.Context, workspaceID string) (PlacementNames, error) {
+	out := PlacementNames{Projects: map[string]string{}, Environments: map[string]string{}}
+	for _, q := range []struct {
+		sql string
+		dst map[string]string
+	}{
+		{`SELECT id, name FROM projects WHERE tenant_id = $1`, out.Projects},
+		{`SELECT id, name FROM environments WHERE tenant_id = $1`, out.Environments},
+	} {
+		rows, err := s.Pool.Query(ctx, q.sql, workspaceID)
+		if err != nil {
+			return PlacementNames{}, classify("placement names", err)
+		}
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				rows.Close()
+				return PlacementNames{}, classify("placement names", err)
+			}
+			q.dst[id] = name
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return PlacementNames{}, classify("placement names", err)
+		}
+	}
+	return out, nil
+}
