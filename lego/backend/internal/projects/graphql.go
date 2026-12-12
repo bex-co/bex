@@ -87,10 +87,18 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the limit, like the sibling
+				// lists: an unauthorized caller reads the authz refusal,
+				// never the limit's 400. The As seam in the head keeps
+				// the projects.List audit verb the s.List call recorded.
+				workspaceID, err := s.authorizeProjectsList(p.Context, p.Args["ownerId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
-				return s.List(p.Context, p.Args["ownerId"].(string), func(ps []ProjectView) []ProjectView {
+				return s.listProjectsFetched(p.Context, workspaceID, func(ps []ProjectView) []ProjectView {
 					return gqlutil.Page(p, ps, func(project ProjectView) string { return project.ID })
 				})
 			},

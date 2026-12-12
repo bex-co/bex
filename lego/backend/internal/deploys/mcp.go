@@ -123,6 +123,17 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
+		// Authorize before judging the filter arguments, like the REST list
+		// and the metrics surface: an unauthorized caller reads forbidden,
+		// never the argument's refusal. The limit is judged here too: it
+		// rode ahead of the check, so a denied caller naming one read its
+		// 400 instead of forbidden. The As seam keeps the
+		// deploys.List audit verb the s.List call recorded instead of
+		// the closure's frame.
+		a, err := s.AuthorizeAppAs(ctx, "deploys.List", core.RelCanViewActivity, in.ServiceID)
+		if err != nil {
+			return nil, nil, err
+		}
 		// Render's own tool's default page of 10 when unset (w2/m31: an agent
 		// polling a long-lived service should not re-fetch hundreds of deploys
 		// per call; page with cursor). A limit outside 1-100 is refused, as
@@ -133,15 +144,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		if !set {
 			limit = 10
-		}
-		// Authorize before judging the filter arguments, like the REST list
-		// and the metrics surface: an unauthorized caller reads forbidden,
-		// never the argument's refusal. The As seam keeps the
-		// deploys.List audit verb the s.List call recorded instead of
-		// the closure's frame.
-		a, err := s.AuthorizeAppAs(ctx, "deploys.List", core.RelCanViewActivity, in.ServiceID)
-		if err != nil {
-			return nil, nil, err
 		}
 		filter, err := FilterOf(
 			in.Statuses,
