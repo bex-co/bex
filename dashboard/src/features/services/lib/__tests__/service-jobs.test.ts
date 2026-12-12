@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   hasJobsPage,
+  jobLogsExpired,
   serviceJobLogRange,
   serviceJobState,
 } from "@/features/services/lib/service-jobs";
@@ -75,5 +76,18 @@ describe("hasJobsPage", () => {
     expect(hasJobsPage("static")).toBe(false);
     expect(hasJobsPage("unknown")).toBe(false);
     expect(hasJobsPage(null)).toBe(false);
+  });
+});
+
+describe("jobLogsExpired", () => {
+  const now = Date.parse("2026-12-12T00:00:00Z");
+  it("holds once the job is older than the retention, and never without one", () => {
+    const at = (days: number) => ({
+      createdAt: new Date(now - days * 864e5).toISOString(),
+    });
+    expect(jobLogsExpired(at(8), 7, now)).toBe(true);
+    expect(jobLogsExpired(at(6), 7, now)).toBe(false);
+    expect(jobLogsExpired(at(400), undefined, now)).toBe(false);
+    expect(jobLogsExpired({ createdAt: "" }, 7, now)).toBe(false);
   });
 });

@@ -134,9 +134,9 @@ func (s *memJobStore) FinishMissingJob(ctx context.Context, jobID string) (store
 		return store.Job{}, err
 	}
 	if j.CancelRequestedAt != nil {
-		return s.ObserveJob(ctx, jobID, store.JobCanceled, nil, j.CancelRequestedAt)
+		return s.ObserveJob(ctx, jobID, store.JobCanceled, nil, j.CancelRequestedAt, "")
 	}
-	return s.ObserveJob(ctx, jobID, store.JobFailed, nil, new(time.Now().UTC()))
+	return s.ObserveJob(ctx, jobID, store.JobFailed, nil, new(time.Now().UTC()), store.JobLostReason)
 }
 
 func (s *memJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, error) {
@@ -148,7 +148,7 @@ func (s *memJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, erro
 	return j, nil
 }
 
-func (s *memJobStore) ObserveJob(_ context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error) {
+func (s *memJobStore) ObserveJob(_ context.Context, jobID, status string, startedAt, finishedAt *time.Time, reason string) (store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, ok := s.jobs[jobID]
@@ -156,6 +156,10 @@ func (s *memJobStore) ObserveJob(_ context.Context, jobID, status string, starte
 		return store.Job{}, store.ErrNotFound
 	}
 	j.Status = status
+	j.Reason = ""
+	if status == store.JobFailed {
+		j.Reason = reason
+	}
 	if j.StartedAt == nil {
 		j.StartedAt = startedAt
 	}
@@ -293,6 +297,19 @@ func (h *jobsHarness) setPhase(t *testing.T, id string, phase appv1alpha1.AppJob
 	if finished != nil {
 		job.Status.FinishedAt = new(metav1.NewTime(*finished))
 	}
+	if err := h.cl.Status().Update(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setReason is the operator's word for why the AppJob failed.
+func (h *jobsHarness) setReason(t *testing.T, id, reason, message string) {
+	t.Helper()
+	job := &appv1alpha1.AppJob{}
+	if err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: h.namespace, Name: id}, job); err != nil {
+		t.Fatal(err)
+	}
+	job.Status.Reason, job.Status.Message = reason, message
 	if err := h.cl.Status().Update(context.Background(), job); err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +661,7 @@ func TestCancelRacingARead(t *testing.T) {
 	h := newJobsHarness(t, allowAllChecker{}, nil)
 	created := decodeJob(t, h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"sleep 3600"}`))
 	h.onDelete = func() {
-		if _, err := h.store.ObserveJob(context.Background(), created.ID, store.JobCanceled, nil, nil); err != nil {
+		if _, err := h.store.ObserveJob(context.Background(), created.ID, store.JobCanceled, nil, nil, ""); err != nil {
 			t.Error(err)
 		}
 	}

@@ -61,7 +61,7 @@ type JobStore interface {
 	RequestJobCancel(ctx context.Context, jobID string, startedAt *time.Time, at time.Time) (store.Job, error)
 	FinishMissingJob(ctx context.Context, jobID string) (store.Job, error)
 	CreateJob(ctx context.Context, j store.Job) (store.Job, error)
-	ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error)
+	ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time, reason string) (store.Job, error)
 	ListUnfinishedJobs(ctx context.Context, cursor store.JobSyncCursor, limit int) ([]store.Job, error)
 	// JobByID reads a job by its id alone, for a log read of `job-…`.
 	JobByID(ctx context.Context, jobID string) (store.Job, error)
@@ -103,6 +103,8 @@ type JobView struct {
 	CreatedAt    time.Time
 	StartedAt    *time.Time
 	FinishedAt   *time.Time
+	// Reason is why a failed job failed, empty otherwise.
+	Reason string
 }
 
 func view(j store.Job) JobView {
@@ -115,6 +117,7 @@ func view(j store.Job) JobView {
 		CreatedAt:    j.CreatedAt,
 		StartedAt:    j.StartedAt,
 		FinishedAt:   j.FinishedAt,
+		Reason:       j.Reason,
 	}
 }
 
@@ -322,7 +325,7 @@ func (s *Service) Create(ctx context.Context, serviceID, startCommand, planID st
 		// A lost reply to the last write can mean the job is already
 		// starting. Leave its outcome and inputs to the operator and sync.
 		if !errors.Is(err, errSnapshotUnknown) {
-			if failed, ferr := s.Store.ObserveJob(ctx, j.ID, store.JobFailed, nil, nil); ferr == nil {
+			if failed, ferr := s.Store.ObserveJob(ctx, j.ID, store.JobFailed, nil, nil, store.JobNotStartedReason); ferr == nil {
 				s.recordJobRunEnded(ctx, store.ManagedAppID(a.Labels), failed)
 			}
 		}
@@ -499,7 +502,7 @@ func (s *Service) observeRun(ctx context.Context, j store.Job, job *appv1alpha1.
 	if status == j.Status && (j.StartedAt != nil || started == nil) {
 		return j, nil
 	}
-	return s.Store.ObserveJob(ctx, j.ID, status, started, timeOrNil(job.Status.FinishedAt))
+	return s.Store.ObserveJob(ctx, j.ID, status, started, timeOrNil(job.Status.FinishedAt), cmp.Or(job.Status.Message, job.Status.Reason))
 }
 
 // Only an accepted delete (or an already absent AppJob) closes the record.
@@ -537,7 +540,7 @@ func (s *Service) stopRun(ctx context.Context, j store.Job, job *appv1alpha1.App
 			return j, fmt.Errorf("cancel job %s: %w", j.ID, err)
 		}
 	}
-	return s.Store.ObserveJob(ctx, j.ID, store.JobCanceled, started, j.CancelRequestedAt)
+	return s.Store.ObserveJob(ctx, j.ID, store.JobCanceled, started, j.CancelRequestedAt, "")
 }
 
 // storeStatus maps an AppJob's phase to Render's job status.

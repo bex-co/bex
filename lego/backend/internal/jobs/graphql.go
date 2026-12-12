@@ -37,6 +37,7 @@ var jobGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"serviceId":    gqlutil.StrField(func(v JobView) any { return v.ServiceID }),
 		"startCommand": gqlutil.StrField(func(v JobView) any { return v.StartCommand }),
 		"planId":       gqlutil.StrField(func(v JobView) any { return v.PlanID }),
+		"reason":       gqlutil.StrField(func(v JobView) any { return v.Reason }),
 		"status":       gqlutil.StrField(func(v JobView) any { return v.Status }),
 		"createdAt":    gqlutil.StrField(func(v JobView) any { return v.CreatedAt.UTC().Format(time.RFC3339) }),
 		"startedAt": &graphql.Field{Type: graphql.String, Resolve: gqlutil.Field(func(v JobView) any {

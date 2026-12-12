@@ -54,7 +54,7 @@ func (readOnlyJobs) CreateJob(context.Context, store.Job) (store.Job, error) {
 	return store.Job{}, errors.New("readOnlyJobs: CreateJob")
 }
 
-func (readOnlyJobs) ObserveJob(context.Context, string, string, *time.Time, *time.Time) (store.Job, error) {
+func (readOnlyJobs) ObserveJob(context.Context, string, string, *time.Time, *time.Time, string) (store.Job, error) {
 	return store.Job{}, errors.New("readOnlyJobs: ObserveJob")
 }
 
@@ -241,7 +241,7 @@ func TestListJobsFirstReadPG(t *testing.T) {
 			h, pg, id := persistedJob(t)
 			want := store.JobRunning
 			if tc.completed {
-				if _, err := pg.ObserveJob(t.Context(), id, store.JobRunning, &start, nil); err != nil {
+				if _, err := pg.ObserveJob(t.Context(), id, store.JobRunning, &start, nil, ""); err != nil {
 					t.Fatal(err)
 				}
 				h.setPhase(t, id, appv1alpha1.AppJobSucceeded, &start, &end)
@@ -290,7 +290,7 @@ func TestListJobsFilteredPagesPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, id := range ids {
-		if _, err := pg.ObserveJob(t.Context(), id, store.JobRunning, &start, nil); err != nil {
+		if _, err := pg.ObserveJob(t.Context(), id, store.JobRunning, &start, nil, ""); err != nil {
 			t.Fatal(err)
 		}
 		if i%2 == 0 {

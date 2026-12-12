@@ -8041,6 +8041,16 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Label of when a one-off job finished in its open row (Render's words, w6/m999)",
   },
+  "services.jobErrorTitle": {
+    message: "오류",
+    description:
+      "Label of the critical notice above a failed one-off job's logs, carrying the job's failure reason (Render's word, w6/265)",
+  },
+  "services.jobLogsExpired_other": {
+    message: "작업 로그는 {count}일 동안만 보관됩니다.",
+    description:
+      "Notice in a one-off job's open row in place of its logs when the job is older than the workspace plan's log retention; count is that plan's days (w6/265, after Render's 7-day notice)",
+  },
   "services.jobCopyFailed": {
     message: "클립보드에 복사하지 못했습니다.",
     description: "Toast when copying a one-off job's field failed (w6/m999)",

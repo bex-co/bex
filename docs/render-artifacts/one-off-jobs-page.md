@@ -26,5 +26,6 @@ Read 2026-12-11 for w6/m999 from Render's public dashboard bundle, without signi
 ## Decisions this settles for bex
 
 - The page is read-only, as Render's is. The milestone's Cancel button has no Render counterpart, so it is not built (Render parity first; [ADR008](../ADR008-vision.md#render-parity-first)).
-- Where bex's GraphQL gives no `reason` field, an Error notice is not drawn. Filed as a follow-up.
+- A failed job's Error notice carries the operator's sentence (`AppJob` status message), stored with the job and answered as `reason` by REST, GraphQL and MCP (w6/265).
+- A job older than the workspace plan's log retention (the Logs page's `logRetention` days) shows "Job logs are only retained for {count} days." in place of its logs. Render's own 169-hour threshold and its Log Streams sentence are not copied: bex's retention is the plan's, and bex has no Log Streams page for the sentence to point to (w6/265).
 - bex's `jobs(serviceId, cursor, limit)` is paged, so the page asks for 100 and shows Render's "Want to see more" sentence at exactly 100.

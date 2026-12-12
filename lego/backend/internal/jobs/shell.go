@@ -268,7 +268,7 @@ func (s *Service) finishShellRecord(ctx context.Context, j store.Job, job *appv1
 		finished = new(s.Now().UTC())
 	}
 	// A record already ended answers ErrNotFound; either way it is as recorded.
-	_, _ = s.Store.ObserveJob(ctx, j.ID, status, started, finished)
+	_, _ = s.Store.ObserveJob(ctx, j.ID, status, started, finished, "")
 }
 
 // observeShell is the sync of one shell's record: what its SSH connection and
@@ -300,7 +300,7 @@ func (s *Service) observeShell(ctx context.Context, j store.Job, job *appv1alpha
 	case connected:
 		if j.StartedAt == nil {
 			// Open: billed from the connection's start to the window's end.
-			_, _ = s.Store.ObserveJob(ctx, j.ID, store.JobRunning, &connStart, nil)
+			_, _ = s.Store.ObserveJob(ctx, j.ID, store.JobRunning, &connStart, nil, "")
 		}
 	case gone:
 		if job == nil && now.Sub(j.CreatedAt) < appJobGrace {

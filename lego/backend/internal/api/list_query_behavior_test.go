@@ -99,7 +99,7 @@ func (s *listQueryJobStore) CreateJob(context.Context, store.Job) (store.Job, er
 	return store.Job{}, store.ErrNotFound
 }
 
-func (s *listQueryJobStore) ObserveJob(context.Context, string, string, *time.Time, *time.Time) (store.Job, error) {
+func (s *listQueryJobStore) ObserveJob(context.Context, string, string, *time.Time, *time.Time, string) (store.Job, error) {
 	return store.Job{}, store.ErrNotFound
 }
 

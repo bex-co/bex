@@ -47,6 +47,9 @@ type renderJob struct {
 	CreatedAt    time.Time  `json:"createdAt"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	// Reason is why a failed job failed, the sentence Render's One-Off Jobs
+	// page shows in its Error notice; absent for any other job.
+	Reason string `json:"reason,omitempty"`
 }
 
 // jobWithCursor wraps a job for the list response — Render's {job, cursor}
@@ -65,6 +68,7 @@ func toRenderJob(v JobView) renderJob {
 		CreatedAt:    v.CreatedAt,
 		StartedAt:    v.StartedAt,
 		FinishedAt:   v.FinishedAt,
+		Reason:       v.Reason,
 	}
 	if v.Status != "" {
 		rj.Status = &v.Status

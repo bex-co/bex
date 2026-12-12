@@ -8210,6 +8210,26 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Label of when a one-off job finished in its open row (Render's words, w6/m999)",
   },
+  "services.jobErrorTitle": {
+    message: "Erro",
+    description:
+      "Label of the critical notice above a failed one-off job's logs, carrying the job's failure reason (Render's word, w6/265)",
+  },
+  "services.jobLogsExpired_one": {
+    message: "Os logs de jobs só são mantidos por {count} dia.",
+    description:
+      "Notice in a one-off job's open row in place of its logs when the job is older than the workspace plan's log retention; count is that plan's days (w6/265, after Render's 7-day notice)",
+  },
+  "services.jobLogsExpired_many": {
+    message: "Os logs de jobs só são mantidos por {count} dias.",
+    description:
+      "Notice in a one-off job's open row in place of its logs when the job is older than the workspace plan's log retention; count is that plan's days (w6/265, after Render's 7-day notice)",
+  },
+  "services.jobLogsExpired_other": {
+    message: "Os logs de jobs só são mantidos por {count} dias.",
+    description:
+      "Notice in a one-off job's open row in place of its logs when the job is older than the workspace plan's log retention; count is that plan's days (w6/265, after Render's 7-day notice)",
+  },
   "services.jobCopyFailed": {
     message: "Não foi possível copiar para a área de transferência.",
     description: "Toast when copying a one-off job's field failed (w6/m999)",

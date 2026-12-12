@@ -11,5 +11,6 @@ query ServiceJobs($serviceId: String!, $limit: Int) {
     createdAt
     startedAt
     finishedAt
+    reason
   }
 }

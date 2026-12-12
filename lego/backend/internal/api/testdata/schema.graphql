@@ -2044,6 +2044,7 @@ type Job {
   finishedAt: String
   id: String
   planId: String
+  reason: String
   serviceId: String
   startCommand: String
   startedAt: String

@@ -7884,6 +7884,16 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Label of when a one-off job finished in its open row (Render's words, w6/m999)",
   },
+  "services.jobErrorTitle": {
+    message: "错误",
+    description:
+      "Label of the critical notice above a failed one-off job's logs, carrying the job's failure reason (Render's word, w6/265)",
+  },
+  "services.jobLogsExpired_other": {
+    message: "作业日志仅保留 {count} 天。",
+    description:
+      "Notice in a one-off job's open row in place of its logs when the job is older than the workspace plan's log retention; count is that plan's days (w6/265, after Render's 7-day notice)",
+  },
   "services.jobCopyFailed": {
     message: "无法复制到剪贴板。",
     description: "Toast when copying a one-off job's field failed (w6/m999)",

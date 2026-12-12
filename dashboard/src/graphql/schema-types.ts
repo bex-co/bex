@@ -1764,6 +1764,7 @@ export type Database = {
   ipAllowList: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   ipAllowListEntries: Maybe<Array<Maybe<IpAllowListEntry>>>;
   lastUpgradeRun: Maybe<DatabaseUpgradeRun>;
+  minorVersion: Maybe<Scalars['String']['output']>;
   name: Maybe<Scalars['String']['output']>;
   nextStorageIncreaseAt: Maybe<Scalars['String']['output']>;
   ownerId: Maybe<Scalars['String']['output']>;
@@ -2446,6 +2447,7 @@ export type Job = {
   finishedAt: Maybe<Scalars['String']['output']>;
   id: Maybe<Scalars['String']['output']>;
   planId: Maybe<Scalars['String']['output']>;
+  reason: Maybe<Scalars['String']['output']>;
   serviceId: Maybe<Scalars['String']['output']>;
   startCommand: Maybe<Scalars['String']['output']>;
   startedAt: Maybe<Scalars['String']['output']>;
@@ -6293,9 +6295,16 @@ export type QueryJobArgs = {
 
 
 export type QueryJobsArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
+  finishedAfter?: InputMaybe<Scalars['String']['input']>;
+  finishedBefore?: InputMaybe<Scalars['String']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
   serviceId: Scalars['String']['input'];
+  startedAfter?: InputMaybe<Scalars['String']['input']>;
+  startedBefore?: InputMaybe<Scalars['String']['input']>;
+  status?: InputMaybe<Array<InputMaybe<Scalars['String']['input']>>>;
 };
 
 

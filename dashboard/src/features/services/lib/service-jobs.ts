@@ -32,6 +32,8 @@ export interface ServiceJobView {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** Why a failed job failed, "" for any other job. */
+  reason: string;
 }
 
 export type ServiceJobState =
@@ -72,6 +74,24 @@ export const SERVICE_JOB_STATE_LABEL: Record<ServiceJobState, keyof typeof en> =
   };
 
 const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/**
+ * Whether a job's logs are older than the workspace keeps them. Render
+ * replaces such a job's logs with a notice (docs/render-artifacts/one-off-jobs-page.md);
+ * bex keeps job logs as it keeps every resource's, for the workspace plan's
+ * `retentionDays`. Unknown retention (not yet read, or no plan applies) never
+ * hides logs.
+ */
+export function jobLogsExpired(
+  job: Pick<ServiceJobView, "createdAt">,
+  retentionDays: number | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  const created = Date.parse(job.createdAt);
+  if (!retentionDays || Number.isNaN(created)) return false;
+  return nowMs - created > retentionDays * DAY_MS;
+}
 
 /**
  * The window a job's logs open on, as Render's embedded explorer opens it:

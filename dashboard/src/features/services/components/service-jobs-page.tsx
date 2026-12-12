@@ -9,6 +9,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
+import { useLogRetention } from "@/features/logs/hooks/use-log-retention";
 import { LogViewer } from "@/features/logs/components/log-viewer";
 import type { LogRange } from "@/features/logs/lib/log-range";
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
@@ -20,6 +21,7 @@ import {
   ONE_OFF_JOBS_DOCS,
   SERVICE_JOBS_PAGE_SIZE,
   SERVICE_JOB_STATE_LABEL,
+  jobLogsExpired,
   serviceJobLogRange,
   serviceJobState,
   type ServiceJobState,
@@ -195,12 +197,20 @@ function ServiceJobItem({ job }: { job: ServiceJobView }) {
       </button>
       {open ? (
         <div id={panelId} className="grid gap-6 px-4 pb-4 md:pl-10">
+          {state === "failed" && job.reason ? (
+            <div
+              role="alert"
+              data-job-error
+              className="border-destructive/40 bg-destructive/10 rounded-lg border px-4 py-3 text-sm"
+            >
+              <strong className="font-semibold">
+                {t("services.jobErrorTitle")}
+              </strong>
+              <p className="mt-1 break-words">{job.reason}</p>
+            </div>
+          ) : null}
           <JobFields job={job} />
-          <div className="h-[28rem] min-w-0">
-            <LogsGate>
-              <JobLogs job={job} />
-            </LogsGate>
-          </div>
+          <JobLogsPanel job={job} />
         </div>
       ) : null}
     </li>
@@ -250,6 +260,30 @@ function JobFields({ job }: { job: ServiceJobView }) {
         ) : null,
       )}
     </dl>
+  );
+}
+
+/** The job's logs, or, once the job is older than the workspace keeps logs,
+ *  Render's notice in their place (docs/render-artifacts/one-off-jobs-page.md). */
+function JobLogsPanel({ job }: { job: ServiceJobView }) {
+  const { t } = useTranslations();
+  const retention = useLogRetention(job.id);
+  if (jobLogsExpired(job, retention?.days)) {
+    return (
+      <p
+        data-job-logs-expired
+        className="text-muted-foreground rounded-lg border px-4 py-3 text-sm"
+      >
+        {t("services.jobLogsExpired", { count: retention?.days ?? 0 })}
+      </p>
+    );
+  }
+  return (
+    <div className="h-[28rem] min-w-0">
+      <LogsGate>
+        <JobLogs job={job} />
+      </LogsGate>
+    </div>
   );
 }
 

@@ -233,9 +233,9 @@ func (s *conformJobStore) FinishMissingJob(ctx context.Context, jobID string) (s
 		return store.Job{}, err
 	}
 	if j.CancelRequestedAt != nil {
-		return s.ObserveJob(ctx, jobID, store.JobCanceled, nil, j.CancelRequestedAt)
+		return s.ObserveJob(ctx, jobID, store.JobCanceled, nil, j.CancelRequestedAt, "")
 	}
-	return s.ObserveJob(ctx, jobID, store.JobFailed, nil, new(time.Now().UTC()))
+	return s.ObserveJob(ctx, jobID, store.JobFailed, nil, new(time.Now().UTC()), store.JobLostReason)
 }
 
 func (s *conformJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, error) {
@@ -246,7 +246,7 @@ func (s *conformJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, 
 	return j, nil
 }
 
-func (s *conformJobStore) ObserveJob(_ context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error) {
+func (s *conformJobStore) ObserveJob(_ context.Context, jobID, status string, startedAt, finishedAt *time.Time, reason string) (store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, ok := s.jobs[jobID]
@@ -254,6 +254,10 @@ func (s *conformJobStore) ObserveJob(_ context.Context, jobID, status string, st
 		return store.Job{}, store.ErrNotFound
 	}
 	j.Status = status
+	j.Reason = ""
+	if status == store.JobFailed {
+		j.Reason = reason
+	}
 	if j.StartedAt == nil {
 		j.StartedAt = startedAt
 	}

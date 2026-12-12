@@ -46,7 +46,18 @@ type Job struct {
 	// CancelRequestedAt is the first durable cancellation request. The run
 	// stays unfinished until the cluster accepts deletion.
 	CancelRequestedAt *time.Time `json:"-"`
+	// Reason is why the job failed, in the service owner's words ("The
+	// command exited with status 1."): what Render's job page shows in its
+	// Error notice. Empty for a job that did not fail.
+	Reason string `json:"reason,omitempty"`
 }
+
+// JobLostReason is the Reason of a job whose AppJob disappeared before it
+// reported an outcome.
+const JobLostReason = "The job's run was lost before it reported an outcome."
+
+// JobNotStartedReason is the Reason of a job whose run could not be created.
+const JobNotStartedReason = "The job could not be started."
 
 // Job kinds. A shell's row exists for billing and cleanup: the jobs API never
 // lists or reads one.
@@ -64,11 +75,11 @@ const (
 	JobCanceled  = "canceled"
 )
 
-const jobColumns = `id, service_name, tenant_id, start_command, plan_id, status, created_at, started_at, finished_at, kind, cancel_requested_at`
+const jobColumns = `id, service_name, tenant_id, start_command, plan_id, status, created_at, started_at, finished_at, kind, cancel_requested_at, reason`
 
 func scanJob(row pgx.Row) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.ServiceName, &j.TenantID, &j.StartCommand, &j.PlanID, &j.Status, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Kind, &j.CancelRequestedAt)
+	err := row.Scan(&j.ID, &j.ServiceName, &j.TenantID, &j.StartCommand, &j.PlanID, &j.Status, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Kind, &j.CancelRequestedAt, &j.Reason)
 	return j, err
 }
 
@@ -91,15 +102,16 @@ func (s *PGStore) CreateJob(ctx context.Context, j Job) (Job, error) {
 // were read, since billing counts them (w6/m998 t005). A row already ended
 // (canceled through the API, or observed ending) is left alone and answers
 // ErrNotFound; an unknown start stays unknown, so a run that never started is
-// never billed.
-func (s *PGStore) ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time) (Job, error) {
+// never billed. reason is recorded with a failed status and ignored otherwise.
+func (s *PGStore) ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time, reason string) (Job, error) {
 	j, err := scanJob(s.Pool.QueryRow(ctx, `
 UPDATE jobs SET status = $2,
+       reason = CASE WHEN $2 = 'failed' THEN $5 ELSE '' END,
        started_at = COALESCE(started_at, $3::timestamptz),
        finished_at = CASE WHEN $2 = 'canceled' THEN COALESCE(cancel_requested_at, $4::timestamptz, now())
                           WHEN $2 IN ('succeeded','failed') THEN COALESCE($4::timestamptz, now()) END
  WHERE id = $1 AND status IN ('pending','running')
-RETURNING `+jobColumns, jobID, status, startedAt, finishedAt))
+RETURNING `+jobColumns, jobID, status, startedAt, finishedAt, reason))
 	if err != nil {
 		return Job{}, classify("job", err)
 	}
@@ -248,9 +260,10 @@ RETURNING `+jobColumns, jobID, startedAt, at))
 func (s *PGStore) FinishMissingJob(ctx context.Context, jobID string) (Job, error) {
 	j, err := scanJob(s.Pool.QueryRow(ctx, `
 UPDATE jobs SET status = CASE WHEN cancel_requested_at IS NULL THEN 'failed' ELSE 'canceled' END,
+       reason = CASE WHEN cancel_requested_at IS NULL THEN $2 ELSE '' END,
        finished_at = COALESCE(cancel_requested_at, now())
  WHERE id = $1 AND kind = 'command' AND status IN ('pending','running')
-RETURNING `+jobColumns, jobID))
+RETURNING `+jobColumns, jobID, JobLostReason))
 	if err != nil {
 		return Job{}, classify("job", err)
 	}

@@ -45,16 +45,16 @@ func TestPGJobRunsAreRecordedAsTheyRan(t *testing.T) {
 	finished := started.Add(90 * time.Second)
 
 	ran := create(JobPending)
-	got, err := s.ObserveJob(ctx, ran.ID, JobRunning, &started, nil)
+	got, err := s.ObserveJob(ctx, ran.ID, JobRunning, &started, nil, "")
 	if err != nil || got.Status != JobRunning || !got.StartedAt.Equal(started) || got.FinishedAt != nil {
 		t.Fatalf("running = %+v, %v", got, err)
 	}
 	// A later observation without a start keeps the recorded one.
-	got, err = s.ObserveJob(ctx, ran.ID, JobSucceeded, nil, &finished)
+	got, err = s.ObserveJob(ctx, ran.ID, JobSucceeded, nil, &finished, "")
 	if err != nil || got.Status != JobSucceeded || !got.StartedAt.Equal(started) || !got.FinishedAt.Equal(finished) {
 		t.Fatalf("succeeded = %+v, %v", got, err)
 	}
-	if _, err := s.ObserveJob(ctx, ran.ID, JobFailed, nil, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ObserveJob(ctx, ran.ID, JobFailed, nil, nil, ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an ended record changed again: %v", err)
 	}
 	if byID, err := s.JobByID(ctx, ran.ID); err != nil || byID.ServiceName != service || byID.Status != JobSucceeded {
@@ -62,11 +62,18 @@ func TestPGJobRunsAreRecordedAsTheyRan(t *testing.T) {
 	}
 
 	never := create(JobPending)
-	if got, err := s.ObserveJob(ctx, never.ID, JobFailed, nil, nil); err != nil || got.StartedAt != nil || got.FinishedAt == nil {
+	if got, err := s.ObserveJob(ctx, never.ID, JobFailed, nil, nil, "The command exited with status 1."); err != nil || got.StartedAt != nil || got.FinishedAt == nil || got.Reason != "The command exited with status 1." {
 		t.Fatalf("a job that never started = %+v, %v", got, err)
 	}
+	// Only a failure keeps a reason, and a lost run records its own.
+	if got, err := s.ObserveJob(ctx, create(JobPending).ID, JobCanceled, nil, nil, "ignored"); err != nil || got.Reason != "" {
+		t.Fatalf("a canceled job kept a reason: %+v, %v", got, err)
+	}
+	if got, err := s.FinishMissingJob(ctx, create(JobPending).ID); err != nil || got.Status != JobFailed || got.Reason != JobLostReason {
+		t.Fatalf("a lost job = %+v, %v", got, err)
+	}
 	running := create(JobPending)
-	if _, err := s.ObserveJob(ctx, running.ID, JobRunning, &started, nil); err != nil {
+	if _, err := s.ObserveJob(ctx, running.ID, JobRunning, &started, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	pending := create(JobPending)
@@ -167,7 +174,7 @@ func TestPGJobListCandidatesStayScoped(t *testing.T) {
 	end := start.Add(time.Minute)
 	for _, status := range []string{JobSucceeded, JobFailed} {
 		j := create(tenant, service, JobKindCommand)
-		if _, err := s.ObserveJob(ctx, j.ID, status, &start, &end); err != nil {
+		if _, err := s.ObserveJob(ctx, j.ID, status, &start, &end, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

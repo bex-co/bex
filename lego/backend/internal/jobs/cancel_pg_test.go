@@ -128,7 +128,7 @@ func (rejectJobWrites) RequestJobCancel(context.Context, string, *time.Time, tim
 	return store.Job{}, errors.New("request write interrupted")
 }
 
-func (rejectJobWrites) ObserveJob(context.Context, string, string, *time.Time, *time.Time) (store.Job, error) {
+func (rejectJobWrites) ObserveJob(context.Context, string, string, *time.Time, *time.Time, string) (store.Job, error) {
 	return store.Job{}, errors.New("final write interrupted")
 }
 
