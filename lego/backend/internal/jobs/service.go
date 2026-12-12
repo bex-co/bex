@@ -582,7 +582,7 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 	if limit < 0 {
 		return ListFilter{}, core.ErrLimitNotPositive
 	}
-	f := ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit}
+	f := ListFilter{Cursor: cursor, Limit: limit}
 	var err error
 	pairs := []struct {
 		name string
@@ -602,7 +602,12 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 		}
 	}
 	for _, s := range statuses {
-		if !StatusValid(strings.ToLower(s)) {
+		// The vocabulary is the rows' own lowercase statuses: match the
+		// validator's case-insensitive read, or an admitted "Running"
+		// reaches the store's exact match and filters everything out.
+		if lowered := strings.ToLower(s); StatusValid(lowered) {
+			f.Statuses = append(f.Statuses, lowered)
+		} else {
 			return ListFilter{}, fmt.Errorf("%w: unknown status %q", core.ErrBadRequest, s)
 		}
 	}

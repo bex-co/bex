@@ -201,4 +201,17 @@ func TestListJobsFilterEdgeCases(t *testing.T) {
 			t.Fatalf("Statuses = %v, want [pending running succeeded]", st.filter.Statuses)
 		}
 	})
+
+	t.Run("a status in another case filters to the rows carrying it", func(t *testing.T) {
+		st, mux := filterHarness(t)
+		if rec := getJobs(t, mux, "/v1/services/web/jobs?status=Running&status=SUCCEEDED"); rec.Code != http.StatusOK {
+			t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		// The validator admits statuses case-insensitively, so the store
+		// must receive the stored lowercase spelling: the rows' own status
+		// reads "running", and the unlowercased "Running" matches none.
+		if !slices.Equal(st.filter.Statuses, []string{"running", "succeeded"}) {
+			t.Fatalf("Statuses = %v, want [running succeeded]", st.filter.Statuses)
+		}
+	})
 }
