@@ -109,7 +109,6 @@ const MEMBERS = {
   organizationMembers: [
     {
       __typename: "OrganizationMember",
-      subject: "sub-me",
       userId: "usr-me",
       email: "owner@example.com",
       role: "OWNER",
@@ -126,7 +125,6 @@ const MEMBERS = {
     },
     {
       __typename: "OrganizationMember",
-      subject: "sub-bob",
       userId: "usr-bob",
       email: "bob@example.com",
       role: "MEMBER",
@@ -174,7 +172,7 @@ describe("OrganizationMembersCard (Owner)", () => {
       ChangeOrganizationMemberRole: (variables) => ({
         changeOrganizationMemberRole: {
           __typename: "OrganizationMember",
-          subject: variables.subject,
+          userId: variables.userId,
           role: variables.role,
           workspaces: ["tea-web"],
         },
@@ -189,7 +187,7 @@ describe("OrganizationMembersCard (Owner)", () => {
 
     await waitFor(() =>
       expect(sentVariables(sent, "ChangeOrganizationMemberRole")).toEqual([
-        { organizationId: "org-1", subject: "sub-bob", role: "GUEST" },
+        { organizationId: "org-1", userId: "usr-bob", role: "GUEST" },
       ]),
     );
     await waitFor(() =>
@@ -235,7 +233,7 @@ describe("OrganizationMembersCard (Owner)", () => {
 
     await waitFor(() =>
       expect(sentVariables(sent, "RemoveOrganizationMember")).toEqual([
-        { organizationId: "org-1", subject: "sub-bob" },
+        { organizationId: "org-1", userId: "usr-bob" },
       ]),
     );
     await waitFor(() =>

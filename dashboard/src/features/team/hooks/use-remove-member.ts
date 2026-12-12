@@ -13,10 +13,10 @@ import {
 
 export interface UseRemoveMemberResult {
   /** Removes an accepted member; resolves true on success. */
-  removeMember: (subject: string) => Promise<boolean>;
+  removeMember: (userId: string) => Promise<boolean>;
   /** Revokes a pending invite; resolves true on success. */
   revokeInvite: (inviteId: string) => Promise<boolean>;
-  /** The subject/invite currently being removed, or null. */
+  /** The userId/invite currently being removed, or null. */
   removing: string | null;
 }
 
@@ -33,10 +33,10 @@ export function useRemoveMember(workspaceId: string): UseRemoveMemberResult {
   const [removing, setRemoving] = useState<string | null>(null);
 
   const removeMember = useCallback(
-    async (subject: string) => {
-      setRemoving(subject);
+    async (userId: string) => {
+      setRemoving(userId);
       try {
-        await removeMut({ variables: { workspaceId, subject } });
+        await removeMut({ variables: { workspaceId, userId } });
         toast.success(t("team.removeSuccess"));
         return true;
       } catch (e) {

@@ -34,8 +34,8 @@ import (
 var organizationMemberGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "OrganizationMember",
 	Fields: graphql.Fields{
-		"subject":    gqlutil.ReqStrField(func(m OrganizationMemberView) any { return m.Subject }),
-		"userId":     gqlutil.StrField(func(m OrganizationMemberView) any { return m.UserID }),
+		"subject":    withDeprecation(gqlutil.ReqStrField(func(m OrganizationMemberView) any { return m.Subject })),
+		"userId":     gqlutil.ReqStrField(func(m OrganizationMemberView) any { return m.UserID }),
 		"email":      gqlutil.StrField(func(m OrganizationMemberView) any { return m.Email }),
 		"role":       gqlutil.ReqStrField(func(m OrganizationMemberView) any { return m.Role }),
 		"createdAt":  gqlutil.StrField(func(m OrganizationMemberView) any { return m.CreatedAt }),
@@ -194,21 +194,31 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			Type: organizationMemberGQLType,
 			Args: graphql.FieldConfigArgument{
 				"organizationId": gqlutil.ReqArg(graphql.String),
-				"subject":        gqlutil.ReqArg(graphql.String),
+				"userId":         memberUserIDArg,
+				"subject":        memberSubjectArg,
 				"role":           gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ChangeOrganizationRole(p.Context, p.Args["organizationId"].(string), p.Args["subject"].(string), p.Args["role"].(string))
+				member, err := memberArg(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				return s.ChangeOrganizationRole(p.Context, p.Args["organizationId"].(string), member, p.Args["role"].(string))
 			},
 		},
 		"removeOrganizationMember": &graphql.Field{
 			Type: graphql.Boolean,
 			Args: graphql.FieldConfigArgument{
 				"organizationId": gqlutil.ReqArg(graphql.String),
-				"subject":        gqlutil.ReqArg(graphql.String),
+				"userId":         memberUserIDArg,
+				"subject":        memberSubjectArg,
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return ok(s.RemoveFromOrganization(p.Context, p.Args["organizationId"].(string), p.Args["subject"].(string)))
+				member, err := memberArg(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				return ok(s.RemoveFromOrganization(p.Context, p.Args["organizationId"].(string), member))
 			},
 		},
 		"joinWorkspace": &graphql.Field{
@@ -253,13 +263,15 @@ type orgInviteRefArgs struct {
 
 type orgRoleArgs struct {
 	OrganizationID string `json:"organizationId" jsonschema:"the organization id, org-…"`
-	Subject        string `json:"subject" jsonschema:"the person's subject (identity id)"`
+	UserID         string `json:"userId,omitempty" jsonschema:"the person's user id, usr-…, as list_organization_members returns it"`
+	Subject        string `json:"subject,omitempty" jsonschema:"deprecated, send userId: the raw subject or own- id, still resolved"`
 	Role           string `json:"role" jsonschema:"the org role: OWNER, MEMBER or GUEST"`
 }
 
 type orgMemberArgs struct {
 	OrganizationID string `json:"organizationId" jsonschema:"the organization id, org-…"`
-	Subject        string `json:"subject" jsonschema:"the person's subject (identity id)"`
+	UserID         string `json:"userId,omitempty" jsonschema:"the person's user id, usr-…, as list_organization_members returns it"`
+	Subject        string `json:"subject,omitempty" jsonschema:"deprecated, send userId: the raw subject or own- id, still resolved"`
 }
 
 type joinArgs struct {
@@ -321,7 +333,11 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 		Title:       "Change organization member role",
 		Description: "Change a person's org role to OWNER, MEMBER or GUEST (Owner only). The last Owner cannot be demoted, and a Guest belongs to at most one org workspace. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgRoleArgs) (*mcp.CallToolResult, OrganizationMemberView, error) {
-		m, err := s.ChangeOrganizationRole(ctx, in.OrganizationID, in.Subject, in.Role)
+		member, err := pickMember(in.UserID, in.Subject)
+		if err != nil {
+			return nil, OrganizationMemberView{}, err
+		}
+		m, err := s.ChangeOrganizationRole(ctx, in.OrganizationID, member, in.Role)
 		return nil, m, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -329,7 +345,11 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 		Title:       "Remove organization member",
 		Description: "Remove a person from an organization and from every one of its workspaces (Owner only). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgMemberArgs) (*mcp.CallToolResult, okResult, error) {
-		err := s.RemoveFromOrganization(ctx, in.OrganizationID, in.Subject)
+		member, err := pickMember(in.UserID, in.Subject)
+		if err != nil {
+			return nil, okResult{}, err
+		}
+		err = s.RemoveFromOrganization(ctx, in.OrganizationID, member)
 		return nil, okResult{OK: err == nil}, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

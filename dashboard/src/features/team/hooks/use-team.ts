@@ -21,10 +21,9 @@ function toMembers(
   raw: WorkspaceMembersQuery["workspaceMembers"] | undefined,
 ): MemberView[] {
   return (raw ?? [])
-    .filter((m): m is NonNullable<typeof m> => !!m?.subject)
+    .filter((m): m is NonNullable<typeof m> => !!m?.userId)
     .map((m) => ({
-      subject: m.subject as string,
-      userId: m.userId ?? "",
+      userId: m.userId as string,
       email: m.email ?? "",
       role: (m.role as Role) ?? "VIEWER",
       createdAt: m.createdAt,

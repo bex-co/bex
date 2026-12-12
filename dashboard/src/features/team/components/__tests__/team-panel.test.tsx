@@ -129,7 +129,6 @@ describe("TeamPanel", () => {
   it("flags a member without 2FA only while the workspace requires it", () => {
     teamState.members = [
       {
-        subject: "id-enrolled",
         userId: "own-1",
         email: "enrolled@example.com",
         role: "ADMIN",
@@ -139,7 +138,6 @@ describe("TeamPanel", () => {
         isSelf: true,
       },
       {
-        subject: "id-bare",
         userId: "own-2",
         email: "bare@example.com",
         role: "DEVELOPER",
@@ -165,7 +163,6 @@ describe("TeamPanel", () => {
   it("lists members with their roles (w4/m12/t004)", () => {
     teamState.members = [
       {
-        subject: "id-admin",
         userId: "own-1",
         email: "admin@example.com",
         role: "ADMIN",
@@ -175,7 +172,6 @@ describe("TeamPanel", () => {
         isSelf: false,
       },
       {
-        subject: "id-bob",
         userId: "own-2",
         email: "",
         role: "VIEWER",
@@ -190,10 +186,9 @@ describe("TeamPanel", () => {
     expect(screen.getByText("own-2")).toBeInTheDocument();
   });
 
-  it("a member with a resolvable email shows the email, not the subject (w6/m10)", () => {
+  it("a member with a resolvable email shows the email, with the usr- id on a secondary line (w6/m10)", () => {
     teamState.members = [
       {
-        subject: "id-admin",
         userId: "own-1",
         email: "admin@example.com",
         role: "ADMIN",
@@ -205,14 +200,13 @@ describe("TeamPanel", () => {
     ];
     render(<TeamPanel />);
     expect(screen.getByText("admin@example.com")).toBeInTheDocument();
-    // The raw subject is demoted to a secondary line, not the primary cell.
-    expect(screen.getByText("id-admin")).toBeInTheDocument();
+    // The usr- id is the secondary line, not the primary cell; no raw subject.
+    expect(screen.getByText("own-1")).toBeInTheDocument();
   });
 
   it("a member without email falls back to the own- userId, never blank (w6/m10)", () => {
     teamState.members = [
       {
-        subject: "id-bob",
         userId: "own-2",
         email: "",
         role: "VIEWER",
@@ -227,10 +221,9 @@ describe("TeamPanel", () => {
     expect(screen.queryByText("admin@example.com")).not.toBeInTheDocument();
   });
 
-  it("a member with neither email nor userId still shows the subject (fully degraded)", () => {
+  it("a member with neither email nor userId renders no blank identity (fully degraded)", () => {
     teamState.members = [
       {
-        subject: "id-carol",
         userId: "",
         email: "",
         role: "VIEWER",
@@ -241,13 +234,12 @@ describe("TeamPanel", () => {
       },
     ];
     render(<TeamPanel />);
-    expect(screen.getByText("id-carol")).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(2); // header + the member
   });
 
   it("an admin sees the invite dialog and per-member controls", () => {
     teamState.members = [
       {
-        subject: "id-bob",
         userId: "own-2",
         email: "",
         role: "VIEWER",
@@ -270,7 +262,6 @@ describe("TeamPanel", () => {
     teamState.canManage = false;
     teamState.members = [
       {
-        subject: "id-bob",
         userId: "own-2",
         email: "",
         role: "VIEWER",
@@ -341,7 +332,6 @@ describe("TeamPanel", () => {
   it("marks a member with a second factor enrolled (w1/m33)", () => {
     teamState.members = [
       {
-        subject: "id-secure",
         userId: "own-1",
         email: "secure@example.com",
         role: "ADMIN",
@@ -351,7 +341,6 @@ describe("TeamPanel", () => {
         isSelf: false,
       },
       {
-        subject: "id-plain",
         userId: "own-2",
         email: "plain@example.com",
         role: "VIEWER",
@@ -371,7 +360,6 @@ describe("TeamPanel", () => {
   it("filters accepted members by email or fallback identity without hiding invites", async () => {
     teamState.members = [
       {
-        subject: "id-alice",
         userId: "own-alice",
         email: "alice@example.com",
         role: "ADMIN",
@@ -381,7 +369,6 @@ describe("TeamPanel", () => {
         isSelf: false,
       },
       {
-        subject: "id-bob",
         userId: "own-bob",
         email: "bob@example.com",
         role: "VIEWER",
@@ -419,7 +406,6 @@ describe("TeamPanel", () => {
 
     teamState.members = [
       {
-        subject: "id-alice",
         userId: "own-alice",
         email: "alice@example.com",
         role: "ADMIN",
@@ -440,10 +426,9 @@ describe("TeamPanel", () => {
     expect(screen.queryByText("No members yet")).not.toBeInTheDocument();
   });
 
-  it("a confirmed remove calls removeMember (keyed by subject) and refetches on success", async () => {
+  it("a confirmed remove calls removeMember (keyed by userId) and refetches on success", async () => {
     teamState.members = [
       {
-        subject: "id-bob",
         userId: "own-2",
         email: "bob@example.com",
         role: "VIEWER",
@@ -463,8 +448,8 @@ describe("TeamPanel", () => {
     expect(within(dialog).getByText(/bob@example.com/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
 
-    // Mutation keying is unchanged by the enrichment (t001's verdict): still subject.
-    expect(removeMember).toHaveBeenCalledWith("id-bob");
+    // The mutation is keyed by the usr- id (w9/m1016), never the raw subject.
+    expect(removeMember).toHaveBeenCalledWith("own-2");
     expect(refetch).toHaveBeenCalled();
   });
 
@@ -536,7 +521,6 @@ describe("remove-member dialog discloses key revocation", () => {
     const user = userEvent.setup();
     teamState.members = [
       {
-        subject: "id-admin",
         userId: "own-1",
         email: "admin@example.com",
         role: "ADMIN",
@@ -546,7 +530,6 @@ describe("remove-member dialog discloses key revocation", () => {
         isSelf: false,
       },
       {
-        subject: "id-bob",
         userId: "own-2",
         email: "bob@example.com",
         role: "DEVELOPER",

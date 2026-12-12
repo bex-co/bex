@@ -1,23 +1,20 @@
-import { useRootContext } from "@/common/hooks/use-root-context";
 import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 
-// Placeholder text with the shapes a member row renders: an email and a Kratos
-// identity id, laid out only without a session.
+// Placeholder text with the shapes a member row renders: an email and a usr-
+// id (`usr-` and 20 characters), laid out invisibly before the list lands. The
+// session carries only the Kratos identity id, which a row no longer prints, so
+// the id line is always the placeholder.
 const PLACEHOLDER_EMAIL = "member@example.com";
-const PLACEHOLDER_SUBJECT = "00000000-0000-0000-0000-000000000000";
+export const PLACEHOLDER_USER_ID = "usr-00000000000000000000";
 
 /**
- * The caller's own member row text from the session: the email the row names
- * them by and the identity id a workspace row prints below it (their member
- * `subject`). The Team frame (w7/095) and the org Members frame (w1/185) lay
- * them out invisibly, so the caller's row wraps at phone width as the ready
- * one does; a longer email wraps where the placeholder fits on one line.
+ * The caller's own member row text: the email the row names them by (from the
+ * session) and a usr- id placeholder for the line a workspace row prints below
+ * it. The Team frame (w7/095) and the org Members frame (w1/185) lay them out
+ * invisibly, so the caller's row wraps at phone width as the ready one does; a
+ * longer email wraps where the placeholder fits on one line.
  */
-export function useOwnIdentity(): { email: string; subject: string } {
+export function useOwnIdentity(): { email: string; userId: string } {
   const email = useViewerEmail();
-  const subject = useRootContext().session?.identity?.id;
-  return {
-    email: email || PLACEHOLDER_EMAIL,
-    subject: subject || PLACEHOLDER_SUBJECT,
-  };
+  return { email: email || PLACEHOLDER_EMAIL, userId: PLACEHOLDER_USER_ID };
 }

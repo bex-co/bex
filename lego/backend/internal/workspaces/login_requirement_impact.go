@@ -27,6 +27,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -359,7 +360,7 @@ func (s *Service) assessLoginImpact(ctx context.Context, required core.LoginRequ
 		ssh := append([]LoginImpactSSHKey{}, blockedSSH[p]...)
 		slices.SortFunc(ssh, func(a, b LoginImpactSSHKey) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 		out.Members = append(out.Members, LoginImpactMember{
-			UserID: userIDs[p], Email: attrs[p].Email, Name: attrs[p].Name,
+			UserID: ids.UserPublicID(userIDs[p]), Email: attrs[p].Email, Name: attrs[p].Name,
 			LosesAccess: losesAccess[p],
 			APIKeys:     sortedKeys(blockedAPI[p]),
 			SSHKeys:     ssh,

@@ -137,6 +137,16 @@ func (f *fakeStore) OwnerIDsForSubjects(_ context.Context, subjects []string) (m
 	return out, nil
 }
 
+// SubjectForOwnerID is the reverse of OwnerIDsForSubjects, as *store.PGStore's.
+func (f *fakeStore) SubjectForOwnerID(_ context.Context, ownID string) (string, error) {
+	for subject, id := range f.ownerIDs {
+		if id == ownID {
+			return subject, nil
+		}
+	}
+	return "", fmt.Errorf("owner: %w", store.ErrNotFound)
+}
+
 // fakeIdentities is the one IdentityLookup fake — subject -> attrs (email +
 // MFA state), miss on absence.
 type fakeIdentities map[string]IdentityAttrs

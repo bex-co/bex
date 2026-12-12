@@ -11,8 +11,8 @@ import type { Role } from "@/features/team/types";
 
 export interface UseChangeRoleResult {
   /** Fires changeWorkspaceMemberRole; resolves true on success. */
-  changeRole: (subject: string, role: Role) => Promise<boolean>;
-  /** The subject currently being changed, or null (disables that row's control). */
+  changeRole: (userId: string, role: Role) => Promise<boolean>;
+  /** The userId currently being changed, or null (disables that row's control). */
   changing: string | null;
 }
 
@@ -27,10 +27,10 @@ export function useChangeRole(workspaceId: string): UseChangeRoleResult {
   const [changing, setChanging] = useState<string | null>(null);
 
   const changeRole = useCallback(
-    async (subject: string, role: Role) => {
-      setChanging(subject);
+    async (userId: string, role: Role) => {
+      setChanging(userId);
       try {
-        await mutate({ variables: { workspaceId, subject, role } });
+        await mutate({ variables: { workspaceId, userId, role } });
         toast.success(t("team.roleChanged"));
         return true;
       } catch (e) {

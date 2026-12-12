@@ -99,7 +99,7 @@ var classGateCensus = map[string]classGate{
 	"members.Service.AcceptInvite": {gate: mintGate, ops: []string{
 		"REST POST /v1/invites/accept", "GQL Mutation.acceptWorkspaceInvite", "MCP accept_workspace_invite"}},
 	"members.Service.ChangeRole": {gate: exportGate, ops: []string{
-		"REST PATCH /v1/workspaces/{workspaceId}/members/{subject}", "REST PATCH /v1/owners/{ownerId}/members/{userId}",
+		"REST PATCH /v1/workspaces/{workspaceId}/members/{userId}", "REST PATCH /v1/owners/{ownerId}/members/{userId}",
 		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
 	"members.Service.InviteToOrganization": {gate: mintGate, ops: []string{
 		"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member"}},

@@ -4,7 +4,6 @@ import type { MemberView } from "@/features/team/types";
 
 function member(overrides: Partial<MemberView> = {}): MemberView {
   return {
-    subject: "subj",
     userId: "own-1",
     email: "a@example.com",
     role: "DEVELOPER",
@@ -23,8 +22,8 @@ describe("leaveEligibility", () => {
   it("lets an ordinary member leave", () => {
     expect(
       leaveEligibility([
-        member({ subject: "admin", role: "ADMIN" }),
-        member({ subject: "me", isSelf: true }),
+        member({ userId: "admin", role: "ADMIN" }),
+        member({ userId: "me", isSelf: true }),
       ]),
     ).toEqual({ isMember: true, blockedReason: null });
   });
@@ -32,8 +31,8 @@ describe("leaveEligibility", () => {
   it("lets an admin leave while another admin remains", () => {
     expect(
       leaveEligibility([
-        member({ subject: "me", isSelf: true, role: "ADMIN" }),
-        member({ subject: "other", role: "ADMIN" }),
+        member({ userId: "me", isSelf: true, role: "ADMIN" }),
+        member({ userId: "other", role: "ADMIN" }),
       ]),
     ).toEqual({ isMember: true, blockedReason: null });
   });
@@ -41,8 +40,8 @@ describe("leaveEligibility", () => {
   it("refuses the last admin", () => {
     expect(
       leaveEligibility([
-        member({ subject: "me", isSelf: true, role: "ADMIN" }),
-        member({ subject: "dev", role: "DEVELOPER" }),
+        member({ userId: "me", isSelf: true, role: "ADMIN" }),
+        member({ userId: "dev", role: "DEVELOPER" }),
       ]),
     ).toEqual({ isMember: true, blockedReason: "team.leaveLastAdminReason" });
   });
@@ -50,8 +49,8 @@ describe("leaveEligibility", () => {
   it("lets an admin leave once a second admin exists", () => {
     expect(
       leaveEligibility([
-        member({ subject: "me", isSelf: true, role: "ADMIN" }),
-        member({ subject: "other", role: "ADMIN" }),
+        member({ userId: "me", isSelf: true, role: "ADMIN" }),
+        member({ userId: "other", role: "ADMIN" }),
       ]).blockedReason,
     ).toBeNull();
   });
@@ -59,7 +58,7 @@ describe("leaveEligibility", () => {
   it("reports no membership when the caller is not in the list", () => {
     // A non-member has nothing to leave — distinct from being refused, and the
     // card renders nothing rather than a disabled control.
-    expect(leaveEligibility([member({ subject: "someone-else" })])).toEqual({
+    expect(leaveEligibility([member({ userId: "someone-else" })])).toEqual({
       isMember: false,
       blockedReason: null,
     });

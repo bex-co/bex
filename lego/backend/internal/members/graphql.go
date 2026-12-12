@@ -35,7 +35,7 @@ import (
 var memberGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "WorkspaceMember",
 	Fields: graphql.Fields{
-		"subject":          gqlutil.StrField(func(m MemberView) any { return m.Subject }),
+		"subject":          withDeprecation(gqlutil.StrField(func(m MemberView) any { return m.Subject })),
 		"userId":           gqlutil.StrField(func(m MemberView) any { return m.UserID }),
 		"email":            gqlutil.StrField(func(m MemberView) any { return m.Email }),
 		"role":             gqlutil.StrField(func(m MemberView) any { return m.Role }),
@@ -50,6 +50,44 @@ var memberGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"avatarDownload": gqlutil.AvatarDownloadField(func(m MemberView) core.AvatarOwner { return core.AccountAvatar(m.UserID) }),
 	},
 })
+
+// subjectDeprecation is the reason both member types give their subject field.
+const subjectDeprecation = "The raw identity subject stays on the server (ADR020); read and change members by userId. Removed in a later release."
+
+func withDeprecation(f *graphql.Field) *graphql.Field {
+	f.DeprecationReason = subjectDeprecation
+	return f
+}
+
+// memberUserIDArg and memberSubjectArg are the two spellings a member
+// mutation accepts: userId (usr-…) is the one to send; subject (or an own-
+// id) still resolves for callers written before w9/m1016. GraphQL cannot mark
+// an argument deprecated, so its description says so.
+var (
+	memberUserIDArg = &graphql.ArgumentConfig{Type: graphql.String,
+		Description: "The member's user id, usr-…, as userId reads on the members list. Send this."}
+	memberSubjectArg = &graphql.ArgumentConfig{Type: graphql.String,
+		Description: "Deprecated: send userId. The member's raw subject or own- id, still resolved."}
+)
+
+// memberArg reads the member out of a mutation's GraphQL arguments.
+func memberArg(args map[string]any) (string, error) {
+	userID, _ := args["userId"].(string)
+	subject, _ := args["subject"].(string)
+	return pickMember(userID, subject)
+}
+
+// pickMember is the member a mutation names on any surface: userId, else the
+// legacy subject. Neither is a bad request.
+func pickMember(userID, subject string) (string, error) {
+	switch {
+	case userID != "":
+		return userID, nil
+	case subject != "":
+		return subject, nil
+	}
+	return "", core.ErrBadRequest
+}
 
 // seatUsageGQLType mirrors Render's owner.usage.users {used, limit}
 // (docs/render-artifacts/team-members.graphql); limit 0 = unlimited.
@@ -233,11 +271,16 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			Type: memberGQLType,
 			Args: graphql.FieldConfigArgument{
 				"workspaceId": gqlutil.ReqArg(graphql.String),
-				"subject":     gqlutil.ReqArg(graphql.String),
+				"userId":      memberUserIDArg,
+				"subject":     memberSubjectArg,
 				"role":        gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ChangeRole(p.Context, p.Args["workspaceId"].(string), p.Args["subject"].(string), p.Args["role"].(string))
+				member, err := memberArg(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				return s.ChangeRole(p.Context, p.Args["workspaceId"].(string), member, p.Args["role"].(string))
 			},
 		},
 		"removeWorkspaceMember": &graphql.Field{
@@ -246,14 +289,18 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			Type: graphql.String,
 			Args: graphql.FieldConfigArgument{
 				"workspaceId": gqlutil.ReqArg(graphql.String),
-				"subject":     gqlutil.ReqArg(graphql.String),
+				"userId":      memberUserIDArg,
+				"subject":     memberSubjectArg,
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				subject := p.Args["subject"].(string)
-				if err := s.Remove(p.Context, p.Args["workspaceId"].(string), subject); err != nil {
+				member, err := memberArg(p.Args)
+				if err != nil {
 					return nil, err
 				}
-				return subject, nil
+				if err := s.Remove(p.Context, p.Args["workspaceId"].(string), member); err != nil {
+					return nil, err
+				}
+				return member, nil
 			},
 		},
 		"revokeWorkspaceInvite": &graphql.Field{

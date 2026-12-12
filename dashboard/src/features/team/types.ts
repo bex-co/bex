@@ -12,15 +12,13 @@ export const ROLES = [
 
 export type Role = (typeof ROLES)[number];
 
-/** An accepted member. `subject` is the raw identity id — kept as the mutation
- *  key (role change / remove), a bex-native contract distinct from Render's
- *  `userId` surface (docs/render-artifacts/owners-api.md). `userId` is the
- *  opaque usr- id and `email` the resolved identity email (w6/m10) — both may
- *  be empty when the identity provider is unwired or the lookup misses.
+/** An accepted member. `userId` is the usr- id: the key of a role change or a
+ *  removal and of the row (w9/m1016), as Render's `userId`. `email` is the
+ *  resolved identity email (w6/m10) and may be empty when the identity
+ *  provider is unwired or the lookup misses.
  *  `mfaEnabled` mirrors Render's per-member otpEnabled (w1/m33) — honest-false
  *  on a lookup miss, like email. */
 export interface MemberView {
-  subject: string;
   userId: string;
   email: string;
   role: Role;

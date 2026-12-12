@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/email"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -55,8 +56,8 @@ type Mailer interface {
 }
 
 // NonCompliantMember is a member who does not meet a login requirement: no
-// second factor, or no Google account of their email. UserID is the opaque
-// own- id, never the identity subject.
+// second factor, or no Google account of their email. UserID is the usr-
+// id every other person field reads, never the identity subject.
 type NonCompliantMember struct {
 	UserID string `json:"userId"`
 	Email  string `json:"email"`
@@ -258,7 +259,7 @@ func (s *Service) nonCompliantMembers(ctx context.Context, workspaceID string, r
 	}
 	for _, p := range listed {
 		out = append(out, nonCompliant{
-			NonCompliantMember: NonCompliantMember{UserID: userIDs[p], Email: attrs[p].Email, Name: attrs[p].Name},
+			NonCompliantMember: NonCompliantMember{UserID: ids.UserPublicID(userIDs[p]), Email: attrs[p].Email, Name: attrs[p].Name},
 			subject:            p,
 		})
 	}

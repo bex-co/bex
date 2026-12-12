@@ -82,7 +82,7 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
                 </Badge>
               </div>
               <div className="truncate font-mono text-xs text-transparent">
-                {own.subject}
+                {own.userId}
               </div>
             </TableCell>
             <TableCell>

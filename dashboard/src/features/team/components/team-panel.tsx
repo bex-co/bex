@@ -67,7 +67,7 @@ export function TeamPanel() {
     () =>
       normalizedSearch
         ? members.filter((member) =>
-            [member.email, member.userId, member.subject].some((identity) =>
+            [member.email, member.userId].some((identity) =>
               identity.toLocaleLowerCase().includes(normalizedSearch),
             ),
           )
@@ -77,11 +77,11 @@ export function TeamPanel() {
 
   const initialLoading = loading && members.length === 0;
 
-  async function handleChangeRole(subject: string, role: Role) {
-    if (await changeRole(subject, role)) await refetch();
+  async function handleChangeRole(userId: string, role: Role) {
+    if (await changeRole(userId, role)) await refetch();
   }
-  async function handleRemove(subject: string) {
-    if (await removeMember(subject)) await refetch();
+  async function handleRemove(userId: string) {
+    if (await removeMember(userId)) await refetch();
   }
   async function handleRevoke(inviteId: string) {
     if (await revokeInvite(inviteId)) await refetch();
@@ -165,16 +165,16 @@ export function TeamPanel() {
                 <TableBody>
                   {filteredMembers.map((member) => (
                     <MemberRow
-                      key={member.subject}
+                      key={member.userId}
                       member={member}
                       canManage={canManage}
                       requireTwoFactor={currentWorkspace?.requireTwoFactor}
-                      changing={changing === member.subject}
-                      removing={removing === member.subject}
-                      onChangeRole={(subject, role) =>
-                        void handleChangeRole(subject, role)
+                      changing={changing === member.userId}
+                      removing={removing === member.userId}
+                      onChangeRole={(userId, role) =>
+                        void handleChangeRole(userId, role)
                       }
-                      onRemove={(subject) => void handleRemove(subject)}
+                      onRemove={(userId) => void handleRemove(userId)}
                     />
                   ))}
                 </TableBody>

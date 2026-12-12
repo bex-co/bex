@@ -65,7 +65,9 @@ func (s *Service) organizations() (OrganizationStore, bool) {
 
 // OrganizationMemberView is a person in an org.
 type OrganizationMemberView struct {
-	Subject   string `json:"subject"`
+	// Subject feeds the deprecated GraphQL field only (removed in w9/m1019);
+	// REST and MCP name a person by UserID.
+	Subject   string `json:"-"`
 	UserID    string `json:"userId"`
 	Email     string `json:"email,omitempty"`
 	Role      string `json:"role"`
@@ -496,7 +498,11 @@ func (s *Service) RevokeOrganizationInvite(ctx context.Context, orgID, inviteID 
 // ChangeOrganizationRole sets a person's org role: Owner, Member or Guest.
 // Owner only, never their own (as a workspace role change). The last Owner
 // cannot be demoted, and a Guest belongs to at most one org workspace.
-func (s *Service) ChangeOrganizationRole(ctx context.Context, orgID, subject, role string) (OrganizationMemberView, error) {
+func (s *Service) ChangeOrganizationRole(ctx context.Context, orgID, member, role string) (OrganizationMemberView, error) {
+	subject, rerr := s.resolveMember(ctx, member)
+	if rerr != nil {
+		return OrganizationMemberView{}, rerr
+	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeMintClass(ctx); err != nil {
 		return OrganizationMemberView{}, err
@@ -583,7 +589,11 @@ func mapOrganizationErr(err error, orgID, subject string) error {
 // workspace they belong to, through the same teardown a workspace removal
 // runs (API keys, agent sessions, tuples). Owner only, never themselves. The
 // last Owner cannot be removed, nor the last admin of an org workspace.
-func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, subject string) error {
+func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member string) error {
+	subject, rerr := s.resolveMember(ctx, member)
+	if rerr != nil {
+		return rerr
+	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	object := core.OrganizationObject(orgID)
 	if err := s.AuthorizeOnTarget(ctx, core.RelCanManage, object, core.MemberTarget(subject)); err != nil {

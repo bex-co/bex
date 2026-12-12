@@ -175,3 +175,26 @@ func refusalOverMCP(t *testing.T, s *Service, ctx context.Context, verb, target,
 	}
 	return out.String()
 }
+
+// refusalOverGraphQLByUserID refuses a removal sent as `userId`, the spelling
+// the members list hands out.
+func refusalOverGraphQLByUserID(t *testing.T, s *Service, ctx context.Context, userID string) (code, msg string) {
+	t.Helper()
+	mutation := graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: s.GraphQLMutation()})
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: s.GraphQLQuery()})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Mutation: mutation})
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:         schema,
+		RequestString:  `mutation($w: String!, $u: String!) { removeWorkspaceMember(workspaceId: $w, userId: $u) }`,
+		VariableValues: map[string]any{"w": "tea-1", "u": userID},
+		Context:        ctx,
+	})
+	if len(result.Errors) != 1 {
+		t.Fatalf("graphql errors = %v, want exactly one refusal", result.Errors)
+	}
+	c, _ := result.Errors[0].Extensions["code"].(string)
+	return c, result.Errors[0].Message
+}

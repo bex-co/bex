@@ -40,7 +40,6 @@ vi.mock("@tanstack/react-router", () => ({
 
 function member(overrides: Partial<MemberView> = {}): MemberView {
   return {
-    subject: "subj",
     userId: "own-1",
     email: "a@example.com",
     role: "DEVELOPER",
@@ -69,8 +68,8 @@ describe("LeaveWorkspaceCard (w5/m102)", () => {
       { id: "tea-2", name: "other" } as unknown as WorkspaceView,
     ];
     members.value = [
-      member({ subject: "me", isSelf: true }),
-      member({ subject: "admin", role: "ADMIN" }),
+      member({ userId: "me", isSelf: true }),
+      member({ userId: "admin", role: "ADMIN" }),
     ];
   });
 
@@ -108,8 +107,8 @@ describe("LeaveWorkspaceCard (w5/m102)", () => {
 
   it("offers the action to an admin while another admin remains", () => {
     members.value = [
-      member({ subject: "me", isSelf: true, role: "ADMIN" }),
-      member({ subject: "admin", role: "ADMIN" }),
+      member({ userId: "me", isSelf: true, role: "ADMIN" }),
+      member({ userId: "admin", role: "ADMIN" }),
     ];
     renderCard();
 
@@ -118,8 +117,8 @@ describe("LeaveWorkspaceCard (w5/m102)", () => {
 
   it("disables the action for the last admin", () => {
     members.value = [
-      member({ subject: "me", isSelf: true, role: "ADMIN" }),
-      member({ subject: "dev", role: "DEVELOPER" }),
+      member({ userId: "me", isSelf: true, role: "ADMIN" }),
+      member({ userId: "dev", role: "DEVELOPER" }),
     ];
     renderCard();
 
@@ -127,7 +126,7 @@ describe("LeaveWorkspaceCard (w5/m102)", () => {
   });
 
   it("renders nothing when the caller is not a member", () => {
-    members.value = [member({ subject: "someone-else" })];
+    members.value = [member({ userId: "someone-else" })];
     const { container } = renderCard();
     expect(container).toBeEmptyDOMElement();
   });

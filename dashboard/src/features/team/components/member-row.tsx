@@ -22,15 +22,15 @@ export interface MemberRowProps {
   requireTwoFactor?: boolean;
   changing: boolean;
   removing: boolean;
-  onChangeRole: (subject: string, role: Role) => void;
-  onRemove: (subject: string) => void;
+  onChangeRole: (userId: string, role: Role) => void;
+  onRemove: (userId: string) => void;
 }
 
 /**
  * One accepted-member row: the member's email as primary identity (falling
  * back to their opaque userId when email is unresolvable — never blank), a
  * role dropdown (admin only), and a remove action gated behind a
- * confirmation. The raw subject stays the mutation key but is demoted to a
+ * confirmation. The usr- id is the mutation key, shown as a
  * muted secondary line (w6/m10).
  *
  * The caller's own row carries the self rule the server enforces (w5/m101):
@@ -55,7 +55,7 @@ export function MemberRow({
   onRemove,
 }: MemberRowProps) {
   const { t } = useTranslations();
-  const identity = member.email || member.userId || member.subject;
+  const identity = member.email || member.userId;
   const reasonKeys = memberActionReasonKeys(member);
   const removeReason = reasonKeys.removeReason
     ? t(reasonKeys.removeReason)
@@ -112,12 +112,12 @@ export function MemberRow({
             </Badge>
           ) : null}
         </MemberIdentity>
-        {identity !== member.subject ? (
+        {identity !== member.userId ? (
           <div
             className="truncate font-mono text-xs text-muted-foreground"
-            title={member.subject}
+            title={member.userId}
           >
-            {member.subject}
+            {member.userId}
           </div>
         ) : null}
       </TableCell>
@@ -130,7 +130,7 @@ export function MemberRow({
               label={(role) => t(`team.role.${role}`)}
               ariaLabel={t("team.roleFor", { identity })}
               disabled={changing || roleReason !== null}
-              onChange={(role) => onChangeRole(member.subject, role)}
+              onChange={(role) => onChangeRole(member.userId, role)}
             />
           </PermissionTooltip>
         ) : (
@@ -167,7 +167,7 @@ export function MemberRow({
             )}`}
             cancelLabel={t("team.removeCancel")}
             confirmLabel={t("team.remove")}
-            onConfirm={() => onRemove(member.subject)}
+            onConfirm={() => onRemove(member.userId)}
           />
         ) : null}
       </TableCell>

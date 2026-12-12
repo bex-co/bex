@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 )
@@ -151,7 +152,7 @@ func TestNonCompliantMembers_TwoFactorListsTheMemberWithoutASecondFactor(t *test
 		t.Fatal(err)
 	}
 	userIDs, _ := f.store.OwnerIDsForSubjects(context.Background(), []string{"admin-2"})
-	want := []NonCompliantMember{{UserID: userIDs["admin-2"], Email: "two@acme.test", Name: "Two"}}
+	want := []NonCompliantMember{{UserID: ids.UserPublicID(userIDs["admin-2"]), Email: "two@acme.test", Name: "Two"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("members = %+v, want %+v", got, want)
 	}

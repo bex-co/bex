@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 )
@@ -113,7 +114,7 @@ func TestLoginRequirementImpact_TwoFactorListsTheUnenrolledMemberWithTheirKeys(t
 	userIDs, _ := f.store.OwnerIDsForSubjects(context.Background(), []string{"admin-2"})
 	want := LoginRequirementImpact{
 		Members: []LoginImpactMember{{
-			UserID: userIDs["admin-2"], Email: "two@acme.test", Name: "Two", LosesAccess: true,
+			UserID: ids.UserPublicID(userIDs["admin-2"]), Email: "two@acme.test", Name: "Two", LosesAccess: true,
 			APIKeys: []LoginImpactAPIKey{{ID: "key-two", Name: "deploy bot"}},
 			SSHKeys: []LoginImpactSSHKey{{ID: "ssh-two", Name: "laptop", Fingerprint: "SHA256:two"}},
 		}},
@@ -124,7 +125,7 @@ func TestLoginRequirementImpact_TwoFactorListsTheUnenrolledMemberWithTheirKeys(t
 		t.Fatalf("impact =\n%+v\nwant\n%+v", got, want)
 	}
 	if got.Members[0].UserID == "admin-2" || got.Members[0].UserID == "" {
-		t.Fatalf("userId = %q, want the opaque own- id, never the raw subject", got.Members[0].UserID)
+		t.Fatalf("userId = %q, want a usr- id, never the raw subject", got.Members[0].UserID)
 	}
 }
 

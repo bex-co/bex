@@ -149,7 +149,6 @@ mutation JoinWorkspaceAsAdmin($workspaceId: String!) {
 
 query OrganizationMembers($organizationId: String!) {
   organizationMembers(organizationId: $organizationId) {
-    subject
     userId
     email
     role
@@ -205,22 +204,22 @@ mutation RevokeOrganizationInvite(
 
 mutation ChangeOrganizationMemberRole(
   $organizationId: String!
-  $subject: String!
+  $userId: String!
   $role: String!
 ) {
   changeOrganizationMemberRole(
     organizationId: $organizationId
-    subject: $subject
+    userId: $userId
     role: $role
   ) {
-    subject
+    userId
     role
     workspaces
   }
 }
 
-mutation RemoveOrganizationMember($organizationId: String!, $subject: String!) {
-  removeOrganizationMember(organizationId: $organizationId, subject: $subject)
+mutation RemoveOrganizationMember($organizationId: String!, $userId: String!) {
+  removeOrganizationMember(organizationId: $organizationId, userId: $userId)
 }
 
 # An org invite's emailed link (/invite#org-invite=<token>, w7/083): review it

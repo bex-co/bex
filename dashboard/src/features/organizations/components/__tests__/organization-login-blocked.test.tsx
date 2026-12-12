@@ -47,7 +47,6 @@ function orgRefusal(code: string) {
 
 const member = {
   __typename: "OrganizationMember",
-  subject: "kratos-1",
   userId: "usr-1",
   email: "ada@example.com",
   role: "OWNER",

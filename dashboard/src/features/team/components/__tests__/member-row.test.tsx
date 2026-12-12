@@ -6,7 +6,6 @@ import type { MemberView } from "@/features/team/types";
 
 function member(overrides: Partial<MemberView> = {}): MemberView {
   return {
-    subject: "subj-1",
     userId: "own-abc",
     email: "a@example.com",
     role: "DEVELOPER",

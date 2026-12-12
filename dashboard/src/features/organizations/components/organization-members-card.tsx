@@ -65,7 +65,7 @@ function MemberRow({
   onRemove: () => void;
 }) {
   const { t } = useTranslations();
-  const identity = member.email || member.userId || member.subject;
+  const identity = member.email || member.userId;
   const role = toOrganizationRole(member.role);
   // The caller's own role and membership are another Owner's to change
   // (CANNOT_CHANGE_OWN_ROLE, CANNOT_REMOVE_SELF), as on a workspace.
@@ -86,7 +86,7 @@ function MemberRow({
             />
           }
           details={{
-            href: `#${member.userId || member.subject}`,
+            href: `#${member.userId}`,
             open: onViewDetails,
           }}
         />
@@ -253,20 +253,19 @@ export function OrganizationMembersCard({
               />
               <TableBody>
                 {members.map((member) => {
-                  const identity =
-                    member.email || member.userId || member.subject;
+                  const identity = member.email || member.userId;
                   return (
                     <MemberRow
-                      key={member.subject}
+                      key={member.userId}
                       member={member}
                       canManage={isOwner}
-                      busy={busy === member.subject}
+                      busy={busy === member.userId}
                       workspaceName={workspaceName}
                       onChangeRole={(next) =>
-                        void changeRole(member.subject, identity, next)
+                        void changeRole(member.userId, identity, next)
                       }
                       onViewDetails={(opener) => setDetails({ member, opener })}
-                      onRemove={() => void remove(member.subject, identity)}
+                      onRemove={() => void remove(member.userId, identity)}
                     />
                   );
                 })}

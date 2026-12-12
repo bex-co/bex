@@ -15,7 +15,6 @@ function member(
 ): OrganizationMember {
   return {
     __typename: "OrganizationMember",
-    subject: "sub-ada",
     userId: "usr-ada",
     email: "ada@example.com",
     role: "OWNER",

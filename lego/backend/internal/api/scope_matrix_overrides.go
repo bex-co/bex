@@ -183,7 +183,7 @@ var scopeClassOverrides = map[string]string{
 	"REST POST /v1/workspaces/{workspaceId}/members":                   core.OpClassMint,
 	"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend": core.OpClassMint,
 	"REST PATCH /v1/owners/{ownerId}/members/{userId}":                 core.OpClassMint,
-	"REST PATCH /v1/workspaces/{workspaceId}/members/{subject}":        core.OpClassMint,
+	"REST PATCH /v1/workspaces/{workspaceId}/members/{userId}":         core.OpClassMint,
 	"GQL Mutation.acceptWorkspaceInvite":                               core.OpClassMint,
 	"GQL Mutation.inviteWorkspaceMember":                               core.OpClassMint,
 	"GQL Mutation.resendWorkspaceInvite":                               core.OpClassMint,

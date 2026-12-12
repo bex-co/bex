@@ -60,11 +60,11 @@ export function OrganizationMemberDetailsDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslations();
-  const identity = member.email || member.userId || member.subject;
+  const identity = member.email || member.userId;
   const isOwner = toOrganizationRole(member.role) === "OWNER";
   const { status, loading } = useOrgUserAuthStatus(
     organizationId,
-    member.userId || member.subject,
+    member.userId,
     canViewAuthStatus,
   );
 

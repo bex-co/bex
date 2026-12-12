@@ -299,7 +299,9 @@ type Mailer interface {
 // is true when the identity reader is unwired (cannot distinguish) or the
 // lookup succeeds; false only when a wired reader misses (w4/070).
 type MemberView struct {
-	Subject          string `json:"subject"`
+	// Subject is the identity subject, kept for the GraphQL field (deprecated;
+	// removed in w9/m1019). REST and MCP never carry it (ADR020).
+	Subject          string `json:"-"`
 	UserID           string `json:"userId"`
 	Email            string `json:"email"`
 	Role             string `json:"role"`
@@ -397,6 +399,30 @@ type CapabilityGrant struct {
 	Action  string `json:"action"`
 	Outcome string `json:"outcome"`
 	Reason  string `json:"reason,omitempty"`
+}
+
+// resolveMember turns the member id a caller sent into the stored subject.
+// A member is named by the usr- id every read hands out (w9/m1016); an own-
+// id and a raw subject still resolve, so older scripts keep working. An id
+// the store cannot resolve passes through unchanged, so authorization and the
+// member lookup answer for it exactly as for any other unknown member, and
+// the reply says nothing about which ids exist.
+func (s *Service) resolveMember(ctx context.Context, member string) (string, error) {
+	if !strings.HasPrefix(member, ids.UserPublicPrefix+"-") && !strings.HasPrefix(member, "own-") {
+		return member, nil
+	}
+	owners, ok := s.Store.(ownerSubjects)
+	if !ok {
+		return member, nil
+	}
+	subject, err := owners.SubjectForOwnerID(ctx, ids.UserStorageID(member))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return member, nil
+	case err != nil:
+		return "", err
+	}
+	return subject, nil
 }
 
 func memberView(m store.TenantMember) MemberView {
@@ -975,7 +1001,11 @@ func (s *Service) recordAccepted(ctx context.Context, inv store.Invite, id core.
 // unchanged. Writes the row (source of truth) then reconciles OpenFGA: revokes
 // the old relation, grants the new — so the auth gate follows the row, failing
 // CLOSED on a partial demotion (round-19 #3).
-func (s *Service) ChangeRole(ctx context.Context, workspaceID, subject, role string) (MemberView, error) {
+func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role string) (MemberView, error) {
+	subject, rerr := s.resolveMember(ctx, member)
+	if rerr != nil {
+		return MemberView{}, rerr
+	}
 	// Deferred allowed-write recording: the success row carries the typed
 	// old→new role pair (RecordMemberRoleChanged), which isn't known until the
 	// member is fetched — a refused change (bad role, plan gate, last admin)
@@ -1206,7 +1236,11 @@ func (s *Service) RunRoleReconciler(ctx context.Context) {
 // Remove drops a member from a workspace: the row then its OpenFGA tuple.
 // Admin-only. Refuses removing the last admin. The revoke is best-effort (an
 // already-gone tuple is not an error), so a retried remove completes.
-func (s *Service) Remove(ctx context.Context, workspaceID, subject string) error {
+func (s *Service) Remove(ctx context.Context, workspaceID, member string) error {
+	subject, rerr := s.resolveMember(ctx, member)
+	if rerr != nil {
+		return rerr
+	}
 	// Deferred allowed-write recording (w2/m163): the success row carries how
 	// many API keys the removal revoked, which is not known until the disposal
 	// has actually run. A refused or failed removal must leave only the

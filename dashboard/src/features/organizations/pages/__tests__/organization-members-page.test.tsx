@@ -106,7 +106,6 @@ const member = (
   isSelf = false,
 ): OrganizationMember => ({
   __typename: "OrganizationMember",
-  subject,
   userId: `usr-${subject}`,
   email,
   role,
@@ -265,7 +264,7 @@ describe("OrganizationMembersPage (w7/m464)", () => {
       "bob@example.com loses access to the organization and to every one of its workspaces",
     );
     await user.click(screen.getByRole("button", { name: "Remove" }));
-    expect(remove).toHaveBeenCalledWith("sub-bob", "bob@example.com");
+    expect(remove).toHaveBeenCalledWith("usr-sub-bob", "bob@example.com");
   });
 
   // w1/160: Render draws each member's email as a link (`href="#<member

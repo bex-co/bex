@@ -54,13 +54,13 @@ export function useInviteOrganizationMember(
 
 export interface OrganizationMemberActionsResult {
   changeRole: (
-    subject: string,
+    userId: string,
     identity: string,
     role: OrganizationRole,
   ) => Promise<boolean>;
-  remove: (subject: string, identity: string) => Promise<boolean>;
+  remove: (userId: string, identity: string) => Promise<boolean>;
   revokeInvite: (inviteId: string, email: string) => Promise<boolean>;
-  /** The subject or invite id an action is in flight for, or null. */
+  /** The userId or invite id an action is in flight for, or null. */
   busy: string | null;
 }
 
@@ -90,12 +90,12 @@ export function useOrganizationMemberActions(
   const { busy, run } = useKeyedOrganizationAction(workspaceName);
 
   const changeRole = useCallback(
-    (subject: string, identity: string, role: OrganizationRole) =>
+    (userId: string, identity: string, role: OrganizationRole) =>
       run(
-        subject,
+        userId,
         () =>
           changeRoleMutation({
-            variables: { organizationId, subject, role },
+            variables: { organizationId, userId, role },
           }),
         t("organizations.roleChanged", {
           identity,
@@ -107,10 +107,10 @@ export function useOrganizationMemberActions(
   );
 
   const remove = useCallback(
-    (subject: string, identity: string) =>
+    (userId: string, identity: string) =>
       run(
-        subject,
-        () => removeMutation({ variables: { organizationId, subject } }),
+        userId,
+        () => removeMutation({ variables: { organizationId, userId } }),
         t("organizations.removed", { identity }),
         t("organizations.removeFailed", { identity }),
       ),

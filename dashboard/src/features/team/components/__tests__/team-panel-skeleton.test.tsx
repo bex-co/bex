@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { MemberRow } from "@/features/team/components/member-row";
+import { PLACEHOLDER_USER_ID } from "@/features/team/hooks/use-own-identity";
 import { TeamMembersSkeleton } from "@/features/team/components/team-panel-skeleton";
 
 // The root route's session (Kratos whoami), as UserNav reads it.
@@ -55,8 +56,7 @@ function renderReadyOwnRow(canManage: boolean) {
       <tbody>
         <MemberRow
           member={{
-            subject: IDENTITY_ID,
-            userId: "usr-self",
+            userId: PLACEHOLDER_USER_ID,
             email: EMAIL,
             role: canManage ? "ADMIN" : "DEVELOPER",
             createdAt: null,
@@ -96,7 +96,7 @@ describe("TeamMembersSkeleton's own row (w7/095)", () => {
       expect(pending.email).toHaveTextContent(EMAIL);
       expect(pending.email).toHaveClass("text-transparent");
       expect(layoutClasses(pending.email)).toEqual(layoutClasses(loaded.email));
-      expect(pending.subject).toHaveTextContent(IDENTITY_ID);
+      expect(pending.subject).toHaveTextContent(PLACEHOLDER_USER_ID);
       expect(pending.subject).toHaveClass("text-transparent");
       expect(layoutClasses(pending.subject)).toEqual(
         layoutClasses(loaded.subject),
@@ -113,9 +113,7 @@ describe("TeamMembersSkeleton's own row (w7/095)", () => {
     const frame = renderFrame(true);
     const pending = ownCell(frame.row);
     expect(pending.email).toHaveTextContent("member@example.com");
-    expect(pending.subject).toHaveTextContent(
-      "00000000-0000-0000-0000-000000000000",
-    );
+    expect(pending.subject).toHaveTextContent(PLACEHOLDER_USER_ID);
     frame.unmount();
   });
 });

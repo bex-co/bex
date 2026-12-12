@@ -3146,13 +3146,15 @@ export type MutationCancelWorkspaceCreationArgs = {
 export type MutationChangeOrganizationMemberRoleArgs = {
   organizationId: Scalars['String']['input'];
   role: Scalars['String']['input'];
-  subject: Scalars['String']['input'];
+  subject?: InputMaybe<Scalars['String']['input']>;
+  userId?: InputMaybe<Scalars['String']['input']>;
 };
 
 
 export type MutationChangeWorkspaceMemberRoleArgs = {
   role: Scalars['String']['input'];
-  subject: Scalars['String']['input'];
+  subject?: InputMaybe<Scalars['String']['input']>;
+  userId?: InputMaybe<Scalars['String']['input']>;
   workspaceId: Scalars['String']['input'];
 };
 
@@ -3972,12 +3974,14 @@ export type MutationRegisterNotificationWebPushSubscriptionArgs = {
 
 export type MutationRemoveOrganizationMemberArgs = {
   organizationId: Scalars['String']['input'];
-  subject: Scalars['String']['input'];
+  subject?: InputMaybe<Scalars['String']['input']>;
+  userId?: InputMaybe<Scalars['String']['input']>;
 };
 
 
 export type MutationRemoveWorkspaceMemberArgs = {
-  subject: Scalars['String']['input'];
+  subject?: InputMaybe<Scalars['String']['input']>;
+  userId?: InputMaybe<Scalars['String']['input']>;
   workspaceId: Scalars['String']['input'];
 };
 
@@ -5149,8 +5153,9 @@ export type OrganizationMember = {
   email: Maybe<Scalars['String']['output']>;
   isSelf: Scalars['Boolean']['output'];
   role: Scalars['String']['output'];
+  /** @deprecated The raw identity subject stays on the server (ADR020); read and change members by userId. Removed in a later release. */
   subject: Scalars['String']['output'];
-  userId: Maybe<Scalars['String']['output']>;
+  userId: Scalars['String']['output'];
   workspaceRoles: Array<OrganizationMemberWorkspace>;
   workspaces: Array<Scalars['String']['output']>;
 };
@@ -7963,6 +7968,7 @@ export type WorkspaceMember = {
   isSelf: Scalars['Boolean']['output'];
   mfaEnabled: Maybe<Scalars['Boolean']['output']>;
   role: Maybe<Scalars['String']['output']>;
+  /** @deprecated The raw identity subject stays on the server (ADR020); read and change members by userId. Removed in a later release. */
   subject: Maybe<Scalars['String']['output']>;
   userId: Maybe<Scalars['String']['output']>;
 };

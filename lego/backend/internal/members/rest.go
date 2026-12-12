@@ -69,7 +69,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		core.WriteJSON(w, http.StatusCreated, inv)
 	})
-	mux.HandleFunc("PATCH /v1/workspaces/{workspaceId}/members/{subject}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PATCH /v1/workspaces/{workspaceId}/members/{userId}", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Role string `json:"role"`
 		}
@@ -77,15 +77,15 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, core.ErrBadRequest)
 			return
 		}
-		m, err := s.ChangeRole(r.Context(), r.PathValue("workspaceId"), r.PathValue("subject"), req.Role)
+		m, err := s.ChangeRole(r.Context(), r.PathValue("workspaceId"), r.PathValue("userId"), req.Role)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, m)
 	})
-	mux.HandleFunc("DELETE /v1/workspaces/{workspaceId}/members/{subject}", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.Remove(r.Context(), r.PathValue("workspaceId"), r.PathValue("subject")); err != nil {
+	mux.HandleFunc("DELETE /v1/workspaces/{workspaceId}/members/{userId}", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.Remove(r.Context(), r.PathValue("workspaceId"), r.PathValue("userId")); err != nil {
 			core.WriteErr(w, err)
 			return
 		}

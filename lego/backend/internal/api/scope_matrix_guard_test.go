@@ -192,7 +192,7 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 		op == "REST POST /v1/workspaces/{workspaceId}/members" ||
 		op == "REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend" ||
 		op == "REST PATCH /v1/owners/{ownerId}/members/{userId}" ||
-		op == "REST PATCH /v1/workspaces/{workspaceId}/members/{subject}",
+		op == "REST PATCH /v1/workspaces/{workspaceId}/members/{userId}",
 		strings.Contains(op, "inviteOrganizationMember") || strings.Contains(op, "invite_organization_member") ||
 			strings.Contains(op, "acceptOrganizationInvite") || strings.Contains(op, "accept_organization_invite") ||
 			strings.Contains(op, "changeOrganizationMemberRole") || strings.Contains(op, "change_organization_member_role"):
