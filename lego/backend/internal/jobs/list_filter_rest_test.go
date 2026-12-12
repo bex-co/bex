@@ -18,6 +18,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -39,7 +40,30 @@ import (
 // recordingJobStore captures the filter the REST layer translated a query
 // string into, so the translation can be asserted end to end rather than by
 // calling the private parser directly.
-type recordingJobStore struct{ filter store.JobListFilter }
+type recordingJobStore struct {
+	readOnlyJobs
+	filter store.JobListFilter
+}
+
+// readOnlyJobs completes a read-only fake JobStore: a test that reaches a
+// write verb through it fails loudly.
+type readOnlyJobs struct{}
+
+func (readOnlyJobs) CreateJob(context.Context, store.Job) (store.Job, error) {
+	return store.Job{}, errors.New("readOnlyJobs: CreateJob")
+}
+
+func (readOnlyJobs) ObserveJob(context.Context, string, string, *time.Time, *time.Time) (store.Job, error) {
+	return store.Job{}, errors.New("readOnlyJobs: ObserveJob")
+}
+
+func (readOnlyJobs) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+	return nil, errors.New("readOnlyJobs: ListUnfinishedJobs")
+}
+
+func (readOnlyJobs) JobByID(context.Context, string) (store.Job, error) {
+	return store.Job{}, store.ErrNotFound
+}
 
 func (s *recordingJobStore) ListJobs(_ context.Context, _, _ string, filter store.JobListFilter) ([]store.Job, error) {
 	s.filter = filter

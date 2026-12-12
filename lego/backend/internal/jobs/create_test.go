@@ -1,0 +1,636 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// create_test.go pins w6/m998 t003: POST /v1/services/{id}/jobs records the
+// job and writes the AppJob the operator runs, on REST, GraphQL and MCP alike;
+// every refusal comes after authorization and before anything is written;
+// status, start and end are read back from the AppJob; and a cancel deletes
+// it. bex-api never creates a Kubernetes Job.
+
+const (
+	jobsWorkspace = "tea-00000000000000000001"
+	jobsServiceID = "srv-00000000000000000001"
+)
+
+// memJobStore is an in-memory JobStore with the real store's transitions.
+type memJobStore struct {
+	mu    sync.Mutex
+	jobs  map[string]store.Job
+	order []string
+}
+
+func newMemJobStore(seed ...store.Job) *memJobStore {
+	s := &memJobStore{jobs: map[string]store.Job{}}
+	for _, j := range seed {
+		s.jobs[j.ID] = j
+		s.order = append(s.order, j.ID)
+	}
+	return s
+}
+
+func (s *memJobStore) ListJobs(_ context.Context, serviceName, tenantID string, _ store.JobListFilter) ([]store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Job
+	for _, id := range slices.Backward(s.order) {
+		if j := s.jobs[id]; j.ServiceName == serviceName && j.TenantID == tenantID {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
+func (s *memJobStore) GetJob(_ context.Context, serviceName, tenantID, jobID string) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || j.ServiceName != serviceName || j.TenantID != tenantID {
+		return store.Job{}, store.ErrNotFound
+	}
+	return j, nil
+}
+
+func (s *memJobStore) UpdateJobStatus(_ context.Context, jobID, status string) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || !unfinished(j) {
+		return store.Job{}, store.ErrNotFound
+	}
+	j.Status = status
+	now := time.Now().UTC()
+	j.FinishedAt = &now
+	s.jobs[jobID] = j
+	return j, nil
+}
+
+func (s *memJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j.CreatedAt = time.Now().UTC()
+	s.jobs[j.ID] = j
+	s.order = append(s.order, j.ID)
+	return j, nil
+}
+
+func (s *memJobStore) ObserveJob(_ context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || !unfinished(j) {
+		return store.Job{}, store.ErrNotFound
+	}
+	j.Status = status
+	if j.StartedAt == nil {
+		j.StartedAt = startedAt
+	}
+	if !unfinished(j) {
+		j.FinishedAt = finishedAt
+		if j.FinishedAt == nil {
+			now := time.Now().UTC()
+			j.FinishedAt = &now
+		}
+	}
+	s.jobs[jobID] = j
+	return j, nil
+}
+
+func (s *memJobStore) JobByID(_ context.Context, jobID string) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if j, ok := s.jobs[jobID]; ok {
+		return j, nil
+	}
+	return store.Job{}, store.ErrNotFound
+}
+
+func (s *memJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Job
+	for _, id := range s.order {
+		if j := s.jobs[id]; unfinished(j) {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
+type jobsHarness struct {
+	store     *memJobStore
+	facts     *recordingFactWriter
+	svc       *Service
+	mux       *http.ServeMux
+	cl        client.Client
+	batchJobs int
+	namespace string
+	// onDelete runs after the client deletes an object, as a concurrent
+	// reader would act between a cancel's delete and its write.
+	onDelete func()
+}
+
+// newJobsHarness mounts the jobs surfaces over one App "web": a Starter web
+// service in its workspace's namespace whose release 3 serves, as change
+// adjusts it. The client counts batch Job creates, which must stay zero.
+func newJobsHarness(t *testing.T, authz core.Checker, change func(*appv1alpha1.App), seed ...store.Job) *jobsHarness {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "web", Namespace: jobsWorkspace, UID: "web-uid",
+			Labels: map[string]string{
+				core.LabelAppID: jobsServiceID, core.LabelTenant: jobsWorkspace, core.LabelWorkspace: jobsWorkspace,
+				store.LabelManagedBy: store.ManagedByValue,
+			},
+		},
+		Spec:   appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "web:v1", Tier: "starter"},
+		Status: appv1alpha1.AppStatus{ActiveRevision: "rev-3", Image: "registry.test/web@sha256:3"},
+	}
+	if change != nil {
+		change(app)
+	}
+	h := &jobsHarness{store: newMemJobStore(seed...), facts: &recordingFactWriter{}, namespace: jobsWorkspace}
+	h.cl = fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).
+		WithStatusSubresource(&appv1alpha1.AppJob{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, isJob := obj.(*batchv1.Job); isJob {
+					h.batchJobs++
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				err := c.Delete(ctx, obj, opts...)
+				if h.onDelete != nil {
+					h.onDelete()
+				}
+				return err
+			},
+		}).Build()
+	h.svc = &Service{Base: &core.Base{Authz: authz, Client: h.cl, Namespace: jobsWorkspace}, Store: h.store, EventFacts: h.facts}
+	h.mux = http.NewServeMux()
+	h.svc.RegisterREST(h.mux)
+	return h
+}
+
+func (h *jobsHarness) do(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
+	h.mux.ServeHTTP(rec, req.WithContext(ctx))
+	return rec
+}
+
+func (h *jobsHarness) appJobs(t *testing.T) []appv1alpha1.AppJob {
+	t.Helper()
+	var list appv1alpha1.AppJobList
+	if err := h.cl.List(context.Background(), &list); err != nil {
+		t.Fatal(err)
+	}
+	return list.Items
+}
+
+// setPhase writes the AppJob's status as the operator would.
+func (h *jobsHarness) setPhase(t *testing.T, id string, phase appv1alpha1.AppJobPhase, started, finished *time.Time) {
+	t.Helper()
+	job := &appv1alpha1.AppJob{}
+	if err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: h.namespace, Name: id}, job); err != nil {
+		t.Fatal(err)
+	}
+	job.Status.Phase = phase
+	if started != nil {
+		job.Status.StartedAt = new(metav1.NewTime(*started))
+	}
+	if finished != nil {
+		job.Status.FinishedAt = new(metav1.NewTime(*finished))
+	}
+	if err := h.cl.Status().Update(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type wireJob struct {
+	ID           string     `json:"id"`
+	ServiceID    string     `json:"serviceId"`
+	StartCommand string     `json:"startCommand"`
+	PlanID       string     `json:"planId"`
+	Status       string     `json:"status"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	StartedAt    *time.Time `json:"startedAt"`
+	FinishedAt   *time.Time `json:"finishedAt"`
+}
+
+func decodeJob(t *testing.T, rec *httptest.ResponseRecorder) wireJob {
+	t.Helper()
+	var j wireJob
+	if err := json.Unmarshal(rec.Body.Bytes(), &j); err != nil {
+		t.Fatalf("decode job: %v (%s)", err, rec.Body.String())
+	}
+	return j
+}
+
+func TestCreateRecordsTheJobAndItsAppJob(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"echo hi"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body: %s)", rec.Code, rec.Body.String())
+	}
+	got := decodeJob(t, rec)
+	if !strings.HasPrefix(got.ID, "job-") || got.ServiceID != jobsServiceID || got.StartCommand != "echo hi" ||
+		got.PlanID != "plan-srv-006" || got.Status != store.JobPending || got.CreatedAt.IsZero() {
+		t.Fatalf("created job = %+v, want Render's shape on the service's Starter plan", got)
+	}
+	jobs := h.appJobs(t)
+	if len(jobs) != 1 {
+		t.Fatalf("AppJobs = %d, want 1", len(jobs))
+	}
+	job := jobs[0]
+	if job.Name != got.ID || job.Namespace != h.namespace || job.Labels[core.LabelWorkspace] != jobsWorkspace {
+		t.Fatalf("AppJob identity = %s/%s %v", job.Namespace, job.Name, job.Labels)
+	}
+	want := appv1alpha1.AppJobSpec{
+		AppName: "web", Kind: appv1alpha1.AppJobKindCommand, Command: "echo hi", Tier: "starter", PlanID: "plan-srv-006",
+		Release: appv1alpha1.AppJobRelease{Generation: 3, Image: "registry.test/web@sha256:3"},
+	}
+	if job.Spec != want {
+		t.Fatalf("AppJob spec = %+v, want %+v", job.Spec, want)
+	}
+	if len(job.OwnerReferences) != 1 || job.OwnerReferences[0].Kind != "App" || job.OwnerReferences[0].UID != "web-uid" {
+		t.Fatalf("AppJob owners = %+v, want its App", job.OwnerReferences)
+	}
+	if row, err := h.store.GetJob(context.Background(), jobsServiceID, jobsWorkspace, got.ID); err != nil || row.Status != store.JobPending {
+		t.Fatalf("stored row = %+v, %v", row, err)
+	}
+	if h.batchJobs != 0 {
+		t.Fatalf("bex-api created %d Kubernetes Jobs; the operator creates them", h.batchJobs)
+	}
+}
+
+func TestCreateOnAnotherPlanRunsOnIt(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"rake","planId":"plan-srv-010"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	if got := decodeJob(t, rec); got.PlanID != "plan-srv-010" {
+		t.Fatalf("planId = %q", got.PlanID)
+	}
+	if tier := h.appJobs(t)[0].Spec.Tier; tier != "pro" {
+		t.Fatalf("tier = %q, want pro", tier)
+	}
+
+	cron := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob })
+	rec = cron.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"rake"}`)
+	if got := decodeJob(t, rec); rec.Code != http.StatusCreated || got.PlanID != "plan-crn-003" {
+		t.Fatalf("a cron job's job = %d %+v, want its own plan as plan-crn-003", rec.Code, got)
+	}
+}
+
+// TestCreateRefusalsWriteNothing: each refusal comes after authorization and
+// before a record or an AppJob exists.
+func TestCreateRefusalsWriteNothing(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*appv1alpha1.App)
+		body   string
+		status int
+		text   string
+	}{
+		{"a Free service", func(a *appv1alpha1.App) { a.Spec.Tier = "free" }, `{"startCommand":"echo hi"}`, http.StatusBadRequest, "Free plan"},
+		{"a service still running Free with a paid plan saved", func(a *appv1alpha1.App) { a.Status.ServedTier = "free" }, `{"startCommand":"echo hi"}`, http.StatusBadRequest, "Free plan"},
+		{"an empty startCommand", nil, `{"startCommand":"  "}`, http.StatusBadRequest, "startCommand is required"},
+		{"a missing startCommand", nil, `{}`, http.StatusBadRequest, "startCommand is required"},
+		{"an unknown planId", nil, `{"startCommand":"x","planId":"plan-srv-999"}`, http.StatusBadRequest, "unknown planId"},
+		{"a cron plan on a web service", nil, `{"startCommand":"x","planId":"plan-crn-003"}`, http.StatusBadRequest, "is not a web service, private service or background worker plan"},
+		{"a web plan on a cron job", func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob }, `{"startCommand":"x","planId":"plan-srv-006"}`, http.StatusBadRequest, "is not a cron job plan"},
+		{"a plan bex has no nodes for", nil, `{"startCommand":"x","planId":"plan-srv-014"}`, http.StatusBadRequest, "temporarily unavailable"},
+		{"no successful deploy", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }, `{"startCommand":"x"}`, http.StatusConflict, "no successful deploy"},
+		{"a static site", func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeStaticSite }, `{"startCommand":"x"}`, http.StatusBadRequest, "static site"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newJobsHarness(t, allowAllChecker{}, c.change)
+			rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", c.body)
+			if rec.Code != c.status || !strings.Contains(rec.Body.String(), c.text) {
+				t.Fatalf("status = %d %s, want %d naming %q", rec.Code, rec.Body.String(), c.status, c.text)
+			}
+			if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+				t.Fatalf("a refused create wrote %d records and %d AppJobs", len(h.store.jobs), len(h.appJobs(t)))
+			}
+		})
+	}
+}
+
+// TestCreateRefusalComesAfterAuthorization keeps every refusal from becoming
+// an existence oracle or bypassing can_create: a caller who cannot act on the
+// service still gets the ordinary authz answer, even for a Free service.
+func TestCreateRefusalComesAfterAuthorization(t *testing.T) {
+	denied := newJobsHarness(t, denyAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Tier = "free" })
+	if rec := denied.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{}`); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+		t.Errorf("unauthorized create = %d, want an authz refusal (body: %s)", rec.Code, rec.Body.String())
+	}
+	if len(denied.store.jobs) != 0 || len(denied.appJobs(t)) != 0 {
+		t.Error("an unauthorized create wrote something")
+	}
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	if rec := h.do(t, http.MethodPost, "/v1/services/nope/jobs", `{"startCommand":"true"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("create on a missing service = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCreateIsIdenticalOnGraphQLAndMCP drives the same verb through the
+// GraphQL mutation and the MCP tool: the same fields, and the same code for a
+// refusal.
+func TestCreateIsIdenticalOnGraphQLAndMCP(t *testing.T) {
+	// Authz nil, as in list_limit_surface_test.go: the in-memory MCP transport
+	// gives the handler its own identity-less context.
+	h := newJobsHarness(t, nil, nil)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: h.svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: h.svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	res := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `mutation { createJob(serviceId: "` + jobsServiceID + `", startCommand: "echo hi", planId: "plan-srv-008") { id serviceId startCommand planId status } }`,
+		Context:       context.Background(),
+	})
+	if len(res.Errors) != 0 {
+		t.Fatalf("GraphQL createJob errors = %v", res.Errors)
+	}
+	gql := res.Data.(map[string]any)["createJob"].(map[string]any)
+	if gql["serviceId"] != jobsServiceID || gql["planId"] != "plan-srv-008" || gql["status"] != store.JobPending {
+		t.Fatalf("GraphQL job = %v", gql)
+	}
+	session := mcpSession(t, h.svc)
+	out, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "create_job",
+		Arguments: map[string]any{"serviceId": jobsServiceID, "startCommand": "echo hi", "planId": "plan-srv-008"},
+	})
+	if err != nil || out.IsError {
+		t.Fatalf("MCP create_job = %v, %v", out, err)
+	}
+	var mcpJob wireJob
+	raw, _ := json.Marshal(out.StructuredContent)
+	if err := json.Unmarshal(raw, &mcpJob); err != nil || mcpJob.ServiceID != jobsServiceID || mcpJob.PlanID != "plan-srv-008" || mcpJob.Status != store.JobPending {
+		t.Fatalf("MCP job = %+v (%v)", mcpJob, err)
+	}
+	if len(h.appJobs(t)) != 2 {
+		t.Fatalf("AppJobs = %d, want one per surface", len(h.appJobs(t)))
+	}
+
+	free := newJobsHarness(t, nil, func(a *appv1alpha1.App) { a.Spec.Tier = "free" })
+	schema, _ = graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: free.svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: free.svc.GraphQLMutation()}),
+	})
+	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+		RequestString: `mutation { createJob(serviceId: "` + jobsServiceID + `", startCommand: "echo hi") { id } }`})
+	if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != CodeOneOffJobsFreePlan {
+		t.Fatalf("GraphQL Free refusal = %v", res.Errors)
+	}
+	out, err = mcpSession(t, free.svc).CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "create_job", Arguments: map[string]any{"serviceId": jobsServiceID, "startCommand": "echo hi"},
+	})
+	if err != nil || !out.IsError || !strings.HasPrefix(mcpText(out), CodeOneOffJobsFreePlan+": ") {
+		t.Fatalf("MCP Free refusal = %q, %v", mcpText(out), err)
+	}
+}
+
+func mcpText(out *mcp.CallToolResult) string {
+	var text string
+	for _, c := range out.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text += tc.Text
+		}
+	}
+	return text
+}
+
+// TestStatusFollowsTheRun: a read reports the AppJob's phase with the run's
+// own start and end, and records them, with the completion fact.
+func TestStatusFollowsTheRun(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	created := decodeJob(t, h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"sleep 90"}`))
+	started := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	h.setPhase(t, created.ID, appv1alpha1.AppJobRunning, &started, nil)
+	got := decodeJob(t, h.do(t, http.MethodGet, "/v1/services/"+jobsServiceID+"/jobs/"+created.ID, ""))
+	if got.Status != store.JobRunning || got.StartedAt == nil || !got.StartedAt.Equal(started) || got.FinishedAt != nil {
+		t.Fatalf("running job = %+v", got)
+	}
+
+	finished := started.Add(90 * time.Second)
+	h.setPhase(t, created.ID, appv1alpha1.AppJobSucceeded, nil, &finished)
+	rec := h.do(t, http.MethodGet, "/v1/services/"+jobsServiceID+"/jobs", "")
+	var list []struct {
+		Job wireJob `json:"job"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 1 {
+		t.Fatalf("list = %s (%v)", rec.Body.String(), err)
+	}
+	if got := list[0].Job; got.Status != store.JobSucceeded || !got.StartedAt.Equal(started) || !got.FinishedAt.Equal(finished) {
+		t.Fatalf("finished job = %+v", got)
+	}
+	row := h.store.jobs[created.ID]
+	if !row.StartedAt.Equal(started) || !row.FinishedAt.Equal(finished) {
+		t.Fatalf("stored run = %v → %v, want the run's own times", row.StartedAt, row.FinishedAt)
+	}
+	if len(h.facts.facts) != 1 || h.facts.facts[0].Status != store.EventStatusSucceeded || !h.facts.facts[0].At.Equal(finished) {
+		t.Fatalf("facts = %+v, want one job_run_ended at the run's end", h.facts.facts)
+	}
+}
+
+// TestCancelDeletesTheAppJob: a cancel deletes the AppJob, whose finalizer
+// stops the run; a job that already ended is a 409.
+func TestCancelDeletesTheAppJob(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	created := decodeJob(t, h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"sleep 3600"}`))
+	started := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	h.setPhase(t, created.ID, appv1alpha1.AppJobRunning, &started, nil)
+	rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs/"+created.ID+"/cancel", "")
+	got := decodeJob(t, rec)
+	if rec.Code != http.StatusOK || got.Status != store.JobCanceled || got.FinishedAt == nil {
+		t.Fatalf("cancel = %d %+v", rec.Code, got)
+	}
+	if got.StartedAt == nil || !got.StartedAt.Equal(started) {
+		t.Fatalf("a canceled job keeps its start for its bill: %+v", got)
+	}
+	err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: h.namespace, Name: created.ID}, &appv1alpha1.AppJob{})
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("AppJob after cancel: %v, want deleted", err)
+	}
+	if rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs/"+created.ID+"/cancel", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("second cancel = %d, want 409", rec.Code)
+	}
+
+	done := decodeJob(t, h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"true"}`))
+	end := time.Now().UTC()
+	h.setPhase(t, done.ID, appv1alpha1.AppJobSucceeded, &started, &end)
+	if rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs/"+done.ID+"/cancel", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("cancel of a job that ended = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCancelRacingARead: a read that records the cancel from the AppJob's
+// finalizer before the cancel writes it leaves the cancel a success.
+func TestCancelRacingARead(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	created := decodeJob(t, h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"sleep 3600"}`))
+	h.onDelete = func() {
+		if _, err := h.store.ObserveJob(context.Background(), created.ID, store.JobCanceled, nil, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs/"+created.ID+"/cancel", "")
+	if got := decodeJob(t, rec); rec.Code != http.StatusOK || got.Status != store.JobCanceled {
+		t.Fatalf("cancel = %d %s, want 200 canceled", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPreGateHistoryStillReads: a record from before w6/m998, filed under the
+// name the caller used and run by no AppJob, still lists and reads.
+func TestPreGateHistoryStillReads(t *testing.T) {
+	old := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	pregate := store.Job{ID: "job-pregate", ServiceName: "web", TenantID: core.DefaultTenant, StartCommand: "echo old",
+		Status: store.JobFailed, CreatedAt: old, FinishedAt: &old}
+	h := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) {
+		a.Namespace, a.Labels = "default", nil
+	}, pregate)
+	h.namespace = "default"
+	h.svc.Namespace = "default"
+	if rec := h.do(t, http.MethodGet, "/v1/services/web/jobs", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "job-pregate") {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeJob(t, h.do(t, http.MethodGet, "/v1/services/web/jobs/job-pregate", "")); got.Status != store.JobFailed {
+		t.Fatalf("get = %+v", got)
+	}
+}
+
+// TestSyncOnceRecordsRunsNobodyReads: Run's pass records a run from its
+// AppJob, leaves a record whose AppJob may not be written yet, fails one whose
+// AppJob is gone, and never takes another workspace's AppJob for a job.
+func TestSyncOnceRecordsRunsNobodyReads(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	read := decodeJob(t, h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs", `{"startCommand":"a"}`))
+	started := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	h.setPhase(t, read.ID, appv1alpha1.AppJobRunning, &started, nil)
+
+	fresh := store.Job{ID: "job-fresh", ServiceName: jobsServiceID, TenantID: jobsWorkspace, Status: store.JobPending}
+	if _, err := h.store.CreateJob(context.Background(), fresh); err != nil {
+		t.Fatal(err)
+	}
+	lost := store.Job{ID: "job-lost", ServiceName: jobsServiceID, TenantID: jobsWorkspace, Status: store.JobRunning}
+	h.store.jobs[lost.ID] = store.Job{ID: lost.ID, ServiceName: lost.ServiceName, TenantID: lost.TenantID, Status: lost.Status, CreatedAt: time.Now().Add(-time.Hour)}
+	h.store.order = append(h.store.order, lost.ID)
+	foreign := &appv1alpha1.AppJob{
+		ObjectMeta: metav1.ObjectMeta{Name: lost.ID, Namespace: "tea-00000000000000000002", Labels: map[string]string{core.LabelWorkspace: "tea-00000000000000000002"}},
+		Spec:       appv1alpha1.AppJobSpec{AppName: "other", Command: "x", Tier: "starter", Release: appv1alpha1.AppJobRelease{Generation: 1}},
+		Status:     appv1alpha1.AppJobStatus{Phase: appv1alpha1.AppJobSucceeded},
+	}
+	if err := h.cl.Create(context.Background(), foreign); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.svc.syncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := h.store.jobs[read.ID]; row.Status != store.JobRunning || !row.StartedAt.Equal(started) {
+		t.Fatalf("synced run = %+v", row)
+	}
+	if row := h.store.jobs[fresh.ID]; row.Status != store.JobPending {
+		t.Fatalf("a record whose AppJob may still be on its way = %+v", row)
+	}
+	if row := h.store.jobs[lost.ID]; row.Status != store.JobFailed || row.StartedAt != nil {
+		t.Fatalf("a record whose AppJob is gone = %+v, want failed with no run (another workspace's AppJob is not its)", row)
+	}
+}
+
+type denyAllChecker struct{}
+
+func (denyAllChecker) Check(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
+// w8/304: the pinned CLI's `ssh --ephemeral` reached a route that did not
+// exist, printing "failed to create ephemeral shell: not found". It refuses by
+// name, after authorization, and submits nothing, until w6/m1000.
+func TestEphemeralShellIsRefusedWithNamedGone(t *testing.T) {
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	// The pinned CLI sends no body, or {"plan": …} with --plan; neither is read.
+	if rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/ephemeral-shell", `{"plan":"pro"}`); rec.Code != http.StatusGone {
+		t.Errorf("with --plan: status = %d, want 410 (body: %s)", rec.Code, rec.Body.String())
+	}
+	rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/ephemeral-shell", "")
+	if rec.Code != http.StatusGone {
+		t.Fatalf("status = %d, want 410 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		ID      string `json:"id"`
+		Message string `json:"message"`
+		Code    string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v (%s)", err, rec.Body.String())
+	}
+	if body.ID != "gone" || body.Code != CodeEphemeralShellsUnsupported || !strings.Contains(body.Message, "bex ssh <service>") {
+		t.Errorf("body = %+v, want gone/%s naming plain bex ssh", body, CodeEphemeralShellsUnsupported)
+	}
+	if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 || h.batchJobs != 0 {
+		t.Error("an ephemeral shell refusal wrote something")
+	}
+	denied := newJobsHarness(t, denyAllChecker{}, nil)
+	if rec := denied.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/ephemeral-shell", ""); rec.Code == http.StatusGone || rec.Code < 400 {
+		t.Errorf("unauthorized ephemeral shell = %d, want an authz refusal, not 410 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if rec := h.do(t, http.MethodPost, "/v1/services/nope/ephemeral-shell", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("ephemeral shell on a missing service = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
+	}
+}

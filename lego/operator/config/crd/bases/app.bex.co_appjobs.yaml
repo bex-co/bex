@@ -1,0 +1,159 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: appjobs.app.bex.co
+spec:
+  group: app.bex.co
+  names:
+    kind: AppJob
+    listKind: AppJobList
+    plural: appjobs
+    singular: appjob
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.appName
+      name: App
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          AppJob is a one-off job: a command run on a service's release, as a
+          Kubernetes Job the operator owns.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: 'AppJobSpec is immutable: a job is defined once, when it
+              is created.'
+            properties:
+              appName:
+                description: |-
+                  AppName is the base service: the App, in this namespace, whose release
+                  and configuration the job runs.
+                maxLength: 253
+                minLength: 1
+                type: string
+              command:
+                description: |-
+                  Command is Render's startCommand: the command the job runs, launched as
+                  the base service launches its own start command. No length cap, like
+                  App.spec.startCommand.
+                minLength: 1
+                type: string
+              kind:
+                default: command
+                description: Kind is what the job runs.
+                enum:
+                - command
+                type: string
+              planId:
+                description: |-
+                  PlanID is Render's plan id for the job (`plan-srv-006`, `plan-crn-003`),
+                  as its API answers it.
+                maxLength: 63
+                type: string
+              release:
+                description: Release is the release the job runs.
+                properties:
+                  generation:
+                    description: |-
+                      Generation is the base service's most recent successful release
+                      generation when the job was created; the job runs that release's image,
+                      launched the way that release launches its own command.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  image:
+                    description: |-
+                      Image is the image bex-api saw that release serve, used only when the
+                      release's record is gone.
+                    type: string
+                required:
+                - generation
+                type: object
+              tier:
+                description: |-
+                  Tier is the compute tier (lego/types/tiers) the job runs on, resolved
+                  by bex-api from Render's planId.
+                maxLength: 63
+                minLength: 1
+                type: string
+            required:
+            - appName
+            - command
+            - release
+            - tier
+            type: object
+            x-kubernetes-validations:
+            - message: an AppJob's spec is immutable
+              rule: self == oldSelf
+          status:
+            description: AppJobStatus mirrors the job's Kubernetes Job.
+            properties:
+              exitCode:
+                description: ExitCode is the command's exit status, once it exited.
+                format: int32
+                type: integer
+              finishedAt:
+                description: 'FinishedAt is when it ended: exited, timed out, or was
+                  canceled.'
+                format: date-time
+                type: string
+              image:
+                description: Image is the image the job runs, resolved from its release.
+                type: string
+              jobName:
+                description: |-
+                  JobName is the Kubernetes Job the operator created. Empty until it
+                  exists, so a Job that disappears after it was created is told apart
+                  from one never created.
+                type: string
+              message:
+                description: Message explains Reason in the service owner's terms.
+                type: string
+              phase:
+                description: Phase is the job's state, Render's job status.
+                type: string
+              reason:
+                description: |-
+                  Reason is a stable word for why a job ended Failed or Canceled
+                  (NonZeroExit, DeadlineExceeded, OOMKilled, Canceled, ...).
+                type: string
+              startedAt:
+                description: StartedAt is when the job's command started running.
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

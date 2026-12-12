@@ -70,7 +70,7 @@ rules:
     verbs: [delete]
   # Bex CRDs read
   - apiGroups: [app.bex.co]
-    resources: [apps, databases, keyvalues]
+    resources: [appjobs, apps, databases, keyvalues]
     verbs: [get, list, watch]
   # Networking read (ingress rules, network policies)
   - apiGroups: [networking.k8s.io]

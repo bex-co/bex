@@ -57,9 +57,61 @@ func scanJob(row pgx.Row) (Job, error) {
 	return j, err
 }
 
-// There is no CreateJob: one-off job creation is gated off-roadmap
-// (w4/m116/t003, internal/jobs.ErrOneOffJobsUnsupported). The table and the
-// read/cancel verbs below keep serving the rows created before that gate.
+// CreateJob records a one-off job bex-api is about to start (w6/m998). Rows
+// created before the w4/m116 gate (2026-10-02 to 2026-12) never ran; they keep
+// reading through the same verbs.
+func (s *PGStore) CreateJob(ctx context.Context, j Job) (Job, error) {
+	err := s.Pool.QueryRow(ctx,
+		`INSERT INTO jobs (id, service_name, tenant_id, start_command, plan_id, status) VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at`,
+		j.ID, j.ServiceName, j.TenantID, j.StartCommand, j.PlanID, j.Status,
+	).Scan(&j.CreatedAt)
+	if err != nil {
+		return Job{}, classify("job", err)
+	}
+	return j, nil
+}
+
+// ObserveJob records what the job's run showed: its status and the times its
+// command started and ended, as the run reported them rather than when they
+// were read, since billing counts them (w6/m998 t005). A row already ended
+// (canceled through the API, or observed ending) is left alone and answers
+// ErrNotFound; an unknown start stays unknown, so a run that never started is
+// never billed.
+func (s *PGStore) ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time) (Job, error) {
+	j, err := scanJob(s.Pool.QueryRow(ctx, `
+UPDATE jobs SET status = $2,
+       started_at = COALESCE(started_at, $3::timestamptz),
+       finished_at = CASE WHEN $2 IN ('succeeded','failed','canceled') THEN COALESCE($4::timestamptz, now()) END
+ WHERE id = $1 AND status IN ('pending','running')
+RETURNING `+jobColumns, jobID, status, startedAt, finishedAt))
+	if err != nil {
+		return Job{}, classify("job", err)
+	}
+	return j, nil
+}
+
+// ListUnfinishedJobs returns jobs still pending or running in every workspace,
+// oldest first, for the status sync that records their runs.
+func (s *PGStore) ListUnfinishedJobs(ctx context.Context, limit int) ([]Job, error) {
+	return collectWith(scanJob)(s.Pool.Query(ctx,
+		`SELECT `+jobColumns+` FROM jobs WHERE status IN ('pending','running') ORDER BY created_at LIMIT $1`, limit))
+}
+
+// jobRunHorizon bounds how long before an hour a job that ran in it can have
+// been created: a job runs at most 30 days (v1alpha1.AppJobDeadlineSeconds),
+// plus the time its instance took to start.
+const jobRunHorizon = 32 * 24 * time.Hour
+
+// JobsRunningBetween returns the jobs of the service whose public id is appID,
+// in tenantID, whose run overlapped [start, end): started before end and not
+// finished by start. A job that never started has no run and is not returned.
+// Records from before w6/m998 never ran.
+func (s *PGStore) JobsRunningBetween(ctx context.Context, appID, tenantID string, start, end time.Time) ([]Job, error) {
+	return collectWith(scanJob)(s.Pool.Query(ctx, `SELECT `+jobColumns+` FROM jobs
+ WHERE service_name = $1 AND tenant_id = $2 AND created_at > $5
+   AND started_at IS NOT NULL AND started_at < $4 AND (finished_at IS NULL OR finished_at > $3)`,
+		appID, tenantID, start, end, start.Add(-jobRunHorizon)))
+}
 
 // JobListFilter narrows ListJobs. Limit 0 means no cap (returns all).
 type JobListFilter struct {
@@ -131,6 +183,16 @@ func (s *PGStore) GetJob(ctx context.Context, serviceName, tenantID, jobID strin
 		`SELECT `+jobColumns+` FROM jobs WHERE id = $1 AND service_name = $2 AND tenant_id = $3`,
 		jobID, serviceName, tenantID,
 	))
+	if err != nil {
+		return Job{}, classify("job", err)
+	}
+	return j, nil
+}
+
+// JobByID reads a job by its id alone, for a reader that holds only the id
+// (a log read of `job-…`, w6/m998) and authorizes through the row's service.
+func (s *PGStore) JobByID(ctx context.Context, jobID string) (Job, error) {
+	j, err := scanJob(s.Pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id = $1`, jobID))
 	if err != nil {
 		return Job{}, classify("job", err)
 	}

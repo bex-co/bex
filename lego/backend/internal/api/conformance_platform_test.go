@@ -44,8 +44,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	batchv1 "k8s.io/api/batch/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -223,6 +221,43 @@ func (s *conformJobStore) UpdateJobStatus(_ context.Context, jobID, status strin
 	j.FinishedAt = &fin
 	s.jobs[jobID] = j
 	return j, nil
+}
+
+func (s *conformJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j.CreatedAt = conformEpoch
+	s.jobs[j.ID] = j
+	return j, nil
+}
+
+func (s *conformJobStore) ObserveJob(_ context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || (j.Status != store.JobPending && j.Status != store.JobRunning) {
+		return store.Job{}, store.ErrNotFound
+	}
+	j.Status = status
+	if j.StartedAt == nil {
+		j.StartedAt = startedAt
+	}
+	j.FinishedAt = finishedAt
+	s.jobs[jobID] = j
+	return j, nil
+}
+
+func (s *conformJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+	return nil, nil
+}
+
+func (s *conformJobStore) JobByID(_ context.Context, jobID string) (store.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if j, ok := s.jobs[jobID]; ok {
+		return j, nil
+	}
+	return store.Job{}, store.ErrNotFound
 }
 
 // --- Sandbox fakes ----------------------------------------------------------
@@ -902,6 +937,7 @@ func TestRenderConformanceNotificationsJobsRoutesHeaders(t *testing.T) {
 	web := conformApp("notif-web", webID)
 	web.Spec.Type = appv1alpha1.TypeWebService
 	web.Spec.Tier = "starter"
+	web.Status.ActiveRevision = "rev-1"
 	web.Labels[core.LabelTenant] = ws
 
 	siteID := ids.New(ids.Service)
@@ -913,21 +949,17 @@ func TestRenderConformanceNotificationsJobsRoutesHeaders(t *testing.T) {
 	site.Labels[core.LabelTenant] = ws
 
 	jobID := ids.New(ids.Job)
-	k8sJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: jobID, Namespace: ws},
-		Status:     batchv1.JobStatus{Active: 1},
-	}
 	jobStore := &conformJobStore{jobs: map[string]store.Job{
 		jobID: {
-			ID: jobID, ServiceName: web.Name, TenantID: ws,
-			StartCommand: "echo hi", PlanID: "starter", Status: store.JobRunning,
+			ID: jobID, ServiceName: webID, TenantID: ws,
+			StartCommand: "echo hi", PlanID: "plan-srv-006", Status: store.JobRunning,
 			CreatedAt: conformEpoch, StartedAt: &conformEpoch,
 		},
 	}}
 
 	h, _ := serverWith(t,
 		&core.Base{
-			Client:    fakeClient(web, site, k8sJob),
+			Client:    fakeClient(web, site),
 			Namespace: "default",
 			Workspace: fakeWorkspace{"client-1": ws},
 			Clock:     func() time.Time { return conformEpoch },
@@ -944,11 +976,13 @@ func TestRenderConformanceNotificationsJobsRoutesHeaders(t *testing.T) {
 	conformDo(t, h, http.MethodPatch, "/v1/notification-settings/overrides/services/"+webID,
 		`{"notificationsToSend":"all","previewNotificationsEnabled":"false"}`, http.StatusOK)
 
-	// Jobs: list (200), retrieve (200), cancel (200), and post-job (410 validated against error schema).
-	conformDo(t, h, http.MethodGet, "/v1/services/"+webID+"/jobs", "", http.StatusOK)
+	// Jobs: list (200), retrieve (200), cancel (200), and post-job (201, w6/m998).
+	if w := conformDo(t, h, http.MethodGet, "/v1/services/"+webID+"/jobs", "", http.StatusOK); !strings.Contains(w.Body.String(), jobID) {
+		t.Fatalf("list-jobs body = %s, want the service's job", w.Body.String())
+	}
 	conformDo(t, h, http.MethodGet, "/v1/services/"+webID+"/jobs/"+jobID, "", http.StatusOK)
 	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/jobs/"+jobID+"/cancel", "", http.StatusOK)
-	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/jobs", `{"startCommand":"echo hi"}`, http.StatusGone)
+	conformDo(t, h, http.MethodPost, "/v1/services/"+webID+"/jobs", `{"startCommand":"echo hi"}`, http.StatusCreated)
 
 	// Static site routes: add (201), patch (200), delete (204).
 	w := conformDo(t, h, http.MethodPost, "/v1/services/"+siteID+"/routes",

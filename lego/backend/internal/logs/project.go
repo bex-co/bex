@@ -355,7 +355,12 @@ func (s *Service) resolveNamedResources(ctx context.Context, resources []string,
 			return savedsearch.Named{}, err
 		}
 		if app, ok := owner.(*appv1alpha1.App); ok {
-			return savedsearch.NamedApp(app), nil
+			named := savedsearch.NamedApp(app)
+			if isJobResource(id) {
+				// A job is its own resource, in its service's region.
+				named.ID = id
+			}
+			return named, nil
 		}
 		return savedsearch.Named{ID: id, Region: resourcemeta.ResourceRegion(owner), Regional: true}, nil
 	})

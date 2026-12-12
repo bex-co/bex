@@ -91,6 +91,22 @@ func (s *listQueryJobStore) UpdateJobStatus(context.Context, string, string) (st
 	return store.Job{}, store.ErrNotFound
 }
 
+func (s *listQueryJobStore) CreateJob(context.Context, store.Job) (store.Job, error) {
+	return store.Job{}, store.ErrNotFound
+}
+
+func (s *listQueryJobStore) ObserveJob(context.Context, string, string, *time.Time, *time.Time) (store.Job, error) {
+	return store.Job{}, store.ErrNotFound
+}
+
+func (s *listQueryJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+	return nil, nil
+}
+
+func (s *listQueryJobStore) JobByID(context.Context, string) (store.Job, error) {
+	return store.Job{}, store.ErrNotFound
+}
+
 type listQueryEventStore struct {
 	rows []store.ServiceEventRow
 }

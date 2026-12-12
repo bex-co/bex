@@ -45,7 +45,7 @@ import (
 // logFilters is the filter set both tools share, in Render's shape (repeatable
 // filters are arrays). Embedded so the two tools can never drift apart.
 type logFilters struct {
-	Resource    []string `json:"resource,omitempty" jsonschema:"service (srv-), build source (bds-), managed Postgres (dpg-), Key Value (red-) or sandbox group (sbg-) ids to read logs for; required unless project is provided, or narrows project when both are set. A sandbox group is read on its own"`
+	Resource    []string `json:"resource,omitempty" jsonschema:"service (srv-), one-off job (job-), build source (bds-), managed Postgres (dpg-), Key Value (red-) or sandbox group (sbg-) ids to read logs for; required unless project is provided, or narrows project when both are set. A sandbox group is read on its own"`
 	Sandbox     []string `json:"sandbox,omitempty" jsonschema:"bex extension, Render's REST sandbox filter — the sandboxes (sbx-) of the sandbox group resource whose command output to read; omitted, every sandbox of the group"`
 	Project     string   `json:"project,omitempty" jsonschema:"bex extension (Render REST parity) — project id (prj-...) whose services, cron jobs, Postgres and Key Value instances to read logs for"`
 	Environment string   `json:"environment,omitempty" jsonschema:"bex extension (Render REST parity) — environment id (evm-...) in the project; requires project"`
@@ -146,7 +146,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:  "list_logs",
 		Title: "List logs",
-		Description: "List log lines for one or more services, Build Sources (bds-), managed Postgres databases, or Key Value stores (Render's `resource` array), filtered by text, time range, and instance; service and Postgres logs also support level; service logs additionally support type, host, statusCode, method, and path; build logs support build ID filtering (dep- for services, bld- for Build Sources). " +
+		Description: "List log lines for one or more services, one-off jobs (job-), Build Sources (bds-), managed Postgres databases, or Key Value stores (Render's `resource` array), filtered by text, time range, and instance; service and Postgres logs also support level; service logs additionally support type, host, statusCode, method, and path; build logs support build ID filtering (dep- for services, bld- for Build Sources). " +
 			"A sandbox group (sbg-) resource reads the output of its sandboxes' commands, narrowed by sandbox (sbx- ids) and filtered by text, time range and level. " +
 			"Timestamp-sorted and aggregated across instances. Returns Render's paging envelope: hasMore, nextStartTime, nextEndTime, and logs. " +
 			"When hasMore is true, call again with startTime=nextStartTime and endTime=nextEndTime (same direction) to fetch the next page — the result is capped at 100 lines. " +

@@ -29,8 +29,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -46,6 +48,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -99,6 +102,8 @@ type UsageStore interface {
 	SandboxUsageMetadata(ctx context.Context, tenantID string, sandboxIDs []string) (map[string]store.SandboxUsageMetadata, error)
 	// A cron job's instance time is its runs' time (w4/691).
 	CronRunsOverlapping(ctx context.Context, appID string, from, to time.Time) ([]store.CronRunRecord, error)
+	// A service's one-off jobs are billed with its instance time (w6/m998).
+	JobsRunningBetween(ctx context.Context, appID, tenantID string, from, to time.Time) ([]store.Job, error)
 }
 
 // Service is the usage feature. Base carries the Kubernetes client, namespace,
@@ -1381,6 +1386,30 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		s.recordSourceHealth(ctx, app.TenantID, store.ResourceKindService, app.ID, rowKind, window, health)
 		return appMeterWindowSourceUnavailable
 	}
+	if kind == store.UsageKindInstanceSeconds {
+		// One-off jobs (w6/m998): Render bills a job "at the per-second rate
+		// for its specified compute plan" while it runs. Its run time is its
+		// service's instance time at the job's plan: on the service's own
+		// plan it adds to this row, on another plan it is a row of its own,
+		// written first so the window's cursor never passes a job's hour
+		// that failed to land.
+		jobs, err := s.queryJobSeconds(ctx, app, window, end)
+		if err != nil {
+			log.Printf("usage: %s one-off jobs of %s: %v", rowKind, app.ID, err)
+			return appMeterWindowStoreFailure
+		}
+		quantity += jobs[tier]
+		delete(jobs, tier)
+		for _, jobTier := range slices.Sorted(maps.Keys(jobs)) {
+			if err := s.Store.UpsertUsageHourly(ctx, store.HourlyRow{
+				WorkspaceID: app.TenantID, ServiceID: app.ID, ResourceKind: store.ResourceKindService,
+				Kind: rowKind, Tier: jobTier, WindowStart: window, Quantity: jobs[jobTier], SourceHealth: health,
+			}); err != nil {
+				log.Printf("usage: upsert %s %s at %s: %v", rowKind, app.ID, jobTier, err)
+				return appMeterWindowStoreFailure
+			}
+		}
+	}
 	if err := s.Store.UpsertUsageHourly(ctx, store.HourlyRow{
 		WorkspaceID:  app.TenantID,
 		ServiceID:    app.ID,
@@ -1753,18 +1782,68 @@ func (s *Service) queryCronRunSeconds(ctx context.Context, appID string, cr *app
 	}
 	var ran time.Duration
 	for _, run := range runs {
-		began, finished := run.began, run.finished
-		if began.Before(start) {
-			began = start
-		}
-		if finished.After(end) {
-			finished = end
-		}
-		if finished.After(began) {
-			ran += finished.Sub(began)
-		}
+		ran += ranWithin(run.began, run.finished, start, end)
 	}
 	return int64(math.Round(ran.Seconds())), true
+}
+
+// jobTier is the compute tier a job's plan names: one of Render's job plan
+// ids, or the Render plan name a job on a rung Render lists no job plan for
+// keeps (a cron job on Pro Max).
+func jobTier(planID string) (string, bool) {
+	if tier, _, ok := tiers.JobPlanTier(planID); ok {
+		return tier, true
+	}
+	if t, ok := tiers.Compute.ByRenderPlan(planID); ok {
+		return t.ID, true
+	}
+	return "", false
+}
+
+// ranWithin is the part of a run from began to finished inside [start, end).
+func ranWithin(began, finished, start, end time.Time) time.Duration {
+	if began.Before(start) {
+		began = start
+	}
+	if finished.After(end) {
+		finished = end
+	}
+	if finished.After(began) {
+		return finished.Sub(began)
+	}
+	return 0
+}
+
+// queryJobSeconds is the run time of appID's one-off jobs in [start, end),
+// by the compute tier of each job's plan: each job from its command's start to
+// its end, or to the window's end while it runs (w6/m998). A canceled job ran
+// until its cancel; a job that never started ran no time.
+func (s *Service) queryJobSeconds(ctx context.Context, app store.App, start, end time.Time) (map[string]int64, error) {
+	jobs, err := s.Store.JobsRunningBetween(ctx, app.ID, app.TenantID, start, end)
+	if err != nil {
+		return nil, err
+	}
+	ran := map[string]time.Duration{}
+	for _, j := range jobs {
+		if j.StartedAt == nil {
+			continue
+		}
+		tier, ok := jobTier(j.PlanID)
+		if !ok {
+			log.Printf("usage: one-off job %s of %s has plan %q, which names no tier; not metered", j.ID, app.ID, j.PlanID)
+			continue
+		}
+		finished := end
+		if j.FinishedAt != nil {
+			finished = *j.FinishedAt
+		}
+		ran[tier] += ranWithin(*j.StartedAt, finished, start, end)
+	}
+	out := make(map[string]int64, len(ran))
+	for tier, d := range ran {
+		out[tier] = int64(math.Round(d.Seconds()))
+	}
+	return out, nil
 }
 
 // neverServedTerminal reports an App whose first release ended Failed or

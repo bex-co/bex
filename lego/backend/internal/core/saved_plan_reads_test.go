@@ -75,6 +75,7 @@ var savedPlanReads = map[string]savedPlanRead{
 	"apps.PaidPlanDeployLive":                {1, "a paid plan saved on a Free-running service waits for its deploy (w5/m929)"},
 	"core.DeployLiftsFreePlanSuspension":     {1, "the deploy that applies a saved paid plan lifts a Free plan's hold (w6/m609, w5/m929)"},
 	"apps.Service.requireFreeHoursAvailable": {1, "after the running plan's check: a paid plan saved resumes through the deploy that applies it, spending no Free hours (w5/m929)"},
+	"jobs.resolvePlan":                       {1, "a one-off job needs a paid saved and a paid running plan, and runs on the running one by default (w6/m998)"},
 
 	// The plan a deploy, a resume or a rollback will run.
 	"apps.Service.resume":                    {1, "a service with a paid plan saved resumes through the deploy that applies it (w5/m773, w5/m929)"},

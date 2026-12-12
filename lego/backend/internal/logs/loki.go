@@ -498,7 +498,11 @@ func lokiSelectorFor(namespace string, q LogQuery) string {
 		matchers = append(matchers, fmt.Sprintf("app=%q", q.App))
 		// Its own id's streams, or the unlabeled ones shipped before streams
 		// carried app_id (w8/m124); notBefore keeps those to this incarnation.
-		if q.appID != "" {
+		// A one-off job's are its id's alone (w6/m998).
+		switch {
+		case q.job:
+			matchers = append(matchers, fmt.Sprintf("app_id=%q", q.appID))
+		case q.appID != "":
 			matchers = append(matchers, fmt.Sprintf("app_id=~%q", regexp.QuoteMeta(q.appID)+"|"))
 		}
 	}

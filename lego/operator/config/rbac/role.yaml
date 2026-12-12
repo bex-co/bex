@@ -56,6 +56,37 @@ rules:
 - apiGroups:
   - app.bex.co
   resources:
+  - appjobs
+  verbs:
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - app.bex.co
+  resources:
+  - appjobs/finalizers
+  - apps/finalizers
+  - databases/finalizers
+  - keyvalues/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - app.bex.co
+  resources:
+  - appjobs/status
+  - apps/status
+  - databases/status
+  - keyvalues/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - app.bex.co
+  resources:
   - apps
   - databases
   - keyvalues
@@ -67,24 +98,6 @@ rules:
   - patch
   - update
   - watch
-- apiGroups:
-  - app.bex.co
-  resources:
-  - apps/finalizers
-  - databases/finalizers
-  - keyvalues/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - app.bex.co
-  resources:
-  - apps/status
-  - databases/status
-  - keyvalues/status
-  verbs:
-  - get
-  - patch
-  - update
 - apiGroups:
   - apps
   resourceNames:

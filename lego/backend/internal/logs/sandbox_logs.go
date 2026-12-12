@@ -231,6 +231,37 @@ func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q Log
 // grant and re-resolves the group and its sandboxes uncached, so a revoked
 // membership or key, a sandbox the boundary now hides and a deleted group
 // each end the tail within one interval.
+// drainStoreTail is one poll of a store-backed tail (a sandbox group's, a
+// one-off job's): the lines since cursor, up to ten pages, each emitted once
+// and labeled with resource. It reads no further back than a minute, and a
+// store error is left for the next poll, as the request poll does.
+func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string, pq LogQuery, cursor *requestCursor, emit func(LogEntry) error) error {
+	for range 10 {
+		pq.Since = cursor.at
+		if floor := time.Now().Add(-time.Minute); pq.Since.Before(floor) {
+			pq.Since = floor
+		}
+		entries, err := s.History(ctx, namespace, pq)
+		if err != nil {
+			return nil
+		}
+		fresh := 0
+		for _, e := range setLogResource(entries, resource) {
+			if !cursor.admit(e) {
+				continue
+			}
+			fresh++
+			if err := emit(e); err != nil {
+				return err
+			}
+		}
+		if len(entries) < int(pq.Limit) || fresh == 0 {
+			return nil
+		}
+	}
+	return nil
+}
+
 func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
 	named := q.Sandbox
 	// A tail reads from its window's start or the moment it opens, so only
@@ -274,33 +305,10 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 
 	cursor := &requestCursor{at: q.Since, seen: map[string]struct{}{}}
 	poll := func() error {
-		for range 10 {
-			if len(pq.sandboxes) == 0 {
-				return nil
-			}
-			pq.Since = cursor.at
-			if floor := time.Now().Add(-time.Minute); pq.Since.Before(floor) {
-				pq.Since = floor
-			}
-			entries, err := s.History(ctx, target.namespace, pq)
-			if err != nil {
-				return nil // a store blip retries next tick, as the request poll does
-			}
-			fresh := 0
-			for _, e := range setLogResource(entries, target.resource) {
-				if !cursor.admit(e) {
-					continue
-				}
-				fresh++
-				if err := emit(e); err != nil {
-					return err
-				}
-			}
-			if len(entries) < int(pq.Limit) || fresh == 0 {
-				return nil
-			}
+		if len(pq.sandboxes) == 0 {
+			return nil
 		}
-		return nil
+		return s.drainStoreTail(ctx, target.namespace, target.resource, pq, cursor, emit)
 	}
 	if err := poll(); err != nil {
 		return err

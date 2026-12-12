@@ -1,0 +1,634 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/predeploy"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// appjob_controller.go runs one-off jobs (w6/m998, render.com/docs/one-off-jobs):
+// each AppJob bex-api writes becomes one Kubernetes Job in its App's namespace,
+// built the way the App's cron runs and pre-deploy steps are, and its state is
+// mirrored back onto the AppJob for bex-api to read.
+//
+// The Job is controlled by the App, as a cron job's manual run and a pre-deploy
+// Job are, so the workload admission policy admits it under the App's own
+// grammar (container policy, serving pool), and deleting the App deletes it.
+// It is also owned, not controlled, by its AppJob; the AppJob's finalizer
+// deletes it when the AppJob goes, which is how a job is canceled. Nothing the
+// App's own reconcile does selects it: the Job carries no app.bex.co/app label
+// (cron history and preemption list Jobs by it) and its pod has no revision
+// label, so a redeploy, a suspend or a scale leave it running, as Render's do.
+
+const (
+	// appJobFinalizer deletes the job's Kubernetes Job before its AppJob goes.
+	appJobFinalizer = "app.bex.co/appjob"
+	// appJobRetention is how long a finished AppJob stays. bex-api's job
+	// record is the durable history; it reads the end within seconds.
+	appJobRetention = 24 * time.Hour
+	// appJobTTLSeconds reaps a finished Job and its pod after an hour, as a
+	// pre-deploy Job's: the job's lines are in the log store by then.
+	appJobTTLSeconds = 3600
+	// appJobResync re-reads a job in flight even when no event arrives.
+	appJobResync = time.Minute
+)
+
+// AppJobReconciler reconciles AppJob objects.
+type AppJobReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+	// Apps builds the job's pod exactly as the App's own workloads are built.
+	Apps *AppReconciler
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+}
+
+func (r *AppJobReconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+// errAppJobNotRunnable marks a job that can never start. It ends Failed with
+// the error's message rather than retrying.
+var errAppJobNotRunnable = errors.New("job cannot run")
+
+// +kubebuilder:rbac:groups=app.bex.co,resources=appjobs,verbs=get;list;watch;update;patch;delete
+// +kubebuilder:rbac:groups=app.bex.co,resources=appjobs/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=app.bex.co,resources=appjobs/finalizers,verbs=update
+
+func (r *AppJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	job := &appv1alpha1.AppJob{}
+	if err := r.Get(ctx, req.NamespacedName, job); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !job.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, r.finalize(ctx, job)
+	}
+	if controllerutil.AddFinalizer(job, appJobFinalizer) {
+		if err := r.Update(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	switch {
+	case job.Status.Phase.Terminal():
+		return r.expire(ctx, job)
+	case job.Status.JobName == "":
+		return r.start(ctx, job)
+	default:
+		return r.observe(ctx, job)
+	}
+}
+
+// start creates the job's Kubernetes Job, after copying the configuration it
+// runs with. A pass that fails after the Job was created finds it again: the
+// copies are made once and the Job's create is idempotent by name.
+func (r *AppJobReconciler) start(ctx context.Context, job *appv1alpha1.AppJob) (ctrl.Result, error) {
+	app := &appv1alpha1.App{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: job.Spec.AppName}, app); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonServiceNotFound, "The job's service no longer exists.", nil)
+		}
+		return ctrl.Result{}, err
+	}
+	// The same boundary the App's own reconcile keeps (codex-security 2026-08
+	// F11): an App outside its workspace's namespace runs nothing.
+	if !r.Apps.canonicalNamespace(app) || !app.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonServiceNotFound, "The job's service no longer exists.", nil)
+	}
+	tmpl, image, err := r.Apps.appJobPodTemplate(ctx, app, job)
+	if errors.Is(err, errAppJobNotRunnable) {
+		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonReleaseUnavailable, err.Error(), nil)
+	}
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.Apps.snapshotAppJobConfig(ctx, job, &tmpl.Spec); err != nil {
+		return ctrl.Result{}, err
+	}
+	kj := appJobKubernetesJob(app, job, tmpl)
+	if err := r.Create(ctx, kj); err != nil && !apierrors.IsAlreadyExists(err) {
+		return ctrl.Result{}, fmt.Errorf("create job %s: %w", kj.Name, err)
+	}
+	job.Status.Phase = appv1alpha1.AppJobPending
+	job.Status.JobName = kj.Name
+	job.Status.Image = image
+	if err := r.Status().Update(ctx, job); err != nil {
+		return ctrl.Result{}, err
+	}
+	logf.FromContext(ctx).Info("one-off job started", "job", job.Name, "app", app.Name, "tier", job.Spec.Tier)
+	return ctrl.Result{RequeueAfter: appJobResync}, nil
+}
+
+// observe mirrors the Kubernetes Job's state onto the AppJob.
+func (r *AppJobReconciler) observe(ctx context.Context, job *appv1alpha1.AppJob) (ctrl.Result, error) {
+	kj := &batchv1.Job{}
+	key := client.ObjectKey{Namespace: job.Namespace, Name: job.Status.JobName}
+	err := r.Get(ctx, key, kj)
+	if apierrors.IsNotFound(err) {
+		// Past the cache before calling it lost: the pass after start() can
+		// run before the cache has seen the Job it created.
+		err = r.Apps.buildPlaneClient().Get(ctx, key, kj)
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonJobLost, "The job's run was removed before it finished.", nil)
+		}
+	}
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(job.Namespace), client.MatchingLabels{appv1alpha1.LabelJob: job.Name}); err != nil {
+		return ctrl.Result{}, err
+	}
+	seen := observeAppJob(kj, pods.Items, r.now())
+	if seen.phase.Terminal() {
+		return ctrl.Result{}, r.end(ctx, job, seen.phase, seen.reason, seen.message, &seen)
+	}
+	if seen.permanentPullFailure {
+		// A pull that can never succeed would otherwise hold the job pending
+		// until its 30-day deadline.
+		if err := r.Delete(ctx, kj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonImagePullFailed, seen.message, &seen)
+	}
+	before := job.Status.DeepCopy()
+	// Never back to Pending: the pod is read from the cache, which can lag or
+	// lose an evicted pod before the Job concludes.
+	if seen.phase != appv1alpha1.AppJobPending {
+		job.Status.Phase = seen.phase
+	}
+	if seen.startedAt != nil && job.Status.StartedAt == nil {
+		job.Status.StartedAt = seen.startedAt
+	}
+	if !equalAppJobStatus(before, &job.Status) {
+		if err := r.Status().Update(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: appJobResync}, nil
+}
+
+// end records a terminal phase and drops the configuration copies, which only
+// a run that has not started yet could read.
+func (r *AppJobReconciler) end(ctx context.Context, job *appv1alpha1.AppJob, phase appv1alpha1.AppJobPhase, reason, message string, seen *appJobObservation) error {
+	job.Status.Phase = phase
+	job.Status.Reason = reason
+	job.Status.Message = message
+	if seen != nil {
+		if job.Status.StartedAt == nil {
+			job.Status.StartedAt = seen.startedAt
+		}
+		job.Status.ExitCode = seen.exitCode
+		job.Status.FinishedAt = seen.finishedAt
+	}
+	if job.Status.FinishedAt == nil {
+		now := metav1.NewTime(r.now())
+		job.Status.FinishedAt = &now
+	}
+	if err := r.Status().Update(ctx, job); err != nil {
+		return err
+	}
+	return r.Apps.deleteAppJobConfig(ctx, job)
+}
+
+// expire deletes a finished AppJob once its retention has passed.
+func (r *AppJobReconciler) expire(ctx context.Context, job *appv1alpha1.AppJob) (ctrl.Result, error) {
+	finished := job.CreationTimestamp.Time
+	if job.Status.FinishedAt != nil {
+		finished = job.Status.FinishedAt.Time
+	}
+	if wait := finished.Add(appJobRetention).Sub(r.now()); wait > 0 {
+		return ctrl.Result{RequeueAfter: wait}, nil
+	}
+	return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, job))
+}
+
+// finalize stops the job's run and lets its AppJob go. A job deleted before
+// it finished was canceled: its status says so for the moment it remains.
+func (r *AppJobReconciler) finalize(ctx context.Context, job *appv1alpha1.AppJob) error {
+	if !controllerutil.ContainsFinalizer(job, appJobFinalizer) {
+		return nil
+	}
+	kj := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: job.Namespace, Name: job.Name}}
+	// Background: the Job goes now and the garbage collector stops its pod
+	// (the API's default for a batch/v1 Job would orphan the pod).
+	if err := r.Delete(ctx, kj, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete job %s: %w", kj.Name, err)
+	}
+	if !job.Status.Phase.Terminal() {
+		if err := r.end(ctx, job, appv1alpha1.AppJobCanceled, appv1alpha1.AppJobReasonCanceled, "The job was canceled.", nil); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	controllerutil.RemoveFinalizer(job, appJobFinalizer)
+	return client.IgnoreNotFound(r.Update(ctx, job))
+}
+
+func equalAppJobStatus(a, b *appv1alpha1.AppJobStatus) bool {
+	return a.Phase == b.Phase && a.StartedAt.Equal(b.StartedAt)
+}
+
+// appJobObservation is what the Kubernetes Job and its pod show.
+type appJobObservation struct {
+	phase                appv1alpha1.AppJobPhase
+	reason, message      string
+	startedAt            *metav1.Time
+	finishedAt           *metav1.Time
+	exitCode             *int32
+	permanentPullFailure bool
+}
+
+// observeAppJob reads a job's state from its Kubernetes Job and pods: Running
+// once its command started, then Succeeded on a zero exit and Failed on any
+// other end. Its run is timed by the app container, as Render times a job
+// from its command's start (and bills it from there).
+func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time) appJobObservation {
+	seen := appJobObservation{phase: appv1alpha1.AppJobPending}
+	var terminated *corev1.ContainerStateTerminated
+	for i := range pods {
+		for _, cs := range pods[i].Status.ContainerStatuses {
+			if cs.Name != appContainerName {
+				continue
+			}
+			switch {
+			case cs.State.Terminated != nil:
+				terminated = cs.State.Terminated
+				seen.startedAt = startedOrNil(terminated.StartedAt)
+			case cs.State.Running != nil:
+				seen.phase = appv1alpha1.AppJobRunning
+				seen.startedAt = startedOrNil(cs.State.Running.StartedAt)
+			case cs.State.Waiting != nil && predeploy.PermanentPullFailure(cs.State.Waiting, pods[i].CreationTimestamp.Time, now):
+				seen.permanentPullFailure = true
+				seen.message = "The job's image could not be pulled: " + cs.State.Waiting.Message
+			}
+		}
+	}
+	if terminated != nil {
+		seen.exitCode = new(terminated.ExitCode)
+		seen.finishedAt = startedOrNil(terminated.FinishedAt)
+		if seen.startedAt == nil {
+			seen.startedAt = seen.finishedAt
+		}
+	}
+	switch {
+	case execution.JobHasCondition(kj, batchv1.JobComplete):
+		seen.phase = appv1alpha1.AppJobSucceeded
+		if seen.finishedAt == nil {
+			seen.finishedAt = kj.Status.CompletionTime
+		}
+	case execution.JobHasCondition(kj, batchv1.JobFailed):
+		seen.phase = appv1alpha1.AppJobFailed
+		seen.reason, seen.message = appJobFailure(kj, pods)
+		if seen.finishedAt == nil {
+			seen.finishedAt = &metav1.Time{Time: execution.JobFailedAt(kj)}
+		}
+	case terminated != nil:
+		// The container ended and the Job controller has not concluded yet:
+		// still running, as far as the job's status goes.
+		seen.phase = appv1alpha1.AppJobRunning
+	}
+	return seen
+}
+
+// appJobFailure explains a failed job in the service owner's terms, in a
+// cron run's vocabulary (cronPodFailure).
+func appJobFailure(kj *batchv1.Job, pods []corev1.Pod) (string, string) {
+	if execution.JobFailedReason(kj) == batchv1.JobReasonDeadlineExceeded {
+		return appv1alpha1.CronRunReasonDeadlineExceeded, "The job ran for 30 days and was stopped, as a one-off job is."
+	}
+	for i := range pods {
+		switch reason, exit, _ := cronPodFailure(&pods[i]); reason {
+		case appv1alpha1.CronRunReasonOOMKilled:
+			return reason, "The job ran out of memory."
+		case appv1alpha1.CronRunReasonEvicted:
+			return reason, "The job's instance was evicted."
+		case appv1alpha1.CronRunReasonNonZeroExit:
+			return reason, fmt.Sprintf("The command exited with status %d.", *exit)
+		}
+	}
+	return "Failed", "The job failed before its command ran."
+}
+
+func startedOrNil(t metav1.Time) *metav1.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// appJobKubernetesJob is the Kubernetes Job a one-off job runs as. It never
+// retries (a command that ran halfway may not be safe to run again, as for a
+// pre-deploy step), stops after Render's 30 days, and is controlled by the App
+// (see the file comment) and owned by its AppJob.
+func appJobKubernetesJob(app *appv1alpha1.App, job *appv1alpha1.AppJob, tmpl corev1.PodTemplateSpec) *batchv1.Job {
+	deadline := appv1alpha1.AppJobDeadlineSeconds
+	backoff := int32(0)
+	ttl := int32(appJobTTLSeconds)
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      job.Name,
+			Namespace: job.Namespace,
+			Labels: map[string]string{
+				appv1alpha1.LabelJob:       job.Name,
+				appv1alpha1.LabelComponent: appv1alpha1.ComponentJob,
+			},
+			OwnerReferences: []metav1.OwnerReference{
+				{APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "App", Name: app.Name, UID: app.UID, Controller: new(true)},
+				{APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "AppJob", Name: job.Name, UID: job.UID},
+			},
+		},
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            &backoff,
+			ActiveDeadlineSeconds:   &deadline,
+			TTLSecondsAfterFinished: &ttl,
+			Template:                tmpl,
+		},
+	}
+}
+
+// appJobPodTemplate is the pod a one-off job runs, built as the App's cron
+// run is (cronPodSpec) and changed where Render's job differs from its service:
+//
+//   - the release: the image of the release spec.release names, launched the
+//     way that release launches its own command;
+//   - the configuration: the App's saved environment variables, groups and
+//     secret files ("all of the base service's configured environment
+//     variables"), not the served release's snapshot; snapshotAppJobConfig
+//     then pins them;
+//   - the plan: the job's own tier's resources and serving pool;
+//   - no disk ("A one-off job cannot access its base service's persistent
+//     disk"), no port, probe or Service label, and the send-only label a
+//     pre-deploy step carries, since a job receives no traffic (w6/m640).
+func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.App, job *appv1alpha1.AppJob) (corev1.PodTemplateSpec, string, error) {
+	image, launch, err := r.appJobRelease(ctx, app, job)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, "", err
+	}
+	view := app.DeepCopy()
+	view.Status.ConfigSnapshotGeneration = 0
+	view.Spec.Tier = job.Spec.Tier
+	view.Spec.Disk = nil
+	port := detectedServingPort(view, int(releaseRuntimeSpec(view).EffectivePort()))
+	tmpl := r.cronPodSpec(view, image, port, r.appJobPodLabels(app, job), launch, r.imageProvenance(ctx, app, image).Commit)
+	container := &tmpl.Spec.Containers[0]
+	container.Command, container.Args = appJobLaunch(view, image, launch, job.Spec.Command)
+	renderAPIURL, err := r.renderAPIURLDefault(ctx, view)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, "", err
+	}
+	container.Env = withRenderAPIURL(container.Env, renderAPIURL)
+	tmpl.Spec.ImagePullSecrets = r.withLinkedSourcePullSecret(ctx, view, image, tmpl.Spec.ImagePullSecrets)
+	oidc, err := r.managedOIDC(ctx, app, view)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, "", err
+	}
+	withManagedOIDCPod(&tmpl, view, oidc)
+	return tmpl, image, nil
+}
+
+// appJobRelease is the image a job runs and how that release launched its
+// command, from the release's record. A record that is gone falls back to the
+// image bex-api saw serve.
+func (r *AppReconciler) appJobRelease(ctx context.Context, app *appv1alpha1.App, job *appv1alpha1.AppJob) (string, launchMode, error) {
+	rec, err := r.readRuntimeConfigRecord(ctx, app, job.Spec.Release.Generation)
+	switch {
+	case err == nil:
+		if image := appContainerImage(rec.template); image != "" {
+			return image, rec.launch(app), nil
+		}
+	case !apierrors.IsNotFound(err):
+		return "", launchUnknown, err
+	}
+	if job.Spec.Release.Image != "" {
+		return job.Spec.Release.Image, launchUnknown, nil
+	}
+	return "", launchUnknown, fmt.Errorf("%w: the service's release %d is no longer available; create the job again", errAppJobNotRunnable, job.Spec.Release.Generation)
+}
+
+// appJobLaunch runs command the way the release runs its service's start
+// command: as arguments to a native image's entrypoint (bash, as a native
+// start command runs), as a Docker Command in place of the image's program,
+// or through /bin/sh -c in place of a buildpack image's program.
+func appJobLaunch(app *appv1alpha1.App, image string, launch launchMode, command string) (cmd, args []string) {
+	switch {
+	case runsNativeEntrypoint(app, image, launch):
+		return nil, nativeStartArgs(command)
+	case shellRunsStartCommand(app, image, launch):
+		return shellCommand(command), nil
+	}
+	return legacyShellCommand(execution.KubernetesLiteral(command)), nil
+}
+
+// appJobPodLabels are the job pod's labels. app.bex.co/app and its UID tie it
+// to its App for the workload admission policy and the log shipper; the
+// component label keeps it out of the service's instances; the job label
+// names its lines and its run; and it carries the network identity a cron
+// run does (workspace, environment, region), send-only. It has no
+// bex.co/app-id and no revision label, which the service's Services and
+// rollout select.
+func (r *AppReconciler) appJobPodLabels(app *appv1alpha1.App, job *appv1alpha1.AppJob) map[string]string {
+	labels := map[string]string{
+		labelApp:                      app.Name,
+		execution.LabelAppUID:         string(app.UID),
+		appv1alpha1.LabelComponent:    appv1alpha1.ComponentJob,
+		appv1alpha1.LabelJob:          job.Name,
+		execution.LabelPrivateNetwork: execution.PrivateNetworkSendOnly,
+		appv1alpha1.LabelEgressAppID:  appIDOrName(app),
+	}
+	if ws := app.Labels[labelWorkspace]; ws != "" {
+		labels[labelWorkspace] = ws
+	}
+	if env := app.Labels[labelEnvironment]; env != "" {
+		labels[labelEnvironment] = env
+	}
+	if r.TenantSignKeySecret != "" {
+		labels[execution.LabelVerifyImage] = execution.VerifyImageEnabled
+	}
+	return withRegion(labels, app)
+}
+
+// appJobConfigName is the job's copy of a configuration source Secret.
+func appJobConfigName(job, source string) string {
+	name := job + "-" + source
+	if len(name) <= 253 {
+		return name
+	}
+	sum := sha256.Sum256([]byte(source))
+	return job + "-" + hex.EncodeToString(sum[:8])
+}
+
+// snapshotAppJobConfig copies each configuration Secret the job's pod reads
+// into a Secret the job owns, once, and points the pod at the copies. Render's
+// job takes "a snapshot of the base service" when it is created: "If these
+// values later change in the base service, existing jobs are not affected."
+// A missing source gets an empty copy, as a release snapshot does.
+func (r *AppReconciler) snapshotAppJobConfig(ctx context.Context, job *appv1alpha1.AppJob, spec *corev1.PodSpec) error {
+	rename := map[string]string{}
+	for _, source := range podSecretNames(spec) {
+		rename[source] = appJobConfigName(job.Name, source)
+	}
+	cl := r.uncachedSecretClient()
+	for source, name := range rename {
+		err := cl.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: name}, &corev1.Secret{})
+		if err == nil {
+			continue // copied by an earlier pass: the values the job was created with
+		}
+		if !apierrors.IsNotFound(err) {
+			return err
+		}
+		src := &corev1.Secret{}
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: source}, src); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		copyOf := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: job.Namespace,
+				Labels: map[string]string{appv1alpha1.LabelJob: job.Name},
+			},
+			Immutable: new(true),
+			Data:      src.Data,
+		}
+		if err := controllerutil.SetControllerReference(job, copyOf, r.Scheme); err != nil {
+			return err
+		}
+		if err := cl.Create(ctx, copyOf); err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("copy %s for job %s: %w", source, job.Name, err)
+		}
+	}
+	renamePodSecrets(spec, rename)
+	return nil
+}
+
+// deleteAppJobConfig drops a job's configuration copies once it has ended.
+func (r *AppReconciler) deleteAppJobConfig(ctx context.Context, job *appv1alpha1.AppJob) error {
+	cl := r.uncachedSecretClient()
+	var secrets corev1.SecretList
+	if err := cl.List(ctx, &secrets, client.InNamespace(job.Namespace), client.MatchingLabels{appv1alpha1.LabelJob: job.Name}); err != nil {
+		return err
+	}
+	for i := range secrets.Items {
+		if !metav1.IsControlledBy(&secrets.Items[i], job) {
+			continue
+		}
+		if err := cl.Delete(ctx, &secrets.Items[i]); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// podSecretNames lists the Secrets the pod reads as configuration, in order
+// and without repeats: its envFrom sources and its secret-files projection. A
+// single env var's secretKeyRef (a linked datastore's credential) is the
+// datastore's, not the service's configuration, and is read live.
+func podSecretNames(spec *corev1.PodSpec) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for _, c := range spec.Containers {
+		for _, from := range c.EnvFrom {
+			if from.SecretRef != nil {
+				add(from.SecretRef.Name)
+			}
+		}
+	}
+	for _, v := range spec.Volumes {
+		if v.Name != secretFilesVolumeName || v.Projected == nil {
+			continue
+		}
+		for _, s := range v.Projected.Sources {
+			if s.Secret != nil {
+				add(s.Secret.Name)
+			}
+		}
+	}
+	return out
+}
+
+// renamePodSecrets points a pod's envFrom and secret-files sources at the
+// renamed Secrets, keeping their order (and so their precedence).
+func renamePodSecrets(spec *corev1.PodSpec, rename map[string]string) {
+	for i := range spec.Containers {
+		for j := range spec.Containers[i].EnvFrom {
+			if ref := spec.Containers[i].EnvFrom[j].SecretRef; ref != nil {
+				if to, ok := rename[ref.Name]; ok {
+					ref.Name = to
+				}
+			}
+		}
+	}
+	for i := range spec.Volumes {
+		v := &spec.Volumes[i]
+		if v.Name != secretFilesVolumeName || v.Projected == nil {
+			continue
+		}
+		for j := range v.Projected.Sources {
+			if s := v.Projected.Sources[j].Secret; s != nil {
+				if to, ok := rename[s.Name]; ok {
+					s.Name = to
+				}
+			}
+		}
+	}
+}
+
+// SetupWithManager sets up the controller with the Manager. The job's Job and
+// pod carry its id in LabelJob, which maps their events back to it.
+func (r *AppJobReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&appv1alpha1.AppJob{}).
+		Watches(&batchv1.Job{}, handler.EnqueueRequestsFromMapFunc(appJobRequests)).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(appJobRequests)).
+		Named("appjob").
+		Complete(r)
+}
+
+func appJobRequests(_ context.Context, object client.Object) []reconcile.Request {
+	name := object.GetLabels()[appv1alpha1.LabelJob]
+	if name == "" {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: object.GetNamespace(), Name: name}}}
+}

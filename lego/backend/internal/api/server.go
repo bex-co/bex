@@ -1150,6 +1150,10 @@ func NewServer(base *core.Base, d Deps) *Server {
 		exportSigner = postgres.NewS3ExportSigner(base.Client)
 	}
 	logSvc := &logs.Service{Base: base, PodLogs: d.PodLogs, PodLogsFollow: d.PodLogsFollow, History: d.LogHistory, LabelValues: d.LogLabelValues, BuildNamespace: d.DeployBuildNamespace}
+	// A one-off job's lines are read by its id through its service (w6/m998).
+	if d.JobStore != nil {
+		logSvc.Jobs = d.JobStore
+	}
 	if d.DeployStore != nil {
 		// Platform progress lines (w1/m48): adapt the deploy store into the logs
 		// domain's own shape — newest-first, coarse created-before bound, page-

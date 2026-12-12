@@ -311,6 +311,9 @@ type Service struct {
 	// Sandboxes resolves a sandbox group read (w1/m757); nil => a sandbox
 	// group resource answers core.ErrSandboxesUnavailable.
 	Sandboxes SandboxLogSource
+	// Jobs finds a one-off job's service for a read of the job's lines
+	// (w6/m998); nil => a job id is answered as an unknown resource.
+	Jobs JobLookup
 	// ProjectRescopeInterval is how often a project tail re-resolves its
 	// scope. 0 = DefaultProjectRescopeInterval; tests shrink it.
 	ProjectRescopeInterval time.Duration
@@ -406,6 +409,10 @@ type LogQuery struct {
 	// it owns predates its App. Set by scopeToApp, never by a caller.
 	appID     string
 	notBefore time.Time
+	// job marks a read of a one-off job's lines (scopeToJob): appID is the
+	// job's id, matched exactly, never the unlabeled streams an App read also
+	// admits.
+	job bool
 	// retentionFloor is the workspace plan's log floor (w9/m389): no read
 	// returns a line stamped before it. Set by floorAt, never by a caller;
 	// zero where no plan applies or the read cannot reach it.
@@ -874,6 +881,8 @@ func (s *Service) authorizeLogOwner(ctx context.Context, resource string) (clien
 		owner, err = s.AuthorizeDatabase(ctx, core.RelCanViewLogs, resource)
 	case isKeyValueResource(resource):
 		owner, err = s.AuthorizeKeyValue(ctx, core.RelCanViewLogs, resource)
+	case isJobResource(resource):
+		owner, err = s.authorizeJobOwner(ctx, resource)
 	default:
 		owner, err = s.AuthorizeApp(logResourceCtx(ctx, resource), core.RelCanViewLogs, resource)
 	}
@@ -1204,6 +1213,9 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 	}
 	if err := q.refuseSandboxFilters(); err != nil {
 		return nil, err
+	}
+	if isJobResource(q.App) {
+		return s.queryJobLogs(ctx, q)
 	}
 	if core.IsDatastoreResource(q.App) {
 		return s.queryDatastoreLogs(ctx, q)
@@ -1590,6 +1602,9 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	if err := q.refuseSandboxFilters(); err != nil {
 		return nil, err
 	}
+	if isJobResource(q.App) {
+		return s.jobLogLabelValues(ctx, label, q, admitted)
+	}
 	if core.IsDatastoreResource(q.App) {
 		return s.datastoreLogLabelValues(ctx, label, q)
 	}
@@ -1773,6 +1788,9 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	}
 	if err := q.refuseSandboxFilters(); err != nil {
 		return err
+	}
+	if isJobResource(q.App) {
+		return s.followJobLogs(ctx, q, emit, heartbeat)
 	}
 	if core.IsDatastoreResource(q.App) {
 		return s.followDatastore(ctx, q, emit, heartbeat)

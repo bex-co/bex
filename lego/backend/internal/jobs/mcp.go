@@ -28,12 +28,8 @@ import (
 // mcp.go is the MCP fragment: list_jobs, create_job, get_job, cancel_job.
 // Upstream ships no job tools, so the parity pin classifies all four as
 // Extension (internal/api/mcp_parity.go asserts this rather than this comment
-// claiming it). They mirror Render's REST shape.
-//
-// Scope (w4/m116/t003, resolving the w1/m70 flag): one-off jobs are a
-// deliberate non-goal (.pm/DO_NOT_DO.md), so create_job always refuses with
-// ONE_OFF_JOBS_UNSUPPORTED; list_jobs/get_job/cancel_job serve the history of
-// jobs created before that gate.
+// claiming it). They mirror Render's REST shape, and run one-off jobs since
+// w6/m998.
 
 type listJobsArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
@@ -48,8 +44,8 @@ type listJobsResult struct {
 
 type createJobArgs struct {
 	ServiceID    string `json:"serviceId"    jsonschema:"the service id (bex App name)"`
-	StartCommand string `json:"startCommand" jsonschema:"the shell command to run in the service's current container image"`
-	PlanID       string `json:"planId,omitempty" jsonschema:"optional plan override (default: starter)"`
+	StartCommand string `json:"startCommand" jsonschema:"the command to run, launched as the service's own start command is, on its most recent successful deploy"`
+	PlanID       string `json:"planId,omitempty" jsonschema:"optional compute plan id (plan-srv-006 … plan-srv-014, or plan-crn-003 … plan-crn-008 for a cron job); default: the service's own plan"`
 }
 
 type jobIDArgs struct {
@@ -101,7 +97,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_job",
 		Title:       "Create one-off job",
-		Description: "bex extension: Render's `jobs create`. One-off jobs are not supported on bex — this tool always refuses with ONE_OFF_JOBS_UNSUPPORTED; run the command as a pre-deploy command or a cron job, or over SSH on a paid instance, instead. list_jobs/get_job/cancel_job still serve existing jobs.",
+		Description: "bex extension: Render's `jobs create`. Run a one-off command on a service's most recent successful deploy, with its environment variables, on its plan or the planId given; billed per second while it runs. The job is pending until its instance starts; poll get_job until its status is succeeded, failed or canceled, and read its output with list_logs on the job's id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createJobArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Create(ctx, in.ServiceID, in.StartCommand, in.PlanID)
 		if err != nil {
@@ -113,7 +109,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_job",
 		Title:       "Get one-off job",
-		Description: "bex extension: get an existing one-off job's current status (succeeded, failed, canceled, or still pending/running).",
+		Description: "bex extension: get a one-off job's current status (pending, running, succeeded, failed or canceled) and when it started and finished.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in jobIDArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Get(ctx, in.ServiceID, in.JobID)
 		if err != nil {

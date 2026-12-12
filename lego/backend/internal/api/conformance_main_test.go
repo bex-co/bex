@@ -39,9 +39,7 @@ var conformanceExemptions = map[string]string{
 // conformanceRefusalOnly lists served Render operations that intentionally
 // answer a Render error envelope rather than 2xx (per DO_NOT_DO.md / ADR018).
 // They must still be exercised and validated against Render's error schema.
-var conformanceRefusalOnly = map[string]string{
-	"post-job": "DO_NOT_DO.md: one-off jobs are unsupported (410 ONE_OFF_JOBS_UNSUPPORTED)",
-}
+var conformanceRefusalOnly = map[string]string{}
 
 // TestMain fails a full run that leaves an internal/api Allowlist entry
 // unexercised (rendertest.RunSuite) or any served non-streaming Render

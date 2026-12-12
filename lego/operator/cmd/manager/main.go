@@ -634,6 +634,16 @@ func setupAppReconciler(
 		setupLog.Error(err, "Failed to create controller", "controller", "service")
 		os.Exit(1)
 	}
+	// One-off jobs (w6/m998): each AppJob bex-api writes runs as one Job,
+	// built from its App by the App reconciler's own pod builders.
+	if err := (&controller.AppJobReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Apps:   appReconciler,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "appjob")
+		os.Exit(1)
+	}
 
 	// Per-workspace sandbox snapshot resume-pull credentials (w3/m42 t002,
 	// ADR042 D5): active alongside the per-App registry credentials whenever

@@ -70,6 +70,8 @@ type memUsageStore struct {
 	storageCapacityBilledFrom time.Time
 	cronRuns                  map[string][]store.CronRunRecord // appID -> finished runs
 	cronRunsErr               error
+	jobs                      map[string][]store.Job // appID -> one-off jobs
+	jobsErr                   error
 	// diskRows is the provisioned-disk meter's source: GB-seconds per window
 	// start, so a test can assert exactly which windows got metered.
 	diskRows map[time.Time][]store.DiskUsageRow
@@ -170,6 +172,23 @@ func (m *memUsageStore) UpsertUsageWindow(_ context.Context, kind, source string
 	}
 	m.idleClosed = append(m.idleClosed, idleStreamClose{kind, source, active, window})
 	return nil
+}
+
+// JobsRunningBetween mirrors the SQL: started jobs that started before to and
+// had not finished by from.
+func (m *memUsageStore) JobsRunningBetween(_ context.Context, appID, _ string, from, to time.Time) ([]store.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobsErr != nil {
+		return nil, m.jobsErr
+	}
+	var out []store.Job
+	for _, j := range m.jobs[appID] {
+		if j.StartedAt != nil && j.StartedAt.Before(to) && (j.FinishedAt == nil || j.FinishedAt.After(from)) {
+			out = append(out, j)
+		}
+	}
+	return out, nil
 }
 
 // CronRunsOverlapping mirrors the SQL: finished runs that started before to

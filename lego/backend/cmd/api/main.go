@@ -742,6 +742,10 @@ func main() {
 	// Crash-loop suspension (w2/m253): a service failing to start and become
 	// healthy for 24h is suspended (stuck_crashlooping) and its owners emailed.
 	go srv.CrashLoop.Run(ctx)
+	// One-off jobs (w6/m998): record each job's run from its AppJob, so its
+	// start and end are kept for billing even when nobody reads it. No-op
+	// store-less.
+	go srv.Jobs.Run(ctx)
 	// Service disk usage (w2/m255): crossing 80% of a disk's size, and dropping
 	// back below, records Render's events and emails the workspace.
 	go srv.DiskUsageAlerts.Run(ctx)

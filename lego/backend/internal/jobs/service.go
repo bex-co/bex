@@ -15,17 +15,21 @@ limitations under the License.
 */
 
 // Package jobs implements Render's one-off jobs surface
-// (GET/POST /v1/services/{id}/jobs, GET/POST .../jobs/{jobId}/cancel).
-// One-off jobs are off-roadmap (.pm/DO_NOT_DO.md): create refuses with
-// ErrOneOffJobsUnsupported (410) on every surface, while list/get/cancel keep
-// serving the history of jobs created before that gate — their status is still
-// synced from any surviving Kubernetes Job. The store (BEX_CP_DB_URI) is
-// required for the history verbs — without it they return ErrJobsUnavailable
-// (503), the standard bex degrade shape. Ephemeral shells, off-roadmap with
-// one-off jobs, refuse here too (CreateEphemeralShell, REST only).
+// (GET/POST /v1/services/{id}/jobs, GET/POST .../jobs/{jobId}/cancel,
+// render.com/docs/one-off-jobs). One-off jobs were off-roadmap until the user
+// chose B on w1/204 (2026-12-10, .pm/DO_NOT_DO.md); w6/m998 runs them. Create
+// records the job and writes an AppJob, which the operator runs as one
+// Kubernetes Job in the service's namespace: bex-api never creates a Job or a
+// Pod (codex round-9 #2). Each job's status, start and end are read back from
+// its AppJob on every read and by Run's sync, which keeps the job record
+// complete for billing after the AppJob is gone. The store (BEX_CP_DB_URI) is
+// required: without it every verb returns ErrJobsUnavailable (503), the
+// standard bex degrade shape. Ephemeral shells still refuse here
+// (CreateEphemeralShell, REST only) until w6/m1000.
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,14 +37,15 @@ import (
 	"strings"
 	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -53,6 +58,11 @@ type JobStore interface {
 	ListJobs(ctx context.Context, serviceName, tenantID string, filter store.JobListFilter) ([]store.Job, error)
 	GetJob(ctx context.Context, serviceName, tenantID, jobID string) (store.Job, error)
 	UpdateJobStatus(ctx context.Context, jobID, status string) (store.Job, error)
+	CreateJob(ctx context.Context, j store.Job) (store.Job, error)
+	ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error)
+	ListUnfinishedJobs(ctx context.Context, limit int) ([]store.Job, error)
+	// JobByID reads a job by its id alone, for a log read of `job-…`.
+	JobByID(ctx context.Context, jobID string) (store.Job, error)
 }
 
 // Service is the one-off jobs feature service. It embeds *core.Base for the
@@ -125,17 +135,6 @@ func toStoreFilter(f ListFilter) store.JobListFilter {
 	}
 }
 
-// k8sJobName constructs the Kubernetes Job name for a bex job record. The
-// job's own id already carries the "job-" prefix (ADR020), giving names like
-// "job-c3tqrv7ks6kn..." that are valid k8s names (≤63 chars, DNS-safe). We
-// truncate at 63 if somehow exceeded.
-func k8sJobName(jobID string) string {
-	if len(jobID) > 63 {
-		return jobID[:63]
-	}
-	return jobID
-}
-
 // List returns a service's one-off job history, newest first.
 func (s *Service) List(ctx context.Context, serviceID string, filter ListFilter) ([]JobView, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, serviceID)
@@ -153,20 +152,16 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, serviceID
 	if s.Store == nil {
 		return nil, ErrJobsUnavailable
 	}
-	tenantID := a.Labels[core.LabelTenant]
-	if tenantID == "" {
-		tenantID = core.DefaultTenant
-	}
-	jobs, err := s.Store.ListJobs(ctx, serviceID, tenantID, toStoreFilter(filter))
+	jobs, err := s.Store.ListJobs(ctx, jobKey(a, serviceID), tenantOf(a), toStoreFilter(filter))
 	if err != nil {
 		return nil, err
 	}
-	// Sync status from the cluster for non-terminal jobs so the list stays
-	// fresh without a separate background reconciler.
+	// A job still in flight reads its run first, so a read is never older
+	// than the cluster (Run's sync covers the jobs nobody reads).
 	appID := store.ManagedAppID(a.Labels)
 	for i, j := range jobs {
-		if j.Status == store.JobPending || j.Status == store.JobRunning {
-			jobs[i] = s.syncStatus(ctx, appID, j)
+		if unfinished(j) {
+			jobs[i] = s.syncStatus(ctx, appID, a.Namespace, j)
 		}
 	}
 	out := make([]JobView, len(jobs))
@@ -176,51 +171,178 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, serviceID
 	return out, nil
 }
 
-// CodeOneOffJobsUnsupported is the stable refusal code for creating a one-off
-// job. REST answers 410 with it in `code`, GraphQL in `extensions.code`, and MCP
-// prefixes it onto the tool error, so a client can branch on it without
-// matching message text.
-const CodeOneOffJobsUnsupported = "ONE_OFF_JOBS_UNSUPPORTED"
+// CodeOneOffJobsFreePlan is the stable refusal code for a job on a Free
+// service. Render's Free plan does not include one-off jobs: its upgrade dialog
+// lists them among what Starter adds (docs/render-artifacts/shell-page.md
+// § Free plan). REST answers 400 with the message (Render's codes only),
+// GraphQL carries it in extensions.code and MCP prefixes it onto the error.
+const CodeOneOffJobsFreePlan = "ONE_OFF_JOBS_REQUIRE_PAID_PLAN"
 
-// ErrOneOffJobsUnsupported is what Create returns on every surface.
-//
-// Scope decision (w4/m116/t003, 2026-10-02): one-off jobs stay off-roadmap
-// (.pm/DO_NOT_DO.md — the 2026-07-27 pillar-5 re-open covers hosted sandboxes
-// only), so bex-api is not granted batch/jobs create and never submits one.
-// Before this gate every create was accepted, persisted, refused by Kubernetes
-// RBAC at admission, and handed back as a job that was already `failed`
-// (live 2026-09-17/21/26). Refusing up front — after authorization, so a
-// caller who cannot see the service still gets 404/403 — is the honest answer.
-// List/get/cancel keep serving the jobs created before the gate.
-var ErrOneOffJobsUnsupported = core.NewGoneError(
-	CodeOneOffJobsUnsupported,
-	"one-off jobs are not supported on bex; run the command as a pre-deploy command or a cron job, or in the running service with `bex ssh <service>` on a paid instance — existing jobs remain listable",
+// ErrOneOffJobsFreePlan refuses a job on a Free service, after authorization.
+var ErrOneOffJobsFreePlan = core.NewBadRequestError(
+	CodeOneOffJobsFreePlan,
+	"one-off jobs are not available on the Free plan; upgrade the service to a paid compute plan to run one",
 	map[string]any{"feature": "one-off jobs"},
 )
 
-// Create is Render's one-off job create. bex refuses it with
-// ErrOneOffJobsUnsupported (410) once the caller is authorized for the
-// service; see that sentinel for the scope decision.
-func (s *Service) Create(ctx context.Context, serviceID, _, _ string) (JobView, error) {
-	// SECURITY (codex round-5 F2): a one-off job would run a caller-supplied
-	// command in the service's image — the same sink SetCommands is gated for —
-	// so the gate stays can_create (developer and up), not can_operate, even
-	// though the verb now only refuses. Deferred audit (w4/m122): a refusal is
-	// not a job that started, so nothing is recorded.
-	if _, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, serviceID); err != nil {
+var (
+	errStartCommandRequired = fmt.Errorf("%w: startCommand is required", core.ErrBadRequest)
+	errNoSuccessfulDeploy   = fmt.Errorf("%w: the service has no successful deploy to run a job on; deploy it first", core.ErrConflict)
+	errStaticSiteJob        = fmt.Errorf("%w: a static site runs no instance, so it cannot run a one-off job", core.ErrBadRequest)
+)
+
+// jobPlan is a job's plan: Render's id and the compute tier it runs on.
+type jobPlan struct{ id, tier string }
+
+// resolvePlan is the plan a job on a runs on: planID when given, which must
+// be one of Render's job plans for a's kind, else the plan a's instances run,
+// as Render's job "uses the same compute plan as its base service" by
+// default. A job is a live feature Free lacks, so it is refused while the
+// saved or the running plan is Free (the either-Free check, w6/m795), and a
+// plan bex has no nodes for is refused with the plan change's own sentence
+// (INSTANCE_TYPE_UNAVAILABLE).
+func resolvePlan(a *appv1alpha1.App, planID string) (jobPlan, error) {
+	if a.Spec.Type == appv1alpha1.TypeStaticSite {
+		return jobPlan{}, errStaticSiteJob
+	}
+	current := cmp.Or(a.RunningTier(), tiers.Compute.Default().ID)
+	if !core.PaidPlan(current) || !core.PaidPlan(cmp.Or(a.Spec.Tier, current)) {
+		return jobPlan{}, ErrOneOffJobsFreePlan
+	}
+	cron := a.Spec.Type == appv1alpha1.TypeCronJob
+	kind := "web service, private service or background worker"
+	if cron {
+		kind = "cron job"
+	}
+	plan := jobPlan{id: planID}
+	if planID == "" {
+		plan.tier = current
+		plan.id, _ = tiers.JobPlanID(current, cron)
+		if plan.id == "" {
+			// A rung Render lists no job plan of this size for keeps its own
+			// Render plan name.
+			if t, ok := tiers.Compute.ByID(current); ok {
+				plan.id = t.RenderPlan
+			}
+		}
+		return plan, nil
+	}
+	tier, planCron, ok := tiers.JobPlanTier(planID)
+	switch {
+	case !ok:
+		return jobPlan{}, fmt.Errorf("%w: unknown planId %q; a %s's job takes one of %s", core.ErrBadRequest, planID, kind, strings.Join(tiers.JobPlanIDs(cron), "|"))
+	case planCron != cron:
+		return jobPlan{}, fmt.Errorf("%w: planId %q is not a %s plan; a %s's job takes one of %s", core.ErrBadRequest, planID, kind, kind, strings.Join(tiers.JobPlanIDs(cron), "|"))
+	}
+	if err := apps.PausedTierError(tier, current); err != nil {
+		return jobPlan{}, err
+	}
+	plan.tier = tier
+	return plan, nil
+}
+
+// Create is Render's one-off job create: it records the job and writes the
+// AppJob the operator runs. Every refusal comes before anything is written.
+func (s *Service) Create(ctx context.Context, serviceID, startCommand, planID string) (JobView, error) {
+	// SECURITY (codex round-5 F2): a one-off job runs a caller-supplied command
+	// in the service's image, the same sink SetCommands is gated for, so the
+	// gate is can_create (developer and up), not can_operate. Deferred audit
+	// (w4/m122): a refusal is not a job that started, so only an accepted
+	// create is recorded.
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, serviceID)
+	if err != nil {
 		return JobView{}, err
 	}
-	return JobView{}, ErrOneOffJobsUnsupported
+	if s.Store == nil {
+		return JobView{}, ErrJobsUnavailable
+	}
+	if strings.TrimSpace(startCommand) == "" {
+		return JobView{}, errStartCommandRequired
+	}
+	plan, err := resolvePlan(a, planID)
+	if err != nil {
+		return JobView{}, err
+	}
+	// The base service's most recent successful build: the release serving now.
+	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
+	if !ok {
+		return JobView{}, errNoSuccessfulDeploy
+	}
+	j, err := s.Store.CreateJob(ctx, store.Job{
+		ID: ids.New(ids.Job), ServiceName: jobKey(a, serviceID), TenantID: tenantOf(a),
+		StartCommand: startCommand, PlanID: plan.id, Status: store.JobPending,
+	})
+	if err != nil {
+		return JobView{}, err
+	}
+	job := appJobFor(a, j, plan, generation)
+	if err := s.Client.Create(ctx, job); err != nil && !s.appJobExists(ctx, job) {
+		// The record stays, failed, so the attempt is in the history, and the
+		// caller is told why instead of being handed a job that already failed.
+		// A create that failed ambiguously but landed keeps its job: the sync
+		// records its run.
+		if failed, ferr := s.Store.ObserveJob(ctx, j.ID, store.JobFailed, nil, nil); ferr == nil {
+			s.recordJobRunEnded(ctx, store.ManagedAppID(a.Labels), failed)
+		}
+		return JobView{}, fmt.Errorf("start job %s: %w", j.ID, err)
+	}
+	s.RecordAppConfigChanged(ctx, a, core.AuditVerbJobCreate)
+	return view(j), nil
+}
+
+// appJobFor is the AppJob a job runs as: in its service's namespace, carrying
+// its workspace label (bex-api-app-admission binds it to the namespace) and
+// owned by the service, so deleting the service deletes its jobs.
+func appJobFor(a *appv1alpha1.App, j store.Job, plan jobPlan, generation int64) *appv1alpha1.AppJob {
+	job := &appv1alpha1.AppJob{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: j.ID, Namespace: a.Namespace,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "App", Name: a.Name, UID: a.UID,
+			}},
+		},
+		Spec: appv1alpha1.AppJobSpec{
+			AppName: a.Name, Kind: appv1alpha1.AppJobKindCommand, Command: j.StartCommand,
+			Tier: plan.tier, PlanID: plan.id,
+			Release: appv1alpha1.AppJobRelease{Generation: generation, Image: a.Status.Image},
+		},
+	}
+	if ws := a.Labels[core.LabelWorkspace]; ws != "" {
+		job.Labels = map[string]string{core.LabelWorkspace: ws}
+	}
+	return job
+}
+
+func (s *Service) appJobExists(ctx context.Context, job *appv1alpha1.AppJob) bool {
+	return s.Client.Get(ctx, client.ObjectKeyFromObject(job), &appv1alpha1.AppJob{}) == nil
+}
+
+// jobKey is the service a job record is filed under: its public srv- id,
+// whatever spelling the caller addressed it by. A hand-applied App with no id
+// keeps the name it was addressed by, as every record did before w6/m998.
+func jobKey(a *appv1alpha1.App, serviceID string) string {
+	return cmp.Or(a.Labels[core.LabelAppID], serviceID)
+}
+
+func tenantOf(a *appv1alpha1.App) string {
+	return cmp.Or(a.Labels[core.LabelTenant], core.DefaultTenant)
+}
+
+func unfinished(j store.Job) bool {
+	return j.Status == store.JobPending || j.Status == store.JobRunning
 }
 
 // CodeEphemeralShellsUnsupported is the stable refusal code for an ephemeral
-// shell, carried as CodeOneOffJobsUnsupported is.
+// shell: REST answers 410 with it in `code`, GraphQL in `extensions.code`, and
+// MCP prefixes it onto the tool error.
 const CodeEphemeralShellsUnsupported = "EPHEMERAL_SHELLS_UNSUPPORTED"
 
-// ErrEphemeralShellsUnsupported is what CreateEphemeralShell returns. Ephemeral
-// shells are off-roadmap together with one-off jobs (.pm/DO_NOT_DO.md, ADR035,
-// w8/304). The pinned CLI prints this message after its "failed to create
-// ephemeral shell: " prefix.
+// ErrEphemeralShellsUnsupported is what CreateEphemeralShell returns until
+// ephemeral shells ship (w8/304). They were off-roadmap with one-off jobs until
+// the user chose B on w1/204 (2026-12-10, .pm/DO_NOT_DO.md, ADR035 § Explicit
+// non-goals); w6/m1000 builds them on the AppJob one-off jobs run on. The
+// pinned CLI prints this message after its "failed to create ephemeral shell: "
+// prefix.
 var ErrEphemeralShellsUnsupported = core.NewGoneError(
 	CodeEphemeralShellsUnsupported,
 	"ephemeral shells are not supported on bex; connect to the running service with `bex ssh <service>` (without --ephemeral)",
@@ -239,7 +361,7 @@ func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID string) er
 	return ErrEphemeralShellsUnsupported
 }
 
-// Get fetches a single job by id, syncing status from the cluster if non-terminal.
+// Get fetches a single job by id, reading its run first while it is in flight.
 func (s *Service) Get(ctx context.Context, serviceID, jobID string) (JobView, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, serviceID)
 	if err != nil {
@@ -248,25 +370,23 @@ func (s *Service) Get(ctx context.Context, serviceID, jobID string) (JobView, er
 	if s.Store == nil {
 		return JobView{}, ErrJobsUnavailable
 	}
-	tenantID := a.Labels[core.LabelTenant]
-	if tenantID == "" {
-		tenantID = core.DefaultTenant
-	}
-	j, err := s.Store.GetJob(ctx, serviceID, tenantID, jobID)
+	j, err := s.Store.GetJob(ctx, jobKey(a, serviceID), tenantOf(a), jobID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return JobView{}, core.NotFound("job")
 		}
 		return JobView{}, err
 	}
-	if j.Status == store.JobPending || j.Status == store.JobRunning {
-		j = s.syncStatus(ctx, store.ManagedAppID(a.Labels), j)
+	if unfinished(j) {
+		j = s.syncStatus(ctx, store.ManagedAppID(a.Labels), a.Namespace, j)
 	}
 	return view(j), nil
 }
 
-// Cancel cancels a running or pending job. It deletes the Kubernetes Job and
-// marks the record canceled. Canceling an already-terminal job is a 409.
+// Cancel cancels a pending or running job: it deletes the job's AppJob, whose
+// finalizer stops its run, and marks the record canceled. Canceling a job that
+// already ended is a 409. The run is read first, so a canceled job keeps its
+// start and is billed up to its cancel.
 func (s *Service) Cancel(ctx context.Context, serviceID, jobID string) (JobView, error) {
 	// Deferred audit (w4/m122): canceling an already-terminal job is a 409, and
 	// that is the common mistake — a UI showing a stale row.
@@ -277,73 +397,149 @@ func (s *Service) Cancel(ctx context.Context, serviceID, jobID string) (JobView,
 	if s.Store == nil {
 		return JobView{}, ErrJobsUnavailable
 	}
-	tenantID := a.Labels[core.LabelTenant]
-	if tenantID == "" {
-		tenantID = core.DefaultTenant
-	}
-	j, err := s.Store.GetJob(ctx, serviceID, tenantID, jobID)
+	j, err := s.Store.GetJob(ctx, jobKey(a, serviceID), tenantOf(a), jobID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return JobView{}, core.NotFound("job")
 		}
 		return JobView{}, err
 	}
-	if j.Status == store.JobSucceeded || j.Status == store.JobFailed || j.Status == store.JobCanceled {
+	if unfinished(j) {
+		j = s.syncStatus(ctx, store.ManagedAppID(a.Labels), a.Namespace, j)
+	}
+	if !unfinished(j) {
 		return JobView{}, fmt.Errorf("%w: job %q is already %s", core.ErrConflict, jobID, j.Status)
 	}
-
-	// Delete the Kubernetes Job (best-effort; not-found is fine).
-	k8sJob := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: k8sJobName(jobID), Namespace: a.Namespace}}
-	if delErr := s.Client.Delete(ctx, k8sJob, client.PropagationPolicy(metav1.DeletePropagationForeground)); delErr != nil && !apierrors.IsNotFound(delErr) {
-		return JobView{}, fmt.Errorf("cancel k8s job: %w", delErr)
+	job := &appv1alpha1.AppJob{ObjectMeta: metav1.ObjectMeta{Name: j.ID, Namespace: a.Namespace}}
+	if err := s.Client.Delete(ctx, job); err != nil && !apierrors.IsNotFound(err) {
+		return JobView{}, fmt.Errorf("cancel job %s: %w", j.ID, err)
 	}
-
-	j, err = s.Store.UpdateJobStatus(ctx, jobID, store.JobCanceled)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+	canceled, err := s.Store.UpdateJobStatus(ctx, jobID, store.JobCanceled)
+	if errors.Is(err, store.ErrNotFound) {
+		// A read in between may have recorded the cancel first, from the
+		// AppJob's finalizer: that is this cancel's outcome.
+		if canceled, err = s.Store.GetJob(ctx, j.ServiceName, j.TenantID, jobID); err == nil && canceled.Status != store.JobCanceled {
 			return JobView{}, fmt.Errorf("%w: job %q already reached a terminal state", core.ErrConflict, jobID)
 		}
+	}
+	if err != nil {
 		return JobView{}, err
 	}
 	s.RecordAppConfigChanged(ctx, a, core.AuditVerbJobCancel)
-	return view(j), nil
+	return view(canceled), nil
 }
 
-// syncStatus reads the Kubernetes Job's status and updates the DB record if it
-// has progressed, recording a job_run_ended fact (w7/m66) when it reaches a
-// finished state. It swallows all errors: status sync is best-effort, and a
-// temporary cluster outage must not fail a job list/get call. appID keys the
-// completion fact ("" for a hand-applied service ⇒ no fact).
-func (s *Service) syncStatus(ctx context.Context, appID string, j store.Job) store.Job {
-	var kj batchv1.Job
-	// The Job was created in its App's namespace (a.Namespace) — the
-	// per-tenant `<ws>` namespace under ADR043 — so read it back from there, not
-	// the shared s.Namespace. AppNamespace(j.TenantID) == s.Namespace when off.
-	if err := s.Client.Get(ctx, client.ObjectKey{Name: k8sJobName(j.ID), Namespace: s.AppNamespace(j.TenantID)}, &kj); err != nil {
+// syncStatus reads the job's AppJob in namespace and records what its run
+// showed. It swallows every error: a sync is best-effort, and a brief cluster
+// outage must not fail a list or get. appID keys the completion fact ("" for a
+// hand-applied service ⇒ no fact).
+func (s *Service) syncStatus(ctx context.Context, appID, namespace string, j store.Job) store.Job {
+	job := &appv1alpha1.AppJob{}
+	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: j.ID}, job); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return j
 		}
-		// k8s Job gone (TTL GC'd or canceled): if still pending/running, mark failed.
-		if j.Status == store.JobPending || j.Status == store.JobRunning {
-			updated, err := s.Store.UpdateJobStatus(ctx, j.ID, store.JobFailed)
-			if err == nil {
-				s.recordJobRunEnded(ctx, appID, updated)
-				return updated
-			}
-		}
-		return j
+		job = nil
 	}
+	return s.observe(ctx, appID, j, job, s.Now())
+}
 
-	newStatus := k8sJobStatus(&kj)
-	if newStatus == j.Status {
+// appJobGrace is how long a record may have no AppJob before its run counts as
+// lost: Create writes the record a moment before the AppJob.
+const appJobGrace = 2 * time.Minute
+
+// observe records job's state on j, and the completion fact when it ended.
+// No AppJob (nil) means its run is gone: deleted with its service, or a
+// record from before w6/m998, whose run never existed. Such a job failed.
+func (s *Service) observe(ctx context.Context, appID string, j store.Job, job *appv1alpha1.AppJob, now time.Time) store.Job {
+	status, started, finished := store.JobFailed, (*time.Time)(nil), (*time.Time)(nil)
+	if job == nil {
+		if now.Sub(j.CreatedAt) < appJobGrace {
+			return j
+		}
+	} else {
+		status = storeStatus(job.Status.Phase)
+		started, finished = timeOrNil(job.Status.StartedAt), timeOrNil(job.Status.FinishedAt)
+	}
+	if status == j.Status && (j.StartedAt != nil || started == nil) {
 		return j
 	}
-	updated, err := s.Store.UpdateJobStatus(ctx, j.ID, newStatus)
+	updated, err := s.Store.ObserveJob(ctx, j.ID, status, started, finished)
 	if err != nil {
 		return j
 	}
 	s.recordJobRunEnded(ctx, appID, updated)
 	return updated
+}
+
+// storeStatus maps an AppJob's phase to Render's job status.
+func storeStatus(phase appv1alpha1.AppJobPhase) string {
+	switch phase {
+	case appv1alpha1.AppJobRunning:
+		return store.JobRunning
+	case appv1alpha1.AppJobSucceeded:
+		return store.JobSucceeded
+	case appv1alpha1.AppJobFailed:
+		return store.JobFailed
+	case appv1alpha1.AppJobCanceled:
+		return store.JobCanceled
+	}
+	return store.JobPending
+}
+
+func timeOrNil(t *metav1.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	return new(t.UTC())
+}
+
+// syncBatch bounds one pass of Run's sync.
+const syncBatch = 500
+
+// syncInterval is how often Run records the runs of jobs nobody reads.
+const syncInterval = 30 * time.Second
+
+// Run records the runs of jobs still pending or running, so a job's record
+// says when it started and ended even when nobody reads it before its AppJob
+// is gone: billing reads those times (w6/m998 t005). A no-op without the
+// store.
+func (s *Service) Run(ctx context.Context) {
+	if s.Store == nil || s.Client == nil {
+		return
+	}
+	core.Poll(ctx, "jobs: syncing one-off job runs", syncInterval, s.syncOnce)
+}
+
+// syncOnce is one pass of Run: every unfinished job's AppJob is read in one
+// cluster-wide list, and its run recorded. An AppJob that carries a workspace
+// must carry the job's own, so no other workspace's object stands in for it.
+func (s *Service) syncOnce(ctx context.Context) error {
+	pending, err := s.Store.ListUnfinishedJobs(ctx, syncBatch)
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	var list appv1alpha1.AppJobList
+	if err := s.Client.List(ctx, &list); err != nil {
+		return fmt.Errorf("list AppJobs: %w", err)
+	}
+	byID := make(map[string]*appv1alpha1.AppJob, len(list.Items))
+	for i := range list.Items {
+		byID[list.Items[i].Name] = &list.Items[i]
+	}
+	now := s.Now()
+	for _, j := range pending {
+		job := byID[j.ID]
+		if job != nil && job.Labels[core.LabelWorkspace] != "" && job.Labels[core.LabelWorkspace] != j.TenantID {
+			job = nil
+		}
+		appID := ""
+		if kind, ok := ids.KindOf(j.ServiceName); ok && kind == ids.Service {
+			appID = j.ServiceName
+		}
+		s.observe(ctx, appID, j, job, now)
+	}
+	return nil
 }
 
 // recordJobRunEnded appends the observed job_run_ended fact when a one-off job
@@ -379,25 +575,6 @@ func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.J
 	if _, err := s.EventFacts.InsertServiceEventFact(ctx, fact); err != nil {
 		log.Printf("events: record job run ended for %s: %v", j.ID, err)
 	}
-}
-
-// k8sJobStatus maps a Kubernetes Job's conditions to a Render job status.
-func k8sJobStatus(kj *batchv1.Job) string {
-	for _, c := range kj.Status.Conditions {
-		if c.Type == batchv1.JobComplete && c.Status == corev1.ConditionTrue {
-			return store.JobSucceeded
-		}
-		if c.Type == batchv1.JobFailed && c.Status == corev1.ConditionTrue {
-			return store.JobFailed
-		}
-	}
-	if kj.Status.Active > 0 {
-		return store.JobRunning
-	}
-	if kj.Status.StartTime != nil {
-		return store.JobRunning
-	}
-	return store.JobPending
 }
 
 // StatusValid reports whether s is one of the Render job status values.

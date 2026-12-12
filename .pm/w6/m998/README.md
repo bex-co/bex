@@ -1,20 +1,20 @@
 # w6 · m998 — `POST /v1/services/{id}/jobs` runs the command, as Render's one-off jobs do
 
-**Worker:** worker6 **Goal:** a one-off job runs its `startCommand` on the base service's last successful build with the service's configuration as it was at creation, on the service's plan or the `planId` given. It reports Render's statuses, its logs read by its id, it is billed per second, and the pinned CLI's `jobs create`, `list` and `cancel` work unmodified, as on [render.com/docs/one-off-jobs](https://render.com/docs/one-off-jobs). **Status:** todo
+**Worker:** worker6 **Goal:** a one-off job runs its `startCommand` on the base service's last successful build with the service's configuration as it was at creation, on the service's plan or the `planId` given. It reports Render's statuses, its logs read by its id, it is billed per second, and the pinned CLI's `jobs create`, `list` and `cancel` work unmodified, as on [render.com/docs/one-off-jobs](https://render.com/docs/one-off-jobs). **Status:** in progress (t001–t005 and t007–t009 done; t006's production walk and t010 remain)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record the 2026-12-10 reopening in ADR018, ADR035 and the jobs package](t001.md) | 40m | — |
-| t002 | [An `AppJob` resource that the operator runs as a Kubernetes Job from the base service's last successful release](t002.md) | 2h30m | t001 |
-| t003 | [bex-api creates, reads and cancels jobs on REST, GraphQL and MCP instead of answering 410](t003.md) | 2h | t002 |
-| t004 | [A job's logs read by its id, and appear in the workspace's logs](t004.md) | 1h | t002 |
-| t005 | [A job's run time is billed per second at its plan's rate](t005.md) | 1h30m | t003 |
+| t001 | [Record the 2026-12-10 reopening in ADR018, ADR035 and the jobs package](done/t001.md) — **DONE** | 40m | — |
+| t002 | [An `AppJob` resource that the operator runs as a Kubernetes Job from the base service's last successful release](done/t002.md) — **DONE** | 2h30m | t001 |
+| t003 | [bex-api creates, reads and cancels jobs on REST, GraphQL and MCP instead of answering 410](done/t003.md) — **DONE** | 2h | t002 |
+| t004 | [A job's logs read by its id, and appear in the workspace's logs](done/t004.md) — **DONE** | 1h | t002 |
+| t005 | [A job's run time is billed per second at its plan's rate](done/t005.md) — **DONE** | 1h30m | t003 |
 | t006 | [Walk on dev-6 and production with the pinned CLI, then the ledgers say what shipped](t006.md) | 1h30m | t003, t004, t005 |
-| t007 | [Render parity](t007.md) | 45m | t006 |
-| t008 | [Simplify](t008.md) | 20m | t007 |
-| t009 | [Test coverage](t009.md) | 45m | t007 |
+| t007 | [Render parity](done/t007.md) — **DONE** | 45m | t006 |
+| t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
+| t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
 | t010 | [Closeout](t010.md) | 10m | t008, t009 |
 
 ## Definition of done

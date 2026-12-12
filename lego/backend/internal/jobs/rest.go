@@ -27,7 +27,7 @@ import (
 // rest.go is the one-off jobs REST fragment: Render's
 //
 //	GET  /v1/services/{id}/jobs                  → list jobs (array of {job, cursor})
-//	POST /v1/services/{id}/jobs                  → 410 ONE_OFF_JOBS_UNSUPPORTED (gated, w4/m116/t003)
+//	POST /v1/services/{id}/jobs                  → create job (job 201, w6/m998)
 //	GET  /v1/services/{id}/jobs/{jobId}          → get job (job 200)
 //	POST /v1/services/{id}/jobs/{jobId}/cancel   → cancel job (job 200)
 //	POST /v1/services/{id}/ephemeral-shell       → 410 EPHEMERAL_SHELLS_UNSUPPORTED (gated, w8/304)
@@ -135,10 +135,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		if body.StartCommand == "" {
-			core.WriteErr(w, core.ErrBadRequest)
-			return
-		}
+		// An empty startCommand is Create's refusal, after authorization, as on
+		// GraphQL and MCP.
 		j, err := s.Create(r.Context(), r.PathValue("id"), body.StartCommand, body.PlanID)
 		if err != nil {
 			core.WriteErr(w, err)

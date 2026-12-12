@@ -25,7 +25,7 @@ spec:
       - apiGroups: ["app.bex.co"]
         apiVersions: ["v1alpha1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["apps", "databases", "keyvalues"]
+        resources: ["apps", "appjobs", "databases", "keyvalues"]
   matchConditions:
     - name: bex-api-service-account
       expression: request.userInfo.username == 'system:serviceaccount:bex-system:bex-api'
@@ -45,6 +45,8 @@ spec:
     # identity: appIdentity() derives the Zot repository, htpasswd username,
     # static-site prefix, and snapshot prefix from that label verbatim, and a
     # forged one captures ANOTHER workspace's registry repository ACL.
+    # AppJobs (w6/m998) follow the App rule: a one-off job runs in its App's
+    # namespace, which the operator also requires of the App.
     # Databases/KeyValues keep the looser historical rule: the ADR043 D8
     # cutover runbook deliberately leaves labeled twins in the bootstrap
     # namespace between its Steps 5 and 9 (retiring one is a DELETE of a
@@ -52,7 +54,7 @@ spec:
     # label.
     - name: canonical
       expression: >-
-        request.resource.resource == 'apps'
+        request.resource.resource in ['apps', 'appjobs']
           ? (variables.workspace == '' &&
              variables.target.metadata.namespace == 'default')
             || (variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
@@ -63,7 +65,7 @@ spec:
   validations:
     - expression: variables.canonical
       reason: Forbidden
-      message: bex-api may create, mutate, or delete an App only unlabeled in the bootstrap namespace or in its own tea-<id> workspace namespace; Databases and KeyValues additionally tolerate labeled cutover twins in the bootstrap namespace
+      message: bex-api may create, mutate, or delete an App or AppJob only unlabeled in the bootstrap namespace or in its own tea-<id> workspace namespace; Databases and KeyValues additionally tolerate labeled cutover twins in the bootstrap namespace
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

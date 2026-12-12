@@ -38,6 +38,15 @@ rules:
   - apiGroups: ["app.bex.co"]
     resources: ["keyvalues/status"]
     verbs: ["get"]
+  # One-off jobs (w6/m998): bex-api writes an AppJob and reads its status; a
+  # cancel deletes it. The operator alone turns it into a Job, so bex-api still
+  # has no batch/jobs create and no pods create.
+  - apiGroups: ["app.bex.co"]
+    resources: ["appjobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: ["app.bex.co"]
+    resources: ["appjobs/status"]
+    verbs: ["get"]
   # Outbound-IPs read (w2/023): GET /v1/services/{id}/outbound-ips answers with
   # the tenant node pool's (bex.co/pool=tenant) ExternalIPs — there is no NAT
   # gateway, so a pod's egress sources from the public IP of the node it runs

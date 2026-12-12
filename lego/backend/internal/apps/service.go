@@ -4953,6 +4953,11 @@ func errPausedTier(tierID, current string) error {
 	return core.NewBadRequestError(InstanceTypeUnavailableCode, msg, map[string]any{"plan": t.RenderPlan, "field": "plan"})
 }
 
+// PausedTierError is errPausedTier for another verb that selects a compute
+// tier, so a one-off job's planId (w6/m998) is refused with the plan
+// change's own code and sentence.
+func PausedTierError(tierID, current string) error { return errPausedTier(tierID, current) }
+
 // selectableRenderPlans is the catalog's Render plan spellings a caller may
 // choose, so no hint advertises a paused tier.
 func selectableRenderPlans() []string {

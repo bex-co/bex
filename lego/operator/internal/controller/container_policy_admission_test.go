@@ -1019,6 +1019,17 @@ func admissionTierWorkloads(namespace, policy, tier string) []client.Object {
 	Expect(r.List(ctx, &migrations)).To(Succeed())
 	Expect(migrations.Items).To(HaveLen(1))
 	workloads = append(workloads, &migrations.Items[0])
+	// A one-off job's Job (w6/m998): controlled by its App and owned by its
+	// AppJob, the App's own pod on the job's plan, send-only.
+	r, app = newApp("oneoff", appv1alpha1.TypeWebService)
+	oneOff := &appv1alpha1.AppJob{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-" + app.Name, Namespace: namespace, UID: types.UID("job-" + app.Name + "-uid")},
+		Spec: appv1alpha1.AppJobSpec{AppName: app.Name, Command: "echo hi", Tier: tier,
+			Release: appv1alpha1.AppJobRelease{Generation: 1, Image: "busybox:latest"}},
+	}
+	oneOffPod, _, err := r.appJobPodTemplate(ctx, app, oneOff)
+	Expect(err).NotTo(HaveOccurred())
+	workloads = append(workloads, appJobKubernetesJob(app, oneOff, oneOffPod))
 	// The initial deploy hook's Job (w33/m435), copied from the live release's
 	// template: it mounts the service's disk beside the instance, in the
 	// instance's own user namespace setting and off the tenant-pool selector.

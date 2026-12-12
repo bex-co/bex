@@ -1,0 +1,195 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logs
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// job_logs.go reads a one-off job's lines by its id (w6/m998): Render's logs
+// `resource` takes "the id of a server, cronjob, job, …". A job's pod runs its
+// service's image under the service's app label, and the log shipper files its
+// lines under the job's id (app_id, from app.bex.co/job), so the read is the
+// service's streams narrowed to exactly that id: the job's lines, never the
+// service's own, which a read of the service keeps (their app_id is the
+// service's). A job is read through its service: a caller who cannot read the
+// service's logs, or a job of another workspace, is answered as an id that
+// names nothing.
+
+// JobLookup reads a job by its id alone.
+type JobLookup interface {
+	JobByID(ctx context.Context, jobID string) (store.Job, error)
+}
+
+func isJobResource(resource string) bool {
+	kind, ok := ids.KindOf(resource)
+	return ok && kind == ids.Job
+}
+
+// authorizeJobOwner authorizes the caller to read jobID's lines and answers
+// its service. Every refusal is the one an unknown id gets, so a job's
+// existence in another workspace is never told.
+func (s *Service) authorizeJobOwner(ctx context.Context, jobID string) (*appv1alpha1.App, error) {
+	if s.Jobs != nil {
+		j, err := s.Jobs.JobByID(ctx, jobID)
+		switch {
+		case err == nil:
+			app, err := s.AuthorizeApp(ctx, core.RelCanViewLogs, j.ServiceName)
+			if err == nil && cmp.Or(app.Labels[core.LabelTenant], core.DefaultTenant) == j.TenantID {
+				return app, nil
+			}
+		case !errors.Is(err, store.ErrNotFound):
+			return nil, err
+		}
+	}
+	if _, err := s.AuthorizeApp(ctx, core.RelCanViewLogs, jobID); err != nil {
+		return nil, err
+	}
+	return nil, core.ErrNotFound
+}
+
+// scopeToJob points q at jobID's lines in app's streams, and reports whether
+// q can match any: a job writes only app lines, from its one pod.
+func (q *LogQuery) scopeToJob(app *appv1alpha1.App, jobID string) bool {
+	if len(q.Types) > 0 && !slices.Contains(q.Types, LogTypeApp) {
+		return false
+	}
+	if q.Deploy != "" || len(q.Build) > 0 || len(q.requestFilters()) > 0 {
+		return false
+	}
+	q.App = app.Name
+	q.appID = jobID
+	q.job = true
+	q.notBefore = time.Time{}
+	q.Types = []string{LogTypeApp}
+	return true
+}
+
+// jobTarget authorizes and scopes q for a job read, answering the job's
+// service, whose namespace its streams are in. ok is false when q can match
+// nothing.
+func (s *Service) jobTarget(ctx context.Context, q *LogQuery) (app *appv1alpha1.App, ok bool, err error) {
+	jobID := q.App
+	if app, err = s.authorizeJobOwner(ctx, jobID); err != nil {
+		return nil, false, err
+	}
+	if err := q.validate(); err != nil {
+		return nil, false, err
+	}
+	if !q.scopeToJob(app, jobID) {
+		return app, false, nil
+	}
+	if err := s.applyWorkspacePlan(ctx, app, q, true); err != nil {
+		return nil, false, err
+	}
+	return app, true, nil
+}
+
+func (s *Service) queryJobLogs(ctx context.Context, q LogQuery) ([]LogEntry, error) {
+	jobID := q.App
+	app, ok, err := s.jobTarget(ctx, &q)
+	if err != nil || !ok {
+		return []LogEntry{}, err
+	}
+	if s.History == nil {
+		return nil, core.ErrLogStoreUnavailable
+	}
+	entries, err := s.History(ctx, app.Namespace, q.normalized())
+	return labelHistory(entries, err, jobID)
+}
+
+func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
+	if err := checkLabel(label, admitted); err != nil {
+		return nil, err
+	}
+	app, ok, err := s.jobTarget(ctx, &q)
+	if err != nil || !ok {
+		return []string{}, err
+	}
+	if s.LabelValues == nil {
+		return nil, core.ErrLogStoreUnavailable
+	}
+	values, err := s.LabelValues(ctx, app.Namespace, label, q.normalized())
+	if err != nil {
+		return nil, err
+	}
+	return slices.Compact(slices.Sorted(slices.Values(values))), nil
+}
+
+// followJobLogs tails a job's lines from the store, as a sandbox group's are
+// tailed: a poll of the window since the last line, each line once. It
+// re-checks the caller's access to the job's service as a service's tail does.
+func (s *Service) followJobLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
+	jobID := q.App
+	if q.Since.IsZero() {
+		q.Since = time.Now().Add(-time.Second)
+	}
+	app, ok, err := s.jobTarget(ctx, &q)
+	if err != nil {
+		return err
+	}
+	if s.History == nil {
+		return core.ErrLogStoreUnavailable
+	}
+	namespace, name := app.Namespace, app.Name
+	ctx, stopWatchdog := core.WithRevalidation(ctx, s.revalidateInterval(), s.withKeyGrant(func(ctx context.Context) error {
+		return s.revalidateTailTarget(ctx, namespace, name)
+	}))
+	defer stopWatchdog()
+	pq := q.normalized()
+	pq.Direction, pq.Limit, pq.End = DirectionForward, maxLogLimit, time.Time{}
+	cursor := &requestCursor{at: q.Since, seen: map[string]struct{}{}}
+	poll := func() error {
+		if !ok {
+			return nil
+		}
+		return s.drainStoreTail(ctx, namespace, jobID, pq, cursor, emit)
+	}
+	if err := poll(); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(s.requestPollInterval())
+	defer ticker.Stop()
+	beat := time.NewTicker(s.tailHeartbeatInterval())
+	defer beat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if err := poll(); err != nil {
+				return err
+			}
+		case <-beat.C:
+			if heartbeat != nil {
+				if err := heartbeat(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
