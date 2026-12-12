@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useApolloClient } from "@apollo/client/react";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Check,
   ChevronDown,
@@ -12,11 +13,13 @@ import { Button } from "@/common/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimeAgo } from "@/common/lib/format";
@@ -41,6 +44,11 @@ import {
   useBoundActionConfirm,
   type ActionConfirmBinding,
 } from "@/features/capabilities/hooks/use-bound-action-confirm";
+import {
+  DeploysDocument,
+  WorkspaceOverlappingDeployPolicyDocument,
+} from "@/graphql/definitions";
+import { inProgressDeploysVariables } from "@/features/deploys/lib/deploy-notices";
 import { PipelineMinutesReason } from "@/features/usage/components/pipeline-minutes-reason";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
@@ -61,9 +69,11 @@ export interface ManualDeployButtonProps {
   className?: string;
 }
 
+type DeployItem = "latest" | "clear" | "commit" | "build";
+
 /**
  * Render's "Manual Deploy" header dropdown: "Deploy latest commit" (or
- * "Deploy latest image"), "Deploy a specific commit" for a repo-backed service,
+ * "Deploy latest reference"), "Deploy a specific commit" for a repo-backed service,
  * "Clear build cache & deploy", a divider, then "Restart service".
  *
  * Every item opens a deploy-history row and lands on its page. Restart runs
@@ -75,7 +85,14 @@ export interface ManualDeployButtonProps {
  * "Trigger service deploys", a specific commit or build included (w9/m622).
  *
  * While the workspace's pipeline minutes are spent the whole menu is disabled,
- * Restart included, with Render's notice on hover (its `sFe`, w3/108).
+ * Restart included, with Render's notice on hover (its `sFe`, w3/108). A
+ * Build-Source-linked service is not wrapped: its items are disabled one by
+ * one, all but "Deploy a specific build" and "Manage builds", as Render's `_ye`
+ * does (w4/m993).
+ *
+ * Under the Override policy with a deploy in progress, every deploy item asks
+ * first, as Render's `confirmThenDeploy` does, since the new deploy cancels
+ * the one running (w4/m993). Restart never asks.
  */
 export function ManualDeployButton({
   service,
@@ -91,6 +108,7 @@ export function ManualDeployButton({
   const serverActions = useServerActions(cron ? null : service.id);
   const actionConfirm = useBoundActionConfirm({ resourceId: service.id });
   const { deploying, trigger, restart } = useTriggerDeploy();
+  const client = useApolloClient();
   const navigate = useNavigate();
   const minutesSpent = usePipelineMinutesExceeded();
   const [storedDialog, setDialog] = useState<{
@@ -99,6 +117,12 @@ export function ManualDeployButton({
     buildId: string;
   } | null>(null);
   const [checking, setChecking] = useState(false);
+  // The deploy an Override-policy item would cancel, and the item waiting on
+  // the answer.
+  const [override, setOverride] = useState<{
+    item: DeployItem;
+    deployId: string;
+  } | null>(null);
   const dialog =
     storedDialog?.binding === actionConfirm.pending ? storedDialog : null;
   const selectedBuildId = dialog?.kind === "build" ? dialog.buildId : "";
@@ -113,7 +137,17 @@ export function ManualDeployButton({
     ? t("services.deployMenuLatestBuild")
     : repoBacked
       ? t("services.deployMenuLatestCommit")
-      : t("services.deployMenuLatestImage");
+      : t("services.deployMenuLatestReference");
+  // Render's `minutesExceeded && !m` wraps the whole menu; a linked service
+  // disables items instead.
+  const menuMinutesSpent = minutesSpent && !buildSourceBacked;
+  const itemMinutesReason =
+    minutesSpent && buildSourceBacked
+      ? t("services.deployMenuMinutesUsedUp")
+      : null;
+  // Render offers Restart for a running service that is not a static site.
+  const offersRestart =
+    !cron && service.type !== "static_site" && !service.suspended;
 
   const decision =
     deployActions.status === "ready"
@@ -146,6 +180,59 @@ export function ManualDeployButton({
       t,
     ) ?? permissionReason;
   const restartDialogBlocked = actionConfirm.blockedReason ?? restartBlocked;
+
+  /**
+   * Under Override with a deploy in progress, the id of the deploy this one
+   * would cancel; null otherwise, and when either read fails, since a deploy
+   * the user asked for is not held back by a failed lookup.
+   */
+  async function deployInProgress(): Promise<string | null> {
+    if (!currentWorkspaceId) return null;
+    try {
+      const { data: policy } = await client.query({
+        query: WorkspaceOverlappingDeployPolicyDocument,
+        variables: { id: currentWorkspaceId },
+        fetchPolicy: "network-only",
+      });
+      if (policy?.workspace?.overlappingDeployPolicy !== "override") {
+        return null;
+      }
+      const { data } = await client.query({
+        query: DeploysDocument,
+        variables: inProgressDeploysVariables(service.id),
+        fetchPolicy: "network-only",
+      });
+      return data?.deploys?.find((d) => !!d?.id)?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function startItem(item: DeployItem) {
+    if (busy || permissionReason) return;
+    setChecking(true);
+    let deployId: string | null;
+    try {
+      deployId = await deployInProgress();
+    } finally {
+      setChecking(false);
+    }
+    if (deployId) setOverride({ item, deployId });
+    else await runItem(item);
+  }
+
+  async function runItem(item: DeployItem) {
+    if (item === "commit" || item === "build") openDialog(item);
+    else
+      await handleDeploy(item === "clear" ? { clearCache: true } : undefined);
+  }
+
+  function onViewDeploys() {
+    void navigate({
+      to: `${base}/$serviceId/deploys`,
+      params: { serviceId: service.id },
+    });
+  }
 
   function openDeploy(deployId: string | null) {
     if (!deployId) return;
@@ -197,8 +284,8 @@ export function ManualDeployButton({
     if (busy || permissionReason) return;
     await runDeploy(actionConfirm.openConfirm("deploy"), () =>
       opts?.clearCache
-        ? trigger(service.id, { clearCache: "clear" })
-        : trigger(service.id),
+        ? trigger(service.id, { clearCache: "clear", onViewDeploys })
+        : trigger(service.id, { onViewDeploys }),
     );
   }
 
@@ -229,12 +316,12 @@ export function ManualDeployButton({
     <>
       <DropdownMenu>
         <PermissionTooltip
-          reason={minutesSpent ? <PipelineMinutesReason /> : null}
+          reason={menuMinutesSpent ? <PipelineMinutesReason /> : null}
         >
           {/* Radix opens the menu on pointerdown and checks the trigger's
               own disabled prop, not the button's, so it is set here and
               reaches the button through the slot. */}
-          <DropdownMenuTrigger asChild disabled={busy || minutesSpent}>
+          <DropdownMenuTrigger asChild disabled={busy || menuMinutesSpent}>
             <Button variant={variant} size="sm" className={className}>
               {t("services.eventsManualDeploy")}
               <ChevronDown className="size-3.5" />
@@ -244,8 +331,8 @@ export function ManualDeployButton({
         <DropdownMenuContent align="end">
           <PermissionMenuItem
             disabled={busy}
-            permissionReason={permissionReason}
-            onSelect={() => void handleDeploy()}
+            permissionReason={permissionReason ?? itemMinutesReason}
+            onSelect={() => void startItem("latest")}
           >
             {deployLabel}
           </PermissionMenuItem>
@@ -253,7 +340,7 @@ export function ManualDeployButton({
             <PermissionMenuItem
               disabled={busy}
               permissionReason={permissionReason}
-              onSelect={() => openDialog("build")}
+              onSelect={() => void startItem("build")}
             >
               {t("services.deployMenuSpecificBuild")}
             </PermissionMenuItem>
@@ -261,8 +348,8 @@ export function ManualDeployButton({
           {canDeployCommit && (
             <PermissionMenuItem
               disabled={busy}
-              permissionReason={permissionReason}
-              onSelect={() => openDialog("commit")}
+              permissionReason={permissionReason ?? itemMinutesReason}
+              onSelect={() => void startItem("commit")}
             >
               {t("services.deployMenuSpecificCommit")}
             </PermissionMenuItem>
@@ -272,20 +359,35 @@ export function ManualDeployButton({
           {repoBacked && (
             <PermissionMenuItem
               disabled={busy}
-              permissionReason={permissionReason}
-              onSelect={() => void handleDeploy({ clearCache: true })}
+              permissionReason={permissionReason ?? itemMinutesReason}
+              onSelect={() => void startItem("clear")}
             >
               {t("services.deployMenuClearCache")}
             </PermissionMenuItem>
           )}
-          {/* Render: restart is "Not supported for cron jobs" — there is
-              no running instance to restart (w8/040). */}
-          {!cron && (
+          {buildSourceBacked && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <Link
+                  to="/build-sources/$buildSourceId"
+                  params={{ buildSourceId: service.buildSourceId ?? "" }}
+                >
+                  {t("services.deployMenuManageBuilds")}
+                </Link>
+              </DropdownMenuItem>
+            </>
+          )}
+          {/* Render offers restart only for a running service that is not a
+              static site, and it is "Not supported for cron jobs" — there is
+              no running instance to restart (w8/040, w4/m993). The API still
+              restarts a static site (w32/049). */}
+          {offersRestart && (
             <>
               <DropdownMenuSeparator />
               <PermissionMenuItem
                 disabled={busy}
-                permissionReason={restartBlocked}
+                permissionReason={restartBlocked ?? itemMinutesReason}
                 onSelect={() => openDialog("restart")}
               >
                 {t("services.deployMenuRestart")}
@@ -296,15 +398,63 @@ export function ManualDeployButton({
       </DropdownMenu>
 
       <ConfirmDialog
+        open={override !== null}
+        onOpenChange={(open) => !open && setOverride(null)}
+        title={t("services.deployCancelTitle")}
+        description={
+          <span className="block space-y-2">
+            <span className="block">
+              {withNodes(
+                {
+                  deploy: (
+                    <Link
+                      to={`${base}/$serviceId/deploys/$deployId`}
+                      params={{
+                        serviceId: service.id,
+                        deployId: override?.deployId ?? "",
+                      }}
+                      className="underline underline-offset-2"
+                    >
+                      {t("services.deployCancelDeployLink")}
+                    </Link>
+                  ),
+                },
+                (values) => t("services.deployCancelBody", values),
+              )}
+            </span>
+            <span className="block">
+              {withNodes(
+                {
+                  policy: (
+                    <Link
+                      to="/workspace/settings"
+                      hash="overlapping-deploy-policy"
+                      className="underline underline-offset-2"
+                    >
+                      {t("services.deployCancelPolicyLink")}
+                    </Link>
+                  ),
+                },
+                (values) => t("services.deployCancelPolicy", values),
+              )}
+            </span>
+          </span>
+        }
+        cancelLabel={t("services.deployCancelNeverMind")}
+        confirmLabel={t("services.deployCancelConfirm")}
+        destructive={false}
+        onConfirm={() => {
+          const item = override?.item;
+          setOverride(null);
+          if (item) void runItem(item);
+        }}
+      />
+
+      <ConfirmDialog
         open={dialog?.kind === "restart"}
         onOpenChange={(open) => !open && closeDialog()}
         title={t("services.confirmRestartTitle", { name: service.name })}
-        description={t(
-          service.type === "static_site"
-            ? "services.confirmRestartBodyStatic"
-            : "services.confirmRestartBody",
-          { name: service.name },
-        )}
+        description={t("services.confirmRestartBody", { name: service.name })}
         cancelLabel={t("services.confirmCancel")}
         confirmLabel={t("services.actionRestart")}
         destructive={false}

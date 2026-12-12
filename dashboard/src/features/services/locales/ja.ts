@@ -569,12 +569,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Restart confirmation dialog body (service header and services list). A restart keeps the running release, as on Render; it never picks up newer commits",
   },
-  "services.confirmRestartBodyStatic": {
-    message:
-      "{name} は、現在配信中のコミットから再公開されます。その後にプッシュされたコミットはデプロイされません。",
-    description:
-      "Restart confirmation body for a static site, which has no instances to replace (w4/m141)",
-  },
   "services.confirmCancel": {
     message: "キャンセル",
     description: "Confirmation dialog cancel button",
@@ -3185,7 +3179,8 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.autoDeployDisabledTitle": {
     message: "意図しないデプロイを防ぐため、Auto-Deploy は無効になっています。",
-    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+    description:
+      "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
   },
   "services.autoDeployDisabledRollback": {
     message: "このサービスは以前のデプロイにロールバックされました。",
@@ -6716,11 +6711,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Manual Deploy dropdown item, repo-backed service: rebuild and redeploy from the branch's HEAD",
   },
-  "services.deployMenuLatestImage": {
-    message: "最新のイメージをデプロイ",
-    description:
-      "Manual Deploy dropdown item, image-backed service (no repo to rebuild from)",
-  },
   "services.deployMenuClearCache": {
     message: "ビルドキャッシュをクリアしてデプロイ",
     description:
@@ -7862,6 +7852,64 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.sourceBuildSourceIdCopyFailed": {
     message: "ビルドソース ID をコピーできませんでした",
     description: "Toast shown when copying a Build Source ID fails",
+  },
+  "services.deployMenuLatestReference": {
+    message: "最新の参照をデプロイ",
+    description:
+      'Manual Deploy dropdown item, image-backed service (Render\'s "Deploy latest reference"): re-pull the saved image tag',
+  },
+  "services.deployMenuManageBuilds": {
+    message: "ビルドを管理",
+    description:
+      "Manual Deploy dropdown item for a Build-Source-linked service: a link to its Build Source's builds",
+  },
+  "services.deployMenuMinutesUsedUp": {
+    message: "ワークスペースのパイプライン分を使い切りました。",
+    description:
+      "Tooltip on a Manual Deploy item disabled because the workspace's pipeline minutes are spent, for a Build-Source-linked service (Render's text)",
+  },
+  "services.deployCancelTitle": {
+    message: "進行中のデプロイをキャンセルしますか?",
+    description:
+      "Title of the dialog Manual Deploy opens under the Override policy while a deploy is in progress",
+  },
+  "services.deployCancelBody": {
+    message:
+      "別の{deploy}が進行中です。新しいデプロイを開始すると、進行中のデプロイはキャンセルされます。",
+    description:
+      "Body of that dialog; {deploy} is a link to the in-progress deploy named by services.deployCancelDeployLink",
+  },
+  "services.deployCancelDeployLink": {
+    message: "デプロイ",
+    description: "The link text inside services.deployCancelBody",
+  },
+  "services.deployCancelPolicy": {
+    message:
+      "代わりに進行中のデプロイの完了を待つには、ワークスペースの{policy}を変更できます。",
+    description:
+      "Second line of that dialog; {policy} is a link to Workspace Settings named by services.deployCancelPolicyLink",
+  },
+  "services.deployCancelPolicyLink": {
+    message: "重複デプロイのポリシー",
+    description: "The link text inside services.deployCancelPolicy",
+  },
+  "services.deployCancelNeverMind": {
+    message: "キャンセル",
+    description: "Cancel button of that dialog: triggers nothing",
+  },
+  "services.deployCancelConfirm": {
+    message: "確認",
+    description:
+      "Confirm button of that dialog: triggers the deploy and cancels the one in progress",
+  },
+  "services.deployQueuedToast": {
+    message: "現在のデプロイが完了してからデプロイが始まります。",
+    description:
+      "Info toast when Manual Deploy's deploy waits behind the one in progress (Overlapping Deploy Policy Wait)",
+  },
+  "services.deployQueuedView": {
+    message: "サービスのデプロイを表示",
+    description: "Action on that toast: opens the service's Deploys list",
   },
   "services.deployMenuLatestBuild": {
     message: "最新のビルドをデプロイ",

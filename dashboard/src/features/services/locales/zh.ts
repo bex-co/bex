@@ -555,11 +555,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Restart confirmation dialog body (service header and services list). A restart keeps the running release, as on Render; it never picks up newer commits",
   },
-  "services.confirmRestartBodyStatic": {
-    message: "{name} 将按其当前提供的提交重新发布。之后推送的提交不会被部署。",
-    description:
-      "Restart confirmation body for a static site, which has no instances to replace (w4/m141)",
-  },
   "services.confirmCancel": {
     message: "取消",
     description: "Confirmation dialog cancel button",
@@ -3106,7 +3101,8 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.autoDeployDisabledTitle": {
     message: "为防止意外部署，Auto-Deploy 已被禁用。",
-    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+    description:
+      "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
   },
   "services.autoDeployDisabledRollback": {
     message: "此服务已回滚到之前的部署。",
@@ -6540,11 +6536,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Manual Deploy dropdown item, repo-backed service: rebuild and redeploy from the branch's HEAD",
   },
-  "services.deployMenuLatestImage": {
-    message: "部署最新镜像",
-    description:
-      "Manual Deploy dropdown item, image-backed service (no repo to rebuild from)",
-  },
   "services.deployMenuClearCache": {
     message: "清除构建缓存并部署",
     description:
@@ -7669,6 +7660,62 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.sourceBuildSourceIdCopyFailed": {
     message: "无法复制构建源 ID",
     description: "Toast shown when copying a Build Source ID fails",
+  },
+  "services.deployMenuLatestReference": {
+    message: "部署最新引用",
+    description:
+      'Manual Deploy dropdown item, image-backed service (Render\'s "Deploy latest reference"): re-pull the saved image tag',
+  },
+  "services.deployMenuManageBuilds": {
+    message: "管理构建",
+    description:
+      "Manual Deploy dropdown item for a Build-Source-linked service: a link to its Build Source's builds",
+  },
+  "services.deployMenuMinutesUsedUp": {
+    message: "你的工作区已用完流水线分钟数。",
+    description:
+      "Tooltip on a Manual Deploy item disabled because the workspace's pipeline minutes are spent, for a Build-Source-linked service (Render's text)",
+  },
+  "services.deployCancelTitle": {
+    message: "取消正在进行的部署?",
+    description:
+      "Title of the dialog Manual Deploy opens under the Override policy while a deploy is in progress",
+  },
+  "services.deployCancelBody": {
+    message: "另一个{deploy}正在进行。触发新部署会取消正在进行的部署。",
+    description:
+      "Body of that dialog; {deploy} is a link to the in-progress deploy named by services.deployCancelDeployLink",
+  },
+  "services.deployCancelDeployLink": {
+    message: "部署",
+    description: "The link text inside services.deployCancelBody",
+  },
+  "services.deployCancelPolicy": {
+    message: "如果想改为等待正在进行的部署完成,可以更改工作区的{policy}。",
+    description:
+      "Second line of that dialog; {policy} is a link to Workspace Settings named by services.deployCancelPolicyLink",
+  },
+  "services.deployCancelPolicyLink": {
+    message: "重叠部署策略",
+    description: "The link text inside services.deployCancelPolicy",
+  },
+  "services.deployCancelNeverMind": {
+    message: "算了",
+    description: "Cancel button of that dialog: triggers nothing",
+  },
+  "services.deployCancelConfirm": {
+    message: "确认",
+    description:
+      "Confirm button of that dialog: triggers the deploy and cancels the one in progress",
+  },
+  "services.deployQueuedToast": {
+    message: "当前部署完成后将开始部署。",
+    description:
+      "Info toast when Manual Deploy's deploy waits behind the one in progress (Overlapping Deploy Policy Wait)",
+  },
+  "services.deployQueuedView": {
+    message: "查看服务部署。",
+    description: "Action on that toast: opens the service's Deploys list",
   },
   "services.deployMenuLatestBuild": {
     message: "部署最新构建",

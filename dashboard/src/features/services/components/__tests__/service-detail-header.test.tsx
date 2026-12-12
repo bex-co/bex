@@ -1838,7 +1838,11 @@ describe("ServiceDetailHeader", () => {
       await screen.findByRole("menuitem", { name: "Deploy latest commit" }),
     );
 
-    await waitFor(() => expect(triggerDeploy).toHaveBeenCalledWith("app"));
+    await waitFor(() =>
+      expect(triggerDeploy).toHaveBeenCalledWith("app", {
+        onViewDeploys: expect.any(Function),
+      }),
+    );
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
@@ -1851,7 +1855,7 @@ describe("ServiceDetailHeader", () => {
     );
 
     expect(
-      screen.getByRole("menuitem", { name: "Deploy latest image" }),
+      screen.getByRole("menuitem", { name: "Deploy latest reference" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("menuitem", { name: "Deploy latest commit" }),

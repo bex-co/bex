@@ -49,6 +49,14 @@ export interface TriggerOptions {
    * Deploy leaves it off and toasts both.
    */
   toastOnlyFailure?: boolean;
+  /**
+   * Open the service's Deploys list. With it, a deploy that waits behind the
+   * one in progress (status "queued", Overlapping Deploy Policy Wait) shows
+   * Render's info toast "Deploy will start after the current deploy
+   * completes." with this as its link, and resolves null, so the caller stays
+   * on the page (w4/m993).
+   */
+  onViewDeploys?: () => void;
 }
 
 export interface UseTriggerDeployResult {
@@ -124,6 +132,15 @@ export function useTriggerDeploy(): UseTriggerDeployResult {
           },
         }),
       );
+      if (opts?.onViewDeploys && data?.triggerDeploy?.status === "queued") {
+        toast.info(t("services.deployQueuedToast"), {
+          action: {
+            label: t("services.deployQueuedView"),
+            onClick: opts.onViewDeploys,
+          },
+        });
+        return null;
+      }
       if (!opts?.toastOnlyFailure) {
         toast.success(t("services.triggerDeploySuccess"));
       }

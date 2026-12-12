@@ -58,7 +58,12 @@ vi.mock("@/features/capabilities/hooks/use-resource-actions", () => ({
 const apolloQuery = vi.fn(async () => ({
   data: {
     deployActions: [
-      { action: "deploy", outcome: "allowed", reason: null, precondition: null },
+      {
+        action: "deploy",
+        outcome: "allowed",
+        reason: null,
+        precondition: null,
+      },
     ],
   },
 }));
@@ -1370,7 +1375,9 @@ describe("DeploysListPage search and Manual Build", () => {
         screen.getByRole("menuitem", { name: "Deploy latest build" }),
       );
       await waitFor(() =>
-        expect(triggerDeploy).toHaveBeenCalledExactlyOnceWith("web"),
+        expect(triggerDeploy).toHaveBeenCalledExactlyOnceWith("web", {
+          onViewDeploys: expect.any(Function),
+        }),
       );
       expect(await screen.findByText("deploy detail")).toBeInTheDocument();
     });
@@ -1411,7 +1418,9 @@ describe("DeploysListPage search and Manual Build", () => {
       );
 
       await screen.findByRole("alertdialog");
-      expect(screen.getByRole("button", { name: /bld-failed1/ })).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: /bld-failed1/ }),
+      ).toBeDisabled();
       await user.click(screen.getByRole("button", { name: /bld-good002/ }));
       await user.click(screen.getByRole("button", { name: "Deploy build" }));
 
@@ -1423,7 +1432,7 @@ describe("DeploysListPage search and Manual Build", () => {
       expect(await screen.findByText("deploy detail")).toBeInTheDocument();
     });
 
-    it("disables Build-Source cron Manual Deploy when pipeline minutes are spent or deploy is denied", async () => {
+    it("disables Build-Source cron Manual Deploy items when deploy is denied, and all but the specific build when pipeline minutes are spent", async () => {
       deployActions = mockAllowedResourceActions("web", {
         deploy: { outcome: "denied" },
       }).useDeployActions();
@@ -1441,12 +1450,21 @@ describe("DeploysListPage search and Manual Build", () => {
       ).toHaveAttribute("aria-disabled", "true");
       view.unmount();
 
+      // A Build-Source-linked service is not wrapped: its items are disabled
+      // one by one, all but the specific build (w4/m993).
       vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
+      deployActions = mockAllowedResourceActions("web").useDeployActions();
       try {
         renderPage();
-        expect(
+        await user.click(
           await screen.findByRole("button", { name: "Manual Deploy" }),
-        ).toBeDisabled();
+        );
+        expect(
+          screen.getByRole("menuitem", { name: "Deploy latest build" }),
+        ).toHaveAttribute("aria-disabled", "true");
+        expect(
+          screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
+        ).not.toHaveAttribute("aria-disabled", "true");
       } finally {
         vi.mocked(usePipelineMinutesExceeded).mockReturnValue(false);
       }

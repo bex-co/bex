@@ -129,6 +129,7 @@ vi.mock("@/features/services/hooks/use-repo-commits", () => ({
   },
 }));
 
+const VIEW_DEPLOYS = { onViewDeploys: expect.any(Function) };
 const refresh = vi.fn();
 const allowedDeploy: ResourceActionInput[] = [
   { action: "deploy", outcome: "allowed", reason: null, precondition: null },
@@ -429,7 +430,7 @@ describe("ManualDeployButton permission freshness", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(restart).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("menuitem", { name: "Deploy latest image" }),
+      screen.getByRole("menuitem", { name: "Deploy latest reference" }),
     ).not.toHaveAttribute("aria-disabled", "true");
   });
 
@@ -497,9 +498,9 @@ describe("ManualDeployButton — navigate to the new deploy's page (w9/m1/t004)"
     render(<ManualDeployButton service={svc()} pending={false} />);
 
     await user.click(screen.getByRole("button", { name: /Manual Deploy/i }));
-    await user.click(screen.getByText("Deploy latest image"));
+    await user.click(screen.getByText("Deploy latest reference"));
 
-    expect(trigger).toHaveBeenCalledWith("web");
+    expect(trigger).toHaveBeenCalledWith("web", VIEW_DEPLOYS);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith({
@@ -515,9 +516,9 @@ describe("ManualDeployButton — navigate to the new deploy's page (w9/m1/t004)"
     render(<ManualDeployButton service={svc()} pending={false} />);
 
     await user.click(screen.getByRole("button", { name: /Manual Deploy/i }));
-    await user.click(screen.getByText("Deploy latest image"));
+    await user.click(screen.getByText("Deploy latest reference"));
 
-    expect(trigger).toHaveBeenCalledWith("web");
+    expect(trigger).toHaveBeenCalledWith("web", VIEW_DEPLOYS);
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
@@ -535,7 +536,10 @@ describe("ManualDeployButton — navigate to the new deploy's page (w9/m1/t004)"
     await user.click(screen.getByText("Clear build cache & deploy"));
 
     // The plain deploy sends no options; only clear-cache passes clearCache.
-    expect(trigger).toHaveBeenCalledWith("web", { clearCache: "clear" });
+    expect(trigger).toHaveBeenCalledWith("web", {
+      clearCache: "clear",
+      ...VIEW_DEPLOYS,
+    });
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/services/$serviceId/deploys/$deployId",
@@ -552,28 +556,6 @@ describe("ManualDeployButton — navigate to the new deploy's page (w9/m1/t004)"
     expect(
       screen.queryByText("Clear build cache & deploy"),
     ).not.toBeInTheDocument();
-  });
-
-  it("tells a static site's restart that it re-publishes, with no instances to replace (w4/m141)", async () => {
-    const user = userEvent.setup();
-    render(
-      <ManualDeployButton
-        service={svc({
-          type: "static_site",
-          repo: "https://github.com/bex-co/bex",
-        })}
-        pending={false}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: /Manual Deploy/i }));
-    await user.click(screen.getByText("Restart service"));
-
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "web is published again from the commit it is serving now.",
-    );
-    expect(dialog).not.toHaveTextContent(/instances/);
   });
 
   it("offers no Restart service for a cron job (Render: not supported, w8/040)", async () => {
@@ -887,7 +869,7 @@ describe("ManualDeployButton — Deploy a specific commit (w1/m148, Render parit
 describe("ManualDeployButton — Build-Source-linked service (w2/m612 t004)", () => {
   const linked = { buildSourceId: "bds-mono", repo: null };
 
-  it("shows Deploy latest build and Deploy a specific build… (never Deploy latest image or git-only items)", async () => {
+  it("shows Deploy latest build and Deploy a specific build… (never Deploy latest reference or git-only items)", async () => {
     trigger.mockResolvedValue("dep-bds-latest");
     const user = userEvent.setup();
     render(<ManualDeployButton service={svc(linked)} pending={false} />);
@@ -899,7 +881,9 @@ describe("ManualDeployButton — Build-Source-linked service (w2/m612 t004)", ()
     expect(
       screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Deploy latest image")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Deploy latest reference"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("Deploy latest commit")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Deploy a specific commit"),
@@ -911,7 +895,7 @@ describe("ManualDeployButton — Build-Source-linked service (w2/m612 t004)", ()
     await user.click(
       screen.getByRole("menuitem", { name: "Deploy latest build" }),
     );
-    expect(trigger).toHaveBeenCalledExactlyOnceWith("web");
+    expect(trigger).toHaveBeenCalledExactlyOnceWith("web", VIEW_DEPLOYS);
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/services/$serviceId/deploys/$deployId",
@@ -1070,5 +1054,219 @@ describe("ManualDeployButton — pipeline minutes spent (w3/108)", () => {
     expect(
       screen.getByRole("menuitem", { name: "Restart service" }),
     ).toBeInTheDocument();
+  });
+});
+
+// Render's `_ye` and `confirmThenDeploy` (w4/m993).
+describe("ManualDeployButton — Override policy asks before canceling (w4/m993)", () => {
+  const repo = { repo: "https://github.com/bex-co/bex", autoDeploy: true };
+
+  function answerOverlap(policy: "wait" | "override", inProgress: boolean) {
+    apolloQuery.mockImplementation(
+      async (opts: {
+        query: { definitions: { name?: { value: string } }[] };
+      }) => {
+        const name = opts.query.definitions[0]?.name?.value;
+        if (name === "WorkspaceOverlappingDeployPolicy") {
+          return {
+            data: {
+              workspace: { id: workspaceId, overlappingDeployPolicy: policy },
+            },
+          };
+        }
+        if (name === "Deploys") {
+          return {
+            data: { deploys: inProgress ? [{ id: "dep-running" }] : [] },
+          };
+        }
+        return {
+          data: { deployActions: allowedDeploy, serverActions: allowedRestart },
+        };
+      },
+    );
+  }
+
+  async function openMenu(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+  }
+
+  it("asks first, links the running deploy, and Never mind triggers nothing", async () => {
+    answerOverlap("override", true);
+    const user = userEvent.setup();
+    render(<ManualDeployButton service={svc(repo)} pending={false} />);
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy latest commit" }),
+    );
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Cancel in-progress deploy?");
+    expect(dialog).toHaveTextContent(
+      "Another deploy is in progress. Triggering a new deploy will cancel the in-progress deploy.",
+    );
+    expect(dialog).toHaveTextContent(
+      "To instead wait for the in-progress deploy to complete, you can change your workspace's overlapping deploy policy.",
+    );
+    expect(trigger).not.toHaveBeenCalled();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Never mind" }),
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(trigger).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("Confirm runs the deploy", async () => {
+    answerOverlap("override", true);
+    trigger.mockResolvedValue("dep-new-1");
+    const user = userEvent.setup();
+    render(<ManualDeployButton service={svc(repo)} pending={false} />);
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Clear build cache & deploy" }),
+    );
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Confirm",
+      }),
+    );
+    await waitFor(() =>
+      expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
+        clearCache: "clear",
+        ...VIEW_DEPLOYS,
+      }),
+    );
+  });
+
+  it("asks before a specific commit's own dialog opens", async () => {
+    answerOverlap("override", true);
+    const user = userEvent.setup();
+    render(<ManualDeployButton service={svc(repo)} pending={false} />);
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy a specific commit" }),
+    );
+    const ask = await screen.findByRole("alertdialog");
+    expect(ask).toHaveTextContent("Cancel in-progress deploy?");
+    await user.click(within(ask).getByRole("button", { name: "Confirm" }));
+    expect(
+      await screen.findByRole("radio", { name: /abcdef1/ }),
+    ).toBeInTheDocument();
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["override", false],
+    ["wait", true],
+  ] as const)(
+    "does not ask under %s with a deploy in progress: %s",
+    async (policy, inProgress) => {
+      answerOverlap(policy, inProgress);
+      trigger.mockResolvedValue("dep-new-1");
+      const user = userEvent.setup();
+      render(<ManualDeployButton service={svc(repo)} pending={false} />);
+      await openMenu(user);
+      await user.click(
+        screen.getByRole("menuitem", { name: "Deploy latest commit" }),
+      );
+      await waitFor(() => expect(trigger).toHaveBeenCalledOnce());
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    },
+  );
+
+  it("never asks for Restart", async () => {
+    answerOverlap("override", true);
+    const user = userEvent.setup();
+    render(<ManualDeployButton service={svc(repo)} pending={false} />);
+    await openMenu(user);
+    await user.click(screen.getByRole("menuitem", { name: "Restart service" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).not.toHaveTextContent("Cancel in-progress deploy?");
+  });
+
+  it("deploys anyway when the lookup fails", async () => {
+    apolloQuery.mockRejectedValue(new Error("offline"));
+    const user = userEvent.setup();
+    render(<ManualDeployButton service={svc(repo)} pending={false} />);
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy latest commit" }),
+    );
+    // The permission recheck reads the same failing client, so nothing is
+    // dispatched, but the override dialog never held the user back.
+    expect(screen.queryByText("Cancel in-progress deploy?")).toBeNull();
+  });
+});
+
+describe("ManualDeployButton — Render's items per source (w4/m993)", () => {
+  it("offers no Restart for a static site or a suspended service, and keeps it for a running web service", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ManualDeployButton
+        service={svc({ type: "static_site" })}
+        pending={false}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+    expect(screen.queryByText("Restart service")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    rerender(
+      <ManualDeployButton service={svc({ suspended: true })} pending={false} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+    expect(screen.queryByText("Restart service")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    rerender(<ManualDeployButton service={svc()} pending={false} />);
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+    expect(screen.getByText("Restart service")).toBeInTheDocument();
+  });
+
+  it("links a Build-Source-linked service to Manage builds", async () => {
+    const user = userEvent.setup();
+    render(
+      <ManualDeployButton
+        service={svc({ buildSourceId: "bds-mono", repo: null })}
+        pending={false}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
+    expect(screen.getByRole("link", { name: "Manage builds" })).toHaveAttribute(
+      "href",
+      "/build-sources/$buildSourceId",
+    );
+  });
+
+  it("with minutes spent, a linked service keeps only Deploy a specific build and Manage builds usable", async () => {
+    vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
+    const user = userEvent.setup();
+    render(
+      <ManualDeployButton
+        service={svc({ buildSourceId: "bds-mono", repo: null })}
+        pending={false}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Manual Deploy" });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    for (const name of ["Deploy latest build", "Restart service"]) {
+      expect(screen.getByRole("menuitem", { name })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    }
+    expect(
+      screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("link", { name: "Manage builds" })).toBeVisible();
+    const item = screen.getByRole("menuitem", { name: "Deploy latest build" });
+    await user.hover(item);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Your workspace has used up its pipeline minutes.",
+    );
+    await user.click(item);
+    expect(trigger).not.toHaveBeenCalled();
   });
 });
