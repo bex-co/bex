@@ -86,4 +86,4 @@ The full 30-day horizon can only be observed 30 days after the rollout. The clos
 
 ## Postgres gauge measurements (2026-12-10)
 
-The [w7/m905 production walk](../../blocked/m905/README.md) used pin `f1bb378f3af3`. At 2026-12-10T18:11:32+00:00 before the pin, Prometheus had 135,942 head series. During the canary at 2026-12-10T18:34:47+00:00 it had 147,889, an increase of 11,947 across all scrape jobs. The tenant Postgres scrape moved from 6 to 7 database-size series, 18 to 21 transaction-age series and 6 to 7 freeze-threshold series.
+The [w7/m905 production walk](../m905/README.md) used pin `f1bb378f3af3`. At 2026-12-10T18:11:32+00:00 before the pin, Prometheus had 135,942 head series. During the canary at 2026-12-10T18:34:47+00:00 it had 147,889, an increase of 11,947 across all scrape jobs. The tenant Postgres scrape moved from 6 to 7 database-size series, 18 to 21 transaction-age series and 6 to 7 freeze-threshold series.
