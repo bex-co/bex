@@ -390,3 +390,42 @@ func TestOriginServerAnswersWithTheRayAndCacheStatus(t *testing.T) {
 		})
 	}
 }
+
+// The same bytes from an app and an empty Traefik load balancer are
+// intentionally indistinguishable on the wire (w7/m1028).
+func TestNoDeployOnlyWithoutAnUpstreamResponse(t *testing.T) {
+	unavailable := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "no available server", http.StatusServiceUnavailable)
+	})
+	app := httptest.NewServer(unavailable)
+	defer app.Close()
+	target, err := url.Parse(app.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	for _, tc := range []struct {
+		name             string
+		next             http.Handler
+		direct           bool
+		method           string
+		status           int
+		tag, retry, body string
+	}{
+		{"app", proxy, true, "GET", 503, "", "30", "no available server\n"},
+		{"indirect", unavailable, false, "GET", 503, "", "30", "no available server\n"},
+		{"empty", unavailable, true, "POST", 502, "no-deploy", "", "Bad Gateway\n"},
+		{"head", unavailable, true, "HEAD", 502, "no-deploy", "", ""},
+	} {
+		h, err := New(context.Background(), tc.next, &Config{OriginServer: true, NoDeploy: tc.direct}, "origin-server")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(tc.method, "http://edge.test/", nil))
+		if w.Code != tc.status || w.Header().Get("Retry-After") != tc.retry || w.Header().Get("X-Render-Routing") != tc.tag || w.Body.String() != tc.body {
+			t.Errorf("%s: got %d %v %q", tc.name, w.Code, w.Header(), w.Body.String())
+		}
+	}
+}

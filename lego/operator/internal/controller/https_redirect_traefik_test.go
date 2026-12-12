@@ -253,7 +253,7 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 			extra := map[string]any{"probe-https": tc.redirectSpec}
 			if tc.originServer {
 				chain = append(chain, "probe-origin")
-				extra["probe-origin"] = originServerSpec
+				extra["probe-origin"] = originServerSpec(true)
 			}
 			dockerArgs, traefikArgs := tenantEdgeArgs(t)
 			_, tlsBase := runEdgeTraefik(t, startEdgeOrigin(t, origin), edgeTraefikConfig{

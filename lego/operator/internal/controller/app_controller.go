@@ -4019,7 +4019,8 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	wantOriginServer := len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite && !dropsRndrID(app)
 	originServer := ""
 	if wantOriginServer {
-		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server", originServerSpec, true)
+		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server",
+			originServerSpec(svc == app.Name), true)
 		if err != nil {
 			return reasonMiddlewareFailed, err
 		}
@@ -5286,9 +5287,13 @@ const (
 // and platform hosts never carry it. The plugin runs interpreted, and Yaegi
 // hides Flush from the compiled proxy behind it, so the plugin flushes
 // streams itself (deploy/gitops/charts/traefik-plugins/clientipheaders).
-var originServerSpec = map[string]any{traefikPluginKey: map[string]any{
-	clientIPHeadersPluginKey: map[string]any{"originServer": true},
-}}
+// Only the direct Service needs the empty-backend answer. The activator,
+// maintenance responder and cache tier own their own responses.
+func originServerSpec(direct bool) map[string]any {
+	return map[string]any{traefikPluginKey: map[string]any{
+		clientIPHeadersPluginKey: map[string]any{"originServer": true, "noDeploy": direct},
+	}}
+}
 
 // reconcileIngress applies one networking.k8s.io Ingress fronting the App's
 // hosts, each with a rule + cert-manager TLS certificate, routed to backend

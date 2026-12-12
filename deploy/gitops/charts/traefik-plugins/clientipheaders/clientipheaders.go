@@ -81,10 +81,12 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -137,6 +139,8 @@ type Config struct {
 	// OriginServer makes this instance the per-web-service Server rename
 	// (w8/321) instead of the entrypoint's request sanitizer.
 	OriginServer bool `json:"originServer,omitempty"`
+	// NoDeploy translates a direct route's empty load balancer response.
+	NoDeploy bool `json:"noDeploy,omitempty"`
 	// HTTPSRedirect makes this instance a route's HTTP-to-HTTPS redirect
 	// (w8/357) instead.
 	HTTPSRedirect bool `json:"httpsRedirect,omitempty"`
@@ -189,7 +193,7 @@ func New(_ context.Context, next http.Handler, config *Config, _ string) (http.H
 		}, nil
 	}
 	if config != nil && config.OriginServer {
-		return &originServer{next: next}, nil
+		return &originServer{next: next, noDeploy: config.NoDeploy}, nil
 	}
 	if config != nil && config.StaticSite {
 		return &staticSite{next: next}, nil
@@ -665,10 +669,22 @@ const originServerHeader = "X-Render-Origin-Server"
 // how often its proxy flushes a body of known length.
 const proxyFlushInterval = 100 * time.Millisecond
 
-type originServer struct{ next http.Handler }
+type originServer struct {
+	next     http.Handler
+	noDeploy bool
+}
 
 func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ow := &originServerWriter{ResponseWriter: w, rc: http.NewResponseController(w), ray: r.Header.Get("Cf-Ray")}
+	if o.noDeploy {
+		// The load balancer calls http.Error before dispatch when no
+		// endpoint is ready. Even an identical 503 from the app has read
+		// a byte from the upstream connection (w7/m1028).
+		ow.head = r.Method == http.MethodHead
+		ow.noResponse.Store(true)
+		trace := &httptrace.ClientTrace{GotFirstResponseByte: func() { ow.noResponse.Store(false) }}
+		r = r.WithContext(httptrace.WithClientTrace(r.Context(), trace))
+	}
 	o.next.ServeHTTP(ow, r)
 	ow.mu.Lock()
 	defer ow.mu.Unlock()
@@ -695,6 +711,9 @@ func (o *originServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // each write. It must be the last middleware: a compiled one after it would
 // see it without Flush too.
 type originServerWriter struct {
+	head       bool
+	noResponse atomic.Bool
+	replaced   bool
 	http.ResponseWriter
 	rc *http.ResponseController
 	// mu serializes the proxy's writes with the delayed flush's.
@@ -765,6 +784,23 @@ func (w *originServerWriter) WriteHeader(code int) {
 		w.ResponseWriter.WriteHeader(code)
 		return
 	}
+	if !w.moved && code == http.StatusServiceUnavailable && w.noResponse.Load() {
+		const body = "Bad Gateway\n"
+		w.replaced = true
+		h := w.Header()
+		h.Del("Retry-After")
+		h.Set("X-Render-Routing", "no-deploy")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("Content-Length", strconv.Itoa(len(body)))
+		h.Set("X-Content-Type-Options", "nosniff")
+		w.moveServer(http.StatusBadGateway)
+		w.ResponseWriter.WriteHeader(http.StatusBadGateway)
+		if !w.head {
+			_, _ = io.WriteString(w.ResponseWriter, body)
+		}
+		return
+	}
 	if !w.moved {
 		w.moveServer(code)
 	}
@@ -775,6 +811,9 @@ func (w *originServerWriter) WriteHeader(code int) {
 func (w *originServerWriter) Write(b []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.replaced {
+		return len(b), nil
+	}
 	if !w.moved {
 		w.moveServer(http.StatusOK)
 	}

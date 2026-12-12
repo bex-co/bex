@@ -124,12 +124,24 @@ func TestOriginServerMiddlewareIsWebServiceOnly(t *testing.T) {
 	if owners := mw.GetOwnerReferences(); !enabled || len(owners) != 1 || owners[0].Name != "osweb" {
 		t.Fatalf("origin-server middleware = %v owners %+v, want the plugin's originServer instance owned by the App", mw.Object["spec"], owners)
 	}
+	if fallback, _, _ := unstructured.NestedBool(mw.Object, "spec", "plugin", "bexClientIPHeaders", "noDeploy"); !fallback {
+		t.Fatal("direct web route lacks the no-endpoint fallback")
+	}
 	ing := &networkingv1.Ingress{}
 	if err := cl.Get(ctx, types.NamespacedName{Name: "osweb", Namespace: "default"}, ing); err != nil {
 		t.Fatal(err)
 	}
 	if got := ing.Annotations[traefikRouterMiddlewaresAnnotation]; !strings.HasSuffix(got, ",default-osweb-origin-server@kubernetescrd") {
 		t.Fatalf("web service middlewares = %q, want the origin-server instance last", got)
+	}
+	if _, err := r.reconcileIngressWithMiddlewares(ctx, web, []string{"osweb.onbex.co"}, "activator", 8888); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: "osweb-origin-server", Namespace: "default"}, mw); err != nil {
+		t.Fatal(err)
+	}
+	if fallback, _, _ := unstructured.NestedBool(mw.Object, "spec", "plugin", "bexClientIPHeaders", "noDeploy"); fallback {
+		t.Fatal("activator route kept the direct service fallback")
 	}
 	if err := cl.Get(ctx, types.NamespacedName{Name: "osstatic-origin-server", Namespace: "default"}, mw); !apierrors.IsNotFound(err) {
 		t.Fatalf("static site origin-server middleware: %v, want none", err)
