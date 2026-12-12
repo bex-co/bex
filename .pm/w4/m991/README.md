@@ -10,7 +10,7 @@
 | [t002](t002.md) | Backend: `deploy_only` redeploys the chosen build for Git-backed, static and Build-Source-linked services | 1h30m | t001 |
 | [t003](t003.md) | A `deploy_only` deploy waits and cancels under the workspace's overlap policy like a selected release | 45m | t002 |
 | [t004](t004.md) | REST, GraphQL and MCP agree on `deploy_only`, and the ledger says so | 45m | t002 |
-| [t005](t005.md) | A deploy hook answers on Render's `/deploy/{serviceId}?key=` URL | 45m | — |
+| [t005](done/t005.md) | A deploy hook answers on Render's `/deploy/{serviceId}?key=` URL — **DONE** | 45m | — |
 | [t006](t006.md) | Walk both on dev-4 | 30m | t003, t004, t005 |
 | [t007](t007.md) | Render parity | 20m | t006 |
 | [t008](t008.md) | Simplify | 15m | t007 |

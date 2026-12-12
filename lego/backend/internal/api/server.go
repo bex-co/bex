@@ -2084,6 +2084,8 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 		hook := s.withRequestBudget(s.deployHookLookupRateLimitMiddleware()(bodyLimit(s.Deploys.DeployHookHandler())))
 		mux.Handle("/v1/deploy-hooks", hook)
 		mux.Handle("/v1/deploy-hooks/", hook)
+		// Render's URL shape, https://api.render.com/deploy/srv-…?key=….
+		mux.Handle("/deploy/", hook)
 	}
 	// The pinned Render CLI redeems a sandbox run connect token (minted by the
 	// gated `POST /v1/sandboxes/{id}/runs/{operation}/token`) at the `uri` bex

@@ -124,6 +124,7 @@ var alwaysPublicInventory = map[string]string{
 	"POST /v1/webhooks/stripe":                  "Stripe-Signature HMAC; IP-keyed WebhookRateLimiter, sheds pre-HMAC (w7/m60)",
 	"/v1/deploy-hooks":                          "unguessable URL token; IP-keyed pre-lookup limiter + per-hook token bucket",
 	"/v1/deploy-hooks/":                         "unguessable URL token; IP-keyed pre-lookup limiter + per-hook token bucket",
+	"/deploy/":                                  "Render's hook URL shape /deploy/{serviceId}?key=; unguessable URL token; same handler and limiters as /v1/deploy-hooks (w4/m991)",
 	"GET /.well-known/oauth-protected-resource": "RFC 9728 discovery; public by spec; no credential, unmetered",
 	"GET /.well-known/oauth-protected-resource/mcp/cloud-agents": "RFC 9728 path-inserted discovery for the cloud-agents mount (ADR094); public by spec; no credential, unmetered",
 	sandbox.ConnectStreamPattern:                                 "sandbox run connect token (HMAC, single-use, ≤60s, bound to workspace+sandbox+execution+command; minted by the gated runs/{operation}/token route); IP-keyed pre-lookup limiter shared with deploy hooks, sheds pre-verify (w7/m147)",

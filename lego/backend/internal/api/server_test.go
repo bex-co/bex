@@ -581,10 +581,20 @@ func TestDeployHookBypassesAuthGate(t *testing.T) {
 			t.Fatalf("public hook call %d without OAuth = %d %s, want 200", i+1, w.Code, w.Body.String())
 		}
 	}
+	if !strings.HasPrefix(hook.URL, "/deploy/") {
+		t.Fatalf("hook URL = %q, want Render's /deploy/{serviceId}?key= shape", hook.URL)
+	}
+	// Hooks already pasted into CI at the old path keep deploying.
+	legacy := "/v1/deploy-hooks?" + hook.URL[strings.Index(hook.URL, "?")+1:]
+	if w := do(t, h, http.MethodPost, legacy, "", ""); w.Code != http.StatusOK {
+		t.Fatalf("legacy hook call without OAuth = %d %s, want 200", w.Code, w.Body.String())
+	}
 	for _, path := range []string{
 		"/v1/deploy-hooks/not-a-token",
 		"/v1/deploy-hooks/not/even/one/segment",
 		"/v1/deploy-hooks?key=not-a-token",
+		"/deploy/srv-1?key=not-a-token",
+		"/deploy/srv-1/extra?key=not-a-token",
 	} {
 		if w := do(t, h, http.MethodPost, path, "", ""); w.Code != http.StatusNotFound {
 			t.Fatalf("invalid hook %q without OAuth = %d %s, want handler 404", path, w.Code, w.Body.String())

@@ -107,8 +107,27 @@ func deployHookTokenDigest(token string) string {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:])
 }
 
-func (s *Service) deployHookURL(token string) string {
-	path := "/v1/deploy-hooks?key=" + url.QueryEscape(token)
+// legacyDeployHookPath is where bex served hooks before Render's URL shape
+// (w4/m991): hooks already pasted into CI keep working there.
+const legacyDeployHookPath = "/v1/deploy-hooks"
+
+// deployHookPathService reads a hook request's path: Render's
+// /deploy/{serviceId} (serviceID is the id the URL names) or the legacy path
+// (serviceID empty). Any other path is not a hook.
+func deployHookPathService(path string) (serviceID string, ok bool) {
+	if path == legacyDeployHookPath {
+		return "", true
+	}
+	id, found := strings.CutPrefix(path, "/deploy/")
+	if !found || id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
+}
+
+func (s *Service) deployHookURL(serviceID, token string) string {
+	// Render's shape: https://api.render.com/deploy/srv-…?key=… (w4/m991).
+	path := "/deploy/" + url.PathEscape(serviceID) + "?key=" + url.QueryEscape(token)
 	if base := strings.TrimRight(s.DeployHookBaseURL, "/"); base != "" {
 		return base + path
 	}
@@ -142,7 +161,7 @@ func (s *Service) GetDeployHook(ctx context.Context, service string) (DeployHook
 	if err != nil {
 		return DeployHookView{}, err
 	}
-	return DeployHookView{URL: s.deployHookURL(token)}, nil
+	return DeployHookView{URL: s.deployHookURL(core.AppPublicID(a), token)}, nil
 }
 
 // RegenerateDeployHook atomically replaces the service's credential. Requests
@@ -175,7 +194,7 @@ func (s *Service) RegenerateDeployHook(ctx context.Context, service string) (Dep
 		return DeployHookView{}, err
 	}
 	s.RecordAppConfigChanged(ctx, a, core.AuditVerbRegenerateDeployHook)
-	return DeployHookView{URL: s.deployHookURL(token)}, nil
+	return DeployHookView{URL: s.deployHookURL(core.AppPublicID(a), token)}, nil
 }
 
 // writeDeployHookToken returns the current token unless rotate is true. The
@@ -357,7 +376,8 @@ func (s *Service) DeployHookHandler() http.Handler {
 		// stale success without actually starting another deploy.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if r.URL.Path != "/v1/deploy-hooks" {
+		serviceID, ok := deployHookPathService(r.URL.Path)
+		if !ok {
 			core.WriteErr(w, core.ErrNotFound)
 			return
 		}
@@ -386,6 +406,12 @@ func (s *Service) DeployHookHandler() http.Handler {
 		a, err := s.appForDeployHookToken(r.Context(), token)
 		if err != nil {
 			core.WriteErr(w, err)
+			return
+		}
+		// Render's URL names the service, and a key opens only that service:
+		// another service's key is as unknown as a mistyped one.
+		if serviceID != "" && core.AppPublicID(a) != serviceID {
+			core.WriteErr(w, core.ErrNotFound)
 			return
 		}
 		if !s.reserveServiceDeploy(r.Context(), w, a, tokenState) {

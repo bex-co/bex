@@ -366,7 +366,7 @@ func TestDeployHookCredentialNeverOccupiesRequestPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := u.Query().Get("key")
-	if token == "" || strings.Contains(u.Path, token) || u.Path != "/v1/deploy-hooks" {
+	if token == "" || strings.Contains(u.Path, token) || u.Path != "/deploy/srv-1" {
 		t.Fatalf("deploy hook URL retains credential in request path: %q", hook.URL)
 	}
 }
@@ -604,5 +604,71 @@ func TestDeployHookRefRefusalsNameTheHookParameter(t *testing.T) {
 				t.Fatalf("hook refusal = %d %s, want 400 naming ref, never commitId", rec.Code, body)
 			}
 		})
+	}
+}
+
+// Render's hook is https://api.render.com/deploy/srv-…?key=… (w4/m991): every
+// surface hands that shape out, it deploys like the old path, another
+// service's key is as unknown as a mistyped one, and a hook already pasted at
+// /v1/deploy-hooks still works.
+func TestDeployHookServesRendersURLShape(t *testing.T) {
+	ds := newFakeStore()
+	svc, _ := newService(ds, repoApp("web", "srv-1", "main"), repoApp("api", "srv-2", "main"))
+	svc.DeployHookLimiter = NewDeployHookRateLimiter(6000, 100)
+	svc.DeployHookBaseURL = "https://api.example.test/"
+	web, err := svc.GetDeployHook(context.Background(), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.GetDeployHook(context.Background(), "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(web.URL, "https://api.example.test/deploy/srv-1?key=dhk-") {
+		t.Fatalf("hook URL = %q, want Render's /deploy/srv-1?key= shape", web.URL)
+	}
+	webKey, otherKey := deployHookTokenFromURL(t, web.URL), deployHookTokenFromURL(t, other.URL)
+	h := svc.DeployHookHandler()
+	call := func(method, target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, target, nil))
+		return w
+	}
+	for _, tc := range []struct {
+		name, method, target string
+		want                 int
+	}{
+		{"another service's key", http.MethodGet, "/deploy/srv-1?key=" + url.QueryEscape(otherKey), http.StatusNotFound},
+		{"unknown service", http.MethodGet, "/deploy/srv-nope?key=" + url.QueryEscape(webKey), http.StatusNotFound},
+		{"no key", http.MethodGet, "/deploy/srv-1", http.StatusUnauthorized},
+		{"extra segment", http.MethodGet, "/deploy/srv-1/x?key=" + url.QueryEscape(webKey), http.StatusNotFound},
+		{"no service", http.MethodGet, "/deploy/?key=" + url.QueryEscape(webKey), http.StatusNotFound},
+	} {
+		if w := call(tc.method, tc.target); w.Code != tc.want {
+			t.Errorf("%s: code=%d body=%s, want %d", tc.name, w.Code, w.Body.String(), tc.want)
+		}
+	}
+	if list, _ := ds.ListDeploys(context.Background(), "srv-1", store.DeployFilter{}); len(list) != 0 {
+		t.Fatalf("a refused call opened deploys: %+v", list)
+	}
+	for _, target := range []string{
+		"/deploy/srv-1?key=" + url.QueryEscape(webKey),
+		"/v1/deploy-hooks?key=" + url.QueryEscape(webKey),
+	} {
+		w := call(http.MethodGet, target)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: code=%d body=%s", target, w.Code, w.Body.String())
+		}
+		var body struct {
+			Deploy struct {
+				ID string `json:"id"`
+			} `json:"deploy"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Deploy.ID == "" {
+			t.Fatalf("GET %s response = %s (err %v)", target, w.Body.String(), err)
+		}
+		if _, err := ds.CloseDeploy(context.Background(), body.Deploy.ID, store.DeployLive, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
