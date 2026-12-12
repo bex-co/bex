@@ -38,7 +38,7 @@
     - [render.com/pricing](https://render.com/pricing): "OpenTelemetry metrics stream | - | ✓ | ✓ | ✓".
     - The pinned OpenAPI has `/metrics-stream/{ownerId}` GET/PUT/DELETE, with `provider` (`BETTER_STACK`, `GRAFANA`, `DATADOG`, `NEW_RELIC`, `HONEYCOMB`, `SIGNOZ`, `GROUNDCOVER`, `LOGFIRE`, `CUSTOM`), `url` and `token`.
   - **bex at `2e21afd198`:** [ADR018 § Metrics](../../../docs/ADR018/metrics.md) "Metric streams (external)" is `—`, "External metrics-drain — non-goal". Prometheus already holds the data `lego/backend/internal/metrics/source.go` reads: `container_cpu_usage_seconds_total`, `container_memory_rss`, `container_memory_cache`, `container_network_*`, `kubelet_volume_stats_*`, and Traefik's request counters.
-- **User decision:** see [m1002](../m1002/README.md#source--goal-linkage).
+- **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a Pro team that charts its Render services in Grafana, Datadog, Honeycomb or New Relic sees the same series from bex, under the same names, so its dashboards and alerts carry over.
 - **Why now:** it shares m1002's design record, egress rule and token store, and [m1006](../m1006/README.md) (datastore metrics) and [m1004](../m1004/README.md) (the dashboard form) depend on it.

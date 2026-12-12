@@ -32,9 +32,9 @@
     - [metrics-streams](https://render.com/docs/metrics-streams): "Under *Metrics Stream*, click *+ Add destination*", the provider's fields, and Admins only.
     - The bundle's operations: `logStreamSettings`, `updateLogStream`, `deleteLogStreamSetting`, `ownerLogStreamEligability`, `otelIntegrationForOwner`, `createOtelIntegration`, `updateOtelIntegration` and `deleteOtelIntegration`.
   - **bex at `2e21afd198`:** `/observability` answers 404 and its rows are non-goals (`docs/render-artifacts/dashboard-routes.md:110,273-274`). The operations above are non-goal rows in `dashboard-operations.md`.
-- **User decision:** see [m1002](../m1002/README.md#source--goal-linkage).
+- **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a user follows Render's own setup steps on bex's dashboard, with no API call.
-- **Why now:** Render documents no other way to configure either feature, so without this page the APIs from [m1002](../m1002/README.md) and [m1003](../m1003/README.md) are invisible to most users.
+- **Why now:** Render documents no other way to configure either feature, so without this page the APIs from [m1002](../blocked/m1002/README.md) and [m1003](../m1003/README.md) are invisible to most users.
 - **Not built:** the "Include logs from preview instances" toggle. PR previews are a signed-off divergence (`.pm/DO_NOT_DO.md`), and `updateLogStreamPreviewSetting` keeps its non-goal row.
 - **Render parity task included (t006):** the change is the dashboard surface of m1002 and m1003.

@@ -29,7 +29,7 @@
 - **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-10, item 5, verified and filed by the user.
   - **Render:** [metrics-streams-reference](https://render.com/docs/metrics-streams-reference) lists 37 `render.postgres.*` series (checkpoints, connections and pool, blocks, tuples, sizes, locks, replication lag, temp files, transactions, archiver failures), `render.keyvalue.connections` and `connection.limit`, and the disk series for "persistent disks, Postgres, Key Value".
   - **bex:** `lego/backend/internal/metrics/datastore.go` and `source.go` already read many of the sources: `cnpg_pg_stat_database_xact_commit`/`rollback`, `cnpg_pg_database_size_bytes`, `cnpg_bex_database_indexes_size_bytes`, `cnpg_pg_replication_lag`, `cnpg_pg_database_xid_age` and the Key Value exporter's counters (`lego/operator/internal/controller/keyvalue_controller.go`).
-- **User decision:** see [m1002](../m1002/README.md#source--goal-linkage).
+- **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team that alerts on its Render Postgres's connections, replication lag or wraparound in its own provider keeps those alerts on bex.
 - **Why now:** it completes [m1003](../m1003/README.md)'s stream for the resources Render also streams. It is last in the queue because services come first.

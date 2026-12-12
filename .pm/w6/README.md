@@ -331,7 +331,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-10.
 - **Value, in order:** m1002 serves every plan and every migrating team that streams logs. m1004 is where Render's docs configure both features. m1005 serves Datadog, whose TCP intake is deprecated. m1006 adds datastore series last.
 - **Not filed:** the "Include logs from preview instances" toggle (PR previews are a signed-off divergence), and MCP tools, unless m1002 t007 or m1003 t005 finds them on Render's MCP server.
 
-1. **[m1002](m1002/README.md)** — a workspace's logs stream to its provider over TLS syslog, with Render's API, plan rules and per-service overrides (10 tasks, ~10h10m).
+1. **[m1002](blocked/m1002/README.md)** — a workspace's logs stream to its provider over TLS syslog, with Render's API, plan rules and per-service overrides (10 tasks, ~10h10m).
 2. **[m1003](m1003/README.md)** — a Pro workspace's service metrics stream over OTLP under Render's names, and in Datadog's own format (8 tasks, ~8h30m). Starts after m1002 t001; its exporter after m1002 t004.
 3. **[m1004](m1004/README.md)** — the Integrations › Observability page sets log streams, overrides and the metrics stream (9 tasks, ~7h). t001 starts now; the page after m1002 t002 and m1003 t001.
 4. **[m1005](m1005/README.md)** — log streams to Datadog and Loggly go over HTTPS as JSON (8 tasks, ~5h). Starts after m1002 t002 and t003.
@@ -339,7 +339,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-10.
 
 ## Milestones
 
-- [ ] **m1002** — [A workspace's logs stream to its own provider over TLS syslog, as Render's Log Streams do](m1002/README.md) (10 tasks, ~10h10m) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-10, verified and filed by the user, item 1
+- [ ] **m1002** — **BLOCKED (pin must carry `12136bfc4c`, then t006's walk on dev-6 and production in a disposable Scale workspace with a web service, a Postgres and a static site, receiving into a TLS syslog receiver on a public address bex controls: `PUT /v1/logs/streams/owner/{ownerId}` making the web service's and Postgres's lines arrive as RFC 5424, `GET` never returning the token, a `drop` and a `send` override, lower plans refused by name, a private endpoint refused, the static site streaming nothing, and no other workspace's lines arriving; then the ledger rows ADR018 § Logs to ✅, and t010)** — [A workspace's logs stream to its own provider over TLS syslog, as Render's Log Streams do](blocked/m1002/README.md) (10 tasks, ~10h10m; t001–t005 and t007–t009 done in `12136bfc4c`) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-10, verified and filed by the user, item 1
 - [ ] **m1003** — [A Pro workspace's service metrics stream to its OpenTelemetry provider, as Render's Metrics Stream does](m1003/README.md) (8 tasks, ~8h30m) ← same proposal, item 2; t001 depends on w6/m1002/t001, t002 on w6/m1002/t004
 - [ ] **m1004** — [The workspace's Integrations › Observability page sets log streams and the metrics stream, as Render's dashboard does](m1004/README.md) (9 tasks, ~7h) ← same proposal, item 3; t002 depends on w6/m1002/t002, t004 on w6/m1003/t001
 - [ ] **m1005** — [Log streams to Datadog and Loggly go over HTTPS as JSON, as Render's do](m1005/README.md) (8 tasks, ~5h) ← same proposal, item 4; depends on w6/m1002/t002 and t003
