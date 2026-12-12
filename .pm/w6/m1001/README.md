@@ -37,5 +37,5 @@
 - **User decision:** w1/204 B (2026-12-10). See [m998](../blocked/m998/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a cron job's environment can be inspected or its command tried by hand from the dashboard, as on Render.
-- **Why now:** [m1000](../m1000/README.md)'s ephemeral instance is the mechanism, so this is its last, small use.
+- **Why now:** [m1000](../blocked/m1000/README.md)'s ephemeral instance is the mechanism, so this is its last, small use.
 - **Render parity task included (t004):** the change is customer-facing in the dashboard and the shell session API.

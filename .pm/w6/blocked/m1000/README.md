@@ -1,6 +1,6 @@
 # w6 · m1000 — `render ssh <srv> --ephemeral` opens a temporary instance of the service, as on Render
 
-**Worker:** worker6 **Goal:** `POST /v1/services/{id}/ephemeral-shell` (optionally with a `plan`) starts a temporary instance of a paid service's latest build. The instance gets no traffic and does not run the start command. The pinned CLI then reaches it over SSH as `<shellId>.<srv-id>@ssh.bex.co`, it is deleted the moment the session ends (or after 24 hours), and the connection time is billed at its plan's rate, as [render.com/docs/ssh § Ephemeral shell instances](https://render.com/docs/ssh) describes. **Status:** todo (t001–t004 and t006–t008 done; t005 waits for production, then t009)
+**Worker:** worker6 **Goal:** `POST /v1/services/{id}/ephemeral-shell` (optionally with a `plan`) starts a temporary instance of a paid service's latest build. The instance gets no traffic and does not run the start command. The pinned CLI then reaches it over SSH as `<shellId>.<srv-id>@ssh.bex.co`, it is deleted the moment the session ends (or after 24 hours), and the connection time is billed at its plan's rate, as [render.com/docs/ssh § Ephemeral shell instances](https://render.com/docs/ssh) describes. **Status:** blocked (t001–t004 and t006–t008 done in `86df83b0ae`; t005's production walk waits for production to carry it, then t009)
 
 ## Tasks (in order)
 
