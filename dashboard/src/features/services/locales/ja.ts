@@ -2330,9 +2330,19 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "DNS の変更が反映されるまで 24 時間以上かかることがあります。問題が解決しない場合はサポートにお問い合わせください。",
+      "DNS の変更が{propagate}まで 24 時間以上かかることがあります。問題が解決しない場合は{support}ください。",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainSupportLink": {
+    message: "サポートにお問い合わせ",
+    description:
+      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
+  },
+  "services.domainPropagateLink": {
+    message: "反映される",
+    description:
+      "Link text for {propagate} in the DNS details line; opens the custom-domains docs section on speeding up verification (w4/848)",
   },
   "services.domainPropagation": {
     message: "DNS の変更が反映されるまで 24 時間以上かかることがあります。",
@@ -2376,7 +2386,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveVerifyingSupport": {
     message:
-      "検証に想定以上の時間がかかっている場合は、このドメインを削除する前にサポートにお問い合わせください。",
+      "検証に想定以上の時間がかかっている場合は、このドメインを削除する前に{support}ください。",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2388,7 +2398,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveIssuingSupport": {
     message:
-      "TLS 証明書の発行に想定以上の時間がかかっている場合は、このドメインを削除する前にサポートにお問い合わせください。",
+      "TLS 証明書の発行に想定以上の時間がかかっている場合は、このドメインを削除する前に{support}ください。",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2789,11 +2799,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{canonical} にリダイレクト",
     description:
       "Note under an auto-paired sibling domain showing its canonical redirect target",
-  },
-  "services.domainRedirectsHere": {
-    message: "{sibling} がここにリダイレクト",
-    description:
-      "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
   "services.domainVerifySuccess": {
     message: "{name} を検証しました",

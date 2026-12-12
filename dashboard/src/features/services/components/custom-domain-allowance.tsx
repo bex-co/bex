@@ -33,6 +33,15 @@ import {
 export const CUSTOM_DOMAINS_DOCS_URL =
   "https://bex.co/docs/platform/custom-domains";
 
+/** bex's support contact, where Render's DNS details and removal dialogs
+ *  link "contact support" (w4/848). */
+export const CUSTOM_DOMAINS_SUPPORT_URL = "mailto:hello@bex.co";
+
+/** The sections of the docs page Render's DNS details link, by its anchors. */
+export const DOMAIN_DOCS_DNS_ANCHOR = "2-configure-dns-with-your-provider";
+export const DOMAIN_DOCS_CAA_ANCHOR = "caa-records";
+export const DOMAIN_DOCS_PROPAGATION_ANCHOR = "speeding-up-domain-verification";
+
 /** t()'s sentence with a node where each named placeholder was, so a link or
  *  bold figure sits wherever each language puts it. */
 function richT(

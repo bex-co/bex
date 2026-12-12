@@ -2319,9 +2319,19 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "DNS 변경 사항이 전파되는 데 24시간 이상 걸릴 수 있습니다. 문제가 계속되면 지원팀에 문의하세요.",
+      "DNS 변경 사항이 {propagate} 데 24시간 이상 걸릴 수 있습니다. 문제가 계속되면 {support}.",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainSupportLink": {
+    message: "지원팀에 문의하세요",
+    description:
+      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
+  },
+  "services.domainPropagateLink": {
+    message: "전파되는",
+    description:
+      "Link text for {propagate} in the DNS details line; opens the custom-domains docs section on speeding up verification (w4/848)",
   },
   "services.domainPropagation": {
     message: "DNS 변경 사항이 전파되는 데 24시간 이상 걸릴 수 있습니다.",
@@ -2365,7 +2375,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveVerifyingSupport": {
     message:
-      "확인이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 지원팀에 문의하세요.",
+      "확인이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 {support}.",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2377,7 +2387,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveIssuingSupport": {
     message:
-      "TLS 인증서 발급이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 지원팀에 문의하세요.",
+      "TLS 인증서 발급이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 {support}.",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2777,11 +2787,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "리디렉션 대상: {canonical}",
     description:
       "Note under an auto-paired sibling domain showing its canonical redirect target",
-  },
-  "services.domainRedirectsHere": {
-    message: "{sibling} 도메인이 여기로 리디렉션됨",
-    description:
-      "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
   "services.domainVerifySuccess": {
     message: "{name} 확인됨",

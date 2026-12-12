@@ -89,6 +89,10 @@ import {
   AddDomainRefused,
   AdditionalCharges,
   CUSTOM_DOMAINS_DOCS_URL,
+  CUSTOM_DOMAINS_SUPPORT_URL,
+  DOMAIN_DOCS_CAA_ANCHOR,
+  DOMAIN_DOCS_DNS_ANCHOR,
+  DOMAIN_DOCS_PROPAGATION_ANCHOR,
   CustomDomainsUsageBanner,
   Strong,
 } from "@/features/services/components/custom-domain-allowance";
@@ -484,19 +488,14 @@ function CustomDomainRow({
             <ExternalLink className="text-muted-foreground size-3 shrink-0" />
           </a>
         )}
+        {/* Render's tag beside the name; the canonical row says nothing of its partner. */}
         {domain.redirectForName && (
-          <p className="text-muted-foreground text-xs font-normal">
+          <Badge variant="outline" className="ml-2 font-normal">
             {t("services.domainRedirectsTo", {
               canonical: domain.redirectForName,
             })}
-          </p>
+          </Badge>
         )}
-        {!domain.redirectForName &&
-          sibling?.redirectForName === domain.name && (
-            <p className="text-muted-foreground text-xs font-normal">
-              {t("services.domainRedirectsHere", { sibling: sibling.name })}
-            </p>
-          )}
       </TableCell>
       {/* Stacked (below `lg`), the statuses take the second line under
           the name and its actions, each named by its column. */}
@@ -642,9 +641,12 @@ function RemoveDomainDialog({
     await onRemove();
     close();
   }
+  const support = { support: <SupportLink /> };
   const body = !domain.dnsVerified
     ? [
-        t("services.domainRemoveVerifyingSupport"),
+        withNodes(support, (values) =>
+          t("services.domainRemoveVerifyingSupport", values),
+        ),
         t("services.domainRemoveVerifyingDelay"),
         withNodes(name, (values) =>
           t("services.domainRemoveConfirmNamed", values),
@@ -652,7 +654,9 @@ function RemoveDomainDialog({
       ]
     : !domain.certificateVerified
       ? [
-          t("services.domainRemoveIssuingSupport"),
+          withNodes(support, (values) =>
+            t("services.domainRemoveIssuingSupport", values),
+          ),
           t("services.domainRemoveIssuingDelay"),
           withNodes(name, (values) =>
             t("services.domainRemoveConfirmNamed", values),
@@ -1102,9 +1106,9 @@ function DomainNotice({
  *  links, then how long DNS takes and that support can help. */
 function DnsTroubleshooting() {
   const { t } = useTranslations();
-  const docsLink = (label: string) => (
+  const docsLink = (label: string, anchor: string) => (
     <a
-      href={CUSTOM_DOMAINS_DOCS_URL}
+      href={`${CUSTOM_DOMAINS_DOCS_URL}#${anchor}`}
       target="_blank"
       rel="noreferrer"
       className="font-medium underline underline-offset-2"
@@ -1117,14 +1121,44 @@ function DnsTroubleshooting() {
       <p>
         {withNodes(
           {
-            aaaa: docsLink(t("services.domainAaaaRecords")),
-            caa: docsLink(t("services.domainCaaRecords")),
+            aaaa: docsLink(
+              t("services.domainAaaaRecords"),
+              DOMAIN_DOCS_DNS_ANCHOR,
+            ),
+            caa: docsLink(
+              t("services.domainCaaRecords"),
+              DOMAIN_DOCS_CAA_ANCHOR,
+            ),
           },
           (values) => t("services.domainCheckRecords", values),
         )}
       </p>
-      <p>{t("services.domainPropagationSupport")}</p>
+      <p>
+        {withNodes(
+          {
+            propagate: docsLink(
+              t("services.domainPropagateLink"),
+              DOMAIN_DOCS_PROPAGATION_ANCHOR,
+            ),
+            support: <SupportLink />,
+          },
+          (values) => t("services.domainPropagationSupport", values),
+        )}
+      </p>
     </>
+  );
+}
+
+/** Render's "contact support" link: its support, here bex's contact. */
+function SupportLink() {
+  const { t } = useTranslations();
+  return (
+    <a
+      href={CUSTOM_DOMAINS_SUPPORT_URL}
+      className="font-medium underline underline-offset-2"
+    >
+      {t("services.domainSupportLink")}
+    </a>
   );
 }
 

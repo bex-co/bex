@@ -2276,9 +2276,19 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "DNS 更改可能需要 24 小时或更长时间才能生效。如果问题仍然存在，请联系支持团队。",
+      "DNS 更改可能需要 24 小时或更长时间才能{propagate}。如果问题仍然存在，请{support}。",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainSupportLink": {
+    message: "联系支持团队",
+    description:
+      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
+  },
+  "services.domainPropagateLink": {
+    message: "生效",
+    description:
+      "Link text for {propagate} in the DNS details line; opens the custom-domains docs section on speeding up verification (w4/848)",
   },
   "services.domainPropagation": {
     message: "DNS 更改可能需要 24 小时或更长时间才能生效。",
@@ -2321,7 +2331,7 @@ const zhServices: Record<string, TranslationEntry> = {
       "Title and confirm button of the typed custom-domain removal (Render's words, w4/m968)",
   },
   "services.domainRemoveVerifyingSupport": {
-    message: "如果此域名的验证等待时间异常长，请在移除前联系支持团队。",
+    message: "如果此域名的验证等待时间异常长，请在移除前{support}。",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2332,7 +2342,7 @@ const zhServices: Record<string, TranslationEntry> = {
       "Removal dialog, an unverified domain: second line (Render's words, w4/m968)",
   },
   "services.domainRemoveIssuingSupport": {
-    message: "如果此域名的 TLS 证书等待时间异常长，请在移除前联系支持团队。",
+    message: "如果此域名的 TLS 证书等待时间异常长，请在移除前{support}。",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2717,11 +2727,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "重定向到 {canonical}",
     description:
       "Note under an auto-paired sibling domain showing its canonical redirect target",
-  },
-  "services.domainRedirectsHere": {
-    message: "{sibling} 重定向到此域名",
-    description:
-      "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
   "services.domainVerifySuccess": {
     message: "{name} 已验证",

@@ -43,6 +43,6 @@ Compared at `origin/main` with Render's dashboard bundle (entry `index-DLMllpdv.
 - **DNS details, matched.** "View DNS details" opens Render's `E2e`: title by state, the `C2e`/`w2e` notices with the AAAA and CAA instructions, Close and Verify / Retry Verification while a check can help. The records themselves are bex's (w5/m10); a pair's two records together and the Add flow's two steps are w4/m989's.
 - **Removal, matched.** No "Remove domain" on a row with `redirectForName`; Render's `p2e` dialog: "Remove Custom Domain", `sudo remove <name>`, the body for `verifying` / `issuing-certificate` / `ready`, and the DNS advice. bex adds the line naming the redirecting half bex-api removes with it.
 - **Load error, matched.** Render's sentence.
-- **Drift, filed as [w4/848](../../848.md):** "contact support" is plain text and the docs links have no anchors, and a redirecting half's partner is a line under the name instead of Render's tag.
+- **Drift, filed as [w4/848](../../done/848.md):** "contact support" is plain text and the docs links have no anchors, and a redirecting half's partner is a line under the name instead of Render's tag.
 
 Verified by dashboard component, hook and lib tests (dev-4 down, no live walk).

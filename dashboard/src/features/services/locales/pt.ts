@@ -2359,9 +2359,19 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "Alterações de DNS podem levar 24 horas ou mais para se propagar. Entre em contato com o suporte se o problema persistir.",
+      "Alterações de DNS podem levar 24 horas ou mais para {propagate}. {support} se o problema persistir.",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainSupportLink": {
+    message: "Entre em contato com o suporte",
+    description:
+      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
+  },
+  "services.domainPropagateLink": {
+    message: "se propagar",
+    description:
+      "Link text for {propagate} in the DNS details line; opens the custom-domains docs section on speeding up verification (w4/848)",
   },
   "services.domainPropagation": {
     message: "Alterações de DNS podem levar 24 horas ou mais para se propagar.",
@@ -2406,7 +2416,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveVerifyingSupport": {
     message:
-      "Entre em contato com o suporte antes de remover este domínio se a verificação dele estiver demorando mais do que o esperado.",
+      "{support} antes de remover este domínio se a verificação dele estiver demorando mais do que o esperado.",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2418,7 +2428,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveIssuingSupport": {
     message:
-      "Entre em contato com o suporte antes de remover este domínio se o certificado TLS dele estiver demorando mais do que o esperado.",
+      "{support} antes de remover este domínio se o certificado TLS dele estiver demorando mais do que o esperado.",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2828,14 +2838,9 @@ const ptServices: Record<string, TranslationEntry> = {
     description: "Toast when copying a DNS record value fails",
   },
   "services.domainRedirectsTo": {
-    message: "Redireciona para {canonical}",
+    message: "redireciona para {canonical}",
     description:
       "Note under an auto-paired sibling domain showing its canonical redirect target",
-  },
-  "services.domainRedirectsHere": {
-    message: "{sibling} redireciona para cá",
-    description:
-      "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
   "services.domainVerifySuccess": {
     message: "{name} verificado",

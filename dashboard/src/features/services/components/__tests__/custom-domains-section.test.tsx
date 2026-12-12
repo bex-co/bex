@@ -22,7 +22,10 @@ import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 import { CustomDomainCreateEligibilityReason } from "@/graphql/definitions";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import type { WorkspaceView } from "@/features/workspaces/types";
-import { CUSTOM_DOMAINS_DOCS_URL } from "@/features/services/components/custom-domain-allowance";
+import {
+  CUSTOM_DOMAINS_DOCS_URL,
+  CUSTOM_DOMAINS_SUPPORT_URL,
+} from "@/features/services/components/custom-domain-allowance";
 
 // Drive the section by mocking the feature hooks — the same pattern as the
 // env-vars panel test. The query hook is a vi.fn so each test picks the data;
@@ -1291,14 +1294,27 @@ describe("CustomDomainsSection", () => {
     expect(dialog).toHaveTextContent(
       "Please check that your DNS records are correct and follow the special instructions for AAAA records and CAA records.",
     );
-    for (const name of ["AAAA records", "CAA records", "Read the docs"]) {
+    // Render's anchors of its custom-domains page, and its support link (w4/848).
+    for (const [name, href] of [
+      [
+        "AAAA records",
+        `${CUSTOM_DOMAINS_DOCS_URL}#2-configure-dns-with-your-provider`,
+      ],
+      ["CAA records", `${CUSTOM_DOMAINS_DOCS_URL}#caa-records`],
+      [
+        "propagate",
+        `${CUSTOM_DOMAINS_DOCS_URL}#speeding-up-domain-verification`,
+      ],
+      ["Read the docs", CUSTOM_DOMAINS_DOCS_URL],
+      ["contact support", CUSTOM_DOMAINS_SUPPORT_URL],
+    ]) {
       expect(within(dialog).getByRole("link", { name })).toHaveAttribute(
         "href",
-        CUSTOM_DOMAINS_DOCS_URL,
+        href,
       );
     }
     expect(dialog).toHaveTextContent(
-      "DNS changes can take 24 hours or longer to propagate. Contact support for assistance if the problem persists.",
+      "DNS changes can take 24 hours or longer to propagate. If the problem persists, contact support for assistance.",
     );
     // The record to create is right there.
     expect(within(dialog).getByText("web.onbex.co")).toBeInTheDocument();
@@ -1437,14 +1453,18 @@ describe("CustomDomainsSection", () => {
     },
   );
 
-  it("marks the redirecting sibling and canonical rows (w6/m30)", () => {
+  it("tags the redirecting half beside its name and says nothing on the canonical row (w4/848)", () => {
     mockUseCustomDomains.mockReturnValue(
       domainsResult([apexDomain, wwwSiblingDomain]),
     );
     render(<CustomDomainsSection serviceId="web" />);
 
-    expect(screen.getByText("www.foo.com redirects here")).toBeInTheDocument();
-    expect(screen.getByText("Redirects to foo.com")).toBeInTheDocument();
+    expect(screen.getAllByText(/redirects/i)).toHaveLength(1);
+    const tag = screen.getByText("redirects to foo.com");
+    expect(tag).toHaveAttribute("data-slot", "badge");
+    expect(
+      tag.closest("td")?.querySelector("a[href='https://www.foo.com']"),
+    ).not.toBeNull();
   });
 
   // w4/436: each row's controls name their own domain, so a screen-reader or
@@ -1596,6 +1616,12 @@ describe("CustomDomainsSection", () => {
     const dialog = await openRemoval(user, "api.example.com");
     for (const line of lines) expect(dialog).toHaveTextContent(line);
     expect(dialog).not.toHaveTextContent("will stop serving");
+    const support = within(dialog).queryByRole("link", {
+      name: "contact support",
+    });
+    if (lines[0].includes("contact support")) {
+      expect(support).toHaveAttribute("href", CUSTOM_DOMAINS_SUPPORT_URL);
+    } else expect(support).toBeNull();
   });
 
   // bex-api removes a canonical domain's auto-added redirecting half with it

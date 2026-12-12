@@ -2363,9 +2363,19 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "Die Übernahme von DNS-Änderungen kann 24 Stunden oder länger dauern. Wende dich an den Support, wenn das Problem bestehen bleibt.",
+      "Es kann 24 Stunden oder länger dauern, bis DNS-Änderungen {propagate} sind. Wenn das Problem bestehen bleibt: {support}.",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainSupportLink": {
+    message: "Wende dich an den Support",
+    description:
+      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
+  },
+  "services.domainPropagateLink": {
+    message: "übernommen",
+    description:
+      "Link text for {propagate} in the DNS details line; opens the custom-domains docs section on speeding up verification (w4/848)",
   },
   "services.domainPropagation": {
     message:
@@ -2411,7 +2421,7 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveVerifyingSupport": {
     message:
-      "Wende dich an den Support, bevor du diese Domain entfernst, wenn du ungewöhnlich lange auf ihre Verifizierung wartest.",
+      "{support}, bevor du diese Domain entfernst, wenn du ungewöhnlich lange auf ihre Verifizierung wartest.",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2423,7 +2433,7 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveIssuingSupport": {
     message:
-      "Wende dich an den Support, bevor du diese Domain entfernst, wenn du ungewöhnlich lange auf ihr TLS-Zertifikat wartest.",
+      "{support}, bevor du diese Domain entfernst, wenn du ungewöhnlich lange auf ihr TLS-Zertifikat wartest.",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2827,14 +2837,9 @@ const deServices: Record<string, TranslationEntry> = {
     description: "Toast when copying a DNS record value fails",
   },
   "services.domainRedirectsTo": {
-    message: "Leitet weiter an {canonical}",
+    message: "leitet weiter an {canonical}",
     description:
       "Note under an auto-paired sibling domain showing its canonical redirect target",
-  },
-  "services.domainRedirectsHere": {
-    message: "{sibling} leitet hierher weiter",
-    description:
-      "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
   "services.domainVerifySuccess": {
     message: "{name} verifiziert",

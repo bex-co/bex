@@ -2331,9 +2331,19 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.domainPropagationSupport": {
     message:
-      "DNS changes can take 24 hours or longer to propagate. Contact support for assistance if the problem persists.",
+      "DNS changes can take 24 hours or longer to {propagate}. If the problem persists, {support} for assistance.",
     description:
       "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainSupportLink": {
+    message: "contact support",
+    description:
+      "Link text for {support} in the DNS details and Remove Custom Domain lines; opens bex's support contact (Render links its own, w4/848)",
+  },
+  "services.domainPropagateLink": {
+    message: "propagate",
+    description:
+      "Link text for {propagate} in the DNS details line; opens the custom-domains docs section on speeding up verification (w4/848)",
   },
   "services.domainPropagation": {
     message: "DNS changes can take 24 hours or longer to propagate.",
@@ -2378,7 +2388,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveVerifyingSupport": {
     message:
-      "Please contact support before removing this domain if you're waiting unexpectedly long for its verification.",
+      "Please {support} before removing this domain if you're waiting unexpectedly long for its verification.",
     description:
       "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
   },
@@ -2390,7 +2400,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.domainRemoveIssuingSupport": {
     message:
-      "Please contact support before removing this domain if you're waiting unexpectedly long for its TLS certificate.",
+      "Please {support} before removing this domain if you're waiting unexpectedly long for its TLS certificate.",
     description:
       "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
   },
@@ -2792,14 +2802,9 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Toast when copying a DNS record value fails",
   },
   "services.domainRedirectsTo": {
-    message: "Redirects to {canonical}",
+    message: "redirects to {canonical}",
     description:
       "Note under an auto-paired sibling domain showing its canonical redirect target",
-  },
-  "services.domainRedirectsHere": {
-    message: "{sibling} redirects here",
-    description:
-      "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
   "services.domainVerifySuccess": {
     message: "Verified {name}",
