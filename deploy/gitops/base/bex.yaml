@@ -37,8 +37,8 @@ spec:
     path: lego/operator/config/default
     kustomize:
       images:
-        - controller=ghcr.io/bex-co/bex-operator@sha256:e5ded6e4c62fa8611f358242219579d398c49291eacd8c3eddba4704f304a1d0
-        - kv-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:adc568b5a07e5077711978d2d9921fde3f173bbbb1562523b280f6265dac9769
+        - controller=ghcr.io/bex-co/bex-operator@sha256:8b04c87ca2fe6741ab4e50de3b1cf8005cdb854e991a8a1601a1408809506fbb
+        - kv-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:8b04c87ca2fe6741ab4e50de3b1cf8005cdb854e991a8a1601a1408809506fbb
         - pg-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:adc568b5a07e5077711978d2d9921fde3f173bbbb1562523b280f6265dac9769
   destination:
     server: https://kubernetes.default.svc
