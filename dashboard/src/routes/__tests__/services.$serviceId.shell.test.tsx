@@ -800,7 +800,7 @@ describe("a Free service's Shell (w1/m693)", () => {
     expect(dialog).toHaveTextContent(
       "Shell is not supported for free compute plans. Upgrading to the Starter compute plan also includes:",
     );
-    // Render's list without One-off jobs, which bex does not have.
+    // Render's whole list, One-off jobs among them (w6/m999).
     expect(
       within(dialog)
         .getAllByRole("listitem")
@@ -809,6 +809,7 @@ describe("a Free service's Shell (w1/m693)", () => {
       "Zero downtime",
       "Web shell and SSH access",
       "Persistent Disks",
+      "One-off jobs",
       "Scaling",
     ]);
     const terminal = screen.getByTestId("shell-sample-terminal");

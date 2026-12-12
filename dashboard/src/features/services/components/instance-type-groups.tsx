@@ -70,8 +70,7 @@ export const INSTANCE_TYPE_CARD_FRAME = "rounded-lg border p-4 text-left";
 
 /**
  * The Free group's note: Render's Free note for a web service (its plan
- * picker's, w4/m727), then Free's outbound-SMTP rule (w8/m127). Render also
- * names one-off jobs, which bex does not offer on any plan.
+ * picker's, w4/m727), then Free's outbound-SMTP rule (w8/m127).
  */
 export function FreeGroupNote() {
   const { t } = useTranslations();

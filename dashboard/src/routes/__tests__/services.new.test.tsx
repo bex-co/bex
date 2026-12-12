@@ -3276,12 +3276,11 @@ describe("NewServicePage Advanced: Linked Environment Groups (w4/731)", () => {
 });
 
 // w4/m727: Render's web service plan picker notes what Free means while Free
-// is the selected plan (without its "one-off jobs", which bex does not
-// offer). A web service opens on Free, so the note is there while the catalog
+// is the selected plan, one-off jobs named (w6/m999). A web service opens on Free, so the note is there while the catalog
 // first loads too; a paid plan or a paid-only type has none.
 describe("NewServicePage's Free note (w4/m727)", () => {
   const NOTE =
-    "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, or persistent disks.";
+    "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, one-off jobs, or persistent disks.";
 
   it("shows before the plan rows while Free is selected", async () => {
     const user = userEvent.setup();
@@ -3292,7 +3291,6 @@ describe("NewServicePage's Free note (w4/m727)", () => {
     expect(
       note.compareDocumentPosition(free) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.queryByText(/one-off jobs/)).toBeNull();
 
     await user.click(screen.getByRole("radio", { name: /Starter/i }));
     expect(screen.queryByText(NOTE)).toBeNull();

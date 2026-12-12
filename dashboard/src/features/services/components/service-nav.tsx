@@ -10,6 +10,7 @@ import {
   ChartNoAxesCombined,
   Cpu,
   HardDrive,
+  ListTodo,
   History,
   Rocket,
   ScrollText,
@@ -20,6 +21,7 @@ import {
 import type { ReactNode } from "react";
 import type { ServiceTypeKey } from "@/features/services/types";
 import type { ServiceBase } from "@/features/services/lib/service-base";
+import { hasJobsPage } from "@/features/services/lib/service-jobs";
 import { isCronType } from "@/features/services/lib/service-type";
 
 // bex's subset of Render's service-page navigation, grouped the way Render's
@@ -40,8 +42,10 @@ import { isCronType } from "@/features/services/lib/service-type";
 // plan and scaling (w6/m483, docs/render-artifacts/compute-page.md); a cron
 // job has none, its plan being its Settings' Compute section. Shell leads to
 // bex's running-instance SSH instructions. Disk shipped with ADR082 (the
-// stateless-first non-goal was reversed 2026-08-22); Previews and One-Off Jobs
-// remain DO_NOT_DO non-goals.
+// stateless-first non-goal was reversed 2026-08-22); Previews remains a
+// DO_NOT_DO non-goal. One-Off Jobs closes Manage for a web service, private
+// service, background worker and cron job, as Render's does (w6/m999,
+// docs/render-artifacts/one-off-jobs-page.md).
 //
 // One source of truth: the service sidebar
 // (common/components/dashboard-layout/service-sidebar.tsx) renders these
@@ -72,6 +76,7 @@ const ACTIVITY_TABS = new Set<SidebarNavItem["labelKey"]>([
 const UPGRADE_TABS = new Set<SidebarNavItem["labelKey"]>([
   "services.navShell",
   "services.navDisk",
+  "services.navJobs",
 ]);
 
 /**
@@ -81,7 +86,7 @@ const UPGRADE_TABS = new Set<SidebarNavItem["labelKey"]>([
  * Billing member's, and drops Logs. Either drops any group it leaves empty.
  * While capabilities are still checking both are false, so an allowed
  * member's nav never shifts. `upgradeBadge`, given for a Free service, is
- * drawn beside Shell and Disk, as Render's upgrade badge is (w1/m693).
+ * drawn beside Shell, Disk and One-Off Jobs, as Render's upgrade badge is (w1/m693).
  */
 export function serviceNavGroups(
   type: ServiceTypeKey | null,
@@ -130,6 +135,7 @@ function serviceNavGroupsForType(
   );
   const ENVIRONMENT = navItem(base, "/env", "services.navEnvironment", Braces);
   const SHELL = navItem(base, "/shell", "services.navShell", SquareTerminal);
+  const JOBS = navItem(base, "/jobs", "services.navJobs", ListTodo);
   const COMPUTE = navItem(base, "/compute", "services.navCompute", Cpu);
   const REDIRECTS = navItem(
     base,
@@ -164,9 +170,9 @@ function serviceNavGroupsForType(
         : [DEPLOYS, SETTINGS];
   // Render's sidebar (`KW`, entry `index-srwP8GAU.js`, read 2026-12-11,
   // w4/843) orders Manage as Compute, Environment, Shell, Previews, Disk,
-  // One-Off Jobs; bex has neither Previews nor One-Off Jobs, so Disk follows
-  // Shell directly. Disk is type-gated to exactly what the API accepts — web,
-  // private, and worker (validateDisk in lego/backend/internal/apps/disks.go).
+  // One-Off Jobs; bex has no Previews, so Disk follows Shell directly and
+  // One-Off Jobs follows Disk. Disk is type-gated to exactly what the API
+  // accepts — web, private, and worker (validateDisk in lego/backend/internal/apps/disks.go).
   // A cron job's own sidebar on Render (cron-dashboard.md) has Environment
   // and Shell, and no Disk or Compute: it has no long-running instance to
   // mount a volume on, and its plan is its Settings' Compute section.
@@ -178,8 +184,14 @@ function serviceNavGroupsForType(
     type === null
       ? [ENVIRONMENT]
       : type === "cron"
-        ? [ENVIRONMENT, SHELL]
-        : [COMPUTE, ENVIRONMENT, SHELL, ...(diskEligible ? [DISK] : [])];
+        ? [ENVIRONMENT, SHELL, JOBS]
+        : [
+            COMPUTE,
+            ENVIRONMENT,
+            SHELL,
+            ...(diskEligible ? [DISK] : []),
+            ...(hasJobsPage(type) ? [JOBS] : []),
+          ];
   return [
     { items: topLevel },
     { labelKey: "common.navMonitorGroup", items: [EVENTS, LOGS, METRICS] },

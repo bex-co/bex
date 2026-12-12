@@ -51,6 +51,11 @@ describe("ServiceUpgradeDialog", () => {
       "Enable Disk Access",
       "Disks are not supported for free compute plans.",
     ],
+    [
+      "jobs",
+      "Enable One-Off Jobs",
+      "One-off jobs are not supported for free compute plans.",
+    ],
   ] as const)(
     "names what the %s tab needs, and what Starter also includes",
     async (feature, title, unsupported) => {
@@ -63,7 +68,7 @@ describe("ServiceUpgradeDialog", () => {
         `${unsupported} Upgrading to the Starter compute plan also includes:`,
       );
       expect(within(dialog).getByText("Starter")).toHaveClass("font-semibold");
-      // Render's list, less One-off jobs: bex has none on any plan.
+      // Render's whole list, One-off jobs among them (w6/m999).
       expect(
         within(dialog)
           .getAllByRole("listitem")
@@ -72,9 +77,9 @@ describe("ServiceUpgradeDialog", () => {
         "Zero downtime",
         "Web shell and SSH access",
         "Persistent Disks",
+        "One-off jobs",
         "Scaling",
       ]);
-      expect(dialog).not.toHaveTextContent(/one-off/i);
     },
   );
 

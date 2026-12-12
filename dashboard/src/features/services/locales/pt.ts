@@ -2073,7 +2073,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.planPickerFreeLimits": {
     message:
-      "Instâncias gratuitas entram em repouso após períodos de inatividade. Elas não oferecem acesso SSH, escalonamento nem discos persistentes.",
+      "Instâncias gratuitas entram em repouso após períodos de inatividade. Elas não oferecem acesso SSH, escalonamento, jobs avulsos nem discos persistentes.",
     description:
       "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, above the plan list on the create page with Free chosen (w4/m727)",
   },
@@ -8044,6 +8044,132 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.buildStatusCanceled": {
     message: "Cancelado",
     description: "Build Source build status badge: canceled",
+  },
+  "services.navJobs": {
+    message: "Jobs avulsos",
+    description:
+      "Service-detail nav item: Render's One-Off Jobs page, under Manage (w6/m999)",
+  },
+  "services.jobsEmptyTitle": {
+    message: "Jobs avulsos",
+    description:
+      "Title of the One-Off Jobs page's empty state (Render's words, w6/m999)",
+  },
+  "services.jobsEmptyDescription": {
+    message:
+      "Execute ações independentes usando a imagem de build mais recente deste serviço.",
+    description:
+      "First sentence of the One-Off Jobs empty state, before its Learn more link (Render's words, w6/m999)",
+  },
+  "services.jobsLearnMore": {
+    message: "Saiba mais.",
+    description:
+      "Link in the One-Off Jobs empty state to the docs (Render's words, w6/m999)",
+  },
+  "services.jobsEmptyLine": {
+    message: "Não há jobs avulsos para este serviço ({type}).",
+    description:
+      "Second line of the One-Off Jobs empty state; {type} is the service type's name in lower case (Render's words, w6/m999)",
+  },
+  "services.jobsLoadFailed": {
+    message:
+      "Algo deu errado ao carregar os jobs avulsos deste serviço ({type}).",
+    description:
+      "Warning on the One-Off Jobs page when the list could not be read; {type} is the service type's name (Render's words, w6/m999)",
+  },
+  "services.jobsThisService": {
+    message: "serviço",
+    description:
+      "The word for the service while its type is not known yet, in services.jobsLoadFailed (w6/m999)",
+  },
+  "services.jobsMore": {
+    message: "Quer ver mais jobs avulsos? Busque-os pela {link}.",
+    description:
+      "Note under a full page of 100 jobs (Render's words, w6/m999); {link} is a link whose text is services.jobsMoreLink",
+  },
+  "services.jobsMoreLink": {
+    message: "API",
+    description:
+      "Link text inside services.jobsMore, to the list-jobs API docs (w6/m999)",
+  },
+  "services.jobStatusPending": {
+    message: "Pendente",
+    description:
+      "One-off job status badge: created, not started (Render's words, w6/m999)",
+  },
+  "services.jobStatusRunning": {
+    message: "Em execução",
+    description:
+      "One-off job status badge: started, not finished (Render's words, w6/m999)",
+  },
+  "services.jobStatusSucceeded": {
+    message: "Concluído",
+    description:
+      "One-off job status badge: finished with exit 0 (Render's words, w6/m999)",
+  },
+  "services.jobStatusFailed": {
+    message: "Com falha",
+    description:
+      "One-off job status badge: finished with an error (Render's words, w6/m999)",
+  },
+  "services.jobStatusCanceled": {
+    message: "Cancelado",
+    description: "One-off job status badge: canceled (Render's words, w6/m999)",
+  },
+  "services.jobStatusUnknown": {
+    message: "Desconhecido",
+    description:
+      "One-off job status badge: finished with a status the page does not know (Render's words, w6/m999)",
+  },
+  "services.jobFieldId": {
+    message: "ID do job",
+    description:
+      "Label of a one-off job's id in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldPlan": {
+    message: "ID do plano",
+    description:
+      "Label of a one-off job's plan id in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldCommand": {
+    message: "Comando de início",
+    description:
+      "Label of a one-off job's start command in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldCreated": {
+    message: "Criado",
+    description:
+      "Label of when a one-off job was created in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldStarted": {
+    message: "Iniciado",
+    description:
+      "Label of when a one-off job started in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldFinished": {
+    message: "Finalizado",
+    description:
+      "Label of when a one-off job finished in its open row (Render's words, w6/m999)",
+  },
+  "services.jobCopyFailed": {
+    message: "Não foi possível copiar para a área de transferência.",
+    description: "Toast when copying a one-off job's field failed (w6/m999)",
+  },
+  "services.upgradeJobsTitle": {
+    message: "Ativar jobs avulsos",
+    description:
+      "Title of the upgrade dialog a Free service's One-Off Jobs tab opens (Render's \"Enable One-Off Jobs\", w6/m999)",
+  },
+  "services.upgradeJobsUnsupported": {
+    message:
+      "Jobs avulsos não são compatíveis com planos de computação gratuitos.",
+    description:
+      "Why a Free service has no one-off jobs, the first sentence of the One-Off Jobs tab's upgrade dialog (Render's words, w6/m999); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeIncludesJobs": {
+    message: "Jobs avulsos",
+    description:
+      'List line in the upgrade dialog: Starter can run one-off jobs (Render\'s "One-off jobs", w6/m999)',
   },
 };
 

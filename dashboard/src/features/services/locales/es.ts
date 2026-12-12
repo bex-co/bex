@@ -2076,7 +2076,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.planPickerFreeLimits": {
     message:
-      "Las instancias gratuitas entran en reposo tras periodos de inactividad. No admiten acceso SSH, escalado ni discos persistentes.",
+      "Las instancias gratuitas entran en reposo tras periodos de inactividad. No admiten acceso SSH, escalado, trabajos puntuales ni discos persistentes.",
     description:
       "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, above the plan list on the create page with Free chosen (w4/m727)",
   },
@@ -8053,6 +8053,133 @@ const esServices: Record<string, TranslationEntry> = {
   "services.buildStatusCanceled": {
     message: "Cancelada",
     description: "Build Source build status badge: canceled",
+  },
+  "services.navJobs": {
+    message: "Trabajos puntuales",
+    description:
+      "Service-detail nav item: Render's One-Off Jobs page, under Manage (w6/m999)",
+  },
+  "services.jobsEmptyTitle": {
+    message: "Trabajos puntuales",
+    description:
+      "Title of the One-Off Jobs page's empty state (Render's words, w6/m999)",
+  },
+  "services.jobsEmptyDescription": {
+    message:
+      "Ejecute acciones independientes con la imagen de compilación más reciente de este servicio.",
+    description:
+      "First sentence of the One-Off Jobs empty state, before its Learn more link (Render's words, w6/m999)",
+  },
+  "services.jobsLearnMore": {
+    message: "Más información.",
+    description:
+      "Link in the One-Off Jobs empty state to the docs (Render's words, w6/m999)",
+  },
+  "services.jobsEmptyLine": {
+    message: "No hay trabajos puntuales para este servicio ({type}).",
+    description:
+      "Second line of the One-Off Jobs empty state; {type} is the service type's name in lower case (Render's words, w6/m999)",
+  },
+  "services.jobsLoadFailed": {
+    message:
+      "Algo salió mal al cargar los trabajos puntuales de este servicio ({type}).",
+    description:
+      "Warning on the One-Off Jobs page when the list could not be read; {type} is the service type's name (Render's words, w6/m999)",
+  },
+  "services.jobsThisService": {
+    message: "servicio",
+    description:
+      "The word for the service while its type is not known yet, in services.jobsLoadFailed (w6/m999)",
+  },
+  "services.jobsMore": {
+    message:
+      "¿Quiere ver más trabajos puntuales? Consúltelos mediante la {link}.",
+    description:
+      "Note under a full page of 100 jobs (Render's words, w6/m999); {link} is a link whose text is services.jobsMoreLink",
+  },
+  "services.jobsMoreLink": {
+    message: "API",
+    description:
+      "Link text inside services.jobsMore, to the list-jobs API docs (w6/m999)",
+  },
+  "services.jobStatusPending": {
+    message: "Pendiente",
+    description:
+      "One-off job status badge: created, not started (Render's words, w6/m999)",
+  },
+  "services.jobStatusRunning": {
+    message: "En ejecución",
+    description:
+      "One-off job status badge: started, not finished (Render's words, w6/m999)",
+  },
+  "services.jobStatusSucceeded": {
+    message: "Correcto",
+    description:
+      "One-off job status badge: finished with exit 0 (Render's words, w6/m999)",
+  },
+  "services.jobStatusFailed": {
+    message: "Fallido",
+    description:
+      "One-off job status badge: finished with an error (Render's words, w6/m999)",
+  },
+  "services.jobStatusCanceled": {
+    message: "Cancelado",
+    description: "One-off job status badge: canceled (Render's words, w6/m999)",
+  },
+  "services.jobStatusUnknown": {
+    message: "Desconocido",
+    description:
+      "One-off job status badge: finished with a status the page does not know (Render's words, w6/m999)",
+  },
+  "services.jobFieldId": {
+    message: "ID del trabajo",
+    description:
+      "Label of a one-off job's id in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldPlan": {
+    message: "ID del plan",
+    description:
+      "Label of a one-off job's plan id in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldCommand": {
+    message: "Comando de inicio",
+    description:
+      "Label of a one-off job's start command in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldCreated": {
+    message: "Creado",
+    description:
+      "Label of when a one-off job was created in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldStarted": {
+    message: "Iniciado",
+    description:
+      "Label of when a one-off job started in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldFinished": {
+    message: "Finalizado",
+    description:
+      "Label of when a one-off job finished in its open row (Render's words, w6/m999)",
+  },
+  "services.jobCopyFailed": {
+    message: "No se pudo copiar al portapapeles.",
+    description: "Toast when copying a one-off job's field failed (w6/m999)",
+  },
+  "services.upgradeJobsTitle": {
+    message: "Activar trabajos puntuales",
+    description:
+      "Title of the upgrade dialog a Free service's One-Off Jobs tab opens (Render's \"Enable One-Off Jobs\", w6/m999)",
+  },
+  "services.upgradeJobsUnsupported": {
+    message:
+      "Los trabajos puntuales no se admiten en los planes de cómputo gratuitos.",
+    description:
+      "Why a Free service has no one-off jobs, the first sentence of the One-Off Jobs tab's upgrade dialog (Render's words, w6/m999); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeIncludesJobs": {
+    message: "Trabajos puntuales",
+    description:
+      'List line in the upgrade dialog: Starter can run one-off jobs (Render\'s "One-off jobs", w6/m999)',
   },
 };
 

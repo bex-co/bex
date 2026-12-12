@@ -1,25 +1,25 @@
 # w6 · m999 — A service's One-Off Jobs page lists its jobs, their logs and Cancel, as Render's dashboard does
 
-**Worker:** worker6 **Goal:** web services, private services, background workers and cron jobs have Render's **Manage › One-Off Jobs** page at `/{type}/{id}/jobs`. It lists the service's jobs, shows a job's logs and cancels a running one. The Free upgrade dialog lists "One-off jobs" as Render's does, which settles w1/204. **Status:** todo
+**Worker:** worker6 **Goal:** web services, private services, background workers and cron jobs have Render's **Manage › One-Off Jobs** page at `/{type}/{id}/jobs`. It lists the service's jobs and shows a job's logs, as Render's does (it has no Cancel). The Free upgrade dialog lists "One-off jobs" as Render's does, which settles w1/204. **Status:** in progress (t001–t004, t007 and t008 done; t005's production walk next)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Capture Render's One-Off Jobs page from its dashboard bundle and a signed-in walk](t001.md) | 45m | — |
-| t002 | [The One-Off Jobs page and its sidebar entry for web, private, worker and cron services](t002.md) | 1h45m | t001, w6/m998/t003 |
-| t003 | [A job's logs and Cancel on the page](t003.md) | 1h | t002, w6/m998/t004 |
-| t004 | [The Free upgrade dialog and the Free web notice list One-off jobs, as Render's do](t004.md) | 30m | t002 |
+| t001 | [Capture Render's One-Off Jobs page from its dashboard bundle and a signed-in walk](done/t001.md) — **DONE** | 45m | — |
+| t002 | [The One-Off Jobs page and its sidebar entry for web, private, worker and cron services](done/t002.md) — **DONE** | 1h45m | t001, w6/m998/t003 |
+| t003 | [A job's logs and Cancel on the page](done/t003.md) — **DONE** | 1h | t002, w6/m998/t004 |
+| t004 | [The Free upgrade dialog and the Free web notice list One-off jobs, as Render's do](done/t004.md) — **DONE** | 30m | t002 |
 | t005 | [Walk the page on production, then the dashboard ledgers say what shipped](t005.md) | 45m | t003, t004 |
 | t006 | [Render parity](t006.md) | 30m | t005 |
-| t007 | [Simplify](t007.md) | 20m | t006 |
-| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t007, t008 |
 
 ## Definition of done
 
 - On production, in a disposable workspace, a Starter web service's, a private service's, a background worker's and a cron job's sidebar has One-Off Jobs under Manage. The page lists the jobs m998's API created, with Render's columns and statuses, and its empty state matches Render's.
-- From the page, a job's logs open, and a running job is canceled and reads `canceled`.
+- From the page, a job's logs open. The page has no Cancel, as Render's has none (t001's capture); a job is canceled through the API or the CLI and its row reads `canceled`.
 - A static site has no One-Off Jobs entry, and its `/static/{id}/jobs` still lands on Events, as on Render.
 - A Free service's upgrade dialog lists Zero downtime, Web shell and SSH access, Persistent Disks, One-off jobs and Scaling, as Render's does. The Free web notice carries Render's words.
 - The five `jobs` rows of `docs/render-artifacts/dashboard-routes.md` and the `jobs` row of `dashboard-operations.md` read matched, and `render-dashboard-ops` passes.

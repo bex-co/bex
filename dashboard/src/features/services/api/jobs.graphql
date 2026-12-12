@@ -1,0 +1,15 @@
+# A service's one-off jobs (w6/m999): Render's One-Off Jobs page reads
+# `jobs(serverId)`, bex's takes the service id and pages by cursor. The page
+# asks for Render's 100 and polls every 10 seconds, as Render's does.
+query ServiceJobs($serviceId: String!, $limit: Int) {
+  jobs(serviceId: $serviceId, limit: $limit) {
+    id
+    serviceId
+    startCommand
+    planId
+    status
+    createdAt
+    startedAt
+    finishedAt
+  }
+}

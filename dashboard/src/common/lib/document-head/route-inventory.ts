@@ -123,6 +123,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "services.$serviceId.env.tsx",
     "services.$serviceId.events.tsx",
     "services.$serviceId.headers.tsx",
+    "services.$serviceId.jobs.tsx",
     "services.$serviceId.logs.tsx",
     "services.$serviceId.metrics.tsx",
     "services.$serviceId.redirects.tsx",

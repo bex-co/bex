@@ -2072,7 +2072,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.planPickerFreeLimits": {
     message:
-      "Бесплатные инстансы засыпают после периодов простоя. Они не поддерживают доступ по SSH, масштабирование и постоянные диски.",
+      "Бесплатные инстансы засыпают после периодов простоя. Они не поддерживают доступ по SSH, масштабирование, разовые задания и постоянные диски.",
     description:
       "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, above the plan list on the create page with Free chosen (w4/m727)",
   },
@@ -8062,6 +8062,130 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.buildStatusCanceled": {
     message: "Отменено",
     description: "Build Source build status badge: canceled",
+  },
+  "services.navJobs": {
+    message: "Разовые задания",
+    description:
+      "Service-detail nav item: Render's One-Off Jobs page, under Manage (w6/m999)",
+  },
+  "services.jobsEmptyTitle": {
+    message: "Разовые задания",
+    description:
+      "Title of the One-Off Jobs page's empty state (Render's words, w6/m999)",
+  },
+  "services.jobsEmptyDescription": {
+    message:
+      "Запускайте отдельные действия на основе последнего образа сборки этого сервиса.",
+    description:
+      "First sentence of the One-Off Jobs empty state, before its Learn more link (Render's words, w6/m999)",
+  },
+  "services.jobsLearnMore": {
+    message: "Подробнее.",
+    description:
+      "Link in the One-Off Jobs empty state to the docs (Render's words, w6/m999)",
+  },
+  "services.jobsEmptyLine": {
+    message: "Для этого сервиса ({type}) нет разовых заданий.",
+    description:
+      "Second line of the One-Off Jobs empty state; {type} is the service type's name in lower case (Render's words, w6/m999)",
+  },
+  "services.jobsLoadFailed": {
+    message: "Не удалось загрузить разовые задания этого сервиса ({type}).",
+    description:
+      "Warning on the One-Off Jobs page when the list could not be read; {type} is the service type's name (Render's words, w6/m999)",
+  },
+  "services.jobsThisService": {
+    message: "сервиса",
+    description:
+      "The word for the service while its type is not known yet, in services.jobsLoadFailed (w6/m999)",
+  },
+  "services.jobsMore": {
+    message: "Хотите увидеть больше разовых заданий? Получите их через {link}.",
+    description:
+      "Note under a full page of 100 jobs (Render's words, w6/m999); {link} is a link whose text is services.jobsMoreLink",
+  },
+  "services.jobsMoreLink": {
+    message: "API",
+    description:
+      "Link text inside services.jobsMore, to the list-jobs API docs (w6/m999)",
+  },
+  "services.jobStatusPending": {
+    message: "Ожидает",
+    description:
+      "One-off job status badge: created, not started (Render's words, w6/m999)",
+  },
+  "services.jobStatusRunning": {
+    message: "Выполняется",
+    description:
+      "One-off job status badge: started, not finished (Render's words, w6/m999)",
+  },
+  "services.jobStatusSucceeded": {
+    message: "Выполнено",
+    description:
+      "One-off job status badge: finished with exit 0 (Render's words, w6/m999)",
+  },
+  "services.jobStatusFailed": {
+    message: "Ошибка",
+    description:
+      "One-off job status badge: finished with an error (Render's words, w6/m999)",
+  },
+  "services.jobStatusCanceled": {
+    message: "Отменено",
+    description: "One-off job status badge: canceled (Render's words, w6/m999)",
+  },
+  "services.jobStatusUnknown": {
+    message: "Неизвестно",
+    description:
+      "One-off job status badge: finished with a status the page does not know (Render's words, w6/m999)",
+  },
+  "services.jobFieldId": {
+    message: "ID задания",
+    description:
+      "Label of a one-off job's id in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldPlan": {
+    message: "ID плана",
+    description:
+      "Label of a one-off job's plan id in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldCommand": {
+    message: "Команда запуска",
+    description:
+      "Label of a one-off job's start command in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldCreated": {
+    message: "Создано",
+    description:
+      "Label of when a one-off job was created in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldStarted": {
+    message: "Запущено",
+    description:
+      "Label of when a one-off job started in its open row (Render's words, w6/m999)",
+  },
+  "services.jobFieldFinished": {
+    message: "Завершено",
+    description:
+      "Label of when a one-off job finished in its open row (Render's words, w6/m999)",
+  },
+  "services.jobCopyFailed": {
+    message: "Не удалось скопировать в буфер обмена.",
+    description: "Toast when copying a one-off job's field failed (w6/m999)",
+  },
+  "services.upgradeJobsTitle": {
+    message: "Включить разовые задания",
+    description:
+      "Title of the upgrade dialog a Free service's One-Off Jobs tab opens (Render's \"Enable One-Off Jobs\", w6/m999)",
+  },
+  "services.upgradeJobsUnsupported": {
+    message: "Разовые задания не поддерживаются на бесплатных тарифах.",
+    description:
+      "Why a Free service has no one-off jobs, the first sentence of the One-Off Jobs tab's upgrade dialog (Render's words, w6/m999); fills {unsupported} in services.upgradeBody",
+  },
+  "services.upgradeIncludesJobs": {
+    message: "Разовые задания",
+    description:
+      'List line in the upgrade dialog: Starter can run one-off jobs (Render\'s "One-off jobs", w6/m999)',
   },
 };
 

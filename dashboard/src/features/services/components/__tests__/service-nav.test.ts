@@ -50,6 +50,7 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
         "services.navEnvironment",
         "services.navShell",
         "services.navDisk",
+        "services.navJobs",
       ],
     ]);
     expect(
@@ -60,10 +61,9 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
   // w6/m483: one Compute entry replaces bex's Scaling and Plan entries for
   // every type that runs instances. w4/843: Render's sidebar (`KW`, entry
   // `index-srwP8GAU.js`, read 2026-12-11) orders Manage as Compute,
-  // Environment, Shell, Previews, Disk, One-Off Jobs; bex has neither
-  // Previews nor One-Off Jobs.
+  // Environment, Shell, Previews, Disk, One-Off Jobs; bex has no Previews.
   it.each(["web", "private", "worker"] as const)(
-    "%s's Manage reads Compute, Environment, Shell, Disk, with neither Scaling nor Plan",
+    "%s's Manage reads Compute, Environment, Shell, Disk, One-Off Jobs, with neither Scaling nor Plan",
     (type) => {
       const groups = serviceNavGroups(type);
       expect(groups[2].labelKey).toBe("common.navManageGroup");
@@ -72,15 +72,17 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
         ["services.navEnvironment", "/services/$serviceId/env"],
         ["services.navShell", "/services/$serviceId/shell"],
         ["services.navDisk", "/services/$serviceId/disk"],
+        ["services.navJobs", "/services/$serviceId/jobs"],
       ]);
       expect(tos(groups)).not.toContain("/services/$serviceId/plan");
       expect(tos(groups)).not.toContain("/services/$serviceId/scaling");
     },
   );
 
-  // w1/m693: Render marks a Free service's Shell and Disk with its upgrade
-  // badge; nothing else carries it, and without one nothing does.
-  it("puts the upgrade badge on Shell and Disk only", () => {
+  // w1/m693, w6/m999: Render marks a Free service's Shell, Disk and One-Off
+  // Jobs with its upgrade badge; nothing else carries it, and without one
+  // nothing does.
+  it("puts the upgrade badge on Shell, Disk and One-Off Jobs only", () => {
     const badge = "badge";
     const badged = (groups: SidebarNavGroup[]) =>
       groups.flatMap((g) =>
@@ -88,7 +90,7 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
       );
     expect(
       badged(serviceNavGroups("web", "/services", { upgradeBadge: badge })),
-    ).toEqual(["services.navShell", "services.navDisk"]);
+    ).toEqual(["services.navShell", "services.navDisk", "services.navJobs"]);
     expect(
       serviceNavGroups("web")
         .flatMap((g) => g.items)
@@ -98,13 +100,13 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
 
   // Render's signed-in cron sidebar (w3/m554,
   // docs/render-artifacts/cron-dashboard.md): Runs, Deploys, Settings; Events,
-  // Logs, Metrics; Environment, Shell (One-Off Jobs is a DO_NOT_DO non-goal).
-  it("cron: Runs, Deploys, Settings / Events, Logs, Metrics / Environment, Shell", () => {
+  // Logs, Metrics; Environment, Shell, One-Off Jobs.
+  it("cron: Runs, Deploys, Settings / Events, Logs, Metrics / Environment, Shell, One-Off Jobs", () => {
     const groups = serviceNavGroups("cron", "/services");
     expect(labels(groups)).toEqual([
       ["services.navRuns", "services.navDeploys", "services.navSettings"],
       ["services.navEvents", "services.navLogs", "services.navMetrics"],
-      ["services.navEnvironment", "services.navShell"],
+      ["services.navEnvironment", "services.navShell", "services.navJobs"],
     ]);
     expect(groups.map((group) => group.labelKey)).toEqual([
       undefined,
@@ -164,6 +166,7 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
           "services.navEnvironment",
           "services.navShell",
           "services.navDisk",
+          "services.navJobs",
         ],
       ]);
     });
@@ -172,7 +175,7 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
       expect(labels(serviceNavGroups("cron", "/services", denied))).toEqual([
         ["services.navSettings"],
         ["services.navLogs"],
-        ["services.navEnvironment", "services.navShell"],
+        ["services.navEnvironment", "services.navShell", "services.navJobs"],
       ]);
     });
 
@@ -213,6 +216,7 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
           "services.navEnvironment",
           "services.navShell",
           "services.navDisk",
+          "services.navJobs",
         ],
       ]);
     });
@@ -224,7 +228,7 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
       });
       expect(labels(groups)).toEqual([
         ["services.navSettings"],
-        ["services.navEnvironment", "services.navShell"],
+        ["services.navEnvironment", "services.navShell", "services.navJobs"],
       ]);
       expect(groups.map((group) => group.labelKey)).toEqual([
         undefined,

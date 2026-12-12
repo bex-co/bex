@@ -24,7 +24,7 @@ export interface ServiceSubpathLanding {
  * opens Metrics on the window Render's period table maps it to; a deploy's
  * page answers any of its sub-paths, as Render's `deploys/:deployId/*` does.
  * Anything else lands on the service's root, as Render's `*` route sends it
- * there: its PR previews and one-off jobs (DO_NOT_DO), its deprecated
+ * there: its PR previews (DO_NOT_DO), a static site's one-off jobs, its deprecated
  * per-resource sharing, and a path it does not route. `shell/<instance>` is
  * a page of its own (w1/m691).
  */

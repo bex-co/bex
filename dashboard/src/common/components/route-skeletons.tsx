@@ -4146,6 +4146,28 @@ export function ServiceDiskSkeleton({
 }
 
 /**
+ * A service's One-Off Jobs page while it loads (w6/m999): Render's spinner,
+ * drawn as the first rows of its list, which is what the page reads next.
+ */
+export function ServiceJobsSkeleton() {
+  return (
+    <PendingFrame route="service-jobs">
+      <Region name="jobs-list">
+        <div className="divide-y rounded-lg border">
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="flex items-center gap-3 px-4 py-3">
+              <Skeleton className="size-4" />
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="ml-auto h-5 w-20" />
+            </div>
+          ))}
+        </div>
+      </Region>
+    </PendingFrame>
+  );
+}
+
+/**
  * A service's Shell page: its description, then what the page will draw for
  * this service (w3/124): the Web Shell, its header's line still a bar
  * (w1/198) or, before the first release goes live, refused (w1/201),
@@ -5012,6 +5034,7 @@ type ServiceRouteSkeletonKind =
   | "disk"
   | "environment"
   | "events"
+  | "jobs"
   | "logs"
   | "compute"
   | "metrics"
@@ -5030,6 +5053,7 @@ const SERVICE_ROUTE_SKELETON_BY_ID = {
   "/services/$serviceId/env": "environment",
   "/services/$serviceId/events": "events",
   "/services/$serviceId/headers": "rules",
+  "/services/$serviceId/jobs": "jobs",
   "/services/$serviceId/logs": "logs",
   "/services/$serviceId/metrics": "metrics",
   "/services/$serviceId/redirects": "rules",
@@ -5130,6 +5154,8 @@ export function ServiceRouteContentSkeleton({
       return <ServiceEnvironmentSkeleton />;
     case "events":
       return events ?? <ServiceEventsSkeleton />;
+    case "jobs":
+      return <ServiceJobsSkeleton />;
     case "logs":
       return (
         <ServiceLogsSkeleton

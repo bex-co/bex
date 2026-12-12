@@ -663,7 +663,7 @@ describe("InstanceTypePicker", () => {
 // the same lines so the cards do not move when the catalog arrives.
 describe("InstanceTypePicker group notes", () => {
   const FREE_LIMITS =
-    "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, or persistent disks.";
+    "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, one-off jobs, or persistent disks.";
   const FREE_NOTE = `${FREE_LIMITS} Free services can't send email over SMTP ports 25, 465 or 587.`;
   const PAID_NOTE =
     "Paid services can send email over port 587 or 2525 with STARTTLS. Ports 25 and 465 are unavailable on every plan.";
@@ -682,8 +682,6 @@ describe("InstanceTypePicker group notes", () => {
     const paid = groupOf(PAID_NOTE);
     expect(paid).not.toBeNull();
     expect(paid).not.toHaveTextContent(FREE_LIMITS);
-    // Render names one-off jobs too, which bex offers on no plan.
-    expect(screen.queryByText(/one-off jobs/)).not.toBeInTheDocument();
   });
 
   it("has no Free note where no Free tier is offered", async () => {

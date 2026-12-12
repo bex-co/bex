@@ -107,6 +107,7 @@ describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
       "Environment",
       "Shell",
       "Disk",
+      "One-Off Jobs",
     ]);
   });
 
@@ -125,6 +126,7 @@ describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
       "Environment",
       "Shell",
       "Disk",
+      "One-Off Jobs",
     ]);
   });
 
@@ -144,6 +146,7 @@ describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
       "Environment",
       "Shell",
       "Disk",
+      "One-Off Jobs",
     ]);
   });
 
@@ -190,6 +193,7 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
       ["Environment", "/services/srv-1/env", "lucide-braces"],
       ["Shell", "/services/srv-1/shell", "lucide-square-terminal"],
       ["Disk", "/services/srv-1/disk", "lucide-hard-drive"],
+      ["One-Off Jobs", "/services/srv-1/jobs", "lucide-list-todo"],
     ] as const) {
       const link = screen.getByRole("link", { name });
       expect(link).toHaveAttribute("href", href);
@@ -212,6 +216,7 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
       "Environment",
       "Shell",
       "Disk",
+      "One-Off Jobs",
     ]);
   });
 
@@ -288,6 +293,7 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
         "Metrics",
         "Environment",
         "Shell",
+        "One-Off Jobs",
       ]);
       expect(active()).toEqual(["Runs"]);
     });
@@ -493,7 +499,7 @@ describe("ServiceSidebar's upgrade badge (w1/m693)", () => {
     renderAt("/services/srv-1/settings");
 
     await screen.findByRole("link", { name: "Shell" });
-    expect(badged()).toEqual(["Shell", "Disk"]);
+    expect(badged()).toEqual(["Shell", "Disk", "One-Off Jobs"]);
     expect(screen.getByRole("link", { name: "Disk" })).toBeInTheDocument();
   });
 
@@ -516,7 +522,7 @@ describe("ServiceSidebar's upgrade badge (w1/m693)", () => {
     renderAt("/services/srv-1/settings");
 
     await screen.findByRole("link", { name: "Shell" });
-    expect(badged()).toEqual(["Shell", "Disk"]);
+    expect(badged()).toEqual(["Shell", "Disk", "One-Off Jobs"]);
   });
 
   it("opens Render's popover on a resting pointer, and its link opens Compute, not the tab", async () => {
