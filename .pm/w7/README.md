@@ -15,6 +15,9 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
+- [ ] **m1026** — [The shared mock cluster comes back by itself after a Docker restart that moves its containers' addresses](m1026/README.md) (8 tasks, ~4h45m) ← `/pm-brainstorm` "one aspect of render parity for w7", 2026-12-11: the cluster is down (the load balancer on `.4` while every kubeconfig names `.3`); w7/m905–m908 and w7/m1028 wait on it; t005 re-gates the items parked on this host's inotify limits, which now read 1048576.
+- [ ] **m1027** — [A slow request that wakes a free web service is held through the spin-up and served, as on Render](m1027/README.md) (8 tasks, ~5h15m) ← promoted from [w8-routine/330](../w8-routine/done/330.md), 2026-12-11: production read access now works from this checkout.
+- [ ] **m1028** — [An awake web service with no ready instance answers Render's 502 tagged no-deploy on its direct route too](m1028/README.md) (8 tasks, ~4h30m; t001 after m1026 t004) ← promoted from [w8-routine/282](../w8-routine/done/282.md), 2026-12-11.
 - [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](blocked/m905/README.md) **BLOCKED (dev-7 worker networking and authentication)**. The production size and exhaustion walk passed on `f1bb378f3af3`. t001, t003, t004, t007 and t008 are done.
 - [ ] **m906** — [Logical replication slot metrics: active, lag and retained WAL, as on Render](blocked/m906/README.md) (8 tasks). **BLOCKED (dev-7 worker networking)**. The production slot client transitions and invalidation passed on `f1bb378f3af3`. t001–t003 are done.
 - [ ] **m907** — [Postgres load by wait event, as Render's `/metrics/postgres-load` serves it](blocked/m907/README.md) **BLOCKED (dev-7 worker networking)**. Production CPU, relation lock and idle checks passed on `f1bb378f3af3`. [w7/100](done/100.md) fixed the exporter lock issue and verified it on `6cd8f5d7e37c`. t001–t003 are done.
@@ -179,6 +182,8 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
+- [ ] **102** — [Read w8-routine/394's operator log and kubelet journal from 2026-11-22 before Loki drops them on 2026-12-22](102.md) (~45m; deadline 2026-12-22) ← moved from [w8-routine/394](../w8-routine/done/394.md), 2026-12-11.
+- [ ] **101** — [Recheck w8-routine/283 on production now that w4/661 holds a deploy behind a restart](101.md) (~45m; promote if it reproduces) ← moved from [w8-routine/283](../w8-routine/done/283.md), 2026-12-11.
 - [x] **100** — [Keep Postgres metrics available while a table is locked](done/100.md) — **DONE 2026-12-11**. Main `c9dcd3402ce0` bounds the index query's lock wait. Load stayed available and the index series recovered on production pin `6cd8f5d7e37c`.
 - [x] **099** — [`replication-lag` labels each series `host` with the read replica's ID, as Render now documents](done/099.md) — **DONE 2026-12-10**. Main `4f06624131` covers REST and MCP for each read replica.
 - [x] **098** — [Link the service that already holds a custom domain](done/098.md) — **DONE 2026-12-09**. Already shipped in `446d5bd75b` via [w2/099](../w2/done/099.md) and verified on dev-2.
