@@ -34,7 +34,7 @@ Total: **9 tasks, about 6h**.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); the service events feed (ADR018 Service events row, w3-routine/m7 lineage).
 - **Expected outcome:** an instance that keeps failing its health check behind healthy siblings is visible in Events, webhooks and alerts, as on Render, instead of restarting silently.
 - **Why now:** w5 round 13 made suspensions and the events feed precise; this is the largest remaining hole in that feed, and a crash-looping instance behind healthy ones is otherwise invisible.
-- **Related:** [w4/664](../../../w4/blocked/664.md) (parked: a false `server_failed` on scale-up) is a constraint on t001–t002, not part of this milestone; [w8-routine/264](../../../w8-routine/blocked/264.md) owns the restart's timing.
+- **Related:** [w4/664](../../../w4/blocked/664.md) (parked: a false `server_failed` on scale-up) is a constraint on t001–t002, not part of this milestone; [w8-routine/264](../../../w8-routine/done/264.md) owns the restart's timing.
 - **Recommendation recorded (not a user decision):** [render.com/docs/notifications](https://render.com/docs/notifications) lists only "A running service becomes unhealthy", not an instance restart; the alert follows the health-checks page's "In this case, Render notifies you according to your settings". This rests on ADR008 Render parity first; the user has not signed it off.
 - **Render parity:** included (t006): REST, GraphQL, MCP, the webhook and the dashboard.
 

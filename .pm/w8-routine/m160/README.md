@@ -1,6 +1,6 @@
 # w8-routine · m160 — A cancel that races the traffic switch: the canceled release never serves, or the deploy is live
 
-**Worker:** worker8 **Goal:** a cancel has Render's two outcomes and no third: accepted, the canceled release never answers a request and the live instance is not replaced; too late, the deploy is live and the cancel answers 409 `already live`. **Status:** blocked (2026-11-12: t001, t002, t004 and t005 done and shipped (2026-11-12); t003, the one decider for the switch, needs a cluster; t006's envtest and t007's replay follow it)
+**Worker:** worker8 **Goal:** a cancel has Render's two outcomes and no third: accepted, the canceled release never answers a request and the live instance is not replaced; too late, the deploy is live and the cancel answers 409 `already live`. **Status:** in progress
 
 ## Tasks (in order)
 
@@ -177,3 +177,7 @@ A prebuilt-image service, not a build: a free web service, `docker.io/traefik/wh
 
 - This matches this milestone's DoD ("no `server_failed`/`server_available`") on the image-service path, which the Node-build Acceptance does not exercise. t007's replay should include one image service.
 - Not captured: whether the canceled release's instance ever answered; the probe recorded status codes, not hostnames.
+
+## 2026-12-11 — w7/m1026 verification
+
+Both Docker VM inotify limits read 1048576. All three local CAPD nodes and Machines are Ready and dev-7 passed its verification inventory. Resume the outstanding work on the local cluster in this workstream’s own environment.

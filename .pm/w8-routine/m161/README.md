@@ -1,6 +1,6 @@
 # w8-routine · m161 — A Node build reuses its dependencies between builds, and `NODE_MODULES_CACHE` switches it
 
-**Worker:** worker8 **Goal:** a second build of a native Node service whose lockfile did not change reuses the dependencies the previous build installed, as on Render; `NODE_MODULES_CACHE` reads `true` by default and `false` builds without the cache; "Clear build cache & deploy" clears it too. **Status:** blocked (2026-11-12: promoted from w8-routine/275; the design below needs the build plane on a cluster to verify before any of it ships)
+**Worker:** worker8 **Goal:** a second build of a native Node service whose lockfile did not change reuses the dependencies the previous build installed, as on Render; `NODE_MODULES_CACHE` reads `true` by default and `false` builds without the cache; "Clear build cache & deploy" clears it too. **Status:** todo
 
 ## Tasks (in order)
 
@@ -67,3 +67,7 @@ The variable is a switch for a cache. Defaulting it to `true` without the cache 
 ## Dedupe
 
 w8-routine/256 (the other per-runtime defaults). No `.pm` item covers a dependency cache for native builds.
+
+## 2026-12-11 — w7/m1026 verification
+
+Both Docker VM inotify limits read 1048576. All three local CAPD nodes and Machines are Ready and dev-7 passed its verification inventory. Resume the outstanding work on the local cluster in this workstream’s own environment.
