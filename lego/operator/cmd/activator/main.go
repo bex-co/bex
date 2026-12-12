@@ -232,7 +232,7 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 			// publish) gets its own response from the static-server, which
 			// sees the resumed spec within seconds (w4/636).
 			if app.Status.ActiveRevision != "" && hold != nil && hold.static != nil {
-				hold.proxyNow(w, r, app)
+				hold.proxyTo(w, r, proxyTarget{url: hold.static, deadline: time.Now().Add(hold.bound)})
 				return
 			}
 			writeNoDeployResponse(w, r)
@@ -266,9 +266,11 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 		// route moves back from the activator: maintenance just turned off, a
 		// resume, a scale-up from zero. Serve it the app's own response now —
 		// no wake, no last-active or replica patch, no error response (w4/603).
-		if hold != nil && !waking && app.Status.Phase != appv1alpha1.PhaseHibernated && hold.ready(ctx, app) {
-			hold.proxyNow(w, r, app)
-			return
+		if hold != nil && !waking && app.Status.Phase != appv1alpha1.PhaseHibernated {
+			if target := hold.readyTarget(ctx, app); target != nil {
+				hold.proxyTo(w, r, proxyTarget{url: target, app: app, deadline: time.Now().Add(hold.bound)})
+				return
+			}
 		}
 		holdable := hold != nil && waking && !acceptsHTML(r.Header.Values("Accept"))
 		_, _, _ = wakeGroup.Do(key, func() (any, error) {

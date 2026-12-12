@@ -28,6 +28,8 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/operator/internal/notserving"
@@ -39,7 +41,7 @@ import (
 // serves it, so a webhook, bot or API client loses nothing; only a browser gets
 // a loading page. The activator therefore wakes the workload as before, then —
 // for a client that does not accept text/html — holds the request until a ready
-// instance exists and reverse-proxies it to the App's Service. A request still
+// instance exists and reverse-proxies it to the App's ready endpoint. A request still
 // unserved at holdBound gets a gateway timeout.
 
 const (
@@ -53,8 +55,7 @@ const (
 	// request gets the immediate not-ready answer.
 	maxHeldRequests = 256
 	maxHeldPerApp   = 64
-	// dialRetryInterval spaces the connection attempts while the Service's
-	// endpoint propagates to kube-proxy after the pod turns ready.
+	// dialRetryInterval spaces connection attempts to a just-ready instance.
 	dialRetryInterval = 250 * time.Millisecond
 	// proxyResponseHeaderTimeout is how long a woken App may take to start
 	// answering a proxied request: "Render web services allow HTTP responses to
@@ -70,7 +71,7 @@ type holder struct {
 	bound        time.Duration
 	pollInterval time.Duration
 	// target is where a woken App's Service listens; tests point it elsewhere.
-	target func(app *appv1alpha1.App) *url.URL
+	target func(context.Context, *appv1alpha1.App) *url.URL
 	// ready decides whether the App can take traffic; tests replace it.
 	ready func(ctx context.Context, app *appv1alpha1.App) bool
 	// static is the shared static-server, which serves every static site;
@@ -91,8 +92,8 @@ type holder struct {
 // readyGate is one App's wake in flight: every held request waits on it, and a
 // single poller resolves it.
 type readyGate struct {
-	done chan struct{}
-	ok   bool
+	done   chan struct{}
+	target *url.URL
 }
 
 func newHolder(c client.Client) *holder {
@@ -100,21 +101,55 @@ func newHolder(c client.Client) *holder {
 		c: c, bound: holdBound, pollInterval: holdPollInterval,
 		total:  make(chan struct{}, maxHeldRequests),
 		perApp: map[string]int{}, gates: map[string]*readyGate{}, waking: map[string]time.Time{},
-		target: serviceURL, responseHeaderTimeout: proxyResponseHeaderTimeout,
+		responseHeaderTimeout: proxyResponseHeaderTimeout,
 	}
 	h.ready = h.deploymentReady
+	h.target = h.readyEndpoint
 	h.proxy = h.newProxy()
 	return h
 }
 
-// serviceURL is the App's cluster Service, which the operator names after the
-// App, on the port that Service publishes: an image-port App's Service carries
-// its image network's ports, not the container default (w4/m243 t009).
-func serviceURL(app *appv1alpha1.App) *url.URL {
-	return &url.URL{
-		Scheme: "http",
-		Host:   net.JoinHostPort(app.Name+"."+app.Namespace+".svc", strconv.Itoa(int(app.ServicePort()))),
+// Mirrors applyClusterIPService and privateServiceProjection. Use the
+// published port's name to find its (possibly remapped) backend port.
+func primaryPortName(app *appv1alpha1.App) string {
+	if app.Spec.HasImagePorts() {
+		return "tcp-" + strconv.Itoa(int(app.ServicePort()))
 	}
+	return "bex-http"
+}
+
+// readyEndpoint bypasses the Service VIP. On wake, kube-proxy may still
+// route to a serving but terminating pod until its rules catch up. That pod
+// accepts the request, then closes it when its drain ends (w7/m1027).
+func (h *holder) readyEndpoint(ctx context.Context, app *appv1alpha1.App) *url.URL {
+	var slices discoveryv1.EndpointSliceList
+	if err := h.c.List(ctx, &slices, client.InNamespace(app.Namespace), client.MatchingLabels{
+		discoveryv1.LabelServiceName: app.Name,
+	}); err != nil {
+		return nil
+	}
+	name := primaryPortName(app)
+	for _, slice := range slices.Items {
+		for _, port := range slice.Ports {
+			if ptr.Deref(port.Name, "") != name || port.Port == nil {
+				continue
+			}
+			for _, ep := range slice.Endpoints {
+				if len(ep.Addresses) == 0 || !ptr.Deref(ep.Conditions.Ready, false) || ptr.Deref(ep.Conditions.Terminating, false) {
+					continue
+				}
+				return &url.URL{Scheme: "http", Host: net.JoinHostPort(ep.Addresses[0], strconv.Itoa(int(*port.Port)))}
+			}
+		}
+	}
+	return nil
+}
+
+func (h *holder) readyTarget(ctx context.Context, app *appv1alpha1.App) *url.URL {
+	if !h.ready(ctx, app) {
+		return nil
+	}
+	return h.target(ctx, app)
 }
 
 func (h *holder) deploymentReady(ctx context.Context, app *appv1alpha1.App) bool {
@@ -125,7 +160,11 @@ func (h *holder) deploymentReady(ctx context.Context, app *appv1alpha1.App) bool
 	return dep.Status.ReadyReplicas >= 1
 }
 
-type deadlineKey struct{}
+type proxyTarget struct {
+	url      *url.URL
+	app      *appv1alpha1.App // nil for the shared static server
+	deadline time.Time
+}
 
 // forwardedHeaders are the forwarding headers the trusted ingress sets.
 var forwardedHeaders = []string{
@@ -141,12 +180,7 @@ func (h *holder) newProxy() *httputil.ReverseProxy {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			app, _ := pr.In.Context().Value(appKey{}).(*appv1alpha1.App)
-			if app != nil && app.Spec.Type == appv1alpha1.TypeStaticSite && h.static != nil {
-				pr.SetURL(h.static)
-			} else {
-				pr.SetURL(h.target(app))
-			}
+			pr.SetURL(pr.In.Context().Value(targetKey{}).(proxyTarget).url)
 			pr.Out.Host = pr.In.Host
 			for _, name := range forwardedHeaders {
 				if v := pr.In.Header.Values(name); len(v) > 0 {
@@ -156,19 +190,29 @@ func (h *holder) newProxy() *httputil.ReverseProxy {
 		},
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				deadline, _ := ctx.Value(deadlineKey{}).(time.Time)
+				target := ctx.Value(targetKey{}).(proxyTarget)
 				for {
 					conn, err := dialer.DialContext(ctx, network, addr)
 					if err == nil {
 						return conn, nil
 					}
-					if ctx.Err() != nil || deadline.IsZero() || !time.Now().Add(dialRetryInterval).Before(deadline) {
+					if ctx.Err() != nil || !time.Now().Add(dialRetryInterval).Before(target.deadline) {
 						return nil, err
 					}
 					select {
 					case <-ctx.Done():
 						return nil, err
 					case <-time.After(dialRetryInterval):
+					}
+					// A released pod IP can be reused. Never keep retrying
+					// that address once it leaves this Service.
+					if target.app != nil {
+						check, cancel := context.WithDeadline(ctx, target.deadline)
+						current := h.target(check, target.app)
+						cancel()
+						if current == nil || current.Host != addr {
+							return nil, err
+						}
 					}
 				}
 			},
@@ -194,7 +238,7 @@ func (h *holder) newProxy() *httputil.ReverseProxy {
 	}
 }
 
-type appKey struct{}
+type targetKey struct{}
 
 // wakingHere reports whether a wake this process started is still in flight. It
 // backs the shared annotWakeStarted stamp for the moment before this replica's
@@ -243,9 +287,9 @@ func (h *holder) admit(key string) (release func(), ok bool) {
 	}, true
 }
 
-// wait blocks until the App is ready (true) or the hold bound or the request
-// ends (false). One poller per App serves every waiter.
-func (h *holder) wait(ctx context.Context, app *appv1alpha1.App, key string) bool {
+// wait returns the ready endpoint, or nil when the bound or request ends.
+// One poller per App serves every waiter.
+func (h *holder) wait(ctx context.Context, app *appv1alpha1.App, key string) *url.URL {
 	h.mu.Lock()
 	g, running := h.gates[key]
 	if !running {
@@ -256,9 +300,9 @@ func (h *holder) wait(ctx context.Context, app *appv1alpha1.App, key string) boo
 	h.mu.Unlock()
 	select {
 	case <-g.done:
-		return g.ok
+		return g.target
 	case <-ctx.Done():
-		return false
+		return nil
 	}
 }
 
@@ -268,8 +312,7 @@ func (h *holder) poll(app *appv1alpha1.App, key string, g *readyGate) {
 	tick := time.NewTicker(h.pollInterval)
 	defer tick.Stop()
 	for {
-		if h.ready(ctx, app) {
-			g.ok = true
+		if g.target = h.readyTarget(ctx, app); g.target != nil {
 			break
 		}
 		select {
@@ -307,16 +350,15 @@ func (h *holder) serve(w http.ResponseWriter, r *http.Request, app *appv1alpha1.
 	start := time.Now()
 	waitCtx, cancel := context.WithTimeout(r.Context(), h.bound)
 	defer cancel()
-	if !h.wait(waitCtx, app, key) {
+	target := h.wait(waitCtx, app, key)
+	if target == nil {
 		if r.Context().Err() == nil {
 			writeWakeTimeout(w, r)
 		}
 		return true
 	}
 	release()
-	ctx := context.WithValue(r.Context(), appKey{}, app)
-	ctx = context.WithValue(ctx, deadlineKey{}, start.Add(h.bound))
-	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+	h.proxyTo(w, r, proxyTarget{url: target, app: app, deadline: start.Add(h.bound)})
 	return true
 }
 
@@ -332,11 +374,8 @@ func staticServerURL(service, namespace, port string) *url.URL {
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort(service+"."+namespace+".svc", port)}
 }
 
-// proxyNow proxies r to an App that is already ready, with the same dial
-// retry bound as a held request.
-func (h *holder) proxyNow(w http.ResponseWriter, r *http.Request, app *appv1alpha1.App) {
-	ctx := context.WithValue(r.Context(), appKey{}, app)
-	ctx = context.WithValue(ctx, deadlineKey{}, time.Now().Add(h.bound))
+func (h *holder) proxyTo(w http.ResponseWriter, r *http.Request, target proxyTarget) {
+	ctx := context.WithValue(r.Context(), targetKey{}, target)
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 

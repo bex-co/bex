@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,6 +29,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -65,7 +67,7 @@ func holdFixture(
 	h := newHolder(cl)
 	h.bound, h.pollInterval = bound, 10*time.Millisecond
 	target, _ := url.Parse(upstream.URL)
-	h.target = func(*appv1alpha1.App) *url.URL { return target }
+	h.target = func(context.Context, *appv1alpha1.App) *url.URL { return target }
 	woke := time.Now().Add(wakeDelay)
 	h.ready = func(context.Context, *appv1alpha1.App) bool { return time.Now().After(woke) }
 	return newHoldingHandler(cl, cache, logr.Discard(), h), &upstreamHits, cl
@@ -215,15 +217,15 @@ func TestHeldRequestTargetsThePublishedServicePort(t *testing.T) {
 			Image: "nginx@sha256:x", Revision: "rev-1", PrimaryPort: 8080, Ports: []int32{8080},
 		}},
 	}
-	if got := serviceURL(image).Host; got != "nginx.tea-a.svc:8080" {
+	if got := primaryPortName(image); got != "tcp-8080" {
 		t.Fatalf("image-port target = %q, want the published 8080", got)
 	}
 	configured := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a"},
 		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Port: 3000},
 	}
-	if got := serviceURL(configured).Host; got != "web.tea-a.svc:3000" {
-		t.Fatalf("configured target = %q, want its port", got)
+	if got := primaryPortName(configured); got != "bex-http" {
+		t.Fatalf("configured target = %q, want the configured listener", got)
 	}
 }
 
@@ -248,7 +250,7 @@ func unreachableFixture(t *testing.T, target *url.URL) http.Handler {
 	cl := &countingClient{Client: base}
 	h := newHolder(cl)
 	h.bound, h.pollInterval = 300*time.Millisecond, 10*time.Millisecond
-	h.target = func(*appv1alpha1.App) *url.URL { return target }
+	h.target = func(context.Context, *appv1alpha1.App) *url.URL { return target }
 	h.ready = func(context.Context, *appv1alpha1.App) bool { return true }
 	return newHoldingHandler(cl, cache, logr.Discard(), h)
 }
@@ -276,7 +278,7 @@ func TestRequestDuringAWakeOnAnotherReplicaJoinsIt(t *testing.T) {
 			replica := func(cache *hostCache) http.Handler {
 				h := newHolder(base)
 				h.bound, h.pollInterval = 5*time.Second, 10*time.Millisecond
-				h.target = func(*appv1alpha1.App) *url.URL { return target }
+				h.target = func(context.Context, *appv1alpha1.App) *url.URL { return target }
 				h.ready = func(context.Context, *appv1alpha1.App) bool { return time.Now().After(woke) }
 				return newHoldingHandler(base, cache, logr.Discard(), h)
 			}
@@ -391,7 +393,7 @@ func TestReadyAppBehindALaggingRouteIsServedAtOnce(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	h := newHolder(cl)
 	target, _ := url.Parse(upstream.URL)
-	h.target = func(*appv1alpha1.App) *url.URL { return target }
+	h.target = func(context.Context, *appv1alpha1.App) *url.URL { return target }
 	h.ready = func(context.Context, *appv1alpha1.App) bool { return true }
 	handler := newHoldingHandler(cl, cache, logr.Discard(), h)
 
@@ -486,5 +488,55 @@ func TestStaticServerURL(t *testing.T) {
 	}
 	if staticServerURL("", "bex-system", "8080") != nil {
 		t.Fatal("an unset service must leave no static-server")
+	}
+}
+
+// On wake, kube-proxy can still send a ClusterIP dial to the only serving
+// endpoint it knew about: the previous pod, partway through preStop (w7/m1027).
+func TestHeldRequestBypassesDrainingPod(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.Host)
+	}))
+	defer upstream.Close()
+	app, dep := sleepingApp()
+	dep.Status.ReadyReplicas = 1
+	app.Spec.Type = appv1alpha1.TypeWebService
+	app.Spec.PortMode = appv1alpha1.PortModeWebImageV1
+	app.Status.ServingNetwork = &appv1alpha1.ImageNetworkStatus{
+		PrimaryPort: 8080, Ports: []int32{8080, 9000}, Revision: "rev-1", Image: "test",
+	}
+	addr := upstream.Listener.Addr().(*net.TCPAddr)
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{Name: "wake", Namespace: app.Namespace, Labels: map[string]string{
+			discoveryv1.LabelServiceName: app.Name,
+		}},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Ports: []discoveryv1.EndpointPort{
+			{Name: new("tcp-9000"), Port: new(int32(9000))},
+			{Name: new("tcp-8080"), Port: new(int32(addr.Port))},
+		},
+		Endpoints: []discoveryv1.Endpoint{
+			{Addresses: []string{"127.0.0.2"}, Conditions: discoveryv1.EndpointConditions{
+				Ready: new(true), Terminating: new(true),
+			}},
+			{Addresses: []string{"127.0.0.3"}, Conditions: discoveryv1.EndpointConditions{Ready: new(false)}},
+			{Addresses: []string{addr.IP.String()}, Conditions: discoveryv1.EndpointConditions{Ready: new(true)}},
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dep, slice).Build()
+	h := newHolder(cl)
+	h.bound = time.Second
+	rr := httptest.NewRecorder()
+	h.serve(rr, jsonGet("/"), app, app.Namespace+"/"+app.Name)
+	if rr.Code != http.StatusOK || rr.Body.String() != "sleeping.onbex.co" {
+		t.Fatalf("held response = %d %q, want the ready endpoint's answer", rr.Code, rr.Body.String())
+	}
+
+	slice.Endpoints = slice.Endpoints[:2]
+	if err := cl.Update(t.Context(), slice); err != nil {
+		t.Fatal(err)
+	}
+	if target := h.readyTarget(t.Context(), app); target != nil {
+		t.Fatalf("deployment still ready but only unready or draining endpoints remain: got %v", target)
 	}
 }

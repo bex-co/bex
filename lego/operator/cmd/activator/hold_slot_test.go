@@ -76,7 +76,7 @@ func holdFor(t *testing.T, upstream http.Handler, slots int) (http.Handler, *hol
 	h := newHolder(cl)
 	h.bound, h.pollInterval = 5*time.Second, 10*time.Millisecond
 	h.total = make(chan struct{}, slots)
-	h.target = func(*appv1alpha1.App) *url.URL { return target }
+	h.target = func(context.Context, *appv1alpha1.App) *url.URL { return target }
 	h.ready = func(context.Context, *appv1alpha1.App) bool { return true }
 	return newHoldingHandler(cl, cache, logr.Discard(), h), h
 }
@@ -117,6 +117,45 @@ func TestHungAppDoesNotPinHoldSlots(t *testing.T) {
 	}
 	if time.Since(start) > 2*time.Second {
 		t.Fatalf("third request took %v", time.Since(start))
+	}
+}
+
+// A route handoff affects the next request. The exchange already accepted by
+// the app must outlive both the wake bound and the front server's write timeout.
+// A ResponseRecorder would miss the latter (w7/m1027).
+func TestSlowWakeSurvivesRouteHandoff(t *testing.T) {
+	edge := http.NewServeMux()
+	var calls atomic.Int32
+	const bound = 200 * time.Millisecond
+	echo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.Copy(w, r.Body)
+	})
+	handler, h := holdFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		edge.Handle("/hook", echo)
+		time.Sleep(2 * bound)
+		echo.ServeHTTP(w, r)
+	}), 1)
+	h.bound = bound
+	edge.Handle("/", handler)
+	front := httptest.NewUnstartedServer(edge)
+	front.Config.WriteTimeout = bound
+	front.Start()
+	defer front.Close()
+
+	req, err := http.NewRequest(http.MethodPost, front.URL+"/hook", strings.NewReader("once"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "sleeping.onbex.co"
+	res, err := front.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusOK || string(body) != "once" || calls.Load() != 1 {
+		t.Fatalf("slow wake = %d %q, %v, calls = %d", res.StatusCode, body, err, calls.Load())
 	}
 }
 

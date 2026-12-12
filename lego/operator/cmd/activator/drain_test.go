@@ -221,7 +221,7 @@ func TestRequestHeldAtTheSignalGetsTheAppsAnswer(t *testing.T) {
 	target, _ := url.Parse(upstream.URL)
 	hold := newHolder(cl)
 	hold.pollInterval = 10 * time.Millisecond
-	hold.target = func(*appv1alpha1.App) *url.URL { return target }
+	hold.target = func(context.Context, *appv1alpha1.App) *url.URL { return target }
 	var awake atomic.Bool
 	holding := make(chan struct{}, 1)
 	hold.ready = func(context.Context, *appv1alpha1.App) bool {
