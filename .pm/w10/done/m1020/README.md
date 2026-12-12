@@ -1,6 +1,6 @@
 # w10 · m1020 — A region no longer partitions anything: every resource runs in bex's one data center in Falkenstein, Germany, with one private network per environment
 
-**Worker:** worker10 **Goal:** a Render region on bex is compatibility metadata only (accepted, recorded and read back), every resource is in the one data center it actually runs in (Hetzner `fsn1`, Falkenstein, Germany), and nothing a customer meets is split by a region they cannot see; data centers are data, so another one is a catalog row. **Status:** blocked (pin must carry `6cb8def5b3`; t001–t006 and t008–t010 done; t007, the live check on production, and t011 remain)
+**Worker:** worker10 **Goal:** a Render region on bex is compatibility metadata only (accepted, recorded and read back), every resource is in the one data center it actually runs in (Hetzner `fsn1`, Falkenstein, Germany), and nothing a customer meets is split by a region they cannot see; data centers are data, so another one is a catalog row. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,11 +12,11 @@
 | [t004](done/t004.md) | One private network per environment: drop the region dimension — **DONE** | 1h30m | t002 |
 | [t005](done/t005.md) | Logs and metrics read a project or environment across regions — **DONE** | 1h | t002 |
 | [t006](done/t006.md) | A service links a Build Source whatever region each names — **DONE** | 45m | t002 |
-| [t007](t007.md) | Live check on `dev-10`, then on production in `bex-canary` | 1h | t003, t004, t005, t006 |
+| [t007](done/t007.md) | Live check on `dev-10`, then on production in `bex-canary` — **DONE** | 1h | t003, t004, t005, t006 |
 | [t008](done/t008.md) | Render parity — **DONE** | 30m | t007 |
 | [t009](done/t009.md) | Simplify — **DONE** | 20m | t008 |
 | [t010](done/t010.md) | Test coverage — **DONE** | 45m | t008, t009 |
-| [t011](t011.md) | Closeout | 15m | t010 |
+| [t011](done/t011.md) | Closeout — **DONE** | 15m | t010 |
 
 ## Definition of done
 
@@ -46,8 +46,38 @@
 - **t008:** the surfaces agree: each changed behavior is pinned on REST, GraphQL and MCP (and Blueprint where it applies) by the tests below, and each departure from Render has its ADR018 record with the decision. Dashboard drift outside w10/m1021's scope is filed as [w10/064](../../064.md) (four strings that still tie the private network to a region). The dashboard still handles `multiple_regions` and shows the Region picker and region labels; w10/m1021 t002–t004 remove them.
 - **t009:** `/simplify` (reuse, quality, efficiency reviews). Applied: views carry the resolved data center; the backfill reuses `core.PatchEach` and `StampRegion` and reads a page at a time; one region enum and legacy fallback in `lego/types/datacenters` for bex-api and the operator, and the unused `Catalog()` removed; the region-allow prune folded into `applyIsolationOrdered` (no extra list on an isolation toggle); redundant region plumbing in build sources removed; a Postgres admin app takes its database's readback region; stale comments fixed. Not applied: dropping the pod region label (removing it rolls every pod; kept as metadata as t004 allows), and skipping the service-region list on project reads without a region (it serves the picker until w10/m1021 t004).
 - **t010:** tests that fail without the change (mutation-checked): `TestBackfillRegionsAndDataCenters`, `TestResourceRegionReadsBackTheCreatedRegion`, `TestALegacyResourceReadsBackOregon`, `TestStampRegionKeepsARecordedDataCenter`, the datacenters package tests, the per-surface create tests in `postgres`, `keyvalue` and `apps` (stored annotations and GraphQL `dataCenter`), `TestBlueprintApplyReadsBackTheDeclaredRegion`, `TestBuildSourceCreateRecordsTheDataCenter`, `TestRecoverOfAnUnstampedSourceReadsBackOregon`, `TestSandboxGroupServesItsDataCenter`, `TestCLIDefaultKeyValueSharesANoRegionServicesNetwork`; store `TestPrivateNetworkIsOnePerEnvironmentWhateverTheRegion`, `TestAnOregonServiceReachesAFrankfurtKeyValue`, `TestConvergingFromThePerRegionNetworkDropsNoPath`, `TestAStaleRegionAllowDoesNotOutliveANewIsolation`; operator `TestBuildReachSpansEveryRegion`; api `TestProjectScopeReadsEveryRegionAndRegionStillFilters`, `TestNamedResourcesInTwoRegionsReadTogether`, `TestBuildSourceLinksAcrossRegionsOnEverySurface`; apps `TestBuildSourceLinksWhateverRegionEachNames`.
-- **t007, not run yet:** the shared local kind cluster behind `dev-10` was down (its API server refused connections at 17:07 PST), so the dev rehearsal moves into t007 with the production check, which needs production to run this change first. Then t011.
+- **t007, not run before the pin:** the shared local kind cluster behind `dev-10` was down (its API server refused connections at 17:07 PST), so the dev rehearsal moved into t007 with the production check, which needed production to run this change first. Its evidence is in [§ Production check](#production-check-t007-2026-12-11).
 
 ## Parked (2026-12-11)
 
 The code shipped in `6cb8def5b3`. t007 needs production to run it: once the newest `chore(deploy): pin platform images to <sha>` on `origin/main` carries `6cb8def5b3`, run t007 as written (a `dev-10` rehearsal first if the shared local cluster is up), record its evidence here, then t011.
+
+## Unblock record (2026-12-11)
+
+- **Affected:** t007, then t011.
+- **Source:** verified evidence. The newest pin on `origin/main` is `18ca8b568c chore(deploy): pin platform images to a4603109f310`, and `git merge-base --is-ancestor 6cb8def5b3 a4603109f310` holds, so production runs t002–t006.
+- **Remaining gates:** none.
+- **Next:** t007 as written (a `dev-10` rehearsal first, since the shared local cluster answers again), its evidence recorded here, then t011.
+
+## Production check (t007, 2026-12-11)
+
+Production ran pin `a4603109f310`: `bex-api` and the controller manager on its digest `sha256:8b04c87c…`. The `dev-10` rehearsal did not run. The shared local cluster's API server answered from the host once its stale shared kubeconfig was regenerated, but new pods on its control-plane node timed out reaching `10.128.0.1:443`, so `dev-10`'s CNPG bootstrap never finished. Repairing that means reprovisioning a cluster other workstreams' `dev-N` stacks run on, so `dev-10` was taken down again and the check ran on production only.
+
+The walk ran in `bex-canary` with an all-permissions API key minted for it and the QA session. Fixtures, all disposable: project `qa-20261212-m1020` (`prj-dceea8qlpc7c73e53vbg`) with environments `iso` (network isolation on, `evm-dceea8qlpc7c73e53vc0`) and `open` (`evm-dceea8qlpc7c73e53vcg`).
+
+| Step | What | Outcome |
+| --- | --- | --- |
+| 1 | Key Value `qa-20261212-m1020-kv-fra` (`red-dceeaaipuroc73fuekpg`, Free, `region: frankfurt`) and Starter background worker `qa-20261212-m1020-ore` (`srv-dceeamalpc7c73e53vfg`, `redis:7-alpine`, `region: oregon`), both in `iso`; the worker runs `redis-cli -u redis://red-dceeaaipuroc73fuekpg:6379 ping` every 10 s | `PONG` every time. The namespace holds one `isolate-env-dceea8qlpc7c73e53vc0`, selecting that environment's pods with no region term, beside `allow-same-namespace`; no `allow-same-region-*` policy exists anywhere on the cluster |
+| 2 | REST `GET /v1/logs?project=…`, `/v1/logs/values?label=instance&project=…`, `/v1/metrics/cpu` and `/v1/metrics/memory?project=…`; GraphQL `logs(project:)` and `metrics(query: {name: "CPU", filters: [PROJECT]})`; MCP `list_logs`, `list_log_label_values` and `get_metrics` | 200 on every surface with the two oregon workers and the frankfurt Key Value, and no `multiple_regions`. With `region=frankfurt` (REST, GraphQL `region` and `REGION`, MCP `region`) only the Key Value; with `region=oregon` (REST) only the two workers. `resource=` naming the oregon worker and the frankfurt Key Value reads both, and the `iso` environment's logs (with `project`) and CPU metrics read its worker and Key Value |
+| 3 | worker `qa-20261212-m1020-noregion` (`srv-dceebsipuroc73fuel6g`), Key Value `qa-20261212-m1020-kv-noregion` (`red-dceebualpc7c73e53vtg`, Starter, since the workspace's one Free Key Value was step 1's) and Postgres `qa-20261212-m1020-pg-noregion` (`dpg-dceebuapuroc73fuel80`, Free), none naming a region | each create and REST `GET` reads back `frankfurt`, GraphQL `dataCenter` reads `fsn1`, Falkenstein, Germany, Hetzner, and each stores `app.bex.co/region: frankfurt` and `app.bex.co/data-center: fsn1`. `bex-canary`'s `hello-go` (`srv-dbkq3hdhhjfs73eiahe0`, created 2026-11-03) still reads back `oregon`. Across the cluster all 43 services, 7 Postgres and 6 Key Values record `fsn1`; the only `frankfurt` ones were these fixtures, and every other resource reads `oregon` or `virginia` as before |
+| 4 | git Build Sources `qa-20261212-m1020-bs-fra` (`bds-dceecb2puroc73fuel9g`, `region: frankfurt`) and `qa-20261212-m1020-bs-ore` (`bds-dceecbilpc7c73e53vug`, `oregon`), both on `render-examples/express-hello-world` | REST `PATCH /v1/services/srv-dceeamalpc7c73e53vfg` with the frankfurt source's `buildSourceId`: 200, and `GET` reads back that `buildSourceId` in `oregon`. GraphQL `linkBuildSource` linked the oregon `open` worker to the frankfurt source, and MCP `link_service_to_build_source` linked the frankfurt `noregion` worker to the oregon source, each keeping its region; no `build_source_region_mismatch`. Both sources serve `dataCenter.id` `fsn1` |
+| 5 | worker `qa-20261212-m1020-open` (`srv-dceeanipuroc73fuekr0`, `oregon`) in `open`, running the same probe against the `iso` Key Value | refused: every `ping` hit its 5 s timeout with no reply (exit 143), while the `iso` worker's got `PONG` |
+| 6 | cleanup | `DELETE` answered 204 for the three services, both Key Values, the Postgres, both Build Sources, the `iso` environment and the project (which took `open` with it); every by-id `GET` then answered 404, and a minute later no pod, policy or volume of theirs remained. The API key was revoked (a request with it answers 401) and the QA session logged out |
+
+## Closeout (t011, 2026-12-11)
+
+1. DoD 1: steps 1 and 5 above.
+2. DoD 2: steps 2 and 4.
+3. DoD 3: step 3.
+4. DoD 4: [ADR128](../../../../docs/ADR128-regions-and-data-centers.md) and the amended records listed under t001; the ADR018 rows carry the user's decision as the sign-off.
+5. DoD 5: `test (operator)`, `test (backend)` and `go lint` passed on `a4603109f310`, the pin that carries `6cb8def5b3`.
