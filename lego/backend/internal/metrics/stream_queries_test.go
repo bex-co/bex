@@ -82,3 +82,27 @@ func TestStreamServiceQueriesAreScopedToTheServiceAndItsKind(t *testing.T) {
 		t.Errorf("a service with a disk lacks disk metrics: %s", got)
 	}
 }
+
+// TestStreamServiceQueriesTreatUntypedServiceAsWeb pins that an App without a
+// type streams the same HTTP reads as a web service with the same routers.
+// The empty type is the legacy spelling of web_service: the operator serves it
+// at the public edge (isWebService), the exporter resolves its routers
+// (K8sWorkloads), and the charts draw its HTTP series (chartsResource), so the
+// stream must not drop them.
+func TestStreamServiceQueriesTreatUntypedServiceAsWeb(t *testing.T) {
+	web := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a"},
+		Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService}}
+	untyped := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a"},
+		Spec: appv1alpha1.AppSpec{}}
+	routers := []string{"tea-a-web-x"}
+	if streamNames(StreamServiceQueries(web, routers)) != streamNames(StreamServiceQueries(untyped, routers)) {
+		t.Errorf("untyped streams %s, web streams %s",
+			streamNames(StreamServiceQueries(untyped, routers)), streamNames(StreamServiceQueries(web, routers)))
+	}
+	if got := streamNames(StreamServiceQueries(untyped, routers)); !strings.Contains(got, "http.requests.total") {
+		t.Errorf("an untyped service with routers reads no HTTP metrics: %s", got)
+	}
+	if got := streamNames(StreamServiceQueries(untyped, nil)); strings.Contains(got, ".http.") {
+		t.Errorf("an untyped service with no routers reads HTTP metrics: %s", got)
+	}
+}
