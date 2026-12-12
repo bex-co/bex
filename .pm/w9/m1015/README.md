@@ -1,0 +1,34 @@
+# w9 · m1015 — A sandbox an API key creates is its creator's, and a sandbox's `owner` and an execution's `userId` name that person by `usr-` id, as Render's execution `userId` does
+
+**Worker:** worker9 **Goal:** a person reaches every sandbox they created, through their session or any key of theirs, and every sandbox and execution read names them by the `usr-` id the members list and `GET /v1/users` give, on REST, GraphQL and MCP. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Record the acting person: a key's sandbox and its executions name the key's creator | 60m | — |
+| [t002](t002.md) | Reads name the person: `owner` and `userId` are `usr-` on REST, GraphQL and MCP, rows from before t001 included | 60m | t001 |
+| [t003](t003.md) | Ownership checks compare the person, so a Developer reaches what their own key created | 45m | t001 |
+| [t004](t004.md) | Live check on dev-9 | 30m | t002, t003 |
+| [t005](t005.md) | Render parity | 20m | t004 |
+| [t006](t006.md) | Simplify | 15m | t005 |
+| [t007](t007.md) | Test coverage | 40m | t005 |
+| [t008](t008.md) | Closeout | 10m | t006, t007 |
+
+## Definition of done
+
+- On dev-9, a Developer (not an Admin) creates a sandbox with their own API key, then lists it, runs a command in it and suspends it from a dashboard session; a sandbox the same Developer created from the dashboard is reachable through their key. Another Developer's sandbox is still refused, as today.
+- REST `GET /v1/sandboxes` and `GET /v1/sandboxes/{id}`, GraphQL `sandboxes`/`sandbox` and MCP `list_sandboxes` read `owner` as that person's `usr-` id. Execution reads on REST, GraphQL and MCP give `userId` the same `usr-` id for a run made through the key and through the session. No response carries a 36-character UUID.
+- A sandbox or execution recorded before this milestone by a live key reads its creator's `usr-` id; one whose key has no recorded creator, or is revoked, names no person (empty), never the client UUID.
+- `go test ./...` passes in `lego/backend`.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-10; aspect: one `usr-` id per person on every surface, as Render's), item 1, verified against `origin/main@2e21afd198` (the cited files are unchanged at `75dde77075`) and filed by `/pm them to w9` 2026-12-10. Absorbs [w34-routine/141](../../w34-routine/141.md), which carries a 2026-12-10 scope note.
+- **Verified in code:** `ownerID(ctx)` (`lego/backend/internal/sandbox/service.go:550`) stores the caller's subject, an API key's Hydra client UUID for a key, as the `bex.co/owner` metadata, and `sandboxFromOpenSandbox` copies it into `Sandbox.Owner` (`service.go:881`). `ownerCheck` (`service.go:749`) compares that string with the caller's, so a non-Admin reaches a sandbox only through the credential that made it. The execution recorders (`connect.go:177`, `exec.go:365`, `file_connect.go:193`) record the caller's subject, and `executionViews` (`executions.go:422-434`) maps only subjects that have a user id, so a key-made execution reads the client UUID as `userId`.
+- **Render:** the pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`) requires an execution's `userId`, "The ID of the user the execution token was created for", example `usr-cph1rs3idesc73a2b2mg`. A Render API key belongs to a person.
+- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR020](../../../docs/ADR020-identifiers.md) § User public aliases (one `usr-` id per person); [ADR104](../../../docs/ADR104-sandbox-render-parity.md).
+- **Expected outcome:** Render SDK and CLI reads of executions carry a `usr-` user id, and a developer is never locked out of a sandbox they made with their own key.
+- **Why now:** the only item of the brainstorm with a functional bug (the lockout); Render's contract requires the field; w34-routine/141 has waited since 2026-11-27 in a 251-note queue.
+- **Render parity task:** included: the milestone changes REST, GraphQL and MCP sandbox and execution reads.
+- **Collisions:** [w9/151](../blocked/151.md) and [w22/m957](../../w22/blocked/m957/README.md) (both blocked) change the sandbox ports edge and execd, not these files. w6/253 (`6c5f840845`) changed `credentials_validate.go`, which this milestone does not touch.
