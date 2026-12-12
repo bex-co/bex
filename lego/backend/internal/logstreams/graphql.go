@@ -17,11 +17,8 @@ limitations under the License.
 package logstreams
 
 import (
-	"fmt"
-
 	"github.com/graphql-go/graphql"
 
-	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 )
 
@@ -125,11 +122,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					}
 					owner = v.OwnerID
 				} else {
-					preview := gqlutil.Str(p.Args, "preview")
-					if preview == "" {
-						return nil, fmt.Errorf("%w: preview is required", core.ErrBadRequest)
-					}
-					if _, err := s.PutOwner(p.Context, owner, OwnerInput{Endpoint: endpoint, Token: token, Preview: preview}); err != nil {
+					// An omitted preview reaches PutOwner as "", which it
+					// refuses after authorizing the caller: an unauthorized
+					// caller gets the authz refusal, not a 400.
+					if _, err := s.PutOwner(p.Context, owner, OwnerInput{Endpoint: endpoint, Token: token, Preview: gqlutil.Str(p.Args, "preview")}); err != nil {
 						return nil, err
 					}
 				}

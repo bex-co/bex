@@ -76,11 +76,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
 			return
 		}
-		if body.Preview == nil {
-			core.WriteErr(w, fmt.Errorf("%w: preview is required", core.ErrBadRequest))
-			return
+		// Preview stays a *string so an omitted preview reaches PutOwner as "",
+		// which it refuses after authorizing the caller: an unauthorized
+		// caller gets the authz refusal, not a 400.
+		preview := ""
+		if body.Preview != nil {
+			preview = *body.Preview
 		}
-		v, err := s.PutOwner(r.Context(), r.PathValue("ownerId"), OwnerInput{Endpoint: body.Endpoint, Token: body.Token, Preview: *body.Preview})
+		v, err := s.PutOwner(r.Context(), r.PathValue("ownerId"), OwnerInput{Endpoint: body.Endpoint, Token: body.Token, Preview: preview})
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -99,17 +102,19 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/logs/streams/resource", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
 		settings := core.QueryList(q, "setting")
-		for _, v := range settings {
-			if err := checkSetting("setting", v); err != nil {
-				return nil, err
-			}
-		}
 		// A resource's stream is named by its resource id, so a logStreamId
 		// filter and a resourceId filter select the same rows.
 		resources := append(core.QueryList(q, "resourceId"), core.QueryList(q, "logStreamId")...)
 		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.ListResources)
 		if err != nil {
 			return nil, err
+		}
+		// The setting filter is validated after the caller is authorized, so
+		// an unauthorized caller gets the authz refusal instead of a 400.
+		for _, v := range settings {
+			if err := checkSetting("setting", v); err != nil {
+				return nil, err
+			}
 		}
 		views = core.Filter(views, func(v ResourceView) bool {
 			return (len(settings) == 0 || slices.Contains(settings, v.Setting)) &&
@@ -138,11 +143,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
 			return
 		}
-		if body.Setting == nil {
-			core.WriteErr(w, fmt.Errorf("%w: setting is required", core.ErrBadRequest))
-			return
+		// Setting stays a *string so an omitted setting reaches PutResource as
+		// "", which it refuses after authorizing the caller: an unauthorized
+		// caller gets the authz refusal, not a 400.
+		setting := ""
+		if body.Setting != nil {
+			setting = *body.Setting
 		}
-		v, err := s.PutResource(r.Context(), r.PathValue("resourceId"), ResourceInput{Setting: *body.Setting, Endpoint: body.Endpoint, Token: body.Token})
+		v, err := s.PutResource(r.Context(), r.PathValue("resourceId"), ResourceInput{Setting: setting, Endpoint: body.Endpoint, Token: body.Token})
 		if err != nil {
 			core.WriteErr(w, err)
 			return
