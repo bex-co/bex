@@ -23,7 +23,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/tiers"
@@ -236,25 +235,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "get_key_value_logs",
 		Title:       "Get Key Value logs",
 		Description: "Return recent log lines from a managed Valkey/Redis key-value store, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live Valkey pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent endpoint.",
+		// Raw filter inputs travel to the verb, which resolves them AFTER
+		// authorizing the store (like postgres's get_postgres_logs).
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in kvLogsArgs) (*mcp.CallToolResult, kvLogsResult, error) {
-		since, end, err := core.ParseTimeWindow(in.StartTime, in.EndTime)
-		if err != nil {
-			return nil, kvLogsResult{}, err
-		}
-		var limit int64
-		if in.Limit != nil {
-			if err := core.CheckLimitRange(int64(*in.Limit), datastorelogs.MaxLimit); err != nil {
-				return nil, kvLogsResult{}, err
-			}
-			limit = int64(*in.Limit)
-		}
 		entries, err := s.QueryKeyValueLogs(ctx, in.KeyValueID, KeyValueLogQuery{
-			Search:    in.Text,
-			Since:     since,
-			End:       end,
-			Limit:     limit,
-			Direction: in.Direction,
-			Instance:  in.Instance,
+			Search:       in.Text,
+			StartTimeRaw: in.StartTime,
+			EndTimeRaw:   in.EndTime,
+			LimitPtr:     in.Limit,
+			Direction:    in.Direction,
+			Instance:     in.Instance,
 		})
 		if err != nil {
 			return nil, kvLogsResult{}, err
