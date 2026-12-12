@@ -173,6 +173,14 @@ func (s *Service) graphQLQuery() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				cursor := gqlutil.Str(p.Args, "cursor")
+				// Authorize before judging the limit, like the sibling
+				// lists: an unauthorized caller reads the authz refusal,
+				// never the limit's 400. The As seam in the head keeps
+				// the verb the service call recorded.
+				ctx, a, storeName, err := s.authorizeEnvPage(p.Context, AuditVerbListEnvVarsPage, p.Args["serviceId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				limit, _, err := gqlutil.PageLimitRange(p.Args)
 				if err != nil {
 					return nil, err
@@ -180,7 +188,7 @@ func (s *Service) graphQLQuery() graphql.Fields {
 				// The dashboard's Environment tab lists keys through this field
 				// too: only a query that selects values is a view (w4/m321).
 				withValues := gqlutil.Selects(p, "value")
-				vars, a, err := s.listEnvVarsPage(p.Context, p.Args["serviceId"].(string), cursor, limit, withValues)
+				vars, a, err := s.listEnvVarsPageFetched(ctx, a, storeName, cursor, limit, withValues)
 				if err != nil {
 					return nil, err
 				}
@@ -199,11 +207,19 @@ func (s *Service) graphQLQuery() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				cursor := gqlutil.Str(p.Args, "cursor")
+				// Authorize before judging the limit, like the sibling
+				// lists: an unauthorized caller reads the authz refusal,
+				// never the limit's 400. The As seam in the head keeps
+				// the verb the service call recorded.
+				ctx, _, storeName, err := s.authorizeEnvPage(p.Context, AuditVerbListSecretFilesPage, p.Args["serviceId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				limit, _, err := gqlutil.PageLimitRange(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				files, err := s.ListSecretFilesPage(p.Context, p.Args["serviceId"].(string), cursor, limit)
+				files, err := s.listSecretFilesPageFetched(ctx, storeName, cursor, limit)
 				if err != nil {
 					return nil, err
 				}
