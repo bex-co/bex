@@ -684,13 +684,47 @@ func idsByEnvironment(ctx context.Context, idx resourceIndex, workspaceID string
 // List returns every environment under a project, each with its current
 // service/database/key-value membership.
 func (s *Service) List(ctx context.Context, projectID string) ([]EnvironmentView, error) {
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
-		return nil, err
-	}
-	p, err := s.requireProject(ctx, core.RelCanView, projectID)
+	p, err := s.authorizeEnvironmentsList(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
+	return s.listFetched(ctx, p)
+}
+
+// authorizeEnvironmentsList is List's head: it authorizes can_view on the
+// acting workspace and the project's own workspace before any filter argument
+// is judged, returning the project the fetched tail reads. Adapters run it
+// before judging the limit so an unauthorized caller reads the authz refusal,
+// never the limit's 400. The verbs are explicit so every path audits as
+// environments.List, as the s.List call recorded.
+func (s *Service) authorizeEnvironmentsList(ctx context.Context, projectID string) (store.Project, error) {
+	if err := s.AuthorizeAs(ctx, "environments.List", core.RelCanView); err != nil {
+		return store.Project{}, err
+	}
+	return s.requireProjectAs(ctx, "environments.List", core.RelCanView, projectID)
+}
+
+// requireProjectAs is requireProject with an explicit audit verb, for heads
+// that authorize before judging arguments: it fetches the project and
+// authorizes it against its own workspace exactly as requireProject does.
+func (s *Service) requireProjectAs(ctx context.Context, verb, relation, projectID string) (store.Project, error) {
+	if s.Store == nil {
+		return store.Project{}, ErrEnvironmentsUnavailable
+	}
+	p, err := s.Store.GetProject(ctx, projectID)
+	if err != nil {
+		return store.Project{}, store.MapError(err)
+	}
+	if err := s.AuthorizeOnOwnerAs(ctx, verb, relation, p.TenantID, "project"); err != nil {
+		return store.Project{}, err
+	}
+	return p, nil
+}
+
+// listFetched reads every environment under the already-authorized project p,
+// each with its current service/database/key-value membership: List for a
+// caller the adapter already authorized (authorizeEnvironmentsList).
+func (s *Service) listFetched(ctx context.Context, p store.Project) ([]EnvironmentView, error) {
 	rows, err := s.Store.ListEnvironments(ctx, p.ID)
 	if err != nil {
 		return nil, store.MapError(err)
@@ -731,10 +765,27 @@ func (s *Service) List(ctx context.Context, projectID string) ([]EnvironmentView
 // the label-backed resource scans remain one-per-kind for the whole workspace.
 // This is the backend for the dashboard's one-shot scope index.
 func (s *Service) ListWorkspace(ctx context.Context, workspaceID string) ([]EnvironmentView, error) {
-	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanView, workspaceID)
+	workspaceID, err := s.authorizeWorkspaceEnvironmentsList(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
+	return s.listWorkspaceFetched(ctx, workspaceID)
+}
+
+// authorizeWorkspaceEnvironmentsList is ListWorkspace's head: it authorizes
+// can_view on the named workspace before any filter argument is judged,
+// returning the resolved workspace the fetched tail reads. Adapters run it
+// before judging the limit so an unauthorized caller reads the authz refusal,
+// never the limit's 400. The verb is explicit so every path audits as
+// environments.ListWorkspace, as the s.ListWorkspace call recorded.
+func (s *Service) authorizeWorkspaceEnvironmentsList(ctx context.Context, workspaceID string) (string, error) {
+	return s.AuthorizeWorkspaceAs(ctx, "environments.ListWorkspace", core.RelCanView, workspaceID)
+}
+
+// listWorkspaceFetched reads every environment in the already-authorized
+// workspace: ListWorkspace for a caller the adapter already authorized
+// (authorizeWorkspaceEnvironmentsList).
+func (s *Service) listWorkspaceFetched(ctx context.Context, workspaceID string) ([]EnvironmentView, error) {
 	if s.Store == nil {
 		return nil, ErrEnvironmentsUnavailable
 	}
@@ -2385,24 +2436,6 @@ func validateACL(protectedStatus string, ipAllowList []core.IPAllowListEntry) er
 		return fmt.Errorf("%w: protectedStatus must be %q or %q", core.ErrBadRequest, ProtectedStatusProtected, ProtectedStatusUnprotected)
 	}
 	return core.ValidateAllowList(ipAllowList)
-}
-
-// requireProject fetches a project and authorizes it against the workspace it
-// belongs to — the id-scoped counterpart to List/Create's direct projectID
-// param, needed everywhere an environment verb is reached by a project id
-// rather than a workspace id.
-func (s *Service) requireProject(ctx context.Context, relation, projectID string) (store.Project, error) {
-	if s.Store == nil {
-		return store.Project{}, ErrEnvironmentsUnavailable
-	}
-	p, err := s.Store.GetProject(ctx, projectID)
-	if err != nil {
-		return store.Project{}, store.MapError(err)
-	}
-	if err := s.AuthorizeOnOwner(ctx, relation, p.TenantID, "project"); err != nil {
-		return store.Project{}, err
-	}
-	return p, nil
 }
 
 // scopeProject routes a verb that creates under projectID to the project's own

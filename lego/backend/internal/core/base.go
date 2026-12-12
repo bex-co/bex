@@ -1011,6 +1011,20 @@ func (b *Base) AuthorizeOnOwner(ctx context.Context, relation, owner, kind strin
 	return b.authorizeAndAudit(ctx, relation, WorkspaceObject(owner), "", verb, nil)
 }
 
+// AuthorizeOnOwnerAs is AuthorizeOnOwner with the verb named by the caller;
+// see AuthorizeAs. Authorize-first list heads call it so the project-owner
+// gate audits as the list verb instead of the adapter closure's frame.
+func (b *Base) AuthorizeOnOwnerAs(ctx context.Context, verb, relation, owner, kind string) error {
+	if named, explicit := WorkspaceFrom(ctx); explicit && named != owner {
+		_, err := b.resolveWorkspace(ctx)
+		if err == nil {
+			err = &CodedError{Code: NotFoundCode, sentinel: ErrNotInNamedWorkspace, msg: kind + " not found"}
+		}
+		return b.authorizeAndAudit(ctx, relation, WorkspaceObject(named), "", verb, err)
+	}
+	return b.authorizeAndAudit(ctx, relation, WorkspaceObject(owner), "", verb, nil)
+}
+
 // AuthorizeOnTarget is AuthorizeOn for a verb that acts on ONE named
 // sub-resource of the named workspace — AuthorizeTarget's explicit-object
 // sibling (the members verbs act on a member/invite OF a workspace the caller
