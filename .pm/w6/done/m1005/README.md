@@ -1,6 +1,6 @@
 # w6 · m1005 — Log streams to Datadog and Loggly go over HTTPS as JSON, as Render's do
 
-**Worker:** worker6 **Goal:** a log stream whose endpoint is a Datadog or Loggly HTTPS intake sends JSON payloads in that provider's schema, as [render.com/docs/log-streams](https://render.com/docs/log-streams) describes. Every other endpoint stays syslog over TLS. **Status:** done 2026-12-12 (the live Datadog check was skipped for want of a key, filed as [w6/272](../../272.md))
+**Worker:** worker6 **Goal:** a log stream whose endpoint is a Datadog or Loggly HTTPS intake sends JSON payloads in that provider's schema, as [render.com/docs/log-streams](https://render.com/docs/log-streams) describes. Every other endpoint stays syslog over TLS. **Status:** done 2026-12-12 (the live Datadog check was skipped for want of a key, filed as [w6/272](../../blocked/272.md))
 
 ## Tasks (in order)
 
