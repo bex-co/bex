@@ -100,6 +100,8 @@ BEX_API_KEY="$CI_API_KEY" BEX_WORKSPACE="$WORKSPACE_ID" bex services -o json
 
 Give the key read access to services, Postgres, Key Value and projects. To save the workspace for the whole job, set `BEX_API_KEY` and run `bex workspace set "$WORKSPACE_ID"` once.
 
+`bex services` includes at most 20 Key Value instances. For a complete Key Value inventory, [page through the API](#listing-every-key-value-instance).
+
 Like `services`, the commands `postgres list`, `keyvalues list`, `projects`, `sandboxes list` and even `logs -r <id>` require a selected workspace. With a resource ID, `deploys create`, `deploys list`, `restart` and `services instances` work without one.
 
 `BEX_API_KEY` works since `bex` v0.8.0: the launcher gained it in `8227312bc`, after v0.7.0 (`bex --version` names yours). v0.7.0 and older ignore it and answer ``Error: run `bex login` to authenticate``. Give them the key as `BEX_ACCESS_TOKEN=<key>` (or `RENDER_API_KEY=<key>`) instead, which they send as the bearer; in the workflow below, that is `BEX_ACCESS_TOKEN: ${{ secrets.BEX_API_KEY }}`.
@@ -123,6 +125,53 @@ In GitHub Actions, keep the key in a repository secret and pass it to the step t
 **Short-lived tokens.** A caller that wants a credential that expires can still exchange the key. Send `grant_type=client_credentials` with the key's id as `client_id` and its secret as `client_secret` to the OAuth token endpoint: `https://oauth.bex.co/oauth2/token` on hosted bex, as named by `https://api.bex.co/.well-known/oauth-protected-resource`. The credentials go in the form body (`client_secret_post`); HTTP Basic is refused with `401 invalid_client`. The returned `access_token` lasts 15 minutes and goes in `BEX_ACCESS_TOKEN` (verified on production, 2026-09-15).
 
 `bex logout` manages the stored interactive OAuth session only. It neither revokes nor unsets `BEX_API_KEY` or `BEX_ACCESS_TOKEN`: unset the variable when the job ends, and revoke a key in the dashboard or with `DELETE /v1/api-keys/{id}`.
+
+## Listing every Key Value instance
+
+**`bex kv list` and the Key Value rows in `bex services` stop at 20 matches.** The [Render CLI v2.43.0 client](https://github.com/render-oss/cli/blob/87602d9d18fc6792ae22a645cc0d6dcb9468428d/pkg/keyvalue/repo.go#L27-L50) used by bex reads one [API page](https://api-docs.render.com/reference/list-key-value). Project and environment filters apply before the limit. Even when there are more matches, the commands exit successfully and print no cursor. A list of 20 can be incomplete.
+
+For one instance, use `bex kv get "$id" -o json` or `bex kv get "$name" -o json`. Both can find a store beyond the first page. If a name repeats, add `--project` and `--environment` or use the ID.
+
+For a full inventory, query `GET /v1/key-value` with the workspace ID and any filters on every request. After a full page, pass the last entry's `cursor` to the next request. A short or empty page ends the list.
+
+This Python 3 example reads `BEX_API_KEY` and `WORKSPACE_ID` from the environment. Use a [CI key](#ci-and-automation) with Key Value read access and a `tea-…` workspace ID. Leave `ENVIRONMENT_ID` unset for the whole workspace. For one project, run `bex environments "$project_id" -o json` and run the example once per environment, setting `ENVIRONMENT_ID` to its `evm-…` ID each time.
+
+The script prints one ID and name per line. Check the exit status before relying on the inventory because a later request can fail.
+
+```bash
+python3 - <<'PY'
+import http.client
+import json
+import os
+from urllib.parse import urlencode
+
+query = {"ownerId": os.environ["WORKSPACE_ID"], "limit": 100}
+if not query["ownerId"]:
+    raise SystemExit("Set WORKSPACE_ID")
+if "ENVIRONMENT_ID" in os.environ:
+    query["environmentId"] = os.environ["ENVIRONMENT_ID"]
+    if not query["environmentId"]:
+        raise SystemExit("Set ENVIRONMENT_ID or unset it for the whole workspace")
+
+headers = {"Authorization": "Bearer " + os.environ["BEX_API_KEY"]}
+api = http.client.HTTPSConnection("api.bex.co", timeout=30)
+while True:
+    api.request("GET", "/v1/key-value?" + urlencode(query), headers=headers)
+    response = api.getresponse()
+    if response.status != 200:
+        raise SystemExit(f"Key Value list failed with HTTP {response.status}")
+    page = json.load(response)
+    for row in page:
+        store = row["keyValue"]
+        print(store["id"], store["name"])
+    if len(page) < query["limit"]:
+        break
+    cursor = page[-1]["cursor"]
+    if not cursor or cursor == query.get("cursor"):
+        raise SystemExit("Key Value cursor did not advance")
+    query["cursor"] = cursor
+PY
+```
 
 ## Reading a whole build log
 
