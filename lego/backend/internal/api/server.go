@@ -2840,34 +2840,54 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 //   - drops undeclared keys from envVars entries (w5/212; Render's validate.EnvVars
 //     ignores them, whereas approve_blueprint.manualEnvVars is excluded because
 //     Render explicitly refuses unsupported fields, w9/m797);
-//   - treats list_services(mode: "") as omitted (default "full") before SDK enum
-//     validation, matching pkg/service/tools.go:96-102 while keeping tools/list
-//     enum ["full", "compact"] intact (only an exact empty JSON string is
-//     normalized; null, numbers, and non-empty invalid strings stay refused).
+//   - treats list_services(mode: "") as omitted (stripEmptyListServicesMode);
 func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
 			if args, changed := mcputil.DropUndeclaredEnvVarKeys(call.Params.Name, call.Params.Arguments); changed {
 				req = withMCPArguments(call, args)
-			} else if call.Params.Name == "list_services" && bytes.Contains(call.Params.Arguments, []byte(`"mode"`)) {
-				var top map[string]json.RawMessage
-				if json.Unmarshal(call.Params.Arguments, &top) == nil {
-					if rawMode, exists := top["mode"]; exists {
-						var v any
-						if json.Unmarshal(rawMode, &v) == nil {
-							if s, isStr := v.(string); isStr && s == "" {
-								delete(top, "mode")
-								if out, err := json.Marshal(top); err == nil {
-									req = withMCPArguments(call, out)
-								}
-							}
-						}
-					}
-				}
+			} else if out, stripped := stripEmptyListServicesMode(call); stripped {
+				req = withMCPArguments(call, out)
 			}
 		}
 		return next(ctx, method, req)
 	}
+}
+
+// stripEmptyListServicesMode drops an explicit empty list_services mode, which
+// reads as omitted (default "full") before SDK enum validation, matching
+// pkg/service/tools.go:96-102 while keeping the tools/list enum ["full",
+// "compact"] intact: only an exact empty JSON string is normalized; null,
+// numbers, and non-empty invalid strings stay refused.
+func stripEmptyListServicesMode(call *mcp.CallToolRequest) (json.RawMessage, bool) {
+	if call.Params == nil || call.Params.Name != "list_services" {
+		return nil, false
+	}
+	if !bytes.Contains(call.Params.Arguments, []byte(`"mode"`)) {
+		return nil, false
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(call.Params.Arguments, &top); err != nil {
+		return nil, false
+	}
+	rawMode, exists := top["mode"]
+	if !exists {
+		return nil, false
+	}
+	var v any
+	if err := json.Unmarshal(rawMode, &v); err != nil {
+		return nil, false
+	}
+	s, isStr := v.(string)
+	if !isStr || s != "" {
+		return nil, false
+	}
+	delete(top, "mode")
+	out, err := json.Marshal(top)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
 }
 
 // mcpArgumentRefusal rewrites the SDK's input schema refusal ("validating

@@ -239,12 +239,13 @@ func applyInstanceSelection(q MetricQuery, series []MetricSeries, live []ids.Ins
 		// succeed with no series rather than misreport a bad request (w5/m91).
 		// A legacy caller that leaves Metric unset keeps the data-derived
 		// check so existing unit probes without a metric still behave.
+		if q.Metric == "" && !seriesHaveInstanceLabels(series) {
+			return nil, fmt.Errorf("%w: INSTANCE filter applies only to per-instance cpu/memory and connection metrics", core.ErrBadRequest)
+		}
 		if q.Metric != "" {
 			if err := checkInstanceFilter(q.Metric, q.Instances); err != nil {
 				return nil, err
 			}
-		} else if !seriesHaveInstanceLabels(series) {
-			return nil, fmt.Errorf("%w: INSTANCE filter applies only to per-instance cpu/memory and connection metrics", core.ErrBadRequest)
 		}
 		series = filterSeriesByInstances(q.App, q.Instances, series, live)
 	}
