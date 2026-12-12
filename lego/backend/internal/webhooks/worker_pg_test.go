@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,97 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
+
+func TestWebhookResponseEvidenceDoesNotChangeDelivery(t *testing.T) {
+	exact := strings.Repeat("a", maxWebhookResponseBytes-len("\uFFFD"))
+	// After replacing NUL in a full response, the marker would split the
+	// replacement character unless the prefix ends one byte early.
+	prefix := strings.Repeat("a", maxWebhookResponseBytes-len(responseTruncatedSuffix)-1)
+	for _, tc := range []struct {
+		name string
+		code int
+		raw  string
+		want string
+	}{
+		{"control", 200, "ok", "ok"},
+		{"acknowledged", 200, "ok\x00end", "ok\uFFFDend"},
+		{"invalid UTF-8", 200, "界\xff\x00é", "界\uFFFD\uFFFDé"},
+		{"exact fit", 200, exact + "\x00", exact + "\uFFFD"},
+		{"boundary", 200, prefix + "\x00" + strings.Repeat("b", len(responseTruncatedSuffix)), prefix + responseTruncatedSuffix},
+		{"unavailable", 503, "busy\x00retry", "busy\uFFFDretry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st, workspace := webhookPGService(t)
+			ctx := core.WithIdentity(t.Context(), core.Identity{Subject: "user-1", Method: "session"})
+			rc := &receiver{status: tc.code}
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rc.handler()(w, r)
+				_, _ = w.Write([]byte(tc.raw))
+			}))
+			defer server.Close()
+			ep, err := svc.Create(ctx, CreateRequest{Name: "evidence", URL: server.URL, Enabled: true, EventTypes: []string{TypeDeployStarted}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			eventID := ids.New(ids.Event)
+			d := store.WebhookDelivery{
+				ID: ids.New(ids.WebhookDelivery), EndpointID: ep.ID, EventID: eventID, EventType: TypeDeployStarted,
+				Payload: fmt.Sprintf(`{"type":"deploy_started","data":{"id":%q}}`, eventID), NextAttemptAt: now,
+			}
+			if _, err := st.EnqueueWebhookDeliveries(ctx, []store.WebhookDelivery{d}, now, "", 0); err != nil {
+				t.Fatal(err)
+			}
+			worker := &Worker{Store: st, Client: server.Client(), Clock: func() time.Time { return now }}
+			send := func(want int) {
+				t.Helper()
+				if err := worker.send(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if n := len(rc.requests()); n != want {
+					t.Fatalf("receiver saw %d POSTs, want %d", n, want)
+				}
+			}
+			success := tc.code == http.StatusOK
+			attempts := 1
+			if !success {
+				attempts += len(DefaultBackoff)
+			}
+			for i := range attempts {
+				send(i + 1)
+				r := rc.requests()[i]
+				if r.id != eventID || string(r.body) != d.Payload || !verifyAt(now, ep.Secret, r.id, r.timestamp, r.body, r.signature) {
+					t.Fatalf("changed payload or invalid signature on attempt %d", i+1)
+				}
+				if i+1 < attempts {
+					now = now.Add(DefaultBackoff[i] - time.Microsecond)
+					send(i + 1) // not yet due
+					now = now.Add(time.Microsecond)
+				}
+			}
+			now = now.Add(claimLease + time.Second)
+			send(attempts)
+
+			var count, status int
+			var body string
+			var delivered, exhausted bool
+			if err := st.Pool.QueryRow(ctx, `
+				SELECT attempt_count, last_status, response_body, delivered_at IS NOT NULL, failed_at IS NOT NULL
+				FROM webhook_deliveries WHERE id = $1`, d.ID).Scan(&count, &status, &body, &delivered, &exhausted); err != nil {
+				t.Fatal(err)
+			}
+			if count != attempts || status != tc.code || body != tc.want || delivered != success || exhausted == success {
+				t.Fatalf("parent: attempts=%d code=%d body bytes=%d delivered=%t exhausted=%t", count, status, len(body), delivered, exhausted)
+			}
+			if endpoint, err := st.GetWebhookEndpoint(ctx, workspace, ep.ID); err != nil || endpoint.Enabled != success {
+				t.Fatalf("endpoint enabled=%t, err=%v", endpoint.Enabled, err)
+			}
+			checkWebhookHistory(t, ctx, svc, ep.ID, map[string]DeliveryView{
+				eventID: {RequestBody: d.Payload, ResponseBody: tc.want},
+			}, attempts)
+		})
+	}
+}
 
 // All slots are occupied until the endpoint change commits. A send pass has
 // already leased the whole batch, so polling a second time cannot mask a late POST.

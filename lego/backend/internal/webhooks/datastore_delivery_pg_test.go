@@ -186,10 +186,10 @@ func TestDatastoreAlertNamesSurviveRenameAndDeletion(t *testing.T) {
 			t.Errorf("changed payload or invalid signature for %s", r.id)
 		}
 	}
-	checkDatastoreHistory(t, ctx, svc, ep.ID, original, len(requests))
+	checkWebhookHistory(t, ctx, svc, ep.ID, original, len(requests))
 }
 
-func checkDatastoreHistory(t *testing.T, ctx context.Context, svc *Service, endpointID string, original map[string]DeliveryView, count int) {
+func checkWebhookHistory(t *testing.T, ctx context.Context, svc *Service, endpointID string, original map[string]DeliveryView, count int) {
 	t.Helper()
 	rr := webhookRESTAs(t, ctx, svc, http.MethodGet, "/v1/webhooks/"+endpointID+"/events", "", nil)
 	var rest []webhookEventWithCursor
@@ -197,7 +197,7 @@ func checkDatastoreHistory(t *testing.T, ctx context.Context, svc *Service, endp
 		t.Fatalf("REST history: %d attempts, %v", len(rest), err)
 	}
 	gql := webhookGraphQLAs(t, ctx, svc)
-	rows := gql(fmt.Sprintf(`{ deliveries: webhookDeliveries(endpointId:%q) { id eventId serviceId serviceName requestBody } }`, endpointID))
+	rows := gql(fmt.Sprintf(`{ deliveries: webhookDeliveries(endpointId:%q) { id eventId serviceId serviceName requestBody responseBody statusCode status } }`, endpointID))
 	client := webhookMCPClient(t, ctx, svc)
 	res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "list_webhook_deliveries", Arguments: map[string]any{"id": endpointID}})
 	if err != nil || res.IsError {
@@ -215,9 +215,14 @@ func checkDatastoreHistory(t *testing.T, ctx context.Context, svc *Service, endp
 		for i, row := range history.Deliveries {
 			event := rest[i].WebhookEvent
 			want := original[event.EventID]
-			if row.ID != event.ID || row.EventID != event.EventID || row.RequestBody != want.RequestBody ||
+			status := DeliveryFailed
+			if event.StatusCode >= 200 && event.StatusCode < 300 {
+				status = DeliveryDelivered
+			}
+			if row.ID != event.ID || row.EventID != event.EventID || row.RequestBody != want.RequestBody || row.Status != status ||
+				row.ResponseBody != want.ResponseBody || event.ResponseBody != want.ResponseBody || row.StatusCode != event.StatusCode ||
 				row.ServiceID != want.ServiceID || row.ServiceName != want.ServiceName || event.ServiceName != want.ServiceName {
-				t.Errorf("REST or %s history differs from request for %s", surface, event.ID)
+				t.Errorf("REST or %s history differs from exchange for %s", surface, event.ID)
 			}
 		}
 	}

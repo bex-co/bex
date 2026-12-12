@@ -780,27 +780,16 @@ const (
 	responseTruncatedSuffix = "\n[bex: response truncated]"
 )
 
-// readResponseEvidence retains a UTF-8-safe prefix of the endpoint response.
-// It reads one byte past the cap to detect truncation, and the marker itself is
-// included inside the 4096-byte storage/wire bound.
+// PostgreSQL text rejects NUL even in valid UTF-8. Replace it before budgeting
+// the response so neither the attempt nor its parent can lose the HTTP result.
 func readResponseEvidence(r io.Reader) (string, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, maxWebhookResponseBytes+1))
-	truncated := len(raw) > maxWebhookResponseBytes
-	budget := maxWebhookResponseBytes
-	if truncated {
-		budget -= len(responseTruncatedSuffix)
+	clean := strings.ReplaceAll(strings.ToValidUTF8(string(raw), "\uFFFD"), "\x00", "\uFFFD")
+	// Replacement can expand short bodies or shrink long runs of invalid bytes.
+	if len(raw) > maxWebhookResponseBytes || len(clean) > maxWebhookResponseBytes {
+		clean = boundUTF8(clean, maxWebhookResponseBytes-len(responseTruncatedSuffix)) + responseTruncatedSuffix
 	}
-	clean := bytes.ToValidUTF8(raw, []byte("\uFFFD"))
-	if len(clean) > budget {
-		clean = clean[:budget]
-		for len(clean) > 0 && !utf8.Valid(clean) {
-			clean = clean[:len(clean)-1]
-		}
-	}
-	if truncated {
-		clean = append(clean, responseTruncatedSuffix...)
-	}
-	return string(clean), err
+	return clean, err
 }
 
 // notifyFailure emails the endpoint's creator that deliveries are failing
