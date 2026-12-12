@@ -4864,7 +4864,7 @@ const DATASTORE_METRIC_SECTIONS = {
   database: [
     { title: "metrics.diskTitle" },
     { title: "metrics.diskActivityTitle" },
-    { title: "metrics.diskOperationsTitle" },
+    { title: "metrics.diskOperationsTitle", legend: true },
     { title: "metrics.datastoreCpuTitle" },
     { title: "metrics.memoryTitle" },
     { title: "metrics.networkActivityTitle" },
@@ -4959,6 +4959,7 @@ function DatastoreMetricsCardSkeleton({
             )}
             {kind === "database" && <div className="h-6" />}
             <Skeleton className="w-full rounded-md" style={CHART_FRAME_STYLE} />
+            {"legend" in chart && <div aria-hidden className="min-h-5" />}
           </div>
         ))}
       </CardContent>

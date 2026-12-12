@@ -16,6 +16,7 @@ interface MetricSectionProps {
   description?: string;
   /** Rendered beside the title: a control, the latest value, a limit label… */
   headerExtra?: React.ReactNode;
+  legend?: React.ReactNode;
   /** Overrides the generic error-card copy for a section that wants a
    *  metric-specific message (e.g. bandwidth's "Couldn't load bandwidth"). */
   errorMessage?: string;
@@ -47,6 +48,7 @@ export function MetricSection({
   result,
   description,
   headerExtra,
+  legend,
   errorMessage,
   planFeature,
   eventLane = false,
@@ -120,6 +122,10 @@ export function MetricSection({
         {eventLane && body && <EventLaneSlot />}
         {body ?? chart}
       </EventLaneContext>
+      {/* Reserve the first row even while loading or empty. A longer legend can wrap. */}
+      {legend && (
+        <div className="flow-root min-h-5">{body ? null : legend}</div>
+      )}
     </div>
   );
 }

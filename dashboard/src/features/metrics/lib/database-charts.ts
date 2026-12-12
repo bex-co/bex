@@ -22,10 +22,15 @@ export const DATABASE_CHARTS = [
     description: "metrics.transactionExhaustionDescription",
     keywords: ["wraparound", "XID"],
   },
-  { id: "transaction-volume", title: "metrics.transactionVolumeTitle" },
+  {
+    id: "transaction-volume",
+    title: "metrics.transactionVolumeTitle",
+    legend: true,
+  },
   {
     id: "lock-delayed-queries",
     title: "metrics.lockDelayedQueriesTitle",
+    legend: true,
     keywords: ["locks"],
   },
   { id: "database-size", title: "metrics.databaseSizeTitle" },
