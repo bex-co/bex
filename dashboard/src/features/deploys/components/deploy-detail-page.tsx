@@ -384,7 +384,7 @@ function DeployBody({
         <DeployLogPanel
           key={deployId}
           resource={serviceId}
-          title={deployTitle(deploy?.commitMessage, deployId)}
+          title={deployTitle(deploy?.commitMessage, deployId, deploy?.image)}
           deployId={deployId}
           startTime={window ? window.start : deployStart}
           endTime={window ? window.end : deployEnd}

@@ -65,6 +65,12 @@ export interface DeployRow {
    * email (w1/220). Null when no person did.
    */
   triggerUser: DeployUser | null;
+  /**
+   * Who canceled it (Render's canceledBy, w1/m762, w4/m994): the row reads
+   * "Canceled by you" or their avatar and email, and "via API" for a key.
+   */
+  canceledBy: DeployUser | null;
+  canceledWithApiKey: boolean;
   /** Render's triggerDetails.type and userAgent (w1/m805), as on DeployView. */
   triggerType: string;
   triggerUserAgent: string | null;
@@ -98,6 +104,8 @@ function toRows(raw: DeploysQuery["deploys"] | undefined): DeployRow[] {
       stallReasonTemplate: toDeployReasonTemplate(d.stallReasonTemplate),
       cancelReasonTemplate: toDeployReasonTemplate(d.cancelReasonTemplate),
       triggerUser: toDeployUser(d.triggerDetails?.user),
+      canceledBy: toDeployUser(d.canceledBy),
+      canceledWithApiKey: d.canceledWithApiKey === true,
       ...toTriggerOrigin(d.triggerDetails),
     }));
 }

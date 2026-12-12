@@ -129,7 +129,26 @@ export function deployStatusVariant(status: string): DeployBadgeVariant {
   }
 }
 
+/**
+ * Render's words for a deploy's state (DeployDetailsHeader, w4/m994): a
+ * failure of any step reads "Deploy failed", and a deploy that was live and
+ * has been replaced "Deploy succeeded". The wire values and the status
+ * filter's choices (deployFilterStatusKey) keep telling the states apart.
+ */
 export function deployStatusKey(status: string): string {
+  switch (status) {
+    case "build_failed":
+    case "pre_deploy_failed":
+    case "update_failed":
+      return "deploys.statusDeployFailed";
+    default:
+      return deployFilterStatusKey(status);
+  }
+}
+
+/** The status filter's label for a status value: one per value, so the
+ *  failures stay distinct. */
+export function deployFilterStatusKey(status: string): string {
   switch (status) {
     case "created":
       return "deploys.statusCreated";

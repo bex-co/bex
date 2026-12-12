@@ -64,6 +64,17 @@ query Deploys(
         }
       }
     }
+    # Who canceled the deploy (w1/m762, w4/m994): the row's "Canceled by you"
+    # or avatar and email, "via API" for a key. Null when no person did; one
+    # lookup per page, as triggerDetails.
+    canceledBy {
+      id
+      email
+      avatarDownload {
+        url
+      }
+    }
+    canceledWithApiKey
     # The three sentences by code, worded in the dashboard's language
     # (w4/566, w4/591), a hint's or cause's sentences as parts
     # (w5/m356).

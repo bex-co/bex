@@ -46,7 +46,7 @@ export function useCachedDeploy(deployId: string): CachedDeploy | null {
   if (!data || data.commitMessage === undefined) return null;
   const subject = deploySubject(data.commitMessage);
   return {
-    title: deployTitle(data.commitMessage, deployId),
+    title: deployTitle(data.commitMessage, deployId, data.image),
     subject: subject !== "",
     status: data.status ?? "",
     buildAvailable: data.buildAvailable ?? null,

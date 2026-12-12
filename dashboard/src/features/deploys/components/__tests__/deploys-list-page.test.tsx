@@ -153,12 +153,23 @@ vi.mock("../deploy-actions", () => ({
   DeployActions: ({
     deployId,
     status,
+    offerCancel = true,
+    rollbackPlaceholder = false,
   }: {
     deployId: string;
     status: string;
+    offerCancel?: boolean;
+    rollbackPlaceholder?: boolean;
   }) =>
-    status === "live" || status === "deactivated" ? (
+    rollbackPlaceholder ? (
+      <button type="button" disabled>
+        Disabled Rollback {deployId}
+      </button>
+    ) : status === "live" || status === "deactivated" ? (
       <button type="button">Rollback {deployId}</button>
+    ) : offerCancel &&
+      (status === "queued" || status === "build_in_progress") ? (
+      <button type="button">Cancel {deployId}</button>
     ) : null,
 }));
 
@@ -186,6 +197,8 @@ function row(overrides: Partial<DeployRow> = {}): DeployRow {
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
     triggerUser: null,
+    canceledBy: null,
+    canceledWithApiKey: false,
     triggerType: "",
     triggerUserAgent: null,
     ...overrides,
@@ -1517,5 +1530,160 @@ describe("DeploysListPage search and Manual Build", () => {
       pending.unmount();
       ready.unmount();
     });
+  });
+});
+
+// w4/m994: Render's CancelReasonText under a canceled row, an image deploy's
+// ExternalImageSHA, and the disabled Rollback of an older row.
+describe("DeploysListPage deploy history as Render's (w4/m994)", () => {
+  const canceled = (overrides: Partial<DeployRow>) =>
+    row({
+      status: "canceled",
+      finishedAt: "2026-07-16T00:01:00Z",
+      preDeployStatus: "",
+      ...overrides,
+    });
+
+  it("says who canceled a deploy: 'Canceled by you', another person, and via API", async () => {
+    state.deploys = [
+      canceled({
+        id: "dep-mine",
+        canceledBy: { email: VIEWER, avatarURL: null },
+      }),
+      canceled({
+        id: "dep-key",
+        canceledBy: { email: VIEWER, avatarURL: null },
+        canceledWithApiKey: true,
+      }),
+      canceled({
+        id: "dep-theirs",
+        canceledBy: { email: "sam@example.com", avatarURL: null },
+      }),
+    ];
+    renderPage();
+
+    expect(await screen.findByText("Canceled by you")).toBeInTheDocument();
+    expect(screen.getByText("Canceled by you via API")).toBeInTheDocument();
+    const theirs = screen.getByTestId("deploy-canceled-by-user");
+    expect(theirs).toHaveTextContent("sam@example.com");
+    expect(theirs.closest("p")).toHaveTextContent(/^Canceled by .*sam@example.com$/);
+  });
+
+  it("links the deploy that superseded a canceled one, and words a suspend", async () => {
+    state.deploys = [
+      canceled({
+        id: "dep-old",
+        cancelReason: "Superseded by dep-new",
+        cancelReasonTemplate: {
+          code: "superseded_by",
+          params: { deploy: "dep-new" },
+          parts: [],
+          remainder: "",
+        },
+      }),
+      canceled({
+        id: "dep-paused",
+        cancelReason: "Canceled when the service was suspended",
+        cancelReasonTemplate: {
+          code: "canceled_suspended",
+          params: {},
+          parts: [],
+          remainder: "",
+        },
+      }),
+    ];
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "dep-new" });
+    expect(link).toHaveAttribute("href", "/services/web/deploys/dep-new");
+    expect(link.closest("p")).toHaveTextContent(
+      "Canceled when dep-new started",
+    );
+    expect(
+      screen.getByText("Canceled when the service was suspended"),
+    ).toBeInTheDocument();
+  });
+
+  it("titles an image deploy's row by its digest and tag, and by the tag alone before the digest is known", async () => {
+    const digest = `sha256:${"ab12cd3".padEnd(64, "e")}`;
+    state.deploys = [
+      row({
+        id: "dep-img",
+        status: "live",
+        commitId: "",
+        commitMessage: "",
+        image: "registry.example.com/web:1.2.3",
+        imageSha: digest,
+      }),
+      row({
+        id: "dep-img-new",
+        status: "queued",
+        commitId: "",
+        commitMessage: "",
+        image: "registry.example.com/web:1.2.4",
+        imageSha: "",
+      }),
+    ];
+    renderPage();
+
+    const first = await screen.findByTitle("dep-img");
+    expect(first).toHaveTextContent("ab12cd31.2.3");
+    expect(within(first).getByTitle(digest)).toHaveTextContent("ab12cd3");
+    expect(
+      within(first).getByTitle("registry.example.com/web:1.2.3"),
+    ).toHaveTextContent("1.2.3");
+    const second = screen.getByTitle("dep-img-new");
+    expect(second).toHaveTextContent("1.2.4");
+    expect(second.querySelector("[title^='sha256']")).toBeNull();
+  });
+
+  it("shows a disabled Rollback on an older deploy that cannot be rolled back, and nothing on a newer one", async () => {
+    state.deploys = [
+      row({ id: "dep-newer-failed", status: "build_failed", createdAt: "2026-07-17T00:00:00Z" }),
+      row({ id: "dep-current", status: "live", createdAt: "2026-07-16T00:00:00Z" }),
+      row({ id: "dep-old-failed", status: "build_failed", createdAt: "2026-07-15T00:00:00Z" }),
+      row({ id: "dep-old-canceled", status: "canceled", createdAt: "2026-07-14T00:00:00Z" }),
+      row({
+        id: "dep-old-gone",
+        status: "deactivated",
+        buildAvailable: false,
+        createdAt: "2026-07-13T00:00:00Z",
+      }),
+    ];
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: "Disabled Rollback dep-old-failed" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Disabled Rollback dep-old-canceled" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Disabled Rollback dep-old-gone" }),
+    ).toBeDisabled();
+    expect(screen.queryByText(/Disabled Rollback dep-newer-failed/)).toBeNull();
+    expect(screen.queryByText(/Disabled Rollback dep-current/)).toBeNull();
+  });
+
+  it("offers a cron job's rows neither Cancel nor a disabled Rollback", async () => {
+    serverState.type = "cron_job";
+    state.deploys = [
+      row({ id: "dep-open", status: "build_in_progress", createdAt: "2026-07-17T00:00:00Z" }),
+      row({ id: "dep-current", status: "live", createdAt: "2026-07-16T00:00:00Z" }),
+      row({ id: "dep-old-failed", status: "build_failed", createdAt: "2026-07-15T00:00:00Z" }),
+    ];
+    renderPage();
+
+    await screen.findByTitle("dep-old-failed");
+    expect(screen.queryByRole("button", { name: /Cancel|Rollback/ })).toBeNull();
+  });
+
+  it("offers Cancel on another type's open deploy", async () => {
+    deployActions = mockAllowedResourceActions("web").useDeployActions();
+    state.deploys = [row({ id: "dep-open", status: "build_in_progress" })];
+    renderPage();
+    expect(
+      await screen.findByRole("button", { name: "Cancel dep-open" }),
+    ).toBeInTheDocument();
   });
 });

@@ -70,7 +70,7 @@ import {
 } from "@/features/events/lib/event-row-layout";
 import {
   deployStatusVariant as statusVariant,
-  deployStatusKey as statusKey,
+  deployFilterStatusKey as statusKey,
   deployEndedStatus,
   preDeployStatusKey as preDeployKey,
   isCancelableDeployStatus,

@@ -2,7 +2,7 @@ import type { TranslationEntry } from "@/i18n";
 
 const deDeploys: Record<string, TranslationEntry> = {
   "deploys.statusCreated": {
-    message: "Erstellt",
+    message: "Gestartet",
     description: "Deploy status: created",
   },
   "deploys.statusQueued": {
@@ -18,7 +18,7 @@ const deDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: build_failed",
   },
   "deploys.statusPreDeployInProgress": {
-    message: "Pre-Deploy läuft",
+    message: "Pre-Deploy",
     description: "Deploy status: pre_deploy_in_progress",
   },
   "deploys.statusPreDeployFailed": {
@@ -42,8 +42,23 @@ const deDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: canceled",
   },
   "deploys.statusDeactivated": {
-    message: "Deaktiviert",
+    message: "Deployment erfolgreich",
     description: "Deploy status: deactivated",
+  },
+  "deploys.statusDeployFailed": {
+    message: "Deployment fehlgeschlagen",
+    description:
+      "Deploy status in Render's words (w4/m994): any failed step, shown on the deploy page and Deploys rows; the status filter keeps one label per state",
+  },
+  "deploys.listCanceledWhenStarted": {
+    message: "Abgebrochen, als {deploy} gestartet wurde",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started; {deploy} is a link to that deploy",
+  },
+  "deploys.listCanceledWhenNewerStarted": {
+    message: "Abgebrochen, als ein neueres Deployment gestartet wurde",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started, which the cancel reason does not name",
   },
   "deploys.statusUnknown": {
     message: "Unbekannt",
@@ -405,7 +420,7 @@ const deDeploys: Record<string, TranslationEntry> = {
     description: "Deploy timeline: canceled terminal state",
   },
   "deploys.timelineDeactivated": {
-    message: "Deployment deaktiviert",
+    message: "Deployment erfolgreich",
     description: "Deploy timeline: deactivated terminal state",
   },
   "deploys.timelineEventsUnavailable": {

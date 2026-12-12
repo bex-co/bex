@@ -2,7 +2,7 @@ import type { TranslationEntry } from "@/i18n";
 
 const zhDeploys: Record<string, TranslationEntry> = {
   "deploys.statusCreated": {
-    message: "已创建",
+    message: "已开始",
     description: "Deploy status: created",
   },
   "deploys.statusQueued": {
@@ -18,7 +18,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: build_failed",
   },
   "deploys.statusPreDeployInProgress": {
-    message: "预部署进行中",
+    message: "预部署",
     description: "Deploy status: pre_deploy_in_progress",
   },
   "deploys.statusPreDeployFailed": {
@@ -42,8 +42,23 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: canceled",
   },
   "deploys.statusDeactivated": {
-    message: "已停用",
+    message: "部署成功",
     description: "Deploy status: deactivated",
+  },
+  "deploys.statusDeployFailed": {
+    message: "部署失败",
+    description:
+      "Deploy status in Render's words (w4/m994): any failed step, shown on the deploy page and Deploys rows; the status filter keeps one label per state",
+  },
+  "deploys.listCanceledWhenStarted": {
+    message: "{deploy} 开始时已取消",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started; {deploy} is a link to that deploy",
+  },
+  "deploys.listCanceledWhenNewerStarted": {
+    message: "较新的部署开始时已取消",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started, which the cancel reason does not name",
   },
   "deploys.statusUnknown": {
     message: "未知",
@@ -396,7 +411,7 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description: "Deploy timeline: canceled terminal state",
   },
   "deploys.timelineDeactivated": {
-    message: "部署已停用",
+    message: "部署成功",
     description: "Deploy timeline: deactivated terminal state",
   },
   "deploys.timelineEventsUnavailable": {

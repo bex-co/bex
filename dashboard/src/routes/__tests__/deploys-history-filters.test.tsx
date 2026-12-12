@@ -154,7 +154,7 @@ describe.each(MOUNTS)("$name deploy history filters (w4/284)", (mount) => {
     const user = userEvent.setup();
     const router = await renderAt(mount, list);
     await user.type(await searchBox(), "DEP-OLD");
-    await pickStatus(user, "Deactivated");
+    await pickStatus(user, "Deploy succeeded");
     await waitFor(() =>
       expect(router.state.location.search).toEqual({
         status: "deactivated",
@@ -172,7 +172,7 @@ describe.each(MOUNTS)("$name deploy history filters (w4/284)", (mount) => {
 
     act(() => router.history.back());
     expect(await searchBox()).toHaveValue("DEP-OLD");
-    expect(statusFilter()).toHaveTextContent("Deactivated");
+    expect(statusFilter()).toHaveTextContent("Deploy succeeded");
     expect(statusCalls.at(-1)?.statuses).toEqual(["deactivated"]);
     expect(screen.getByText("dep-old")).toBeInTheDocument();
     expect(screen.queryByText("dep-new")).not.toBeInTheDocument();

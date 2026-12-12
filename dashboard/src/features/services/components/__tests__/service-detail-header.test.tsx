@@ -516,11 +516,11 @@ describe("ServiceDetailHeader", () => {
     expect(await screen.findByText("Service")).toBeInTheDocument();
     expect(screen.getByText("Building")).toBeInTheDocument();
     expect(screen.getByText("Latest deploy")).toBeInTheDocument();
-    expect(screen.getByText("Build Failed")).toBeInTheDocument();
+    expect(screen.getByText("Deploy failed")).toBeInTheDocument();
     expect(screen.getByText("Runtime")).toBeInTheDocument();
     expect(screen.getByText("node")).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Latest deploy: Build Failed" }),
+      screen.getByRole("link", { name: "Latest deploy: Deploy failed" }),
     ).toHaveAttribute("href", "/services/app/deploys/dep-failed");
   });
 

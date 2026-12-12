@@ -64,6 +64,12 @@ export interface DeployActionsProps {
    * w4/m994). Absent leaves the row to its status.
    */
   offerCancel?: boolean;
+  /**
+   * A row that offers neither Cancel nor Rollback but was created before the
+   * newest succeeded deploy shows a disabled Rollback, as Render's does
+   * (w4/m994).
+   */
+  rollbackPlaceholder?: boolean;
   onChanged?: () => void;
   /** A list shares its service-wide projection across all deploy rows. */
   projection?: ResourceActionsState;
@@ -86,6 +92,7 @@ export function DeployActions({
   buildAvailable,
   offerRollback = true,
   offerCancel = true,
+  rollbackPlaceholder = false,
   onChanged,
   projection,
 }: DeployActionsProps) {
@@ -209,12 +216,26 @@ export function DeployActions({
     openConfirm("cancel_deploy");
   }
 
-  if (!statusCancel && !statusRollback) return null;
 
   // Each row's controls name their deploy, so two rows are not two identical
   // "Rollback" buttons to a screen reader (w4/m141, as w4/084 did for revoke).
   const shortSha = (commitId ?? "").trim().slice(0, 7);
   const target = shortSha ? `${shortSha} (${deployId})` : deployId;
+
+  if (!statusCancel && !statusRollback) {
+    return rollbackPlaceholder ? (
+      <Button
+        size="sm"
+        variant="link"
+        disabled
+        aria-label={t("services.eventsRollbackAria", { target })}
+        className={ROLLBACK_CONTROL_CLASS}
+      >
+        <RotateCcw />
+        {t("services.eventsRollback")}
+      </Button>
+    ) : null;
+  }
 
   return (
     <>

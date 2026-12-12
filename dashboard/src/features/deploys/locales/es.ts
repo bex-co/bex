@@ -2,7 +2,7 @@ import type { TranslationEntry } from "@/i18n";
 
 const esDeploys: Record<string, TranslationEntry> = {
   "deploys.statusCreated": {
-    message: "Creado",
+    message: "Iniciado",
     description: "Deploy status: created",
   },
   "deploys.statusQueued": {
@@ -18,7 +18,7 @@ const esDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: build_failed",
   },
   "deploys.statusPreDeployInProgress": {
-    message: "Pre-despliegue en curso",
+    message: "Pre-despliegue",
     description: "Deploy status: pre_deploy_in_progress",
   },
   "deploys.statusPreDeployFailed": {
@@ -42,8 +42,23 @@ const esDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: canceled",
   },
   "deploys.statusDeactivated": {
-    message: "Desactivado",
+    message: "Despliegue exitoso",
     description: "Deploy status: deactivated",
+  },
+  "deploys.statusDeployFailed": {
+    message: "Despliegue fallido",
+    description:
+      "Deploy status in Render's words (w4/m994): any failed step, shown on the deploy page and Deploys rows; the status filter keeps one label per state",
+  },
+  "deploys.listCanceledWhenStarted": {
+    message: "Cancelado cuando se inició {deploy}",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started; {deploy} is a link to that deploy",
+  },
+  "deploys.listCanceledWhenNewerStarted": {
+    message: "Cancelado cuando se inició un despliegue más reciente",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started, which the cancel reason does not name",
   },
   "deploys.statusUnknown": {
     message: "Desconocido",
@@ -410,7 +425,7 @@ const esDeploys: Record<string, TranslationEntry> = {
     description: "Deploy timeline: canceled terminal state",
   },
   "deploys.timelineDeactivated": {
-    message: "Despliegue desactivado",
+    message: "Despliegue exitoso",
     description: "Deploy timeline: deactivated terminal state",
   },
   "deploys.timelineEventsUnavailable": {

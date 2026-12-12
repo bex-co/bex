@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -882,4 +883,54 @@ func TestCancelOfACronJobsDeployIsRefusedAndLeavesItRunning(t *testing.T) {
 	if _, err := svc.cancel(context.Background(), "cron", open.ID, false); err != nil {
 		t.Errorf("internal cancel of a cron carrier: %v", err)
 	}
+}
+
+// The same refusal on REST (400), GraphQL cancelDeploy and MCP cancel_deploy,
+// each leaving the cron job's deploy open (w4/m994).
+func TestCronCancelIsRefusedOnEverySurface(t *testing.T) {
+	ds := newFakeStore()
+	open, _ := ds.CreateDeploy(context.Background(), "srv-1", "api", "cron:v2", 2, store.CommitInfo{}, "")
+	cron := sampleApp("cron", "srv-1")
+	cron.Spec.Type = appv1alpha1.TypeCronJob
+	svc, _ := newService(ds, cron)
+	stillOpen := func(surface string) {
+		t.Helper()
+		if d, err := ds.GetDeploy(context.Background(), "srv-1", open.ID); err != nil || d.FinishedAt != nil {
+			t.Fatalf("%s left the deploy %+v (err %v), want it open", surface, d, err)
+		}
+	}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services/cron/deploys/"+open.ID+"/cancel", nil))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not supported for cron jobs") {
+		t.Fatalf("REST cancel: code=%d body=%s, want 400 naming cron jobs", rec.Code, rec.Body)
+	}
+	stillOpen("REST")
+
+	res := graphql.Do(graphql.Params{Schema: testSchema(t, svc), Context: context.Background(),
+		RequestString: `mutation { cancelDeploy(serviceId: "cron", deployId: "` + open.ID + `") { status } }`})
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "not supported for cron jobs") {
+		t.Fatalf("GraphQL cancelDeploy errors = %v, want the cron refusal", res.Errors)
+	}
+	stillOpen("GraphQL")
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer cs.Close()
+	out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "cancel_deploy", Arguments: map[string]any{"serviceId": "cron", "deployId": open.ID}})
+	if err != nil || !out.IsError {
+		t.Fatalf("MCP cancel_deploy: err=%v result=%+v, want a tool error", err, out)
+	}
+	stillOpen("MCP")
 }

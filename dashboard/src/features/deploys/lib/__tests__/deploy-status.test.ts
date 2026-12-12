@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   deployEndedStatus,
+  deployFilterStatusKey,
   deployStatusActions,
   deployStatusKey,
   deployStatusVariant,
@@ -45,11 +46,11 @@ describe("deployStatusKey", () => {
     ["created", "deploys.statusCreated", false],
     ["queued", "deploys.statusQueued", false],
     ["build_in_progress", "deploys.statusBuildInProgress", false],
-    ["build_failed", "deploys.statusBuildFailed", true],
+    ["build_failed", "deploys.statusDeployFailed", true],
     ["pre_deploy_in_progress", "deploys.statusPreDeployInProgress", false],
-    ["pre_deploy_failed", "deploys.statusPreDeployFailed", true],
+    ["pre_deploy_failed", "deploys.statusDeployFailed", true],
     ["update_in_progress", "deploys.statusUpdateInProgress", false],
-    ["update_failed", "deploys.statusUpdateFailed", true],
+    ["update_failed", "deploys.statusDeployFailed", true],
     ["live", "deploys.statusLive", true],
     ["deactivated", "deploys.statusDeactivated", true],
     ["canceled", "deploys.statusCanceled", true],
@@ -245,5 +246,15 @@ describe("Cancel on a cron job (w4/m994)", () => {
     expect(deployStatusActions("build_in_progress", true, true).cancel).toBe(
       true,
     );
+  });
+});
+
+describe("the status filter keeps one label per state (w4/m994)", () => {
+  it("tells the three failures apart though a row reads Deploy failed", () => {
+    const keys = ["build_failed", "pre_deploy_failed", "update_failed"].map(
+      deployFilterStatusKey,
+    );
+    expect(new Set(keys).size).toBe(3);
+    expect(keys).not.toContain(deployStatusKey("build_failed"));
   });
 });

@@ -39,6 +39,8 @@ function deploy(n: number) {
     failureReasonTemplate: null,
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
+    canceledBy: null,
+    canceledWithApiKey: false,
     triggerDetails: {
       __typename: "DeployTriggerDetails" as const,
       type: "api",

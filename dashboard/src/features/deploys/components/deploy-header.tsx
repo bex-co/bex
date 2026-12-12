@@ -91,6 +91,7 @@ export function DeployHeader({
   if (!deploy) return frame ?? <DeployHeaderSkeleton />;
 
   const subject = deploySubject(deploy.commitMessage);
+  const title = deployTitle(deploy.commitMessage, deploy.id, deploy.image);
   const kind = deployStatusKind(deploy.status);
   const statusText = t(
     deployStatusKey(deploy.status) as Parameters<typeof t>[0],
@@ -115,9 +116,9 @@ export function DeployHeader({
             id={titleId}
             className={cn(DEPLOY_TITLE_CLASS, !subject && "font-mono")}
           >
-            {deployTitle(deploy.commitMessage, deploy.id)}
+            {title}
           </h1>
-          {subject ? (
+          {title !== deploy.id ? (
             <div className={DEPLOY_ID_ROW_CLASS}>
               <span className="truncate">{deploy.id}</span>
               <CopyTooltipButton

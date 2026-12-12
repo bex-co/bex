@@ -2,7 +2,7 @@ import { SeparatedMeta } from "@/common/components/separated-meta";
 import { STRETCHED_LINK_CLASS } from "@/common/lib/stretched-link";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertCircle, Search } from "lucide-react";
+import { AlertCircle, Search, Tag } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -49,6 +49,7 @@ import {
 } from "../lib/deploy-list-search";
 import {
   deployStatusVariant,
+  deployFilterStatusKey,
   deployStatusKey,
   deployTriggerLabel,
   isCancelableDeployStatus,
@@ -62,8 +63,13 @@ import {
   deployMatchesSearch,
   deployRowTimestamp,
   deploySubject,
+  imageDeployRef,
+  isCreatedBefore,
+  newestSucceededCreatedAt,
+  shortImageDigest,
 } from "../lib/deploy-presentation";
 import { DeployActions } from "./deploy-actions";
+import { DeployCancelText } from "./deploy-cancel-text";
 import { DeployRowTriggeredBy } from "./deploy-trigger";
 import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { ManualBuildButton } from "./manual-build-button";
@@ -177,6 +183,12 @@ export function DeploysListPage({
   };
   const { deploys, loading, loadingMore, error, hasMore, loadMore, retry } =
     useDeploys(serviceId, status ? [status] : []);
+  // The newest deploy that went live, from the rows read: an older row that
+  // offers no Cancel or Rollback shows a disabled one (w4/m994).
+  const latestSucceededAt = useMemo(
+    () => newestSucceededCreatedAt(deploys),
+    [deploys],
+  );
   const visibleDeploys = useMemo(() => {
     if (!search.trim()) return deploys;
     return deploys.filter((deploy) =>
@@ -291,11 +303,19 @@ export function DeploysListPage({
             // A previous deploy whose build the registry no longer holds
             // cannot be rolled back to, so it gets no action (w8/m156), nor
             // does a cron job's (w1/157).
-            const hasListAction =
+            const hasRowAction =
               (cancelOffered && isCancelableDeployStatus(d.status)) ||
               (rollbackOffered &&
                 d.status === "deactivated" &&
                 d.buildAvailable !== false);
+            // Render's row ends in a disabled Rollback for an older deploy
+            // that can be neither canceled nor rolled back to (w4/m994).
+            const rollbackPlaceholder =
+              !hasRowAction &&
+              rollbackOffered &&
+              latestSucceededAt !== null &&
+              isCreatedBefore(d.createdAt, latestSucceededAt);
+            const hasListAction = hasRowAction || rollbackPlaceholder;
             const isLive = d.status === "live";
             const statusLabel = t(
               deployStatusKey(d.status) as Parameters<typeof t>[0],
@@ -367,9 +387,37 @@ export function DeploysListPage({
                             commit, as Render's does. */}
                         <span className="sr-only">{d.id}</span>
                       </>
+                    ) : d.image ? (
+                      // An image-backed deploy has no commit subject: the row
+                      // shows Render's ExternalImageSHA, the digest's first
+                      // seven characters (the whole digest as its title), a
+                      // tag glyph and the image's tag; no digest yet, the
+                      // reference alone (w4/m994).
+                      <>
+                        <span className="flex min-w-0 items-center gap-x-2 font-mono text-sm text-foreground underline-offset-2 group-hover/row:underline">
+                          {shortImageDigest(d.imageSha) ? (
+                            <span title={d.imageSha}>
+                              {shortImageDigest(d.imageSha)}
+                            </span>
+                          ) : null}
+                          <span
+                            className="flex min-w-0 items-center gap-x-1"
+                            title={d.image}
+                          >
+                            <Tag
+                              aria-hidden
+                              className="size-3.5 shrink-0 text-muted-foreground"
+                            />
+                            <span className="truncate">
+                              {imageDeployRef(d.image)}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="sr-only">{d.id}</span>
+                      </>
                     ) : (
-                      // No commit subject (an image-backed deploy): the
-                      // deploy's id is the only name it has.
+                      // No commit subject and no image: the deploy's id is
+                      // the only name it has.
                       <span className="block truncate font-mono text-sm text-foreground underline-offset-2 group-hover/row:underline">
                         {d.id}
                       </span>
@@ -480,12 +528,17 @@ export function DeploysListPage({
                     template={d.failureReasonTemplate}
                     className={reasonClass}
                   />
-                  <DeployFailureReason
-                    reason={d.cancelReason}
-                    template={d.cancelReasonTemplate}
-                    tone="neutral"
-                    className={reasonClass}
-                  />
+                  {d.canceledBy || d.cancelReason ? (
+                    <DeployCancelText
+                      serviceId={serviceId}
+                      base={base}
+                      canceledBy={d.canceledBy}
+                      viaApi={d.canceledWithApiKey}
+                      reason={d.cancelReason}
+                      template={d.cancelReasonTemplate}
+                      className={reasonClass}
+                    />
+                  ) : null}
                   {/* w4/m112: an open deploy's stall cause, cleared server-side
                       the moment it goes terminal — so a settled row is
                       unchanged. */}
@@ -528,6 +581,9 @@ export function DeploysListPage({
                       commitId={d.commitId}
                       trigger={d.trigger}
                       buildAvailable={d.buildAvailable}
+                      offerRollback={rollbackOffered}
+                      offerCancel={cancelOffered}
+                      rollbackPlaceholder={rollbackPlaceholder}
                     />
                   ) : isLive ? (
                     <Badge className="pointer-events-none mr-2">
@@ -620,7 +676,7 @@ export function DeploysListPage({
               </SelectItem>
               {DEPLOY_STATUS_FILTERS.map((s) => (
                 <SelectItem key={s} value={s} className="max-lg:min-h-11">
-                  {t(deployStatusKey(s) as Parameters<typeof t>[0])}
+                  {t(deployFilterStatusKey(s) as Parameters<typeof t>[0])}
                 </SelectItem>
               ))}
             </SelectContent>

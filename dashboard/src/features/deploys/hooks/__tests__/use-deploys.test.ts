@@ -36,6 +36,8 @@ function row(partial: Partial<DeployRow> & { id: string }): DeployRow {
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
     triggerUser: null,
+    canceledBy: null,
+    canceledWithApiKey: false,
     triggerType: "",
     triggerUserAgent: null,
     ...partial,

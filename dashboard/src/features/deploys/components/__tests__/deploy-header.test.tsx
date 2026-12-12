@@ -91,11 +91,12 @@ describe("DeployHeader", () => {
   it.each([
     ["live", "Live"],
     ["update_in_progress", "In Progress"],
-    ["update_failed", "Failed"],
+    ["update_failed", "Deploy failed"],
     ["canceled", "Canceled"],
-    ["build_failed", "Build Failed"],
-    ["pre_deploy_failed", "Pre-Deploy Failed"],
-    ["deactivated", "Deactivated"],
+    ["build_failed", "Deploy failed"],
+    ["pre_deploy_failed", "Deploy failed"],
+    // Render: a deploy that was live and has been replaced succeeded.
+    ["deactivated", "Deploy succeeded"],
   ])("renders the %s status as %j", (status, label) => {
     render(<DeployHeader deploy={deploy({ status })} />);
     expect(screen.getByText(label)).toBeInTheDocument();
@@ -183,10 +184,11 @@ describe("DeployHeader", () => {
         deploy={deploy({
           commitId: "abc1234def5678",
           commitMessage: "",
+          image: "",
         })}
       />,
     );
-    // No subject to title it by: the deploy's id is its name.
+    // No subject and no image to title it by: the deploy's id is its name.
     expect(
       screen.getByRole("heading", { level: 1, name: "dep-1" }),
     ).toBeInTheDocument();
@@ -279,6 +281,20 @@ describe("DeployHeader", () => {
     render(<DeployHeader deploy={deploy({ image })} />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.getByText(image)).toBeInTheDocument();
+  });
+
+  // w4/m994: Render titles an image deploy by its tag, or by the digest a
+  // reference pins; the deploy's id stays beside it.
+  it.each([
+    ["registry.example.com/acme/web:1.2.3", "1.2.3"],
+    ["acme/web", "latest"],
+    [`acme/web@sha256:${"a".repeat(64)}`, `sha256:${"a".repeat(64)}`],
+  ])("titles an image deploy %s by %s", (image, title) => {
+    render(<DeployHeader deploy={deploy({ commitMessage: "", image })} />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: title }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("dep-1")).toBeInTheDocument();
   });
 
   it("shows duration through the shared formatter", () => {

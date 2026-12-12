@@ -476,7 +476,7 @@ function NoticeText({
  * the avatar keeps its circle whichever image answers, so the entry keeps
  * its height.
  */
-function CanceledBy({ user, viaApi }: { user: DeployUser; viaApi: boolean }) {
+export function CanceledBy({ user, viaApi }: { user: DeployUser; viaApi: boolean }) {
   const { t } = useTranslations();
   const viewerEmail = useViewerEmail();
   if (isViewerEmail(user.email, viewerEmail)) {

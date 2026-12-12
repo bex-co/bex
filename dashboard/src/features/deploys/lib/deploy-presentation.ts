@@ -1,3 +1,4 @@
+import { parseDockerImageRef } from "@/common/lib/utils/docker-image";
 import { isTerminalDeployStatus } from "./deploy-status";
 
 /**
@@ -83,13 +84,36 @@ export function deployDurationValue(
     : "";
 }
 
-/** A deploy's name: its commit's subject, as Render titles the deploy page,
- *  or the deploy's id when it has none (an image-backed deploy). */
+/**
+ * An image deploy's `imageRef` as Render's header and Deploys row show it
+ * (w4/m994): the reference's tag, or its digest when it pins one. Empty for
+ * no image or a string Docker's grammar refuses.
+ */
+export function imageDeployRef(image: string | null | undefined): string {
+  if (!image) return "";
+  const ref = parseDockerImageRef(image);
+  if (!ref) return "";
+  return ref.tag ?? ref.digest ?? "latest";
+}
+
+/**
+ * The digest's first seven hex digits, Render's `ExternalImageSHA`: the part
+ * of `sha256:<hex>` after the colon. Empty while the digest is not known.
+ */
+export function shortImageDigest(imageSha: string | null | undefined): string {
+  const hex = (imageSha ?? "").split(":")[1];
+  return hex ? hex.slice(0, 7) : "";
+}
+
+/** A deploy's name: its commit's subject, as Render titles the deploy page;
+ *  an image-backed deploy's image tag (w4/m994), as Render's header does; the
+ *  deploy's id when it has neither. */
 export function deployTitle(
   commitMessage: string | null | undefined,
   deployId: string,
+  image?: string | null,
 ): string {
-  return deploySubject(commitMessage) || deployId;
+  return deploySubject(commitMessage) || imageDeployRef(image) || deployId;
 }
 
 /** A commit message's subject: its first line, which titles the deploy page
@@ -127,4 +151,35 @@ function parseTimestamp(iso: string | null): number | null {
   if (!iso) return null;
   const timestamp = Date.parse(iso);
   return Number.isNaN(timestamp) ? null : timestamp;
+}
+
+/**
+ * When the newest succeeded deploy (live, or live once and replaced) among
+ * `deploys` was created, or null when none of them succeeded.
+ */
+export function newestSucceededCreatedAt(
+  deploys: ReadonlyArray<{ status: string; createdAt: string | null }>,
+): string | null {
+  let newest: string | null = null;
+  for (const d of deploys) {
+    if (
+      (d.status === "live" || d.status === "deactivated") &&
+      d.createdAt &&
+      (newest === null || isCreatedBefore(newest, d.createdAt))
+    ) {
+      newest = d.createdAt;
+    }
+  }
+  return newest;
+}
+
+/** Whether `createdAt` is strictly before `other`; false for an unknown time. */
+export function isCreatedBefore(
+  createdAt: string | null,
+  other: string,
+): boolean {
+  if (!createdAt) return false;
+  const a = Date.parse(createdAt);
+  const b = Date.parse(other);
+  return !Number.isNaN(a) && !Number.isNaN(b) && a < b;
 }

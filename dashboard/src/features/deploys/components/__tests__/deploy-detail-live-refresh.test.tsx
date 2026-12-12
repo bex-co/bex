@@ -114,8 +114,11 @@ function expectShown(status: "Live" | "Deactivated") {
     "data-status",
     status.toLowerCase(),
   );
-  // The header badge and the timeline's terminal step.
-  expect(screen.getAllByText(status)).toHaveLength(2);
+  // The header badge and the timeline's terminal step. A replaced deploy
+  // reads Render's "Deploy succeeded", never "Deactivated" (w4/m994).
+  const label = status === "Live" ? "Live" : "Deploy succeeded";
+  expect(screen.getAllByText(label)).toHaveLength(2);
+  expect(screen.queryByText("Deactivated")).toBeNull();
   // The replacement instant: the timeline's Deactivated step.
   const replaced = screen.queryAllByText(formatDateTime(REPLACED_AT)!);
   expect(replaced).toHaveLength(status === "Live" ? 0 : 1);

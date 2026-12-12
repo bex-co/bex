@@ -2,7 +2,7 @@ import type { TranslationEntry } from "@/i18n";
 
 const jaDeploys: Record<string, TranslationEntry> = {
   "deploys.statusCreated": {
-    message: "作成済み",
+    message: "開始済み",
     description: "Deploy status: created",
   },
   "deploys.statusQueued": {
@@ -18,7 +18,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: build_failed",
   },
   "deploys.statusPreDeployInProgress": {
-    message: "プレデプロイ実行中",
+    message: "プレデプロイ",
     description: "Deploy status: pre_deploy_in_progress",
   },
   "deploys.statusPreDeployFailed": {
@@ -42,8 +42,23 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: canceled",
   },
   "deploys.statusDeactivated": {
-    message: "無効化済み",
+    message: "デプロイ成功",
     description: "Deploy status: deactivated",
+  },
+  "deploys.statusDeployFailed": {
+    message: "デプロイ失敗",
+    description:
+      "Deploy status in Render's words (w4/m994): any failed step, shown on the deploy page and Deploys rows; the status filter keeps one label per state",
+  },
+  "deploys.listCanceledWhenStarted": {
+    message: "{deploy} の開始時にキャンセル",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started; {deploy} is a link to that deploy",
+  },
+  "deploys.listCanceledWhenNewerStarted": {
+    message: "新しいデプロイの開始時にキャンセル",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started, which the cancel reason does not name",
   },
   "deploys.statusUnknown": {
     message: "不明",
@@ -400,7 +415,7 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description: "Deploy timeline: canceled terminal state",
   },
   "deploys.timelineDeactivated": {
-    message: "デプロイを無効化",
+    message: "デプロイ成功",
     description: "Deploy timeline: deactivated terminal state",
   },
   "deploys.timelineEventsUnavailable": {

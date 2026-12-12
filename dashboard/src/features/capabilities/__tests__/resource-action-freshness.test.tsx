@@ -186,6 +186,8 @@ describe("resource action projection freshness", () => {
       stallReasonTemplate: null,
       cancelReasonTemplate: null,
       triggerUser: null,
+      canceledBy: null,
+      canceledWithApiKey: false,
       triggerType: "",
       triggerUserAgent: null,
     }));

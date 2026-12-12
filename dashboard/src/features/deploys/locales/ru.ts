@@ -2,7 +2,7 @@ import type { TranslationEntry } from "@/i18n";
 
 const ruDeploys: Record<string, TranslationEntry> = {
   "deploys.statusCreated": {
-    message: "Создан",
+    message: "Запущен",
     description: "Deploy status: created",
   },
   "deploys.statusQueued": {
@@ -18,7 +18,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: build_failed",
   },
   "deploys.statusPreDeployInProgress": {
-    message: "Идёт предварительный деплой",
+    message: "Предварительный деплой",
     description: "Deploy status: pre_deploy_in_progress",
   },
   "deploys.statusPreDeployFailed": {
@@ -42,8 +42,23 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description: "Deploy status: canceled",
   },
   "deploys.statusDeactivated": {
-    message: "Деактивирован",
+    message: "Деплой выполнен",
     description: "Deploy status: deactivated",
+  },
+  "deploys.statusDeployFailed": {
+    message: "Деплой не удался",
+    description:
+      "Deploy status in Render's words (w4/m994): any failed step, shown on the deploy page and Deploys rows; the status filter keeps one label per state",
+  },
+  "deploys.listCanceledWhenStarted": {
+    message: "Отменён при запуске {deploy}",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started; {deploy} is a link to that deploy",
+  },
+  "deploys.listCanceledWhenNewerStarted": {
+    message: "Отменён при запуске более нового деплоя",
+    description:
+      "Deploys row (w4/m994, Render's CancelReasonText): a deploy canceled when a newer one started, which the cancel reason does not name",
   },
   "deploys.statusUnknown": {
     message: "Неизвестно",
@@ -414,7 +429,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description: "Deploy timeline: canceled terminal state",
   },
   "deploys.timelineDeactivated": {
-    message: "Деплой деактивирован",
+    message: "Деплой выполнен",
     description: "Deploy timeline: deactivated terminal state",
   },
   "deploys.timelineEventsUnavailable": {
