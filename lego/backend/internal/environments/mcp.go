@@ -87,6 +87,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvironmentsArgs) (*mcp.CallToolResult, environmentsResult, error) {
+		// Authorize-first head, like the deploy, jobs, audit and env-group
+		// lists: the project is authorized before the limit is judged, so an
+		// unauthorized caller reads the authz refusal, never the limit's 400.
+		project, err := s.authorizeEnvironmentsList(ctx, in.ProjectID)
+		if err != nil {
+			return nil, environmentsResult{}, err
+		}
 		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, environmentsResult{}, err
@@ -94,7 +101,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if !limitSet {
 			limit = core.DefaultPageLimit
 		}
-		es, err := s.List(ctx, in.ProjectID)
+		es, err := s.listFetched(ctx, project)
 		if err != nil {
 			return nil, environmentsResult{}, err
 		}

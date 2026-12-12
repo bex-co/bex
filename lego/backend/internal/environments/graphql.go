@@ -61,10 +61,18 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"projectId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the deploy, jobs, audit and
+				// env-group lists: the project is authorized before the limit
+				// is judged, so an unauthorized caller reads the authz
+				// refusal, never the limit's 400.
+				project, err := s.authorizeEnvironmentsList(p.Context, p.Args["projectId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
-				out, err := s.List(p.Context, p.Args["projectId"].(string))
+				out, err := s.listFetched(p.Context, project)
 				if err != nil {
 					return nil, err
 				}
@@ -80,10 +88,18 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the environments query above:
+				// the workspace is authorized before the limit is judged, so
+				// an unauthorized caller reads the authz refusal, never the
+				// limit's 400.
+				workspaceID, err := s.authorizeWorkspaceEnvironmentsList(p.Context, p.Args["ownerId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
-				out, err := s.ListWorkspace(p.Context, p.Args["ownerId"].(string))
+				out, err := s.listWorkspaceFetched(p.Context, workspaceID)
 				if err != nil {
 					return nil, err
 				}
