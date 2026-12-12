@@ -70,6 +70,7 @@ type UsageStore interface {
 	// deleted App's final hours are metered from (w6/m333).
 	RecordAppEgressIdentity(ctx context.Context, appID string, identity store.EgressIdentity) error
 	UpsertUsageHourly(ctx context.Context, row store.HourlyRow) error
+	UpsertUsageRows(ctx context.Context, rows []store.HourlyRow) error
 	// The disk meter writes each window whole, idle stream closes included,
 	// or not at all (w6/132).
 	UpsertUsageWindow(ctx context.Context, kind, source string, window time.Time, rows []store.HourlyRow) error
@@ -1387,31 +1388,7 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		s.recordSourceHealth(ctx, app.TenantID, store.ResourceKindService, app.ID, rowKind, window, health)
 		return appMeterWindowSourceUnavailable
 	}
-	if kind == store.UsageKindInstanceSeconds {
-		// One-off jobs (w6/m998): Render bills a job "at the per-second rate
-		// for its specified compute plan" while it runs. Its run time is its
-		// service's instance time at the job's plan: on the service's own
-		// plan it adds to this row, on another plan it is a row of its own,
-		// written first so the window's cursor never passes a job's hour
-		// that failed to land.
-		jobs, err := s.queryJobSeconds(ctx, app, window, end)
-		if err != nil {
-			log.Printf("usage: %s one-off jobs of %s: %v", rowKind, app.ID, err)
-			return appMeterWindowStoreFailure
-		}
-		quantity += jobs[tier]
-		delete(jobs, tier)
-		for _, jobTier := range slices.Sorted(maps.Keys(jobs)) {
-			if err := s.Store.UpsertUsageHourly(ctx, store.HourlyRow{
-				WorkspaceID: app.TenantID, ServiceID: app.ID, ResourceKind: store.ResourceKindService,
-				Kind: rowKind, Tier: jobTier, WindowStart: window, Quantity: jobs[jobTier], SourceHealth: health,
-			}); err != nil {
-				log.Printf("usage: upsert %s %s at %s: %v", rowKind, app.ID, jobTier, err)
-				return appMeterWindowStoreFailure
-			}
-		}
-	}
-	if err := s.Store.UpsertUsageHourly(ctx, store.HourlyRow{
+	row := store.HourlyRow{
 		WorkspaceID:  app.TenantID,
 		ServiceID:    app.ID,
 		ResourceKind: store.ResourceKindService,
@@ -1420,7 +1397,26 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 		WindowStart:  window,
 		Quantity:     quantity,
 		SourceHealth: health,
-	}); err != nil {
+	}
+	rows := []store.HourlyRow{row}
+	if kind == store.UsageKindInstanceSeconds {
+		// Render bills each one-off job at its own plan. The cursor and
+		// source health are shared across tiers, so write health once and
+		// commit every tier together, including a zero on the base plan.
+		jobs, err := s.queryJobSeconds(ctx, app, window, end)
+		if err != nil {
+			log.Printf("usage: %s one-off jobs of %s: %v", rowKind, app.ID, err)
+			return appMeterWindowStoreFailure
+		}
+		rows[0].Quantity += jobs[tier]
+		delete(jobs, tier)
+		row.SourceHealth = nil
+		for _, jobTier := range slices.Sorted(maps.Keys(jobs)) {
+			row.Tier, row.Quantity = jobTier, jobs[jobTier]
+			rows = append(rows, row)
+		}
+	}
+	if err := s.Store.UpsertUsageRows(ctx, rows); err != nil {
 		log.Printf("usage: upsert %s %s: %v", rowKind, app.ID, err)
 		return appMeterWindowStoreFailure
 	}

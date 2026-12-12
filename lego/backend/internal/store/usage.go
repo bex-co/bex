@@ -24,6 +24,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -255,15 +256,15 @@ type UsageCompaction struct {
 // (resource_kind, service_id, kind, tier, window_start) key already exists.
 // The ON CONFLICT … DO UPDATE makes the rollup loop idempotent.
 func (s *PGStore) UpsertUsageHourly(ctx context.Context, row HourlyRow) error {
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err = upsertUsageHourly(ctx, tx, row); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return s.UpsertUsageRows(ctx, []HourlyRow{row})
+}
+
+// UpsertUsageRows commits rows sharing a cursor together with their source
+// health. Unlike UpsertUsageWindow it leaves other services' streams open.
+func (s *PGStore) UpsertUsageRows(ctx context.Context, rows []HourlyRow) error {
+	return s.withTx(ctx, func(tx pgx.Tx) error {
+		return upsertUsageRows(ctx, tx, rows)
+	})
 }
 
 // UpsertUsageWindow writes one meter's whole window: every service row with
@@ -284,24 +285,25 @@ func (s *PGStore) UpsertUsageWindow(ctx context.Context, kind, source string, wi
 		}
 		active = append(active, row.ServiceID)
 	}
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	for _, row := range rows {
-		if err = upsertUsageHourly(ctx, tx, row); err != nil {
+	return s.withTx(ctx, func(tx pgx.Tx) error {
+		if err := upsertUsageRows(ctx, tx, rows); err != nil {
 			return err
 		}
-	}
-	if err = closeIdleUsageSourceStreams(ctx, tx, kind, source, active, window); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		return closeIdleUsageSourceStreams(ctx, tx, kind, source, active, window)
+	})
 }
 
 type usageSourceExecer interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func upsertUsageRows(ctx context.Context, exec usageSourceExecer, rows []HourlyRow) error {
+	for _, row := range rows {
+		if err := upsertUsageHourly(ctx, exec, row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upsertUsageHourly is UpsertUsageHourly inside the caller's transaction.

@@ -156,21 +156,36 @@ type idleStreamClose struct {
 // sees every row before any is written, so one failure writes none of them
 // and closes no stream.
 func (m *memUsageStore) UpsertUsageWindow(_ context.Context, kind, source string, window time.Time, rows []store.HourlyRow) error {
-	var active []string
+	return m.upsertUsageRows(rows, &idleStreamClose{kind: kind, source: source, through: window})
+}
+
+func (m *memUsageStore) UpsertUsageHourly(ctx context.Context, row store.HourlyRow) error {
+	return m.UpsertUsageRows(ctx, []store.HourlyRow{row})
+}
+
+func (m *memUsageStore) UpsertUsageRows(_ context.Context, rows []store.HourlyRow) error {
+	return m.upsertUsageRows(rows, nil)
+}
+
+func (m *memUsageStore) upsertUsageRows(rows []store.HourlyRow, idle *idleStreamClose) error {
 	for _, row := range rows {
 		if m.upsert != nil {
 			if err := m.upsert(row); err != nil {
 				return err
 			}
 		}
-		active = append(active, row.ServiceID)
+		if idle != nil {
+			idle.active = append(idle.active, row.ServiceID)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, row := range rows {
 		m.putRowLocked(row)
 	}
-	m.idleClosed = append(m.idleClosed, idleStreamClose{kind, source, active, window})
+	if idle != nil {
+		m.idleClosed = append(m.idleClosed, *idle)
+	}
 	return nil
 }
 
@@ -411,18 +426,6 @@ func (m *memUsageStore) ListApps(_ context.Context) ([]store.App, error) {
 		return nil, m.appsErr
 	}
 	return m.apps, nil
-}
-
-func (m *memUsageStore) UpsertUsageHourly(_ context.Context, row store.HourlyRow) error {
-	if m.upsert != nil {
-		if err := m.upsert(row); err != nil {
-			return err
-		}
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.putRowLocked(row)
-	return nil
 }
 
 func (m *memUsageStore) putRowLocked(row store.HourlyRow) {

@@ -28,6 +28,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -175,8 +176,8 @@ func TestEphemeralShellConnectionBillsAtItsPlansRate(t *testing.T) {
 	if row, ok := instanceRow(st, app, store.UsageKindInstanceSeconds, "standard", window); !ok || row.Quantity != 600 {
 		t.Fatalf("standard row = %+v (present %v), want the 10-minute connection as 600 s at Standard's rate", row, ok)
 	}
-	if row, ok := instanceRow(st, app, store.UsageKindInstanceSeconds, "starter", window); ok && row.Quantity != 0 {
-		t.Fatalf("starter row = %+v, want the shell billed on its own plan only", row)
+	if row, ok := instanceRow(st, app, store.UsageKindInstanceSeconds, "starter", window); !ok || row.Quantity != 0 {
+		t.Fatalf("starter row = %+v (present %v), want a zero on the service plan", row, ok)
 	}
 }
 
@@ -194,5 +195,102 @@ func TestJobCancelInterruptedAtHourClose(t *testing.T) {
 		if row, ok := instanceRow(st, app, store.UsageKindInstanceSeconds, "starter", window); !ok || row.Quantity != 60 {
 			t.Fatalf("finished=%v: usage = %+v, want 60 seconds", finished, row)
 		}
+	}
+}
+
+// No single tier may advance the shared cursor on its own. Use a unique
+// index to reject whichever tier arrives second, independent of write order.
+func TestJobHourRetriesAllTiersPG(t *testing.T) {
+	for _, tc := range []struct {
+		appType, kind, starter, pro string
+		wantStarter                 int64
+	}{
+		{appv1alpha1.TypeWebService, store.UsageKindInstanceSeconds, "plan-srv-006", "plan-srv-010", 120},
+		{appv1alpha1.TypeCronJob, store.UsageKindCronInstanceSeconds, "plan-crn-003", "plan-crn-007", 90},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			st, pool, ctx := newCronMinimumStore(t)
+			tenant, err := st.CreateTenant(ctx, "job-meter", store.PlanPro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			window := pricing.Default.CronBilledFrom().Add(24 * time.Hour)
+			prev := window.Add(-time.Hour)
+			app := store.App{
+				ID: "srv-jobs", TenantID: tenant.ID, Name: "jobs", Tier: "starter",
+				Type: tc.appType, CreatedAt: prev, Egress: &store.EgressIdentity{},
+			}
+			prom := fakeProm(2) // two 15-second samples on web, no scheduled runs on cron
+			defer prom.Close()
+			svc := NewService(&core.Base{Namespace: "default"}, st, prom.URL, prom.Client())
+			for _, service := range []string{app.ID, "srv-other"} {
+				if err := st.UpsertUsageHourly(ctx, store.HourlyRow{
+					WorkspaceID: tenant.ID, ServiceID: service, Kind: tc.kind, Tier: app.Tier, WindowStart: prev,
+					SourceHealth: oneSourceHealth(store.UsageSourceInstance, true, prev),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM jobs WHERE tenant_id = $1`, tenant.ID) })
+			for plan, duration := range map[string]time.Duration{tc.starter: 90 * time.Second, tc.pro: 45 * time.Second} {
+				if _, err := pool.Exec(ctx, `
+					INSERT INTO jobs (id, service_name, tenant_id, start_command, plan_id, status, created_at, started_at, finished_at)
+					VALUES ($1, $2, $3, 'true', $4, 'succeeded', $5, $5, $6)`,
+					ids.New(ids.Job), app.ID, tenant.ID, plan, window, window.Add(duration)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := pool.Exec(ctx, `CREATE UNIQUE INDEX test_one_tier ON usage_hourly(service_id, kind, window_start)`); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _, _ = pool.Exec(ctx, `DROP INDEX IF EXISTS test_one_tier`) })
+			catchUp := func() { svc.catchUpAppMeter(ctx, app, store.UsageKindInstanceSeconds, prev, window) }
+			catchUp()
+			if _, err := pool.Exec(ctx, `DROP INDEX test_one_tier`); err != nil {
+				t.Fatal(err)
+			}
+
+			checkCursor := func(kind string, want time.Time) {
+				t.Helper()
+				got, err := st.LatestUsageWindow(ctx, store.ResourceKindService, app.ID, kind)
+				if err != nil || !got.Equal(want) {
+					t.Errorf("%s cursor = %v, %v, want %v", kind, got, err, want)
+				}
+			}
+			checkHour := func(wantRows int, wantHealth string, wantStarter, wantPro int64) {
+				t.Helper()
+				var rows int
+				var health string
+				var starter, pro int64
+				if err := pool.QueryRow(ctx, `
+					SELECT count(*), COALESCE(sum(quantity) FILTER (WHERE tier = 'starter'), 0),
+					       COALESCE(sum(quantity) FILTER (WHERE tier = 'pro'), 0),
+					       COALESCE((SELECT state FROM usage_source_health
+					                 WHERE service_id = $1 AND kind = $2 AND window_start = $3 AND source = $4), '')
+					FROM usage_hourly WHERE service_id = $1 AND kind = $2 AND window_start = $3`,
+					app.ID, tc.kind, window, store.UsageSourceInstance).Scan(&rows, &starter, &pro, &health); err != nil {
+					t.Fatal(err)
+				}
+				if rows != wantRows || health != wantHealth || starter != wantStarter || pro != wantPro {
+					t.Errorf("got %d rows (%d Starter, %d Pro) and health %q, want %d (%d, %d) and %q",
+						rows, starter, pro, health, wantRows, wantStarter, wantPro, wantHealth)
+				}
+			}
+			checkCursor(tc.kind, prev)
+			checkHour(0, "", 0, 0)
+			svc.catchUpAppMeter(ctx, app, store.UsageKindEgressBytes, window, window)
+			checkCursor(store.UsageKindEgressBytes, window)
+			for range 2 {
+				catchUp()
+				checkCursor(tc.kind, window)
+				checkHour(2, store.UsageSourceHealthy, tc.wantStarter, 45)
+			}
+			checkCursor(store.UsageKindEgressBytes, window)
+			var open bool
+			if err := pool.QueryRow(ctx, `SELECT expected_through IS NULL FROM usage_source_streams
+				WHERE service_id = 'srv-other' AND kind = $1 AND source = $2`, tc.kind, store.UsageSourceInstance).Scan(&open); err != nil || !open {
+				t.Fatalf("other service stream open = %t, %v", open, err)
+			}
+		})
 	}
 }
