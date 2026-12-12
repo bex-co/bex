@@ -20,7 +20,6 @@ import {
   CardHeader,
   CardTitle,
   CardDescription,
-  CardAction,
   CardContent,
 } from "@/common/components/ui/card";
 import {
@@ -91,6 +90,7 @@ import {
   CUSTOM_DOMAINS_DOCS_URL,
   CUSTOM_DOMAINS_SUPPORT_URL,
   DOMAIN_DOCS_CAA_ANCHOR,
+  DOMAIN_DOCS_PAIRING_ANCHOR,
   DOMAIN_DOCS_DNS_ANCHOR,
   DOMAIN_DOCS_PROPAGATION_ANCHOR,
   CustomDomainsUsageBanner,
@@ -247,33 +247,13 @@ export function CustomDomainsSection({
 
   return (
     <Card>
-      {/* A phone stacks the action under the copy; beside it, "Add Custom
-          Domain" left the title and description a third of the card. */}
-      <CardHeader className="max-sm:has-data-[slot=card-action]:grid-cols-1">
+      <CardHeader>
         <div>
           <CardTitle>{t("services.domainsTitle")}</CardTitle>
           <CardDescription className="mt-1.5">
             {t("services.domainsDescription")}
           </CardDescription>
         </div>
-        <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:mt-2 max-sm:justify-self-start">
-          {ownerId && owner.refusal ? (
-            <AddDomainRefused
-              ownerId={ownerId}
-              refusal={owner.refusal}
-              limit={owner.limitReached}
-            />
-          ) : (
-            <AddDomainButton
-              addDomain={addDomain}
-              addError={addError}
-              clearAddError={clearAddError}
-              disabled={busy}
-              limit={owner.limitReached}
-              onAdded={setDnsDetailsName}
-            />
-          )}
-        </CardAction>
       </CardHeader>
       <CardContent className="space-y-6">
         {error ? (
@@ -366,6 +346,26 @@ export function CustomDomainsSection({
             onClose={() => setDnsDetailsName(null)}
           />
         ) : null}
+        {/* Render puts "Add Custom Domain", or what replaces it, under the
+            list and above the usage line (w4/849). */}
+        <div>
+          {ownerId && owner.refusal ? (
+            <AddDomainRefused
+              ownerId={ownerId}
+              refusal={owner.refusal}
+              limit={owner.limitReached}
+            />
+          ) : (
+            <AddDomainButton
+              addDomain={addDomain}
+              addError={addError}
+              clearAddError={clearAddError}
+              disabled={busy}
+              limit={owner.limitReached}
+              onAdded={setDnsDetailsName}
+            />
+          )}
+        </div>
         {ownerId && owner.limitReached ? (
           <CustomDomainsUsageBanner
             ownerId={ownerId}
@@ -1538,7 +1538,7 @@ function RedirectPreview({ from, to }: { from: string; to: string }) {
         {
           redirect: (
             <a
-              href={CUSTOM_DOMAINS_DOCS_URL}
+              href={`${CUSTOM_DOMAINS_DOCS_URL}#${DOMAIN_DOCS_PAIRING_ANCHOR}`}
               target="_blank"
               rel="noreferrer"
               className="underline underline-offset-2"

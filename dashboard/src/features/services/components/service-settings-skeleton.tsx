@@ -1010,7 +1010,7 @@ function DomainsCardSkeleton({
 
   return (
     <Card>
-      <CardHeader className="max-sm:has-data-[slot=card-action]:grid-cols-1">
+      <CardHeader>
         <div>
           <CardTitle className="relative w-fit">
             <ReservedText>{t("services.domainsTitle")}</ReservedText>
@@ -1019,7 +1019,12 @@ function DomainsCardSkeleton({
             <ReservedText>{t("services.domainsDescription")}</ReservedText>
           </CardDescription>
         </div>
-        <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:mt-2 max-sm:justify-self-start">
+      </CardHeader>
+      {/* Render shows a service with no domains its Add button alone
+          (w4/m989), under where the list goes (w4/849), so the frame has no
+          list above it and the subdomain row. */}
+      <CardContent className="space-y-6">
+        <div>
           <ReservedButton
             variant="outline"
             size="sm"
@@ -1027,11 +1032,7 @@ function DomainsCardSkeleton({
           >
             <Plus /> {t("services.domainAdd")}
           </ReservedButton>
-        </CardAction>
-      </CardHeader>
-      {/* Render shows a service with no domains its Add button alone
-          (w4/m989), so the frame has no list above the subdomain row. */}
-      <CardContent className="space-y-6">
+        </div>
         <Separator />
         <div className="space-y-3">
           <div>

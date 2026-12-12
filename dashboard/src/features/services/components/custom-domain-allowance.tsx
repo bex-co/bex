@@ -39,6 +39,8 @@ export const CUSTOM_DOMAINS_SUPPORT_URL = "mailto:hello@bex.co";
 
 /** The sections of the docs page Render's DNS details link, by its anchors. */
 export const DOMAIN_DOCS_DNS_ANCHOR = "2-configure-dns-with-your-provider";
+export const DOMAIN_DOCS_PAIRING_ANCHOR =
+  "1-add-your-domain-in-the-render-dashboard";
 export const DOMAIN_DOCS_CAA_ANCHOR = "caa-records";
 export const DOMAIN_DOCS_PROPAGATION_ANCHOR = "speeding-up-domain-verification";
 

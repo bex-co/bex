@@ -25,6 +25,7 @@ import type { WorkspaceView } from "@/features/workspaces/types";
 import {
   CUSTOM_DOMAINS_DOCS_URL,
   CUSTOM_DOMAINS_SUPPORT_URL,
+  DOMAIN_DOCS_PAIRING_ANCHOR,
 } from "@/features/services/components/custom-domain-allowance";
 
 // Drive the section by mocking the feature hooks — the same pattern as the
@@ -219,6 +220,21 @@ describe("CustomDomainsSection", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.queryByText("No custom domains")).toBeNull();
+  });
+
+  // w4/849: Render's Add button sits under the list, above the usage line,
+  // and the header holds only the title and description.
+  it("puts the Add button after the title when there are no domains", () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    render(<CustomDomainsSection serviceId="web" />);
+    const add = screen.getByRole("button", { name: "Add Custom Domain" });
+    const title = screen.getByText("Custom Domains");
+    expect(
+      Boolean(
+        title.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(add.closest("[data-slot=card-action]")).toBeNull();
   });
 
   it("lists domains with an external link and both statuses", () => {
@@ -810,7 +826,13 @@ describe("CustomDomainsSection", () => {
     );
     expect(
       within(preview).getByRole("link", { name: "redirect" }),
-    ).toHaveAttribute("href", CUSTOM_DOMAINS_DOCS_URL);
+    ).toHaveAttribute(
+      "href",
+      `${CUSTOM_DOMAINS_DOCS_URL}#${DOMAIN_DOCS_PAIRING_ANCHOR}`,
+    );
+    expect(DOMAIN_DOCS_PAIRING_ANCHOR).toBe(
+      "1-add-your-domain-in-the-render-dashboard",
+    );
 
     await user.clear(field);
     await user.type(field, "example.com");
@@ -2327,6 +2349,22 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
     renderInWorkspace();
     expect(screen.queryByText(/You have used/)).not.toBeInTheDocument();
+  });
+
+  // w4/849: Render puts Add under the list and above the usage line.
+  it("puts the Add button after the list and before the usage line", () => {
+    owner({ limitReached: priced });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    renderInWorkspace();
+    const follows = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const list = screen.getByRole("table");
+    const add = screen.getByRole("button", { name: /^Add Custom Domain/ });
+    const usage = sentence(
+      "You have used 2 / 2 custom domains included with your workspace plan, plus 1 more at $0.175 per month each.",
+    );
+    expect(follows(list, add)).toBe(true);
+    expect(follows(add, usage)).toBe(true);
   });
 
   it("states the extra domains and their price while the meter is live", () => {
