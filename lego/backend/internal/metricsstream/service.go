@@ -118,6 +118,22 @@ func CheckURL(ctx context.Context, raw string, resolve logstreams.Resolver) (str
 	return logstreams.CheckEndpoint(ctx, raw, resolve)
 }
 
+// authorizePutCreate is createOtelIntegration's head for the adapter's
+// surface-required provider: it authorizes before the adapter judges it, so
+// an unauthorized caller reads the authz refusal, never a 400 naming which
+// field was wrong — the authorize-before-validate contract REST's PUT
+// already keeps (Put authorizes before validating). The deferred audit keeps
+// an allowed head silent (Put records the one row once the setting lands)
+// while a denial is written at once under the same verb Put records, so
+// every path audits as metricsstream.Put. The checks run in Put's own order.
+func (s *Service) authorizePutCreate(ctx context.Context, ownerID string) (context.Context, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if _, err := s.AuthorizeWorkspaceAs(core.WithDeferredAllowedWriteAudit(ctx), AuditVerbPut, core.RelCanManage, ownerID); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
 // Get returns the workspace's stream, or not found when none is set.
 func (s *Service) Get(ctx context.Context, ownerID string) (View, error) {
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbGet, core.RelCanView, ownerID)
