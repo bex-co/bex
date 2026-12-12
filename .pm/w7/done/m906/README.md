@@ -1,6 +1,6 @@
 # w7 · m906 — Logical replication slot metrics: active, lag and retained WAL, as on Render
 
-**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-replication-slot-active`, `-lag` and `-retained-wal` answer as Render's public API documents them, with GraphQL and MCP serving the same series, so a client that falls behind shows before bex's WAL cap invalidates its slot. **Status:** blocked
+**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-replication-slot-active`, `-lag` and `-retained-wal` answer as Render's public API documents them, with GraphQL and MCP serving the same series, so a client that falls behind shows before bex's WAL cap invalidates its slot. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | Contract and sources for the three slot metrics — **DONE** | 45m | w7/m905/t001 |
 | [t002](done/t002.md) | Operator: a custom exporter query for slot lag on every tenant Postgres — **DONE** | 75m | t001 |
 | [t003](done/t003.md) | Scrape, sources, and REST, GraphQL and MCP for the slot metrics — **DONE** | 75m | t002 |
-| t004 | Live check: a stopped client, a growing lag, an invalidated slot | 60m | t003 |
-| t005 | Render parity | 30m | t004 |
-| t006 | Simplify | 20m | t005 |
-| t007 | Test coverage | 45m | t005 |
-| t008 | Closeout | 15m | t007 |
+| [t004](done/t004.md) | Live check: a stopped client, a growing lag, an invalidated slot — **DONE** | 60m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 15m | t007 |
 
 ## Definition of done
 
@@ -40,7 +40,7 @@ Production pin `f1bb378f3af3` served the three slot gauges for disposable `bex-c
 
 The managed database refused a temporary cap change through `ALTER SYSTEM`. The invalidation check used the configured cap and advanced the disposable instance's WAL by 2,170,670,864 bytes. SQL reported `wal_status=lost`. Windows covering earlier samples still returned their retained-WAL history. A window after invalidation returned no retained-WAL series. The lag and retained-WAL queries agreed across REST, GraphQL and MCP on ten points for each series before invalidation. The fixture was deleted at 2026-12-10T18:51:18Z.
 
-At 2026-12-10T18:11:32+00:00, the production scrape had zero series for all three slot gauges and 135,942 head series across all jobs. At 2026-12-10T18:41:13+00:00, each slot gauge had one series, and the aggregate head count was 150,114. The dev-7 check remains open because both workers report `Unknown`.
+At 2026-12-10T18:11:32+00:00, the production scrape had zero series for all three slot gauges and 135,942 head series across all jobs. At 2026-12-10T18:41:13+00:00, each slot gauge had one series, and the aggregate head count was 150,114. The dev-7 check was parked while both workers reported `Unknown`.
 
 ## Source + Goal linkage
 
@@ -55,3 +55,22 @@ At 2026-12-10T18:11:32+00:00, the production scrape had zero series for all thre
 - **Why now:** logical replication shipped (`w34-routine/m541`–`m543`) with a WAL cap that invalidates slots silently; Render published these metrics on 2026-12-10; t002's custom-query mechanism is also what `w7/m907` and `w7/m908` need.
 - **Decision state:** the multi-ID refusal shape is the proposal's recommendation, unverified against Render (as in `w7/m905`).
 - **Render parity task:** included (`t005`): new REST, GraphQL and MCP surface.
+
+## 2026-12-11 — resumed after w7/m1026
+
+All three local Machines are Ready. The dev-7 verification inventory passed. Resume t004 with a disposable database.
+
+The dev-7 check used the current reconciler's monitoring ConfigMap and Cluster projection. The shared local controller reverted the new query reference on the disposable Pro database w7-slot-probe, so we applied the captured monitoring field to w7-slot-live, an isolated CloudNativePG copy of its Pro spec. This tests hot reload and the real exporter independently of the older shared controller. Neither primary nor the three dev-7-auth databases changed pod start time.
+
+On 2026-12-12 UTC the writable PostgreSQL 17 primary exported the following for pgoutput slot w7slot. The client read publication w7pub. Its 2 GiB cap reflects the Pro plan's 10 GiB minimum disk.
+
+| UTC | Client | Active | Lag bytes | Retained WAL bytes |
+| --- | --- | ---: | ---: | ---: |
+| 07:46:07 | Streaming | 1 | 0 | 56 |
+| 07:47:18 | Stopped, 8000 inserts | 0 | 8737936 | 8737992 |
+| 07:47:51 | Resumed | 1 | 6280 | 122528 |
+| 07:48:17 | Stopped, 132 WAL switches and checkpoint, lost | 0 | 2204017448 | -1 (omitted by PromQL) |
+
+Both disposable clusters, pods, monitoring ConfigMap and PVCs were gone by 07:48:33 UTC. The backend Postgres gauge tests and the operator Database monitoring envtest passed. The production observations above cover the API series and deployed operator.
+
+Reviewed the December 10 Render operation and dashboard evidence in docs/render-artifacts/metrics-page.md against the shared gauge source, REST, GraphQL and MCP. Active is unitless and REST/MCP only. Lag and retained WAL use bytes across all three. Slot labels, empty responses, and the invalidation gap agree. The repeated-ID refusal follows the one-ID description. Render's live response for that input remains unverified. No additional drift found. Dashboard charts are tracked by w7/m908.
