@@ -2173,82 +2173,227 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Custom-domains status badge: DNS or TLS verification is complete",
   },
-  "services.domainCertActive": {
-    message: "已生效",
+  "services.domainWaitingForDns": {
+    message: "等待 DNS",
     description:
-      "Custom-domains status badge: certificate issued and serving traffic",
+      "Custom-domains Verified Status badge while the traffic DNS record does not point at the service yet (Render's word, w4/m968)",
   },
-  "services.domainVerificationBlockedLabel": {
-    message: "DNS 冲突：",
+  "services.domainVerificationError": {
+    message: "验证错误",
     description:
-      "Label before the server-observed reason a custom domain's DNS verification is blocked by conflicting AAAA or extra A records",
+      "Custom-domains Verified Status badge once a check found a conflicting record or left the domain unverified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedLabel": {
-    message: "证书签发受阻：",
+  "services.domainWaitingForVerification": {
+    message: "等待验证",
     description:
-      "Label before cert-manager's verbatim reason a custom domain's TLS certificate has not been issued",
+      "Custom-domains Certificate Status badge while the domain's DNS is not verified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedHint": {
+  "services.domainCertPending": {
+    message: "证书待签发",
+    description:
+      "Custom-domains Certificate Status badge while the TLS certificate is being issued (Render's word, w4/m968)",
+  },
+  "services.domainCertIssued": {
+    message: "证书已签发",
+    description:
+      "Custom-domains Certificate Status badge once the TLS certificate is issued (Render's word, w4/m968)",
+  },
+  "services.domainCertError": {
+    message: "证书错误",
+    description:
+      "Custom-domains Certificate Status badge when TLS issuance failed (Render's word, w4/m968)",
+  },
+  "services.domainVerify": {
+    message: "验证",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button, on an unverified domain (Render's word, w4/m968)",
+  },
+  "services.domainRetryVerification": {
+    message: "重试验证",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button once verification or the certificate failed (Render's words, w4/m968)",
+  },
+  "services.domainVerifying": {
+    message: "正在验证...",
+    description:
+      "Tooltip of a custom domain's Verify control while its check runs (Render's word, w4/m968)",
+  },
+  "services.domainVerifyAria": {
+    message: "{action} ({domain})",
+    description:
+      "Accessible name of a custom domain's Verify control: its tooltip (Verify, Retry Verification or Verifying...) and the domain it checks (w4/m968)",
+  },
+  "services.domainViewDnsDetails": {
+    message: "查看 DNS 详情",
+    description:
+      "Custom-domain row menu item that opens the domain's DNS details (Render's words, w4/m968)",
+  },
+  "services.domainRemove": {
+    message: "移除域名",
+    description:
+      "Custom-domain row menu item that removes the domain; absent on the redirecting half of a www/apex pair (Render's words, w4/m968)",
+  },
+  "services.domainDnsRecordsTitle": {
+    message: "自定义域名 DNS 记录",
+    description:
+      "Title of a verified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyTitle": {
+    message: "添加自定义域名",
+    description:
+      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyDescription": {
+    message: "为你的服务验证新域名。",
+    description:
+      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainClose": {
+    message: "关闭",
+    description:
+      "Button closing a custom domain's DNS details dialog (w4/m968)",
+  },
+  "services.domainNotVerifiedNotice": {
+    message: "无法验证 {name}",
+    description:
+      "DNS details notice once a check left the domain unverified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCheckRecords": {
     message:
-      "该 DNS 记录必须为仅 DNS 解析（不能开启代理），并指向此服务的 bex 主机名，否则证书校验无法访问到它。",
+      "请检查你的 DNS 记录是否正确，并按照 {aaaa} 和 {caa} 的特别说明操作。",
     description:
-      "Fix-it guidance shown with a blocked-certificate reason: proxied records (e.g. Cloudflare's orange cloud) break the ACME HTTP-01 challenge",
+      "DNS details troubleshooting line; aaaa and caa are links to the custom-domains docs (Render's words, w4/m968)",
   },
-  "services.domainPending": {
-    message: "待处理",
+  "services.domainAaaaRecords": {
+    message: "AAAA 记录",
     description:
-      "Custom-domains status badge: DNS or certificate is not complete",
+      "Link text inside services.domainCheckRecords to the docs on AAAA records (w4/m968)",
+  },
+  "services.domainCaaRecords": {
+    message: "CAA 记录",
+    description:
+      "Link text inside services.domainCheckRecords to the docs on CAA records (w4/m968)",
+  },
+  "services.domainPropagationSupport": {
+    message:
+      "DNS 更改可能需要 24 小时或更长时间才能生效。如果问题仍然存在，请联系支持团队。",
+    description:
+      "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainPropagation": {
+    message: "DNS 更改可能需要 24 小时或更长时间才能生效。",
+    description:
+      "DNS details notice, in bold, while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainReturnAnyTime": {
+    message: "你可以随时返回此页面完成验证。",
+    description:
+      "DNS details notice while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainVerifiedNotice": {
+    message: "已验证 {name}",
+    description:
+      "DNS details notice once the domain is verified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertFailedNotice": {
+    message: "无法为 {name} 签发证书",
+    description:
+      "DNS details notice when TLS issuance failed; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuingNotice": {
+    message: "正在为 {name} 签发证书",
+    description:
+      "DNS details notice while the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuedNotice": {
+    message: "已为 {name} 签发证书",
+    description:
+      "DNS details notice once the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainReadDocs": {
+    message: "阅读文档",
+    description:
+      "Button in a DNS details notice that opens the custom-domains docs (Render's words, w4/m968)",
+  },
+  "services.domainRemoveTitle": {
+    message: "移除自定义域名",
+    description:
+      "Title and confirm button of the typed custom-domain removal (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingSupport": {
+    message: "如果此域名的验证等待时间异常长，请在移除前联系支持团队。",
+    description:
+      "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingDelay": {
+    message:
+      "验证你的 DNS 记录可能需要 24 小时或更长时间。移除后再重新添加域名可能会延迟这一过程。",
+    description:
+      "Removal dialog, an unverified domain: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingSupport": {
+    message: "如果此域名的 TLS 证书等待时间异常长，请在移除前联系支持团队。",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingDelay": {
+    message:
+      "签发证书可能需要一小时或更长时间。移除后再重新添加域名可能会延迟这一过程。",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveConfirmNamed": {
+    message: "确定要移除域名 {name} 吗？",
+    description:
+      "Removal dialog, a domain not yet serving: last line; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainRemoveStopsServing": {
+    message: "bex 将停止处理 {name} 的所有请求。",
+    description:
+      "Removal dialog, a domain with an issued certificate: first line; name is the domain, in bold (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveConfirm": {
+    message: "确定要移除此域名吗？",
+    description:
+      "Removal dialog, a domain with an issued certificate: last line (Render's words, w4/m968)",
+  },
+  "services.domainRemovePartner": {
+    message: "重定向到此域名的 {sibling} 也会一并移除。",
+    description:
+      "Removal dialog, a domain whose auto-added www/apex partner redirects to it: bex-api removes the partner too; sibling is the partner, in bold (w4/m968)",
+  },
+  "services.domainRemoveDnsAdvice": {
+    message: "出于安全考虑，建议你同时删除此域名指向 bex 的所有 DNS 记录。",
+    description:
+      "Removal dialog: the advice to remove the domain's DNS records (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveSudoPrompt": {
+    message: "在下方输入 {phrase} 以确认。",
+    description:
+      "Removal dialog: the instruction naming the exact sudo remove <name> phrase (rendered bold by SudoCommandField, w4/m968)",
+  },
+  "services.domainCertRefreshRequested": {
+    message: "已请求刷新 {name} 的证书",
+    description:
+      "Toast when Verify on a verified domain asked for its certificate again (Render's words, w4/m968)",
+  },
+  "services.domainCertRefreshError": {
+    message: "无法刷新 {name} 的证书。要重试吗？",
+    description:
+      "Toast when Verify on a verified domain failed (Render's words, w4/m968)",
+  },
+  "services.domainsLoadError": {
+    message: "抱歉，无法加载此服务的自定义域名。请刷新页面重试。",
+    description:
+      "Custom-domains section when the list cannot be read (Render's words, w4/m968)",
   },
   "services.domainActionsMenu": {
     message: "{domain} 的操作",
     description: "Accessible label for the per-domain actions trigger",
   },
-  "services.domainDelete": {
-    message: "删除",
-    description: "Custom-domains row action: remove the domain",
-  },
   "services.domainCancel": {
     message: "取消",
     description: "Custom-domains dialog cancel button",
-  },
-  "services.domainDeleteConfirmTitle": {
-    message: "删除 {name}？",
-    description: "Custom-domain delete-confirmation dialog title",
-  },
-  "services.domainDeleteConfirmBody": {
-    message:
-      "服务将停止为此域名提供服务。其 Ingress 规则会被移除，TLS 证书将被留待过期。此操作无法撤销。",
-    description: "Custom-domain delete-confirmation dialog body",
-  },
-  "services.domainDeletePairConfirmBody": {
-    message:
-      "这会同时移除 {name} 及平台自动添加的重定向域名 {sibling}。两个域名的 Ingress 规则都会被移除，TLS 证书将留待过期。此操作无法撤销。",
-    description:
-      "Custom-domain delete confirmation when deleting a canonical host also removes its generated redirecting sibling",
-  },
-  "services.domainDeleteGeneratedConfirmBody": {
-    message:
-      "这只会移除 {name}。{canonical} 会保留为规范域名且不会重定向。被移除域名的 Ingress 规则会被移除，TLS 证书将留待过期。此操作无法撤销。",
-    description:
-      "Custom-domain delete confirmation when deleting only the generated redirecting sibling",
-  },
-  "services.domainDeletePendingConfirmBody": {
-    message:
-      "这会删除 {name} 的待验证声明。该域名从未通过验证，因此从未在其上提供服务，也未签发证书。",
-    description:
-      "Custom-domain delete confirmation for a domain still unverified: it was never routed (w4/142)",
-  },
-  "services.domainDeletePendingPairConfirmBody": {
-    message:
-      "这会删除 {name} 和 {sibling} 的待验证声明。两者均未通过验证，因此从未在其上提供服务，也未签发证书。",
-    description:
-      "Custom-domain delete confirmation for a still-pending domain and its auto-paired sibling (w4/142)",
-  },
-  "services.domainDeletePendingGeneratedConfirmBody": {
-    message:
-      "这只会删除 {name} 的待验证声明。{canonical} 仍是规范域名。{name} 从未通过验证，因此没有在它上面提供过服务，也没有签发证书。",
-    description:
-      "Custom-domain delete confirmation for a still-pending generated sibling: only it is removed, its canonical claim stays (w4/539)",
   },
   "services.domainAdd": {
     message: "添加自定义域名",
@@ -2440,15 +2585,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Toast description after a custom-domain add (async convergence)",
   },
-  "services.domainDnsToggle": {
-    message: "显示 {domain} 的 DNS 配置",
-    description:
-      "aria-label for the per-domain DNS-instructions disclosure toggle",
-  },
-  "services.domainDnsTitle": {
-    message: "DNS 配置",
-    description: "Heading of the per-domain DNS-instructions panel",
-  },
   "services.domainDnsSubdomainGuidance": {
     message:
       "请在 {zone} 区域于你的 DNS 服务商处创建此记录。主机名相对于该区域。记录生效后，验证与 TLS 证书会自动完成。",
@@ -2506,15 +2642,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "DNS 目标尚不可用——服务运行后请重新检查。",
     description: "Shown when the backend couldn't derive the DNS record target",
   },
-  "services.domainRecheck": {
-    message: "重新检查",
-    description: "Button that re-checks a domain's DNS/certificate status",
-  },
-  "services.domainRecheckAria": {
-    message: "重新检查 {domain}",
-    description:
-      "Accessible name of a custom domain's DNS-panel Re-check button, naming the domain (w4/540)",
-  },
   "services.domainCopied": {
     message: "已复制到剪贴板",
     description: "Toast when a DNS record value is copied",
@@ -2552,20 +2679,13 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.domainVerifySuccess": {
     message: "{name} 已验证",
-    description: "Toast when a re-check finds the domain verified",
-  },
-  "services.domainVerifyCertRetrying": {
-    message: "{name} 的 DNS 已验证——正在重试签发 TLS 证书。",
     description:
-      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
-  },
-  "services.domainVerifyPending": {
-    message: "{name} 尚未验证——DNS 可能仍在生效中。",
-    description: "Toast when a re-check finds the domain still pending",
+      "Toast when Verify verified the domain (Render's words, w4/m968)",
   },
   "services.domainVerifyError": {
-    message: "无法重新检查 {name}。",
-    description: "Toast when the re-check request fails",
+    message: "无法验证 {name}。要重试吗？",
+    description:
+      "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
   },
   "services.domainsEmptyTitle": {
     message: "暂无自定义域名",
@@ -2574,14 +2694,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.domainsEmptyBody": {
     message: "添加一个你拥有的域名，即可通过它访问此服务。",
     description: "Custom-domains empty-state body",
-  },
-  "services.domainsErrorTitle": {
-    message: "无法加载自定义域名",
-    description: "Custom-domains generic error title",
-  },
-  "services.domainsErrorBody": {
-    message: "对 bex-api 的请求失败。请检查网络连接后重试。",
-    description: "Custom-domains generic error body",
   },
   "services.platformSubdomainTitle": {
     message: "平台子域名",

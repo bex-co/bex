@@ -15,6 +15,7 @@ import {
   isPaymentRequiredError,
   mutationErrorMessage,
   refusalReason,
+  relayableReason,
 } from "@/common/lib/graphql-error";
 import {
   RESOURCE_POLL_INTERVAL_MS,
@@ -56,7 +57,6 @@ function mapDomain(
     dnsVerified: d.verificationStatus === "verified",
     verificationReason: d.verificationReason ?? null,
     certificateVerified: d.certificateStatus === "verified",
-    active: d.serverStatus === "active",
     redirectForName: d.redirectForName,
     certificateReason: d.certificateReason ?? null,
     dnsRecord: mapDNSRecord(d.dnsRecord),
@@ -214,8 +214,11 @@ export interface UseCustomDomainMutationsResult {
   clearAddError: () => void;
   /** Remove a custom domain; resolves true on success. */
   deleteDomain: (name: string, sibling?: string) => Promise<boolean>;
-  /** Re-check a domain's DNS/cert state now; resolves to the fresh domain, or null on error. */
-  verifyDomain: (name: string) => Promise<CustomDomainView | null>;
+  /** Check a domain's DNS now, or ask again for the certificate of one
+   *  already verified; resolves to the fresh domain, or null on error. */
+  verifyDomain: (
+    domain: Pick<CustomDomainView, "name" | "dnsVerified">,
+  ) => Promise<CustomDomainView | null>;
   /** A write is in flight (disable the form/actions while true). */
   busy: boolean;
 }
@@ -327,8 +330,16 @@ export function useCustomDomainMutations(
     [serviceId, deleteCustomDomain, refetch, t],
   );
 
+  // Render's toasts (w4/m968): "Verified <name>" when the check verified
+  // the domain, "Certificate refresh requested for <name>" when it was
+  // verified already (a certificate retry, w22/m832), and none when it is
+  // still unverified: the caller opens the DNS details instead. A failed
+  // call says which of the two it could not do, with bex-api's reason.
   const verifyDomain = useCallback(
-    async (name: string) => {
+    async ({
+      name,
+      dnsVerified,
+    }: Pick<CustomDomainView, "name" | "dnsVerified">) => {
       setBusy(true);
       try {
         const res = await verifyCustomDomain({
@@ -336,20 +347,22 @@ export function useCustomDomainMutations(
         });
         await refetch();
         const view = mapRaw(res.data?.verifyCustomDomain ?? null);
-        if (view?.dnsVerified && view.certificateVerified) {
-          toast.success(t("services.domainVerifySuccess", { name }));
+        if (dnsVerified) {
+          toast.success(t("services.domainCertRefreshRequested", { name }));
         } else if (view?.dnsVerified) {
-          toast.info(t("services.domainVerifyCertRetrying", { name }));
-        } else {
-          toast.info(t("services.domainVerifyPending", { name }));
+          toast.success(t("services.domainVerifySuccess", { name }));
         }
         return view;
       } catch (error) {
-        toast.error(
-          mutationErrorMessage(
-            error,
-            t("services.domainVerifyError", { name }),
+        const reason = relayableReason(error);
+        toast.warning(
+          t(
+            dnsVerified
+              ? "services.domainCertRefreshError"
+              : "services.domainVerifyError",
+            { name },
           ),
+          reason ? { description: reason } : undefined,
         );
         return null;
       } finally {

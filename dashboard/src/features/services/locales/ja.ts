@@ -2227,82 +2227,232 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Custom-domains status badge: DNS or TLS verification is complete",
   },
-  "services.domainCertActive": {
-    message: "有効",
+  "services.domainWaitingForDns": {
+    message: "DNS を待機中",
     description:
-      "Custom-domains status badge: certificate issued and serving traffic",
+      "Custom-domains Verified Status badge while the traffic DNS record does not point at the service yet (Render's word, w4/m968)",
   },
-  "services.domainVerificationBlockedLabel": {
-    message: "DNS の競合:",
+  "services.domainVerificationError": {
+    message: "検証エラー",
     description:
-      "Label before the server-observed reason a custom domain's DNS verification is blocked by conflicting AAAA or extra A records",
+      "Custom-domains Verified Status badge once a check found a conflicting record or left the domain unverified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedLabel": {
-    message: "証明書がブロックされています:",
+  "services.domainWaitingForVerification": {
+    message: "検証を待機中",
     description:
-      "Label before cert-manager's verbatim reason a custom domain's TLS certificate has not been issued",
+      "Custom-domains Certificate Status badge while the domain's DNS is not verified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedHint": {
+  "services.domainCertPending": {
+    message: "証明書を発行中",
+    description:
+      "Custom-domains Certificate Status badge while the TLS certificate is being issued (Render's word, w4/m968)",
+  },
+  "services.domainCertIssued": {
+    message: "証明書発行済み",
+    description:
+      "Custom-domains Certificate Status badge once the TLS certificate is issued (Render's word, w4/m968)",
+  },
+  "services.domainCertError": {
+    message: "証明書エラー",
+    description:
+      "Custom-domains Certificate Status badge when TLS issuance failed (Render's word, w4/m968)",
+  },
+  "services.domainVerify": {
+    message: "検証",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button, on an unverified domain (Render's word, w4/m968)",
+  },
+  "services.domainRetryVerification": {
+    message: "検証を再試行",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button once verification or the certificate failed (Render's words, w4/m968)",
+  },
+  "services.domainVerifying": {
+    message: "検証中...",
+    description:
+      "Tooltip of a custom domain's Verify control while its check runs (Render's word, w4/m968)",
+  },
+  "services.domainVerifyAria": {
+    message: "{action} ({domain})",
+    description:
+      "Accessible name of a custom domain's Verify control: its tooltip (Verify, Retry Verification or Verifying...) and the domain it checks (w4/m968)",
+  },
+  "services.domainViewDnsDetails": {
+    message: "DNS の詳細を表示",
+    description:
+      "Custom-domain row menu item that opens the domain's DNS details (Render's words, w4/m968)",
+  },
+  "services.domainRemove": {
+    message: "ドメインを削除",
+    description:
+      "Custom-domain row menu item that removes the domain; absent on the redirecting half of a www/apex pair (Render's words, w4/m968)",
+  },
+  "services.domainDnsRecordsTitle": {
+    message: "カスタムドメインの DNS レコード",
+    description:
+      "Title of a verified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyTitle": {
+    message: "カスタムドメインを追加",
+    description:
+      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyDescription": {
+    message: "サービスの新しいドメインを検証します。",
+    description:
+      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainClose": {
+    message: "閉じる",
+    description:
+      "Button closing a custom domain's DNS details dialog (w4/m968)",
+  },
+  "services.domainNotVerifiedNotice": {
+    message: "{name} を検証できませんでした",
+    description:
+      "DNS details notice once a check left the domain unverified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCheckRecords": {
     message:
-      "DNS レコードは DNS のみ（プロキシなし）にして、サービスの bex ホスト名を指す必要があります。そうしないと、証明書の確認が到達できません。",
+      "DNS レコードが正しいことを確認し、{aaaa}と{caa}に関する特別な手順に従ってください。",
     description:
-      "Fix-it guidance shown with a blocked-certificate reason: proxied records (e.g. Cloudflare's orange cloud) break the ACME HTTP-01 challenge",
+      "DNS details troubleshooting line; aaaa and caa are links to the custom-domains docs (Render's words, w4/m968)",
   },
-  "services.domainPending": {
-    message: "保留中",
+  "services.domainAaaaRecords": {
+    message: "AAAA レコード",
     description:
-      "Custom-domains status badge: DNS or certificate is not complete",
+      "Link text inside services.domainCheckRecords to the docs on AAAA records (w4/m968)",
+  },
+  "services.domainCaaRecords": {
+    message: "CAA レコード",
+    description:
+      "Link text inside services.domainCheckRecords to the docs on CAA records (w4/m968)",
+  },
+  "services.domainPropagationSupport": {
+    message:
+      "DNS の変更が反映されるまで 24 時間以上かかることがあります。問題が解決しない場合はサポートにお問い合わせください。",
+    description:
+      "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainPropagation": {
+    message: "DNS の変更が反映されるまで 24 時間以上かかることがあります。",
+    description:
+      "DNS details notice, in bold, while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainReturnAnyTime": {
+    message: "検証を完了するために、いつでもこのページに戻ることができます。",
+    description:
+      "DNS details notice while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainVerifiedNotice": {
+    message: "{name} を検証しました",
+    description:
+      "DNS details notice once the domain is verified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertFailedNotice": {
+    message: "{name} の証明書を発行できませんでした",
+    description:
+      "DNS details notice when TLS issuance failed; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuingNotice": {
+    message: "{name} の証明書を発行しています",
+    description:
+      "DNS details notice while the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuedNotice": {
+    message: "{name} の証明書を発行しました",
+    description:
+      "DNS details notice once the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainReadDocs": {
+    message: "ドキュメントを読む",
+    description:
+      "Button in a DNS details notice that opens the custom-domains docs (Render's words, w4/m968)",
+  },
+  "services.domainRemoveTitle": {
+    message: "カスタムドメインを削除",
+    description:
+      "Title and confirm button of the typed custom-domain removal (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingSupport": {
+    message:
+      "検証に想定以上の時間がかかっている場合は、このドメインを削除する前にサポートにお問い合わせください。",
+    description:
+      "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingDelay": {
+    message:
+      "DNS レコードの検証には 24 時間以上かかることがあります。ドメインを削除して再度追加すると、この処理が遅れる可能性があります。",
+    description:
+      "Removal dialog, an unverified domain: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingSupport": {
+    message:
+      "TLS 証明書の発行に想定以上の時間がかかっている場合は、このドメインを削除する前にサポートにお問い合わせください。",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingDelay": {
+    message:
+      "証明書の発行には 1 時間以上かかることがあります。ドメインを削除して再度追加すると、この処理が遅れる可能性があります。",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveConfirmNamed": {
+    message: "ドメイン {name} を削除してもよろしいですか？",
+    description:
+      "Removal dialog, a domain not yet serving: last line; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainRemoveStopsServing": {
+    message: "bex は {name} へのすべてのリクエストの処理を停止します。",
+    description:
+      "Removal dialog, a domain with an issued certificate: first line; name is the domain, in bold (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveConfirm": {
+    message: "このドメインを削除してもよろしいですか？",
+    description:
+      "Removal dialog, a domain with an issued certificate: last line (Render's words, w4/m968)",
+  },
+  "services.domainRemovePartner": {
+    message:
+      "このドメインにリダイレクトしている {sibling} も一緒に削除されます。",
+    description:
+      "Removal dialog, a domain whose auto-added www/apex partner redirects to it: bex-api removes the partner too; sibling is the partner, in bold (w4/m968)",
+  },
+  "services.domainRemoveDnsAdvice": {
+    message:
+      "セキュリティ上の理由から、このドメインの bex を指している DNS レコードもすべて削除することをおすすめします。",
+    description:
+      "Removal dialog: the advice to remove the domain's DNS records (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveSudoPrompt": {
+    message: "確認のため、下に {phrase} と入力してください。",
+    description:
+      "Removal dialog: the instruction naming the exact sudo remove <name> phrase (rendered bold by SudoCommandField, w4/m968)",
+  },
+  "services.domainCertRefreshRequested": {
+    message: "{name} の証明書の更新をリクエストしました",
+    description:
+      "Toast when Verify on a verified domain asked for its certificate again (Render's words, w4/m968)",
+  },
+  "services.domainCertRefreshError": {
+    message: "{name} の証明書を更新できませんでした。もう一度お試しください。",
+    description:
+      "Toast when Verify on a verified domain failed (Render's words, w4/m968)",
+  },
+  "services.domainsLoadError": {
+    message:
+      "申し訳ありません。このサービスのカスタムドメインを読み込めませんでした。ページを再読み込みしてもう一度お試しください。",
+    description:
+      "Custom-domains section when the list cannot be read (Render's words, w4/m968)",
   },
   "services.domainActionsMenu": {
     message: "{domain} の操作",
     description: "Accessible label for the per-domain actions trigger",
   },
-  "services.domainDelete": {
-    message: "削除",
-    description: "Custom-domains row action: remove the domain",
-  },
   "services.domainCancel": {
     message: "キャンセル",
     description: "Custom-domains dialog cancel button",
-  },
-  "services.domainDeleteConfirmTitle": {
-    message: "{name} を削除しますか？",
-    description: "Custom-domain delete-confirmation dialog title",
-  },
-  "services.domainDeleteConfirmBody": {
-    message:
-      "サービスはこのドメインの配信を停止します。Ingress ルールは削除され、TLS 証明書は期限切れまで残ります。この操作は元に戻せません。",
-    description: "Custom-domain delete-confirmation dialog body",
-  },
-  "services.domainDeletePairConfirmBody": {
-    message:
-      "{name} と、自動的に追加されたリダイレクト {sibling} を削除します。両方の Ingress ルールが削除され、TLS 証明書は期限切れまで残ります。この操作は元に戻せません。",
-    description:
-      "Custom-domain delete confirmation when deleting a canonical host also removes its generated redirecting sibling",
-  },
-  "services.domainDeleteGeneratedConfirmBody": {
-    message:
-      "{name} のみを削除します。{canonical} は引き続き正規のドメインで、リダイレクトされません。削除したドメインの Ingress ルールは削除され、TLS 証明書は期限切れまで残ります。この操作は元に戻せません。",
-    description:
-      "Custom-domain delete confirmation when deleting only the generated redirecting sibling",
-  },
-  "services.domainDeletePendingConfirmBody": {
-    message:
-      "{name} の保留中の申請を削除します。検証されていないため、配信は行われておらず、証明書も発行されていません。",
-    description:
-      "Custom-domain delete confirmation for a domain still unverified: it was never routed (w4/142)",
-  },
-  "services.domainDeletePendingPairConfirmBody": {
-    message:
-      "{name} と {sibling} の保留中の申請を削除します。どちらも検証されていないため、配信は行われておらず、証明書も発行されていません。",
-    description:
-      "Custom-domain delete confirmation for a still-pending domain and its auto-paired sibling (w4/142)",
-  },
-  "services.domainDeletePendingGeneratedConfirmBody": {
-    message:
-      "{name} の保留中の申請のみを削除します。{canonical} は正規のドメインのまま残ります。検証されていないため、配信は行われておらず、証明書も発行されていません。",
-    description:
-      "Custom-domain delete confirmation for a still-pending generated sibling: only it is removed, its canonical claim stays (w4/539)",
   },
   "services.domainAdd": {
     message: "カスタムドメインを追加",
@@ -2502,15 +2652,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Toast description after a custom-domain add (async convergence)",
   },
-  "services.domainDnsToggle": {
-    message: "{domain} の DNS 設定を表示",
-    description:
-      "aria-label for the per-domain DNS-instructions disclosure toggle",
-  },
-  "services.domainDnsTitle": {
-    message: "DNS 設定",
-    description: "Heading of the per-domain DNS-instructions panel",
-  },
   "services.domainDnsSubdomainGuidance": {
     message:
       "DNS プロバイダーの {zone} ゾーンに、このレコードを作成してください。ホストはそのゾーンからの相対指定です。名前解決できるようになると、検証と TLS 証明書の発行は自動的に行われます。",
@@ -2572,15 +2713,6 @@ const jaServices: Record<string, TranslationEntry> = {
       "DNS ターゲットはまだ利用できません。サービスが稼働してからもう一度確認してください。",
     description: "Shown when the backend couldn't derive the DNS record target",
   },
-  "services.domainRecheck": {
-    message: "再確認",
-    description: "Button that re-checks a domain's DNS/certificate status",
-  },
-  "services.domainRecheckAria": {
-    message: "{domain} を再確認",
-    description:
-      "Accessible name of a custom domain's DNS-panel Re-check button, naming the domain (w4/540)",
-  },
   "services.domainCopied": {
     message: "クリップボードにコピーしました",
     description: "Toast when a DNS record value is copied",
@@ -2620,22 +2752,13 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.domainVerifySuccess": {
     message: "{name} を検証しました",
-    description: "Toast when a re-check finds the domain verified",
-  },
-  "services.domainVerifyCertRetrying": {
-    message:
-      "{name} の DNS を検証しました — TLS 証明書の発行を再試行しています。",
     description:
-      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
-  },
-  "services.domainVerifyPending": {
-    message:
-      "{name} はまだ検証されていません。DNS の反映に時間がかかっている可能性があります。",
-    description: "Toast when a re-check finds the domain still pending",
+      "Toast when Verify verified the domain (Render's words, w4/m968)",
   },
   "services.domainVerifyError": {
-    message: "{name} を再確認できませんでした。",
-    description: "Toast when the re-check request fails",
+    message: "{name} を検証できませんでした。もう一度お試しください。",
+    description:
+      "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
   },
   "services.domainsEmptyTitle": {
     message: "カスタムドメインはありません",
@@ -2645,15 +2768,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message:
       "お持ちのドメインを追加すると、そのドメインでこのサービスを配信できます。",
     description: "Custom-domains empty-state body",
-  },
-  "services.domainsErrorTitle": {
-    message: "カスタムドメインを読み込めませんでした",
-    description: "Custom-domains generic error title",
-  },
-  "services.domainsErrorBody": {
-    message:
-      "bex-api へのリクエストが失敗しました。接続を確認して、もう一度お試しください。",
-    description: "Custom-domains generic error body",
   },
   "services.platformSubdomainTitle": {
     message: "プラットフォームのサブドメイン",

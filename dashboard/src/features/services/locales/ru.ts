@@ -2259,82 +2259,233 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Custom-domains status badge: DNS or TLS verification is complete",
   },
-  "services.domainCertActive": {
-    message: "Активен",
+  "services.domainWaitingForDns": {
+    message: "Ожидание DNS",
     description:
-      "Custom-domains status badge: certificate issued and serving traffic",
+      "Custom-domains Verified Status badge while the traffic DNS record does not point at the service yet (Render's word, w4/m968)",
   },
-  "services.domainVerificationBlockedLabel": {
-    message: "Конфликт DNS:",
+  "services.domainVerificationError": {
+    message: "Ошибка проверки",
     description:
-      "Label before the server-observed reason a custom domain's DNS verification is blocked by conflicting AAAA or extra A records",
+      "Custom-domains Verified Status badge once a check found a conflicting record or left the domain unverified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedLabel": {
-    message: "Сертификат заблокирован:",
+  "services.domainWaitingForVerification": {
+    message: "Ожидание проверки",
     description:
-      "Label before cert-manager's verbatim reason a custom domain's TLS certificate has not been issued",
+      "Custom-domains Certificate Status badge while the domain's DNS is not verified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedHint": {
+  "services.domainCertPending": {
+    message: "Сертификат ожидается",
+    description:
+      "Custom-domains Certificate Status badge while the TLS certificate is being issued (Render's word, w4/m968)",
+  },
+  "services.domainCertIssued": {
+    message: "Сертификат выпущен",
+    description:
+      "Custom-domains Certificate Status badge once the TLS certificate is issued (Render's word, w4/m968)",
+  },
+  "services.domainCertError": {
+    message: "Ошибка сертификата",
+    description:
+      "Custom-domains Certificate Status badge when TLS issuance failed (Render's word, w4/m968)",
+  },
+  "services.domainVerify": {
+    message: "Проверить",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button, on an unverified domain (Render's word, w4/m968)",
+  },
+  "services.domainRetryVerification": {
+    message: "Повторить проверку",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button once verification or the certificate failed (Render's words, w4/m968)",
+  },
+  "services.domainVerifying": {
+    message: "Проверка...",
+    description:
+      "Tooltip of a custom domain's Verify control while its check runs (Render's word, w4/m968)",
+  },
+  "services.domainVerifyAria": {
+    message: "{action} ({domain})",
+    description:
+      "Accessible name of a custom domain's Verify control: its tooltip (Verify, Retry Verification or Verifying...) and the domain it checks (w4/m968)",
+  },
+  "services.domainViewDnsDetails": {
+    message: "Показать настройки DNS",
+    description:
+      "Custom-domain row menu item that opens the domain's DNS details (Render's words, w4/m968)",
+  },
+  "services.domainRemove": {
+    message: "Удалить домен",
+    description:
+      "Custom-domain row menu item that removes the domain; absent on the redirecting half of a www/apex pair (Render's words, w4/m968)",
+  },
+  "services.domainDnsRecordsTitle": {
+    message: "DNS-записи пользовательского домена",
+    description:
+      "Title of a verified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyTitle": {
+    message: "Добавить пользовательский домен",
+    description:
+      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyDescription": {
+    message: "Проверьте новый домен для вашего сервиса.",
+    description:
+      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainClose": {
+    message: "Закрыть",
+    description:
+      "Button closing a custom domain's DNS details dialog (w4/m968)",
+  },
+  "services.domainNotVerifiedNotice": {
+    message: "Не удалось проверить {name}",
+    description:
+      "DNS details notice once a check left the domain unverified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCheckRecords": {
     message:
-      "DNS-запись должна быть только DNS (без проксирования) и указывать на имя хоста вашего сервиса в bex, иначе проверка сертификата не сможет до него добраться.",
+      "Проверьте, что DNS-записи указаны верно, и следуйте особым инструкциям для {aaaa} и {caa}.",
     description:
-      "Fix-it guidance shown with a blocked-certificate reason: proxied records (e.g. Cloudflare's orange cloud) break the ACME HTTP-01 challenge",
+      "DNS details troubleshooting line; aaaa and caa are links to the custom-domains docs (Render's words, w4/m968)",
   },
-  "services.domainPending": {
-    message: "В ожидании",
+  "services.domainAaaaRecords": {
+    message: "записей AAAA",
     description:
-      "Custom-domains status badge: DNS or certificate is not complete",
+      "Link text inside services.domainCheckRecords to the docs on AAAA records (w4/m968)",
+  },
+  "services.domainCaaRecords": {
+    message: "записей CAA",
+    description:
+      "Link text inside services.domainCheckRecords to the docs on CAA records (w4/m968)",
+  },
+  "services.domainPropagationSupport": {
+    message:
+      "Изменения DNS могут распространяться 24 часа или дольше. Если проблема не исчезнет, обратитесь в поддержку.",
+    description:
+      "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainPropagation": {
+    message: "Изменения DNS могут распространяться 24 часа или дольше.",
+    description:
+      "DNS details notice, in bold, while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainReturnAnyTime": {
+    message:
+      "Вы можете вернуться на эту страницу в любой момент, чтобы завершить проверку.",
+    description:
+      "DNS details notice while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainVerifiedNotice": {
+    message: "Домен {name} проверен",
+    description:
+      "DNS details notice once the domain is verified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertFailedNotice": {
+    message: "Не удалось выпустить сертификат для {name}",
+    description:
+      "DNS details notice when TLS issuance failed; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuingNotice": {
+    message: "Выпускаем сертификат для {name}",
+    description:
+      "DNS details notice while the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuedNotice": {
+    message: "Сертификат для {name} выпущен",
+    description:
+      "DNS details notice once the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainReadDocs": {
+    message: "Читать документацию",
+    description:
+      "Button in a DNS details notice that opens the custom-domains docs (Render's words, w4/m968)",
+  },
+  "services.domainRemoveTitle": {
+    message: "Удалить пользовательский домен",
+    description:
+      "Title and confirm button of the typed custom-domain removal (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingSupport": {
+    message:
+      "Если проверка домена длится неожиданно долго, обратитесь в поддержку, прежде чем удалять его.",
+    description:
+      "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingDelay": {
+    message:
+      "Проверка DNS-записей может занять 24 часа или дольше. Если удалить домен и добавить его снова, процесс может затянуться.",
+    description:
+      "Removal dialog, an unverified domain: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingSupport": {
+    message:
+      "Если TLS-сертификат для домена выпускается неожиданно долго, обратитесь в поддержку, прежде чем удалять домен.",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingDelay": {
+    message:
+      "Выпуск сертификата может занять час или дольше. Если удалить домен и добавить его снова, процесс может затянуться.",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveConfirmNamed": {
+    message: "Вы уверены, что хотите удалить домен {name}?",
+    description:
+      "Removal dialog, a domain not yet serving: last line; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainRemoveStopsServing": {
+    message: "bex перестанет обслуживать все запросы к {name}.",
+    description:
+      "Removal dialog, a domain with an issued certificate: first line; name is the domain, in bold (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveConfirm": {
+    message: "Вы уверены, что хотите удалить этот домен?",
+    description:
+      "Removal dialog, a domain with an issued certificate: last line (Render's words, w4/m968)",
+  },
+  "services.domainRemovePartner": {
+    message:
+      "{sibling}, который перенаправляет на этот домен, будет удалён вместе с ним.",
+    description:
+      "Removal dialog, a domain whose auto-added www/apex partner redirects to it: bex-api removes the partner too; sibling is the partner, in bold (w4/m968)",
+  },
+  "services.domainRemoveDnsAdvice": {
+    message:
+      "В целях безопасности рекомендуем также удалить все DNS-записи этого домена, указывающие на bex.",
+    description:
+      "Removal dialog: the advice to remove the domain's DNS records (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveSudoPrompt": {
+    message: "Введите {phrase} ниже для подтверждения.",
+    description:
+      "Removal dialog: the instruction naming the exact sudo remove <name> phrase (rendered bold by SudoCommandField, w4/m968)",
+  },
+  "services.domainCertRefreshRequested": {
+    message: "Запрошено обновление сертификата для {name}",
+    description:
+      "Toast when Verify on a verified domain asked for its certificate again (Render's words, w4/m968)",
+  },
+  "services.domainCertRefreshError": {
+    message: "Не удалось обновить сертификат для {name}. Попробовать снова?",
+    description:
+      "Toast when Verify on a verified domain failed (Render's words, w4/m968)",
+  },
+  "services.domainsLoadError": {
+    message:
+      "К сожалению, не удалось загрузить пользовательские домены этого сервиса. Обновите страницу, чтобы попробовать снова.",
+    description:
+      "Custom-domains section when the list cannot be read (Render's words, w4/m968)",
   },
   "services.domainActionsMenu": {
     message: "Действия для {domain}",
     description: "Accessible label for the per-domain actions trigger",
   },
-  "services.domainDelete": {
-    message: "Удалить",
-    description: "Custom-domains row action: remove the domain",
-  },
   "services.domainCancel": {
     message: "Отменить",
     description: "Custom-domains dialog cancel button",
-  },
-  "services.domainDeleteConfirmTitle": {
-    message: "Удалить {name}?",
-    description: "Custom-domain delete-confirmation dialog title",
-  },
-  "services.domainDeleteConfirmBody": {
-    message:
-      "Сервис перестанет обслуживать этот домен. Его правило Ingress будет удалено, а TLS-сертификату позволят истечь. Это действие нельзя отменить.",
-    description: "Custom-domain delete-confirmation dialog body",
-  },
-  "services.domainDeletePairConfirmBody": {
-    message:
-      "Будут удалены {name} и автоматически добавленный редирект {sibling}. Оба правила Ingress будут удалены, а их TLS-сертификатам позволят истечь. Это действие нельзя отменить.",
-    description:
-      "Custom-domain delete confirmation when deleting a canonical host also removes its generated redirecting sibling",
-  },
-  "services.domainDeleteGeneratedConfirmBody": {
-    message:
-      "Будет удалён только {name}. {canonical} остаётся основным доменом и не перенаправляет. Правило Ingress удаляемого домена будет удалено, а его TLS-сертификату позволят истечь. Это действие нельзя отменить.",
-    description:
-      "Custom-domain delete confirmation when deleting only the generated redirecting sibling",
-  },
-  "services.domainDeletePendingConfirmBody": {
-    message:
-      "Будет удалена ожидающая заявка на {name}. Домен не был проверен, поэтому он ничего не обслуживал и сертификат не выпускался.",
-    description:
-      "Custom-domain delete confirmation for a domain still unverified: it was never routed (w4/142)",
-  },
-  "services.domainDeletePendingPairConfirmBody": {
-    message:
-      "Будут удалены ожидающие заявки на {name} и {sibling}. Ни один из доменов не был проверен, поэтому они ничего не обслуживали и сертификаты не выпускались.",
-    description:
-      "Custom-domain delete confirmation for a still-pending domain and its auto-paired sibling (w4/142)",
-  },
-  "services.domainDeletePendingGeneratedConfirmBody": {
-    message:
-      "Будет удалена только ожидающая заявка на {name}. {canonical} остаётся основным доменом. Домен не был проверен, поэтому он ничего не обслуживал и сертификат не выпускался.",
-    description:
-      "Custom-domain delete confirmation for a still-pending generated sibling: only it is removed, its canonical claim stays (w4/539)",
   },
   "services.domainAdd": {
     message: "Добавить пользовательский домен",
@@ -2550,15 +2701,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Toast description after a custom-domain add (async convergence)",
   },
-  "services.domainDnsToggle": {
-    message: "Показать настройку DNS для {domain}",
-    description:
-      "aria-label for the per-domain DNS-instructions disclosure toggle",
-  },
-  "services.domainDnsTitle": {
-    message: "Настройка DNS",
-    description: "Heading of the per-domain DNS-instructions panel",
-  },
   "services.domainDnsSubdomainGuidance": {
     message:
       "Создайте эту запись в зоне {zone} у вашего DNS-провайдера. Host указывается относительно этой зоны. Проверка и выпуск TLS-сертификата произойдут автоматически, как только запись начнёт разрешаться.",
@@ -2620,15 +2762,6 @@ const ruServices: Record<string, TranslationEntry> = {
       "Цель DNS пока недоступна — проверьте снова, когда сервис будет запущен.",
     description: "Shown when the backend couldn't derive the DNS record target",
   },
-  "services.domainRecheck": {
-    message: "Проверить снова",
-    description: "Button that re-checks a domain's DNS/certificate status",
-  },
-  "services.domainRecheckAria": {
-    message: "Проверить {domain} снова",
-    description:
-      "Accessible name of a custom domain's DNS-panel Re-check button, naming the domain (w4/540)",
-  },
   "services.domainCopied": {
     message: "Скопировано в буфер обмена",
     description: "Toast when a DNS record value is copied",
@@ -2668,21 +2801,13 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.domainVerifySuccess": {
     message: "{name} проверен",
-    description: "Toast when a re-check finds the domain verified",
-  },
-  "services.domainVerifyCertRetrying": {
-    message:
-      "DNS для {name} проверен — повторная попытка выпуска TLS-сертификата.",
     description:
-      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
-  },
-  "services.domainVerifyPending": {
-    message: "{name} ещё не проверен — возможно, DNS всё ещё распространяется.",
-    description: "Toast when a re-check finds the domain still pending",
+      "Toast when Verify verified the domain (Render's words, w4/m968)",
   },
   "services.domainVerifyError": {
-    message: "Не удалось повторно проверить {name}.",
-    description: "Toast when the re-check request fails",
+    message: "Не удалось проверить {name}. Попробовать снова?",
+    description:
+      "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
   },
   "services.domainsEmptyTitle": {
     message: "Нет пользовательских доменов",
@@ -2692,15 +2817,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message:
       "Добавьте принадлежащий вам домен, чтобы обслуживать этот сервис с него.",
     description: "Custom-domains empty-state body",
-  },
-  "services.domainsErrorTitle": {
-    message: "Не удалось загрузить пользовательские домены",
-    description: "Custom-domains generic error title",
-  },
-  "services.domainsErrorBody": {
-    message:
-      "Запрос к bex-api не удался. Проверьте подключение и повторите попытку.",
-    description: "Custom-domains generic error body",
   },
   "services.platformSubdomainTitle": {
     message: "Поддомен платформы",

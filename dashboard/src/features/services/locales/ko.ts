@@ -2216,82 +2216,231 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Custom-domains status badge: DNS or TLS verification is complete",
   },
-  "services.domainCertActive": {
-    message: "활성",
+  "services.domainWaitingForDns": {
+    message: "DNS 대기 중",
     description:
-      "Custom-domains status badge: certificate issued and serving traffic",
+      "Custom-domains Verified Status badge while the traffic DNS record does not point at the service yet (Render's word, w4/m968)",
   },
-  "services.domainVerificationBlockedLabel": {
-    message: "DNS 충돌:",
+  "services.domainVerificationError": {
+    message: "확인 오류",
     description:
-      "Label before the server-observed reason a custom domain's DNS verification is blocked by conflicting AAAA or extra A records",
+      "Custom-domains Verified Status badge once a check found a conflicting record or left the domain unverified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedLabel": {
-    message: "인증서 차단됨:",
+  "services.domainWaitingForVerification": {
+    message: "확인 대기 중",
     description:
-      "Label before cert-manager's verbatim reason a custom domain's TLS certificate has not been issued",
+      "Custom-domains Certificate Status badge while the domain's DNS is not verified (Render's word, w4/m968)",
   },
-  "services.domainCertBlockedHint": {
+  "services.domainCertPending": {
+    message: "인증서 대기 중",
+    description:
+      "Custom-domains Certificate Status badge while the TLS certificate is being issued (Render's word, w4/m968)",
+  },
+  "services.domainCertIssued": {
+    message: "인증서 발급됨",
+    description:
+      "Custom-domains Certificate Status badge once the TLS certificate is issued (Render's word, w4/m968)",
+  },
+  "services.domainCertError": {
+    message: "인증서 오류",
+    description:
+      "Custom-domains Certificate Status badge when TLS issuance failed (Render's word, w4/m968)",
+  },
+  "services.domainVerify": {
+    message: "확인",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button, on an unverified domain (Render's word, w4/m968)",
+  },
+  "services.domainRetryVerification": {
+    message: "확인 다시 시도",
+    description:
+      "Tooltip of a custom domain's Verify control and the DNS details' button once verification or the certificate failed (Render's words, w4/m968)",
+  },
+  "services.domainVerifying": {
+    message: "확인 중...",
+    description:
+      "Tooltip of a custom domain's Verify control while its check runs (Render's word, w4/m968)",
+  },
+  "services.domainVerifyAria": {
+    message: "{action} ({domain})",
+    description:
+      "Accessible name of a custom domain's Verify control: its tooltip (Verify, Retry Verification or Verifying...) and the domain it checks (w4/m968)",
+  },
+  "services.domainViewDnsDetails": {
+    message: "DNS 세부 정보 보기",
+    description:
+      "Custom-domain row menu item that opens the domain's DNS details (Render's words, w4/m968)",
+  },
+  "services.domainRemove": {
+    message: "도메인 제거",
+    description:
+      "Custom-domain row menu item that removes the domain; absent on the redirecting half of a www/apex pair (Render's words, w4/m968)",
+  },
+  "services.domainDnsRecordsTitle": {
+    message: "사용자 지정 도메인 DNS 레코드",
+    description:
+      "Title of a verified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyTitle": {
+    message: "사용자 지정 도메인 추가",
+    description:
+      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainDnsVerifyDescription": {
+    message: "서비스의 새 도메인을 확인합니다.",
+    description:
+      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+  },
+  "services.domainClose": {
+    message: "닫기",
+    description:
+      "Button closing a custom domain's DNS details dialog (w4/m968)",
+  },
+  "services.domainNotVerifiedNotice": {
+    message: "{name}을(를) 확인하지 못했습니다",
+    description:
+      "DNS details notice once a check left the domain unverified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCheckRecords": {
     message:
-      "DNS 레코드는 DNS 전용(프록시 아님)이어야 하며 서비스의 bex 호스트 이름을 가리켜야 합니다. 그렇지 않으면 인증서 확인이 도달하지 못합니다.",
+      "DNS 레코드가 올바른지 확인하고 {aaaa} 및 {caa}에 대한 특별 안내를 따르세요.",
     description:
-      "Fix-it guidance shown with a blocked-certificate reason: proxied records (e.g. Cloudflare's orange cloud) break the ACME HTTP-01 challenge",
+      "DNS details troubleshooting line; aaaa and caa are links to the custom-domains docs (Render's words, w4/m968)",
   },
-  "services.domainPending": {
-    message: "대기 중",
+  "services.domainAaaaRecords": {
+    message: "AAAA 레코드",
     description:
-      "Custom-domains status badge: DNS or certificate is not complete",
+      "Link text inside services.domainCheckRecords to the docs on AAAA records (w4/m968)",
+  },
+  "services.domainCaaRecords": {
+    message: "CAA 레코드",
+    description:
+      "Link text inside services.domainCheckRecords to the docs on CAA records (w4/m968)",
+  },
+  "services.domainPropagationSupport": {
+    message:
+      "DNS 변경 사항이 전파되는 데 24시간 이상 걸릴 수 있습니다. 문제가 계속되면 지원팀에 문의하세요.",
+    description:
+      "DNS details troubleshooting line after a failed check (Render's words, w4/m968)",
+  },
+  "services.domainPropagation": {
+    message: "DNS 변경 사항이 전파되는 데 24시간 이상 걸릴 수 있습니다.",
+    description:
+      "DNS details notice, in bold, while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainReturnAnyTime": {
+    message: "언제든지 이 페이지로 돌아와 확인 절차를 완료할 수 있습니다.",
+    description:
+      "DNS details notice while a domain waits for its DNS (Render's words, w4/m968)",
+  },
+  "services.domainVerifiedNotice": {
+    message: "{name}을(를) 확인했습니다",
+    description:
+      "DNS details notice once the domain is verified; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertFailedNotice": {
+    message: "{name}의 인증서를 발급하지 못했습니다",
+    description:
+      "DNS details notice when TLS issuance failed; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuingNotice": {
+    message: "{name}의 인증서를 발급하는 중입니다",
+    description:
+      "DNS details notice while the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainCertIssuedNotice": {
+    message: "{name}의 인증서를 발급했습니다",
+    description:
+      "DNS details notice once the TLS certificate is issued; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainReadDocs": {
+    message: "문서 읽기",
+    description:
+      "Button in a DNS details notice that opens the custom-domains docs (Render's words, w4/m968)",
+  },
+  "services.domainRemoveTitle": {
+    message: "사용자 지정 도메인 제거",
+    description:
+      "Title and confirm button of the typed custom-domain removal (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingSupport": {
+    message:
+      "확인이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 지원팀에 문의하세요.",
+    description:
+      "Removal dialog, an unverified domain: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveVerifyingDelay": {
+    message:
+      "DNS 레코드 확인에는 24시간 이상 걸릴 수 있습니다. 도메인을 제거했다가 다시 추가하면 이 과정이 지연될 수 있습니다.",
+    description:
+      "Removal dialog, an unverified domain: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingSupport": {
+    message:
+      "TLS 인증서 발급이 예상보다 오래 걸리고 있다면 이 도메인을 제거하기 전에 지원팀에 문의하세요.",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: first line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveIssuingDelay": {
+    message:
+      "인증서 발급에는 1시간 이상 걸릴 수 있습니다. 도메인을 제거했다가 다시 추가하면 이 과정이 지연될 수 있습니다.",
+    description:
+      "Removal dialog, a verified domain whose certificate is not issued: second line (Render's words, w4/m968)",
+  },
+  "services.domainRemoveConfirmNamed": {
+    message: "{name} 도메인을 제거하시겠습니까?",
+    description:
+      "Removal dialog, a domain not yet serving: last line; name is the domain, in bold (Render's words, w4/m968)",
+  },
+  "services.domainRemoveStopsServing": {
+    message: "bex가 {name}에 대한 모든 요청 처리를 중단합니다.",
+    description:
+      "Removal dialog, a domain with an issued certificate: first line; name is the domain, in bold (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveConfirm": {
+    message: "이 도메인을 제거하시겠습니까?",
+    description:
+      "Removal dialog, a domain with an issued certificate: last line (Render's words, w4/m968)",
+  },
+  "services.domainRemovePartner": {
+    message: "이 도메인으로 리디렉션되는 {sibling}도 함께 제거됩니다.",
+    description:
+      "Removal dialog, a domain whose auto-added www/apex partner redirects to it: bex-api removes the partner too; sibling is the partner, in bold (w4/m968)",
+  },
+  "services.domainRemoveDnsAdvice": {
+    message:
+      "보안을 위해 bex를 가리키는 이 도메인의 DNS 레코드도 모두 삭제하는 것을 권장합니다.",
+    description:
+      "Removal dialog: the advice to remove the domain's DNS records (Render's words with bex for Render, w4/m968)",
+  },
+  "services.domainRemoveSudoPrompt": {
+    message: "확인하려면 아래에 다음을 입력하세요: {phrase}",
+    description:
+      "Removal dialog: the instruction naming the exact sudo remove <name> phrase (rendered bold by SudoCommandField, w4/m968)",
+  },
+  "services.domainCertRefreshRequested": {
+    message: "{name}의 인증서 갱신을 요청했습니다",
+    description:
+      "Toast when Verify on a verified domain asked for its certificate again (Render's words, w4/m968)",
+  },
+  "services.domainCertRefreshError": {
+    message: "{name}의 인증서를 갱신하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Toast when Verify on a verified domain failed (Render's words, w4/m968)",
+  },
+  "services.domainsLoadError": {
+    message:
+      "죄송합니다. 이 서비스의 사용자 지정 도메인을 불러오지 못했습니다. 페이지를 새로고침하여 다시 시도하세요.",
+    description:
+      "Custom-domains section when the list cannot be read (Render's words, w4/m968)",
   },
   "services.domainActionsMenu": {
     message: "{domain} 작업",
     description: "Accessible label for the per-domain actions trigger",
   },
-  "services.domainDelete": {
-    message: "삭제",
-    description: "Custom-domains row action: remove the domain",
-  },
   "services.domainCancel": {
     message: "취소",
     description: "Custom-domains dialog cancel button",
-  },
-  "services.domainDeleteConfirmTitle": {
-    message: "{name} 삭제",
-    description: "Custom-domain delete-confirmation dialog title",
-  },
-  "services.domainDeleteConfirmBody": {
-    message:
-      "서비스가 이 도메인의 서비스를 중단합니다. Ingress 규칙이 제거되고 TLS 인증서는 만료되도록 둡니다. 이 작업은 되돌릴 수 없습니다.",
-    description: "Custom-domain delete-confirmation dialog body",
-  },
-  "services.domainDeletePairConfirmBody": {
-    message:
-      "{name}과 자동으로 추가된 리디렉션 {sibling}이 함께 제거됩니다. 두 Ingress 규칙이 모두 제거되고 TLS 인증서는 만료되도록 둡니다. 이 작업은 되돌릴 수 없습니다.",
-    description:
-      "Custom-domain delete confirmation when deleting a canonical host also removes its generated redirecting sibling",
-  },
-  "services.domainDeleteGeneratedConfirmBody": {
-    message:
-      "{name} 도메인만 제거됩니다. {canonical} 도메인이 계속 정식 도메인으로 유지되며 리디렉션하지 않습니다. 제거된 도메인의 Ingress 규칙은 삭제되고 TLS 인증서는 만료되도록 둡니다. 이 작업은 되돌릴 수 없습니다.",
-    description:
-      "Custom-domain delete confirmation when deleting only the generated redirecting sibling",
-  },
-  "services.domainDeletePendingConfirmBody": {
-    message:
-      "{name} 도메인의 대기 중인 소유권 요청이 제거됩니다. 확인된 적이 없으므로 서비스가 제공된 적이 없고 인증서도 발급되지 않았습니다.",
-    description:
-      "Custom-domain delete confirmation for a domain still unverified: it was never routed (w4/142)",
-  },
-  "services.domainDeletePendingPairConfirmBody": {
-    message:
-      "{name} 및 {sibling} 도메인의 대기 중인 소유권 요청이 제거됩니다. 둘 다 확인된 적이 없으므로 서비스가 제공된 적이 없고 인증서도 발급되지 않았습니다.",
-    description:
-      "Custom-domain delete confirmation for a still-pending domain and its auto-paired sibling (w4/142)",
-  },
-  "services.domainDeletePendingGeneratedConfirmBody": {
-    message:
-      "{name} 도메인의 대기 중인 소유권 요청만 제거됩니다. {canonical} 도메인은 정식 도메인으로 유지됩니다. 확인된 적이 없으므로 서비스가 제공된 적이 없고 인증서도 발급되지 않았습니다.",
-    description:
-      "Custom-domain delete confirmation for a still-pending generated sibling: only it is removed, its canonical claim stays (w4/539)",
   },
   "services.domainAdd": {
     message: "사용자 지정 도메인 추가",
@@ -2492,15 +2641,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Toast description after a custom-domain add (async convergence)",
   },
-  "services.domainDnsToggle": {
-    message: "{domain} DNS 설정 표시",
-    description:
-      "aria-label for the per-domain DNS-instructions disclosure toggle",
-  },
-  "services.domainDnsTitle": {
-    message: "DNS 설정",
-    description: "Heading of the per-domain DNS-instructions panel",
-  },
   "services.domainDnsSubdomainGuidance": {
     message:
       "DNS 제공업체의 {zone} 영역에 이 레코드를 만드세요. 호스트는 해당 영역을 기준으로 한 상대 값입니다. 레코드가 확인되면 도메인 확인과 TLS 인증서 발급이 자동으로 진행됩니다.",
@@ -2561,15 +2701,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "DNS 대상이 아직 없습니다. 서비스가 실행되면 다시 확인하세요.",
     description: "Shown when the backend couldn't derive the DNS record target",
   },
-  "services.domainRecheck": {
-    message: "다시 확인",
-    description: "Button that re-checks a domain's DNS/certificate status",
-  },
-  "services.domainRecheckAria": {
-    message: "{domain} 다시 확인",
-    description:
-      "Accessible name of a custom domain's DNS-panel Re-check button, naming the domain (w4/540)",
-  },
   "services.domainCopied": {
     message: "클립보드에 복사했습니다",
     description: "Toast when a DNS record value is copied",
@@ -2609,22 +2740,13 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.domainVerifySuccess": {
     message: "{name} 확인됨",
-    description: "Toast when a re-check finds the domain verified",
-  },
-  "services.domainVerifyCertRetrying": {
-    message:
-      "{name}의 DNS가 확인되었습니다 — TLS 인증서 발급을 다시 시도합니다.",
     description:
-      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
-  },
-  "services.domainVerifyPending": {
-    message:
-      "{name} 도메인이 아직 확인되지 않았습니다. DNS가 아직 전파 중일 수 있습니다.",
-    description: "Toast when a re-check finds the domain still pending",
+      "Toast when Verify verified the domain (Render's words, w4/m968)",
   },
   "services.domainVerifyError": {
-    message: "{name} 도메인을 다시 확인하지 못했습니다.",
-    description: "Toast when the re-check request fails",
+    message: "{name}을(를) 확인하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
   },
   "services.domainsEmptyTitle": {
     message: "사용자 지정 도메인 없음",
@@ -2633,14 +2755,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.domainsEmptyBody": {
     message: "소유한 도메인을 추가하여 이 서비스를 해당 도메인으로 제공하세요.",
     description: "Custom-domains empty-state body",
-  },
-  "services.domainsErrorTitle": {
-    message: "사용자 지정 도메인을 불러오지 못했습니다",
-    description: "Custom-domains generic error title",
-  },
-  "services.domainsErrorBody": {
-    message: "bex-api 요청이 실패했습니다. 연결을 확인한 후 다시 시도하세요.",
-    description: "Custom-domains generic error body",
   },
   "services.platformSubdomainTitle": {
     message: "플랫폼 서브도메인",

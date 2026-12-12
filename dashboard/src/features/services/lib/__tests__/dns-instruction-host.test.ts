@@ -8,7 +8,6 @@ const base: CustomDomainView = {
   dnsVerified: false,
   verificationReason: null,
   certificateVerified: false,
-  active: false,
   redirectForName: null,
   certificateReason: null,
   dnsRecord: { type: "CNAME", name: "api", value: "web.onbex.co" },

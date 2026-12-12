@@ -52,7 +52,7 @@ function richT(
     );
 }
 
-const Strong = ({ children }: { children: ReactNode }) => (
+export const Strong = ({ children }: { children: ReactNode }) => (
   <strong className="font-semibold">{children}</strong>
 );
 

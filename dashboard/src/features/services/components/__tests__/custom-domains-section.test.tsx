@@ -7,8 +7,10 @@ import {
   beforeEach,
   beforeAll,
 } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n, { switchLanguage } from "@/i18n/init";
+import { SUPPORTED_LANGUAGES } from "@/i18n";
 import type { CustomDomainView } from "@/features/services/types";
 import type { AddDomainError } from "@/features/services/hooks/use-custom-domains";
 import { PlainLink } from "@/test/mocks/router-link";
@@ -94,7 +96,6 @@ const verifiedDomain: CustomDomainView = {
   dnsVerified: true,
   verificationReason: null,
   certificateVerified: true,
-  active: true,
   redirectForName: null,
   certificateReason: null,
   dnsRecord: { type: "CNAME", name: "www", value: "web.onbex.co" },
@@ -106,7 +107,6 @@ const pendingDomain: CustomDomainView = {
   dnsVerified: false,
   verificationReason: null,
   certificateVerified: false,
-  active: false,
   redirectForName: null,
   certificateReason: null,
   dnsRecord: { type: "CNAME", name: "api", value: "web.onbex.co" },
@@ -120,7 +120,6 @@ const apexDomain: CustomDomainView = {
   dnsVerified: false,
   verificationReason: null,
   certificateVerified: false,
-  active: false,
   redirectForName: null,
   certificateReason: null,
   dnsRecord: { type: "ALIAS", name: "@", value: "web.onbex.co" },
@@ -133,7 +132,6 @@ function verifiedPair(domain: CustomDomainView): CustomDomainView {
     ...domain,
     dnsVerified: true,
     certificateVerified: true,
-    active: true,
   };
 }
 
@@ -143,11 +141,37 @@ const wwwSiblingDomain: CustomDomainView = {
   dnsVerified: false,
   verificationReason: null,
   certificateVerified: false,
-  active: false,
   redirectForName: "foo.com",
   certificateReason: null,
   dnsRecord: { type: "CNAME", name: "www", value: "web.onbex.co" },
 };
+
+// What bex-api says about a domain with a leftover AAAA record (w22/m831)
+// and one whose CAA records refuse bex's certificate authorities (w21/m618).
+const AAAA_CONFLICT =
+  "Conflicting AAAA DNS records detected. Remove AAAA records for this domain at your DNS provider so traffic and TLS verification route over IPv4.";
+const CAA_REFUSAL =
+  'The domain\'s CAA records do not allow bex\'s certificate authorities to issue its certificate. Add CAA "issue" records for letsencrypt.org and pki.goog (and "issuewild" records for a wildcard domain), or remove the CAA records.';
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Opens a row's DNS details from its menu (Render's "View DNS details"). */
+async function openDnsDetails(user: User, name: string) {
+  await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "View DNS details" }),
+  );
+  return screen.findByRole("dialog");
+}
+
+/** Opens a row's removal from its menu. */
+async function openRemoval(user: User, name: string) {
+  await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Remove domain" }),
+  );
+  return screen.findByRole("alertdialog");
+}
 
 // Radix's DropdownMenu relies on pointer-capture APIs jsdom doesn't implement.
 beforeAll(() => {
@@ -185,65 +209,129 @@ describe("CustomDomainsSection", () => {
     expect(screen.getByText("No custom domains")).toBeInTheDocument();
   });
 
-  it("lists domains with an external link and both status badges", () => {
+  it("lists domains with an external link and both statuses", () => {
     mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
     render(<CustomDomainsSection serviceId="web" />);
 
     const link = screen.getByRole("link", { name: /www\.example\.com/ });
     expect(link).toHaveAttribute("href", "https://www.example.com");
-    // verified => "Verified"; active => "Active"
     expect(screen.getByText("Verified")).toBeInTheDocument();
-    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByText("Certificate Issued")).toBeInTheDocument();
   });
 
-  it("shows Pending in both columns for an unverified domain", () => {
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        {
-          ...verifiedDomain,
-          name: "api.example.com",
-          dnsVerified: false,
-          certificateVerified: false,
-          active: false,
-        },
-      ]),
-    );
+  // Render's words (its dashboard bundle, w4/m968): a domain that waits says
+  // so, and one whose DNS or certificate failed says that instead of
+  // "Pending".
+  it.each([
+    [
+      "an unpointed domain",
+      pendingDomain,
+      "Waiting for DNS",
+      "Waiting for Verification",
+    ],
+    [
+      "a domain with a leftover AAAA record",
+      { ...pendingDomain, verificationReason: AAAA_CONFLICT },
+      "Verification Error",
+      "Waiting for Verification",
+    ],
+    [
+      "a verified domain issuing its certificate",
+      { ...verifiedDomain, certificateVerified: false },
+      "Verified",
+      "Certificate Pending",
+    ],
+    [
+      "a verified domain whose certificate cert-manager is still issuing",
+      {
+        ...verifiedDomain,
+        certificateVerified: false,
+        certificateReason: "Issuing certificate as Secret does not exist",
+      },
+      "Verified",
+      "Certificate Pending",
+    ],
+    [
+      "a verified domain whose CAA record refuses the issuer",
+      {
+        ...verifiedDomain,
+        certificateVerified: false,
+        certificateReason: CAA_REFUSAL,
+      },
+      "Verified",
+      "Certificate Error",
+    ],
+    [
+      "a domain with an issued certificate",
+      verifiedDomain,
+      "Verified",
+      "Certificate Issued",
+    ],
+  ])("names %s in Render's words", (_, domain, dns, certificate) => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
     render(<CustomDomainsSection serviceId="web" />);
-    expect(screen.getAllByText("Pending")).toHaveLength(2);
+    const [, row] = screen.getAllByRole("row");
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[1]).toHaveTextContent(dns);
+    expect(cells[2]).toHaveTextContent(certificate);
   });
 
-  it("shows DNS verified while certificate activation is pending", () => {
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        {
-          ...verifiedDomain,
-          certificateVerified: false,
-          active: false,
-        },
-      ]),
-    );
+  // The reason bex-api gives (w22/m831's conflicting record, w3/m85's
+  // cert-manager text) is the status's tooltip, as plain text.
+  it.each([
+    [
+      "Verification Error",
+      { ...pendingDomain, verificationReason: AAAA_CONFLICT },
+      AAAA_CONFLICT,
+    ],
+    [
+      "Certificate Error",
+      {
+        ...verifiedDomain,
+        certificateVerified: false,
+        certificateReason: CAA_REFUSAL,
+      },
+      CAA_REFUSAL,
+    ],
+  ])("says why in the %s badge's tooltip", async (status, domain, reason) => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
-    expect(screen.getByText("Verified")).toBeInTheDocument();
-    expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+
+    const badge = screen.getByText(status);
+    expect(badge).toHaveAttribute("tabindex", "0");
+    await user.hover(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
   });
 
-  it("keeps certificate verification distinct from inactive serving", () => {
+  it("puts a reason in the tooltip as text, never as HTML", async () => {
+    const hostile = "<img src=x onerror=alert(1)> AAAA conflict";
     mockUseCustomDomains.mockReturnValue(
-      domainsResult([{ ...verifiedDomain, active: false }]),
+      domainsResult([{ ...pendingDomain, verificationReason: hostile }]),
     );
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
-    expect(screen.getAllByText("Verified")).toHaveLength(2);
-    expect(screen.queryByText("Active")).not.toBeInTheDocument();
+    await user.hover(screen.getByText("Verification Error"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(hostile);
+    expect(document.querySelector("img")).toBeNull();
   });
 
-  it("renders the error state when the query fails", () => {
+  it("gives a status with no reason no tooltip and no tab stop", () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    render(<CustomDomainsSection serviceId="web" />);
+    expect(screen.getByText("Waiting for DNS")).not.toHaveAttribute("tabindex");
+  });
+
+  it("shows Render's sentence when the list cannot be read", () => {
     mockUseCustomDomains.mockReturnValue(
       domainsResult([], { error: new Error("boom") }),
     );
     render(<CustomDomainsSection serviceId="web" />);
-    expect(
-      screen.getByText("Couldn't load custom domains"),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "We're sorry, we weren't able to load custom domains for this service. Please refresh to try again.",
+    );
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("opens the add dialog and submits a valid FQDN", async () => {
@@ -388,9 +476,11 @@ describe("CustomDomainsSection", () => {
     expect(mockAddDomain).toHaveBeenCalledWith(sent);
   });
 
+  // The DNS details (Render's "View DNS details") carry the records to
+  // create, as the per-row panel did before w4/m968.
   // w4/m326: a wildcard needs Render's two records, the CNAME at * and the
   // _acme-challenge delegation its certificate is issued through.
-  it("shows a wildcard's two records", () => {
+  it("shows a wildcard's two records", async () => {
     mockUseCustomDomains.mockReturnValue(
       domainsResult([
         {
@@ -405,18 +495,20 @@ describe("CustomDomainsSection", () => {
         },
       ]),
     );
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
+    const dialog = await openDnsDetails(user, "*.example.com");
 
-    expect(screen.getAllByText("CNAME")).toHaveLength(2);
-    expect(screen.getByText("*")).toBeInTheDocument();
-    expect(screen.getByText("_acme-challenge")).toBeInTheDocument();
-    expect(screen.getByText("web.verify.onbex.co")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("CNAME")).toHaveLength(2);
+    expect(within(dialog).getByText("*")).toBeInTheDocument();
+    expect(within(dialog).getByText("_acme-challenge")).toBeInTheDocument();
+    expect(within(dialog).getByText("web.verify.onbex.co")).toBeInTheDocument();
     expect(
-      screen.getByText(/A wildcard domain also needs this record/),
+      within(dialog).getByText(/A wildcard domain also needs this record/),
     ).toBeInTheDocument();
     // Each copy button names its record (w4/482).
     expect(
-      screen.getByRole("button", {
+      within(dialog).getByRole("button", {
         name: "Copy CNAME host for *.example.com (_acme-challenge)",
       }),
     ).toBeDefined();
@@ -452,43 +544,47 @@ describe("CustomDomainsSection", () => {
     expect(concreteLink).toHaveAttribute("href", "https://www.example.com");
   });
 
-  it("shows exactly one traffic record for an unverified domain — no TXT step", () => {
+  it("shows exactly one traffic record for an unverified domain — no TXT step", async () => {
     mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
+    // No record shows in the table itself, as on Render.
+    expect(screen.queryByText("web.onbex.co")).not.toBeInTheDocument();
+    const dialog = await openDnsDetails(user, "api.example.com");
 
-    // Pending rows open by default, revealing the DNS-setup panel + record.
-    expect(screen.getByText("DNS setup")).toBeInTheDocument();
-    expect(screen.getByText("CNAME")).toBeInTheDocument();
+    expect(within(dialog).getByText("CNAME")).toBeInTheDocument();
     // The Host is zone-relative (w4/092) — never an FQDN beside a label.
-    expect(screen.getByText("api")).toBeInTheDocument();
-    expect(screen.getByText(/in the example\.com zone/)).toBeInTheDocument();
-    expect(screen.getByText("web.onbex.co")).toBeInTheDocument();
-    // Render parity (w5/m137): no ownership TXT anywhere in the panel.
-    expect(document.body.textContent).not.toContain("TXT");
-    expect(document.body.textContent).not.toContain("_bex-challenge");
-    expect(document.body.textContent).not.toContain("bex-domain-verification");
+    expect(within(dialog).getByText("api")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/in the example\.com zone/),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("web.onbex.co")).toBeInTheDocument();
+    // Render parity (w5/m137): no ownership TXT anywhere in the details.
+    expect(dialog.textContent).not.toContain("TXT");
+    expect(dialog.textContent).not.toContain("_bex-challenge");
+    expect(dialog.textContent).not.toContain("bex-domain-verification");
     // Verb-shaped, type-discriminated copy names (m101/t014) — not bare "Host"/"Target".
     expect(
-      screen.getByRole("button", {
+      within(dialog).getByRole("button", {
         name: "Copy CNAME host for api.example.com",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", {
+      within(dialog).getByRole("button", {
         name: "Copy CNAME target for api.example.com",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Host" }),
+      within(dialog).queryByRole("button", { name: "Host" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Target" }),
+      within(dialog).queryByRole("button", { name: "Target" }),
     ).not.toBeInTheDocument();
   });
 
   // w6/237: Render's DNS guides tell tenants to remove existing AAAA records
   // for every domain kind (subdomain, apex, wildcard), and the post-add dialog
-  // shares DnsRecordFields with the per-row panel.
+  // shares DnsRecordFields with the DNS details.
   it.each([
     ["subdomain", pendingDomain],
     ["apex", { ...apexDomain, edgeAddresses: ["203.0.113.10"] }],
@@ -507,139 +603,97 @@ describe("CustomDomainsSection", () => {
     ],
   ])(
     "tells the user to remove existing AAAA records for %s domains",
-    (_, domain) => {
+    async (_, domain) => {
       mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
+      const user = userEvent.setup();
       render(<CustomDomainsSection serviceId="web" />);
-      const hint = screen.getByText(
-        /Remove any existing AAAA \(IPv6\) records/,
-      );
-      expect(hint).toBeInTheDocument();
+      const dialog = await openDnsDetails(user, domain.name);
+      expect(
+        within(dialog).getByText(/Remove any existing AAAA \(IPv6\) records/),
+      ).toBeInTheDocument();
     },
   );
 
   // w21/m618: the CAA values both of bex's CAs need, as Render's
   // custom-domains page and the bex-domains CLI skill give them.
-  it("names the CAA values for both certificate authorities", () => {
+  it("names the CAA values for both certificate authorities", async () => {
     mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
-    const hint = screen.getByText(/If your domain has CAA records/);
+    const dialog = await openDnsDetails(user, "api.example.com");
+    const hint = within(dialog).getByText(/If your domain has CAA records/);
     expect(hint).toHaveTextContent("letsencrypt.org");
     expect(hint).toHaveTextContent("pki.goog");
     expect(hint).toHaveTextContent("issuewild");
   });
 
-  it("shows apex guidance for an apex domain", () => {
+  it("shows apex guidance for an apex domain", async () => {
     mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        {
-          name: "example.com",
-          domainType: "apex",
-          dnsVerified: false,
-          verificationReason: null,
-          certificateVerified: false,
-          active: false,
-          redirectForName: null,
-          certificateReason: null,
-          dnsRecord: { type: "ALIAS", name: "@", value: "web.onbex.co" },
-        },
-      ]),
+      domainsResult([{ ...apexDomain, name: "example.com" }]),
     );
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
-    expect(screen.getByText("ALIAS")).toBeInTheDocument();
+    const dialog = await openDnsDetails(user, "example.com");
+    expect(within(dialog).getByText("ALIAS")).toBeInTheDocument();
     expect(
-      screen.getByText(/Apex domains can't use a plain CNAME/),
+      within(dialog).getByText(/Apex domains can't use a plain CNAME/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/in the example\.com zone/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain("_bex-challenge");
+    expect(
+      within(dialog).getByText(/in the example\.com zone/),
+    ).toBeInTheDocument();
+    expect(dialog.textContent).not.toContain("_bex-challenge");
   });
 
-  it("shows the committed edge address as the apex's A record, with no change warning (w4/740)", () => {
+  it("shows the committed edge address as the apex's A record, with no change warning (w4/740)", async () => {
     mockUseCustomDomains.mockReturnValue(
       domainsResult([
-        {
-          name: "example.com",
-          domainType: "apex",
-          dnsVerified: false,
-          verificationReason: null,
-          certificateVerified: false,
-          active: false,
-          redirectForName: null,
-          certificateReason: null,
-          dnsRecord: { type: "ALIAS", name: "@", value: "web.onbex.co" },
-          edgeAddresses: ["203.0.113.10"],
-        },
+        { ...apexDomain, name: "example.com", edgeAddresses: ["203.0.113.10"] },
       ]),
     );
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
+    const dialog = await openDnsDetails(user, "example.com");
     expect(
-      screen.getByText(
+      within(dialog).getByText(
         "No ALIAS/ANAME or CNAME flattening? Create this A record for @ instead. It points your root domain to bex's load balancer IP.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("203.0.113.10")).toBeInTheDocument();
-    expect(screen.getAllByText("A")).toHaveLength(1);
+    expect(within(dialog).getByText("203.0.113.10")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("A")).toHaveLength(1);
     // Render's 216.24.57.1 is a committed address, and so is bex's: nothing
     // tells the tenant it can change or to resolve the target themselves.
-    expect(document.body.textContent).not.toMatch(/can change|resolves to/);
+    expect(dialog.textContent).not.toMatch(/can change|resolves to/);
   });
 
-  it("shows no A record for an apex when no edge address is committed (w4/740)", () => {
+  it("shows no A record for an apex when no edge address is committed (w4/740)", async () => {
     mockUseCustomDomains.mockReturnValue(
       domainsResult([{ ...apexDomain, edgeAddresses: [] }]),
     );
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
-    expect(screen.getByText("ALIAS")).toBeInTheDocument();
-    expect(screen.queryByText("A")).not.toBeInTheDocument();
+    const dialog = await openDnsDetails(user, "foo.com");
+    expect(within(dialog).getByText("ALIAS")).toBeInTheDocument();
+    expect(within(dialog).queryByText("A")).not.toBeInTheDocument();
     expect(
-      screen.queryByText(/No ALIAS\/ANAME or CNAME flattening/),
+      within(dialog).queryByText(/No ALIAS\/ANAME or CNAME flattening/),
     ).not.toBeInTheDocument();
   });
 
-  it("names every DNS copy button by its domain and edge address (w4/482)", () => {
+  it("names every DNS copy button by its domain and edge address (w4/482)", async () => {
     mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        pendingDomain,
-        { ...apexDomain, edgeAddresses: ["203.0.113.10"] },
-      ]),
+      domainsResult([{ ...apexDomain, edgeAddresses: ["203.0.113.10"] }]),
     );
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
-    const names = screen
+    const dialog = await openDnsDetails(user, "foo.com");
+    const names = within(dialog)
       .getAllByRole("button", { name: /^Copy .* (host|target) for / })
       .map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "");
-    // CNAME + ALIAS + the A row, each with a host and a target button.
-    expect(names).toHaveLength(6);
+    // ALIAS + the A row, each with a host and a target button.
+    expect(names).toHaveLength(4);
     expect(new Set(names).size).toBe(names.length);
     expect(names).toContain("Copy A target for foo.com (203.0.113.10)");
     expect(names).toContain("Copy ALIAS host for foo.com");
-  });
-
-  it("shows exactly two traffic records total for an unverified apex+www pair", () => {
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([apexDomain, wwwSiblingDomain]),
-    );
-    render(<CustomDomainsSection serviceId="web" />);
-
-    // Both pending rows are open; each shows its single traffic record, and
-    // no cross-domain TXT bookkeeping is mentioned anywhere.
-    expect(screen.getByText("ALIAS")).toBeInTheDocument();
-    expect(screen.getByText("CNAME")).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain("TXT");
-    expect(document.body.textContent).not.toContain("bex-domain-verification");
-    expect(screen.getAllByText("web.onbex.co")).toHaveLength(2);
-  });
-
-  it("re-checks a pending domain from the DNS panel", async () => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
-    const user = userEvent.setup();
-    render(<CustomDomainsSection serviceId="web" />);
-
-    // The button names its domain (w4/540).
-    await user.click(
-      screen.getByRole("button", { name: "Re-check api.example.com" }),
-    );
-    await waitFor(() =>
-      expect(mockVerifyDomain).toHaveBeenCalledWith("api.example.com"),
-    );
   });
 
   it("shows the DNS record after adding a domain", async () => {
@@ -753,7 +807,7 @@ describe("CustomDomainsSection", () => {
     expect(reopened).not.toHaveClass("sm:max-w-2xl");
   });
 
-  it("uses @container proportional columns for CNAME, ALIAS/A, and wildcard TXT rows in both table and modal (w3-routine/216)", async () => {
+  it("uses @container proportional columns for CNAME, ALIAS/A, and wildcard TXT rows in the DNS details and the post-add modal (w3-routine/216)", async () => {
     const apexWithFallback: CustomDomainView = {
       ...apexDomain,
       edgeAddresses: ["203.0.113.10"],
@@ -780,7 +834,7 @@ describe("CustomDomainsSection", () => {
       sibling: apexWithFallback,
     });
     const user = userEvent.setup();
-    const { container } = render(<CustomDomainsSection serviceId="web" />);
+    render(<CustomDomainsSection serviceId="web" />);
 
     function assertProportionalRows(
       root: ParentNode,
@@ -813,13 +867,24 @@ describe("CustomDomainsSection", () => {
       expect(root.querySelector(".lg\\:grid-cols-3")).toBeNull();
     }
 
-    // Expanded table rows: CNAME, ALIAS, A fallback, and wildcard TXT.
-    assertProportionalRows(container, [
-      "web.onbex.co",
-      "203.0.113.10",
-      "qa-20261208-web.onbex.co",
-      "acme-validation-token-value-1234567890",
-    ]);
+    // Each domain's DNS details: CNAME, ALIAS, A fallback, and wildcard TXT.
+    for (const [name, targets] of [
+      ["api.example.com", ["web.onbex.co"]],
+      ["foo.com", ["web.onbex.co", "203.0.113.10"]],
+      [
+        "*.example.com",
+        ["qa-20261208-web.onbex.co", "acme-validation-token-value-1234567890"],
+      ],
+    ] as const) {
+      const details = await openDnsDetails(user, name);
+      assertProportionalRows(details, [...targets]);
+      await user.click(
+        within(details).getAllByRole("button", { name: "Close" })[0],
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    }
 
     // Post-add modal with primary wildcard (CNAME + TXT) and sibling apex (ALIAS + A).
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
@@ -840,23 +905,255 @@ describe("CustomDomainsSection", () => {
     ]);
   });
 
-  // w4/436: each row's controls name their own domain, so a screen-reader or
-  // voice-control user can pick the domain to inspect or delete.
-  it("names each row's DNS toggle and actions menu after its domain", () => {
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([apexDomain, wwwSiblingDomain]),
-    );
+  // Render shows Verify only where a check can help: an unverified domain
+  // ("Verify"), or one whose verification or certificate failed ("Retry
+  // Verification"). Its accessible name names the domain (w4/540).
+  it.each([
+    ["a domain with an issued certificate", verifiedDomain, null],
+    [
+      "a verified domain issuing its certificate",
+      { ...verifiedDomain, certificateVerified: false },
+      null,
+    ],
+    ["an unverified domain", pendingDomain, "Verify"],
+    [
+      "a domain with a conflicting record",
+      { ...pendingDomain, verificationReason: AAAA_CONFLICT },
+      "Retry Verification",
+    ],
+    [
+      "a domain whose certificate failed",
+      {
+        ...verifiedDomain,
+        certificateVerified: false,
+        certificateReason: CAA_REFUSAL,
+      },
+      "Retry Verification",
+    ],
+  ])("offers on %s: %s", async (_, domain, label) => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+    const control = screen.queryByRole("button", {
+      name: new RegExp(`^(Verify|Retry Verification) \\(`),
+    });
+    if (label === null) {
+      expect(control).toBeNull();
+      return;
+    }
+    expect(control).toHaveAccessibleName(`${label} (${domain.name})`);
+    await user.hover(control!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(label);
+  });
+
+  it("verifies a waiting domain from its row", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    mockVerifyDomain.mockResolvedValue({ ...pendingDomain, dnsVerified: true });
+    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
 
-    for (const name of ["foo.com", "www.foo.com"]) {
-      expect(
-        screen.getByRole("button", { name: `Show DNS setup for ${name}` }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: `Actions for ${name}` }),
-      ).toBeInTheDocument();
-    }
+    await user.click(
+      screen.getByRole("button", { name: "Verify (api.example.com)" }),
+    );
+    await waitFor(() =>
+      expect(mockVerifyDomain).toHaveBeenCalledWith(pendingDomain),
+    );
+    // Verified: nothing to show beyond the hook's "Verified <name>" toast.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("says Verifying... while its check runs", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    let finish: (view: CustomDomainView | null) => void = () => undefined;
+    mockVerifyDomain.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+    await user.click(
+      screen.getByRole("button", { name: "Verify (api.example.com)" }),
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Verifying... (api.example.com)",
+      }),
+    ).toBeDisabled();
+    await act(async () => finish(null));
+    expect(
+      screen.getByRole("button", { name: "Verify (api.example.com)" }),
+    ).toBeEnabled();
+  });
+
+  // Render's flow: a check that leaves the domain unverified opens its DNS
+  // details, with the AAAA and CAA instructions, and the row reads
+  // "Verification Error" with "Retry Verification" from then on.
+  it("opens the DNS details when a check leaves the domain unverified", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    mockVerifyDomain.mockResolvedValue(pendingDomain);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Verify (api.example.com)" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "Add Custom Domain" }),
+    ).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Verify a new domain for your service.");
+    expect(dialog).toHaveTextContent(
+      "We weren't able to verify api.example.com",
+    );
+    expect(dialog).toHaveTextContent(
+      "Please check that your DNS records are correct and follow the special instructions for AAAA records and CAA records.",
+    );
+    for (const name of ["AAAA records", "CAA records", "Read the docs"]) {
+      expect(within(dialog).getByRole("link", { name })).toHaveAttribute(
+        "href",
+        CUSTOM_DOMAINS_DOCS_URL,
+      );
+    }
+    expect(dialog).toHaveTextContent(
+      "DNS changes can take 24 hours or longer to propagate. Contact support for assistance if the problem persists.",
+    );
+    // The record to create is right there.
+    expect(within(dialog).getByText("web.onbex.co")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Retry Verification" }),
+    ).toBeEnabled();
+    await user.click(
+      within(dialog).getAllByRole("button", { name: "Close" })[0],
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Verification Error")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Retry Verification (api.example.com)",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens nothing when the check itself failed", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    mockVerifyDomain.mockResolvedValue(null);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Verify (api.example.com)" }),
+    );
+    await waitFor(() => expect(mockVerifyDomain).toHaveBeenCalled());
+    // The hook's warning toast says so; the row still waits for DNS.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Waiting for DNS")).toBeInTheDocument();
+  });
+
+  it("retries a failed certificate without opening the DNS details", async () => {
+    const failed = {
+      ...verifiedDomain,
+      certificateVerified: false,
+      certificateReason: CAA_REFUSAL,
+    };
+    mockUseCustomDomains.mockReturnValue(domainsResult([failed]));
+    mockVerifyDomain.mockResolvedValue(failed);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Retry Verification (www.example.com)",
+      }),
+    );
+    await waitFor(() => expect(mockVerifyDomain).toHaveBeenCalledWith(failed));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // The DNS details say where verification and the certificate stand, in
+  // Render's words, and offer Verify only while a check can help.
+  it("verifies from the DNS details and shows the failed check there", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    mockVerifyDomain.mockResolvedValue(pendingDomain);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+    const dialog = await openDnsDetails(user, "api.example.com");
+
+    expect(dialog).toHaveTextContent(
+      "DNS changes can take 24 hours or longer to propagate.",
+    );
+    expect(dialog).toHaveTextContent(
+      "You can return to this page at any time to complete the verification process.",
+    );
+    expect(dialog).not.toHaveTextContent("We weren't able to verify");
+    await user.click(within(dialog).getByRole("button", { name: "Verify" }));
+
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent(
+        "We weren't able to verify api.example.com",
+      ),
+    );
+    expect(mockVerifyDomain).toHaveBeenCalledWith(pendingDomain);
+    expect(
+      within(dialog).getByRole("button", { name: "Retry Verification" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "issuing",
+      { ...verifiedDomain, certificateVerified: false },
+      "We're issuing a certificate for www.example.com",
+      null,
+    ],
+    [
+      "issued",
+      verifiedDomain,
+      "We've issued a certificate for www.example.com",
+      null,
+    ],
+    [
+      "failed",
+      {
+        ...verifiedDomain,
+        certificateVerified: false,
+        certificateReason: CAA_REFUSAL,
+      },
+      "We weren't able to issue a certificate for www.example.com",
+      "Retry Verification",
+    ],
+  ])(
+    "says a verified domain's certificate is %s in its DNS details",
+    async (_, domain, line, button) => {
+      mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
+      const user = userEvent.setup();
+      render(<CustomDomainsSection serviceId="web" />);
+      const dialog = await openDnsDetails(user, "www.example.com");
+
+      expect(
+        within(dialog).getByRole("heading", {
+          name: "Custom Domain DNS Records",
+        }),
+      ).toBeInTheDocument();
+      expect(dialog).toHaveTextContent("We've verified www.example.com");
+      expect(dialog).toHaveTextContent(line);
+      if (domain.certificateReason) {
+        expect(dialog).toHaveTextContent(domain.certificateReason);
+      }
+      const verify = within(dialog).queryByRole("button", {
+        name: /^(Verify|Retry Verification)$/,
+      });
+      if (button) expect(verify).toHaveAccessibleName(button);
+      else expect(verify).toBeNull();
+      // The footer's Close beside the corner's.
+      expect(
+        within(dialog).getAllByRole("button", { name: "Close" }),
+      ).toHaveLength(2);
+    },
+  );
 
   it("marks the redirecting sibling and canonical rows (w6/m30)", () => {
     mockUseCustomDomains.mockReturnValue(
@@ -868,46 +1165,29 @@ describe("CustomDomainsSection", () => {
     expect(screen.getByText("Redirects to foo.com")).toBeInTheDocument();
   });
 
-  // w4/142: a pending claim was never routed and never got a certificate, so
-  // its delete must not warn about removing either.
-  it("says deleting a pending domain removes only the unverified claim", async () => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
-    const user = userEvent.setup();
-    render(<CustomDomainsSection serviceId="web" />);
-
-    await user.click(
-      screen.getByRole("button", { name: "Actions for api.example.com" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "This removes the pending claim for api.example.com. It was never verified, so nothing was served on it and no certificate was issued.",
-    );
-    expect(dialog).not.toHaveTextContent(/Ingress|expire/);
-  });
-
-  it("says deleting a pending auto-pair removes both unverified claims", async () => {
+  // w4/436: each row's controls name their own domain, so a screen-reader or
+  // voice-control user can pick the domain to inspect or remove.
+  it("names each row's actions menu and Verify control after its domain", () => {
     mockUseCustomDomains.mockReturnValue(
       domainsResult([apexDomain, wwwSiblingDomain]),
     );
-    const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
 
-    await user.click(
-      screen.getByRole("button", { name: "Actions for foo.com" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "This removes the pending claims for foo.com and www.foo.com.",
-    );
+    for (const name of ["foo.com", "www.foo.com"]) {
+      expect(
+        screen.getByRole("button", { name: `Actions for ${name}` }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: `Verify (${name})` }),
+      ).toBeInTheDocument();
+    }
   });
 
-  // w4/539: deleting only the pending generated sibling keeps the canonical,
-  // as ADR005 specifies, so the copy must not claim both go.
-  it("says deleting a pending generated sibling removes only it", async () => {
+  // As on Render, the redirecting half of a www/apex pair has no Remove: it
+  // goes with its canonical domain.
+  it("offers no Remove on the redirecting half of a pair", async () => {
     mockUseCustomDomains.mockReturnValue(
-      domainsResult([apexDomain, wwwSiblingDomain]),
+      domainsResult([verifiedPair(apexDomain), verifiedPair(wwwSiblingDomain)]),
     );
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
@@ -915,74 +1195,149 @@ describe("CustomDomainsSection", () => {
     await user.click(
       screen.getByRole("button", { name: "Actions for www.foo.com" }),
     );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "This removes only the pending claim for www.foo.com. foo.com stays as the canonical domain.",
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu).getByRole("menuitem", { name: "View DNS details" }),
+    ).toBeInTheDocument();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "Remove domain" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(
+      screen.getByRole("button", { name: "Actions for foo.com" }),
     );
-    expect(dialog).not.toHaveTextContent("pending claims for");
+    expect(
+      await screen.findByRole("menuitem", { name: "Remove domain" }),
+    ).toBeInTheDocument();
   });
 
-  it("deletes a domain after confirming from the row menu", async () => {
+  // Render's "Remove Custom Domain": removal waits for the exact
+  // `sudo remove <name>`, and the advice to remove the DNS records.
+  it("removes a domain only after its typed sudo remove", async () => {
     mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
+    const dialog = await openRemoval(user, "www.example.com");
 
-    await user.click(
-      screen.getByRole("button", { name: "Actions for www.example.com" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
     expect(
-      within(dialog).getByText("Delete www.example.com?"),
+      within(dialog).getByRole("heading", { name: "Remove Custom Domain" }),
     ).toBeInTheDocument();
-    expect(dialog).toHaveTextContent("The service stops serving this domain.");
-    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(dialog).toHaveTextContent(
+      "bex will stop serving all requests for www.example.com.",
+    );
+    expect(dialog).toHaveTextContent(
+      "Are you sure you want to remove this domain?",
+    );
+    expect(dialog).toHaveTextContent(
+      "For security reasons, we recommend that you also remove any DNS records for this domain that point to bex.",
+    );
+    expect(dialog).toHaveTextContent(
+      "Type sudo remove www.example.com below to confirm.",
+    );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Remove Custom Domain",
+    });
+    const field = within(dialog).getByLabelText("Sudo Command");
+    expect(confirm).toBeDisabled();
 
+    await user.type(field, "sudo remove example.com");
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    expect(mockDeleteDomain).not.toHaveBeenCalled();
+
+    await user.clear(field);
+    await user.type(field, "sudo remove www.example.com");
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
     await waitFor(() =>
       expect(mockDeleteDomain).toHaveBeenCalledWith(
         "www.example.com",
         undefined,
       ),
     );
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
   });
 
-  it("names both removals when deleting an auto-pair canonical domain", async () => {
+  it("starts the typed phrase over when the removal is reopened", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+    let dialog = await openRemoval(user, "www.example.com");
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "sudo remove www.example.com",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+
+    dialog = await openRemoval(user, "www.example.com");
+    expect(within(dialog).getByLabelText("Sudo Command")).toHaveValue("");
+    expect(
+      within(dialog).getByRole("button", { name: "Remove Custom Domain" }),
+    ).toBeDisabled();
+    expect(mockDeleteDomain).not.toHaveBeenCalled();
+  });
+
+  // Render's body follows the domain's state: still verifying, issuing its
+  // certificate, or serving.
+  it.each([
+    [
+      "an unverified domain",
+      pendingDomain,
+      [
+        "Please contact support before removing this domain if you're waiting unexpectedly long for its verification.",
+        "Verifying your DNS records may take 24 hours or longer. Removing and then re-adding the domain can delay this process.",
+        "Are you sure you want to remove domain api.example.com?",
+      ],
+    ],
+    [
+      "a domain issuing its certificate",
+      {
+        ...pendingDomain,
+        dnsVerified: true,
+      },
+      [
+        "Please contact support before removing this domain if you're waiting unexpectedly long for its TLS certificate.",
+        "Issuing your certificate might take an hour or longer. Removing and then re-adding the domain can delay this process.",
+        "Are you sure you want to remove domain api.example.com?",
+      ],
+    ],
+  ])("explains removing %s", async (_, domain, lines) => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+    const dialog = await openRemoval(user, "api.example.com");
+    for (const line of lines) expect(dialog).toHaveTextContent(line);
+    expect(dialog).not.toHaveTextContent("will stop serving");
+  });
+
+  // bex-api removes a canonical domain's auto-added redirecting half with it
+  // (ADR005 § www ↔ apex pairing), so the dialog says so.
+  it("names the redirecting half that goes with a canonical domain", async () => {
     mockUseCustomDomains.mockReturnValue(
       domainsResult([verifiedPair(apexDomain), verifiedPair(wwwSiblingDomain)]),
     );
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
+    const dialog = await openRemoval(user, "foo.com");
 
-    await user.click(
-      screen.getByRole("button", { name: "Actions for foo.com" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(
-      "This removes foo.com and its automatically added redirect www.foo.com.",
+      "www.foo.com, which redirects to this domain, is removed with it.",
     );
-    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
-
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "sudo remove foo.com",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove Custom Domain" }),
+    );
     await waitFor(() =>
       expect(mockDeleteDomain).toHaveBeenCalledWith("foo.com", "www.foo.com"),
-    );
-  });
-
-  it("discloses the unchanged canonical when deleting only the generated redirect", async () => {
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([verifiedPair(apexDomain), verifiedPair(wwwSiblingDomain)]),
-    );
-    const user = userEvent.setup();
-    render(<CustomDomainsSection serviceId="web" />);
-
-    await user.click(
-      screen.getByRole("button", { name: "Actions for www.foo.com" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "This removes only www.foo.com. foo.com remains the canonical domain and does not redirect.",
     );
   });
 
@@ -995,120 +1350,28 @@ describe("CustomDomainsSection", () => {
     );
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
+    const dialog = await openRemoval(user, "foo.com");
+    expect(dialog).not.toHaveTextContent("redirects to this domain");
 
-    await user.click(
-      screen.getByRole("button", { name: "Actions for foo.com" }),
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("The service stops serving this domain.");
-    expect(dialog).not.toHaveTextContent("automatically added redirect");
-  });
-  // w3/m85: a stalled certificate explains itself. Before this, a tenant whose
-  // proxied apex failed the HTTP-01 challenge saw only a clock icon — the
-  // blockeden.xyz case that sat "Pending" for 25 days (w3/037).
-  it("shows cert-manager's reason and the fix-it hint on a blocked certificate", () => {
-    const reason =
-      "Waiting for HTTP-01 challenge propagation: wrong status code '404'";
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        {
-          ...verifiedDomain,
-          name: "blockeden.xyz",
-          domainType: "apex",
-          certificateVerified: false,
-          active: false,
-          certificateReason: reason,
-        },
-      ]),
+    // Neither redirects, so either can be removed.
+    expect((await openRemoval(user, "www.foo.com")).textContent).toContain(
+      "sudo remove www.foo.com",
     );
-    render(<CustomDomainsSection serviceId="web" />);
-
-    expect(screen.getByText(reason, { exact: false })).toBeInTheDocument();
-    expect(screen.getByText(/must be DNS-only/)).toBeInTheDocument();
-  });
-
-  it("leaves a pending domain with no reason exactly as before", () => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
-    render(<CustomDomainsSection serviceId="web" />);
-
-    expect(screen.queryByText(/Certificate blocked/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/must be DNS-only/)).not.toBeInTheDocument();
-  });
-
-  it("shows no certificate hint once the certificate is issued", () => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
-    render(<CustomDomainsSection serviceId="web" />);
-
-    expect(screen.queryByText(/Certificate blocked/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/must be DNS-only/)).not.toBeInTheDocument();
-  });
-
-  // w22/m831: conflicting AAAA or extra A records surface an accessible
-  // inline conflict hint on unverified rows and clear once verified.
-  it("shows the DNS verification conflict hint on an unverified row and clears it once verified", () => {
-    const reason =
-      "Conflicting AAAA DNS records detected. Remove AAAA records for this domain at your DNS provider so traffic and TLS verification route over IPv4.";
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        {
-          ...apexDomain,
-          verificationReason: reason,
-        },
-      ]),
-    );
-    const { rerender } = render(<CustomDomainsSection serviceId="web" />);
-
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("DNS conflict:");
-    expect(alert).toHaveTextContent(reason);
-
-    // Once DNS verifies (even if a stale string were passed), the conflict hint disappears.
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        {
-          ...verifiedPair(apexDomain),
-          verificationReason: null,
-        },
-      ]),
-    );
-    rerender(<CustomDomainsSection serviceId="web" />);
-    expect(screen.queryByText(/DNS conflict:/)).not.toBeInTheDocument();
-    expect(screen.queryByText(reason)).not.toBeInTheDocument();
-  });
-
-  it("renders verificationReason as plain text without interpreting HTML", () => {
-    const hostile = "<img src=x onerror=alert(1)> AAAA conflict";
-    mockUseCustomDomains.mockReturnValue(
-      domainsResult([
-        {
-          ...pendingDomain,
-          verificationReason: hostile,
-        },
-      ]),
-    );
-    const { container } = render(<CustomDomainsSection serviceId="web" />);
-
-    expect(screen.getByRole("alert")).toHaveTextContent(hostile);
-    expect(container.querySelector("img")).toBeNull();
-  });
-
-  it("omits the DNS conflict hint on ordinary unpointed pending domains", () => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
-    render(<CustomDomainsSection serviceId="web" />);
-
-    expect(screen.queryByText(/DNS conflict:/)).not.toBeInTheDocument();
   });
 });
 
 // Render's role table gives a Contributor no "Modify service configuration":
-// adding, verifying and deleting a custom domain are can_create (w9/m619).
+// adding, verifying and removing a custom domain are can_create (w9/m619).
 describe("CustomDomainsSection role gating (w9/m619)", () => {
   afterEach(() => {
     vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   });
 
-  it("holds add, re-check and delete for a contributor", async () => {
+  it("holds add, verify and remove for a contributor", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
     );
@@ -1125,23 +1388,40 @@ describe("CustomDomainsSection role gating (w9/m619)", () => {
       0,
     );
 
+    // Render offers the row's Verify only to a role that may run it.
     expect(
-      screen.getByRole("button", { name: "Re-check api.example.com" }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Verify (api.example.com)" }),
+    ).not.toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "Actions for api.example.com" }),
     );
-    const remove = await screen.findByRole("menuitem", { name: "Delete" });
+    const remove = await screen.findByRole("menuitem", {
+      name: "Remove domain",
+    });
     expect(remove).toHaveAttribute("aria-disabled", "true");
     await user.click(remove);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    // The DNS details stay open to a contributor, their Verify held.
+    await user.click(
+      screen.getByRole("button", { name: "Actions for api.example.com" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "View DNS details" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("button", { name: "Verify" }),
+    ).toBeDisabled();
+
     expect(mockAddDomain).not.toHaveBeenCalled();
     expect(mockVerifyDomain).not.toHaveBeenCalled();
     expect(mockDeleteDomain).not.toHaveBeenCalled();
   });
 
-  it("leaves add, re-check and delete enabled for a developer", async () => {
+  it("leaves add, verify and remove enabled for a developer", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ role: "DEVELOPER", canManage: false }),
     );
@@ -1153,14 +1433,123 @@ describe("CustomDomainsSection role gating (w9/m619)", () => {
     expect(add).toBeEnabled();
     expect(add.closest('[data-slot="tooltip-trigger"]')).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Re-check api.example.com" }),
+      screen.getByRole("button", { name: "Verify (api.example.com)" }),
     ).toBeEnabled();
-    await user.click(
-      screen.getByRole("button", { name: "Actions for api.example.com" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(await openRemoval(user, "api.example.com")).toBeInTheDocument();
   });
+});
+
+// Each word the rows, the DNS details and the removal show, in every language
+// the dashboard ships (w4/m968): every locale has its own message, and the
+// section renders it.
+describe("CustomDomainsSection rows in every language (w4/m968)", () => {
+  afterEach(async () => {
+    await act(() => switchLanguage("en"));
+  });
+
+  it.each(SUPPORTED_LANGUAGES.filter((lng) => lng !== "en"))(
+    "%s",
+    async (lng) => {
+      await act(() => switchLanguage(lng));
+      const t = (key: string, values?: Record<string, string>) =>
+        i18n.t(key, values);
+      const translated = (key: string, values?: Record<string, string>) => {
+        const message = t(key, values);
+        expect(message).not.toBe(i18n.t(key, { ...values, lng: "en" }));
+        return message;
+      };
+      const failedCertificate = {
+        ...verifiedDomain,
+        certificateVerified: false,
+        certificateReason: CAA_REFUSAL,
+      };
+      const conflicted = {
+        ...pendingDomain,
+        verificationReason: AAAA_CONFLICT,
+      };
+      mockUseCustomDomains.mockReturnValue(
+        domainsResult([
+          failedCertificate,
+          conflicted,
+          verifiedPair(apexDomain),
+        ]),
+      );
+      const user = userEvent.setup();
+      render(<CustomDomainsSection serviceId="web" />);
+
+      for (const key of [
+        "services.domainVerificationError",
+        "services.domainWaitingForVerification",
+        "services.domainCertError",
+        "services.domainCertIssued",
+      ]) {
+        expect(screen.getAllByText(translated(key)).length).toBeGreaterThan(0);
+      }
+      expect(
+        screen.getByRole("button", {
+          name: t("services.domainVerifyAria", {
+            action: translated("services.domainRetryVerification"),
+            domain: "api.example.com",
+          }),
+        }),
+      ).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole("button", {
+          name: t("services.domainActionsMenu", { domain: "api.example.com" }),
+        }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: translated("services.domainViewDnsDetails"),
+        }),
+      );
+      const details = await screen.findByRole("dialog");
+      expect(
+        within(details).getByRole("heading", {
+          name: translated("services.domainDnsVerifyTitle"),
+        }),
+      ).toBeInTheDocument();
+      expect(details).toHaveTextContent(
+        translated("services.domainNotVerifiedNotice", {
+          name: "api.example.com",
+        }),
+      );
+      expect(details).toHaveTextContent(
+        translated("services.domainCheckRecords", {
+          aaaa: translated("services.domainAaaaRecords"),
+          caa: translated("services.domainCaaRecords"),
+        }),
+      );
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+
+      await user.click(
+        screen.getByRole("button", {
+          name: t("services.domainActionsMenu", { domain: "foo.com" }),
+        }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: translated("services.domainRemove"),
+        }),
+      );
+      const removal = await screen.findByRole("alertdialog");
+      for (const line of [
+        translated("services.domainRemoveTitle"),
+        translated("services.domainRemoveStopsServing", { name: "foo.com" }),
+        translated("services.domainRemoveConfirm"),
+        translated("services.domainRemoveDnsAdvice"),
+        translated("services.domainRemoveSudoPrompt", {
+          phrase: "sudo remove foo.com",
+        }),
+      ]) {
+        expect(removal).toHaveTextContent(line);
+      }
+    },
+  );
 });
 
 // w4/m967: Render's usage line, help popover, Additional Charges and the

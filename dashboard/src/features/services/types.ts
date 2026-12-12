@@ -531,9 +531,8 @@ export interface SecretFileName {
  * re-encodes them:
  * - `dnsVerified` — the traffic DNS record points at the service (Render's
  *   "Verified" column).
- * - `certificateVerified` — the TLS certificate has been issued for the host.
- * - `active` — the certificate is issued and the service isn't suspended, so it's
- *   actively serving the host (Render's "Certificate" column).
+ * - `certificateVerified` — the TLS certificate has been issued for the host
+ *   (Render's "Certificate Issued").
  */
 /** The DNS record the tenant creates to point a custom domain at the service. */
 export interface DnsRecordView {
@@ -560,7 +559,6 @@ export interface CustomDomainView {
   verificationReason: string | null;
   /** TLS certificate issued after DNS verification. */
   certificateVerified: boolean;
-  active: boolean;
   /** Canonical host when this auto-paired sibling redirects; null when served directly. */
   redirectForName: string | null;
   /**
