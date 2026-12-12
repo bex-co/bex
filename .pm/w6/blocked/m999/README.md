@@ -1,6 +1,6 @@
 # w6 · m999 — A service's One-Off Jobs page lists its jobs, their logs and Cancel, as Render's dashboard does
 
-**Worker:** worker6 **Goal:** web services, private services, background workers and cron jobs have Render's **Manage › One-Off Jobs** page at `/{type}/{id}/jobs`. It lists the service's jobs and shows a job's logs, as Render's does (it has no Cancel). The Free upgrade dialog lists "One-off jobs" as Render's does, which settles w1/204. **Status:** in progress (t001–t004, t007 and t008 done; t005's production walk next)
+**Worker:** worker6 **Goal:** web services, private services, background workers and cron jobs have Render's **Manage › One-Off Jobs** page at `/{type}/{id}/jobs`. It lists the service's jobs and shows a job's logs, as Render's does (it has no Cancel). The Free upgrade dialog lists "One-off jobs" as Render's does, which settles w1/204. **Status:** blocked (t001–t004, t007 and t008 done in `dcc0b34841`; t005's production walk waits for production to carry it, then t006 and t009)
 
 ## Tasks (in order)
 
@@ -30,15 +30,15 @@
 - **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-10, item 2, filed by the user's `/pm them to w6`.
   - **Render:**
     - [one-off-jobs](https://render.com/docs/one-off-jobs): "You can track a one-off job's progress in the Render Dashboard", with logs "on the base service's One-Off Jobs page".
-    - Render's dashboard bundle has a `jobs` query ([dashboard-operations.md](../../../docs/render-artifacts/dashboard-operations.md)).
-    - Its service sidebar's Manage group includes One-Off Jobs ([dashboard-routes.md](../../../docs/render-artifacts/dashboard-routes.md), and [cron-dashboard.md](../../../docs/render-artifacts/cron-dashboard.md) for a cron job).
-    - Its Free upgrade dialog lists One-off jobs among what Starter adds ([shell-page.md § Free plan](../../../docs/render-artifacts/shell-page.md#free-plan-w1m693)).
+    - Render's dashboard bundle has a `jobs` query ([dashboard-operations.md](../../../../docs/render-artifacts/dashboard-operations.md)).
+    - Its service sidebar's Manage group includes One-Off Jobs ([dashboard-routes.md](../../../../docs/render-artifacts/dashboard-routes.md), and [cron-dashboard.md](../../../../docs/render-artifacts/cron-dashboard.md) for a cron job).
+    - Its Free upgrade dialog lists One-off jobs among what Starter adds ([shell-page.md § Free plan](../../../../docs/render-artifacts/shell-page.md#free-plan-w1m693)).
   - **bex at `a2b515b56a`:**
     - `dashboard-routes.md` sends `/web|pserv|worker|cron/:param/jobs` to the service's root as a non-goal;
     - `dashboard/src/features/services/components/service-nav.tsx:42-45` says "Previews and One-Off Jobs remain DO_NOT_DO non-goals";
-    - `UPGRADE_INCLUDES` in `dashboard/src/features/services/lib/free-upgrade.ts:57` has no One-off jobs line ([w1/204](../../w1/done/204.md)).
-- **User decision:** w1/204 B (2026-12-10). See [m998](../blocked/m998/README.md#source--goal-linkage).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+    - `UPGRADE_INCLUDES` in `dashboard/src/features/services/lib/free-upgrade.ts:57` has no One-off jobs line ([w1/204](../../../w1/done/204.md)).
+- **User decision:** w1/204 B (2026-12-10). See [m998](../m998/README.md#source--goal-linkage).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a user who runs a job from the CLI follows it, reads its logs and stops it in the dashboard, as on Render. The upgrade dialog no longer omits a Starter feature.
 - **Why now:** it follows m998's API directly, and it is where w1/204's own difference, the dialog line, closes.
 - **Render parity task included (t006):** the change is the dashboard surface of the jobs API.
