@@ -2811,7 +2811,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.platformSubdomainDescription": {
     message:
-      "設定済みのカスタムドメインに加えて、サービスが bex のプラットフォームサブドメインでも応答するかどうかを設定します。",
+      "有効にすると、すべてのカスタムドメインに加えて、サービスはプラットフォームのサブドメインでも引き続きアクセスできます。カスタムドメインのみで提供するには無効にします。",
     description: "Settings tab platform-subdomain section description",
   },
   "services.platformSubdomainEnabled": {
@@ -2827,11 +2827,15 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "プラットフォーム URL は、サービスが稼働すると割り当てられます。",
     description: "Platform-subdomain state when the service has no URL yet",
   },
-  "services.platformSubdomainDisabledNote": {
-    message:
-      "プラットフォームのサブドメインは無効です。サービスにはカスタムドメインからのみアクセスできます。",
+  "services.platformSubdomainReachable": {
+    message: "サービスは {url} でアクセスできます。",
     description:
-      "Platform-subdomain note shown when the policy is set to disabled",
+      'Line under the platform-subdomain switch while the subdomain is on; {url} is the platform URL, a link (Render\'s "Your service is reachable at <url>.", w4/844)',
+  },
+  "services.platformSubdomainNotReachable": {
+    message: "サービスは {url} でアクセスできません。",
+    description:
+      'Line under the platform-subdomain switch while the subdomain is off; {url} is the platform URL, still a link (Render\'s "Your service is not reachable at <url>.", w4/844)',
   },
   "services.platformSubdomainToggleLabel": {
     message: "プラットフォームのサブドメインを切り替え",
@@ -2875,14 +2879,27 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
-  "services.subdomainPolicySuccess": {
-    message: "プラットフォームのサブドメイン設定を更新しました。",
-    description: "Toast on successful setSubdomainPolicy mutation",
+  "services.subdomainPolicyEnabled": {
+    message: "{name} のプラットフォームサブドメインを有効にしました。",
+    description:
+      'Toast after the platform subdomain is enabled; {name} is the service name (Render\'s "Render subdomain has been enabled for <name>.", w4/844)',
   },
-  "services.subdomainPolicyError": {
+  "services.subdomainPolicyDisabled": {
+    message: "{name} のプラットフォームサブドメインを無効にしました。",
+    description:
+      'Toast after the platform subdomain is disabled; {name} is the service name (Render\'s "Render subdomain has been disabled for <name>.", w4/844)',
+  },
+  "services.subdomainPolicyEnableError": {
     message:
-      "プラットフォームのサブドメイン設定を更新できませんでした。もう一度お試しください。",
-    description: "Toast on failed setSubdomainPolicy mutation",
+      "プラットフォームサブドメインの有効化中にエラーが発生しました。もう一度お試しください。",
+    description:
+      "Inline error under the platform-subdomain switch when enabling fails and the server gave no reason (w4/844)",
+  },
+  "services.subdomainPolicyDisableError": {
+    message:
+      "プラットフォームサブドメインの無効化中にエラーが発生しました。もう一度お試しください。",
+    description:
+      "Inline error under the platform-subdomain switch when disabling fails and the server gave no reason (w4/844)",
   },
   "services.maintenanceModeTitle": {
     message: "メンテナンスモード",

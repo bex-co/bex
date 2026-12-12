@@ -5,17 +5,67 @@ import { PlatformSubdomainRow } from "@/features/services/components/platform-su
 
 // Stub the mutation hook so tests don't need an Apollo context.
 const mockSetSubdomainPolicy = vi.fn().mockResolvedValue(true);
+let mockError: string | null = null;
 vi.mock("@/features/services/hooks/use-subdomain-policy", () => ({
   useSubdomainPolicy: () => ({
     setSubdomainPolicy: mockSetSubdomainPolicy,
     busy: false,
+    error: mockError,
   }),
 }));
 
 const WEB = { name: "web", type: "web_service" };
 
 describe("PlatformSubdomainRow", () => {
-  beforeEach(() => mockSetSubdomainPolicy.mockClear());
+  beforeEach(() => {
+    mockSetSubdomainPolicy.mockClear();
+    mockError = null;
+  });
+
+  // w4/844: Render's description, with "platform" for Render.
+  it("describes the setting in Render's words", () => {
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        service={WEB}
+        url="https://web.onbex.co"
+        renderSubdomainPolicy="enabled"
+      />,
+    );
+    expect(
+      screen.getByText(
+        "If enabled, your service remains reachable at its platform subdomain in addition to all custom domains. Disable to serve exclusively from custom domains.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says the service is reachable at the URL link while enabled", () => {
+    const { container } = render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        service={WEB}
+        url="https://web.onbex.co"
+        renderSubdomainPolicy="enabled"
+      />,
+    );
+    expect(container).toHaveTextContent(
+      "Your service is reachable at https://web.onbex.co.",
+    );
+  });
+
+  it("shows the inline error under the switch", () => {
+    mockError =
+      "An error occurred while disabling platform subdomain. Please try again.";
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        service={WEB}
+        url="https://web.onbex.co"
+        renderSubdomainPolicy="enabled"
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(mockError);
+  });
 
   it("shows the service URL as a link when policy is enabled", () => {
     render(
@@ -33,8 +83,8 @@ describe("PlatformSubdomainRow", () => {
     expect(screen.getByText("Enabled")).toBeInTheDocument();
   });
 
-  it("shows a pending note when enabled but service has no URL yet", () => {
-    render(
+  it("names the platform subdomain when enabled but the service has no URL yet", () => {
+    const { container } = render(
       <PlatformSubdomainRow
         serviceId="my-svc"
         service={WEB}
@@ -44,13 +94,13 @@ describe("PlatformSubdomainRow", () => {
     );
 
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/platform URL is assigned once the service is running/),
-    ).toBeInTheDocument();
+    expect(container).toHaveTextContent(
+      "Your service is reachable at its platform subdomain.",
+    );
   });
 
-  it("shows disabled note when policy is disabled", () => {
-    render(
+  it("keeps the URL as a link, in the is-not line, when the policy is disabled", () => {
+    const { container } = render(
       <PlatformSubdomainRow
         serviceId="my-svc"
         service={WEB}
@@ -59,10 +109,12 @@ describe("PlatformSubdomainRow", () => {
       />,
     );
 
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(
-      screen.getByText(/only reachable via custom domains/),
-    ).toBeInTheDocument();
+      screen.getByRole("link", { name: /web\.onbex\.co/ }),
+    ).toHaveAttribute("href", "https://web.onbex.co");
+    expect(container).toHaveTextContent(
+      "Your service is not reachable at https://web.onbex.co.",
+    );
     expect(screen.getByText("Disabled")).toBeInTheDocument();
   });
 
@@ -141,6 +193,7 @@ describe("PlatformSubdomainRow", () => {
     expect(mockSetSubdomainPolicy).toHaveBeenCalledExactlyOnceWith(
       "my-svc",
       "disabled",
+      "web",
     );
     await waitFor(() =>
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
@@ -208,6 +261,7 @@ describe("PlatformSubdomainRow", () => {
     expect(mockSetSubdomainPolicy).toHaveBeenCalledExactlyOnceWith(
       "my-site",
       "enabled",
+      "docs",
     );
   });
 

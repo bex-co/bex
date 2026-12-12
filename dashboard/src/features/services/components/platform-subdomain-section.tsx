@@ -49,7 +49,7 @@ export function PlatformSubdomainRow({
   withHeading?: boolean;
 }) {
   const { t } = useTranslations();
-  const { setSubdomainPolicy, busy } = useSubdomainPolicy();
+  const { setSubdomainPolicy, busy, error } = useSubdomainPolicy();
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const enabled = (renderSubdomainPolicy ?? "enabled") === "enabled";
@@ -71,6 +71,7 @@ export function PlatformSubdomainRow({
     await setSubdomainPolicy(
       serviceId,
       action === "enable" ? "enabled" : "disabled",
+      service.name,
     );
     closeConfirmation();
   }
@@ -83,6 +84,20 @@ export function PlatformSubdomainRow({
   const shownUrl = url ?? t("services.platformSubdomainItsSubdomain");
   // Never place a non-http(s) scheme into href (codex-security target #4).
   const safeUrl = safeHttpHref(url);
+  // Render shows the URL as a link in both states (w4/844).
+  const reachableUrl = safeUrl ? (
+    <a
+      href={safeUrl}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="inline-flex items-center gap-1 font-medium break-all hover:underline"
+    >
+      {url}
+      <ExternalLink className="text-muted-foreground size-3" />
+    </a>
+  ) : (
+    <span className="font-medium">{shownUrl}</span>
+  );
 
   return (
     <div className="space-y-3">
@@ -97,31 +112,21 @@ export function PlatformSubdomainRow({
         </div>
       )}
       <div className="flex items-center justify-between gap-4">
-        {enabled ? (
-          safeUrl ? (
-            <a
-              href={safeUrl}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="inline-flex items-center gap-1 font-medium break-all hover:underline"
-            >
-              {url}
-              <ExternalLink className="text-muted-foreground size-3" />
-            </a>
-          ) : url ? (
-            <span className="text-muted-foreground text-sm break-all">
-              {url}
-            </span>
-          ) : (
-            <span className="text-muted-foreground text-sm">
-              {t("services.platformSubdomainPending")}
-            </span>
+        <p className="text-sm break-all">
+          {t(
+            enabled
+              ? "services.platformSubdomainReachable"
+              : "services.platformSubdomainNotReachable",
+            { url: "\u0000" },
           )
-        ) : (
-          <span className="text-muted-foreground text-sm">
-            {t("services.platformSubdomainDisabledNote")}
-          </span>
-        )}
+            .split("\u0000")
+            .map((part, i) => (
+              <span key={i}>
+                {i > 0 && reachableUrl}
+                {part}
+              </span>
+            ))}
+        </p>
         <div className="flex items-center gap-2 shrink-0">
           <Label htmlFor="platform-subdomain-switch" className="text-sm">
             {enabled
@@ -150,6 +155,11 @@ export function PlatformSubdomainRow({
           className="text-muted-foreground text-sm"
         >
           {disableHint}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
         </p>
       )}
       <ConfirmDialog

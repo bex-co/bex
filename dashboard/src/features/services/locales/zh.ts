@@ -2738,7 +2738,8 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Settings tab platform-subdomain section title",
   },
   "services.platformSubdomainDescription": {
-    message: "控制你的服务是否在平台子域名上响应，可与自定义域名同时生效。",
+    message:
+      "启用后，除所有自定义域名外，你的服务仍可通过平台子域名访问。禁用后将仅通过自定义域名提供服务。",
     description: "Settings tab platform-subdomain section description",
   },
   "services.platformSubdomainEnabled": {
@@ -2754,10 +2755,15 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "服务运行后将分配平台 URL。",
     description: "Platform-subdomain state when the service has no URL yet",
   },
-  "services.platformSubdomainDisabledNote": {
-    message: "平台子域名已禁用。你的服务只能通过自定义域名访问。",
+  "services.platformSubdomainReachable": {
+    message: "你的服务可通过 {url} 访问。",
     description:
-      "Platform-subdomain note shown when the policy is set to disabled",
+      'Line under the platform-subdomain switch while the subdomain is on; {url} is the platform URL, a link (Render\'s "Your service is reachable at <url>.", w4/844)',
+  },
+  "services.platformSubdomainNotReachable": {
+    message: "你的服务无法通过 {url} 访问。",
+    description:
+      'Line under the platform-subdomain switch while the subdomain is off; {url} is the platform URL, still a link (Render\'s "Your service is not reachable at <url>.", w4/844)',
   },
   "services.platformSubdomainToggleLabel": {
     message: "切换平台子域名",
@@ -2799,13 +2805,25 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
-  "services.subdomainPolicySuccess": {
-    message: "平台子域名设置已更新。",
-    description: "Toast on successful setSubdomainPolicy mutation",
+  "services.subdomainPolicyEnabled": {
+    message: "已为 {name} 启用平台子域名。",
+    description:
+      'Toast after the platform subdomain is enabled; {name} is the service name (Render\'s "Render subdomain has been enabled for <name>.", w4/844)',
   },
-  "services.subdomainPolicyError": {
-    message: "无法更新平台子域名设置，请重试。",
-    description: "Toast on failed setSubdomainPolicy mutation",
+  "services.subdomainPolicyDisabled": {
+    message: "已为 {name} 禁用平台子域名。",
+    description:
+      'Toast after the platform subdomain is disabled; {name} is the service name (Render\'s "Render subdomain has been disabled for <name>.", w4/844)',
+  },
+  "services.subdomainPolicyEnableError": {
+    message: "启用平台子域名时出错，请重试。",
+    description:
+      "Inline error under the platform-subdomain switch when enabling fails and the server gave no reason (w4/844)",
+  },
+  "services.subdomainPolicyDisableError": {
+    message: "禁用平台子域名时出错，请重试。",
+    description:
+      "Inline error under the platform-subdomain switch when disabling fails and the server gave no reason (w4/844)",
   },
   "services.maintenanceModeTitle": {
     message: "维护模式",

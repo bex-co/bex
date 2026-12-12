@@ -2860,7 +2860,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.platformSubdomainDescription": {
     message:
-      "Управляйте тем, отвечает ли ваш сервис на поддомене платформы bex в дополнение к настроенным пользовательским доменам.",
+      "Если включено, ваш сервис остаётся доступным на поддомене платформы в дополнение ко всем пользовательским доменам. Отключите, чтобы обслуживать только через пользовательские домены.",
     description: "Settings tab platform-subdomain section description",
   },
   "services.platformSubdomainEnabled": {
@@ -2876,11 +2876,15 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "URL платформы будет назначен, когда сервис запустится.",
     description: "Platform-subdomain state when the service has no URL yet",
   },
-  "services.platformSubdomainDisabledNote": {
-    message:
-      "Поддомен платформы отключён. Ваш сервис доступен только через пользовательские домены.",
+  "services.platformSubdomainReachable": {
+    message: "Ваш сервис доступен по адресу {url}.",
     description:
-      "Platform-subdomain note shown when the policy is set to disabled",
+      'Line under the platform-subdomain switch while the subdomain is on; {url} is the platform URL, a link (Render\'s "Your service is reachable at <url>.", w4/844)',
+  },
+  "services.platformSubdomainNotReachable": {
+    message: "Ваш сервис недоступен по адресу {url}.",
+    description:
+      'Line under the platform-subdomain switch while the subdomain is off; {url} is the platform URL, still a link (Render\'s "Your service is not reachable at <url>.", w4/844)',
   },
   "services.platformSubdomainToggleLabel": {
     message: "Переключить поддомен платформы",
@@ -2924,14 +2928,27 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
-  "services.subdomainPolicySuccess": {
-    message: "Настройка поддомена платформы обновлена.",
-    description: "Toast on successful setSubdomainPolicy mutation",
+  "services.subdomainPolicyEnabled": {
+    message: "Поддомен платформы включён для {name}.",
+    description:
+      'Toast after the platform subdomain is enabled; {name} is the service name (Render\'s "Render subdomain has been enabled for <name>.", w4/844)',
   },
-  "services.subdomainPolicyError": {
+  "services.subdomainPolicyDisabled": {
+    message: "Поддомен платформы отключён для {name}.",
+    description:
+      'Toast after the platform subdomain is disabled; {name} is the service name (Render\'s "Render subdomain has been disabled for <name>.", w4/844)',
+  },
+  "services.subdomainPolicyEnableError": {
     message:
-      "Не удалось обновить настройку поддомена платформы. Попробуйте ещё раз.",
-    description: "Toast on failed setSubdomainPolicy mutation",
+      "Произошла ошибка при включении поддомена платформы. Попробуйте ещё раз.",
+    description:
+      "Inline error under the platform-subdomain switch when enabling fails and the server gave no reason (w4/844)",
+  },
+  "services.subdomainPolicyDisableError": {
+    message:
+      "Произошла ошибка при отключении поддомена платформы. Попробуйте ещё раз.",
+    description:
+      "Inline error under the platform-subdomain switch when disabling fails and the server gave no reason (w4/844)",
   },
   "services.maintenanceModeTitle": {
     message: "Режим обслуживания",

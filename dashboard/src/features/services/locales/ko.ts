@@ -2799,7 +2799,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.platformSubdomainDescription": {
     message:
-      "설정한 사용자 지정 도메인과 함께 서비스가 bex 플랫폼 서브도메인에서도 응답할지 지정합니다.",
+      "활성화하면 모든 사용자 지정 도메인과 함께 서비스가 플랫폼 서브도메인에서도 계속 접근할 수 있습니다. 사용자 지정 도메인으로만 제공하려면 비활성화하세요.",
     description: "Settings tab platform-subdomain section description",
   },
   "services.platformSubdomainEnabled": {
@@ -2815,11 +2815,15 @@ const koServices: Record<string, TranslationEntry> = {
     message: "서비스가 실행되면 플랫폼 URL이 할당됩니다.",
     description: "Platform-subdomain state when the service has no URL yet",
   },
-  "services.platformSubdomainDisabledNote": {
-    message:
-      "플랫폼 서브도메인이 비활성화되어 있습니다. 서비스는 사용자 지정 도메인으로만 접근할 수 있습니다.",
+  "services.platformSubdomainReachable": {
+    message: "서비스는 {url}에서 접근할 수 있습니다.",
     description:
-      "Platform-subdomain note shown when the policy is set to disabled",
+      'Line under the platform-subdomain switch while the subdomain is on; {url} is the platform URL, a link (Render\'s "Your service is reachable at <url>.", w4/844)',
+  },
+  "services.platformSubdomainNotReachable": {
+    message: "서비스는 {url}에서 접근할 수 없습니다.",
+    description:
+      'Line under the platform-subdomain switch while the subdomain is off; {url} is the platform URL, still a link (Render\'s "Your service is not reachable at <url>.", w4/844)',
   },
   "services.platformSubdomainToggleLabel": {
     message: "플랫폼 서브도메인 전환",
@@ -2862,14 +2866,27 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
-  "services.subdomainPolicySuccess": {
-    message: "플랫폼 서브도메인 설정을 업데이트했습니다.",
-    description: "Toast on successful setSubdomainPolicy mutation",
+  "services.subdomainPolicyEnabled": {
+    message: "{name}의 플랫폼 서브도메인을 활성화했습니다.",
+    description:
+      'Toast after the platform subdomain is enabled; {name} is the service name (Render\'s "Render subdomain has been enabled for <name>.", w4/844)',
   },
-  "services.subdomainPolicyError": {
+  "services.subdomainPolicyDisabled": {
+    message: "{name}의 플랫폼 서브도메인을 비활성화했습니다.",
+    description:
+      'Toast after the platform subdomain is disabled; {name} is the service name (Render\'s "Render subdomain has been disabled for <name>.", w4/844)',
+  },
+  "services.subdomainPolicyEnableError": {
     message:
-      "플랫폼 서브도메인 설정을 업데이트하지 못했습니다. 다시 시도하세요.",
-    description: "Toast on failed setSubdomainPolicy mutation",
+      "플랫폼 서브도메인을 활성화하는 중 오류가 발생했습니다. 다시 시도하세요.",
+    description:
+      "Inline error under the platform-subdomain switch when enabling fails and the server gave no reason (w4/844)",
+  },
+  "services.subdomainPolicyDisableError": {
+    message:
+      "플랫폼 서브도메인을 비활성화하는 중 오류가 발생했습니다. 다시 시도하세요.",
+    description:
+      "Inline error under the platform-subdomain switch when disabling fails and the server gave no reason (w4/844)",
   },
   "services.maintenanceModeTitle": {
     message: "유지 관리 모드",

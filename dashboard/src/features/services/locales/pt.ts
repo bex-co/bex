@@ -2853,7 +2853,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.platformSubdomainDescription": {
     message:
-      "Controle se o seu serviço responde no subdomínio da plataforma bex, além de quaisquer domínios personalizados que você configurou.",
+      "Se ativado, seu serviço continua acessível no subdomínio da plataforma, além de todos os domínios personalizados. Desative para servir exclusivamente por domínios personalizados.",
     description: "Settings tab platform-subdomain section description",
   },
   "services.platformSubdomainEnabled": {
@@ -2870,11 +2870,15 @@ const ptServices: Record<string, TranslationEntry> = {
       "A URL da plataforma é atribuída quando o serviço estiver em execução.",
     description: "Platform-subdomain state when the service has no URL yet",
   },
-  "services.platformSubdomainDisabledNote": {
-    message:
-      "O subdomínio da plataforma está desativado. Seu serviço só pode ser acessado por domínios personalizados.",
+  "services.platformSubdomainReachable": {
+    message: "Seu serviço está acessível em {url}.",
     description:
-      "Platform-subdomain note shown when the policy is set to disabled",
+      'Line under the platform-subdomain switch while the subdomain is on; {url} is the platform URL, a link (Render\'s "Your service is reachable at <url>.", w4/844)',
+  },
+  "services.platformSubdomainNotReachable": {
+    message: "Seu serviço não está acessível em {url}.",
+    description:
+      'Line under the platform-subdomain switch while the subdomain is off; {url} is the platform URL, still a link (Render\'s "Your service is not reachable at <url>.", w4/844)',
   },
   "services.platformSubdomainToggleLabel": {
     message: "Alternar subdomínio da plataforma",
@@ -2918,14 +2922,27 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
-  "services.subdomainPolicySuccess": {
-    message: "Configuração do subdomínio da plataforma atualizada.",
-    description: "Toast on successful setSubdomainPolicy mutation",
+  "services.subdomainPolicyEnabled": {
+    message: "O subdomínio da plataforma foi ativado para {name}.",
+    description:
+      'Toast after the platform subdomain is enabled; {name} is the service name (Render\'s "Render subdomain has been enabled for <name>.", w4/844)',
   },
-  "services.subdomainPolicyError": {
+  "services.subdomainPolicyDisabled": {
+    message: "O subdomínio da plataforma foi desativado para {name}.",
+    description:
+      'Toast after the platform subdomain is disabled; {name} is the service name (Render\'s "Render subdomain has been disabled for <name>.", w4/844)',
+  },
+  "services.subdomainPolicyEnableError": {
     message:
-      "Não foi possível atualizar a configuração do subdomínio da plataforma. Tente novamente.",
-    description: "Toast on failed setSubdomainPolicy mutation",
+      "Ocorreu um erro ao ativar o subdomínio da plataforma. Tente novamente.",
+    description:
+      "Inline error under the platform-subdomain switch when enabling fails and the server gave no reason (w4/844)",
+  },
+  "services.subdomainPolicyDisableError": {
+    message:
+      "Ocorreu um erro ao desativar o subdomínio da plataforma. Tente novamente.",
+    description:
+      "Inline error under the platform-subdomain switch when disabling fails and the server gave no reason (w4/844)",
   },
   "services.maintenanceModeTitle": {
     message: "Modo de manutenção",
