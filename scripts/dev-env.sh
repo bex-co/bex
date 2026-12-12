@@ -1682,6 +1682,9 @@ EOF' >/dev/null
 path "tenants/data/default/log-streams/*" {
   capabilities = ["read"]
 }
+path "tenants/data/default/metrics-streams/*" {
+  capabilities = ["read"]
+}
 EOF' >/dev/null
   agent_bao bao write auth/kubernetes/role/bex-log-forwarder \
     bound_service_account_names=bex-log-forwarder \

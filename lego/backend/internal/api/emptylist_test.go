@@ -264,6 +264,7 @@ var scalarRoutes = map[string]bool{
 	"GET /v1/blueprints/{id}":                                        true,
 	"GET /v1/disks/{diskId}":                                         true,
 	"GET /v1/webhooks/{id}":                                          true,
+	"GET /v1/metrics-stream/{ownerId}":                               true,
 	"GET /v1/logs/streams/owner/{ownerId}":                           true,
 	"GET /v1/logs/streams/resource/{resourceId}":                     true,
 	"GET /v1/owners/{ownerId}":                                       true,

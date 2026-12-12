@@ -72,6 +72,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/managedoidc"
 	"github.com/bex-co/bex/lego/backend/internal/members"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
 	pushtransport "github.com/bex-co/bex/lego/backend/internal/notifications/push"
 	"github.com/bex-co/bex/lego/backend/internal/oauthgrant"
@@ -1160,6 +1161,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	deps.NotificationsStore = st        // deploy notifications (w3/m9): settings read/write + the reconciler's recipient fan-out
 	deps.ProjectsStore = st             // project groupings (w1/m31): project CRUD + service-assignment
 	deps.EnvironmentsStore = st         // environment groupings (layered on w1/m31): environment CRUD + service-assignment
+	deps.MetricsStreamStore = st        // metrics stream settings (w6/m1003, ADR129); tokens live in OpenBao (deps.Secrets)
 	deps.LogStreamStore = st            // log stream settings (w6/m1002, ADR129); tokens live in OpenBao (deps.Secrets)
 	deps.RegistryCredsStore = st        // registry credentials (w2/m14): CRUD metadata rows; secrets live in OpenBao (deps.Secrets)
 	deps.EnvGroupsStore = st            // environment-group metadata (w8/m114); values stay in OpenBao
@@ -1245,6 +1247,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 		&envgroups.WorkspacePurger{Service: &envgroups.Service{Base: base, Store: deps.Secrets, Groups: st}},
 		&registrycreds.WorkspacePurger{Service: &registrycreds.Service{Base: base, Store: st, Secret: deps.Secrets}},
 		&logstreams.WorkspacePurger{Service: &logstreams.Service{Base: base, Store: st, Secret: deps.Secrets}},
+		&metricsstream.WorkspacePurger{Service: &metricsstream.Service{Base: base, Store: st, Secret: deps.Secrets}},
 		&postgres.WorkspacePurger{Service: &postgres.Service{Base: base}},
 		&keyvalue.WorkspacePurger{Service: &keyvalue.Service{Base: base}},
 	}

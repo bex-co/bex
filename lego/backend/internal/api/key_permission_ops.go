@@ -250,6 +250,13 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.acknowledgeDatabaseUpgrade":                                {core.KeyPostgresManage},
 	"GQL Mutation.createObjectAccessKey":                                     {core.KeyNoGrant},
+	"GQL Mutation.createOtelIntegration":                                     {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.deleteOtelIntegration":                                     {core.KeyWorkspaceStreamsManage},
+	"GQL Mutation.updateOtelIntegration":                                     {core.KeyWorkspaceStreamsManage},
+	"GQL Query.otelIntegrationForOwner":                                      {core.KeyWorkspaceStreams},
+	"REST DELETE /v1/metrics-stream/{ownerId}":                               {core.KeyWorkspaceStreamsManage},
+	"REST GET /v1/metrics-stream/{ownerId}":                                  {core.KeyWorkspaceStreams},
+	"REST PUT /v1/metrics-stream/{ownerId}":                                  {core.KeyWorkspaceStreamsManage},
 	"GQL Mutation.deleteLogStreamSetting":                                    {core.KeyWorkspaceStreamsManage},
 	"GQL Mutation.deployPostgresAdminApp":                                    {core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresCredentials},
 	"GQL Mutation.revokeObjectAccessKey":                                     {core.KeyNoGrant},

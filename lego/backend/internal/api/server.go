@@ -81,6 +81,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/members"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
@@ -202,6 +203,7 @@ type Server struct {
 	RegistryCreds   *registrycreds.Service
 	Webhooks        *webhooks.Service
 	LogStreams      *logstreams.Service
+	MetricsStream   *metricsstream.Service
 	Jobs            *jobs.Service
 	RenderObjects   *renderObjects
 	ObjectAdmin     *objectStorageAdmin // ADR112 D3, D4: access keys, a bucket's facts and publishing
@@ -918,6 +920,9 @@ type Deps struct {
 	// LogStreamStore, when set, backs Render's log stream settings
 	// (/logs/streams, w6/m1002); nil answers 503. Tokens go to `Secrets`.
 	LogStreamStore logstreams.Store
+	// MetricsStreamStore, when set, backs Render's metrics stream
+	// (/metrics-stream/{ownerId}, w6/m1003); nil answers 503. Tokens go to `Secrets`.
+	MetricsStreamStore metricsstream.Store
 	// MaxRegistryCredentialsPerWorkspace caps stored external-registry
 	// credentials per workspace (default 50, 0 disables). Over-cap creates are
 	// refused with REGISTRY_CREDENTIAL_LIMIT across all surfaces.
@@ -1673,6 +1678,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		GitHub:           gh,
 		RegistryCreds:    rc,
 		LogStreams:       &logstreams.Service{Base: base, Store: d.LogStreamStore, Secret: d.Secrets},
+		MetricsStream:    &metricsstream.Service{Base: base, Store: d.MetricsStreamStore, Secret: d.Secrets},
 		Webhooks:         &webhooks.Service{Base: base, Store: d.WebhookStore, Metrics: d.WebhookMetrics, UserIDs: userIDLookup(d.EventStore)},
 		Jobs:             jobsSvc,
 		RenderObjects:    &renderObjects{base: base, svc: d.ObjectStorage},
@@ -1890,6 +1896,7 @@ func (s *Server) features() []any {
 	out = appendFeature(out, s.CLITelemetry)
 	out = appendFeature(out, s.Webhooks)
 	out = appendFeature(out, s.LogStreams)
+	out = appendFeature(out, s.MetricsStream)
 	out = appendFeature(out, s.Jobs)
 	out = appendFeature(out, s.RenderObjects)
 	out = appendFeature(out, s.ObjectAdmin)

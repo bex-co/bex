@@ -73,6 +73,8 @@ spec:
               value: http://openbao-active.secrets.svc:8200
             - name: BEX_LOKI_URL
               value: http://loki.monitoring.svc:3100
+            - name: BEX_PROM_URL # the metrics stream exporter (w6/m1003) reads each streaming workspace's series
+              value: http://prometheus-server.monitoring.svc.cluster.local
           readinessProbe:
             httpGet:
               path: /readyz

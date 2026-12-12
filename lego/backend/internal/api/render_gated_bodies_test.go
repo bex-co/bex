@@ -143,6 +143,7 @@ func TestRenderGatedBexBodiesReachTheirHandlers(t *testing.T) {
 
 		// Log streams
 		{"update-owner-log-stream", http.MethodPut, "/v1/logs/streams/owner/" + own, `{"endpoint":"logs.example.com:6514","preview":"send"}`},
+		{"upsertOwnerMetricsStream", http.MethodPut, "/v1/metrics-stream/" + own, `{"provider":"CUSTOM","url":"https://otel.example.com"}`},
 		{"update-resource-log-stream", http.MethodPut, "/v1/logs/streams/resource/" + srv, `{"setting":"drop"}`},
 
 		// Webhooks

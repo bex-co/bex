@@ -46,8 +46,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/logforward"
+	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/netutil"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -60,13 +62,15 @@ const (
 
 type config struct {
 	DBURI, OpenBaoURL, OpenBaoJWTPath, LokiURL string
+	// PromURL, when set, turns on the metrics stream exporter (w6/m1003).
+	PromURL string
 }
 
 func loadConfig(getenv func(string) string) (*config, error) {
 	get := func(k string) string { return strings.TrimSpace(getenv(k)) }
 	cfg := &config{
 		DBURI: get("BEX_CP_DB_URI"), OpenBaoURL: get("BEX_OPENBAO_URL"),
-		OpenBaoJWTPath: get("BEX_OPENBAO_JWT_PATH"), LokiURL: get("BEX_LOKI_URL"),
+		OpenBaoJWTPath: get("BEX_OPENBAO_JWT_PATH"), LokiURL: get("BEX_LOKI_URL"), PromURL: get("BEX_PROM_URL"),
 	}
 	var missing []string
 	for name, v := range map[string]string{"BEX_CP_DB_URI": cfg.DBURI, "BEX_OPENBAO_URL": cfg.OpenBaoURL, "BEX_LOKI_URL": cfg.LokiURL} {
@@ -103,15 +107,33 @@ func main() {
 
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
+	tokens := secrets.NewOpenBaoStoreAs(cfg.OpenBaoURL, cfg.OpenBaoJWTPath, openBaoRole)
 	fwd := &logforward.Forwarder{
 		Settings:  store.NewPGStore(pool),
-		Tokens:    secrets.NewOpenBaoStoreAs(cfg.OpenBaoURL, cfg.OpenBaoJWTPath, openBaoRole),
+		Tokens:    tokens,
 		Resources: logforward.K8sLister{Client: kube},
 		Source:    &logforward.Loki{Base: cfg.LokiURL},
 		Dial:      logforward.DialTLS(10 * time.Second),
 		Metrics:   logforward.NewMetrics(registry),
 	}
 	logforward.RegisterGauges(registry, fwd.Health)
+
+	if cfg.PromURL != "" {
+		pg := store.NewPGStore(pool)
+		exporter := &metricsstream.Exporter{
+			Settings:  pg,
+			Tokens:    tokens,
+			Workloads: metricsstream.K8sWorkloads{Client: kube},
+			Query:     metricsstream.PrometheusQuery(&http.Client{Timeout: 30 * time.Second}, cfg.PromURL),
+			// Deliveries dial public addresses only, as the log senders do (ADR129 D3).
+			HTTP: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
+				DialContext:         netutil.SafeDialContext(10 * time.Second),
+				TLSHandshakeTimeout: 10 * time.Second,
+			}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+			Metrics: metricsstream.NewExporterMetrics(registry),
+		}
+		go exporter.Run(ctx)
+	}
 
 	probe := &http.Server{Addr: probeAddr, Handler: probeMux(registry), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

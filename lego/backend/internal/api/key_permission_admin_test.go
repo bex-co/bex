@@ -78,6 +78,8 @@ var adminOnlyVerbs = map[string][]string{
 	"*sandbox.Service.CreateGroupCredential":                    {"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials", "GQL Mutation.createSandboxGroupCredential", "MCP create_sandbox_group_credential"},
 	"*sandbox.Service.DeleteGroupCredential":                    {"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}", "GQL Mutation.deleteSandboxGroupCredential", "MCP delete_sandbox_group_credential"},
 	"*sandbox.Service.RestoreGroupCredential":                   {"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore", "GQL Mutation.restoreSandboxGroupCredential", "MCP restore_sandbox_group_credential"},
+	"*metricsstream.Service.Delete":                             {"REST DELETE /v1/metrics-stream/{ownerId}", "GQL Mutation.deleteOtelIntegration"},
+	"*metricsstream.Service.Put":                                {"REST PUT /v1/metrics-stream/{ownerId}", "GQL Mutation.createOtelIntegration", "GQL Mutation.updateOtelIntegration"},
 	"*logstreams.Service.DeleteOwner":                           {"REST DELETE /v1/logs/streams/owner/{ownerId}", "GQL Mutation.deleteLogStreamSetting"},
 	"*logstreams.Service.PutOwner":                              {"REST PUT /v1/logs/streams/owner/{ownerId}", "GQL Mutation.updateLogStream"},
 	"*webhooks.Service.Create":                                  {"REST POST /v1/webhooks", "GQL Mutation.createWebhookEndpoint", "MCP create_webhook_endpoint"},

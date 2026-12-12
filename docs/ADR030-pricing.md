@@ -200,7 +200,7 @@ Besides the gates in the table above, two limits follow the plan since w7/m429: 
 | Non-goal | Dedicated IPs (pricing) | DO_NOT_DO: dedicated outbound IPs; ADR018 Dedicated outbound IPs |
 | Non-goal | Previews (pricing), Single-service previews (pricing), Full-stack preview environments (pricing), Preview environments (features by plan) | DO_NOT_DO: PR preview environments |
 | Open gap | Log streams (pricing) | ADR018 Log streams, w6/m1002 (every plan, as Render's pricing table has it) |
-| Open gap | OpenTelemetry metrics stream (pricing) | ADR018 Metric streams, w6/m1003 (Pro and higher) |
+| Open gap | OpenTelemetry metrics stream (pricing) | ADR018 Metric streams, w6/m1003 (Pro and higher; shipped for service metrics, awaiting its production walk; datastores follow in w6/m1006) |
 | Non-goal | SAML SSO (pricing), SCIM (pricing) | DO_NOT_DO: SSO/SAML · SCIM; ADR018 SSO / SAML · SCIM |
 | Non-goal | Dedicated outbound IPs (features by plan) | DO_NOT_DO: dedicated outbound IPs |
 | Open gap | Metrics streaming (features by plan), Log stream overrides (features by plan) | ADR129; w6/m1003 (metrics streaming), w6/m1002 (overrides: `drop` on Pro and higher, `send` elsewhere on Scale and higher) |

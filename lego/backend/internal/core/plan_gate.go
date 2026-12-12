@@ -102,6 +102,10 @@ const (
 	// resource's logs to another destination: "Forwarding to a different
 	// destination requires a Scale workspace or higher" (same page).
 	FeatureLogStreamRedirect PlanFeature = "log stream overrides to another destination"
+	// FeatureMetricsStream is the workspace's OpenTelemetry metrics stream:
+	// render.com/pricing "OpenTelemetry metrics stream | - | ✓ | ✓ | ✓"
+	// (w6/m1003, ADR129).
+	FeatureMetricsStream PlanFeature = "a metrics stream"
 )
 
 // planFeatures is the one table of each gated feature's lowest plan and its
@@ -134,6 +138,7 @@ var planFeatures = map[PlanFeature]struct {
 	FeatureBillingEmail:           {minimum: planPro, key: "billingEmail", singular: true},
 	FeatureLogStreamDrop:          {minimum: planPro, key: "logStreamDrop"},
 	FeatureLogStreamRedirect:      {minimum: planScale, key: "logStreamRedirect"},
+	FeatureMetricsStream:          {minimum: planPro, key: "metricsStream", singular: true},
 }
 
 // Machine codes for the workspace-plan refusals (w8/m138 t013), on REST's

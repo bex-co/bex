@@ -2393,6 +2393,7 @@ type Mutation {
   createKeyValue(dryRun: Boolean, environmentId: String, ipAllowList: [String], ipAllowListEntries: [IPAllowListEntryInput!], maxmemoryPolicy: String, name: String!, ownerId: String, persistenceMode: String, plan: String, public: Boolean, region: String, storageGB: Int): KeyValue
   createObjectAccessKey(expiresInSeconds: Int, name: String!, ownerId: String, permission: String!): CreatedObjectAccessKey
   createOrganizationWorkspace(name: String!, organizationId: String!, privacy: String): Workspace
+  createOtelIntegration(ownerId: String, provider: String, token: String, url: String): OtelIntegration
   createPlannedBlueprint(autoSync: Boolean, branch: String, existingResources: String, name: String!, ownerId: String, path: String, repo: String!): BlueprintPlanResult
   createProject(environments: [ProjectEnvironmentInput!], name: String!, ownerId: String!): Project
   createRegistryCredential(authToken: String!, expiresAt: String, host: String, name: String, ownerId: String, registry: String, username: String!): RegistryCredential
@@ -2428,6 +2429,7 @@ type Mutation {
   deleteEnvironment(id: String!): String
   deleteKeyValue(confirm: String, id: String!): Boolean
   deleteLogStreamSetting(ownerId: String, resourceId: String): Boolean
+  deleteOtelIntegration(ownerId: String): Boolean
   deleteProject(id: String!): String
   deleteQueuedAgentSessionMessage(id: String!, messageId: String!): Boolean
   deleteRegistryCredential(id: String!, ownerId: String): Boolean
@@ -2616,6 +2618,7 @@ type Mutation {
   updateLogStream(endpoint: String, ownerId: String, preview: String, resourceId: String, setting: String, token: String): LogStreamSettings
   updateNotificationSettings(deployFailed: Boolean!, deployStarted: Boolean!, deploySucceeded: Boolean, ownerId: String): NotificationSettings
   updateOrgAllowedLoginMethods(loginMethods: [String!], orgId: String!): Organization
+  updateOtelIntegration(ownerId: String, provider: String, token: String, url: String): OtelIntegration
   updateOwnerNotificationSettings(input: OwnerNotificationSettingsInput!, ownerId: String): OwnerNotificationSettings!
   updatePushNotificationSettings(settings: PushNotificationSettingsInput!): PushNotificationSettings
   updateRegistryCredential(authToken: String, expiresAt: String, id: String!, name: String, ownerId: String, username: String): RegistryCredential
@@ -2763,6 +2766,12 @@ type OrganizationWorkspace {
   privacy: String!
   slug: String!
   viewerIsMember: Boolean!
+}
+
+type OtelIntegration {
+  ownerId: String
+  provider: String
+  url: String
 }
 
 type OutboundIPs {
@@ -3119,6 +3128,7 @@ type Query {
   organizationLoginRequirementImpact(organizationId: String!, requirement: LoginRequirement!): LoginRequirementImpact!
   organizationMembers(organizationId: String!): [OrganizationMember!]!
   organizations: [Organization!]!
+  otelIntegrationForOwner(ownerId: String): OtelIntegration
   owner(ownerId: String!): Owner
   ownerLogStreamEligability(ownerId: String): LogStreamEligibility
   ownerNotificationSettings(ownerId: String): OwnerNotificationSettings!

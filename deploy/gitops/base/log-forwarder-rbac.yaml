@@ -1,6 +1,6 @@
 # The log forwarder (docs/ADR129-telemetry-streams.md, w6/m1002) resolves a Loki
 # line to its resource: it lists the cluster's Apps, Databases and KeyValues to
-# learn each one's public id, name and type. Read-only, nothing else. App specs
+# learn each one's public id, name and type, and its Ingresses, to name a metrics stream's hosts. Read-only, nothing else. App specs
 # carry no credentials. It holds no Role in any tenant namespace and no pod or
 # exec grant.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -10,6 +10,10 @@ metadata:
 rules:
   - apiGroups: ["app.bex.co"]
     resources: ["apps", "databases", "keyvalues"]
+    verbs: ["get", "list"]
+  # The metrics stream (w6/m1003) names each service's host by its Ingress.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
     verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

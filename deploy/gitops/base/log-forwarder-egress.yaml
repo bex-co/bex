@@ -2,7 +2,7 @@
 # (docs/ADR129-telemetry-streams.md D3), so its egress is the least that works:
 #
 #   - DNS;
-#   - Loki (the lines), OpenBao (the tokens), the control plane's Postgres (the
+#   - Loki (the lines), Prometheus (the metrics stream's series), OpenBao (the tokens), the control plane's Postgres (the
 #     settings) and the Kubernetes API (which resource a line is);
 #   - the public internet, as a CIDR rule that leaves out every private,
 #     loopback, link-local and carrier-grade range. A CIDR rule matches only
@@ -39,6 +39,15 @@ spec:
       toPorts:
         - ports:
             - port: "3100"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            k8s:app.kubernetes.io/name: prometheus
+            k8s:app.kubernetes.io/component: server
+      toPorts:
+        - ports:
+            - port: "9090"
               protocol: TCP
     - toEndpoints:
         - matchLabels:
