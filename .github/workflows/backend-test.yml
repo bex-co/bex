@@ -34,6 +34,9 @@ on:
       - "scripts/object-storage-s3-credentials.sh"
       - "docs/render-artifacts/fixtures/render-webhook-vocabulary-*.json"
       - "lego/cli/testdata/**"
+      # The MCP region test checks the CLI help overlay's copy of the data
+      # center sentence against the catalog (w10/m1021).
+      - "lego/cli/internal/branding/branding.go"
       - "lego/operator/config/api/deployment.yaml"
       # internal/apps reads every CRD by directory (crdValidatingClient, w6/183).
       - "lego/operator/config/crd/bases/*.yaml"
@@ -97,6 +100,9 @@ on:
       - "scripts/object-storage-s3-credentials.sh"
       - "docs/render-artifacts/fixtures/render-webhook-vocabulary-*.json"
       - "lego/cli/testdata/**"
+      # The MCP region test checks the CLI help overlay's copy of the data
+      # center sentence against the catalog (w10/m1021).
+      - "lego/cli/internal/branding/branding.go"
       - "lego/operator/config/api/deployment.yaml"
       - "lego/operator/config/crd/bases/*.yaml"
       - "lego/operator/config/s3gw/deployment.yaml"
