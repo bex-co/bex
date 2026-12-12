@@ -28,7 +28,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** the same discussion as [w10/m1020](../m1020/README.md) (2026-12-10/11, after `/pm-brainstorm one aspect of render parity for w10`), which replaced that proposal's item 1 (a dashboard Region picker) with these two milestones. Filed by `/pmx to w10` 2026-12-11.
+- **Source:** the same discussion as [w10/m1020](../blocked/m1020/README.md) (2026-12-10/11, after `/pm-brainstorm one aspect of render parity for w10`), which replaced that proposal's item 1 (a dashboard Region picker) with these two milestones. Filed by `/pmx to w10` 2026-12-11.
 - **Decision:** The user's decision, 2026-12-10/11 in the `/pm-brainstorm one aspect of render parity for w10` discussion: bex shows plainly that it has one data center, in Germany; a region set by a Blueprint, the API, the CLI or Terraform stays accepted for Render compatibility and maps to that data center; room is kept for more data centers. The user's words: "我们应该 UI 上显示告诉清楚是德国的机房，但是兼容 blueprint 之类的设置 map 到德国", then "好的，朝这个方向简化和变得明晰、减少 confusion". The mechanics below (one private network per environment, no `multiple_regions` or `build_source_region_mismatch` refusal, an omitted region reading back `frankfurt` for new resources) are the agent's proposal in that discussion, which the user approved with that second message.
 - **Goal linkage:** ADR008 Render parity first, kept for compatibility (every Render region stays accepted on every API); the dashboard's departures from Render's Region display and pickers are recorded in ADR018 with the user's decision.
 - **Expected outcome:** the dashboard stops saying "Oregon, USA" for resources in Germany; customers and agents see one data center and are told how Render regions map to it.
