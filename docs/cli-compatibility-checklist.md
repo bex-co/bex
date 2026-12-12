@@ -35,7 +35,7 @@ On 2026-12-09 the v2.43.0 launcher (which contains the v2.42.0 command changes) 
 - [x] `sandboxes cp` alias — uploaded and downloaded a disposable file and compared the bytes. A missing source also returned 404.
 - [~] `sandbox-groups images import --name` — parsed the requested name and reached the server, which refused the nonexistent target group. This run did not retain or import an image.
 - [~] `sandbox-groups images delete --group` — the server refused the explicit nonexistent group with a named 404. No existing image was modified.
-- [x] Non-TTY `skills list -o json`, bare `skills`, `skills remove`, and `skills update` — JSON inventory, help, required-flag error, and zero-update result respectively with isolated CLI configuration.
+- [x] Non-TTY `skills list -o json`, bare `skills`, `skills remove`, and `skills update` — ran with isolated CLI configuration and printed a JSON inventory, help, a required-flag error, and a zero-update result respectively. The inventory and the update result did not match Render's: w10/063 corrected both; the `skills` rows below record the matched behavior.
 - [-] `workflows dev` (v2.42.0) and `workflows create`, `workflows init`, and `workflows signals send` (present at v2.43.0) — Workflows remains a [product non-goal](../.pm/DO_NOT_DO.md).
 
 ## Native `bex` launcher (w9/m59)
@@ -476,8 +476,8 @@ The interactive-only Key Value client has a separate, opt-in full-edge verifier:
   - `--local` stays upstream's own client-side filesystem mode and never calls bex-api.
 - [x] **`skills`** — **bex launcher override (w8-routine/m143):** installs the bex skills pack embedded in the binary (21 `bex-*` skills derived from `render-oss/skills`, which operate bex), never Render's. Same subcommands and flags as the pin (`TestCommandSurfaceMatchesUpstream`). State is in the bex config dir; `render-*` skills and `~/.render/skills.yaml` are never touched.
   - [x] `skills install` — works; `--dry-run` reports intended changes without writing
-  - [x] `skills list` — works in every output mode (the upstream non-TTY panic is gone with the upstream TUI)
-  - [x] `skills update` — compares installed skills with the bundled pack; `--force` reinstalls; no panic
+  - [x] `skills list` — works in every output mode (the upstream non-TTY panic is gone with the upstream TUI). Without a terminal, `-o json` and `-o yaml` print Render's list shape, built by upstream's `skills.NewListResult` from bex's own state and the detected tools: `{skills: [...], tools: [{name, skillsDir, detected}], installedAt?, warnings?}`, with `[]` for an empty list and `skillsDir` only for a detected tool; `--scope` filters the skills (w10/063, `TestListPrintsRenderShape`). A terminal prints bex's text list (bex has no skills TUI).
+  - [x] `skills update` — in a terminal, compares installed skills with the bundled pack and `--force` reinstalls. Without a terminal (any `--output`, or stdin not a TTY) it exits 1 with Render's refusal: ``"`bex skills update` can only be used in interactive mode; run `bex skills install` to reinstall the latest skills"``. An invalid `--scope` is reported first, as in Render (w10/063, `TestUpdateRefusesWithoutTerminal`).
   - [x] `skills remove` — `--skill` or `--all`, bex skills only
 - [x] **`help [command]`** — CLI builtin, no bex call
 

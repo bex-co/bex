@@ -17,17 +17,25 @@ limitations under the License.
 package skills
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	upstreamcmd "github.com/render-oss/cli/cmd"
+	"github.com/render-oss/cli/pkg/command"
 	upstream "github.com/render-oss/cli/pkg/skills"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"gopkg.in/yaml.v3"
 )
 
 // userDirecting matches a reference that would send an agent to operate
@@ -628,15 +636,8 @@ func TestGuardSelection(t *testing.T) {
 // The subcommands keep the pinned Render CLI's surface (w8/m143 t004).
 func TestCommandSurfaceMatchesUpstream(t *testing.T) {
 	var theirs = map[string][]string{}
-	for _, c := range upstreamcmd.RootCmd.Commands() {
-		if c.Name() == "skills" {
-			for _, sub := range c.Commands() {
-				theirs[sub.Name()] = flagNames(sub.Flags())
-			}
-		}
-	}
-	if len(theirs) == 0 {
-		t.Fatal("upstream skills command not found")
+	for _, sub := range upstreamSkills(t).Commands() {
+		theirs[sub.Name()] = flagNames(sub.Flags())
 	}
 	ours := map[string][]string{}
 	for _, sub := range Command().Commands() {
@@ -657,4 +658,170 @@ func flagNames(flags *pflag.FlagSet) []string {
 	flags.VisitAll(func(f *pflag.Flag) { names = append(names, f.Name) })
 	slices.Sort(names)
 	return names
+}
+
+// upstreamSkills is the pinned Render CLI's `skills` command.
+func upstreamSkills(t *testing.T) *cobra.Command {
+	t.Helper()
+	for _, c := range upstreamcmd.RootCmd.Commands() {
+		if c.Name() == "skills" {
+			return c
+		}
+	}
+	t.Fatal("upstream skills command not found")
+	return nil
+}
+
+// run executes `bex skills <args>` under a `bex` root, in the output format
+// the launcher's root resolves from --output and the terminal.
+func run(t *testing.T, format command.Output, args ...string) (string, error) {
+	t.Helper()
+	root := &cobra.Command{Use: "bex", SilenceErrors: true}
+	root.AddCommand(Command())
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(io.Discard)
+	root.SetArgs(append([]string{"skills"}, args...))
+	err := root.ExecuteContext(command.SetFormatInContext(context.Background(), &format))
+	return out.String(), err
+}
+
+// Without a terminal, `skills list` prints what Render's prints, the
+// structure upstream's NewListResult builds, from bex's own state (w10/063).
+func TestListPrintsRenderShape(t *testing.T) {
+	home := sandbox(t)
+
+	// Nothing installed: empty lists, never null, and no unset keys. The
+	// sandbox's Render state and render-deploy skill stay out of it.
+	for _, format := range []command.Output{command.JSON, command.YAML} {
+		out, err := run(t, format, "list")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := yaml.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("-o %s: %v\n%s", format, err, out)
+		}
+		if want := map[string]any{"skills": []any{}, "tools": []any{}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("-o %s before an install = %v, want %v", format, got, want)
+		}
+	}
+
+	tools, err := detectTools("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := install(target{scope: upstream.ScopeUser}, tools, []string{"bex-cli"}, false); err != nil {
+		t.Fatal(err)
+	}
+	// A tool state records that is no longer on this machine.
+	state, _ := loadState()
+	state.Tools = append(state.Tools, "Cursor")
+	if err := saveState(state); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, command.JSON, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	dec.DisallowUnknownFields()
+	var listed upstream.ListResult
+	if err := dec.Decode(&listed); err != nil {
+		t.Fatalf("not upstream's ListResult: %v\n%s", err, out)
+	}
+	if again, _ := json.MarshalIndent(listed, "", "  "); string(again) != out {
+		t.Errorf("output does not round-trip through upstream's ListResult:\n%s\nre-encoded:\n%s", out, again)
+	}
+	if len(listed.Skills) != 1 || listed.Skills[0].DirName != "bex-cli" || listed.Skills[0].EffectiveScope() != upstream.ScopeUser {
+		t.Errorf("skills = %+v, want bex-cli at user scope", listed.Skills)
+	}
+	wantTools := []upstream.ListedTool{
+		{Name: "Claude Code", SkillsDir: filepath.Join(home, ".claude", "skills"), Detected: true},
+		{Name: "Cursor"},
+	}
+	if !slices.Equal(listed.Tools, wantTools) {
+		t.Errorf("tools = %+v, want %+v", listed.Tools, wantTools)
+	}
+	if listed.InstalledAt == "" || listed.Warnings != nil {
+		t.Errorf("installedAt = %q, warnings = %v; want a time and no warnings", listed.InstalledAt, listed.Warnings)
+	}
+
+	// --scope filters the skills; the tools stay.
+	out, err = run(t, command.JSON, "list", "--scope", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project map[string]any
+	if err := json.Unmarshal([]byte(out), &project); err != nil {
+		t.Fatal(err)
+	}
+	if skills, ok := project["skills"].([]any); !ok || len(skills) != 0 || len(project["tools"].([]any)) != 2 {
+		t.Errorf("--scope project = %s, want no skills and both tools", out)
+	}
+
+	// The terminal's text form is bex's own, as before.
+	out, err = run(t, command.Interactive, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "bex-cli ") || !strings.HasSuffix(out, " (user)\nTools: Claude Code, Cursor\n") {
+		t.Errorf("interactive list = %q", out)
+	}
+}
+
+// Render's `skills update` refuses to run without a terminal and points at
+// `skills install` (cmd/skillsupdate.go at the pin); bex's names bex's
+// commands and updates nothing (w10/063).
+func TestUpdateRefusesWithoutTerminal(t *testing.T) {
+	home := sandbox(t)
+	tools, err := detectTools("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := install(target{scope: upstream.ScopeUser}, tools, []string{"bex-cli"}, false); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := loadState()
+	state.Skills[0].Hash = "stale"
+	if err := saveState(state); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, ".claude", "skills", "bex-cli", "SKILL.md"), "edited")
+
+	up, _, err := upstreamSkills(t).Find([]string{"update"})
+	if err != nil || up.Name() != "update" {
+		t.Fatalf("upstream skills update not found: %v", err)
+	}
+	for _, format := range []command.Output{command.JSON, command.YAML, command.TEXT} {
+		up.SetContext(command.SetFormatInContext(context.Background(), &format))
+		refusal := up.RunE(up, nil)
+		if refusal == nil {
+			t.Fatalf("upstream update ran with -o %s", format)
+		}
+		want := strings.ReplaceAll(refusal.Error(), "render ", "bex ")
+		// Project scope outside a repository is refused the same way:
+		// Render checks only that the scope parses.
+		for _, args := range [][]string{{"update"}, {"update", "--force"}, {"update", "--scope", "project"}} {
+			if _, err := run(t, format, args...); err == nil || err.Error() != want {
+				t.Errorf("-o %s %v = %v, want %q", format, args, err, want)
+			}
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "bex-cli", "SKILL.md")); string(data) != "edited" {
+		t.Fatal("a refused update reinstalled bex-cli")
+	}
+	if _, err := run(t, command.JSON, "update", "--scope", "bogus"); err == nil || !strings.Contains(err.Error(), "invalid scope") {
+		t.Errorf("--scope bogus = %v, want the scope error first, as upstream", err)
+	}
+
+	// In a terminal, update runs as before.
+	out, err := run(t, command.Interactive, "update")
+	if err != nil || out != "Updated 1 skill(s) in 1 tool(s)\n" {
+		t.Fatalf("interactive update = %q, %v", out, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "bex-cli", "SKILL.md")); string(data) == "edited" {
+		t.Fatal("interactive update left the edited bex-cli")
+	}
 }

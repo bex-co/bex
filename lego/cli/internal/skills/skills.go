@@ -23,6 +23,7 @@ limitations under the License.
 package skills
 
 import (
+	"cmp"
 	"embed"
 	"errors"
 	"fmt"
@@ -148,36 +149,47 @@ Use --scope to filter by installation scope (user or project).`,
 	}
 	scopeFlag := cmd.Flags().String("scope", "", "Filter skills by installation scope (user or project)")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		var scope upstream.Scope
-		if *scopeFlag != "" {
-			var err error
-			if scope, err = upstream.ParseScope(*scopeFlag); err != nil {
-				return err
-			}
-		}
-		state, err := loadState()
+		scope, err := parseScope(*scopeFlag)
 		if err != nil {
 			return err
 		}
-		listed := &upstream.SkillsState{Tools: state.Tools, InstalledAt: state.InstalledAt}
-		for _, s := range state.Skills {
-			if scope == "" || s.EffectiveScope() == scope {
-				listed.Skills = append(listed.Skills, s)
-			}
+		listed, err := list(scope)
+		if err != nil {
+			return err
 		}
-		return emit(cmd, listed, func(s *upstream.SkillsState) string {
-			if len(s.Skills) == 0 {
+		return emit(cmd, listed, func(r *upstream.ListResult) string {
+			if len(r.Skills) == 0 {
 				return "No bex skills installed. Run `bex skills install`."
 			}
 			var b strings.Builder
-			for _, sk := range s.Skills {
+			for _, sk := range r.Skills {
 				fmt.Fprintf(&b, "%s %s (%s)\n", sk.Name, sk.Version, sk.EffectiveScope())
 			}
-			fmt.Fprintf(&b, "Tools: %s", strings.Join(s.Tools, ", "))
+			tools := make([]string, len(r.Tools))
+			for i, t := range r.Tools {
+				tools[i] = t.Name
+			}
+			fmt.Fprintf(&b, "Tools: %s", strings.Join(tools, ", "))
 			return b.String()
 		})
 	}
 	return cmd
+}
+
+// list reports bex's installed skills at scope (every scope when empty) in
+// the shape Render's `skills list` prints. It reads bex's own state:
+// upstream's LoadOrRebuildState would read Render's ~/.render/skills.yaml
+// and scan its render-* directories.
+func list(scope upstream.Scope) (*upstream.ListResult, error) {
+	state, err := loadState()
+	if err != nil {
+		return nil, err
+	}
+	detected, err := upstream.DetectTools()
+	if err != nil {
+		return nil, fmt.Errorf("failed to detect tools: %w", err)
+	}
+	return upstream.NewListResult(&upstream.LoadedState{State: state, DetectedTools: detected}, scope), nil
 }
 
 func updateCommand() *cobra.Command {
@@ -203,6 +215,14 @@ Use --scope to update skills at a specific scope (user or project).`,
 	force := cmd.Flags().Bool("force", false, "Reinstall all skills even if already up to date")
 	scopeFlag := cmd.Flags().String("scope", "", "Update skills at the specified scope (user or project)")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		if _, err := parseScope(*scopeFlag); err != nil {
+			return err
+		}
+		// Render's update runs only in a terminal, and sends scripts and
+		// agents to install instead.
+		if !command.IsInteractive(cmd.Context()) {
+			return fmt.Errorf("`%s` can only be used in interactive mode; run `bex skills install` to reinstall the latest skills", cmd.CommandPath())
+		}
 		target, err := resolveTarget(*scopeFlag)
 		if err != nil {
 			return err
@@ -362,14 +382,20 @@ type target struct {
 	repoRoot string
 }
 
-func resolveTarget(flag string) (target, error) {
-	t := target{scope: upstream.ScopeUser}
-	if flag != "" {
-		var err error
-		if t.scope, err = upstream.ParseScope(flag); err != nil {
-			return target{}, err
-		}
+// parseScope reads a --scope value; empty is no scope.
+func parseScope(flag string) (upstream.Scope, error) {
+	if flag == "" {
+		return "", nil
 	}
+	return upstream.ParseScope(flag)
+}
+
+func resolveTarget(flag string) (target, error) {
+	scope, err := parseScope(flag)
+	if err != nil {
+		return target{}, err
+	}
+	t := target{scope: cmp.Or(scope, upstream.ScopeUser)}
 	if t.scope == upstream.ScopeProject {
 		root, err := upstream.GetRepoRoot()
 		if err != nil {
