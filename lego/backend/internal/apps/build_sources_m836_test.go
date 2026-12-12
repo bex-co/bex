@@ -630,6 +630,15 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 	}
 }
 
+// TestUpdateBuildSourceRegionSwitchesAndLinkedServiceCompatibility (w36/m836,
+// w10/m1020): an image->git switch records the git.region it names, a pure
+// git patch still refuses one (Render: "the cluster is pinned for an existing
+// build"), a switch back to git that names no region keeps the prior one,
+// and one that names another region records it: bex builds in one data
+// center, and every carrier records a region from its create, so Render's
+// "must match the prior build region" cannot tell a prior build's region from
+// an image source's own. Linked services keep their links whatever region
+// each names; the start-command rule still holds across runtime switches.
 func TestUpdateBuildSourceRegionSwitchesAndLinkedServiceCompatibility(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 
@@ -661,22 +670,13 @@ func TestUpdateBuildSourceRegionSwitchesAndLinkedServiceCompatibility(t *testing
 		t.Fatalf("pure git patch with region = %v, want bad request", err)
 	}
 
-	// 3. Switch git (frankfurt) -> image -> git: must match prior build region frankfurt.
+	// 3. Switch git (frankfurt) -> image -> git: omitting region on the switch
+	//    back keeps the prior build region frankfurt.
 	if _, err := svc.UpdateBuildSource(ctx, img.ID, UpdateBuildSourceRequest{
 		Image: &BuildSourceImage{ImageURL: "nginx:2"},
 	}); err != nil {
 		t.Fatalf("git->image: %v", err)
 	}
-	if _, err := svc.UpdateBuildSource(ctx, img.ID, UpdateBuildSourceRequest{
-		Git: &BuildSourceGitPatch{
-			RepoURL: strPtr("https://github.com/acme/mono"),
-			Runtime: strPtr("docker"),
-			Region:  strPtr("oregon"),
-		},
-	}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "prior build region") {
-		t.Fatalf("image->git with mismatched prior region = %v, want prior-region bad request", err)
-	}
-	// Omitting region on switch-back preserves prior build region frankfurt.
 	back, err := svc.UpdateBuildSource(ctx, img.ID, UpdateBuildSourceRequest{
 		Git: &BuildSourceGitPatch{
 			RepoURL: strPtr("https://github.com/acme/mono"),
@@ -686,8 +686,26 @@ func TestUpdateBuildSourceRegionSwitchesAndLinkedServiceCompatibility(t *testing
 	if err != nil || back.Git == nil || back.Git.Region != "frankfurt" {
 		t.Fatalf("switch back without region = %+v err=%v, want frankfurt", back.Git, err)
 	}
+	// ... and a switch back that names another region records it.
+	if _, err := svc.UpdateBuildSource(ctx, img.ID, UpdateBuildSourceRequest{
+		Image: &BuildSourceImage{ImageURL: "nginx:3"},
+	}); err != nil {
+		t.Fatalf("git->image again: %v", err)
+	}
+	backOregon, err := svc.UpdateBuildSource(ctx, img.ID, UpdateBuildSourceRequest{
+		Git: &BuildSourceGitPatch{
+			RepoURL: strPtr("https://github.com/acme/mono"),
+			Runtime: strPtr("docker"),
+			Region:  strPtr("oregon"),
+		},
+	})
+	if err != nil || backOregon.Git == nil || backOregon.Git.Region != "oregon" {
+		t.Fatalf("switch back naming oregon = %+v err=%v, want oregon", backOregon.Git, err)
+	}
 
-	// 4. First-time image->git with omitted region defaults to oregon.
+	// 4. A first-time image->git switch keeps the region the image source
+	//    recorded at its create when it names none, and records any region it
+	//    names.
 	imgDefault, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
 		OwnerID: "tea-a", Name: "ImgDefaultRegion", Image: &BuildSourceImage{ImageURL: "nginx:1"},
 	})
@@ -697,12 +715,26 @@ func TestUpdateBuildSourceRegionSwitchesAndLinkedServiceCompatibility(t *testing
 	defSwitched, err := svc.UpdateBuildSource(ctx, imgDefault.ID, UpdateBuildSourceRequest{
 		Git: &BuildSourceGitPatch{RepoURL: strPtr("https://github.com/acme/mono"), Runtime: strPtr("docker")},
 	})
-	if err != nil || defSwitched.Git == nil || defSwitched.Git.Region != "oregon" {
-		t.Fatalf("first-time image->git default region = %+v err=%v, want oregon", defSwitched.Git, err)
+	if err != nil || defSwitched.Git == nil || defSwitched.Git.Region != resourcemeta.ResourceRegion(getTenantApp(t, svc.Client, "tea-a", imgDefault.ID)) {
+		t.Fatalf("first-time image->git default region = %+v err=%v, want the region the source recorded", defSwitched.Git, err)
+	}
+	for _, region := range []string{"oregon", "singapore"} {
+		imgNamed, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+			OwnerID: "tea-a", Name: "ImgNamedRegion-" + region, Image: &BuildSourceImage{ImageURL: "nginx:1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		named, err := svc.UpdateBuildSource(ctx, imgNamed.ID, UpdateBuildSourceRequest{
+			Git: &BuildSourceGitPatch{RepoURL: strPtr("https://github.com/acme/mono"), Runtime: strPtr("docker"), Region: strPtr(region)},
+		})
+		if err != nil || named.Git == nil || named.Git.Region != region {
+			t.Fatalf("first-time image->git naming %s = %+v err=%v, want %s", region, named.Git, err, region)
+		}
 	}
 
-	// 5. Image->git with a linked service in oregon and git.region=frankfurt fails
-	//    with build_source_region_mismatch without mutating the carrier.
+	// 5. Image->git with a linked service in oregon and git.region=frankfurt
+	//    switches, and the service stays linked in oregon.
 	linkedImg, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
 		OwnerID: "tea-a", Name: "LinkedImg", Image: &BuildSourceImage{ImageURL: "nginx:1"},
 	})
@@ -714,23 +746,30 @@ func TestUpdateBuildSourceRegionSwitchesAndLinkedServiceCompatibility(t *testing
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.UpdateBuildSource(ctx, linkedImg.ID, UpdateBuildSourceRequest{
+	switchedLinked, err := svc.UpdateBuildSource(ctx, linkedImg.ID, UpdateBuildSourceRequest{
 		Git: &BuildSourceGitPatch{
 			RepoURL: strPtr("https://github.com/acme/mono"),
 			Runtime: strPtr("docker"),
 			Region:  strPtr("frankfurt"),
 		},
 	})
-	var coded *core.CodedError
-	if !errors.As(err, &coded) || coded.Code != BuildSourceRegionMismatchCode {
-		t.Fatalf("image->git incompatible linked service region = %v, want %s", err, BuildSourceRegionMismatchCode)
+	if err != nil || switchedLinked.Git == nil || switchedLinked.Git.Region != "frankfurt" {
+		t.Fatalf("image->git in frankfurt with an oregon service linked = %+v err=%v, want frankfurt", switchedLinked.Git, err)
 	}
-	if carrier := getTenantApp(t, svc.Client, "tea-a", linkedImg.ID); carrier.Spec.Image != "nginx:1" ||
-		carrier.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] != "" {
-		t.Fatalf("refused region switch mutated carrier: image=%q ann=%v", carrier.Spec.Image, carrier.Annotations)
+	oregonSvc := getTenantApp(t, svc.Client, "tea-a", "oregon-svc")
+	if carrier := getTenantApp(t, svc.Client, "tea-a", linkedImg.ID); oregonSvc.Spec.BuildSource == nil || oregonSvc.Spec.BuildSource.Name != carrier.Name ||
+		resourcemeta.ResourceRegion(oregonSvc) != "oregon" {
+		t.Fatalf("oregon-svc after the switch = %+v in %q, want linked to %s in oregon", oregonSvc.Spec.BuildSource, resourcemeta.ResourceRegion(oregonSvc), linkedImg.ID)
+	}
+	// Back to an image, so the runtime switches below start from one.
+	if _, err := svc.UpdateBuildSource(ctx, linkedImg.ID, UpdateBuildSourceRequest{
+		Image: &BuildSourceImage{ImageURL: "nginx:1"},
+	}); err != nil {
+		t.Fatalf("git->image of the linked source: %v", err)
 	}
 
 	// 6. Image/Docker -> native switch with linked service lacking startCommand fails.
+	var coded *core.CodedError
 	_, err = svc.UpdateBuildSource(ctx, linkedImg.ID, UpdateBuildSourceRequest{
 		Git: &BuildSourceGitPatch{
 			RepoURL:      strPtr("https://github.com/acme/mono"),

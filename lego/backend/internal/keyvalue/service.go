@@ -50,6 +50,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -173,6 +174,9 @@ type KeyValueView struct {
 	// the Service.view wrapper (not kvView) so they flow through GraphQL/MCP.
 	Region       string `json:"region,omitempty"`
 	DashboardURL string `json:"dashboardUrl,omitempty"`
+	// DataCenter is where the store runs, served on GraphQL only
+	// (resourcemeta.ResourceDataCenter, ADR128).
+	DataCenter datacenters.DataCenter `json:"-"`
 }
 
 // KeyValueConnectionInfo mirrors Render's keyValueConnectionInfo schema, in
@@ -208,9 +212,9 @@ type CreateKeyValueRequest struct {
 	// (appv1alpha1.DefaultKeyValueVersion), as on Render, whose create input has
 	// none (w4/743), so a REST body naming one is refused as an unknown field.
 	Plan string `json:"plan,omitempty"`
-	// Region is accepted from Render clients. bex runs one configured region
-	// per control plane, so the store is placed in BEX_REGION; a Render region
-	// is recorded (resourcemeta.StampRegion) and read back, as on Render, and
+	// Region is accepted from Render clients. A Render region is recorded with
+	// the data center it maps to (resourcemeta.StampRegion) and read back, as
+	// on Render; an omitted one is recorded as frankfurt (ADR128, w10/m1020);
 	// any other value is refused (resourcemeta.CheckRequestedRegion, w8/152,
 	// w9/105, w8/415).
 	Region    string `json:"region,omitempty"`
@@ -430,6 +434,7 @@ func viewPersistenceMode(kv *appv1alpha1.KeyValue) string {
 func (s *Service) view(kv *appv1alpha1.KeyValue) KeyValueView {
 	v := kvView(kv)
 	v.Region = resourcemeta.ResourceRegion(kv)
+	v.DataCenter = resourcemeta.ResourceDataCenter(kv)
 	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.KeyValueDashboardRoute, v.ID)
 	return v
 }

@@ -18,7 +18,6 @@ package controller
 
 import (
 	"maps"
-	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -26,17 +25,19 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// A workspace's private network is split by region (w4/m712), as Render's
-// is: bex-api's private-network policies admit a pod's traffic only from and
-// to pods of its own region. A pod's region is labelRegion, copied from the
-// resource it runs for: every pod of a service, cron run, pre-deploy command,
+// labelRegion is the Render region a pod's resource reads back, copied from
+// its region annotation: every pod of a service, cron run, pre-deploy command,
 // edge-cache tier, Key Value (with its internal proxy and backups) and
-// Postgres (instances, replicas, poolers, exports) carries it, so a store's
-// own clients and helpers stay in its network. A resource created without a
-// region gets no label, and bex-api counts its pods in the region it reads
-// back. Render's region is fixed at creation, so the label never changes; it
-// is still one of the in-place labels (inPlacePodLabels), so a running pod
-// gains it without a restart.
+// Postgres (instances, replicas, poolers, exports) carries it, and a resource
+// that records no region gets none. Since w10/m1020 it is metadata only:
+// every resource runs in bex's one data center, so a region partitions
+// nothing, one private network serves an environment whatever regions its
+// resources name, and no policy selects on it, neither bex-api's nor a
+// build's reach (buildReachTargets)
+// (docs/ADR128-regions-and-data-centers.md). From w4/m712 until then it was
+// the pod's private-network region. Render's region is fixed at creation, so
+// the label never changes; it is still one of the in-place labels
+// (inPlacePodLabels), so a running pod gains it without a restart.
 const labelRegion = appv1alpha1.LabelRegion
 
 // regionOf is the region obj's pods carry: the Render region the resource
@@ -71,46 +72,4 @@ func withRegion(labels map[string]string, obj metav1.Object) map[string]string {
 	}
 	labels[labelRegion] = region
 	return labels
-}
-
-// renderRegions is Render's region enum, the same five bex-api validates and
-// reads back (resourcemeta.RenderRegions, w9/105). The build plane keeps its
-// own copy because lego/backend/internal does not cross into the operator;
-// keep the two lists identical.
-var renderRegions = []string{"frankfurt", "ohio", "oregon", "singapore", "virginia"}
-
-// defaultRegion is the Render region a resource created without one reads
-// back: Render's default, oregon (resourcemeta.DefaultRegion, w8/m784). The
-// build plane keeps its own copy for the same reason as renderRegions; keep
-// the two constants identical. Unlabeled pods are the default region's, so
-// the default scope takes the pods without a region label as well as the
-// pods carrying the default region — exactly bex-api's regionScopes.
-const defaultRegion = "oregon"
-
-// buildRegionRequirements scopes a build's workspace targets to the App's
-// private-network region (w4/m712): a stamped App reaches only pods carrying
-// its region; an App of the default region — stamped with it or not —
-// reaches the pods without a region label and the pods carrying the default
-// region. It admits exactly the pods bex-api's per-region allows admit
-// beside the App's own (regionScopes there), so the build and the runtime
-// refuse the same remotes.
-func buildRegionRequirements(appRegion string) []metav1.LabelSelectorRequirement {
-	// Only a Render region stamps its own scope: a hand-written annotation no
-	// region list carries (regionOf passes it through as a label value) reads
-	// back the default region, so it shares the default branch — the same
-	// way bex-api's NotIn scopes take a pod whose label is no Render region.
-	if appRegion != "" && appRegion != defaultRegion && slices.Contains(renderRegions, appRegion) {
-		return []metav1.LabelSelectorRequirement{{
-			Key: labelRegion, Operator: metav1.LabelSelectorOpIn, Values: []string{appRegion},
-		}}
-	}
-	others := make([]string, 0, len(renderRegions))
-	for _, r := range renderRegions {
-		if r != defaultRegion {
-			others = append(others, r)
-		}
-	}
-	return []metav1.LabelSelectorRequirement{{
-		Key: labelRegion, Operator: metav1.LabelSelectorOpNotIn, Values: others,
-	}}
 }

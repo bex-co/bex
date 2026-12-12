@@ -458,8 +458,8 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 }
 
 // stampServiceRegions sets each service's Region to the region it reads back,
-// so a project or environment scope narrows by `region` and refuses one that
-// spans regions, as Render's does (w8/426). Datastores carry theirs from
+// so a project or environment scope narrows by `region`, as Render's does
+// (w8/426), and the Region picker lists it (w8/427). Datastores carry theirs from
 // their views. Without ServiceRegions every service reads as the region an
 // unstamped resource is in.
 func (s *Service) stampServiceRegions(ctx context.Context, tenantID string, resources []savedsearch.Resource) error {

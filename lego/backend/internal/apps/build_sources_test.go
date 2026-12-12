@@ -1093,11 +1093,12 @@ func TestBuildSourceRESTRejectsBadJSONWith400(t *testing.T) {
 	}
 }
 
-// w5/m583 t002: linking a service to a git-backed build source in a different
-// declared Render region returns 400 build_source_region_mismatch on service
-// create, LinkBuildSource, and CreateBuildSource(serviceIds). Matching regions
-// and image-backed build sources (region-independent) succeed.
-func TestBuildSourceRegionMismatch(t *testing.T) {
+// w5/m583 t002, w10/m1020: a service links a git-backed build source whatever
+// region each names, on service create, LinkBuildSource, and
+// CreateBuildSource(serviceIds), where Render answers 400
+// build_source_region_mismatch: builds and services run in one data center
+// (ADR128). Each keeps the region it reads back.
+func TestBuildSourceLinksWhateverRegionEachNames(t *testing.T) {
 	svc, st, ctx := newBuildSourceService(t)
 
 	frankfurtGit, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
@@ -1122,32 +1123,41 @@ func TestBuildSourceRegionMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertMismatch := func(t *testing.T, label string, err error) {
+	// linked reports that service name builds from build source source and
+	// reads back region.
+	linked := func(t *testing.T, label, name string, source BuildSourceView, region string) {
 		t.Helper()
-		var coded *core.CodedError
-		if !errors.As(err, &coded) || coded.Code != BuildSourceRegionMismatchCode || !errors.Is(err, core.ErrBadRequest) {
-			t.Fatalf("%s: err = %v, want 400 %s", label, err, BuildSourceRegionMismatchCode)
+		app := getTenantApp(t, svc.Client, "tea-a", name)
+		if app.Spec.BuildSource == nil || app.Spec.BuildSource.Name != getTenantApp(t, svc.Client, "tea-a", source.ID).Name {
+			t.Fatalf("%s: build source = %+v, want %s", label, app.Spec.BuildSource, source.ID)
+		}
+		if got := resourcemeta.ResourceRegion(app); got != region {
+			t.Fatalf("%s: region = %q, want %q", label, got, region)
 		}
 	}
 
-	// 1. Service create: mismatched explicit region and mismatched default region fail.
-	_, err = svc.Create(ctx, CreateRequest{
-		OwnerID: "tea-a", Name: "svc-ore", Type: appv1alpha1.TypeWebService,
-		Region: "oregon", BuildSourceID: frankfurtGit.ID, StartCommand: "node server.js",
-	})
-	assertMismatch(t, "create oregon with frankfurt git source", err)
-
-	_, err = svc.Create(ctx, CreateRequest{
-		OwnerID: "tea-a", Name: "svc-default", Type: appv1alpha1.TypeWebService,
-		BuildSourceID: frankfurtGit.ID, StartCommand: "node server.js",
-	})
-	assertMismatch(t, "create default (oregon) with frankfurt git source", err)
-
-	_, err = svc.Create(ctx, CreateRequest{
-		OwnerID: "tea-a", Name: "svc-ohio", Type: appv1alpha1.TypeWebService,
-		Region: "ohio", BuildSourceID: defaultGit.ID, StartCommand: "node server.js",
-	})
-	assertMismatch(t, "create ohio with default (oregon) git source", err)
+	// 1. Service create: a region other than the git source's, named or by
+	// default, links.
+	for _, tc := range []struct {
+		name, region, wantRegion string
+		source                   BuildSourceView
+	}{
+		{"svc-ore", "oregon", "oregon", frankfurtGit},
+		{"svc-default", "", resourcemeta.DefaultRegion, frankfurtGit},
+		{"svc-ohio", "ohio", "ohio", defaultGit},
+	} {
+		created, err := svc.Create(ctx, CreateRequest{
+			OwnerID: "tea-a", Name: tc.name, Type: appv1alpha1.TypeWebService,
+			Region: tc.region, BuildSourceID: tc.source.ID, StartCommand: "node server.js",
+		})
+		if err != nil {
+			t.Fatalf("create %s in %q with %s: %v", tc.name, tc.region, tc.source.Name, err)
+		}
+		linked(t, "create "+tc.name, tc.name, tc.source, tc.wantRegion)
+		if created.BuildSourceID != tc.source.ID {
+			t.Fatalf("create %s = %+v, want buildSourceId %s", tc.name, created, tc.source.ID)
+		}
+	}
 
 	// 2. Service create: matching region (explicit or default) and image-backed succeed.
 	if _, err := svc.Create(ctx, CreateRequest{
@@ -1177,8 +1187,10 @@ func TestBuildSourceRegionMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := "node server.js"
-	_, err = svc.LinkBuildSource(ctx, "existing-ore", frankfurtGit.ID, &start, false)
-	assertMismatch(t, "link oregon service to frankfurt git source", err)
+	if _, err := svc.LinkBuildSource(ctx, "existing-ore", frankfurtGit.ID, &start, false); err != nil {
+		t.Fatalf("link oregon service to frankfurt git source: %v", err)
+	}
+	linked(t, "link existing-ore", "existing-ore", frankfurtGit, "oregon")
 
 	if _, err := svc.LinkBuildSource(ctx, "existing-ore", defaultGit.ID, &start, false); err != nil {
 		t.Fatalf("link oregon service to oregon git source: %v", err)
@@ -1187,16 +1199,47 @@ func TestBuildSourceRegionMismatch(t *testing.T) {
 		t.Fatalf("link oregon service to image build source: %v", err)
 	}
 
-	// 4. CreateBuildSource with serviceIds fails before writing a carrier when region mismatches.
+	// 4. CreateBuildSource in ohio links an oregon service named in serviceIds
+	//    (a Docker source, as the service now runs the image source's image
+	//    with no start command).
 	beforeRows := len(st.rows)
-	_, err = svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+	ohioGit, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
 		OwnerID: "tea-a", Name: "OhioGitWithOreSvc",
-		Git:        &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "node", BuildCommand: "npm ci", Region: "ohio"},
+		Git:        &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "docker", Region: "ohio"},
 		ServiceIDs: []string{"existing-ore"},
 	})
-	assertMismatch(t, "CreateBuildSource ohio linking oregon service", err)
-	if len(st.rows) != beforeRows {
-		t.Fatalf("refused CreateBuildSource wrote %d carrier row(s)", len(st.rows)-beforeRows)
+	if err != nil {
+		t.Fatalf("CreateBuildSource ohio linking oregon service: %v", err)
+	}
+	if len(st.rows) != beforeRows+1 || ohioGit.Git == nil || ohioGit.Git.Region != "ohio" {
+		t.Fatalf("CreateBuildSource ohio = %+v, %d new row(s); want one ohio git source", ohioGit, len(st.rows)-beforeRows)
+	}
+	linked(t, "CreateBuildSource serviceIds", "existing-ore", ohioGit, "oregon")
+
+	// 5. Once the frankfurt source has a build, linking an oregon service to it
+	//    with deploy: true deploys the service from that build.
+	carrier := svc.linkedBuildSource(ctx, frankfurtGit.OwnerID, frankfurtGit.ID)
+	carrier.Status.ActiveRevision = "rev-1"
+	carrier.Status.Image = "registry.local/acme/mono@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := svc.Client.Update(ctx, carrier); err != nil {
+		t.Fatal(err)
+	}
+	deployed := 0
+	svc.TriggerSourceDeploy = func(context.Context, string) (string, error) {
+		deployed++
+		return "dep-cross-region", nil
+	}
+	res := graphql.Do(graphql.Params{Schema: sourceSwapSchema(t, svc), Context: ctx, RequestString: `mutation {
+		linkBuildSource(serviceId: "existing-ore", buildSourceId: "` + frankfurtGit.ID + `", startCommand: "node server.js", deploy: true) {
+			buildSourceId region latestDeployId
+		}
+	}`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("linkBuildSource(deploy) of an oregon service to a built frankfurt source: %v", res.Errors)
+	}
+	got := res.Data.(map[string]any)["linkBuildSource"].(map[string]any)
+	if got["buildSourceId"] != frankfurtGit.ID || got["region"] != "oregon" || got["latestDeployId"] != "dep-cross-region" || deployed != 1 {
+		t.Fatalf("linkBuildSource(deploy) = %v deployed=%d, want the oregon service deployed from %s", got, deployed, frankfurtGit.ID)
 	}
 }
 

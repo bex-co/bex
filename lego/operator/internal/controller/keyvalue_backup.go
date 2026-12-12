@@ -142,8 +142,8 @@ func keyValueBackupLabels(kv *appv1alpha1.KeyValue, component string) map[string
 	if workspace := kv.Labels[labelWorkspace]; workspace != "" {
 		labels[labelWorkspace] = workspace
 	}
-	// A backup dials the store, which admits only its own region's pods
-	// (w4/m712).
+	// It carries the store's region, as every pod of the store does (w4/m712;
+	// metadata only since w10/m1020).
 	return withRegion(labels, kv)
 }
 

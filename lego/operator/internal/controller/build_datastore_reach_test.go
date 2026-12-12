@@ -664,22 +664,23 @@ func TestBuildDatastoreReachRevocationAndEligibility(t *testing.T) {
 	}
 }
 
-// w4/m712: the private network is split by region — "services in different
-// regions can't communicate directly over a private network" — and a build
-// runs its migrations on it, against the internal DATABASE_URL. So a build
-// reaches only pods of its App's own region: the region the App was created
-// with, or, for an App created without one, the default region's network
-// (w8/m784: unlabeled pods, and pods carrying oregon itself — the region an
-// unstamped resource reads back). The table drives the real
-// reconcileBuildReach and evaluates the real policies with policyAllows, on
-// the datastore ports and on the service ports alike: every cross-region
-// pairing must be denied by construction, exactly where the runtime's own
-// per-region allows deny it (regionScopes in bex-api).
-func TestBuildReachHonorsTheRegionSplit(t *testing.T) {
-	pgPod := func(region string) endpoint {
+// w10/m1020: a region partitions nothing — every resource runs in bex's one
+// data center — so a build, which runs its migrations on the private network
+// against the internal DATABASE_URL, reaches its workspace's pods whatever
+// region the App and they name, exactly as the runtime's one
+// allow-same-namespace does; environment isolation still holds across
+// regions. The table drives the real reconcileBuildReach and evaluates the
+// real policies with policyAllows, on the datastore ports and on the service
+// ports alike.
+func TestBuildReachSpansEveryRegion(t *testing.T) {
+	pgPod := func(region, env string) endpoint {
 		podLabels := map[string]string{"app.bex.co/component": "database", labelWorkspace: wsA}
 		if region != "" {
 			podLabels[labelRegion] = region
+		}
+		if env != "" {
+			podLabels[labelEnvironment] = env
+			podLabels[labelNetworkIsolation] = env
 		}
 		return endpoint{ns: wsA, labels: podLabels}
 	}
@@ -687,55 +688,91 @@ func TestBuildReachHonorsTheRegionSplit(t *testing.T) {
 	orApp, ffApp, plainApp := reachApp("web-or", wsA), reachApp("web-ff", wsA), reachApp("web-plain", wsA)
 	regionAnnotated(orApp, "oregon")
 	regionAnnotated(ffApp, "frankfurt")
+	isoApp := reachApp("web-iso", wsA)
+	regionAnnotated(isoApp, "oregon")
+	isoApp.Labels[labelEnvironment] = "evm-prod"
+	isoApp.Labels[labelNetworkIsolation] = "evm-prod"
 	svcOr, svcFf, svcPlain := reachService("svc-or", wsA, appv1alpha1.TypePrivateService, "starter"),
 		reachService("svc-ff", wsA, appv1alpha1.TypePrivateService, "starter"),
 		reachService("svc-plain", wsA, appv1alpha1.TypePrivateService, "starter")
 	regionAnnotated(svcOr, "oregon")
 	regionAnnotated(svcFf, "frankfurt")
+	svcIsoFf := reachService("svc-iso-ff", wsA, appv1alpha1.TypePrivateService, "starter")
+	regionAnnotated(svcIsoFf, "frankfurt")
+	svcIsoFf.Labels[labelEnvironment] = "evm-prod"
+	svcIsoFf.Labels[labelNetworkIsolation] = "evm-prod"
 	cl := fake.NewClientBuilder().WithScheme(reachScheme(t)).WithObjects(
-		orApp, ffApp, plainApp, svcOr, svcFf, svcPlain).Build()
+		orApp, ffApp, plainApp, isoApp, svcOr, svcFf, svcPlain, svcIsoFf).Build()
 	r := &AppReconciler{Client: cl, BuildClient: cl, Scheme: cl.Scheme(),
 		BuildNamespace: reachBuildNs}
-	for _, app := range []*appv1alpha1.App{orApp, ffApp, plainApp} {
+	for _, app := range []*appv1alpha1.App{orApp, ffApp, plainApp, isoApp} {
 		if err := r.reconcileBuildReach(ctx, app, reachBuildNs, true); err != nil {
 			t.Fatal(err)
 		}
 	}
 	policies := listPolicies(t, cl)
-	pgOregon, pgFrankfurt, pgPlain := pgPod("oregon"), pgPod("frankfurt"), pgPod("")
-	orBuild, ffBuild, plainBuild := buildPod(orApp), buildPod(ffApp), buildPod(plainApp)
-	svcOregon, svcFrankfurt, svcPlainPod := servingPod(svcOr), servingPod(svcFf), servingPod(svcPlain)
+	pgOregon, pgFrankfurt, pgPlain := pgPod("oregon", ""), pgPod("frankfurt", ""), pgPod("", "")
+	pgIsoFrankfurt, pgOtherIsoFrankfurt := pgPod("frankfurt", "evm-prod"), pgPod("frankfurt", "evm-staging")
+	orBuild, ffBuild, plainBuild, isoBuild := buildPod(orApp), buildPod(ffApp), buildPod(plainApp), buildPod(isoApp)
+	svcOregon, svcFrankfurt, svcPlainPod, svcIsoFrankfurt := servingPod(svcOr), servingPod(svcFf), servingPod(svcPlain), servingPod(svcIsoFf)
 	for _, tc := range []struct {
 		name      string
 		src, dst  endpoint
 		port      int
 		wantAllow bool
 	}{
-		// The datastore ports. An unstamped App reads back the default
-		// region, so its build shares oregon's network, exactly like its
-		// runtime pods do.
+		// The datastore ports.
 		{"oregon build → oregon Postgres", orBuild, pgOregon, pgPort, true},
-		{"oregon build → frankfurt Postgres", orBuild, pgFrankfurt, pgPort, false},
+		{"oregon build → frankfurt Postgres", orBuild, pgFrankfurt, pgPort, true},
 		{"oregon build → unstamped Postgres", orBuild, pgPlain, pgPort, true},
-		{"frankfurt build → oregon Postgres", ffBuild, pgOregon, pgPort, false},
-		{"frankfurt build → frankfurt Postgres", ffBuild, pgFrankfurt, pgPort, true},
-		{"frankfurt build → unstamped Postgres", ffBuild, pgPlain, pgPort, false},
-		{"unstamped build → oregon Postgres", plainBuild, pgOregon, pgPort, true},
-		{"unstamped build → frankfurt Postgres", plainBuild, pgFrankfurt, pgPort, false},
-		{"unstamped build → unstamped Postgres", plainBuild, pgPlain, pgPort, true},
-		// The service ports follow the same region.
-		{"oregon build → oregon service", orBuild, svcOregon, appv1alpha1.DefaultPort, true},
-		{"oregon build → frankfurt service", orBuild, svcFrankfurt, appv1alpha1.DefaultPort, false},
-		{"oregon build → unstamped service", orBuild, svcPlainPod, appv1alpha1.DefaultPort, true},
-		{"frankfurt build → oregon service", ffBuild, svcOregon, appv1alpha1.DefaultPort, false},
-		{"frankfurt build → frankfurt service", ffBuild, svcFrankfurt, appv1alpha1.DefaultPort, true},
-		{"frankfurt build → unstamped service", ffBuild, svcPlainPod, appv1alpha1.DefaultPort, false},
-		{"unstamped build → oregon service", plainBuild, svcOregon, appv1alpha1.DefaultPort, true},
-		{"unstamped build → frankfurt service", plainBuild, svcFrankfurt, appv1alpha1.DefaultPort, false},
-		{"unstamped build → unstamped service", plainBuild, svcPlainPod, appv1alpha1.DefaultPort, true},
+		{"frankfurt build → oregon Postgres", ffBuild, pgOregon, pgPort, true},
+		{"frankfurt build → unstamped Postgres", ffBuild, pgPlain, pgPort, true},
+		{"unstamped build → frankfurt Postgres", plainBuild, pgFrankfurt, pgPort, true},
+		// The service ports alike.
+		{"oregon build → frankfurt service", orBuild, svcFrankfurt, appv1alpha1.DefaultPort, true},
+		{"frankfurt build → oregon service", ffBuild, svcOregon, appv1alpha1.DefaultPort, true},
+		{"unstamped build → frankfurt service", plainBuild, svcFrankfurt, appv1alpha1.DefaultPort, true},
+		{"frankfurt build → unstamped service", ffBuild, svcPlainPod, appv1alpha1.DefaultPort, true},
+		// Environment isolation still holds, across regions too.
+		{"isolated oregon build → its environment's frankfurt Postgres", isoBuild, pgIsoFrankfurt, pgPort, true},
+		{"isolated oregon build → its environment's frankfurt service", isoBuild, svcIsoFrankfurt, appv1alpha1.DefaultPort, true},
+		{"isolated oregon build → the workspace's ordinary oregon Postgres", isoBuild, pgOregon, pgPort, false},
+		{"isolated oregon build → the workspace's ordinary frankfurt Postgres", isoBuild, pgFrankfurt, pgPort, false},
+		{"isolated oregon build → the workspace's ordinary frankfurt service", isoBuild, svcFrankfurt, appv1alpha1.DefaultPort, false},
+		{"isolated oregon build → another isolated environment's frankfurt Postgres", isoBuild, pgOtherIsoFrankfurt, pgPort, false},
+		{"oregon build → an isolated environment's frankfurt Postgres", orBuild, pgIsoFrankfurt, pgPort, false},
+		{"oregon build → an isolated environment's frankfurt service", orBuild, svcIsoFrankfurt, appv1alpha1.DefaultPort, false},
 	} {
 		if got := policyAllows(t, policies, tc.src, tc.dst, tc.port); got != tc.wantAllow {
 			t.Errorf("%s: allowed=%v, want %v", tc.name, got, tc.wantAllow)
+		}
+	}
+	// No build grant selects a pod by its region: it is metadata only.
+	for _, np := range policies {
+		selectors := []metav1.LabelSelector{np.Spec.PodSelector}
+		for _, rule := range np.Spec.Ingress {
+			for _, peer := range rule.From {
+				if peer.PodSelector != nil {
+					selectors = append(selectors, *peer.PodSelector)
+				}
+			}
+		}
+		for _, rule := range np.Spec.Egress {
+			for _, peer := range rule.To {
+				if peer.PodSelector != nil {
+					selectors = append(selectors, *peer.PodSelector)
+				}
+			}
+		}
+		for _, sel := range selectors {
+			if _, ok := sel.MatchLabels[labelRegion]; ok {
+				t.Errorf("%s/%s selects by %s: %+v", np.Namespace, np.Name, labelRegion, sel)
+			}
+			for _, req := range sel.MatchExpressions {
+				if req.Key == labelRegion {
+					t.Errorf("%s/%s selects by %s: %+v", np.Namespace, np.Name, labelRegion, sel)
+				}
+			}
 		}
 	}
 }

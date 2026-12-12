@@ -6224,7 +6224,8 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 	if env := app.Labels[labelEnvironment]; env != "" {
 		labels[labelEnvironment] = env
 	}
-	// A run reaches only its own region's private network (w4/m712).
+	// A run carries the App's region, as metadata (w4/m712; no policy selects
+	// it since w10/m1020).
 	labels = withRegion(labels, app)
 	if r.TenantSignKeySecret != "" {
 		labels[execution.LabelVerifyImage] = execution.VerifyImageEnabled

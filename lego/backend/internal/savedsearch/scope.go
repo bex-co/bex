@@ -35,12 +35,6 @@ import (
 // directly via `resource` or expanded from `project` / `environment`.
 const TooManyResourcesCode = "too_many_resources"
 
-// MultipleRegionsCode is Render's structured 400 error code when a project or
-// environment query names no `region` and its resources are in more than one
-// (pinned OpenAPI, list-logs and 400MetricsBadRequest: "provide `region` to
-// query one"), or the resources a query names are (ResolveNamed).
-const MultipleRegionsCode = "multiple_regions"
-
 // ScopeLister resolves the resources of a project or an environment to a caller
 // who may view it; projects.Service satisfies it.
 type ScopeLister interface {
@@ -119,12 +113,14 @@ type ResolvedScope struct {
 //     is allowed alone) and must be one of Render's five regions (w8/415). It
 //     narrows the scope to the resources in that region, the region each reads
 //     back (w8/426), so a named `resource` in another region is outside it.
-//     Without `region`, a scope whose resources are in more than one region is
-//     400 `multiple_regions`, as on Render.
+//     Without `region`, the scope is read whole, whatever regions its
+//     resources name: every resource runs in bex's one data center, so a
+//     region partitions nothing (ADR128, w10/m1020), where Render answers 400
+//     `multiple_regions`.
 //   - When neither `project` nor `environment` is set, at least one `resource`
 //     is required; raw length is checked against MaxResources before deduping.
-//     The named resources are returned unread: their regions are checked by
-//     the read, once it has authorized the caller on each (ResolveNamed).
+//     The named resources are returned unread: the read authorizes the caller
+//     on each and resolves it to its id (ResolveNamed).
 //   - When `project` or `environment` is set, explicit `resource` IDs narrow
 //     the scope and every named resource must belong to that scope (else 400).
 //     When `resource` is omitted, policy.Keep filters out resource kinds the
@@ -173,7 +169,7 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	if err != nil {
 		return ResolvedScope{}, err
 	}
-	all = inRegion(all, req.Region)
+	all = InRegion(all, req.Region)
 	if req.Narrow != nil {
 		all = slices.DeleteFunc(slices.Clone(all), func(r Resource) bool { return !req.Narrow(r) })
 	}
@@ -206,11 +202,6 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		}
 	}
 
-	if req.Region == "" {
-		if err := checkOneRegion(selected); err != nil {
-			return ResolvedScope{}, err
-		}
-	}
 	if policy.MaxResources > 0 && len(selected) > policy.MaxResources {
 		return ResolvedScope{}, tooManyResourcesError(len(selected), policy.MaxResources)
 	}
@@ -241,11 +232,12 @@ func isRegionlessResource(r Resource) bool {
 	return r.Type == appv1alpha1.TypeStaticSite && r.Region == ""
 }
 
-// inRegion keeps the resources in region, the region each reads back
+// InRegion keeps the resources in region, the region each reads back
 // (resourcemeta.EffectiveRegion, so an unstamped regional one is in oregon),
 // plus regionless resources (global static sites), in their order; "" keeps
-// every one (w8/426, w9/m800).
-func inRegion(resources []Resource, region string) []Resource {
+// every one, whatever regions they name (w8/426, w9/m800, w10/m1020). A
+// project view reads what it keeps (w8/427).
+func InRegion(resources []Resource, region string) []Resource {
 	if region == "" {
 		return resources
 	}
@@ -257,120 +249,42 @@ func inRegion(resources []Resource, region string) []Resource {
 	})
 }
 
-// OneRegion is what a project view reads of resources (w8/427): those in
-// region when it names one (inRegion), else all of them while they are in one
-// region, and Render's `multiple_regions` when they are not.
-func OneRegion(resources []Resource, region string) ([]Resource, error) {
-	if region != "" {
-		return inRegion(resources, region), nil
-	}
-	return resources, checkOneRegion(resources)
-}
-
-// maxConcurrentRegionReads bounds how many resources ResolveNamed authorizes
+// maxConcurrentNamedReads bounds how many resources ResolveNamed authorizes
 // at once, as a logs page reads them.
-const maxConcurrentRegionReads = 8
-
-// Named is one resource a read names, as the read's own authorization of it
-// answers: the id it resolves to, whichever form the caller named it by (a
-// service's srv- id or its name), and the region it reads back. Regional is
-// false for a regionless resource (a global static site, an image-backed
-// Build Source), which never adds a region (w9/m800).
-type Named struct {
-	ID       string
-	Region   string
-	Regional bool
-}
-
-// NamedApp is what a service a read names resolves to: its own id, and its
-// region unless it has none.
-func NamedApp(app *appv1alpha1.App) Named {
-	return Named{ID: core.AppPublicID(app), Region: resourcemeta.ResourceRegion(app), Regional: !core.IsRegionlessApp(app)}
-}
+const maxConcurrentNamedReads = 8
 
 // ResolveNamed is the resources a read names with `resource` and no `project`
 // or `environment`, as the read is to read them. resolve authorizes the caller
-// on one as its read would and answers what it resolves to.
+// on one as its read would and answers the id it resolves to, whichever form
+// the caller named it by (a service's srv- id or its name).
 //
 // Each resource is answered once, by its id, in the order first named
 // (w37/m923): a service named by its id and by its name is one resource, so
-// its lines and series are read once and a `limit` holds.
+// its lines and series are read once and a `limit` holds. A refusal is the
+// answer, the first in names' order as a read's is.
 //
-// They must be in one region, or the answer is Render's 400
-// `multiple_regions` (w8/428): Render's logs read "all resources must be in
-// the same region", and its metrics answer `multiple_regions` when "the
-// queried resources span more than one region". A refusal is the answer, the
-// first in names' order as a read's is, so the 400 never names the region of
-// a resource the caller may not read.
-func ResolveNamed(ctx context.Context, names []string, resolve func(context.Context, string) (Named, error)) ([]string, error) {
-	resolved := make([]Named, len(names))
+// They are read whatever regions they name: every resource runs in bex's one
+// data center, so a region partitions nothing (ADR128, w10/m1020), where
+// Render's logs read "all resources must be in the same region" and its
+// metrics answer 400 `multiple_regions` (w8/428).
+func ResolveNamed(ctx context.Context, names []string, resolve func(context.Context, string) (string, error)) ([]string, error) {
+	ids := make([]string, len(names))
 	errs := make([]error, len(names))
 	var g errgroup.Group
-	g.SetLimit(maxConcurrentRegionReads)
+	g.SetLimit(maxConcurrentNamedReads)
 	for i, name := range names {
 		g.Go(func() error {
-			resolved[i], errs[i] = resolve(ctx, name)
+			ids[i], errs[i] = resolve(ctx, name)
 			return nil
 		})
 	}
 	_ = g.Wait() // each resource keeps its own error
-	ids := make([]string, 0, len(names))
-	regions := make([]string, 0, len(names))
-	for i, r := range resolved {
-		if errs[i] != nil {
-			return nil, errs[i]
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
 		}
-		ids = append(ids, r.ID)
-		if r.Regional {
-			regions = append(regions, r.Region)
-		}
-	}
-	if err := SameRegion(regions); err != nil {
-		return nil, err
 	}
 	return Distinct(ids), nil
-}
-
-// SameRegion is ResolveNamed's region check over the regions of named
-// resources a read has already authorized.
-func SameRegion(regions []string) error {
-	return oneRegion(regions, "name resources in one region")
-}
-
-// checkOneRegion is Render's 400 `multiple_regions` for a scope whose
-// resources are in more than one region and that names no region to read
-// (w8/426). Regionless resources (global static sites) do not contribute a
-// region (w9/m800).
-func checkOneRegion(resources []Resource) error {
-	regions := make([]string, 0, len(resources))
-	for _, r := range resources {
-		if isRegionlessResource(r) {
-			continue
-		}
-		regions = append(regions, r.Region)
-	}
-	return oneRegion(regions, "provide region to query one")
-}
-
-// oneRegion is Render's 400 `multiple_regions` when regions, each read back
-// as resourcemeta.EffectiveRegion does (an unstamped one is in oregon), hold
-// more than one, naming them in its params and, after them, hint: how to
-// read one.
-func oneRegion(regions []string, hint string) error {
-	effective := make([]string, len(regions))
-	for i, r := range regions {
-		effective[i] = resourcemeta.EffectiveRegion(r)
-	}
-	slices.Sort(effective)
-	effective = slices.Compact(effective)
-	if len(effective) < 2 {
-		return nil
-	}
-	return core.NewBadRequestError(
-		MultipleRegionsCode,
-		fmt.Sprintf("the queried resources are in more than one region (%s) — %s", strings.Join(effective, ", "), hint),
-		map[string]any{"regions": effective},
-	)
 }
 
 // Regions lists the regions a project's resources are in, as Render's

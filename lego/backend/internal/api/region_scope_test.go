@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -57,12 +58,13 @@ func (p regionScopeProjects) ListProjectServices(context.Context, string) ([]sto
 	return p.services, nil
 }
 
-// TestProjectRegionScopeKeepsOnlyThatRegionsResources (w8/426): a project
-// holding an unstamped service, which is in oregon, and a frankfurt one
-// answers `region=frankfurt` on logs and on CPU metrics with only the
-// frankfurt service, through REST, GraphQL and MCP, and the same scope with
-// no region is Render's 400 `multiple_regions`.
-func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
+// TestProjectScopeReadsEveryRegionAndRegionStillFilters (w8/426, w10/m1020):
+// a project holding an unstamped service, which is in oregon, and a frankfurt
+// one answers its logs and CPU metrics with both services through REST,
+// GraphQL and MCP, never Render's 400 `multiple_regions`: every resource runs
+// in bex's one data center (ADR128). `region=frankfurt` still answers with
+// only the frankfurt service.
+func TestProjectScopeReadsEveryRegionAndRegionStillFilters(t *testing.T) {
 	const ws = "tea-region426"
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-time.Hour).Format(time.RFC3339)
@@ -117,6 +119,9 @@ func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
 					Labels:    map[string]string{"service": q.App, "type": "app", "level": "info", "instance": q.App + "-1"},
 				}}, nil
 			},
+			LogLabelValues: func(_ context.Context, _, _ string, q logs.LogQuery) ([]string, error) {
+				return []string{q.App + "-1"}, nil
+			},
 			ResourceMetricsRange: func(_ context.Context, req metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
 				mu.Lock()
 				metricApps = append(metricApps, req.App)
@@ -140,6 +145,18 @@ func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
 			t.Fatalf("%s region=frankfurt read the metrics of %v, want only %s", surface, got, frankfurtApp.Name)
 		}
 	}
+	both := func(surface, body string) {
+		t.Helper()
+		if strings.Contains(body, "multiple_regions") || !strings.Contains(body, frankfurtID) || !strings.Contains(body, oregonID) {
+			t.Fatalf("%s with no region read %s, want both %s and %s", surface, body, oregonID, frankfurtID)
+		}
+	}
+	bothMetrics := func(surface string) {
+		t.Helper()
+		if got, want := readMetrics(), slices.Sorted(slices.Values([]string{frankfurtApp.Name, oregonApp.Name})); !slices.Equal(got, want) {
+			t.Fatalf("%s with no region read the metrics of %v, want %v", surface, got, want)
+		}
+	}
 
 	// REST: the region keeps its own resources; the unstamped service is in
 	// oregon; a resource named outside the region is outside the scope.
@@ -152,13 +169,13 @@ func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
 	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID+"&region=frankfurt", "", http.StatusOK)
 	onlyFrankfurtMetrics("REST metrics")
 
-	// REST: no region over two regions is Render's multiple_regions; one
-	// resource named in the project is in one region and reads.
-	for _, path := range []string{"/v1/logs?project=" + prjID + window, "/v1/metrics/cpu?project=" + prjID} {
-		if w := conformDo(t, h, http.MethodGet, path, "", http.StatusBadRequest); !strings.Contains(w.Body.String(), `"code":"multiple_regions"`) {
-			t.Fatalf("GET %s = %s, want code multiple_regions", path, w.Body.String())
-		}
-	}
+	// REST: no region over two regions reads both; one resource named in the
+	// project reads only it, and both named read both.
+	both("REST logs", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+window, "", http.StatusOK).Body.String())
+	both("REST logs of both named", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&resource="+oregonID+"&resource="+frankfurtID+window, "", http.StatusOK).Body.String())
+	both("REST log values", conformDo(t, h, http.MethodGet, "/v1/logs/values?label=instance&project="+prjID+window, "", http.StatusOK).Body.String())
+	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID, "", http.StatusOK)
+	bothMetrics("REST metrics")
 	onlyFrankfurt("REST logs resource", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&resource="+frankfurtID+window, "", http.StatusOK).Body.String())
 
 	// GraphQL.
@@ -185,9 +202,15 @@ func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
 		t.Fatalf("GraphQL metrics REGION frankfurt = %s", body)
 	}
 	onlyFrankfurtMetrics("GraphQL metrics")
-	if body := gql(metricsQuery("")); !strings.Contains(body, "multiple_regions") {
-		t.Fatalf("GraphQL metrics with no REGION = %s, want multiple_regions", body)
+	body = gql(`{"query":"{ logs(project:\"` + prjID + `\", startTime:\"` + start + `\", endTime:\"` + end + `\"){ logs { resource } } }"}`)
+	if strings.Contains(body, `"errors"`) {
+		t.Fatalf("GraphQL logs with no region = %s", body)
 	}
+	both("GraphQL logs", body)
+	if body := gql(metricsQuery("")); strings.Contains(body, `"errors"`) {
+		t.Fatalf("GraphQL metrics with no REGION = %s", body)
+	}
+	bothMetrics("GraphQL metrics")
 
 	// MCP.
 	caller := core.Identity{Subject: "client-1", Method: "api_key"}
@@ -196,25 +219,30 @@ func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
 		t.Fatalf("MCP list_logs region=frankfurt: %s", mcpText(res))
 	}
 	onlyFrankfurt("MCP list_logs", mcpText(res))
-	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"project": prjID, "startTime": start, "endTime": end}); !res.IsError || !strings.Contains(mcpText(res), "more than one region") {
-		t.Fatalf("MCP list_logs with no region = %s, want the multiple_regions refusal", mcpText(res))
+	res = mcpCall(t, srv, caller, "list_logs", map[string]any{"project": prjID, "startTime": start, "endTime": end})
+	if res.IsError {
+		t.Fatalf("MCP list_logs with no region: %s", mcpText(res))
 	}
+	both("MCP list_logs", mcpText(res))
 	if res := mcpCall(t, srv, caller, "get_metrics", map[string]any{"project": prjID, "region": "frankfurt", "metricTypes": []string{"cpu_usage"}}); res.IsError {
 		t.Fatalf("MCP get_metrics region=frankfurt: %s", mcpText(res))
 	}
 	onlyFrankfurtMetrics("MCP get_metrics")
+	if res := mcpCall(t, srv, caller, "get_metrics", map[string]any{"project": prjID, "metricTypes": []string{"cpu_usage"}}); res.IsError {
+		t.Fatalf("MCP get_metrics with no region: %s", mcpText(res))
+	}
+	bothMetrics("MCP get_metrics")
 }
 
-// TestProjectViewReadsOneRegionAtATime (w8/427): a project's observability
-// views read one region at a time, as Render's Region picker does. A project
-// holding an unstamped (oregon) web service and two frankfurt ones lists
-// frankfurt then oregon to the picker (projectRegions, the region holding the
-// most first), and its Application Logs view (GraphQL logs with a
+// TestProjectViewReadsEveryRegionUnlessItNamesOne (w8/427, w10/m1020): a
+// project holding an unstamped (oregon) web service and two frankfurt ones
+// lists frankfurt then oregon to the picker (projectRegions, the region
+// holding the most first), and its Application Logs view (GraphQL logs with a
 // filterDocument), the Edit view's value discovery (logLabelValues), the live
 // tail and the Service Metrics view (projectMetrics) each read only the
-// region they name. With no region the views answer Render's
-// multiple_regions, unless their own filters keep one region.
-func TestProjectViewReadsOneRegionAtATime(t *testing.T) {
+// region they name. With no region each reads all three, never Render's
+// multiple_regions: every resource runs in bex's one data center (ADR128).
+func TestProjectViewReadsEveryRegionUnlessItNamesOne(t *testing.T) {
 	const ws = "tea-region427"
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-time.Hour).Format(time.RFC3339)
@@ -305,12 +333,7 @@ func TestProjectViewReadsOneRegionAtATime(t *testing.T) {
 			}
 		}
 	}
-	refusesMultipleRegions := func(surface, body string) {
-		t.Helper()
-		if !strings.Contains(body, `"errors"`) || !strings.Contains(body, "multiple_regions") {
-			t.Fatalf("%s with no region = %s, want multiple_regions", surface, body)
-		}
-	}
+	all := []string{oregonID, frankfurtID, frankfurt2ID}
 
 	// The picker: frankfurt holds two of the three, so it is listed, and a
 	// view opens, first.
@@ -326,12 +349,12 @@ func TestProjectViewReadsOneRegionAtATime(t *testing.T) {
 	}
 	reads("view logs region=frankfurt", viewLogs(doc+`, region:\"frankfurt\"`), frankfurtID, frankfurt2ID)
 	reads("view logs region=oregon", viewLogs(doc+`, region:\"oregon\"`), oregonID)
-	refusesMultipleRegions("view logs", viewLogs(doc))
-	refusesMultipleRegions("a bare project view", gql(`{"query":"{ logs(project:\"`+prjID+`\"`+window+`){ logs { resource } } }"}`))
+	reads("view logs with no region", viewLogs(doc), all...)
+	reads("a bare project view", gql(`{"query":"{ logs(project:\"`+prjID+`\"`+window+`){ logs { resource } } }"}`), all...)
 	if body := viewLogs(doc + `, region:\"fsn1\"`); !strings.Contains(body, `"errors"`) || !strings.Contains(body, "region must be one of") {
 		t.Fatalf("view logs region=fsn1 = %s, want Render's region refusal", body)
 	}
-	// A view whose own filters keep one region reads it with no region.
+	// A view whose own filters keep one resource reads it with no region.
 	frankfurtOnly := `filterDocument:{version:1, filters:[{field:\"RESOURCE\", operator:\"IS\", values:[\"` + frankfurtID + `\"]}]}`
 	reads("a one-region view with no region", viewLogs(frankfurtOnly), frankfurtID)
 	// ... and in another region it reads nothing.
@@ -344,13 +367,20 @@ func TestProjectViewReadsOneRegionAtATime(t *testing.T) {
 	}
 	reads("logLabelValues region=oregon", values(`, region:\"oregon\"`), oregonID)
 	reads("view logLabelValues region=frankfurt", values(`, `+doc+`, region:\"frankfurt\"`), frankfurtID, frankfurt2ID)
-	refusesMultipleRegions("logLabelValues", values(""))
+	reads("logLabelValues with no region", values(""), all...)
 
-	// The live tail refuses a view over two regions, or a region outside
-	// Render's, before it streams.
+	// The live tail streams a view over two regions, and refuses a region
+	// outside Render's before it streams. A tail stays open until its client
+	// leaves, so this client leaves on a short deadline.
 	tail := "/v1/logs/subscribe?project=" + prjID + "&type=app&filterDocument=%7B%22version%22%3A1%2C%22filters%22%3A%5B%5D%7D"
-	if w := conformDo(t, h, http.MethodGet, tail, "", http.StatusBadRequest); !strings.Contains(w.Body.String(), `"code":"multiple_regions"`) {
-		t.Fatalf("project tail with no region = %s, want multiple_regions", w.Body.String())
+	tailCtx, cancelTail := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancelTail()
+	tailReq := httptest.NewRequest(http.MethodGet, tail, nil).WithContext(tailCtx)
+	tailReq.Header.Set("Authorization", "Bearer "+testToken)
+	tailRec := httptest.NewRecorder()
+	h.ServeHTTP(tailRec, tailReq)
+	if tailRec.Code != http.StatusOK || strings.Contains(tailRec.Body.String(), "multiple_regions") {
+		t.Fatalf("project tail with no region = %d %s, want it to stream", tailRec.Code, tailRec.Body.String())
 	}
 	conformDo(t, h, http.MethodGet, tail+"&region=fsn1", "", http.StatusBadRequest)
 
@@ -366,22 +396,22 @@ func TestProjectViewReadsOneRegionAtATime(t *testing.T) {
 	if got := readMetrics(); !slices.Equal(got, []string{oregonID}) {
 		t.Fatalf("projectMetrics region=oregon read %v", got)
 	}
-	refusesMultipleRegions("projectMetrics", metricsBody(""))
-	if got := readMetrics(); len(got) != 0 {
-		t.Fatalf("a refused projectMetrics read %v", got)
+	reads("projectMetrics with no region", metricsBody(""), all...)
+	if got := readMetrics(); !slices.Equal(got, slices.Sorted(slices.Values(all))) {
+		t.Fatalf("projectMetrics with no region read %v, want %v", got, all)
 	}
 }
 
-// TestNamedResourcesInTwoRegionsAnswerMultipleRegions (w8/428): resources
-// named with `resource` and no project are read only in one region, as
-// Render's logs ("all resources must be in the same region") and metrics
-// ("the queried resources span more than one region") are. An unstamped
-// service, which is in oregon, and a frankfurt one answer 400
-// `multiple_regions` on REST logs, log values, the tail and the metrics
-// endpoints, on GraphQL metrics and metricsFilters, and on MCP; two oregon
-// services still read. A frankfurt service of another workspace answers its
-// own refusal, never a 400 that would name its region.
-func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
+// TestNamedResourcesInTwoRegionsReadTogether (w8/428, w10/m1020): resources
+// named with `resource` and no project are read whatever regions they name,
+// where Render's logs read "all resources must be in the same region" and
+// its metrics answer 400 `multiple_regions`: every resource runs in bex's one
+// data center (ADR128). An unstamped service, which is in oregon, and a
+// frankfurt one read together on REST logs, log values, the tail and the
+// metrics endpoints, on GraphQL metrics and metricsFilters, and on MCP, as
+// two oregon services do. A frankfurt service of another workspace answers
+// its own refusal, never a 400 that would name its region.
+func TestNamedResourcesInTwoRegionsReadTogether(t *testing.T) {
 	const ws = "tea-region428"
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-time.Hour).Format(time.RFC3339)
@@ -432,6 +462,15 @@ func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
 			InstanceFilterValues: func(context.Context, metrics.InstanceFilterValuesRequest) ([]string, error) {
 				return []string{"web-1"}, nil
 			},
+			RequestMetrics: func(_ context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+				return []metrics.MetricSeries{{Labels: map[string]string{"resource": req.App}, Unit: "bytes", Points: []metrics.MetricPoint{{Timestamp: end, Value: 1}}}}, nil
+			},
+			DiskUsage: func(_ context.Context, req metrics.DiskUsageRequest) ([]metrics.MetricSeries, error) {
+				return []metrics.MetricSeries{{Labels: map[string]string{"resource": req.Resource}, Unit: "bytes", Points: []metrics.MetricPoint{{Timestamp: end, Value: 1024}}}}, nil
+			},
+			PathFilterSuggestions: func(context.Context, metrics.PathFilterSuggestionsRequest) ([]string, error) {
+				return []string{"/"}, nil
+			},
 			Region:       "fsn1",
 			DashboardURL: "https://dashboard.bex.co",
 		},
@@ -442,34 +481,46 @@ func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
 	}
 	twoRegions := named(oregonID, frankfurtID)
 	oneRegion := named(oregonID, oregon2ID)
-	refuses := func(surface, body string) {
+	readsBoth := func(surface, body string) {
 		t.Helper()
-		if !strings.Contains(body, "multiple_regions") || !strings.Contains(body, "frankfurt, oregon") {
-			t.Fatalf("%s over two regions = %s, want multiple_regions naming frankfurt and oregon", surface, body)
+		if strings.Contains(body, "multiple_regions") || !strings.Contains(body, oregonID) || !strings.Contains(body, frankfurtID) {
+			t.Fatalf("%s over two regions = %s, want both %s and %s", surface, body, oregonID, frankfurtID)
 		}
 	}
 
-	// REST: logs, log values, the tail (before it streams) and the metrics
-	// endpoints, a filter discovery among them.
+	// REST: logs, log values and the CPU metrics answer with both services;
+	// the other metrics endpoints, a filter discovery among them, answer 200.
 	for _, path := range []string{
 		"/v1/logs?" + twoRegions,
 		"/v1/logs/values?label=instance&" + twoRegions,
-		"/v1/logs/subscribe?" + twoRegions,
 		"/v1/metrics/cpu?" + twoRegions,
+	} {
+		readsBoth("GET "+path, conformDo(t, h, http.MethodGet, path, "", http.StatusOK).Body.String())
+	}
+	for _, path := range []string{
 		"/v1/metrics/disk-usage?" + twoRegions,
 		"/v1/metrics/bandwidth-sources?" + twoRegions,
 		"/v1/metrics/filters/application?" + twoRegions,
 		"/v1/metrics/filters/path?" + twoRegions,
-	} {
-		refuses("GET "+path, conformDo(t, h, http.MethodGet, path, "", http.StatusBadRequest).Body.String())
-	}
-	for _, path := range []string{
 		"/v1/logs?" + oneRegion,
 		"/v1/logs/values?label=instance&" + oneRegion,
 		"/v1/metrics/cpu?" + oneRegion,
 		"/v1/metrics/filters/application?" + oneRegion,
 	} {
-		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
+		if body := conformDo(t, h, http.MethodGet, path, "", http.StatusOK).Body.String(); strings.Contains(body, "multiple_regions") {
+			t.Fatalf("GET %s = %s", path, body)
+		}
+	}
+	// The tail streams both. It stays open until its client leaves, so this
+	// client leaves on a short deadline.
+	tailCtx, cancelTail := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancelTail()
+	tailReq := httptest.NewRequest(http.MethodGet, "/v1/logs/subscribe?"+twoRegions, nil).WithContext(tailCtx)
+	tailReq.Header.Set("Authorization", "Bearer "+testToken)
+	tailRec := httptest.NewRecorder()
+	h.ServeHTTP(tailRec, tailReq)
+	if tailRec.Code != http.StatusOK || strings.Contains(tailRec.Body.String(), "multiple_regions") {
+		t.Fatalf("GET /v1/logs/subscribe over two regions = %d %s, want it to stream", tailRec.Code, tailRec.Body.String())
 	}
 	// The other workspace's frankfurt service is refused as it is alone:
 	// the 400 never tells a caller where a resource it cannot read is.
@@ -502,29 +553,35 @@ func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
 	filtersQuery := func(a, b string) string {
 		return `{"query":"{ metricsFilters(query:{start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(a, b) + `], outputFilters:[\"INSTANCE\"]}){ values { field } } }"}`
 	}
-	twoRegionMetrics := gql(metricsQuery(oregonID, frankfurtID))
-	refuses("GraphQL metrics", twoRegionMetrics)
-	refuses("GraphQL metricsFilters", gql(filtersQuery(oregonID, frankfurtID)))
-	// The code is under errorCode too, where Render's project Service Metrics
-	// page reads it, beside the code bex's page reads (w2/087). REST's body
-	// answers as before, with no errorCode.
-	var refused struct {
-		Errors []struct {
-			Extensions map[string]any `json:"extensions"`
-		} `json:"errors"`
+	// Each series of GraphQL metrics is labelled with its resource.
+	var twoRegionMetrics struct {
+		Data struct {
+			Metrics struct {
+				Series []struct {
+					Labels []struct{ Field, Value string }
+				}
+			}
+		}
+		Errors []any
 	}
-	if err := json.Unmarshal([]byte(twoRegionMetrics), &refused); err != nil || len(refused.Errors) == 0 {
-		t.Fatalf("GraphQL metrics over two regions = %s (%v)", twoRegionMetrics, err)
+	gqlLabelled := `{"query":"{ metrics(query:{name:\"CPU\", start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(oregonID, frankfurtID) + `]}){ series { labels { field value } } } }"}`
+	if body := gql(gqlLabelled); json.Unmarshal([]byte(body), &twoRegionMetrics) != nil || len(twoRegionMetrics.Errors) > 0 {
+		t.Fatalf("GraphQL metrics over two regions = %s", body)
 	}
-	if ext := refused.Errors[0].Extensions; ext["code"] != "multiple_regions" || ext["errorCode"] != "multiple_regions" {
-		t.Fatalf("GraphQL metrics over two regions extensions = %v, want code and errorCode multiple_regions", ext)
+	var seriesOf []string
+	for _, series := range twoRegionMetrics.Data.Metrics.Series {
+		for _, l := range series.Labels {
+			if l.Field == "RESOURCE" {
+				seriesOf = append(seriesOf, l.Value)
+			}
+		}
 	}
-	if body := conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?"+twoRegions, "", http.StatusBadRequest).Body.String(); strings.Contains(body, "errorCode") {
-		t.Fatalf("REST metrics over two regions = %s, want no errorCode", body)
+	if slices.Sort(seriesOf); !slices.Equal(seriesOf, slices.Sorted(slices.Values([]string{oregonID, frankfurtID}))) {
+		t.Fatalf("GraphQL metrics over two regions answered the series of %v, want %s and %s", seriesOf, oregonID, frankfurtID)
 	}
-	for _, query := range []string{metricsQuery(oregonID, oregon2ID), filtersQuery(oregonID, oregon2ID)} {
+	for _, query := range []string{metricsQuery(oregonID, frankfurtID), filtersQuery(oregonID, frankfurtID), metricsQuery(oregonID, oregon2ID), filtersQuery(oregonID, oregon2ID)} {
 		if body := gql(query); strings.Contains(body, `"errors"`) {
-			t.Fatalf("GraphQL %s over one region = %s", query, body)
+			t.Fatalf("GraphQL %s = %s", query, body)
 		}
 	}
 
@@ -546,22 +603,25 @@ func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
 		}},
 	}
 	for _, tool := range tools {
-		if res := mcpRead(tool.name, tool.args(), oregonID, frankfurtID); !res.IsError || !strings.Contains(mcpText(res), "more than one region (frankfurt, oregon)") {
-			t.Fatalf("MCP %s over two regions = %s, want the multiple_regions refusal", tool.name, mcpText(res))
+		res := mcpRead(tool.name, tool.args(), oregonID, frankfurtID)
+		if res.IsError {
+			t.Fatalf("MCP %s over two regions: %s", tool.name, mcpText(res))
 		}
+		readsBoth("MCP "+tool.name, mcpText(res))
 		if res := mcpRead(tool.name, tool.args(), oregonID, oregon2ID); res.IsError {
 			t.Fatalf("MCP %s over one region: %s", tool.name, mcpText(res))
 		}
 	}
 }
 
-// TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions pins
-// w9/m800/t003 (w31/494, w31/501): pairing a global static_site or image-backed
-// Build Source (bds-...) with a frankfurt service succeeds across REST, GraphQL
-// and MCP for both project-scoped and named-resource queries, while git-backed
-// oregon Build Sources and genuine multi-region mixes still return
-// multiple_regions.
-func TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions(t *testing.T) {
+// TestRegionlessStaticSiteAndBuildSourcesReadBesideServices pins w9/m800/t003
+// (w31/494, w31/501) and w10/m1020: pairing a global static_site or a Build
+// Source (bds-..., image-backed or a git-backed oregon one) with a frankfurt
+// service succeeds across REST, GraphQL and MCP for both project-scoped and
+// named-resource queries, as a mix of oregon and frankfurt services does;
+// `region=frankfurt` keeps the global static site, and the Region picker
+// lists no region for it.
+func TestRegionlessStaticSiteAndBuildSourcesReadBesideServices(t *testing.T) {
 	const ws = "tea-region800"
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-time.Hour).Format(time.RFC3339)
@@ -680,16 +740,22 @@ func TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions(t *t
 		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
 	}
 
-	// Controls: git-backed oregon Build Source + frankfurt web, and static_site + oregon + frankfurt fail multiple_regions.
-	for _, path := range []string{
-		"/v1/logs?" + named(gitBDSID, frankfurtID),
-		"/v1/logs/values?label=instance&" + named(gitBDSID, frankfurtID),
-		"/v1/logs?" + named(staticID, oregonID, frankfurtID),
-		"/v1/metrics/http-requests?" + named(staticID, oregonID, frankfurtID),
+	// A git-backed oregon Build Source + frankfurt web, and static_site +
+	// oregon + frankfurt, read every one they name.
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/v1/logs?" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
+		{"/v1/logs/values?label=instance&" + named(gitBDSID, frankfurtID), []string{gitBDSID, frankfurtID}},
+		{"/v1/logs?" + named(staticID, oregonID, frankfurtID), []string{oregonID, frankfurtID}},
+		{"/v1/metrics/http-requests?" + named(staticID, oregonID, frankfurtID), []string{staticID, oregonID, frankfurtID}},
 	} {
-		w := conformDo(t, h, http.MethodGet, path, "", http.StatusBadRequest)
-		if !strings.Contains(w.Body.String(), "multiple_regions") || !strings.Contains(w.Body.String(), "frankfurt, oregon") {
-			t.Fatalf("GET %s = %s, want multiple_regions (frankfurt, oregon)", path, w.Body.String())
+		body := conformDo(t, h, http.MethodGet, tc.path, "", http.StatusOK).Body.String()
+		for _, id := range tc.want {
+			if !strings.Contains(body, id) {
+				t.Fatalf("GET %s = %s, want %s read", tc.path, body, id)
+			}
 		}
 	}
 
@@ -717,7 +783,7 @@ func TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions(t *t
 		}
 	}
 
-	// MCP: project-scoped and named-resource calls with static_site / image_bds succeed; git_oregon_bds + frankfurt fails.
+	// MCP: project-scoped and named-resource calls with static_site / image_bds / git_oregon_bds succeed.
 	caller := core.Identity{Subject: "client-1", Method: "api_key"}
 	for _, tc := range []struct {
 		tool string
@@ -733,19 +799,18 @@ func TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions(t *t
 			t.Fatalf("MCP %s(%v) = %s", tc.tool, tc.args, mcpText(res))
 		}
 	}
-	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"resource": []string{gitBDSID, frankfurtID}, "startTime": start, "endTime": end}); !res.IsError || !strings.Contains(mcpText(res), "more than one region (frankfurt, oregon)") {
-		t.Fatalf("MCP list_logs(git_oregon_bds, frankfurt) = %s, want multiple_regions", mcpText(res))
+	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"resource": []string{gitBDSID, frankfurtID}, "startTime": start, "endTime": end}); res.IsError || !strings.Contains(mcpText(res), gitBDSID) || !strings.Contains(mcpText(res), frankfurtID) {
+		t.Fatalf("MCP list_logs(git_oregon_bds, frankfurt) = %s, want both read", mcpText(res))
 	}
 }
 
-// TestDatastoreNamedRegionChecksRespectKindAndBareNames pins w9/m800/t004
-// (w31/500): serveDatastoreResources resolves each named resource's kind via
-// cmp.Or(base.Kind, datastoreKindFor(id)) before checking regions so bare
-// Postgres/KeyValue CR names succeed in the same region (and return
-// multiple_regions across regions) rather than 404, while mismatched kind,
-// invalid kind, and active-connections on services return their own refusal
-// rather than multiple_regions.
-func TestDatastoreNamedRegionChecksRespectKindAndBareNames(t *testing.T) {
+// TestDatastoreNamedResourcesRespectKindAndBareNames pins w9/m800/t004
+// (w31/500) and w10/m1020: serveDatastoreResources resolves each named
+// resource's kind via cmp.Or(base.Kind, datastoreKindFor(id)), so bare
+// Postgres/KeyValue CR names read rather than 404, in one region or across
+// regions, while mismatched kind, invalid kind, and active-connections on
+// services return their own refusal.
+func TestDatastoreNamedResourcesRespectKindAndBareNames(t *testing.T) {
 	const ws = "tea-region500"
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-time.Hour).Format(time.RFC3339)
@@ -816,35 +881,34 @@ func TestDatastoreNamedRegionChecksRespectKindAndBareNames(t *testing.T) {
 		},
 	)
 
-	// Bare Postgres CR names: same region => 200; different regions => 400 multiple_regions.
-	conformDo(t, h, http.MethodGet, "/v1/metrics/disk-usage?resource=bare-pg-fra1&resource=bare-pg-fra2"+window, "", http.StatusOK)
-	w := conformDo(t, h, http.MethodGet, "/v1/metrics/disk-usage?resource=bare-pg-fra1&resource=bare-pg-ore"+window, "", http.StatusBadRequest)
-	if !strings.Contains(w.Body.String(), "multiple_regions") || !strings.Contains(w.Body.String(), "frankfurt, oregon") {
-		t.Fatalf("bare Postgres cross-region = %s, want multiple_regions", w.Body.String())
+	// Bare Postgres CR names read in one region and across regions.
+	for _, pair := range [][2]string{{"bare-pg-fra1", "bare-pg-fra2"}, {"bare-pg-fra1", "bare-pg-ore"}} {
+		body := conformDo(t, h, http.MethodGet, "/v1/metrics/disk-usage?resource="+pair[0]+"&resource="+pair[1]+window, "", http.StatusOK).Body.String()
+		if !strings.Contains(body, pair[0]) || !strings.Contains(body, pair[1]) {
+			t.Fatalf("bare Postgres %v = %s, want both read", pair, body)
+		}
 	}
 
-	// Bare Key Value CR names with kind=keyvalue: same region => 200; different regions => 400 multiple_regions.
-	conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=keyvalue&resource=bare-kv-fra1&resource=bare-kv-fra2"+window, "", http.StatusOK)
-	w = conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=keyvalue&resource=bare-kv-fra1&resource=bare-kv-ore"+window, "", http.StatusBadRequest)
-	if !strings.Contains(w.Body.String(), "multiple_regions") || !strings.Contains(w.Body.String(), "frankfurt, oregon") {
-		t.Fatalf("bare KeyValue cross-region = %s, want multiple_regions", w.Body.String())
+	// Bare Key Value CR names with kind=keyvalue read in one region and across regions.
+	for _, pair := range [][2]string{{"bare-kv-fra1", "bare-kv-fra2"}, {"bare-kv-fra1", "bare-kv-ore"}} {
+		body := conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=keyvalue&resource="+pair[0]+"&resource="+pair[1]+window, "", http.StatusOK).Body.String()
+		if !strings.Contains(body, pair[0]) || !strings.Contains(body, pair[1]) {
+			t.Fatalf("bare Key Value %v = %s, want both read", pair, body)
+		}
 	}
 
-	// Mismatched kind=database with two cross-region services => 404 (not multiple_regions).
-	w = conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=database&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusNotFound)
-	if strings.Contains(w.Body.String(), "multiple_regions") {
-		t.Fatalf("kind=database on services = %s, want 404", w.Body.String())
-	}
+	// Mismatched kind=database with two cross-region services => 404.
+	conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=database&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusNotFound)
 
-	// Invalid kind=bogus with two cross-region services => 400 unknown datastore kind (not multiple_regions).
-	w = conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=bogus&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusBadRequest)
-	if !strings.Contains(w.Body.String(), "unknown datastore kind") || !strings.Contains(w.Body.String(), "bogus") || strings.Contains(w.Body.String(), "multiple_regions") {
+	// Invalid kind=bogus with two cross-region services => 400 unknown datastore kind.
+	w := conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=bogus&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "unknown datastore kind") || !strings.Contains(w.Body.String(), "bogus") {
 		t.Fatalf("kind=bogus on services = %s, want unknown datastore kind", w.Body.String())
 	}
 
-	// active-connections with two cross-region services => 400 active connections refusal (not multiple_regions).
+	// active-connections with two cross-region services => 400 active connections refusal.
 	w = conformDo(t, h, http.MethodGet, "/v1/metrics/active-connections?resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusBadRequest)
-	if !strings.Contains(w.Body.String(), "active connections need a Postgres (dpg-) or Key Value (red-) resource") || strings.Contains(w.Body.String(), "multiple_regions") {
+	if !strings.Contains(w.Body.String(), "active connections need a Postgres (dpg-) or Key Value (red-) resource") {
 		t.Fatalf("active-connections on services = %s, want active connections refusal", w.Body.String())
 	}
 }

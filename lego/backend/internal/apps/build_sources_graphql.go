@@ -27,6 +27,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
 // Build sources on GraphQL and MCP (w2/m254 t007, ADR097): bex extensions
@@ -92,6 +93,7 @@ var buildSourceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"git":          gqlutil.Typed(buildSourceGitGQLType, func(b BuildSourceView) any { return b.Git }),
 		"image":        gqlutil.Typed(buildSourceImageGQLType, func(b BuildSourceView) any { return b.Image }),
 		"serviceLinks": gqlutil.Typed(graphql.NewList(buildSourceServiceLinkGQLType), func(b BuildSourceView) any { return b.ServiceLinks }),
+		"dataCenter":   gqlutil.DataCenterField(func(b BuildSourceView) datacenters.DataCenter { return b.DataCenter }),
 		"latestBuild": gqlutil.Typed(buildSourceLatestBuildGQLType, func(b BuildSourceView) any {
 			if b.LatestBuild == nil {
 				return nil

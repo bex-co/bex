@@ -221,8 +221,8 @@ func (a *maintenanceModeArg) toView() *MaintenanceModeView {
 // repo/image is required. Runtime/buildCommand/startCommand use Render's native
 // contract and dockerfilePath/dockerContext/dockerCommand its docker one
 // (upstream bc94f8d, w1/118); builder and image are bex extensions. region is
-// Render's argument, checked and normalized to BEX_REGION like every other
-// create surface (w8/152).
+// Render's argument, checked and recorded like every other create surface
+// (w8/152, ADR128).
 type createWebServiceArgs struct {
 	EnvironmentID        string          `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
 	Name                 string          `json:"name" jsonschema:"the service name (a DNS label, 1-30 chars)"`
@@ -255,7 +255,7 @@ type createWebServiceArgs struct {
 	DockerContext           string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
 	DockerCommand           string                  `json:"dockerCommand,omitempty" jsonschema:"overrides the image's startup command; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with startCommand, except with runtime docker, which ignores startCommand"`
 	Builder                 string                  `json:"builder,omitempty" jsonschema:"repo build strategy: auto (default), buildpack, or dockerfile"`
-	Region                  string                  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to oregon, as on Render. The service reads back the region it was created in and reaches, over the private network, only resources of that region. Any other value is refused"`
+	Region                  string                  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. The service reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	Plan                    string                  `json:"plan,omitempty" jsonschema:"instance plan, e.g. free, starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE; defaults to free for web_service matching Render's MCP tool; a background_worker or private_service is paid-only, defaults to starter, and rejects free)"`
 	EnvVars                 []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) environment variables to set on the service"`
 	SecretFiles             []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
@@ -477,7 +477,7 @@ type createCronJobArgs struct {
 	DockerContext  string            `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
 	DockerCommand  string            `json:"dockerCommand,omitempty" jsonschema:"overrides the image's command for each run; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with command, or with startCommand except with runtime docker, which ignores startCommand"`
 	Builder        string            `json:"builder,omitempty" jsonschema:"repo build strategy: auto (default), buildpack, or dockerfile"`
-	Region         string            `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to oregon, as on Render. The service reads back the region it was created in and reaches, over the private network, only resources of that region. Any other value is refused"`
+	Region         string            `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to frankfurt. The service reads back the region it was created in; a region partitions nothing, so it reaches and is reached over the private network by every resource of its environment, whatever region each names. Any other value is refused"`
 	Plan           string            `json:"plan,omitempty" jsonschema:"paid instance plan, e.g. starter, standard, pro (default starter, Render's 0.5c-512mb); a cron job cannot use free"`
 	EnvVars        []envVarInput     `json:"envVars,omitempty" jsonschema:"literal (non-secret) environment variables to set on the job"`
 	SecretFiles    []secretFileInput `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`

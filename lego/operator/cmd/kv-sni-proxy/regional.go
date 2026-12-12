@@ -37,7 +37,11 @@ const (
 	// annotationRegion is appv1alpha1.AnnotationRegion, kept as a string literal
 	// so cmd/kv-sni-proxy stays uncoupled from lego/types/v1alpha1 (w6/150).
 	annotationRegion = "app.bex.co/region"
-	defaultRegion    = "oregon"
+	// legacyRegion is what a store that records no region reads back
+	// (datacenters.LegacyRegion): every new store records its region,
+	// frankfurt when its create named none (w10/m1020). Kept as a literal,
+	// like renderRegions, so no edit of lego/types rolls the proxy (ADR021 §10).
+	legacyRegion = "oregon"
 
 	// Pre-auth RESP command bounds matching Valkey's unauthenticated client
 	// limits (networking.c and internal/kvinternalauth/proxy.go).
@@ -57,7 +61,7 @@ const (
 )
 
 var (
-	// renderRegions is Render's five logical regions (resourcemeta.RenderRegions).
+	// renderRegions is Render's five logical regions (datacenters.RenderRegions).
 	renderRegions = []string{"frankfurt", "ohio", "oregon", "singapore", "virginia"}
 
 	errMalformedCommand = errors.New("kv-sni-proxy: malformed or oversized RESP command")
@@ -71,7 +75,7 @@ func effectiveRenderRegion(annotations map[string]string) string {
 	if region := annotations[annotationRegion]; isRenderRegion(region) {
 		return region
 	}
-	return defaultRegion
+	return legacyRegion
 }
 
 // regionalTLSConfig holds the hot-reloading platform certificate for

@@ -30,9 +30,8 @@ import (
 // the field fails the test that served it.
 type Source string
 
-// Every server has `region`: a resource reads back the Render region it was
-// created in, or Render's default when it named none, whatever BEX_REGION is
-// (resourcemeta.ResourceRegion, w8/m784).
+// Every server has `region`: a resource reads back the Render region it
+// records, whatever BEX_REGION is (resourcemeta.ResourceRegion, ADR128).
 const (
 	// SourceDashboardURL is BEX_DASHBOARD_URL: `dashboardUrl`.
 	SourceDashboardURL Source = "dashboardUrl"

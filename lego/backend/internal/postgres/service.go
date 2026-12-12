@@ -43,6 +43,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -196,6 +197,9 @@ type PostgresView struct {
 	// the Service.view wrapper (not pgView) so they flow through GraphQL/MCP.
 	Region       string `json:"region,omitempty"`
 	DashboardURL string `json:"dashboardUrl,omitempty"`
+	// DataCenter is where the database runs, served on GraphQL only
+	// (resourcemeta.ResourceDataCenter, ADR128).
+	DataCenter datacenters.DataCenter `json:"-"`
 
 	// bex-native extras (Render clients ignore unknown keys).
 	// UpgradeNotice answers only the update that started a major-version
@@ -372,9 +376,9 @@ type CreatePostgresRequest struct {
 	DatabaseUser string  `json:"databaseUser,omitempty"`
 	Plan         string  `json:"plan,omitempty"`
 	Version      *string `json:"version,omitempty"`
-	// Region is accepted from Render clients. bex runs one configured region
-	// per control plane, so the database is placed in BEX_REGION; a Render region
-	// is recorded (resourcemeta.StampRegion) and read back, as on Render, and
+	// Region is accepted from Render clients. A Render region is recorded with
+	// the data center it maps to (resourcemeta.StampRegion) and read back, as
+	// on Render; an omitted one is recorded as frankfurt (ADR128, w10/m1020);
 	// any other value is refused (resourcemeta.CheckRequestedRegion, w8/152,
 	// w9/105, w8/415).
 	Region     string `json:"region,omitempty"`
@@ -810,6 +814,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 func (s *Service) view(d *appv1alpha1.Database) PostgresView {
 	v := pgView(d)
 	v.Region = resourcemeta.ResourceRegion(d)
+	v.DataCenter = resourcemeta.ResourceDataCenter(d)
 	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.PostgresDashboardRoute, v.ID)
 	v.storage = s.storageUsage(d.Namespace, d.Labels[core.LabelTenant], d.Name)
 	return v

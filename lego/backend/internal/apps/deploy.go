@@ -403,8 +403,9 @@ type bexService struct {
 	Runtime string `json:"runtime"` // render.yaml runtime; "static" selects static_site, "image" => prebuilt
 	Plan    string `json:"plan"`    // render.yaml plan (Render spelling)
 	// Region is the Render region the entry names: the schema enum has refused
-	// anything else, the resource is placed in BEX_REGION, and a new one reads
-	// the region back (resourcemeta.StampRegion; ADR049 D7, w9/105).
+	// anything else, and a new resource records it, or frankfurt when it names
+	// none, with the data center it maps to and reads it back
+	// (resourcemeta.StampRegion; ADR049 D7, w9/105, ADR128).
 	Region string    `json:"region"`
 	Repo   string    `json:"repo"`
 	Branch string    `json:"branch"`
@@ -512,9 +513,9 @@ type bexFromRegistryCreds struct {
 // bexDatabase is one entry in databases:. Field names follow render.yaml; bex
 // honors plan/diskSizeGB/postgresMajorVersion/ipAllowList/readReplicas/
 // highAvailability/storageAutoscalingEnabled/connectionPool plus the create-time
-// physical databaseName/user. Region is accepted and normalized to BEX_REGION
-// like every other surface (ADR049 D7, w8/152): the schema enum has already
-// refused anything that is not a Render region, and a new database reads the
+// physical databaseName/user. Region is accepted like every other surface
+// (ADR049 D7, w8/152): the schema enum has already refused anything that is
+// not a Render region, and a new database reads the
 // region back (resourcemeta.StampRegion, w9/105).
 type bexDatabase struct {
 	Name                      string                            `json:"name"`

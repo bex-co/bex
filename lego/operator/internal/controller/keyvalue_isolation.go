@@ -55,10 +55,10 @@ func keyValueJobPeer(kv *appv1alpha1.KeyValue) *metav1.LabelSelector {
 
 // inPlacePodLabels are the store's pod labels that follow its environment:
 // the isolation label (w8/220) and the environment label itself (w4/451),
-// plus its private-network region (labelRegion, w4/m712). NetworkPolicies
-// select pods by all three, and the first two change when the store joins,
-// leaves or is isolated with an environment, so for an existing workload
-// none may roll a pod: they are relabelled in place instead. App pods
+// which NetworkPolicies select pods by, plus its region (labelRegion,
+// w4/m712), metadata only since w10/m1020. The first two change when the
+// store joins, leaves or is isolated with an environment, so for an existing
+// workload none may roll a pod: they are relabelled in place instead. App pods
 // follow the same rule since w4/m342 (relabelAppPods). The
 // bex-operator-pod-labels admission policy
 // (deploy/gitops/base/operator-pod-label-admission.yaml) must admit exactly

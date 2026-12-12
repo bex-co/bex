@@ -39,10 +39,9 @@ import (
 )
 
 // w4/m712: every pod a service, Key Value or Postgres runs carries the region
-// the resource was created with, so bex-api's per-region private-network
-// policies keep it in its own region's network, and a resource created
-// without one carries none (bex-api counts it in the default region, oregon,
-// w8/m784).
+// the resource records, and a resource that records none carries none. Since
+// w10/m1020 the label is metadata only: no policy selects on it
+// (TestBuildReachSpansEveryRegion here, bex-api's TestNoPolicySelectsTheRegion).
 
 func regionAnnotated(obj metav1.Object, region string) {
 	annotations := obj.GetAnnotations()

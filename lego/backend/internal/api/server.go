@@ -767,9 +767,8 @@ type Deps struct {
 	ProxiedHosts *core.ProxiedHostDetector
 	// Region is BEX_REGION, the platform's placement. Only sandboxes read it,
 	// by its public alias (resourcemeta.RenderRegion); a service, Postgres or
-	// Key Value reads back the region it was created in, Render's default
-	// oregon when it named none (resourcemeta.ResourceRegion, w8/m784). It is
-	// never inferred from an object-store or provider setting.
+	// Key Value reads back the region it records (resourcemeta.ResourceRegion,
+	// ADR128). It is never inferred from an object-store or provider setting.
 	Region string
 	// Workspace lifecycle (w6/m1): the control-plane store seam + the OpenFGA
 	// grant/revoke sides + the projector nudge. All nil when BEX_CP_DB_URI is

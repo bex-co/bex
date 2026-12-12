@@ -27,6 +27,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
 // validateSandboxPageLimit validates an optional pagination limit against
@@ -50,11 +51,14 @@ func validateSandboxPageLimit(limit *int) (int, error) {
 var sandboxGroupGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "SandboxGroup",
 	Fields: graphql.Fields{
-		"id":        gqlutil.ReqStrField(func(g Group) any { return g.ID }),
-		"ownerId":   gqlutil.ReqStrField(func(g Group) any { return g.OwnerID }),
-		"name":      gqlutil.ReqStrField(func(g Group) any { return g.Name }),
-		"region":    gqlutil.ReqStrField(func(g Group) any { return g.Region }),
-		"isDefault": gqlutil.ReqBoolField(func(g Group) any { return g.IsDefault }),
+		"id":      gqlutil.ReqStrField(func(g Group) any { return g.ID }),
+		"ownerId": gqlutil.ReqStrField(func(g Group) any { return g.OwnerID }),
+		"name":    gqlutil.ReqStrField(func(g Group) any { return g.Name }),
+		"region":  gqlutil.ReqStrField(func(g Group) any { return g.Region }),
+		// The data center the group's sandboxes run in, the one its region
+		// maps to (ADR128).
+		"dataCenter": gqlutil.DataCenterField(func(g Group) datacenters.DataCenter { return datacenters.ForRegion(g.Region) }),
+		"isDefault":  gqlutil.ReqBoolField(func(g Group) any { return g.IsDefault }),
 		// The project environment the group was placed in (its evm- id), null
 		// for a group in none (w22/m412).
 		"environmentId":    gqlutil.StrField(func(g Group) any { return g.EnvironmentID }),

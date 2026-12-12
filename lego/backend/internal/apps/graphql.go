@@ -28,6 +28,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/managedoidc"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -378,6 +379,7 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"createdAt":  gqlutil.StrField(func(a AppView) any { return a.CreatedAt }),
 		"updatedAt":  gqlutil.StrField(func(a AppView) any { return a.UpdatedAt }),
 		"region":     gqlutil.StrField(func(a AppView) any { return a.Region }),
+		"dataCenter": gqlutil.DataCenterField(func(a AppView) datacenters.DataCenter { return a.DataCenter }),
 		"sshAddress": gqlutil.StrField(func(a AppView) any { return a.SSHAddress }),
 		// bex-native extras.
 		"phase": gqlutil.StrField(func(a AppView) any { return a.Phase }),
@@ -1813,8 +1815,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"dockerContext": gqlutil.Arg(graphql.String),
 				"builder":       gqlutil.Arg(graphql.String), // auto (default) | buildpack | dockerfile
 				"plan":          gqlutil.Arg(graphql.String),
-				// region is Render's; checked and normalized to BEX_REGION
-				// like every create surface (w8/152).
+				// region is Render's; checked and recorded like every create
+				// surface (w8/152, ADR128).
 				"region":     gqlutil.Arg(graphql.String),
 				"autoDeploy": gqlutil.Arg(graphql.Boolean),
 				// autoDeployTrigger: off | commit | checksPass (w1/m181); sent

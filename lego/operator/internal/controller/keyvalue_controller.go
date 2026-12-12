@@ -50,6 +50,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/types/credpw"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -349,10 +350,9 @@ func keyValueConnectionSecretData(kv *appv1alpha1.KeyValue, password, internalHo
 	if public {
 		external := fmt.Sprintf("%s.%s", kv.Name, domain)
 		if user == kv.Name {
-			region := regionOf(kv)
-			if !slices.Contains(renderRegions, region) {
-				region = defaultRegion
-			}
+			// The regional host is named for the region the store reads
+			// back (w22/m822), as bex-api's regionalExternalHost does.
+			region := datacenters.EffectiveRegion(regionOf(kv))
 			external = fmt.Sprintf("%s-keyvalue.%s", region, domain)
 		}
 		data["externalUri"] = fmt.Appendf(nil, "rediss://%s:%s@%s:%d", user, password, external, kvPort)

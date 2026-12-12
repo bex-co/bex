@@ -38,7 +38,9 @@ import (
 // GraphQL and MCP alike (w8/415). The create's answer and every later read
 // report the Render region it was created with, as Render's do (w9/105:
 // Render's Terraform provider aborts an apply that reads back another
-// region), and Render's default, oregon, when it named none (w8/m784).
+// region), and frankfurt when it named none (ADR128, w10/m1020; it was
+// Render's default, oregon, under w8/m784). Every create records the data
+// center its region maps to, fsn1.
 func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 	type outcome struct{ id, region, err string }
 	surfaces := map[string]func(t *testing.T, svc *Service, name, region string) outcome{
@@ -113,7 +115,7 @@ func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 				{"oregon", true, "oregon"},
 				{"frankfurt", true, "frankfurt"},
 				{"singapore", true, "singapore"},
-				{"", true, "oregon"},
+				{"", true, "frankfurt"},
 				{"fsn1", false, ""},
 				{"Vietnam", false, ""},
 			} {
@@ -143,6 +145,16 @@ func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 				if err != nil || v.Region != tc.want {
 					t.Errorf("region %q: readback region = %q (err %v), want %q", tc.region, v.Region, err, tc.want)
 				}
+				if v.DataCenter.ID != "fsn1" {
+					t.Errorf("region %q: readback data center = %q, want fsn1", tc.region, v.DataCenter.ID)
+				}
+				var stored appv1alpha1.DatabaseList
+				if err := svc.Client.List(context.Background(), &stored); err != nil || len(stored.Items) != 1 {
+					t.Fatalf("region %q: stored %d (err %v), want 1", tc.region, len(stored.Items), err)
+				}
+				if got := stored.Items[0].Annotations; got[resourcemeta.AnnotRegion] != tc.want || got[resourcemeta.AnnotDataCenter] != "fsn1" {
+					t.Errorf("region %q: the created resource records %v, want region %q and data center fsn1", tc.region, got, tc.want)
+				}
 			}
 		})
 	}
@@ -167,4 +179,35 @@ func TestRecoverReadsBackTheSourcesRegion(t *testing.T) {
 	if err != nil || restored.Region != "ohio" {
 		t.Errorf("restored region = %q (err %v), want the source's ohio", restored.Region, err)
 	}
+}
+
+// A recovery of a source that records no region (created without one before
+// w10/m1020) reads back the source's oregon, not frankfurt, the region a new
+// create that names none is given, and records the data center fsn1.
+func TestRecoverOfAnUnstampedSourceReadsBackOregon(t *testing.T) {
+	ctx := context.Background()
+	svc, cl := newServicePostgresResources()
+	seedDatabaseSpec(t, cl, "legacy-db", appv1alpha1.DatabaseSpec{Plan: "basic-1gb", StorageGB: 10}, true)
+	seedBarmanRecoveryWindow(t, cl, "legacy-db", "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z")
+	v, err := svc.Recover(ctx, "legacy-db", RecoverRequest{Name: "restored-legacy", TargetTime: "2026-07-09T10:00:00Z"})
+	if err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	restored, err := svc.GetPostgres(ctx, v.ID)
+	if err != nil || restored.Region != "oregon" || restored.DataCenter.ID != "fsn1" {
+		t.Errorf("restored region = %q, data center = %q (err %v), want the source's oregon in fsn1", restored.Region, restored.DataCenter.ID, err)
+	}
+	var stored appv1alpha1.DatabaseList
+	if err := cl.List(ctx, &stored); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range stored.Items {
+		if d.Name == v.ID {
+			if got := d.Annotations; got[resourcemeta.AnnotRegion] != "oregon" || got[resourcemeta.AnnotDataCenter] != "fsn1" {
+				t.Errorf("the recovery records %v, want region oregon and data center fsn1", got)
+			}
+			return
+		}
+	}
+	t.Fatalf("no stored Database named %s", v.ID)
 }

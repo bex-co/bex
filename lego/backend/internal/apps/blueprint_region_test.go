@@ -28,6 +28,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -225,7 +226,9 @@ func TestBlueprintRenderExportWithRegionsValidatesAndPlans(t *testing.T) {
 // resources are placed in BEX_REGION, and each new resource reads back the
 // region its entry declared, as on Render (w9/105). Render's region is fixed
 // at creation, so a later sync that declares another region leaves it, and an
-// entry with no region reads back Render's default, oregon (w8/m784). (Projects need
+// entry with no region reads back frankfurt (ADR128, w10/m1020; Render's
+// default, oregon, under w8/m784). Every resource it creates records the data
+// center fsn1. (Projects need
 // the workspace store, so apply runs the top-level half; validation covers
 // the nested half above.)
 func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
@@ -247,6 +250,9 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 				t.Fatalf("Get(%s): %v", name, err)
 			}
 			got[name] = v.Region
+			if v.DataCenter.ID != "fsn1" {
+				t.Errorf("%s records data center %q, want fsn1", name, v.DataCenter.ID)
+			}
 		}
 		var databases appv1alpha1.DatabaseList
 		var keyValues appv1alpha1.KeyValueList
@@ -258,9 +264,15 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 		}
 		for i := range databases.Items {
 			got[databases.Items[i].Spec.Name] = resourcemeta.ResourceRegion(&databases.Items[i])
+			if dc := databases.Items[i].Annotations[resourcemeta.AnnotDataCenter]; dc != "fsn1" {
+				t.Errorf("database %s records data center %q, want fsn1", databases.Items[i].Spec.Name, dc)
+			}
 		}
 		for i := range keyValues.Items {
 			got[keyValues.Items[i].Spec.Name] = resourcemeta.ResourceRegion(&keyValues.Items[i])
+			if dc := keyValues.Items[i].Annotations[resourcemeta.AnnotDataCenter]; dc != "fsn1" {
+				t.Errorf("key value %s records data center %q, want fsn1", keyValues.Items[i].Spec.Name, dc)
+			}
 		}
 		return got
 	}
@@ -282,8 +294,23 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 	if _, err := fresh.DeployStack(ctx, DeployRequest{Manifest: bare}); err != nil {
 		t.Fatalf("DeployStack(no region): %v", err)
 	}
-	if v, err := fresh.Get(ctx, "web"); err != nil || v.Region != "oregon" {
-		t.Errorf("web with no region: region = %q (err %v), want Render's default oregon", v.Region, err)
+	for _, name := range []string{"web", "nightly"} {
+		if v, err := fresh.Get(ctx, name); err != nil || v.Region != "frankfurt" || v.DataCenter.ID != "fsn1" {
+			t.Errorf("%s with no region: region = %q, data center = %q (err %v), want frankfurt in fsn1", name, v.Region, v.DataCenter.ID, err)
+		}
+	}
+	var databases appv1alpha1.DatabaseList
+	var keyValues appv1alpha1.KeyValueList
+	if err := fresh.Client.List(ctx, &databases); err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh.Client.List(ctx, &keyValues); err != nil {
+		t.Fatal(err)
+	}
+	for _, obj := range []metav1.Object{&databases.Items[0], &keyValues.Items[0]} {
+		if got := obj.GetAnnotations(); got[resourcemeta.AnnotRegion] != "frankfurt" || got[resourcemeta.AnnotDataCenter] != "fsn1" {
+			t.Errorf("%s with no region records %v, want region frankfurt and data center fsn1", obj.GetName(), got)
+		}
 	}
 }
 
@@ -292,7 +319,8 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 // spelling included, is a 400 listing Render's regions and nothing of bex's
 // placement (w8/415). The create's answer and every later read report the
 // Render region the service was created with, as Render's do (w9/105), and
-// Render's default, oregon, for an omitted region (w8/m784).
+// frankfurt for an omitted region (ADR128, w10/m1020); every create records
+// the data center fsn1, which GraphQL serves.
 func TestCreateServiceRegionPolicyAcrossSurfaces(t *testing.T) {
 	type outcome struct {
 		ok     bool
@@ -369,7 +397,7 @@ func TestCreateServiceRegionPolicyAcrossSurfaces(t *testing.T) {
 				{"oregon", true, "oregon"},
 				{"frankfurt", true, "frankfurt"},
 				{"virginia", true, "virginia"},
-				{"", true, "oregon"},
+				{"", true, "frankfurt"},
 				{"fsn1", false, ""},
 				{"Vietnam", false, ""},
 				{"us-east-1", false, ""},
@@ -387,6 +415,18 @@ func TestCreateServiceRegionPolicyAcrossSurfaces(t *testing.T) {
 					v, err := svc.Get(context.Background(), fmt.Sprintf("web-%d", i))
 					if err != nil || v.Region != tc.want {
 						t.Errorf("region %q: readback region = %q (err %v), want %q", tc.region, v.Region, err, tc.want)
+					}
+					if v.DataCenter.ID != "fsn1" {
+						t.Errorf("region %q: readback data center = %q, want fsn1", tc.region, v.DataCenter.ID)
+					}
+					res := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: context.Background(),
+						RequestString: fmt.Sprintf(`{ service(id: %q) { region dataCenter { id name country } } }`, v.ID)})
+					if len(res.Errors) > 0 {
+						t.Fatalf("service query: %v", res.Errors)
+					}
+					read, _ := res.Data.(map[string]any)["service"].(map[string]any)
+					if dc, _ := read["dataCenter"].(map[string]any); read["region"] != tc.want || dc["id"] != "fsn1" || dc["name"] != "Falkenstein, Germany" || dc["country"] != "Germany" {
+						t.Errorf("region %q: GraphQL service = %v, want region %q in fsn1, Falkenstein, Germany", tc.region, read, tc.want)
 					}
 				}
 				if !tc.ok {

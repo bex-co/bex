@@ -65,15 +65,22 @@ const (
 	// PRESENCE is itself the signal, not just its value.
 	LabelNetworkIsolation = "app.bex.co/network-isolation"
 	// AnnotationRegion records, on an App, Database or KeyValue CR, the
-	// Render region it was created with (bex-api's resourcemeta.StampRegion;
-	// absent when the create named none). Render's region is fixed at
-	// creation, so it never changes.
+	// Render region it reads back (bex-api's resourcemeta.StampRegion: the
+	// region its create named, else frankfurt since w10/m1020; a resource
+	// from before that which named none was stamped oregon, the region it
+	// read back). Render's region is fixed at creation, so it never changes.
+	// It is compatibility metadata only: it places nothing and partitions
+	// nothing (docs/ADR128-regions-and-data-centers.md).
 	AnnotationRegion = "app.bex.co/region"
-	// LabelRegion is a pod's private-network region (w4/m712): the operator
-	// copies its resource's AnnotationRegion onto every pod that resource
-	// runs, and bex-api's private-network policies admit only pods of the
-	// same region, as Render's per-region private networks do. A pod without
-	// it belongs to the region an unstamped resource reads back.
+	// AnnotationDataCenter records, on an App, Database or KeyValue CR, the
+	// data center the resource was created in: a datacenters catalog id
+	// (fsn1), mapped from its region at creation (bex-api's
+	// resourcemeta.StampRegion). It never changes after creation.
+	AnnotationDataCenter = "app.bex.co/data-center"
+	// LabelRegion is the operator's copy of its resource's AnnotationRegion on
+	// every pod that resource runs. Since w10/m1020 it is metadata only: one
+	// private network serves an environment whatever regions its resources
+	// name, and no policy selects on it.
 	LabelRegion = "app.bex.co/region"
 	// LabelEgressAppID attributes a pod that must not carry LabelAppID (a
 	// pre-deploy Job runs the service's own command but is never a Service

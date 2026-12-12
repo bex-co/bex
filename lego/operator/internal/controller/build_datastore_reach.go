@@ -349,22 +349,17 @@ func buildServiceTargets(app *appv1alpha1.App, services []string) metav1.LabelSe
 // protected environment exactly as allow-same-namespace does: an ordinary
 // App's build reaches only pods outside every isolated environment, and an
 // isolated App's build only pods of its own environment, by the environment-id
-// every datastore pod of it carries (w4/m342). It also honors the App's
-// private-network region (w4/m712, w8/m784): a build runs on the private
-// network — its migrations dial the internal DATABASE_URL — so a pod of
-// another region, which the runtime's per-region allows refuse, refuses the
-// build too.
+// every datastore pod of it carries (w4/m342). Like the runtime's, its reach
+// spans every region: a region partitions nothing since w10/m1020, so a
+// build's migrations dial its workspace's internal DATABASE_URL whatever
+// region the App and the database name.
 func buildReachTargets(app *appv1alpha1.App) metav1.LabelSelector {
-	requirements := buildRegionRequirements(regionOf(app))
 	if env := app.Labels[labelNetworkIsolation]; env != "" {
-		return metav1.LabelSelector{
-			MatchLabels:      map[string]string{labelEnvironment: env},
-			MatchExpressions: requirements,
-		}
+		return metav1.LabelSelector{MatchLabels: map[string]string{labelEnvironment: env}}
 	}
-	return metav1.LabelSelector{MatchExpressions: append([]metav1.LabelSelectorRequirement{{
+	return metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
 		Key: labelNetworkIsolation, Operator: metav1.LabelSelectorOpDoesNotExist,
-	}}, requirements...)}
+	}}}
 }
 
 // buildEgressPolicyName is the bex-build half: this App's build pods may leave

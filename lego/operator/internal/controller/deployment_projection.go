@@ -381,8 +381,9 @@ func appPodLabels(app *appv1alpha1.App, verifyImage bool) map[string]string {
 	if env := app.Labels[labelEnvironment]; env != "" {
 		labels[labelEnvironment] = env
 	}
-	// The private network admits only the App's own region (w4/m712); like
-	// the environment, it reaches running pods in place.
+	// The App's region rides along as metadata (w4/m712; no policy selects
+	// it since w10/m1020); like the environment, it reaches running pods in
+	// place.
 	return appPolicyLabels(app, withRegion(labels, app))
 }
 

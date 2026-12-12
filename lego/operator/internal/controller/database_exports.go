@@ -466,8 +466,8 @@ func exportLabels(db *appv1alpha1.Database, exportID string) map[string]string {
 	if workspace := db.Labels[labelWorkspace]; workspace != "" {
 		labels[labelWorkspace] = workspace
 	}
-	// pg_dump dials the database, which admits only its own region's pods
-	// (w4/m712).
+	// It carries the database's region, as every pod of the database does
+	// (w4/m712; metadata only since w10/m1020).
 	return withRegion(labels, db)
 }
 

@@ -29,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	"github.com/bex-co/bex/lego/types/datacenters"
 )
 
 // Render's dashboard GraphQL calls a managed Postgres a "database" (query
@@ -67,6 +68,7 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// expiresAt: Render's free-database expiry, null for a paid plan (w8/m126).
 		"expiresAt":    gqlutil.OptionalStrField(func(v PostgresView) any { return v.ExpiresAt }),
 		"region":       gqlutil.StrField(func(v PostgresView) any { return v.Region }),
+		"dataCenter":   gqlutil.DataCenterField(func(v PostgresView) datacenters.DataCenter { return v.DataCenter }),
 		"dashboardUrl": gqlutil.StrField(func(v PostgresView) any { return v.DashboardURL }),
 		"externalHost": gqlutil.StrField(func(v PostgresView) any { return v.ExternalHost }),
 		"public":       gqlutil.BoolField(func(v PostgresView) any { return v.Public }),

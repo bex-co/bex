@@ -202,8 +202,9 @@ func TestBuildSourceGraphQLLink(t *testing.T) {
 
 // TestBuildSourceGraphQLCreateService covers w2/m612 t001: GraphQL
 // createService(buildSourceId, ...) enforces Render's mutual exclusion,
-// git-source region match, native/Docker/image command rules, and static-site
-// refusal identically to REST POST /v1/services.
+// native/Docker/image command rules, and static-site refusal identically to
+// REST POST /v1/services, and links a git source whatever region it and the
+// service name (w10/m1020).
 func TestBuildSourceGraphQLCreateService(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 
@@ -290,6 +291,21 @@ func TestBuildSourceGraphQLCreateService(t *testing.T) {
 		t.Fatalf("dwebDefault = %+v", dwebDefault)
 	}
 
+	// 2b. A service links a git Build Source in another region, named or by
+	// default, and reads back its own region (w10/m1020).
+	fraWeb := mustCreate(`ownerId:"tea-a", name:"gql-fra-web", type:"web_service", region:"frankfurt", buildSourceId:"` + nativeSrc.ID + `", startCommand:"node x.js"`)
+	if fraWeb["buildSourceId"] != nativeSrc.ID || fraWeb["region"] != "frankfurt" {
+		t.Fatalf("frankfurt service on an oregon source = %+v", fraWeb)
+	}
+	oreWeb := mustCreate(`ownerId:"tea-a", name:"gql-ore-web", type:"web_service", region:"oregon", buildSourceId:"` + frankfurtSrc.ID + `", startCommand:"node x.js"`)
+	if oreWeb["buildSourceId"] != frankfurtSrc.ID || oreWeb["region"] != "oregon" {
+		t.Fatalf("oregon service on a frankfurt source = %+v", oreWeb)
+	}
+	ohioWeb := mustCreate(`ownerId:"tea-a", name:"gql-ohio-web", type:"web_service", region:"ohio", buildSourceId:"` + frankfurtSrc.ID + `", startCommand:"node x.js"`)
+	if ohioWeb["buildSourceId"] != frankfurtSrc.ID || ohioWeb["region"] != "ohio" {
+		t.Fatalf("ohio service on a frankfurt source = %+v", ohioWeb)
+	}
+
 	// 3. Image Build Source (region-independent) with optional dockerCommand and cron.
 	iweb := mustCreate(`ownerId:"tea-a", name:"gql-iweb", type:"web_service", region:"singapore", buildSourceId:"` + imageSrc.ID + `", dockerCommand:"httpd -f -p 10000"`)
 	if iweb["buildSourceId"] != imageSrc.ID || iweb["runtime"] != "image" || iweb["startCommand"] != "httpd -f -p 10000" {
@@ -300,7 +316,7 @@ func TestBuildSourceGraphQLCreateService(t *testing.T) {
 		t.Fatalf("icron = %+v", icron)
 	}
 
-	// 4. Refusals: mutual exclusion, region mismatch, command rules, static_site.
+	// 4. Refusals: mutual exclusion, command rules, static_site.
 	refusalCases := []struct {
 		name     string
 		args     string
@@ -326,16 +342,6 @@ func TestBuildSourceGraphQLCreateService(t *testing.T) {
 			name:    "mutual exclusion branch",
 			args:    `ownerId:"tea-a", name:"bad-br", region:"oregon", buildSourceId:"` + nativeSrc.ID + `", branch:"main", startCommand:"node x.js"`,
 			wantSub: "branch cannot be set with buildSourceId",
-		},
-		{
-			name:     "region mismatch explicit",
-			args:     `ownerId:"tea-a", name:"bad-reg", region:"frankfurt", buildSourceId:"` + nativeSrc.ID + `", startCommand:"node x.js"`,
-			wantCode: BuildSourceRegionMismatchCode,
-		},
-		{
-			name:     "region mismatch default",
-			args:     `ownerId:"tea-a", name:"bad-reg-def", buildSourceId:"` + frankfurtSrc.ID + `", startCommand:"node x.js"`,
-			wantCode: BuildSourceRegionMismatchCode,
 		},
 		{
 			name:     "native missing startCommand",
@@ -397,7 +403,8 @@ func TestBuildSourceGraphQLCreateService(t *testing.T) {
 
 // TestBuildSourceMCPCreateTools covers w2/m612 t002: MCP create_web_service
 // and create_cron_job accept buildSourceId (with runtime omitted), enforce
-// Render's mutual exclusion, region match, and command rules identically to REST.
+// Render's mutual exclusion and command rules identically to REST, and link a
+// git source whatever region it and the service name (w10/m1020).
 func TestBuildSourceMCPCreateTools(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 
@@ -462,6 +469,7 @@ func TestBuildSourceMCPCreateTools(t *testing.T) {
 		args        map[string]any
 		wantSource  string
 		wantRuntime string
+		wantRegion  string // "" when not checked
 	}{
 		{
 			name:        "native web",
@@ -498,6 +506,22 @@ func TestBuildSourceMCPCreateTools(t *testing.T) {
 			wantSource:  imageSrc.ID,
 			wantRuntime: "image",
 		},
+		{
+			name:        "frankfurt web on an oregon git source",
+			tool:        "create_web_service",
+			args:        map[string]any{"name": "mcp-fra-web", "region": "frankfurt", "buildSourceId": nativeSrc.ID, "startCommand": "node x.js"},
+			wantSource:  nativeSrc.ID,
+			wantRuntime: "node",
+			wantRegion:  "frankfurt",
+		},
+		{
+			name:        "frankfurt cron on an oregon git source",
+			tool:        "create_cron_job",
+			args:        map[string]any{"name": "mcp-fra-cron", "schedule": "*/5 * * * *", "plan": "starter", "region": "frankfurt", "buildSourceId": nativeSrc.ID, "startCommand": "node job.js"},
+			wantSource:  nativeSrc.ID,
+			wantRuntime: "node",
+			wantRegion:  "frankfurt",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, text, isErr := call(tc.tool, tc.args)
@@ -508,6 +532,9 @@ func TestBuildSourceMCPCreateTools(t *testing.T) {
 			details, _ := s["serviceDetails"].(map[string]any)
 			if s["buildSourceId"] != tc.wantSource || details["runtime"] != tc.wantRuntime {
 				t.Fatalf("service = %+v, want buildSourceId=%s runtime=%s", s, tc.wantSource, tc.wantRuntime)
+			}
+			if tc.wantRegion != "" && details["region"] != tc.wantRegion {
+				t.Fatalf("service = %+v, want region %s", s, tc.wantRegion)
 			}
 		})
 	}
@@ -532,12 +559,6 @@ func TestBuildSourceMCPCreateTools(t *testing.T) {
 			wantSub: "runtime cannot be set with buildSourceId",
 		},
 		{
-			name:    "web region mismatch",
-			tool:    "create_web_service",
-			args:    map[string]any{"name": "bad-w3", "region": "frankfurt", "buildSourceId": nativeSrc.ID, "startCommand": "node x.js"},
-			wantSub: BuildSourceRegionMismatchCode,
-		},
-		{
 			name:    "web native missing startCommand",
 			tool:    "create_web_service",
 			args:    map[string]any{"name": "bad-w4", "region": "oregon", "buildSourceId": nativeSrc.ID},
@@ -554,12 +575,6 @@ func TestBuildSourceMCPCreateTools(t *testing.T) {
 			tool:    "create_web_service",
 			args:    map[string]any{"name": "bad-w6", "buildSourceId": imageSrc.ID, "startCommand": "httpd"},
 			wantSub: "BUILD_SOURCE_COMMAND_INCOMPATIBLE",
-		},
-		{
-			name:    "cron region mismatch",
-			tool:    "create_cron_job",
-			args:    map[string]any{"name": "bad-c1", "schedule": "*/5 * * * *", "plan": "starter", "region": "frankfurt", "buildSourceId": nativeSrc.ID, "startCommand": "node job.js"},
-			wantSub: BuildSourceRegionMismatchCode,
 		},
 		{
 			name:    "cron docker forbids startCommand",

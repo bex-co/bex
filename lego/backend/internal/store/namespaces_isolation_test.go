@@ -223,27 +223,26 @@ func (h *isolationHarness) reachable(t *testing.T, from, to map[string]string) b
 	return ingress && egress
 }
 
-func TestSameNamespaceAllowWithNothingIsolatedSelectsEveryPodOfItsRegion(t *testing.T) {
-	policies := privateNetworkPolicies("tea-x", nil)
-	np := policies[len(policies)-1]
-	if np.Name != "allow-same-namespace" {
-		t.Fatalf("the unstamped region's allow must keep its name, got %q", np.Name)
-	}
-	for _, pod := range []map[string]string{
+func TestSameNamespaceAllowWithNothingIsolatedSelectsEveryPod(t *testing.T) {
+	np := sameNamespaceNetworkPolicy("tea-x", nil)
+	pods := []map[string]string{
 		{},
 		{core.LabelEnvironment: "evm-a"},
 		// A stale label of an environment no longer isolated is harmless.
 		{core.LabelNetworkIsolation: "evm-a"},
+		// A region is metadata only (w10/m1020).
 		{appv1alpha1.LabelRegion: "oregon"},
-	} {
-		if !admits(t, np, pod, pod) {
-			t.Errorf("allow-same-namespace with no isolated environment must admit %v", pod)
+		{appv1alpha1.LabelRegion: "frankfurt", core.LabelEnvironment: "evm-a"},
+	}
+	for _, from := range pods {
+		for _, to := range pods {
+			if !admits(t, np, from, to) {
+				t.Errorf("allow-same-namespace with no isolated environment must admit %v to %v", from, to)
+			}
 		}
 	}
-	for _, req := range np.Spec.PodSelector.MatchExpressions {
-		if req.Key == core.LabelEnvironment {
-			t.Errorf("an empty isolated list must not emit a NotIn requirement (NotIn with no values is invalid): %+v", np.Spec.PodSelector)
-		}
+	if len(np.Spec.PodSelector.MatchExpressions) != 0 {
+		t.Errorf("an empty isolated list must not emit a NotIn requirement (NotIn with no values is invalid): %+v", np.Spec.PodSelector)
 	}
 }
 
@@ -305,8 +304,8 @@ func testIsolationToggleRewritesPoliciesOnly(t *testing.T, h *isolationHarness) 
 	if widen < 0 || deleteBoundary < 0 || widen > deleteBoundary {
 		t.Errorf("turning off must widen allow-same-namespace before deleting the boundary, writes: %v", h.writes)
 	}
-	if got := h.policy(t, "allow-same-namespace"); len(got.Spec.PodSelector.MatchExpressions) != 1 || got.Spec.PodSelector.MatchExpressions[0].Key != appv1alpha1.LabelRegion {
-		t.Errorf("with nothing isolated allow-same-namespace must select every pod of its region: %+v", got.Spec.PodSelector)
+	if got := h.policy(t, "allow-same-namespace"); len(got.Spec.PodSelector.MatchExpressions) != 0 {
+		t.Errorf("with nothing isolated allow-same-namespace must select every pod: %+v", got.Spec.PodSelector)
 	}
 }
 
@@ -349,23 +348,19 @@ func testDeletedIsolatedEnvironmentLeavesTheBoundaryList(t *testing.T, h *isolat
 	h.setIsolation("evm-a", true)
 	h.setIsolation("evm-b", true)
 	h.ensure(t)
-	for _, name := range []string{"allow-same-namespace", "allow-same-region-frankfurt"} {
-		got := h.policy(t, name).Spec.PodSelector.MatchExpressions
-		if len(got) != 2 || got[0].Key != core.LabelEnvironment || !slices.Equal(got[0].Values, []string{"evm-a", "evm-b"}) || got[0].Operator != metav1.LabelSelectorOpNotIn {
-			t.Fatalf("%s must exclude both isolated environments, got %+v", name, got)
-		}
+	got := h.policy(t, "allow-same-namespace").Spec.PodSelector.MatchExpressions
+	if len(got) != 1 || got[0].Key != core.LabelEnvironment || !slices.Equal(got[0].Values, []string{"evm-a", "evm-b"}) || got[0].Operator != metav1.LabelSelectorOpNotIn {
+		t.Fatalf("allow-same-namespace must exclude both isolated environments, got %+v", got)
 	}
 
 	h.st.environments = h.st.environments[1:] // evm-a deleted
 	h.ensure(t)
-	for _, name := range []string{"allow-same-namespace", "allow-same-region-frankfurt"} {
-		got := h.policy(t, name).Spec.PodSelector.MatchExpressions
-		if len(got) != 2 || !slices.Equal(got[0].Values, []string{"evm-b"}) {
-			t.Fatalf("a deleted environment must leave %s's NotIn list, got %+v", name, got)
-		}
+	got = h.policy(t, "allow-same-namespace").Spec.PodSelector.MatchExpressions
+	if len(got) != 1 || !slices.Equal(got[0].Values, []string{"evm-b"}) {
+		t.Fatalf("a deleted environment must leave the NotIn list, got %+v", got)
 	}
-	if h.policy(t, "isolate-evm-a") != nil || h.policy(t, "isolate-evm-a-frankfurt") != nil || h.policy(t, "isolate-evm-b") == nil || h.policy(t, "isolate-evm-b-frankfurt") == nil {
-		t.Error("only the deleted environment's boundaries must go")
+	if h.policy(t, "isolate-evm-a") != nil || h.policy(t, "isolate-evm-b") == nil {
+		t.Error("only the deleted environment's boundary must go")
 	}
 }
 
@@ -407,7 +402,7 @@ func TestEnvironmentIsolationWritesOnlyTheIsolationPolicies(t *testing.T) {
 			t.Errorf("isolation %v: a toggle must write only NetworkPolicies, got %v", on, h.others)
 		}
 		for _, w := range h.writes {
-			if !strings.HasSuffix(w, " allow-same-namespace") && !strings.Contains(w, " allow-same-region-") && !strings.Contains(w, " isolate-evm-a") {
+			if !strings.HasSuffix(w, " allow-same-namespace") && !strings.Contains(w, " isolate-evm-a") {
 				t.Errorf("isolation %v: a toggle must touch only the isolation policies, wrote %q", on, w)
 			}
 		}

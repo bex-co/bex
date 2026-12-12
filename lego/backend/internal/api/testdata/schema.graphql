@@ -1220,6 +1220,7 @@ type BuildRun {
 type BuildSource {
   createdAt: String
   cursor: String
+  dataCenter: DataCenter!
   envVar(key: String!): EnvVar
   git: BuildSourceGit
   id: String
@@ -1385,12 +1386,21 @@ type DNSRecord {
   value: String
 }
 
+type DataCenter {
+  city: String!
+  country: String!
+  id: String!
+  name: String!
+  provider: String!
+}
+
 type Database {
   backupsEnabled: Boolean
   blueprintId: String
   connectionPool: String
   createdAt: String
   dashboardUrl: String
+  dataCenter: DataCenter!
   databaseName: String
   databaseUser: String
   defaultUser: String
@@ -2041,6 +2051,7 @@ type KeyValue {
   blueprintId: String
   createdAt: String
   dashboardUrl: String
+  dataCenter: DataCenter!
   environmentId: String
   externalAccessRestarts: Boolean
   externalCertificate: String
@@ -3409,6 +3420,7 @@ type SandboxGroup {
   concurrencyLimit: Int!
   createdAt: String
   credentialCount: Int
+  dataCenter: DataCenter!
   environmentId: String
   id: String!
   isDefault: Boolean!
@@ -3661,6 +3673,7 @@ type Service {
   configuredPort: Int
   createdAt: String
   dashboardUrl: String
+  dataCenter: DataCenter!
   disk: ServiceDisk
   displayName: String
   dockerContext: String
