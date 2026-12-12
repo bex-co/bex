@@ -1,6 +1,6 @@
 # w6 · m1003 — A Pro workspace's service metrics stream to its OpenTelemetry provider, as Render's Metrics Stream does
 
-**Worker:** worker6 **Goal:** a Pro or higher workspace's Admin sets a metrics stream with a provider, URL and token through `/metrics-stream/{ownerId}`. bex then pushes its services' CPU, memory, network, HTTP and disk metrics under Render's names and attributes over OTLP, and in Datadog's own format to Datadog, as [render.com/docs/metrics-streams](https://render.com/docs/metrics-streams) and its [reference](https://render.com/docs/metrics-streams-reference) describe. **Status:** in progress (t001–t003, t005–t007 done; t004 and t008 wait for the production pin)
+**Worker:** worker6 **Goal:** a Pro or higher workspace's Admin sets a metrics stream with a provider, URL and token through `/metrics-stream/{ownerId}`. bex then pushes its services' CPU, memory, network, HTTP and disk metrics under Render's names and attributes over OTLP, and in Datadog's own format to Datadog, as [render.com/docs/metrics-streams](https://render.com/docs/metrics-streams) and its [reference](https://render.com/docs/metrics-streams-reference) describe. **Status:** blocked (t001–t003, t005–t007 done; t004 waits for the production pin carrying `83f7edd59c`, t008 closes after it)
 
 ## Tasks (in order)
 
@@ -27,7 +27,7 @@
 - A Hobby workspace's write and a non-Admin's write are refused. Static sites, cron jobs and one-off jobs send nothing, as on Render.
 - With `provider: DATADOG`, the same metrics arrive through Datadog's own intake (checked against a recording receiver).
 - `DELETE` stops the stream. Only the public-address dialer from m1002 t004 is used.
-- ADR018 § Metrics "Metric streams (external)" reads ✅ for REST and GraphQL for service metrics, with datastores left to [m1006](../m1006/README.md) and the dashboard to [m1004](../blocked/m1004/README.md).
+- ADR018 § Metrics "Metric streams (external)" reads ✅ for REST and GraphQL for service metrics, with datastores left to [m1006](../../m1006/README.md) and the dashboard to [m1004](../m1004/README.md).
 
 ## Source + Goal linkage
 
@@ -37,10 +37,10 @@
     - [metrics-streams-reference](https://render.com/docs/metrics-streams-reference): the metric names and attributes listed in the definition of done.
     - [render.com/pricing](https://render.com/pricing): "OpenTelemetry metrics stream | - | ✓ | ✓ | ✓".
     - The pinned OpenAPI has `/metrics-stream/{ownerId}` GET/PUT/DELETE, with `provider` (`BETTER_STACK`, `GRAFANA`, `DATADOG`, `NEW_RELIC`, `HONEYCOMB`, `SIGNOZ`, `GROUNDCOVER`, `LOGFIRE`, `CUSTOM`), `url` and `token`.
-  - **bex at `2e21afd198`:** [ADR018 § Metrics](../../../docs/ADR018/metrics.md) "Metric streams (external)" is `—`, "External metrics-drain — non-goal". Prometheus already holds the data `lego/backend/internal/metrics/source.go` reads: `container_cpu_usage_seconds_total`, `container_memory_rss`, `container_memory_cache`, `container_network_*`, `kubelet_volume_stats_*`, and Traefik's request counters.
-- **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+  - **bex at `2e21afd198`:** [ADR018 § Metrics](../../../../docs/ADR018/metrics.md) "Metric streams (external)" is `—`, "External metrics-drain — non-goal". Prometheus already holds the data `lego/backend/internal/metrics/source.go` reads: `container_cpu_usage_seconds_total`, `container_memory_rss`, `container_memory_cache`, `container_network_*`, `kubelet_volume_stats_*`, and Traefik's request counters.
+- **User decision:** see [m1002](../m1002/README.md#source--goal-linkage).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a Pro team that charts its Render services in Grafana, Datadog, Honeycomb or New Relic sees the same series from bex, under the same names, so its dashboards and alerts carry over.
-- **Why now:** it shares m1002's design record, egress rule and token store, and [m1006](../m1006/README.md) (datastore metrics) and [m1004](../blocked/m1004/README.md) (the dashboard form) depend on it.
+- **Why now:** it shares m1002's design record, egress rule and token store, and [m1006](../../m1006/README.md) (datastore metrics) and [m1004](../m1004/README.md) (the dashboard form) depend on it.
 - **Assumption:** Render states no export interval. bex pushes every 60 seconds, which t005 compares with what Render actually sends if a Render account allows.
 - **Render parity task included (t005):** the change is customer-facing on REST, GraphQL and the metrics a customer receives.

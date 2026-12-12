@@ -32,5 +32,5 @@
 - **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team that alerts on its Render Postgres's connections, replication lag or wraparound in its own provider keeps those alerts on bex.
-- **Why now:** it completes [m1003](../m1003/README.md)'s stream for the resources Render also streams. It is last in the queue because services come first.
+- **Why now:** it completes [m1003](../blocked/m1003/README.md)'s stream for the resources Render also streams. It is last in the queue because services come first.
 - **Render parity task included (t004):** the change is customer-facing in the metrics a customer receives.
