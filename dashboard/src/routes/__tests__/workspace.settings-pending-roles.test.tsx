@@ -113,7 +113,6 @@ vi.mock("@/features/workspaces/hooks/use-set-workspace-ip-allow-list", () => ({
 
 const team = { canManage: true };
 const SELF: MemberView = {
-  subject: "kratos-self",
   userId: "usr-self",
   email: "me@example.com",
   role: "DEVELOPER",
