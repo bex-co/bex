@@ -1,20 +1,20 @@
 # w7 · m905 — Database size and transaction ID exhaustion metrics, as Render's API serves them
 
-**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-database-size`, `/postgres-transaction-id-exhaustion` and `/postgres-transaction-id-exhaustion-limit` answer as Render's public API documents them, with GraphQL and MCP serving the same series, after one drift round re-pins Render's 2026-12-10 OpenAPI. **Status:** blocked
+**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-database-size`, `/postgres-transaction-id-exhaustion` and `/postgres-transaction-id-exhaustion-limit` answer as Render's public API documents them, with GraphQL and MCP serving the same series, after one drift round re-pins Render's 2026-12-10 OpenAPI. **Status:** done
 
 ## Tasks (in order)
 
 | id   | title | est | depends_on |
 | ---- | ----- | --- | ---------- |
 | [t001](done/t001.md) | Drift round: re-pin Render's OpenAPI and give every added or changed operation an owner — **DONE** | 75m | — |
-| t002 | Keep database size, transaction ID age and `autovacuum_freeze_max_age` for tenant Postgres pods in Prometheus | 45m | t001 |
+| [t002](done/t002.md) | Keep database size, transaction ID age and `autovacuum_freeze_max_age` for tenant Postgres pods in Prometheus — **DONE** | 45m | t001 |
 | [t003](done/t003.md) | Sources: per-database size, transaction ID exhaustion and its limit — **DONE** | 75m | t002 |
 | [t004](done/t004.md) | REST, GraphQL and MCP serve the three metrics as Render's API does — **DONE** | 60m | t003 |
-| t005 | Live check on dev-7, then on production in `bex-canary` | 45m | t004 |
-| t006 | Render parity | 30m | t005 |
+| [t005](done/t005.md) | Live check on dev-7, then on production in `bex-canary` — **DONE** | 45m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| t009 | Closeout | 15m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 15m | t008 |
 
 ## Landing and live verification
 
@@ -24,9 +24,9 @@ An isolated PostgreSQL 17 fixture started with an oldest age of 10 and exhaustio
 
 Production image pin `f1bb378f3af3` rolled out on December 10. In `bex-canary`, disposable fixture `dpg-dcdetsfte4pc73e1nki0` reported 7,984,819 bytes for its only user database at 2026-12-10T18:29:47Z. After an insert of 60,000 rows it reported 19,855,027 bytes at 2026-12-10T18:34:10Z. PostgreSQL's oldest unfrozen transaction age advanced from 30 to 22,000,034 after 22 million transaction IDs. The API read 0%, then 1%, then 0% after `VACUUM FREEZE` at 2026-12-10T18:34:58Z. The limit was 10% in each read. The fixture was deleted and its Kubernetes resource disappeared at 2026-12-10T18:36:20Z.
 
-REST, GraphQL and MCP agreed on eleven 30-second points for each of the three operations. Size reported only the user database with its `databaseName` and `resource` labels in bytes. Exhaustion and its limit were unlabeled `unitless` series. The Render OpenAPI operations still match the pinned operations. The post-pin gauge counts and total head count are recorded in [w7/m427](../../done/m427/README.md#postgres-gauge-measurements-2026-12-10).
+REST, GraphQL and MCP agreed on eleven 30-second points for each of the three operations. Size reported only the user database with its `databaseName` and `resource` labels in bytes. Exhaustion and its limit were unlabeled `unitless` series. The Render OpenAPI operations still match the pinned operations. The post-pin gauge counts and total head count are recorded in [w7/m427](../m427/README.md#postgres-gauge-measurements-2026-12-10).
 
-The dev-7 primary and read replica reached Ready during the first retry. Docker storage interrupted the scrape, and the database was deleted. The disposable workspace and identity cleanup still need dev-7 authentication. The ordered mock-cluster restart corrected the load balancer and control-plane addresses. Worker kubelets still target a stale endpoint. The managed dev-7 series comparison remains open.
+The dev-7 primary and read replica reached Ready during the first retry. Docker storage interrupted the scrape, and the database was deleted. The first attempt left a disposable workspace and identity pending cleanup while both workers had stale kubelet endpoints.
 
 ## Definition of done
 
@@ -48,3 +48,13 @@ The dev-7 primary and read replica reached Ready during the first retry. Docker 
 - **Why now:** Render published these on 2026-12-10, the weekly `render-schema-drift` job now fails on them, and the pinned CLI already sends them. t001's re-pin also unblocks `w7/m906`, `w7/m907` and `w7/099`.
 - **Decision state:** Render documents "Query one Postgres ID at a time" for exhaustion and its limit but not what it answers to several. bex refuses more than one with a 400 naming the rule: the proposal's recommendation, unverified against Render.
 - **Render parity task:** included (`t006`): new REST, GraphQL and MCP surface.
+
+## 2026-12-12 — resumed after w7/m1026
+
+The workers and dev-7 authentication endpoints are ready. The interrupted fixture was identified by its previous run log and test email prefix. Its workspace and identity were deleted.
+
+On 2026-12-12 UTC a fresh disposable dev-7 Postgres and its managed read replica were requested at 08:03:59. At 08:05:19 both exporters served size, XID age and only the permitted setting through an isolated Prometheus using the repository's tenant metric filters. At 08:05:54 REST, GraphQL and MCP agreed on each resource, including labels, bytes, zero initial exhaustion and the 10 percent limit. REST accepted two resources for size, rejected two for either exhaustion metric and refused a 29-second resolution. After 100000 inserts the app database grew from 7984819 to 15333043 bytes. The new reporting database had its own series.
+
+After 22 million transactions REST reported 1 percent at 08:08:15. A scrape timeout after VACUUM FREEZE interrupted the final API comparison. SQL and all four exporter ages were zero, and the restored Prometheus expression returned 0 at 08:10:37. Production's full REST transition is recorded above. Authentication timed out during teardown. The disposable identity was deleted via Kratos, the scoped database and workspace directly. No fixture pods, claims or clusters remained at 08:11:00. Earlier attempts selected a transient init pod and used an incomplete bearer. Both were cleaned up.
+
+The current contract agrees with the saved dashboard names, REST and MCP units and labels. The dev-7 comparison used the actual gauge sources for both resources. The December 12 drift run matched all 275 operations and 69 webhook values. It exited 1 for the later Postgres minorVersion response field on five non-metrics operations, tracked in w7/103. Platform metrics tests passed for local and production scrape rules.
