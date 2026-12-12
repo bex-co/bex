@@ -1,6 +1,6 @@
 # w6 · m1003 — A Pro workspace's service metrics stream to its OpenTelemetry provider, as Render's Metrics Stream does
 
-**Worker:** worker6 **Goal:** a Pro or higher workspace's Admin sets a metrics stream with a provider, URL and token through `/metrics-stream/{ownerId}`. bex then pushes its services' CPU, memory, network, HTTP and disk metrics under Render's names and attributes over OTLP, and in Datadog's own format to Datadog, as [render.com/docs/metrics-streams](https://render.com/docs/metrics-streams) and its [reference](https://render.com/docs/metrics-streams-reference) describe. **Status:** blocked (t001–t003, t005–t007 done; t004 waits for the production pin carrying `83f7edd59c`, t008 closes after it)
+**Worker:** worker6 **Goal:** a Pro or higher workspace's Admin sets a metrics stream with a provider, URL and token through `/metrics-stream/{ownerId}`. bex then pushes its services' CPU, memory, network, HTTP and disk metrics under Render's names and attributes over OTLP, and in Datadog's own format to Datadog, as [render.com/docs/metrics-streams](https://render.com/docs/metrics-streams) and its [reference](https://render.com/docs/metrics-streams-reference) describe. **Status:** blocked (t001–t003, t005–t007 done; t004 walked 2026-12-12 and found the network series missing, fixed in `02a529c47e`; it waits for the production pin carrying it, t008 closes after it)
 
 ## Tasks (in order)
 
