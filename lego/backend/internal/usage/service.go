@@ -281,10 +281,10 @@ var workspaceResourceNames = map[string]string{
 	store.ResourceKindCustomDomains: customDomainsResourceName,
 }
 
-// monthToDateAt is the implementation used by adapters. now controls both the
-// calendar month (monthStart is derived from it) and the inclusive upper bound
-// of the query. Adapters pass s.Now().UTC() for the live query or the start of
-// the next month for a full historical-month query. ownerID names the
+// monthToDateAt is the implementation used by adapters. period is the raw
+// "YYYY-MM" query param ("" means the current month); now is the clock the
+// live query reads at. Adapters pass s.Now().UTC() for the live query or the
+// start of the next month for a full historical-month query. ownerID names the
 // workspace to query (Render's `ownerId`, w6/m18): empty means the caller's
 // default workspace, honored via core.WithWorkspace/Base.Tenant the same way
 // every other read-side verb resolves an explicit target — a workspace the
@@ -294,11 +294,19 @@ var workspaceResourceNames = map[string]string{
 // is Admin, Developer and Billing, and its Contributor and Viewer "can't view
 // sensitive fields (billing info, …)", so usage, the estimate and the Stripe
 // projection all gate on can_view_billing.
-func (s *Service) monthToDateAt(ctx context.Context, ownerID string, now time.Time) (Summary, error) {
+//
+// Authorization runs before period validation: an unauthorized caller gets
+// 403/FORBIDDEN even for a malformed period, while an authorized caller with
+// a malformed period still gets the named 400.
+func (s *Service) monthToDateAt(ctx context.Context, ownerID, period string, now time.Time) (Summary, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	// Named, not derived: the REST, GraphQL and MCP adapters each reach this
 	// through a closure, whose name would be the verb recorded.
 	if err := s.AuthorizeAs(ctx, AuditVerbMonthToDate, core.RelCanViewBilling); err != nil {
+		return Summary{}, err
+	}
+	now, err := ResolvePeriodEnd(period, now)
+	if err != nil {
 		return Summary{}, err
 	}
 	if s.Store == nil {
@@ -592,7 +600,7 @@ func nameResourceEstimates(est *pricing.EstimatedCost, svcs []ServiceUsage) {
 // MonthToDate returns ownerID's month-to-date usage summary for the current
 // calendar month ("" => the caller's default workspace).
 func (s *Service) MonthToDate(ctx context.Context, ownerID string) (Summary, error) {
-	return s.monthToDateAt(ctx, ownerID, s.Now().UTC())
+	return s.monthToDateAt(ctx, ownerID, "", s.Now().UTC())
 }
 
 // summarise groups flat summary rows by resource identity. ResourceKind is

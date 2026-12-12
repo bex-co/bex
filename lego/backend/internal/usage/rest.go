@@ -104,12 +104,9 @@ type usageCoverage struct {
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/usage", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		asOf, err := ResolvePeriodEnd(q.Get("period"), s.Now().UTC())
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		summary, err := s.monthToDateAt(r.Context(), q.Get("ownerId"), asOf)
+		// monthToDateAt authorizes before judging the period, so an
+		// unauthorized caller gets 403, not a 400 for a malformed period.
+		summary, err := s.monthToDateAt(r.Context(), q.Get("ownerId"), q.Get("period"), s.Now().UTC())
 		if err != nil {
 			core.WriteErr(w, err)
 			return

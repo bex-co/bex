@@ -344,11 +344,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				asOf, err := ResolvePeriodEnd(gqlutil.Str(p.Args, "period"), s.Now().UTC())
-				if err != nil {
-					return nil, err
-				}
-				return s.monthToDateAt(p.Context, gqlutil.Str(p.Args, "ownerId"), asOf)
+				// monthToDateAt authorizes before judging the period, so an
+				// unauthorized caller gets FORBIDDEN, not a period error.
+				return s.monthToDateAt(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "period"), s.Now().UTC())
 			},
 		},
 	}
