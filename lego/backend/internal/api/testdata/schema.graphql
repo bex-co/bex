@@ -1365,6 +1365,7 @@ type CustomDomainCreateEligibility {
 
 enum CustomDomainCreateEligibilityReason {
   BILLING_BLOCKED
+  INSUFFICIENT_PERMISSION
   PAYMENT_METHOD_REQUIRED
 }
 

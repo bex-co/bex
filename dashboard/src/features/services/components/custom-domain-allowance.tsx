@@ -7,6 +7,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/common/components/ui/popover";
+import { Badge } from "@/common/components/ui/badge";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import {
   useTranslations,
@@ -15,6 +16,7 @@ import {
 import { SLOT } from "@/common/lib/translation-slot";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import { UpgradePlanLink } from "@/features/workspaces/components/upgrade-plan-link";
 import { CustomDomainCreateEligibilityReason } from "@/graphql/definitions";
 import {
   useCustomDomainCountsByService,
@@ -148,7 +150,30 @@ function DomainLimitHelp({
       {plan === "hobby" || plan === "pro" ? (
         <p>{t("services.domainLimitUpgrade")}</p>
       ) : null}
+      <PaywallButtons>
+        <Button asChild size="sm">
+          <UpgradePlanLink plan={plan === "hobby" ? "pro" : "scale"}>
+            {t("workspaces.paywallUpgrade")}
+          </UpgradePlanLink>
+        </Button>
+      </PaywallButtons>
     </DomainLimitPopover>
+  );
+}
+
+/** Render's paywall footer: the step the popover offers, then Learn more,
+ *  its docs button. */
+function PaywallButtons({ children }: { children?: ReactNode }) {
+  const { t } = useTranslations();
+  return (
+    <div className="flex gap-2">
+      {children}
+      <Button asChild variant="outline" size="sm">
+        <a href={CUSTOM_DOMAINS_DOCS_URL} target="_blank" rel="noreferrer">
+          {t("workspaces.paywallLearnMore")}
+        </a>
+      </Button>
+    </div>
   );
 }
 
@@ -322,15 +347,20 @@ function AddDomainPaywall({
       trigger={
         <Button variant="outline" size="sm">
           <Plus /> {t("services.domainAdd")}
+          <Badge variant="secondary" className="ml-1">
+            {limit.limit}/{limit.limit}
+          </Badge>
         </Button>
       }
     >
       <p>{t(canManageBilling ? copy.admin : copy.member)}</p>
-      {canManageBilling ? (
-        <Button asChild size="sm">
-          <Link to="/billing">{t(copy.cta)}</Link>
-        </Button>
-      ) : null}
+      <PaywallButtons>
+        {canManageBilling ? (
+          <Button asChild size="sm">
+            <Link to="/billing">{t(copy.cta)}</Link>
+          </Button>
+        ) : null}
+      </PaywallButtons>
     </DomainLimitPopover>
   );
 }

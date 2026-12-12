@@ -2375,6 +2375,13 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
       ),
     ).toBeInTheDocument();
     expect(mockUseCustomDomainCounts).toHaveBeenCalledWith("tea-a");
+    // Render's paywall footer: Upgrade to the next plan, then Learn more.
+    expect(
+      within(popover).getByRole("link", { name: "Upgrade" }),
+    ).toHaveAttribute("href", expect.stringContaining("/billing/update-plan"));
+    expect(
+      within(popover).getByRole("link", { name: "Learn more" }),
+    ).toHaveAttribute("href", CUSTOM_DOMAINS_DOCS_URL);
   });
 
   it("leaves the upgrade line out on Scale", async () => {
@@ -2421,7 +2428,9 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
     const user = userEvent.setup();
     renderInWorkspace();
-    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    await user.click(
+      screen.getByRole("button", { name: /^Add Custom Domain/ }),
+    );
     const popover = await screen.findByRole("dialog", { name: "Acme" });
     expect(
       within(popover).getByText(
@@ -2433,6 +2442,14 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     ).toHaveAttribute("href", "/billing");
     expect(screen.queryByLabelText("Domain name")).not.toBeInTheDocument();
     expect(mockAddDomain).not.toHaveBeenCalled();
+    // Render's paywall footer: the step, then Learn more; its limit badge
+    // sits beside the button's label.
+    expect(
+      within(popover).getByRole("link", { name: "Learn more" }),
+    ).toHaveAttribute("href", CUSTOM_DOMAINS_DOCS_URL);
+    expect(
+      screen.getByRole("button", { name: /^Add Custom Domain/ }),
+    ).toHaveTextContent("2/2");
   });
 
   it("asks a member without billing access to ask an admin, with no billing button", async () => {
@@ -2446,7 +2463,9 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
     const user = userEvent.setup();
     renderInWorkspace();
-    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    await user.click(
+      screen.getByRole("button", { name: /^Add Custom Domain/ }),
+    );
     const popover = await screen.findByRole("dialog", { name: "Acme" });
     expect(
       within(popover).getByText(
@@ -2456,6 +2475,9 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     expect(
       within(popover).queryByRole("link", { name: "View Billing" }),
     ).toBeNull();
+    expect(
+      within(popover).getByRole("link", { name: "Learn more" }),
+    ).toBeInTheDocument();
   });
 
   it("replaces the Add button with the refusal and the Billing link below the limit", () => {
@@ -2473,4 +2495,51 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
       within(refusal).getByRole("link", { name: "Open Billing" }),
     ).toHaveAttribute("href", "/billing");
   });
+  it.each(SUPPORTED_LANGUAGES.filter((lng) => lng !== "en"))(
+    "words both paywall popovers' Upgrade and Learn more buttons in %s",
+    async (lng) => {
+      await act(() => switchLanguage(lng));
+      try {
+        const upgrade = i18n.t("workspaces.paywallUpgrade");
+        const learnMore = i18n.t("workspaces.paywallLearnMore");
+        expect(upgrade).not.toBe(
+          i18n.t("workspaces.paywallUpgrade", { lng: "en" }),
+        );
+        expect(learnMore).not.toBe(
+          i18n.t("workspaces.paywallLearnMore", { lng: "en" }),
+        );
+        owner({
+          refusal: CustomDomainCreateEligibilityReason.BillingBlocked,
+          limitReached: priced,
+        });
+        mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+        const user = userEvent.setup();
+        renderInWorkspace();
+        await user.click(
+          screen.getByRole("button", {
+            name: i18n.t("services.domainLimitHelp"),
+          }),
+        );
+        const help = await screen.findByRole("dialog", { name: "Acme" });
+        expect(
+          within(help).getByRole("link", { name: upgrade }),
+        ).toBeInTheDocument();
+        expect(
+          within(help).getByRole("link", { name: learnMore }),
+        ).toHaveAttribute("href", CUSTOM_DOMAINS_DOCS_URL);
+        await user.keyboard("{Escape}");
+        await user.click(
+          screen.getByRole("button", {
+            name: new RegExp(`^${i18n.t("services.domainAdd")}`),
+          }),
+        );
+        const refused = await screen.findByRole("dialog", { name: "Acme" });
+        expect(
+          within(refused).getByRole("link", { name: learnMore }),
+        ).toHaveAttribute("href", CUSTOM_DOMAINS_DOCS_URL);
+      } finally {
+        await act(() => switchLanguage("en"));
+      }
+    },
+  );
 });

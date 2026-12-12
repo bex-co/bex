@@ -283,3 +283,46 @@ func TestCustomDomainCountsByService(t *testing.T) {
 		t.Fatalf("a workspace without domains = %v, want []", empty)
 	}
 }
+
+// A caller who may not add a custom domain is told INSUFFICIENT_PERMISSION, as
+// a refusal and before the billing gates, exactly where the add answers 403:
+// a Viewer, and a key without services.manage.
+func TestCustomDomainCreateEligibilityRefusesACallerWhoMayNotAdd(t *testing.T) {
+	const doc = `{ owner(ownerId: "tea-a") { customDomainCreateEligibility { allowed reason message } } }`
+	for _, tc := range []struct {
+		name  string
+		allow map[string]bool
+		want  string
+	}{
+		{"viewer", map[string]bool{core.RelCanView: true}, CustomDomainInsufficientPermission},
+		{"developer", map[string]bool{core.RelCanView: true, core.RelCanCreate: true}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Unpaid and enforced: permission still answers first.
+			svc, _ := paymentGatedDomainService(t, store.PlanHobby, 2, true, &rejectingPaymentGate{})
+			svc.Billing = &enforcingBillingGate{enforced: "tea-a"}
+			svc.Base.Authz = &relationChecker{allow: tc.allow}
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u-1", Method: "session"})
+			res := graphql.Do(graphql.Params{Schema: domainEligibilitySchema(t, svc), Context: ctx, RequestString: doc})
+			if len(res.Errors) > 0 {
+				t.Fatal(res.Errors)
+			}
+			got := res.Data.(map[string]any)["owner"].(map[string]any)["customDomainCreateEligibility"].(map[string]any)
+			if tc.want == "" {
+				if got["reason"] != CustomDomainBillingBlocked {
+					t.Fatalf("a developer reads %v, want the billing gate", got)
+				}
+				return
+			}
+			if got["allowed"] != false || got["reason"] != tc.want ||
+				got["message"] != "You don't have permission to add custom domains to this workspace." {
+				t.Fatalf("eligibility = %v, want %s", got, tc.want)
+			}
+			add := graphql.Do(graphql.Params{Schema: domainEligibilitySchema(t, svc), Context: ctx,
+				RequestString: `mutation { addCustomDomain(id: "web", name: "next.example.com") { name } }`})
+			if len(add.Errors) == 0 {
+				t.Fatal("the add succeeded for a caller the eligibility refused")
+			}
+		})
+	}
+}

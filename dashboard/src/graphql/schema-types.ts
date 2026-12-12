@@ -1688,6 +1688,7 @@ export type CustomDomainCreateEligibility = {
 
 export enum CustomDomainCreateEligibilityReason {
   BillingBlocked = 'BILLING_BLOCKED',
+  InsufficientPermission = 'INSUFFICIENT_PERMISSION',
   PaymentMethodRequired = 'PAYMENT_METHOD_REQUIRED'
 }
 

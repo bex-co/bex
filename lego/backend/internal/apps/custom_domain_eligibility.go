@@ -40,13 +40,17 @@ import (
 // requireNewDomainsPayment), so the answer and the add never disagree.
 
 // The reasons customDomainCreateEligibility gives, with Render's names. Render
-// also has INSUFFICIENT_PERMISSION and LIMIT_REACHED, which bex never answers:
-// no plan caps custom domains, and the dashboard reads the caller's
-// permission from viewerCapabilities.
+// also has LIMIT_REACHED, which bex never answers: no plan caps custom
+// domains.
 const (
-	CustomDomainBillingBlocked        = "BILLING_BLOCKED"
-	CustomDomainPaymentMethodRequired = "PAYMENT_METHOD_REQUIRED"
+	CustomDomainInsufficientPermission = "INSUFFICIENT_PERMISSION"
+	CustomDomainBillingBlocked         = "BILLING_BLOCKED"
+	CustomDomainPaymentMethodRequired  = "PAYMENT_METHOD_REQUIRED"
 )
+
+// customDomainInsufficientPermissionMessage is Render's copy for the refusal
+// (its dashboard bundle).
+const customDomainInsufficientPermissionMessage = "You don't have permission to add custom domains to this workspace."
 
 // CustomDomainCreateEligibility is whether one more custom domain may be added
 // now. Reason and Message are empty when Allowed; Message is the refusal the
@@ -103,11 +107,21 @@ func (s *Service) Owner(ctx context.Context, ownerID string) (Owner, error) {
 }
 
 // customDomainCreateEligibility asks the gates an add runs, in the add's
-// order, without writing: billing enforcement first, then the payment method
+// order, without writing: the caller's permission to add (the add's
+// can_create, narrowed by a key's services.manage), billing enforcement, then the payment method
 // an add past the plan's included domains needs while the meter is live.
 func (s *Service) customDomainCreateEligibility(ctx context.Context, workspace string) (CustomDomainCreateEligibility, error) {
 	refusal := func(reason string, err error) CustomDomainCreateEligibility {
 		return CustomDomainCreateEligibility{Reason: reason, Message: err.Error()}
+	}
+	// A probe, not a verb gate: a caller who may not add is told so as a
+	// refusal and no denial is audited; an unanswerable check is an error.
+	switch d := s.KeyGrantIntersector(ctx)(s.CanDecisionOn(ctx, core.RelCanCreate, core.WorkspaceObject(workspace)), core.KeyServicesManage); d.Outcome {
+	case core.DecisionAllowed:
+	case core.DecisionDenied:
+		return refusal(CustomDomainInsufficientPermission, errors.New(customDomainInsufficientPermissionMessage)), nil
+	default:
+		return CustomDomainCreateEligibility{}, core.ErrAuthzUnavailable
 	}
 	if err := s.RequireBillingMutation(ctx, workspace); err != nil {
 		if errors.Is(err, core.ErrBillingEnforced) {
@@ -203,8 +217,9 @@ var customDomainServiceCountGQLType = graphql.NewObject(graphql.ObjectConfig{
 var customDomainCreateEligibilityReasonGQLType = graphql.NewEnum(graphql.EnumConfig{
 	Name: "CustomDomainCreateEligibilityReason",
 	Values: graphql.EnumValueConfigMap{
-		CustomDomainBillingBlocked:        &graphql.EnumValueConfig{Value: CustomDomainBillingBlocked},
-		CustomDomainPaymentMethodRequired: &graphql.EnumValueConfig{Value: CustomDomainPaymentMethodRequired},
+		CustomDomainInsufficientPermission: &graphql.EnumValueConfig{Value: CustomDomainInsufficientPermission},
+		CustomDomainBillingBlocked:         &graphql.EnumValueConfig{Value: CustomDomainBillingBlocked},
+		CustomDomainPaymentMethodRequired:  &graphql.EnumValueConfig{Value: CustomDomainPaymentMethodRequired},
 	},
 })
 
