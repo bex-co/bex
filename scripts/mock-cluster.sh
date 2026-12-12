@@ -1685,6 +1685,14 @@ apply_cluster_yaml() {
   return 1
 }
 
+# Cluster Available also covers template reconciliation. A missing template
+# can hold it false indefinitely on a recovered cluster. Keep the Machine
+# count, node readiness and workload checks below in either case.
+wait_for_provisioning() {
+  mgmt_kubectl wait --for=condition=Ready machines -l cluster.x-k8s.io/cluster-name=bex --timeout=0s >/dev/null 2>&1 ||
+    mgmt_kubectl wait --for=condition=Available cluster/bex --timeout=600s || true
+}
+
 if [ -n "${BEX_MOCK_CLUSTER_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
 
 # Every path that creates or scales node containers first checks that the
@@ -1765,7 +1773,7 @@ if ! apply_cluster_yaml; then
 fi
 
 echo "waiting for the app cluster to provision..."
-mgmt_kubectl wait --for=condition=Available cluster/bex --timeout=600s || true
+wait_for_provisioning
 for _ in $(seq 1 60); do
   [ "$(mgmt_kubectl get machines --no-headers 2>/dev/null | grep -c Running)" -ge 2 ] && break; sleep 8
 done

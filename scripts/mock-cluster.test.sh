@@ -714,6 +714,14 @@ check "a not-yet-serving webhook is retried until the apply lands" "$?:$(wc -l <
 mgmt_kubectl() { echo x >>"$calls"; echo 'error: field is immutable'; return 1; }
 set +e; apply_cluster_yaml >/dev/null; rc=$?; set -e
 check "any other failure is returned at once" "$rc:$(wc -l <"$calls" | tr -d ' ')" "1:1"
+mgmt_kubectl() {
+  case "$*" in
+  *"condition=Ready machines"*) [ "$machines_ready" = yes ] ;;
+  *"condition=Available cluster/bex"*) echo waited ;;
+  esac
+}
+check "Ready Machines avoid waiting on unrelated topology drift" "$(machines_ready=yes wait_for_provisioning)" ""
+check "new clusters still wait for provisioning" "$(machines_ready=no wait_for_provisioning)" "waited"
 unset -f mgmt_kubectl sleep
 
 # Fresh definitions for the sections below (earlier checks replaced some).

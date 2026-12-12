@@ -15,7 +15,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
-- [ ] **m1026** — [The shared mock cluster comes back by itself after a Docker restart that moves its containers' addresses](m1026/README.md) (8 tasks, ~4h45m) ← `/pm-brainstorm` "one aspect of render parity for w7", 2026-12-11: the cluster is down (the load balancer on `.4` while every kubeconfig names `.3`); w7/m905–m908 and w7/m1028 wait on it; t005 re-gates the items parked on this host's inotify limits, which now read 1048576.
+- [x] **m1026** — [The shared mock cluster comes back by itself after a Docker restart that moves its containers' addresses](done/m1026/README.md) (8 tasks, ~4h45m) — Recovered without reprovision, all three Machines Ready and dev-7 green.
 - [ ] **m1027** — [A slow request that wakes a free web service is held through the spin-up and served, as on Render](m1027/README.md) (8 tasks, ~5h15m) ← promoted from [w8-routine/330](../w8-routine/done/330.md), 2026-12-11: production read access now works from this checkout.
 - [ ] **m1028** — [An awake web service with no ready instance answers Render's 502 tagged no-deploy on its direct route too](m1028/README.md) (8 tasks, ~4h30m; t001 after m1026 t004) ← promoted from [w8-routine/282](../w8-routine/done/282.md), 2026-12-11.
 - [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](blocked/m905/README.md) **BLOCKED (dev-7 worker networking and authentication)**. The production size and exhaustion walk passed on `f1bb378f3af3`. t001, t003, t004, t007 and t008 are done.
