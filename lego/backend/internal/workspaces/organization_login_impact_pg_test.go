@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // organization_login_impact_pg_test.go covers the org read behind the org
@@ -68,8 +69,8 @@ func TestOrganizationLoginRequirementImpact_ListsEveryOrgPersonOnceWithTheirWork
 	// names its workspace.
 	want := LoginRequirementImpact{
 		Members: []LoginImpactMember{
-			{UserID: userIDs[f.member], Email: "member@acme.test", LosesAccess: true, APIKeys: []LoginImpactAPIKey{}, SSHKeys: []LoginImpactSSHKey{}},
-			{UserID: userIDs[f.guest], Email: "guest@acme.test", Name: "Guest", LosesAccess: true,
+			{UserID: ids.UserPublicID(userIDs[f.member]), Email: "member@acme.test", LosesAccess: true, APIKeys: []LoginImpactAPIKey{}, SSHKeys: []LoginImpactSSHKey{}},
+			{UserID: ids.UserPublicID(userIDs[f.guest]), Email: "guest@acme.test", Name: "Guest", LosesAccess: true,
 				APIKeys: []LoginImpactAPIKey{{ID: "key-guest", Name: "guest key", WorkspaceName: secondary.Label()}}, SSHKeys: []LoginImpactSSHKey{}},
 		},
 		UnattributedAPIKeys: []LoginImpactAPIKey{},
