@@ -3,6 +3,7 @@ import { useParams, useRouterState } from "@tanstack/react-router";
 import { DeploysListSkeleton } from "@/common/components/route-skeletons";
 import { AutoDeployOffBanner } from "@/features/deploys/components/auto-deploy-off-banner";
 import {
+  autoDeployDisabledBanner,
   autoDeployOff,
   deploysManualOnly,
 } from "@/features/deploys/lib/auto-deploy-off";
@@ -44,7 +45,7 @@ export function DeployHistorySkeleton() {
       manualBuild={cron && Boolean(service?.repo)}
       manualDeploy={cron && Boolean(service?.buildSourceId)}
       banner={
-        autoDeployOff(service) ? (
+        autoDeployOff(service) && !autoDeployDisabledBanner(service) ? (
           <AutoDeployOffBanner
             serviceId={serviceId}
             branch={service?.branch ?? null}

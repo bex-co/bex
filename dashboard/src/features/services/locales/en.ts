@@ -3187,6 +3187,22 @@ const enServices: Record<string, TranslationEntry> = {
       "Visitors see a maintenance page instead of this service. Pods are still running — disable maintenance mode in Settings to resume normal serving.",
     description: "Service-detail header banner body while in maintenance",
   },
+  "services.autoDeployDisabledTitle": {
+    message: "Auto-Deploy has been disabled to prevent accidental deploys.",
+    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+  },
+  "services.autoDeployDisabledRollback": {
+    message: "This service was rolled back to a previous deploy.",
+    description: "Banner body after a dashboard rollback",
+  },
+  "services.autoDeployDisabledManualDeploy": {
+    message: "This service was deployed with a specific commit.",
+    description: "Banner body after a dashboard deploy of a specific commit",
+  },
+  "services.autoDeployDisabledSettings": {
+    message: "Auto-Deploy Settings",
+    description: "Banner button to the Deploy section of Settings",
+  },
   "services.deployTitle": {
     message: "Deploy",
     description: "Cron job Settings tab: Deploy section title (Render parity)",

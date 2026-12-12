@@ -925,6 +925,33 @@ const (
 	AutoDeployReasonManualDeploy  = "manual_deploy"
 )
 
+// SetAutoDeployDisabledReason stamps why a rollback or a specific-commit deploy
+// turned auto-deploy off on a (w4/m992); "" drops the stamp, as every write that
+// sets auto-deploy by hand does.
+func SetAutoDeployDisabledReason(a *appv1alpha1.App, reason string) {
+	if reason == "" {
+		delete(a.Annotations, appv1alpha1.AnnotationAutoDeployDisabledReason)
+		return
+	}
+	if a.Annotations == nil {
+		a.Annotations = map[string]string{}
+	}
+	a.Annotations[appv1alpha1.AnnotationAutoDeployDisabledReason] = reason
+}
+
+// AutoDeployDisabledReason is Render's server.autoDeployDisabledReason:
+// rollback or manual_deploy while that switch-off stands, "" otherwise.
+func AutoDeployDisabledReason(a *appv1alpha1.App) string {
+	if a.Spec.AutoDeploy {
+		return ""
+	}
+	switch r := a.Annotations[appv1alpha1.AnnotationAutoDeployDisabledReason]; r {
+	case AutoDeployReasonRollback, AutoDeployReasonManualDeploy:
+		return r
+	}
+	return ""
+}
+
 // RenderAutoDeployTrigger is Render's autoDeployTrigger for spec.autoDeploy
 // and its checks gate: off, commit (a push redeploys) or checksPass (a push
 // redeploys once its GitHub checks pass, w1/m181).

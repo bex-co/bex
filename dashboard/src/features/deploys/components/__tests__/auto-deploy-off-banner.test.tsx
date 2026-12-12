@@ -24,6 +24,7 @@ const serverState: {
   autoDeploy: boolean | null;
   branch: string | null;
   pushDeliveryMethod?: string | null;
+  autoDeployDisabledReason?: string | null;
   type?: string;
   plan?: string | null;
   suspended?: boolean;
@@ -104,6 +105,7 @@ describe("auto-deploy-off banner", () => {
       autoDeploy: null,
       branch: null,
       pushDeliveryMethod: null,
+      autoDeployDisabledReason: null,
       type: "web_service",
       plan: "starter",
       suspended: false,
@@ -144,6 +146,18 @@ describe("auto-deploy-off banner", () => {
       banner.compareDocumentPosition(screen.getByTestId("deploy-list")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("leaves the explanation to the header when a rollback or specific-commit deploy turned it off (w4/m992)", async () => {
+    Object.assign(serverState, {
+      repo: "https://github.com/acme/web",
+      autoDeploy: false,
+      branch: "main",
+      autoDeployDisabledReason: "rollback",
+    });
+    renderAt("/services/web/deploys");
+    expect(await screen.findByTestId("deploy-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("auto-deploy-off-banner")).toBeNull();
   });
 
   it("keeps a static site's link in its own tree", async () => {

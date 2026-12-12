@@ -24,3 +24,20 @@ export function deploysManualOnly(
 ): boolean {
   return service?.pushDeliveryMethod === "unavailable";
 }
+
+/**
+ * The reason the service header explains auto-deploy being off, as Render's
+ * does: only a dashboard rollback or specific-commit deploy that turned it off
+ * (`autoDeployTrigger` off and one of those reasons); null when a person turned
+ * it off, when it is on, and when the field was not selected (w4/m992).
+ */
+export function autoDeployDisabledBanner(
+  service:
+    | Pick<ServiceView, "autoDeploy" | "autoDeployDisabledReason">
+    | null
+    | undefined,
+): "rollback" | "manual_deploy" | null {
+  if (service?.autoDeploy !== false) return null;
+  const reason = service.autoDeployDisabledReason;
+  return reason === "rollback" || reason === "manual_deploy" ? reason : null;
+}

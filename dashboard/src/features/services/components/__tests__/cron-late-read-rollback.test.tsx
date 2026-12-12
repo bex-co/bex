@@ -188,6 +188,7 @@ const link = new ApolloLink(
               buildFilter: null,
               autoDeploy: false,
               autoDeployTrigger: "off",
+              autoDeployDisabledReason: null,
               environmentId: null,
               projectId: null,
               linkedEnvGroupIds: [],

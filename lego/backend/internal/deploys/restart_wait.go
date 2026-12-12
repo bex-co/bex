@@ -112,6 +112,9 @@ func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.D
 			}
 			var err error
 			d, deferred, err = aw.DeferAwaitingBuildDeploy(store.WithAdoptedRelease(ctx, a), awaitingID, d.AppID, req)
+			if err == nil && deferred {
+				err = s.disableAutoDeployWhenWaiting(ctx, a, d, req)
+			}
 			return err
 		})
 		if err != nil || !deferred {
@@ -139,12 +142,41 @@ func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.D
 		// (w8/396).
 		var err error
 		d, deferred, err = deferrer.CreateDeferredDeploy(store.WithAdoptedRelease(ctx, a), d, req)
+		if err == nil && deferred {
+			err = s.disableAutoDeployWhenWaiting(ctx, a, d, req)
+		}
 		return err
 	})
 	if err != nil || !deferred {
 		return DeployView{}, false, err
 	}
 	return view(a, d), true, nil
+}
+
+// disableAutoDeployWhenWaiting turns auto-deploy off the moment a dashboard
+// rollback, a dashboard specific-commit deploy or a hook's ref is recorded as
+// waiting, under the trigger lock its caller holds, and records the event then
+// (w4/m992). A push before the waiting deploy opens would otherwise find
+// auto-deploy on and supersede it, shipping the very commit the rollback
+// meant to leave. The deploy opening later finds auto-deploy already off and
+// records nothing again; canceling it leaves auto-deploy off.
+func (s *Service) disableAutoDeployWhenWaiting(ctx context.Context, a *appv1alpha1.App, d store.Deploy, req store.DeferredRequest) error {
+	if !req.DisableAutoDeploy || !a.Spec.AutoDeploy {
+		return nil
+	}
+	reason := core.AutoDeployReasonManualDeploy
+	if d.Trigger == store.TriggerRollback {
+		reason = core.AutoDeployReasonRollback
+	}
+	fromTrigger := core.RenderAutoDeployTrigger(true, a.Spec.AutoDeployTrigger)
+	base := client.MergeFromWithOptions(a.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	a.Spec.AutoDeploy = false
+	core.SetAutoDeployDisabledReason(a, reason)
+	if err := s.Client.Patch(ctx, a, base); err != nil {
+		return err
+	}
+	s.RecordAutoDeployDisabled(ctx, a, fromTrigger, reason)
+	return nil
 }
 
 // alwaysWaits is deferDeploy's rule for a deploy that selects its own release

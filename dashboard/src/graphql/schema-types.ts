@@ -560,7 +560,7 @@ export type AgentSession = {
   canceledAt: Maybe<Scalars['String']['output']>;
   created: Maybe<Scalars['Boolean']['output']>;
   createdAt: Scalars['String']['output'];
-  /** Who started the session: a member's identity id, or an API key's client id. An automation's sessions carry the automation's creator and a child session its parent's creator. Absent on sessions from before it was recorded. */
+  /** Who started the session: the member's usr- id, which an API key's sessions carry as its creator's. Empty when no member is known. An automation's sessions carry the automation's creator and a child session its parent's creator. Absent on sessions from before it was recorded. */
   createdBy: Maybe<Scalars['String']['output']>;
   deliveryMode: Maybe<Scalars['String']['output']>;
   deliveryNote: Maybe<Scalars['String']['output']>;
@@ -7438,6 +7438,7 @@ export type ServerPort = {
 export type Service = {
   __typename: 'Service';
   autoDeploy: Maybe<Scalars['Boolean']['output']>;
+  autoDeployDisabledReason: Maybe<Scalars['String']['output']>;
   autoDeployTrigger: Maybe<Scalars['String']['output']>;
   autoscaling: Maybe<Autoscaling>;
   billingSuspension: Maybe<Scalars['String']['output']>;

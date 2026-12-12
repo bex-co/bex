@@ -201,8 +201,9 @@ func TestDeployHookRefQueuedBehindADeployTurnsAutoDeployOff(t *testing.T) {
 }
 
 // Behind a selected release in flight the hook's deploy waits without
-// changing the App (w4/661), and turns auto-deploy off when it opens.
-func TestDeferredDeployHookRefTurnsAutoDeployOffWhenItOpens(t *testing.T) {
+// changing the release (w4/661), and turns auto-deploy off when it is recorded,
+// not when it opens (w4/m992).
+func TestDeferredDeployHookRefTurnsAutoDeployOffWhenItIsRecorded(t *testing.T) {
 	ds := newDeferringStore()
 	ctx := context.Background()
 	flight, _ := ds.CreateDeploy(ctx, "srv-1", store.TriggerRollback, "web:v1", 2, store.CommitInfo{}, "")
@@ -218,12 +219,12 @@ func TestDeferredDeployHookRefTurnsAutoDeployOffWhenItOpens(t *testing.T) {
 	if w := callDeployHook(t, svc, "&ref=deadbeef"); w.Code != http.StatusAccepted {
 		t.Fatalf("hook behind a selected release: code=%d body=%s, want 202", w.Code, w.Body.String())
 	}
-	if !getApp(t, svc.Client, "web").Spec.AutoDeploy {
-		t.Fatal("a waiting hook deploy changed the App before it opened")
+	waiting := getApp(t, svc.Client, "web")
+	if waiting.Spec.AutoDeploy || waiting.Spec.BuildCommit != "" || core.AutoDeployDisabledReason(waiting) != core.AutoDeployReasonManualDeploy {
+		t.Fatalf("a waiting hook deploy with ref: autoDeploy %v buildCommit %q reason %q, want off at once, no commit yet, manual_deploy",
+			waiting.Spec.AutoDeploy, waiting.Spec.BuildCommit, core.AutoDeployDisabledReason(waiting))
 	}
-	if evs := autoDeployEvents(sink); len(evs) != 0 {
-		t.Fatalf("auto-deploy events before the deploy opened = %+v", evs)
-	}
+	assertManualDeployDisable(t, sink, core.AutoDeployTriggerCommit)
 
 	settle(t, ds, svc, "dep-flight")
 	if got := getApp(t, svc.Client, "web"); got.Spec.AutoDeploy || got.Spec.BuildCommit != "deadbeef" {

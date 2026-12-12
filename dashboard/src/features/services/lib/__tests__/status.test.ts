@@ -91,6 +91,7 @@ function svc(overrides: Partial<ServiceView> = {}): ServiceView {
     buildFilter: null,
     autoDeploy: null,
     autoDeployTrigger: null,
+    autoDeployDisabledReason: null,
     notifyOnFail: null,
     notificationsToSend: null,
     renderSubdomainPolicy: null,
@@ -161,6 +162,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     registryCredentialId: null,
     autoDeploy: null,
     autoDeployTrigger: null,
+    autoDeployDisabledReason: null,
     environmentId: null,
     projectId: null,
     linkedEnvGroupIds: null,
@@ -368,6 +370,7 @@ describe("toServiceView", () => {
       buildFilter: null,
       autoDeploy: null,
       autoDeployTrigger: null,
+      autoDeployDisabledReason: null,
       linkedEnvGroupIds: null,
       // The list node doesn't select push deliverability, so the mapper reports
       // null rather than guessing a delivery mechanism (w6/m99).

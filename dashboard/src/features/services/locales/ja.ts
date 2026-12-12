@@ -3183,6 +3183,22 @@ const jaServices: Record<string, TranslationEntry> = {
       "訪問者には、このサービスの代わりにメンテナンスページが表示されます。Pod は稼働し続けています。通常の配信に戻すには、設定でメンテナンスモードを無効にしてください。",
     description: "Service-detail header banner body while in maintenance",
   },
+  "services.autoDeployDisabledTitle": {
+    message: "意図しないデプロイを防ぐため、Auto-Deploy は無効になっています。",
+    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+  },
+  "services.autoDeployDisabledRollback": {
+    message: "このサービスは以前のデプロイにロールバックされました。",
+    description: "Banner body after a dashboard rollback",
+  },
+  "services.autoDeployDisabledManualDeploy": {
+    message: "このサービスは特定のコミットでデプロイされました。",
+    description: "Banner body after a dashboard deploy of a specific commit",
+  },
+  "services.autoDeployDisabledSettings": {
+    message: "Auto-Deploy の設定",
+    description: "Banner button to the Deploy section of Settings",
+  },
   "services.deployTitle": {
     message: "デプロイ",
     description: "Cron job Settings tab: Deploy section title (Render parity)",

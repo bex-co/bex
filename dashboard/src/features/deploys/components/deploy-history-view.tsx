@@ -1,6 +1,7 @@
 import { AutoDeployOffBanner } from "@/features/deploys/components/auto-deploy-off-banner";
 import { DeploysListPage } from "@/features/deploys/components/deploys-list-page";
 import {
+  autoDeployDisabledBanner,
   autoDeployOff,
   deploysManualOnly,
 } from "@/features/deploys/lib/auto-deploy-off";
@@ -47,7 +48,9 @@ export function DeployHistoryView({
   );
   // Render's spin-down notice opens a Free web service's history (w4/m727).
   const spinDown = showsFreeSpinDownNotice(service);
-  const bannered = autoDeployOff(service);
+  // The header already says why when a rollback or specific-commit deploy
+  // turned auto-deploy off: one explanation, not a second (w4/m992).
+  const bannered = autoDeployOff(service) && !autoDeployDisabledBanner(service);
   return (
     <ActivityGate>
       {spinDown || bannered ? (

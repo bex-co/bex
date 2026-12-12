@@ -3104,6 +3104,22 @@ const zhServices: Record<string, TranslationEntry> = {
       "访问者将看到维护页面而不是此服务。Pod 仍在运行——在设置中禁用维护模式以恢复正常服务。",
     description: "Service-detail header banner body while in maintenance",
   },
+  "services.autoDeployDisabledTitle": {
+    message: "为防止意外部署，Auto-Deploy 已被禁用。",
+    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+  },
+  "services.autoDeployDisabledRollback": {
+    message: "此服务已回滚到之前的部署。",
+    description: "Banner body after a dashboard rollback",
+  },
+  "services.autoDeployDisabledManualDeploy": {
+    message: "此服务已使用特定提交部署。",
+    description: "Banner body after a dashboard deploy of a specific commit",
+  },
+  "services.autoDeployDisabledSettings": {
+    message: "Auto-Deploy 设置",
+    description: "Banner button to the Deploy section of Settings",
+  },
   "services.deployTitle": {
     message: "部署",
     description: "Cron job Settings tab: Deploy section title (Render parity)",

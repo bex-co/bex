@@ -1150,6 +1150,7 @@ func (h *GitWebhook) recordBranchDeletedFact(ctx context.Context, app *appv1alph
 func (h *GitWebhook) disableAutoDeploy(ctx context.Context, app *appv1alpha1.App) error {
 	patch := client.MergeFrom(app.DeepCopy())
 	app.Spec.AutoDeploy = false
+	core.SetAutoDeployDisabledReason(app, "")
 	clearCheckedPending(app)
 	return h.Svc.Client.Patch(ctx, app, patch)
 }

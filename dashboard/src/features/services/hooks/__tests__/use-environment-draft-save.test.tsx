@@ -63,6 +63,7 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     registryCredentialId: null,
     autoDeploy: null,
     autoDeployTrigger: null,
+    autoDeployDisabledReason: null,
     environmentId: null,
     projectId: null,
     linkedEnvGroupIds: null,

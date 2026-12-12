@@ -3668,6 +3668,7 @@ type ServerPort {
 
 type Service {
   autoDeploy: Boolean
+  autoDeployDisabledReason: String
   autoDeployTrigger: String
   autoscaling: Autoscaling
   billingSuspension: String

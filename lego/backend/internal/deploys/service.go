@@ -1329,6 +1329,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		if p.DisableAutoDeploy && a.Spec.AutoDeploy {
 			disabledTrigger = core.RenderAutoDeployTrigger(true, a.Spec.AutoDeployTrigger)
 			a.Spec.AutoDeploy = false
+			core.SetAutoDeployDisabledReason(a, core.AutoDeployReasonManualDeploy)
 		}
 		// Env-group links an Auto-Deploy-off service was waiting on ship here,
 		// and its group refs adopt creation order (w4/m355); staged save-only

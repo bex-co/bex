@@ -2945,4 +2945,41 @@ describe("cron facts line", () => {
     const command = within(line as HTMLElement).getByText(/console\.log/);
     expect(command).toHaveClass("basis-0", "grow", "max-w-max", "truncate");
   });
+
+  // w4/m992: Render's banner says why a rollback or specific-commit deploy
+  // turned auto-deploy off, with the button to Settings' Deploy section.
+  it.each([
+    ["rollback", "This service was rolled back to a previous deploy."],
+    ["manual_deploy", "This service was deployed with a specific commit."],
+  ])("explains auto-deploy off after %s", async (reason, body) => {
+    renderHeader(svc({ autoDeploy: false, autoDeployDisabledReason: reason }));
+
+    expect(
+      await screen.findByText(
+        "Auto-Deploy has been disabled to prevent accidental deploys.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(body)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Auto-Deploy Settings" }),
+    ).toHaveAttribute("href", "/services/app/settings#deploy");
+  });
+
+  it("shows no auto-deploy banner when it is on, was turned off by a person or the maintenance banner takes its place", async () => {
+    renderHeader(
+      svc({ autoDeploy: true, autoDeployDisabledReason: "rollback" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "app" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("auto-deploy-disabled-banner")).toBeNull();
+  });
+
+  it("shows no auto-deploy banner without a reason, or beside the maintenance banner", async () => {
+    renderHeader(svc({ autoDeploy: false, autoDeployDisabledReason: null }));
+    expect(
+      await screen.findByRole("heading", { name: "app" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("auto-deploy-disabled-banner")).toBeNull();
+  });
 });

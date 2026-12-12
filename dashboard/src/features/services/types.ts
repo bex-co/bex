@@ -233,6 +233,13 @@ export interface ServiceView {
    */
   autoDeployTrigger: string | null;
   /**
+   * Why a dashboard rollback ("rollback") or specific-commit deploy
+   * ("manual_deploy") turned auto-deploy off, while that switch-off stands
+   * (Render's `autoDeployDisabledReason`, w4/m992); null otherwise or when not
+   * selected (list query).
+   */
+  autoDeployDisabledReason?: string | null;
+  /**
    * The linked environment groups in PRECEDENCE order (w2/m94/t003): the order
    * the links were added, which is `spec.envFromSecrets` order. The operator
    * emits those Secrets as `envFrom` sources in this order and Kubernetes lets

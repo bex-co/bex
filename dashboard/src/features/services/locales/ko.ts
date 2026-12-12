@@ -3168,6 +3168,22 @@ const koServices: Record<string, TranslationEntry> = {
       "방문자에게 이 서비스 대신 유지 관리 페이지가 표시됩니다. 파드는 계속 실행 중이며, 정상 서비스를 재개하려면 설정에서 유지 관리 모드를 해제하세요.",
     description: "Service-detail header banner body while in maintenance",
   },
+  "services.autoDeployDisabledTitle": {
+    message: "의도치 않은 배포를 막기 위해 Auto-Deploy가 비활성화되었습니다.",
+    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+  },
+  "services.autoDeployDisabledRollback": {
+    message: "이 서비스는 이전 배포로 롤백되었습니다.",
+    description: "Banner body after a dashboard rollback",
+  },
+  "services.autoDeployDisabledManualDeploy": {
+    message: "이 서비스는 특정 커밋으로 배포되었습니다.",
+    description: "Banner body after a dashboard deploy of a specific commit",
+  },
+  "services.autoDeployDisabledSettings": {
+    message: "Auto-Deploy 설정",
+    description: "Banner button to the Deploy section of Settings",
+  },
   "services.deployTitle": {
     message: "배포",
     description: "Cron job Settings tab: Deploy section title (Render parity)",

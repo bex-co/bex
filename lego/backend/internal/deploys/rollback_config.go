@@ -232,6 +232,7 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		a.Spec.ReleaseConfig = &selection
 		if o.disableAutoDeploy {
 			a.Spec.AutoDeploy = false
+			core.SetAutoDeployDisabledReason(a, core.AutoDeployReasonRollback)
 		}
 		return nil
 	}, func(ctx context.Context, release int64) (store.Deploy, error) {

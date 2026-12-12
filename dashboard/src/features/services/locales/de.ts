@@ -3226,6 +3226,22 @@ const deServices: Record<string, TranslationEntry> = {
       "Besucher sehen eine Wartungsseite statt dieses Service. Die Pods laufen weiter — deaktiviere den Wartungsmodus in den Einstellungen, um wieder normal auszuliefern.",
     description: "Service-detail header banner body while in maintenance",
   },
+  "services.autoDeployDisabledTitle": {
+    message: "Auto-Deploy wurde deaktiviert, um versehentliche Deploys zu verhindern.",
+    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+  },
+  "services.autoDeployDisabledRollback": {
+    message: "Dieser Service wurde auf einen früheren Deploy zurückgesetzt.",
+    description: "Banner body after a dashboard rollback",
+  },
+  "services.autoDeployDisabledManualDeploy": {
+    message: "Dieser Service wurde mit einem bestimmten Commit deployt.",
+    description: "Banner body after a dashboard deploy of a specific commit",
+  },
+  "services.autoDeployDisabledSettings": {
+    message: "Auto-Deploy-Einstellungen",
+    description: "Banner button to the Deploy section of Settings",
+  },
   "services.deployTitle": {
     message: "Deployment",
     description: "Cron job Settings tab: Deploy section title (Render parity)",

@@ -3228,6 +3228,22 @@ const esServices: Record<string, TranslationEntry> = {
       "Los visitantes ven una página de mantenimiento en lugar de este servicio. Los pods siguen en ejecución: desactiva el modo de mantenimiento en Configuración para reanudar el servicio normal.",
     description: "Service-detail header banner body while in maintenance",
   },
+  "services.autoDeployDisabledTitle": {
+    message: "Auto-Deploy se ha desactivado para evitar despliegues accidentales.",
+    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+  },
+  "services.autoDeployDisabledRollback": {
+    message: "Este servicio se revirtió a un despliegue anterior.",
+    description: "Banner body after a dashboard rollback",
+  },
+  "services.autoDeployDisabledManualDeploy": {
+    message: "Este servicio se desplegó con un commit específico.",
+    description: "Banner body after a dashboard deploy of a specific commit",
+  },
+  "services.autoDeployDisabledSettings": {
+    message: "Configuración de Auto-Deploy",
+    description: "Banner button to the Deploy section of Settings",
+  },
   "services.deployTitle": {
     message: "Despliegue",
     description: "Cron job Settings tab: Deploy section title (Render parity)",

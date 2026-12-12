@@ -189,6 +189,14 @@ const AnnotationClearCacheReleaseGeneration = "app.bex.co/clear-cache-release-ge
 // marker and leaves the service suspended, so Resume is what retries.
 const AnnotationResumeReleaseGeneration = "app.bex.co/resume-release-generation"
 
+// AnnotationAutoDeployDisabledReason records why bex turned spec.autoDeploy
+// off for the person: "rollback" (a dashboard rollback) or "manual_deploy" (a
+// dashboard deploy of a specific commit, or a deploy hook's ref), Render's
+// Service.autoDeployDisabledReason (w4/m992). It is read only while
+// spec.autoDeploy is false, and every write that sets auto-deploy by hand
+// drops it, so a person's own switch-off reads as no reason.
+const AnnotationAutoDeployDisabledReason = "app.bex.co/auto-deploy-disabled-reason"
+
 // AnnotationResumeLifts lists, comma-separated, the platform's marks (a crash
 // loop's, a billing cause's) the Resume that opened
 // AnnotationResumeReleaseGeneration lifts (w37/m977). They stay on the App

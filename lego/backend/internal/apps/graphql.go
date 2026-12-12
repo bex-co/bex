@@ -533,6 +533,11 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// the dashboard's Auto-Deploy select reads it. bex never emits
 		// "checksPass" (documented divergence).
 		"autoDeployTrigger": gqlutil.StrField(func(a AppView) any { return a.AutoDeployTrigger }),
+		// autoDeployDisabledReason is why auto-deploy is off when a dashboard
+		// rollback (rollback) or a specific-commit deploy (manual_deploy) turned
+		// it off, as Render's server.autoDeployDisabledReason; null otherwise
+		// (w4/m992). The service header's banner reads it.
+		"autoDeployDisabledReason": gqlutil.StrField(func(a AppView) any { return a.AutoDeployDisabledReason }),
 		// pushDeliveryMethod is whether a push can REACH bex for this repo, the
 		// signal the autoDeploy setting alone cannot express (w6/m99). Populated
 		// on server(id)/service(id), empty on the list — see pushdelivery.go.

@@ -862,6 +862,10 @@ type AppView struct {
 	// AutoDeployTrigger is Render's enum for the same setting: off, commit or
 	// checksPass (w1/m181).
 	AutoDeployTrigger string `json:"autoDeployTrigger"`
+	// AutoDeployDisabledReason is why a dashboard rollback or specific-commit
+	// deploy turned auto-deploy off: rollback or manual_deploy, empty otherwise
+	// (Render's server.autoDeployDisabledReason, GraphQL only, w4/m992).
+	AutoDeployDisabledReason string `json:"autoDeployDisabledReason,omitempty"`
 	// PushDeliveryMethod is how a push to Branch can REACH bex for this specific
 	// repo — github_app | manual_webhook | unavailable | none | unknown (see pushdelivery.go).
 	// AutoDeploy above is the on/off setting; this is whether the setting has a
@@ -1499,6 +1503,7 @@ func viewAt(a *appv1alpha1.App, now time.Time) AppView {
 		// before w4/418) has no repository to watch, and create refuses it.
 		AutoDeploy:                  imageBackedAutoDeploy(a.Spec),
 		AutoDeployTrigger:           renderAutoDeployTrigger(a.Spec),
+		AutoDeployDisabledReason:    core.AutoDeployDisabledReason(a),
 		NotifyOnFail:                notifyOnFail,
 		NotificationsToSend:         policy,
 		PreviewNotificationsEnabled: previewNotificationsEnabled(a.Spec),
@@ -6968,6 +6973,7 @@ func (s *Service) setAutoDeployFetched(ctx context.Context, a *appv1alpha1.App, 
 	result, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		a.Spec.AutoDeploy = enabled
 		a.Spec.AutoDeployTrigger = trigger
+		core.SetAutoDeployDisabledReason(a, "")
 		if !enabled || trigger != checksPassTrigger {
 			clearCheckedPending(a)
 		}

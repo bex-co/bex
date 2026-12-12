@@ -226,6 +226,10 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     autoDeploy: "autoDeploy" in s ? (s.autoDeploy ?? null) : null,
     autoDeployTrigger:
       "autoDeployTrigger" in s ? (s.autoDeployTrigger ?? null) : null,
+    autoDeployDisabledReason:
+      "autoDeployDisabledReason" in s
+        ? (s.autoDeployDisabledReason ?? null)
+        : null,
     linkedEnvGroupIds:
       "linkedEnvGroupIds" in s
         ? ((s.linkedEnvGroupIds ?? []).filter(

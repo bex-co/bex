@@ -122,6 +122,10 @@ query Server($id: String!) {
     autoDeploy
     # Render's Auto-Deploy enum (w1/m181): off | commit | checksPass.
     autoDeployTrigger
+    # autoDeployDisabledReason (w4/m992): rollback | manual_deploy while a
+    # dashboard rollback or specific-commit deploy's switch-off stands, as
+    # Render's server.autoDeployDisabledReason; the header's banner reads it.
+    autoDeployDisabledReason
     # environmentId is the service's authoritative Environment scope; null means
     # workspace-scoped (no Environment). The Environment tab's env-groups panel
     # decides link compatibility and Create's initial scope from it rather than

@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ChevronDown,
+  CirclePause,
   ExternalLink,
   Globe,
   Info,
@@ -86,6 +87,7 @@ import {
   sshRemedy,
 } from "@/features/services/lib/ssh-remedy";
 import { SshHelpMessage } from "@/features/services/components/ssh-help-message";
+import { autoDeployDisabledBanner } from "@/features/deploys/lib/auto-deploy-off";
 import { computePlanLink } from "@/features/services/lib/compute-page";
 import { autoSleepEligible } from "@/features/services/lib/idle-timeout";
 import {
@@ -433,6 +435,10 @@ export function ServiceDetailHeader({
           </p>
         ) : null}
 
+        {!service.suspended && !service.maintenanceMode?.enabled ? (
+          <AutoDeployDisabledNotice service={service} />
+        ) : null}
+
         {isSleeping(service) ? (
           <p className="text-muted-foreground text-sm">
             {t("services.statusSleepingHint")}
@@ -450,6 +456,41 @@ export function ServiceDetailHeader({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * Render's banner for a service a dashboard rollback or specific-commit deploy
+ * turned auto-deploy off for, on every tab: why, and the button to Settings'
+ * Deploy section (w4/m992). A suspended or maintenance banner takes its place,
+ * as in Render's `renderBanners`.
+ */
+function AutoDeployDisabledNotice({ service }: { service: ServiceView }) {
+  const { t } = useTranslations();
+  const reason = autoDeployDisabledBanner(service);
+  if (!reason) return null;
+  return (
+    <Alert data-testid="auto-deploy-disabled-banner">
+      <CirclePause />
+      <AlertTitle>{t("services.autoDeployDisabledTitle")}</AlertTitle>
+      <AlertDescription>
+        <p>
+          {t(
+            reason === "rollback"
+              ? "services.autoDeployDisabledRollback"
+              : "services.autoDeployDisabledManualDeploy",
+          )}
+        </p>
+        <Link
+          to="/services/$serviceId/settings"
+          params={{ serviceId: service.id }}
+          hash="deploy"
+          className="font-medium underline underline-offset-4"
+        >
+          {t("services.autoDeployDisabledSettings")}
+        </Link>
+      </AlertDescription>
+    </Alert>
   );
 }
 

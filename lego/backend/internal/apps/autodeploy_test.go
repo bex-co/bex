@@ -478,3 +478,30 @@ func TestAutoDeployTriggerChangeIsRendersTriggerEvent(t *testing.T) {
 		t.Fatalf("auto-deploy audit rows =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// w4/m992: the reason a rollback or specific-commit deploy turned auto-deploy
+// off reads on the view while that switch-off stands, and a person's own
+// settings write (on or off) drops it.
+func TestAutoDeployDisabledReasonReadsWhileTheSwitchOffStands(t *testing.T) {
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Annotations: map[string]string{appv1alpha1.AnnotationAutoDeployDisabledReason: core.AutoDeployReasonRollback}},
+		Spec:       appv1alpha1.AppSpec{Repo: "https://github.com/x/app"},
+	}
+	svc, cl := newService(nil, app)
+	ctx := context.Background()
+	if got := core.AutoDeployDisabledReason(getApp(t, cl, "web")); got != core.AutoDeployReasonRollback {
+		t.Fatalf("reason while off = %q, want rollback", got)
+	}
+	if _, err := svc.SetAutoDeploy(ctx, "web", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := getApp(t, cl, "web"); core.AutoDeployDisabledReason(got) != "" || got.Annotations[appv1alpha1.AnnotationAutoDeployDisabledReason] != "" {
+		t.Fatalf("reason after turning it on = %q, want none", core.AutoDeployDisabledReason(got))
+	}
+	if _, err := svc.SetAutoDeploy(ctx, "web", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := core.AutoDeployDisabledReason(getApp(t, cl, "web")); got != "" {
+		t.Fatalf("a person's own switch-off reads reason %q, want none", got)
+	}
+}
