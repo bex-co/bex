@@ -40,7 +40,7 @@ Total: **8 tasks, ~6h**.
 - **Expected outcome:** a suspended Postgres's empty stretch on its charts starts at a "Suspended by …" marker and ends at a "Resumed by …" one, and its timeline and picker list them, as on Render.
 - **Why now:** w37/m969 and w37/m1007 gave a Postgres's Metrics its markers, timeline and picker; suspend and resume are the two Database Status types in Render's picker that still read nothing in bex.
 - **Render parity task:** included (t005). The change adds two types to GraphQL `databaseEvents` and the by-id reads, and changes the dashboard's Postgres Metrics. Render has no REST or MCP list of a database's events, and its webhook catalog has no datastore suspend type, so neither gains one.
-- **Out of scope:** Render's database maintenance events ([w37/016](../../016.md)); the details other Postgres events do not record ([w37/017](../../017.md), [w37/030](../../030.md)); a Key Value's suspend and resume, which Render's Key Value Metrics marks no events for.
+- **Out of scope:** Render's database maintenance events ([w37/016](../016.md)); the details other Postgres events do not record ([w37/017](../../017.md), [w37/030](../../030.md)); a Key Value's suspend and resume, which Render's Key Value Metrics marks no events for.
 
 ## Closeout (2026-12-11)
 
