@@ -164,6 +164,12 @@ const enWebhooks: Record<string, TranslationEntry> = {
     description:
       "Notice in place of the create form and the empty list on a Hobby workspace (w4/425)",
   },
+  "webhooks.errors.planFull": {
+    message:
+      "This workspace has reached the webhook limit for {plan} ({limit}). Delete an endpoint to add another.",
+    description:
+      "Webhook creation refused because the workspace reached its plan limit",
+  },
   "webhooks.errors.endpointLimit": {
     message: "This workspace has reached its webhook endpoint limit.",
     description: "Server-coded endpoint quota refusal",

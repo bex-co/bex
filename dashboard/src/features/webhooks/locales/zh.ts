@@ -159,6 +159,12 @@ const zhWebhooks: Record<string, TranslationEntry> = {
     description:
       "Notice in place of the create form and the empty list on a Hobby workspace (w4/425)",
   },
+  "webhooks.errors.planFull": {
+    message:
+      "此工作区已达到 {plan} 套餐的 Webhook 上限（{limit}）。请删除一个端点后再添加新的端点。",
+    description:
+      "Webhook creation refused because the workspace reached its plan limit",
+  },
   "webhooks.errors.endpointLimit": {
     message: "此工作区已达到 Webhook 端点上限。",
     description: "Server-coded endpoint quota refusal",

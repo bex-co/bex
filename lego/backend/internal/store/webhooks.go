@@ -143,7 +143,7 @@ const MaxWebhookEndpointsPerWorkspace = 100
 const MaxWebhookURLBytes = 2048
 
 // ErrWebhookEndpointLimit is the typed refusal when a workspace is already at
-// MaxWebhookEndpointsPerWorkspace. Wraps ErrConflict so existing REST/GraphQL/MCP
+// its plan limit or the global cap. Wraps ErrConflict so existing REST/GraphQL/MCP
 // error mapping treats it like the other quota refusals (cf. ErrInvitePlanLimit).
 var ErrWebhookEndpointLimit = fmt.Errorf("workspace has the maximum number of webhook endpoints: %w", ErrConflict)
 
@@ -166,10 +166,9 @@ var ErrWebhookEndpointNotFound = fmt.Errorf("webhook endpoint not found: %w", Er
 // format) and no verb changes it. Name is already validated by the service and
 // is stored verbatim.
 //
-// The count check and the insert share ONE transaction, and the count takes a
-// row-level lock over the workspace's existing endpoints, so two concurrent
-// creates at the boundary cannot both observe "one slot left" and both take it.
-func (s *PGStore) CreateWebhookEndpoint(ctx context.Context, tenantID, name, url, secret string, eventTypes []string, enabled bool, createdBy string) (WebhookEndpoint, error) {
+// Count and insert share a workspace lock. The caller supplies the plan's
+// destination limit, or MaxWebhookEndpointsPerWorkspace where no plan applies.
+func (s *PGStore) CreateWebhookEndpoint(ctx context.Context, tenantID, name, url, secret string, eventTypes []string, enabled bool, createdBy string, limit int) (WebhookEndpoint, error) {
 	e := WebhookEndpoint{
 		ID: ids.New(ids.Webhook), TenantID: tenantID, Name: name, URL: url,
 		Secret: secret, EventTypes: eventTypes, Enabled: enabled, CreatedBy: createdBy,
@@ -191,7 +190,7 @@ func (s *PGStore) CreateWebhookEndpoint(ctx context.Context, tenantID, name, url
 			`SELECT count(*) FROM webhook_endpoints WHERE tenant_id = $1`, tenantID).Scan(&n); err != nil {
 			return err
 		}
-		if n >= MaxWebhookEndpointsPerWorkspace {
+		if n >= min(limit, MaxWebhookEndpointsPerWorkspace) {
 			return ErrWebhookEndpointLimit
 		}
 		if len(url) > MaxWebhookURLBytes {

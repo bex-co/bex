@@ -98,7 +98,7 @@ func TestTwoWorkersDeliverEachEventExactlyOnce(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ep, err := s.CreateWebhookEndpoint(ctx, ten.ID, "e2e", srv.URL, "whsec_e2e", []string{webhooks.TypeDeployStarted}, true, "user-1")
+	ep, err := s.CreateWebhookEndpoint(ctx, ten.ID, "e2e", srv.URL, "whsec_e2e", []string{webhooks.TypeDeployStarted}, true, "user-1", store.MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatalf("create endpoint: %v", err)
 	}

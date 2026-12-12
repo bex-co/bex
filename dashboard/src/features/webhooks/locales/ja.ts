@@ -164,6 +164,12 @@ const jaWebhooks: Record<string, TranslationEntry> = {
     description:
       "Notice in place of the create form and the empty list on a Hobby workspace (w4/425)",
   },
+  "webhooks.errors.planFull": {
+    message:
+      "このワークスペースは {plan} プランの Webhook 上限（{limit} 件）に達しました。追加するには、エンドポイントを 1 件削除してください。",
+    description:
+      "Webhook creation refused because the workspace reached its plan limit",
+  },
   "webhooks.errors.endpointLimit": {
     message: "このワークスペースは、Webhook エンドポイントの上限に達しました。",
     description: "Server-coded endpoint quota refusal",

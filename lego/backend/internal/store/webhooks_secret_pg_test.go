@@ -38,7 +38,7 @@ func TestPGWebhookReadsReturnTheSecret(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
 	const secret = "whsec_readback"
-	created, err := st.CreateWebhookEndpoint(ctx, tenant.ID, "hook", "https://example.com/hook", secret, []string{}, true, "alice-"+stamp)
+	created, err := st.CreateWebhookEndpoint(ctx, tenant.ID, "hook", "https://example.com/hook", secret, []string{}, true, "alice-"+stamp, MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

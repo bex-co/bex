@@ -2622,17 +2622,17 @@ func assertWebhooks(ctx context.Context, t *testing.T, s *PGStore, pool *pgxpool
 	}
 
 	// --- endpoint CRUD + scoping ---
-	ep, err := s.CreateWebhookEndpoint(ctx, ten.ID, "primary", "https://hooks.example.com/a", "whsec_secret-a", []string{"deploy_started", "deploy_ended"}, true, "user-x")
+	ep, err := s.CreateWebhookEndpoint(ctx, ten.ID, "primary", "https://hooks.example.com/a", "whsec_secret-a", []string{"deploy_started", "deploy_ended"}, true, "user-x", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatalf("create webhook endpoint: %v", err)
 	}
 	if ep.ID[:4] != "whk-" || ep.Secret != "whsec_secret-a" || ep.Name != "primary" || !ep.Enabled {
 		t.Errorf("created endpoint = %+v", ep)
 	}
-	if _, err := s.CreateWebhookEndpoint(ctx, ten.ID, " PRIMARY ", "https://hooks.example.com/duplicate", "s", []string{}, false, ""); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateWebhookEndpoint(ctx, ten.ID, " PRIMARY ", "https://hooks.example.com/duplicate", "s", []string{}, false, "", MaxWebhookEndpointsPerWorkspace); !errors.Is(err, ErrConflict) {
 		t.Errorf("case-insensitive duplicate webhook name = %v, want ErrConflict", err)
 	}
-	ep2, err := s.CreateWebhookEndpoint(ctx, ten.ID, "secondary", "https://hooks.example.com/b", "whsec_secret-b", []string{}, false, "user-x")
+	ep2, err := s.CreateWebhookEndpoint(ctx, ten.ID, "secondary", "https://hooks.example.com/b", "whsec_secret-b", []string{}, false, "user-x", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatalf("create second webhook endpoint: %v", err)
 	}
@@ -2664,7 +2664,7 @@ func assertWebhooks(ctx context.Context, t *testing.T, s *PGStore, pool *pgxpool
 	if err := s.DeleteWebhookEndpoint(ctx, "tea-stranger00000000", ep.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("cross-workspace delete = %v, want ErrNotFound", err)
 	}
-	if _, err := s.CreateWebhookEndpoint(ctx, "tea-doesnotexist0000", "x", "https://x", "s", []string{"deploy_started"}, true, ""); !errors.Is(err, ErrNotFound) {
+	if _, err := s.CreateWebhookEndpoint(ctx, "tea-doesnotexist0000", "x", "https://x", "s", []string{"deploy_started"}, true, "", MaxWebhookEndpointsPerWorkspace); !errors.Is(err, ErrNotFound) {
 		t.Errorf("create under a missing tenant = %v, want ErrNotFound (FK)", err)
 	}
 

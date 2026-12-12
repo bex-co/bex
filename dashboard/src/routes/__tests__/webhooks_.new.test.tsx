@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { createContext, useContext } from "react";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -10,7 +11,10 @@ import {
   createMemoryHistory,
 } from "@tanstack/react-router";
 import { NewWebhookPage } from "../webhooks_.new";
-import { WebhookMutationError } from "@/features/webhooks/lib/errors";
+import {
+  WebhookMutationError,
+  toWebhookMutationError,
+} from "@/features/webhooks/lib/errors";
 
 const create = vi.fn();
 let canManage = true;
@@ -363,6 +367,36 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
       await screen.findByText("Fix the highlighted fields and try again."),
     ).toBeInTheDocument();
   });
+
+  it.each([
+    ["pro", "Pro", 1],
+    ["scale", "Scale", 100],
+    ["enterprise", "Enterprise", 100],
+  ] as const)(
+    "shows the server's %s limit when the last slot was taken",
+    async (plan, label, limit) => {
+      const refusal = toWebhookMutationError(
+        new CombinedGraphQLErrors({
+          data: null,
+          errors: [
+            {
+              message: "server prose",
+              extensions: { errorCode: "WEBHOOK_PLAN_LIMIT", plan, limit },
+            },
+          ],
+        }),
+      );
+      if (!(refusal instanceof WebhookMutationError)) throw refusal;
+      mutationError = refusal;
+      renderPage();
+      expect(
+        await screen.findByText(
+          `This workspace has reached the webhook limit for ${label} (${limit}). Delete an endpoint to add another.`,
+        ),
+      ).toHaveFocus();
+      expect(screen.queryByText(/Hobby/)).not.toBeInTheDocument();
+    },
+  );
 
   it("shows a Hobby workspace the plan notice instead of the form", async () => {
     workspacePlan = "hobby";

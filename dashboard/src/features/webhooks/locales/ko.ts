@@ -164,6 +164,12 @@ const koWebhooks: Record<string, TranslationEntry> = {
     description:
       "Notice in place of the create form and the empty list on a Hobby workspace (w4/425)",
   },
+  "webhooks.errors.planFull": {
+    message:
+      "이 워크스페이스가 {plan} 요금제의 웹훅 한도({limit}개)에 도달했습니다. 새 엔드포인트를 추가하려면 기존 엔드포인트를 하나 삭제하세요.",
+    description:
+      "Webhook creation refused because the workspace reached its plan limit",
+  },
   "webhooks.errors.endpointLimit": {
     message: "이 워크스페이스는 웹훅 엔드포인트 한도에 도달했습니다.",
     description: "Server-coded endpoint quota refusal",

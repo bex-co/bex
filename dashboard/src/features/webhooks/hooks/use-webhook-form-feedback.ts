@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { workspacePlanNameKey } from "@/features/workspaces/types";
 import {
   WebhookMutationError,
   webhookErrorMessageKey,
@@ -44,6 +45,20 @@ export function useWebhookFormFeedback({
       mutationError instanceof WebhookMutationError
         ? mutationError.field
         : "form";
+    if (
+      mutationError instanceof WebhookMutationError &&
+      mutationError.planLimit
+    ) {
+      const { plan, limit } = mutationError.planLimit;
+      const planKey = workspacePlanNameKey(plan);
+      return {
+        field,
+        message: t("webhooks.errors.planFull", {
+          plan: planKey ? t(planKey) : plan,
+          limit,
+        }),
+      };
+    }
     const key = webhookErrorMessageKey(mutationError);
     return { field, message: key ? t(key) : fallbackMessage };
   }, [fallbackMessage, mutationError, t]);

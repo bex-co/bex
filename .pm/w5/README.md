@@ -31,7 +31,7 @@ Outbound webhooks, after the round 18 queue. The user asked to file the proposal
 - [x] **m1029** — [Disabling a webhook stops sends still waiting for a worker](done/m1029/README.md) (6 tasks) ← webhooks, item 2
 - [x] **m1030** — [Concurrent webhook edits preserve omitted fields](done/m1030/README.md) (6 tasks) ← webhooks, item 3
 - [x] **m1031** — [Postgres and Key Value alerts name the affected datastore](done/m1031/README.md) (7 tasks) ← webhooks, item 4
-- [ ] **221** — [Concurrent webhook creates respect the workspace plan](221.md) (~55m) ← webhooks, item 5
+- [x] **221** — [Concurrent webhook creates respect the workspace plan](done/221.md) (~55m) ← webhooks, item 5
 
 ## Security — 2026-12-10 (CVE-2026-124275)
 

@@ -53,7 +53,7 @@ func TestWebhookAttemptLedgerAndResend(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id=$1`, tenant.ID) }()
-	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "ledger", "https://hooks.example.test/events", "whsec_ledger", []string{"deploy_started"}, true, "user-owner")
+	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "ledger", "https://hooks.example.test/events", "whsec_ledger", []string{"deploy_started"}, true, "user-owner", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestWebhookAttemptResendClaimAndCompletionRaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = pool.Exec(context.Background(), `DELETE FROM tenants WHERE id=$1`, tenant.ID) }()
-	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "races", "https://hooks.example.test/races", "whsec_races", []string{"deploy_started"}, true, "user-races")
+	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "races", "https://hooks.example.test/races", "whsec_races", []string{"deploy_started"}, true, "user-races", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +544,7 @@ func TestWebhookAttemptRollingCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = pool.Exec(context.Background(), `DELETE FROM tenants WHERE id=$1`, tenant.ID) }()
-	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "rolling", "https://hooks.example.test/rolling", "whsec_rolling", []string{"deploy_started"}, true, "user-rolling")
+	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "rolling", "https://hooks.example.test/rolling", "whsec_rolling", []string{"deploy_started"}, true, "user-rolling", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +668,7 @@ func TestWebhookAttemptRollingCompatibility(t *testing.T) {
 
 	// The legacy exhaustion aggregate update also disables its endpoint in the
 	// same transaction as terminal evidence, closing the pre-0084 enabled gap.
-	exhaustedEndpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "rolling-exhausted", "https://hooks.example.test/exhausted", "whsec_exhausted", []string{"deploy_started"}, true, "user-rolling")
+	exhaustedEndpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "rolling-exhausted", "https://hooks.example.test/exhausted", "whsec_exhausted", []string{"deploy_started"}, true, "user-rolling", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}

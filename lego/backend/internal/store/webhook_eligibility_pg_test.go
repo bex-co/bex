@@ -76,11 +76,11 @@ func TestPGWebhookEligibilityFollowsEveryWriter(t *testing.T) {
 	ten := lifecycleTenant(t, st, "whelig")
 	types := []string{"deploy_ended"}
 
-	on, err := st.CreateWebhookEndpoint(ctx, ten.ID, "on", "https://a.example/hook", "whsec_on", types, true, "user-1")
+	on, err := st.CreateWebhookEndpoint(ctx, ten.ID, "on", "https://a.example/hook", "whsec_on", types, true, "user-1", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
-	off, err := st.CreateWebhookEndpoint(ctx, ten.ID, "off", "https://b.example/hook", "whsec_off", types, false, "user-1")
+	off, err := st.CreateWebhookEndpoint(ctx, ten.ID, "off", "https://b.example/hook", "whsec_off", types, false, "user-1", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}

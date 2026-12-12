@@ -8,7 +8,12 @@ export class WebhookMutationError extends Error {
   readonly code: string;
   readonly field: WebhookFormField;
 
-  constructor(code: string, message: string, field: WebhookFormField) {
+  constructor(
+    code: string,
+    message: string,
+    field: WebhookFormField,
+    readonly planLimit?: { plan: string; limit: number },
+  ) {
     super(message);
     this.name = "WebhookMutationError";
     this.code = code;
@@ -40,7 +45,7 @@ const metadataByCode: Record<
     field: "events",
     messageKey: "webhooks.validation.eventsInvalid",
   },
-  // w4/425: a Hobby workspace's create is a plan refusal, not a form error.
+  // Hobby has no quota. Paid plans also return the destination limit.
   WEBHOOK_PLAN_LIMIT: {
     field: "form",
     messageKey: "webhooks.errors.planLimit",
@@ -79,12 +84,20 @@ export function toWebhookMutationError(error: unknown): unknown {
   for (const item of error.errors) {
     const code = graphQLErrorCode(item);
     if (code === null || !code.startsWith("WEBHOOK_")) continue;
+    const plan = item.extensions?.["plan"];
+    const limit = item.extensions?.["limit"];
     return new WebhookMutationError(
       code,
       item.message,
       normalizedField(item.extensions?.["field"]) ??
         metadataByCode[code]?.field ??
         "form",
+      code === "WEBHOOK_PLAN_LIMIT" &&
+        typeof plan === "string" &&
+        typeof limit === "number" &&
+        limit > 0
+        ? { plan, limit }
+        : undefined,
     );
   }
   return error;

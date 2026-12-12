@@ -353,9 +353,17 @@ func newConformWebhookStore() *conformWebhookStore {
 	}
 }
 
-func (s *conformWebhookStore) CreateWebhookEndpoint(_ context.Context, tenantID, name, url, secret string, eventTypes []string, enabled bool, createdBy string) (store.WebhookEndpoint, error) {
+func (s *conformWebhookStore) CreateWebhookEndpoint(_ context.Context, tenantID, name, url, secret string, eventTypes []string, enabled bool, createdBy string, limit int) (store.WebhookEndpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, ep := range s.endpoints {
+		if ep.TenantID == tenantID {
+			limit--
+		}
+	}
+	if limit <= 0 {
+		return store.WebhookEndpoint{}, store.ErrWebhookEndpointLimit
+	}
 	ep := store.WebhookEndpoint{
 		ID: ids.New(ids.Webhook), TenantID: tenantID, Name: name, URL: url,
 		Secret: secret, EventTypes: slices.Clone(eventTypes), Enabled: enabled,
@@ -1012,6 +1020,21 @@ func TestRenderConformanceBlueprintsWebhooksRegistryCreds(t *testing.T) {
 	var wh struct{ ID string }
 	if err := json.Unmarshal(w.Body.Bytes(), &wh); err != nil || wh.ID == "" {
 		t.Fatalf("create-webhook body = %s", w.Body.String())
+	}
+	// The public REST mount strips codes outside Render's vocabulary, but
+	// keeps the plan and limit alongside the 400 message.
+	refused := conformDoSession(t, h, http.MethodPost, "/v1/webhooks",
+		`{"name":"next","url":"https://example.com/next","ownerId":"`+ws+`","enabled":true,"eventFilter":[]}`,
+		http.StatusBadRequest)
+	var refusal struct {
+		Code, Message string
+		Params        struct {
+			Plan  string
+			Limit int
+		}
+	}
+	if err := json.Unmarshal(refused.Body.Bytes(), &refusal); err != nil || refusal.Code != "" || refusal.Message == "" || refusal.Params.Plan != "pro" || refusal.Params.Limit != 1 {
+		t.Fatalf("create webhook plan refusal = %s", refused.Body.String())
 	}
 	conformDoSession(t, h, http.MethodGet, "/v1/webhooks", "", http.StatusOK)
 	conformDoSession(t, h, http.MethodGet, "/v1/webhooks/"+wh.ID, "", http.StatusOK)

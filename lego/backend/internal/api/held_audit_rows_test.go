@@ -35,6 +35,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -439,7 +440,7 @@ func newHeldRowsFixture(t *testing.T) *heldRowsFixture {
 	kv.Labels[core.LabelEnvironment] = "env-1"
 	kv.Status = appv1alpha1.KeyValueStatus{Phase: appv1alpha1.KVPhaseReady, SecretName: kv.Name}
 	webhooks := newConformWebhookStore()
-	endpoint, err := webhooks.CreateWebhookEndpoint(context.Background(), "tea-a", "deploys", "https://example.com/hook", "whsec", []string{"deploy_ended"}, true, "client-1")
+	endpoint, err := webhooks.CreateWebhookEndpoint(context.Background(), "tea-a", "deploys", "https://example.com/hook", "whsec", []string{"deploy_ended"}, true, "client-1", store.MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}

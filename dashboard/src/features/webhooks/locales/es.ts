@@ -167,6 +167,12 @@ const esWebhooks: Record<string, TranslationEntry> = {
     description:
       "Notice in place of the create form and the empty list on a Hobby workspace (w4/425)",
   },
+  "webhooks.errors.planFull": {
+    message:
+      "Este espacio de trabajo ha alcanzado el límite de webhooks del plan {plan} ({limit}). Elimina un endpoint para añadir otro.",
+    description:
+      "Webhook creation refused because the workspace reached its plan limit",
+  },
   "webhooks.errors.endpointLimit": {
     message:
       "Este espacio de trabajo ha alcanzado su límite de endpoints de webhook.",

@@ -31,7 +31,7 @@ import (
 func TestPGWebhookEndpointCapAdmitsOneHundred(t *testing.T) {
 	ctx := context.Background()
 	st, pool := webhookPGStore(t, ctx)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
 	tenant, err := st.CreateWorkspace(ctx, "cap-"+stamp, PlanScale, "alice-"+stamp)
@@ -41,7 +41,8 @@ func TestPGWebhookEndpointCapAdmitsOneHundred(t *testing.T) {
 	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
 	create := func(i int) error {
 		name := fmt.Sprintf("hook-%d", i)
-		_, err := st.CreateWebhookEndpoint(ctx, tenant.ID, name, "https://example.com/"+name, "whsec_test", []string{}, true, "alice-"+stamp)
+		// Even an oversized limit from the caller cannot bypass the safety cap.
+		_, err := st.CreateWebhookEndpoint(ctx, tenant.ID, name, "https://example.com/"+name, "whsec_test", []string{}, true, "alice-"+stamp, MaxWebhookEndpointsPerWorkspace+1)
 		return err
 	}
 	for i := 1; i <= 100; i++ {
@@ -51,5 +52,25 @@ func TestPGWebhookEndpointCapAdmitsOneHundred(t *testing.T) {
 	}
 	if err := create(101); !errors.Is(err, ErrWebhookEndpointLimit) {
 		t.Fatalf("create #101 = %v, want ErrWebhookEndpointLimit", err)
+	}
+
+	// A full, locked workspace consumes no slots in another one.
+	other, err := st.CreateWorkspace(ctx, "other-"+stamp, PlanPro, "bob-"+stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), other.ID) })
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", tenant.ID); err != nil {
+		t.Fatal(err)
+	}
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := st.CreateWebhookEndpoint(bounded, other.ID, "hook-1", "https://example.com/other", "whsec_test", []string{}, true, "bob-"+stamp, 1); err != nil {
+		t.Fatalf("independent Pro workspace: %v", err)
 	}
 }

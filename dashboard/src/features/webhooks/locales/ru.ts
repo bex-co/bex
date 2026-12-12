@@ -163,6 +163,12 @@ const ruWebhooks: Record<string, TranslationEntry> = {
     description:
       "Notice in place of the create form and the empty list on a Hobby workspace (w4/425)",
   },
+  "webhooks.errors.planFull": {
+    message:
+      "В этом рабочем пространстве достигнут лимит вебхуков для тарифа {plan} ({limit}). Чтобы добавить новую конечную точку, удалите одну из существующих.",
+    description:
+      "Webhook creation refused because the workspace reached its plan limit",
+  },
   "webhooks.errors.endpointLimit": {
     message: "Это рабочее пространство достигло лимита эндпоинтов вебхуков.",
     description: "Server-coded endpoint quota refusal",

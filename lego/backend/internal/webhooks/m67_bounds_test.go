@@ -32,7 +32,7 @@ import (
 // a raw store error. (The transactional enforcement itself lives in the store and
 // is exercised against real Postgres.)
 func TestEndpointLimitIsRefusedWithACode(t *testing.T) {
-	err := mapCreateErr(store.ErrWebhookEndpointLimit)
+	err := mapCreateErr(store.ErrWebhookEndpointLimit, "", store.MaxWebhookEndpointsPerWorkspace)
 
 	if !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("quota refusal must map to a client error, got %v", err)
@@ -48,10 +48,10 @@ func TestEndpointLimitIsRefusedWithACode(t *testing.T) {
 		t.Errorf("params.limit = %v, want %d", coded.Params["limit"], store.MaxWebhookEndpointsPerWorkspace)
 	}
 	// Every other store error keeps the shared mapping.
-	if got := mapCreateErr(store.ErrNotFound); !errors.Is(got, core.ErrNotFound) {
+	if got := mapCreateErr(store.ErrNotFound, "", store.MaxWebhookEndpointsPerWorkspace); !errors.Is(got, core.ErrNotFound) {
 		t.Errorf("unrelated store error was reshaped: %v", got)
 	}
-	if mapCreateErr(nil) != nil {
+	if mapCreateErr(nil, "", store.MaxWebhookEndpointsPerWorkspace) != nil {
 		t.Error("nil must stay nil")
 	}
 }

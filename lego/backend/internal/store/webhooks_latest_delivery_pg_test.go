@@ -62,7 +62,7 @@ func TestWebhookEndpointLatestDeliveryIsTheSameOnEveryRead(t *testing.T) {
 	}
 	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id=$1`, tenant.ID) }()
 
-	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "latest", "https://hooks.example.test/events", "whsec_latest", []string{"deploy_started"}, true, "user-owner")
+	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "latest", "https://hooks.example.test/events", "whsec_latest", []string{"deploy_started"}, true, "user-owner", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestWebhookEndpointWorkspaceRoutesByID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id=$1`, tenant.ID) }()
-	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "route", "https://hooks.example.test/route", "whsec_route", []string{"deploy_started"}, true, "user-owner")
+	endpoint, err := s.CreateWebhookEndpoint(ctx, tenant.ID, "route", "https://hooks.example.test/route", "whsec_route", []string{"deploy_started"}, true, "user-owner", MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}

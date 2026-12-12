@@ -373,7 +373,7 @@ var subscribableEventTypes = func() []string {
 // *store.PGStore satisfies it; a fake backs the tests. nil => the store is
 // off (BEX_CP_DB_URI unset).
 type EndpointStore interface {
-	CreateWebhookEndpoint(ctx context.Context, tenantID, name, url, secret string, eventTypes []string, enabled bool, createdBy string) (store.WebhookEndpoint, error)
+	CreateWebhookEndpoint(ctx context.Context, tenantID, name, url, secret string, eventTypes []string, enabled bool, createdBy string, limit int) (store.WebhookEndpoint, error)
 	ListWebhookEndpoints(ctx context.Context, tenantIDs []string, afterAt time.Time, afterKey string, limit int) ([]store.WebhookEndpoint, error)
 	GetWebhookEndpoint(ctx context.Context, tenantID, id string) (store.WebhookEndpoint, error)
 	WebhookEndpointWorkspace(ctx context.Context, id string) (string, error)
@@ -618,8 +618,19 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	if s.Store == nil {
 		return EndpointView{}, core.ErrWebhooksUnavailable
 	}
-	if err := s.requireWebhookPlan(ctx); err != nil {
+	workspaceID := s.WorkspaceOrDefault(ctx)
+	plan, hasPlan, err := s.WorkspacePlanOf(ctx, workspaceID)
+	if err != nil {
 		return EndpointView{}, err
+	}
+	// Reject Hobby before validation. Paid plans compete for the last slot
+	// under the store's workspace lock, even when no endpoints exist yet.
+	limit := store.MaxWebhookEndpointsPerWorkspace
+	if hasPlan {
+		if !core.PlanAllows(plan, core.FeatureWebhooks) {
+			return EndpointView{}, core.NewBadRequestError(PlanLimitCode, core.PlanFeatureMessage(plan, core.FeatureWebhooks), map[string]any{"plan": plan})
+		}
+		limit = core.WebhookDestinationLimit(plan)
 	}
 	name, err := normalizeName(req.Name)
 	if err != nil {
@@ -641,10 +652,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	if err != nil {
 		return EndpointView{}, err
 	}
-	workspaceID := s.WorkspaceOrDefault(ctx)
-	e, err := s.Store.CreateWebhookEndpoint(ctx, workspaceID, name, dest, secret, types, req.Enabled, createdBy)
+	e, err := s.Store.CreateWebhookEndpoint(ctx, workspaceID, name, dest, secret, types, req.Enabled, createdBy, limit)
 	if err != nil {
-		return EndpointView{}, mapCreateErr(err)
+		return EndpointView{}, mapCreateErr(err, plan, limit)
 	}
 	v := toView(e, true)
 	s.RecordAllowedWrite(ctx, "webhooks.Create", core.RelCanManage, workspaceID, core.WebhookTarget(v.ID), v.Name)
@@ -678,31 +688,6 @@ func (s *Service) actorSubject(ctx context.Context) (string, error) {
 	return id.Subject, nil
 }
 
-// requireWebhookPlan applies the workspace plan's webhook rule (w8/m138):
-// Render offers webhooks on Pro and higher, one destination on Pro and up to
-// 100 on Scale. Endpoints that already exist keep delivering.
-func (s *Service) requireWebhookPlan(ctx context.Context) error {
-	workspaceID := s.WorkspaceOrDefault(ctx)
-	plan, ok, err := s.WorkspacePlanOf(ctx, workspaceID)
-	if err != nil || !ok {
-		return err
-	}
-	if !core.PlanAllows(plan, core.FeatureWebhooks) {
-		return core.NewBadRequestError(PlanLimitCode, core.PlanFeatureMessage(plan, core.FeatureWebhooks), map[string]any{"plan": plan})
-	}
-	limit := core.WebhookDestinationLimit(plan)
-	existing, err := s.Store.ListWebhookEndpoints(ctx, []string{workspaceID}, time.Time{}, "", limit)
-	if err != nil {
-		return mapStoreErr(err)
-	}
-	if len(existing) >= limit {
-		return core.NewBadRequestError(PlanLimitCode,
-			fmt.Sprintf("the %s plan allows %d webhook destination(s); delete one or upgrade the plan before adding another", plan, limit),
-			map[string]any{"plan": plan, "limit": limit})
-	}
-	return nil
-}
-
 // PlanLimitCode is the refusal for a webhook the workspace plan does not allow
 // (w8/m138), on REST, GraphQL and MCP alike.
 const PlanLimitCode = "WEBHOOK_PLAN_LIMIT"
@@ -722,8 +707,13 @@ const (
 
 // mapCreateErr turns the store's typed quota refusal into a coded API error.
 // Every other store error passes through the shared mapping.
-func mapCreateErr(err error) error {
+func mapCreateErr(err error, plan string, limit int) error {
 	if errors.Is(err, store.ErrWebhookEndpointLimit) {
+		if plan != "" && limit <= store.MaxWebhookEndpointsPerWorkspace {
+			return core.NewBadRequestError(PlanLimitCode,
+				fmt.Sprintf("the %s plan allows %d webhook destination(s); delete one or upgrade the plan before adding another", plan, limit),
+				map[string]any{"plan": plan, "limit": limit})
+		}
 		return core.NewBadRequestError(EndpointLimitCode,
 			fmt.Sprintf("this workspace already has the maximum of %d webhook endpoints; delete one before adding another",
 				store.MaxWebhookEndpointsPerWorkspace),

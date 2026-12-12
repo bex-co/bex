@@ -96,12 +96,12 @@ func TestDisabledWebhookIntervalNeverReplays(t *testing.T) {
 				t.Fatalf("tenant: %v", err)
 			}
 			subscribe := []string{webhooks.TypeDeployEnded}
-			a, err := s.CreateWebhookEndpoint(ctx, ten.ID, "a", srv.URL+"/a", "whsec_a", subscribe, true, "user-1")
+			a, err := s.CreateWebhookEndpoint(ctx, ten.ID, "a", srv.URL+"/a", "whsec_a", subscribe, true, "user-1", store.MaxWebhookEndpointsPerWorkspace)
 			if err != nil {
 				t.Fatalf("endpoint a: %v", err)
 			}
 			if tc.withPeerB {
-				if _, err := s.CreateWebhookEndpoint(ctx, ten.ID, "b", srv.URL+"/b", "whsec_b", subscribe, true, "user-1"); err != nil {
+				if _, err := s.CreateWebhookEndpoint(ctx, ten.ID, "b", srv.URL+"/b", "whsec_b", subscribe, true, "user-1", store.MaxWebhookEndpointsPerWorkspace); err != nil {
 					t.Fatalf("endpoint b: %v", err)
 				}
 			}

@@ -216,7 +216,7 @@ func createFairnessEndpoint(t *testing.T, ctx context.Context, s *PGStore, tenan
 	t.Helper()
 	endpoint, err := s.CreateWebhookEndpoint(
 		ctx, tenantID, name, "https://hooks.example.test/"+name,
-		"whsec_"+name, []string{"deploy_started"}, true, "user-owner",
+		"whsec_"+name, []string{"deploy_started"}, true, "user-owner", MaxWebhookEndpointsPerWorkspace,
 	)
 	if err != nil {
 		t.Fatal(err)

@@ -44,7 +44,7 @@ func TestWebhookAttemptsAccountCleanupPreservesEvidencePG(t *testing.T) {
 	if err := st.AddMember(ctx, subject, tenant.ID, "developer"); err != nil {
 		t.Fatal(err)
 	}
-	endpoint, err := st.CreateWebhookEndpoint(ctx, tenant.ID, "cleanup", "https://hooks.example.test/events", "whsec_test", []string{"deploy_started"}, true, other)
+	endpoint, err := st.CreateWebhookEndpoint(ctx, tenant.ID, "cleanup", "https://hooks.example.test/events", "whsec_test", []string{"deploy_started"}, true, other, MaxWebhookEndpointsPerWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
