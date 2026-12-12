@@ -948,6 +948,7 @@ function DatastoreMetrics({
     {
       result: UseMetricsResult;
       headerExtra?: ReactNode;
+      legend?: ReactNode;
       storeUnavailableMessage?: string;
       children: ReactNode;
     }
@@ -1023,29 +1024,25 @@ function DatastoreMetrics({
     },
     "transaction-volume": {
       result: transactionVolume,
+      legend: <ChartLegend entries={transactionSeries} />,
       children: (
-        <>
-          <SvgBarChart
-            markers={markers}
-            unit={transactionVolume.series[0]?.unit ?? "count"}
-            series={transactionSeries}
-          />
-          <ChartLegend entries={transactionSeries} />
-        </>
+        <SvgBarChart
+          markers={markers}
+          unit={transactionVolume.series[0]?.unit ?? "count"}
+          series={transactionSeries}
+        />
       ),
     },
     "lock-delayed-queries": {
       result: mergeReads(lockDelayedQueries, lockDelayedSeconds),
       storeUnavailableMessage: t("metrics.lockDelayedStoreUnavailable"),
+      legend: <ChartLegend entries={lockDelayedSeries} />,
       children: (
-        <>
-          <SvgBarChart
-            markers={markers}
-            unit="count"
-            series={lockDelayedSeries}
-          />
-          <ChartLegend entries={lockDelayedSeries} />
-        </>
+        <SvgBarChart
+          markers={markers}
+          unit="count"
+          series={lockDelayedSeries}
+        />
       ),
     },
     "database-size": {
@@ -1122,6 +1119,7 @@ function DatastoreMetrics({
           eventLane={isDatabase}
           title={t("metrics.diskOperationsTitle")}
           result={diskOperations}
+          legend={<ChartLegend entries={diskOperationSeries} />}
         >
           {/* Render draws its per-bucket counts as bars, with a legend
                 (w2/096); its line charts have none. */}
@@ -1130,7 +1128,6 @@ function DatastoreMetrics({
             unit={diskOperations.series[0]?.unit ?? "count"}
             series={diskOperationSeries}
           />
-          <ChartLegend entries={diskOperationSeries} />
         </MetricSection>
       )}
 

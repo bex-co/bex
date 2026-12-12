@@ -1605,6 +1605,38 @@ describe("DatastoreMetricsPanel", () => {
     });
   });
 
+  it("reserves the database bar legends before data arrives so later charts stay put", () => {
+    const titles = [
+      "Disk Operations",
+      "Transaction Volume",
+      "Lock-Delayed Queries",
+    ];
+    const checkRows = () => {
+      for (const title of titles) {
+        expect(section(title).lastElementChild, title).toHaveClass("min-h-5");
+      }
+      expect(section("Database Size").lastElementChild).not.toHaveClass(
+        "min-h-5",
+      );
+    };
+    const pending = render(<DatastoreMetricsSkeleton kind="database" />);
+    checkRows();
+    pending.unmount();
+    mockUseDatastoreMetrics.mockReturnValue({
+      ...emptyResult(),
+      loading: true,
+    });
+    const panel = () => <DatastoreMetricsPanel kind="database" resource="pg" />;
+    const { rerender } = render(panel());
+    checkRows();
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      perInstance(metric, ["pg-1"]),
+    );
+    rerender(panel());
+    checkRows();
+    expect(legend("Transaction Volume")).toEqual(["Transaction Volume"]);
+  });
+
   // The route skeleton previews this panel: the same sections in the same
   // order, so nothing moves when the panel replaces it.
   it.each(["database", "keyvalue"] as const)(
