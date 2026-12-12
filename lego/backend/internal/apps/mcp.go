@@ -1231,11 +1231,19 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCustomDomainsArgs) (*mcp.CallToolResult, domainListResult, error) {
+		// Authorize before judging the limit, like the sibling lists: an
+		// unauthorized caller reads the authz refusal, never the limit's
+		// 400. The As seam in the head keeps the verb the ListDomains
+		// call recorded.
+		app, err := s.authorizeDomainsList(ctx, in.ServiceID)
+		if err != nil {
+			return nil, domainListResult{}, err
+		}
 		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		domains, err := s.ListDomains(ctx, in.ServiceID)
+		domains, err := s.listDomainsFetched(ctx, app)
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
@@ -1422,11 +1430,19 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBlueprintSyncsArgs) (*mcp.CallToolResult, listBlueprintSyncsResult, error) {
+		// Authorize before judging the limit, like the sibling lists: an
+		// unauthorized caller reads the authz refusal, never the limit's
+		// 400. The As seam in the head keeps the verb the service call
+		// recorded.
+		sctx, bpID, err := s.authorizeBlueprintSyncsList(ctx, in.ID, core.NamedWorkspace(ctx))
+		if err != nil {
+			return nil, listBlueprintSyncsResult{}, err
+		}
 		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, listBlueprintSyncsResult{}, err
 		}
-		syncs, err := s.ListBlueprintSyncs(ctx, in.ID, core.NamedWorkspace(ctx), in.Cursor, limit)
+		syncs, err := s.listBlueprintSyncsFetched(sctx, bpID, in.Cursor, limit, false)
 		if err != nil {
 			return nil, listBlueprintSyncsResult{}, err
 		}

@@ -492,14 +492,6 @@ func blueprintSyncErrors(p store.PlannedBlueprintSync) ([]BlueprintNotice, error
 	return []BlueprintNotice{}, nil
 }
 
-// dashboardBlueprintSyncs is blueprintSyncs on bex's GraphQL: the sync
-// history, and, on its first page, the plan waiting for approval where its
-// start places it. Render's dashboard lists a waiting sync (its sync card has
-// an icon for one), where its API, and so bex's REST and MCP, leave it out.
-func (s *Service) dashboardBlueprintSyncs(ctx context.Context, bpID, ownerID, cursor string, limit int) ([]BlueprintSyncView, error) {
-	return s.listBlueprintSyncs(ctx, bpID, ownerID, cursor, limit, true)
-}
-
 // waitingBlueprintPlan is the plan of Blueprint bpID (its storage id, in a
 // scoped ctx) still waiting for approval, or nil.
 func (s *Service) waitingBlueprintPlan(ctx context.Context, bpID string) (*store.BlueprintSync, error) {

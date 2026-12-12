@@ -1267,10 +1267,26 @@ func (s *Service) projectDomainClaims(ctx context.Context, app *appv1alpha1.App,
 // ListDomains returns durable managed claims (including pending rows) or, in
 // storeless mode, the custom domains already admitted into the App spec.
 func (s *Service) ListDomains(ctx context.Context, appName string) ([]DomainView, error) {
-	app, err := s.AuthorizeApp(ctx, core.RelCanView, appName)
+	app, err := s.authorizeDomainsList(ctx, appName)
 	if err != nil {
 		return nil, err
 	}
+	return s.listDomainsFetched(ctx, app)
+}
+
+// authorizeDomainsList is the custom-domain list head: it authorizes can_view
+// on the service before any limit argument is judged, returning the app the
+// fetched tail reads. Adapters run it before judging the limit so an
+// unauthorized caller reads the authz refusal, never the limit's 400. The
+// verb is explicit so every path audits as the ListDomains call recorded.
+func (s *Service) authorizeDomainsList(ctx context.Context, appName string) (*appv1alpha1.App, error) {
+	return s.AuthorizeAppAs(ctx, "apps.ListDomains", core.RelCanView, appName)
+}
+
+// listDomainsFetched reads the domains of an already-authorized service:
+// ListDomains for a caller the adapter already authorized
+// (authorizeDomainsList).
+func (s *Service) listDomainsFetched(ctx context.Context, app *appv1alpha1.App) ([]DomainView, error) {
 	platformHost := s.platformHost(app) // host-independent — compute once for all hosts
 	if claims, appID, ok := s.managedDomainClaims(app); ok {
 		rows, err := claims.ListDomainClaims(ctx, appID)
