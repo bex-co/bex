@@ -1,6 +1,6 @@
 # w4 · m995 — A service on an empty repository says it has not been deployed and opens no failing deploy, as on Render
 
-**Worker:** worker4 **Goal:** creating or deploying a service whose GitHub repository has no commits opens no doomed deploy: bex reports `isGithubRepoEmpty`, refuses the trigger with Render's sentence, and the Deploys and Events pages say the service (or cron job) has not been deployed (or run) because the repository is empty **Status:** todo
+**Worker:** worker4 **Goal:** creating or deploying a service whose GitHub repository has no commits opens no doomed deploy: bex reports `isGithubRepoEmpty`, refuses the trigger with Render's sentence, and the Deploys and Events pages say the service (or cron job) has not been deployed (or run) because the repository is empty **Status:** blocked
 
 ## Tasks (in order)
 
@@ -30,7 +30,11 @@
   - Render: the notice, the Manual Deploy error and `isGithubRepoEmpty` are quoted in t002 and t004 from bundle chunks `index-C1TLYQNg.js`, `server-BObZbrTf.js` and `cronjob-C8t_DPZ1.js`.
   - bex: no field, notice or refusal names an empty repository, and `lookupCommit` ignores the resolve failure, so the deploy is expected to fail in its build (t001 confirms).
   - Not duplicated: no board item names an empty repository (`scripts/pm-search.py` "empty repo", "repository is empty", "isGithubRepoEmpty").
-- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first): a new user's first service is the path Render designed this state for, and bex has no counterpart; nothing in [ADR018 § deploys](../../../docs/ADR018/deploys.md) records a sign-off.
+- **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): a new user's first service is the path Render designed this state for, and bex has no counterpart; nothing in [ADR018 § deploys](../../../../docs/ADR018/deploys.md) records a sign-off.
 - **Expected outcome:** A user who creates a service before their first commit reads why nothing deployed and what to do, instead of a failed build.
 - **Why now:** Creating a repository and a service before pushing is a common first step for new users. The confidence is medium because bex's current behavior has not been walked, which is why t001 comes first.
 - **Render parity task:** included, because this milestone changes GraphQL, REST, MCP and dashboard behavior.
+
+## Parked 2026-12-12
+
+All nine tasks are implemented and verified locally (dashboard gate, CLI suite, api/deploys/apps/github/core tests, operator envtest) and sit on branch `loopx-w4-995` at a35db17b40, rebased on `origin/main` d190c24d6e. The push is blocked because `scripts/ship-gates.sh`'s real-dependency backend suite cannot start: Docker Desktop on the host has a read-only containerd store (`docker run` fails with `meta.db: read-only file system`). Nothing from the branch is on `origin/main`: the board still shows the milestone's tasks as todo.
