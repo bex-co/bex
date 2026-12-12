@@ -1248,6 +1248,24 @@ function HealthChecksCardSkeleton() {
   );
 }
 
+function LogStreamCardSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <Card>
+      <CardHeadingSkeleton
+        title={t("observability.serviceTitle")}
+        description={t("observability.serviceDescription")}
+      />
+      <CardContent>
+        <EditableFieldRowSkeleton
+          label={t("observability.serviceDestinationLabel")}
+          hint={t("observability.serviceDestinationHelp")}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
 function EdgeCachingCardSkeleton({
   service,
 }: {
@@ -1520,6 +1538,8 @@ export function SettingsSectionSkeleton({
       return <MaintenanceCardSkeleton service={service} />;
     case "deploy-hook":
       return <DeployHookCardSkeleton />;
+    case "service-log-stream":
+      return <LogStreamCardSkeleton />;
     case "suspend":
       return <SuspendCardSkeleton service={service} />;
     case "danger-zone":

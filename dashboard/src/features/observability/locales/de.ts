@@ -318,6 +318,57 @@ const deObservability: Record<string, TranslationEntry> = {
     message: "Die Überschreibung konnte nicht zurückgesetzt werden",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "Log-Stream",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message:
+      "Leite die Logs deiner bex-Services an deinen externen Logging-Anbieter weiter.",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "Ziel",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message:
+      "Verwende den Standard-Log-Stream deines Workspace oder überschreibe ihn für diesen Service.",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "Log-Endpunkt",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "Keiner – Logs ausschließen",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "Überschreibt das Standardziel des Workspace",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "Vom Standardziel des Workspace festgelegt",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "Verwendet das Standardziel des Workspace",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "Log-Stream des Services überschreiben",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "Überschreiben",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default deObservability;

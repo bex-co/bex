@@ -314,6 +314,56 @@ const ruObservability: Record<string, TranslationEntry> = {
     message: "Не удалось сбросить переопределение",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "Лог-стрим",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message: "Пересылайте логи сервисов bex стороннему провайдеру логов.",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "Назначение",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message:
+      "Используйте лог-стрим рабочего пространства по умолчанию или переопределите его для этого сервиса.",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "Эндпоинт логов",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "Нет — исключить логи",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "Переопределяет значение рабочего пространства по умолчанию",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "Задано значением рабочего пространства по умолчанию",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "Используется значение рабочего пространства по умолчанию",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "Переопределить лог-стрим сервиса",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "Переопределить",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default ruObservability;

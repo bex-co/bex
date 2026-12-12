@@ -24,6 +24,7 @@ export type ServiceSettingsSectionId =
   | "edge-caching"
   | "maintenance"
   | "deploy-hook"
+  | "service-log-stream"
   | "suspend"
   | "danger-zone";
 
@@ -67,6 +68,7 @@ export function hasRuntimeRow(service: SettingsSectionsService): boolean {
  */
 export function serviceSettingsSections(
   service: SettingsSectionsService | undefined,
+  { logStream = false }: { logStream?: boolean } = {},
 ): ServiceSettingsSectionId[] {
   if (!service) return ["general", "notifications", "health-checks"];
   const { type, repo } = service;
@@ -107,6 +109,10 @@ export function serviceSettingsSections(
   // Every other type holds its Deploy Hook in its Deploy card; a cron job's
   // Deploy section is its schedule, so its hook stands alone.
   if (cron) sections.push("deploy-hook");
+  // Render's Log Stream, for a workspace whose plan allows an override (Pro
+  // and Scale, w6/267): the plan arrives with a query of its own, so the
+  // caller says whether it holds.
+  if (logStream) sections.push("service-log-stream");
   // Suspend (or Resume) and delete, at the bottom as on Render.
   sections.push("suspend", "danger-zone");
   return sections;

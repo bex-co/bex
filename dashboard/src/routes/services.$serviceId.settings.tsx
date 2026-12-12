@@ -52,6 +52,8 @@ import { MaintenanceModeSection } from "@/features/services/components/maintenan
 import { EdgeCachingSection } from "@/features/services/components/edge-caching-section";
 import { RuntimeRow } from "@/features/services/components/runtime-row";
 import { RegistryCredentialSection } from "@/features/services/components/registry-credential-section";
+import { ServiceLogStreamSection } from "@/features/observability/components/service-log-stream-section";
+import { useLogStreams } from "@/features/observability/hooks/use-log-streams";
 import { ServiceSettingsNavigation } from "@/features/services/components/service-settings-navigation";
 import {
   isCron,
@@ -116,7 +118,14 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   });
   const { pending, run } = useServiceLifecycle({ refetch });
   const { t } = useTranslations();
-  const sections = serviceSettingsSections(service ?? undefined);
+  // Render's Log Stream section is for a Pro or Scale workspace; the plan
+  // comes from bex-api, so the section list waits for it.
+  const logStreams = useLogStreams();
+  const sections = serviceSettingsSections(service ?? undefined, {
+    logStream:
+      !logStreams.loading &&
+      (logStreams.eligibility.canDrop || logStreams.eligibility.canRedirect),
+  });
   const { source: linkedSource, loading: linkedSourceLoading } = useBuildSource(
     service?.buildSourceId ?? null,
   );
@@ -473,6 +482,15 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         );
       case "deploy-hook":
         return <DeployHookSection serviceId={serviceId} />;
+      case "service-log-stream":
+        if (!service) return null;
+        return (
+          <ServiceLogStreamSection
+            serviceId={serviceId}
+            serviceName={service.name}
+            streams={logStreams}
+          />
+        );
       case "suspend":
         if (!service) return null;
         return (

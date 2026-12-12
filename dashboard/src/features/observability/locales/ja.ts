@@ -314,6 +314,57 @@ const jaObservability: Record<string, TranslationEntry> = {
     message: "上書きをリセットできませんでした",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "ログストリーム",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message:
+      "bex サービスのログをサードパーティのログプロバイダーに転送します。",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "送信先",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message:
+      "ワークスペースのデフォルトのログストリームを使うか、このサービス用に上書きします。",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "ログエンドポイント",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "なし - ログを除外",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "ワークスペースのデフォルトを上書き",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "ワークスペースのデフォルトで設定",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "ワークスペースのデフォルトを使用",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "サービスのログストリームを上書き",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "上書き",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default jaObservability;

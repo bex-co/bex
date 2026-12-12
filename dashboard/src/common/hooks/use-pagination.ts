@@ -9,8 +9,15 @@ const PAGE_SIZES = [25, 50, 100] as const;
 
 /** Render's page-size choices for `total` rows: every size below it, and the
  *  first that shows them all. */
-function pageSizeOptions(total: number): number[] {
-  return PAGE_SIZES.filter((_, i) => i === 0 || PAGE_SIZES[i - 1] < total);
+function pageSizeOptions(sizes: readonly number[], total: number): number[] {
+  return sizes.filter((_, i) => i === 0 || sizes[i - 1] < total);
+}
+
+export interface PaginationOptions {
+  /** The page-size choices, the first being the default. Render's tables use 25, 50, 100. */
+  sizes?: readonly number[];
+  /** Show the bar from this many rows. Default: once the rows pass the first page size. */
+  barFromRows?: number;
 }
 
 export interface PaginationBarProps {
@@ -27,9 +34,12 @@ export interface PaginationBarProps {
  * page, which Render does when the search or the sort changes; `bar` is null
  * while every row fits on the first page.
  */
-export function usePagination<T>(rows: readonly T[]) {
+export function usePagination<T>(
+  rows: readonly T[],
+  { sizes = PAGE_SIZES, barFromRows }: PaginationOptions = {},
+) {
   const [pageIndex, setPageIndex] = useState(0);
-  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
+  const [pageSize, setPageSize] = useState<number>(sizes[0]);
   // A row added or removed goes back to the first page, as Render's does.
   const [rowCount, setRowCount] = useState(rows.length);
   if (rowCount !== rows.length) {
@@ -38,11 +48,11 @@ export function usePagination<T>(rows: readonly T[]) {
   }
   const resetPageIndex = useCallback(() => setPageIndex(0), []);
   const bar: PaginationBarProps | null =
-    rows.length > PAGE_SIZES[0]
+    rows.length >= (barFromRows ?? sizes[0] + 1)
       ? {
           pageIndex,
           pageSize,
-          pageSizes: pageSizeOptions(rows.length),
+          pageSizes: pageSizeOptions(sizes, rows.length),
           totalItems: rows.length,
           onPageIndexChange: setPageIndex,
           onPageSizeChange: (size) => {

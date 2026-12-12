@@ -25,6 +25,30 @@ vi.mock("@/features/observability/hooks/use-log-streams", () => ({
   useLogStreams: () => state,
 }));
 
+// The panel renders without a router: a link is its target as an anchor.
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    to,
+    params,
+    hash,
+    children,
+    className,
+  }: {
+    to: string;
+    params?: Record<string, string>;
+    hash?: string;
+    children: React.ReactNode;
+    className?: string;
+  }) => (
+    <a
+      className={className}
+      href={`${to.replace("$serviceId", params?.serviceId ?? "")}#${hash}`}
+    >
+      {children}
+    </a>
+  ),
+}));
+
 const saveDefault = vi.fn();
 const removeDefault = vi.fn();
 const saveOverride = vi.fn();
@@ -336,5 +360,57 @@ describe("a failed read", () => {
     render(<LogStreamsPanel />);
     expect(screen.getByText("Couldn't load log streams")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Set default/ })).toBeNull();
+  });
+});
+
+describe("the overrides list", () => {
+  const many = (n: number): LogStreamOverrideView[] =>
+    Array.from({ length: n }, (_, i) => ({
+      resourceId: `srv-${i}`,
+      setting: "send" as const,
+      endpoint: `logs${i}.example.com:514`,
+      hasToken: false,
+    }));
+
+  it("links each service name to its own Log Stream section", () => {
+    state.overrides = [
+      {
+        resourceId: "srv-api",
+        setting: "send",
+        endpoint: "logs.example.com:514",
+        hasToken: false,
+      },
+    ];
+    render(<LogStreamsPanel />);
+    expect(screen.getByRole("link", { name: "api" })).toHaveAttribute(
+      "href",
+      "/services/srv-api/settings#service-log-stream",
+    );
+  });
+
+  it("shows five rows a page and no pager below ten rows", () => {
+    state.overrides = many(9);
+    render(<LogStreamsPanel />);
+    expect(screen.getAllByRole("row")).toHaveLength(1 + 5);
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+  });
+
+  it("pages ten rows five at a time, with 5, 10 and 25 as page sizes", async () => {
+    state.overrides = many(12);
+    const user = userEvent.setup();
+    render(<LogStreamsPanel />);
+    expect(screen.getAllByRole("row")).toHaveLength(1 + 5);
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("logs5.example.com:514")).toBeInTheDocument();
+    expect(screen.queryByText("logs0.example.com:514")).toBeNull();
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Items to show per page" }),
+    );
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "5 per page",
+      "10 per page",
+      "25 per page",
+    ]);
   });
 });

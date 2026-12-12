@@ -52,7 +52,7 @@ export function OverrideDialog({
 }: {
   /** The override being edited; absent for a new one. */
   existing?: LogStreamOverrideView;
-  /** The service being edited, when it is one of `targets`' own. */
+  /** The service being edited. With it, the dialog does not ask which service. */
   target?: OverrideTarget;
   /** The services a new override can name. */
   targets: OverrideTarget[];
@@ -66,7 +66,9 @@ export function OverrideDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslations();
-  const [resourceId, setResourceId] = useState(existing?.resourceId ?? "");
+  const [resourceId, setResourceId] = useState(
+    existing?.resourceId ?? target?.id ?? "",
+  );
   const [choice, setChoice] = useState<"send" | "drop">(
     existing?.setting ?? (eligibility.canRedirect ? "send" : "drop"),
   );
@@ -110,7 +112,7 @@ export function OverrideDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
-          {existing ? null : (
+          {existing || target ? null : (
             <div className="space-y-2">
               <Label htmlFor="override-service">
                 {t("observability.fieldService")}

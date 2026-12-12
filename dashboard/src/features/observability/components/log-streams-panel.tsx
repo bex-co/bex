@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { AlertTriangle, MoreHorizontal, Plus, ShieldAlert } from "lucide-react";
 import {
   Card,
@@ -25,8 +26,10 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { PaginationBar } from "@/common/components/pagination-bar";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
+import { usePagination } from "@/common/hooks/use-pagination";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -49,6 +52,9 @@ const DELETE_PHRASE = "sudo delete log stream";
 
 /** Rows from which the Overrides list gets Render's search field. */
 const SEARCH_FROM_ROWS = 5;
+
+/** Render's Overrides pager: five rows a page, or 10 or 25, shown from ten rows. */
+const OVERRIDE_PAGING = { sizes: [5, 10, 25], barFromRows: 10 } as const;
 
 type Dialog =
   | { kind: "default" }
@@ -89,6 +95,11 @@ export function LogStreamsPanel() {
       o.endpoint.toLowerCase().includes(q)
     );
   });
+
+  const { pageRows, resetPageIndex, bar } = usePagination(
+    rows,
+    OVERRIDE_PAGING,
+  );
 
   const adminReason =
     loaded && !canManage ? t("observability.adminOnly") : undefined;
@@ -228,7 +239,10 @@ export function LogStreamsPanel() {
                   <Input
                     type="search"
                     value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
+                    onChange={(e) => {
+                      setFilter(e.target.value);
+                      resetPageIndex();
+                    }}
                     placeholder={t("observability.searchOverrides")}
                     aria-label={t("observability.searchOverrides")}
                     className="max-w-64"
@@ -252,10 +266,17 @@ export function LogStreamsPanel() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {rows.map((o) => (
+                      {pageRows.map((o) => (
                         <TableRow key={o.resourceId}>
                           <TableCell className="truncate text-sm">
-                            {nameOf(o.resourceId)}
+                            <Link
+                              to="/services/$serviceId/settings"
+                              params={{ serviceId: o.resourceId }}
+                              hash="service-log-stream"
+                              className="text-primary hover:underline"
+                            >
+                              {nameOf(o.resourceId)}
+                            </Link>
                           </TableCell>
                           <TableCell className="text-sm">
                             {o.setting === "drop" ? (
@@ -310,6 +331,7 @@ export function LogStreamsPanel() {
                     </TableBody>
                   </Table>
                 )}
+                {bar ? <PaginationBar {...bar} /> : null}
               </div>
             </section>
           </>

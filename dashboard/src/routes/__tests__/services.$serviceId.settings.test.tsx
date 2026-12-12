@@ -13,6 +13,7 @@ import {
 import { ServiceSettingsPage } from "../services.$serviceId.settings";
 import { ServiceSettingsSkeleton } from "@/common/components/route-skeletons";
 import type { ServiceView } from "@/features/services/types";
+import type { UseLogStreamsResult } from "@/features/observability/hooks/use-log-streams";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
 
 // The Settings page is a client of useServer plus each section's own data
@@ -126,6 +127,28 @@ vi.mock("@/features/services/hooks/use-custom-domain-owner", () => ({
     refetch: vi.fn(),
   }),
   useCustomDomainCountsByService: () => ({ services: [], hasMore: false }),
+}));
+
+// Render's Log Stream section reads the workspace's plan and overrides; a
+// Hobby workspace (neither allowed) is the default here.
+const logStreamState: UseLogStreamsResult = {
+  defaultStream: { endpoint: "", preview: "send", hasToken: false },
+  overrides: [],
+  eligibility: { canDrop: false, canRedirect: false },
+  loading: false,
+  error: undefined,
+};
+vi.mock("@/features/observability/hooks/use-log-streams", () => ({
+  useLogStreams: () => logStreamState,
+}));
+vi.mock("@/features/observability/hooks/use-log-stream-actions", () => ({
+  useLogStreamActions: () => ({
+    saveDefault: vi.fn(),
+    removeDefault: vi.fn(),
+    saveOverride: vi.fn(async () => null),
+    resetOverride: vi.fn(async () => null),
+    busy: false,
+  }),
 }));
 
 vi.mock("@/features/services/hooks/use-idle-timeout", () => ({
@@ -504,6 +527,14 @@ beforeEach(() => {
   serverState.service = null;
   serverState.loading = false;
   serverState.error = undefined;
+  logStreamState.defaultStream = {
+    endpoint: "",
+    preview: "send",
+    hasToken: false,
+  };
+  logStreamState.overrides = [];
+  logStreamState.eligibility = { canDrop: false, canRedirect: false };
+  logStreamState.loading = false;
   setBuildCommand.mockClear();
   setDockerfilePath.mockClear();
   setDockerContext.mockClear();
@@ -1238,6 +1269,86 @@ describe("ServiceSettingsPage", () => {
       "Nothing is serving yet — it goes live when a deploy succeeds.",
     );
     expect(dialog).not.toHaveTextContent("old instances are replaced");
+  });
+
+  describe("Log Stream (w6/267)", () => {
+    it("has no Log Stream section in a Hobby workspace", async () => {
+      serverState.service = svc({});
+      renderSettings();
+
+      expect(await sectionHrefs()).not.toContain("#service-log-stream");
+      expect(document.getElementById("service-log-stream")).toBeNull();
+    });
+
+    it("shows a Pro workspace's service the default destination before Suspend", async () => {
+      logStreamState.eligibility = { canDrop: true, canRedirect: false };
+      logStreamState.defaultStream = {
+        endpoint: "logs.example.com:514",
+        preview: "send",
+        hasToken: true,
+      };
+      serverState.service = svc({});
+      renderSettings();
+
+      const hrefs = await sectionHrefs();
+      expect(hrefs.indexOf("#service-log-stream")).toBe(
+        hrefs.indexOf("#suspend") - 1,
+      );
+      expect(
+        await screen.findByTestId("service-logstream-endpoint"),
+      ).toHaveTextContent("logs.example.com:514");
+      expect(screen.getByTestId("service-logstream-token")).toHaveTextContent(
+        "••••••",
+      );
+      expect(
+        screen.getByRole("link", { name: "Set by workspace default" }),
+      ).toHaveAttribute("href", "/observability#log-streams");
+    });
+
+    it("shows an override, and a drop as excluded with no token", async () => {
+      logStreamState.eligibility = { canDrop: true, canRedirect: true };
+      logStreamState.overrides = [
+        { resourceId: "app", setting: "drop", endpoint: "", hasToken: false },
+      ];
+      serverState.service = svc({});
+      renderSettings();
+
+      expect(
+        await screen.findByTestId("service-logstream-endpoint"),
+      ).toHaveTextContent("None - Exclude logs");
+      expect(screen.queryByTestId("service-logstream-token")).toBeNull();
+      expect(
+        screen.getByRole("link", { name: "Overrides workspace default" }),
+      ).toBeInTheDocument();
+    });
+
+    it("opens Override on Scale with the forward choice, and disables Reset without an override", async () => {
+      logStreamState.eligibility = { canDrop: true, canRedirect: true };
+      serverState.service = svc({});
+      const user = userEvent.setup();
+      renderSettings();
+
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Override service log stream",
+        }),
+      );
+      expect(
+        screen.getByRole("menuitem", { name: "Reset to default" }),
+      ).toHaveAttribute("aria-disabled", "true");
+      await user.click(screen.getByRole("menuitem", { name: "Override" }));
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "Override default log stream",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByLabelText("Forward to a different destination"),
+      ).toBeChecked();
+      // The service is fixed: the dialog does not ask which one.
+      expect(screen.queryByLabelText("Service")).toBeNull();
+    });
   });
 
   it("offers Resume under the Suspend anchor for a suspended service", async () => {

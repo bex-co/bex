@@ -313,6 +313,56 @@ const koObservability: Record<string, TranslationEntry> = {
     message: "재정의를 재설정하지 못했습니다",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "로그 스트림",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message: "bex 서비스 로그를 타사 로깅 제공업체로 전달합니다.",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "대상",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message:
+      "워크스페이스의 기본 로그 스트림을 사용하거나 이 서비스에 대해 재정의합니다.",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "로그 엔드포인트",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "없음 - 로그 제외",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "워크스페이스 기본값을 재정의함",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "워크스페이스 기본값으로 설정됨",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "워크스페이스 기본값 사용 중",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "서비스 로그 스트림 재정의",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "재정의",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default koObservability;

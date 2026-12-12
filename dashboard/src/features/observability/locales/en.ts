@@ -313,6 +313,56 @@ const enObservability: Record<string, TranslationEntry> = {
     message: "Couldn't reset the override",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "Log Stream",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message: "Forward bex service logs to your third-party logging provider.",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "Destination",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message:
+      "Use your workspace's default log stream or override for this service.",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "Log endpoint",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "None - Exclude logs",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "Overrides workspace default",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "Set by workspace default",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "Using workspace default",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "Override service log stream",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "Override",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default enObservability;

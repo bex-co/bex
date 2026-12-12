@@ -6,6 +6,7 @@ import {
   Globe2,
   GitBranch,
   Hammer,
+  ScrollText,
   HeartPulse,
   KeyRound,
   Network,
@@ -93,6 +94,10 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
   "deploy-hook": {
     labelKey: "services.deployHookTitle",
     icon: Webhook,
+  },
+  "service-log-stream": {
+    labelKey: "observability.serviceTitle",
+    icon: ScrollText,
   },
   suspend: {
     labelKey: "services.suspendCardTitle",

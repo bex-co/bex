@@ -315,6 +315,57 @@ const ptObservability: Record<string, TranslationEntry> = {
     message: "Não foi possível redefinir a substituição",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "Fluxo de logs",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message:
+      "Encaminhe os logs dos serviços do bex para o seu provedor de logs externo.",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "Destino",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message:
+      "Use o log stream padrão do seu workspace ou substitua-o para este serviço.",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "Endpoint de logs",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "Nenhum - excluir logs",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "Substitui o padrão do workspace",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "Definido pelo padrão do workspace",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "Usando o padrão do workspace",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "Substituir o log stream do serviço",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "Substituir",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default ptObservability;

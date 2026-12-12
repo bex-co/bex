@@ -306,6 +306,55 @@ const zhObservability: Record<string, TranslationEntry> = {
     message: "无法重置覆盖",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "日志流",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message: "将 bex 服务日志转发到你的第三方日志提供商。",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "目标",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message: "使用工作区的默认日志流，或为此服务单独覆盖。",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "日志端点",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "无 - 排除日志",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "覆盖工作区默认值",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "由工作区默认值设置",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "使用工作区默认值",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "覆盖服务日志流",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "覆盖",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default zhObservability;

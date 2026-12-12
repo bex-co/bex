@@ -316,6 +316,57 @@ const esObservability: Record<string, TranslationEntry> = {
     message: "No se pudo restablecer la anulación",
     description: "Fallback error when resetting an override fails",
   },
+  "observability.serviceTitle": {
+    message: "Flujo de registros",
+    description:
+      "Service Settings section title (Log Stream) and its navigation entry",
+  },
+  "observability.serviceDescription": {
+    message:
+      "Reenvía los logs de los servicios de bex a tu proveedor de registros externo.",
+    description: "Service Settings Log Stream card description",
+  },
+  "observability.serviceDestinationLabel": {
+    message: "Destino",
+    description: "Row label of the service's log destination",
+  },
+  "observability.serviceDestinationHelp": {
+    message:
+      "Usa el log stream predeterminado de tu workspace o anúlalo para este servicio.",
+    description: "Help under the service's log destination label",
+  },
+  "observability.serviceEndpointLabel": {
+    message: "Endpoint de logs",
+    description: "Label of the endpoint on the service's log stream card",
+  },
+  "observability.serviceNoneExclude": {
+    message: "Ninguno: excluir logs",
+    description: "Endpoint line of a service whose override forwards no logs",
+  },
+  "observability.serviceOverrides": {
+    message: "Anula el valor predeterminado del workspace",
+    description:
+      "Link under the card when the service overrides the workspace default",
+  },
+  "observability.serviceSetByDefault": {
+    message: "Definido por el valor predeterminado del workspace",
+    description:
+      "Link under the card when the workspace default sets the destination",
+  },
+  "observability.serviceUsingDefault": {
+    message: "Usa el valor predeterminado del workspace",
+    description:
+      "Link under the card when the service uses the workspace default and none is set",
+  },
+  "observability.serviceMenu": {
+    message: "Anular el log stream del servicio",
+    description:
+      "aria-label of the service log stream card's menu (Override service log stream)",
+  },
+  "observability.serviceOverride": {
+    message: "Anular",
+    description: "Menu item that overrides the service's log stream",
+  },
 };
 
 export default esObservability;
