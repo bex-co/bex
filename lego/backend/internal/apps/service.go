@@ -2420,6 +2420,13 @@ func (s *Service) CreateShellSession(ctx context.Context, name, instanceID strin
 	if err := s.requireUnprotected(ctx, a, "shell"); err != nil {
 		return ShellSessionView{}, err
 	}
+	// A bex API key opens a shell only when its grant covers the pair the
+	// ticket names and the gateway holds the shell to (w33/m974): refusing
+	// here, before the temporary instance a cron job's Shell starts, instead
+	// of minting a ticket the gateway would kill on connect.
+	if err := s.RequireMissingKeyGrants(ctx, ShellKeyActions...); err != nil {
+		return ShellSessionView{}, err
+	}
 	if len(s.ShellTicketSecret) == 0 || strings.TrimSpace(s.ShellWSURL) == "" {
 		return ShellSessionView{}, core.ErrShellUnavailable
 	}
