@@ -209,18 +209,33 @@ func (s *conformJobStore) GetJob(_ context.Context, _, tenantID, jobID string) (
 	return j, nil
 }
 
-func (s *conformJobStore) UpdateJobStatus(_ context.Context, jobID, status string) (store.Job, error) {
+func (s *conformJobStore) RequestJobCancel(_ context.Context, jobID string, started *time.Time, at time.Time) (store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, ok := s.jobs[jobID]
-	if !ok {
+	if !ok || (j.Status != store.JobPending && j.Status != store.JobRunning) {
 		return store.Job{}, store.ErrNotFound
 	}
-	j.Status = status
-	fin := conformEpoch.Add(time.Minute)
-	j.FinishedAt = &fin
+	if j.CancelRequestedAt == nil {
+		j.CancelRequestedAt = &at
+	}
+	if j.StartedAt == nil && started != nil {
+		j.StartedAt = started
+		j.Status = store.JobRunning
+	}
 	s.jobs[jobID] = j
 	return j, nil
+}
+
+func (s *conformJobStore) FinishMissingJob(ctx context.Context, jobID string) (store.Job, error) {
+	j, err := s.JobByID(ctx, jobID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	if j.CancelRequestedAt != nil {
+		return s.ObserveJob(ctx, jobID, store.JobCanceled, nil, j.CancelRequestedAt)
+	}
+	return s.ObserveJob(ctx, jobID, store.JobFailed, nil, new(time.Now().UTC()))
 }
 
 func (s *conformJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, error) {
@@ -241,6 +256,9 @@ func (s *conformJobStore) ObserveJob(_ context.Context, jobID, status string, st
 	j.Status = status
 	if j.StartedAt == nil {
 		j.StartedAt = startedAt
+	}
+	if status == store.JobCanceled && j.CancelRequestedAt != nil {
+		finishedAt = j.CancelRequestedAt
 	}
 	j.FinishedAt = finishedAt
 	s.jobs[jobID] = j

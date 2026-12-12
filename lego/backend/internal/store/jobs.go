@@ -42,6 +42,9 @@ type Job struct {
 	// Kind is JobKindCommand for a one-off job and JobKindShell for an
 	// ephemeral shell (w6/m1000); empty reads as a command.
 	Kind string `json:"kind,omitempty"`
+	// CancelRequestedAt is the first durable cancellation request. The run
+	// stays unfinished until the cluster accepts deletion.
+	CancelRequestedAt *time.Time `json:"-"`
 }
 
 // Job kinds. A shell's row exists for billing and cleanup: the jobs API never
@@ -60,11 +63,11 @@ const (
 	JobCanceled  = "canceled"
 )
 
-const jobColumns = `id, service_name, tenant_id, start_command, plan_id, status, created_at, started_at, finished_at, kind`
+const jobColumns = `id, service_name, tenant_id, start_command, plan_id, status, created_at, started_at, finished_at, kind, cancel_requested_at`
 
 func scanJob(row pgx.Row) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.ServiceName, &j.TenantID, &j.StartCommand, &j.PlanID, &j.Status, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Kind)
+	err := row.Scan(&j.ID, &j.ServiceName, &j.TenantID, &j.StartCommand, &j.PlanID, &j.Status, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Kind, &j.CancelRequestedAt)
 	return j, err
 }
 
@@ -92,7 +95,8 @@ func (s *PGStore) ObserveJob(ctx context.Context, jobID, status string, startedA
 	j, err := scanJob(s.Pool.QueryRow(ctx, `
 UPDATE jobs SET status = $2,
        started_at = COALESCE(started_at, $3::timestamptz),
-       finished_at = CASE WHEN $2 IN ('succeeded','failed','canceled') THEN COALESCE($4::timestamptz, now()) END
+       finished_at = CASE WHEN $2 = 'canceled' THEN COALESCE(cancel_requested_at, $4::timestamptz, now())
+                          WHEN $2 IN ('succeeded','failed') THEN COALESCE($4::timestamptz, now()) END
  WHERE id = $1 AND status IN ('pending','running')
 RETURNING `+jobColumns, jobID, status, startedAt, finishedAt))
 	if err != nil {
@@ -120,7 +124,8 @@ const jobRunHorizon = 32 * 24 * time.Hour
 func (s *PGStore) JobsRunningBetween(ctx context.Context, appID, tenantID string, start, end time.Time) ([]Job, error) {
 	return collectWith(scanJob)(s.Pool.Query(ctx, `SELECT `+jobColumns+` FROM jobs
  WHERE service_name = $1 AND tenant_id = $2 AND created_at > $5
-   AND started_at IS NOT NULL AND started_at < $4 AND (finished_at IS NULL OR finished_at > $3)`,
+   AND started_at IS NOT NULL AND started_at < $4
+   AND COALESCE(finished_at, cancel_requested_at, 'infinity'::timestamptz) > $3`,
 		appID, tenantID, start, end, start.Add(-jobRunHorizon)))
 }
 
@@ -210,25 +215,30 @@ func (s *PGStore) JobByID(ctx context.Context, jobID string) (Job, error) {
 	return j, nil
 }
 
-// UpdateJobStatus transitions a job to the given terminal or running status,
-// stamping the appropriate timestamp. The UPDATE is a no-op on already-terminal
-// rows (prevents double-close races) — callers check the returned row's status.
-func (s *PGStore) UpdateJobStatus(ctx context.Context, jobID, status string) (Job, error) {
-	var q string
-	var args []any
-	switch status {
-	case JobRunning:
-		q = `UPDATE jobs SET status = $2, started_at = now() WHERE id = $1 AND status = $3 RETURNING ` + jobColumns
-		args = []any{jobID, status, JobPending}
-	case JobSucceeded, JobFailed, JobCanceled:
-		q = `UPDATE jobs SET status = $2, finished_at = now() WHERE id = $1 AND status NOT IN ('succeeded','failed','canceled') RETURNING ` + jobColumns
-		args = []any{jobID, status}
-	default:
-		q = `UPDATE jobs SET status = $2 WHERE id = $1 RETURNING ` + jobColumns
-		args = []any{jobID, status}
+// RequestJobCancel records the cutoff and the run's observed start before
+// deleting its AppJob. Both survive an interrupted delete or a second request.
+func (s *PGStore) RequestJobCancel(ctx context.Context, jobID string, startedAt *time.Time, at time.Time) (Job, error) {
+	j, err := scanJob(s.Pool.QueryRow(ctx, `
+UPDATE jobs SET cancel_requested_at = COALESCE(cancel_requested_at, $3),
+       started_at = COALESCE(started_at, $2::timestamptz),
+       status = CASE WHEN $2::timestamptz IS NOT NULL THEN 'running' ELSE status END
+ WHERE id = $1 AND kind = 'command' AND status IN ('pending','running')
+RETURNING `+jobColumns, jobID, startedAt, at))
+	if err != nil {
+		return Job{}, classify("job", err)
 	}
+	return j, nil
+}
 
-	j, err := scanJob(s.Pool.QueryRow(ctx, q, args...))
+// FinishMissingJob resolves a missing AppJob against the current row. A
+// reader can have fetched the row before a cancel and missed the AppJob
+// after deletion, so only the UPDATE can safely distinguish loss from cancel.
+func (s *PGStore) FinishMissingJob(ctx context.Context, jobID string) (Job, error) {
+	j, err := scanJob(s.Pool.QueryRow(ctx, `
+UPDATE jobs SET status = CASE WHEN cancel_requested_at IS NULL THEN 'failed' ELSE 'canceled' END,
+       finished_at = COALESCE(cancel_requested_at, now())
+ WHERE id = $1 AND kind = 'command' AND status IN ('pending','running')
+RETURNING `+jobColumns, jobID))
 	if err != nil {
 		return Job{}, classify("job", err)
 	}

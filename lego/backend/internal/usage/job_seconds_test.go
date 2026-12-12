@@ -179,3 +179,20 @@ func TestEphemeralShellConnectionBillsAtItsPlansRate(t *testing.T) {
 		t.Fatalf("starter row = %+v, want the shell billed on its own plan only", row)
 	}
 }
+
+func TestJobCancelInterruptedAtHourClose(t *testing.T) {
+	app := store.App{ID: "srv-jobs", TenantID: "tea-jobs", Name: "web", Tier: "starter"}
+	window := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	started, cutoff := window.Add(5*time.Minute), window.Add(6*time.Minute)
+	running := jobAt("job-running", "plan-srv-006", &started, nil)
+	running.CancelRequestedAt = &cutoff
+	pending := jobAt("job-pending", "plan-srv-006", nil, nil)
+	pending.CancelRequestedAt = &cutoff
+	for _, finished := range []*time.Time{nil, &cutoff} {
+		running.FinishedAt, pending.FinishedAt = finished, finished
+		st := meterJobsWindow(t, app, []store.Job{running, pending}, window)
+		if row, ok := instanceRow(st, app, store.UsageKindInstanceSeconds, "starter", window); !ok || row.Quantity != 60 {
+			t.Fatalf("finished=%v: usage = %+v, want 60 seconds", finished, row)
+		}
+	}
+}

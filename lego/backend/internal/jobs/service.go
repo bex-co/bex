@@ -57,7 +57,8 @@ var ErrJobsUnavailable = core.Unavailable("jobs unavailable: BEX_CP_DB_URI is no
 type JobStore interface {
 	ListJobs(ctx context.Context, serviceName, tenantID string, filter store.JobListFilter) ([]store.Job, error)
 	GetJob(ctx context.Context, serviceName, tenantID, jobID string) (store.Job, error)
-	UpdateJobStatus(ctx context.Context, jobID, status string) (store.Job, error)
+	RequestJobCancel(ctx context.Context, jobID string, startedAt *time.Time, at time.Time) (store.Job, error)
+	FinishMissingJob(ctx context.Context, jobID string) (store.Job, error)
 	CreateJob(ctx context.Context, j store.Job) (store.Job, error)
 	ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error)
 	ListUnfinishedJobs(ctx context.Context, limit int) ([]store.Job, error)
@@ -385,72 +386,127 @@ func (s *Service) Cancel(ctx context.Context, serviceID, jobID string) (JobView,
 		}
 		return JobView{}, err
 	}
-	if unfinished(j) {
-		j = s.syncStatus(ctx, store.ManagedAppID(a.Labels), a.Namespace, j)
-	}
 	if !unfinished(j) {
 		return JobView{}, fmt.Errorf("%w: job %q is already %s", core.ErrConflict, jobID, j.Status)
 	}
-	job := &appv1alpha1.AppJob{ObjectMeta: metav1.ObjectMeta{Name: j.ID, Namespace: a.Namespace}}
-	if err := s.Client.Delete(ctx, job); err != nil && !apierrors.IsNotFound(err) {
-		return JobView{}, fmt.Errorf("cancel job %s: %w", j.ID, err)
-	}
-	canceled, err := s.Store.UpdateJobStatus(ctx, jobID, store.JobCanceled)
-	if errors.Is(err, store.ErrNotFound) {
-		// A read in between may have recorded the cancel first, from the
-		// AppJob's finalizer: that is this cancel's outcome.
-		if canceled, err = s.Store.GetJob(ctx, j.ServiceName, j.TenantID, jobID); err == nil && canceled.Status != store.JobCanceled {
-			return JobView{}, fmt.Errorf("%w: job %q already reached a terminal state", core.ErrConflict, jobID)
-		}
-	}
+	job, err := s.readAppJob(ctx, a.Namespace, j.ID)
 	if err != nil {
 		return JobView{}, err
+	}
+	now := s.Now()
+	if job == nil && j.CancelRequestedAt == nil && now.Sub(j.CreatedAt) < appJobGrace && j.Status == store.JobPending {
+		// Create writes the row first. Closing it here could leave the
+		// command it is about to submit running without a record.
+		return JobView{}, fmt.Errorf("%w: job %q is still being submitted, retry cancel", core.ErrConflict, jobID)
+	}
+	canceled, err := s.reconcile(ctx, store.ManagedAppID(a.Labels), j, job, now, true)
+	if err != nil {
+		return JobView{}, err
+	}
+	if canceled.Status != store.JobCanceled || (job != nil && job.Status.Phase.Terminal()) {
+		return JobView{}, fmt.Errorf("%w: job %q is already %s", core.ErrConflict, jobID, canceled.Status)
 	}
 	s.RecordAppConfigChanged(ctx, a, core.AuditVerbJobCancel)
 	return view(canceled), nil
 }
 
-// syncStatus reads the job's AppJob in namespace and records what its run
-// showed. It swallows every error: a sync is best-effort, and a brief cluster
-// outage must not fail a list or get. appID keys the completion fact ("" for a
-// hand-applied service ⇒ no fact).
-func (s *Service) syncStatus(ctx context.Context, appID, namespace string, j store.Job) store.Job {
+func (s *Service) readAppJob(ctx context.Context, namespace, id string) (*appv1alpha1.AppJob, error) {
 	job := &appv1alpha1.AppJob{}
-	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: j.ID}, job); err != nil {
-		if !apierrors.IsNotFound(err) {
-			return j
-		}
-		job = nil
+	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: id}, job); err != nil {
+		return nil, client.IgnoreNotFound(err)
 	}
-	return s.observe(ctx, appID, j, job, s.Now())
+	return job, nil
+}
+
+// Read-side sync is best-effort. A brief cluster or store outage must not
+// fail a list or get. Cancel itself must surface errors.
+func (s *Service) syncStatus(ctx context.Context, appID, namespace string, j store.Job) store.Job {
+	job, err := s.readAppJob(ctx, namespace, j.ID)
+	if err != nil {
+		return j
+	}
+	updated, _ := s.reconcile(ctx, appID, j, job, s.Now(), false)
+	return updated
 }
 
 // appJobGrace is how long a record may have no AppJob before its run counts as
 // lost: Create writes the record a moment before the AppJob.
 const appJobGrace = 2 * time.Minute
 
-// observe records job's state on j, and the completion fact when it ended.
-// No AppJob (nil) means its run is gone: deleted with its service, or a
-// record from before w6/m998, whose run never existed. Such a job failed.
-func (s *Service) observe(ctx context.Context, appID string, j store.Job, job *appv1alpha1.AppJob, now time.Time) store.Job {
-	status, started, finished := store.JobFailed, (*time.Time)(nil), (*time.Time)(nil)
-	if job == nil {
-		if now.Sub(j.CreatedAt) < appJobGrace {
-			return j
-		}
-	} else {
-		status = storeStatus(job.Status.Phase)
-		started, finished = timeOrNil(job.Status.StartedAt), timeOrNil(job.Status.FinishedAt)
+// reconcile returns the last known state even on failure. A read or a
+// background pass resumes an interrupted cancellation just as a retry does.
+func (s *Service) reconcile(ctx context.Context, appID string, j store.Job, job *appv1alpha1.AppJob, now time.Time, cancel bool) (store.Job, error) {
+	var updated store.Job
+	var err error
+	switch {
+	case job == nil && (j.CancelRequestedAt != nil || now.Sub(j.CreatedAt) >= appJobGrace):
+		updated, err = s.Store.FinishMissingJob(ctx, j.ID)
+	case job != nil && job.Status.Phase.Terminal():
+		updated, err = s.observeRun(ctx, j, job)
+	case cancel || j.CancelRequestedAt != nil:
+		updated, err = s.stopRun(ctx, j, job, now)
+	case job == nil:
+		return j, nil
+	default:
+		updated, err = s.observeRun(ctx, j, job)
 	}
-	if status == j.Status && (j.StartedAt != nil || started == nil) {
-		return j
+	if errors.Is(err, store.ErrNotFound) {
+		// A concurrent observer won the terminal write.
+		updated, err = s.Store.GetJob(ctx, j.ServiceName, j.TenantID, j.ID)
+	} else if err == nil {
+		s.recordJobRunEnded(ctx, appID, updated)
 	}
-	updated, err := s.Store.ObserveJob(ctx, j.ID, status, started, finished)
 	if err != nil {
-		return j
+		return j, err
 	}
-	s.recordJobRunEnded(ctx, appID, updated)
-	return updated
+	return updated, nil
+}
+
+func (s *Service) observeRun(ctx context.Context, j store.Job, job *appv1alpha1.AppJob) (store.Job, error) {
+	status := storeStatus(job.Status.Phase)
+	started := timeOrNil(job.Status.StartedAt)
+	if status == j.Status && (j.StartedAt != nil || started == nil) {
+		return j, nil
+	}
+	return s.Store.ObserveJob(ctx, j.ID, status, started, timeOrNil(job.Status.FinishedAt))
+}
+
+// Only an accepted delete (or an already absent AppJob) closes the record.
+func (s *Service) stopRun(ctx context.Context, j store.Job, job *appv1alpha1.AppJob, now time.Time) (store.Job, error) {
+	var started *time.Time
+	if job != nil {
+		started = timeOrNil(job.Status.StartedAt)
+	}
+	if j.CancelRequestedAt == nil || j.StartedAt == nil && started != nil {
+		var err error
+		j, err = s.Store.RequestJobCancel(ctx, j.ID, started, now)
+		if err != nil {
+			return j, err
+		}
+	}
+	if job != nil && job.DeletionTimestamp.IsZero() {
+		// A newer status could include a start or a genuine completion.
+		err := s.Client.Delete(ctx, job, client.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion})
+		if apierrors.IsConflict(err) {
+			current, getErr := s.readAppJob(ctx, job.Namespace, j.ID)
+			if getErr != nil {
+				return j, getErr
+			}
+			switch {
+			case current == nil:
+				return s.Store.FinishMissingJob(ctx, j.ID)
+			case current.Status.Phase.Terminal():
+				return s.observeRun(ctx, j, current)
+			case !current.DeletionTimestamp.IsZero():
+				started = timeOrNil(current.Status.StartedAt)
+				err = nil
+			}
+		}
+		if err != nil && !apierrors.IsNotFound(err) {
+			return j, fmt.Errorf("cancel job %s: %w", j.ID, err)
+		}
+	}
+	return s.Store.ObserveJob(ctx, j.ID, store.JobCanceled, started, j.CancelRequestedAt)
 }
 
 // storeStatus maps an AppJob's phase to Render's job status.
@@ -522,7 +578,7 @@ func (s *Service) syncOnce(ctx context.Context) error {
 		if kind, ok := ids.KindOf(j.ServiceName); ok && kind == ids.Service {
 			appID = j.ServiceName
 		}
-		s.observe(ctx, appID, j, job, now)
+		_, _ = s.reconcile(ctx, appID, j, job, now, false)
 	}
 	return nil
 }

@@ -105,3 +105,42 @@ func TestPGJobRunsAreRecordedAsTheyRan(t *testing.T) {
 		t.Fatalf("runs an hour after the first ended = %+v, %v", later, err)
 	}
 }
+
+func TestPGMissingJobUsesCurrentCancelIntent(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	tenant, service := seedDiskApp(t, ctx, s)
+	started := time.Now().UTC().Truncate(time.Second)
+	cutoff := started.Add(time.Minute)
+	create := func() Job {
+		t.Helper()
+		j, err := s.CreateJob(ctx, Job{ID: id.New(id.Job), ServiceName: service, TenantID: tenant, Status: JobPending})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	stale := create()
+	if _, err := s.RequestJobCancel(ctx, stale.ID, &started, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestJobCancel(ctx, stale.ID, &cutoff, cutoff.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.JobsRunningBetween(ctx, service, tenant, cutoff, cutoff.Add(time.Hour)); err != nil || len(rows) != 0 {
+		t.Fatalf("run billed past the cutoff during recovery = %+v, %v", rows, err)
+	}
+	// The reader fetched a row before cancellation. The missing AppJob
+	// must still resolve to the first request's cutoff and original start.
+	got, err := s.FinishMissingJob(ctx, stale.ID)
+	if err != nil || got.Status != JobCanceled || got.StartedAt == nil || !got.StartedAt.Equal(started) || got.FinishedAt == nil || !got.FinishedAt.Equal(cutoff) {
+		t.Fatalf("resolved = %+v, %v", got, err)
+	}
+	if _, err := s.RequestJobCancel(ctx, stale.ID, nil, cutoff); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("repeat request on a terminal row: %v", err)
+	}
+	lost := create()
+	got, err = s.FinishMissingJob(ctx, lost.ID)
+	if err != nil || got.Status != JobFailed || got.StartedAt != nil || got.FinishedAt == nil {
+		t.Fatalf("lost = %+v, %v", got, err)
+	}
+}

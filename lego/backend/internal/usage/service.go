@@ -26,6 +26,7 @@ limitations under the License.
 package usage
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
@@ -1833,11 +1834,10 @@ func (s *Service) queryJobSeconds(ctx context.Context, app store.App, start, end
 			log.Printf("usage: one-off job %s of %s has plan %q, which names no tier; not metered", j.ID, app.ID, j.PlanID)
 			continue
 		}
-		finished := end
-		if j.FinishedAt != nil {
-			finished = *j.FinishedAt
-		}
-		ran[tier] += ranWithin(*j.StartedAt, finished, start, end)
+		// Removal can precede its final write. Recovery keeps the first
+		// request's cutoff unless the run completed independently.
+		finished := cmp.Or(j.FinishedAt, j.CancelRequestedAt, &end)
+		ran[tier] += ranWithin(*j.StartedAt, *finished, start, end)
 	}
 	out := make(map[string]int64, len(ran))
 	for tier, d := range ran {

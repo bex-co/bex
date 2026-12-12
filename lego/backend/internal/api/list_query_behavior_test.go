@@ -87,7 +87,11 @@ func (s *listQueryJobStore) GetJob(context.Context, string, string, string) (sto
 	return store.Job{}, store.ErrNotFound
 }
 
-func (s *listQueryJobStore) UpdateJobStatus(context.Context, string, string) (store.Job, error) {
+func (s *listQueryJobStore) RequestJobCancel(context.Context, string, *time.Time, time.Time) (store.Job, error) {
+	return store.Job{}, store.ErrNotFound
+}
+
+func (s *listQueryJobStore) FinishMissingJob(context.Context, string) (store.Job, error) {
 	return store.Job{}, store.ErrNotFound
 }
 

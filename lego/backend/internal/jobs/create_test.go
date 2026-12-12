@@ -53,6 +53,7 @@ import (
 const (
 	jobsWorkspace = "tea-00000000000000000001"
 	jobsServiceID = "srv-00000000000000000001"
+	jobsPath      = "/v1/services/" + jobsServiceID + "/jobs"
 )
 
 // memJobStore is an in-memory JobStore with the real store's transitions.
@@ -108,18 +109,33 @@ func (s *memJobStore) GetJob(_ context.Context, serviceName, tenantID, jobID str
 	return j, nil
 }
 
-func (s *memJobStore) UpdateJobStatus(_ context.Context, jobID, status string) (store.Job, error) {
+func (s *memJobStore) RequestJobCancel(_ context.Context, jobID string, started *time.Time, at time.Time) (store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, ok := s.jobs[jobID]
 	if !ok || !unfinished(j) {
 		return store.Job{}, store.ErrNotFound
 	}
-	j.Status = status
-	now := time.Now().UTC()
-	j.FinishedAt = &now
+	if j.CancelRequestedAt == nil {
+		j.CancelRequestedAt = &at
+	}
+	if j.StartedAt == nil && started != nil {
+		j.StartedAt = started
+		j.Status = store.JobRunning
+	}
 	s.jobs[jobID] = j
 	return j, nil
+}
+
+func (s *memJobStore) FinishMissingJob(ctx context.Context, jobID string) (store.Job, error) {
+	j, err := s.JobByID(ctx, jobID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	if j.CancelRequestedAt != nil {
+		return s.ObserveJob(ctx, jobID, store.JobCanceled, nil, j.CancelRequestedAt)
+	}
+	return s.ObserveJob(ctx, jobID, store.JobFailed, nil, new(time.Now().UTC()))
 }
 
 func (s *memJobStore) CreateJob(_ context.Context, j store.Job) (store.Job, error) {
@@ -143,6 +159,9 @@ func (s *memJobStore) ObserveJob(_ context.Context, jobID, status string, starte
 		j.StartedAt = startedAt
 	}
 	if !unfinished(j) {
+		if status == store.JobCanceled && j.CancelRequestedAt != nil {
+			finishedAt = j.CancelRequestedAt
+		}
 		j.FinishedAt = finishedAt
 		if j.FinishedAt == nil {
 			now := time.Now().UTC()
@@ -402,7 +421,7 @@ func TestCreateRefusalComesAfterAuthorization(t *testing.T) {
 	}
 }
 
-// TestCreateIsIdenticalOnGraphQLAndMCP drives the same verb through the
+// TestCreateIsIdenticalOnGraphQLAndMCP drives create and cancel through the
 // GraphQL mutation and the MCP tool: the same fields, and the same code for a
 // refusal.
 func TestCreateIsIdenticalOnGraphQLAndMCP(t *testing.T) {
@@ -451,6 +470,28 @@ func TestCreateIsIdenticalOnGraphQLAndMCP(t *testing.T) {
 		}
 		if _, err := h.svc.readConfigSecret(t.Context(), &job, job.ConfigSecretName()); err != nil {
 			t.Fatalf("job %q acknowledged before committing its configuration: %v", job.Name, err)
+		}
+	}
+
+	// Both adapters use the public terminal shape for cancellations.
+	res = graphql.Do(graphql.Params{Schema: schema, Context: t.Context(),
+		RequestString: `mutation { cancelJob(serviceId: "` + jobsServiceID + `", jobId: "` + mcpJob.ID + `") { status startedAt finishedAt } }`})
+	if len(res.Errors) != 0 {
+		t.Fatal(res.Errors)
+	}
+	gqlCancel := res.Data.(map[string]any)["cancelJob"].(map[string]any)
+	if gqlCancel["status"] != store.JobCanceled || gqlCancel["startedAt"] != "" || gqlCancel["finishedAt"] == "" {
+		t.Fatalf("GraphQL canceled job = %v", gqlCancel)
+	}
+	for tool, id := range map[string]string{"get_job": mcpJob.ID, "cancel_job": gql["id"].(string)} {
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"serviceId": jobsServiceID, "jobId": id}})
+		if err != nil || result.IsError {
+			t.Fatalf("MCP %s = %v (%v)", tool, result, err)
+		}
+		var got wireJob
+		data, _ := json.Marshal(result.StructuredContent)
+		if err := json.Unmarshal(data, &got); err != nil || got.ID != id || got.Status != store.JobCanceled || got.StartedAt != nil || got.FinishedAt == nil {
+			t.Fatalf("MCP %s = %s (%v)", tool, data, err)
 		}
 	}
 
@@ -512,6 +553,16 @@ func TestStatusFollowsTheRun(t *testing.T) {
 	}
 	if len(h.facts.facts) != 1 || h.facts.facts[0].Status != store.EventStatusSucceeded || !h.facts.facts[0].At.Equal(finished) {
 		t.Fatalf("facts = %+v, want one job_run_ended at the run's end", h.facts.facts)
+	}
+}
+
+func TestCancelWhileSubmitting(t *testing.T) {
+	now := time.Now().UTC()
+	row := store.Job{ID: "job-submitting", ServiceName: jobsServiceID, TenantID: jobsWorkspace, Status: store.JobPending, CreatedAt: now}
+	h := newJobsHarness(t, allowAllChecker{}, nil, row)
+	rec := h.do(t, http.MethodPost, jobsPath+"/"+row.ID+"/cancel", "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "retry cancel") || h.store.jobs[row.ID].CancelRequestedAt != nil {
+		t.Fatalf("cancel during submission = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
