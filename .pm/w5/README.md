@@ -13,6 +13,16 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-11 (brainstorm round 18)
+
+One-off jobs after w6/m998. The user asked the team to verify each proposal against bex and Render and run the valid ones with `/pmx`. Checked at `697d153f2f` against [Render’s one-off jobs guide](https://render.com/docs/one-off-jobs). The recovery and scheduling mechanisms below are implementation recommendations under ADR008. Render documents the results a caller can expect.
+
+- [ ] **m1022** — [A one-off job keeps the configuration it had at creation](m1022/README.md) (7 tasks) ← one-off jobs, item 1
+- [ ] **m1023** — [A one-off job stays canceled across interrupted writes and concurrent reads](m1023/README.md) (7 tasks) ← one-off jobs, item 2
+- [ ] **m1024** — [Filtered job lists reflect the current run before pagination](m1024/README.md) (6 tasks) ← one-off jobs, item 3
+- [ ] **m1025** — [Commit service and one-off job usage together for each hour](m1025/README.md) (6 tasks) ← one-off jobs, item 4
+- [ ] **219** — [Synchronize newer one-off jobs even with 500 older runs in flight](219.md) (~55m) ← one-off jobs, item 5
+
 ## Security — 2026-12-10 (CVE-2026-124275)
 
 User request 2026-12-10: research how to fix CVE-2026-124275, code execution in kube-apiserver through a racy client-go jsonpath on CRD printer columns; then fix it and land. Production's apiservers run v1.34.9, which has no fix.
