@@ -29,6 +29,14 @@ On 2026-12-12 (w5/m1030), local PostgreSQL 17 tests paused one REST request at t
 
 `TestWebhookPatchFiltersAcrossAdapters` and `TestEveryEnabledStateAdapterShapesTheSameEligibility` exercised REST, GraphQL update and toggle, and MCP update. Omitting a filter kept the subscription. Empty lists and REST `eventFilter: null` from the Terraform provider selected all events. Dashboard Settings component and hook tests used mocked dependencies to verify that Save sends only edited fields and All events sends an empty list. These checks cover bex's implementation. No live Render race was attempted.
 
+### Observed datastore names
+
+[Render’s request fields](https://render.com/docs/webhooks#request-body) distinguish the name (`data.serviceName`), resource ID (`data.serviceId`) and event ID (`data.id`). Its [change history](https://render.com/docs/webhooks#history-of-webhook-event-changes) dates names on all event payloads to 2025-11-10. Render’s [Postgres events](https://render.com/docs/webhooks#render-postgres) include `postgres_backup_failed` for a failed export.
+
+bex records the display name when it observes a Postgres or Key Value transition. A rename affects later events. A fact saved without a name uses its resource ID. The same feed supplies opted-in push text, while IDs determine the route. This timing, push behavior and the extra `serviceName` field on REST history are bex choices. The comparison covers Render’s published contract. We did not test a rename on Render.
+
+On 2026-12-12, `TestDatastoreAlertNamesSurviveRenameAndDeletion` drove Kubernetes fixtures through the reconciler and PostgreSQL 17. A local HTTPS receiver checked signatures for both outages, both recoveries, a failed export and a legacy fact. Each event ID resolved through the REST endpoint in its workspace, and the store refused the other workspace’s lookup. After deleting the fixtures, six retries and one Resend kept the original bytes. REST, GraphQL and MCP history agreed with the receiver. Separate Activity component and push worker tests checked the label, ID fallback, opt-ins and links.
+
 ### Event hydration
 
 The notification is deliberately thin. Its `webhook-id` and `data.id` are the same `evt-…` identity, which an authenticated receiver passes to `GET /v1/events/{eventId}` to retrieve the full event. Render's pinned path parameter matches `^evt-[0-9a-z]{20}$`. A successful response is the bare event object—not a cursor wrapper—and requires `id`, `timestamp`, `serviceId`, `type`, and `details`. The OpenAPI operation also declares 400, 401, 403, 404, 406, 410, 429, 500, and 503 responses. Bex additionally accepts optional `ownerId` on this read so a dashboard link can name a non-default selected workspace; the membership check and owner-safe 404 remain authoritative.

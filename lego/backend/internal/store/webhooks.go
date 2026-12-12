@@ -738,7 +738,7 @@ const FeedCommitLag = 3 * time.Second
 // straight into an API call; ServiceName is the human label that service is
 // shown under everywhere else — its displayName once renamed, else the
 // immutable name (appDisplayLabel), so a payload never reports a stale
-// creation-time name. Datastore rows carry the audit row's own target_name.
+// creation-time name. Datastores carry the label saved with the audit or fact.
 type WebhookEventRow struct {
 	// CursorAt is when the source row became dispatch-visible. It normally equals
 	// At; late-persisted observed facts use service_event_facts.recorded_at so an
@@ -790,8 +790,8 @@ const appDisplayLabel = `COALESCE(NULLIF(a.display_name, ''), a.name)`
 //     to a new service with the same name.
 //   - Datastore audit rows need no control-plane join: their typed target holds
 //     the immutable dpg-/red- id and target_name holds the display name. The
-//     observed datastore facts (w3/m82) join nothing for the same reason — the
-//     fact row already carries both its workspace and that same typed id.
+//     observed datastore facts likewise carry the workspace, id and observed
+//     name. Older facts have only the id.
 //   - ascending keyset from the watermark, bounded above by $3 (now minus the
 //     dispatcher's safety lag, so a row committed slightly out of timestamp
 //     order can't be skipped forever by an already-advanced watermark).
@@ -914,7 +914,7 @@ WITH feed AS (
            f.at,
            f.workspace_id,
            f.datastore_id,
-           f.datastore_id,
+           COALESCE(NULLIF(f.display_name, ''), f.datastore_id),
            '` + EventSourceFact + `'::text,
            ''::text,
            ''::text,

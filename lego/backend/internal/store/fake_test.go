@@ -1318,10 +1318,7 @@ func (m *memStore) RecordObservedDatastoreState(_ context.Context, obs ObservedD
 	}
 	// obs.At as the lower bound keeps the fake on observation-time stamps; the
 	// w4/196 transition stamping is pinned against real Postgres.
-	facts := observedDatastoreStateFacts(obs, previous.Availability, obs.At)
-	previousExtras := m.datastoreExtras[obs.DatastoreID]
-	lifecycle, nextExtras := observedDatastoreLifecycleFacts(obs, previousExtras)
-	facts = append(facts, lifecycle...)
+	facts, nextExtras := observedDatastoreFacts(obs, previous.Availability, obs.At, m.datastoreExtras[obs.DatastoreID])
 	var inserted []DatastoreEventFact
 	for _, fact := range facts {
 		if _, exists := m.datastoreFacts[fact.SourceKey]; exists {

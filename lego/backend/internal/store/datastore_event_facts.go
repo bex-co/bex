@@ -84,6 +84,7 @@ type DatastoreEventFact struct {
 	SourceKey   string
 	WorkspaceID string
 	DatastoreID string
+	DisplayName string
 	Kind        string
 	Type        DatastoreEventFactType
 	At          time.Time
@@ -111,6 +112,7 @@ type DatastoreEventFact struct {
 // contract the App snapshot documents.
 type ObservedDatastoreState struct {
 	DatastoreID string
+	DisplayName string
 	WorkspaceID string
 	Kind        string
 	At          time.Time
@@ -273,6 +275,18 @@ func nextDatastoreAvailability(previous, observed string) string {
 	return observed
 }
 
+// Capture the label on both kinds of fact, outside the checkpoint diff so a
+// rename alone cannot emit an event.
+func observedDatastoreFacts(obs ObservedDatastoreState, previousAvailability string, previousChangedAt time.Time, previousExtras datastoreCheckpointExtras) ([]DatastoreEventFact, datastoreCheckpointExtras) {
+	facts := observedDatastoreStateFacts(obs, previousAvailability, previousChangedAt)
+	lifecycle, nextExtras := observedDatastoreLifecycleFacts(obs, previousExtras)
+	facts = append(facts, lifecycle...)
+	for i := range facts {
+		facts[i].DisplayName = obs.DisplayName
+	}
+	return facts, nextExtras
+}
+
 // observedDatastoreStateFacts returns the availability edges this observation
 // crossed. Deliberately narrower than the App path's observedStateFacts: a
 // datastore's phase moves are covered by audit-derived facts (create, restart,
@@ -319,8 +333,8 @@ func datastoreFactSourceKey(obs ObservedDatastoreState, typ DatastoreEventFactTy
 const insertDatastoreEventFactSQL = `
 INSERT INTO datastore_event_facts (
     source_key, workspace_id, datastore_id, kind, fact_type, at, reason_code,
-    backup_name, backup_error, version_from, version_to, scheduled, leader_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    backup_name, backup_error, version_from, version_to, scheduled, leader_id, display_name
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (source_key) DO NOTHING`
 
 // RecordObservedDatastoreState atomically advances a datastore checkpoint and
@@ -436,9 +450,7 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 			availability = nextDatastoreAvailability(previousAvailability, obs.Availability)
 		}
 		obs.Availability = availability
-		facts := observedDatastoreStateFacts(obs, previousAvailability, previousChangedAt)
-		lifecycle, nextExtras := observedDatastoreLifecycleFacts(obs, previousExtras)
-		facts = append(facts, lifecycle...)
+		facts, nextExtras := observedDatastoreFacts(obs, previousAvailability, previousChangedAt, previousExtras)
 		for _, fact := range facts {
 			written, err := insertDatastoreEventFactTx(ctx, tx, fact)
 			if err != nil {
@@ -527,8 +539,6 @@ func datastoreBaselineExtras(obs ObservedDatastoreState) datastoreCheckpointExtr
 	return extras
 }
 
-// insertDatastoreEventFactTx reports whether the row was new: a fact already
-// recorded under its source key (an export seen on an earlier pass) is not.
 func marshalStaleReplicas(m map[string]string) ([]byte, error) {
 	if len(m) == 0 {
 		return []byte("{}"), nil
@@ -550,11 +560,13 @@ func unmarshalStaleReplicas(raw []byte) (map[string]string, error) {
 	return m, nil
 }
 
+// insertDatastoreEventFactTx reports whether the row was new: a fact already
+// recorded under its source key (an export seen on an earlier pass) is not.
 func insertDatastoreEventFactTx(ctx context.Context, tx pgx.Tx, fact DatastoreEventFact) (bool, error) {
 	tag, err := tx.Exec(ctx, insertDatastoreEventFactSQL,
 		fact.SourceKey, fact.WorkspaceID, fact.DatastoreID, fact.Kind, fact.Type, fact.At,
 		fact.ReasonCode, fact.BackupName, fact.BackupError, fact.VersionFrom, fact.VersionTo,
-		fact.Scheduled, fact.LeaderID)
+		fact.Scheduled, fact.LeaderID, fact.DisplayName)
 	return err == nil && tag.RowsAffected() > 0, err
 }
 

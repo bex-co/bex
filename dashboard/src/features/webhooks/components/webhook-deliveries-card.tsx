@@ -322,12 +322,6 @@ function DeliveryServiceCell({
 
   if (!name && !delivery.serviceId) return <>—</>;
 
-  const id = delivery.serviceId ? (
-    <span className="text-muted-foreground block truncate font-mono text-xs">
-      {delivery.serviceId}
-    </span>
-  ) : null;
-
   if (!name) {
     // No recorded name (an attempt from before the payload carried one): the
     // id is the only label there is, so it is the primary text.
@@ -362,7 +356,11 @@ function DeliveryServiceCell({
           ) : null}
         </span>
       )}
-      {id}
+      {delivery.serviceId && delivery.serviceId !== name ? (
+        <span className="text-muted-foreground block truncate font-mono text-xs">
+          {delivery.serviceId}
+        </span>
+      ) : null}
     </span>
   );
 }

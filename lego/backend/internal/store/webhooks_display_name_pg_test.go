@@ -32,8 +32,7 @@ import (
 // raw, while the dashboard/REST/GraphQL all read through displayName. Each of
 // the four arms is exercised with the same app before and after a rename, so a
 // re-introduction on any single arm fails here rather than only in production
-// webhook bodies. The fifth (datastore) arm has no apps join and no rename
-// feature; it is asserted unchanged alongside.
+// webhook bodies. A datastore audit keeps its own name across the app rename.
 func TestPGWebhookFeedReportsDisplayNameAfterRename(t *testing.T) {
 	ctx := context.Background()
 	st, pool := webhookPGStore(t, ctx)

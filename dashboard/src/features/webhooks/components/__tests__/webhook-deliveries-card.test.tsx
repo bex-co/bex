@@ -280,6 +280,35 @@ describe("WebhookDeliveriesCard", () => {
     expect(screen.queryByText("(deleted)")).not.toBeInTheDocument();
   });
 
+  it("shows datastore names alongside IDs and an ID-only subject once", () => {
+    useWebhookDeliveries.mockReturnValue({
+      deliveries: [
+        {
+          ...deliveries[0],
+          eventType: "postgres_unavailable",
+          serviceId: "dpg-orders",
+          serviceName: "orders",
+        },
+        {
+          ...deliveries[1],
+          eventType: "key_value_available",
+          serviceId: "red-cache",
+          serviceName: "red-cache",
+        },
+      ],
+      loading: false,
+      hasMore,
+      loadMore,
+      refresh,
+    });
+    render(<WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />);
+
+    expect(screen.getByText("orders")).toBeInTheDocument();
+    expect(screen.getByText("dpg-orders")).toBeInTheDocument();
+    expect(screen.getByText("red-cache")).toBeInTheDocument();
+    expect(screen.queryByText("(deleted)")).not.toBeInTheDocument();
+  });
+
   // w4/612: the link's aria-label replaced its visible text, so a screen reader
   // never heard the event type and a speech-input user could not say it.
   it("names each source-event link with its visible event type first", () => {

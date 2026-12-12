@@ -19,6 +19,7 @@ package notifications
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,8 +62,7 @@ func TestProjectDatastorePushEvents(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.factType, func(t *testing.T) {
-			// The datastore feed arm has no App: the id lands in ServiceID and
-			// ServiceName, and the serviceID argument is empty.
+			// Legacy facts have only the ID. No App supplies a fallback.
 			row := store.WebhookEventRow{
 				Source: store.EventSourceFact, FactType: test.factType,
 				ServiceID: testDatabaseID, ServiceName: testDatabaseID,
@@ -72,8 +72,8 @@ func TestProjectDatastorePushEvents(t *testing.T) {
 				t.Fatalf("projectPushEvent(%s) = (%+v,%v), want event=%q urgency=%q ok=%v",
 					test.factType, got, ok, test.want, test.urgency, test.ok)
 			}
-			if test.ok && got.body == "" {
-				t.Fatalf("%s projected an empty body — the copy must name the datastore", test.factType)
+			if test.ok && !strings.Contains(got.body, testDatabaseID) {
+				t.Fatalf("%s lost the legacy ID in %q", test.factType, got.body)
 			}
 		})
 	}
@@ -91,7 +91,7 @@ func TestDatastorePushIsOptInOnly(t *testing.T) {
 		Enabled: true,
 		Events: []DeliveryEvent{
 			DeliveryEventPostgresUnavailable, DeliveryEventPostgresAvailable,
-			DeliveryEventKeyValueUnhealthy, DeliveryEventPostgresBackupFailed,
+			DeliveryEventKeyValueUnhealthy, DeliveryEventKeyValueAvailable, DeliveryEventPostgresBackupFailed,
 		},
 		MinimumUrgency: DeliveryUrgencyRoutine, TimeZone: "UTC", MaxDeferralSeconds: 3600,
 	})
@@ -110,12 +110,13 @@ func TestDatastorePushIsOptInOnly(t *testing.T) {
 			Provider: "expo", Platform: "ios", Token: "t3", CreatedAt: at.Add(-time.Hour), PushPolicy: optedIn},
 	}
 	queue.events = []store.WebhookEventRow{
-		datastoreFactRow(at, "fact:pg-down", testDatabaseID, store.DatastoreFactPostgresUnavailable),
-		datastoreFactRow(at.Add(time.Second), "fact:pg-up", testDatabaseID, store.DatastoreFactPostgresAvailable),
-		datastoreFactRow(at.Add(2*time.Second), "fact:kv-down", testKeyValueID, store.DatastoreFactKeyValueUnhealthy),
-		datastoreFactRow(at.Add(3*time.Second), "fact:pg-backup-bad", testDatabaseID, store.DatastoreFactPostgresBackupFailed),
+		datastoreFactRow(at, "fact:pg-down", testDatabaseID, "orders", store.DatastoreFactPostgresUnavailable),
+		datastoreFactRow(at.Add(time.Second), "fact:pg-up", testDatabaseID, "orders-new", store.DatastoreFactPostgresAvailable),
+		datastoreFactRow(at.Add(2*time.Second), "fact:kv-down", testKeyValueID, "sessions", store.DatastoreFactKeyValueUnhealthy),
+		datastoreFactRow(at.Add(3*time.Second), "fact:kv-up", testKeyValueID, "sessions-new", store.DatastoreFactKeyValueAvailable),
+		datastoreFactRow(at.Add(4*time.Second), "fact:pg-backup-bad", testDatabaseID, "orders-new", store.DatastoreFactPostgresBackupFailed),
 		// Not in alice's opt-in list, and not in the push vocabulary at all.
-		datastoreFactRow(at.Add(4*time.Second), "fact:pg-backup-ok", testDatabaseID, store.DatastoreFactPostgresBackupCompleted),
+		datastoreFactRow(at.Add(5*time.Second), "fact:pg-backup-ok", testDatabaseID, "orders-new", store.DatastoreFactPostgresBackupCompleted),
 	}
 
 	worker := &PushWorker{Store: queue, Clock: func() time.Time { return now }}
@@ -135,19 +136,23 @@ func TestDatastorePushIsOptInOnly(t *testing.T) {
 	if got := len(bySubject["carol"]); got != 0 {
 		t.Errorf("member of another workspace received %d pushes, want 0", got)
 	}
-	if got := len(bySubject["alice"]); got != 4 {
-		t.Fatalf("opted-in member received %d pushes, want one per opted-in fact: %+v", got, bySubject["alice"])
+	want := map[string]struct{ kind, id, link, body string }{
+		"postgres_unavailable":   {"database", testDatabaseID, "/databases/" + testDatabaseID, "orders is unavailable."},
+		"postgres_available":     {"database", testDatabaseID, "/databases/" + testDatabaseID, "orders-new recovered."},
+		"key_value_unhealthy":    {"keyValue", testKeyValueID, "/key-values/" + testKeyValueID, "sessions is unhealthy."},
+		"key_value_available":    {"keyValue", testKeyValueID, "/key-values/" + testKeyValueID, "sessions-new recovered."},
+		"postgres_backup_failed": {"database", testDatabaseID, "/databases/" + testDatabaseID, "orders-new export failed."},
 	}
-	want := map[string]struct{ kind, id, link string }{
-		"postgres_unavailable":   {"database", testDatabaseID, "/databases/" + testDatabaseID},
-		"postgres_available":     {"database", testDatabaseID, "/databases/" + testDatabaseID},
-		"key_value_unhealthy":    {"keyValue", testKeyValueID, "/key-values/" + testKeyValueID},
-		"postgres_backup_failed": {"database", testDatabaseID, "/databases/" + testDatabaseID},
+	if got := len(bySubject["alice"]); got != len(want) {
+		t.Fatalf("opted-in member received %d pushes, want one per opted-in fact: %+v", got, bySubject["alice"])
 	}
 	for _, n := range bySubject["alice"] {
 		expected, known := want[n.EventType]
 		if !known {
 			t.Fatalf("unexpected event %q in the opted-in inbox", n.EventType)
+		}
+		if n.Body != expected.body {
+			t.Errorf("%s body = %q, want %q", n.EventType, n.Body, expected.body)
 		}
 		if n.ResourceKind != expected.kind || n.ResourceID != expected.id || n.DeepLink != expected.link {
 			t.Errorf("%s routed to %s/%s (%s), want %s/%s (%s)", n.EventType,
@@ -165,10 +170,10 @@ func TestDatastorePushIsOptInOnly(t *testing.T) {
 	}
 }
 
-func datastoreFactRow(at time.Time, key, datastoreID string, fact store.DatastoreEventFactType) store.WebhookEventRow {
+func datastoreFactRow(at time.Time, key, datastoreID, name string, fact store.DatastoreEventFactType) store.WebhookEventRow {
 	return store.WebhookEventRow{
 		CursorAt: at, Key: key, At: at, TenantID: "tea-one",
-		ServiceID: datastoreID, ServiceName: datastoreID,
+		ServiceID: datastoreID, ServiceName: name,
 		Source: store.EventSourceFact, FactType: string(fact),
 	}
 }

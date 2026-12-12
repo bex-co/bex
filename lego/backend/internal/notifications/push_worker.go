@@ -882,10 +882,6 @@ func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (
 			}
 			return newProjectedPush(DeliveryEventCronFailed, "Cron job failed", serviceName+" cron job failed."), true
 
-		// Managed datastores (w3/m82 t005). serviceName is the datastore's own
-		// dpg-/red- id here — the feed's datastore arm has no App to join a
-		// display label from, and that id is the datastore's CR name.
-		//
 		// The successful backup/restore/upgrade facts and
 		// postgres_upgrade_started are deliberately absent: a nightly backup
 		// that worked is bookkeeping, not a page. They stay in the Events feed

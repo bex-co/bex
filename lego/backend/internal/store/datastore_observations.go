@@ -161,6 +161,7 @@ func observedDatabaseStateFor(db *appv1alpha1.Database) (ObservedDatastoreState,
 	if !ok {
 		return ObservedDatastoreState{}, false
 	}
+	obs.DisplayName = db.Spec.Name
 	obs = applyDatastoreReadyCondition(obs, db.Status.Conditions, db.Status.Phase == appv1alpha1.DBPhaseReady)
 	stampBackupObservation(&obs, db.Status.LastBackup)
 	stampPITRObservation(&obs, &db.Status)
@@ -192,6 +193,7 @@ func observedKeyValueStateFor(kv *appv1alpha1.KeyValue) (ObservedDatastoreState,
 	if !ok {
 		return ObservedDatastoreState{}, false
 	}
+	obs.DisplayName = kv.Spec.Name
 	return applyDatastoreReadyCondition(obs, kv.Status.Conditions, kv.Status.Phase == appv1alpha1.KVPhaseReady), true
 }
 

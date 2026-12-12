@@ -35,6 +35,7 @@ const testWorkspace = "tea-datastore"
 func databaseCR(phase appv1alpha1.DatabasePhase, ready metav1.ConditionStatus, reason string, transitionedAt time.Time) *appv1alpha1.Database {
 	db := &appv1alpha1.Database{}
 	db.Name = "dpg-test"
+	db.Spec.Name = "orders"
 	db.Labels = map[string]string{LabelTenant: testWorkspace}
 	db.Status.Phase = phase
 	db.Status.Conditions = []metav1.Condition{{
@@ -60,6 +61,7 @@ func downDatabase(transitionedAt time.Time) *appv1alpha1.Database {
 func keyValueCR(phase appv1alpha1.KeyValuePhase, ready metav1.ConditionStatus, reason string, transitionedAt time.Time) *appv1alpha1.KeyValue {
 	kv := &appv1alpha1.KeyValue{}
 	kv.Name = "red-test"
+	kv.Spec.Name = "sessions"
 	kv.Labels = map[string]string{LabelTenant: testWorkspace}
 	kv.Status.Phase = phase
 	kv.Status.Conditions = []metav1.Condition{{
@@ -124,8 +126,8 @@ func TestObservedDatabaseEdgesRecordEachTransitionOnce(t *testing.T) {
 		t.Fatalf("edges = %v, want exactly one postgres_unavailable and one postgres_available", counts)
 	}
 	for _, fact := range st.datastoreFacts {
-		if fact.WorkspaceID != testWorkspace || fact.DatastoreID != "dpg-test" || fact.Kind != DatastoreKindPostgres {
-			t.Fatalf("fact identity = %+v, want the CR's own workspace/id/kind", fact)
+		if fact.WorkspaceID != testWorkspace || fact.DatastoreID != "dpg-test" || fact.DisplayName != "orders" || fact.Kind != DatastoreKindPostgres {
+			t.Fatalf("fact identity = %+v, want the CR's own workspace/id/name/kind", fact)
 		}
 	}
 	if got := st.datastoreFacts[datastoreFactSourceKeyFor(t, st, DatastoreFactPostgresUnavailable)].ReasonCode; got != EventReasonReadinessFailed {
@@ -222,6 +224,11 @@ func TestObservedKeyValueUsesTheKeyValueVocabulary(t *testing.T) {
 	counts := datastoreEdgeCounts(st)
 	if counts[DatastoreFactKeyValueUnhealthy] != 1 || counts[DatastoreFactKeyValueAvailable] != 1 || len(counts) != 2 {
 		t.Fatalf("edges = %v, want exactly one key_value_unhealthy and one key_value_available", counts)
+	}
+	for _, fact := range st.datastoreFacts {
+		if fact.DatastoreID != "red-test" || fact.DisplayName != "sessions" {
+			t.Fatalf("fact identity = %+v, want red-test named sessions", fact)
+		}
 	}
 }
 
