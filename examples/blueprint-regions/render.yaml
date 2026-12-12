@@ -1,0 +1,27 @@
+# render.yaml — a Blueprint whose resources name two Render regions
+# (w10/m1021). bex runs every resource in its one data center in Falkenstein,
+# Germany (ADR128), and accepts a Render region for compatibility: a plan for
+# this file says once that `oregon` and `frankfurt` run there, and the file is
+# accepted as before.
+#
+# Review it without creating anything: New Blueprint Instance with repository
+# https://github.com/bex-co/bex and Blueprint path
+# examples/blueprint-regions/render.yaml. Nothing builds: the web service runs
+# a prebuilt image, and both resources are free plans.
+services:
+  - type: web
+    name: regions-web
+    runtime: image
+    image:
+      url: traefik/whoami
+    plan: free
+    region: oregon
+    envVars:
+      - key: WHOAMI_PORT_NUMBER
+        value: "10000"
+
+  - type: keyvalue
+    name: regions-kv
+    plan: free
+    region: frankfurt
+    ipAllowList: []
