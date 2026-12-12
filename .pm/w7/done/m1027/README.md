@@ -1,6 +1,6 @@
 # w7 · m1027 — A slow request that wakes a free web service is held through the spin-up and served, as on Render
 
-**Worker:** worker7 **Goal:** a non-browser request that wakes a spun-down Free web service gets the app's own answer however long the app takes (up to w8-routine/329's 100-minute bound), never the activator's `502 {"error":"bad gateway"}` 12–33 seconds after the wake. **Status:** blocked
+**Worker:** worker7 **Goal:** a non-browser request that wakes a spun-down Free web service gets the app's own answer however long the app takes (up to w8-routine/329's 100-minute bound), never the activator's `502 {"error":"bad gateway"}` 12–33 seconds after the wake. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | t001 | [Reproduce on production and name the hop that cuts the held request](done/t001.md) — **DONE** | 1h | — |
 | t002 | [Fix the writer or hop so a held request survives the wake](done/t002.md) — **DONE** | 1h30m | t001 |
 | t003 | [A regression test at that hop](done/t003.md) — **DONE** | 45m | t002 |
-| t004 | [Production: five slow wake requests all answer 200](t004.md) | 30m | t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
+| t004 | [Production: five slow wake requests all answer 200](done/t004.md) — **DONE** | 30m | t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t007 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~5h15m**.
 
@@ -57,4 +57,10 @@ The activator now shares a ready, non-terminating EndpointSlice target across th
 - `TestSlowWakeSurvivesRouteHandoff` sends one slow POST over a real connection. Removing the write deadline reset produced EOF. The default hold and response limits remain 90 s and 100 minutes.
 - Existing activator tests cover the timeout, concurrent wake, browser, upgrade, maintenance, suspend and first deploy. Dashboard event checks passed (81 tests). The simplify pass shares resolution across waiters and routes static and app targets through one proxy.
 
-**Remaining work.** After the production pin includes `c5c2435003`, repeat all t004 probes, finish t005 against that release and close t008. The production results above precede the fix.
+**Production replay, 2026-12-12 UTC.**
+
+Production pin `09b9f37289bc` carries `c5c2435003` (verified by ancestry on 2026-12-12). The activator runs the pinned digest and can list EndpointSlices in the canary workspace.
+
+Nine independent Free whoami services in `bex-canary` hibernated at 11:18 UTC. Each received one wake request. The five 130 s waits returned 200 with the original GET echoed in 144.24, 143.18, 142.77, 142.59 and 143.12 s. The 10 and 60 s waits did the same in 23.15 and 73.16 s. HTML got the Application loading page with 503 and `hibernate-pending-wake`. A WebSocket connected and echoed the probe. The Node client lingered after requesting close and was stopped after cleanup. This verifies the wake and echo only.
+
+After event propagation, REST, GraphQL and MCP matched on event IDs, types and timestamps for all nine sleep/wake pairs. The dashboard consumes those GraphQL events (81 tests above). All nine deletes by ID returned 404 on follow-up GET. The observed wake behavior matches Render's [Free service contract](https://render.com/docs/free).
