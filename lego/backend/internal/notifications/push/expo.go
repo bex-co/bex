@@ -240,24 +240,38 @@ func encodeMessage(message Message) ([]byte, error) {
 }
 
 func validExpoToken(token string) bool {
-	var body string
-	switch {
-	case strings.HasPrefix(token, "ExpoPushToken[") && strings.HasSuffix(token, "]"):
-		body = strings.TrimSuffix(strings.TrimPrefix(token, "ExpoPushToken["), "]")
-	case strings.HasPrefix(token, "ExponentPushToken[") && strings.HasSuffix(token, "]"):
-		body = strings.TrimSuffix(strings.TrimPrefix(token, "ExponentPushToken["), "]")
-	default:
+	body, ok := expoTokenBody(token)
+	if !ok {
 		return false
 	}
 	if len(body) < 10 || len(body) > 200 {
 		return false
 	}
 	for _, r := range body {
-		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '-' && r != '_' {
+		if !isExpoTokenChar(r) {
 			return false
 		}
 	}
 	return true
+}
+
+// expoTokenBody strips one of Expo's push-token wrappers; both spellings carry
+// the same token alphabet, so they are one prefix table rather than two arms
+// that must change together.
+func expoTokenBody(token string) (string, bool) {
+	for _, prefix := range []string{"ExpoPushToken[", "ExponentPushToken["} {
+		if strings.HasPrefix(token, prefix) && strings.HasSuffix(token, "]") {
+			return strings.TrimSuffix(strings.TrimPrefix(token, prefix), "]"), true
+		}
+	}
+	return "", false
+}
+
+func isExpoTokenChar(r rune) bool {
+	return r >= 'a' && r <= 'z' ||
+		r >= 'A' && r <= 'Z' ||
+		r >= '0' && r <= '9' ||
+		r == '-' || r == '_'
 }
 
 func (t *expoTransport) CheckReceipts(ctx context.Context, ids []string) (map[string]Receipt, error) {

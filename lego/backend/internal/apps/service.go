@@ -3803,8 +3803,8 @@ func reconcilePortMode(spec *appv1alpha1.AppSpec, source appv1alpha1.AppSpec, pr
 		return spec.Port, spec.PortMode, false, nil
 	}
 	beforePort, beforeMode := spec.Port, spec.PortMode
-	if followsImagePortRules(source) && (source.Repo != "" || source.Image != "") && !privateImagePortsDisabled {
-		if !spec.HasImagePorts() {
+	if followsImagePortRules(source) {
+		if (source.Repo != "" || source.Image != "") && !privateImagePortsDisabled && !spec.HasImagePorts() {
 			explicit := spec.Port != 0 && spec.Port != appv1alpha1.DefaultPort
 			nextMode, err := imagePortModeFor(spec.Type, spec.Port, explicit)
 			if err != nil {
@@ -3812,7 +3812,7 @@ func reconcilePortMode(spec *appv1alpha1.AppSpec, source appv1alpha1.AppSpec, pr
 			}
 			spec.PortMode = nextMode
 		}
-	} else if !followsImagePortRules(source) && spec.HasImagePorts() {
+	} else if spec.HasImagePorts() {
 		spec.PortMode = ""
 		if !appv1alpha1.IsConfiguredPortMode(beforeMode) {
 			spec.Port = appv1alpha1.DefaultPort
