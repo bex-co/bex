@@ -51,11 +51,20 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		return s.UpdateOwnerSettings(r.Context(), r.PathValue("ownerId"), req)
 	}))
 	mux.HandleFunc("GET /v1/notifications", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
+		ctx := core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId"))
 		limit, err := inboxLimit(r)
 		if err != nil {
+			// Authorize before judging the limit (the apikeys allMembers
+			// shape, w36/m836): a caller who may not list reads the authz
+			// refusal, never the limit's 400. The verb matches
+			// ListNotificationInbox so the denial audits as the list
+			// itself, not this closure.
+			if authErr := s.AuthorizeAs(ctx, "notifications.ListNotificationInbox", core.RelCanView); authErr != nil {
+				return nil, authErr
+			}
 			return nil, err
 		}
-		return s.ListNotificationInbox(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")), limit)
+		return s.ListNotificationInbox(ctx, limit)
 	}))
 	mux.HandleFunc("POST /v1/notifications/{id}/read", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		read, err := s.MarkPushNotificationRead(core.WithWorkspace(r.Context(), r.URL.Query().Get("ownerId")), r.PathValue("id"))
