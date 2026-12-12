@@ -192,7 +192,9 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	// A cron job's Shell opens a temporary instance (w6/m1001), so its row
 	// follows the same gates; it has no disk.
 	if sshTypeHasInstances(typ) || typ == appv1alpha1.TypeCronJob {
-		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyServicesJobs)
+		// The pair the verb mints and the gateway holds the shell to
+		// (w33/m974), so a key the connection would refuse reads denied here.
+		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), ShellKeyActions...)
 		shell, _ := core.RestrictedDecision("shell", shellBase, protected, admin)
 		// The runtime gates CreateShellSession and ResolveSSHSession enforce
 		// on top of sshEligible (sshSessionReady), in the same order: a
