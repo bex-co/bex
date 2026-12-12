@@ -42,7 +42,7 @@ On production, both a service whose first deploy failed (or was canceled) and an
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm` (one aspect of Render parity: edge responses for non-serving services, 2026-12-04, verified against `origin/main@6784a93064` on 2026-12-05), item 2; split from [w8-routine/282](../../../w8-routine/blocked/282.md). Compare `lego/operator/cmd/activator/main.go:211-297`, `docs/ADR007-restart-suspend-and-resume.md:74-106`, and [Render Troubleshooting your deploy](https://render.com/docs/troubleshooting-deploys).
+- **Source:** `/pm-brainstorm` (one aspect of Render parity: edge responses for non-serving services, 2026-12-04, verified against `origin/main@6784a93064` on 2026-12-05), item 2; split from [w8-routine/282](../../../w8-routine/done/282.md). Compare `lego/operator/cmd/activator/main.go:211-297`, `docs/ADR007-restart-suspend-and-resume.md:74-106`, and [Render Troubleshooting your deploy](https://render.com/docs/troubleshooting-deploys).
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** services with no live instance to serve stop masquerading as `503` + `no-server` (or retryable wake `503`) at the activator and instead emit Render's `502` + `X-Render-Routing: no-deploy`, matching what Render documents and what external monitoring/routing clients expect.
 - **Why now:** the activator half of `w8-routine/282` requires no local cluster and was only parked because it was bundled with Traefik no-endpoint routing (fix 1) and an unresolved first-deploy-in-progress choice, violating `AGENTS.md`'s rule against parking parity work on optional decisions; `w8-routine/282` also assumed `no-server` instead of Render's `no-deploy`.
