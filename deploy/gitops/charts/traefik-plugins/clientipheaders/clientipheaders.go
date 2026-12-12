@@ -545,6 +545,12 @@ func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host st
 		// web services' and 307s do not.
 		hdr["Vary"] = []string{"accept-encoding"}
 	}
+	if h.staticSite && r.Method == http.MethodPut {
+		// A static site's PUT 307 alone varies by encoding, with or without
+		// a body, on both hops (captured 2026-12-11, w4/845); PATCH, POST and
+		// DELETE carry none.
+		hdr["Vary"] = []string{"accept-encoding"}
+	}
 	hdr["Cf-Cache-Status"] = []string{status}
 	http.Redirect(w, r, target, code)
 }

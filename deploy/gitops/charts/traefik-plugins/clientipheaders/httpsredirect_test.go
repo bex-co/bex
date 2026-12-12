@@ -123,7 +123,7 @@ func TestHTTPSRedirectReadsTheSchemeAndHostAsTraefikDoes(t *testing.T) {
 
 // w4/m703: Render's edge answers a redirect itself, with the request's cf-ray
 // and no rndr-id. A web service's and the unknown host's read DYNAMIC for
-// every method, with no Age or Vary, and so does a static site's 307.
+// every method, with no Age or Vary, and so does a static site's 307 other than a PUT's.
 func TestHTTPSRedirectAnswersRendersEdgeHeaders(t *testing.T) {
 	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions}
 	for _, tc := range []struct {
@@ -133,7 +133,7 @@ func TestHTTPSRedirectAnswersRendersEdgeHeaders(t *testing.T) {
 	}{
 		{"a web service", &Config{HTTPSRedirect: true}, methods},
 		{"the unknown host", &Config{HTTPSRedirect: true, PlatformFallback: true}, methods},
-		{"a static site's 307", &Config{HTTPSRedirect: true, StaticSite: true}, methods[2:]},
+		{"a static site's 307", &Config{HTTPSRedirect: true, StaticSite: true}, []string{http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions}},
 	} {
 		for _, method := range tc.methods {
 			r := httptest.NewRequest(method, "/x?q=1", nil)
@@ -402,6 +402,42 @@ func TestStaticSiteRedirectHostsNeverStoreTheOnwardHop(t *testing.T) {
 			h.Get("Vary") != tc.vary || len(h.Values("Rndr-Id")) != 0 {
 			t.Errorf("#%d %s %s: passed %v, %d %v; want a redirect to %q reading %s, Age %q, Vary %q and no Rndr-Id",
 				i, tc.method, tc.target, passed, rec.Code, h, tc.location, tc.status, tc.age, tc.vary)
+		}
+	}
+}
+
+// w4/845: Render's static site adds vary: accept-encoding to a PUT's 307 and
+// to no other method's, with or without a body, on the HTTP hop and on a
+// pair's onward hop (captured 2026-12-11). A web service's PUT carries none.
+func TestStaticSitePutRedirectVariesByEncoding(t *testing.T) {
+	pair := map[string]string{"put-pair.example.com": "www.put-pair.example.com"}
+	for _, tc := range []struct {
+		name   string
+		config *Config
+		target string
+		host   string
+		method string
+		vary   string
+	}{
+		{"static http PUT", &Config{HTTPSRedirect: true, StaticSite: true}, "/w4-845", "put-static.example.com", http.MethodPut, "accept-encoding"},
+		{"static http PATCH", &Config{HTTPSRedirect: true, StaticSite: true}, "/w4-845", "put-static.example.com", http.MethodPatch, ""},
+		{"static http POST", &Config{HTTPSRedirect: true, StaticSite: true}, "/w4-845", "put-static.example.com", http.MethodPost, ""},
+		{"static http DELETE", &Config{HTTPSRedirect: true, StaticSite: true}, "/w4-845", "put-static.example.com", http.MethodDelete, ""},
+		{"static onward PUT", &Config{HTTPSRedirect: true, StaticSite: true, RedirectHosts: pair}, "https://put-pair.example.com/w4-845", "", http.MethodPut, "accept-encoding"},
+		{"static onward POST", &Config{HTTPSRedirect: true, StaticSite: true, RedirectHosts: pair}, "https://put-pair.example.com/w4-845", "", http.MethodPost, ""},
+		{"web http PUT", &Config{HTTPSRedirect: true}, "/w4-845", "put-web.example.com", http.MethodPut, ""},
+		{"web onward PUT", &Config{HTTPSRedirect: true, RedirectHosts: pair}, "https://put-pair.example.com/w4-845", "", http.MethodPut, ""},
+	} {
+		for _, body := range []string{"", "a=1"} {
+			r := httptest.NewRequest(tc.method, tc.target, strings.NewReader(body))
+			if tc.host != "" {
+				r.Host = tc.host
+			}
+			rec, passed := serveRedirectWith(t, tc.config, r)
+			h := rec.Header()
+			if passed || rec.Code != http.StatusTemporaryRedirect || h.Get("Vary") != tc.vary || h.Get("Cf-Cache-Status") != "DYNAMIC" {
+				t.Errorf("%s (body %q): passed %v, %d %v; want 307 DYNAMIC with Vary %q", tc.name, body, passed, rec.Code, h, tc.vary)
+			}
 		}
 	}
 }

@@ -86,7 +86,7 @@ Before w4/m966 the redirecting half was Traefik's `redirectRegex` with `permanen
 | the redirect turned off (`BEX_HTTPS_REDIRECT=false`) | `http` and `https`: the `redirectRegex`'s `301` to the canonical host in one hop, never the app |
 | a caller an inbound IP rule refuses | `403` on `http` and `https`, before any redirect |
 
-The two matrices match, with one exception: Render's static site adds `vary: accept-encoding` to a `PUT`'s `307`, and bex does not (w4/845).
+The two matrices match, including a static site's `PUT` `307`, which alone adds `vary: accept-encoding`, with or without a body (w4/845).
 
 ### bex on production (2026-12-11, w4/846)
 

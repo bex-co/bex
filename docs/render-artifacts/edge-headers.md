@@ -39,7 +39,8 @@ The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e
 | Answer | `cf-cache-status` | Other headers |
 | --- | --- | --- |
 | A web service's `301` (`GET`, `HEAD`), with or without a query | `DYNAMIC` | no `age`, no `vary` |
-| Any `307` (`POST` and other methods), web service or static site | `DYNAMIC` | no `vary` |
+| Any `307` (`POST` and other methods), web service or static site | `DYNAMIC` | no `vary`, except a static site's `PUT` (below) |
+| A static site's `PUT` `307`, on the HTTP hop and a pair's onward hop, with or without a body (re-captured 2026-12-11, w4/845) | `DYNAMIC` | `vary: accept-encoding` (lower case); a static site's `PATCH`, `POST` and `DELETE` `307`s and a web service's `PUT` carry none |
 | A host no service owns, `301` | `DYNAMIC` |  |
 | A static site's `301` to a path never requested before | `MISS` | `vary: accept-encoding` (lower case) on every static-site `301` |
 | The same path again | `HIT` | `age: 0`, `1`, `2` …, counting seconds since the first. A path first stored at 11:44 read `age: 911` at 11:59, and a site's root `age: 4963`: Cloudflare keeps a `301` sent without `Cache-Control` 120 minutes ([Cloudflare](https://developers.cloudflare.com/cache/how-to/configure-cache-status-code/)) |
