@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Plus,
-  Globe,
+  Check,
   MoreHorizontal,
   Trash2,
   CheckCircle2,
@@ -11,7 +11,9 @@ import {
   FileText,
   Loader2,
   RefreshCw,
+  Search,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import {
   Card,
@@ -29,6 +31,7 @@ import {
   TableHead,
   TableCell,
 } from "@/common/components/ui/table";
+import { PaginationBar } from "@/common/components/pagination-bar";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
@@ -58,14 +61,20 @@ import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { Separator } from "@/common/components/ui/separator";
 import { CopyButton } from "@/common/components/copy-button";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
-import { PanelCenteredState } from "@/common/components/panel-states";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
+import { useDebounce } from "@/common/hooks/use-debounce";
+import { usePagination } from "@/common/hooks/use-pagination";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SLOT } from "@/common/lib/translation-slot";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
+import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
+import {
+  nextSortState,
+  type SortState,
+} from "@/features/projects/lib/resource-sort";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import {
@@ -95,9 +104,17 @@ import {
 import { dnsInstructionZone } from "@/features/services/lib/dns-instruction-host";
 import {
   domainNameError,
+  domainRedirectPreview,
   normalizedDomainName,
   type DomainNameError,
 } from "@/features/services/lib/custom-domain-name";
+import {
+  DEFAULT_DOMAIN_SORT,
+  dnsDetailsPair,
+  searchDomains,
+  sortDomains,
+  type DomainSortKey,
+} from "@/features/services/lib/custom-domain-list";
 import {
   domainCertificateStatus,
   domainDnsStatus,
@@ -117,7 +134,10 @@ import {
  * a veneer over App.spec.hosts[]. With the service's workspace (`ownerId`) it
  * also shows, as Render's does, the plan's custom domains once all are used,
  * the Add dialog's Additional Charges, and why an add would be refused in
- * place of the Add button (w4/m967).
+ * place of the Add button (w4/m967). As Render's (w4/m989), the list has
+ * "Search domains", sortable columns and pages of 25, 50 or 100, a service
+ * with no domains shows the Add button alone, and the Add dialog's second
+ * step is the new domain's DNS details.
  */
 export function CustomDomainsSection({
   serviceId,
@@ -170,23 +190,54 @@ export function CustomDomainsSection({
     ? (domains.find((d) => d.name === dnsDetailsName) ?? null)
     : null;
 
+  // Checks each domain in turn: one from its row, or both halves of a pair
+  // from its DNS details, as Render's does.
   const verify = useCallback(
-    async (domain: CustomDomainView) => {
-      setVerifying(domain.name);
-      const fresh = await verifyDomain(domain);
-      setVerifying(null);
-      if (!fresh) return;
-      setVerifyAttempted((names) =>
-        names.has(domain.name) ? names : new Set(names).add(domain.name),
-      );
-      if (domain.dnsVerified) return;
+    async (targets: readonly CustomDomainView[]) => {
+      let newlyVerified = false;
+      let unverified: string | null = null;
+      for (const domain of targets) {
+        setVerifying(domain.name);
+        const fresh = await verifyDomain(domain);
+        setVerifying(null);
+        if (!fresh) continue;
+        setVerifyAttempted((names) =>
+          names.has(domain.name) ? names : new Set(names).add(domain.name),
+        );
+        if (domain.dnsVerified) continue;
+        if (fresh.dnsVerified) newlyVerified = true;
+        else unverified ??= domain.name;
+      }
       // As on Render: a check that verified the domain closes its DNS
       // details, and one that left it unverified opens them.
-      if (fresh.dnsVerified) setDnsDetailsName(null);
-      else setDnsDetailsName((open) => open ?? domain.name);
+      if (unverified) setDnsDetailsName((open) => open ?? unverified);
+      else if (newlyVerified) setDnsDetailsName(null);
     },
     [verifyDomain],
   );
+
+  const [query, setQuery] = useState("");
+  const [sort, setSort] =
+    useState<SortState<DomainSortKey>>(DEFAULT_DOMAIN_SORT);
+  // `domains` is a new list on every render, so this runs every render:
+  // at most 100 domains a service.
+  const rows = sortDomains(
+    searchDomains(domains, query),
+    sort,
+    verifyAttempted,
+  );
+  const { pageRows, resetPageIndex, bar } = usePagination(rows);
+  // A new search or sort starts again on the first page, as Render's does.
+  const search = (value: string) => {
+    setQuery(value);
+    resetPageIndex();
+  };
+  const sortBy = (key: DomainSortKey) => {
+    setSort((current) => nextSortState(current, key));
+    resetPageIndex();
+  };
+  const sortDirection = (key: DomainSortKey) =>
+    sort.key === key ? sort.direction : null;
 
   const initialLoading = loading && domains.length === 0 && !error;
 
@@ -215,6 +266,7 @@ export function CustomDomainsSection({
               clearAddError={clearAddError}
               disabled={busy}
               limit={owner.limitReached}
+              onAdded={setDnsDetailsName}
             />
           )}
         </CardAction>
@@ -231,52 +283,82 @@ export function CustomDomainsSection({
           </p>
         ) : initialLoading ? (
           <TableSkeleton />
-        ) : domains.length === 0 ? (
-          <PanelCenteredState
-            icon={<Globe />}
-            title={t("services.domainsEmptyTitle")}
-            body={t("services.domainsEmptyBody")}
-          />
-        ) : (
-          // A phone reads each domain as a block, not a table it has to
-          // scroll sideways: the name takes the first line, its two
-          // statuses and actions the second. The column heads stay for
-          // assistive tech.
-          <Table className="max-lg:block max-lg:[&_tbody]:block max-lg:[&_td]:block max-lg:[&_td]:whitespace-normal max-lg:[&_thead]:sr-only max-lg:[&_tr]:flex max-lg:[&_tr]:flex-wrap max-lg:[&_tr]:items-center">
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("services.domainColName")}</TableHead>
-                <TableHead>{t("services.domainColVerified")}</TableHead>
-                <TableHead>{t("services.domainColCertificate")}</TableHead>
-                <TableHead className="sr-only text-right">
-                  {t("services.domainColActions")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {domains.map((domain) => (
-                <CustomDomainRow
-                  key={domain.name}
-                  domain={domain}
-                  sibling={pairedSibling(domain, domains)}
-                  verifyAttempted={verifyAttempted.has(domain.name)}
-                  verifying={verifying === domain.name}
-                  onVerify={verify}
-                  onViewDnsDetails={setDnsDetailsName}
-                  onDelete={deleteDomain}
-                  busy={busy}
-                />
-              ))}
-            </TableBody>
-          </Table>
+        ) : domains.length === 0 ? null : (
+          // Render's list: no domains, no list, and the Add button alone.
+          <div className="space-y-4">
+            <DomainSearch value={query} onChange={search} />
+            {rows.length === 0 ? (
+              <div className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 rounded-md border px-4 py-6 text-sm">
+                <Search aria-hidden="true" className="size-4" />
+                <span className="text-foreground font-medium">
+                  {t("services.domainNoMatch")}
+                </span>
+                <Button
+                  variant="link"
+                  className="h-auto p-0"
+                  onClick={() => search("")}
+                >
+                  {t("services.domainResetSearch")}
+                </Button>
+              </div>
+            ) : (
+              <>
+                {/* A phone reads each domain as a block, not a table it has to
+                    scroll sideways: the name takes the first line, its two
+                    statuses and actions the second. The column heads stay for
+                    assistive tech. */}
+                <Table className="max-lg:block max-lg:[&_tbody]:block max-lg:[&_td]:block max-lg:[&_td]:whitespace-normal max-lg:[&_thead]:sr-only max-lg:[&_tr]:flex max-lg:[&_tr]:flex-wrap max-lg:[&_tr]:items-center">
+                  <TableHeader>
+                    <TableRow>
+                      <SortableTableHead
+                        label={t("services.domainColName")}
+                        sortDirection={sortDirection("name")}
+                        onSort={() => sortBy("name")}
+                      />
+                      <SortableTableHead
+                        label={t("services.domainColVerified")}
+                        sortDirection={sortDirection("verified")}
+                        onSort={() => sortBy("verified")}
+                      />
+                      <SortableTableHead
+                        label={t("services.domainColCertificate")}
+                        sortDirection={sortDirection("certificate")}
+                        onSort={() => sortBy("certificate")}
+                      />
+                      <TableHead className="sr-only text-right">
+                        {t("services.domainColActions")}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {pageRows.map((domain) => (
+                      <CustomDomainRow
+                        key={domain.name}
+                        domain={domain}
+                        sibling={pairedSibling(domain, domains)}
+                        verifyAttempted={verifyAttempted.has(domain.name)}
+                        verifying={verifying === domain.name}
+                        onVerify={(d) => verify([d])}
+                        onViewDnsDetails={setDnsDetailsName}
+                        onDelete={deleteDomain}
+                        busy={busy}
+                      />
+                    ))}
+                  </TableBody>
+                </Table>
+                {bar ? <PaginationBar {...bar} /> : null}
+              </>
+            )}
+          </div>
         )}
         {dnsDetails ? (
           <DnsDetailsDialog
             domain={dnsDetails}
-            verifyAttempted={verifyAttempted.has(dnsDetails.name)}
-            verifying={verifying === dnsDetails.name}
+            pair={dnsDetailsPair(dnsDetails, domains)}
+            verifyAttempted={verifyAttempted}
+            verifying={verifying}
             busy={busy}
-            onVerify={() => void verify(dnsDetails)}
+            onVerify={(targets) => void verify(targets)}
             onClose={() => setDnsDetailsName(null)}
           />
         ) : null}
@@ -300,6 +382,45 @@ export function CustomDomainsSection({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** Render's "Search domains", with a clear button once it has text. */
+function DomainSearch({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className="relative">
+      <Search
+        aria-hidden="true"
+        className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+      />
+      <Input
+        type="search"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={t("services.domainSearch")}
+        aria-label={t("services.domainSearch")}
+        className="truncate pr-10 pl-9 [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t("services.domainSearchClear")}
+          className="absolute top-1/2 right-1 size-8 -translate-y-1/2 pointer-coarse:size-10"
+          onClick={() => onChange("")}
+        >
+          <X />
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -599,7 +720,7 @@ function RemoveDomainDialog({
 
 /** The apex/subdomain guidance line + the DNS record to create (Type/Host/Target
  *  with copy buttons), or a fallback when the backend couldn't derive the target.
- *  Shared by the DNS details and the post-add dialog so the two can't drift. */
+ *  One per domain in the DNS details: two for a www/apex pair. */
 function DnsRecordFields({ domain }: { domain: CustomDomainView }) {
   const { t } = useTranslations();
   const record = domain.dnsRecord;
@@ -644,6 +765,16 @@ function DnsRecordFields({ domain }: { domain: CustomDomainView }) {
           ))}
         </>
       ) : null}
+    </div>
+  );
+}
+
+/** What every domain's records need, said once under them however many
+ *  domains the DNS details list. */
+function DnsRecordHints() {
+  const { t } = useTranslations();
+  return (
+    <div className="space-y-3">
       {/* Render's DNS guides all tell tenants to remove existing AAAA records
           (w6/237), as the bex-domains CLI skill does. */}
       <p className="text-muted-foreground text-sm">
@@ -734,12 +865,15 @@ function RecordField({
     </div>
   );
 }
-/** Render's DNS details for one domain ("View DNS details", and what a check
- *  that left the domain unverified opens): the records to create, where
+/** Render's DNS details for one domain ("View DNS details", what a check
+ *  that left the domain unverified opens, and the Add dialog's second step):
+ *  the records to create, both domains' for a www/apex pair, where
  *  verification and the certificate stand in Render's words, and Close
- *  beside Verify or Retry Verification while a check can help. */
+ *  beside Verify or Retry Verification while a check can help. Until the
+ *  domain is verified it carries Render's two steps, the second current. */
 function DnsDetailsDialog({
   domain,
+  pair,
   verifyAttempted,
   verifying,
   busy,
@@ -747,17 +881,28 @@ function DnsDetailsDialog({
   onClose,
 }: {
   domain: CustomDomainView;
-  verifyAttempted: boolean;
-  verifying: boolean;
+  /** The www/apex pair whose two records Render lists together, `www.`
+   *  first, or null for the domain's own record alone. */
+  pair: [CustomDomainView, CustomDomainView] | null;
+  verifyAttempted: ReadonlySet<string>;
+  /** The domain a check is running on, if any. */
+  verifying: string | null;
   busy: boolean;
-  onVerify: () => void;
+  onVerify: (targets: CustomDomainView[]) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslations();
   const gate = useCapabilityGate("canCreate");
-  const dns = domainDnsStatus(domain, verifyAttempted);
+  const verifyActionOf = (d: CustomDomainView) =>
+    domainVerifyAction(
+      domainDnsStatus(d, verifyAttempted.has(d.name)),
+      domainCertificateStatus(d),
+    );
+  const dns = domainDnsStatus(domain, verifyAttempted.has(domain.name));
   const certificate = domainCertificateStatus(domain);
-  const verifyAction = domainVerifyAction(dns, certificate);
+  const verifyAction = verifyActionOf(domain);
+  const inView = pair ?? [domain];
+  const checking = inView.some((d) => d.name === verifying);
   return (
     <Dialog
       open
@@ -777,12 +922,46 @@ function DnsDetailsDialog({
               : t("services.domainDnsVerifyTitle")}
           </DialogTitle>
           {domain.dnsVerified ? null : (
-            <DialogDescription>
-              {t("services.domainDnsVerifyDescription")}
-            </DialogDescription>
+            <>
+              <DialogDescription>
+                {t("services.domainDnsVerifyDescription")}
+              </DialogDescription>
+              <DomainSetupSteps current={2} />
+            </>
           )}
         </DialogHeader>
-        <DnsRecordFields domain={domain} />
+        {pair ? (
+          <div className="min-w-0 space-y-4">
+            <p className="text-sm">
+              {withNodes(
+                { www: <code className="font-mono">www</code> },
+                (values) =>
+                  domain.dnsVerified
+                    ? t("services.domainPairRecordsVerified", values)
+                    : t("services.domainPairRecords", values),
+              )}
+            </p>
+            <ol className="space-y-4">
+              {pair.map((half, i) => (
+                <li key={half.name} className="space-y-2">
+                  <h3 className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-5 shrink-0 items-center justify-center rounded-full border text-xs"
+                    >
+                      {i + 1}
+                    </span>
+                    <span className="truncate">{half.name}</span>
+                  </h3>
+                  <DnsRecordFields domain={half} />
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : (
+          <DnsRecordFields domain={domain} />
+        )}
+        <DnsRecordHints />
         <DnsStatusNotice domain={domain} status={dns} />
         {dns === "verified" ? (
           <CertificateStatusNotice domain={domain} status={certificate} />
@@ -794,10 +973,17 @@ function DnsDetailsDialog({
           {verifyAction ? (
             <PermissionTooltip reason={gate.reason}>
               <Button
-                disabled={busy || verifying || gate.denied}
-                onClick={onVerify}
+                disabled={busy || checking || gate.denied}
+                // Render checks a pair's apex first, then its www.
+                onClick={() =>
+                  onVerify(
+                    [...inView]
+                      .reverse()
+                      .filter((d) => verifyActionOf(d) !== null),
+                  )
+                }
               >
-                {verifying ? <Loader2 className="animate-spin" /> : null}
+                {checking ? <Loader2 className="animate-spin" /> : null}
                 {verifyAction === "retry"
                   ? t("services.domainRetryVerification")
                   : t("services.domainVerify")}
@@ -807,6 +993,64 @@ function DnsDetailsDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Render's Add Custom Domain stepper: "Choose domain name", then "Add DNS
+ *  records", the first completed once the domain is added. */
+function DomainSetupSteps({ current }: { current: 1 | 2 }) {
+  const { t } = useTranslations();
+  const steps = [
+    t("services.domainStepChooseName"),
+    t("services.domainStepAddDns"),
+  ];
+  return (
+    <ol
+      aria-label={t("services.domainSetupProgress")}
+      className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"
+    >
+      {steps.map((title, i) => {
+        const step = i + 1;
+        const done = step < current;
+        const active = step === current;
+        return (
+          <li
+            key={title}
+            aria-current={active ? "step" : undefined}
+            className="flex items-center gap-2"
+          >
+            {i > 0 ? (
+              <span aria-hidden="true" className="bg-border h-px w-6" />
+            ) : null}
+            <span
+              aria-hidden="true"
+              className={cn(
+                "flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium",
+                active && "border-primary bg-primary text-primary-foreground",
+                done && "border-primary text-primary",
+              )}
+            >
+              {done ? <Check className="size-3.5" /> : step}
+            </span>
+            <span
+              className={cn(
+                active
+                  ? "text-foreground font-medium"
+                  : "text-muted-foreground",
+              )}
+            >
+              {title}
+              {done ? (
+                <span className="sr-only">
+                  {" "}
+                  ({t("services.domainStepCompleted")})
+                </span>
+              ) : null}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -1099,16 +1343,17 @@ function CertificateStatusBadge({
   }
 }
 
-/** The "Add Custom Domain" affordance: a button that opens an FQDN-input dialog,
- *  then — on a successful add — swaps to the DNS record(s) the tenant must
- *  create: just the domain they typed, or both halves of a www<->apex pair
- *  bex auto-added alongside it (w6/m23). */
+/** The "Add Custom Domain" affordance: a button that opens Render's first
+ *  step, "Choose domain name", with the www/apex redirect the add will create
+ *  previewed before submit. A successful add closes it and hands the new
+ *  domain to `onAdded`, whose DNS details are Render's second step. */
 function AddDomainButton({
   addDomain,
   addError,
   clearAddError,
   disabled,
   limit,
+  onAdded,
 }: {
   addDomain: (name: string) => Promise<AddedDomain | null>;
   /** The server's reason the last add failed, shown inline (persistent) so the
@@ -1119,21 +1364,20 @@ function AddDomainButton({
   /** Set once the plan's custom domains are all used: the dialog says what
    *  this one will cost (Render's Additional Charges). */
   limit: CustomDomainLimit | null;
+  /** Called with the added domain's name. */
+  onAdded: (name: string) => void;
 }) {
   const { t } = useTranslations();
   const gate = useCapabilityGate("canCreate");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [invalid, setInvalid] = useState<DomainNameError | null>(null);
-  // The just-added domain (+ auto-paired sibling, if any): on success the dialog
-  // swaps the input for the DNS record(s) so the tenant sees exactly what to
-  // create without hunting for the new row(s).
-  const [added, setAdded] = useState<AddedDomain | null>(null);
+  // Render previews the redirect once typing pauses for half a second.
+  const preview = domainRedirectPreview(useDebounce(name, 500));
 
   function reset() {
     setName("");
     setInvalid(null);
-    setAdded(null);
     clearAddError();
     setOpen(false);
   }
@@ -1148,7 +1392,9 @@ function AddDomainButton({
     // flight, so no separate saving state is needed. The name goes as the
     // server stores it: trimmed, without a trailing dot.
     const result = await addDomain(normalizedDomainName(name));
-    if (result) setAdded(result);
+    if (!result) return;
+    reset();
+    onAdded(result.primary.name);
   }
 
   return (
@@ -1168,100 +1414,110 @@ function AddDomainButton({
           <Plus /> {t("services.domainAdd")}
         </Button>
       </PermissionTooltip>
-      <DialogContent className={added ? "sm:max-w-2xl" : undefined}>
-        {added ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>{t("services.domainAddedTitle")}</DialogTitle>
-              <DialogDescription>
-                {t("services.domainAddedDescription")}
-              </DialogDescription>
-            </DialogHeader>
-            <DnsRecordFields domain={added.primary} />
-            {added.sibling && (
-              <>
-                <Separator />
-                <p className="text-sm font-medium">
-                  {t("services.domainPairedDnsTitle", {
-                    sibling: added.sibling.name,
-                    canonical: added.primary.name,
-                  })}
-                </p>
-                <DnsRecordFields domain={added.sibling} />
-              </>
-            )}
-            <DialogFooter>
-              <Button onClick={reset}>{t("services.domainDone")}</Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle>{t("services.domainAddTitle")}</DialogTitle>
-              <DialogDescription>
-                {t("services.domainAddDescription")}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-2">
-              <Label htmlFor="custom-domain-name">
-                {t("services.domainColName")}
-              </Label>
-              <Input
-                id="custom-domain-name"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setInvalid(null);
-                  clearAddError();
-                }}
-                placeholder={t("services.domainPlaceholder")}
-                aria-invalid={invalid !== null || !!addError}
-                aria-describedby={
-                  invalid !== null
-                    ? "custom-domain-invalid"
-                    : addError
-                      ? "custom-domain-error"
-                      : undefined
-                }
-                autoFocus
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void submit();
-                }}
-              />
-              {invalid ? (
-                <p
-                  id="custom-domain-invalid"
-                  role="alert"
-                  className="text-destructive text-xs"
-                >
-                  {t("services.domainInvalid")}
-                </p>
-              ) : addError ? (
-                <p
-                  id="custom-domain-error"
-                  role="alert"
-                  className="text-destructive text-xs"
-                >
-                  <AddDomainRefusal refusal={addError} />
-                </p>
-              ) : null}
-            </div>
-            {limit ? <AdditionalCharges limit={limit} /> : null}
-            <DialogFooter>
-              <Button variant="ghost" onClick={reset}>
-                {t("services.domainCancel")}
-              </Button>
-              <Button
-                disabled={disabled || gate.denied}
-                onClick={() => void submit()}
-              >
-                {t("services.domainAddButton")}
-              </Button>
-            </DialogFooter>
-          </>
-        )}
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("services.domainDnsVerifyTitle")}</DialogTitle>
+          <DialogDescription>
+            {t("services.domainDnsVerifyDescription")}
+          </DialogDescription>
+          <DomainSetupSteps current={1} />
+        </DialogHeader>
+        <div className="grid gap-2">
+          <Label htmlFor="custom-domain-name">
+            {t("services.domainNameLabel")}
+          </Label>
+          <Input
+            id="custom-domain-name"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setInvalid(null);
+              clearAddError();
+            }}
+            placeholder={t("services.domainPlaceholder")}
+            className="font-mono"
+            aria-invalid={invalid !== null || !!addError}
+            aria-describedby={
+              invalid !== null
+                ? "custom-domain-invalid"
+                : addError
+                  ? "custom-domain-error"
+                  : undefined
+            }
+            autoFocus
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void submit();
+            }}
+          />
+          {invalid ? (
+            <p
+              id="custom-domain-invalid"
+              role="alert"
+              className="text-destructive text-xs"
+            >
+              {invalid === "required"
+                ? t("services.domainRequired")
+                : t("services.domainInvalid")}
+            </p>
+          ) : null}
+          {/* Render's live line, with room kept for it so the dialog does
+              not jump as it comes and goes. */}
+          <div role="status" aria-atomic="true" className="min-h-5">
+            {preview ? <RedirectPreview {...preview} /> : null}
+          </div>
+          {addError ? (
+            <p
+              id="custom-domain-error"
+              role="alert"
+              className="text-destructive text-xs"
+            >
+              <AddDomainRefusal refusal={addError} />
+            </p>
+          ) : null}
+        </div>
+        {limit ? <AdditionalCharges limit={limit} /> : null}
+        <DialogFooter>
+          <Button variant="ghost" onClick={reset}>
+            {t("services.domainCancel")}
+          </Button>
+          <Button
+            disabled={disabled || gate.denied}
+            onClick={() => void submit()}
+          >
+            {t("services.domainAddButton")}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Render's "Render will redirect <from> to <to>", with bex for Render. */
+function RedirectPreview({ from, to }: { from: string; to: string }) {
+  const { t } = useTranslations();
+  const name = (value: string) => (
+    <code className="bg-muted rounded px-1 font-mono text-xs">{value}</code>
+  );
+  return (
+    <p className="text-muted-foreground text-sm">
+      {withNodes(
+        {
+          redirect: (
+            <a
+              href={CUSTOM_DOMAINS_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2"
+            >
+              {t("services.domainRedirectLink")}
+            </a>
+          ),
+          from: name(from),
+          to: name(to),
+        },
+        (values) => t("services.domainRedirectPreview", values),
+      )}
+    </p>
   );
 }
 

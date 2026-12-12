@@ -2295,12 +2295,12 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.domainDnsVerifyTitle": {
     message: "カスタムドメインを追加",
     description:
-      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Title of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainDnsVerifyDescription": {
     message: "サービスの新しいドメインを検証します。",
     description:
-      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Description of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainClose": {
     message: "閉じる",
@@ -2458,26 +2458,90 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "カスタムドメインを追加",
     description: "Custom-domains button to open the add-domain dialog",
   },
-  "services.domainAddTitle": {
-    message: "カスタムドメインを追加",
-    description: "Add-domain dialog title",
-  },
-  "services.domainAddDescription": {
-    message:
-      "お持ちのドメインを入力してください。DNS をこのサービスに向けると、bex が TLS 証明書を自動的に発行します。",
-    description: "Add-domain dialog description",
-  },
   "services.domainPlaceholder": {
     message: "www.example.com",
     description: "Add-domain FQDN input placeholder",
   },
   "services.domainInvalid": {
-    message: "有効なドメインを入力してください。例: www.example.com",
-    description: "Add-domain validation message for a malformed hostname",
+    message: "有効なドメイン名を入力してください",
+    description:
+      "Add Custom Domain validation message for a name that is not a domain (Render's words, w4/m989)",
   },
   "services.domainAddButton": {
     message: "ドメインを追加",
     description: "Add-domain dialog submit button",
+  },
+  "services.domainStepChooseName": {
+    message: "ドメイン名を選択",
+    description:
+      "First step of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepAddDns": {
+    message: "DNS レコードを追加",
+    description:
+      "Second step of the Add Custom Domain stepper, shown in an unverified domain's DNS details (Render's words, w4/m989)",
+  },
+  "services.domainSetupProgress": {
+    message: "ドメイン設定の進捗",
+    description:
+      "Accessible name of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepCompleted": {
+    message: "完了",
+    description:
+      "Screen-reader note after a completed step of the Add Custom Domain stepper (w4/m989)",
+  },
+  "services.domainNameLabel": {
+    message: "ドメイン名",
+    description:
+      "Label of the Add Custom Domain dialog's field (Render's words, w4/m989)",
+  },
+  "services.domainRequired": {
+    message: "必須",
+    description:
+      "Add Custom Domain validation message for an empty field (Render's word, w4/m989)",
+  },
+  "services.domainRedirectPreview": {
+    message: "bex は {from} を {to} に{redirect}します",
+    description:
+      "Add Custom Domain dialog, before submit, for an apex or www name: the www/apex redirect the add will create; redirect is services.domainRedirectLink, linked to the custom-domains docs, and from and to are domain names (Render's words with bex for Render, w4/m989)",
+  },
+  "services.domainRedirectLink": {
+    message: "リダイレクト",
+    description:
+      "The linked verb inside services.domainRedirectPreview (Render's word, w4/m989)",
+  },
+  "services.domainPairRecords": {
+    message:
+      "ルートドメインと {www} サブドメインを検証するには、次の 2 つの DNS レコードを追加する必要があります。",
+    description:
+      "DNS details of a www/apex pair not yet verified: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainPairRecordsVerified": {
+    message:
+      "次の 2 つの DNS レコードで、ルートドメインと {www} サブドメインを検証しました。",
+    description:
+      "DNS details of a verified www/apex pair: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainSearch": {
+    message: "ドメインを検索",
+    description:
+      "Custom Domains list: the search field's placeholder and name (Render's words, w4/m989)",
+  },
+  "services.domainSearchClear": {
+    message: "検索をクリア",
+    description:
+      "Custom Domains list: the search field's clear button, for assistive tech (w4/m989)",
+  },
+  "services.domainNoMatch": {
+    message: "検索に一致するドメインはありません。",
+    description:
+      "Custom Domains list when the search matches no domain (Render's words, w4/m989)",
+  },
+  "services.domainResetSearch": {
+    message: "検索をリセット",
+    description:
+      "Custom Domains list: the link that clears a search that matched nothing (Render's words, w4/m989)",
   },
   "services.domainAddPairSuccess": {
     message: "{name} と {sibling} を追加しました",
@@ -2721,15 +2785,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "クリップボードにコピーできませんでした",
     description: "Toast when copying a DNS record value fails",
   },
-  "services.domainAddedTitle": {
-    message: "ドメインを追加しました。DNS を設定してください",
-    description: "Title of the post-add DNS-record step in the add dialog",
-  },
-  "services.domainAddedDescription": {
-    message:
-      "プロバイダーで DNS レコードを作成してください。名前解決できるようになると、検証は自動的に完了します。",
-    description: "Subtitle of the post-add DNS-record step in the add dialog",
-  },
   "services.domainRedirectsTo": {
     message: "{canonical} にリダイレクト",
     description:
@@ -2740,16 +2795,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
-  "services.domainPairedDnsTitle": {
-    message:
-      "{sibling} が自動的に追加され、{canonical} にリダイレクトされます。こちらの DNS も設定してください",
-    description:
-      "Heading of the second DNS-record block in the add dialog when the add auto-paired a www<->apex sibling (w6/m23)",
-  },
-  "services.domainDone": {
-    message: "完了",
-    description: "Button closing the post-add DNS-record step",
-  },
   "services.domainVerifySuccess": {
     message: "{name} を検証しました",
     description:
@@ -2759,15 +2804,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{name} を検証できませんでした。もう一度お試しください。",
     description:
       "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
-  },
-  "services.domainsEmptyTitle": {
-    message: "カスタムドメインはありません",
-    description: "Custom-domains empty-state title",
-  },
-  "services.domainsEmptyBody": {
-    message:
-      "お持ちのドメインを追加すると、そのドメインでこのサービスを配信できます。",
-    description: "Custom-domains empty-state body",
   },
   "services.platformSubdomainTitle": {
     message: "プラットフォームのサブドメイン",

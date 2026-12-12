@@ -1032,16 +1032,9 @@ function DomainsCardSkeleton({
           </ReservedButton>
         </CardAction>
       </CardHeader>
+      {/* Render shows a service with no domains its Add button alone
+          (w4/m989), so the frame has no list above the subdomain row. */}
       <CardContent className="space-y-6">
-        <div className="flex flex-col items-center justify-center py-12 text-center">
-          <Skeleton className="mb-3 size-8 rounded-full" />
-          <p className="relative mb-1 w-fit font-medium">
-            <ReservedText>{t("services.domainsEmptyTitle")}</ReservedText>
-          </p>
-          <p className="relative w-fit text-sm text-pretty max-md:text-base">
-            <ReservedText>{t("services.domainsEmptyBody")}</ReservedText>
-          </p>
-        </div>
         <Separator />
         <div className="space-y-3">
           <div>

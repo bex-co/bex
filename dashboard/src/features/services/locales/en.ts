@@ -2296,12 +2296,12 @@ const enServices: Record<string, TranslationEntry> = {
   "services.domainDnsVerifyTitle": {
     message: "Add Custom Domain",
     description:
-      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Title of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainDnsVerifyDescription": {
     message: "Verify a new domain for your service.",
     description:
-      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Description of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainClose": {
     message: "Close",
@@ -2460,26 +2460,90 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Add Custom Domain",
     description: "Custom-domains button to open the add-domain dialog",
   },
-  "services.domainAddTitle": {
-    message: "Add a custom domain",
-    description: "Add-domain dialog title",
-  },
-  "services.domainAddDescription": {
-    message:
-      "Enter a domain you own. Point its DNS to this service, and bex issues a TLS certificate automatically.",
-    description: "Add-domain dialog description",
-  },
   "services.domainPlaceholder": {
     message: "www.example.com",
     description: "Add-domain FQDN input placeholder",
   },
   "services.domainInvalid": {
-    message: "Enter a valid domain, e.g. www.example.com.",
-    description: "Add-domain validation message for a malformed hostname",
+    message: "Must be a valid domain name",
+    description:
+      "Add Custom Domain validation message for a name that is not a domain (Render's words, w4/m989)",
   },
   "services.domainAddButton": {
     message: "Add Domain",
     description: "Add-domain dialog submit button",
+  },
+  "services.domainStepChooseName": {
+    message: "Choose domain name",
+    description:
+      "First step of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepAddDns": {
+    message: "Add DNS records",
+    description:
+      "Second step of the Add Custom Domain stepper, shown in an unverified domain's DNS details (Render's words, w4/m989)",
+  },
+  "services.domainSetupProgress": {
+    message: "Domain setup progress",
+    description:
+      "Accessible name of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepCompleted": {
+    message: "Completed",
+    description:
+      "Screen-reader note after a completed step of the Add Custom Domain stepper (w4/m989)",
+  },
+  "services.domainNameLabel": {
+    message: "Domain name",
+    description:
+      "Label of the Add Custom Domain dialog's field (Render's words, w4/m989)",
+  },
+  "services.domainRequired": {
+    message: "Required",
+    description:
+      "Add Custom Domain validation message for an empty field (Render's word, w4/m989)",
+  },
+  "services.domainRedirectPreview": {
+    message: "bex will {redirect} {from} to {to}",
+    description:
+      "Add Custom Domain dialog, before submit, for an apex or www name: the www/apex redirect the add will create; redirect is services.domainRedirectLink, linked to the custom-domains docs, and from and to are domain names (Render's words with bex for Render, w4/m989)",
+  },
+  "services.domainRedirectLink": {
+    message: "redirect",
+    description:
+      "The linked verb inside services.domainRedirectPreview (Render's word, w4/m989)",
+  },
+  "services.domainPairRecords": {
+    message:
+      "To verify your root domain and {www} subdomain, we need you to add these two DNS records.",
+    description:
+      "DNS details of a www/apex pair not yet verified: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainPairRecordsVerified": {
+    message:
+      "We've verified your root domain and {www} subdomain using these two DNS records.",
+    description:
+      "DNS details of a verified www/apex pair: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainSearch": {
+    message: "Search domains",
+    description:
+      "Custom Domains list: the search field's placeholder and name (Render's words, w4/m989)",
+  },
+  "services.domainSearchClear": {
+    message: "Clear search",
+    description:
+      "Custom Domains list: the search field's clear button, for assistive tech (w4/m989)",
+  },
+  "services.domainNoMatch": {
+    message: "No domains match your search.",
+    description:
+      "Custom Domains list when the search matches no domain (Render's words, w4/m989)",
+  },
+  "services.domainResetSearch": {
+    message: "Reset search",
+    description:
+      "Custom Domains list: the link that clears a search that matched nothing (Render's words, w4/m989)",
   },
   "services.domainAddPairSuccess": {
     message: "Added {name} and {sibling}",
@@ -2727,15 +2791,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Couldn't copy to clipboard",
     description: "Toast when copying a DNS record value fails",
   },
-  "services.domainAddedTitle": {
-    message: "Domain added — set up DNS",
-    description: "Title of the post-add DNS-record step in the add dialog",
-  },
-  "services.domainAddedDescription": {
-    message:
-      "Create the DNS record at your provider; verification completes automatically once it resolves.",
-    description: "Subtitle of the post-add DNS-record step in the add dialog",
-  },
   "services.domainRedirectsTo": {
     message: "Redirects to {canonical}",
     description:
@@ -2746,16 +2801,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
-  "services.domainPairedDnsTitle": {
-    message:
-      "{sibling} was added automatically and redirects to {canonical} — set up its DNS too",
-    description:
-      "Heading of the second DNS-record block in the add dialog when the add auto-paired a www<->apex sibling (w6/m23)",
-  },
-  "services.domainDone": {
-    message: "Done",
-    description: "Button closing the post-add DNS-record step",
-  },
   "services.domainVerifySuccess": {
     message: "Verified {name}",
     description:
@@ -2765,14 +2810,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "We weren't able to verify {name}. Try again?",
     description:
       "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
-  },
-  "services.domainsEmptyTitle": {
-    message: "No custom domains",
-    description: "Custom-domains empty-state title",
-  },
-  "services.domainsEmptyBody": {
-    message: "Add a domain you own to serve this service from it.",
-    description: "Custom-domains empty-state body",
   },
   "services.platformSubdomainTitle": {
     message: "Platform Subdomain",

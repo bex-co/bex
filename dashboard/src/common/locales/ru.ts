@@ -1319,6 +1319,41 @@ const ruCommon: Record<string, TranslationEntry> = {
     description:
       "Badge beside Sandbox Group in the New menus and the service-type chooser (Render's Beta badge, w1/m684)",
   },
+  "common.paginationPageSize": {
+    message: "Элементов на странице",
+    description:
+      "Accessible name of a paged table's page-size select (Render's PaginationBar label, w4/m989)",
+  },
+  "common.paginationPerPage": {
+    message: "{size} на странице",
+    description:
+      "A page-size option in a paged table's bar; size is 25, 50 or 100 (Render's words, w4/m989)",
+  },
+  "common.paginationRange": {
+    message: "Элементы {start} – {end} из {total}",
+    description:
+      "A paged table's bar: the rows shown and the total, e.g. 1 – 25 of 100 items (Render's words, w4/m989)",
+  },
+  "common.paginationCurrentPage": {
+    message: "Текущая страница",
+    description:
+      "Accessible name of a paged table's page select (Render's PaginationBar label, w4/m989)",
+  },
+  "common.paginationPage": {
+    message: "Страница {page}",
+    description:
+      "A page option in a paged table's page select; page counts from 1 (Render's words, w4/m989)",
+  },
+  "common.paginationPrevious": {
+    message: "Предыдущая страница",
+    description:
+      "Accessible name of a paged table's previous-page button (Render's words, w4/m989)",
+  },
+  "common.paginationNext": {
+    message: "Следующая страница",
+    description:
+      "Accessible name of a paged table's next-page button (Render's words, w4/m989)",
+  },
 };
 
 export default ruCommon;

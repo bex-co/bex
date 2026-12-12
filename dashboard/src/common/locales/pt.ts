@@ -1293,6 +1293,41 @@ const ptCommon: Record<string, TranslationEntry> = {
     description:
       "Badge beside Sandbox Group in the New menus and the service-type chooser (Render's Beta badge, w1/m684)",
   },
+  "common.paginationPageSize": {
+    message: "Itens por página",
+    description:
+      "Accessible name of a paged table's page-size select (Render's PaginationBar label, w4/m989)",
+  },
+  "common.paginationPerPage": {
+    message: "{size} por página",
+    description:
+      "A page-size option in a paged table's bar; size is 25, 50 or 100 (Render's words, w4/m989)",
+  },
+  "common.paginationRange": {
+    message: "{start} – {end} de {total} itens",
+    description:
+      "A paged table's bar: the rows shown and the total, e.g. 1 – 25 of 100 items (Render's words, w4/m989)",
+  },
+  "common.paginationCurrentPage": {
+    message: "Página atual",
+    description:
+      "Accessible name of a paged table's page select (Render's PaginationBar label, w4/m989)",
+  },
+  "common.paginationPage": {
+    message: "Página {page}",
+    description:
+      "A page option in a paged table's page select; page counts from 1 (Render's words, w4/m989)",
+  },
+  "common.paginationPrevious": {
+    message: "Página anterior",
+    description:
+      "Accessible name of a paged table's previous-page button (Render's words, w4/m989)",
+  },
+  "common.paginationNext": {
+    message: "Próxima página",
+    description:
+      "Accessible name of a paged table's next-page button (Render's words, w4/m989)",
+  },
 };
 
 export default ptCommon;

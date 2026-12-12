@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { domainNameError, normalizedDomainName } from "../custom-domain-name";
+import {
+  domainNameError,
+  domainRedirectPreview,
+  normalizedDomainName,
+} from "../custom-domain-name";
 
 // w21/048: the verdicts below are bex-api's own (lego/backend/internal/apps/
 // domains.go normalizeHostname, canonicalHostname and claimableHostname, as
@@ -45,13 +49,46 @@ describe("domainNameError", () => {
     "bücher.de",
     "example.com..",
     "example.xn--",
-    "",
     // Not a single leading *. label.
     "foo.*.example.com",
     "*.*.example.com",
     "*",
   ])("refuses %j", (name) => {
     expect(domainNameError(name)).toBe("invalid");
+  });
+
+  // Render's "Required" (w4/m989).
+  it.each(["", "   "])("asks for %j", (name) => {
+    expect(domainNameError(name)).toBe("required");
+  });
+});
+
+// w4/m989: Render's Add dialog previews the redirect for a two-label name and
+// for www. over two labels, and for nothing else.
+describe("domainRedirectPreview", () => {
+  it.each([
+    ["example.com", { from: "www.example.com", to: "example.com" }],
+    ["www.example.com", { from: "example.com", to: "www.example.com" }],
+    [" WWW.Example.com. ", { from: "example.com", to: "www.example.com" }],
+    [
+      "xn--80ak6aa92e.com",
+      { from: "www.xn--80ak6aa92e.com", to: "xn--80ak6aa92e.com" },
+    ],
+    ["wwwexample.com", { from: "www.wwwexample.com", to: "wwwexample.com" }],
+  ])("previews %j", (name, preview) => {
+    expect(domainRedirectPreview(name)).toEqual(preview);
+  });
+
+  it.each([
+    "api.example.com",
+    "www.api.example.com",
+    "example.co.uk",
+    "*.example.com",
+    "www.com",
+    "example",
+    "",
+  ])("previews nothing for %j", (name) => {
+    expect(domainRedirectPreview(name)).toBeNull();
   });
 });
 

@@ -2284,12 +2284,12 @@ const koServices: Record<string, TranslationEntry> = {
   "services.domainDnsVerifyTitle": {
     message: "사용자 지정 도메인 추가",
     description:
-      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Title of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainDnsVerifyDescription": {
     message: "서비스의 새 도메인을 확인합니다.",
     description:
-      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Description of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainClose": {
     message: "닫기",
@@ -2446,26 +2446,90 @@ const koServices: Record<string, TranslationEntry> = {
     message: "사용자 지정 도메인 추가",
     description: "Custom-domains button to open the add-domain dialog",
   },
-  "services.domainAddTitle": {
-    message: "사용자 지정 도메인 추가",
-    description: "Add-domain dialog title",
-  },
-  "services.domainAddDescription": {
-    message:
-      "소유한 도메인을 입력하세요. DNS를 이 서비스로 지정하면 bex가 TLS 인증서를 자동으로 발급합니다.",
-    description: "Add-domain dialog description",
-  },
   "services.domainPlaceholder": {
     message: "www.example.com",
     description: "Add-domain FQDN input placeholder",
   },
   "services.domainInvalid": {
-    message: "www.example.com과 같은 올바른 도메인을 입력하세요.",
-    description: "Add-domain validation message for a malformed hostname",
+    message: "올바른 도메인 이름이어야 합니다",
+    description:
+      "Add Custom Domain validation message for a name that is not a domain (Render's words, w4/m989)",
   },
   "services.domainAddButton": {
     message: "도메인 추가",
     description: "Add-domain dialog submit button",
+  },
+  "services.domainStepChooseName": {
+    message: "도메인 이름 선택",
+    description:
+      "First step of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepAddDns": {
+    message: "DNS 레코드 추가",
+    description:
+      "Second step of the Add Custom Domain stepper, shown in an unverified domain's DNS details (Render's words, w4/m989)",
+  },
+  "services.domainSetupProgress": {
+    message: "도메인 설정 진행 상황",
+    description:
+      "Accessible name of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepCompleted": {
+    message: "완료",
+    description:
+      "Screen-reader note after a completed step of the Add Custom Domain stepper (w4/m989)",
+  },
+  "services.domainNameLabel": {
+    message: "도메인 이름",
+    description:
+      "Label of the Add Custom Domain dialog's field (Render's words, w4/m989)",
+  },
+  "services.domainRequired": {
+    message: "필수",
+    description:
+      "Add Custom Domain validation message for an empty field (Render's word, w4/m989)",
+  },
+  "services.domainRedirectPreview": {
+    message: "bex가 {from}을(를) {to}(으)로 {redirect}합니다",
+    description:
+      "Add Custom Domain dialog, before submit, for an apex or www name: the www/apex redirect the add will create; redirect is services.domainRedirectLink, linked to the custom-domains docs, and from and to are domain names (Render's words with bex for Render, w4/m989)",
+  },
+  "services.domainRedirectLink": {
+    message: "리디렉션",
+    description:
+      "The linked verb inside services.domainRedirectPreview (Render's word, w4/m989)",
+  },
+  "services.domainPairRecords": {
+    message:
+      "루트 도메인과 {www} 하위 도메인을 확인하려면 다음 두 DNS 레코드를 추가해야 합니다.",
+    description:
+      "DNS details of a www/apex pair not yet verified: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainPairRecordsVerified": {
+    message:
+      "다음 두 DNS 레코드로 루트 도메인과 {www} 하위 도메인을 확인했습니다.",
+    description:
+      "DNS details of a verified www/apex pair: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainSearch": {
+    message: "도메인 검색",
+    description:
+      "Custom Domains list: the search field's placeholder and name (Render's words, w4/m989)",
+  },
+  "services.domainSearchClear": {
+    message: "검색 지우기",
+    description:
+      "Custom Domains list: the search field's clear button, for assistive tech (w4/m989)",
+  },
+  "services.domainNoMatch": {
+    message: "검색과 일치하는 도메인이 없습니다.",
+    description:
+      "Custom Domains list when the search matches no domain (Render's words, w4/m989)",
+  },
+  "services.domainResetSearch": {
+    message: "검색 초기화",
+    description:
+      "Custom Domains list: the link that clears a search that matched nothing (Render's words, w4/m989)",
   },
   "services.domainAddPairSuccess": {
     message: "{name} 및 {sibling} 추가됨",
@@ -2709,15 +2773,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "클립보드에 복사하지 못했습니다",
     description: "Toast when copying a DNS record value fails",
   },
-  "services.domainAddedTitle": {
-    message: "도메인 추가됨 — DNS 설정",
-    description: "Title of the post-add DNS-record step in the add dialog",
-  },
-  "services.domainAddedDescription": {
-    message:
-      "DNS 제공업체에서 DNS 레코드를 만드세요. 레코드가 확인되면 도메인 확인이 자동으로 완료됩니다.",
-    description: "Subtitle of the post-add DNS-record step in the add dialog",
-  },
   "services.domainRedirectsTo": {
     message: "리디렉션 대상: {canonical}",
     description:
@@ -2728,16 +2783,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
-  "services.domainPairedDnsTitle": {
-    message:
-      "{sibling} 도메인이 자동으로 추가되어 {canonical} 도메인으로 리디렉션됩니다. 이 도메인의 DNS도 설정하세요",
-    description:
-      "Heading of the second DNS-record block in the add dialog when the add auto-paired a www<->apex sibling (w6/m23)",
-  },
-  "services.domainDone": {
-    message: "완료",
-    description: "Button closing the post-add DNS-record step",
-  },
   "services.domainVerifySuccess": {
     message: "{name} 확인됨",
     description:
@@ -2747,14 +2792,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "{name}을(를) 확인하지 못했습니다. 다시 시도하시겠어요?",
     description:
       "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
-  },
-  "services.domainsEmptyTitle": {
-    message: "사용자 지정 도메인 없음",
-    description: "Custom-domains empty-state title",
-  },
-  "services.domainsEmptyBody": {
-    message: "소유한 도메인을 추가하여 이 서비스를 해당 도메인으로 제공하세요.",
-    description: "Custom-domains empty-state body",
   },
   "services.platformSubdomainTitle": {
     message: "플랫폼 서브도메인",

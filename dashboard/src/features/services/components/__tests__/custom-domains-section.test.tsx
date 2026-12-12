@@ -12,7 +12,10 @@ import userEvent from "@testing-library/user-event";
 import i18n, { switchLanguage } from "@/i18n/init";
 import { SUPPORTED_LANGUAGES } from "@/i18n";
 import type { CustomDomainView } from "@/features/services/types";
-import type { AddDomainError } from "@/features/services/hooks/use-custom-domains";
+import type {
+  AddDomainError,
+  AddedDomain,
+} from "@/features/services/hooks/use-custom-domains";
 import { PlainLink } from "@/test/mocks/router-link";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
@@ -203,10 +206,16 @@ beforeEach(() => {
 });
 
 describe("CustomDomainsSection", () => {
-  it("renders the empty state when there are no domains", () => {
+  // w4/m989: Render shows a service with no domains its Add button alone.
+  it("shows only the Add button when there are no domains", () => {
     mockUseCustomDomains.mockReturnValue(domainsResult([]));
     render(<CustomDomainsSection serviceId="web" />);
-    expect(screen.getByText("No custom domains")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add Custom Domain" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByText("No custom domains")).toBeNull();
   });
 
   it("lists domains with an external link and both statuses", () => {
@@ -341,7 +350,10 @@ describe("CustomDomainsSection", () => {
 
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "shop.example.com");
+    await user.type(
+      within(dialog).getByLabelText("Domain name"),
+      "shop.example.com",
+    );
     await user.click(
       within(dialog).getByRole("button", { name: "Add Domain" }),
     );
@@ -364,7 +376,7 @@ describe("CustomDomainsSection", () => {
     const alert = within(dialog).getByRole("alert");
     expect(alert).toHaveTextContent("Wildcard hostnames are not allowed");
     // The dialog stays on the input step (not swapped to the DNS-record step).
-    expect(within(dialog).getByLabelText("Name")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Domain name")).toBeInTheDocument();
   });
 
   // w2/099: Render's sentence, the holder linked to its page.
@@ -433,7 +445,7 @@ describe("CustomDomainsSection", () => {
 
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "a");
+    await user.type(within(dialog).getByLabelText("Domain name"), "a");
     expect(mockClearAddError).toHaveBeenCalled();
   });
 
@@ -444,12 +456,37 @@ describe("CustomDomainsSection", () => {
 
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "not a domain");
+    await user.type(
+      within(dialog).getByLabelText("Domain name"),
+      "not a domain",
+    );
     await user.click(
       within(dialog).getByRole("button", { name: "Add Domain" }),
     );
 
-    expect(screen.getByText(/Enter a valid domain/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Must be a valid domain name",
+    );
+    expect(within(dialog).getByLabelText("Domain name")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(mockAddDomain).not.toHaveBeenCalled();
+  });
+
+  it("says Required for an empty name without calling the mutation", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Domain name"), "   ");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add Domain" }),
+    );
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(/^Required$/);
     expect(mockAddDomain).not.toHaveBeenCalled();
   });
 
@@ -467,12 +504,12 @@ describe("CustomDomainsSection", () => {
 
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), typed);
+    await user.type(within(dialog).getByLabelText("Domain name"), typed);
     await user.click(
       within(dialog).getByRole("button", { name: "Add Domain" }),
     );
 
-    expect(screen.queryByText(/Enter a valid domain/)).toBeNull();
+    expect(screen.queryByText("Must be a valid domain name")).toBeNull();
     expect(mockAddDomain).toHaveBeenCalledWith(sent);
   });
 
@@ -696,60 +733,331 @@ describe("CustomDomainsSection", () => {
     expect(names).toContain("Copy ALIAS host for foo.com");
   });
 
-  it("shows the DNS record after adding a domain", async () => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([]));
-    const user = userEvent.setup();
-    render(<CustomDomainsSection serviceId="web" />);
-
-    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "api.example.com");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add Domain" }),
-    );
-
-    // The dialog swaps to the DNS-record step (mockAddDomain resolves a domain view).
-    expect(
-      await within(dialog).findByText("Domain added — set up DNS"),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText("web.onbex.co")).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(/Remove any existing AAAA \(IPv6\) records/),
-    ).toBeInTheDocument();
-    expect(dialog.textContent).not.toContain("_bex-challenge");
-    expect(dialog.textContent).not.toContain("TXT");
-  });
-
-  it("shows DNS instructions for both halves of an auto-paired add (w6/m23)", async () => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([]));
-    mockAddDomain.mockResolvedValue({
-      primary: apexDomain,
-      sibling: wwwSiblingDomain,
+  // w4/m989: Render's Add is two steps. The second is the new domain's DNS
+  // details, read from the list the add refreshed.
+  function listAfterAdd(added: AddedDomain, listed: CustomDomainView[]) {
+    let list: CustomDomainView[] = [];
+    mockUseCustomDomains.mockImplementation(() => domainsResult(list));
+    mockAddDomain.mockImplementation(async () => {
+      list = listed;
+      return added;
     });
+  }
+
+  /** Adds `typed` from the Add dialog and returns the dialog left open. */
+  async function addFromDialog(user: User, typed: string) {
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const add = await screen.findByRole("dialog");
+    await user.type(within(add).getByLabelText("Domain name"), typed);
+    await user.click(within(add).getByRole("button", { name: "Add Domain" }));
+    await waitFor(() => expect(add).not.toBeInTheDocument());
+    return screen.findByRole("dialog");
+  }
+
+  /** The dialog's stepper: each step's text and whether it is current. */
+  function steps(dialog: HTMLElement) {
+    return within(
+      within(dialog).getByRole("list", { name: "Domain setup progress" }),
+    )
+      .getAllByRole("listitem")
+      .map((step) => [
+        step.textContent?.replace(/^\d/, ""),
+        step.getAttribute("aria-current"),
+      ]);
+  }
+
+  it("opens on Render's first step, Choose domain name", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
 
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "foo.com");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add Domain" }),
-    );
-
+    const add = await screen.findByRole("dialog");
     expect(
-      await within(dialog).findByText(
-        "www.foo.com was added automatically and redirects to foo.com — set up its DNS too",
-      ),
+      within(add).getByRole("heading", { name: "Add Custom Domain" }),
     ).toBeInTheDocument();
-    // Both records' host fields are shown: "@" for the apex, "www" for the sibling.
-    expect(within(dialog).getByText("@")).toBeInTheDocument();
-    expect(within(dialog).getByText("www")).toBeInTheDocument();
+    expect(add).toHaveAccessibleDescription(
+      "Verify a new domain for your service.",
+    );
+    expect(steps(add)).toEqual([
+      ["Choose domain name", "step"],
+      ["Add DNS records", null],
+    ]);
+    expect(within(add).getByLabelText("Domain name")).toHaveAttribute(
+      "placeholder",
+      "www.example.com",
+    );
   });
 
-  // w3-routine/216: the post-add DNS modal must widen from sm:max-w-lg to
-  // sm:max-w-2xl, and DnsRecordFieldsRow must size Type/Host/Target
-  // proportionally via @container rather than equal-third viewport lg:grid-cols-3.
-  it("widens the add dialog to sm:max-w-2xl on the DNS step and resets when reopened (w3-routine/216)", async () => {
+  it("previews the redirect an apex or www name will create before submit", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const add = await screen.findByRole("dialog");
+    const field = within(add).getByLabelText("Domain name");
+    const preview = within(add).getByRole("status");
+
+    await user.type(field, "www.example.com");
+    await waitFor(() =>
+      expect(preview).toHaveTextContent(
+        /^bex will redirect example\.com to www\.example\.com$/,
+      ),
+    );
+    expect(
+      within(preview).getByRole("link", { name: "redirect" }),
+    ).toHaveAttribute("href", CUSTOM_DOMAINS_DOCS_URL);
+
+    await user.clear(field);
+    await user.type(field, "example.com");
+    await waitFor(() =>
+      expect(preview).toHaveTextContent(
+        /^bex will redirect www\.example\.com to example\.com$/,
+      ),
+    );
+
+    for (const unpaired of ["api.example.com", "*.example.com"]) {
+      await user.clear(field);
+      await user.type(field, unpaired);
+      await waitFor(() => expect(preview).toBeEmptyDOMElement());
+    }
+    expect(mockAddDomain).not.toHaveBeenCalled();
+  });
+
+  it("goes on to the new domain's DNS details, Render's second step", async () => {
+    listAfterAdd({ primary: pendingDomain, sibling: null }, [pendingDomain]);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const details = await addFromDialog(user, "api.example.com");
+
+    expect(mockAddDomain).toHaveBeenCalledWith("api.example.com");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(
+      within(details).getByRole("heading", { name: "Add Custom Domain" }),
+    ).toBeInTheDocument();
+    expect(steps(details)).toEqual([
+      ["Choose domain name (Completed)", null],
+      ["Add DNS records", "step"],
+    ]);
+    expect(within(details).getByText("web.onbex.co")).toBeInTheDocument();
+    expect(
+      within(details).getByText(/Remove any existing AAAA \(IPv6\) records/),
+    ).toBeInTheDocument();
+    expect(details.textContent).not.toContain("_bex-challenge");
+    expect(details.textContent).not.toContain("TXT");
+    expect(details).toHaveTextContent(
+      "You can return to this page at any time to complete the verification process.",
+    );
+    expect(
+      within(details).getAllByRole("button", { name: "Close" }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(details).getByRole("button", { name: "Verify" }),
+    ).toBeEnabled();
+    expect(within(details).queryByRole("button", { name: "Done" })).toBeNull();
+  });
+
+  it("verifies on the DNS step with the row's check and reports it there", async () => {
+    listAfterAdd({ primary: pendingDomain, sibling: null }, [pendingDomain]);
+    mockVerifyDomain.mockResolvedValue(pendingDomain);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const details = await addFromDialog(user, "api.example.com");
+    await user.click(within(details).getByRole("button", { name: "Verify" }));
+
+    await waitFor(() =>
+      expect(details).toHaveTextContent(
+        "We weren't able to verify api.example.com",
+      ),
+    );
+    expect(mockVerifyDomain).toHaveBeenCalledWith(pendingDomain);
+    expect(
+      within(details).getByRole("button", { name: "Retry Verification" }),
+    ).toBeInTheDocument();
+    // The row, under the modal, reads the failed check too.
+    expect(
+      screen.getByRole("button", {
+        name: "Retry Verification (api.example.com)",
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the Add dialog open when the add fails", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    mockAddDomain.mockResolvedValue(null);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const add = await screen.findByRole("dialog");
+    await user.type(
+      within(add).getByLabelText("Domain name"),
+      "api.example.com",
+    );
+    await user.click(within(add).getByRole("button", { name: "Add Domain" }));
+
+    await waitFor(() => expect(mockAddDomain).toHaveBeenCalled());
+    expect(add).toBeInTheDocument();
+    expect(steps(add)[0]).toEqual(["Choose domain name", "step"]);
+  });
+
+  it("lists both records of an added pair with Render's line (w6/m23)", async () => {
+    listAfterAdd({ primary: apexDomain, sibling: wwwSiblingDomain }, [
+      apexDomain,
+      wwwSiblingDomain,
+    ]);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const details = await addFromDialog(user, "foo.com");
+
+    expect(details).toHaveTextContent(
+      "To verify your root domain and www subdomain, we need you to add these two DNS records.",
+    );
+    // www first, then the apex, as Render lists them.
+    const halves = within(details).getAllByRole("heading", { level: 3 });
+    expect(halves.map((h) => h.textContent?.replace(/^\d/, ""))).toEqual([
+      "www.foo.com",
+      "foo.com",
+    ]);
+    expect(
+      within(halves[0].closest("li")!).getByRole("button", {
+        name: "Copy CNAME host for www.foo.com",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(halves[1].closest("li")!).getByRole("button", {
+        name: "Copy ALIAS host for foo.com",
+      }),
+    ).toBeInTheDocument();
+    // What every record needs is said once.
+    expect(
+      within(details).getAllByText(/Remove any existing AAAA \(IPv6\) records/),
+    ).toHaveLength(1);
+  });
+
+  it("lists both records from the redirecting half's DNS details", async () => {
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([apexDomain, wwwSiblingDomain]),
+    );
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const details = await openDnsDetails(user, "www.foo.com");
+    expect(
+      within(details)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent?.replace(/^\d/, "")),
+    ).toEqual(["www.foo.com", "foo.com"]);
+  });
+
+  // Render's `apexOnly`: the redirecting apex of a www-canonical pair.
+  it("lists a www-canonical pair from its www name, and the redirecting apex's own record", async () => {
+    const wwwCanonical: CustomDomainView = {
+      ...wwwSiblingDomain,
+      redirectForName: null,
+    };
+    const redirectingApex: CustomDomainView = {
+      ...apexDomain,
+      redirectForName: "www.foo.com",
+    };
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([redirectingApex, wwwCanonical]),
+    );
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const fromWww = await openDnsDetails(user, "www.foo.com");
+    expect(within(fromWww).getAllByRole("heading", { level: 3 })).toHaveLength(
+      2,
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const fromApex = await openDnsDetails(user, "foo.com");
+    expect(within(fromApex).queryAllByRole("heading", { level: 3 })).toEqual(
+      [],
+    );
+    expect(fromApex).not.toHaveTextContent("these two DNS records");
+    expect(
+      within(fromApex).getByRole("button", {
+        name: "Copy ALIAS host for foo.com",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(fromApex).queryByRole("button", {
+        name: "Copy CNAME host for www.foo.com",
+      }),
+    ).toBeNull();
+  });
+
+  it("says a verified pair was verified with its two records, with no steps", async () => {
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([verifiedPair(apexDomain), verifiedPair(wwwSiblingDomain)]),
+    );
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const details = await openDnsDetails(user, "foo.com");
+    expect(
+      within(details).getByRole("heading", {
+        name: "Custom Domain DNS Records",
+      }),
+    ).toBeInTheDocument();
+    expect(details).toHaveTextContent(
+      "We've verified your root domain and www subdomain using these two DNS records.",
+    );
+    expect(
+      within(details).queryByRole("list", { name: "Domain setup progress" }),
+    ).toBeNull();
+  });
+
+  it("checks both halves of a pair from its DNS details, the apex first", async () => {
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([apexDomain, wwwSiblingDomain]),
+    );
+    mockVerifyDomain.mockImplementation(async (domain) => domain);
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const details = await openDnsDetails(user, "www.foo.com");
+    await user.click(within(details).getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => expect(mockVerifyDomain).toHaveBeenCalledTimes(2));
+    expect(
+      mockVerifyDomain.mock.calls.map(([d]) => (d as CustomDomainView).name),
+    ).toEqual(["foo.com", "www.foo.com"]);
+    await waitFor(() =>
+      expect(details).toHaveTextContent(
+        "We weren't able to verify www.foo.com",
+      ),
+    );
+  });
+
+  it("checks only the half a check can help, and closes once it verifies", async () => {
+    const verifiedWww = verifiedPair(wwwSiblingDomain);
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([apexDomain, verifiedWww]),
+    );
+    mockVerifyDomain.mockResolvedValue({ ...apexDomain, dnsVerified: true });
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const details = await openDnsDetails(user, "foo.com");
+    await user.click(within(details).getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => expect(details).not.toBeInTheDocument());
+    expect(mockVerifyDomain).toHaveBeenCalledTimes(1);
+    expect(mockVerifyDomain).toHaveBeenCalledWith(apexDomain);
+  });
+
+  // w3-routine/216: the DNS step is wide, and its record rows size Type,
+  // Host and Target proportionally by @container, not equal viewport thirds.
+  it("widens the DNS step to sm:max-w-2xl, and the Add dialog stays narrow (w3-routine/216)", async () => {
     const longTargetDomain: CustomDomainView = {
       ...pendingDomain,
       name: "qa-20261208-clip.example.com",
@@ -759,34 +1067,22 @@ describe("CustomDomainsSection", () => {
         value: "qa-20261208-web.onbex.co",
       },
     };
-    mockUseCustomDomains.mockReturnValue(domainsResult([]));
-    mockAddDomain.mockResolvedValue({
-      primary: longTargetDomain,
-      sibling: null,
-    });
+    listAfterAdd({ primary: longTargetDomain, sibling: null }, [
+      longTargetDomain,
+    ]);
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
 
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveClass("sm:max-w-lg");
-    expect(dialog).not.toHaveClass("sm:max-w-2xl");
+    expect(await screen.findByRole("dialog")).toHaveClass("sm:max-w-lg");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    await user.type(
-      within(dialog).getByLabelText("Name"),
-      "qa-20261208-clip.example.com",
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add Domain" }),
-    );
+    const details = await addFromDialog(user, "qa-20261208-clip.example.com");
+    expect(details).toHaveClass("sm:max-w-2xl");
+    expect(details).not.toHaveClass("sm:max-w-lg");
 
-    expect(
-      await within(dialog).findByText("Domain added — set up DNS"),
-    ).toBeInTheDocument();
-    expect(dialog).toHaveClass("sm:max-w-2xl");
-    expect(dialog).not.toHaveClass("sm:max-w-lg");
-
-    const targetCode = within(dialog).getByText("qa-20261208-web.onbex.co");
+    const targetCode = within(details).getByText("qa-20261208-web.onbex.co");
     const recordField = targetCode.closest("div.space-y-1");
     expect(recordField).not.toBeNull();
     expect(recordField).toHaveClass("min-w-0");
@@ -800,14 +1096,16 @@ describe("CustomDomainsSection", () => {
     expect(recordRow).not.toHaveClass("lg:grid-cols-3");
     expect(recordRow!.parentElement).toHaveClass("@container", "min-w-0");
 
-    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await user.click(
+      within(details).getAllByRole("button", { name: "Close" })[0],
+    );
     await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
     const reopened = await screen.findByRole("dialog");
     expect(reopened).toHaveClass("sm:max-w-lg");
-    expect(reopened).not.toHaveClass("sm:max-w-2xl");
+    expect(within(reopened).getByLabelText("Domain name")).toHaveValue("");
   });
 
-  it("uses @container proportional columns for CNAME, ALIAS/A, and wildcard TXT rows in the DNS details and the post-add modal (w3-routine/216)", async () => {
+  it("uses @container proportional columns for CNAME, ALIAS/A, wildcard TXT and a pair's rows in the DNS details (w3-routine/216)", async () => {
     const apexWithFallback: CustomDomainView = {
       ...apexDomain,
       edgeAddresses: ["203.0.113.10"],
@@ -827,12 +1125,13 @@ describe("CustomDomainsSection", () => {
       },
     };
     mockUseCustomDomains.mockReturnValue(
-      domainsResult([pendingDomain, apexWithFallback, wildcardTxtDomain]),
+      domainsResult([
+        pendingDomain,
+        apexWithFallback,
+        wwwSiblingDomain,
+        wildcardTxtDomain,
+      ]),
     );
-    mockAddDomain.mockResolvedValue({
-      primary: wildcardTxtDomain,
-      sibling: apexWithFallback,
-    });
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
 
@@ -867,7 +1166,8 @@ describe("CustomDomainsSection", () => {
       expect(root.querySelector(".lg\\:grid-cols-3")).toBeNull();
     }
 
-    // Each domain's DNS details: CNAME, ALIAS, A fallback, and wildcard TXT.
+    // Each domain's DNS details: CNAME, the pair's CNAME and ALIAS with the
+    // A fallback, and wildcard TXT.
     for (const [name, targets] of [
       ["api.example.com", ["web.onbex.co"]],
       ["foo.com", ["web.onbex.co", "203.0.113.10"]],
@@ -885,24 +1185,6 @@ describe("CustomDomainsSection", () => {
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
     }
-
-    // Post-add modal with primary wildcard (CNAME + TXT) and sibling apex (ALIAS + A).
-    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "*.example.com");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add Domain" }),
-    );
-    expect(
-      await within(dialog).findByText("Domain added — set up DNS"),
-    ).toBeInTheDocument();
-    expect(dialog).toHaveClass("sm:max-w-2xl");
-    assertProportionalRows(dialog, [
-      "qa-20261208-web.onbex.co",
-      "acme-validation-token-value-1234567890",
-      "web.onbex.co",
-      "203.0.113.10",
-    ]);
   });
 
   // Render shows Verify only where a check can help: an unverified domain
@@ -1366,6 +1648,410 @@ describe("CustomDomainsSection", () => {
 
 // Render's role table gives a Contributor no "Modify service configuration":
 // adding, verifying and removing a custom domain are can_create (w9/m619).
+// w4/m989: Render's list over GraphQL's full list (at most 100 a service):
+// "Search domains", sortable columns with the name sort ignoring a leading
+// www., and pages of 25, 50 or 100.
+describe("CustomDomainsSection search, sort and pages (w4/m989)", () => {
+  /** `count` unverified subdomains, d000.example.com upward. */
+  function manyDomains(count: number): CustomDomainView[] {
+    return Array.from({ length: count }, (_, i) => {
+      const label = `d${String(i).padStart(3, "0")}`;
+      return {
+        ...pendingDomain,
+        name: `${label}.example.com`,
+        dnsRecord: { type: "CNAME", name: label, value: "web.onbex.co" },
+      };
+    });
+  }
+
+  /** The domains in the table, top to bottom. */
+  function shownNames() {
+    return screen
+      .queryAllByRole("button", { name: /^Actions for / })
+      .map((b) => b.getAttribute("aria-label")!.replace("Actions for ", ""));
+  }
+
+  async function choose(user: User, select: string, option: string) {
+    await user.click(screen.getByRole("combobox", { name: select }));
+    await user.click(await screen.findByRole("option", { name: option }));
+  }
+
+  it("pages 100 domains by 25, 50 and 100", async () => {
+    const domains = manyDomains(100);
+    mockUseCustomDomains.mockReturnValue(domainsResult([...domains].reverse()));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    // Name ascending first, whatever order the server sent.
+    expect(shownNames()).toEqual(domains.slice(0, 25).map((d) => d.name));
+    expect(screen.getByText("1 – 25 of 100 items")).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Current page" }),
+    ).toHaveTextContent("Page 1");
+    expect(
+      screen.getByRole("button", { name: "Previous page" }),
+    ).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(shownNames()).toEqual(domains.slice(25, 50).map((d) => d.name));
+    expect(screen.getByText("26 – 50 of 100 items")).toBeInTheDocument();
+
+    await choose(user, "Current page", "Page 4");
+    expect(shownNames()).toEqual(domains.slice(75).map((d) => d.name));
+    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+
+    // A new page size starts again on the first page.
+    await choose(user, "Items to show per page", "50 per page");
+    expect(shownNames()).toEqual(domains.slice(0, 50).map((d) => d.name));
+    expect(screen.getByText("1 – 50 of 100 items")).toBeInTheDocument();
+
+    await choose(user, "Items to show per page", "100 per page");
+    expect(shownNames()).toHaveLength(100);
+    expect(screen.getByText("1 – 100 of 100 items")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  });
+
+  it("offers the page sizes below the count and the first that covers it", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult(manyDomains(30)));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Items to show per page" }),
+    );
+    expect(
+      (await screen.findAllByRole("option")).map((o) => o.textContent),
+    ).toEqual(["25 per page", "50 per page"]);
+  });
+
+  it("shows no page bar while every domain fits on the first page", () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult(manyDomains(25)));
+    render(<CustomDomainsSection serviceId="web" />);
+
+    expect(shownNames()).toHaveLength(25);
+    expect(
+      screen.queryByRole("combobox", { name: "Items to show per page" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+  });
+
+  it("searches the names, back on the first page", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult(manyDomains(100)));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search domains" }),
+      "D05",
+    );
+
+    expect(shownNames()).toEqual(
+      Array.from({ length: 10 }, (_, i) => `d05${i}.example.com`),
+    );
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(shownNames()).toHaveLength(25);
+    expect(shownNames()[0]).toBe("d000.example.com");
+  });
+
+  it("says no domain matches, and Reset search brings the list back", async () => {
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([pendingDomain, verifiedDomain]),
+    );
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const search = screen.getByRole("searchbox", { name: "Search domains" });
+    await user.type(search, "shop");
+
+    expect(
+      screen.getByText("No domains match your search."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    // The search stays to be changed.
+    expect(search).toHaveValue("shop");
+
+    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    expect(search).toHaveValue("");
+    expect(shownNames()).toEqual(["api.example.com", "www.example.com"]);
+  });
+
+  it("sorts by name ignoring a leading www., so a pair sits together", async () => {
+    const named = (name: string, redirectForName: string | null = null) => ({
+      ...pendingDomain,
+      name,
+      redirectForName,
+    });
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([
+        named("www.zeta.com", "zeta.com"),
+        named("alpha.com"),
+        named("zeta.com"),
+        named("www.alpha.com", "alpha.com"),
+        named("mid.com"),
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    const ascending = [
+      "alpha.com",
+      "www.alpha.com",
+      "mid.com",
+      "www.zeta.com",
+      "zeta.com",
+    ];
+    expect(shownNames()).toEqual(ascending);
+    const nameHead = screen.getByRole("columnheader", { name: "Name" });
+    expect(nameHead).toHaveAttribute("aria-sort", "ascending");
+
+    await user.click(within(nameHead).getByRole("button"));
+    expect(nameHead).toHaveAttribute("aria-sort", "descending");
+    // A pair keeps its order within its place.
+    expect(shownNames()).toEqual([
+      "www.zeta.com",
+      "zeta.com",
+      "mid.com",
+      "alpha.com",
+      "www.alpha.com",
+    ]);
+  });
+
+  it("sorts by each status column in Render's order", async () => {
+    const conflicted = {
+      ...pendingDomain,
+      name: "conflict.example.com",
+      verificationReason: AAAA_CONFLICT,
+    };
+    const issuing = {
+      ...verifiedDomain,
+      name: "issuing.example.com",
+      certificateVerified: false,
+    };
+    const failed = {
+      ...verifiedDomain,
+      name: "failed.example.com",
+      certificateVerified: false,
+      certificateReason: CAA_REFUSAL,
+    };
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([
+        verifiedDomain,
+        pendingDomain,
+        issuing,
+        conflicted,
+        failed,
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    // Render's values as text: error, pending, verified; ties by name.
+    await user.click(screen.getByRole("button", { name: "Verified Status" }));
+    expect(shownNames()).toEqual([
+      "conflict.example.com",
+      "api.example.com",
+      "failed.example.com",
+      "issuing.example.com",
+      "www.example.com",
+    ]);
+
+    // error, issued, pending, waiting.
+    await user.click(
+      screen.getByRole("button", { name: "Certificate Status" }),
+    );
+    expect(
+      screen.getByRole("columnheader", { name: "Certificate Status" }),
+    ).toHaveAttribute("aria-sort", "ascending");
+    expect(shownNames()).toEqual([
+      "failed.example.com",
+      "www.example.com",
+      "issuing.example.com",
+      "api.example.com",
+      "conflict.example.com",
+    ]);
+
+    await user.click(
+      screen.getByRole("button", { name: "Certificate Status" }),
+    );
+    expect(shownNames()).toEqual([
+      "api.example.com",
+      "conflict.example.com",
+      "issuing.example.com",
+      "www.example.com",
+      "failed.example.com",
+    ]);
+  });
+
+  it("goes back to the first page when a domain comes or goes", async () => {
+    const domains = manyDomains(60);
+    mockUseCustomDomains.mockReturnValue(domainsResult(domains));
+    const user = userEvent.setup();
+    const { rerender } = render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(shownNames()[0]).toBe("d025.example.com");
+    mockUseCustomDomains.mockReturnValue(domainsResult(domains.slice(1)));
+    rerender(<CustomDomainsSection serviceId="web" />);
+
+    expect(shownNames()[0]).toBe("d001.example.com");
+    expect(screen.getByText("1 – 25 of 59 items")).toBeInTheDocument();
+  });
+
+  it("goes back to the first page when the sort changes", async () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult(manyDomains(60)));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(shownNames()[0]).toBe("d025.example.com");
+    await user.click(screen.getByRole("button", { name: "Name" }));
+    expect(shownNames()[0]).toBe("d059.example.com");
+    expect(screen.getByText("1 – 25 of 60 items")).toBeInTheDocument();
+  });
+});
+
+// w4/m989: the Add flow's and the list's words, in every language.
+describe("CustomDomainsSection Add flow and list in every language (w4/m989)", () => {
+  afterEach(async () => {
+    await act(() => switchLanguage("en"));
+  });
+
+  it.each(SUPPORTED_LANGUAGES.filter((lng) => lng !== "en"))(
+    "%s",
+    async (lng) => {
+      await act(() => switchLanguage(lng));
+      const translated = (key: string, values?: Record<string, unknown>) => {
+        const message = i18n.t(key, values);
+        expect(message).not.toBe(i18n.t(key, { ...values, lng: "en" }));
+        return message;
+      };
+      const many = Array.from({ length: 30 }, (_, i) => ({
+        ...pendingDomain,
+        // After the pair's name, so the pair is on the first page.
+        name: `x${String(i).padStart(2, "0")}.example.com`,
+      }));
+      mockUseCustomDomains.mockReturnValue(
+        domainsResult([apexDomain, wwwSiblingDomain, ...many]),
+      );
+      const user = userEvent.setup();
+      render(<CustomDomainsSection serviceId="web" />);
+
+      // The pages.
+      expect(
+        screen.getByText(
+          translated("common.paginationRange", {
+            start: 1,
+            end: 25,
+            total: 32,
+          }),
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("combobox", {
+          name: translated("common.paginationPageSize"),
+        }),
+      ).toHaveTextContent(translated("common.paginationPerPage", { size: 25 }));
+      expect(
+        screen.getByRole("combobox", {
+          name: translated("common.paginationCurrentPage"),
+        }),
+      ).toHaveTextContent(translated("common.paginationPage", { page: 1 }));
+      for (const key of [
+        "common.paginationPrevious",
+        "common.paginationNext",
+      ]) {
+        expect(
+          screen.getByRole("button", { name: translated(key) }),
+        ).toBeInTheDocument();
+      }
+
+      // The search.
+      const search = screen.getByRole("searchbox", {
+        name: translated("services.domainSearch"),
+      });
+      await user.type(search, "shop");
+      expect(
+        screen.getByText(translated("services.domainNoMatch")),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", {
+          name: translated("services.domainSearchClear"),
+        }),
+      ).toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", {
+          name: translated("services.domainResetSearch"),
+        }),
+      );
+
+      // The pair's DNS details.
+      await user.click(
+        screen.getByRole("button", {
+          name: i18n.t("services.domainActionsMenu", { domain: "foo.com" }),
+        }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: i18n.t("services.domainViewDnsDetails"),
+        }),
+      );
+      const details = await screen.findByRole("dialog");
+      expect(details).toHaveTextContent(
+        translated("services.domainPairRecords", { www: "www" }),
+      );
+      expect(
+        within(details).getByRole("list", {
+          name: translated("services.domainSetupProgress"),
+        }),
+      ).toHaveTextContent(
+        `${translated("services.domainStepChooseName")} (${translated("services.domainStepCompleted")})`,
+      );
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      // The Add dialog: its steps, its field, its refusals and its preview.
+      await user.click(
+        screen.getByRole("button", { name: i18n.t("services.domainAdd") }),
+      );
+      const add = await screen.findByRole("dialog");
+      for (const key of [
+        "services.domainStepChooseName",
+        "services.domainStepAddDns",
+      ]) {
+        expect(add).toHaveTextContent(translated(key));
+      }
+      const field = within(add).getByLabelText(
+        translated("services.domainNameLabel"),
+      );
+      const submit = within(add).getByRole("button", {
+        name: i18n.t("services.domainAddButton"),
+      });
+      await user.click(submit);
+      expect(within(add).getByRole("alert")).toHaveTextContent(
+        translated("services.domainRequired"),
+      );
+      await user.type(field, "not a domain");
+      await user.click(submit);
+      expect(within(add).getByRole("alert")).toHaveTextContent(
+        translated("services.domainInvalid"),
+      );
+      await user.clear(field);
+      await user.type(field, "www.example.com");
+      const preview = translated("services.domainRedirectPreview", {
+        redirect: translated("services.domainRedirectLink"),
+        from: "example.com",
+        to: "www.example.com",
+      });
+      await waitFor(() =>
+        expect(within(add).getByRole("status")).toHaveTextContent(preview),
+      );
+    },
+  );
+});
+
 describe("CustomDomainsSection role gating (w9/m619)", () => {
   afterEach(() => {
     vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());

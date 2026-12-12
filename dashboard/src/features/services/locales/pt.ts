@@ -2324,12 +2324,12 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.domainDnsVerifyTitle": {
     message: "Adicionar domínio personalizado",
     description:
-      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Title of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainDnsVerifyDescription": {
     message: "Verifique um novo domínio para o seu serviço.",
     description:
-      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Description of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainClose": {
     message: "Fechar",
@@ -2489,26 +2489,90 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Adicionar domínio personalizado",
     description: "Custom-domains button to open the add-domain dialog",
   },
-  "services.domainAddTitle": {
-    message: "Adicionar um domínio personalizado",
-    description: "Add-domain dialog title",
-  },
-  "services.domainAddDescription": {
-    message:
-      "Informe um domínio que você possui. Aponte o DNS dele para este serviço, e o bex emite um certificado TLS automaticamente.",
-    description: "Add-domain dialog description",
-  },
   "services.domainPlaceholder": {
     message: "www.example.com",
     description: "Add-domain FQDN input placeholder",
   },
   "services.domainInvalid": {
-    message: "Informe um domínio válido, ex.: www.example.com.",
-    description: "Add-domain validation message for a malformed hostname",
+    message: "Deve ser um nome de domínio válido",
+    description:
+      "Add Custom Domain validation message for a name that is not a domain (Render's words, w4/m989)",
   },
   "services.domainAddButton": {
     message: "Adicionar domínio",
     description: "Add-domain dialog submit button",
+  },
+  "services.domainStepChooseName": {
+    message: "Escolha o nome de domínio",
+    description:
+      "First step of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepAddDns": {
+    message: "Adicione os registros DNS",
+    description:
+      "Second step of the Add Custom Domain stepper, shown in an unverified domain's DNS details (Render's words, w4/m989)",
+  },
+  "services.domainSetupProgress": {
+    message: "Progresso da configuração do domínio",
+    description:
+      "Accessible name of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepCompleted": {
+    message: "Concluído",
+    description:
+      "Screen-reader note after a completed step of the Add Custom Domain stepper (w4/m989)",
+  },
+  "services.domainNameLabel": {
+    message: "Nome de domínio",
+    description:
+      "Label of the Add Custom Domain dialog's field (Render's words, w4/m989)",
+  },
+  "services.domainRequired": {
+    message: "Obrigatório",
+    description:
+      "Add Custom Domain validation message for an empty field (Render's word, w4/m989)",
+  },
+  "services.domainRedirectPreview": {
+    message: "O bex vai {redirect} {from} para {to}",
+    description:
+      "Add Custom Domain dialog, before submit, for an apex or www name: the www/apex redirect the add will create; redirect is services.domainRedirectLink, linked to the custom-domains docs, and from and to are domain names (Render's words with bex for Render, w4/m989)",
+  },
+  "services.domainRedirectLink": {
+    message: "redirecionar",
+    description:
+      "The linked verb inside services.domainRedirectPreview (Render's word, w4/m989)",
+  },
+  "services.domainPairRecords": {
+    message:
+      "Para verificar seu domínio raiz e o subdomínio {www}, precisamos que você adicione estes dois registros DNS.",
+    description:
+      "DNS details of a www/apex pair not yet verified: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainPairRecordsVerified": {
+    message:
+      "Verificamos seu domínio raiz e o subdomínio {www} com estes dois registros DNS.",
+    description:
+      "DNS details of a verified www/apex pair: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainSearch": {
+    message: "Pesquisar domínios",
+    description:
+      "Custom Domains list: the search field's placeholder and name (Render's words, w4/m989)",
+  },
+  "services.domainSearchClear": {
+    message: "Limpar pesquisa",
+    description:
+      "Custom Domains list: the search field's clear button, for assistive tech (w4/m989)",
+  },
+  "services.domainNoMatch": {
+    message: "Nenhum domínio corresponde à sua pesquisa.",
+    description:
+      "Custom Domains list when the search matches no domain (Render's words, w4/m989)",
+  },
+  "services.domainResetSearch": {
+    message: "Redefinir pesquisa",
+    description:
+      "Custom Domains list: the link that clears a search that matched nothing (Render's words, w4/m989)",
   },
   "services.domainAddPairSuccess": {
     message: "{name} e {sibling} adicionados",
@@ -2763,15 +2827,6 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Não foi possível copiar para a área de transferência",
     description: "Toast when copying a DNS record value fails",
   },
-  "services.domainAddedTitle": {
-    message: "Domínio adicionado — configure o DNS",
-    description: "Title of the post-add DNS-record step in the add dialog",
-  },
-  "services.domainAddedDescription": {
-    message:
-      "Crie o registro DNS no seu provedor; a verificação é concluída automaticamente assim que ele for resolvido.",
-    description: "Subtitle of the post-add DNS-record step in the add dialog",
-  },
   "services.domainRedirectsTo": {
     message: "Redireciona para {canonical}",
     description:
@@ -2782,16 +2837,6 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
-  "services.domainPairedDnsTitle": {
-    message:
-      "{sibling} foi adicionado automaticamente e redireciona para {canonical} — configure o DNS dele também",
-    description:
-      "Heading of the second DNS-record block in the add dialog when the add auto-paired a www<->apex sibling (w6/m23)",
-  },
-  "services.domainDone": {
-    message: "Concluir",
-    description: "Button closing the post-add DNS-record step",
-  },
   "services.domainVerifySuccess": {
     message: "{name} verificado",
     description:
@@ -2801,15 +2846,6 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Não foi possível verificar {name}. Tentar novamente?",
     description:
       "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
-  },
-  "services.domainsEmptyTitle": {
-    message: "Nenhum domínio personalizado",
-    description: "Custom-domains empty-state title",
-  },
-  "services.domainsEmptyBody": {
-    message:
-      "Adicione um domínio que você possui para servir este serviço por ele.",
-    description: "Custom-domains empty-state body",
   },
   "services.platformSubdomainTitle": {
     message: "Subdomínio da plataforma",

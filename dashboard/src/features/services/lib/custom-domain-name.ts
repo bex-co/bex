@@ -25,7 +25,9 @@ export function normalizedDomainName(raw: string): string {
 const DOMAIN_NAME =
   /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?<tld>[a-z0-9]([a-z0-9-]*[a-z0-9])?)$/i;
 
-export type DomainNameError = "invalid";
+/** Render's two refusals: "Required" for an empty field, "Must be a valid
+ *  domain name" for anything else the pre-check refuses (w4/m989). */
+export type DomainNameError = "required" | "invalid";
 
 /**
  * Why the dialog refuses `raw` before sending it, or null to send it. A
@@ -33,7 +35,29 @@ export type DomainNameError = "invalid";
  * (w4/m326): `*.example.com`.
  */
 export function domainNameError(raw: string): DomainNameError | null {
+  if (!raw.trim()) return "required";
   const name = normalizedDomainName(raw).replace(/^\*\./, "");
   const tld = DOMAIN_NAME.exec(name)?.groups?.tld;
   return tld !== undefined && !/^\d+$/.test(tld) ? null : "invalid";
+}
+
+/**
+ * The www/apex redirect an add will create, as Render's Add dialog previews
+ * it before submit (w4/m989): a two-label name (`example.com`) gets its `www.`
+ * name redirected to it, and `www.` over two labels (`www.example.com`) gets
+ * its apex. Any other name, a wildcard or a deeper subdomain, previews
+ * nothing, as on Render, though bex-api pairs by the registrable domain
+ * (ADR005) and so also pairs `example.co.uk`.
+ */
+export function domainRedirectPreview(
+  raw: string,
+): { from: string; to: string } | null {
+  const name = normalizedDomainName(raw).toLowerCase();
+  if (/^www\.[a-z0-9-]+\.[a-z0-9-]+$/.test(name)) {
+    return { from: name.slice("www.".length), to: name };
+  }
+  if (/^(?!www\.)[a-z0-9-]+\.[a-z0-9-]+$/.test(name)) {
+    return { from: `www.${name}`, to: name };
+  }
+  return null;
 }

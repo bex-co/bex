@@ -1237,6 +1237,41 @@ const jaCommon: Record<string, TranslationEntry> = {
     description:
       "Badge beside Sandbox Group in the New menus and the service-type chooser (Render's Beta badge, w1/m684)",
   },
+  "common.paginationPageSize": {
+    message: "1 ページあたりの表示件数",
+    description:
+      "Accessible name of a paged table's page-size select (Render's PaginationBar label, w4/m989)",
+  },
+  "common.paginationPerPage": {
+    message: "{size} 件 / ページ",
+    description:
+      "A page-size option in a paged table's bar; size is 25, 50 or 100 (Render's words, w4/m989)",
+  },
+  "common.paginationRange": {
+    message: "{total} 件中 {start} – {end} 件",
+    description:
+      "A paged table's bar: the rows shown and the total, e.g. 1 – 25 of 100 items (Render's words, w4/m989)",
+  },
+  "common.paginationCurrentPage": {
+    message: "現在のページ",
+    description:
+      "Accessible name of a paged table's page select (Render's PaginationBar label, w4/m989)",
+  },
+  "common.paginationPage": {
+    message: "{page} ページ",
+    description:
+      "A page option in a paged table's page select; page counts from 1 (Render's words, w4/m989)",
+  },
+  "common.paginationPrevious": {
+    message: "前のページ",
+    description:
+      "Accessible name of a paged table's previous-page button (Render's words, w4/m989)",
+  },
+  "common.paginationNext": {
+    message: "次のページ",
+    description:
+      "Accessible name of a paged table's next-page button (Render's words, w4/m989)",
+  },
 };
 
 export default jaCommon;

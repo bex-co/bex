@@ -2241,12 +2241,12 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.domainDnsVerifyTitle": {
     message: "添加自定义域名",
     description:
-      "Title of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Title of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainDnsVerifyDescription": {
     message: "为你的服务验证新域名。",
     description:
-      "Description of an unverified custom domain's DNS details dialog (Render's words, w4/m968)",
+      "Description of the Add Custom Domain dialog and of an unverified custom domain's DNS details (Render's words, w4/m968, w4/m989)",
   },
   "services.domainClose": {
     message: "关闭",
@@ -2399,25 +2399,88 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "添加自定义域名",
     description: "Custom-domains button to open the add-domain dialog",
   },
-  "services.domainAddTitle": {
-    message: "添加自定义域名",
-    description: "Add-domain dialog title",
-  },
-  "services.domainAddDescription": {
-    message: "输入你拥有的域名。将其 DNS 指向此服务，bex 会自动签发 TLS 证书。",
-    description: "Add-domain dialog description",
-  },
   "services.domainPlaceholder": {
     message: "www.example.com",
     description: "Add-domain FQDN input placeholder",
   },
   "services.domainInvalid": {
-    message: "请输入有效的域名，例如 www.example.com。",
-    description: "Add-domain validation message for a malformed hostname",
+    message: "必须是有效的域名",
+    description:
+      "Add Custom Domain validation message for a name that is not a domain (Render's words, w4/m989)",
   },
   "services.domainAddButton": {
     message: "添加域名",
     description: "Add-domain dialog submit button",
+  },
+  "services.domainStepChooseName": {
+    message: "选择域名",
+    description:
+      "First step of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepAddDns": {
+    message: "添加 DNS 记录",
+    description:
+      "Second step of the Add Custom Domain stepper, shown in an unverified domain's DNS details (Render's words, w4/m989)",
+  },
+  "services.domainSetupProgress": {
+    message: "域名设置进度",
+    description:
+      "Accessible name of the Add Custom Domain stepper (Render's words, w4/m989)",
+  },
+  "services.domainStepCompleted": {
+    message: "已完成",
+    description:
+      "Screen-reader note after a completed step of the Add Custom Domain stepper (w4/m989)",
+  },
+  "services.domainNameLabel": {
+    message: "域名",
+    description:
+      "Label of the Add Custom Domain dialog's field (Render's words, w4/m989)",
+  },
+  "services.domainRequired": {
+    message: "必填",
+    description:
+      "Add Custom Domain validation message for an empty field (Render's word, w4/m989)",
+  },
+  "services.domainRedirectPreview": {
+    message: "bex 会将 {from} {redirect}到 {to}",
+    description:
+      "Add Custom Domain dialog, before submit, for an apex or www name: the www/apex redirect the add will create; redirect is services.domainRedirectLink, linked to the custom-domains docs, and from and to are domain names (Render's words with bex for Render, w4/m989)",
+  },
+  "services.domainRedirectLink": {
+    message: "重定向",
+    description:
+      "The linked verb inside services.domainRedirectPreview (Render's word, w4/m989)",
+  },
+  "services.domainPairRecords": {
+    message: "要验证你的根域名和 {www} 子域名，你需要添加以下两条 DNS 记录。",
+    description:
+      "DNS details of a www/apex pair not yet verified: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainPairRecordsVerified": {
+    message: "我们已通过以下两条 DNS 记录验证了你的根域名和 {www} 子域名。",
+    description:
+      "DNS details of a verified www/apex pair: the line above both domains' records; www is the word www in code style (Render's words, w4/m989)",
+  },
+  "services.domainSearch": {
+    message: "搜索域名",
+    description:
+      "Custom Domains list: the search field's placeholder and name (Render's words, w4/m989)",
+  },
+  "services.domainSearchClear": {
+    message: "清除搜索",
+    description:
+      "Custom Domains list: the search field's clear button, for assistive tech (w4/m989)",
+  },
+  "services.domainNoMatch": {
+    message: "没有与你的搜索匹配的域名。",
+    description:
+      "Custom Domains list when the search matches no domain (Render's words, w4/m989)",
+  },
+  "services.domainResetSearch": {
+    message: "重置搜索",
+    description:
+      "Custom Domains list: the link that clears a search that matched nothing (Render's words, w4/m989)",
   },
   "services.domainAddPairSuccess": {
     message: "已添加 {name} 和 {sibling}",
@@ -2650,14 +2713,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "无法复制到剪贴板",
     description: "Toast when copying a DNS record value fails",
   },
-  "services.domainAddedTitle": {
-    message: "域名已添加——请配置 DNS",
-    description: "Title of the post-add DNS-record step in the add dialog",
-  },
-  "services.domainAddedDescription": {
-    message: "请在你的 DNS 服务商处创建此 DNS 记录；记录生效后验证会自动完成。",
-    description: "Subtitle of the post-add DNS-record step in the add dialog",
-  },
   "services.domainRedirectsTo": {
     message: "重定向到 {canonical}",
     description:
@@ -2668,15 +2723,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Note under a canonical domain showing which auto-paired sibling redirects to it",
   },
-  "services.domainPairedDnsTitle": {
-    message: "{sibling} 已自动添加并重定向到 {canonical} — 也请为它配置 DNS",
-    description:
-      "Heading of the second DNS-record block in the add dialog when the add auto-paired a www<->apex sibling (w6/m23)",
-  },
-  "services.domainDone": {
-    message: "完成",
-    description: "Button closing the post-add DNS-record step",
-  },
   "services.domainVerifySuccess": {
     message: "{name} 已验证",
     description:
@@ -2686,14 +2732,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "无法验证 {name}。要重试吗？",
     description:
       "Toast when Verify on an unverified domain failed (Render's words, w4/m968)",
-  },
-  "services.domainsEmptyTitle": {
-    message: "暂无自定义域名",
-    description: "Custom-domains empty-state title",
-  },
-  "services.domainsEmptyBody": {
-    message: "添加一个你拥有的域名，即可通过它访问此服务。",
-    description: "Custom-domains empty-state body",
   },
   "services.platformSubdomainTitle": {
     message: "平台子域名",
