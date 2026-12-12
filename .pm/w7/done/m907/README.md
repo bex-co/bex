@@ -1,6 +1,6 @@
 # w7 · m907 — Postgres load by wait event, as Render's `/metrics/postgres-load` serves it
 
-**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-load` and MCP answer the average number of active sessions per step by wait event, as Render's public API documents it. **Status:** blocked
+**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-load` and MCP answer the average number of active sessions per step by wait event, as Render's public API documents it. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | Sampling design for active sessions by wait event — **DONE** | 45m | w7/m906/t002 |
 | [t002](done/t002.md) | The load query in bex's exporter queries, and its scrape — **DONE** | 60m | t001 |
 | [t003](done/t003.md) | Source, REST and MCP for Postgres load — **DONE** | 60m | t002 |
-| t004 | Live check: CPU, a lock wait, and an idle database | 45m | t003 |
-| t005 | Render parity | 30m | t004 |
-| t006 | Simplify | 20m | t005 |
-| t007 | Test coverage | 45m | t005 |
-| t008 | Closeout | 15m | t007 |
+| [t004](done/t004.md) | Live check: CPU, a lock wait, and an idle database — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 15m | t007 |
 
 ## Implementation and live checks
 
@@ -29,7 +29,7 @@ Pin `f1bb378f3af3` served the load read for disposable `bex-canary` fixture `dpg
 
 In the tenant load job, production went from 0 load series before the pin to 8 series across 7 healthy targets at 2026-12-10T18:58:35+00:00. Scrapes averaged 1.61 seconds and fetched 507.9 samples, retaining 1.14 after relabeling. Prometheus's total head count across all jobs went from 135,942 to 158,303. The fixture's exporter had a `25s` query cache. Six idle reads spanned 34 seconds, with hits rising from 2 to 5 before the counter reset on a refresh. The last-update timestamp advanced by 29 seconds. Raw responses were 47,008–47,011 bytes.
 
-An `ACCESS EXCLUSIVE` table lock on the disposable fixture exposed a separate issue. `pg_indexes_size` waited on that lock inside the CloudNativePG exporter, and Prometheus briefly marked the whole scrape down. [w7/100](../../done/100.md) bounded the index query's lock wait and verified load stayed available under the same lock on production pin `6cd8f5d7e37c`. The managed dev-7 walk remains open while both workers report `Unknown`.
+An `ACCESS EXCLUSIVE` table lock on the disposable fixture exposed a separate issue. `pg_indexes_size` waited on that lock inside the CloudNativePG exporter, and Prometheus briefly marked the whole scrape down. [w7/100](../100.md) bounded the index query's lock wait and verified load stayed available under the same lock on production pin `6cd8f5d7e37c`. The managed dev-7 walk was parked while both workers reported `Unknown`.
 
 ## Definition of done
 
@@ -50,3 +50,13 @@ An `ACCESS EXCLUSIVE` table lock on the disposable fixture exposed a separate is
 - **Why now:** the last of Render's seven new Postgres operations; it reuses `w7/m906`'s exporter-query mechanism.
 - **Decision state:** Render does not publish its sampling rate or the exact `waitEvent` label of a non-waiting session; t001 records bex's choice as the proposal's recommendation (`CPU` for both labels unless evidence shows otherwise). The multi-ID refusal is as in `w7/m905`.
 - **Render parity task:** included (`t005`): new REST and MCP surface.
+
+## 2026-12-11 — resumed after w7/m1026
+
+All three local Machines are Ready. The dev-7 verification inventory passed. Resume t004 on disposable fixtures.
+
+On 2026-12-12 UTC dev-7 used the isolated setup from w7/m906. The current reconciler generated the monitoring ConfigMap on a new disposable Pro w7-slot-probe. Its projected monitoring field ran on a separate CloudNativePG copy w7-slot-live to avoid the shared controller reverting it. The PostgreSQL 17 exporter returned only the empty observation marker at 07:50:47. Two tenant pgbench clients ran for 121 seconds (8428 transactions, none failed). The exporter reported CPU / CPU at 2 at 07:51:24. At 07:51:55 it counted the same two clients, one Lock / relation waiter inserting into a table held in SHARE mode, and one Timeout / PgSleep holder. At 07:53:16 only the empty marker remained. Both fixtures and their volumes were gone by 07:53:29.
+
+The Postgres load and gauge tests passed. Mutating the primary selector failed the window and observation tests. Counting the marker as a wait group failed the observation test.
+
+The saved Render OpenAPI and dashboard comparison in docs/render-artifacts/metrics-page.md matches REST postgres-load and MCP database_load on unitless values grouped by waitEventType and waitEvent. The shared source excludes the marker, counts only observed samples, and restricts primary reads to non-recovery samples. No dashboard or GraphQL load value was present. The sampling cadence, CPU label and multi-ID response caveats above remain. No additional drift found.
