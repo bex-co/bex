@@ -16,6 +16,7 @@ import koGit from "@/features/git/locales/ko";
 import koNotifications from "@/features/notifications/locales/ko";
 import koProjects from "@/features/projects/locales/ko";
 import koEnvironments from "@/features/environments/locales/ko";
+import koObservability from "@/features/observability/locales/ko";
 import koRegistryCredentials from "@/features/registry-credentials/locales/ko";
 import koConnectedAgents from "@/features/connected-agents/locales/ko";
 import koSessions from "@/features/sessions/locales/ko";
@@ -66,6 +67,7 @@ const ko: Record<string, string> = {
   ...extractMessages(koNotifications),
   ...extractMessages(koProjects),
   ...extractMessages(koEnvironments),
+  ...extractMessages(koObservability),
   ...extractMessages(koRegistryCredentials),
   ...extractMessages(koConnectedAgents),
   ...extractMessages(koSessions),

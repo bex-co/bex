@@ -2177,12 +2177,14 @@ type LogStreamEligibility {
 
 type LogStreamOverride {
   endpoint: String
+  hasToken: Boolean!
   resourceId: String
   setting: String
 }
 
 type LogStreamSettings {
   endpoint: String
+  hasToken: Boolean!
   overrides: [LogStreamOverride!]!
   ownerId: String
   preview: String

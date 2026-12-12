@@ -200,6 +200,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "notifications",
     regions: ["email-notifications", "push-notifications", "web-push"],
   },
+  "/observability": {
+    kind: "render",
+    owner: "routes/observability.tsx",
+    shape: "observability",
+    regions: ["log-streams"],
+  },
   "/register": {
     kind: "redirect",
     owner: "routes/register.tsx",

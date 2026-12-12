@@ -401,6 +401,10 @@ const jaCommon: Record<string, TranslationEntry> = {
     description:
       "Service sidebar section label (logs, metrics) — Render's grouping",
   },
+  "common.navObservability": {
+    message: "オブザーバビリティ",
+    description: "Sidebar nav link to the Integrations > Observability page",
+  },
   "common.navWebhooks": {
     message: "Webhook",
     description: "Sidebar nav link to the outbound event webhooks page",

@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bell,
   Bot,
   Box,
@@ -27,8 +28,8 @@ import type { SidebarNavGroup, SidebarNavItem } from "./sidebar-nav-groups";
 //
 // Grouping mirrors Render's live sidebar (docs/render-artifacts/dashboard-routes.md
 // § Sidebar navigation): an unlabeled top group (Projects/Blueprints/Environment
-// Groups/...), then **Integrations** (Webhooks, Notifications — Render also lists
-// Observability, a drains non-goal), **Networking** (Network Access — w3/155;
+// Groups/...), then **Integrations** (Observability, Webhooks, Notifications, in Render's
+// order), **Networking** (Network Access — w3/155;
 // Private Links waits on w7/071, Dedicated IPs is a DO_NOT_DO non-goal), and
 // **Workspace** (Billing — ADR023 — plus Settings).
 export const NAV_GROUPS: SidebarNavGroup[] = [
@@ -44,13 +45,22 @@ export const NAV_GROUPS: SidebarNavGroup[] = [
         icon: CalendarClock,
       },
       { labelKey: "common.navEnvGroups", to: "/env-groups", icon: Boxes },
-      { labelKey: "common.navBuildSources", to: "/build-sources", icon: Package },
+      {
+        labelKey: "common.navBuildSources",
+        to: "/build-sources",
+        icon: Package,
+      },
       { labelKey: "common.navSandboxGroups", to: "/sandbox-groups", icon: Box },
     ],
   },
   {
     labelKey: "common.navIntegrationsGroup",
     items: [
+      {
+        labelKey: "common.navObservability",
+        to: "/observability",
+        icon: Activity,
+      },
       { labelKey: "common.navWebhooks", to: "/webhooks", icon: Webhook },
       { labelKey: "common.navNotifications", to: "/notifications", icon: Bell },
     ],

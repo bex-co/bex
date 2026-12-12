@@ -64,6 +64,9 @@ type OwnerView struct {
 	OwnerID  string
 	Endpoint string
 	Preview  string
+	// HasToken says a token is stored, for GraphQL only (Render's dashboard
+	// shows that one is set); REST never carries it.
+	HasToken bool
 }
 
 // ResourceView is Render's resource log stream override.
@@ -72,6 +75,7 @@ type ResourceView struct {
 	ResourceID string
 	Setting    string
 	Endpoint   string
+	HasToken   bool
 }
 
 // Eligibility is what the workspace's plan lets it override, as the dashboard
@@ -128,7 +132,7 @@ func (s *Service) GetOwner(ctx context.Context, ownerID string) (OwnerView, erro
 	if !ok {
 		return OwnerView{OwnerID: ws, Preview: SettingSend}, nil
 	}
-	return OwnerView{OwnerID: ws, Endpoint: row.Endpoint, Preview: row.Setting}, nil
+	return OwnerView{OwnerID: ws, Endpoint: row.Endpoint, Preview: row.Setting, HasToken: row.HasToken}, nil
 }
 
 // PutOwner sets the workspace's default stream. Admin only. An omitted
@@ -168,7 +172,7 @@ func (s *Service) PutOwner(ctx context.Context, ownerID string, in OwnerInput) (
 	if err != nil {
 		return OwnerView{}, err
 	}
-	return OwnerView{OwnerID: ws, Endpoint: row.Endpoint, Preview: row.Setting}, nil
+	return OwnerView{OwnerID: ws, Endpoint: row.Endpoint, Preview: row.Setting, HasToken: row.HasToken}, nil
 }
 
 // writeToken stores a supplied token, keeps the stored one when keep holds and
@@ -277,7 +281,7 @@ func (s *Service) GetResource(ctx context.Context, resourceID string) (ResourceV
 }
 
 func resourceView(r store.LogStreamSetting) ResourceView {
-	return ResourceView{OwnerID: r.WorkspaceID, ResourceID: r.ResourceID, Setting: r.Setting, Endpoint: r.Endpoint}
+	return ResourceView{OwnerID: r.WorkspaceID, ResourceID: r.ResourceID, Setting: r.Setting, Endpoint: r.Endpoint, HasToken: r.HasToken}
 }
 
 // PutResource sets one resource's override. Admin only. `drop` needs Pro or

@@ -27,7 +27,7 @@
 - A Hobby workspace's write and a non-Admin's write are refused. Static sites, cron jobs and one-off jobs send nothing, as on Render.
 - With `provider: DATADOG`, the same metrics arrive through Datadog's own intake (checked against a recording receiver).
 - `DELETE` stops the stream. Only the public-address dialer from m1002 t004 is used.
-- ADR018 § Metrics "Metric streams (external)" reads ✅ for REST and GraphQL for service metrics, with datastores left to [m1006](../m1006/README.md) and the dashboard to [m1004](../m1004/README.md).
+- ADR018 § Metrics "Metric streams (external)" reads ✅ for REST and GraphQL for service metrics, with datastores left to [m1006](../m1006/README.md) and the dashboard to [m1004](../blocked/m1004/README.md).
 
 ## Source + Goal linkage
 
@@ -41,6 +41,6 @@
 - **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a Pro team that charts its Render services in Grafana, Datadog, Honeycomb or New Relic sees the same series from bex, under the same names, so its dashboards and alerts carry over.
-- **Why now:** it shares m1002's design record, egress rule and token store, and [m1006](../m1006/README.md) (datastore metrics) and [m1004](../m1004/README.md) (the dashboard form) depend on it.
+- **Why now:** it shares m1002's design record, egress rule and token store, and [m1006](../m1006/README.md) (datastore metrics) and [m1004](../blocked/m1004/README.md) (the dashboard form) depend on it.
 - **Assumption:** Render states no export interval. bex pushes every 60 seconds, which t005 compares with what Render actually sends if a Render account allows.
 - **Render parity task included (t005):** the change is customer-facing on REST, GraphQL and the metrics a customer receives.

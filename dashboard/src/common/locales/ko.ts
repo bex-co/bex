@@ -401,6 +401,10 @@ const koCommon: Record<string, TranslationEntry> = {
     description:
       "Service sidebar section label (logs, metrics) — Render's grouping",
   },
+  "common.navObservability": {
+    message: "관측성",
+    description: "Sidebar nav link to the Integrations > Observability page",
+  },
   "common.navWebhooks": {
     message: "웹훅",
     description: "Sidebar nav link to the outbound event webhooks page",

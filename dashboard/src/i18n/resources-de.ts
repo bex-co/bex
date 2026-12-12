@@ -16,6 +16,7 @@ import deGit from "@/features/git/locales/de";
 import deNotifications from "@/features/notifications/locales/de";
 import deProjects from "@/features/projects/locales/de";
 import deEnvironments from "@/features/environments/locales/de";
+import deObservability from "@/features/observability/locales/de";
 import deRegistryCredentials from "@/features/registry-credentials/locales/de";
 import deConnectedAgents from "@/features/connected-agents/locales/de";
 import deSessions from "@/features/sessions/locales/de";
@@ -66,6 +67,7 @@ const de: Record<string, string> = {
   ...extractMessages(deNotifications),
   ...extractMessages(deProjects),
   ...extractMessages(deEnvironments),
+  ...extractMessages(deObservability),
   ...extractMessages(deRegistryCredentials),
   ...extractMessages(deConnectedAgents),
   ...extractMessages(deSessions),

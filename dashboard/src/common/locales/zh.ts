@@ -400,6 +400,10 @@ const zhCommon: Record<string, TranslationEntry> = {
     description:
       "Service sidebar section label (logs, metrics) — Render's grouping",
   },
+  "common.navObservability": {
+    message: "可观测性",
+    description: "Sidebar nav link to the Integrations > Observability page",
+  },
   "common.navWebhooks": {
     message: "Webhooks",
     description: "Sidebar nav link to the outbound event webhooks page",

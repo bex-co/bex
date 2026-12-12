@@ -412,6 +412,10 @@ const esCommon: Record<string, TranslationEntry> = {
     description:
       "Service sidebar section label (logs, metrics) — Render's grouping",
   },
+  "common.navObservability": {
+    message: "Observabilidad",
+    description: "Sidebar nav link to the Integrations > Observability page",
+  },
   "common.navWebhooks": {
     message: "Webhooks",
     description: "Sidebar nav link to the outbound event webhooks page",

@@ -26,7 +26,7 @@
 - Static sites stream nothing, as on Render. A line the 6,000-lines-a-minute cap dropped is not streamed, as Render says of its log streams (ADR010).
 - A destination that is down or slow loses lines only past a bounded buffer, counted in the forwarder's metrics, and other workspaces' streams keep flowing.
 - `GraphQL`, REST and the audit log agree. `cd lego/backend && go test ./...` passes.
-- ADR018 § Logs "Log streams (external drains)" reads ✅ for REST and GraphQL, with the dashboard left to [m1004](../../m1004/README.md).
+- ADR018 § Logs "Log streams (external drains)" reads ✅ for REST and GraphQL, with the dashboard left to [m1004](../m1004/README.md).
 
 ## Source + Goal linkage
 
@@ -48,7 +48,7 @@
 - **User decision (2026-12-10):** the proposal named filing it as the decision to reopen `.pm/DO_NOT_DO.md`'s "External log/metric drains" entry. The user asked to verify the items and file them if valid. The verification passed (Render offers both features, bex has no recorded user decision against them, nothing on the board duplicates them, and bex's Loki and Prometheus hold the data), and the filing commit amends DO_NOT_DO.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). AGENTS.md: a divergence stands only with the user's sign-off in its ADR018 section file.
 - **Expected outcome:** a team that ships its Render logs to Papertrail, Better Stack, New Relic or its own syslog keeps doing so on bex, on any plan, without running an agent in its services.
-- **Why now:** Log streams are on every Render plan, Hobby included, so every migrating team that uses one hits this gap. [m1003](../../m1003/README.md) (metrics stream), [m1004](../../m1004/README.md) (the dashboard page, where Render's docs configure both) and [m1005](../../m1005/README.md) (Datadog and Loggly over HTTPS) build on this milestone's settings store and forwarder.
+- **Why now:** Log streams are on every Render plan, Hobby included, so every migrating team that uses one hits this gap. [m1003](../../m1003/README.md) (metrics stream), [m1004](../m1004/README.md) (the dashboard page, where Render's docs configure both) and [m1005](../../m1005/README.md) (Datadog and Loggly over HTTPS) build on this milestone's settings store and forwarder.
 - **Security:** the forwarder sends tenant data to endpoints tenants choose.
   - It runs apart from bex-api, in its own namespace, with egress to the public internet only, and checks each resolved address when it dials (t004).
   - It reads each workspace's lines by that workspace's own labels, so lines never cross workspaces.

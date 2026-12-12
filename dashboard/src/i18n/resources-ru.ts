@@ -16,6 +16,7 @@ import ruGit from "@/features/git/locales/ru";
 import ruNotifications from "@/features/notifications/locales/ru";
 import ruProjects from "@/features/projects/locales/ru";
 import ruEnvironments from "@/features/environments/locales/ru";
+import ruObservability from "@/features/observability/locales/ru";
 import ruRegistryCredentials from "@/features/registry-credentials/locales/ru";
 import ruConnectedAgents from "@/features/connected-agents/locales/ru";
 import ruSessions from "@/features/sessions/locales/ru";
@@ -66,6 +67,7 @@ const ru: Record<string, string> = {
   ...extractMessages(ruNotifications),
   ...extractMessages(ruProjects),
   ...extractMessages(ruEnvironments),
+  ...extractMessages(ruObservability),
   ...extractMessages(ruRegistryCredentials),
   ...extractMessages(ruConnectedAgents),
   ...extractMessages(ruSessions),

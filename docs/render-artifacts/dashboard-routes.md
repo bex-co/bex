@@ -108,7 +108,7 @@ Authenticated probes on `dashboard.render.com`, extending the resource-deep-link
 | `/new/database`, `/new/redis`, `/new/project` | New-menu datastore/project creates live under `/new/` | 404 | `/new/redis` and `/new/database` are the create pages (2026-11-22; the old `/keyvalue/new` and `/?new=database` redirect to them); project → the URL-owned create dialog on `/` (`?new=project`) |
 | `/workflow/new`, `/wf/{id}` | New menu / CLI switch | 404 | non-goal (workflows off-roadmap) |
 | `/login`, `/register` | auth pages | `/auth/login`, `/auth/sign-up` | thin redirects (query/hash preserved — an `?invite=` token must survive) |
-| `/observability`, `/private-links`, `/dedicated-ips`, `/invites`, `/documents` | sidebar/footer pages | 404 | `/observability` (drains) and `/dedicated-ips` are non-goals (`.pm/DO_NOT_DO.md`); `/private-links` is a gap (`w7/071`); `/invites` (the referral program) is `n/a`; `/documents`, Render's Compliance and Documents page, is a gap awaiting the user's decision ([ADR018 § Identity, workspaces & account](../ADR018/identity-workspaces-account.md): Compliance and Documents page, `w4/746`). [Render's URL inventory](#renders-url-inventory) has each row |
+| `/private-links`, `/dedicated-ips`, `/invites`, `/documents` | sidebar/footer pages | 404 | `/observability` is built (w6/m1004: Log Streams; Metrics Stream waits for w6/m1003); `/dedicated-ips` is a non-goal (`.pm/DO_NOT_DO.md`); `/private-links` is a gap (`w7/071`); `/invites` (the referral program) is `n/a`; `/documents`, Render's Compliance and Documents page, is a gap awaiting the user's decision ([ADR018 § Identity, workspaces & account](../ADR018/identity-workspaces-account.md): Compliance and Documents page, `w4/746`). [Render's URL inventory](#renders-url-inventory) has each row |
 
 ## Sidebar navigation (2026-07-16 live probes, w1/m45)
 
@@ -273,10 +273,10 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/oauth/*` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/oauth/consent` | — | n/a | the consent page Render's OAuth server redirects to; bex's MCP clients reach Hydra's through `/auth/consent` (ADR012) |
 | `/oauth/cursor-origin` | — | flagged | Cursor Origin as a Git provider, `cursor_origin` |
-| `/observability` | — | non-goal | DO_NOT_DO: external log and metric drains |
-| `/observability#log-streams` | — | non-goal | DO_NOT_DO: external log and metric drains |
-| `/observability#metrics-stream` | — | non-goal | DO_NOT_DO: external log and metric drains |
-| `/observability/*` | — | non-goal | DO_NOT_DO: external log and metric drains |
+| `/observability` | `/observability` | matched | w6/m1004: `routes/observability.tsx`, the Log Streams section ([observability-page.md](observability-page.md)); its Metrics Stream section waits for w6/m1003 |
+| `/observability#log-streams` | `/observability#log-streams` | matched | w6/m1004: the default destination and the overrides list |
+| `/observability#metrics-stream` | — | gap | w6/m1004 t004, behind w6/m1003 t001's GraphQL (the user reopened it 2026-12-10) |
+| `/observability/*` | — | gap | Render's `/observability/:workspaceId` switches to that workspace first; bex's workspace alias route is `/w/<alias>/…` (w6/m1004 follow-up) |
 | `/org-invite/:param` | — | n/a | the link in Render's own organization invitation email; bex's mail bex's own (ADR115) |
 | `/organization/:param` | `organization.$` → `/org/$orgId/workspaces` | matched | w3-routine/m705: Workspaces is Render's page for the org; `/org/<id>` refuses an org the caller is not in |
 | `/organization/:param/*` | `organization.$` → `/org/$orgId/workspaces` | matched | w3-routine/m705: Render's `/organization/:id/*` route draws Workspaces |

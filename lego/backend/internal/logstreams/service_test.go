@@ -19,6 +19,7 @@ package logstreams
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -378,6 +379,10 @@ func TestRESTAndGraphQLNeverReturnATokenField(t *testing.T) {
 	}
 	if res := run(`{logStreamSettings(ownerId:"` + testWS + `"){endpoint overrides{resourceId setting}} ownerLogStreamEligability(ownerId:"` + testWS + `"){canDrop canRedirect}}`); len(res.Errors) != 0 {
 		t.Fatalf("queries: %v", res.Errors)
+	}
+	owner := run(`mutation{updateLogStream(ownerId:"` + testWS + `",endpoint:"logs.example.com:6514",token:"hunter2",preview:"send"){hasToken}}`)
+	if len(owner.Errors) != 0 || fmt.Sprint(owner.Data) != "map[updateLogStream:map[hasToken:true]]" || strings.Contains(fmt.Sprint(owner.Data), "hunter2") {
+		t.Fatalf("hasToken after setting a token = %v %v", owner.Data, owner.Errors)
 	}
 	if res := run(`{logStreamSettings(ownerId:"` + testWS + `"){token}}`); len(res.Errors) == 0 {
 		t.Error("GraphQL exposes a token field")

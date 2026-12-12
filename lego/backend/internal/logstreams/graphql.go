@@ -27,16 +27,17 @@ import (
 
 // graphql.go serves the operations Render's dashboard reads and writes the
 // settings with (logStreamSettings, updateLogStream, deleteLogStreamSetting,
-// ownerLogStreamEligability), with the same rules as REST. No type has a
-// token field.
+// ownerLogStreamEligability), with the same rules as REST. No type carries the
+// token; hasToken says one is stored.
 
 type settingsView struct {
 	OwnerID, Endpoint, Preview string
+	HasToken                   bool
 	Overrides                  []ResourceView
 }
 
 func newSettingsView(owner OwnerView, overrides []ResourceView) settingsView {
-	return settingsView{OwnerID: owner.OwnerID, Endpoint: owner.Endpoint, Preview: owner.Preview, Overrides: overrides}
+	return settingsView{OwnerID: owner.OwnerID, Endpoint: owner.Endpoint, Preview: owner.Preview, HasToken: owner.HasToken, Overrides: overrides}
 }
 
 var (
@@ -46,6 +47,7 @@ var (
 			"resourceId": gqlutil.StrField(func(v ResourceView) any { return v.ResourceID }),
 			"setting":    gqlutil.StrField(func(v ResourceView) any { return v.Setting }),
 			"endpoint":   gqlutil.StrField(func(v ResourceView) any { return v.Endpoint }),
+			"hasToken":   gqlutil.ReqBoolField(func(v ResourceView) any { return v.HasToken }),
 		},
 	})
 	logStreamSettingsGQLType = graphql.NewObject(graphql.ObjectConfig{
@@ -54,6 +56,7 @@ var (
 			"ownerId":   gqlutil.StrField(func(v settingsView) any { return v.OwnerID }),
 			"endpoint":  gqlutil.StrField(func(v settingsView) any { return v.Endpoint }),
 			"preview":   gqlutil.StrField(func(v settingsView) any { return v.Preview }),
+			"hasToken":  gqlutil.ReqBoolField(func(v settingsView) any { return v.HasToken }),
 			"overrides": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(logStreamOverrideGQLType))), func(v settingsView) any { return v.Overrides }),
 		},
 	})

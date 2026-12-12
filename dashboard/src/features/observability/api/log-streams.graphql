@@ -1,0 +1,64 @@
+# bex-api's log stream settings (backend/internal/logstreams/graphql.go, w6/m1002):
+# Render's logStreamSettings, updateLogStream, deleteLogStreamSetting and
+# ownerLogStreamEligability, with bex's flat arguments. No type carries the
+# token: the dashboard learns only that one is stored (hasToken), and sends a
+# new one as a mutation argument.
+
+query LogStreamSettings($ownerId: String) {
+  logStreamSettings(ownerId: $ownerId) {
+    ownerId
+    endpoint
+    preview
+    hasToken
+    overrides {
+      resourceId
+      setting
+      endpoint
+      hasToken
+    }
+  }
+}
+
+query LogStreamEligibility($ownerId: String) {
+  ownerLogStreamEligability(ownerId: $ownerId) {
+    ownerId
+    plan
+    canDrop
+    canRedirect
+  }
+}
+
+# The workspace's default destination (no resourceId) with Render's preview
+# setting left as it was, and one resource's override (a resourceId).
+mutation UpdateLogStream(
+  $ownerId: String
+  $resourceId: String
+  $endpoint: String
+  $token: String
+  $setting: String
+  $preview: String
+) {
+  updateLogStream(
+    ownerId: $ownerId
+    resourceId: $resourceId
+    endpoint: $endpoint
+    token: $token
+    setting: $setting
+    preview: $preview
+  ) {
+    ownerId
+    endpoint
+    preview
+    hasToken
+    overrides {
+      resourceId
+      setting
+      endpoint
+      hasToken
+    }
+  }
+}
+
+mutation DeleteLogStreamSetting($ownerId: String, $resourceId: String) {
+  deleteLogStreamSetting(ownerId: $ownerId, resourceId: $resourceId)
+}

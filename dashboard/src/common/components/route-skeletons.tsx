@@ -38,6 +38,7 @@ import {
   PROJECT_HEADER_ROW_CLASS,
 } from "@/features/projects/lib/project-header-layout";
 import { WebhooksPageHeader } from "@/features/webhooks/components/webhooks-panel";
+import { ObservabilityPageHeader } from "@/features/observability/components/observability-page-header";
 import { ServiceCreateHeader } from "@/features/services/components/service-create-header";
 import {
   ShellHeader,
@@ -1851,6 +1852,17 @@ export function EnvGroupDetailContentSkeleton({
         </Card>
       </Region>
     </PendingFrame>
+  );
+}
+
+/** Integrations › Observability's pending frame: its heading and the Log Streams card. */
+export function ObservabilityPageSkeleton() {
+  return (
+    <PageFrame pending="observability" header={<ObservabilityPageHeader />}>
+      <Region name="log-streams">
+        <CardSkeleton rows={6} />
+      </Region>
+    </PageFrame>
   );
 }
 

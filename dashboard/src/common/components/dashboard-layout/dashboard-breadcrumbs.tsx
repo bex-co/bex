@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import {
+  Activity,
   Bell,
   Bot,
   Box,
@@ -1358,6 +1359,11 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/automations"),
     labelKey: "common.navAutomations",
     icon: CalendarClock,
+  },
+  {
+    match: (path) => path.startsWith("/observability"),
+    labelKey: "common.navObservability",
+    icon: Activity,
   },
   {
     match: (path) => path.startsWith("/notifications"),

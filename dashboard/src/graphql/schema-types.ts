@@ -2582,6 +2582,31 @@ export type LogRetention = {
   visibleFrom: Maybe<Scalars['String']['output']>;
 };
 
+export type LogStreamEligibility = {
+  __typename: 'LogStreamEligibility';
+  canDrop: Scalars['Boolean']['output'];
+  canRedirect: Scalars['Boolean']['output'];
+  ownerId: Maybe<Scalars['String']['output']>;
+  plan: Maybe<Scalars['String']['output']>;
+};
+
+export type LogStreamOverride = {
+  __typename: 'LogStreamOverride';
+  endpoint: Maybe<Scalars['String']['output']>;
+  hasToken: Scalars['Boolean']['output'];
+  resourceId: Maybe<Scalars['String']['output']>;
+  setting: Maybe<Scalars['String']['output']>;
+};
+
+export type LogStreamSettings = {
+  __typename: 'LogStreamSettings';
+  endpoint: Maybe<Scalars['String']['output']>;
+  hasToken: Scalars['Boolean']['output'];
+  overrides: Array<LogStreamOverride>;
+  ownerId: Maybe<Scalars['String']['output']>;
+  preview: Maybe<Scalars['String']['output']>;
+};
+
 export enum LogThemeSetting {
   AlwaysDark = 'ALWAYS_DARK',
   AlwaysLight = 'ALWAYS_LIGHT',
@@ -2857,6 +2882,7 @@ export type Mutation = {
   deleteEnvVar: Maybe<Scalars['Boolean']['output']>;
   deleteEnvironment: Maybe<Scalars['String']['output']>;
   deleteKeyValue: Maybe<Scalars['Boolean']['output']>;
+  deleteLogStreamSetting: Maybe<Scalars['Boolean']['output']>;
   deleteProject: Maybe<Scalars['String']['output']>;
   /** Removes a pending message so it never runs. */
   deleteQueuedAgentSessionMessage: Maybe<Scalars['Boolean']['output']>;
@@ -3066,6 +3092,7 @@ export type Mutation = {
   updateIs2FARequiredForOrg: Maybe<Organization>;
   /** Change the store's instance plan. The change restarts the store, which is unavailable for a minute or two, and it changes what the workspace is billed. A store with persistenceMode off loses every key in the restart; journal-snapshot and snapshot stores keep their persisted data. A Free store is in memory (inMemory): its upgrade deletes its data and gives it a disk with journal-snapshot persistence. */
   updateKeyValuePlan: Maybe<KeyValue>;
+  updateLogStream: Maybe<LogStreamSettings>;
   updateNotificationSettings: Maybe<NotificationSettings>;
   /** Set an organization's allowed login methods, pwd and google, or none for any method (Owner only; Render's ChangeOrgAllowedLoginMethodsEvent). A null list is none. Requiring methods the acting Owner is not signed in with is refused (WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN, WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN); saml-sso is not offered. */
   updateOrgAllowedLoginMethods: Maybe<Organization>;
@@ -3658,6 +3685,12 @@ export type MutationDeleteEnvironmentArgs = {
 export type MutationDeleteKeyValueArgs = {
   confirm?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
+};
+
+
+export type MutationDeleteLogStreamSettingArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  resourceId?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -4926,6 +4959,16 @@ export type MutationUpdateKeyValuePlanArgs = {
 };
 
 
+export type MutationUpdateLogStreamArgs = {
+  endpoint?: InputMaybe<Scalars['String']['input']>;
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  preview?: InputMaybe<Scalars['String']['input']>;
+  resourceId?: InputMaybe<Scalars['String']['input']>;
+  setting?: InputMaybe<Scalars['String']['input']>;
+  token?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type MutationUpdateNotificationSettingsArgs = {
   deployFailed: Scalars['Boolean']['input'];
   deployStarted: Scalars['Boolean']['input'];
@@ -5581,6 +5624,7 @@ export type Query = {
   keyValues: Maybe<Array<Maybe<KeyValue>>>;
   logLabelValues: Maybe<Array<Scalars['String']['output']>>;
   logRetention: Maybe<LogRetention>;
+  logStreamSettings: Maybe<LogStreamSettings>;
   logs: Maybe<LogList>;
   managedOidcRecommendedProviders: Array<Scalars['String']['output']>;
   metrics: Maybe<MetricsResult>;
@@ -5606,6 +5650,7 @@ export type Query = {
   organizationMembers: Array<OrganizationMember>;
   organizations: Array<Organization>;
   owner: Maybe<Owner>;
+  ownerLogStreamEligability: Maybe<LogStreamEligibility>;
   ownerNotificationSettings: OwnerNotificationSettings;
   pipelineSettings: Maybe<PipelineSettings>;
   postgresAdminApps: Maybe<Array<Maybe<PostgresAdminApp>>>;
@@ -6323,6 +6368,11 @@ export type QueryLogRetentionArgs = {
 };
 
 
+export type QueryLogStreamSettingsArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type QueryLogsArgs = {
   build?: InputMaybe<Array<Scalars['String']['input']>>;
   deployId?: InputMaybe<Scalars['String']['input']>;
@@ -6445,6 +6495,11 @@ export type QueryOrganizationMembersArgs = {
 
 export type QueryOwnerArgs = {
   ownerId: Scalars['String']['input'];
+};
+
+
+export type QueryOwnerLogStreamEligabilityArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 
 

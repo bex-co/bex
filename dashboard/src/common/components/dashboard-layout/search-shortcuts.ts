@@ -140,6 +140,16 @@ export const PAGE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
     "shared build",
   ],
   "/env-groups": ["env", "env vars", "environment variables", "secrets"],
+  // Render's "Log Streams" and "Metrics Stream" shortcuts open this page's
+  // sections (w6/m1004).
+  "/observability": [
+    "observability",
+    "logstreams",
+    "log streams",
+    "otel",
+    "metrics stream",
+    "open telemetry",
+  ],
   "/webhooks": ["webhook", "webhooks", "integration", "integrations"],
   "/billing": ["billing", "payment", "subscription", "plan", "invoice"],
   "/settings": ["settings", "account", "profile", "user"],

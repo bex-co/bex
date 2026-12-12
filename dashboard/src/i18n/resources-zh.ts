@@ -16,6 +16,7 @@ import zhGit from "@/features/git/locales/zh";
 import zhNotifications from "@/features/notifications/locales/zh";
 import zhProjects from "@/features/projects/locales/zh";
 import zhEnvironments from "@/features/environments/locales/zh";
+import zhObservability from "@/features/observability/locales/zh";
 import zhRegistryCredentials from "@/features/registry-credentials/locales/zh";
 import zhConnectedAgents from "@/features/connected-agents/locales/zh";
 import zhSessions from "@/features/sessions/locales/zh";
@@ -66,6 +67,7 @@ const zh: Record<string, string> = {
   ...extractMessages(zhNotifications),
   ...extractMessages(zhProjects),
   ...extractMessages(zhEnvironments),
+  ...extractMessages(zhObservability),
   ...extractMessages(zhRegistryCredentials),
   ...extractMessages(zhConnectedAgents),
   ...extractMessages(zhSessions),
