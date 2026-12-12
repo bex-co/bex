@@ -57,6 +57,13 @@ spec:
   ports: [{port: 8080, targetPort: 8080}]
 ---
 apiVersion: v1
+kind: Service
+metadata: {name: EDGE-hold}
+spec:
+  selector: {app: EDGE}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata: {name: EDGE}
 ---
@@ -118,6 +125,7 @@ spec:
   containers:
   - name: traefik
     image: docker.io/traefik:PIN
+    readinessProbe: {tcpSocket: {port: 8000}, periodSeconds: 1}
     securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
     imagePullPolicy: IfNotPresent
     args:
@@ -177,6 +185,20 @@ for _ in {1..5}; do
   grep -qi '^X-Render-Routing: no-deploy' "$tmp/headers"
   if grep -qi '^Retry-After:' "$tmp/headers"; then exit 1; fi
 done
+# The Ingress changes independently of the Middleware. With the same
+# fallback enabled, the hold's upstream 503 must still pass through.
+route_to() {
+  kube patch ingress "$name" --type=json -p \
+    "[{\"op\":\"replace\",\"path\":\"/spec/rules/0/http/paths/0/backend/service/name\",\"value\":\"$1\"}]"
+}
+# Reuse the responder as a healthy stand-in for the activator while
+# keeping the direct pool empty.
+kube patch service "$name" -p '{"spec":{"selector":{"app":"edge-check-missing"}}}'
 kube exec "$name" -- rm /tmp/fail
+route_to "$name-hold"
 app_response
-echo "OK: app 503, five no-deploy 502s, app 503 after recovery"
+route_to "$name"
+await_status 502
+kube patch service "$name" -p "{\"spec\":{\"selector\":{\"app\":\"$name\"}}}"
+app_response
+echo "OK: app 503, five no-deploy 502s, hold 503, direct 502, app 503 after recovery"

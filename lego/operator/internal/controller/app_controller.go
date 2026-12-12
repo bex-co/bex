@@ -4020,7 +4020,7 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	originServer := ""
 	if wantOriginServer {
 		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server",
-			originServerSpec(svc == app.Name), true)
+			originServerSpec(!maintenanceEnabled(app) && svc != edgeCacheTierName(app.Name)), true)
 		if err != nil {
 			return reasonMiddlewareFailed, err
 		}
@@ -5287,11 +5287,13 @@ const (
 // and platform hosts never carry it. The plugin runs interpreted, and Yaegi
 // hides Flush from the compiled proxy behind it, so the plugin flushes
 // streams itself (deploy/gitops/charts/traefik-plugins/clientipheaders).
-// Only the direct Service needs the empty-backend answer. The activator,
-// maintenance responder and cache tier own their own responses.
-func originServerSpec(direct bool) map[string]any {
+// Keep the empty-backend fallback on across Service ↔ activator changes.
+// Traefik can observe the Middleware before the Ingress, while the direct
+// Service is empty. Actual activator responses have an upstream byte and
+// pass through, including the 503 loading page.
+func originServerSpec(noDeploy bool) map[string]any {
 	return map[string]any{traefikPluginKey: map[string]any{
-		clientIPHeadersPluginKey: map[string]any{"originServer": true, "noDeploy": direct},
+		clientIPHeadersPluginKey: map[string]any{"originServer": true, "noDeploy": noDeploy},
 	}}
 }
 

@@ -140,8 +140,8 @@ func TestOriginServerMiddlewareIsWebServiceOnly(t *testing.T) {
 	if err := cl.Get(ctx, types.NamespacedName{Name: "osweb-origin-server", Namespace: "default"}, mw); err != nil {
 		t.Fatal(err)
 	}
-	if fallback, _, _ := unstructured.NestedBool(mw.Object, "spec", "plugin", "bexClientIPHeaders", "noDeploy"); fallback {
-		t.Fatal("activator route kept the direct service fallback")
+	if fallback, _, _ := unstructured.NestedBool(mw.Object, "spec", "plugin", "bexClientIPHeaders", "noDeploy"); !fallback {
+		t.Fatal("switching to the activator dropped the fallback while Traefik can still use the direct Ingress")
 	}
 	if err := cl.Get(ctx, types.NamespacedName{Name: "osstatic-origin-server", Namespace: "default"}, mw); !apierrors.IsNotFound(err) {
 		t.Fatalf("static site origin-server middleware: %v, want none", err)
