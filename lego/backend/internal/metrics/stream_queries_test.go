@@ -52,6 +52,13 @@ func TestStreamServiceQueriesAreScopedToTheServiceAndItsKind(t *testing.T) {
 			t.Errorf("%s is not scoped to the workspace's namespace: %s", q.Name, q.Query)
 		}
 	}
+	for _, q := range qs {
+		// The network counters live on the pod-level row (container=""), so a
+		// container!="" matcher would read nothing (production, w6/m1003 t004).
+		if strings.Contains(q.Name, ".network.") && (strings.Contains(q.Query, `container!=""`) || !strings.Contains(q.Query, `interface="eth0"`)) {
+			t.Errorf("%s must read the pod-level eth0 row: %s", q.Name, q.Query)
+		}
+	}
 	names := streamNames(qs)
 	for _, want := range []string{"cpu.limit", "cpu.time", "memory.limit", "memory.usage", "memory.rss", "memory.cache",
 		"network.transmit.bytes", "network.receive.bytes", "http.requests.total", "http.requests.latency"} {

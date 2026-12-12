@@ -63,7 +63,9 @@ const streamHTTPWindow = "5m"
 func StreamServiceQueries(app *appv1alpha1.App, routers []string) []StreamQuery {
 	ns, name := app.Namespace, app.Name
 	pods := serviceContainers(ns, name)
-	podsOnly := egressquery.PodNameMatcher(ns, name)
+	// A pod's network counters exist only on its pod-level row (container=""),
+	// which PodNameMatcher's container!="" drops (production, w6/m1003 t004).
+	podsOnly := fmt.Sprintf(`namespace=%q,pod=~%q,interface="eth0"`, ns, egressquery.PodNameRegex(name))
 	res := time.Minute
 	q := []StreamQuery{
 		{Name: "render.service.cpu.limit", Unit: "{cpu}", Query: resourceLimitQuery(pods, "cpu")},

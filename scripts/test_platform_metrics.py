@@ -202,17 +202,21 @@ def relabel(rules, labels):
 
 def verify_datastore_activity_scrapes(prometheus):
     """The series behind Render's database-activity and disk graphs (w7/m430)
-    are stored for tenant datastores only: a Postgres pod's network row and its
-    tenant databases' transaction counters, nothing for any other pod."""
+    are stored for tenant datastores: a tenant pod's network row (a service's, for
+    the metrics stream, w6/m1003 t004) and its tenant databases' transaction counters."""
     jobs = {job["job_name"]: job for job in prometheus["scrape_configs"]}
     cadvisor = jobs["kubernetes-cadvisor"]["metric_relabel_configs"]
     network = {"namespace": "tea-a", "container": "", "interface": "eth0", "id": "/kubepods/pod1", "name": "abc"}
     for name in ("container_network_receive_bytes_total", "container_network_transmit_bytes_total"):
         row = dict(network, __name__=name, pod="dpg-d9nqg95cavls73fp8m20-1")
         assert relabel(cadvisor, row) == row, "A Postgres pod's network row must be stored unchanged"
-        for pod in ("tea-a-web-6b7f9c-x2k4p", "red-d9p49kdrtmes73c34ovg-0", "dpg-d9nqg95cavls73fp8m20-1-initdb-abcde",
-                    "dpg-d9nqg95cavls73fp8m20-1x"):
-            assert relabel(cadvisor, dict(row, pod=pod)) is None, f"{pod}'s pod-level row must still drop"
+        # A service's pod row is kept too: the metrics stream's network.* reads
+        # it (w6/m1003 t004).
+        assert relabel(cadvisor, dict(row, pod="tea-a-web-6b7f9c-x2k4p")) == dict(row, pod="tea-a-web-6b7f9c-x2k4p"), \
+            "A tenant service pod's network row must be stored for the metrics stream"
+        for namespace in ("tea-a-sandbox", "bex-system", "monitoring"):
+            assert relabel(cadvisor, dict(row, namespace=namespace)) is None, \
+                f"A pod-level row outside tenant namespaces ({namespace}) must still drop"
         assert relabel(cadvisor, dict(row, interface="lo")) is None, "Only eth0 is kept"
     for name in ("container_network_receive_packets_total", "container_memory_working_set_bytes", "container_fs_writes_bytes_total"):
         assert relabel(cadvisor, dict(network, __name__=name, pod="dpg-d9nqg95cavls73fp8m20-1")) is None, \

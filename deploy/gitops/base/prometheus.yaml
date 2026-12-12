@@ -517,8 +517,11 @@ spec:
                   # eth0 only, two series a pod, so every other pod's rows still
                   # drop. The datastore's container rows carry its disk I/O
                   # (container_fs_*) already.
-                  - source_labels: [__name__, pod, interface]
-                    regex: container_network_(receive|transmit)_bytes_total;dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+;eth0
+                  # w6/m1003 t004: the metrics stream's render.service.network.*
+                  # reads the same pod-level row for a service's pods, so every
+                  # tenant namespace's eth0 pair is kept (two series a pod).
+                  - source_labels: [__name__, namespace, interface]
+                    regex: container_network_(receive|transmit)_bytes_total;tea-[0-9a-z]+;eth0
                     target_label: __tmp_datastore_network
                     replacement: "1"
                   # Second exception: a gVisor sandbox's CPU exists only on its
