@@ -40,7 +40,7 @@ type ownerLister func(ctx context.Context, name string) ([]*client.Owner, error)
 // it always has. Call it after Apply and InstallControlPlaneHeaders, once the
 // invoked command is known (w8/064): use says whether that command consumes
 // the active workspace, so a stale name never blocks help, inventory, identity,
-// explicit selection, completion or logout — the very commands that recover
+// explicit selection, static completion or logout — the commands that recover
 // from it.
 func ResolveWorkspaceName(use WorkspaceUse) error {
 	if filledFromBex[renderWorkspace] == "" || use == WorkspaceUnused {
@@ -64,6 +64,18 @@ func ResolveWorkspaceName(use WorkspaceUse) error {
 		return nil
 	}
 	return err
+}
+
+// PrepareCompletionWorkspace resolves a BEX_WORKSPACE name only when a
+// completion needs the active workspace. The caller bounds the entire
+// completion, including this lookup. Normal startup leaves a name in place
+// on API errors so the command can report them. Completion must stop there.
+func PrepareCompletionWorkspace(ctx context.Context) bool {
+	if filledFromBex[renderWorkspace] == "" {
+		return true
+	}
+	err := resolveWorkspaceName(ctx, os.LookupEnv, os.Setenv, listOwnersByName)
+	return err == nil && workspaceID.MatchString(os.Getenv(renderWorkspace))
 }
 
 // blockedOwnerInfo pairs a barred RENDER_WORKSPACE name with the startup
@@ -99,8 +111,9 @@ const (
 	// unresolvable one neither blocks the read nor reaches the API —
 	// ResolveWorkspaceName bars it at the control-plane transport.
 	WorkspaceIfResolvable
-	// WorkspaceUnused: the command never reads the active workspace — help,
-	// inventory, identity, an explicit selection, completion, auth.
+	// WorkspaceUnused: skip startup resolution for help, inventory, identity,
+	// explicit selection, completion and auth. Dynamic completion resolves
+	// the workspace on demand in its own time budget.
 	WorkspaceUnused
 )
 

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/spf13/cobra"
 )
 
@@ -33,7 +34,7 @@ import (
 // may leave it out on a terminal and pick from a list; shell completion
 // offers the same list.
 
-// completionBudget bounds one completion's API read, so a slow API never
+// completionBudget bounds the workspace lookup and list together so a slow API never
 // stalls the shell.
 const completionBudget = 2 * time.Second
 
@@ -146,6 +147,9 @@ func (d deps) withCompletion(kind pickKind, upTo int, c *cobra.Command) *cobra.C
 		}
 		ctx, cancel := context.WithTimeout(parent, completionBudget)
 		defer cancel()
+		if !bridge.PrepareCompletionWorkspace(ctx) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
 		cmd.SetContext(ctx) // the completion process does nothing else
 		a, stop, err := d.startWorkspace(cmd)
 		if err != nil {

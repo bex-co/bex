@@ -1385,6 +1385,83 @@ func TestBexLoginReportsBexReleaseNotRenderCLI(t *testing.T) {
 	}
 }
 
+// Only workspace-backed suggestions need the optional name lookup (w8-routine/463).
+func TestAgentCompletionWorkspace(t *testing.T) {
+	const (
+		team    = "tea-12345678901234567890"
+		session = "ags-12345678901234567890"
+		owner   = `{"cursor":"end","owner":{"id":"` + team + `","name":"Sample","type":"team"}}`
+	)
+	for _, tc := range []struct {
+		name, workspace, override string
+		args                      []string
+		lookups, lists            int32
+		candidate                 string
+	}{
+		{"session by name", "sample", "", []string{"__complete", "agent", "get", ""}, 1, 1, session},
+		{"automation by name", "sample", "", []string{"__completeNoDesc", "agents", "aut", "get", ""}, 1, 1, "nightly"},
+		{"workspace ID", team, "", []string{"__completeNoDesc", "agent", "attach", ""}, 0, 1, session},
+		{"explicit upstream ID", "stale", team, []string{"__complete", "agent", "get", ""}, 0, 1, session},
+		{"unknown", "stale", "", []string{"__complete", "agent", "get", ""}, 1, 0, ""},
+		{"ambiguous", "duplicate", "", []string{"__completeNoDesc", "agent", "automation", "get", ""}, 1, 0, ""},
+		{"lookup failed", "offline", "", []string{"__complete", "agent", "get", ""}, 1, 0, ""},
+		{"static flag", "stale", "", []string{"__complete", "agent", "get", "--out"}, 0, 0, "--output"},
+		{"already supplied", "sample", "", []string{"__complete", "agent", "send", session, ""}, 0, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lookups, lists atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/owners" {
+					lookups.Add(1)
+					switch r.URL.Query().Get("name") {
+					case "sample":
+						_, _ = io.WriteString(w, "["+owner+"]")
+					case "duplicate":
+						_, _ = io.WriteString(w, "["+owner+`,{"owner":{"id":"tea-09876543210987654321"}}]`)
+					case "offline":
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = io.WriteString(w, `{"message":"forbidden"}`)
+					default:
+						_, _ = io.WriteString(w, "[]")
+					}
+					return
+				}
+				lists.Add(1)
+				if got := r.URL.Query().Get("ownerId"); got != team {
+					t.Errorf("%s sent ownerId=%q, want %q", r.URL.Path, got, team)
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				switch r.URL.Path {
+				case "/v1/agent-sessions":
+					_, _ = io.WriteString(w, `[{"id":"`+session+`","title":"example","state":"succeeded"}]`)
+				case "/v1/agent-automations":
+					_, _ = io.WriteString(w, `{"automations":[{"id":"aut-12345678901234567890","name":"nightly"}]}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+				}
+			}))
+			defer api.Close()
+			cmd := quietBex(t, tc.args...)
+			cmd.Env = append(cmd.Env, "BEX_HOST="+api.URL+"/v1/", "BEX_ACCESS_TOKEN=fixture",
+				"BEX_WORKSPACE="+tc.workspace, "RENDER_WORKSPACE="+tc.override)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil || !strings.HasPrefix(stderr.String(), "Completion ended with directive: ") {
+				t.Fatalf("completion failed: %v, stderr %q", err, stderr.String())
+			}
+			if lookups.Load() != tc.lookups || lists.Load() != tc.lists {
+				t.Errorf("lookups/lists = %d/%d, want %d/%d", lookups.Load(), lists.Load(), tc.lookups, tc.lists)
+			}
+			if tc.candidate == "" && string(out) != ":4\n" || !strings.Contains(string(out), tc.candidate) {
+				t.Errorf("completion = %q, want candidate %q", out, tc.candidate)
+			}
+		})
+	}
+}
+
 // TestStaleWorkspaceNameBlocksOnlyConsumers: a BEX_WORKSPACE name that no
 // longer resolves must not block the commands that recover from it — help,
 // version, inventory, identity, explicit selection, completion, an explicit

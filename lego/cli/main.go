@@ -261,9 +261,9 @@ func stderrIsTTY() bool {
 	return term.IsTerminal(int(os.Stderr.Fd()))
 }
 
-// workspaceIndependent are the command paths (below the root) that never read
-// the active workspace: inventory, identity, an explicit selection, auth,
-// shell completion, Bex's own self-update, local tooling (`skills`, `code`
+// workspaceIndependent lists paths that skip startup workspace resolution:
+// inventory, identity, an explicit selection, auth, shell completion (agent
+// suggestions resolve on demand), Bex's own self-update, local tooling (`skills`, `code`
 // and its provider launchers, `edit`, `docs`, `analytics notice`/`send`),
 // and local-only workflow scaffolding/dev server (`workflows init`, `workflows dev`).
 var workspaceIndependent = append([]string{
