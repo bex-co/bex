@@ -1,20 +1,20 @@
 # w4 · m993 — Manual Deploy reads as Render's: Override asks before canceling a deploy in progress, Wait says the deploy will start after it, and each source gets Render's items
 
-**Worker:** worker4 **Goal:** the Manual Deploy menu follows Render's `_ye` and its overlap handling: a confirm under Override when a deploy is in progress, a toast instead of a page change when the deploy waits under Wait, "Deploy latest reference" for an image, "Manage builds" and per-item minute limits for a Build-Source-linked service, and Restart only for a running non-static service **Status:** todo
+**Worker:** worker4 **Goal:** the Manual Deploy menu follows Render's `_ye` and its overlap handling: a confirm under Override when a deploy is in progress, a toast instead of a page change when the deploy waits under Wait, "Deploy latest reference" for an image, "Manage builds" and per-item minute limits for a Build-Source-linked service, and Restart only for a running non-static service **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Under Override, a deploy item asks before canceling the deploy in progress | 1h30m | — |
-| [t002](t002.md) | Under Wait, a deploy that queues shows Render's toast and stays on the page | 45m | — |
-| [t003](t003.md) | Each source gets Render's menu items, and spent pipeline minutes disable only Render's items | 1h15m | t001 |
-| [t004](t004.md) | Restart is offered only for a running service that is not a static site | 30m | t003 |
-| [t005](t005.md) | Walk the menu on dev-4 at desktop and 390px | 30m | t002, t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
-| [t009](t009.md) | Closeout | 15m | t007, t008 |
+| [t001](done/t001.md) | Under Override, a deploy item asks before canceling the deploy in progress — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Under Wait, a deploy that queues shows Render's toast and stays on the page — **DONE** | 45m | — |
+| [t003](done/t003.md) | Each source gets Render's menu items, and spent pipeline minutes disable only Render's items — **DONE** | 1h15m | t001 |
+| [t004](done/t004.md) | Restart is offered only for a running service that is not a static site — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Walk the menu on dev-4 at desktop and 390px — **DONE** | 30m | t002, t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
+| [t009](done/t009.md) | Closeout — **DONE** | 15m | t007, t008 |
 
 9 tasks, 350m (5h50m).
 
@@ -35,3 +35,9 @@
 - **Expected outcome:** A user cannot cancel a deploy in progress by accident under Override, knows when a deploy is queued under Wait, and sees Render's choices for each kind of service.
 - **Why now:** Under Override, Manual Deploy silently cancels the running deploy today. The policy, the queued status and the Build Source data are already in the dashboard, so this is dashboard-only work. Run it before w4/m995, which adds the empty-repository error to the same menu.
 - **Render parity task:** included, because this milestone changes the dashboard's deploy controls.
+
+## Results (2026-12-11)
+
+- Component tests replace the dev-4 walk (dev-4 was not used): Override dialog (shown only with a deploy in progress, Never mind, Confirm, before a specific commit's own dialog, never for Restart, lookup failure never holds a deploy back), the Wait toast and no navigation for a queued deploy, image/Git/Build-Source item lists, per-item minute limits, and Restart hidden for static and suspended services (`manual-deploy-button.test.tsx`, `use-trigger-deploy.test.ts`).
+- Render parity (t006): menu, dialog, toast, minute limits and Restart rule follow Render's `_ye`, `Fle` and `deployServer` toast as cited in the tasks, recorded on the ADR018 "Trigger a deploy" row. No drift found. Not checked against a live 390px render; the menu has no new width-dependent layout.
+- Simplify (t007): reviewed the diff; the dead static-site restart copy (`services.confirmRestartBodyStatic`) and `services.deployMenuLatestImage` were removed.

@@ -10,8 +10,10 @@ vi.mock("@apollo/client/react", () => ({
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
+const toastInfo = vi.fn();
 vi.mock("sonner", () => ({
   toast: {
+    info: (...a: unknown[]) => toastInfo(...a),
     success: (...a: unknown[]) => toastSuccess(...a),
     error: (...a: unknown[]) => toastError(...a),
   },
@@ -21,6 +23,7 @@ beforeEach(() => {
   mockUseMutation.mockReset();
   toastSuccess.mockReset();
   toastError.mockReset();
+  toastInfo.mockReset();
 });
 
 describe("useTriggerDeploy", () => {
@@ -231,5 +234,48 @@ describe("useTriggerDeploy", () => {
     expect(id).toBeNull();
     expect(toastError).toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  // Render's Manual Deploy toasts a deploy that waits and stays on the page
+  // (w4/m993).
+  it("toasts a queued deploy with a link to the deploys and resolves null, with onViewDeploys", async () => {
+    const triggerDeploy = vi.fn().mockResolvedValue({
+      data: { triggerDeploy: { id: "dep-q", status: "queued" } },
+    });
+    mockUseMutation.mockReturnValue([triggerDeploy, { loading: false }]);
+    const onViewDeploys = vi.fn();
+
+    const { result } = renderHook(() => useTriggerDeploy());
+    let id: string | null = "x";
+    await act(async () => {
+      id = await result.current.trigger("web", { onViewDeploys });
+    });
+
+    expect(id).toBeNull();
+    expect(toastSuccess).not.toHaveBeenCalled();
+    const [message, options] = toastInfo.mock.calls[0];
+    expect(message).toBe(
+      "Deploy will start after the current deploy completes.",
+    );
+    expect(options.action.label).toBe("View service deploys.");
+    options.action.onClick();
+    expect(onViewDeploys).toHaveBeenCalledOnce();
+  });
+
+  it("resolves the id of a deploy that starts at once, with onViewDeploys", async () => {
+    const triggerDeploy = vi.fn().mockResolvedValue({
+      data: { triggerDeploy: { id: "dep-now", status: "build_in_progress" } },
+    });
+    mockUseMutation.mockReturnValue([triggerDeploy, { loading: false }]);
+
+    const { result } = renderHook(() => useTriggerDeploy());
+    let id: string | null = null;
+    await act(async () => {
+      id = await result.current.trigger("web", { onViewDeploys: vi.fn() });
+    });
+
+    expect(id).toBe("dep-now");
+    expect(toastInfo).not.toHaveBeenCalled();
+    expect(toastSuccess).toHaveBeenCalled();
   });
 });

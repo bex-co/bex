@@ -573,12 +573,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Restart confirmation dialog body (service header and services list). A restart keeps the running release, as on Render; it never picks up newer commits",
   },
-  "services.confirmRestartBodyStatic": {
-    message:
-      "{name} будет опубликован заново из коммита, который отдаётся сейчас. Отправленные позже коммиты не развёртываются.",
-    description:
-      "Restart confirmation body for a static site, which has no instances to replace (w4/m141)",
-  },
   "services.confirmCancel": {
     message: "Отменить",
     description: "Confirmation dialog cancel button",
@@ -3233,7 +3227,8 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.autoDeployDisabledTitle": {
     message: "Auto-Deploy отключён, чтобы предотвратить случайные деплои.",
-    description: "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
+    description:
+      "Service-detail header banner title when a rollback or specific-commit deploy turned auto-deploy off (Render parity)",
   },
   "services.autoDeployDisabledRollback": {
     message: "Этот сервис был откачен к предыдущему деплою.",
@@ -6815,11 +6810,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Manual Deploy dropdown item, repo-backed service: rebuild and redeploy from the branch's HEAD",
   },
-  "services.deployMenuLatestImage": {
-    message: "Развернуть последний образ",
-    description:
-      "Manual Deploy dropdown item, image-backed service (no repo to rebuild from)",
-  },
   "services.deployMenuClearCache": {
     message: "Очистить кеш сборки и развернуть",
     description:
@@ -8008,6 +7998,64 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.sourceBuildSourceIdCopyFailed": {
     message: "Не удалось скопировать ID источника сборки",
     description: "Toast shown when copying a Build Source ID fails",
+  },
+  "services.deployMenuLatestReference": {
+    message: "Развернуть последнюю ссылку",
+    description:
+      'Manual Deploy dropdown item, image-backed service (Render\'s "Deploy latest reference"): re-pull the saved image tag',
+  },
+  "services.deployMenuManageBuilds": {
+    message: "Управление сборками",
+    description:
+      "Manual Deploy dropdown item for a Build-Source-linked service: a link to its Build Source's builds",
+  },
+  "services.deployMenuMinutesUsedUp": {
+    message: "В вашем рабочем пространстве закончились минуты конвейера.",
+    description:
+      "Tooltip on a Manual Deploy item disabled because the workspace's pipeline minutes are spent, for a Build-Source-linked service (Render's text)",
+  },
+  "services.deployCancelTitle": {
+    message: "Отменить текущий деплой?",
+    description:
+      "Title of the dialog Manual Deploy opens under the Override policy while a deploy is in progress",
+  },
+  "services.deployCancelBody": {
+    message:
+      "Уже идёт другой {deploy}. Запуск нового деплоя отменит текущий деплой.",
+    description:
+      "Body of that dialog; {deploy} is a link to the in-progress deploy named by services.deployCancelDeployLink",
+  },
+  "services.deployCancelDeployLink": {
+    message: "деплой",
+    description: "The link text inside services.deployCancelBody",
+  },
+  "services.deployCancelPolicy": {
+    message:
+      "Чтобы вместо этого дождаться завершения текущего деплоя, измените {policy} вашего рабочего пространства.",
+    description:
+      "Second line of that dialog; {policy} is a link to Workspace Settings named by services.deployCancelPolicyLink",
+  },
+  "services.deployCancelPolicyLink": {
+    message: "политику перекрывающихся деплоев",
+    description: "The link text inside services.deployCancelPolicy",
+  },
+  "services.deployCancelNeverMind": {
+    message: "Не нужно",
+    description: "Cancel button of that dialog: triggers nothing",
+  },
+  "services.deployCancelConfirm": {
+    message: "Подтвердить",
+    description:
+      "Confirm button of that dialog: triggers the deploy and cancels the one in progress",
+  },
+  "services.deployQueuedToast": {
+    message: "Деплой начнётся после завершения текущего деплоя.",
+    description:
+      "Info toast when Manual Deploy's deploy waits behind the one in progress (Overlapping Deploy Policy Wait)",
+  },
+  "services.deployQueuedView": {
+    message: "Посмотреть деплои сервиса.",
+    description: "Action on that toast: opens the service's Deploys list",
   },
   "services.deployMenuLatestBuild": {
     message: "Развернуть последнюю сборку",
