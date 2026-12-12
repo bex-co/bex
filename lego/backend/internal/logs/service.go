@@ -1053,6 +1053,20 @@ func NormalizeTypes(types []string) ([]string, error) {
 	return slices.Compact(slices.Sorted(slices.Values(out))), nil
 }
 
+// scopeQueryTypes maps raw `type` filter values for a pre-authorization scope
+// resolution (resolveLogScope's Keep and sandbox checks): Render's alias and
+// "all" mapping applies, while an unrecognized value narrows nothing — the
+// strict judgment runs after the scope authorizes and refuses it there, so an
+// unauthorized caller never reads the argument's 400. On valid input this is
+// exactly NormalizeTypes, so an authorized resolution keeps the same set.
+func scopeQueryTypes(raw []string) []string {
+	types, err := NormalizeTypes(raw)
+	if err != nil {
+		return nil
+	}
+	return types
+}
+
 // localTextSearch reports whether Loki must return raw candidate lines and let
 // Go apply the final text matcher. Loki's regexp simplifier can turn some
 // case-insensitive Unicode literals into byte contains filters that are not a

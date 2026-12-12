@@ -80,18 +80,16 @@ type listLogLabelValuesArgs struct {
 	Label string `json:"label" jsonschema:"the label to list values for: host|instance|level|method|statusCode|type"`
 }
 
-// query resolves the shared filters into a LogQuery (App unset — the caller loops
-// over Resource). Time bounds and the type vocabulary are validated here, so a
-// malformed filter is an error naming it rather than a silently ignored argument.
-func (f logFilters) query() (LogQuery, error) {
-	types, err := NormalizeTypes(f.Type)
-	if err != nil {
-		return LogQuery{}, err
-	}
+// scopeQuery maps the shared filters resolveLogScope's Keep and sandbox
+// checks read, without judging them: types use the alias/"all" mapping with
+// an unrecognized value narrowing nothing (the strict judgment runs after the
+// scope authorizes), and the window stays unset. Keep the filter copies in
+// sync with query. App stays unset — the caller loops over Resource.
+func (f logFilters) scopeQuery() LogQuery {
 	// Direction is vetted by the verb (LogQuery.validate) — one refusal, three
 	// surfaces.
-	q := LogQuery{
-		Types:      types,
+	return LogQuery{
+		Types:      scopeQueryTypes(f.Type),
 		Search:     f.Text,
 		TextMode:   f.TextMode,
 		Level:      f.Level,
@@ -104,6 +102,19 @@ func (f logFilters) query() (LogQuery, error) {
 		Sandbox:    f.Sandbox,
 		Direction:  f.Direction,
 	}
+}
+
+// query resolves the shared filters into a LogQuery (App unset — the caller loops
+// over Resource). Time bounds and the type vocabulary are validated here, so a
+// malformed filter is an error naming it rather than a silently ignored argument.
+// The tools call it after the scope resolves (and authorizes).
+func (f logFilters) query() (LogQuery, error) {
+	q := f.scopeQuery()
+	types, err := NormalizeTypes(f.Type)
+	if err != nil {
+		return LogQuery{}, err
+	}
+	q.Types = types
 	if q.Since, q.End, err = core.ParseTimeWindow(f.StartTime, f.EndTime); err != nil {
 		return LogQuery{}, err
 	}
@@ -161,7 +172,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if in.namesNoResource() {
 			return nil, renderLogList{}, errNoLogResource
 		}
-		q, err := in.query()
+		// The scope resolves (and authorizes) before the filters are judged,
+		// so an unauthorized caller reads the scope's refusal instead of an
+		// argument's 400.
+		q := in.scopeQuery()
+		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
+		resolved, err := s.resolveLogScope(ctx, in.scope(), &q, nil)
+		if err != nil {
+			return nil, renderLogList{}, err
+		}
+		jq, err := in.query()
 		if err != nil {
 			return nil, renderLogList{}, err
 		}
@@ -169,20 +189,17 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// startTime reads the last hour (w5/197) — the same renderWindow
 		// REST's logsQuery/logsValues and GraphQL's resolvers call, so no
 		// adapter lets a caller scan the store unbounded.
-		if err := s.renderWindow(&q); err != nil {
+		if err := s.renderWindow(&jq); err != nil {
 			return nil, renderLogList{}, err
 		}
 		if in.Limit != nil {
 			if *in.Limit < 1 || *in.Limit > maxLogLimit {
 				return nil, renderLogList{}, core.BadRequestSentence(fmt.Sprintf("invalid limit %d: must be between 1 and %d", *in.Limit, maxLogLimit))
 			}
-			q.Limit = *in.Limit
+			jq.Limit = *in.Limit
 		}
-		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
-		resolved, err := s.resolveLogScope(ctx, in.scope(), &q, nil)
-		if err != nil {
-			return nil, renderLogList{}, err
-		}
+		jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
+		q = jq
 		if err := checkSandboxResources(resolved.IDs, q); err != nil {
 			return nil, renderLogList{}, err
 		}
@@ -221,18 +238,23 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if in.namesNoResource() {
 			return nil, nil, errNoLogResource
 		}
-		q, err := in.query()
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := s.renderWindow(&q); err != nil {
-			return nil, nil, err
-		}
+		// The scope resolves (and authorizes) before the filters are judged,
+		// as in list_logs.
+		q := in.scopeQuery()
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
 		resolved, err := s.resolveLogScope(ctx, in.scope(), &q, nil)
 		if err != nil {
 			return nil, nil, err
 		}
+		jq, err := in.query()
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := s.renderWindow(&jq); err != nil {
+			return nil, nil, err
+		}
+		jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
+		q = jq
 		if err := checkSandboxResources(resolved.IDs, q); err != nil {
 			return nil, nil, err
 		}
