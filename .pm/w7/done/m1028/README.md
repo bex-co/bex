@@ -1,6 +1,6 @@
 # w7 · m1028 — An awake web service with no ready instance answers Render's 502 tagged no-deploy on its direct route too
 
-**Worker:** worker7 **Goal:** when the only instance of an awake web service routed straight to its Kubernetes Service is unready, every request gets bex's `502` + `X-Render-Routing: no-deploy` answer (w9/m789's contract), never Traefik's raw `503 no available server`, while the app's own 503s pass through unchanged. **Status:** blocked
+**Worker:** worker7 **Goal:** when the only instance of an awake web service routed straight to its Kubernetes Service is unready, every request gets bex's `502` + `X-Render-Routing: no-deploy` answer (w9/m789's contract), never Traefik's raw `503 no available server`, while the app's own 503s pass through unchanged. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | t001 | [Reproduce Traefik's `503 no available server` on the recovered mock cluster](done/t001.md) — **DONE** | 30m | w7/m1026 t004 |
 | t002 | [Send a direct route with no ready endpoint to the `no-deploy` answer](done/t002.md) — **DONE** | 1h15m | t001 |
 | t003 | [Route guard and mock-cluster tests](done/t003.md) — **DONE** | 45m | t002 |
-| t004 | [Production replay in `bex-canary`](t004.md) | 30m | t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
+| t004 | [Production replay in `bex-canary`](done/t004.md) — **DONE** | 30m | t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t007 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~4h30m**.
 
@@ -53,4 +53,17 @@ A disposable Free Node service served an intentional 503 with the same body as T
 
 The first deploy gave 502 no-deploy. A disposable Starter in the billing-excluded canary workspace showed the untagged default maintenance 503, 200 after disabling it, then 503 suspend-by-user. Both fixtures returned 404 after deletion. The m1027 HTML wake on this pin gave 503 hibernate-pending-wake.
 
-**Follow-up.** `784d6e143f` keeps noDeploy enabled as the Ingress switches between the Service and activator. The updated operator test failed before the change and passed after it. In dev-7 the pinned Traefik preserved a stand-in upstream's 503 with the fallback on, then returned 502 on switching back to the empty Service and passed the app's 503 after recovery. Repeat t004 across the transition after rollout, including HTML wake and both paid controls. Finish t005 and t008 only after no raw 503 escapes.
+**Follow-up.** `784d6e143f` keeps noDeploy enabled as the Ingress switches between the Service and activator. The updated operator test failed before the change and passed after it. In dev-7 the pinned Traefik preserved a stand-in upstream's 503 with the fallback on, then returned 502 on switching back to the empty Service and passed the app's 503 after recovery.
+
+Production pin `0b0f9c8a8d77` carries `784d6e143f` (verified by ancestry on 2026-12-12).
+
+At 16:56 UTC the controller manager and both activator replicas were ready on the pinned digest. Two disposable Node services in `bex-canary` deliberately served 503 with the same body as Traefik. A POST failed each health endpoint for 70 s. Both clients timed out during the first run alongside Kubernetes TLS timeouts. We discarded that partial run and repeated both after recovery.
+
+From 16:58:24 through 16:59:56 UTC the complete 80-request runs gave:
+
+| Route | 502 no-deploy | App 503 | Raw 503 |
+| --- | ---: | ---: | ---: |
+| Starter, direct throughout (25 zero-ready samples) | 48 | 32 | 0 |
+| Free, direct to activator and back (40 activator samples) | 55 | 25 | 0 |
+
+Each 502 had the Bad Gateway body and no Retry-After. The app's own 503 passed unchanged before and after. All 110 middleware observations had noDeploy enabled. First deploy returned 502 no-deploy, default maintenance returned untagged 503, suspension returned 503 suspend-by-user and a hibernated Free service returned the HTML 503 hibernate-pending-wake. REST, GraphQL and MCP agreed on event identities and timestamps for both failure/recovery histories and the sleep/wake pair. The dashboard consumes the same GraphQL events. All three disposable services returned 404 after deletion. The cases agree with [Render](https://render.com/docs/troubleshooting-deploys) and ADR007's routing table.
