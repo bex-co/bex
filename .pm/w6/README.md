@@ -288,6 +288,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-09.
   - implementing the `session` run operation: it has no published frame format, and w22/053 refuses it by name
 
 1. **[262](blocked/262.md)** — sandbox port URLs move to a registrable domain of their own, as Render's `onrender.run` is apart from `onrender.com` (~1h once the domain exists). **BLOCKED** on your purchase.
+2. **[266](blocked/266.md)** — check the log stream details Render does not document against a real TLS syslog provider (token placement, framing, PROCID, type words, owner `GET` with no stream, `logStreamId`). **BLOCKED** on a provider destination and a Render workspace with a stream from you.
 
 ## Approved queue (priority order, 2026-12-10, SSH file transfer and port forwarding)
 
