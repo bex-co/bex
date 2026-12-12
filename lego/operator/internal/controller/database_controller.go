@@ -1996,6 +1996,7 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 		(previousVersion == "" || observed == previousVersion ||
 			clusterState.majorUpgradeFailed() || clusterState.ready >= desiredInstances) {
 		db.Status.CurrentVersion = observed
+		db.Status.CurrentMinorVersion = clusterDataMinor(cluster, observed)
 	}
 
 	// CNPG's offline pg_upgrade deliberately takes every instance down. Surface
@@ -2187,6 +2188,21 @@ func clusterDataMajor(cluster *unstructured.Unstructured) string {
 		return strconv.FormatInt(major, 10)
 	}
 	return ""
+}
+
+// clusterDataMinor reads CNPG's observed PGDATA image, never the desired
+// operand pin. Both upstream and bex tags start with major.minor and may
+// carry a build suffix and digest. A bare major supplies no minor.
+func clusterDataMinor(cluster *unstructured.Unstructured, major string) string {
+	image, _, _ := unstructured.NestedString(cluster.Object, "status", "pgDataImageInfo", "image")
+	ref, _, _ := strings.Cut(image, "@")
+	tag := ref[strings.LastIndexByte(ref, ':')+1:]
+	version, _, _ := strings.Cut(tag, "-")
+	minor, ok := strings.CutPrefix(version, major+".")
+	if !ok || minor == "" || strings.Trim(minor, "0123456789") != "" {
+		return ""
+	}
+	return minor
 }
 
 // restartPending reports whether a manual restart (spec.restartedAt) has not yet

@@ -941,6 +941,11 @@ type DatabaseStatus struct {
 	// +optional
 	CurrentVersion string `json:"currentVersion,omitempty"`
 
+	// CurrentMinorVersion is the numeric minor component of the observed
+	// PGDATA image for CurrentVersion. Empty until the image identifies it.
+	// +optional
+	CurrentMinorVersion string `json:"currentMinorVersion,omitempty"`
+
 	// DiskResizeHistory is a bounded, newest-last audit trail of automatic
 	// storage growth. The operator is the sole writer; credentials and other
 	// sensitive values never enter it.

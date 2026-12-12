@@ -634,6 +634,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              currentMinorVersion:
+                description: |-
+                  CurrentMinorVersion is the numeric minor component of the observed
+                  PGDATA image for CurrentVersion. Empty until the image identifies it.
+                type: string
               currentPrimary:
                 description: |-
                   CurrentPrimary is the CNPG pod name currently serving as primary, surfaced

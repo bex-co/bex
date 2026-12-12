@@ -135,11 +135,12 @@ type Service struct {
 
 // PostgresView is the Render-shaped "postgres" object.
 type PostgresView struct {
-	ID      string `json:"id"` // immutable dpg-... id
-	Name    string `json:"name"`
-	Plan    string `json:"plan"`
-	Version string `json:"version,omitempty"`
-	Status  string `json:"status"` // Render databaseStatus enum
+	ID           string `json:"id"` // immutable dpg-... id
+	Name         string `json:"name"`
+	Plan         string `json:"plan"`
+	Version      string `json:"version,omitempty"`
+	MinorVersion string `json:"minorVersion,omitempty"`
+	Status       string `json:"status"` // Render databaseStatus enum
 	// StatusReason says why an unavailable database is unavailable (bex extra,
 	// w4/m170): a fixed sentence per operator failure, never raw error text.
 	// A free database the expiry suspended says so too (w8/m126). Omitted for
@@ -767,6 +768,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		Name:                      d.Spec.Name,
 		Plan:                      d.Spec.Plan,
 		Version:                   version,
+		MinorVersion:              d.Status.CurrentMinorVersion,
 		Status:                    status,
 		StatusReason:              reason,
 		StatusReasonCode:          reasonCode,
@@ -2131,8 +2133,9 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 		view.HighAvailabilityEnabled = *patch.EnableHighAvailability
 		view.HighAvailabilityRequested = *patch.EnableHighAvailability
 	}
-	if dryRun && patch.Version != nil {
+	if dryRun && patch.Version != nil && view.Version != *patch.Version {
 		view.Version = *patch.Version
+		view.MinorVersion = ""
 	}
 	if dryRun && patch.PasswordEncryption != nil {
 		view.PasswordEncryption = PasswordEncryptionSCRAM

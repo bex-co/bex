@@ -166,6 +166,10 @@ func TestReconcileMajorVersionUpgradeLifecycle(t *testing.T) {
 	if err := unstructured.SetNestedField(cluster.Object, int64(1), "status", "readyInstances"); err != nil {
 		t.Fatal(err)
 	}
+	if err := unstructured.SetNestedField(cluster.Object, "registry:5000/db:17.3-postgres-build@sha256:abcd",
+		"status", "pgDataImageInfo", "image"); err != nil {
+		t.Fatal(err)
+	}
 	if err := unstructured.SetNestedField(cluster.Object, int64(17), "status", "pgDataImageInfo", "majorVersion"); err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +184,9 @@ func TestReconcileMajorVersionUpgradeLifecycle(t *testing.T) {
 	}
 	if db.Status.Phase != appv1alpha1.DBPhaseReady || db.Status.CurrentVersion != "17" || db.Status.BackupServerName != "upgrade-db-pg17" {
 		t.Fatalf("completed status = phase %q current %q backup server %q", db.Status.Phase, db.Status.CurrentVersion, db.Status.BackupServerName)
+	}
+	if db.Status.CurrentMinorVersion != "3" {
+		t.Fatalf("observed 17.3, got minor %q", db.Status.CurrentMinorVersion)
 	}
 	// Ready marks the database as having served, so a later restart reads
 	// config_restart rather than creating (w4/m137).
@@ -693,6 +700,25 @@ func TestReconcileKeepsTheSourcesPreloadUntilPgUpgradeSucceeds(t *testing.T) {
 		_, preload, parameters = clusterPostgresqlSpec(t, cl, req)
 		if !slices.Contains(preload, "pg_duckdb") || parameters["duckdb.threads"] != "1" || parameters[pgUpgradeMixedTransactions] != "" {
 			t.Errorf("pg_upgrade done: preload %v parameters %v, want 18's own settings", preload, parameters)
+		}
+	}
+}
+
+func TestClusterDataMinorRequiresMatchingObservedVersion(t *testing.T) {
+	for image, want := range map[string]string{
+		"registry/db:17.0":                "0",
+		"registry/db:17.12-system-trixie": "12",
+		"registry/db:18.7":                "",
+		"registry/db:17":                  "",
+		"registry/db:17.beta":             "",
+		"registry/db@sha256:123":          "",
+		"":                                "",
+	} {
+		cluster := &unstructured.Unstructured{Object: map[string]any{
+			"status": map[string]any{"pgDataImageInfo": map[string]any{"image": image}},
+		}}
+		if got := clusterDataMinor(cluster, "17"); got != want {
+			t.Errorf("%q: got %q, want %q", image, got, want)
 		}
 	}
 }

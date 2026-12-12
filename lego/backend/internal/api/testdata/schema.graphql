@@ -1430,6 +1430,7 @@ type Database {
   ipAllowList: [String]
   ipAllowListEntries: [IPAllowListEntry]
   lastUpgradeRun: DatabaseUpgradeRun
+  minorVersion: String
   name: String
   nextStorageIncreaseAt: String
   ownerId: String
