@@ -51,6 +51,12 @@ func (s *Service) QueryKeyValueLogs(ctx context.Context, name string, q KeyValue
 	if err != nil {
 		return nil, err
 	}
+	// Raw transport filters resolve AFTER authorization so unauthorized or
+	// nonexistent-ID callers receive 403/404 before input validation runs,
+	// like QueryDatabaseLogs does (datastorelogs.Query.Resolve).
+	if err := q.Resolve(); err != nil {
+		return nil, err
+	}
 	if s.PodLogs == nil {
 		return nil, core.ErrLogsUnavailable
 	}
