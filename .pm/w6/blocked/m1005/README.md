@@ -1,6 +1,6 @@
 # w6 · m1005 — Log streams to Datadog and Loggly go over HTTPS as JSON, as Render's do
 
-**Worker:** worker6 **Goal:** a log stream whose endpoint is a Datadog or Loggly HTTPS intake sends JSON payloads in that provider's schema, as [render.com/docs/log-streams](https://render.com/docs/log-streams) describes. Every other endpoint stays syslog over TLS. **Status:** todo
+**Worker:** worker6 **Goal:** a log stream whose endpoint is a Datadog or Loggly HTTPS intake sends JSON payloads in that provider's schema, as [render.com/docs/log-streams](https://render.com/docs/log-streams) describes. Every other endpoint stays syslog over TLS. **Status:** blocked (t001–t003, t005–t007 done; t004 waits for the production pin)
 
 ## Tasks (in order)
 
@@ -30,9 +30,9 @@
     - Render "streams encrypted logs over HTTPS as JSON payloads" to Datadog and Loggly;
     - endpoints that are not a supported HTTPS provider are treated as syslog;
     - "Datadog's TCP forwarding is deprecated", so Datadog users need the HTTPS endpoint.
-  - **bex:** [m1002](../blocked/m1002/README.md) sends syslog only.
-- **User decision:** see [m1002](../blocked/m1002/README.md#source--goal-linkage).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+  - **bex:** [m1002](../m1002/README.md) sends syslog only.
+- **User decision:** see [m1002](../m1002/README.md#source--goal-linkage).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a team on Datadog, the provider listed first on both of Render's stream pages, receives bex's logs the way Render documents, with no syslog relay of its own.
 - **Why now:** it is the one documented gap m1002 leaves, and it reuses m1002's forwarder whole.
 - **Render parity task included (t005):** the change is customer-facing in the logs a customer receives.
