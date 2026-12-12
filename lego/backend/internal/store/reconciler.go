@@ -697,7 +697,7 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 		log.Printf("controlplane: record instance exits for %s: %v", d.ID, err)
 	}
 	obs := observedServiceStateFor(d.ID, cur, len(open) > 0)
-	obs.SpecReadAt = d.ReadAt
+	obs.SpecReadAt, obs.StatusReadAt = d.ReadAt, d.StatusReadAt
 	obs = r.guardServiceObservation(ctx, obs)
 	if _, err := r.Store.RecordObservedServiceState(ctx, obs); err != nil {
 		log.Printf("controlplane: record observed service state %s: %v", d.ID, err)
@@ -962,6 +962,12 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	// list must be cluster-wide (still filtered to our managed-by label). The
 	// byID index keys on the unique app-id label, so create/update/delete
 	// matching is namespace-agnostic.
+	//
+	// statusReadAt is taken before the List, so every status it returns is at
+	// least that new. Every observation this pass records carries it, and one
+	// whose status is older than what the event checkpoint already holds
+	// records nothing (staleStatus, w3-routine/250).
+	statusReadAt := time.Now().UTC()
 	var existing appv1alpha1.AppList
 	if err := r.Client.List(ctx, &existing, client.MatchingLabels{LabelManagedBy: ManagedByValue}); err != nil {
 		return fmt.Errorf("list App CRs: %w", err)
@@ -998,7 +1004,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	seen := make(map[string]bool, len(desired))
 	workspaceLayers := map[string][]string{}
 	for _, d := range desired {
-		d.ReadAt = specReadAt
+		d.ReadAt, d.StatusReadAt = specReadAt, statusReadAt
 		seen[d.ID] = true
 		if d.CreationPending {
 			r.settleAbandonedDeploys(ctx, d, openByApp[d.ID], byID[d.ID])

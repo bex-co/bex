@@ -1214,6 +1214,14 @@ func (m *memStore) RecordObservedServiceState(_ context.Context, obs ObservedSer
 		delete(m.suspensionChanges, obs.AppID)
 		return nil, nil
 	}
+	checkpoint := func() serviceCheckpoint {
+		previous := m.eventCheckpoints[obs.AppID]
+		return serviceCheckpoint{Phase: previous.ServicePhase, Availability: previous.Availability, Suspended: previous.Suspended,
+			ChangedAt: m.eventChangedAt[obs.AppID], StatusReadAt: previous.StatusReadAt}
+	}
+	if staleStatus(obs, checkpoint()) {
+		return nil, nil
+	}
 	var recorded []ServiceEventFact
 	// apply mirrors PGStore's: one observation against the checkpoint.
 	apply := func(o ObservedServiceState) {
@@ -1241,21 +1249,22 @@ func (m *memStore) RecordObservedServiceState(_ context.Context, obs ObservedSer
 		if changed && !o.AvailabilitySuppressed {
 			m.eventChangedAt[o.AppID] = o.At
 		}
+		// PG: status_read_at = GREATEST(status_read_at, the pass's) with every
+		// change the pass writes.
+		o.StatusReadAt = previous.StatusReadAt
+		if changed && obs.StatusReadAt.After(o.StatusReadAt) {
+			o.StatusReadAt = obs.StatusReadAt
+		}
 		m.eventCheckpoints[o.AppID] = o
 	}
-	checkpoint := func() serviceCheckpoint {
-		previous := m.eventCheckpoints[obs.AppID]
-		return serviceCheckpoint{Phase: previous.ServicePhase, Availability: previous.Availability, Suspended: previous.Suspended, ChangedAt: m.eventChangedAt[obs.AppID]}
-	}
 	changes := m.suspensionChanges[obs.AppID]
-	keep, _ := replaySuspensionChanges(changes, obs, checkpoint, func(o ObservedServiceState) error {
+	through, keep, _ := replaySuspensionChanges(changes, obs, checkpoint, func(o ObservedServiceState) error {
 		apply(o)
 		return nil
 	})
-	m.suspensionChanges[obs.AppID] = nil
-	if keep != 0 {
-		m.suspensionChanges[obs.AppID] = []suspensionChange{changes[slices.IndexFunc(changes, func(c suspensionChange) bool { return c.Seq == keep })]}
-	}
+	m.suspensionChanges[obs.AppID] = slices.DeleteFunc(slices.Clone(changes), func(c suspensionChange) bool {
+		return c.Seq <= through && c.Seq != keep
+	})
 	return recorded, nil
 }
 

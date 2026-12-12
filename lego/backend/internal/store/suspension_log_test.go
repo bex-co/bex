@@ -241,6 +241,98 @@ func exerciseSuspensionLog(t *testing.T, st suspensionStore, newApp func(t *test
 		}
 	})
 
+	// w3-routine/250: two bex-api replicas run passes, and each reads every
+	// App's status before it records any. One Suspend read suspended, resumed,
+	// suspended on production when a pass that saw the service still Running
+	// recorded after one that saw it stopped.
+	t.Run("a pass that read the status before another recorded the stop invents no resume", func(t *testing.T) {
+		b := base()
+		appID := newApp(t, b)
+		logChange(t, appID, true, at(b, 10))
+		// One replica's pass read the status at +12, once the instance had
+		// stopped, and records at +13.
+		stopped := inPhase(appID, appv1alpha1.PhaseHibernated, at(b, 13), true)
+		stopped.StatusReadAt = at(b, 12)
+		want(t, events(b, record(t, stopped)), event{suspended, 12})
+		// The other replica's pass read the spec and the status at +9, before
+		// the Suspend, and records after it.
+		stale := running(appID, at(b, 14), at(b, 9), false)
+		stale.StatusReadAt = at(b, 9)
+		if facts := record(t, stale); len(facts) != 0 {
+			t.Fatalf("a pass that read the status before the stop recorded %v; the service is still suspended", factTypes(facts))
+		}
+		still := inPhase(appID, appv1alpha1.PhaseHibernated, at(b, 20), true)
+		still.StatusReadAt = at(b, 19)
+		if facts := record(t, still); len(facts) != 0 {
+			t.Fatalf("the next pass recorded %v; one Suspend has one service_suspended", factTypes(facts))
+		}
+		// A real Resume is still reported, when its instance is Ready.
+		logChange(t, appID, false, at(b, 40))
+		ready := running(appID, at(b, 53), at(b, 51), false)
+		ready.StatusReadAt, ready.ReadyTransitionAt = at(b, 52), at(b, 50)
+		want(t, events(b, record(t, ready)), event{resumed, 50})
+	})
+
+	t.Run("a pass whose replay left the phase still knows the status it read", func(t *testing.T) {
+		b := base()
+		appID := newApp(t, b)
+		var got []event
+		note := func(facts []ServiceEventFact) { got = append(got, events(b, facts)...) }
+		observe := func(phase appv1alpha1.AppPhase, statusRead, recorded int, suspended bool) ObservedServiceState {
+			obs := inPhase(appID, phase, at(b, recorded), suspended)
+			obs.SpecReadAt, obs.StatusReadAt = at(b, statusRead), at(b, statusRead)
+			return obs
+		}
+		logChange(t, appID, true, at(b, 10))
+		note(record(t, observe(appv1alpha1.PhaseHibernated, 12, 13, true)))
+		// The Resume's wake runs; a Suspend at +35 comes after it finished at
+		// +30, and the instance stops again at +40. No pass saw it up.
+		logChange(t, appID, false, at(b, 20))
+		note(record(t, observe(appv1alpha1.PhaseDeploying, 22, 23, false)))
+		logChange(t, appID, true, at(b, 35))
+		// One replica's pass read the status at +45 and replays both actions,
+		// which leave the checkpoint stopped and suspended, as it found it.
+		note(record(t, observe(appv1alpha1.PhaseHibernated, 45, 46, true)))
+		// The other's read it at +37, after the last change the replay wrote
+		// (+35) but before +45, and saw the instance up.
+		up := observe(appv1alpha1.PhaseRunning, 37, 47, true)
+		up.Availability, up.ReadyTransitionAt = "healthy", at(b, 30)
+		note(record(t, up))
+		note(record(t, observe(appv1alpha1.PhaseHibernated, 50, 51, true)))
+		want(t, got, event{suspended, 12}, event{resumed, 20}, event{suspended, 35})
+	})
+
+	t.Run("an action accepted after the pass read the status waits for a later pass", func(t *testing.T) {
+		b := base()
+		appID := newApp(t, b)
+		logChange(t, appID, true, at(b, 10))
+		// Read the spec and the status at +9, before the Suspend.
+		early := running(appID, at(b, 11), at(b, 9), false)
+		early.StatusReadAt = at(b, 9)
+		if facts := record(t, early); len(facts) != 0 {
+			t.Fatalf("facts = %v, want none", factTypes(facts))
+		}
+		if n := pending(t, appID); n != 1 {
+			t.Fatalf("%d logged changes, want the Suspend still waiting", n)
+		}
+		logChange(t, appID, false, at(b, 15))
+		// Read at +12: the Suspend replays, the Resume waits.
+		between := running(appID, at(b, 13), at(b, 12), true)
+		between.StatusReadAt = at(b, 12)
+		if facts := record(t, between); len(facts) != 0 {
+			t.Fatalf("facts = %v, want none while the service is still up", factTypes(facts))
+		}
+		if n := pending(t, appID); n != 1 {
+			t.Fatalf("%d logged changes, want the Resume still waiting", n)
+		}
+		late := running(appID, at(b, 17), at(b, 16), false)
+		late.StatusReadAt = at(b, 16)
+		want(t, events(b, record(t, late)), event{suspended, 10}, event{resumed, 15})
+		if n := pending(t, appID); n != 0 {
+			t.Errorf("%d logged changes left after the replay", n)
+		}
+	})
+
 	t.Run("passes running at once report each action once", func(t *testing.T) {
 		b := base()
 		appID := newApp(t, b)
@@ -340,10 +432,10 @@ func TestPGSuspensionLogReportsEveryAction(t *testing.T) {
 func TestReplayWithNothingLoggedAppliesThePassAlone(t *testing.T) {
 	obs := running("srv-empty", time.Now().UTC(), time.Now().UTC(), true)
 	var applied []ObservedServiceState
-	keep, err := replaySuspensionChanges(nil, obs,
+	through, keep, err := replaySuspensionChanges(nil, obs,
 		func() serviceCheckpoint { return serviceCheckpoint{Phase: string(appv1alpha1.PhaseRunning)} },
 		func(o ObservedServiceState) error { applied = append(applied, o); return nil })
-	if err != nil || keep != 0 || len(applied) != 1 || applied[0].Suspended != obs.Suspended || !applied[0].At.Equal(obs.At) {
-		t.Fatalf("keep %d, err %v, applied %v; want the pass's own observation once and nothing kept", keep, err, applied)
+	if err != nil || through != 0 || keep != 0 || len(applied) != 1 || applied[0].Suspended != obs.Suspended || !applied[0].At.Equal(obs.At) {
+		t.Fatalf("through %d, keep %d, err %v, applied %v; want the pass's own observation once and nothing replayed or kept", through, keep, err, applied)
 	}
 }

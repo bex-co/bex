@@ -146,6 +146,34 @@ func newTestReconciler(t *testing.T) (*Reconciler, *memStore, client.Client) {
 	return NewReconciler(cl, store), store, cl
 }
 
+// TestReconcilePassObservesWithItsReadTimes: every observation a pass records
+// says when the pass read the spec and the App statuses it comes from, so the
+// event checkpoint can refuse one older than what it holds (w3-routine/250).
+func TestReconcilePassObservesWithItsReadTimes(t *testing.T) {
+	ctx := context.Background()
+	rec, st, _ := newTestReconciler(t)
+	ten, _ := st.CreateTenant(ctx, "acme", "free")
+	row, _ := st.CreateApp(ctx, App{TenantID: ten.ID, Name: "web", Image: "nginx:1.27-alpine", Port: 80, Replicas: 1, Tier: "free"})
+	if err := rec.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("create projection: %v", err)
+	}
+	before := time.Now().UTC()
+	if err := rec.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("observe: %v", err)
+	}
+	after := time.Now().UTC()
+	st.mu.Lock()
+	obs, ok := st.eventCheckpoints[row.ID]
+	st.mu.Unlock()
+	if !ok {
+		t.Fatal("the pass recorded no observation")
+	}
+	if obs.SpecReadAt.Before(before) || obs.StatusReadAt.Before(obs.SpecReadAt) || obs.At.Before(obs.StatusReadAt) || obs.At.After(after) {
+		t.Fatalf("spec read %s, status read %s, observed %s; want the pass's spec read, then its status read, then the observation, within [%s, %s]",
+			obs.SpecReadAt, obs.StatusReadAt, obs.At, before, after)
+	}
+}
+
 func TestObservedImagePullFailureIsImmediateAndGenerationScoped(t *testing.T) {
 	at := metav1.NewTime(time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC))
 	app := &appv1alpha1.App{

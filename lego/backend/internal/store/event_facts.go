@@ -575,6 +575,11 @@ type ObservedServiceState struct {
 	// a logged action or the checkpoint changed after it, this observation's flag
 	// gives way to theirs (replaySuspensionChanges, deferStaleSuspension).
 	SpecReadAt time.Time
+	// StatusReadAt is when the pass that made this observation read the App's
+	// status, which every field below it comes from. Zero means unknown. An
+	// observation whose status is older than what the checkpoint holds records
+	// nothing (staleStatus), and a stop it shows is dated at it (statusSeenAt).
+	StatusReadAt time.Time
 	// Asleep marks a Hibernated service the operator parked for idleness (its
 	// current Ready reason is AutoHibernated), not for a suspension: it stays
 	// down until a request wakes it. A Resume that leaves it asleep is
@@ -630,6 +635,7 @@ type ObservedServiceState struct {
 // snapshot, taken before any wait for the lock, so it can name rows another pass
 // has replayed since: the read that follows may find none.
 const selectServiceCheckpointSQL = `SELECT service_phase, availability, suspended, updated_at,
+	status_read_at,
 	EXISTS (SELECT 1 FROM service_suspension_changes c WHERE c.app_id = $1)
 FROM service_event_checkpoints WHERE app_id = $1 FOR UPDATE`
 
@@ -648,12 +654,14 @@ func healthyTransitionAt(o ObservedServiceState) *time.Time {
 
 // serviceCheckpoint is the part of a service's event checkpoint the edge rules
 // compare an observation to: the phase, availability and suspension reason it
-// last recorded, and when it last changed.
+// last recorded, when it last changed, and when the newest status a pass
+// changed it from was read (zero when unknown).
 type serviceCheckpoint struct {
 	Phase        string
 	Availability string
 	Suspended    bool
 	ChangedAt    time.Time
+	StatusReadAt time.Time
 }
 
 // RecordObservedServiceState atomically advances a service checkpoint and
@@ -686,15 +694,23 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var cp serviceCheckpoint
 		var logged bool
-		err := tx.QueryRow(ctx, selectServiceCheckpointSQL, obs.AppID).Scan(&cp.Phase, &cp.Availability, &cp.Suspended, &cp.ChangedAt, &logged)
+		readCheckpoint := func() error {
+			var statusReadAt *time.Time
+			err := tx.QueryRow(ctx, selectServiceCheckpointSQL, obs.AppID).Scan(&cp.Phase, &cp.Availability, &cp.Suspended, &cp.ChangedAt, &statusReadAt, &logged)
+			if statusReadAt != nil {
+				cp.StatusReadAt = *statusReadAt
+			}
+			return err
+		}
+		err := readCheckpoint()
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The first observation is held like any other from an empty
 			// baseline, so an unhealthy one latches nothing (w4/350).
 			baseline := heldAvailability("", "", obs).Availability
 			tag, insertErr := tx.Exec(ctx,
-				`INSERT INTO service_event_checkpoints (app_id, service_phase, availability, suspended, updated_at, healthy_transition_at)
-				 VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (app_id) DO NOTHING`,
-				obs.AppID, obs.ServicePhase, baseline, obs.Suspended, obs.At, healthyTransitionAt(obs))
+				`INSERT INTO service_event_checkpoints (app_id, service_phase, availability, suspended, updated_at, healthy_transition_at, status_read_at)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (app_id) DO NOTHING`,
+				obs.AppID, obs.ServicePhase, baseline, obs.Suspended, obs.At, healthyTransitionAt(obs), nullTime(obs.StatusReadAt))
 			if insertErr != nil {
 				return insertErr
 			}
@@ -704,10 +720,13 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 				_, err := tx.Exec(ctx, `DELETE FROM service_suspension_changes WHERE app_id = $1`, obs.AppID)
 				return err
 			}
-			err = tx.QueryRow(ctx, selectServiceCheckpointSQL, obs.AppID).Scan(&cp.Phase, &cp.Availability, &cp.Suspended, &cp.ChangedAt, &logged)
+			err = readCheckpoint()
 		}
 		if err != nil {
 			return err
+		}
+		if staleStatus(obs, cp) {
+			return nil
 		}
 
 		insertFact := func(fact ServiceEventFact) error {
@@ -774,6 +793,11 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 			// suspends an already auto-hibernated App changes only this flag (the
 			// phase is Hibernated either way), and losing that write would make the
 			// later wake edge report service_woken for a real user Resume.
+			//
+			// status_read_at takes the pass's status read with every change the
+			// pass writes, a replayed action's included: what it recorded
+			// depended on that status, so no older one may contradict it
+			// (staleStatus, w3-routine/250). GREATEST skips a NULL.
 			if phase == cp.Phase && availability == cp.Availability && suspended == cp.Suspended {
 				return nil
 			}
@@ -781,10 +805,11 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 				`UPDATE service_event_checkpoints
 				 SET service_phase = $2, availability = $3, suspended = $4,
 				     updated_at = CASE WHEN $7 THEN updated_at ELSE $5 END,
-				     healthy_transition_at = COALESCE($6, healthy_transition_at)
+				     healthy_transition_at = COALESCE($6, healthy_transition_at),
+				     status_read_at = GREATEST(status_read_at, $8)
 				 WHERE app_id = $1
 				   AND (service_phase, availability, suspended) IS DISTINCT FROM ($2, $3, $4)`,
-				o.AppID, phase, availability, suspended, o.At, healthyTransitionAt(o), o.AvailabilitySuppressed); err != nil {
+				o.AppID, phase, availability, suspended, o.At, healthyTransitionAt(o), o.AvailabilitySuppressed, nullTime(obs.StatusReadAt)); err != nil {
 				return err
 			}
 			// Mirrors the UPDATE: updated_at moves with a change, except a
@@ -803,17 +828,18 @@ func (s *PGStore) RecordObservedServiceState(ctx context.Context, obs ObservedSe
 		if err != nil {
 			return err
 		}
-		keep, err := replaySuspensionChanges(changes, obs, func() serviceCheckpoint { return cp }, apply)
+		through, keep, err := replaySuspensionChanges(changes, obs, func() serviceCheckpoint { return cp }, apply)
 		if err != nil {
 			return err
 		}
-		// Nothing to delete while only a held Resume is logged (replaySuspensionChanges).
-		if len(changes) == 0 || len(changes) == 1 && changes[0].Seq == keep {
+		// Nothing to delete while nothing replayed, or only a held Resume did
+		// (replaySuspensionChanges).
+		if through == 0 || through == keep && changes[0].Seq == keep {
 			return nil
 		}
 		_, err = tx.Exec(ctx,
 			`DELETE FROM service_suspension_changes WHERE app_id = $1 AND seq <= $2 AND seq <> $3`,
-			obs.AppID, changes[len(changes)-1].Seq, keep)
+			obs.AppID, through, keep)
 		return err
 	})
 	if err != nil {
@@ -1062,6 +1088,33 @@ func deferStaleSuspension(obs ObservedServiceState, previousSuspended bool, prev
 	return obs
 }
 
+// staleStatus reports an observation whose App status was read before the
+// checkpoint last changed, or before the status a pass changed it from was
+// read (w3-routine/250). Every bex-api replica runs passes, and a pass reads
+// every App's status before it records the first one, so it can record after
+// another replica's pass that read a newer status. Taken at its word, a pass
+// that saw a just-suspended service still Running, recording after one that
+// saw it stopped, reported a service_resumed, and the next pass a second
+// service_suspended, within a second of one Suspend.
+//
+// Such an observation records nothing, its flag included, and replays nothing:
+// the checkpoint already holds something newer than it saw. The cost is one
+// pass, never a fact: the next pass reads the status after the change, and the
+// logged actions wait for it. It is decided against the checkpoint as the pass
+// found it, before any logged action replays.
+//
+// Both references are needed. updated_at is a recording pass's own time, later
+// than the status it read, and the time of a replayed action, which a status
+// read before it knows nothing of. status_read_at covers a pass whose replay
+// left the phase where it was: it knew a newer status than updated_at says, and
+// it covers a suppressed pass, which leaves updated_at alone.
+func staleStatus(obs ObservedServiceState, cp serviceCheckpoint) bool {
+	if obs.StatusReadAt.IsZero() {
+		return false
+	}
+	return cp.ChangedAt.After(obs.StatusReadAt) || cp.StatusReadAt.After(obs.StatusReadAt)
+}
+
 // suspensionChange is one accepted Suspend (Suspended) or Resume, as the verbs
 // log it for the event projector to replay (w21/065).
 type suspensionChange struct {
@@ -1126,8 +1179,17 @@ func (c serviceCheckpoint) hibernated() bool { return c.Phase == string(appv1alp
 // after every one of them would have recorded (w21/065), and ends with the
 // pass's own observation. It calls apply for each step, in order, and checkpoint
 // reports the checkpoint as the steps so far left it. Both stores run it, so
-// production and its test mirror cannot drift. It returns the seq of the one
-// change that must stay logged, 0 when none.
+// production and its test mirror cannot drift. It returns the seq of the last
+// change it replayed (0 when none), and of the one among them that must stay
+// logged (0 when none); the changes after through stay logged too.
+//
+// Only the actions accepted before the pass read the App's status replay
+// (w3-routine/250): the rules below read that status as the service's state
+// after every action they replay, and of a later one it knows nothing. A
+// Suspend that came after a wake had finished would otherwise read as one that
+// ended the wake, and the pass that then saw the service up would report a
+// second wake. A later action waits, logged, for a pass that read the status
+// after it, as the Kick after every Suspend and Resume asks for.
 //
 // Each action replays against the checkpoint's own phase, frozen: the log knows
 // the order of the flag, not when the operator moved the phase, and the pass
@@ -1147,9 +1209,14 @@ func (c serviceCheckpoint) hibernated() bool { return c.Phase == string(appv1alp
 // instant the instance went Ready, between them, so the actions after it see a
 // service that is up. The pass's own flag gives way to the log's when a logged
 // action is newer than the pass's read of the spec.
-func replaySuspensionChanges(changes []suspensionChange, obs ObservedServiceState, checkpoint func() serviceCheckpoint, apply func(ObservedServiceState) error) (keep int64, err error) {
-	if len(changes) == 0 { // another pass replayed them while this one waited for the checkpoint's lock
-		return 0, apply(obs)
+func replaySuspensionChanges(changes []suspensionChange, obs ObservedServiceState, checkpoint func() serviceCheckpoint, apply func(ObservedServiceState) error) (through, keep int64, err error) {
+	if !obs.StatusReadAt.IsZero() {
+		changes = changes[:countChangesBy(changes, obs.StatusReadAt)]
+	}
+	// Another pass replayed them while this one waited for the checkpoint's
+	// lock, or every one came after this pass read the status.
+	if len(changes) == 0 {
+		return 0, 0, apply(obs)
 	}
 	var owed *suspensionChange // the held Resume of a stopped service
 	var flag bool              // the suspension flag after the last change replayed
@@ -1160,7 +1227,7 @@ func replaySuspensionChanges(changes []suspensionChange, obs ObservedServiceStat
 			step.At, step.SpecReadAt, step.Suspended = wakeAt, time.Time{}, flag
 			wakeAt, owed = time.Time{}, nil // the edge reports the Resume that woke it
 			if err := apply(step); err != nil {
-				return 0, err
+				return 0, 0, err
 			}
 		}
 		flag = change.Suspended
@@ -1178,22 +1245,33 @@ func replaySuspensionChanges(changes []suspensionChange, obs ObservedServiceStat
 		}
 		for _, step := range steps {
 			if err := apply(step); err != nil {
-				return 0, err
+				return 0, 0, err
 			}
 		}
 	}
-	if last := changes[len(changes)-1]; obs.SpecReadAt.IsZero() || last.At.After(obs.SpecReadAt) {
+	last := changes[len(changes)-1]
+	if obs.SpecReadAt.IsZero() || last.At.After(obs.SpecReadAt) {
 		// The log is the truth now: no later "read before the checkpoint
 		// changed" check (deferStaleSuspension) may put the stale flag back.
 		obs.Suspended, obs.SpecReadAt = last.Suspended, time.Time{}
 	}
 	if err := apply(obs); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if owed != nil && checkpoint().hibernated() {
-		return owed.Seq, nil
+		return last.Seq, owed.Seq, nil
 	}
-	return 0, nil
+	return last.Seq, 0, nil
+}
+
+// countChangesBy counts the logged changes, oldest first, accepted at or
+// before at.
+func countChangesBy(changes []suspensionChange, at time.Time) int {
+	n := 0
+	for n < len(changes) && !changes[n].At.After(at) {
+		n++
+	}
+	return n
 }
 
 // pendingWakeAt is when the wake the pass itself reports completed, zero when it
@@ -1233,6 +1311,15 @@ func quickSuspendPair(suspended, resumed ServiceEventFact, suspensionRecordedAt 
 	return []ServiceEventFact{suspended, resumed}
 }
 
+// statusSeenAt is the latest instant o's status is known to describe: when the
+// pass read it, else the observation's own time.
+func (o ObservedServiceState) statusSeenAt() time.Time {
+	if !o.StatusReadAt.IsZero() && o.StatusReadAt.Before(o.At) {
+		return o.StatusReadAt
+	}
+	return o.At
+}
+
 func observedStateFacts(obs ObservedServiceState, previousPhase, previousAvailability string, previousSuspended bool, previousChangedAt time.Time) []ServiceEventFact {
 	makeFact := func(suffix string, typ ServiceEventFactType) ServiceEventFact {
 		return ServiceEventFact{
@@ -1243,6 +1330,14 @@ func observedStateFacts(obs ObservedServiceState, previousPhase, previousAvailab
 			ReasonCode: obs.ReasonCode,
 			InstanceID: obs.InstanceID,
 		}
+	}
+	// A stop the status shows happened by the time the pass read it, which can
+	// be a pass's length before the pass records it (w3-routine/250): dated
+	// when recorded, it could follow a Resume accepted in between, and the feed
+	// would read the Resume first.
+	stopped := func(fact ServiceEventFact) ServiceEventFact {
+		fact.At = obs.statusSeenAt()
+		return fact
 	}
 	var facts []ServiceEventFact
 	// A Suspend undone before the service ever stopped (w4/527): the flag rose
@@ -1282,9 +1377,9 @@ func observedStateFacts(obs ObservedServiceState, previousPhase, previousAvailab
 				// (w4/562).
 				facts = append(facts, quickSuspendPair(makeFact("suspended", EventFactServiceSuspended), makeFact("resumed", EventFactServiceResumed), previousChangedAt)...)
 			case obs.Suspended || previousSuspended:
-				facts = append(facts, makeFact("suspended", EventFactServiceSuspended))
+				facts = append(facts, stopped(makeFact("suspended", EventFactServiceSuspended)))
 			default:
-				facts = append(facts, makeFact("hibernated", EventFactServiceHibernated))
+				facts = append(facts, stopped(makeFact("hibernated", EventFactServiceHibernated)))
 			}
 		case string(appv1alpha1.PhaseRunning):
 			if previousPhase == string(appv1alpha1.PhaseHibernated) {
@@ -1298,7 +1393,7 @@ func observedStateFacts(obs ObservedServiceState, previousPhase, previousAvailab
 				// The service came back when its instance went Ready, not
 				// when this pass noticed — 3–15 s later live (w4/m230). The
 				// source key keeps obs.At, so a replay stays a no-op.
-				fact.At = availabilityEdgeAt(obs.ReadyTransitionAt, previousChangedAt, obs.At)
+				fact.At = availabilityEdgeAt(obs.ReadyTransitionAt, previousChangedAt, obs.statusSeenAt())
 				facts = append(facts, fact)
 			}
 		}

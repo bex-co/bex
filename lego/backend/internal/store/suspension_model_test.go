@@ -112,6 +112,7 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 			second int
 			log    int // index of the action to log, or -1 for a pass
 			read   int // second a pass read the spec
+			status int // second a pass read the App's status, at or after read
 		}
 		var steps []step
 		for i, a := range actions {
@@ -119,10 +120,15 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 		}
 		for p := 3 + rng.IntN(20); p > 0; p-- {
 			record := 1 + rng.IntN(end-60)
-			steps = append(steps, step{second: record, log: -1, read: max(record-rng.IntN(7), 0)})
+			read := max(record-rng.IntN(7), 0)
+			// Every bex-api replica runs passes, and a pass reads every App's
+			// status before it records the first of them, so a pass can record
+			// after another replica's pass that read a newer status
+			// (w3-routine/250).
+			steps = append(steps, step{second: record, log: -1, read: read, status: read + rng.IntN(record-read+1)})
 		}
 		// The last pass runs once everything has settled.
-		steps = append(steps, step{second: end, log: -1, read: end - 1})
+		steps = append(steps, step{second: end, log: -1, read: end - 1, status: end})
 		// An action is logged before a pass that records at the same second.
 		slices.SortStableFunc(steps, func(a, b step) int {
 			if a.second != b.second {
@@ -144,10 +150,10 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 				}
 				continue
 			}
-			state := operator[s.second]
+			state := operator[s.status]
 			obs := ObservedServiceState{
-				AppID: appID, At: at(s.second), SpecReadAt: at(s.read), ServicePhase: string(state.phase),
-				Suspended: flagAt(s.read), AvailabilityObserved: true,
+				AppID: appID, At: at(s.second), SpecReadAt: at(s.read), StatusReadAt: at(s.status),
+				ServicePhase: string(state.phase), Suspended: flagAt(s.read), AvailabilityObserved: true,
 			}
 			if state.phase == appv1alpha1.PhaseRunning {
 				obs.Availability = "healthy"
@@ -188,7 +194,7 @@ func TestSuspensionReplayReportsEveryActionUnderAnyInterleaving(t *testing.T) {
 				if st.log >= 0 {
 					order = append(order, fmt.Sprintf("log(%d)@%d", st.log, st.second))
 				} else {
-					order = append(order, fmt.Sprintf("pass@%d(read %d,%s)", st.second, st.read, operator[st.second].phase))
+					order = append(order, fmt.Sprintf("pass@%d(read %d,status %d %s)", st.second, st.read, st.status, operator[st.status].phase))
 				}
 			}
 			t.Fatalf("seed %d: actions at %v (park delays %v, wake delays %v) reported %v, want one event per action: %v\nphases: %v\nevents: %v\nsteps: %v",
