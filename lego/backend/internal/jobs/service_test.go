@@ -37,9 +37,9 @@ func (w *recordingFactWriter) InsertServiceEventFact(_ context.Context, f store.
 	return true, nil
 }
 
-// TestRecordJobRunEnded proves job_run_ended (w7/m66) fires only for a finished
-// job (succeeded/failed) and never for a cancel (which keeps its job_canceled
-// audit event) or a still-running/pending one.
+// TestRecordJobRunEnded proves job_run_ended (w7/m66) fires for a job that ended
+// (succeeded, failed or canceled, Render's Job Run Ended status enum) and never
+// for a still-running or pending one.
 func TestRecordJobRunEnded(t *testing.T) {
 	finished := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -49,7 +49,7 @@ func TestRecordJobRunEnded(t *testing.T) {
 	}{
 		{"succeeded", store.JobSucceeded, store.EventStatusSucceeded},
 		{"failed", store.JobFailed, store.EventStatusFailed},
-		{"canceled emits nothing (job_canceled covers it)", store.JobCanceled, ""},
+		{"canceled", store.JobCanceled, store.EventStatusCanceled},
 		{"running emits nothing", store.JobRunning, ""},
 		{"pending emits nothing", store.JobPending, ""},
 	}

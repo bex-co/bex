@@ -640,9 +640,10 @@ func (s *Service) syncJob(ctx context.Context, j store.Job, job *appv1alpha1.App
 }
 
 // recordJobRunEnded appends the observed job_run_ended fact when a one-off job
-// finishes succeeded or failed — the completion beat that, unlike Create/Cancel,
-// is not an authorized API write. A canceled job keeps its job_canceled audit
-// event and records no run-ended fact. Idempotent by source_key, so re-observing
+// ends succeeded, failed or canceled — the completion beat that, unlike
+// Create/Cancel, is not an authorized API write. Render's Job Run Ended status
+// is the job status enum, canceled included (as Cron Job Run Ended's is); a
+// cancel also keeps its job_canceled audit event. Idempotent by source_key, so re-observing
 // a finished job (or a Create-failure that races the same close) never
 // double-records. Best-effort: a store error is logged, never surfaced.
 func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.Job) {
@@ -655,6 +656,8 @@ func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.J
 		status = store.EventStatusSucceeded
 	case store.JobFailed:
 		status = store.EventStatusFailed
+	case store.JobCanceled:
+		status = store.EventStatusCanceled
 	default:
 		return
 	}
