@@ -284,13 +284,15 @@ func (s *Service) Create(ctx context.Context, serviceID, startCommand, planID st
 		return JobView{}, err
 	}
 	job := appJobFor(a, j, plan, generation)
-	if err := s.Client.Create(ctx, job); err != nil && !s.appJobExists(ctx, job) {
-		// The record stays, failed, so the attempt is in the history, and the
-		// caller is told why instead of being handed a job that already failed.
-		// A create that failed ambiguously but landed keeps its job: the sync
-		// records its run.
-		if failed, ferr := s.Store.ObserveJob(ctx, j.ID, store.JobFailed, nil, nil); ferr == nil {
-			s.recordJobRunEnded(ctx, store.ManagedAppID(a.Labels), failed)
+	job.Spec.ConfigSnapshot = true
+	job.Finalizers = []string{appv1alpha1.AppJobFinalizer}
+	if err := s.submitCommand(ctx, a, job); err != nil {
+		// A lost reply to the last write can mean the job is already
+		// starting. Leave its outcome and inputs to the operator and sync.
+		if !errors.Is(err, errSnapshotUnknown) {
+			if failed, ferr := s.Store.ObserveJob(ctx, j.ID, store.JobFailed, nil, nil); ferr == nil {
+				s.recordJobRunEnded(ctx, store.ManagedAppID(a.Labels), failed)
+			}
 		}
 		return JobView{}, fmt.Errorf("start job %s: %w", j.ID, err)
 	}

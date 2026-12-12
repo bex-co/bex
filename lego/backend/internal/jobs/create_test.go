@@ -30,9 +30,9 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	batchv1 "k8s.io/api/batch/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -214,6 +214,9 @@ func newJobsHarness(t *testing.T, authz core.Checker, change func(*appv1alpha1.A
 		WithStatusSubresource(&appv1alpha1.AppJob{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if job, ok := obj.(*appv1alpha1.AppJob); ok {
+					job.UID = types.UID("uid-" + job.Name)
+				}
 				if _, isJob := obj.(*batchv1.Job); isJob {
 					h.batchJobs++
 				}
@@ -310,7 +313,7 @@ func TestCreateRecordsTheJobAndItsAppJob(t *testing.T) {
 		t.Fatalf("AppJob identity = %s/%s %v", job.Namespace, job.Name, job.Labels)
 	}
 	want := appv1alpha1.AppJobSpec{
-		AppName: "web", Kind: appv1alpha1.AppJobKindCommand, Command: "echo hi", Tier: "starter", PlanID: "plan-srv-006",
+		AppName: "web", Kind: appv1alpha1.AppJobKindCommand, Command: "echo hi", Tier: "starter", PlanID: "plan-srv-006", ConfigSnapshot: true,
 		Release: appv1alpha1.AppJobRelease{Generation: 3, Image: "registry.test/web@sha256:3"},
 	}
 	if job.Spec != want {
@@ -438,8 +441,17 @@ func TestCreateIsIdenticalOnGraphQLAndMCP(t *testing.T) {
 	if err := json.Unmarshal(raw, &mcpJob); err != nil || mcpJob.ServiceID != jobsServiceID || mcpJob.PlanID != "plan-srv-008" || mcpJob.Status != store.JobPending {
 		t.Fatalf("MCP job = %+v (%v)", mcpJob, err)
 	}
-	if len(h.appJobs(t)) != 2 {
-		t.Fatalf("AppJobs = %d, want one per surface", len(h.appJobs(t)))
+	jobs := h.appJobs(t)
+	if len(jobs) != 2 {
+		t.Fatalf("AppJobs = %d, want one per surface", len(jobs))
+	}
+	for _, job := range jobs {
+		if !job.Spec.ConfigSnapshot {
+			t.Fatalf("job %q did not require the creation snapshot", job.Name)
+		}
+		if _, err := h.svc.readConfigSecret(t.Context(), &job, job.ConfigSecretName()); err != nil {
+			t.Fatalf("job %q acknowledged before committing its configuration: %v", job.Name, err)
+		}
 	}
 
 	free := newJobsHarness(t, nil, func(a *appv1alpha1.App) { a.Spec.Tier = "free" })
@@ -518,9 +530,10 @@ func TestCancelDeletesTheAppJob(t *testing.T) {
 	if got.StartedAt == nil || !got.StartedAt.Equal(started) {
 		t.Fatalf("a canceled job keeps its start for its bill: %+v", got)
 	}
-	err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: h.namespace, Name: created.ID}, &appv1alpha1.AppJob{})
-	if !apierrors.IsNotFound(err) {
-		t.Fatalf("AppJob after cancel: %v, want deleted", err)
+	var deleting appv1alpha1.AppJob
+	err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: h.namespace, Name: created.ID}, &deleting)
+	if err != nil || deleting.DeletionTimestamp.IsZero() {
+		t.Fatalf("AppJob after cancel: %v, want deletion pending its operator finalizer", err)
 	}
 	if rec := h.do(t, http.MethodPost, "/v1/services/"+jobsServiceID+"/jobs/"+created.ID+"/cancel", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("second cancel = %d, want 409", rec.Code)

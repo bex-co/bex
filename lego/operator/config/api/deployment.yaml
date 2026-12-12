@@ -3,6 +3,10 @@ kind: Deployment
 metadata:
   name: api
   namespace: system
+  annotations:
+    # Roll the AppJob reader before its writer. An older operator would
+    # start a command without waiting for the API's configuration record.
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app.kubernetes.io/name: bex-api
     app.kubernetes.io/component: control-plane-api

@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -56,8 +57,6 @@ import (
 // label, so a redeploy, a suspend or a scale leave it running, as Render's do.
 
 const (
-	// appJobFinalizer deletes the job's Kubernetes Job before its AppJob goes.
-	appJobFinalizer = "app.bex.co/appjob"
 	// appJobRetention is how long a finished AppJob stays. bex-api's job
 	// record is the durable history; it reads the end within seconds.
 	appJobRetention = 24 * time.Hour
@@ -101,13 +100,17 @@ func (r *AppJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if !job.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, r.finalize(ctx, job)
 	}
-	if controllerutil.AddFinalizer(job, appJobFinalizer) {
+	if controllerutil.AddFinalizer(job, appv1alpha1.AppJobFinalizer) {
 		if err := r.Update(ctx, job); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 	switch {
 	case job.Status.Phase.Terminal():
+		// The status write can have succeeded before cleanup failed.
+		if err := r.Apps.deleteAppJobConfig(ctx, job); err != nil {
+			return ctrl.Result{}, err
+		}
 		return r.expire(ctx, job)
 	case job.Status.JobName == "":
 		return r.start(ctx, job)
@@ -129,18 +132,29 @@ func (r *AppJobReconciler) start(ctx context.Context, job *appv1alpha1.AppJob) (
 	}
 	// The same boundary the App's own reconcile keeps (codex-security 2026-08
 	// F11): an App outside its workspace's namespace runs nothing.
-	if !r.Apps.canonicalNamespace(app) || !app.DeletionTimestamp.IsZero() {
+	if !r.Apps.canonicalNamespace(app) || !app.DeletionTimestamp.IsZero() ||
+		(job.Spec.ConfigSnapshot && !job.OwnedByApp(app)) {
 		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonServiceNotFound, "The job's service no longer exists.", nil)
 	}
 	tmpl, image, err := r.Apps.appJobPodTemplate(ctx, app, job)
+	if errors.Is(err, errJobConfigPending) {
+		// A submitter that died before committing the snapshot must never
+		// leave a pending job (or its partial inputs) indefinitely.
+		if r.now().Sub(job.CreationTimestamp.Time) < 2*time.Minute {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonConfigUnavailable, "The job configuration was not saved.", nil)
+	}
 	if errors.Is(err, errAppJobNotRunnable) {
 		return ctrl.Result{}, r.end(ctx, job, appv1alpha1.AppJobFailed, appv1alpha1.AppJobReasonReleaseUnavailable, err.Error(), nil)
 	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.Apps.snapshotAppJobConfig(ctx, job, &tmpl.Spec); err != nil {
-		return ctrl.Result{}, err
+	if !job.Spec.ConfigSnapshot {
+		if err := r.Apps.snapshotAppJobConfig(ctx, job, &tmpl.Spec); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	kj := appJobKubernetesJob(app, job, tmpl)
 	if err := r.Create(ctx, kj); err != nil && !apierrors.IsAlreadyExists(err) {
@@ -246,7 +260,7 @@ func (r *AppJobReconciler) expire(ctx context.Context, job *appv1alpha1.AppJob) 
 // finalize stops the job's run and lets its AppJob go. A job deleted before
 // it finished was canceled: its status says so for the moment it remains.
 func (r *AppJobReconciler) finalize(ctx context.Context, job *appv1alpha1.AppJob) error {
-	if !controllerutil.ContainsFinalizer(job, appJobFinalizer) {
+	if !controllerutil.ContainsFinalizer(job, appv1alpha1.AppJobFinalizer) {
 		return nil
 	}
 	kj := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: job.Namespace, Name: job.Name}}
@@ -259,8 +273,10 @@ func (r *AppJobReconciler) finalize(ctx context.Context, job *appv1alpha1.AppJob
 		if err := r.end(ctx, job, appv1alpha1.AppJobCanceled, appv1alpha1.AppJobReasonCanceled, "The job was canceled.", nil); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
+	} else if err := r.Apps.deleteAppJobConfig(ctx, job); err != nil {
+		return err
 	}
-	controllerutil.RemoveFinalizer(job, appJobFinalizer)
+	controllerutil.RemoveFinalizer(job, appv1alpha1.AppJobFinalizer)
 	return client.IgnoreNotFound(r.Update(ctx, job))
 }
 
@@ -399,23 +415,29 @@ func appJobKubernetesJob(app *appv1alpha1.App, job *appv1alpha1.AppJob, tmpl cor
 //
 //   - the release: the image of the release spec.release names, launched the
 //     way that release launches its own command;
-//   - the configuration: the App's saved environment variables, groups and
-//     secret files ("all of the base service's configured environment
-//     variables"), not the served release's snapshot; snapshotAppJobConfig
-//     then pins them;
+//   - the configuration: the saved variables, groups and secret files
+//     captured by the API, or startup copies for legacy jobs and shells;
 //   - the plan: the job's own tier's resources and serving pool;
 //   - no disk ("A one-off job cannot access its base service's persistent
 //     disk"), no port, probe or Service label, and the send-only label a
 //     pre-deploy step carries, since a job receives no traffic (w6/m640).
 func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.App, job *appv1alpha1.AppJob) (corev1.PodTemplateSpec, string, error) {
+	// Keep the saved service view for the service's own live OIDC decision.
+	// The job's historical inputs must never change the service's binding.
+	live := *app
+	live.Status.ConfigSnapshotGeneration = 0
+	live.Spec.Tier = job.Spec.Tier
+	live.Spec.Disk = nil
+	view := live.DeepCopy()
+	if job.Spec.ConfigSnapshot {
+		if err := r.loadAppJobConfig(ctx, job, view); err != nil {
+			return corev1.PodTemplateSpec{}, "", err
+		}
+	}
 	image, launch, err := r.appJobRelease(ctx, app, job)
 	if err != nil {
 		return corev1.PodTemplateSpec{}, "", err
 	}
-	view := app.DeepCopy()
-	view.Status.ConfigSnapshotGeneration = 0
-	view.Spec.Tier = job.Spec.Tier
-	view.Spec.Disk = nil
 	port := detectedServingPort(view, int(releaseRuntimeSpec(view).EffectivePort()))
 	tmpl := r.cronPodSpec(view, image, port, r.appJobPodLabels(app, job), launch, r.imageProvenance(ctx, app, image).Commit)
 	container := &tmpl.Spec.Containers[0]
@@ -432,7 +454,7 @@ func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.
 	}
 	container.Env = withRenderAPIURL(container.Env, renderAPIURL)
 	tmpl.Spec.ImagePullSecrets = r.withLinkedSourcePullSecret(ctx, view, image, tmpl.Spec.ImagePullSecrets)
-	oidc, err := r.managedOIDC(ctx, app, view)
+	oidc, err := r.managedOIDC(ctx, app, &live)
 	if err != nil {
 		return corev1.PodTemplateSpec{}, "", err
 	}
@@ -532,6 +554,47 @@ func (r *AppReconciler) appJobPodLabels(app *appv1alpha1.App, job *appv1alpha1.A
 	return withRegion(labels, app)
 }
 
+var errJobConfigPending = errors.New("job configuration not yet available")
+
+// loadAppJobConfig never consults a mutable source, even on a retry. The
+// record is written last. Verify every copy before using it, as missing group
+// and file projections would otherwise be optional to the kubelet.
+func (r *AppReconciler) loadAppJobConfig(ctx context.Context, job *appv1alpha1.AppJob, view *appv1alpha1.App) error {
+	cl := r.uncachedSecretClient()
+	get := func(name string) (*corev1.Secret, error) {
+		var secret corev1.Secret
+		err := cl.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: name}, &secret)
+		if apierrors.IsNotFound(err) {
+			return nil, errJobConfigPending
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !metav1.IsControlledBy(&secret, job) || secret.Immutable == nil || !*secret.Immutable || !secret.DeletionTimestamp.IsZero() {
+			return nil, errJobConfigPending
+		}
+		return &secret, nil
+	}
+	record, err := get(job.ConfigSecretName())
+	if err != nil {
+		return err
+	}
+	var config appv1alpha1.AppJobConfig
+	if json.Unmarshal(record.Data[appv1alpha1.AppJobConfigKey], &config) != nil {
+		return errJobConfigPending
+	}
+	for _, name := range config.PinSources(job) {
+		if _, err := get(name); err != nil {
+			return err
+		}
+	}
+	view.Spec.Env, view.Spec.EnvFromSecret = config.Env, config.EnvFromSecret
+	view.Spec.EnvFromSecrets, view.Spec.FilesFromSecrets = config.EnvFromSecrets, config.FilesFromSecrets
+	delete(view.Annotations, appv1alpha1.PendingEnvSecretAnnotation)
+	delete(view.Annotations, appv1alpha1.PendingFilesSecretAnnotation)
+	return nil
+}
+
 // appJobConfigName is the job's copy of a configuration source Secret.
 func appJobConfigName(job, source string) string {
 	name := job + "-" + source
@@ -542,11 +605,8 @@ func appJobConfigName(job, source string) string {
 	return job + "-" + hex.EncodeToString(sum[:8])
 }
 
-// snapshotAppJobConfig copies each configuration Secret the job's pod reads
-// into a Secret the job owns, once, and points the pod at the copies. Render's
-// job takes "a snapshot of the base service" when it is created: "If these
-// values later change in the base service, existing jobs are not affected."
-// A missing source gets an empty copy, as a release snapshot does.
+// snapshotAppJobConfig preserves the startup snapshot of shells and jobs
+// accepted before the API started capturing configuration at creation.
 func (r *AppReconciler) snapshotAppJobConfig(ctx context.Context, job *appv1alpha1.AppJob, spec *corev1.PodSpec) error {
 	rename := map[string]string{}
 	for _, source := range podSecretNames(spec) {
@@ -587,7 +647,8 @@ func (r *AppReconciler) snapshotAppJobConfig(ctx context.Context, job *appv1alph
 // deleteAppJobConfig drops a job's configuration copies once it has ended.
 func (r *AppReconciler) deleteAppJobConfig(ctx context.Context, job *appv1alpha1.AppJob) error {
 	cl := r.uncachedSecretClient()
-	var secrets corev1.SecretList
+	var secrets metav1.PartialObjectMetadataList
+	secrets.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("SecretList"))
 	if err := cl.List(ctx, &secrets, client.InNamespace(job.Namespace), client.MatchingLabels{appv1alpha1.LabelJob: job.Name}); err != nil {
 		return err
 	}
@@ -595,7 +656,8 @@ func (r *AppReconciler) deleteAppJobConfig(ctx context.Context, job *appv1alpha1
 		if !metav1.IsControlledBy(&secrets.Items[i], job) {
 			continue
 		}
-		if err := cl.Delete(ctx, &secrets.Items[i]); err != nil && !apierrors.IsNotFound(err) {
+		secret := &corev1.Secret{ObjectMeta: secrets.Items[i].ObjectMeta}
+		if err := cl.Delete(ctx, secret, client.Preconditions{UID: &secret.UID}); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
 	}

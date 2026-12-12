@@ -65,6 +65,11 @@ spec:
                   the base service launches its own start command. No length cap, like
                   App.spec.startCommand. A shell runs no command: it is empty.
                 type: string
+              configSnapshot:
+                description: |-
+                  ConfigSnapshot requires the immutable configuration Secrets owned by
+                  this job. Shells and commands created by older APIs snapshot at startup.
+                type: boolean
               kind:
                 default: command
                 description: Kind is what the job runs.

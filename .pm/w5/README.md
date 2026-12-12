@@ -17,7 +17,7 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 One-off jobs after w6/m998. The user asked the team to verify each proposal against bex and Render and run the valid ones with `/pmx`. Checked at `697d153f2f` against [Render’s one-off jobs guide](https://render.com/docs/one-off-jobs). The recovery and scheduling mechanisms below are implementation recommendations under ADR008. Render documents the results a caller can expect.
 
-- [ ] **m1022** — [A one-off job keeps the configuration it had at creation](m1022/README.md) (7 tasks) ← one-off jobs, item 1
+- [x] **m1022** — [A one-off job keeps the configuration it had at creation](done/m1022/README.md) (7 tasks) ← one-off jobs, item 1
 - [ ] **m1023** — [A one-off job stays canceled across interrupted writes and concurrent reads](m1023/README.md) (7 tasks) ← one-off jobs, item 2
 - [ ] **m1024** — [Filtered job lists reflect the current run before pagination](m1024/README.md) (6 tasks) ← one-off jobs, item 3
 - [ ] **m1025** — [Commit service and one-off job usage together for each hour](m1025/README.md) (6 tasks) ← one-off jobs, item 4

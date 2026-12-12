@@ -81,16 +81,45 @@ var _ = Describe("One-off jobs (AppJob)", func() {
 		apps := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, Registry: "zot.test:5000"}
 		return fixture{apps: apps, jobs: &AppJobReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Apps: apps}, app: app}
 	}
-	create := func(f fixture, id, command, tier string) *appv1alpha1.AppJob {
+	newCommand := func(f fixture, id, command, tier string) *appv1alpha1.AppJob {
 		GinkgoHelper()
 		job := &appv1alpha1.AppJob{
-			ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: f.app.Namespace},
+			ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: f.app.Namespace, Finalizers: []string{appv1alpha1.AppJobFinalizer},
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: appv1alpha1.SchemeGroupVersion.String(), Kind: "App", Name: f.app.Name, UID: f.app.UID}}},
 			Spec: appv1alpha1.AppJobSpec{
-				AppName: f.app.Name, Kind: appv1alpha1.AppJobKindCommand, Command: command, Tier: tier,
+				AppName: f.app.Name, Kind: appv1alpha1.AppJobKindCommand, Command: command, Tier: tier, ConfigSnapshot: true,
 				Release: appv1alpha1.AppJobRelease{Generation: 1},
 			},
 		}
 		Expect(k8sClient.Create(ctx, job)).To(Succeed())
+		return job
+	}
+	readSecret := func(name string) *corev1.Secret {
+		GinkgoHelper()
+		var secret corev1.Secret
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: name}, &secret)).To(Succeed())
+		return &secret
+	}
+	writeCopy := func(job *appv1alpha1.AppJob, name string, data map[string][]byte) {
+		GinkgoHelper()
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: job.Namespace,
+				Labels:          map[string]string{appv1alpha1.LabelJob: job.Name},
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, appv1alpha1.SchemeGroupVersion.WithKind("AppJob"))}},
+			Immutable: new(true), Data: data,
+		})).To(Succeed())
+	}
+	// Publish the API's immutable copies and finally its configuration record.
+	create := func(f fixture, id, command, tier string) *appv1alpha1.AppJob {
+		GinkgoHelper()
+		job := newCommand(f, id, command, tier)
+		config := f.app.SavedJobConfig()
+		raw, err := json.Marshal(config)
+		Expect(err).NotTo(HaveOccurred())
+		for source, name := range config.PinSources(job) {
+			writeCopy(job, name, readSecret(source).Data)
+		}
+		writeCopy(job, job.ConfigSecretName(), map[string][]byte{appv1alpha1.AppJobConfigKey: raw})
 		return job
 	}
 	reconcileJob := func(f fixture, id string) {
@@ -114,9 +143,7 @@ var _ = Describe("One-off jobs (AppJob)", func() {
 		GinkgoHelper()
 		froms := kj.Spec.Template.Spec.Containers[0].EnvFrom
 		Expect(froms).To(HaveLen(1))
-		copyOf := &corev1.Secret{}
-		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: froms[0].SecretRef.Name}, copyOf)).To(Succeed())
-		return string(copyOf.Data["GREETING"])
+		return string(readSecret(froms[0].SecretRef.Name).Data["GREETING"])
 	}
 
 	It("runs the served release's image on the job's plan, with no disk, no traffic and a 30-day deadline", func() {
@@ -156,34 +183,107 @@ var _ = Describe("One-off jobs (AppJob)", func() {
 		Expect(job.Status.Phase).To(Equal(appv1alpha1.AppJobPending))
 		Expect(job.Status.JobName).To(Equal(kj.Name))
 		Expect(job.Status.Image).To(Equal(servedImage))
-		Expect(job.Finalizers).To(ContainElement(appJobFinalizer))
+		Expect(job.Finalizers).To(ContainElement(appv1alpha1.AppJobFinalizer))
 	})
 
-	It("keeps the configuration it was created with when the service's changes", func() {
+	It("uses creation-time variables, groups and files even when the first reconcile is delayed", func() {
 		f := setUp("appjob-snapshot")
-		create(f, "job-snap000000000000000001", "env", "starter")
-		reconcileJob(f, "job-snap000000000000000001")
-
-		env := &corev1.Secret{}
-		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: "appjob-snapshot-env"}, env)).To(Succeed())
-		env.Data["GREETING"] = []byte("new")
-		Expect(k8sClient.Update(ctx, env)).To(Succeed())
-		app := &appv1alpha1.App{}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(f.app), app)).To(Succeed())
-		app.Spec.Env = []appv1alpha1.EnvVar{{Name: "LITERAL", Value: "two"}}
+		app := f.app
+		app.Spec.Env = append(app.Spec.Env, appv1alpha1.EnvVar{Name: "DB", ValueFrom: &appv1alpha1.EnvVarSource{
+			SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: "live-db", Key: "uri"},
+		}})
+		app.Spec.EnvFromSecrets = []string{"appjob-group-env"}
+		app.Spec.FilesFromSecrets = []string{app.Name + "-files", "appjob-group-files"}
 		Expect(k8sClient.Update(ctx, app)).To(Succeed())
-		reconcileJob(f, "job-snap000000000000000001")
+		for name, value := range map[string]string{
+			"appjob-group-env": "group-old", "appjob-group-files": "group-file-old", app.Name + "-files": "file-old",
+		} {
+			Expect(k8sClient.Create(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: app.Namespace, Name: name},
+				Data:       map[string][]byte{"GREETING": []byte(value)},
+			})).To(Succeed())
+		}
+		before := create(f, "job-snap000000000000000001", "env", "starter")
+		for name, value := range map[string]string{
+			app.Name + "-env": "new", "appjob-group-env": "group-new", "appjob-group-files": "group-file-new", app.Name + "-files": "file-new",
+		} {
+			secret := readSecret(name)
+			secret.Data["GREETING"] = []byte(value)
+			Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		}
+		app.Spec.Env[0].Value = "two"
+		app.Spec.EnvFromSecret = ""
+		app.Annotations = map[string]string{appv1alpha1.PendingEnvSecretAnnotation: app.Name + "-env", appv1alpha1.PendingFilesSecretAnnotation: app.Name + "-files"}
+		app.Spec.FilesFromSecrets = []string{"appjob-group-files"}
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		after := create(f, "job-snap000000000000000002", "env", "starter")
 
-		before := kubeJob("job-snap000000000000000001")
-		Expect(copiedEnv(before)).To(Equal("old"))
-		Expect(before.Spec.Template.Spec.Containers[0].Env).To(ContainElement(corev1.EnvVar{Name: "LITERAL", Value: "one"}))
+		// Both links disappear before either job has reconciled.
+		app.Spec.EnvFromSecrets, app.Spec.FilesFromSecrets = nil, nil
+		app.Annotations = nil
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		check := func(job *appv1alpha1.AppJob, literal, value string) {
+			GinkgoHelper()
+			reconcileJob(f, job.Name)
+			pod := kubeJob(job.Name).Spec.Template.Spec
+			c := pod.Containers[0]
+			Expect(c.Env).To(ContainElement(corev1.EnvVar{Name: "LITERAL", Value: literal}))
+			Expect(c.Env).To(ContainElement(corev1.EnvVar{Name: "DB", ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "live-db"}, Key: "uri"},
+			}}))
+			Expect(c.EnvFrom).To(HaveLen(2))
+			expectCopy := func(name, want string) {
+				GinkgoHelper()
+				copyOf := readSecret(name)
+				Expect(metav1.IsControlledBy(copyOf, job)).To(BeTrue())
+				Expect(string(copyOf.Data["GREETING"])).To(Equal(want))
+			}
+			expectCopy(c.EnvFrom[0].SecretRef.Name, "group-"+value)
+			expectCopy(c.EnvFrom[1].SecretRef.Name, value)
+			Expect(pod.Volumes).To(HaveLen(1))
+			files := pod.Volumes[0].Projected.Sources
+			Expect(files).To(HaveLen(2))
+			expectCopy(files[0].Secret.Name, "group-file-"+value)
+			expectCopy(files[1].Secret.Name, "file-"+value)
+		}
+		check(before, "one", "old")
+		check(after, "two", "new")
 
-		// A job created after the change sees the new values.
-		create(f, "job-snap000000000000000002", "env", "starter")
-		reconcileJob(f, "job-snap000000000000000002")
-		after := kubeJob("job-snap000000000000000002")
-		Expect(copiedEnv(after)).To(Equal("new"))
-		Expect(after.Spec.Template.Spec.Containers[0].Env).To(ContainElement(corev1.EnvVar{Name: "LITERAL", Value: "two"}))
+		// A retry rebuilding the template must select the same job inputs
+		// after even the original service Secret has gone away.
+		Expect(k8sClient.Delete(ctx, readSecret(app.Name+"-env"))).To(Succeed())
+		retry, _, err := f.apps.appJobPodTemplate(ctx, app, before)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(retry.Spec.Containers[0].EnvFrom).To(Equal(kubeJob(before.Name).Spec.Template.Spec.Containers[0].EnvFrom))
+	})
+
+	It("waits for the record, then fails a stranded capture and removes only its own copies", func() {
+		f := setUp("appjob-incomplete")
+		job := newCommand(f, "job-incomplete", "env", "starter")
+		writeCopy(job, job.ConfigSecretName()+"-0", nil)
+		foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: job.Namespace, Name: job.ConfigSecretName(), Labels: map[string]string{appv1alpha1.LabelJob: job.Name},
+		}, Immutable: new(true), Data: map[string][]byte{appv1alpha1.AppJobConfigKey: []byte("{}")}}
+		Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+		reconcileJob(f, job.Name)
+		Expect(appJob(job.Name).Status.Phase.Terminal()).To(BeFalse())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{}))).To(BeTrue())
+		f.jobs.Now = func() time.Time { return job.CreationTimestamp.Add(3 * time.Minute) }
+		reconcileJob(f, job.Name)
+		Expect(appJob(job.Name).Status.Phase).To(Equal(appv1alpha1.AppJobFailed))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.ConfigSecretName() + "-0"}, &corev1.Secret{}))).To(BeTrue())
+		Expect(readSecret(foreign.Name).UID).To(Equal(foreign.UID))
+	})
+
+	It("drops a complete snapshot on cancellation before first reconcile", func() {
+		f := setUp("appjob-early-cancel")
+		job := create(f, "job-early-cancel", "env", "starter")
+		Expect(k8sClient.Delete(ctx, job)).To(Succeed())
+		reconcileJob(f, job.Name)
+		var copies corev1.SecretList
+		Expect(k8sClient.List(ctx, &copies, client.MatchingLabels{appv1alpha1.LabelJob: job.Name})).To(Succeed())
+		Expect(copies.Items).To(BeEmpty())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{}))).To(BeTrue())
 	})
 
 	It("mirrors the run onto the AppJob and drops its configuration copies when it ends", func() {

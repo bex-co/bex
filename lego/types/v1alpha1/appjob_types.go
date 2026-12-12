@@ -28,8 +28,8 @@ import (
 // bex-api never creates a Job or Pod (codex round-9 #2).
 //
 // A job runs its command on the base service's most recent successful
-// release (spec.release) with the configuration the service has when the job
-// starts, copied into Secrets the job owns so a later save changes nothing it
+// release (spec.release) with the configuration saved at job creation,
+// copied into Secrets the job owns so a later save changes nothing it
 // runs with. It runs on its own plan, never mounts the service's disk, takes no
 // traffic, outlives a redeploy or suspend of its service, and stops after 30
 // days.
@@ -73,11 +73,16 @@ func (p AppJobPhase) Terminal() bool {
 // NonZeroExit, OOMKilled, Evicted, DeadlineExceeded.
 const (
 	AppJobReasonServiceNotFound    = "ServiceNotFound"
+	AppJobReasonConfigUnavailable  = "ConfigUnavailable"
 	AppJobReasonReleaseUnavailable = "ReleaseUnavailable"
 	AppJobReasonJobLost            = "JobLost"
 	AppJobReasonImagePullFailed    = "ImagePullFailed"
 	AppJobReasonCanceled           = "Canceled"
 )
+
+// AppJobFinalizer lets the operator stop a run and remove its configuration
+// even if the API receives a cancel before the first reconcile.
+const AppJobFinalizer = "app.bex.co/appjob"
 
 // AppJobDeadlineSeconds is how long a job may run: "If a one-off job hasn't
 // exited after 30 days, Render automatically terminates it"
@@ -147,6 +152,11 @@ type AppJobSpec struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
 	PlanID string `json:"planId,omitempty"`
+
+	// ConfigSnapshot requires the immutable configuration Secrets owned by
+	// this job. Shells and commands created by older APIs snapshot at startup.
+	// +optional
+	ConfigSnapshot bool `json:"configSnapshot,omitempty"`
 
 	// Release is the release the job runs.
 	Release AppJobRelease `json:"release"`

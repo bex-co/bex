@@ -7313,48 +7313,9 @@ const (
 // (secretFileMounts) and the native build (projectNativeBuildFiles) both
 // iterate this one list, so build-time and runtime precedence cannot drift.
 func secretFileSources(app *appv1alpha1.App) []string {
-	var sources []string
-	// project takes the MUTABLE source name and substitutes this release's
-	// immutable copy when one is active (w1/m152), so every caller below keeps
-	// naming sources the way the precedence comment explains. The pending
-	// annotation's de-duplication is fed the same substituted name, so it still
-	// compares like with like.
-	project := func(name string) {
-		sources = append(sources, snapshotOrSource(app, name))
-	}
-	// The service's own files Secret goes LAST, whatever its position in
-	// spec.filesFromSecrets, so a service's own secret file always beats a
-	// linked group's file of the same name — the rule env vars already follow
-	// in envFromSources (docs/ADR013-secrets.md). Ordering matters because the
-	// kubelet projects these sources into one /etc/secrets volume in order and
-	// the LAST source wins a duplicate path; there is no duplicate-path error.
-	//
-	// It has to be positional rather than "append if missing", because
-	// spec.filesFromSecrets places the service's own Secret where it was added,
-	// not by precedence: a service created WITH files has its own Secret first (the
-	// backend's addString at create time) and every later link is placed after
-	// it, while a service that links first and adds a file later is already
-	// last. Before w2/m94 the projection took that list verbatim, so the same
-	// two services resolved the same collision differently — and a service
-	// created with a file had its own credential silently replaced by the
-	// group's on link (w1/095).
-	own := app.Name + "-files"
-	deferred := false
-	for _, name := range app.Spec.FilesFromSecrets {
-		if name == "" {
-			continue
-		}
-		if name == own {
-			deferred = true
-			continue
-		}
-		project(name)
-	}
-	if deferred {
-		project(own)
-	}
-	if name := app.Annotations[appv1alpha1.PendingFilesSecretAnnotation]; name != "" && !slices.Contains(sources, snapshotOrSource(app, name)) {
-		project(name)
+	sources := app.SavedFileSecrets()
+	for i, source := range sources {
+		sources[i] = snapshotOrSource(app, source)
 	}
 	return sources
 }
@@ -7386,15 +7347,10 @@ func secretFileMounts(app *appv1alpha1.App) (*corev1.Volume, *corev1.VolumeMount
 	return vol, mount
 }
 
-// runtimeEnvSecret prefers the active spec reference and falls back to the
-// metadata-only projection staged by a save-only Environment patch. The runtime
-// projection retains an existing release's membership before calling this helper;
-// a new standard deploy consumes the pending source.
+// runtimeEnvSecret includes save-only pending configuration. A retained
+// release has already selected its own sources before this projection.
 func runtimeEnvSecret(app *appv1alpha1.App) string {
-	if app.Spec.EnvFromSecret != "" {
-		return app.Spec.EnvFromSecret
-	}
-	return app.Annotations[appv1alpha1.PendingEnvSecretAnnotation]
+	return app.SavedEnvSecret()
 }
 
 // effectiveReplicas derives the Deployment size: spec.replicas (default 1),
