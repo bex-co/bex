@@ -23,6 +23,16 @@ One-off jobs after w6/m998. The user asked the team to verify each proposal agai
 - [x] **m1025** — [Commit service and one-off job usage together for each hour](done/m1025/README.md) (6 tasks) ← one-off jobs, item 4
 - [x] **219** — [Synchronize newer one-off jobs even with 500 older runs in flight](done/219.md) (~55m) ← one-off jobs, item 5
 
+## Approved queue — 2026-12-11 (brainstorm round 19)
+
+Outbound webhooks, after the round 18 queue. The user asked to file the proposals that held up against bex and Render. All five reproduced in four local runs with PostgreSQL 17. The tested webhook and store code matches `origin/main` at `f299f25fa3`. [Render’s webhook guide](https://render.com/docs/webhooks) and [update API](https://api-docs.render.com/reference/update-webhook) define the public behavior. The send and update races below concern how bex keeps those promises.
+
+- [ ] **220** — [A NUL byte in a webhook response cannot cause a repeat send](220.md) (~45m) ← webhooks, item 1
+- [ ] **m1029** — [Disabling a webhook stops sends still waiting for a worker](m1029/README.md) (6 tasks) ← webhooks, item 2
+- [ ] **m1030** — [Concurrent webhook edits preserve omitted fields](m1030/README.md) (6 tasks) ← webhooks, item 3
+- [ ] **m1031** — [Postgres and Key Value alerts name the affected datastore](m1031/README.md) (7 tasks) ← webhooks, item 4
+- [ ] **221** — [Concurrent webhook creates respect the workspace plan](221.md) (~55m) ← webhooks, item 5
+
 ## Security — 2026-12-10 (CVE-2026-124275)
 
 User request 2026-12-10: research how to fix CVE-2026-124275, code execution in kube-apiserver through a racy client-go jsonpath on CRD printer columns; then fix it and land. Production's apiservers run v1.34.9, which has no fix.
