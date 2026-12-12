@@ -48,6 +48,6 @@ Live check, 2026-12-12 (`/loopx w9`, `/pm unblock w9/m1015`: the gate cleared, p
 | Another Developer (second throwaway, session) reads, execs and lists | get and exec answer 404 `sandbox not found`, list is empty, as before this milestone |
 | Any 36-character UUID in those responses | none |
 
-Not observed live: a row recorded before this milestone by a live key, or by a revoked key (no such sandbox was left in `bex-canary`); `TestActingOwner` and `owners_test.go` cover both. One related leak this run saw and this milestone does not own: the key-creation response and key listings carry the creator as a raw identity id in `createdBy`, which [w34-routine/143](../../../w34-routine/143.md) and [w9/m1017](../../blocked/m1017/README.md) cover.
+Not observed live: a row recorded before this milestone by a live key, or by a revoked key (no such sandbox was left in `bex-canary`); `TestActingOwner` and `owners_test.go` cover both. One related leak this run saw and this milestone does not own: the key-creation response and key listings carry the creator as a raw identity id in `createdBy`, which [w34-routine/143](../../../w34-routine/done/143.md) and [w9/m1017](../../blocked/m1017/README.md) cover.
 
 Cleanup: both sandboxes terminated (read `terminated`), the key revoked (then 401), both throwaway accounts deleted through `DELETE /v1/users` (their Kratos identities answer 404, `bex-canary`'s members list is the QA user alone), the QA session logged out.
