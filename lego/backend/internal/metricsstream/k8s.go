@@ -122,7 +122,7 @@ func postgresDatastore(db *appv1alpha1.Database) Datastore {
 	limit := float64(tiers.Postgres.Resolve(db.Spec.Plan).MaxConnections)
 	disk := float64(tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB)) * metrics.BytesPerGiB
 	name := cmp.Or(db.Spec.Name, db.Name)
-	d := Datastore{ID: db.Name, Name: name, ReplicaIDs: map[string]string{}}
+	d := Datastore{ID: db.Name, Name: name, Cluster: db.Name, ReplicaIDs: map[string]string{}}
 	var pool float64
 	target := metrics.PostgresStream{Namespace: db.Namespace, Cluster: db.Name, ConnectionLimit: limit, DiskBytes: disk}
 	if db.Spec.Pooler {
@@ -138,7 +138,7 @@ func postgresDatastore(db *appv1alpha1.Database) Datastore {
 		if db.Spec.Pooler {
 			replica.Pooler, replica.PoolSize = appv1alpha1.ReadReplicaPoolerName(db.Name, r.Name), pool
 		}
-		d.Replicas = append(d.Replicas, Datastore{ID: id, Name: name + "-" + r.Name, Queries: metrics.StreamPostgresQueries(replica)})
+		d.Replicas = append(d.Replicas, Datastore{ID: id, Name: name + "-" + r.Name, Cluster: cluster, Queries: metrics.StreamPostgresQueries(replica)})
 	}
 	d.Queries = metrics.StreamPostgresQueries(target)
 	return d

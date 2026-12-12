@@ -45,9 +45,8 @@ type PostgresStream struct {
 }
 
 // StreamPostgresQueries are the reads for one Postgres cluster: Render's
-// render.postgres.* series with a source in bex, and its disk series. Series
-// Render has and bex does not (the slow locks') are
-// absent, never sent under a made-up value (ADR129 D13).
+// render.postgres.* series read from Prometheus, and its disk series. The two
+// slow-lock series come from Loki and are added by the exporter (ADR129 D13).
 func StreamPostgresQueries(t PostgresStream) []StreamQuery {
 	cluster := fmt.Sprintf(`namespace=%q,cnpg_io_cluster=%q`, t.Namespace, t.Cluster)
 	// A primary and its HA standby share a cluster; only the primary serves

@@ -46,6 +46,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/logforward"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/metricsstream"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -126,6 +127,8 @@ func main() {
 			Workloads:  metricsstream.K8sWorkloads{Client: kube},
 			Datastores: metricsstream.K8sWorkloads{Client: kube},
 			Query:      metricsstream.PrometheusQuery(&http.Client{Timeout: 30 * time.Second}, cfg.PromURL),
+			// Slow locks are counted from the Postgres log lines in Loki (ADR129 D13).
+			LockWaits: metrics.NewLokiLockWaitsSource(cfg.LokiURL, &http.Client{Timeout: 30 * time.Second}),
 			// Deliveries dial public addresses only, as the log senders do (ADR129 D3).
 			HTTP: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
 				DialContext:         netutil.SafeDialContext(10 * time.Second),

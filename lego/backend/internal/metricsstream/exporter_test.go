@@ -19,6 +19,7 @@ package metricsstream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -542,10 +543,10 @@ func datastoreProm(q string) []Sample {
 func postgresFixture() Datastore {
 	cluster, replica := "dpg-1-r-0123456789", "dpg-1-ro-reports"
 	return Datastore{
-		ID: "dpg-1", Name: "orders", ReplicaIDs: map[string]string{cluster: replica},
+		ID: "dpg-1", Name: "orders", Cluster: "dpg-1", ReplicaIDs: map[string]string{cluster: replica},
 		Queries: metrics.StreamPostgresQueries(metrics.PostgresStream{Namespace: "tea-a", Cluster: "dpg-1",
 			ReplicaClusters: []string{cluster}, ConnectionLimit: 100, DiskBytes: 1 << 30}),
-		Replicas: []Datastore{{ID: replica, Name: "orders-reports",
+		Replicas: []Datastore{{ID: replica, Name: "orders-reports", Cluster: cluster,
 			Queries: metrics.StreamPostgresQueries(metrics.PostgresStream{Namespace: "tea-a", Cluster: cluster, Replica: true, ConnectionLimit: 100, DiskBytes: 1 << 30})}},
 	}
 }
@@ -614,7 +615,7 @@ func TestExporterSendsAPostgresAndItsReplicaUnderTheirOwnIDs(t *testing.T) {
 	}
 	for _, name := range []string{"render.postgres.connection.pool.client.active", "render.postgres.slow.lock.count"} {
 		if len(byName[name]) != 0 {
-			t.Errorf("%s has no source in bex and must not be sent", name)
+			t.Errorf("%s must not be sent without a pooler or a Loki source", name)
 		}
 	}
 }
@@ -675,5 +676,102 @@ func TestK8sDatastoresListsPostgresReplicasAndKeyValuesOfTheWorkspaceOnly(t *tes
 		if !found {
 			t.Errorf("%s does not read pooler %s", resource, pooler)
 		}
+	}
+}
+
+// TestExporterSendsSlowLocksCountedFromLoki pins both slow-lock series: each
+// window's waits add to a running total since the exporter's start, per
+// instance, a Postgres without a wait reads zero, and a failed Loki read adds
+// nothing and loses nothing.
+func TestExporterSendsSlowLocksCountedFromLoki(t *testing.T) {
+	clock := time.Unix(1_800_000_000, 0)
+	var reqs []metrics.LockWaitsRequest
+	fail := false
+	src := func(_ context.Context, req metrics.LockWaitsRequest) ([]metrics.MetricSeries, error) {
+		reqs = append(reqs, req)
+		if fail {
+			return nil, errors.New("loki down")
+		}
+		if req.Database != "dpg-1" {
+			return nil, nil
+		}
+		v := 2.0
+		if req.Metric == metrics.MetricLockDelayedSeconds {
+			v = 3.5
+		}
+		// Two buckets of one window: the exporter adds them up.
+		return []metrics.MetricSeries{{Labels: map[string]string{"instance": "dpg-1-1"},
+			Points: []metrics.MetricPoint{{Value: v / 2}, {Value: v / 2}}}}, nil
+	}
+	rec := &recorder{}
+	e, srv := newExporter(rec, ProviderCustom)
+	defer srv.Close()
+	e.Datastores = fakeDatastores([]Datastore{postgresFixture()})
+	e.Query = func(_ context.Context, q string) ([]Sample, error) { return datastoreProm(q), nil }
+	e.LockWaits = src
+	e.Now = func() time.Time { return clock }
+	e.startedAt = clock
+	tick := func() map[string][]decoded {
+		rec.bodies = nil
+		e.Tick(context.Background())
+		if len(rec.bodies) != 1 {
+			t.Fatalf("want one delivery, got %d", len(rec.bodies))
+		}
+		byName := map[string][]decoded{}
+		for _, d := range decodeOTLP(t, rec.bodies[0]) {
+			byName[d.metric] = append(byName[d.metric], d)
+		}
+		return byName
+	}
+	value := func(byName map[string][]decoded, name, instance string) (float64, bool) {
+		for _, d := range byName[name] {
+			if d.resource["service.instance.id"] == instance {
+				return d.points[0].value, d.cumul
+			}
+		}
+		return -1, false
+	}
+
+	clock = clock.Add(2 * time.Minute)
+	got := tick()
+	if n, cum := value(got, "render.postgres.slow.lock.count", "dpg-1-1"); n != 2 || !cum {
+		t.Errorf("slow.lock.count = %v cumulative %v, want 2", n, cum)
+	}
+	if s, _ := value(got, "render.postgres.slow.lock.time", "dpg-1-1"); s != 3.5 {
+		t.Errorf("slow.lock.time = %v, want 3.5", s)
+	}
+	if got["render.postgres.slow.lock.count"][0].unit != "{lock}" || got["render.postgres.slow.lock.time"][0].unit != "s" {
+		t.Errorf("units = %q, %q", got["render.postgres.slow.lock.count"][0].unit, got["render.postgres.slow.lock.time"][0].unit)
+	}
+	// The replica's cluster has no waits: zero, under the replica's own id.
+	if n, _ := value(got, "render.postgres.slow.lock.count", "dpg-1-r-0123456789-1"); n != 0 {
+		t.Errorf("replica slow.lock.count = %v, want 0", n)
+	}
+	// The service's own disk and limit series carry no slow locks.
+	if n, _ := value(got, "render.postgres.slow.lock.count", "dpg-1"); n != -1 {
+		t.Errorf("slow.lock.count sent for the service itself: %v", n)
+	}
+	first := reqs[0]
+	if first.Namespace != "tea-a" || first.Database != "dpg-1" || !first.Start.After(e.startedAt) || first.End != clock.Add(-lockWaitLag) {
+		t.Errorf("first window = %+v", first)
+	}
+
+	// A failed read sends no slow-lock series and does not advance the window.
+	fail, clock = true, clock.Add(time.Minute)
+	if _, ok := value(tick(), "render.postgres.slow.lock.count", "dpg-1-1"); ok {
+		t.Error("slow locks sent while Loki was down")
+	}
+	// The next read covers the failed window as well, and adds to the total.
+	fail, clock = false, clock.Add(time.Minute)
+	reqs = nil
+	got = tick()
+	if n, _ := value(got, "render.postgres.slow.lock.count", "dpg-1-1"); n != 4 {
+		t.Errorf("slow.lock.count = %v, want 4 after a second window", n)
+	}
+	if s, _ := value(got, "render.postgres.slow.lock.time", "dpg-1-1"); s != 7 {
+		t.Errorf("slow.lock.time = %v, want 7", s)
+	}
+	if want := first.End.Add(time.Nanosecond); !reqs[0].Start.Equal(want) {
+		t.Errorf("second window starts %v, want %v (just after the first)", reqs[0].Start, want)
 	}
 }

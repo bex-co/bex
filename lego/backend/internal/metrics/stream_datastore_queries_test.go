@@ -40,8 +40,8 @@ var renderPostgresSeries = []string{
 	"transactions.committed", "transactions.rolled.back", "archiver.failures",
 }
 
-// streamUnsourced are the series bex has no source for yet (ADR129 D13).
-// They are filed, never sent under a made-up value.
+// streamUnsourced are the series StreamPostgresQueries does not read: the
+// exporter adds them from Loki (metricsstream/lockwaits.go, ADR129 D13).
 var streamUnsourced = []string{
 	"slow.lock.count", "slow.lock.time",
 }

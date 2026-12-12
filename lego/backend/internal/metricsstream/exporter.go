@@ -79,6 +79,9 @@ type Datastore struct {
 	ReplicaIDs map[string]string
 	// Replicas are the Postgres's read replicas, each its own resource.
 	Replicas []Datastore
+	// Cluster is the Postgres's CNPG cluster, whose slow locks the exporter
+	// counts from its log lines (lockwaits.go); empty for a Key Value.
+	Cluster string
 }
 
 // Datastores lists a workspace's streamable Postgres and Key Value instances.
@@ -105,6 +108,9 @@ type Exporter struct {
 	// streams services only.
 	Datastores Datastores
 	Query      Query
+	// LockWaits counts a Postgres's slow lock waits from its log lines in Loki;
+	// nil streams no slow-lock series.
+	LockWaits metrics.LockWaitsSource
 	// HTTP is the client every delivery goes through: its dialer refuses
 	// non-public addresses (netutil.SafeDialContext).
 	HTTP    *http.Client
@@ -116,6 +122,7 @@ type Exporter struct {
 
 	startedAt time.Time
 	mu        sync.Mutex
+	locks     lockTotals
 	tokens    map[string]string // last good token by workspace, kept through an OpenBao outage
 }
 
@@ -327,7 +334,7 @@ func (e *Exporter) Collect(ctx context.Context, workspaceID string) ([]Resource,
 				log.Printf("metrics-exporter: workspace %s datastore %s: %v", workspaceID, target.ID, err)
 				continue
 			}
-			out = append(out, resources...)
+			out = append(out, e.withSlowLocks(ctx, workspaceID, target, resources)...)
 		}
 	}
 	return out, nil
