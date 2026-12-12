@@ -1,6 +1,6 @@
 # w8-routine · m161 — A Node build reuses its dependencies between builds, and `NODE_MODULES_CACHE` switches it
 
-**Worker:** worker8 **Goal:** a second build of a native Node service whose lockfile did not change reuses the dependencies the previous build installed, as on Render; `NODE_MODULES_CACHE` reads `true` by default and `false` builds without the cache; "Clear build cache & deploy" clears it too. **Status:** todo
+**Worker:** worker8 **Goal:** a second build of a native Node service whose lockfile did not change reuses the dependencies the previous build installed, as on Render; `NODE_MODULES_CACHE` reads `true` by default and `false` builds without the cache; "Clear build cache & deploy" clears it too. **Status:** blocked on t001
 
 ## Tasks (in order)
 
@@ -36,7 +36,7 @@
 
 ## Gate
 
-The build plane must be exercised on a cluster before anything here ships: the save and restore phases run in the build Job, need the registry, and a mistake there fails every Node build. The local CAPD mock cluster is down until this host's inotify limits are raised (`sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`).
+The build plane must be exercised on a cluster before anything here ships: the save and restore phases run in the build Job, need the registry, and a mistake there fails every Node build. See the dev-8 check below for the current limits and recovery command.
 
 ## From the note (w8-routine/275)
 
@@ -71,3 +71,11 @@ w8-routine/256 (the other per-runtime defaults). No `.pm` item covers a dependen
 ## 2026-12-11 — w7/m1026 verification
 
 Both Docker VM inotify limits read 1048576. All three local CAPD nodes and Machines are Ready and dev-7 passed its verification inventory. Resume the outstanding work on the local cluster in this workstream’s own environment.
+
+## 2026-12-11 — dev-8 baseline outstanding
+
+The Docker Desktop check for dev-7 ran on a different host. On the Linux host for dev-8 the inotify limits are 128 instances and 65,536 watches. `scripts/mock-cluster.sh` requires at least 512 instances for eight containers and stops before provisioning. Neither CAPD worker has joined and the dev-8 endpoints are down. The host administrator can run `sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576` or provide a working isolated dev-8 cluster, then run `/unblock w8-routine` after verifying the workers and dev-8.
+
+The build cache changed since the proposal. [w9/m494](../../../w9/done/m494/README.md) now carries dependency directories in the per-service S3 archive. Check `nativeSourceDependencyDirs` and `depsCache` in `lego/operator/internal/build/depscache.go` before adding a separate registry artifact. The recipe and runtime default tests still exclude Node dependencies and `NODE_MODULES_CACHE`. The focused build tests passed.
+
+Local control with Node 22.22.0 and npm 10.9.4, a packed file dependency and a fresh npm store for each install. With a source-only edit and the same lockfile, `npm install` kept a marker in `node_modules/fixture-dep` and `npm ci` removed it. This does not measure cross-pod reuse. For t001 time both commands on dev-8 and check whether the installed directory or the package store survives before deciding what to carry.
