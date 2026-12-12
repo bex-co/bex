@@ -55,11 +55,15 @@ bex logout
 
 `bex agent chat ags-…` attaches to a session live. A message typed while a turn runs is queued on the server (`queued — sends when this turn ends`, several can wait, and a later `chat` lists them), `/stop` ends only the running turn and leaves the session open, `/cancel` cancels after a confirmation, and Ctrl-C or `/quit` leave the session and its queue running; see [`bex agent chat`](../../docs/bex-cli.md#live-sessions-bex-agent-chat). `bex agent send` against a running session queues the message the same way, and with `--wait` or `--follow` waits for that message's own turn (exit 1 if the server dropped it); `bex agent stop ags-…` ends only the running turn from a script (exit 7 when none runs, 8 while it is still starting).
 
-For CI and other non-interactive use, set `BEX_API_KEY` to a bex API key, as `RENDER_API_KEY` is for Render's CLI. Create the key in the dashboard (**Settings → API Keys**) or with `POST /v1/api-keys`. There is no login and no token exchange:
+For CI, create a bex API key in the dashboard (**Settings → API Keys**) or with `POST /v1/api-keys`. To list resources on a fresh runner, also set `BEX_WORKSPACE` to the workspace ID or name. This example reads the key from a CI secret named `CI_API_KEY` and the ID from `WORKSPACE_ID`.
 
 ```bash
-BEX_API_KEY=<key> bex services -o json
+BEX_API_KEY="$CI_API_KEY" BEX_WORKSPACE="$WORKSPACE_ID" bex services -o json
 ```
+
+Give the key read access to services, Postgres, Key Value and projects. To save the workspace for the whole job, set `BEX_API_KEY` and run `bex workspace set "$WORKSPACE_ID"` once.
+
+Like `services`, the commands `postgres list`, `keyvalues list`, `projects`, `sandboxes list` and even `logs -r <id>` require a selected workspace. With a resource ID, `deploys create`, `deploys list`, `restart` and `services instances` work without one.
 
 ```yaml
 # GitHub Actions

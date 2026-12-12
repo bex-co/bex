@@ -92,11 +92,15 @@ The imported CLI's own notice, which names Render, never prints: the launcher re
 
 ## CI and automation
 
-Non-interactive use is one variable, as `RENDER_API_KEY` is for Render's CLI. Set `BEX_API_KEY` to a bex API key; there is no login and no token exchange:
+`BEX_API_KEY` authenticates a CI job without a login or token exchange. To list resources on a fresh runner, also set `BEX_WORKSPACE` to the workspace ID or name. This example reads the key from a CI secret named `CI_API_KEY` and the ID from `WORKSPACE_ID`.
 
 ```bash
-BEX_API_KEY=<key> bex services -o json
+BEX_API_KEY="$CI_API_KEY" BEX_WORKSPACE="$WORKSPACE_ID" bex services -o json
 ```
+
+Give the key read access to services, Postgres, Key Value and projects. To save the workspace for the whole job, set `BEX_API_KEY` and run `bex workspace set "$WORKSPACE_ID"` once.
+
+Like `services`, the commands `postgres list`, `keyvalues list`, `projects`, `sandboxes list` and even `logs -r <id>` require a selected workspace. With a resource ID, `deploys create`, `deploys list`, `restart` and `services instances` work without one.
 
 `BEX_API_KEY` works since `bex` v0.8.0: the launcher gained it in `8227312bc`, after v0.7.0 (`bex --version` names yours). v0.7.0 and older ignore it and answer ``Error: run `bex login` to authenticate``. Give them the key as `BEX_ACCESS_TOKEN=<key>` (or `RENDER_API_KEY=<key>`) instead, which they send as the bearer; in the workflow below, that is `BEX_ACCESS_TOKEN: ${{ secrets.BEX_API_KEY }}`.
 
