@@ -1,0 +1,48 @@
+# w7 · m1028 — An awake web service with no ready instance answers Render's 502 tagged no-deploy on its direct route too
+
+**Worker:** worker7 **Goal:** when the only instance of an awake web service routed straight to its Kubernetes Service is unready, every request gets bex's `502` + `X-Render-Routing: no-deploy` answer (w9/m789's contract), never Traefik's raw `503 no available server`, while the app's own 503s pass through unchanged. **Status:** blocked
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [Reproduce Traefik's `503 no available server` on the recovered mock cluster](done/t001.md) — **DONE** | 30m | w7/m1026 t004 |
+| t002 | [Send a direct route with no ready endpoint to the `no-deploy` answer](done/t002.md) — **DONE** | 1h15m | t001 |
+| t003 | [Route guard and mock-cluster tests](done/t003.md) — **DONE** | 45m | t002 |
+| t004 | [Production replay in `bex-canary`](t004.md) | 30m | t003 |
+| t005 | [Render parity](t005.md) | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
+| t008 | [Closeout](t008.md) | 10m | t007 |
+
+Total: **8 tasks, ~4h30m**.
+
+## Definition of done
+
+1. On production, while the only instance of an awake web service (its Ingress pointing straight at its Kubernetes Service) fails its health check, every request answers `502` tagged `X-Render-Routing: no-deploy`, with no `no available server` text and no `Retry-After`.
+2. An app that answers 503 itself still reaches the client as its own 503.
+3. Unchanged: suspended, maintenance and spin-up answers keep `503`; activator-routed cases stay `502` + `no-deploy` (w9/m789).
+4. An operator test pins the rendered route, and a mock-cluster check pins both the no-endpoint answer and the app's own 503.
+
+## Source + Goal linkage
+
+- **Source:** [w8-routine/282](../../../w8-routine/done/282.md) (`/qa-find-bugs-cli` sweep 7794, 2026-11-12; narrowed 2026-12-05 to this Traefik half after [w9/m789](../../../w9/done/m789/README.md) shipped the activator half), promoted here 2026-12-11 by `/pm-brainstorm` "one aspect of render parity for w7". It was blocked on a cluster with the Traefik edge, which w7/m1026 restores. Rechecked on `main` at `f299f25fa3`: no change to the direct route's no-endpoint answer since.
+- **Render** (read 2026-12-11): [Troubleshooting your deploy](https://render.com/docs/troubleshooting-deploys) lists "Your service's only instance is failing repeated health checks" under `502 Bad Gateway`; Render's edge tags it `x-render-routing: no-deploy` ([no-deploy-response.md](../../../../docs/render-artifacts/no-deploy-response.md)).
+- **Goal linkage:** ADR008 § Render parity first: the answer a client sees when a service cannot serve.
+- **Expected outcome:** an unhealthy awake service reads as the app's failure, in Render's words, on every route.
+- **Why now:** its only gate was a cluster with the Traefik edge (w7/m1026). It also finishes w9/m789.
+- **Risk:** a status-code error-page middleware alone would rewrite an app's own 503s; t002 must tell Traefik's no-endpoint answer from the app's.
+- **Render parity included:** a tenant-facing edge answer.
+
+
+## Findings, 2026-12-12
+
+Before the change the shared mock Traefik routed an awake dev-7 Ingress directly to its Service on 8080. The instance returned 200 on /health and deliberately answered 503 with `no available server` on /. Failing the probe withdrew the only ready endpoint. The same route returned HTTP 503, `Content-Type: text/plain; charset=utf-8`, `X-Content-Type-Options: nosniff`, no routing tag and the same body. Status and body cannot distinguish these cases.
+
+The [pinned load balancer](https://github.com/traefik/traefik/blob/v3.7.17/pkg/server/service/loadbalancer/wrr/wrr.go#L161-L168) writes the empty-pool response before contacting a server. On a direct route the existing last middleware uses Go's first upstream response byte to distinguish a proxied 503. Only a local 503 becomes the activator's no-deploy answer. This adds no retry or response buffering. The operator disables the rule on activator, cache and maintenance routes. REST, GraphQL, MCP and dashboard events and status readers are unchanged.
+
+- `TestOriginServerMiddlewareIsWebServiceOnly` failed before the route flag, passed with it, and verifies removal on the activator route.
+- `bash scripts/mock-edge-no-deploy.sh 7` ran the pinned Traefik with the local plugin and an isolated Ingress class in dev-7. With the old plugin it failed on the raw 503. With the fix it passed the app's identical 503, five consecutive tagged 502s with no Retry-After, and the app's 503 again after recovery. The test uses the class annotation so the probe can disable cluster-wide discovery.
+- `TestNoDeployOnlyWithoutAnUpstreamResponse` covers a real proxied 503 with Retry-After, an indirect 503, POST and HEAD. The plugin passed compiled race tests and Yaegi. The pinned Docker integration covered streams, compression and upgrade. Existing activator tests cover suspension, maintenance and wake. The simplify pass reused the existing writer and avoided body matching.
+
+**Release check.** After the pin includes `070d31752d`, confirm the new Traefik plugin ConfigMap has rolled out as well as the operator. Complete the production replay in t004, record the parity result in t005 and close t008.
