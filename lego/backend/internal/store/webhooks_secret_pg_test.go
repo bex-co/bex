@@ -50,7 +50,7 @@ func TestPGWebhookReadsReturnTheSecret(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].Secret != secret {
 		t.Fatalf("list = %+v (err %v), want the secret", list, err)
 	}
-	updated, err := st.UpdateWebhookEndpoint(ctx, tenant.ID, created.ID, "hook-2", "https://example.com/hook", []string{}, false)
+	updated, err := st.UpdateWebhookEndpoint(ctx, tenant.ID, created.ID, WebhookEndpointPatch{Name: new("hook-2"), Enabled: new(false)})
 	if err != nil || updated.Secret != secret {
 		t.Fatalf("update = %q (err %v), want %q", updated.Secret, err, secret)
 	}

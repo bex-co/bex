@@ -36,6 +36,8 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
@@ -402,14 +404,17 @@ func (s *conformWebhookStore) WebhookEndpointWorkspace(_ context.Context, id str
 	return ep.TenantID, nil
 }
 
-func (s *conformWebhookStore) UpdateWebhookEndpoint(_ context.Context, tenantID, id, name, url string, eventTypes []string, enabled bool) (store.WebhookEndpoint, error) {
+func (s *conformWebhookStore) UpdateWebhookEndpoint(_ context.Context, tenantID, id string, patch store.WebhookEndpointPatch) (store.WebhookEndpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ep, ok := s.endpoints[id]
-	if !ok || ep.TenantID != tenantID {
+	if !ok || ep.TenantID != tenantID || (patch.URL != nil && !patch.CanRepoint && *patch.URL != ep.URL) {
 		return store.WebhookEndpoint{}, store.ErrNotFound
 	}
-	ep.Name, ep.URL, ep.EventTypes, ep.Enabled = name, url, slices.Clone(eventTypes), enabled
+	ep.Name = ptr.Deref(patch.Name, ep.Name)
+	ep.URL = ptr.Deref(patch.URL, ep.URL)
+	ep.EventTypes = slices.Clone(ptr.Deref(patch.EventTypes, ep.EventTypes))
+	ep.Enabled = ptr.Deref(patch.Enabled, ep.Enabled)
 	ep.UpdatedAt = conformEpoch.Add(time.Minute)
 	s.endpoints[id] = ep
 	return ep, nil

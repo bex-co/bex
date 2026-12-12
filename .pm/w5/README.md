@@ -29,7 +29,7 @@ Outbound webhooks, after the round 18 queue. The user asked to file the proposal
 
 - [ ] **220** — [A NUL byte in a webhook response cannot cause a repeat send](220.md) (~45m) ← webhooks, item 1
 - [x] **m1029** — [Disabling a webhook stops sends still waiting for a worker](done/m1029/README.md) (6 tasks) ← webhooks, item 2
-- [ ] **m1030** — [Concurrent webhook edits preserve omitted fields](m1030/README.md) (6 tasks) ← webhooks, item 3
+- [x] **m1030** — [Concurrent webhook edits preserve omitted fields](done/m1030/README.md) (6 tasks) ← webhooks, item 3
 - [ ] **m1031** — [Postgres and Key Value alerts name the affected datastore](m1031/README.md) (7 tasks) ← webhooks, item 4
 - [ ] **221** — [Concurrent webhook creates respect the workspace plan](221.md) (~55m) ← webhooks, item 5
 

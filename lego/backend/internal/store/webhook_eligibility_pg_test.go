@@ -111,17 +111,17 @@ func TestPGWebhookEligibilityFollowsEveryWriter(t *testing.T) {
 		t.Fatalf("after re-enable = %+v, want a new open interval after the closed one", second)
 	}
 
-	// An unrelated full update changes nothing; toggling through it does.
-	if _, err := st.UpdateWebhookEndpoint(ctx, ten.ID, on.ID, "renamed", "https://c.example/hook", types, true); err != nil {
+	// A rename keeps the interval intact. An explicit toggle changes it.
+	if _, err := st.UpdateWebhookEndpoint(ctx, ten.ID, on.ID, WebhookEndpointPatch{Name: new("renamed")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := webhookIntervals(t, st.Pool, on.ID); len(got) != 2 || got[1].DisabledAt != nil {
 		t.Fatalf("after no-op update = %+v", got)
 	}
-	if _, err := st.UpdateWebhookEndpoint(ctx, ten.ID, on.ID, "renamed", "https://c.example/hook", types, false); err != nil {
+	if _, err := st.UpdateWebhookEndpoint(ctx, ten.ID, on.ID, WebhookEndpointPatch{Enabled: new(false)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateWebhookEndpoint(ctx, ten.ID, on.ID, "renamed", "https://c.example/hook", types, true); err != nil {
+	if _, err := st.UpdateWebhookEndpoint(ctx, ten.ID, on.ID, WebhookEndpointPatch{Enabled: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := webhookIntervals(t, st.Pool, on.ID); len(got) != 3 || got[1].DisabledAt == nil || got[2].DisabledAt != nil {

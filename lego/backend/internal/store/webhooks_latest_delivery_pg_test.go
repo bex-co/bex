@@ -125,7 +125,10 @@ func TestWebhookEndpointLatestDeliveryIsTheSameOnEveryRead(t *testing.T) {
 		t.Errorf("the toggle must still do its own job: %+v", toggled)
 	}
 
-	updated, err := s.UpdateWebhookEndpoint(ctx, tenant.ID, endpoint.ID, "renamed", "https://hooks.example.test/v2", []string{"deploy_ended"}, true)
+	updated, err := s.UpdateWebhookEndpoint(ctx, tenant.ID, endpoint.ID, WebhookEndpointPatch{
+		Name: new("renamed"), URL: new("https://hooks.example.test/v2"), CanRepoint: true,
+		EventTypes: &[]string{"deploy_ended"}, Enabled: new(true),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

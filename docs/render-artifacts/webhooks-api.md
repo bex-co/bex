@@ -21,6 +21,14 @@ Since w3-routine/m282 (2026-11-08) bex returns the stored `whsec_…` secret on 
 
 Render's prose requires a publicly reachable HTTPS destination. A notification is a Standard Webhooks signed HTTPS `POST` with `webhook-id`, `webhook-timestamp`, and `webhook-signature`. Its thin JSON body is `{type, timestamp, data: {id, serviceId, serviceName, status?}}`; `data.status` is documented for `build_ended`, `deploy_ended`, `cron_job_run_ended`, and `job_run_ended`, with `succeeded`, `failed`, or `canceled` values.
 
+### Concurrent edits
+
+[Render's PATCH reference](https://api-docs.render.com/reference/update-webhook) lists four optional fields and defines an empty `eventFilter` as all events. Its [retry guide](https://render.com/docs/webhooks#delivery-failures-and-retries) describes automatic disable after exhaustion and re-enabling from Settings. Neither specifies how simultaneous edits are ordered.
+
+On 2026-12-12 (w5/m1030), local PostgreSQL 17 tests paused one REST request at the store while another committed. In both orders, the last response and a fresh GET included the new name, destination, event filter and disabled state. A rename also preserved an automatic disable and its closed eligibility interval. Failure notices stayed suppressed until an actual re-enable. A delegated caller could repeat the current URL and received a redacted response. The same request after a concurrent destination change returned 403 without applying any fields.
+
+`TestWebhookPatchFiltersAcrossAdapters` and `TestEveryEnabledStateAdapterShapesTheSameEligibility` exercised REST, GraphQL update and toggle, and MCP update. Omitting a filter kept the subscription. Empty lists and REST `eventFilter: null` from the Terraform provider selected all events. Dashboard Settings component and hook tests used mocked dependencies to verify that Save sends only edited fields and All events sends an empty list. These checks cover bex's implementation. No live Render race was attempted.
+
 ### Event hydration
 
 The notification is deliberately thin. Its `webhook-id` and `data.id` are the same `evt-…` identity, which an authenticated receiver passes to `GET /v1/events/{eventId}` to retrieve the full event. Render's pinned path parameter matches `^evt-[0-9a-z]{20}$`. A successful response is the bare event object—not a cursor wrapper—and requires `id`, `timestamp`, `serviceId`, `type`, and `details`. The OpenAPI operation also declares 400, 401, 403, 404, 406, 410, 429, 500, and 503 responses. Bex additionally accepts optional `ownerId` on this read so a dashboard link can name a non-default selected workspace; the membership check and owner-safe 404 remain authoritative.

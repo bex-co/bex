@@ -378,7 +378,7 @@ type EndpointStore interface {
 	GetWebhookEndpoint(ctx context.Context, tenantID, id string) (store.WebhookEndpoint, error)
 	WebhookEndpointWorkspace(ctx context.Context, id string) (string, error)
 	SetWebhookEndpointEnabled(ctx context.Context, tenantID, id string, enabled bool, reason string) (store.WebhookEndpoint, error)
-	UpdateWebhookEndpoint(ctx context.Context, tenantID, id, name, url string, eventTypes []string, enabled bool) (store.WebhookEndpoint, error)
+	UpdateWebhookEndpoint(ctx context.Context, tenantID, id string, patch store.WebhookEndpointPatch) (store.WebhookEndpoint, error)
 	DeleteWebhookEndpoint(ctx context.Context, tenantID, id string) error
 	ListWebhookAttempts(ctx context.Context, filter store.WebhookAttemptFilter) ([]store.WebhookAttempt, error)
 	QueueWebhookResend(ctx context.Context, request store.WebhookResendRequest) (store.WebhookAttempt, error)
@@ -729,6 +729,10 @@ func mapCreateErr(err error) error {
 				store.MaxWebhookEndpointsPerWorkspace),
 			map[string]any{"limit": store.MaxWebhookEndpointsPerWorkspace})
 	}
+	return mapEndpointWriteErr(err)
+}
+
+func mapEndpointWriteErr(err error) error {
 	if errors.Is(err, store.ErrConflict) {
 		return core.NewConflictError(WebhookNameConflictCode,
 			"a webhook with this name already exists in the workspace", nil)
@@ -1049,49 +1053,43 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, req UpdateRequ
 	if s.Store == nil {
 		return EndpointView{}, core.ErrWebhooksUnavailable
 	}
-	// Fetch the current endpoint (workspace-scoped, so cross-workspace ids 404).
-	cur, err := s.Store.GetWebhookEndpoint(ctx, s.WorkspaceOrDefault(ctx), id)
-	if err != nil {
-		return EndpointView{}, mapStoreErr(err)
-	}
-	// Merge: keep current values for omitted fields.
-	name := cur.Name
+	patch := store.WebhookEndpointPatch{Enabled: req.Enabled}
 	if req.Name != nil {
-		if name, err = normalizeName(*req.Name); err != nil {
+		name, err := normalizeName(*req.Name)
+		if err != nil {
 			return EndpointView{}, err
 		}
+		patch.Name = &name
 	}
-	dest := cur.URL
+	var repointErr error
 	if req.URL != nil {
-		if dest, err = parseDestination(*req.URL); err != nil {
+		dest, err := parseDestination(*req.URL)
+		if err != nil {
 			return EndpointView{}, err
 		}
-		// Repointing an endpoint exports the workspace's activity stream to a
-		// new destination under its durable secret, as Create does: the same
-		// credential-class gate (round 24, hardening of H-1's class).
-		if dest != cur.URL {
-			if err := s.AuthorizeExportClass(ctx); err != nil {
-				return EndpointView{}, err
-			}
-		}
+		// A delegated caller can echo an unchanged URL. Check the credential
+		// class outside the database lock, but compare URLs in the UPDATE.
+		repointErr = s.AuthorizeExportClass(ctx)
+		patch.URL, patch.CanRepoint = &dest, repointErr == nil
 	}
-	types := cur.EventTypes
 	if req.EventTypes != nil {
-		if types, err = normalizeEventTypes(*req.EventTypes); err != nil {
+		types, err := normalizeEventTypes(*req.EventTypes)
+		if err != nil {
 			return EndpointView{}, err
 		}
+		patch.EventTypes = &types
 	}
-	enabled := cur.Enabled
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
-	e, err := s.Store.UpdateWebhookEndpoint(ctx, s.WorkspaceOrDefault(ctx), id, name, dest, types, enabled)
+	workspaceID := s.WorkspaceOrDefault(ctx)
+	e, err := s.Store.UpdateWebhookEndpoint(ctx, workspaceID, id, patch)
 	if err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			return EndpointView{}, core.NewConflictError(WebhookNameConflictCode,
-				"a webhook with this name already exists in the workspace", nil)
+		if repointErr != nil && errors.Is(err, store.ErrNotFound) {
+			// Distinguish a failed URL condition from a missing or foreign row.
+			if _, err := s.Store.GetWebhookEndpoint(ctx, workspaceID, id); err != nil {
+				return EndpointView{}, mapStoreErr(err)
+			}
+			return EndpointView{}, repointErr
 		}
-		return EndpointView{}, mapStoreErr(err)
+		return EndpointView{}, mapEndpointWriteErr(err)
 	}
 	// The echo agrees with Get/List: only a caller passing the reveal
 	// predicate sees the exact destination and the signing secret, so a

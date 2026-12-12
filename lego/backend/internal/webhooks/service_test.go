@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -127,23 +129,24 @@ func (f *fakeEndpointStore) SetWebhookEndpointEnabled(_ context.Context, tenantI
 	return e, nil
 }
 
-func (f *fakeEndpointStore) UpdateWebhookEndpoint(_ context.Context, tenantID, id, name, url string, eventTypes []string, enabled bool) (store.WebhookEndpoint, error) {
+func (f *fakeEndpointStore) UpdateWebhookEndpoint(_ context.Context, tenantID, id string, patch store.WebhookEndpointPatch) (store.WebhookEndpoint, error) {
 	e, ok := f.rows[id]
-	if !ok || e.TenantID != tenantID {
+	if !ok || e.TenantID != tenantID || (patch.URL != nil && !patch.CanRepoint && *patch.URL != e.URL) {
 		return store.WebhookEndpoint{}, store.ErrNotFound
 	}
+	name := ptr.Deref(patch.Name, e.Name)
 	for otherID, existing := range f.rows {
 		if otherID != id && existing.TenantID == tenantID && strings.EqualFold(existing.Name, name) {
 			return store.WebhookEndpoint{}, store.ErrConflict
 		}
 	}
 	e.Name = name
-	e.URL = url
-	e.EventTypes = eventTypes
-	if enabled {
+	e.URL = ptr.Deref(patch.URL, e.URL)
+	e.EventTypes = ptr.Deref(patch.EventTypes, e.EventTypes)
+	if !e.Enabled && ptr.Deref(patch.Enabled, false) {
 		e.DisabledReason = ""
 	}
-	e.Enabled = enabled
+	e.Enabled = ptr.Deref(patch.Enabled, e.Enabled)
 	e.UpdatedAt = time.Now().UTC()
 	f.rows[id] = e
 	return e, nil

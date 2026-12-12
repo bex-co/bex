@@ -270,24 +270,11 @@ func (s *PGStore) WebhookEndpointWorkspace(ctx context.Context, id string) (stri
 // manual toggle — also how an auto-disabled endpoint is re-armed). Enabling
 // clears any disabled reason; disabling records the caller's.
 func (s *PGStore) SetWebhookEndpointEnabled(ctx context.Context, tenantID, id string, enabled bool, reason string) (WebhookEndpoint, error) {
-	if enabled {
-		reason = ""
+	patch := WebhookEndpointPatch{Enabled: &enabled}
+	if !enabled {
+		patch.disableReason = &reason
 	}
-	// The latest-delivery columns cannot be joined in a RETURNING clause, so the
-	// update feeds a CTE the same lateral the reads use — the write's response
-	// and a read of the same endpoint then agree (w4/117).
-	e, err := scanWebhookEndpointWithLatest(s.Pool.QueryRow(ctx,
-		`WITH updated AS (
-		   UPDATE webhook_endpoints SET enabled = $3, disabled_reason = $4, updated_at = now(),
-		       notified_at = CASE WHEN $3 THEN NULL ELSE notified_at END
-		   WHERE id = $1 AND tenant_id = $2 RETURNING `+webhookEndpointColumns+`
-		 )
-		 SELECT `+webhookEndpointColumnsQualified+`, `+webhookEndpointLatestColumns+`
-		 FROM updated e`+webhookEndpointLatestJoin, id, tenantID, enabled, reason))
-	if err != nil {
-		return WebhookEndpoint{}, classify("webhook endpoint", err)
-	}
-	return e, nil
+	return s.UpdateWebhookEndpoint(ctx, tenantID, id, patch)
 }
 
 // DeleteWebhookEndpoint removes an endpoint (its deliveries cascade).
@@ -303,26 +290,41 @@ func (s *PGStore) DeleteWebhookEndpoint(ctx context.Context, tenantID, id string
 	return nil
 }
 
-// UpdateWebhookEndpoint replaces an endpoint's mutable fields (name, url,
-// event_types, enabled) in one SQL round trip. Re-enabling an endpoint clears
-// any disabled_reason; disabling leaves it unchanged (use SetWebhookEndpointEnabled
-// for an explicit reason). Secret is immutable after creation.
-func (s *PGStore) UpdateWebhookEndpoint(ctx context.Context, tenantID, id, name, url string, eventTypes []string, enabled bool) (WebhookEndpoint, error) {
-	if len(url) > MaxWebhookURLBytes {
+// WebhookEndpointPatch keeps nil fields unchanged. An empty event list
+// subscribes to all events. Only the manual toggle supplies a disable reason.
+type WebhookEndpointPatch struct {
+	Name          *string
+	URL           *string
+	EventTypes    *[]string
+	Enabled       *bool
+	CanRepoint    bool
+	disableReason *string
+}
+
+// UpdateWebhookEndpoint merges into the row PostgreSQL locks, including any
+// changes committed while this request was in flight. Without permission to
+// repoint, a supplied URL must still match that row or the whole patch misses.
+func (s *PGStore) UpdateWebhookEndpoint(ctx context.Context, tenantID, id string, patch WebhookEndpointPatch) (WebhookEndpoint, error) {
+	if !textBindable(id) {
+		return WebhookEndpoint{}, fmt.Errorf("webhook endpoint: %w", ErrNotFound)
+	}
+	if patch.URL != nil && len(*patch.URL) > MaxWebhookURLBytes {
 		return WebhookEndpoint{}, fmt.Errorf("%w: webhook url exceeds %d bytes", ErrInvalid, MaxWebhookURLBytes)
 	}
 	e, err := scanWebhookEndpointWithLatest(s.Pool.QueryRow(ctx,
 		`WITH updated AS (
 		   UPDATE webhook_endpoints
-		   SET name = $3, url = $4, event_types = $5, enabled = $6,
-		       disabled_reason = CASE WHEN $6 THEN '' ELSE disabled_reason END,
-		       notified_at = CASE WHEN $6 THEN NULL ELSE notified_at END,
+		   SET name = COALESCE($3, name), url = COALESCE($4, url),
+		       event_types = COALESCE($5, event_types), enabled = COALESCE($6, enabled),
+		       disabled_reason = CASE WHEN $6 AND NOT enabled THEN '' ELSE COALESCE($8, disabled_reason) END,
+		       notified_at = CASE WHEN $6 AND NOT enabled THEN NULL ELSE notified_at END,
 		       updated_at = now()
-		   WHERE id = $1 AND tenant_id = $2
+		   WHERE id = $1 AND tenant_id = $2 AND ($4::text IS NULL OR $7 OR url = $4)
 		   RETURNING `+webhookEndpointColumns+`
 		 )
 		 SELECT `+webhookEndpointColumnsQualified+`, `+webhookEndpointLatestColumns+`
-		 FROM updated e`+webhookEndpointLatestJoin, id, tenantID, name, url, eventTypes, enabled))
+		 FROM updated e`+webhookEndpointLatestJoin,
+		id, tenantID, patch.Name, patch.URL, patch.EventTypes, patch.Enabled, patch.CanRepoint, patch.disableReason))
 	if err != nil {
 		return WebhookEndpoint{}, classify("webhook endpoint", err)
 	}
