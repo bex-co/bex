@@ -1,6 +1,6 @@
 # w6 · m1001 — A cron job's Shell page opens a temporary instance of it, as Render's does
 
-**Worker:** worker6 **Goal:** opening a cron job's **Shell** in the dashboard starts a temporary instance with the cron job's latest build and configuration, without running its command, and attaches the in-browser terminal to it. Closing the shell deletes the instance, as [render.com/docs/ssh](https://render.com/docs/ssh) describes. SSH to a cron job stays unsupported, as on Render. **Status:** todo
+**Worker:** worker6 **Goal:** opening a cron job's **Shell** in the dashboard starts a temporary instance with the cron job's latest build and configuration, without running its command, and attaches the in-browser terminal to it. Closing the shell deletes the instance, as [render.com/docs/ssh](https://render.com/docs/ssh) describes. SSH to a cron job stays unsupported, as on Render. **Status:** blocked (t001, t002 and t004–t006 done in `9416c5668a`; t003's walk waits for production to carry it, then t007)
 
 ## Tasks (in order)
 
