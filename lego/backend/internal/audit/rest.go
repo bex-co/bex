@@ -300,6 +300,9 @@ func toAuditLogList(events []Event) []auditLogWithCursor {
 // subject. An API key's client id, with no user id, is never read as an
 // identity.
 func (s *Service) resolveActors(ctx context.Context, events []Event) error {
+	if err := s.resolveMemberTargets(ctx, events); err != nil {
+		return err
+	}
 	people := map[string]bool{} // each subject once: true when a user actor names it
 	var subjects []string
 	for _, e := range events {
@@ -342,6 +345,46 @@ func (s *Service) resolveActors(ctx context.Context, events []Event) error {
 		}
 		if showEmails {
 			e.ActorEmail = emails[e.Caller]
+		}
+	}
+	return nil
+}
+
+// memberTargetPrefix is core.MemberTarget's kind, which every row naming a
+// workspace member as its target carries (role change, removal, leaving,
+// two-factor reminder, organization membership).
+const memberTargetPrefix = "member:"
+
+// resolveMemberTargets rewrites each row's "member:<subject>" target to the
+// member's usr- id (w9/157), the id the members list shows and Render's audit
+// log names a person by, so a response never carries the identity subject
+// (ADR020). One read for the page, through core.ActorIDs: a person, or a
+// deleted person's marker, reads as their usr- id; a subject with no user id
+// reads empty, which drops the target rather than serve a UUID. With no
+// user-id lookup wired the target stays as stored. Resource and the row's
+// other fields never carry the subject.
+func (s *Service) resolveMemberTargets(ctx context.Context, events []Event) error {
+	var subjects []string
+	for _, e := range events {
+		if subject, ok := strings.CutPrefix(e.Target, memberTargetPrefix); ok {
+			subjects = append(subjects, subject)
+		}
+	}
+	if len(subjects) == 0 || s.UserIDs == nil {
+		return nil
+	}
+	shown, err := core.ActorIDs(ctx, nil, s.UserIDs, subjects)
+	if err != nil {
+		return err
+	}
+	for i := range events {
+		e := &events[i]
+		if subject, ok := strings.CutPrefix(e.Target, memberTargetPrefix); ok {
+			if id := shown[subject]; id != "" {
+				e.Target = memberTargetPrefix + id
+			} else {
+				e.Target = ""
+			}
 		}
 	}
 	return nil

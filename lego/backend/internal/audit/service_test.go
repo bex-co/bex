@@ -1061,3 +1061,38 @@ func TestRenderMetadataNamesTheBucketAndKeyOfAnObjectRow(t *testing.T) {
 		t.Errorf("a row recorded before the target = %v, want none", bare.Metadata)
 	}
 }
+
+// w9/157: a role change's or removal's "member:<subject>" target reads as the
+// member's usr- id on REST and GraphQL, never the identity subject; a subject
+// with no user id drops the target instead of serving it.
+func TestResolveActorsNamesAMemberTargetByUsrID(t *testing.T) {
+	const subject = "0f8e1c52-6a43-4b0e-9d1a-2c7b5e8f9a10"
+	const stranger = "7d3b9a40-1e52-4c68-8f07-b2a9c4d6e813"
+	events := []Event{
+		{ID: "aud-1", Caller: "kratos-a", CallerMethod: "session", Verb: "member-role-changed", Target: "member:" + subject},
+		{ID: "aud-2", Caller: "kratos-a", CallerMethod: "session", Target: "member:" + stranger},
+		{ID: "aud-3", Caller: "kratos-a", CallerMethod: "session", Target: "service:srv-1"},
+	}
+	svc := &Service{UserIDs: fakeUserIDs{subject: "own-00000000000000000007", "kratos-a": "own-00000000000000000008"}}
+	if err := svc.resolveActors(context.Background(), events); err != nil {
+		t.Fatal(err)
+	}
+	list := toAuditLogList(events)
+	if got := list[0].AuditLog.Metadata["member"]; got != "usr-00000000000000000007" {
+		t.Errorf("member metadata = %q, want the usr- id", got)
+	}
+	if _, ok := list[1].AuditLog.Metadata["member"]; ok || events[1].Target != "" {
+		t.Errorf("an unknown member's target = %q, metadata %v; want none", events[1].Target, list[1].AuditLog.Metadata)
+	}
+	if events[2].Target != "service:srv-1" {
+		t.Errorf("another kind's target changed: %q", events[2].Target)
+	}
+	if events[0].Target != "member:usr-00000000000000000007" {
+		t.Errorf("target = %q", events[0].Target)
+	}
+	for _, e := range events {
+		if strings.Contains(e.Target, subject) || strings.Contains(e.Target, stranger) {
+			t.Errorf("target %q carries an identity subject", e.Target)
+		}
+	}
+}

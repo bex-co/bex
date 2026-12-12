@@ -178,6 +178,8 @@ func TestEveryKeyReadsPeopleByTheirUsrID(t *testing.T) {
 		{ID: "aud-2", Caller: person, CallerMethod: core.MethodOAuth2, OAuthClientID: "cli-client"},
 		{ID: "aud-3", Caller: apiKey, CallerMethod: core.MethodOAuth2},
 		{ID: "aud-4", Caller: deleted, CallerMethod: core.MethodOAuth2},
+		// A role change's target names the member, who must read as usr- (w9/157).
+		{ID: "aud-5", Caller: apiKey, CallerMethod: core.MethodOAuth2, Target: "member:" + person},
 	}
 	type actor struct{ id, email string }
 	for name, tc := range map[string]struct {
@@ -205,6 +207,7 @@ func TestEveryKeyReadsPeopleByTheirUsrID(t *testing.T) {
 				"aud-2": {alice, tc.email},
 				"aud-3": {apiKey, ""},
 				"aud-4": {gone, ""},
+				"aud-5": {apiKey, ""},
 			}
 			ctx := core.WithIdentity(context.Background(), auditAPIKey)
 
@@ -241,7 +244,7 @@ func TestEveryKeyReadsPeopleByTheirUsrID(t *testing.T) {
 			}
 			res := graphql.Do(graphql.Params{
 				Schema:        schema,
-				RequestString: `{ auditLogs(ownerId:"tea-owner", direction:"forward") { id actor actorId actorEmail actorDeleted } }`,
+				RequestString: `{ auditLogs(ownerId:"tea-owner", direction:"forward") { id actor actorId actorEmail actorDeleted resource } }`,
 				Context:       ctx,
 			})
 			if len(res.Errors) > 0 {
@@ -251,8 +254,8 @@ func TestEveryKeyReadsPeopleByTheirUsrID(t *testing.T) {
 			coretest.AssertNoIdentityLeak(t, "GraphQL auditLogs", json.RawMessage(body), person, deleted)
 			var data struct {
 				AuditLogs []struct {
-					ID, Actor, ActorID string
-					ActorEmail         *string
+					ID, Actor, ActorID, Resource string
+					ActorEmail                   *string
 				}
 			}
 			if err := json.Unmarshal(body, &data); err != nil || len(data.AuditLogs) != len(rows) {
@@ -266,6 +269,14 @@ func TestEveryKeyReadsPeopleByTheirUsrID(t *testing.T) {
 				if got := (actor{l.ActorID, email}); got != want[l.ID] || l.Actor != l.ActorID {
 					t.Errorf("GraphQL %s actor %q, actorId %q, actorEmail %q, want %+v on both ids", l.ID, l.Actor, l.ActorID, email, want[l.ID])
 				}
+			}
+			for _, l := range data.AuditLogs {
+				if l.ID == "aud-5" && l.Resource != "member:"+alice {
+					t.Errorf("GraphQL member target = %q, want member:%s", l.Resource, alice)
+				}
+			}
+			if !strings.Contains(rec.Body.String(), `"member":"`+alice+`"`) {
+				t.Errorf("REST metadata lacks member %s: %s", alice, rec.Body.String())
 			}
 			for _, raw := range []string{person, deleted} {
 				if strings.Contains(rec.Body.String(), raw) || strings.Contains(string(body), raw) {

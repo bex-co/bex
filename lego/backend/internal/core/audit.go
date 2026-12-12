@@ -789,8 +789,9 @@ func SavedSearchTarget(id string) string { return "savedSearch:" + id }
 func SandboxTarget(id string) string { return "sandbox:" + id }
 
 // MemberTarget is the audit target of a verb acting on one workspace MEMBER
-// (role change, removal). The subject is the member's identity id — an opaque
-// identifier, never a value; the events feed never reads this kind (members
+// (role change, removal). The subject is the member's identity id, stored as
+// is; the audit read answers it as the member's usr- id
+// (audit.resolveMemberTargets). The events feed never reads this kind (members
 // have no per-service feed), so it exists for the workspace audit trail alone.
 func MemberTarget(subject string) string { return "member:" + subject }
 
