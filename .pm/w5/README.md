@@ -19,7 +19,7 @@ One-off jobs after w6/m998. The user asked the team to verify each proposal agai
 
 - [x] **m1022** — [A one-off job keeps the configuration it had at creation](done/m1022/README.md) (7 tasks) ← one-off jobs, item 1
 - [x] **m1023** — [A one-off job stays canceled across interrupted writes and concurrent reads](done/m1023/README.md) (7 tasks) ← one-off jobs, item 2
-- [ ] **m1024** — [Filtered job lists reflect the current run before pagination](m1024/README.md) (6 tasks) ← one-off jobs, item 3
+- [x] **m1024** — [Filtered job lists reflect the current run before pagination](done/m1024/README.md) (6 tasks) ← one-off jobs, item 3
 - [ ] **m1025** — [Commit service and one-off job usage together for each hour](m1025/README.md) (6 tasks) ← one-off jobs, item 4
 - [ ] **219** — [Synchronize newer one-off jobs even with 500 older runs in flight](219.md) (~55m) ← one-off jobs, item 5
 

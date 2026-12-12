@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -129,7 +130,7 @@ func (s *PGStore) JobsRunningBetween(ctx context.Context, appID, tenantID string
 		appID, tenantID, start, end, start.Add(-jobRunHorizon)))
 }
 
-// JobListFilter narrows ListJobs. Limit 0 means no cap (returns all).
+// JobListFilter narrows ListJobs. An omitted limit uses the store cap.
 type JobListFilter struct {
 	Statuses       []string
 	CreatedBefore  time.Time
@@ -140,16 +141,20 @@ type JobListFilter struct {
 	FinishedAfter  time.Time
 	Cursor         string
 	Limit          int
+	// IncludeUnfinished lets the caller refresh pending and running commands
+	// before testing their status and run times. All other constraints hold.
+	IncludeUnfinished bool
+}
+
+// PageSize is the maximum number of rows returned by one ListJobs call.
+func (f JobListFilter) PageSize() int {
+	return clampPageLimit(f.Limit)
 }
 
 func (s *PGStore) ListJobs(ctx context.Context, serviceName, tenantID string, filter JobListFilter) ([]Job, error) {
 	query := `SELECT ` + jobColumns + ` FROM jobs WHERE service_name = $1 AND tenant_id = $2 AND kind = 'command'`
 	args := []any{serviceName, tenantID}
 
-	if len(filter.Statuses) > 0 {
-		args = append(args, filter.Statuses)
-		query += fmt.Sprintf(" AND status = ANY($%d)", len(args))
-	}
 	if !filter.CreatedBefore.IsZero() {
 		args = append(args, filter.CreatedBefore)
 		query += fmt.Sprintf(" AND created_at < $%d", len(args))
@@ -158,40 +163,36 @@ func (s *PGStore) ListJobs(ctx context.Context, serviceName, tenantID string, fi
 		args = append(args, filter.CreatedAfter)
 		query += fmt.Sprintf(" AND created_at > $%d", len(args))
 	}
-	if !filter.StartedBefore.IsZero() {
-		args = append(args, filter.StartedBefore)
-		query += fmt.Sprintf(" AND started_at < $%d", len(args))
-	}
-	if !filter.StartedAfter.IsZero() {
-		args = append(args, filter.StartedAfter)
-		query += fmt.Sprintf(" AND started_at > $%d", len(args))
-	}
-	if !filter.FinishedBefore.IsZero() {
-		args = append(args, filter.FinishedBefore)
-		query += fmt.Sprintf(" AND finished_at < $%d", len(args))
-	}
-	if !filter.FinishedAfter.IsZero() {
-		args = append(args, filter.FinishedAfter)
-		query += fmt.Sprintf(" AND finished_at > $%d", len(args))
-	}
 
-	query, args = pageKeyset(query, args, "jobs", "created_at", filter.Cursor, clampPageLimit(filter.Limit), false)
-
-	rows, err := s.Pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
+	var run []string
+	if len(filter.Statuses) > 0 {
+		args = append(args, filter.Statuses)
+		run = append(run, fmt.Sprintf("status = ANY($%d)", len(args)))
 	}
-	defer rows.Close()
-
-	var out []Job
-	for rows.Next() {
-		j, err := scanJob(rows)
-		if err != nil {
-			return nil, err
+	for _, bound := range []struct {
+		op string
+		at time.Time
+	}{
+		{"started_at <", filter.StartedBefore},
+		{"started_at >", filter.StartedAfter},
+		{"finished_at <", filter.FinishedBefore},
+		{"finished_at >", filter.FinishedAfter},
+	} {
+		if !bound.at.IsZero() {
+			args = append(args, bound.at)
+			run = append(run, fmt.Sprintf("%s $%d", bound.op, len(args)))
 		}
-		out = append(out, j)
 	}
-	return out, rows.Err()
+	if len(run) != 0 {
+		match := strings.Join(run, " AND ")
+		if filter.IncludeUnfinished {
+			match = "status IN ('pending','running') OR (" + match + ")"
+		}
+		query += " AND (" + match + ")"
+	}
+
+	query, args = pageKeyset(query, args, "jobs", "created_at", filter.Cursor, filter.PageSize(), false)
+	return collectWith(scanJob)(s.Pool.Query(ctx, query, args...))
 }
 
 func (s *PGStore) GetJob(ctx context.Context, serviceName, tenantID, jobID string) (Job, error) {

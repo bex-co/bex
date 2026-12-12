@@ -144,3 +144,46 @@ func TestPGMissingJobUsesCurrentCancelIntent(t *testing.T) {
 		t.Fatalf("lost = %+v, %v", got, err)
 	}
 }
+
+func TestPGJobListCandidatesStayScoped(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	tenant, service := seedDiskApp(t, ctx, s)
+	otherTenant, otherService := seedDiskApp(t, ctx, s)
+	create := func(tenantID, serviceName, kind string) Job {
+		t.Helper()
+		j, err := s.CreateJob(ctx, Job{ID: id.New(id.Job), ServiceName: serviceName, TenantID: tenantID, Kind: kind, Status: JobPending})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+
+	before := create(tenant, service, JobKindCommand)
+	pending := create(tenant, service, JobKindCommand)
+	create(otherTenant, service, JobKindCommand)
+	create(tenant, otherService, JobKindCommand)
+	create(tenant, service, JobKindShell)
+	start := pending.CreatedAt
+	end := start.Add(time.Minute)
+	for _, status := range []string{JobSucceeded, JobFailed} {
+		j := create(tenant, service, JobKindCommand)
+		if _, err := s.ObserveJob(ctx, j.ID, status, &start, &end); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := create(tenant, service, JobKindCommand)
+
+	f := JobListFilter{
+		Statuses: []string{JobSucceeded}, CreatedAfter: before.CreatedAt, CreatedBefore: after.CreatedAt,
+		StartedBefore: end, FinishedAfter: start,
+	}
+	page, err := s.ListJobs(ctx, service, tenant, f)
+	if err != nil || len(page) != 1 || page[0].Status != JobSucceeded {
+		t.Fatalf("stored matches = %+v, %v", page, err)
+	}
+	f.IncludeUnfinished = true
+	candidates, err := s.ListJobs(ctx, service, tenant, f)
+	if err != nil || len(candidates) != 2 || candidates[0].ID != page[0].ID || candidates[1].ID != pending.ID {
+		t.Fatalf("candidates = %+v, %v", candidates, err)
+	}
+}

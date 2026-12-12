@@ -33,7 +33,7 @@ import (
 
 type listJobsArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
-	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default: all)"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default: 100)"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"keyset cursor from the previous list_jobs call; omit for the first page"`
 }
 
@@ -58,7 +58,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_jobs",
 		Title:       "List one-off jobs",
-		Description: "bex extension: list one-off jobs for a service, newest first. Returns the full history unless `limit` is set; pass the returned `cursor` back to page.",
+		Description: "bex extension: list one-off jobs for a service, newest first. Returns up to 100 jobs. Pass the returned `cursor` to fetch the next page.",
 		InputSchema: mcputil.InputSchema[listJobsArgs](
 			mcputil.NonNullProps("limit"),
 		),

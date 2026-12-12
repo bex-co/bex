@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,18 +130,18 @@ type ListFilter struct {
 	Limit          int
 }
 
-// toStoreFilter converts a ListFilter to the store's JobListFilter.
-func toStoreFilter(f ListFilter) store.JobListFilter {
+func (f ListFilter) candidates() store.JobListFilter {
 	return store.JobListFilter{
-		Statuses:       f.Statuses,
-		CreatedBefore:  f.CreatedBefore,
-		CreatedAfter:   f.CreatedAfter,
-		StartedBefore:  f.StartedBefore,
-		StartedAfter:   f.StartedAfter,
-		FinishedBefore: f.FinishedBefore,
-		FinishedAfter:  f.FinishedAfter,
-		Cursor:         f.Cursor,
-		Limit:          f.Limit,
+		Statuses:          f.Statuses,
+		CreatedBefore:     f.CreatedBefore,
+		CreatedAfter:      f.CreatedAfter,
+		StartedBefore:     f.StartedBefore,
+		StartedAfter:      f.StartedAfter,
+		FinishedBefore:    f.FinishedBefore,
+		FinishedAfter:     f.FinishedAfter,
+		Cursor:            f.Cursor,
+		Limit:             f.Limit,
+		IncludeUnfinished: true,
 	}
 }
 
@@ -161,23 +162,51 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, serviceID
 	if s.Store == nil {
 		return nil, ErrJobsUnavailable
 	}
-	jobs, err := s.Store.ListJobs(ctx, jobKey(a, serviceID), tenantOf(a), toStoreFilter(filter))
-	if err != nil {
-		return nil, err
-	}
-	// A job still in flight reads its run first, so a read is never older
-	// than the cluster (Run's sync covers the jobs nobody reads).
 	appID := store.ManagedAppID(a.Labels)
-	for i, j := range jobs {
-		if unfinished(j) {
-			jobs[i] = s.syncStatus(ctx, appID, a.Namespace, j)
+	key, tenant := jobKey(a, serviceID), tenantOf(a)
+	query := filter.candidates()
+	limit := query.PageSize()
+	out := make([]JobView, 0, limit)
+	for {
+		jobs, err := s.Store.ListJobs(ctx, key, tenant, query)
+		if err != nil {
+			return nil, err
 		}
+		for _, j := range jobs {
+			if unfinished(j) {
+				j = s.syncStatus(ctx, appID, a.Namespace, j)
+				if !filter.matchesRun(j) {
+					continue
+				}
+			}
+			out = append(out, view(j))
+			if len(out) == limit {
+				return out, nil
+			}
+		}
+		if len(jobs) < query.PageSize() {
+			return out, nil
+		}
+		// Resume after the last candidate scanned. The public cursor stays
+		// on the last match, even when a small page skips many candidates.
+		query.Cursor = jobs[len(jobs)-1].ID
+		query.Limit = core.MaxPageLimit
 	}
-	out := make([]JobView, len(jobs))
-	for i, j := range jobs {
-		out[i] = view(j)
+}
+
+func (f ListFilter) matchesRun(j store.Job) bool {
+	within := func(at *time.Time, before, after time.Time) bool {
+		if at == nil {
+			return before.IsZero() && after.IsZero()
+		}
+		// pgx encodes timestamptz bounds in microseconds. Use the same
+		// precision now as a later list filtering the stored terminal row.
+		return (before.IsZero() || at.Before(before.Truncate(time.Microsecond))) &&
+			(after.IsZero() || at.After(after.Truncate(time.Microsecond)))
 	}
-	return out, nil
+	return (len(f.Statuses) == 0 || slices.Contains(f.Statuses, j.Status)) &&
+		within(j.StartedAt, f.StartedBefore, f.StartedAfter) &&
+		within(j.FinishedAt, f.FinishedBefore, f.FinishedAfter)
 }
 
 // CodeOneOffJobsFreePlan is the stable refusal code for a job on a Free
