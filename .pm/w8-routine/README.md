@@ -781,7 +781,7 @@ Develop against `.pm/w8-routine/dev-8/`, this worker's own isolated stack on the
 
 - [x] **272** — [An Elixir release cannot start with long node names in a bex pod, so `RELEASE_DISTRIBUTION=name` is not set](done/272.md) (~2h) — **DONE 2026-11-12:** shipped; Elixir pods get a hostname with a domain (subdomain `nodes`, checked on a kind pod) and Elixir builds default `RELEASE_DISTRIBUTION=name`; the live check waits for the next deploy ← w8-routine/256, 2026-11-11: with a pod's hostname `elixir --name foo` dies with `nodistribution` (reproduced in a container); minor.
 
-- [ ] **271** — [After a canceled deploy, rolling back to the deploy that is still live is accepted and restarts the instance](271.md) (~45m) ← review of the w8-routine/261 fix, 2026-11-11, read from code: the canceled request's generation stays above the live deploy, so the recovery arm accepts it; minor.
+- [x] **271** — [After a canceled deploy, rolling back to the deploy that is still live is accepted and restarts the instance](done/271.md) (~45m) — **DONE 2026-12-12**. If only canceled deploys followed the live one, rollback to it answers 409 without restarting. A failure or a surviving deploy keeps recovery available.
 
 - [x] **270** — [A deploy waiting behind another one starts 50 to 60 seconds after that one finishes or is canceled; Render starts it at once](done/270.md) — **DONE (2026-11-12)**: waiting penalty gone on production (sweep 7794)
 

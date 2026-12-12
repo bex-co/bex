@@ -1751,9 +1751,13 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	// can drift off the still-live last-good deploy — rolling back to it then
 	// restores it and is a legitimate recovery
 	// (TestRollbackRestoresPreviousLiveImage), which RollbackActionable keeps.
-	// Shared with the capability projection (RollbackActionable) so the answer
+	// Shared with the capability projection (rollbackChangesRelease) so the answer
 	// deployActions gives and the answer this verb gives cannot drift (w4/110).
-	if !RollbackActionable(a, target) {
+	changes, err := s.rollbackChangesRelease(ctx, a, target)
+	if err != nil {
+		return DeployView{}, err
+	}
+	if !changes {
 		return DeployView{}, fmt.Errorf("%w: deploy %q is already live — nothing to roll back to", core.ErrConflict, deployID)
 	}
 	// Refused here, before any row or patch: the pull would fail minutes

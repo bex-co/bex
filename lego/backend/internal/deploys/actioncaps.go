@@ -55,11 +55,9 @@ func directStaticTarget(a *appv1alpha1.App, d store.Deploy) bool {
 		a.Spec.Type == appv1alpha1.TypeStaticSite && a.Spec.Repo != ""
 }
 
-// RollbackActionable is RollbackEligible plus the one refusal eligibility does
-// not cover: Rollback rejects the currently-live deploy when it is already what
-// is running (the same image, or for a re-published static site the same
-// commit), because that changes nothing while still restarting the service and
-// minting a redundant deploy (w4/051).
+// RollbackActionable checks the target against the App. rollbackChangesRelease
+// also checks the history after a cancel. Rolling back to the release already
+// running would restart the service and add a redundant deploy (w4/051).
 //
 // The projection used RollbackEligible alone, so a freshly created service —
 // whose only deploy is its live first one — was told `rollback: allowed` with
@@ -111,6 +109,35 @@ func RollbackActionable(a *appv1alpha1.App, d store.Deploy) bool {
 	// d.Image is the saved image the deploy was created from; a repository
 	// build is created from an empty one and keeps it.
 	return a.Spec.Image != d.Image && a.Spec.Image != d.ResolvedImage
+}
+
+// A cancel leaves both the requested generation and any image selection in
+// place. The operator restores the serving release's image and configuration,
+// so neither proves a rollback would change anything (w8-routine/271).
+func (s *Service) rollbackChangesRelease(ctx context.Context, a *appv1alpha1.App, d store.Deploy) (bool, error) {
+	if !RollbackActionable(a, d) {
+		return false, nil
+	}
+	if d.Status != store.DeployLive || d.Generation <= 0 {
+		return true, nil
+	}
+	canceled, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationCanceledReleaseGeneration)
+	requested, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	if canceled <= d.Generation || canceled != requested || a.Status.ReleaseGeneration > canceled {
+		return true, nil
+	}
+	if survivor, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationSurvivingReleaseGeneration); survivor > d.Generation {
+		return true, nil
+	}
+	// A canceled request can leave another deploy running or follow a
+	// failed deploy. Either still makes the live target a recovery. Filter
+	// before limiting so any number of cancellations can follow it.
+	statuses := slices.DeleteFunc(store.DeployStatuses(), func(status string) bool { return status == store.DeployCanceled })
+	rows, err := s.Store.ListDeploys(ctx, appStoreID(a), store.DeployFilter{Statuses: statuses, Limit: 1})
+	if err != nil {
+		return false, err
+	}
+	return len(rows) > 0 && rows[0].ID != d.ID, nil
 }
 
 // BuildStored reports whether the build deploy d ran on can still be pulled
@@ -226,14 +253,15 @@ func (s *Service) beyondFreeDepth(ctx context.Context, a *appv1alpha1.App, d sto
 	return err == nil && limited && !slices.Contains(ids, d.ID)
 }
 
-// restorableRollbackTarget is RollbackActionable plus the refusals the verb
+// restorableRollbackTarget is rollbackChangesRelease plus the refusals the verb
 // makes before dispatch: a build the registry no longer holds (BuildStored),
 // a Free web service's deploy older than its two most recent previous ones
 // (beyondFreeDepth), and a static-site target whose publication was never
 // recorded, which has nothing retained to restore (w4/m197). Unreadable
 // evidence is not a target either; the verb surfaces that error itself.
 func (s *Service) restorableRollbackTarget(ctx context.Context, a *appv1alpha1.App, d store.Deploy) bool {
-	if !RollbackActionable(a, d) || !BuildStored(a, d) || s.beyondFreeDepth(ctx, a, d) {
+	changes, err := s.rollbackChangesRelease(ctx, a, d)
+	if err != nil || !changes || !BuildStored(a, d) || s.beyondFreeDepth(ctx, a, d) {
 		return false
 	}
 	if a.Spec.Type != appv1alpha1.TypeStaticSite {
@@ -327,9 +355,7 @@ func (s *Service) deployPreconditions(ctx context.Context, a *appv1alpha1.App) (
 	if rollbackPre == "" {
 		rollbackPre = core.PrecondNoEligibleRollbackTarget
 		for _, d := range rows {
-			// RollbackActionable, not RollbackEligible: the projection has to
-			// answer the question the verb will answer, and the verb also
-			// refuses the live deploy when it is the running image (w4/110).
+			// The projection shares the verb's live-target refusal (w4/110).
 			if s.restorableRollbackTarget(ctx, a, d) {
 				rollbackPre = ""
 				break

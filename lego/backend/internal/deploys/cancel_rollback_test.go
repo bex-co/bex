@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -554,6 +555,94 @@ func TestCancelRollbackUnavailableWithoutStore(t *testing.T) {
 }
 
 // --- REST fragment -------------------------------------------------------------
+
+// Cancel leaves the release request in place. It does not turn the live
+// deploy into a rollback target unless a different release still needs undoing.
+func TestRollbackToLiveAfterCancel(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		intervening  string
+		repo         bool
+		override     bool
+		failLatest   bool
+		wantRecovery bool
+	}{
+		{name: "canceled repository build", repo: true},
+		{name: "canceled image deploy"},
+		{name: "canceled image selection", override: true},
+		{name: "two cancels", intervening: store.DeployCanceled},
+		{name: "failed deploy", failLatest: true, wantRecovery: true},
+		{name: "failure before cancel", intervening: store.DeployUpdateFailed, wantRecovery: true},
+		{name: "canceled pending deploy leaves another running", intervening: store.DeployCreated, wantRecovery: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			ds := newFakeStore()
+			app := sampleApp("web", "srv-1")
+			if tc.repo {
+				app.Spec.Image, app.Spec.Repo = "", "https://github.com/acme/web"
+			}
+			live := liveDeploy(t, ds, "srv-1", app.Spec.Image, 1, "web@sha256:aaaa")
+			app.Status.ActiveRevision = "rev-1"
+			app.Status.ReleaseGeneration = 1
+			gen := int64(2)
+			if tc.intervening != "" {
+				other, err := ds.CreateDeploy(ctx, "srv-1", "api", app.Spec.Image, gen, store.CommitInfo{}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.intervening != store.DeployCreated {
+					if won, err := ds.CloseDeploy(ctx, other.ID, tc.intervening, ""); err != nil || !won {
+						t.Fatalf("close intervening deploy: won=%v err=%v", won, err)
+					}
+				}
+				gen++
+			}
+			app.Generation = gen
+			app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: strconv.FormatInt(gen, 10)}
+			image := app.Spec.Image
+			if tc.override {
+				image = "web:v2"
+				app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: gen, Image: image}
+			}
+			latest, err := ds.CreateDeploy(ctx, "srv-1", "api", image, gen, store.CommitInfo{}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc, cl := newService(ds, app)
+			if tc.failLatest {
+				if won, err := ds.CloseDeploy(ctx, latest.ID, store.DeployUpdateFailed, ""); err != nil || !won {
+					t.Fatalf("fail latest deploy: won=%v err=%v", won, err)
+				}
+			} else if _, err := svc.Cancel(ctx, "web", latest.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantPre, wantCode := core.PrecondNoEligibleRollbackTarget, http.StatusConflict
+			if tc.wantRecovery {
+				wantPre, wantCode = "", http.StatusCreated
+			}
+			if pre := rollbackPrecondition(t, svc, "web"); pre != wantPre {
+				t.Errorf("rollback precondition = %q, want %q", pre, wantPre)
+			}
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			body := strings.NewReader(`{"deployId":"` + live.ID + `"}`)
+			mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services/web/rollback", body))
+			if rec.Code != wantCode {
+				t.Errorf("rollback = %d, want %d: %s", rec.Code, wantCode, rec.Body)
+			}
+			if !tc.wantRecovery {
+				if !strings.Contains(rec.Body.String(), "already live") {
+					t.Errorf("missing already-live explanation: %s", rec.Body)
+				}
+				if len(ds.byApp["srv-1"]) != int(gen) || getApp(t, cl, "web").Spec.RestartedAt != "" {
+					t.Error("refused rollback created a deploy or restarted the service")
+				}
+			}
+		})
+	}
+}
 
 func TestRESTCancelAndRollback(t *testing.T) {
 	ds := newFakeStore()
