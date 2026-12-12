@@ -106,11 +106,22 @@ RETURNING `+jobColumns, jobID, status, startedAt, finishedAt))
 	return j, nil
 }
 
-// ListUnfinishedJobs returns jobs still pending or running in every workspace,
-// oldest first, for the status sync that records their runs.
-func (s *PGStore) ListUnfinishedJobs(ctx context.Context, limit int) ([]Job, error) {
-	return collectWith(scanJob)(s.Pool.Query(ctx,
-		`SELECT `+jobColumns+` FROM jobs WHERE status IN ('pending','running') ORDER BY created_at LIMIT $1`, limit))
+// JobSyncCursor keeps a sweep finite as new jobs arrive. Resume by the
+// last row's values even if that row has since finished or disappeared.
+type JobSyncCursor struct {
+	Through        time.Time
+	AfterCreatedAt time.Time
+	AfterID        string
+}
+
+// ListUnfinishedJobs returns the next page of pending or running jobs
+// across all workspaces, including shells.
+func (s *PGStore) ListUnfinishedJobs(ctx context.Context, cursor JobSyncCursor, limit int) ([]Job, error) {
+	return collectWith(scanJob)(s.Pool.Query(ctx, `SELECT `+jobColumns+` FROM jobs
+ WHERE status IN ('pending','running') AND created_at <= $1
+   AND (created_at, id) > ($2, $3)
+ ORDER BY created_at, id LIMIT $4`,
+		cursor.Through, cursor.AfterCreatedAt, cursor.AfterID, limit))
 }
 
 // jobRunHorizon bounds how long before an hour a job that ran in it can have

@@ -71,7 +71,7 @@ func TestPGJobRunsAreRecordedAsTheyRan(t *testing.T) {
 	}
 	pending := create(JobPending)
 
-	unfinished, err := s.ListUnfinishedJobs(ctx, 1000)
+	unfinished, err := s.ListUnfinishedJobs(ctx, JobSyncCursor{Through: pending.CreatedAt}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

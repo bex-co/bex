@@ -17,6 +17,7 @@ limitations under the License.
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -181,16 +182,21 @@ func (s *memJobStore) JobByID(_ context.Context, jobID string) (store.Job, error
 	return store.Job{}, store.ErrNotFound
 }
 
-func (s *memJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+func (s *memJobStore) ListUnfinishedJobs(_ context.Context, cursor store.JobSyncCursor, limit int) ([]store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	compare := func(a, b store.Job) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	}
+	after := store.Job{CreatedAt: cursor.AfterCreatedAt, ID: cursor.AfterID}
 	var out []store.Job
-	for _, id := range s.order {
-		if j := s.jobs[id]; unfinished(j) {
+	for _, j := range s.jobs {
+		if unfinished(j) && !j.CreatedAt.After(cursor.Through) && compare(j, after) > 0 {
 			out = append(out, j)
 		}
 	}
-	return out, nil
+	slices.SortFunc(out, compare)
+	return out[:min(len(out), limit)], nil
 }
 
 type jobsHarness struct {

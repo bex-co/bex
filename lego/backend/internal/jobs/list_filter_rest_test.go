@@ -58,7 +58,7 @@ func (readOnlyJobs) ObserveJob(context.Context, string, string, *time.Time, *tim
 	return store.Job{}, errors.New("readOnlyJobs: ObserveJob")
 }
 
-func (readOnlyJobs) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+func (readOnlyJobs) ListUnfinishedJobs(context.Context, store.JobSyncCursor, int) ([]store.Job, error) {
 	return nil, errors.New("readOnlyJobs: ListUnfinishedJobs")
 }
 

@@ -62,7 +62,7 @@ type JobStore interface {
 	FinishMissingJob(ctx context.Context, jobID string) (store.Job, error)
 	CreateJob(ctx context.Context, j store.Job) (store.Job, error)
 	ObserveJob(ctx context.Context, jobID, status string, startedAt, finishedAt *time.Time) (store.Job, error)
-	ListUnfinishedJobs(ctx context.Context, limit int) ([]store.Job, error)
+	ListUnfinishedJobs(ctx context.Context, cursor store.JobSyncCursor, limit int) ([]store.Job, error)
 	// JobByID reads a job by its id alone, for a log read of `job-…`.
 	JobByID(ctx context.Context, jobID string) (store.Job, error)
 	// SSHSessionByInstance reads the SSH connection to an ephemeral shell
@@ -87,6 +87,8 @@ type Service struct {
 	ShellReadyTimeout time.Duration
 	// shellPoll is how often that wait reads the instance (tests shorten it).
 	shellPoll time.Duration
+	// Only Run's serial poll loop accesses the cursor.
+	syncCursor store.JobSyncCursor
 }
 
 // JobView is the presentation projection of a store.Job: the Render-shaped
@@ -560,7 +562,7 @@ func timeOrNil(t *metav1.Time) *time.Time {
 	return new(t.UTC())
 }
 
-// syncBatch bounds one pass of Run's sync.
+// syncBatch bounds each database read during a sweep.
 const syncBatch = 500
 
 // syncInterval is how often Run records the runs of jobs nobody reads.
@@ -577,39 +579,64 @@ func (s *Service) Run(ctx context.Context) {
 	core.Poll(ctx, "jobs: syncing one-off job runs", syncInterval, s.syncOnce)
 }
 
-// syncOnce is one pass of Run: every unfinished job's AppJob is read in one
-// cluster-wide list, and its run recorded. An AppJob that carries a workspace
-// must carry the job's own, so no other workspace's object stands in for it.
+// syncOnce walks the unfinished rows as of the start of a sweep, sharing
+// one cluster list across pages. A slow poll or a failed page read resumes
+// after the last complete page on the next tick.
 func (s *Service) syncOnce(ctx context.Context) error {
-	pending, err := s.Store.ListUnfinishedJobs(ctx, syncBatch)
-	if err != nil || len(pending) == 0 {
-		return err
-	}
-	var list appv1alpha1.AppJobList
-	if err := s.Client.List(ctx, &list); err != nil {
-		return fmt.Errorf("list AppJobs: %w", err)
-	}
-	byID := make(map[string]*appv1alpha1.AppJob, len(list.Items))
-	for i := range list.Items {
-		byID[list.Items[i].Name] = &list.Items[i]
-	}
 	now := s.Now()
-	for _, j := range pending {
-		job := byID[j.ID]
-		if job != nil && job.Labels[core.LabelWorkspace] != "" && job.Labels[core.LabelWorkspace] != j.TenantID {
-			job = nil
-		}
-		if j.Kind == store.JobKindShell {
-			s.observeShell(ctx, j, job, now)
-			continue
-		}
-		appID := ""
-		if kind, ok := ids.KindOf(j.ServiceName); ok && kind == ids.Service {
-			appID = j.ServiceName
-		}
-		_, _ = s.reconcile(ctx, appID, j, job, now, false)
+	cursor := s.syncCursor
+	if cursor.Through.IsZero() {
+		cursor.Through = now
 	}
-	return nil
+	var byID map[string]*appv1alpha1.AppJob
+	for {
+		pending, err := s.Store.ListUnfinishedJobs(ctx, cursor, syncBatch)
+		if err != nil {
+			return err
+		}
+		if len(pending) != 0 && byID == nil {
+			var list appv1alpha1.AppJobList
+			if err := s.Client.List(ctx, &list); err != nil {
+				return fmt.Errorf("list AppJobs: %w", err)
+			}
+			byID = make(map[string]*appv1alpha1.AppJob, len(list.Items))
+			for i := range list.Items {
+				byID[list.Items[i].Name] = &list.Items[i]
+			}
+		}
+		for _, j := range pending {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			s.syncJob(ctx, j, byID[j.ID], now)
+		}
+		if len(pending) < syncBatch {
+			s.syncCursor = store.JobSyncCursor{}
+			return nil
+		}
+		last := pending[len(pending)-1]
+		cursor.AfterCreatedAt, cursor.AfterID = last.CreatedAt, last.ID
+		s.syncCursor = cursor
+		if s.Now().Sub(now) >= syncInterval {
+			return nil
+		}
+	}
+}
+
+func (s *Service) syncJob(ctx context.Context, j store.Job, job *appv1alpha1.AppJob, now time.Time) {
+	// Another workspace's object cannot stand in for this job.
+	if job != nil && job.Labels[core.LabelWorkspace] != "" && job.Labels[core.LabelWorkspace] != j.TenantID {
+		job = nil
+	}
+	if j.Kind == store.JobKindShell {
+		s.observeShell(ctx, j, job, now)
+		return
+	}
+	appID := ""
+	if kind, ok := ids.KindOf(j.ServiceName); ok && kind == ids.Service {
+		appID = j.ServiceName
+	}
+	_, _ = s.reconcile(ctx, appID, j, job, now, false)
 }
 
 // recordJobRunEnded appends the observed job_run_ended fact when a one-off job

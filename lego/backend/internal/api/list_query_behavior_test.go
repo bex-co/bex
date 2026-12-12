@@ -107,7 +107,7 @@ func (s *listQueryJobStore) SSHSessionByInstance(context.Context, string, string
 	return time.Time{}, nil, false, nil
 }
 
-func (s *listQueryJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+func (s *listQueryJobStore) ListUnfinishedJobs(context.Context, store.JobSyncCursor, int) ([]store.Job, error) {
 	return nil, nil
 }
 

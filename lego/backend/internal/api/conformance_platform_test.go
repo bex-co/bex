@@ -265,7 +265,7 @@ func (s *conformJobStore) ObserveJob(_ context.Context, jobID, status string, st
 	return j, nil
 }
 
-func (s *conformJobStore) ListUnfinishedJobs(context.Context, int) ([]store.Job, error) {
+func (s *conformJobStore) ListUnfinishedJobs(context.Context, store.JobSyncCursor, int) ([]store.Job, error) {
 	return nil, nil
 }
 

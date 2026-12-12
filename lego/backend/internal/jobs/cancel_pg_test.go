@@ -22,10 +22,10 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -58,7 +58,18 @@ func persistedJob(t *testing.T) (*jobsHarness, *store.PGStore, string) {
 	if err := store.Migrate(uri); err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(t.Context(), uri)
+	// The worker reads every workspace. Give its fake cluster an isolated
+	// copy of the migrated jobs table, including its indexes and defaults.
+	cfg, err := pgxpool.ParseConfig(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "CREATE TEMP TABLE jobs (LIKE public.jobs INCLUDING ALL)")
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,18 +132,6 @@ func (rejectJobWrites) ObserveJob(context.Context, string, string, *time.Time, *
 	return store.Job{}, errors.New("final write interrupted")
 }
 
-// Only this test’s AppJob exists on the fake cluster. Leave other
-// packages’ fixture rows in the shared test database untouched.
-type syncFixture struct {
-	JobStore
-	id string
-}
-
-func (fixture syncFixture) ListUnfinishedJobs(ctx context.Context, limit int) ([]store.Job, error) {
-	rows, err := fixture.JobStore.ListUnfinishedJobs(ctx, limit)
-	return slices.DeleteFunc(rows, func(j store.Job) bool { return j.ID != fixture.id }), err
-}
-
 func TestCancelInterruptedWritesPG(t *testing.T) {
 	h, pg, id := persistedJob(t)
 	path := jobsPath + "/" + id
@@ -162,7 +161,7 @@ func TestCancelInterruptedWritesPG(t *testing.T) {
 	}
 	// A new worker runs much later. Its clock must not extend the bill.
 	h.svc.Clock = func() time.Time { return cutoff.Add(time.Hour) }
-	restarted := &Service{Base: h.svc.Base, Store: syncFixture{pg, id}, EventFacts: h.facts}
+	restarted := &Service{Base: h.svc.Base, Store: pg, EventFacts: h.facts}
 	if err := restarted.syncOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +200,6 @@ func TestCancelDeleteFailurePG(t *testing.T) {
 	h.svc.Client = h.cl
 	h.svc.Clock = func() time.Time { return cutoff.Add(time.Hour) }
 	h.onDelete = func() { h.releaseFinalizer(t, id) }
-	h.svc.Store = syncFixture{pg, id}
 	if err := h.svc.syncOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
