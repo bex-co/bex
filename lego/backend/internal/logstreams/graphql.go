@@ -125,11 +125,18 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					}
 					owner = v.OwnerID
 				} else {
+					// The mutation authorizes before the preview presence is
+					// judged, so an unauthorized caller reads the authz
+					// refusal, never the 400.
+					ctx, ws, err := s.authorizeOwnerWrite(p.Context, owner)
+					if err != nil {
+						return nil, err
+					}
 					preview := gqlutil.Str(p.Args, "preview")
 					if preview == "" {
 						return nil, fmt.Errorf("%w: preview is required", core.ErrBadRequest)
 					}
-					if _, err := s.PutOwner(p.Context, owner, OwnerInput{Endpoint: endpoint, Token: token, Preview: preview}); err != nil {
+					if _, err := s.putOwnerFetched(ctx, ws, OwnerInput{Endpoint: endpoint, Token: token, Preview: preview}); err != nil {
 						return nil, err
 					}
 				}
