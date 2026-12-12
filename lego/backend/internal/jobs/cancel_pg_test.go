@@ -116,8 +116,8 @@ func TestCancelAfterFinalizerRacingReadPG(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) == 0 || list[0].Job.ID != id || list[0].Job.Status == nil || *list[0].Job.Status != store.JobCanceled {
 		t.Errorf("list after cancel = %s (%v)", rec.Body.String(), err)
 	}
-	if len(h.facts.facts) != 0 {
-		t.Errorf("unexpected run-ended facts: %+v", h.facts.facts)
+	if len(h.facts.facts) != 1 || h.facts.facts[0].Type != store.EventFactJobRunEnded || h.facts.facts[0].Status != store.JobCanceled {
+		t.Errorf("run-ended facts = %+v, want one canceled job_run_ended", h.facts.facts)
 	}
 }
 
@@ -176,7 +176,7 @@ func TestCancelInterruptedWritesPG(t *testing.T) {
 			t.Fatalf("recovered run = %+v", got)
 		}
 	}
-	if rec := h.do(t, http.MethodPost, path+"/cancel", ""); rec.Code != http.StatusConflict || len(h.facts.facts) != 0 {
+	if rec := h.do(t, http.MethodPost, path+"/cancel", ""); rec.Code != http.StatusConflict || len(h.facts.facts) != 1 {
 		t.Fatalf("repeat cancel = %d %s, facts=%+v", rec.Code, rec.Body.String(), h.facts.facts)
 	}
 }
