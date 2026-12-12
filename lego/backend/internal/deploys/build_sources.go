@@ -341,7 +341,7 @@ func (s *Service) abortTriggeredBuild(ctx context.Context, carrierID string, car
 			log.Printf("deploys: abort build trigger %s: cancel planned deploy %s: %v", carrier.ID, rowID, err)
 		}
 	}
-	if _, err := s.Cancel(ctx, carrierID, carrier.ID); err != nil {
+	if _, err := s.cancel(ctx, carrierID, carrier.ID, false); err != nil {
 		log.Printf("deploys: abort build trigger %s: cancel carrier build %s: %v", carrier.ID, carrier.ID, err)
 	}
 }

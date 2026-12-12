@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   deployEndedStatus,
+  deployStatusActions,
   deployStatusKey,
   deployStatusVariant,
   deployTriggerActions,
@@ -11,6 +12,7 @@ import {
   isCancelableDeployStatus,
   isRollbackableDeployStatus,
   isTerminalDeployStatus,
+  offersDashboardCancel,
 } from "../deploy-status";
 
 describe("deployEndedStatus (w1/m138)", () => {
@@ -226,5 +228,22 @@ describe("deployTriggerActions and deployTriggerLabel for an API deploy", () => 
     ],
   ])("labels %s", (_, over, label) => {
     expect(deployTriggerLabel(facts(over), t)).toBe(label);
+  });
+});
+
+describe("Cancel on a cron job (w4/m994)", () => {
+  it("is not offered for a cron job's open deploy, and is for any other type", () => {
+    expect(offersDashboardCancel("cron_job")).toBe(false);
+    expect(offersDashboardCancel("web_service")).toBe(true);
+    expect(offersDashboardCancel(undefined)).toBe(true);
+    expect(
+      deployStatusActions("build_in_progress", true, false, false).cancel,
+    ).toBe(false);
+    expect(
+      deployStatusActions("build_in_progress", true, true, true).cancel,
+    ).toBe(true);
+    expect(deployStatusActions("build_in_progress", true, true).cancel).toBe(
+      true,
+    );
   });
 });

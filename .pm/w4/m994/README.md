@@ -6,7 +6,7 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Canceling a cron job's deploy is refused on REST, GraphQL and MCP, and the dashboard offers no Cancel | 1h | — |
+| [t001](done/t001.md) | Canceling a cron job's deploy is refused on REST, GraphQL and MCP, and the dashboard offers no Cancel — **DONE** | 1h | — |
 | [t002](t002.md) | Deploys list rows say who or what canceled a deploy | 1h15m | — |
 | [t003](t003.md) | An image deploy's row and header show its digest and reference | 1h15m | — |
 | [t004](t004.md) | Deploy status reads in Render's words | 1h | — |

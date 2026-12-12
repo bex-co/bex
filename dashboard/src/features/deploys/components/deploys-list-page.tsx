@@ -53,6 +53,7 @@ import {
   deployTriggerLabel,
   isCancelableDeployStatus,
   isTerminalDeployStatus,
+  offersDashboardCancel,
   offersDashboardRollback,
   preDeployStatusKey,
 } from "../lib/deploy-status";
@@ -157,6 +158,7 @@ export function DeploysListPage({
   const manualDeploy = cron && Boolean(service?.buildSourceId);
   // Render's cron Deploys rows offer no Rollback (w1/157).
   const rollbackOffered = offersDashboardRollback(service?.type);
+  const cancelOffered = offersDashboardCancel(service?.type);
   // The inputs stay local so typing never waits on the router; the URL
   // mirrors them, which is what brings them back after a deploy's detail.
   const [localFilters, setLocalFilters] = useState(urlFilters);
@@ -185,7 +187,7 @@ export function DeploysListPage({
     !loading &&
       visibleDeploys.some(
         (deploy) =>
-          isCancelableDeployStatus(deploy.status) ||
+          (cancelOffered && isCancelableDeployStatus(deploy.status)) ||
           (rollbackOffered && deploy.status === "deactivated"),
       )
       ? serviceId
@@ -290,7 +292,7 @@ export function DeploysListPage({
             // cannot be rolled back to, so it gets no action (w8/m156), nor
             // does a cron job's (w1/157).
             const hasListAction =
-              isCancelableDeployStatus(d.status) ||
+              (cancelOffered && isCancelableDeployStatus(d.status)) ||
               (rollbackOffered &&
                 d.status === "deactivated" &&
                 d.buildAvailable !== false);

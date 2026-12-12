@@ -73,6 +73,17 @@ export function offersDashboardRollback(
   return !(serviceType && isCronType(serviceType));
 }
 
+/**
+ * Whether the dashboard offers Cancel on a service of this wire type: every
+ * type but a cron job, whose deploy Render cannot cancel ("Not supported for
+ * cron jobs.", w4/m994). The API refuses it with 400 as well.
+ */
+export function offersDashboardCancel(
+  serviceType: string | null | undefined,
+): boolean {
+  return !(serviceType && isCronType(serviceType));
+}
+
 /** The controls a deploy's own state offers beside it: Cancel while it is
  *  open, Rollback to a previous deploy whose build the registry still holds
  *  (w8/m156) on a service that offers Rollback. */
@@ -88,9 +99,10 @@ export function deployStatusActions(
   status: string,
   buildAvailable: boolean | null | undefined,
   offerRollback: boolean,
+  offerCancel = true,
 ): DeployStatusActions {
   return {
-    cancel: isCancelableDeployStatus(status),
+    cancel: offerCancel && isCancelableDeployStatus(status),
     rollback:
       offerRollback &&
       isRollbackableDeployStatus(status) &&

@@ -41,6 +41,7 @@ import {
 } from "@/features/deploys/hooks/use-cached-deploy";
 import {
   deployStatusActions,
+  offersDashboardCancel,
   offersDashboardRollback,
   type DeployStatusActions,
 } from "@/features/deploys/lib/deploy-status";
@@ -243,6 +244,7 @@ export function DeployHeaderFrame({
           deploy.status,
           deploy.buildAvailable,
           offersDashboardRollback(serviceType),
+          offersDashboardCancel(serviceType),
         )
       : null;
   return <DeployHeaderSkeleton deploy={deploy} actions={actions} />;

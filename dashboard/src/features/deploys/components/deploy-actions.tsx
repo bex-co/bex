@@ -59,6 +59,11 @@ export interface DeployActionsProps {
    * (offersDashboardRollback, w1/157). Absent leaves the row to its status.
    */
   offerRollback?: boolean;
+  /**
+   * False on a cron job, whose deploy Render cannot cancel (offersDashboardCancel,
+   * w4/m994). Absent leaves the row to its status.
+   */
+  offerCancel?: boolean;
   onChanged?: () => void;
   /** A list shares its service-wide projection across all deploy rows. */
   projection?: ResourceActionsState;
@@ -80,6 +85,7 @@ export function DeployActions({
   trigger,
   buildAvailable,
   offerRollback = true,
+  offerCancel = true,
   onChanged,
   projection,
 }: DeployActionsProps) {
@@ -90,7 +96,7 @@ export function DeployActions({
   const ownProjection = useDeployActions(projection ? null : serviceId);
   const deployActions = projection ?? ownProjection;
   const { cancel: statusCancel, rollback: statusRollback } =
-    deployStatusActions(status, buildAvailable, offerRollback);
+    deployStatusActions(status, buildAvailable, offerRollback, offerCancel);
 
   // The selected row's own status outranks the service-wide summary: a
   // rollbackable row stays a target when the latest-20 scan found none

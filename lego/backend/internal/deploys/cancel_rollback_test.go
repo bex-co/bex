@@ -851,3 +851,35 @@ func TestCancelThatKeepsLosingIsAConflictOnEverySurface(t *testing.T) {
 		t.Fatalf("retried Cancel = %+v, %v; want the deploy canceled", got, err)
 	}
 }
+
+// w4/m994: Render's cancel is "Not supported for cron jobs." The refusal is a
+// 400 before the row is read, the deploy keeps running, deployActions reports
+// cancel unavailable, and a web service's cancel is untouched.
+func TestCancelOfACronJobsDeployIsRefusedAndLeavesItRunning(t *testing.T) {
+	ds := newFakeStore()
+	open, _ := ds.CreateDeploy(context.Background(), "srv-1", "create", "cron:v1", 1, store.CommitInfo{}, "")
+	cron := sampleApp("cron", "srv-1")
+	cron.Spec.Type = appv1alpha1.TypeCronJob
+	svc, _ := newService(ds, cron)
+
+	_, err := svc.Cancel(context.Background(), "cron", open.ID)
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "not supported for cron jobs") {
+		t.Fatalf("cron cancel: want ErrBadRequest naming cron jobs, got %v", err)
+	}
+	stored, err := ds.GetDeploy(context.Background(), "srv-1", open.ID)
+	if err != nil || stored.FinishedAt != nil || stored.Status == store.DeployCanceled {
+		t.Fatalf("stored deploy = %+v (err %v), want still open", stored, err)
+	}
+	acts, err := svc.ActionCapabilities(context.Background(), "cron")
+	if err != nil {
+		t.Fatalf("ActionCapabilities: %v", err)
+	}
+	if c := actionByID(t, acts, core.ActionCancelDeploy); c.Precondition != core.PrecondUnavailable {
+		t.Errorf("cron cancel action = %+v, want unavailable", c)
+	}
+
+	// The platform's own cleanup of a build it opened still cancels.
+	if _, err := svc.cancel(context.Background(), "cron", open.ID, false); err != nil {
+		t.Errorf("internal cancel of a cron carrier: %v", err)
+	}
+}

@@ -1494,9 +1494,22 @@ func (s *Service) lookupCommit(ctx context.Context, a *appv1alpha1.App, ref stri
 // closes its row so. Whichever write closes the row records who asked for the
 // cancel in the same statement (w1/m762), and only when it wins.
 func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployView, error) {
+	return s.cancel(ctx, service, deployID, true)
+}
+
+// cancel is Cancel's body. A client's cancel of a cron job's deploy is refused
+// (refuseCron); the platform's own cleanup of a build it opened is not a client
+// asking (abortTriggeredBuild).
+func (s *Service) cancel(ctx context.Context, service, deployID string, refuseCron bool) (DeployView, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, service)
 	if err != nil {
 		return DeployView{}, err
+	}
+	// Render's pinned cancel operation: "Not supported for cron jobs." The
+	// refusal comes before the row is read, so the deploy keeps running. Render
+	// publishes no error code for it; 400 is unverified (w4/m994).
+	if refuseCron && a.Spec.Type == appv1alpha1.TypeCronJob {
+		return DeployView{}, fmt.Errorf("%w: canceling a deploy is not supported for cron jobs", core.ErrBadRequest)
 	}
 	by := s.cancelerFrom(ctx)
 	// Whatever the cancel ended, the row behind it is the next to move.

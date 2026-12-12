@@ -346,6 +346,11 @@ func (s *Service) deployPreconditions(ctx context.Context, a *appv1alpha1.App) (
 		return deployPre, cancelPre, rollbackPre
 	}
 	cancelPre = core.PrecondNoActiveDeploy
+	if a.Spec.Type == appv1alpha1.TypeCronJob {
+		// Cancel refuses a cron job's deploy outright (Service.Cancel, w4/m994).
+		cancelPre = core.PrecondUnavailable
+		rows = nil
+	}
 	for _, d := range rows {
 		if d.FinishedAt == nil {
 			cancelPre = ""

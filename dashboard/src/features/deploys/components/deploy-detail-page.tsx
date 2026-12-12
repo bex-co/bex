@@ -27,7 +27,10 @@ import { useDeployScaling } from "../hooks/use-deploy-scaling";
 import { useCanceledStepEnd } from "../hooks/use-canceled-step-end";
 import { deployBuildWindowEnd, deployWindowEnd } from "../lib/deploy-window";
 import { deployTitle } from "../lib/deploy-presentation";
-import { offersDashboardRollback } from "../lib/deploy-status";
+import {
+  offersDashboardCancel,
+  offersDashboardRollback,
+} from "../lib/deploy-status";
 import { rangeStart, type LogRange } from "../lib/log-range";
 import { deployLogDownload } from "../lib/deploy-log-download";
 import { deployLogTypes, type DeployLogType } from "../lib/deploy-log-types";
@@ -253,6 +256,7 @@ function DeployDetail({
                 trigger={deploy.trigger}
                 buildAvailable={deploy.buildAvailable}
                 offerRollback={offersDashboardRollback(service?.type)}
+                offerCancel={offersDashboardCancel(service?.type)}
               />
             ) : undefined
           }
