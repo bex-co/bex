@@ -53,6 +53,10 @@ func nameThePeople(svc *Service) {
 	svc.KeyCreators = coretest.KeyCreators{"key-alice": "alice", "key-orphan": ""}
 }
 
+// peopleLeaks are the raw spellings the three tests below seed: a subject, a
+// key's client id, a client that is no one, and the own- ids (w9/158).
+var peopleLeaks = []string{"alice", "carol", "key-alice", "key-orphan", "6f1c2e0a-3b7d-4c55-9a1e-0d2f4b8c7e11"}
+
 // A session reads its creator as the person's usr- id, a key's sessions as
 // the member who minted it, and one that names no person reads empty (never a
 // subject or client id); createdBy filters take the usr- id or a raw subject.
@@ -90,6 +94,7 @@ func TestSessionCreatorsAndFilterAreUsrIDs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		coretest.AssertNoIdentityLeak(t, "session "+id, got, peopleLeaks...)
 		if got.CreatedBy != want {
 			t.Errorf("session %s createdBy = %q, want %q", id, got.CreatedBy, want)
 		}
@@ -98,6 +103,7 @@ func TestSessionCreatorsAndFilterAreUsrIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	coretest.AssertNoIdentityLeak(t, "session list", listed, peopleLeaks...)
 	for _, v := range listed {
 		if len(v.CreatedBy) > 0 && !strings.HasPrefix(v.CreatedBy, "usr-") {
 			t.Errorf("list names %q, not a usr- id", v.CreatedBy)
@@ -134,6 +140,7 @@ func TestAutomationCreatorReadsUsrID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	coretest.AssertNoIdentityLeak(t, "create automation", []any{byKey, byMember}, peopleLeaks...)
 	if byKey.CreatedBy != usrAlice || byMember.CreatedBy != usrAlice {
 		t.Fatalf("createdBy = %q (key), %q (member), want %s", byKey.CreatedBy, byMember.CreatedBy, usrAlice)
 	}
@@ -141,6 +148,7 @@ func TestAutomationCreatorReadsUsrID(t *testing.T) {
 	if err != nil || len(list.Automations) != 2 {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
+	coretest.AssertNoIdentityLeak(t, "list automations", list, peopleLeaks...)
 	for _, a := range list.Automations {
 		if a.CreatedBy != usrAlice {
 			t.Errorf("listed %s createdBy = %q, want %s", a.Name, a.CreatedBy, usrAlice)
@@ -163,6 +171,7 @@ func TestDataUseAcknowledgementReadsUsrID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	coretest.AssertNoIdentityLeak(t, "acknowledge data use", got, peopleLeaks...)
 	if by := got.AgentDataUse[0].AcknowledgedBy; by == nil || *by != usrAlice {
 		t.Fatalf("acknowledgedBy = %v, want %s", by, usrAlice)
 	}
@@ -176,6 +185,7 @@ func TestDataUseAcknowledgementReadsUsrID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	coretest.AssertNoIdentityLeak(t, "read data use", got, append(peopleLeaks, "own-gone")...)
 	if by := got.AgentDataUse[0].AcknowledgedBy; by == nil || *by != "" {
 		t.Fatalf("a deleted acknowledger reads %v, want empty", by)
 	}

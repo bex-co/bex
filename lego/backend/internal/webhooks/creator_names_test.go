@@ -50,12 +50,16 @@ func TestEndpointCreatorIsTheCreatorsUsrID(t *testing.T) {
 	st.rows["whk-key"] = storeRow("whk-key", view.OwnerID, "key-admin")
 	st.rows["whk-gone"] = storeRow("whk-gone", view.OwnerID, "33333333-3333-4333-8333-333333333333")
 
+	// No reply names the creator by subject, an own- id or a key's client id.
+	leaks := []string{"user-a", "key-admin", "33333333-3333-4333-8333-333333333333"}
+	coretest.AssertNoIdentityLeak(t, "create endpoint", view, leaks...)
 	got, err := s.Get(person, "", view.ID)
 	if err != nil || got.CreatedBy != usr {
 		t.Errorf("get createdBy = %q (%v), want %q", got.CreatedBy, err, usr)
 	}
 	for id, want := range map[string]string{"whk-key": usr, "whk-gone": ""} {
 		v, err := s.Get(person, "", id)
+		coretest.AssertNoIdentityLeak(t, "get endpoint "+id, v, leaks...)
 		if err != nil || v.CreatedBy != want {
 			t.Errorf("endpoint %s createdBy = %q (%v), want %q", id, v.CreatedBy, err, want)
 		}
@@ -64,6 +68,7 @@ func TestEndpointCreatorIsTheCreatorsUsrID(t *testing.T) {
 	if err != nil || len(page) != 3 {
 		t.Fatalf("list = %d endpoints (%v), want 3", len(page), err)
 	}
+	coretest.AssertNoIdentityLeak(t, "list endpoints", page, leaks...)
 	for _, v := range page {
 		if v.CreatedBy != usr && v.CreatedBy != "" {
 			t.Errorf("list shows createdBy %q, want a usr- id or empty", v.CreatedBy)

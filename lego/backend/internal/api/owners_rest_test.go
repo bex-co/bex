@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/workspaces"
 )
@@ -278,6 +279,7 @@ func TestOwnersREST_ListGetMembers(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET members: %d body=%s", rec.Code, rec.Body.String())
 	}
+	coretest.AssertNoIdentityLeak(t, "GET members", json.RawMessage(rec.Body.Bytes()), "client-1", "bob")
 	var members []struct{ UserID, Role, Status string }
 	_ = json.Unmarshal(rec.Body.Bytes(), &members)
 	if len(members) != 2 {
@@ -355,6 +357,7 @@ func TestOwnersREST_MemberUserIDStableOwnID(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET members: %d body=%s", rec.Code, rec.Body.String())
 		}
+		coretest.AssertNoIdentityLeak(t, "GET members", json.RawMessage(rec.Body.Bytes()), "client-1")
 		var members []struct{ UserID string }
 		if err := json.Unmarshal(rec.Body.Bytes(), &members); err != nil || len(members) != 1 {
 			t.Fatalf("decode members: %v (%s)", err, rec.Body.String())

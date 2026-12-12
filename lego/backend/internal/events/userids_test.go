@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 type fakeUserIDs map[string]string
@@ -47,6 +48,7 @@ func TestEventUsersCarryTheirUsrID(t *testing.T) {
 	}
 	svc.resolveUsers(context.Background(), events)
 	const want = "usr-00000000000000000007"
+	coretest.AssertNoIdentityLeak(t, "events feed", events, "kratos-a", "client-1")
 	if events[0].Details.TriggeredByUser != want || events[0].Details.Trigger.User.ID != want || events[0].Details.Trigger.User.Email != "a@example.com" {
 		t.Errorf("trigger = %+v / %+v", events[0].Details.TriggeredByUser, events[0].Details.Trigger.User)
 	}

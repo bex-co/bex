@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,6 +148,7 @@ func TestFeedWithholdsEmailsFromScopedKeysWithoutMembersView(t *testing.T) {
 					suspender = ev
 				}
 			}
+			coretest.AssertNoIdentityLeak(t, "feed", got, "kratos-alice", "key-client")
 			if deploy.Details.TriggeredByUser != "usr-00000000000000000001" {
 				t.Errorf("triggeredByUser = %q, want the resolved usr- id", deploy.Details.TriggeredByUser)
 			}
@@ -198,6 +200,8 @@ func TestServiceLifecycleEventsNameTheRecordedKeyCreator(t *testing.T) {
 			}
 			for _, ev := range got {
 				wire := toRenderEvent(ev).Details
+				coretest.AssertNoIdentityLeak(t, string(ev.Type)+" REST", wire, "kratos-alice", "key-client")
+				coretest.AssertNoIdentityLeak(t, string(ev.Type)+" GraphQL", ev, "kratos-alice", "key-client")
 				var user *core.UserRef
 				switch ev.Type {
 				case TypeSuspenderAdded:
@@ -292,10 +296,11 @@ func TestKeyMadeEventsNameTheKeyCreator(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, raw := range []string{key, unattributed, revoked, orphaned, "kratos-alice", "kratos-gone"} {
-					if strings.Contains(string(wire), raw) || d.TriggeredByUser == raw || (user != nil && user.ID == raw) {
-						t.Errorf("%s answers the raw subject %s: %s", ev.Type, raw, wire)
-					}
+				leaks := []string{key, unattributed, revoked, orphaned, "kratos-alice", "kratos-gone"}
+				coretest.AssertNoIdentityLeak(t, string(ev.Type)+" REST", json.RawMessage(wire), leaks...)
+				coretest.AssertNoIdentityLeak(t, string(ev.Type)+" GraphQL", ev, leaks...)
+				if slices.Contains(leaks, d.TriggeredByUser) || (user != nil && slices.Contains(leaks, user.ID)) {
+					t.Errorf("%s names the raw subject %q / %+v", ev.Type, d.TriggeredByUser, user)
 				}
 				if !cases[i].named {
 					if user != nil || d.TriggeredByUser != "" {

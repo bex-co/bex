@@ -35,6 +35,11 @@ func TestKeyCreatorIsThePersonsUsrIDOnEveryRead(t *testing.T) {
 	if created.CreatedBy != "usr-d1a2b3c4d5e6f7g8h9i0" {
 		t.Errorf("create answers createdBy %q, want the creator's usr- id", created.CreatedBy)
 	}
+	// Every reply below runs through the sentinel: the creators' own- ids and
+	// the stranger's client UUID never appear in a body (the subjects "dev"
+	// and "boss" are too short to search for).
+	leaks := []string{"11111111-1111-4111-8111-111111111111"}
+	coretest.AssertNoIdentityLeak(t, "create API key", created, leaks...)
 	if got := keys.keys[created.ID].CreatedBy; got != "dev" {
 		t.Errorf("the stored creator = %q, want the subject the checks use", got)
 	}
@@ -50,10 +55,12 @@ func TestKeyCreatorIsThePersonsUsrIDOnEveryRead(t *testing.T) {
 	if err != nil || len(own) != 1 || own[0].CreatedBy != "usr-d1a2b3c4d5e6f7g8h9i0" {
 		t.Fatalf("a Developer's own list = %+v, %v; the own-key check must still match the subject", own, err)
 	}
+	coretest.AssertNoIdentityLeak(t, "list own API keys", own, leaks...)
 	all, err := svc.ListAPIKeys(asPerson("boss"), "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	coretest.AssertNoIdentityLeak(t, "list all API keys", all, leaks...)
 	want := map[string]string{created.ID: "usr-d1a2b3c4d5e6f7g8h9i0", "key-legacy": "", "key-stranger": ""}
 	for _, k := range all {
 		if w, ok := want[k.ID]; !ok || k.CreatedBy != w {
@@ -65,4 +72,5 @@ func TestKeyCreatorIsThePersonsUsrIDOnEveryRead(t *testing.T) {
 	if err != nil || edited.CreatedBy != "usr-d1a2b3c4d5e6f7g8h9i0" {
 		t.Errorf("update answers createdBy %q (%v), want the creator's usr- id", edited.CreatedBy, err)
 	}
+	coretest.AssertNoIdentityLeak(t, "update API key", edited, leaks...)
 }

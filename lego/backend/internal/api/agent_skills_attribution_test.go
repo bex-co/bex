@@ -243,6 +243,7 @@ func TestNewServerWiresAgentSkillUserIDsAcrossSurfaces(t *testing.T) {
 	if err := json.Unmarshal([]byte(mcpText(res)), &mcpSkill); err != nil {
 		t.Fatalf("unmarshal MCP create: %v (%s)", err, mcpText(res))
 	}
+	coretest.AssertNoIdentityLeak(t, "MCP create_agent_skill", json.RawMessage(mcpText(res)), adminSub, adminKeyID, adminOwnID)
 	if mcpSkill.UpdatedBy != adminPubID {
 		t.Fatalf("MCP create updatedBy = %q, want %q", mcpSkill.UpdatedBy, adminPubID)
 	}
@@ -255,11 +256,13 @@ func TestNewServerWiresAgentSkillUserIDsAcrossSurfaces(t *testing.T) {
 		return rec
 	}
 	rec := serveREST(httptest.NewRequest(http.MethodGet, "/v1/agent-skills/"+mcpSkill.ID, nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"`+adminPubID+`"`) || strings.Contains(rec.Body.String(), adminSub) || strings.Contains(rec.Body.String(), adminKeyID) {
+	coretest.AssertNoIdentityLeak(t, "REST/GraphQL reply", json.RawMessage(rec.Body.Bytes()), adminSub, adminKeyID, adminOwnID)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"`+adminPubID+`"`) {
 		t.Fatalf("REST GET skill = %d %s, want %q", rec.Code, rec.Body.String(), adminPubID)
 	}
 	rec = serveREST(httptest.NewRequest(http.MethodGet, "/v1/agent-skills/"+mcpSkill.ID+"/versions", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"`+adminPubID+`"`) || strings.Contains(rec.Body.String(), adminSub) || strings.Contains(rec.Body.String(), adminKeyID) {
+	coretest.AssertNoIdentityLeak(t, "REST/GraphQL reply", json.RawMessage(rec.Body.Bytes()), adminSub, adminKeyID, adminOwnID)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"`+adminPubID+`"`) {
 		t.Fatalf("REST GET versions = %d %s, want %q", rec.Code, rec.Body.String(), adminPubID)
 	}
 
@@ -280,7 +283,8 @@ func TestNewServerWiresAgentSkillUserIDsAcrossSurfaces(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
 	srv.graphqlHandler().ServeHTTP(rec, req.WithContext(keyCtx))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"`+adminPubID+`"`) || strings.Contains(rec.Body.String(), adminSub) || strings.Contains(rec.Body.String(), adminKeyID) {
+	coretest.AssertNoIdentityLeak(t, "REST/GraphQL reply", json.RawMessage(rec.Body.Bytes()), adminSub, adminKeyID, adminOwnID)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"`+adminPubID+`"`) {
 		t.Fatalf("GraphQL query = %d %s, want %q", rec.Code, rec.Body.String(), adminPubID)
 	}
 }

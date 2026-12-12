@@ -25,11 +25,17 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w1/m756: a deploy's page names who triggered it, Render's
 // triggerDetails.user, only where a person did and the caller may read people.
+
+// deployLeaks are the raw spellings these deploy tests seed (w9/158): a
+// person's identity subject and an API key's client id. A reply names a
+// person by usr- id and email only.
+var deployLeaks = []string{"kratos-alice", "kratos-bob", "kratos-gone", "key-client", "key-old"}
 
 // people is the identity directory: the subjects that are people (own- ids)
 // and their emails. A former member is still a person with an email; an
@@ -111,6 +117,7 @@ func triggerUserOf(t *testing.T, svc *Service, ctx context.Context, deployID str
 	if len(res.Errors) > 0 {
 		t.Fatalf("GraphQL: %v", res.Errors)
 	}
+	coretest.AssertNoIdentityLeak(t, "GraphQL deploy triggerDetails", res.Data, deployLeaks...)
 	return res.Data.(map[string]any)["deploy"].(map[string]any)["triggerDetails"].(map[string]any)["user"]
 }
 
