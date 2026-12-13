@@ -60,7 +60,7 @@ func TestPostgresGaugeSource(t *testing.T) {
 		},
 		{
 			metric: MetricDatabaseReplicationSlotRetainedWAL,
-			query:  `max by (slot_name) ((cnpg_bex_replication_slots_retained_wal_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",slot_name!=""} >= 0) and on (namespace,pod) (cnpg_pg_replication_in_recovery{namespace="tea-a",cnpg_io_cluster="dpg-a"} == 0))`,
+			query:  `max by (slot_name) ((cnpg_bex_replication_slots_retained_wal_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",slot_name!="",slot_name!~"pg_[0-9]+_sync_[0-9]+_[0-9]+"} >= 0) and on (namespace,pod) (cnpg_pg_replication_in_recovery{namespace="tea-a",cnpg_io_cluster="dpg-a"} == 0))`,
 			unit:   unitBytes, slot: "cdc",
 		},
 	} {
@@ -214,7 +214,8 @@ func TestPostgresGaugeRefusalsAndRetention(t *testing.T) {
 	}
 }
 
-// Evaluate the production expressions across a percentage boundary and a freeze.
+// Evaluate the production expressions across a percentage boundary and a
+// freeze. A table-sync slot's series never reach a slot metric (w22/085).
 func TestPostgresGaugeQueriesOnPrometheus(t *testing.T) {
 	promtool, err := exec.LookPath("promtool")
 	if err != nil {
@@ -267,6 +268,12 @@ tests:
         values: '8192 8192 8192'
       - series: 'cnpg_bex_replication_slots_retained_wal_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="cdc"}'
         values: '80 16384 -1'
+      - series: 'cnpg_bex_replication_slots_active{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="pg_16401_sync_16384_7448187437716318241"}'
+        values: '1 1 1'
+      - series: 'cnpg_bex_replication_slots_lag_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="pg_16401_sync_16384_7448187437716318241"}'
+        values: '4096 4096 4096'
+      - series: 'cnpg_bex_replication_slots_retained_wal_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="pg_16401_sync_16384_7448187437716318241"}'
+        values: '4096 4096 4096'
       - series: 'cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="physical"}'
         values: '80 8192 95469856'
     promql_expr_test:

@@ -74,9 +74,9 @@
 
 ## Closed 2026-12-13 (`/loopx w22`)
 
-- **DoD 1:** `bash scripts/render-docs-drift.sh` names no page of the 2026-12-09 and 12-10 round, and no Node row: [w22/063](../063.md) shipped. What it still names changed after 2026-12-10 and belongs to the next round: 13 new Workflows guides ([w22/084](../084.md)). `metrics-streams-reference`, also changed since, has its new hash, and its one difference is [w22/085](../../085.md) ([t007](done/t007.md)).
+- **DoD 1:** `bash scripts/render-docs-drift.sh` names no page of the 2026-12-09 and 12-10 round, and no Node row: [w22/063](../063.md) shipped. What it still names changed after 2026-12-10 and belongs to the next round: 13 new Workflows guides ([w22/084](../084.md)). `metrics-streams-reference`, also changed since, has its new hash, and its one difference is [w22/085](../085.md) ([t007](done/t007.md)).
 - **DoD 2:** `bash scripts/render-pricing-drift.sh` matches all 203 rows, `go test ./internal/pricing/...` passes, `render-workflow-prices.tsv` holds the five-column table as displayed, and no bex price changed ([t002](done/t002.md), `aa8af718db`).
 - **DoD 3:** `bash scripts/render-dashboard-ops.sh` passes with nothing to list: w6/255 shipped its entries' rows.
 - **DoD 4:** t003 and t004 ([t003](done/t003.md), [t004](done/t004.md)).
 - **DoD 5:** run [49128145925](https://github.com/bex-co/bex/actions/runs/49128145925) at `08e1a4cba8`: `render-pricing` and `render-dashboard-ops` pass, and `render-docs` fails only on w22/084's pages. `render-schema` passes, so w2/m910's `passwordEncryption` no longer fails it. `render-mcp` and `render-changelog` fail on Render changes made after the filing, owned by [w22/086](../../086.md) and [w22/087](../../087.md).
-- **DoD 6:** the differences found are [w22/065](../../blocked/065.md), [w22/066](../066.md), [w22/067](../067.md) and [w22/085](../../085.md); none was fixed here.
+- **DoD 6:** the differences found are [w22/065](../../blocked/065.md), [w22/066](../066.md), [w22/067](../067.md) and [w22/085](../085.md); none was fixed here.

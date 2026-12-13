@@ -145,10 +145,10 @@ func streamSlotQueries(cluster, primary string) []StreamQuery {
 	// leaves a gap, as an invalidated slot's retained WAL does on Render.
 	slot := func(name, unit, gauge string) StreamQuery {
 		return StreamQuery{Name: name, Unit: unit, Attrs: attrs,
-			Query: fmt.Sprintf(`max by (pod, slot_name, database) ((cnpg_bex_replication_slots_%s{%s,slot_name!=""} >= 0)%s)`, gauge, cluster, primary)}
+			Query: fmt.Sprintf(`max by (pod, slot_name, database) ((cnpg_bex_replication_slots_%s{%s,%s} >= 0)%s)`, gauge, cluster, promSlotMatcher, primary)}
 	}
 	throughput := StreamQuery{Name: "render.postgres.replication.slot.throughput", Unit: "By/s", Attrs: attrs,
-		Query: fmt.Sprintf(`max by (pod, slot_name, database) (clamp_min(rate(cnpg_bex_replication_slots_confirmed_flush_bytes{%s,slot_name!=""}[2m]), 0)%s)`, cluster, primary)}
+		Query: fmt.Sprintf(`max by (pod, slot_name, database) (clamp_min(rate(cnpg_bex_replication_slots_confirmed_flush_bytes{%s,%s}[2m]), 0)%s)`, cluster, promSlotMatcher, primary)}
 	return []StreamQuery{
 		slot("render.postgres.replication.slot.active", "1", "active"),
 		slot("render.postgres.replication.slot.lag.bytes", "By", "lag_bytes"),

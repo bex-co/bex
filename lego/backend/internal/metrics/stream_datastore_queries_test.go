@@ -17,9 +17,13 @@ limitations under the License.
 package metrics
 
 import (
+	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
 // renderPostgresSeries is metrics-streams-reference's list of
@@ -158,6 +162,47 @@ func TestStreamPostgresSeriesCarryRendersAttributes(t *testing.T) {
 			t.Errorf("%s attrs = %v, want %v", q.Name, q.Attrs, attrs)
 		}
 	}
+}
+
+// TestStreamPostgresSlotSeriesLeaveOutTableSyncSlots evaluates the five slot
+// series in Prometheus' engine: a subscription's own slot is reported, and the
+// pg_<subid>_sync_<relid>_<sysid> slot it creates to copy a table's first data
+// is not, as on Render (metrics-streams-reference § Logical replication
+// slots; w22/085).
+func TestStreamPostgresSlotSeriesLeaveOutTableSyncSlots(t *testing.T) {
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		testenv.Skip(t, "promtool not on PATH")
+	}
+	var rules strings.Builder
+	rules.WriteString(`rule_files: []
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_in_recovery{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1"}'
+        values: '0 0 0 0'
+`)
+	for _, slot := range []string{"cdc", "pg_16401_sync_16384_7448187437716318241"} {
+		for gauge, values := range map[string]string{"active": "1 1 1 1", "lag_bytes": "1 1 1 1",
+			"retained_wal_bytes": "1 1 1 1", "safe_wal_bytes": "1 1 1 1", "confirmed_flush_bytes": "0 60 120 180"} {
+			fmt.Fprintf(&rules, "      - series: 'cnpg_bex_replication_slots_%s{namespace=\"tea-a\",cnpg_io_cluster=\"dpg-a\",pod=\"dpg-a-1\",slot_name=\"%s\",database=\"app\"}'\n        values: '%s'\n", gauge, slot, values)
+		}
+	}
+	rules.WriteString("    promql_expr_test:\n")
+	// Every gauge is 1, and the confirmed position moves 60 bytes a minute.
+	cdc := []promTestSample{{`{database="app",pod="dpg-a-1",slot_name="cdc"}`, 1}}
+	var slotSeries int
+	for _, q := range StreamPostgresQueries(PostgresStream{Namespace: "tea-a", Cluster: "dpg-a"}) {
+		if strings.HasPrefix(q.Name, "render.postgres.replication.slot.") {
+			appendPromTestExpression(&rules, q.Query, "3m", cdc)
+			slotSeries++
+		}
+	}
+	if slotSeries != 5 {
+		t.Fatalf("evaluated %d slot series, want Render's five", slotSeries)
+	}
+	runPromtoolTests(t, promtool, rules.String())
 }
 
 func mapsEqual(a, b map[string]string) bool {

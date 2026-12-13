@@ -153,10 +153,18 @@ func promPostgresSizeQuery(gauge, cluster, primary string) string {
 	return fmt.Sprintf(`max by (datname) (%s{%s,datname!="",datname!~"postgres|template0|template1"}%s)`, gauge, cluster, primary)
 }
 
+// promSlotMatcher selects the logical slots Render reports, for the slot
+// endpoints and charts and the metrics stream alike. It leaves out the slot a
+// subscription creates to copy each table's first data,
+// pg_<subid>_sync_<relid>_<sysid>: permanent since PostgreSQL 14, so the CNPG
+// query's NOT temporary keeps it, and absent from Render's slot metrics
+// (metrics-streams-reference § Logical replication slots; w22/085).
+const promSlotMatcher = `slot_name!="",slot_name!~"pg_[0-9]+_sync_[0-9]+_[0-9]+"`
+
 // The custom CNPG query emits -1 when a value is unavailable. Filtering it
 // before grouping preserves a gap, including retained WAL after invalidation.
 func promPostgresSlotQuery(gauge, cluster, primary string) string {
-	return fmt.Sprintf(`max by (slot_name) ((cnpg_bex_replication_slots_%s{%s,slot_name!=""} >= 0)%s)`, gauge, cluster, primary)
+	return fmt.Sprintf(`max by (slot_name) ((cnpg_bex_replication_slots_%s{%s,%s} >= 0)%s)`, gauge, cluster, promSlotMatcher, primary)
 }
 
 func promPostgresLoadQuery(req PostgresGaugeRequest, cluster string) string {
