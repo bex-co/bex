@@ -651,6 +651,14 @@ func (s *Service) listSnapshotsFetched(ctx context.Context, group store.SandboxG
 	for _, row := range rows {
 		out = append(out, snapshotView(row))
 	}
+	// Render's pin: invalid_cursor is "malformed or unknown", so a well-formed
+	// cursor naming no snapshot this list reads (deleted and expired ones are
+	// not read) is refused rather than answered as an empty page.
+	if after != "" && !slices.ContainsFunc(out, func(sn Snapshot) bool { return sn.ID == after }) {
+		return nil, "", core.NewBadRequestError(CodeInvalidCursor,
+			fmt.Sprintf("%q names no snapshot of this group; a cursor is the last snapshot id of a page this list issued", after),
+			map[string]any{"field": "cursor"})
+	}
 	page, next := core.PageNext(out, after, core.PageLimitOrDefault(limit), func(sn Snapshot) string { return sn.ID })
 	return page, next, nil
 }

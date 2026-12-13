@@ -155,6 +155,32 @@ func TestSandboxListsRefuseACursorTheyDidNotIssueOnEverySurface(t *testing.T) {
 	}
 }
 
+func TestSnapshotListRefusesAWellFormedCursorNamingNoSnapshot(t *testing.T) {
+	f := newCursorFixture(t)
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	list := f.lists()[2]
+	cursor := ids.New(ids.SandboxSnapshot)
+	code, body := f.rest(t, list.restPath+"&cursor="+cursor)
+	if code != http.StatusBadRequest || errCode(body) != CodeInvalidCursor {
+		t.Errorf("REST = %d %s, want 400 %s", code, body, CodeInvalidCursor)
+	}
+	if out := gql.run(list.gqlField, fmt.Sprintf(`{ %s(%scursor: %q) { id } }`, list.gqlField, list.gqlArgs, cursor), nil); out.Code != CodeInvalidCursor {
+		t.Errorf("GraphQL = %+v, want %s", out, CodeInvalidCursor)
+	}
+	args := map[string]any{"cursor": cursor}
+	for k, v := range list.toolArgs {
+		args[k] = v
+	}
+	if out := mcpd.call(list.tool, args); out.Code != CodeInvalidCursor {
+		t.Errorf("MCP = %+v, want %s", out, CodeInvalidCursor)
+	}
+	// The group and image lists keep Render's silent end of list.
+	if code, _ := f.rest(t, f.lists()[0].restPath+"&cursor="+ids.New(ids.SandboxGroup)); code != http.StatusOK {
+		t.Errorf("group list with an unknown well-formed cursor = %d, want 200", code)
+	}
+}
+
 // jsonEscaped is s as it appears inside a JSON string.
 func jsonEscaped(s string) string {
 	raw, _ := json.Marshal(s)
