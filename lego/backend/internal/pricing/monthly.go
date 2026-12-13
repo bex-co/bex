@@ -228,7 +228,9 @@ type VariableCost struct {
 // autoscaled/multi-instance resources surface in Variable instead of (or, for
 // scaling, alongside) their base line. The total sums the displayed lines'
 // rounded cents, so the panel always adds up: rounding the raw float sum can
-// drift a cent from what the lines show.
+// drift a cent from what the lines show. Each line is likewise the sum of its
+// rounded instance and storage cents, so a line's breakdown adds to its own
+// monthly figure.
 func (s *Sheet) MonthlyEstimate(resources []MonthlyResource) MonthlyEstimate {
 	var totalCents int64
 	lines := make([]MonthlyLine, 0, len(resources))
@@ -245,7 +247,8 @@ func (s *Sheet) MonthlyEstimate(resources []MonthlyResource) MonthlyEstimate {
 		}
 
 		instanceUSD := s.rateFor(store.UsageKindInstanceSeconds, r.Tier, r.ResourceKind) * MonthSeconds
-		if math.Round(instanceUSD*100) == 0 {
+		instanceCents := int64(math.Round(instanceUSD * 100))
+		if instanceCents == 0 {
 			// Free (or unknown) instance tier: the whole resource contributes
 			// nothing — including its storage floor, matching Render's
 			// blueprint estimate, which filters $0 plans out entirely.
@@ -263,7 +266,14 @@ func (s *Sheet) MonthlyEstimate(resources []MonthlyResource) MonthlyEstimate {
 			// (docs/ADR082-persistent-disks.md D8).
 			storageUSD = float64(r.StorageGB) * s.disk * MonthSeconds
 		}
-		lineUSD := instanceUSD + storageUSD
+		// The line is the sum of its rounded components, not the rounded
+		// float sum: a half-cent component (a 1 GB disk at $0.175) rounds
+		// up alone but its float sum with the instance can land 1 ULP
+		// below the boundary and round down, so the panel would print
+		// "Instance $4.90 + Disk $0.18" over a $5.07 line. Summing cents
+		// keeps every displayed figure agreeing to the cent.
+		storageCents := int64(math.Round(storageUSD * 100))
+		lineCents := instanceCents + storageCents
 
 		label := r.TierLabel
 		if label == "" {
@@ -272,17 +282,17 @@ func (s *Sheet) MonthlyEstimate(resources []MonthlyResource) MonthlyEstimate {
 		addLine := func(name string) {
 			// One entry per displayed line: the total is the sum of what
 			// the lines show, to the cent.
-			totalCents += int64(math.Round(lineUSD * 100))
+			totalCents += lineCents
 			line := MonthlyLine{
 				Name:         name,
 				ResourceKind: r.ResourceKind,
 				Tier:         r.Tier,
 				TierLabel:    label,
-				MonthlyUSD:   FormatUSD(lineUSD),
-				InstanceUSD:  FormatUSD(instanceUSD),
+				MonthlyUSD:   FormatUSD(float64(lineCents) / 100),
+				InstanceUSD:  FormatUSD(float64(instanceCents) / 100),
 			}
-			if math.Round(storageUSD*100) != 0 {
-				line.StorageUSD = FormatUSD(storageUSD)
+			if storageCents != 0 {
+				line.StorageUSD = FormatUSD(float64(storageCents) / 100)
 				line.StorageGB = r.StorageGB
 			}
 			lines = append(lines, line)

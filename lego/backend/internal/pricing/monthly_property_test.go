@@ -283,6 +283,57 @@ func TestMonthlyEstimateTotalEqualsSumOfLines(t *testing.T) {
 	}
 }
 
+// Each line's breakdown adds to its own figure: InstanceUSD + StorageUSD ==
+// MonthlyUSD, to the cent. Rounding the float sum instead drifts a cent at
+// half-cent boundaries — a starter service with a 1 GB disk priced its line
+// $5.07 while its components read $4.90 + $0.18 (the $0.175 disk month rounds
+// up alone, but the float sum lands 1 ULP below $5.075 and rounds down).
+func TestMonthlyEstimateLineComponentsAgree(t *testing.T) {
+	// The named regression case.
+	got := Default.MonthlyEstimate([]MonthlyResource{
+		{Name: "web", ResourceKind: store.ResourceKindService, Tier: "starter", StorageGB: 1},
+	})
+	if len(got.Lines) != 1 {
+		t.Fatalf("lines = %d, want 1: %+v", len(got.Lines), got.Lines)
+	}
+	if l := got.Lines[0]; l.InstanceUSD != "4.90" || l.StorageUSD != "0.18" || l.MonthlyUSD != "5.08" {
+		t.Errorf("starter + 1GB disk = %+v, want instance 4.90 + storage 0.18 = monthly 5.08", l)
+	}
+	if got.TotalUSD != "5.08" {
+		t.Errorf("TotalUSD = %s, want 5.08", got.TotalUSD)
+	}
+
+	// The sweep: every priced family at every size, with a coverage counter
+	// proving the storage-bearing branch was actually exercised.
+	sizes := make([]int32, 0, 201)
+	for gb := int32(0); gb <= 200; gb++ {
+		sizes = append(sizes, gb)
+	}
+	withStorage := 0
+	for _, fam := range propFamilies {
+		for _, size := range sizes {
+			r := fam
+			r.StorageGB = size
+			est := Default.MonthlyEstimate([]MonthlyResource{r})
+			for _, l := range est.Lines {
+				var stor int64
+				if l.StorageUSD != "" {
+					stor = monthlyCents(t, l.StorageUSD)
+					withStorage++
+				}
+				inst := monthlyCents(t, l.InstanceUSD)
+				if monthly := monthlyCents(t, l.MonthlyUSD); inst+stor != monthly {
+					t.Errorf("%s/%s at %dGB: instance %s + storage %q = %d cents != monthly %s",
+						fam.Tier, fam.ResourceKind, size, l.InstanceUSD, l.StorageUSD, inst+stor, l.MonthlyUSD)
+				}
+			}
+		}
+	}
+	if withStorage == 0 {
+		t.Fatal("sweep never produced a storage component; the claim is unproven")
+	}
+}
+
 // The estimate is deterministic: same resources, same figure, every time.
 func TestMonthlyEstimateDeterministic(t *testing.T) {
 	in := []MonthlyResource{
