@@ -764,6 +764,11 @@ type WebhookEventRow struct {
 	// caching as it was, which is no event.
 	EdgeCacheEnabledTo *bool
 	FactType           string // fact rows: closed service_event_facts.fact_type
+	// ReasonCode is the closed service_event_facts.reason_code on fact rows
+	// (e.g. image_pull_backoff on a cron_job_run_ended whose sibling
+	// image_pull_failed fact carries the pull failure email, w35/m932). Empty
+	// on every other arm.
+	ReasonCode string
 	// AppID is the app's internal control-plane id, as opposed to ServiceID's
 	// public composite. Empty on the datastore audit arm, which has no app.
 	AppID string
@@ -811,6 +816,7 @@ WITH feed AS (
            ''::text                            AS status,
            ''::text                            AS verb,
            ''::text                            AS fact_type,
+           ''::text                            AS reason_code,
 	       NULL::boolean                       AS auto_deploy_enabled,
 	       NULL::boolean                       AS edge_cache_enabled_to,
            a.id                                AS app_id,
@@ -829,6 +835,7 @@ WITH feed AS (
            '` + EventPhaseEnded + `'::text,
            d.id,
            d.status,
+           ''::text,
            ''::text,
            ''::text,
 	       NULL::boolean,
@@ -850,6 +857,7 @@ WITH feed AS (
            ''::text,
            ''::text,
            e.verb,
+           ''::text,
            ''::text,
 	       e.auto_deploy_enabled,
 	       e.edge_cache_enabled_to,
@@ -878,6 +886,7 @@ WITH feed AS (
            ''::text,
 		   e.verb,
 		   ''::text,
+		   ''::text,
 		   NULL::boolean,
 		   NULL::boolean,
 		   ''::text,
@@ -900,6 +909,7 @@ WITH feed AS (
            COALESCE(f.status, ''),
            ''::text,
            f.fact_type,
+           COALESCE(f.reason_code, ''),
 	       NULL::boolean,
 	       NULL::boolean,
            a.id,
@@ -920,6 +930,7 @@ WITH feed AS (
            ''::text,
            ''::text,
            f.fact_type,
+           ''::text,
 	       NULL::boolean,
 	       NULL::boolean,
            ''::text,
@@ -939,6 +950,7 @@ WITH feed AS (
            ''::text,
            ''::text,
            ''::text,
+           ''::text,
            NULL::boolean,
            NULL::boolean,
            ''::text,
@@ -946,7 +958,7 @@ WITH feed AS (
     FROM agent_session_turn_events e
     WHERE e.workspace_id = ANY($5)
 )
-SELECT cursor_at, key, at, tenant_id, service_id, service_name, source, phase, deploy_id, status, verb, fact_type, auto_deploy_enabled, edge_cache_enabled_to, app_id, agent_turn
+SELECT cursor_at, key, at, tenant_id, service_id, service_name, source, phase, deploy_id, status, verb, fact_type, reason_code, auto_deploy_enabled, edge_cache_enabled_to, app_id, agent_turn
 FROM feed
 WHERE (cursor_at, key) > ($1, $2) AND cursor_at <= $3
 ORDER BY cursor_at, key
@@ -966,7 +978,7 @@ func (s *PGStore) ListWebhookEvents(ctx context.Context, afterAt time.Time, afte
 	var out []WebhookEventRow
 	for rows.Next() {
 		var r WebhookEventRow
-		if err := rows.Scan(&r.CursorAt, &r.Key, &r.At, &r.TenantID, &r.ServiceID, &r.ServiceName, &r.Source, &r.Phase, &r.DeployID, &r.Status, &r.Verb, &r.FactType, &r.AutoDeployEnabled, &r.EdgeCacheEnabledTo, &r.AppID, &r.Turn); err != nil {
+		if err := rows.Scan(&r.CursorAt, &r.Key, &r.At, &r.TenantID, &r.ServiceID, &r.ServiceName, &r.Source, &r.Phase, &r.DeployID, &r.Status, &r.Verb, &r.FactType, &r.ReasonCode, &r.AutoDeployEnabled, &r.EdgeCacheEnabledTo, &r.AppID, &r.Turn); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

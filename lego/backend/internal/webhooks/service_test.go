@@ -797,11 +797,23 @@ func TestCronWebhookEventsComeFromObservedFactsNotIntentVerbs(t *testing.T) {
 		}
 	}
 	for factType, want := range map[store.ServiceEventFactType]string{
-		store.EventFactCronRunStarted: TypeCronJobRunStarted,
-		store.EventFactCronRunEnded:   TypeCronJobRunEnded,
+		store.EventFactCronRunStarted:  TypeCronJobRunStarted,
+		store.EventFactCronRunEnded:    TypeCronJobRunEnded,
+		store.EventFactImagePullFailed: TypeImagePullFailed,
 	} {
 		if got := factEvents[string(factType)]; got != want {
 			t.Errorf("factEvents[%q] = %q, want %q", factType, got, want)
+		}
+		row := store.WebhookEventRow{
+			Key:         "fact:cron:srv-cron:nightly-100:" + string(factType),
+			Source:      store.EventSourceFact,
+			FactType:    string(factType),
+			ServiceID:   "srv-cron",
+			ServiceName: "nightly",
+		}
+		gotType, data, ok := project(row)
+		if !ok || gotType != want || data.ServiceID != "srv-cron" || !strings.HasPrefix(data.ID, "evt-") {
+			t.Errorf("project(%s) = (%q, %+v, %v), want %q with evt- id", factType, gotType, data, ok, want)
 		}
 	}
 }

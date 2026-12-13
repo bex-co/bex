@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -704,7 +705,7 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 	}
 	r.recordAutoscalingObservations(ctx, d.ID, cur)
 	r.recordPlatformRedeployFacts(ctx, d.ID, cur.Status.PlatformRedeploy)
-	r.recordCronRunFacts(ctx, d.ID, cur.Status.Runs)
+	r.recordCronRunFactsWithImage(ctx, d.ID, cur.Status.Runs, cmp.Or(cur.Status.Image, cur.Spec.Image))
 	r.recordInitialDeployHookFacts(ctx, d.ID, cur.Status.InitialDeployHook)
 }
 
@@ -822,9 +823,13 @@ func (r *Reconciler) recordCanceledPreDeploy(ctx context.Context, appID string, 
 // status.runs, so this path does not special-case how a run was requested.
 // Stable source keys make every resync and process restart an idempotent replay.
 func (r *Reconciler) recordCronRunFacts(ctx context.Context, appID string, runs []appv1alpha1.CronRun) {
+	r.recordCronRunFactsWithImage(ctx, appID, runs, "")
+}
+
+func (r *Reconciler) recordCronRunFactsWithImage(ctx context.Context, appID string, runs []appv1alpha1.CronRun, defaultImage string) {
 	var facts []ServiceEventFact
 	for _, run := range runs {
-		facts = append(facts, cronRunFacts(appID, run)...)
+		facts = append(facts, cronRunFactsWithImage(appID, run, defaultImage)...)
 	}
 	if err := r.Store.InsertServiceEventFacts(ctx, facts); err != nil {
 		log.Printf("controlplane: record cron-run facts for %s: %v", appID, err)
@@ -835,9 +840,19 @@ func (r *Reconciler) recordCronRunFacts(ctx context.Context, appID string, runs 
 // emitted only with an observed StartedAt; terminal intent alone is insufficient
 // and an ended fact waits for the operator's FinishedAt + terminal status.
 func cronRunFacts(appID string, run appv1alpha1.CronRun) []ServiceEventFact {
+	return cronRunFactsWithImage(appID, run, "")
+}
+
+// cronRunFactsWithImage projects one observed cron run into append-only facts:
+// cron_job_run_started, cron_job_run_ended, and — when the run failed its image
+// pull (w35/m932) — one image_pull_failed fact carrying the pulled image and
+// w4/m669 cause/remedy sentence. Stable per-run source keys make re-reconciles
+// and restarts idempotent.
+func cronRunFactsWithImage(appID string, run appv1alpha1.CronRun, defaultImage string) []ServiceEventFact {
 	if appID == "" || run.Name == "" {
 		return nil
 	}
+	runID := ids.Derive(ids.CronRun, run.Name)
 	var facts []ServiceEventFact
 	if started, ok := parseObservedTime(run.StartedAt); ok {
 		facts = append(facts, ServiceEventFact{
@@ -846,7 +861,7 @@ func cronRunFacts(appID string, run appv1alpha1.CronRun) []ServiceEventFact {
 			Type:      EventFactCronRunStarted,
 			At:        started,
 			// The run's public id exists from the moment it starts (w4/259).
-			RunID: ids.Derive(ids.CronRun, run.Name),
+			RunID: runID,
 		})
 	}
 	finished, ok := parseObservedTime(run.FinishedAt)
@@ -870,7 +885,7 @@ func cronRunFacts(appID string, run appv1alpha1.CronRun) []ServiceEventFact {
 		Type:      EventFactCronRunEnded,
 		At:        finished,
 		Status:    status,
-		RunID:     ids.Derive(ids.CronRun, run.Name),
+		RunID:     runID,
 	}
 	if status == EventStatusFailed {
 		ended.ReasonCode, ended.ExitCode = cronRunReasonCodes[run.FailureReason], run.ExitCode
@@ -878,12 +893,26 @@ func cronRunFacts(appID string, run appv1alpha1.CronRun) []ServiceEventFact {
 			ended.MemoryLimit = run.MemoryLimit
 		}
 	}
-	return append(facts, ended)
+	facts = append(facts, ended)
+	if status == EventStatusFailed && run.FailureReason == appv1alpha1.CronRunReasonImagePullFailed {
+		facts = append(facts, ServiceEventFact{
+			SourceKey:  cronRunSourceKey(appID, run.Name, cronRunImagePullFailed),
+			AppID:      appID,
+			Type:       EventFactImagePullFailed,
+			At:         finished,
+			Image:      cmp.Or(run.Image, defaultImage),
+			RunID:      runID,
+			Message:    imagePullFailedCause(run.FailureMessage),
+			ReasonCode: EventReasonImagePullBackoff,
+		})
+	}
+	return facts
 }
 
 const (
-	cronRunStarted = "started"
-	cronRunEnded   = "ended"
+	cronRunStarted         = "started"
+	cronRunEnded           = "ended"
+	cronRunImagePullFailed = "image_pull_failed"
 )
 
 // cronRunSourceKey is a cron run transition's fact source key. Its feed row's
@@ -936,6 +965,7 @@ var cronRunReasonCodes = map[string]string{
 	appv1alpha1.CronRunReasonOOMKilled:        EventReasonOOMKilled,
 	appv1alpha1.CronRunReasonEvicted:          EventReasonEvicted,
 	appv1alpha1.CronRunReasonDeadlineExceeded: EventReasonTimedOut,
+	appv1alpha1.CronRunReasonImagePullFailed:  EventReasonImagePullBackoff,
 }
 
 func parseObservedTime(value string) (time.Time, bool) {

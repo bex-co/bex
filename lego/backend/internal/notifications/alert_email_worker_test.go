@@ -547,3 +547,78 @@ func TestAHealthCheckRestartEmailSaysTheInstanceWasRestarted(t *testing.T) {
 		}
 	}
 }
+
+// w35/m932: a cron run that failed its image pull writes both cron_job_run_ended
+// (status=failed, reason_code=image_pull_backoff) and image_pull_failed. The
+// worker sends exactly ONE Image Pull Failed email carrying the w4/m669 cause
+// and remedy (never a duplicate generic Cron job failed email), honors the
+// service's notificationsToSend policy, and keeps sending AlertEmailCronFailed
+// for non-pull cron failures.
+func TestCronRunImagePullFailedEmailsOnceWithCauseAndHonorsPolicy(t *testing.T) {
+	const img = "docker.io/acme/job:missing"
+	cause := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound,
+		appv1alpha1.DeployReasonParam{Name: "image", Value: img})
+	pullKey := "fact:cron:srv-cron:nightly-100:image_pull_failed"
+	endedPullKey := "fact:cron:srv-cron:nightly-100:ended"
+	endedExitKey := "fact:cron:srv-cron:nightly-101:ended"
+	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {
+		{TenantID: "tea-a", Subject: "alice", DeployFailed: true},
+		{TenantID: "tea-a", Subject: "bob", DeployFailed: false},
+	}}
+	rows := []store.WebhookEventRow{
+		{
+			TenantID: "tea-a", ServiceID: "tea-a-nightly", AppID: "srv-cron", ServiceName: "nightly",
+			Key: endedPullKey, Source: store.EventSourceFact,
+			FactType: string(store.EventFactCronRunEnded), Status: store.EventStatusFailed,
+			ReasonCode: store.EventReasonImagePullBackoff,
+		},
+		{
+			TenantID: "tea-a", ServiceID: "tea-a-nightly", AppID: "srv-cron", ServiceName: "nightly",
+			Key: pullKey, Source: store.EventSourceFact,
+			FactType:   string(store.EventFactImagePullFailed),
+			ReasonCode: store.EventReasonImagePullBackoff,
+		},
+		{
+			TenantID: "tea-a", ServiceID: "tea-a-nightly", AppID: "srv-cron", ServiceName: "nightly",
+			Key: endedExitKey, Source: store.EventSourceFact,
+			FactType: string(store.EventFactCronRunEnded), Status: store.EventStatusFailed,
+			ReasonCode: store.EventReasonNonZeroExit,
+		},
+	}
+
+	for _, tc := range []struct {
+		level string
+		want  []string // "<subject>:<event>"
+	}{
+		// default follows each member's preference (alice opted in, bob opted out).
+		{appv1alpha1.NotificationsToSendDefault, []string{"alice:" + store.AlertEmailImagePullFailed, "alice:" + store.AlertEmailCronFailed}},
+		// Explicit failure override sends to every workspace member (ADR052 D2).
+		{appv1alpha1.NotificationsToSendFailure, []string{
+			"alice:" + store.AlertEmailImagePullFailed, "bob:" + store.AlertEmailImagePullFailed,
+			"alice:" + store.AlertEmailCronFailed, "bob:" + store.AlertEmailCronFailed,
+		}},
+		{appv1alpha1.NotificationsToSendNone, nil},
+	} {
+		level := tc.level
+		w := &AlertEmailWorker{
+			Store:  &fakeAlertStore{results: map[string]string{pullKey: cause}},
+			Policy: func(context.Context, string, string) (string, error) { return level, nil },
+		}
+		items, err := w.projectFeed(t.Context(), rows, byTenant)
+		if err != nil {
+			t.Fatalf("level %s: %v", level, err)
+		}
+		var got []string
+		for _, item := range items {
+			got = append(got, item.Subject+":"+item.Event)
+			if item.Event == store.AlertEmailImagePullFailed {
+				if item.SourceKey != pullKey || !strings.HasPrefix(item.Detail, "The image "+img) || !strings.HasSuffix(item.Detail, ".") {
+					t.Errorf("level %s: pull email item = %+v, want cause sentence for %s", level, item, img)
+				}
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("level %s: deliveries = %v, want %v (items: %+v)", level, got, tc.want, items)
+		}
+	}
+}

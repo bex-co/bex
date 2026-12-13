@@ -775,3 +775,104 @@ func TestPGCronRunOOMMemoryLimitRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// TestPGCronRunImagePullFailedRoundTrip is w35/m932: a pull-failed cron run
+// persists started, cron_job_run_ended (reason_code=image_pull_backoff), and
+// one image_pull_failed fact carrying image + cause message. All reads
+// (ListServiceEvents, GetServiceEvent, ListWebhookEvents with ReasonCode,
+// AlertFactMessages, and ListCronRunRecords) see the exact expected shapes,
+// and replaying recordCronRunFactsWithImage never duplicates rows.
+func TestPGCronRunImagePullFailedRoundTrip(t *testing.T) {
+	st, _, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	const img = "docker.io/acme/cron:missing"
+	app, err := st.CreateApp(ctx, App{
+		TenantID: tenant.ID,
+		Name:     fmt.Sprintf("cron-pull-%d", time.Now().UnixNano()),
+		Image:    img,
+		Branch:   "main",
+		Tier:     "starter",
+		Type:     appv1alpha1.TypeCronJob,
+	})
+	if err != nil {
+		t.Fatalf("create cron app: %v", err)
+	}
+	base := time.Now().UTC().Truncate(time.Second)
+	cause := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound,
+		appv1alpha1.DeployReasonParam{Name: "image", Value: img})
+	run := appv1alpha1.CronRun{
+		Name:           "nightly-pull-200",
+		StartedAt:      base.Add(-2 * time.Minute).Format(time.RFC3339),
+		FinishedAt:     base.Add(-30 * time.Second).Format(time.RFC3339),
+		Status:         appv1alpha1.CronRunFailed,
+		FailureReason:  appv1alpha1.CronRunReasonImagePullFailed,
+		FailureMessage: cause,
+		Image:          img,
+	}
+
+	rec := &Reconciler{Store: st}
+	rec.recordCronRunFactsWithImage(ctx, app.ID, []appv1alpha1.CronRun{run}, img)
+	// Replay must be idempotent.
+	rec.recordCronRunFactsWithImage(ctx, app.ID, []appv1alpha1.CronRun{run}, img)
+
+	pullRows, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{
+		FactTypes: []string{string(EventFactImagePullFailed)},
+	})
+	if err != nil || len(pullRows) != 1 {
+		t.Fatalf("list image_pull_failed = %+v (%v), want 1 row", pullRows, err)
+	}
+	if pullRows[0].Image != img || pullRows[0].ImagePullMessage != cause ||
+		pullRows[0].ReasonCode != EventReasonImagePullBackoff ||
+		pullRows[0].FactRunID != ids.Derive(ids.CronRun, run.Name) {
+		t.Fatalf("image_pull_failed row = %+v", pullRows[0])
+	}
+	gotPull, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, pullRows[0].Key))
+	if err != nil || gotPull.Event.Image != img || gotPull.Event.ImagePullMessage != cause {
+		t.Fatalf("GetServiceEvent(image_pull_failed) = %+v (%v)", gotPull, err)
+	}
+
+	endedRows, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{
+		FactTypes: []string{string(EventFactCronRunEnded)},
+	})
+	if err != nil || len(endedRows) != 1 || endedRows[0].FactStatus != EventStatusFailed ||
+		endedRows[0].ReasonCode != EventReasonImagePullBackoff {
+		t.Fatalf("list cron_job_run_ended = %+v (%v), want 1 failed image_pull_backoff row", endedRows, err)
+	}
+
+	// ListWebhookEvents exposes ReasonCode on service_event_facts rows so
+	// AlertEmailWorker suppresses the duplicate generic cron_failed email,
+	// while AlertFactMessages returns the cause for image_pull_failed.
+	whRows, err := st.ListWebhookEvents(ctx, time.Time{}, "", time.Now().UTC().Add(time.Minute), []string{}, []string{tenant.ID}, 50)
+	if err != nil {
+		t.Fatalf("ListWebhookEvents: %v", err)
+	}
+	var seenEnded, seenPull *WebhookEventRow
+	for i := range whRows {
+		if whRows[i].AppID != app.ID {
+			continue
+		}
+		switch whRows[i].FactType {
+		case string(EventFactCronRunEnded):
+			seenEnded = &whRows[i]
+		case string(EventFactImagePullFailed):
+			seenPull = &whRows[i]
+		}
+	}
+	if seenEnded == nil || seenEnded.ReasonCode != EventReasonImagePullBackoff || seenEnded.Status != EventStatusFailed {
+		t.Fatalf("webhook cron_job_run_ended = %+v, want failed with ReasonCode image_pull_backoff", seenEnded)
+	}
+	if seenPull == nil || seenPull.ReasonCode != EventReasonImagePullBackoff {
+		t.Fatalf("webhook image_pull_failed = %+v, want ReasonCode image_pull_backoff", seenPull)
+	}
+	msgs, err := st.AlertFactMessages(ctx, []WebhookEventRow{*seenPull})
+	if err != nil || msgs[seenPull.Key] != cause {
+		t.Fatalf("AlertFactMessages = %v (%v), want %q", msgs, err, cause)
+	}
+
+	// Cron run history rebuilds exactly one failed run (never duplicated by the
+	// sibling image_pull_failed fact).
+	hist, err := st.ListCronRunRecords(ctx, app.ID, "", nil, 10)
+	if err != nil || len(hist) != 1 || hist[0].ID != ids.Derive(ids.CronRun, run.Name) || hist[0].Status != EventStatusFailed {
+		t.Fatalf("ListCronRunRecords = %+v (%v), want 1 failed run", hist, err)
+	}
+}

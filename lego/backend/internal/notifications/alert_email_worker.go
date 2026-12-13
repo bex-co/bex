@@ -305,7 +305,11 @@ func classifyAlertEmail(row store.WebhookEventRow) (event, detail string, ok boo
 		}
 		return store.AlertEmailImagePullFailed, "", true
 	case string(store.EventFactCronRunEnded):
-		if row.Status == store.EventStatusFailed {
+		// A cron run that failed its image pull records a sibling
+		// image_pull_failed fact (w35/m932), which mails
+		// AlertEmailImagePullFailed with the w4/m669 cause and remedy; suppress
+		// the generic cron-failure mail so each failed run sends one email.
+		if row.Status == store.EventStatusFailed && row.ReasonCode != store.EventReasonImagePullBackoff {
 			return store.AlertEmailCronFailed, "", true
 		}
 	}

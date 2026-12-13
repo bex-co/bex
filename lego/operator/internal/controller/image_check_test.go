@@ -176,8 +176,8 @@ func TestImageCheckPredicate(t *testing.T) {
 	}
 }
 
-// Only a running web service, private service or background worker on a
-// prebuilt image outside bex's registry is checked.
+// Only an active web service, private service, background worker or cron job on
+// a prebuilt image outside bex's registry is checked (w4/m671, w35/m932).
 func TestImageCheckTarget(t *testing.T) {
 	r := &AppReconciler{Mode: ModeKubernetes, Registry: "zot.bex-registry.svc:5000"}
 	app := func(mutate func(*appv1alpha1.App)) *appv1alpha1.App {
@@ -194,6 +194,12 @@ func TestImageCheckTarget(t *testing.T) {
 			a.Spec.Type = appv1alpha1.TypeBackgroundWorker
 			a.Status.Image = "ghcr.io/acme/w:v1"
 		},
+		"cron": func(a *appv1alpha1.App) {
+			a.Spec.Type = appv1alpha1.TypeCronJob
+			a.Spec.Schedule = "*/5 * * * *"
+			a.Spec.Image = "ghcr.io/acme/job:v1"
+			a.Status.Image = "ghcr.io/acme/job:v1"
+		},
 		"sleeping":  func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseHibernated },
 		"hub alias": func(a *appv1alpha1.App) { a.Status.Image = "docker.io/library/nginx:1.27" },
 	} {
@@ -204,7 +210,17 @@ func TestImageCheckTarget(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(*appv1alpha1.App){
 		"suspended": func(a *appv1alpha1.App) { a.Spec.Suspended = true; a.Status.Phase = appv1alpha1.PhaseHibernated },
-		"cron":      func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob },
+		"suspended cron": func(a *appv1alpha1.App) {
+			a.Spec.Type = appv1alpha1.TypeCronJob
+			a.Spec.Suspended = true
+			a.Status.Phase = appv1alpha1.PhaseHibernated
+			a.Status.Image = "ghcr.io/acme/job:v1"
+		},
+		"bex-built cron": func(a *appv1alpha1.App) {
+			a.Spec.Type = appv1alpha1.TypeCronJob
+			a.Spec.Image = ""
+			a.Status.Image = "zot.bex-registry.svc:5000/tea-x/job@sha256:" + sha64
+		},
 		"static":    func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeStaticSite },
 		"deploying": func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseDeploying },
 		"failed":    func(a *appv1alpha1.App) { a.Status.Phase = appv1alpha1.PhaseFailed },

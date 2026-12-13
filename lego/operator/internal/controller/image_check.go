@@ -148,15 +148,16 @@ func (r *AppReconciler) imageCheckClock() time.Time {
 
 // imageCheckTarget is the image the check reads for app, and the App whose
 // registry credential reads it (externalImageCredentials), or "" when app is
-// not checked now. Checked: a web service, private service or background
-// worker that runs (or sleeps, a free web service whose wake pulls its image)
-// and is not suspended, whose served image (status.image, the reference its
-// pods pull: a digest for an image-port service, the deployed tag for a
-// worker) is a prebuilt image outside bex's own registry. A cron job has no
-// running instance, and a static site or build source runs nothing; a build
-// in bex's registry is kept there by retention's live tag (w1/m183).
+// not checked now. Checked: a web service, private service, background worker
+// or cron job that runs (or sleeps, a free web service whose wake pulls its
+// image) and is not suspended, whose served image (status.image, the reference
+// its pods pull) is a prebuilt image outside bex's own registry. A cron job
+// pulls its image on every run, so checking active image crons surfaces a
+// deleted image or revoked credential before the next scheduled slot
+// (w35/m932). A static site or build source runs nothing; a build in bex's
+// registry is kept there by retention's live tag (w1/m183).
 func (r *AppReconciler) imageCheckTarget(ctx context.Context, app *appv1alpha1.App) (string, *appv1alpha1.App, error) {
-	if app.Spec.Suspended || !app.RollsDeployment() ||
+	if app.Spec.Suspended || (!app.RollsDeployment() && app.Spec.Type != appv1alpha1.TypeCronJob) ||
 		app.Status.Phase != appv1alpha1.PhaseRunning && app.Status.Phase != appv1alpha1.PhaseHibernated {
 		return "", nil, nil
 	}

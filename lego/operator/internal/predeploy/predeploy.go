@@ -502,16 +502,17 @@ func startErrorMessage(runtimeMsg string) string {
 		appv1alpha1.PreDeployCouldNotStartPrefix, program, appv1alpha1.PreDeployNeverRanSuffix)
 }
 
-// imagePullGrace is how long the Job's pod may wait on a failing image pull
-// before the step fails (w8/m44). The kubelet's first ErrImagePull can be a
-// registry blip; by 90s it has retried with back-off, and a tag that does not
-// exist will not appear. Waiting out the 10-minute Job deadline instead only
-// delayed the same verdict behind a message about a command that never ran.
-const imagePullGrace = 90 * time.Second
+// ImagePullGrace is how long a pod may wait on a permanent image-pull refusal
+// (404/401/403) before failing (w8/m44, shared with cron runs in w35/m932).
+// The kubelet's first ErrImagePull can be a registry blip; by 90s it has
+// retried with back-off, and a tag that does not exist will not appear.
+// Waiting out the Job deadline instead only delayed the same verdict behind a
+// message about a command that never ran.
+const ImagePullGrace = 90 * time.Second
 
 // PullFailure explains a pending pre-deploy Job whose image cannot start.
 // Malformed references fail immediately; permanent pull errors wait through
-// imagePullGrace. Transient errors retain the Job and rollout deadlines.
+// ImagePullGrace. Transient errors retain the Job and rollout deadlines.
 // builds recognizes the platform's own builds, whose failure is worded in
 // product terms; nil treats every image as one the user supplied.
 func PullFailure(ctx context.Context, cl client.Reader, j *batchv1.Job, now time.Time, builds BuildImage) string {
@@ -529,16 +530,28 @@ func pullsWithCredential(j *batchv1.Job) bool {
 	return len(j.Spec.Template.Spec.ImagePullSecrets) > 0
 }
 
-// PermanentPullFailure is shared by pre-deploy Jobs and rollout pods. Malformed
-// references cannot recover through retries. Missing-image and denied-auth
-// answers wait through imagePullGrace; network errors and plain backoff cannot
-// shorten the deadline. Docker Hub answers a missing repository with "pull
-// access denied, repository does not exist … insufficient_scope" rather than a
-// 404, so that vocabulary counts too (w8/131): a fixed tag or credential
-// arrives with a new deploy. GHCR answers every missing, private or
-// wrong-credential pull with "403 Forbidden" at its token endpoint, so a
-// 403 (and the "denied:" code) counts the same way (w4/392); rate limits
-// and 5xx stay transient.
+// PermanentPullStatus reports whether a kubelet pull error message names a
+// permanent registry refusal (404 not found, 401/403 access or credential
+// denied) rather than a transient rate limit, 5xx, network error or bare
+// backoff.
+func PermanentPullStatus(kubelet string) bool {
+	switch kubeletPullStatus(kubelet) {
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+		return true
+	}
+	return false
+}
+
+// PermanentPullFailure is shared by pre-deploy Jobs, rollout pods and cron
+// runs. Malformed references cannot recover through retries. Missing-image and
+// denied-auth answers wait through ImagePullGrace; network errors and plain
+// backoff cannot shorten the deadline. Docker Hub answers a missing repository
+// with "pull access denied, repository does not exist … insufficient_scope"
+// rather than a 404, so that vocabulary counts too (w8/131): a fixed tag or
+// credential arrives with a new deploy. GHCR answers every missing, private or
+// wrong-credential pull with "403 Forbidden" at its token endpoint, so a 403
+// (and the "denied:" code) counts the same way (w4/392); rate limits and 5xx
+// stay transient.
 func PermanentPullFailure(w *corev1.ContainerStateWaiting, created, now time.Time) bool {
 	if w == nil {
 		return false
@@ -547,14 +560,10 @@ func PermanentPullFailure(w *corev1.ContainerStateWaiting, created, now time.Tim
 		return true
 	}
 	if (w.Reason != "ErrImagePull" && w.Reason != appv1alpha1.ReasonImagePullBackOff) ||
-		created.IsZero() || now.Sub(created) < imagePullGrace {
+		created.IsZero() || now.Sub(created) < ImagePullGrace {
 		return false
 	}
-	switch kubeletPullStatus(w.Message) {
-	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
-		return true
-	}
-	return false
+	return PermanentPullStatus(w.Message)
 }
 
 // BuildImage recognizes an image in the platform's own registry: a build.

@@ -6358,6 +6358,8 @@ func (r *AppReconciler) skipSlotsMissedWhileSuspended(ctx context.Context, cj *b
 	return r.buildPlaneClient().Status().Patch(ctx, cj, client.MergeFrom(before))
 }
 
+const reasonCronRunFailed = "CronRunFailed"
+
 // convergeCronRuntime applies operational controls to an explicitly selected
 // template. During a pending build the caller supplies the existing CronJob's
 // template, including for manual runs, so new release configuration cannot leak
@@ -6365,7 +6367,7 @@ func (r *AppReconciler) skipSlotsMissedWhileSuspended(ctx context.Context, cj *b
 func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha1.App, template corev1.PodTemplateSpec) (ctrl.Result, error) {
 	// Adopt existing evidence before deletion or history truncation can erase it.
 	if err := r.adoptManualRun(ctx, app); err != nil {
-		return ctrl.Result{}, &stepFailure{reason: "CronRunFailed", err: err}
+		return ctrl.Result{}, &stepFailure{reason: reasonCronRunFailed, err: err}
 	}
 	suspended := app.Spec.Suspended
 
@@ -6385,9 +6387,13 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 	}
 	manualRunActive, err := r.manualCronRunActive(ctx, app)
 	if err != nil {
-		return ctrl.Result{}, &stepFailure{reason: "CronRunFailed", err: err}
+		return ctrl.Result{}, &stepFailure{reason: reasonCronRunFailed, err: err}
 	}
-	scheduleSuspended := suspended || manualRunActive || cancelPending
+	failedPullPending, err := r.manualFailedPullPending(ctx, app)
+	if err != nil {
+		return ctrl.Result{}, &stepFailure{reason: reasonCronRunFailed, err: err}
+	}
+	scheduleSuspended := suspended || manualRunActive || cancelPending || failedPullPending
 
 	now := r.nowCron()
 	cj := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace}}
@@ -6450,38 +6456,48 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 	var startHold time.Duration
 	if app.Spec.RunAt != "" && !suspended && !cancelPending && !manualRunSettled(app) {
 		if startHold, err = r.ensureManualRun(ctx, app, template); err != nil {
-			return ctrl.Result{}, &stepFailure{reason: "CronRunFailed", err: err}
+			return ctrl.Result{}, &stepFailure{reason: reasonCronRunFailed, err: err}
 		}
 	}
 
-	runs, err := r.cronRuns(ctx, app, cj)
+	obs, err := r.observeCronRuns(ctx, app, cj, now)
 	if err != nil {
-		return ctrl.Result{}, &stepFailure{reason: "CronRunFailed", err: err}
+		return ctrl.Result{}, &stepFailure{reason: reasonCronRunFailed, err: err}
 	}
 
-	app.Status.Runs = runs
-	app.Status.LastSuccessfulRunAt = appv1alpha1.NewestSuccessfulRunAt(app.Status.LastSuccessfulRunAt, runs)
-	if cancelPending {
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+	app.Status.Runs = obs.runs
+	app.Status.LastSuccessfulRunAt = appv1alpha1.NewestSuccessfulRunAt(app.Status.LastSuccessfulRunAt, obs.runs)
+	return cronRuntimeRequeue(cancelPending, failedPullPending, suspended, manualRunActive, startHold, obs), nil
+}
+
+func cronRuntimeRequeue(cancelPending, failedPullPending, suspended, manualRunActive bool, startHold time.Duration, obs cronRunObservation) ctrl.Result {
+	if cancelPending || obs.deletingFailed || failedPullPending {
+		return ctrl.Result{RequeueAfter: time.Second}
 	}
 	if suspended {
-		return ctrl.Result{}, nil
+		return ctrl.Result{}
 	}
 	if startHold > 0 {
-		return ctrl.Result{RequeueAfter: startHold}, nil
+		return ctrl.Result{RequeueAfter: startHold}
 	}
+	requeue := time.Minute
 	if manualRunActive {
 		// The schedule is paused for this run's duration, so converge back
 		// faster than the 1-minute history poll — otherwise a finished manual
 		// run could keep a once-a-minute schedule suspended past its next tick.
 		// This cadence also keeps boundMissedCronSlots well ahead of the
 		// 100-missed-slot TooManyMissedTimes cliff during multi-hour runs.
-		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+		requeue = 10 * time.Second
 	}
 	// The 1-minute poll refreshes run history and keeps boundMissedCronSlots
 	// advancing LastScheduleTime well before 100 missed ticks accumulate during
-	// a long-running scheduled Job (up to Render's 12-hour limit).
-	return ctrl.Result{RequeueAfter: time.Minute}, nil
+	// a long-running scheduled Job (up to Render's 12-hour limit). When a run's
+	// Pod is waiting on a failing image pull, come back as soon as its grace or
+	// transient bound expires rather than waiting out the full poll interval.
+	if obs.pullRequeue > 0 {
+		requeue = soonerRequeue(requeue, max(obs.pullRequeue, time.Second))
+	}
+	return ctrl.Result{RequeueAfter: requeue}
 }
 
 // cancelRequestedCronRun converges every pending cancellation intent across
@@ -6866,12 +6882,26 @@ func (r *AppReconciler) manualRunSuperseded(ctx context.Context, app *appv1alpha
 	return fresh.Spec.RunAt != app.Spec.RunAt || fresh.Spec.Suspended || manualRunCanceledInSpec(fresh.Spec, app.Name, app.Spec.RunAt), nil
 }
 
+type cronRunObservation struct {
+	runs           []appv1alpha1.CronRun
+	pullRequeue    time.Duration
+	deletingFailed bool
+}
+
 // cronRuns lists the Jobs backing an App's cron (by labelApp — both the CronJob's
 // scheduled Jobs and one-off RunAt Jobs), newest first, capped at maxCronRuns.
 func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron *batchv1.CronJob) ([]appv1alpha1.CronRun, error) {
+	obs, err := r.observeCronRuns(ctx, app, cron, r.nowCron())
+	return obs.runs, err
+}
+
+// observeCronRuns projects the App's cron run history and bounds active runs
+// whose Pod cannot pull its image or resolve its container configuration
+// (w35/m932).
+func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.App, cron *batchv1.CronJob, now time.Time) (cronRunObservation, error) {
 	var jobs batchv1.JobList
 	if err := r.buildPlaneClient().List(ctx, &jobs, client.InNamespace(app.Namespace), client.MatchingLabels{labelApp: app.Name}); err != nil {
-		return nil, err
+		return cronRunObservation{}, err
 	}
 	items := jobs.Items
 	pendingCancels := appv1alpha1.PendingCronRunCancellations(app.Spec)
@@ -6891,12 +6921,17 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 	// completed Job whose record had been evicted jumped back to the head.
 	entries := make([]cronRunEntry, 0, len(items)+len(app.Status.Runs))
 	jobByName := make(map[string]*batchv1.Job, len(items))
+	fallbackImage := cmp.Or(app.Status.Image, app.Spec.Image)
+	var obs cronRunObservation
 	for i := range items {
-		if err := r.enforceCronRunDeadline(ctx, app, cron, &items[i]); err != nil {
-			return nil, err
+		job := &items[i]
+		if err := r.enforceCronRunDeadline(ctx, app, cron, job); err != nil {
+			return cronRunObservation{}, err
 		}
-		jobByName[items[i].Name] = &items[i]
-		run := toCronRun(&items[i])
+		jobByName[job.Name] = job
+		run := toCronRun(job)
+		key := jobStartKey(job)
+		run.OrderedAt = key.UTC().Format(time.RFC3339)
 		if old, ok := prior[run.Name]; ok {
 			if run.StartedAt == "" {
 				run.StartedAt = old.StartedAt
@@ -6904,16 +6939,37 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 			if old.Status == appv1alpha1.CronRunCanceled {
 				run.Status, run.FinishedAt = old.Status, old.FinishedAt
 			}
-			if run.Status == appv1alpha1.CronRunFailed && old.Status == appv1alpha1.CronRunFailed {
-				run.FailureReason, run.ExitCode, run.MemoryLimit = old.FailureReason, old.ExitCode, old.MemoryLimit
+			if old.Status == appv1alpha1.CronRunFailed {
+				// A run failed for a pull error has its Job foreground-deleted
+				// without a Kubernetes JobFailed condition, so carry the
+				// recorded failure forward until the Job disappears (and
+				// finish deleting it if an earlier pass crashed mid-step).
+				if run.Status == appv1alpha1.CronRunFailed || old.FailureReason == appv1alpha1.CronRunReasonImagePullFailed {
+					run.Status = appv1alpha1.CronRunFailed
+					if run.FinishedAt == "" {
+						run.FinishedAt = old.FinishedAt
+					}
+					run.FailureReason, run.ExitCode, run.MemoryLimit = old.FailureReason, old.ExitCode, old.MemoryLimit
+					run.FailureMessage, run.Image = old.FailureMessage, old.Image
+				}
 			}
 		}
 		if c, ok := cancelsByName[run.Name]; ok {
 			run.Status = appv1alpha1.CronRunCanceled
 			run.FinishedAt = c.RequestedAt
+			run.FailureReason, run.ExitCode, run.MemoryLimit = "", nil, ""
+			run.FailureMessage, run.Image = "", ""
+		} else if ownedCronRun(app, cron, job) && !jobSettled(job) {
+			requeue, deleting, err := r.reconcileCronJobPullFailure(ctx, app, job, &run, fallbackImage, now)
+			if err != nil {
+				return cronRunObservation{}, err
+			}
+			if deleting {
+				obs.deletingFailed = true
+			} else if requeue > 0 {
+				obs.pullRequeue = soonerRequeue(obs.pullRequeue, requeue)
+			}
 		}
-		key := jobStartKey(&items[i])
-		run.OrderedAt = key.UTC().Format(time.RFC3339)
 		// A live Job keeps its prior index too, so a tie with a retained record
 		// keeps the order the status already showed.
 		idx, ok := priorIdx[run.Name]
@@ -6944,7 +7000,7 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 	if len(entries) > maxCronRuns {
 		entries = entries[:maxCronRuns]
 	}
-	runs := make([]appv1alpha1.CronRun, 0, len(entries))
+	obs.runs = make([]appv1alpha1.CronRun, 0, len(entries))
 	for _, e := range entries {
 		run := e.run
 		dropStartAfterCancel(&run)
@@ -6955,9 +7011,9 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 				r.observeCronRunFailure(ctx, job, &run)
 			}
 		}
-		runs = append(runs, run)
+		obs.runs = append(obs.runs, run)
 	}
-	return runs, nil
+	return obs, nil
 }
 
 // dropStartAfterCancel clears the start of a canceled run whose Job started

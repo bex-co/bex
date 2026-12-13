@@ -128,8 +128,84 @@ func TestImageUnavailableFactNeedsAFalseConditionWithACause(t *testing.T) {
 	if fact, ok := imageUnavailableFact("srv-1", app); ok {
 		t.Fatalf("recorded without the check's record: %+v", fact)
 	}
-	if IsImageAvailabilityFact("fact:deploy:dep-1:image_pull_failed") || IsImageAvailabilityFact("fact:release:srv-1:3:image_pull_failed:1") {
-		t.Fatal("a deploy's pull failure reads as the availability check's")
+	if IsImageAvailabilityFact("fact:deploy:dep-1:image_pull_failed") ||
+		IsImageAvailabilityFact("fact:release:srv-1:3:image_pull_failed:1") ||
+		IsImageAvailabilityFact("fact:cron:srv-cron:nightly-100:image_pull_failed") {
+		t.Fatal("a deploy's or cron run's pull failure reads as the availability check's")
+	}
+}
+
+// w35/m932: an active image-backed cron job whose image disappears records one
+// availability-check image_pull_failed fact (IsImageAvailabilityFact == true),
+// and when its run fails its pull it also records cron_job_run_ended
+// (image_pull_backoff) plus one run-scoped image_pull_failed fact
+// (IsImageAvailabilityFact == false), each deduplicated across re-reconciles.
+func TestCronJobUnavailableImageAndPullFailedRunRecordDistinctFacts(t *testing.T) {
+	ctx := context.Background()
+	rec, st, _ := newTestReconciler(t)
+	tenant, err := st.CreateTenant(ctx, "cron-image-check", PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const image = "docker.io/acme/cron@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	row, err := st.CreateApp(ctx, App{
+		TenantID: tenant.ID, Name: "nightly", Image: "docker.io/acme/cron:v1",
+		Tier: "starter", Type: appv1alpha1.TypeCronJob,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound,
+		appv1alpha1.DeployReasonParam{Name: "image", Value: image})
+	checkAt := time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC)
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: tenant.ID, Generation: 1},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob, Image: "docker.io/acme/cron:v1", Schedule: "*/5 * * * *"},
+		Status: appv1alpha1.AppStatus{
+			Phase: appv1alpha1.PhaseRunning, Image: image, ActiveRevision: "rev-1",
+			ImageCheck: &appv1alpha1.ImageCheckStatus{Image: image, Refusals: 2},
+			Conditions: []metav1.Condition{{
+				Type: appv1alpha1.ConditionImageAvailable, Status: metav1.ConditionFalse,
+				Reason: appv1alpha1.ReasonImageNotFound, Message: cause,
+				LastTransitionTime: metav1.NewTime(checkAt),
+			}},
+			Runs: []appv1alpha1.CronRun{{
+				Name:           "nightly-29320001",
+				StartedAt:      checkAt.Add(5 * time.Minute).Format(time.RFC3339),
+				FinishedAt:     checkAt.Add(6*time.Minute + 30*time.Second).Format(time.RFC3339),
+				Status:         appv1alpha1.CronRunFailed,
+				FailureReason:  appv1alpha1.CronRunReasonImagePullFailed,
+				FailureMessage: cause,
+				Image:          image,
+			}},
+		},
+	}
+	d := DesiredApp{App: row}
+	for range 3 {
+		rec.recordObservations(ctx, d, app, nil)
+	}
+
+	var availFacts, runPullFacts, endedFacts []ServiceEventFact
+	for _, f := range st.eventFacts {
+		switch f.Type {
+		case EventFactImagePullFailed:
+			if IsImageAvailabilityFact("fact:" + f.SourceKey) {
+				availFacts = append(availFacts, f)
+			} else {
+				runPullFacts = append(runPullFacts, f)
+			}
+		case EventFactCronRunEnded:
+			endedFacts = append(endedFacts, f)
+		}
+	}
+	if len(availFacts) != 1 || availFacts[0].Image != image {
+		t.Fatalf("availability facts = %+v, want 1 for %s", availFacts, image)
+	}
+	if len(runPullFacts) != 1 || runPullFacts[0].Image != image || runPullFacts[0].Message != cause {
+		t.Fatalf("run image_pull_failed facts = %+v, want 1 for %s", runPullFacts, image)
+	}
+	if len(endedFacts) != 1 || endedFacts[0].ReasonCode != EventReasonImagePullBackoff || endedFacts[0].Status != EventStatusFailed {
+		t.Fatalf("cron_job_run_ended facts = %+v, want 1 failed image_pull_backoff", endedFacts)
 	}
 }
 

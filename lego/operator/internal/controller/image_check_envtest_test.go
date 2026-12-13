@@ -272,3 +272,99 @@ var _ = Describe("Checking a running image service's image (w4/m671)", func() {
 		Expect(strings.Contains(app.Status.ImageCheck.Image, digest)).To(BeTrue())
 	})
 })
+
+// w35/m932: active image-backed cron jobs pull their image on every run, so the
+// periodic image-availability check covers them and raises ImageAvailable=False
+// once a tag disappears; suspended crons are skipped.
+var _ = Describe("Checking an image-backed cron job's image (w35/m932)", func() {
+	const repo = "docker.io/acme/cron-check"
+	var (
+		nn       types.NamespacedName
+		r        *AppReconciler
+		registry *movableTagRegistry
+		now      time.Time
+		digest   string
+	)
+	run := func() (ctrl.Result, error) { return r.Reconcile(ctx, reconcile.Request{NamespacedName: nn}) }
+	check := func() time.Duration {
+		GinkgoHelper()
+		res, err := r.reconcileImageCheck(ctx, reconcile.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		return res.RequeueAfter
+	}
+	advance := func(wait time.Duration) {
+		now = now.Add(wait + time.Second).Truncate(time.Second)
+	}
+	available := func() *metav1.Condition {
+		GinkgoHelper()
+		return meta.FindStatusCondition(envtestApp(nn).Status.Conditions, appv1alpha1.ConditionImageAvailable)
+	}
+
+	BeforeEach(func() {
+		registry = newMovableTagRegistry()
+		digest = registry.push("v1", "A")
+		nn = types.NamespacedName{Name: fmt.Sprintf("cron-image-check-%d", GinkgoParallelProcess()), Namespace: "default"}
+		now = time.Now().UTC().Truncate(time.Second)
+		r = &AppReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes,
+			Registry:           "zot.test:5000",
+			HTTPClient:         registry.client(),
+			ImageCheckInterval: DefaultImageCheckInterval,
+			imageCheckNow:      func() time.Time { return now },
+		}
+		r.imageCheckReads().now = func() time.Time { return now }
+		r.imageCheckPace.spacing = time.Nanosecond
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
+			Spec: appv1alpha1.AppSpec{
+				Type:     appv1alpha1.TypeCronJob,
+				Image:    repo + ":v1",
+				Schedule: "*/5 * * * *",
+			},
+		})).To(Succeed())
+		DeferCleanup(func() { deleteOwner(ctx, envtestApp(nn), run) })
+		for range 3 {
+			_, err := run()
+			Expect(err).NotTo(HaveOccurred())
+		}
+		app := envtestApp(nn)
+		Expect(app.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+		Expect(app.Status.Image).To(Equal(repo + "@" + digest))
+		registry.takeManifestReads()
+	})
+
+	It("checks an active image cron's served image and turns ImageAvailable False after two refusals", func() {
+		wait := check()
+		Expect(registry.takeManifestReads()).To(Equal([]string{"HEAD " + digest}))
+		Expect(available().Status).To(Equal(metav1.ConditionTrue))
+		Expect(envtestApp(nn).Status.ImageCheck.Image).To(Equal(repo + "@" + digest))
+
+		By("deleting the served image and observing two consecutive 404s")
+		registry.forget(digest)
+		advance(wait)
+		confirm := check()
+		Expect(available().Status).To(Equal(metav1.ConditionTrue))
+		Expect(envtestApp(nn).Status.ImageCheck.Refusals).To(Equal(int32(1)))
+
+		advance(confirm)
+		check()
+		c := available()
+		Expect(c.Status).To(Equal(metav1.ConditionFalse))
+		Expect(c.Reason).To(Equal(appv1alpha1.ReasonImageNotFound))
+		Expect(c.Message).To(Equal(appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound,
+			appv1alpha1.DeployReasonParam{Name: "image", Value: repo + "@" + digest})))
+	})
+
+	It("skips a suspended image cron job", func() {
+		app := envtestApp(nn)
+		app.Spec.Suspended = true
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		_, err := run()
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(check()).To(BeZero())
+		Expect(registry.takeManifestReads()).To(BeEmpty())
+		Expect(envtestApp(nn).Status.ImageCheck).To(BeNil())
+		Expect(available()).To(BeNil())
+	})
+})

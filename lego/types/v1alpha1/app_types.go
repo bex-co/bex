@@ -1921,6 +1921,19 @@ type CronRun struct {
 	// +optional
 	MemoryLimit string `json:"memoryLimit,omitempty"`
 
+	// FailureMessage is the bounded diagnosis of a run that failed before its
+	// command started (FailureReason ImagePullFailed): Render's pull-failure
+	// cause and remedy, an invalid image reference, or an unresolved container
+	// configuration (w35/m932).
+	// +optional
+	FailureMessage string `json:"failureMessage,omitempty"`
+
+	// Image is the image reference a pull-failed run tried to pull, captured
+	// from the run's Pod so a later image change never rewrites historical
+	// image_pull_failed events (w35/m932).
+	// +optional
+	Image string `json:"image,omitempty"`
+
 	// OrderedAt is the operator-internal clock the bounded history is ordered
 	// by (RFC3339): the Job's start time, else its creation time. It survives
 	// the Job, so a run canceled before it started still sorts after its Job
@@ -1972,6 +1985,10 @@ const (
 	CronRunReasonOOMKilled        = "OOMKilled"
 	CronRunReasonEvicted          = "Evicted"
 	CronRunReasonDeadlineExceeded = "DeadlineExceeded"
+	// CronRunReasonImagePullFailed is a run whose Pod could not pull its image
+	// or resolve its container configuration within the pull grace (or the
+	// transient-registry retry bound) (w35/m932).
+	CronRunReasonImagePullFailed = "ImagePullFailed"
 )
 
 // Pre-deploy step outcomes, shared by the operator (which writes

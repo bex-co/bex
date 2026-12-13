@@ -82,6 +82,9 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactRunID: "crn-0123456789abcdefghij", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonEvicted}},
 		// w22/m848: an OOM-killed cron run emits its recorded container memory limit.
 		{row: store.ServiceEventRow{Key: "cron:oom", Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactRunID: "crn-0123456789abcdefghij", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonOOMKilled, FactMemoryLimit: "2Gi"}},
+		// w35/m932: a pull-failed cron run emits cron_job_run_ended (unsuccessful, no FailureReason) and a sibling image_pull_failed event.
+		{row: store.ServiceEventRow{Key: "cron:pull-ended", Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactRunID: "crn-0123456789abcdefghij", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonImagePullBackoff}},
+		{row: store.ServiceEventRow{Key: "cron:pull-failed", Source: store.EventSourceFact, FactType: TypeImagePullFailed, FactRunID: "crn-0123456789abcdefghij", Image: "docker.io/acme/job:gone", ImagePullMessage: "the image docker.io/acme/job:gone was not found in its registry", ReasonCode: store.EventReasonImagePullBackoff}},
 		// w4/631: a user-canceled run names its user.
 		{row: store.ServiceEventRow{Key: "cron:canceled", Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactRunID: "crn-0123456789abcdefghij", FactStatus: store.EventStatusCanceled, Caller: "usr-1"}, missing: []string{"user/email"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeServerFailed, InstanceID: instance, ReasonCode: store.EventReasonReadinessFailed}},

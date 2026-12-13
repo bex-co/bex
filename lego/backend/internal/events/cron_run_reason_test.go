@@ -32,6 +32,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w4/m114: a failed cron run's cron_job_run_ended event says why, in the shape
@@ -52,6 +53,7 @@ func TestCronJobRunEndedCarriesRendersReasonObject(t *testing.T) {
 		{"out of memory pre-migration empty limit", store.EventReasonOOMKilled, nil, "", store.EventStatusFailed, `{"evicted":false,"oomKilled":{"memoryLimit":""}}`},
 		{"evicted", store.EventReasonEvicted, nil, "", store.EventStatusFailed, `{"evicted":true}`},
 		{"timed out", store.EventReasonTimedOut, nil, "", store.EventStatusFailed, `{"evicted":false,"timedOutSeconds":43200}`},
+		{"image pull failed (reported via sibling image_pull_failed event)", store.EventReasonImagePullBackoff, nil, "", store.EventStatusFailed, ``},
 		{"cause not observed", "", nil, "", store.EventStatusFailed, ``},
 		{"succeeded", "", nil, "512Mi", store.EventStatusSucceeded, ``},
 	} {
@@ -452,5 +454,194 @@ func TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces(t *testing.T) {
 				t.Errorf("REST get (deleted service) reason = %s, want %s", deletedOne.Details.Reason, tc.wantReason)
 			}
 		})
+	}
+}
+
+// TestCronRunImagePullFailedAcrossSurfaces is w35/m932: a cron run that failed
+// its image pull projects both cron_job_run_ended (status unsuccessful,
+// reasonCode image_pull_backoff) and its sibling image_pull_failed event
+// (imageURL + w4/m669 cause/remedy message, and GraphQL messageTemplate) across
+// REST list, GET /v1/events/{eventId}, GraphQL (serviceEvents, serviceEvent),
+// and MCP (list_service_events, list_events, get_service_event).
+func TestCronRunImagePullFailedAcrossSurfaces(t *testing.T) {
+	const img = "docker.io/acme/cron:missing"
+	cause := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound,
+		appv1alpha1.DeployReasonParam{Name: "image", Value: img})
+	app := sampleApp("nightly", "srv-cron", "tea-a")
+	app.Spec.Type = appv1alpha1.TypeCronJob
+	runID := ids.Derive(ids.CronRun, "nightly-pull-1")
+	pullRow := store.ServiceEventRow{
+		Key:              "fact:cron:srv-cron:nightly-pull-1:image_pull_failed",
+		At:               now,
+		Source:           store.EventSourceFact,
+		FactType:         TypeImagePullFailed,
+		Image:            img,
+		ImagePullMessage: cause,
+		ReasonCode:       store.EventReasonImagePullBackoff,
+		FactRunID:        runID,
+	}
+	endedRow := store.ServiceEventRow{
+		Key:        "fact:cron:srv-cron:nightly-pull-1:ended",
+		At:         now,
+		Source:     store.EventSourceFact,
+		FactType:   TypeCronJobRunEnded,
+		FactStatus: store.EventStatusFailed,
+		ReasonCode: store.EventReasonImagePullBackoff,
+		FactRunID:  runID,
+	}
+	pullEventID := ids.Derive(ids.Event, pullRow.Key)
+	newSvc := func() *Service {
+		st := &hydrationStore{fakeStore: &fakeStore{
+			rows:   []store.ServiceEventRow{pullRow, endedRow},
+			lookup: store.ServiceEventLookup{Event: pullRow, ServiceID: "srv-cron"},
+		}}
+		svc := newService(st, app)
+		svc.Workspace = hydrationWorkspaces{}
+		return svc
+	}
+	ctx := core.WithIdentity(t.Context(), core.Identity{Subject: "user", Method: "session"})
+	type wireEvent struct {
+		ID      string `json:"id"`
+		Type    string `json:"type"`
+		Details struct {
+			ImageURL     string `json:"imageURL"`
+			Message      string `json:"message"`
+			CronJobRunID string `json:"cronJobRunId"`
+			Status       string `json:"status"`
+			ReasonCode   string `json:"reasonCode"`
+		} `json:"details"`
+	}
+	checkPair := func(surface string, got []wireEvent) {
+		t.Helper()
+		if len(got) != 2 {
+			t.Fatalf("%s returned %d events, want 2: %+v", surface, len(got), got)
+		}
+		if got[0].Type != TypeImagePullFailed || got[0].Details.ImageURL != img || got[0].Details.Message != cause || got[0].Details.CronJobRunID != "" {
+			t.Errorf("%s image_pull_failed = %+v, want imageURL %q, message %q, no cronJobRunId on wire", surface, got[0], img, cause)
+		}
+		if got[1].Type != TypeCronJobRunEnded || got[1].Details.Status != "unsuccessful" ||
+			got[1].Details.CronJobRunID != runID || got[1].Details.ReasonCode != store.EventReasonImagePullBackoff {
+			t.Errorf("%s cron_job_run_ended = %+v, want unsuccessful %s image_pull_backoff", surface, got[1], runID)
+		}
+	}
+
+	// 1. REST list + GET /v1/events/{eventId}
+	mux := http.NewServeMux()
+	newSvc().RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/srv-cron/events", nil).WithContext(ctx))
+	var restList []struct {
+		Event wireEvent `json:"event"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &restList); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("REST list status %d: %s (%v)", rec.Code, rec.Body, err)
+	}
+	checkPair("REST list", []wireEvent{restList[0].Event, restList[1].Event})
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events/"+pullEventID, nil).WithContext(ctx))
+	var restOne wireEvent
+	if err := json.Unmarshal(rec.Body.Bytes(), &restOne); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("REST get status %d: %s (%v)", rec.Code, rec.Body, err)
+	}
+	if restOne.Type != TypeImagePullFailed || restOne.Details.ImageURL != img || restOne.Details.Message != cause {
+		t.Errorf("REST get = %+v, want image_pull_failed for %s", restOne, img)
+	}
+
+	// 2. GraphQL serviceEvents + serviceEvent
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: newSvc().GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlList := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: `{serviceEvents(serviceId:"srv-cron"){type details{image message messageTemplate{code} cronJobRunId status reasonCode}}}`,
+	})
+	if len(gqlList.Errors) > 0 {
+		t.Fatal(gqlList.Errors)
+	}
+	gqlItems := gqlList.Data.(map[string]any)["serviceEvents"].([]any)
+	pullDetails := gqlItems[0].(map[string]any)["details"].(map[string]any)
+	endedDetails := gqlItems[1].(map[string]any)["details"].(map[string]any)
+	tpl, _ := pullDetails["messageTemplate"].(map[string]any)
+	if pullDetails["image"] != img || pullDetails["message"] != cause || pullDetails["cronJobRunId"] != runID ||
+		tpl["code"] != appv1alpha1.DeployReasonImageNotFound {
+		t.Errorf("GraphQL image_pull_failed details = %v", pullDetails)
+	}
+	if endedDetails["status"] != store.EventStatusFailed || endedDetails["reasonCode"] != store.EventReasonImagePullBackoff ||
+		endedDetails["cronJobRunId"] != runID {
+		t.Errorf("GraphQL cron_job_run_ended details = %v", endedDetails)
+	}
+	gqlOne := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: fmt.Sprintf(`{serviceEvent(id:%q){type details{image message messageTemplate{code} cronJobRunId}}}`, pullEventID),
+	})
+	if len(gqlOne.Errors) > 0 {
+		t.Fatal(gqlOne.Errors)
+	}
+	oneDetails := gqlOne.Data.(map[string]any)["serviceEvent"].(map[string]any)["details"].(map[string]any)
+	if oneDetails["image"] != img || oneDetails["message"] != cause {
+		t.Errorf("GraphQL serviceEvent details = %v", oneDetails)
+	}
+
+	// 3. MCP list_service_events, list_events, get_service_event
+	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
+	newSvc().RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "events", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	called, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "list_service_events", Arguments: map[string]any{"serviceId": "srv-cron"},
+	})
+	if err != nil || called.IsError {
+		t.Fatalf("MCP list_service_events: %v %+v", err, called)
+	}
+	payload, _ := json.Marshal(called.StructuredContent)
+	var mcpLegacy struct {
+		Events []struct {
+			Event wireEvent `json:"event"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(payload, &mcpLegacy); err != nil || len(mcpLegacy.Events) != 2 {
+		t.Fatalf("MCP list_service_events = %s (%v)", payload, err)
+	}
+	checkPair("MCP list_service_events", []wireEvent{mcpLegacy.Events[0].Event, mcpLegacy.Events[1].Event})
+
+	called, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "list_events", Arguments: map[string]any{"serviceId": "srv-cron"},
+	})
+	if err != nil || called.IsError {
+		t.Fatalf("MCP list_events: %v %+v", err, called)
+	}
+	text := called.Content[0].(*mcp.TextContent)
+	var mcpEvents []wireEvent
+	if err := json.NewDecoder(strings.NewReader(text.Text)).Decode(&mcpEvents); err != nil {
+		t.Fatalf("MCP list_events decode: %v", err)
+	}
+	checkPair("MCP list_events", mcpEvents)
+
+	called, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_service_event", Arguments: map[string]any{"id": pullEventID},
+	})
+	if err != nil || called.IsError {
+		t.Fatalf("MCP get_service_event: %v %+v", err, called)
+	}
+	payload, _ = json.Marshal(called.StructuredContent)
+	var mcpOne struct {
+		Event wireEvent `json:"event"`
+	}
+	if err := json.Unmarshal(payload, &mcpOne); err != nil || mcpOne.Event.Details.ImageURL != img || mcpOne.Event.Details.Message != cause {
+		t.Errorf("MCP get_service_event = %s (%v)", payload, err)
 	}
 }

@@ -597,6 +597,68 @@ func TestRecordCronRunFactsIsIdempotentAcrossResyncAndRestart(t *testing.T) {
 	}
 }
 
+// w35/m932: a cron run that failed its image pull records started, ended with
+// reason_code=image_pull_backoff, AND one image_pull_failed fact carrying the
+// pulled image and cause sentence (with in-flight stall wording restated as an
+// outcome), deduplicated across re-reconciles and restarts.
+func TestCronRunImagePullFailedEmitsEndedAndImagePullFailedFacts(t *testing.T) {
+	cause := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonImageNotFound,
+		appv1alpha1.DeployReasonParam{Name: "image", Value: "docker.io/acme/job:gone"})
+	run := appv1alpha1.CronRun{
+		Name:           "nightly-pull-100",
+		StartedAt:      "2026-10-05T05:51:00Z",
+		FinishedAt:     "2026-10-05T05:52:30Z",
+		Status:         appv1alpha1.CronRunFailed,
+		FailureReason:  appv1alpha1.CronRunReasonImagePullFailed,
+		FailureMessage: cause,
+		Image:          "docker.io/acme/job:gone",
+	}
+	facts := cronRunFactsWithImage("srv-cron", run, "docker.io/acme/job:fallback")
+	if len(facts) != 3 {
+		t.Fatalf("facts = %+v, want started + ended + image_pull_failed", facts)
+	}
+	wantRunID := ids.Derive(ids.CronRun, run.Name)
+	ended, pull := facts[1], facts[2]
+	if ended.Type != EventFactCronRunEnded || ended.Status != EventStatusFailed ||
+		ended.ReasonCode != EventReasonImagePullBackoff || ended.RunID != wantRunID {
+		t.Fatalf("ended fact = %+v, want cron_job_run_ended failed image_pull_backoff %s", ended, wantRunID)
+	}
+	if pull.Type != EventFactImagePullFailed || pull.SourceKey != cronRunSourceKey("srv-cron", run.Name, cronRunImagePullFailed) ||
+		pull.Image != "docker.io/acme/job:gone" || pull.Message != cause ||
+		pull.ReasonCode != EventReasonImagePullBackoff || pull.RunID != wantRunID || !pull.At.Equal(ended.At) {
+		t.Fatalf("image_pull_failed fact = %+v", pull)
+	}
+	for _, f := range facts {
+		if err := validateServiceEventFact(f); err != nil {
+			t.Fatalf("fact %+v is not storable: %v", f, err)
+		}
+	}
+
+	// Empty run.Image falls back to the App's served/configured image, and an
+	// in-flight pull stall phrase is restated as an outcome.
+	fallbackRun := run
+	fallbackRun.Image = ""
+	fallbackRun.FailureMessage = appv1alpha1.ImagePullStallWaiting + ": docker.io/acme/job:v2: back-off"
+	fallbackFacts := cronRunFactsWithImage("srv-cron", fallbackRun, "docker.io/acme/job:v2")
+	if len(fallbackFacts) != 3 || fallbackFacts[2].Image != "docker.io/acme/job:v2" ||
+		fallbackFacts[2].Message != appv1alpha1.ImagePullStallFailed+": docker.io/acme/job:v2: back-off" {
+		t.Fatalf("fallback image_pull_failed fact = %+v", fallbackFacts)
+	}
+
+	// Idempotent across resyncs and process restarts.
+	st := newMemStore()
+	first := &Reconciler{Store: st}
+	first.recordCronRunFactsWithImage(context.Background(), "srv-cron", []appv1alpha1.CronRun{run}, run.Image)
+	first.recordCronRunFactsWithImage(context.Background(), "srv-cron", []appv1alpha1.CronRun{run}, run.Image)
+	second := &Reconciler{Store: st}
+	second.recordCronRunFactsWithImage(context.Background(), "srv-cron", []appv1alpha1.CronRun{run}, run.Image)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.eventFacts) != 3 {
+		t.Fatalf("facts after replay = %d, want exactly started + ended + image_pull_failed", len(st.eventFacts))
+	}
+}
+
 func TestObservedServiceStateTreatsConcreteOpenDeployFailureAsInstanceFailure(t *testing.T) {
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Generation: 4},

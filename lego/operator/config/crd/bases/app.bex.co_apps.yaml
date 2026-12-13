@@ -2572,6 +2572,13 @@ spec:
                         NonZeroExit or OOMKilled.
                       format: int32
                       type: integer
+                    failureMessage:
+                      description: |-
+                        FailureMessage is the bounded diagnosis of a run that failed before its
+                        command started (FailureReason ImagePullFailed): Render's pull-failure
+                        cause and remedy, an invalid image reference, or an unresolved container
+                        configuration (w35/m932).
+                      type: string
                     failureReason:
                       description: |-
                         FailureReason is why a Failed run failed, from the closed CronRunReason*
@@ -2581,6 +2588,12 @@ spec:
                     finishedAt:
                       description: FinishedAt is when the run completed or failed
                         (RFC3339); empty while running.
+                      type: string
+                    image:
+                      description: |-
+                        Image is the image reference a pull-failed run tried to pull, captured
+                        from the run's Pod so a later image change never rewrites historical
+                        image_pull_failed events (w35/m932).
                       type: string
                     memoryLimit:
                       description: |-
