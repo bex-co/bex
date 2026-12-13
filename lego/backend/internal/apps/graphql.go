@@ -912,6 +912,22 @@ func gqlInt32Ptr(args map[string]any, key string) *int32 {
 	return &value
 }
 
+// gqlCreateKeyGrantNeeds reads the composite-create grant needs off
+// createService's raw arguments, by presence alone — the GraphQL twin of
+// the MCP and REST heads (gqlEnvVarInputs reads the same []any shape).
+func gqlCreateKeyGrantNeeds(args map[string]any) createKeyGrantNeeds {
+	listPresent := func(name string) bool {
+		items, ok := args[name].([]any)
+		return ok && len(items) > 0
+	}
+	return createKeyGrantNeeds{
+		envOrSecrets: listPresent("envVars") || listPresent("secretFiles"),
+		buildSource:  strings.TrimSpace(gqlutil.Str(args, "buildSourceId")) != "",
+		envGroups:    len(gqlutil.StringList(args["envGroups"])) > 0,
+		environment:  strings.TrimSpace(gqlutil.Str(args, "environmentId")) != "",
+	}
+}
+
 // gqlCreateRequest maps createService's arguments onto the neutral
 // CreateRequest: GraphQL's twin of REST's decodeCreateService and MCP's
 // createRequest, so one guard drives every create transport
@@ -1966,6 +1982,12 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"dryRun": gqlutil.Arg(graphql.Boolean),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging any argument below: an
+				// unauthorized caller reads the authz refusal, not
+				// the argument's 400.
+				if _, err := s.authorizeCreate(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "type"), gqlCreateKeyGrantNeeds(p.Args)); err != nil {
+					return nil, err
+				}
 				req, err := gqlCreateRequest(p.Args)
 				if err != nil {
 					return nil, err
