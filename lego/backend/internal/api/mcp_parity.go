@@ -120,8 +120,11 @@ var mcpKnownUpstreamOnly = map[string]string{
 	// orchestration product, not a hosting primitive, and a recorded non-goal.
 	// Upstream narrowed create_workflow's runtime enum from five runtimes to
 	// node and python (#283, re-pinned at e67b4a0 by w3/m746): nothing to
-	// mirror in a tool bex declines.
+	// mirror in a tool bex declines. Upstream added update_workflow,
+	// start_task_run and cancel_task_run, and list_flows' workflowId filter
+	// (#316, re-pinned at 5a70a99 by w22/086): Workflows too.
 	"cancel_flow_run":          mcpWorkflowsNonGoal,
+	"cancel_task_run":          mcpWorkflowsNonGoal,
 	"create_workflow":          mcpWorkflowsNonGoal,
 	"create_workflow_version":  mcpWorkflowsNonGoal,
 	"get_flow":                 mcpWorkflowsNonGoal,
@@ -141,6 +144,8 @@ var mcpKnownUpstreamOnly = map[string]string{
 	"list_workflow_versions":   mcpWorkflowsNonGoal,
 	"list_workflows":           mcpWorkflowsNonGoal,
 	"start_flow_run":           mcpWorkflowsNonGoal,
+	"start_task_run":           mcpWorkflowsNonGoal,
+	"update_workflow":          mcpWorkflowsNonGoal,
 }
 
 const mcpWorkflowsNonGoal = "Render Workflows are a recorded non-goal (.pm/DO_NOT_DO.md, ADR018 `—` row); bex serves no workflows, tasks or flows"
