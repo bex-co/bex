@@ -69,7 +69,7 @@ func TestServiceCreatesAuthorizeBeforeJudgingArguments(t *testing.T) {
 		}{
 			{"create_web_service", map[string]any{"name": "x", "image": "nginx:1", "runtime": "image", "replicas": 0}, "replicas must be 1-100"},
 			{"create_cron_job", map[string]any{"name": "x", "image": "nginx:1", "runtime": "image", "schedule": "0 * * * *", "envVars": []map[string]any{{"key": "A"}}}, "ENVIRONMENT_VALUE_INPUT_INVALID"},
-			{"create_static_site", map[string]any{"name": "x", "repo": "https://github.com/acme/x", "ipAllowList": []string{"1.2.3.4/32"}, "ipAllowListEntries": []map[string]any{{"cidrBlock": "5.6.7.8/32", "description": "d"}}}, "ipAllowList and ipAllowListEntries are set to conflicting values"},
+			{"create_static_site", map[string]any{"name": "x", "repo": "https://github.com/acme/x", "buildCommand": "npm run build", "ipAllowList": []string{"1.2.3.4/32"}, "ipAllowListEntries": []map[string]any{{"cidrBlock": "5.6.7.8/32", "description": "d"}}}, "ipAllowList and ipAllowListEntries are set to conflicting values"},
 		}
 		denySvc, sinkDeny := newCreateSvc(denyAllAppsLists{})
 		csDeny := listAuthzMCPSession(t, ctx, denySvc)
