@@ -1,6 +1,6 @@
 # w9 · m1032 — A cold miss streams to its clients while the cache fills, and the fill does not wait for the slowest client
 
-**Worker:** worker9 **Goal:** a client of an uncached object gets its first byte as soon as the origin sends one, and the fill finishes at the origin's pace. **Status:** todo
+**Worker:** worker9 **Goal:** a client of an uncached object gets its first byte as soon as the origin sends one, and the fill finishes at the origin's pace. **Status:** blocked (t001-t006 done, shipped in `be32ae2dfd`; t007's live check waits for production to carry it)
 
 ## Tasks (in order)
 
