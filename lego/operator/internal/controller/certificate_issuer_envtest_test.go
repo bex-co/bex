@@ -253,12 +253,20 @@ var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
 		// taken over by App), wildcard (stuck, controlled by wildcard Ingress),
 		// inflight (0 failures), issued (stuck renewal but TLS Secret exists),
 		// and foreign (unowned).
-		servingCert := createCert(ctx, ingRef(&servingIng), servingSecret, serving, "letsencrypt-prod", 2)
-		createCert(ctx, appRef, redirectSecret, redirect, "google-trust-services", 1)
-		createCert(ctx, ingRef(&wildIng), wildcardSecret, wildcard, "letsencrypt-dns01", 3)
-		createCert(ctx, ingRef(&servingIng), inflightSecret, inflight, "letsencrypt-prod", 0)
-		createCert(ctx, ingRef(&servingIng), issuedSecret, issued, "letsencrypt-prod", 2)
-		createCert(ctx, nil, foreignSecret, foreign, "letsencrypt-prod", 2)
+		initial := []*unstructured.Unstructured{
+			createCert(ctx, ingRef(&servingIng), servingSecret, serving, "letsencrypt-prod", 2),
+			createCert(ctx, appRef, redirectSecret, redirect, "google-trust-services", 1),
+			createCert(ctx, ingRef(&wildIng), wildcardSecret, wildcard, "letsencrypt-dns01", 3),
+			createCert(ctx, ingRef(&servingIng), inflightSecret, inflight, "letsencrypt-prod", 0),
+			createCert(ctx, ingRef(&servingIng), issuedSecret, issued, "letsencrypt-prod", 2),
+			createCert(ctx, nil, foreignSecret, foreign, "letsencrypt-prod", 2),
+		}
+		var newest time.Time
+		for _, cert := range initial {
+			if created := cert.GetCreationTimestamp().Time; created.After(newest) {
+				newest = created
+			}
+		}
 
 		tlsSec := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: issuedSecret, Namespace: namespace},
@@ -267,11 +275,13 @@ var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
 		Expect(k8sClient.Create(ctx, tlsSec)).To(Succeed())
 		DeferCleanup(func(ctx SpecContext) { _ = k8sClient.Delete(ctx, tlsSec) })
 
-		// Wait until the wall clock advances past servingCert's 1-second CreationTimestamp
-		// so retryAt is strictly newer than the initial Certificates and <= any Certificate
-		// recreated after deletion.
+		// Wait until the wall clock advances past the newest initial Certificate's
+		// 1-second CreationTimestamp so retryAt is strictly newer than every initial
+		// Certificate and <= any Certificate recreated after deletion. The six creates
+		// can straddle a second boundary, so waiting on the first one alone left a
+		// later Certificate in retryAt's own second, and it was not retried.
 		Eventually(func() bool {
-			return time.Now().UTC().Truncate(time.Second).After(servingCert.GetCreationTimestamp().Time)
+			return time.Now().UTC().Truncate(time.Second).After(newest)
 		}, 3*time.Second, 50*time.Millisecond).Should(BeTrue())
 		retryAt := time.Now().UTC().Truncate(time.Second)
 
