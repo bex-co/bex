@@ -12,8 +12,9 @@ import type { ServiceEventView } from "../../hooks/use-service-events";
 const eventsState: {
   events: ServiceEventView[];
   loading: boolean;
+  loadedFrom: number | undefined;
   error: Error | undefined;
-} = { events: [], loading: false, error: undefined };
+} = { events: [], loading: false, loadedFrom: undefined, error: undefined };
 const useEventsSpy = vi.fn();
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
@@ -28,6 +29,19 @@ vi.mock("../../hooks/use-service-events", () => ({
     useEventsSpy(serviceId, options);
     return { ...eventsState, refetch: vi.fn() };
   },
+}));
+vi.mock("@/features/metrics/hooks/use-selected-deploy", () => ({
+  useSelectedDeploy: () => ({ state: "idle" }),
+}));
+vi.mock("@/features/services/hooks/use-instance-types", () => ({
+  useInstanceTypes: () => ({
+    instanceTypes: [],
+    loading: false,
+    error: undefined,
+    byID: () => undefined,
+    retry: vi.fn(),
+    retrying: false,
+  }),
 }));
 
 function event(
@@ -48,6 +62,7 @@ function event(
 beforeEach(() => {
   eventsState.events = [];
   eventsState.loading = false;
+  eventsState.loadedFrom = undefined;
   eventsState.error = undefined;
   useEventsSpy.mockReset();
 });
@@ -150,12 +165,13 @@ describe("filterTimelineEvents lifecycle category", () => {
 });
 
 describe("EventTimeline", () => {
-  it("reuses the shared service-events read and shows a range-aware empty state", () => {
+  it("reuses the shared service-events read with Render's 2,000 cap and shows a range-aware empty state", () => {
     render(
       <EventTimeline
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
+        rangeId="12h"
         onSelectEvent={vi.fn()}
       />,
     );
@@ -165,16 +181,51 @@ describe("EventTimeline", () => {
       startTime: "2026-07-15T09:00:00Z",
       endTime: "2026-07-15T10:00:00Z",
       autoPaginate: true,
+      maxEvents: 2000,
     });
     expect(screen.getByRole("status")).toHaveTextContent("No events");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "It’s been quiet for last 12 hours.",
+    );
   });
 
-  it("applies the selected metrics range to the loaded events", () => {
+  it("groups events newest first under sticky day headings and shows status icons for success/failure", () => {
     eventsState.events = [
-      event("deploy", "deploy_ended", "2026-07-15T09:30:00Z"),
+      event("older", "server_failed", "2026-07-14T22:00:00Z"),
+      event("newer", "deploy_ended", "2026-07-15T09:30:00Z", {
+        deployStatus: "succeeded",
+      } as ServiceEventView["details"]),
+      event("neutral", "deploy_started", "2026-07-15T09:20:00Z"),
       event("outside", "server_restarted", "2026-07-15T10:30:00Z"),
     ];
     render(
+      <EventTimeline
+        serviceId="srv-web"
+        startTime="2026-07-14T00:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByRole("region", { name: "Event timeline" });
+    const days = within(panel).getAllByRole("heading", { level: 4 });
+    expect(days).toHaveLength(2);
+    const rows = within(panel).getAllByRole("button");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Deploy live"),
+      expect.stringContaining("Deploy started"),
+      expect.stringContaining("Instance failed"),
+    ]);
+    // Success and failure rows draw status icons; neutral rows do not.
+    expect(rows[0].querySelector("svg")).not.toBeNull();
+    expect(rows[1].querySelector("svg")).toBeNull();
+    expect(rows[2].querySelector("svg")).not.toBeNull();
+    expect(screen.queryByText("Server restarted")).not.toBeInTheDocument();
+  });
+
+  it("shows loading skeleton, error state, and Render's 2,000-event cap notices", () => {
+    eventsState.loading = true;
+    const { rerender } = render(
       <EventTimeline
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
@@ -182,10 +233,72 @@ describe("EventTimeline", () => {
         onSelectEvent={vi.fn()}
       />,
     );
+    expect(
+      screen.getByRole("status", { name: "Loading events…" }),
+    ).toBeInTheDocument();
 
-    // Each event reads the title its badge on the charts reads.
-    expect(screen.getByText("Deploy ended")).toBeInTheDocument();
-    expect(screen.queryByText("Server restarted")).not.toBeInTheDocument();
+    eventsState.loading = false;
+    eventsState.error = new Error("boom");
+    rerender(
+      <EventTimeline
+        serviceId="srv-web"
+        startTime="2026-07-15T09:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load events.",
+    );
+
+    eventsState.error = undefined;
+    eventsState.events = [event("deploy", "deploy_ended", "2026-07-15T09:30:00Z")];
+    eventsState.loadedFrom = Date.parse("2026-07-15T09:30:00Z");
+    rerender(
+      <EventTimeline
+        serviceId="srv-web"
+        startTime="2026-07-15T09:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(/^Events before .+ aren’t loaded\.$/),
+    ).toBeVisible();
+
+    // When loaded events are all outside/filtered out and older events weren't loaded.
+    eventsState.events = [event("later", "deploy_ended", "2026-07-15T11:30:00Z")];
+    eventsState.loadedFrom = Date.parse("2026-07-15T11:30:00Z");
+    rerender(
+      <EventTimeline
+        serviceId="srv-web"
+        startTime="2026-07-15T09:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Older events not loaded")).toBeVisible();
+    expect(screen.getByText(/^Loaded events start at .+\.$/)).toBeVisible();
+  });
+
+  it("reports row hover timestamps and clears on mouse leave", async () => {
+    eventsState.events = [event("deploy", "deploy_ended", "2026-07-15T09:30:00Z")];
+    const onHoverTime = vi.fn();
+    render(
+      <EventTimeline
+        serviceId="srv-web"
+        startTime="2026-07-15T09:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+        onHoverTime={onHoverTime}
+      />,
+    );
+
+    const panel = screen.getByRole("region", { name: "Event timeline" });
+    await userEvent.hover(within(panel).getByRole("button", { name: /Deploy ended/ }));
+    expect(onHoverTime).toHaveBeenLastCalledWith(Date.parse("2026-07-15T09:30:00Z"));
+    await userEvent.unhover(panel);
+    expect(onHoverTime).toHaveBeenLastCalledWith(undefined);
   });
 });
 
@@ -245,8 +358,13 @@ describe("EventTimeline's selected event", () => {
 
     expect(onSelect).toHaveBeenCalledWith(EVENTS[1]);
     expect(screen.queryByRole("list")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Deploy live" })).toBeVisible();
-    expect(screen.getByRole("time")).toHaveAttribute("dateTime", at("09:30"));
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Deploy live" }),
+    ).toBeVisible();
+    expect(screen.getByRole("time")).toHaveAttribute(
+      "dateTime",
+      "2026-07-15T09:30:00.000Z",
+    );
     expect(
       screen.getByRole("button", { name: "Return to overview" }),
     ).toHaveFocus();
@@ -262,14 +380,14 @@ describe("EventTimeline's selected event", () => {
 
     await userEvent.click(previous);
     expect(
-      screen.getByRole("heading", { name: "Deploy started" }),
+      screen.getByRole("heading", { level: 3, name: "Deploy started" }),
     ).toBeVisible();
     expect(previous).toBeDisabled();
 
     await userEvent.click(next);
     await userEvent.click(next);
     expect(
-      screen.getByRole("heading", { name: "Server restarted" }),
+      screen.getByRole("heading", { level: 3, name: "Server restarted" }),
     ).toBeVisible();
     expect(next).toBeDisabled();
     // An event without a deploy has no deploy logs to open.
@@ -278,7 +396,7 @@ describe("EventTimeline's selected event", () => {
 
   it("steps with Render's keys, and leaves the keys typed into a field alone", async () => {
     render(<Selectable initial={at("09:30")} />);
-    const heading = () => screen.getByRole("heading", { level: 2 });
+    const heading = () => screen.getByRole("heading", { level: 3 });
 
     await userEvent.keyboard("{ArrowLeft}");
     expect(heading()).toHaveTextContent("Deploy started");
@@ -302,10 +420,9 @@ describe("EventTimeline's selected event", () => {
 
     expect(onSelect).toHaveBeenCalledWith(undefined);
     const item = (name: RegExp) =>
-      within(screen.getByRole("list", { name: "Event timeline" })).getByRole(
-        "button",
-        { name },
-      );
+      within(
+        screen.getByRole("region", { name: "Event timeline" }),
+      ).getByRole("button", { name });
     expect(item(/Deploy live/)).toHaveFocus();
 
     await userEvent.click(item(/Server restarted/));
@@ -319,7 +436,7 @@ describe("EventTimeline's selected event", () => {
     render(<Selectable initial={at("09:50")} filter="deploy" />);
 
     expect(
-      screen.getByRole("heading", { name: "Server restarted" }),
+      screen.getByRole("heading", { level: 3, name: "Server restarted" }),
     ).toBeVisible();
     // Previous reaches the deploy events the filter lists.
     expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
@@ -329,6 +446,8 @@ describe("EventTimeline's selected event", () => {
   it("shows the list while the selected time names none of its events", () => {
     render(<Selectable initial={at("09:45")} />);
 
-    expect(screen.getByRole("list", { name: "Event timeline" })).toBeVisible();
+    expect(
+      screen.getByRole("region", { name: "Event timeline" }),
+    ).toBeVisible();
   });
 });

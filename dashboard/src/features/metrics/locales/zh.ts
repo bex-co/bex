@@ -43,10 +43,6 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "暂无事件",
     description: "Event timeline empty-state title",
   },
-  "metrics.eventsEmptyBody": {
-    message: "所选时间范围内没有事件。",
-    description: "Event timeline empty-state body",
-  },
   "metrics.eventsChanged": {
     message: "服务已更改",
     description: "Fallback event timeline label",
@@ -1131,10 +1127,6 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "时间范围",
     description: "Accessible label for the time-range dropdown",
   },
-  "metrics.eventsToggle": {
-    message: "显示事件时间线",
-    description: "Accessible label for the Metrics event-timeline toggle",
-  },
   "metrics.latencyPlanRequired": {
     message: "响应延迟指标仅在 Pro 及更高套餐中提供。此工作区为 Hobby 套餐。",
     description:
@@ -1702,6 +1694,249 @@ const zhMetrics: Record<string, TranslationEntry> = {
       "此时间之后，bex 无法归档预写日志 (WAL) 文件。时间点恢复可能无法恢复到更晚的时间。",
     description:
       "The About of a selected WAL archive failure (Render's wording with bex for Render, w37/m1007)",
+  },
+  "metrics.eventDetailStatus": {
+    message: "状态",
+    description:
+      "Label of a selected deploy event's status row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSource": {
+    message: "来源",
+    description:
+      "Label of a selected deploy event's commit or image source row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployId": {
+    message: "部署 ID",
+    description:
+      "Label of a selected deploy event's copyable deploy ID row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRollback": {
+    message: "回滚",
+    description:
+      "Action button on a selected deploy event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusLive": {
+    message: "运行中",
+    description:
+      "Status badge for a live deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusPreviouslyLive": {
+    message: "曾运行中",
+    description:
+      "Status badge for a deactivated deploy that was previously live in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusFailed": {
+    message: "失败",
+    description:
+      "Status badge for a failed deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusCanceled": {
+    message: "已取消",
+    description:
+      "Status badge for a canceled deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusInProgress": {
+    message: "进行中",
+    description:
+      "Status badge for an in-progress deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBuildCacheCleared": {
+    message: "（已清除构建缓存）",
+    description:
+      "Suffix appended to a deploy event trigger when the build cache was cleared (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployLoadError": {
+    message: "无法加载此部署的提交、触发方式和原因。",
+    description:
+      "Fallback notice shown in a selected deploy event when deploy details fail to load (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCopyDeployId": {
+    message: "复制部署 ID",
+    description:
+      "Accessible label for the copy deploy ID button in the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailDeployIdCopied": {
+    message: "已复制部署 ID",
+    description:
+      "Toast shown after copying a deploy ID from the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailCopyFailed": {
+    message: "无法复制到剪贴板",
+    description:
+      "Toast shown if copying a deploy ID from the event timeline fails (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledViaApi": {
+    message: "通过 API 取消",
+    description:
+      "Cancel reason for a deploy canceled with an API key without a named user (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledWhenBuildStarted": {
+    message: "构建 {build} 启动时已取消",
+    description:
+      "Cancel reason for a deploy superseded by a new build; build is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailDeployTimedOut": {
+    message: "{seconds} 秒后超时。",
+    description:
+      "Fallback failure reason for a deploy that timed out; seconds is the timeout duration (w37/m1064)",
+  },
+  "metrics.eventDetailBuildFailed": {
+    message: "构建 {buildId} 失败。",
+    description:
+      "Fallback failure reason when a deploy ended because a build failed; buildId is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailServerAvailableAbout": {
+    message: "近期发生故障的实例现已恢复健康。",
+    description:
+      "About text for a selected Service recovered event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewAppLogs": {
+    message: "查看应用日志",
+    description:
+      "Action button on a selected Instance failed event opening filtered app logs (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailFilterMetrics": {
+    message: "筛选指标",
+    description:
+      "Action button on a selected Instance failed event opening metrics filtered to the instance (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailOomSamplingNote": {
+    message:
+      "我们的图表每 15 秒采样一次数据。如果该实例很快耗尽内存，你可能看不到相应的内存峰值。",
+    description:
+      "Ghost notice shown on an OOM-killed Instance failed event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSystemRedeployAbout": {
+    message: "bex 定期执行零停机维护以确保平台可靠性。",
+    description:
+      "About text for a selected zero-downtime redeploy event in the event timeline (Render's wording with bex for Render, w37/m1064)",
+  },
+  "metrics.eventDetailSkippedCommit": {
+    message: "已跳过的提交",
+    description:
+      "Label for the skipped commit SHA row of a Commit ignored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCommitIgnoredAbout": {
+    message: "提交消息中包含跳过短语，因此未部署此提交。",
+    description:
+      "About text for a selected Commit ignored event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailManageSettings": {
+    message: "管理设置",
+    description:
+      "Action button opening a service's relevant Settings or Compute section from the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDocs": {
+    message: "查看文档",
+    description:
+      "Action button opening autoscaling documentation from a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstances_other": {
+    message: "{count} 个实例",
+    description:
+      "Instance count in From/To scaling event details in the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingCpuAboveTarget": {
+    message: "CPU 高于目标值",
+    description:
+      "Autoscaling reason when CPU utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingMemoryAboveTarget": {
+    message: "内存高于目标值",
+    description:
+      "Autoscaling reason when memory utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingBelowTarget": {
+    message: "所有指标均低于目标值",
+    description:
+      "Autoscaling reason when scaling down because all tracked metrics are below target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetCpu": {
+    message: "目标 CPU 利用率",
+    description:
+      "Label for target CPU percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetMemory": {
+    message: "目标内存利用率",
+    description:
+      "Label for target memory percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMinInstances": {
+    message: "最小实例数",
+    description:
+      "Label for minimum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMaxInstances": {
+    message: "最大实例数",
+    description:
+      "Label for maximum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailNewBranch": {
+    message: "新分支",
+    description:
+      "Label for the replacement branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeletedBranch": {
+    message: "已删除的分支",
+    description:
+      "Label for the deleted branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBranchDeletedAbout": {
+    message:
+      "此服务之前跟踪的分支已被删除。现在此服务正在跟踪分支 {branch}。",
+    description:
+      "About text for a selected Branch deleted event; branch is the new branch name (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderParentService": {
+    message: "父服务",
+    description:
+      "Trigger row for a suspension caused by a parent service (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderMonthlyQuota": {
+    message: "超出月度配额",
+    description:
+      "Trigger row for a suspension caused by exceeding monthly quota (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderStuckCrashlooping": {
+    message:
+      "该服务在 24 小时内报告了多次启动失败。为暂停计费，系统已自动将其暂停。",
+    description:
+      "Trigger row for a suspension caused by repeated startup failures (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderFreeTierEgress": {
+    message: "超出免费套餐用量",
+    description:
+      "Trigger row for a suspension caused by exceeding free tier usage (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDisk": {
+    message: "查看磁盘",
+    description:
+      "Action button on a selected Disk snapshot restored event opening the Disk page (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredByYou": {
+    message: "由你恢复",
+    description:
+      "Trigger row for a disk snapshot restored by the viewer (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredBy": {
+    message: "由 {user} 恢复",
+    description:
+      "Trigger row for a disk snapshot restored by another member; user is their email (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshot": {
+    message: "快照",
+    description:
+      "Label for the snapshot timestamp row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshotTaken": {
+    message: "创建于 {time}",
+    description:
+      "Value for the Snapshot row on a Disk snapshot restored event; time is the snapshot creation timestamp (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstance": {
+    message: "实例",
+    description:
+      "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
   },
 };
 

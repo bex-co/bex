@@ -43,10 +43,6 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "イベントなし",
     description: "Event timeline empty-state title",
   },
-  "metrics.eventsEmptyBody": {
-    message: "この期間は何も起きていません。",
-    description: "Event timeline empty-state body",
-  },
   "metrics.eventsChanged": {
     message: "サービスが変更されました",
     description: "Fallback event timeline label",
@@ -1136,10 +1132,6 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "期間",
     description: "Accessible label for the time-range dropdown",
   },
-  "metrics.eventsToggle": {
-    message: "イベントタイムラインを表示",
-    description: "Accessible label for the Metrics event-timeline toggle",
-  },
   "metrics.latencyPlanRequired": {
     message:
       "レスポンスレイテンシのメトリクスには Pro プラン以上が必要です。このワークスペースは Hobby プランです。",
@@ -1711,6 +1703,252 @@ const jaMetrics: Record<string, TranslationEntry> = {
       "bex はこの時刻以降、ログ先行書き込み (WAL) ファイルをアーカイブできませんでした。ポイントインタイムリカバリでは、これより後の時刻まで復元できない場合があります。",
     description:
       "The About of a selected WAL archive failure (Render's wording with bex for Render, w37/m1007)",
+  },
+  "metrics.eventDetailStatus": {
+    message: "ステータス",
+    description:
+      "Label of a selected deploy event's status row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSource": {
+    message: "ソース",
+    description:
+      "Label of a selected deploy event's commit or image source row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployId": {
+    message: "デプロイ ID",
+    description:
+      "Label of a selected deploy event's copyable deploy ID row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRollback": {
+    message: "ロールバック",
+    description:
+      "Action button on a selected deploy event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusLive": {
+    message: "稼働中",
+    description:
+      "Status badge for a live deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusPreviouslyLive": {
+    message: "以前稼働中",
+    description:
+      "Status badge for a deactivated deploy that was previously live in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusFailed": {
+    message: "失敗",
+    description:
+      "Status badge for a failed deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusCanceled": {
+    message: "キャンセル済み",
+    description:
+      "Status badge for a canceled deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusInProgress": {
+    message: "進行中",
+    description:
+      "Status badge for an in-progress deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBuildCacheCleared": {
+    message: "(ビルドキャッシュをクリア)",
+    description:
+      "Suffix appended to a deploy event trigger when the build cache was cleared (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployLoadError": {
+    message:
+      "このデプロイのコミット、トリガー、理由を読み込めませんでした。",
+    description:
+      "Fallback notice shown in a selected deploy event when deploy details fail to load (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCopyDeployId": {
+    message: "デプロイ ID をコピー",
+    description:
+      "Accessible label for the copy deploy ID button in the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailDeployIdCopied": {
+    message: "デプロイ ID をコピーしました",
+    description:
+      "Toast shown after copying a deploy ID from the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailCopyFailed": {
+    message: "クリップボードにコピーできませんでした",
+    description:
+      "Toast shown if copying a deploy ID from the event timeline fails (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledViaApi": {
+    message: "API 経由でキャンセル",
+    description:
+      "Cancel reason for a deploy canceled with an API key without a named user (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledWhenBuildStarted": {
+    message: "ビルド {build} の開始時にキャンセル",
+    description:
+      "Cancel reason for a deploy superseded by a new build; build is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailDeployTimedOut": {
+    message: "{seconds} 秒後にタイムアウトしました。",
+    description:
+      "Fallback failure reason for a deploy that timed out; seconds is the timeout duration (w37/m1064)",
+  },
+  "metrics.eventDetailBuildFailed": {
+    message: "ビルド {buildId} が失敗しました。",
+    description:
+      "Fallback failure reason when a deploy ended because a build failed; buildId is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailServerAvailableAbout": {
+    message: "最近障害が発生したインスタンスは現在正常と報告されています。",
+    description:
+      "About text for a selected Service recovered event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewAppLogs": {
+    message: "アプリログを表示",
+    description:
+      "Action button on a selected Instance failed event opening filtered app logs (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailFilterMetrics": {
+    message: "メトリクスを絞り込む",
+    description:
+      "Action button on a selected Instance failed event opening metrics filtered to the instance (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailOomSamplingNote": {
+    message:
+      "チャートは 15 秒ごとにデータをサンプリングしています。このインスタンスが急速にメモリ不足になった場合、メモリ使用量の急増がチャートに表示されないことがあります。",
+    description:
+      "Ghost notice shown on an OOM-killed Instance failed event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSystemRedeployAbout": {
+    message:
+      "bex はプラットフォームの信頼性を確保するため、ゼロダウンタイムのメンテナンスを定期的に実施しています。",
+    description:
+      "About text for a selected zero-downtime redeploy event in the event timeline (Render's wording with bex for Render, w37/m1064)",
+  },
+  "metrics.eventDetailSkippedCommit": {
+    message: "スキップされたコミット",
+    description:
+      "Label for the skipped commit SHA row of a Commit ignored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCommitIgnoredAbout": {
+    message:
+      "コミットメッセージにスキップフレーズが含まれていたため、このコミットはデプロイされませんでした。",
+    description:
+      "About text for a selected Commit ignored event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailManageSettings": {
+    message: "設定を管理",
+    description:
+      "Action button opening a service's relevant Settings or Compute section from the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDocs": {
+    message: "ドキュメントを見る",
+    description:
+      "Action button opening autoscaling documentation from a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstances_other": {
+    message: "{count} インスタンス",
+    description:
+      "Instance count in From/To scaling event details in the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingCpuAboveTarget": {
+    message: "CPU が目標値を超過",
+    description:
+      "Autoscaling reason when CPU utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingMemoryAboveTarget": {
+    message: "メモリが目標値を超過",
+    description:
+      "Autoscaling reason when memory utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingBelowTarget": {
+    message: "すべてのメトリクスが目標値未満",
+    description:
+      "Autoscaling reason when scaling down because all tracked metrics are below target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetCpu": {
+    message: "目標 CPU 使用率",
+    description:
+      "Label for target CPU percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetMemory": {
+    message: "目標メモリ使用率",
+    description:
+      "Label for target memory percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMinInstances": {
+    message: "最小インスタンス数",
+    description:
+      "Label for minimum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMaxInstances": {
+    message: "最大インスタンス数",
+    description:
+      "Label for maximum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailNewBranch": {
+    message: "新しいブランチ",
+    description:
+      "Label for the replacement branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeletedBranch": {
+    message: "削除されたブランチ",
+    description:
+      "Label for the deleted branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBranchDeletedAbout": {
+    message:
+      "このサービスが追跡していたブランチが削除されました。現在、このサービスはブランチ {branch} を追跡しています。",
+    description:
+      "About text for a selected Branch deleted event; branch is the new branch name (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderParentService": {
+    message: "親サービス",
+    description:
+      "Trigger row for a suspension caused by a parent service (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderMonthlyQuota": {
+    message: "月間クォータ超過",
+    description:
+      "Trigger row for a suspension caused by exceeding monthly quota (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderStuckCrashlooping": {
+    message:
+      "このサービスは 24 時間以内に複数回の起動失敗を報告しました。利用に対する課金を一時停止するため、自動的に一時停止されました。",
+    description:
+      "Trigger row for a suspension caused by repeated startup failures (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderFreeTierEgress": {
+    message: "無料枠の利用上限を超過",
+    description:
+      "Trigger row for a suspension caused by exceeding free tier usage (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDisk": {
+    message: "ディスクを表示",
+    description:
+      "Action button on a selected Disk snapshot restored event opening the Disk page (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredByYou": {
+    message: "あなたによって復元",
+    description:
+      "Trigger row for a disk snapshot restored by the viewer (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredBy": {
+    message: "{user} によって復元",
+    description:
+      "Trigger row for a disk snapshot restored by another member; user is their email (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshot": {
+    message: "スナップショット",
+    description:
+      "Label for the snapshot timestamp row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshotTaken": {
+    message: "{time} に作成",
+    description:
+      "Value for the Snapshot row on a Disk snapshot restored event; time is the snapshot creation timestamp (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstance": {
+    message: "インスタンス",
+    description:
+      "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
   },
 };
 

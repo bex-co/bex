@@ -7,6 +7,7 @@ import { isViewerEmail } from "@/common/hooks/use-viewer-email";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
+import type { ServiceBase } from "@/features/services/lib/service-base";
 
 type Trigger = NonNullable<NonNullable<ServiceEventView["details"]>["trigger"]>;
 type MessageKey = Parameters<Translate>[0];
@@ -88,6 +89,7 @@ function triggerMessage(
 export function EventDeployTrigger({
   trigger,
   serviceId,
+  base = "/services",
   serverRollback,
   usesLinkedBuild,
   person,
@@ -96,6 +98,7 @@ export function EventDeployTrigger({
 }: {
   trigger: Trigger;
   serviceId: string;
+  base?: ServiceBase;
   serverRollback: boolean;
   usesLinkedBuild: boolean;
   person: string | null;
@@ -145,7 +148,7 @@ export function EventDeployTrigger({
                 ),
                 target: target && (
                   <Link
-                    to="/services/$serviceId/deploys/$deployId"
+                    to={`${base}/$serviceId/deploys/$deployId`}
                     params={{ serviceId, deployId: target }}
                     className="relative z-10 font-mono underline"
                   >

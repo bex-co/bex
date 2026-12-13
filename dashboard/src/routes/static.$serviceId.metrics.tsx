@@ -8,6 +8,7 @@ import {
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
 import { ServiceMetricsSkeleton } from "@/common/components/route-skeletons";
+import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 
 /** Static-site Metrics tab — the shared page under the /static base (w5/m57). */
 export const Route = createFileRoute("/static/$serviceId/metrics")({
@@ -26,6 +27,7 @@ function RouteComponent() {
   const { serviceId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const viewerEmail = useViewerEmail();
   const onSearchChange = useCallback(
     (patch: Partial<ServiceMetricsSearch>) => {
       void navigate({
@@ -38,6 +40,7 @@ function RouteComponent() {
   return (
     <ServiceMetricsPage
       serviceId={serviceId}
+      viewerEmail={viewerEmail}
       search={search}
       onSearchChange={onSearchChange}
     />

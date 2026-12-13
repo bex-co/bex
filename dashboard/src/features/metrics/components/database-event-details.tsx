@@ -1,9 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import type { Translate } from "@/common/hooks/use-translations";
 import { isViewerEmail } from "@/common/hooks/use-viewer-email";
-import { withNodes } from "@/common/lib/i18n-placeholder";
 import { Button } from "@/common/components/ui/button";
-import { UserAvatar } from "@/features/avatars/components/avatar";
+import {
+  byMember,
+  suspenderTriggerRows,
+} from "@/features/metrics/components/event-detail-helpers";
 import type { EventTimelineDetails } from "@/features/metrics/components/event-timeline-panel";
 import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 import { isDatabaseOomEvent } from "@/features/metrics/lib/chart-events";
@@ -98,33 +100,10 @@ export function databaseEventDetails(
     // Render's Trigger rows: billing's, and the member who acted, by email
     // even when it is the viewer. An admin (storage-full) suspension has none.
     case "suspender_added":
-    case "suspender_removed": {
-      const added = event.type === "suspender_added";
-      const email = (added ? details?.suspendedByUser : details?.resumedByUser)
-        ?.email;
-      const triggers = [
-        details?.actor === "billing" &&
-          t(
-            added
-              ? "metrics.eventDetailBilling"
-              : "metrics.eventDetailBillingSuspensionResolved",
-          ),
-        email &&
-          byMember(email, (values) =>
-            t(
-              added
-                ? "metrics.eventDetailManuallySuspendedBy"
-                : "metrics.eventDetailManuallyResumedBy",
-              values,
-            ),
-          ),
-      ];
+    case "suspender_removed":
       return {
-        details: triggers
-          .filter((value) => value)
-          .map((value) => ({ label: t("metrics.eventDetailTrigger"), value })),
+        details: suspenderTriggerRows(event.type, details, t),
       };
-    }
     case "postgres_cluster_leader_changed":
       return details?.leaderId
         ? {
@@ -152,26 +131,4 @@ export function databaseEventDetails(
     default:
       return {};
   }
-}
-
-/** Render's "<verb> by <avatar> <email>" Trigger for a member. */
-function byMember(
-  email: string,
-  phrase: (values: Record<string, string>) => string,
-) {
-  return (
-    <span className="inline-flex flex-wrap items-center">
-      {withNodes(
-        {
-          user: (
-            <span className="ml-1 inline-flex items-center gap-1">
-              <UserAvatar email={email} size="mini" />
-              {email}
-            </span>
-          ),
-        },
-        phrase,
-      )}
-    </span>
-  );
 }

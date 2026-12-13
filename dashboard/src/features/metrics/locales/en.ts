@@ -43,10 +43,6 @@ const enMetrics: Record<string, TranslationEntry> = {
     message: "No events",
     description: "Event timeline empty-state title",
   },
-  "metrics.eventsEmptyBody": {
-    message: "It's been quiet in this time range.",
-    description: "Event timeline empty-state body",
-  },
   "metrics.eventsChanged": {
     message: "Service changed",
     description: "Fallback event timeline label",
@@ -1179,10 +1175,6 @@ const enMetrics: Record<string, TranslationEntry> = {
     message: "Time range",
     description: "Accessible label for the time-range dropdown",
   },
-  "metrics.eventsToggle": {
-    message: "Show event timeline",
-    description: "Accessible label for the Metrics event-timeline toggle",
-  },
   "metrics.latencyPlanRequired": {
     message:
       "Response latency metrics require the Pro plan or higher. This workspace is on Hobby.",
@@ -1753,6 +1745,257 @@ const enMetrics: Record<string, TranslationEntry> = {
       "bex couldn't archive write-ahead log (WAL) files after this time. Point-in-time recovery might not reach a later time.",
     description:
       "The About of a selected WAL archive failure (Render's wording with bex for Render, w37/m1007)",
+  },
+  "metrics.eventDetailStatus": {
+    message: "Status",
+    description:
+      "Label of a selected deploy event's status row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSource": {
+    message: "Source",
+    description:
+      "Label of a selected deploy event's commit or image source row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployId": {
+    message: "Deploy ID",
+    description:
+      "Label of a selected deploy event's copyable deploy ID row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRollback": {
+    message: "Rollback",
+    description:
+      "Action button on a selected deploy event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusLive": {
+    message: "Live",
+    description:
+      "Status badge for a live deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusPreviouslyLive": {
+    message: "Previously live",
+    description:
+      "Status badge for a deactivated deploy that was previously live in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusFailed": {
+    message: "Failed",
+    description:
+      "Status badge for a failed deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusCanceled": {
+    message: "Canceled",
+    description:
+      "Status badge for a canceled deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusInProgress": {
+    message: "In-progress",
+    description:
+      "Status badge for an in-progress deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBuildCacheCleared": {
+    message: "(build cache cleared)",
+    description:
+      "Suffix appended to a deploy event trigger when the build cache was cleared (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployLoadError": {
+    message:
+      "Couldn't load the commit, trigger, and reason for this deploy.",
+    description:
+      "Fallback notice shown in a selected deploy event when deploy details fail to load (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCopyDeployId": {
+    message: "Copy deploy ID",
+    description:
+      "Accessible label for the copy deploy ID button in the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailDeployIdCopied": {
+    message: "Deploy ID copied",
+    description:
+      "Toast shown after copying a deploy ID from the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailCopyFailed": {
+    message: "Couldn't copy to clipboard",
+    description:
+      "Toast shown if copying a deploy ID from the event timeline fails (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledViaApi": {
+    message: "Canceled via API",
+    description:
+      "Cancel reason for a deploy canceled with an API key without a named user (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledWhenBuildStarted": {
+    message: "Canceled when build {build} started",
+    description:
+      "Cancel reason for a deploy superseded by a new build; build is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailDeployTimedOut": {
+    message: "Timed out after {seconds} seconds.",
+    description:
+      "Fallback failure reason for a deploy that timed out; seconds is the timeout duration (w37/m1064)",
+  },
+  "metrics.eventDetailBuildFailed": {
+    message: "Build {buildId} failed.",
+    description:
+      "Fallback failure reason when a deploy ended because a build failed; buildId is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailServerAvailableAbout": {
+    message: "Recently failed instances are now reporting healthy.",
+    description:
+      "About text for a selected Service recovered event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewAppLogs": {
+    message: "View app logs",
+    description:
+      "Action button on a selected Instance failed event opening filtered app logs (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailFilterMetrics": {
+    message: "Filter metrics",
+    description:
+      "Action button on a selected Instance failed event opening metrics filtered to the instance (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailOomSamplingNote": {
+    message:
+      "Our charts sample data every 15 seconds. If this instance ran out of memory quickly, you may or may not see a corresponding spike in memory.",
+    description:
+      "Ghost notice shown on an OOM-killed Instance failed event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSystemRedeployAbout": {
+    message:
+      "bex periodically runs zero-downtime maintenance to ensure platform reliability.",
+    description:
+      "About text for a selected zero-downtime redeploy event in the event timeline (Render's wording with bex for Render, w37/m1064)",
+  },
+  "metrics.eventDetailSkippedCommit": {
+    message: "Skipped Commit",
+    description:
+      "Label for the skipped commit SHA row of a Commit ignored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCommitIgnoredAbout": {
+    message:
+      "A skip phrase was found in the commit message, so this commit was not deployed.",
+    description:
+      "About text for a selected Commit ignored event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailManageSettings": {
+    message: "Manage settings",
+    description:
+      "Action button opening a service's relevant Settings or Compute section from the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDocs": {
+    message: "View docs",
+    description:
+      "Action button opening autoscaling documentation from a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstances_one": {
+    message: "{count} instance",
+    description:
+      "Instance count in From/To scaling event details in the event timeline (singular, w37/m1064)",
+  },
+  "metrics.eventDetailInstances_other": {
+    message: "{count} instances",
+    description:
+      "Instance count in From/To scaling event details in the event timeline (plural, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingCpuAboveTarget": {
+    message: "CPU above target",
+    description:
+      "Autoscaling reason when CPU utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingMemoryAboveTarget": {
+    message: "Memory above target",
+    description:
+      "Autoscaling reason when memory utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingBelowTarget": {
+    message: "All metrics below target",
+    description:
+      "Autoscaling reason when scaling down because all tracked metrics are below target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetCpu": {
+    message: "Target CPU utilization",
+    description:
+      "Label for target CPU percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetMemory": {
+    message: "Target memory utilization",
+    description:
+      "Label for target memory percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMinInstances": {
+    message: "Min instances",
+    description:
+      "Label for minimum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMaxInstances": {
+    message: "Max instances",
+    description:
+      "Label for maximum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailNewBranch": {
+    message: "New branch",
+    description:
+      "Label for the replacement branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeletedBranch": {
+    message: "Deleted branch",
+    description:
+      "Label for the deleted branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBranchDeletedAbout": {
+    message:
+      "The branch this service was tracking was deleted. This service is now tracking the branch {branch}.",
+    description:
+      "About text for a selected Branch deleted event; branch is the new branch name (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderParentService": {
+    message: "Parent service",
+    description:
+      "Trigger row for a suspension caused by a parent service (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderMonthlyQuota": {
+    message: "Monthly quota exceeded",
+    description:
+      "Trigger row for a suspension caused by exceeding monthly quota (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderStuckCrashlooping": {
+    message:
+      "This service reported multiple startup failures over a 24-hour period. It was automatically suspended to pause billing for its usage.",
+    description:
+      "Trigger row for a suspension caused by repeated startup failures (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderFreeTierEgress": {
+    message: "Free tier usage exceeded",
+    description:
+      "Trigger row for a suspension caused by exceeding free tier usage (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDisk": {
+    message: "View disk",
+    description:
+      "Action button on a selected Disk snapshot restored event opening the Disk page (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredByYou": {
+    message: "Restored by you",
+    description:
+      "Trigger row for a disk snapshot restored by the viewer (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredBy": {
+    message: "Restored by {user}",
+    description:
+      "Trigger row for a disk snapshot restored by another member; user is their email (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshot": {
+    message: "Snapshot",
+    description:
+      "Label for the snapshot timestamp row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshotTaken": {
+    message: "Taken {time}",
+    description:
+      "Value for the Snapshot row on a Disk snapshot restored event; time is the snapshot creation timestamp (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstance": {
+    message: "Instance",
+    description:
+      "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
   },
 };
 

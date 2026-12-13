@@ -25,6 +25,17 @@ export interface UseServiceEventsResult {
   loading: boolean;
   loadingMore: boolean;
   hasMore: boolean;
+  /**
+   * True once every page this read will take is in (exhausted or capped at
+   * `maxEvents`) and the read did not fail.
+   */
+  settled: boolean;
+  /**
+   * Epoch ms of the oldest loaded event while older events inside the window
+   * remain unread (Render's `eventsLoadedFrom`). Undefined once the window is
+   * read to its start.
+   */
+  loadedFrom?: number;
   error: Error | undefined;
   refetch: () => Promise<unknown>;
   loadMore: () => Promise<void>;
@@ -43,6 +54,8 @@ export interface UseServiceEventsOptions {
   windowHours?: number;
   /** Fetch every cursor page in the selected window (used by chart markers). */
   autoPaginate?: boolean;
+  /** Cap auto-pagination at this many newest events (Metrics uses 2,000). */
+  maxEvents?: number;
   /** Refresh the bounded current head, retaining loaded historical pages. */
   live?: boolean;
 }
@@ -95,6 +108,7 @@ export function useServiceEvents(
     historyStartTime,
     windowHours = DEFAULT_WINDOW_HOURS,
     autoPaginate = false,
+    maxEvents,
     live = false,
   } = options;
   const variables = useMemo(
@@ -111,7 +125,7 @@ export function useServiceEvents(
     },
   );
   const pageRef = useRef<PageState | null>(null);
-  const requestKey = `${live}\u0000${serviceId}\u0000${startTime}\u0000${endTime}\u0000${limit}`;
+  const requestKey = `${live}\u0000${serviceId}\u0000${startTime}\u0000${endTime}\u0000${limit}\u0000${maxEvents ?? ""}`;
   const requestKeyRef = useRef(requestKey);
   const generationRef = useRef(0);
   const historyStartRef = useRef(historyStartTime);
@@ -129,6 +143,7 @@ export function useServiceEvents(
   }, []);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+  const [initializedKey, setInitializedKey] = useState("");
 
   // A new request starts with no error, no older-page affordance and nothing
   // loading; reset while rendering so the old request's state never paints.
@@ -137,6 +152,7 @@ export function useServiceEvents(
     setStateKey(requestKey);
     setLoadingMore(false);
     setHasMore(false);
+    setInitializedKey("");
     setReadError(undefined);
   }
 
@@ -173,7 +189,8 @@ export function useServiceEvents(
     };
     pageRef.current = state;
     setHasMore(!state.exhausted || canEnterEarlierWindow(state));
-  }, [canEnterEarlierWindow, data, endTime, limit, startTime]);
+    setInitializedKey(requestKey);
+  }, [canEnterEarlierWindow, data, endTime, limit, requestKey, startTime]);
 
   useEffect(() => {
     const page = pageRef.current;
@@ -259,11 +276,38 @@ export function useServiceEvents(
     windowHours,
   ]);
 
+  const rawEvents = useMemo(
+    () => eventViews(data?.serviceEvents),
+    [data?.serviceEvents],
+  );
+  const atCap = maxEvents !== undefined && rawEvents.length >= maxEvents;
+  const trimmed = maxEvents !== undefined && rawEvents.length > maxEvents;
+  const events = useMemo(
+    () => (trimmed ? rawEvents.slice(0, maxEvents) : rawEvents),
+    [maxEvents, rawEvents, trimmed],
+  );
+
   useEffect(() => {
-    if (!autoPaginate || loading || loadingMore || !hasMore || readError)
+    if (
+      !autoPaginate ||
+      loading ||
+      loadingMore ||
+      !hasMore ||
+      readError ||
+      atCap
+    )
       return;
     void loadMore();
-  }, [autoPaginate, data, hasMore, loadMore, loading, loadingMore, readError]);
+  }, [
+    atCap,
+    autoPaginate,
+    data,
+    hasMore,
+    loadMore,
+    loading,
+    loadingMore,
+    readError,
+  ]);
 
   const refreshHead = useCallback(async () => {
     if (refreshingRef.current) return;
@@ -343,13 +387,34 @@ export function useServiceEvents(
     return refetch(variables);
   }, [refetch, variables]);
 
-  const events = eventViews(data?.serviceEvents);
+  const effectiveError = readError ?? error;
+  const initialPagePending = Boolean(data) && initializedKey !== requestKey;
+  const moreUnread =
+    hasMore || trimmed || (initialPagePending && rawEvents.length >= limit);
+  const oldest = validTime(events.at(-1)?.timestamp ?? undefined);
+  const windowStart = validTime(startTime);
+  const loadedFrom =
+    moreUnread &&
+    oldest !== null &&
+    (windowStart === null || oldest > windowStart)
+      ? oldest
+      : undefined;
+  const settled =
+    !loading &&
+    !loadingMore &&
+    !initialPagePending &&
+    Boolean(data) &&
+    !effectiveError &&
+    (!hasMore || atCap);
+
   return {
     events,
     loading,
     loadingMore,
     hasMore,
-    error: readError ?? error,
+    settled,
+    loadedFrom,
+    error: effectiveError,
     refetch: live ? refreshHead : resetAndRefetch,
     loadMore,
   };

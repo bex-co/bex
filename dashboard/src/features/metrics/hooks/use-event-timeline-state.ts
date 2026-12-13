@@ -2,9 +2,15 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import {
+  useSelectedEventMarker,
+  type ChartEventSelection,
+} from "@/features/metrics/hooks/use-chart-event-selection";
+import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 
 // Whether a Metrics page's event timeline shows, and how, as Render's
 // DatabaseMetrics decides it (`_t` in `DatabaseMetrics-*.js`, read
@@ -126,5 +132,102 @@ export function useEventTimelineState(
     toggle,
     openForSelection,
     openForLink,
+  };
+}
+
+/** Positioning classes for the timeline slot beside the charts or as a mobile overlay. */
+export function eventTimelineFrameClass(overlay: boolean): string {
+  return overlay
+    ? "fixed -top-px right-0 z-50 h-[calc(100vh+2px)] w-full max-w-[calc(100%-2.75rem)]"
+    : "sticky top-4 self-start";
+}
+
+/**
+ * Shared selection, link-open, hover-highlight, and responsive-panel wiring
+ * for a Metrics page's event timeline (`ServiceMetricsCharts` and
+ * `DatastoreMetricsPanel`).
+ */
+export function useMetricsEventTimeline({
+  markers,
+  eventParam,
+  settled,
+  onEventChange,
+  timestampOf,
+}: {
+  markers: readonly ChartEventMarker[] | undefined;
+  eventParam: string | undefined;
+  settled: boolean;
+  onEventChange: (timestamp: string | undefined) => void;
+  /** Resolves the URL `?event=` timestamp for a marker (defaults to its event timestamp). */
+  timestampOf: (marker: ChartEventMarker) => string | null | undefined;
+}) {
+  const clearEvent = useCallback(
+    () => onEventChange(undefined),
+    [onEventChange],
+  );
+  const selectedMarker = useSelectedEventMarker(
+    markers,
+    eventParam,
+    settled,
+    clearEvent,
+  );
+  const layout = useEventTimelineState(selectedMarker !== undefined);
+  const { open, openForLink, openForSelection } = layout;
+
+  // A selection made on the page opens the timeline itself; one a link made
+  // opens it as Render's does once the event loads.
+  const selectedOnPage = useRef(false);
+  const selectedId = selectedMarker?.id;
+  useEffect(() => {
+    if (selectedId === undefined) return;
+    if (selectedOnPage.current) selectedOnPage.current = false;
+    else openForLink();
+  }, [selectedId, openForLink]);
+
+  const selectTimestamp = useCallback(
+    (timestamp: string | null | undefined) => {
+      selectedOnPage.current = timestamp != null;
+      onEventChange(timestamp ?? undefined);
+    },
+    [onEventChange],
+  );
+  const selectMarker = useCallback(
+    (marker: ChartEventMarker | undefined) => {
+      selectTimestamp(marker ? timestampOf(marker) : undefined);
+    },
+    [selectTimestamp, timestampOf],
+  );
+
+  const [hoveredTime, setHoveredTime] = useState<number>();
+  const selection = useMemo<ChartEventSelection>(
+    () => ({
+      selectedTime: selectedMarker?.time,
+      hoveredTime: open && !selectedMarker ? hoveredTime : undefined,
+      onToggle: (marker) => {
+        if (marker.id === selectedMarker?.id) {
+          selectTimestamp(undefined);
+          return;
+        }
+        selectMarker(marker);
+        openForSelection();
+      },
+    }),
+    [
+      hoveredTime,
+      open,
+      openForSelection,
+      selectMarker,
+      selectTimestamp,
+      selectedMarker,
+    ],
+  );
+
+  return {
+    ...layout,
+    selectedMarker,
+    selectMarker,
+    selectTimestamp,
+    setHoveredTime,
+    selection,
   };
 }

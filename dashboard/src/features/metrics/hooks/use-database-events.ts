@@ -4,15 +4,13 @@ import {
   DatabaseEventsDocument,
   type DatabaseEventsQuery,
 } from "@/graphql/definitions";
+import { MAX_EVENT_TIMELINE_EVENTS } from "@/features/metrics/components/event-timeline-panel";
 
 export type DatabaseEventView =
   DatabaseEventsQuery["databaseEvents"]["events"][number] & { id: string };
 
 /** bex-api's page size, its cap: Render's dashboard asks 500 at a time. */
 const PAGE_SIZE = 100;
-
-/** How many events Render's database Metrics page loads at most. */
-const MAX_DATABASE_EVENTS = 2000;
 
 /** useDatabaseEvents' answer. */
 export interface DatabaseEventsRead {
@@ -38,7 +36,7 @@ export interface DatabaseEventsRead {
  * (w37/m969) and its event timeline (w37/m1007), read as Render's page reads
  * databaseEvents: newest first, of the types `include` names (every type
  * while it is undefined), each page after the first passing the last one's
- * cursor as `before`, until nothing is left or MAX_DATABASE_EVENTS are
+ * cursor as `before`, until nothing is left or MAX_EVENT_TIMELINE_EVENTS are
  * loaded. A cursor repeats the events of its instant, so each page keeps only
  * the ids it adds, and one that adds none ends the read. A changed window or
  * `include` is a new read.
@@ -89,7 +87,7 @@ export function useDatabaseEvents(
 
   const more = !skip && !!page?.hasMore && !!page.cursor;
   const cursor =
-    !loading && more && events.length < MAX_DATABASE_EVENTS
+    !loading && more && events.length < MAX_EVENT_TIMELINE_EVENTS
       ? (page?.cursor ?? undefined)
       : undefined;
   useEffect(() => {

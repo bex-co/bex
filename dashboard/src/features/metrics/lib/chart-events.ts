@@ -180,7 +180,12 @@ function describeEvent(
   event: ServiceEventView,
 ): Pick<
   ChartEventMarker,
-  "kind" | "labelKey" | "labelParams" | "fallbackLabel" | "typeLabelKey"
+  | "kind"
+  | "labelKey"
+  | "labelParams"
+  | "fallbackLabel"
+  | "typeLabelKey"
+  | "icon"
 > {
   const type = event.type ?? "";
   switch (type) {
@@ -198,9 +203,36 @@ function describeEvent(
         labelKey: "metrics.eventsChanged",
         typeLabelKey: serviceEventLabelKey(type),
       };
+    case "server_failed":
+      return {
+        kind: "failure",
+        icon: "warning",
+        labelKey: "metrics.eventsChanged",
+        typeLabelKey: serviceEventLabelKey(type),
+      };
+    case "server_available":
+      return {
+        kind: "success",
+        icon: "check",
+        labelKey: "metrics.eventsChanged",
+        typeLabelKey: serviceEventLabelKey(type),
+      };
     case "artifact_fetch_failed":
       return {
         kind: "failure",
+        icon: "warning",
+        labelKey: "metrics.eventsChanged",
+        typeLabelKey: serviceEventLabelKey(type),
+      };
+    case "initial_deploy_hook_started":
+      return {
+        kind: "start",
+        labelKey: "metrics.eventsChanged",
+        typeLabelKey: serviceEventLabelKey(type),
+      };
+    case "edge_cache_enabled":
+      return {
+        kind: "success",
         labelKey: "metrics.eventsChanged",
         typeLabelKey: serviceEventLabelKey(type),
       };
@@ -238,10 +270,18 @@ function describeEvent(
           : { kind: "success", labelKey: "metrics.eventDeployLive" };
       }
       if (FAILED_DEPLOY_STATUSES.has(status)) {
-        return { kind: "failure", labelKey: "metrics.eventDeployFailed" };
+        return {
+          kind: "failure",
+          icon: "close",
+          labelKey: "metrics.eventDeployFailed",
+        };
       }
       if (status === "canceled") {
-        return { kind: "info", labelKey: "metrics.eventDeployCanceled" };
+        return {
+          kind: "info",
+          icon: "close",
+          labelKey: "metrics.eventDeployCanceled",
+        };
       }
       return { kind: "info", labelKey: "metrics.eventDeployEnded" };
     }

@@ -1,18 +1,18 @@
 # w37 · m1064 — A service's Metrics event timeline is Render's panel by day, and a selected event shows Render's details
 
-**Worker:** worker37 **Goal:** a service's Metrics page displays Render's 320-pixel side event timeline by day beside the charts (with responsive breakpoints, hover-to-highlight chart badges, and empty/not-loaded states), and a selected event shows Render's actions and details for every service event type bex records. **Status:** todo
+**Worker:** worker37 **Goal:** a service's Metrics page displays Render's 320-pixel side event timeline by day beside the charts (with responsive breakpoints, hover-to-highlight chart badges, and empty/not-loaded states), and a selected event shows Render's actions and details for every service event type bex records. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's service event timeline panel and selected-event details in metrics-page.md](t001.md) | 30m | — |
-| t002 | [Replace a service's Metrics horizontal timeline card with Render's side panel by day, 2,000-event cap and row-hover badge highlight](t002.md) | 1h30m | t001 |
-| t003 | [Show Render's actions and details for every selected service event type bex records, across all eight locales](t003.md) | 2h30m | t002 |
-| t004 | [Render parity](t004.md) | 30m | t003 |
-| t005 | [Simplify](t005.md) | 20m | t004 |
-| t006 | [Test coverage](t006.md) | 40m | t004 |
-| t007 | [Closeout](t007.md) | 10m | t005, t006 |
+| t001 | [Record Render's service event timeline panel and selected-event details in metrics-page.md](done/t001.md) — **DONE** | 30m | — |
+| t002 | [Replace a service's Metrics horizontal timeline card with Render's side panel by day, 2,000-event cap and row-hover badge highlight](done/t002.md) — **DONE** | 1h30m | t001 |
+| t003 | [Show Render's actions and details for every selected service event type bex records, across all eight locales](done/t003.md) — **DONE** | 2h30m | t002 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 30m | t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 40m | t004 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 10m | t005, t006 |
 
 Total: **7 tasks, ~6h10m**.
 
@@ -25,7 +25,7 @@ Total: **7 tasks, ~6h10m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w37/019](../done/019.md), a Render parity follow-up of [w37/006](../done/006.md), 2026-12-10.
+- **Source:** promoted from inbox note [w37/019](../019.md), a Render parity follow-up of [w37/006](../006.md), 2026-12-10.
 - **Findings at promotion** (Render's public dashboard bundle, crawled 2026-12-13 with `scripts/lib/render_dashboard_ops.py`'s `crawl`, entry `index-CyDLP_q0.js`, 504 chunks; chunks unchanged from `w37/006` and `w37/m1007`):
   - **The page & timeline frame** (`ServiceMetrics-CY67cAKI.js`, `St`/`Ct`, `K`, `Et`, `Dt`; `events-loaded-tracking-DaWwvMeO.js`, `ke`, `le`, `Ce`). The charts column sits in `flex gap-x-8` beside the timeline container: sticky side panel (`w-[320px]`) at `>= 920px` (`default-open`), closed from `768px` (`default-closed`), and a right-aligned full-height overlay (`max-w-[calc(100%-2.75rem)]`) below `768px` (`mobile-closed`) with a "Collapse timeline" button and Escape-to-close; toggling stops resize auto-open/close until narrowing to mobile, and crossing `920px` moves between panel and overlay. The toolbar toggle reads "Hide event timeline" / "Show event timeline" (`aria-pressed`, tooltip and `aria-label`). Hovering a row calls `onEventHover` → `hoveredEvent`, highlighting its chart badges; leaving the panel clears it. The paging caps at `Ae = 2000` events and reports `eventsLoadedFrom` for "Older events not loaded" / "Loaded events start at `<lll>`." and "Events before `<lll>` aren't loaded."
   - **Selected service event details** (`events-loaded-tracking-DaWwvMeO.js`, `Ce`, `ge`, `_e`, `ve`; `FailureReasonFragment-DzEgHOgS.js`, `U`/`J`, `K`/`$`, `W`/`q`, `H`/`qe`, `se`/`j`, `V`/`Y`, `G`/`W`; `ExternalImageSHA-4QQEhsef.js`; `event-timeline-utils-CChFtxlr.js`, `R`/`g`):
@@ -50,8 +50,8 @@ Total: **7 tasks, ~6h10m**.
     - `ServiceMetricsCharts` (`dashboard/src/routes/services.$serviceId.metrics.tsx`) still holds a local `timelineShown` boolean starting `false`, passes no `hoveredTime`, and renders `EventTimeline` (`dashboard/src/features/events/components/event-timeline.tsx`) as a horizontal row of cards above the charts whose `SelectedEvent` shows only Back, title, time, View deploy logs and Previous/Next.
     - `useServiceEvents` (`dashboard/src/features/events/hooks/use-service-events.ts`) has no 2,000-event cap or `loadedFrom` reporting when `autoPaginate` runs.
     - Backend GraphQL `ServiceEventDetails` (`lego/backend/internal/events/graphql.go`) ALREADY exposes every one of the 20 service event types and serves `user`, `snapshotCreatedAt`, `currentCPU`/`targetCPU`/`currentMemory`/`targetMemory`, `maintenanceEnabled`/`fromURI`/`toURI`, and `reason { buildFailed newBuild newDeploy failure { ... } canceledBy canceledWithApiKey }`, which `dashboard/src/features/services/api/events.graphql` does not select yet. And `DeployDocument` (`dashboard/src/features/deploys/api/deploy.graphql`) already serves live vs `deactivated` status, `buildAvailable`, `imageSha`, `commitId`/`commitMessage`, `triggerDetails`, `canceledBy`/`canceledWithApiKey`, and reason templates; `repoCommitUrl` builds GitHub commit links from `service.repo`; `instanceFailureDebugTargets` builds `ServerFailed` Logs/Metrics targets; and `/services/$serviceId/deploys/$deployId/rollback` (and `/static/...`) already exist.
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first); the [ADR018 Metrics rows](../../../docs/ADR018/metrics.md#metrics).
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); the [ADR018 Metrics rows](../../../../docs/ADR018/metrics.md#metrics).
 - **Expected outcome:** on a service's Metrics page, a reader sees the event timeline beside the charts by day, hovers rows to locate them on the graphs, and opens any event to see its Render actions and details without leaving Metrics.
-- **Why now:** [w37/m1007](../done/m1007/README.md) already built the shared panel, layout hook and hover highlight for Postgres Metrics; adopting them on a service's Metrics closes the remaining timeline-and-details gap from [w37/006](../done/006.md) and sets up [w37/020](../020.md)'s events picker cleanly.
+- **Why now:** [w37/m1007](../m1007/README.md) already built the shared panel, layout hook and hover highlight for Postgres Metrics; adopting them on a service's Metrics closes the remaining timeline-and-details gap from [w37/006](../006.md) and sets up [w37/020](../../020.md)'s events picker cleanly.
 - **Render parity task:** included (t004): the change touches a customer-facing dashboard surface (`ServiceMetrics`) and its GraphQL query selection (`events.graphql`).
-- **Out of scope:** Render's service events picker replacing the category select and narrowing chart markers ([w37/020](../020.md) — keep `EventTimelineFilter` working on the timeline until `w37/020` replaces it); service suspend/resume marker title overrides by actor and viewer ([w37/032](../032.md)); Postgres Metrics timeline details ([w37/030](../030.md)).
+- **Out of scope:** Render's service events picker replacing the category select and narrowing chart markers ([w37/020](../../020.md) — keep `EventTimelineFilter` working on the timeline until `w37/020` replaces it); service suspend/resume marker title overrides by actor and viewer ([w37/032](../../032.md)); Postgres Metrics timeline details ([w37/030](../../030.md)).

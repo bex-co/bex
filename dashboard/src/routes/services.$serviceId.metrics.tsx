@@ -50,12 +50,14 @@ import {
   ChartZoomContext,
   useZoomToRange,
 } from "@/features/metrics/hooks/use-chart-zoom";
+import { ChartEventSelectionContext } from "@/features/metrics/hooks/use-chart-event-selection";
 import {
-  ChartEventSelectionContext,
-  useSelectedEventMarker,
-  type ChartEventSelection,
-} from "@/features/metrics/hooks/use-chart-event-selection";
+  eventTimelineFrameClass,
+  useMetricsEventTimeline,
+} from "@/features/metrics/hooks/use-event-timeline-state";
+import { MAX_EVENT_TIMELINE_EVENTS } from "@/features/metrics/components/event-timeline-panel";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { formatTimeWindow } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EventTimeline } from "@/features/events/components/event-timeline";
@@ -118,6 +120,7 @@ function RouteComponent() {
   const { serviceId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const viewerEmail = useViewerEmail();
   const onSearchChange = useCallback(
     (patch: Partial<ServiceMetricsSearch>) => {
       // Functional form, deliberately: its return is committed verbatim, so
@@ -133,6 +136,7 @@ function RouteComponent() {
   return (
     <ServiceMetricsPage
       serviceId={serviceId}
+      viewerEmail={viewerEmail}
       search={search}
       onSearchChange={onSearchChange}
     />
@@ -163,12 +167,14 @@ export function ServiceMetricsPage(props: ServiceMetricsPageProps) {
 
 interface ServiceMetricsPageProps {
   serviceId: string;
+  viewerEmail?: string | null;
   search?: ServiceMetricsSearch;
   onSearchChange?: (patch: Partial<ServiceMetricsSearch>) => void;
 }
 
 function ServiceMetrics({
   serviceId,
+  viewerEmail = null,
   search: searchProp,
   onSearchChange,
 }: ServiceMetricsPageProps) {
@@ -279,6 +285,7 @@ function ServiceMetrics({
         <ServiceMetricsCharts
           serviceId={serviceId}
           service={service}
+          viewerEmail={viewerEmail}
           range={range}
           onRangeChange={setRange}
           presets={presets}
@@ -295,6 +302,7 @@ function ServiceMetrics({
 function ServiceMetricsCharts({
   serviceId,
   service,
+  viewerEmail,
   range,
   onRangeChange,
   presets,
@@ -306,6 +314,7 @@ function ServiceMetricsCharts({
   serviceId: string;
   /** Null until the service loads. */
   service: ServiceView | null;
+  viewerEmail: string | null;
   range: ReturnType<typeof rangeFromSearch>;
   onRangeChange: (range: ReturnType<typeof rangeFromSearch>) => void;
   presets: RangePreset[];
@@ -314,63 +323,66 @@ function ServiceMetricsCharts({
   onSearchChange: (patch: Partial<ServiceMetricsSearch>) => void;
   window: ReturnType<typeof useLiveRange> & { pollIntervalMs: number };
 }) {
-  // Render hides the timeline until its toolbar toggle reveals it.
-  const [timelineShown, setTimelineShown] = useState(false);
   const [eventFilter, setEventFilter] = useState<EventTimelineFilter>("all");
 
-  // Chart event markers (Render parity): the same event feed the timeline
-  // shows, mapped onto every chart as a vertical line + icon badge. Apollo
-  // dedupes this against EventTimeline's identical query — one request.
+  // Chart event markers and timeline feed (Render parity, w37/m1064): one
+  // bounded 2,000-event read feeds both every chart's markers and the side
+  // timeline panel.
+  const eventsFeed = useServiceEvents(serviceId, {
+    limit: 100,
+    startTime: window.startTime,
+    endTime: window.endTime,
+    autoPaginate: true,
+    maxEvents: MAX_EVENT_TIMELINE_EVENTS,
+  });
   const {
     events,
     loading: eventsLoading,
     loadingMore: eventsLoadingMore,
     hasMore: eventsHaveMore,
+    settled: eventsSettledProp,
     error: eventsError,
-  } = useServiceEvents(serviceId, {
-    limit: 100,
-    startTime: window.startTime,
-    endTime: window.endTime,
-    autoPaginate: true,
-  });
+  } = eventsFeed;
+  const eventsSettled =
+    eventsSettledProp ??
+    (!eventsLoading && !eventsLoadingMore && !eventsHaveMore && !eventsError);
   const markers = useMemo(
     () => toChartEventMarkers(events, window.startTime, window.endTime),
     [events, window.startTime, window.endTime],
   );
-
-  // The selected event (w37/006), Render's `?event=<timestamp>`: a single
-  // badge's click or the timeline selects it, a second click on its badge
-  // deselects it, and a link naming one opens the timeline on it. A link
-  // naming none of the window's events loses the key once they have all
-  // loaded, as Render's.
-  const selectedMarker = useSelectedEventMarker(
-    markers,
-    search.event,
-    !eventsLoading && !eventsLoadingMore && !eventsHaveMore && !eventsError,
-    useCallback(() => onSearchChange({ event: undefined }), [onSearchChange]),
+  const eventsById = useMemo(
+    () => new Map(events.map((event) => [event.id, event])),
+    [events],
   );
-  const selectEvent = useCallback(
-    (event: { timestamp?: string | null } | undefined) =>
-      onSearchChange({ event: event?.timestamp ?? undefined }),
+
+  const onEventChange = useCallback(
+    (event: string | undefined) => onSearchChange({ event }),
     [onSearchChange],
   );
-  // Each newly selected event opens the timeline, as Render's.
-  const [openedFor, setOpenedFor] = useState<string>();
-  if (selectedMarker?.id !== openedFor) {
-    setOpenedFor(selectedMarker?.id);
-    if (selectedMarker) setTimelineShown(true);
-  }
-  const selection = useMemo<ChartEventSelection>(
-    () => ({
-      selectedTime: selectedMarker?.time,
-      onToggle: (marker) =>
-        selectEvent(
-          marker.id === selectedMarker?.id
-            ? undefined
-            : events.find((event) => event.id === marker.id),
-        ),
-    }),
-    [events, selectedMarker, selectEvent],
+  const timestampOf = useCallback(
+    (marker: { id: string }) => eventsById.get(marker.id)?.timestamp,
+    [eventsById],
+  );
+  const {
+    measure: measureTimeline,
+    open: timelineOpen,
+    overlay: timelineOverlay,
+    toggle: toggleTimeline,
+    selectedMarker,
+    selectTimestamp,
+    setHoveredTime,
+    selection,
+  } = useMetricsEventTimeline({
+    markers,
+    eventParam: search.event,
+    settled: eventsSettled,
+    onEventChange,
+    timestampOf,
+  });
+  const selectEvent = useCallback(
+    (event: { timestamp?: string | null } | undefined) =>
+      selectTimestamp(event?.timestamp),
+    [selectTimestamp],
   );
   const selectedInstances = useMemo(
     () => instancesFromSearch(search.i, serviceId),
@@ -415,81 +427,93 @@ function ServiceMetricsCharts({
           events={{
             filter: eventFilter,
             onFilterChange: setEventFilter,
-            timelineShown,
-            onTimelineShownChange: setTimelineShown,
+            timelineShown: timelineOpen,
+            onTimelineShownChange: toggleTimeline,
           }}
         />
 
-        {timelineShown && (
-          <EventTimeline
-            serviceId={serviceId}
-            startTime={window.startTime}
-            endTime={window.endTime}
-            filter={eventFilter}
-            selectedTime={selectedMarker?.time}
-            onSelectEvent={selectEvent}
-          />
-        )}
-
-        {showApplicationCard && (
-          <ApplicationMetricsCard
-            // Distinct from the Network card's key: siblings sharing
-            // key={serviceId} made react-dom's keyed reconciliation overwrite
-            // one fiber with the other, leaving the loser's DOM mounted and
-            // frozen beside its replacement (w4/m236 t007). Each card still
-            // remounts when serviceId changes (w5/m91, w4/m224).
-            key={`application:${serviceId}`}
-            resource={serviceId}
-            window={window}
-            markers={markers}
-            runsInstances={runsInstances(service)}
-            scalable={supportsScaling(service)}
-            shellEligible={shellEligible}
-            diskSizeGB={service?.diskSizeGB}
-            percentage={percentageFromSearch(search.u)}
-            onPercentageChange={(percentage) =>
-              onSearchChange({ u: unitToParam(percentage) })
-            }
-            aggregateMethod={appAggregateFromSearch(search.a)}
-            onAggregateMethodChange={(method) =>
-              onSearchChange({ a: appAggregateToParam(method) })
-            }
-            selectedInstances={selectedInstances}
-            onSelectedInstancesChange={handleInstancesChange}
-          />
-        )}
-        <NetworkMetricsCard
-          key={`network:${serviceId}`}
-          resource={serviceId}
-          window={window}
-          markers={markers}
-          // Request views only for a web service (w4/613, w4/766), and never
-          // on Free (w4/m728). The layout mounts this tab once the service is
-          // loaded.
-          servesRequests={showsRequestMetrics(service)}
-          groupBy={groupByFromSearch(search.r)}
-          onGroupByChange={(groupBy) =>
-            onSearchChange({ r: groupByToParam(groupBy) })
-          }
-          percentile={percentileFromSearch(search.l)}
-          onPercentileChange={(percentile) =>
-            onSearchChange({ l: percentileToParam(percentile) })
-          }
-          // Render's comma lists, read as each filter's values (w6/m870).
-          statusCodes={filterValuesFromParam(search.s)}
-          onStatusCodesChange={(codes) =>
-            onSearchChange({ s: parseStatusCodeParam(codes.join(",")) })
-          }
-          hosts={filterValuesFromParam(search.h)}
-          onHostsChange={(next) =>
-            onSearchChange({ h: parseHostParam(next.join(",")) })
-          }
-          paths={filterValuesFromParam(search.p)}
-          onPathsChange={(next) =>
-            onSearchChange({ p: parsePathParam(next.join(",")) })
-          }
-        />
-        {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
+        <div ref={measureTimeline} className="flex gap-6">
+          <div className="min-w-0 flex-1 space-y-6">
+            {showApplicationCard && (
+              <ApplicationMetricsCard
+                // Distinct from the Network card's key: siblings sharing
+                // key={serviceId} made react-dom's keyed reconciliation overwrite
+                // one fiber with the other, leaving the loser's DOM mounted and
+                // frozen beside its replacement (w4/m236 t007). Each card still
+                // remounts when serviceId changes (w5/m91, w4/m224).
+                key={`application:${serviceId}`}
+                resource={serviceId}
+                window={window}
+                markers={markers}
+                runsInstances={runsInstances(service)}
+                scalable={supportsScaling(service)}
+                shellEligible={shellEligible}
+                diskSizeGB={service?.diskSizeGB}
+                percentage={percentageFromSearch(search.u)}
+                onPercentageChange={(percentage) =>
+                  onSearchChange({ u: unitToParam(percentage) })
+                }
+                aggregateMethod={appAggregateFromSearch(search.a)}
+                onAggregateMethodChange={(method) =>
+                  onSearchChange({ a: appAggregateToParam(method) })
+                }
+                selectedInstances={selectedInstances}
+                onSelectedInstancesChange={handleInstancesChange}
+              />
+            )}
+            <NetworkMetricsCard
+              key={`network:${serviceId}`}
+              resource={serviceId}
+              window={window}
+              markers={markers}
+              // Request views only for a web service (w4/613, w4/766), and never
+              // on Free (w4/m728). The layout mounts this tab once the service is
+              // loaded.
+              servesRequests={showsRequestMetrics(service)}
+              groupBy={groupByFromSearch(search.r)}
+              onGroupByChange={(groupBy) =>
+                onSearchChange({ r: groupByToParam(groupBy) })
+              }
+              percentile={percentileFromSearch(search.l)}
+              onPercentileChange={(percentile) =>
+                onSearchChange({ l: percentileToParam(percentile) })
+              }
+              // Render's comma lists, read as each filter's values (w6/m870).
+              statusCodes={filterValuesFromParam(search.s)}
+              onStatusCodesChange={(codes) =>
+                onSearchChange({ s: parseStatusCodeParam(codes.join(",")) })
+              }
+              hosts={filterValuesFromParam(search.h)}
+              onHostsChange={(next) =>
+                onSearchChange({ h: parseHostParam(next.join(",")) })
+              }
+              paths={filterValuesFromParam(search.p)}
+              onPathsChange={(next) =>
+                onSearchChange({ p: parsePathParam(next.join(",")) })
+              }
+            />
+            {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
+          </div>
+          {timelineOpen && (
+            <div className={eventTimelineFrameClass(timelineOverlay)}>
+              <EventTimeline
+                serviceId={serviceId}
+                service={service}
+                viewerEmail={viewerEmail}
+                startTime={window.startTime}
+                endTime={window.endTime}
+                rangeId={range.id}
+                filter={eventFilter}
+                feed={eventsFeed}
+                selectedTime={selectedMarker?.time}
+                onSelectEvent={selectEvent}
+                onHoverTime={setHoveredTime}
+                overlay={timelineOverlay}
+                onClose={toggleTimeline}
+              />
+            </div>
+          )}
+        </div>
       </ChartEventSelectionContext>
     </ChartZoomContext>
   );

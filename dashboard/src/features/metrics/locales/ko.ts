@@ -43,10 +43,6 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "이벤트 없음",
     description: "Event timeline empty-state title",
   },
-  "metrics.eventsEmptyBody": {
-    message: "이 기간에는 아무 일도 없었습니다.",
-    description: "Event timeline empty-state body",
-  },
   "metrics.eventsChanged": {
     message: "서비스 변경됨",
     description: "Fallback event timeline label",
@@ -1136,10 +1132,6 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "시간 범위",
     description: "Accessible label for the time-range dropdown",
   },
-  "metrics.eventsToggle": {
-    message: "이벤트 타임라인 표시",
-    description: "Accessible label for the Metrics event-timeline toggle",
-  },
   "metrics.latencyPlanRequired": {
     message:
       "응답 지연 시간 메트릭은 Pro 요금제 이상에서 사용할 수 있습니다. 이 워크스페이스는 Hobby 요금제입니다.",
@@ -1710,6 +1702,251 @@ const koMetrics: Record<string, TranslationEntry> = {
       "bex가 이 시각 이후의 선행 기록 로그(WAL) 파일을 아카이브하지 못했습니다. 특정 시점 복구로 이후 시각까지 복원하지 못할 수 있습니다.",
     description:
       "The About of a selected WAL archive failure (Render's wording with bex for Render, w37/m1007)",
+  },
+  "metrics.eventDetailStatus": {
+    message: "상태",
+    description:
+      "Label of a selected deploy event's status row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSource": {
+    message: "소스",
+    description:
+      "Label of a selected deploy event's commit or image source row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployId": {
+    message: "배포 ID",
+    description:
+      "Label of a selected deploy event's copyable deploy ID row in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRollback": {
+    message: "롤백",
+    description:
+      "Action button on a selected deploy event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusLive": {
+    message: "라이브",
+    description:
+      "Status badge for a live deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusPreviouslyLive": {
+    message: "이전 라이브",
+    description:
+      "Status badge for a deactivated deploy that was previously live in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusFailed": {
+    message: "실패",
+    description:
+      "Status badge for a failed deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusCanceled": {
+    message: "취소됨",
+    description:
+      "Status badge for a canceled deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployStatusInProgress": {
+    message: "진행 중",
+    description:
+      "Status badge for an in-progress deploy in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBuildCacheCleared": {
+    message: "(빌드 캐시 삭제됨)",
+    description:
+      "Suffix appended to a deploy event trigger when the build cache was cleared (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeployLoadError": {
+    message: "이 배포의 커밋, 트리거 및 사유를 불러올 수 없습니다.",
+    description:
+      "Fallback notice shown in a selected deploy event when deploy details fail to load (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCopyDeployId": {
+    message: "배포 ID 복사",
+    description:
+      "Accessible label for the copy deploy ID button in the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailDeployIdCopied": {
+    message: "배포 ID가 복사되었습니다",
+    description:
+      "Toast shown after copying a deploy ID from the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailCopyFailed": {
+    message: "클립보드에 복사할 수 없습니다",
+    description:
+      "Toast shown if copying a deploy ID from the event timeline fails (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledViaApi": {
+    message: "API를 통해 취소됨",
+    description:
+      "Cancel reason for a deploy canceled with an API key without a named user (w37/m1064)",
+  },
+  "metrics.eventDetailCanceledWhenBuildStarted": {
+    message: "빌드 {build} 시작 시 취소됨",
+    description:
+      "Cancel reason for a deploy superseded by a new build; build is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailDeployTimedOut": {
+    message: "{seconds}초 후 시간이 초과되었습니다.",
+    description:
+      "Fallback failure reason for a deploy that timed out; seconds is the timeout duration (w37/m1064)",
+  },
+  "metrics.eventDetailBuildFailed": {
+    message: "빌드 {buildId}이(가) 실패했습니다.",
+    description:
+      "Fallback failure reason when a deploy ended because a build failed; buildId is the build ID (w37/m1064)",
+  },
+  "metrics.eventDetailServerAvailableAbout": {
+    message: "최근 실패한 인스턴스가 이제 정상 상태로 보고되고 있습니다.",
+    description:
+      "About text for a selected Service recovered event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewAppLogs": {
+    message: "앱 로그 보기",
+    description:
+      "Action button on a selected Instance failed event opening filtered app logs (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailFilterMetrics": {
+    message: "메트릭 필터링",
+    description:
+      "Action button on a selected Instance failed event opening metrics filtered to the instance (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailOomSamplingNote": {
+    message:
+      "차트는 15초마다 데이터를 샘플링합니다. 이 인스턴스의 메모리가 빠르게 고갈된 경우 메모리 급증이 표시되지 않을 수 있습니다.",
+    description:
+      "Ghost notice shown on an OOM-killed Instance failed event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSystemRedeployAbout": {
+    message:
+      "bex는 플랫폼 안정성을 유지하기 위해 주기적으로 무중단 유지보수를 실행합니다.",
+    description:
+      "About text for a selected zero-downtime redeploy event in the event timeline (Render's wording with bex for Render, w37/m1064)",
+  },
+  "metrics.eventDetailSkippedCommit": {
+    message: "건너뛴 커밋",
+    description:
+      "Label for the skipped commit SHA row of a Commit ignored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailCommitIgnoredAbout": {
+    message:
+      "커밋 메시지에서 건너뛰기 문구가 발견되어 이 커밋은 배포되지 않았습니다.",
+    description:
+      "About text for a selected Commit ignored event in the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailManageSettings": {
+    message: "설정 관리",
+    description:
+      "Action button opening a service's relevant Settings or Compute section from the event timeline (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDocs": {
+    message: "문서 보기",
+    description:
+      "Action button opening autoscaling documentation from a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstances_other": {
+    message: "인스턴스 {count}개",
+    description:
+      "Instance count in From/To scaling event details in the event timeline (w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingCpuAboveTarget": {
+    message: "CPU 목표 초과",
+    description:
+      "Autoscaling reason when CPU utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingMemoryAboveTarget": {
+    message: "메모리 목표 초과",
+    description:
+      "Autoscaling reason when memory utilization exceeded its target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailAutoscalingBelowTarget": {
+    message: "모든 메트릭이 목표 미만",
+    description:
+      "Autoscaling reason when scaling down because all tracked metrics are below target (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetCpu": {
+    message: "목표 CPU 사용률",
+    description:
+      "Label for target CPU percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailTargetMemory": {
+    message: "목표 메모리 사용률",
+    description:
+      "Label for target memory percentage on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMinInstances": {
+    message: "최소 인스턴스",
+    description:
+      "Label for minimum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailMaxInstances": {
+    message: "최대 인스턴스",
+    description:
+      "Label for maximum instance count on a selected Autoscaling config changed event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailNewBranch": {
+    message: "새 브랜치",
+    description:
+      "Label for the replacement branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailDeletedBranch": {
+    message: "삭제된 브랜치",
+    description:
+      "Label for the deleted branch on a selected Branch deleted event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailBranchDeletedAbout": {
+    message:
+      "이 서비스가 추적하던 브랜치가 삭제되었습니다. 이제 이 서비스는 {branch} 브랜치를 추적합니다.",
+    description:
+      "About text for a selected Branch deleted event; branch is the new branch name (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderParentService": {
+    message: "상위 서비스",
+    description:
+      "Trigger row for a suspension caused by a parent service (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderMonthlyQuota": {
+    message: "월간 할당량 초과",
+    description:
+      "Trigger row for a suspension caused by exceeding monthly quota (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderStuckCrashlooping": {
+    message:
+      "이 서비스는 24시간 동안 여러 차례 시작 실패를 보고했습니다. 사용량에 대한 요금 청구를 중지하기 위해 자동으로 일시 중단되었습니다.",
+    description:
+      "Trigger row for a suspension caused by repeated startup failures (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSuspenderFreeTierEgress": {
+    message: "무료 등급 사용량 초과",
+    description:
+      "Trigger row for a suspension caused by exceeding free tier usage (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailViewDisk": {
+    message: "디스크 보기",
+    description:
+      "Action button on a selected Disk snapshot restored event opening the Disk page (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredByYou": {
+    message: "내가 복원함",
+    description:
+      "Trigger row for a disk snapshot restored by the viewer (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailRestoredBy": {
+    message: "{user}이(가) 복원함",
+    description:
+      "Trigger row for a disk snapshot restored by another member; user is their email (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshot": {
+    message: "스냅샷",
+    description:
+      "Label for the snapshot timestamp row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailSnapshotTaken": {
+    message: "{time}에 생성됨",
+    description:
+      "Value for the Snapshot row on a Disk snapshot restored event; time is the snapshot creation timestamp (Render's wording, w37/m1064)",
+  },
+  "metrics.eventDetailInstance": {
+    message: "인스턴스",
+    description:
+      "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
   },
 };
 

@@ -1,4 +1,4 @@
-import { History } from "lucide-react";
+import { PanelRight } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -75,6 +75,12 @@ export function MetricsFilters({
     );
   }
 
+  const timelineToggleLabel = t(
+    events.timelineShown
+      ? "metrics.eventTimelineHide"
+      : "metrics.eventTimelineShow",
+  );
+
   return (
     // One row on a phone too: the two selects share the width beside the
     // timeline toggle, which wrapped alone onto a second row.
@@ -121,11 +127,11 @@ export function MetricsFilters({
         variant={events.timelineShown ? "default" : "outline"}
         className="ml-auto max-lg:min-w-11 pointer-coarse:min-w-11"
         aria-pressed={events.timelineShown}
-        aria-label={t("metrics.eventsToggle")}
-        title={t("metrics.eventsToggle")}
+        aria-label={timelineToggleLabel}
+        title={timelineToggleLabel}
         onClick={() => events.onTimelineShownChange(!events.timelineShown)}
       >
-        <History className="h-4 w-4" />
+        <PanelRight aria-hidden="true" />
       </Button>
     </div>
   );

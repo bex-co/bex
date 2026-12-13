@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   Outlet,
@@ -64,6 +64,19 @@ vi.mock("@/features/services/hooks/use-service-instances", () => ({
 }));
 vi.mock("@/features/events/hooks/use-service-events", () => ({
   useServiceEvents: vi.fn(() => ({ events: [] })),
+}));
+vi.mock("@/features/metrics/hooks/use-selected-deploy", () => ({
+  useSelectedDeploy: vi.fn(() => ({ state: "idle" })),
+}));
+vi.mock("@/features/services/hooks/use-instance-types", () => ({
+  useInstanceTypes: vi.fn(() => ({
+    instanceTypes: [],
+    loading: false,
+    error: undefined,
+    byID: () => undefined,
+    retry: vi.fn(),
+    retrying: false,
+  })),
 }));
 vi.mock("@/features/metrics/hooks/use-metrics-path-suggestions", () => ({
   useMetricsPathSuggestions: vi.fn(() => []),
@@ -608,18 +621,33 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
           loading: false,
           loadingMore: false,
           hasMore: false,
+          settled: true,
+          loadedFrom: undefined,
           error: undefined,
           loadMore: vi.fn(),
           refetch: vi.fn(),
         } as never);
       });
 
-      const timeline = () =>
-        screen.queryByRole("list", { name: "Event timeline" });
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
 
-      it("selects its event and opens the timeline on it, and a second click deselects it", async () => {
+      const timeline = () =>
+        screen.queryByRole("region", { name: "Event timeline" });
+
+      it("starts open beside the charts, hides/shows via toggle, selects a badge and opens when closed", async () => {
         const router = await mountMetricsRoute(PAGE);
         const entries = router.history.length;
+        expect(timeline()).toBeVisible();
+
+        // Hide via Render's toggle button, then selecting a badge re-opens it.
+        await userEvent.click(
+          screen.getByRole("button", {
+            name: "Hide event timeline",
+            pressed: true,
+          }),
+        );
         expect(timeline()).toBeNull();
 
         const [badge] = await screen.findAllByRole("button", {
@@ -632,7 +660,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
         );
         expect(router.history.length).toBe(entries);
         expect(
-          await screen.findByRole("heading", { name: "Deploy live" }),
+          await screen.findByRole("heading", { level: 3, name: "Deploy live" }),
         ).toBeVisible();
         // Every chart's badge for the event shows it selected.
         for (const pressed of screen.getAllByRole("button", {
@@ -652,11 +680,71 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
         expect(timeline()).toBeVisible();
       });
 
-      it("opens the timeline on the event a link names", async () => {
+      it("highlights chart badges while a timeline row is hovered and clears on leave", async () => {
+        await mountMetricsRoute(PAGE);
+        const panel = timeline()!;
+        const hoveredBadges = () =>
+          screen
+            .getAllByRole("button", { name: "Deploy live" })
+            .map((btn) => btn.querySelector("[data-hovered]"))
+            .filter(Boolean);
+        expect(hoveredBadges()).toHaveLength(0);
+
+        await userEvent.hover(
+          within(panel).getByRole("button", { name: /Deploy live/ }),
+        );
+        expect(hoveredBadges().length).toBeGreaterThan(0);
+
+        await userEvent.unhover(panel);
+        expect(hoveredBadges()).toHaveLength(0);
+      });
+
+      it.each([
+        [800, "starts closed between 768 and 919 pixels"],
+        [500, "starts closed and opens as an overlay with Collapse and Escape below 768 pixels"],
+      ])("%i: %s", async (width) => {
+        vi.spyOn(
+          HTMLElement.prototype,
+          "getBoundingClientRect",
+        ).mockReturnValue(new DOMRect(0, 0, width, 400));
+        await mountMetricsRoute(PAGE);
+        expect(timeline()).toBeNull();
+
+        await userEvent.click(
+          screen.getByRole("button", { name: "Show event timeline" }),
+        );
+        expect(timeline()).toBeVisible();
+        const collapse = screen.queryByRole("button", {
+          name: "Collapse timeline",
+        });
+        if (width < 768) {
+          expect(collapse).toBeVisible();
+          await userEvent.keyboard("{Escape}");
+          expect(timeline()).toBeNull();
+          await userEvent.click(
+            screen.getByRole("button", { name: "Show event timeline" }),
+          );
+          await userEvent.click(
+            screen.getByRole("button", { name: "Collapse timeline" }),
+          );
+          expect(timeline()).toBeNull();
+        } else {
+          expect(collapse).toBeNull();
+        }
+      });
+
+      it("opens a closed timeline on the event a link names", async () => {
+        vi.spyOn(
+          HTMLElement.prototype,
+          "getBoundingClientRect",
+        ).mockReturnValue(new DOMRect(0, 0, 800, 400));
         await mountMetricsRoute(`${PAGE}&event=${AT("12:40:00")}`);
 
         expect(
-          await screen.findByRole("heading", { name: "Server restarted" }),
+          await screen.findByRole("heading", {
+            level: 3,
+            name: "Server restarted",
+          }),
         ).toBeVisible();
         expect(
           screen.getAllByRole("button", { name: "Server restarted" })[0],
@@ -664,6 +752,10 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       });
 
       it("drops a linked event the window does not hold, as Render's", async () => {
+        vi.spyOn(
+          HTMLElement.prototype,
+          "getBoundingClientRect",
+        ).mockReturnValue(new DOMRect(0, 0, 800, 400));
         const router = await mountMetricsRoute(
           `${PAGE}&event=${AT("12:30:00")}`,
         );
@@ -686,6 +778,9 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       const [chart] = await screen.findAllByRole("img", {
         name: /^Line chart with 3 data points/,
       });
+      expect(
+        screen.queryByRole("region", { name: "Event timeline" }),
+      ).toBeNull();
 
       dragAcrossChart(measureChart(chart), CHART_PLOT_RIGHT, 0);
 

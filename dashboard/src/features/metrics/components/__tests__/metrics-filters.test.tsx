@@ -45,7 +45,11 @@ const SCALE: Upgrade = { plan: "scale", days: 30 };
 
 function mount(
   retention: Retention,
-  { events = true, logsPath }: { events?: boolean; logsPath?: string } = {},
+  {
+    events = true,
+    timelineShown = false,
+    logsPath,
+  }: { events?: boolean; timelineShown?: boolean; logsPath?: string } = {},
 ) {
   const onRangeChange = vi.fn();
   const reads: Record<string, unknown>[] = [];
@@ -82,7 +86,7 @@ function mount(
             ? {
                 filter: "all",
                 onFilterChange: vi.fn(),
-                timelineShown: false,
+                timelineShown,
                 onTimelineShownChange: vi.fn(),
               }
             : undefined
@@ -206,7 +210,20 @@ describe("MetricsFilters without event controls", () => {
 
     expect(screen.getAllByRole("combobox")).toHaveLength(2);
     expect(
-      screen.getByRole("button", { name: "Show event timeline" }),
+      screen.getByRole("button", {
+        name: "Show event timeline",
+        pressed: false,
+      }),
+    ).toBeInTheDocument();
+
+    cleanup();
+    const { reads: openReads } = mount(null, { timelineShown: true });
+    await waitFor(() => expect(openReads).toHaveLength(1));
+    expect(
+      screen.getByRole("button", {
+        name: "Hide event timeline",
+        pressed: true,
+      }),
     ).toBeInTheDocument();
   });
 });

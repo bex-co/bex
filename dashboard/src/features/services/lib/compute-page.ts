@@ -1,6 +1,9 @@
 import { redirect, type ParsedLocation } from "@tanstack/react-router";
 import type { ServiceSettingsSectionId } from "@/features/services/lib/settings-sections";
 
+/** The Compute page's Autoscaling section anchor (w37/m1064). */
+export const AUTOSCALING_ANCHOR = "autoscaling";
+
 /** The Compute page's Manual Scaling section anchor (w6/m483). */
 export const MANUAL_SCALING_ANCHOR = "manual-scaling";
 

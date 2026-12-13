@@ -18,7 +18,10 @@ import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { scalingPlanState } from "@/features/services/lib/autoscaling-lock";
 import { supportsScaling } from "@/features/services/lib/service-type";
 import { runsInstances } from "@/features/services/lib/status";
-import { MANUAL_SCALING_ANCHOR } from "@/features/services/lib/compute-page";
+import {
+  AUTOSCALING_ANCHOR,
+  MANUAL_SCALING_ANCHOR,
+} from "@/features/services/lib/compute-page";
 import { ServiceComputeSkeleton } from "@/common/components/route-skeletons";
 
 /** Mounted only while the server read is missing; the list cache may know the type. */
@@ -85,7 +88,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
             // Render replaces both scaling cards with an informative notice on
             // a disk-backed service (docs/render-artifacts/manual-scaling.md,
             // w4/753): the API refuses both autoscaling and >1 instance.
-            <ManualScalingSlot>
+            <AnchoredSectionSlot anchor={MANUAL_SCALING_ANCHOR}>
               <DiskScalingNoticeFrame
                 testId="scaling-disk-notice"
                 link={
@@ -98,18 +101,20 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
                   </Link>
                 }
               />
-            </ManualScalingSlot>
+            </AnchoredSectionSlot>
           ) : (
             <>
-              <AutoscalingSection
-                autoscaling={autoscaling}
-                instances={service.replicas ?? 1}
-                runningInstances={service.runningInstances ?? null}
-                plan={service.plan}
-                runningPlan={service.runningPlan}
-                workspacePlan={currentWorkspace?.plan}
-              />
-              <ManualScalingSlot>
+              <AnchoredSectionSlot anchor={AUTOSCALING_ANCHOR}>
+                <AutoscalingSection
+                  autoscaling={autoscaling}
+                  instances={service.replicas ?? 1}
+                  runningInstances={service.runningInstances ?? null}
+                  plan={service.plan}
+                  runningPlan={service.runningPlan}
+                  workspacePlan={currentWorkspace?.plan}
+                />
+              </AnchoredSectionSlot>
+              <AnchoredSectionSlot anchor={MANUAL_SCALING_ANCHOR}>
                 {/* Reserve the manual card's slot at its own geometry while
                     autoscaling state resolves, so nothing shifts when it
                     settles (w9/m63 t003, w4/688). */}
@@ -126,7 +131,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
                     runningPlan={service.runningPlan}
                   />
                 ) : null}
-              </ManualScalingSlot>
+              </AnchoredSectionSlot>
             </>
           )}
           {/* Service metrics: left out for a role that may not view
@@ -144,17 +149,22 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
 }
 
 /**
- * The Manual Scaling section's anchor (`#manual-scaling`, where the old
- * Scaling URL redirects). It draws nothing while autoscaling hides the card,
- * and scrolls itself into view once when the URL names it, because the
- * section mounts after the service read the router's own hash scroll ran
- * before.
+ * A Compute section anchor (`#autoscaling`, `#manual-scaling`). It draws
+ * nothing while its section is hidden, and scrolls itself into view once when
+ * the URL names it, because the section mounts after the service read the
+ * router's own hash scroll ran before.
  */
-function ManualScalingSlot({ children }: { children: ReactNode }) {
+function AnchoredSectionSlot({
+  anchor,
+  children,
+}: {
+  anchor: string;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const scrolled = useRef(false);
   const named = useLocation({
-    select: (location) => location.hash === MANUAL_SCALING_ANCHOR,
+    select: (location) => location.hash === anchor,
   });
   const shown = children != null;
   useEffect(() => {
@@ -165,7 +175,7 @@ function ManualScalingSlot({ children }: { children: ReactNode }) {
   }, [shown, named]);
   if (!shown) return null;
   return (
-    <div ref={ref} id={MANUAL_SCALING_ANCHOR} className="scroll-mt-6">
+    <div ref={ref} id={anchor} className="scroll-mt-6">
       {children}
     </div>
   );

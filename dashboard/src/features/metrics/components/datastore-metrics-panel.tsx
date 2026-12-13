@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpCircle, PanelRight, Zap } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
@@ -53,12 +46,11 @@ import {
   toDatabaseEventMarkers,
   type ChartEventMarker,
 } from "@/features/metrics/lib/chart-events";
+import { ChartEventSelectionContext } from "@/features/metrics/hooks/use-chart-event-selection";
 import {
-  ChartEventSelectionContext,
-  useSelectedEventMarker,
-  type ChartEventSelection,
-} from "@/features/metrics/hooks/use-chart-event-selection";
-import { useEventTimelineState } from "@/features/metrics/hooks/use-event-timeline-state";
+  eventTimelineFrameClass,
+  useMetricsEventTimeline,
+} from "@/features/metrics/hooks/use-event-timeline-state";
 import { EventsPicker } from "@/features/metrics/components/events-picker";
 import { EventTimelinePanel } from "@/features/metrics/components/event-timeline-panel";
 import { databaseEventDetails } from "@/features/metrics/components/database-event-details";
@@ -518,58 +510,30 @@ function DatastoreMetrics({
   const [localEvent, setLocalEvent] = useState<string>();
   const eventParam = onEventChange ? eventProp : localEvent;
   const setEventParam = onEventChange ?? setLocalEvent;
-  const selectedMarker = useSelectedEventMarker(
-    markers,
-    eventParam,
-    isDatabase && eventsSettled,
-    useCallback(() => setEventParam(undefined), [setEventParam]),
+  const eventsById = useMemo(
+    () => new Map(events.map((e) => [e.id, e])),
+    [events],
+  );
+  const timestampOf = useCallback(
+    (marker: ChartEventMarker) => eventsById.get(marker.id)?.timestamp,
+    [eventsById],
   );
   const {
     measure: measureTimeline,
     open: timelineOpen,
     overlay: timelineOverlay,
     toggle: toggleTimeline,
-    openForLink,
-    openForSelection,
-  } = useEventTimelineState(selectedMarker !== undefined);
-  // A selection made on the page opens the timeline itself; one a link made
-  // opens it as Render's does once the event loads.
-  const selectedOnPage = useRef(false);
-  const selectedId = selectedMarker?.id;
-  useEffect(() => {
-    if (selectedId === undefined) return;
-    if (selectedOnPage.current) selectedOnPage.current = false;
-    else openForLink();
-  }, [selectedId, openForLink]);
-  const eventsById = useMemo(
-    () => new Map(events.map((e) => [e.id, e])),
-    [events],
-  );
-  const selectEvent = useCallback(
-    (marker: ChartEventMarker | undefined) => {
-      selectedOnPage.current = marker !== undefined;
-      setEventParam(
-        (marker && eventsById.get(marker.id)?.timestamp) ?? undefined,
-      );
-    },
-    [eventsById, setEventParam],
-  );
-  const [hoveredTime, setHoveredTime] = useState<number>();
-  const selection = useMemo<ChartEventSelection>(
-    () => ({
-      selectedTime: selectedMarker?.time,
-      hoveredTime,
-      onToggle: (marker) => {
-        if (marker.id === selectedMarker?.id) {
-          selectEvent(undefined);
-          return;
-        }
-        selectEvent(marker);
-        openForSelection();
-      },
-    }),
-    [selectedMarker, hoveredTime, selectEvent, openForSelection],
-  );
+    selectedMarker,
+    selectMarker: selectEvent,
+    setHoveredTime,
+    selection,
+  } = useMetricsEventTimeline({
+    markers,
+    eventParam,
+    settled: isDatabase && eventsSettled,
+    onEventChange: setEventParam,
+    timestampOf,
+  });
   const databaseChartReadOptions = (
     id: DatabaseChartId,
     inapplicable = false,
@@ -1261,13 +1225,7 @@ function DatastoreMetrics({
           <div ref={measureTimeline} className="flex gap-6">
             <div className="min-w-0 flex-1 space-y-6">{charts}</div>
             {timelineOpen && (
-              <div
-                className={
-                  timelineOverlay
-                    ? "fixed -top-px right-0 z-50 h-[calc(100vh+2px)] w-full max-w-[calc(100%-2.75rem)]"
-                    : "sticky top-4 self-start"
-                }
-              >
+              <div className={eventTimelineFrameClass(timelineOverlay)}>
                 <EventTimelinePanel
                   markers={markers ?? []}
                   loading={eventsLoading}

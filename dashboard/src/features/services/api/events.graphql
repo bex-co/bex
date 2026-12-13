@@ -1,3 +1,28 @@
+fragment ServiceEventReasonFields on DeployReason {
+  code
+  params {
+    name
+    value
+  }
+  remainder
+  parts {
+    code
+    text
+    params {
+      name
+      value
+    }
+  }
+}
+
+fragment ServiceEventUserFields on EventUser {
+  id
+  email
+  avatarDownload {
+    url
+  }
+}
+
 # serviceEvents returns a flat [ServiceEvent] (no cursor/events envelope) —
 # each event carries its OWN cursor (backend/internal/events/graphql.go).
 # Deploy links/actions use details.deployId: ServiceEvent.id is an evt-… id and
@@ -54,52 +79,13 @@ query ServiceEvents(
       # (w4/566, w4/591), a hint's or cause's sentences as parts
       # (w5/m356).
       failureReasonTemplate {
-        code
-        params {
-          name
-          value
-        }
-        remainder
-        parts {
-          code
-          text
-          params {
-            name
-            value
-          }
-        }
+        ...ServiceEventReasonFields
       }
       stallReasonTemplate {
-        code
-        params {
-          name
-          value
-        }
-        remainder
-        parts {
-          code
-          text
-          params {
-            name
-            value
-          }
-        }
+        ...ServiceEventReasonFields
       }
       cancelReasonTemplate {
-        code
-        params {
-          name
-          value
-        }
-        remainder
-        parts {
-          code
-          text
-          params {
-            name
-            value
-          }
-        }
+        ...ServiceEventReasonFields
       }
       # status is a lifecycle-step event's terminal outcome (w7/m66):
       # build_ended | pre_deploy_ended | job_run_ended → succeeded|failed|canceled.
@@ -107,19 +93,17 @@ query ServiceEvents(
       actor
       # w4/391: Render's {id, email} objects on the suspender pair.
       suspendedByUser {
-        id
-        email
-        avatarDownload {
-          url
-        }
+        ...ServiceEventUserFields
       }
       resumedByUser {
-        id
-        email
-        avatarDownload {
-          url
-        }
+        ...ServiceEventUserFields
       }
+      # disk_snapshot_restored (w1/261, w37/m1064): who restored the snapshot
+      # and when that snapshot was taken.
+      user {
+        ...ServiceEventUserFields
+      }
+      snapshotCreatedAt
       triggeredByUser
       # Deploy enrichment (w1/m47): image, commit info, timing for dashboard display
       image
@@ -151,6 +135,42 @@ query ServiceEvents(
       toInstances
       fromCount
       toCount
+      # autoscaling_started (w33/m752, w37/m1064): observed vs target CPU/memory
+      # percentages for Render's autoscaling Reason line.
+      currentCPU
+      targetCPU
+      currentMemory
+      targetMemory
+      # maintenance_mode_enabled / _uri_updated (w3/m317, w37/m1064).
+      maintenanceEnabled
+      fromURI
+      toURI
+      # deploy_ended (w8/m146, w1/m762, w37/m1064): structured end reason.
+      reason {
+        buildFailed {
+          id
+        }
+        newBuild {
+          id
+        }
+        newDeploy {
+          id
+        }
+        failure {
+          earlyExit
+          evicted
+          evictionReason
+          nonZeroExit
+          timedOutSeconds
+          oomKilled {
+            memoryLimit
+          }
+        }
+        canceledBy {
+          ...ServiceEventUserFields
+        }
+        canceledWithApiKey
+      }
       branchFrom
       branchTo
       commitUrl
@@ -178,20 +198,7 @@ query ServiceEvents(
       buildId
       message
       messageTemplate {
-        code
-        params {
-          name
-          value
-        }
-        remainder
-        parts {
-          code
-          text
-          params {
-            name
-            value
-          }
-        }
+        ...ServiceEventReasonFields
       }
       trigger {
         firstBuild
@@ -210,11 +217,7 @@ query ServiceEvents(
         userAgent
         # w4/391: the human who triggered the deploy.
         user {
-          id
-          email
-          avatarDownload {
-            url
-          }
+          ...ServiceEventUserFields
         }
       }
       # edge_cache_enabled / _disabled / _purged (w9/m345): who changed the
@@ -222,11 +225,7 @@ query ServiceEvents(
       # and that deploy's trigger in trigger.
       edgeCacheTrigger {
         user {
-          id
-          email
-          avatarDownload {
-            url
-          }
+          ...ServiceEventUserFields
         }
       }
     }

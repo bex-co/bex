@@ -247,6 +247,35 @@ describe("catalogued event types (w21/017)", () => {
     );
   });
 
+  it("marks server_failed as failure warning and server_available as success check", () => {
+    const markers = toChartEventMarkers(
+      [
+        event({
+          id: "evt-fail",
+          type: "server_failed",
+          timestamp: "2026-07-17T10:15:00Z",
+        }),
+        event({
+          id: "evt-ok",
+          type: "server_available",
+          timestamp: "2026-07-17T10:20:00Z",
+        }),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(markers[0]).toMatchObject({
+      kind: "failure",
+      icon: "warning",
+      typeLabelKey: "services.eventsTypeInstanceFailed",
+    });
+    expect(markers[1]).toMatchObject({
+      kind: "success",
+      icon: "check",
+      typeLabelKey: "services.eventsTypeServiceRecovered",
+    });
+  });
+
   it("marks artifact_fetch_failed as failure and artifact_source_changed as info with catalog labels", () => {
     const markers = toChartEventMarkers(
       [

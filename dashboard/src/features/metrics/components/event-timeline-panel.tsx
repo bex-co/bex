@@ -6,7 +6,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowLeft, ArrowRight, PanelRightClose } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  PanelRightClose,
+} from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -24,28 +29,42 @@ import {
   type ChartEventMarker,
 } from "@/features/metrics/lib/chart-events";
 
+/**
+ * How many events Render's Metrics event timeline loads at most (`Ae` in
+ * `events-loaded-tracking-*.js`, shared by services and datastores).
+ */
+export const MAX_EVENT_TIMELINE_EVENTS = 2000;
+
+/** One detail entry under a selected event; omit `label` for unlabelled body rows. */
+export interface EventTimelineDetailRow {
+  label?: string | null;
+  value: ReactNode;
+}
+
 /** What a selected event shows under its title: its actions and details. */
 export interface EventTimelineDetails {
   actions?: ReactNode;
-  details?: readonly { label: string; value: ReactNode }[];
+  details?: readonly EventTimelineDetailRow[];
 }
 
 /**
  * Render's event timeline on a Metrics page (`ke`, `le` and `Ce` in
- * `events-loaded-tracking-*.js`, read 2026-12-11; w37/m1007): a 320-pixel
- * panel headed "Event timeline" listing the window's events newest first
- * under a heading per day, each row its time, its title and, for a success or
- * a failure, its status icon. A row's click selects its event, which then
- * fills the panel: Back, its title and time, its actions and details, and
- * Previous and Next. Hovering a row names its event to the charts; leaving
- * the panel clears it.
+ * `events-loaded-tracking-*.js`, read 2026-12-11; w37/m1007, w37/m1064): a
+ * 320-pixel panel headed "Event timeline" listing the window's events newest
+ * first under a heading per day, each row its time, its title and, for a
+ * success or a failure, its status icon. A row's click selects its event,
+ * which then fills the panel: Back, its title and time, its actions and
+ * details, and Previous and Next. Hovering a row names its event to the
+ * charts; leaving the panel clears it.
  *
- * It lists markers, so a page lays it over whichever events it reads. A
- * Postgres's Metrics does since w37/m1007; a service's (w37/019) can.
+ * It lists markers, so a page lays it over whichever events it reads (a
+ * Postgres's Metrics since w37/m1007; a service's Metrics since w37/m1064).
  */
 export function EventTimelinePanel({
   markers,
+  selectedMarker,
   loading,
+  error = false,
   loadedFrom,
   quiet,
   emptyStateEnd,
@@ -58,8 +77,16 @@ export function EventTimelinePanel({
 }: {
   /** The window's events, in any order. */
   markers: readonly ChartEventMarker[];
+  /**
+   * Fallback marker when `selectedTime` names an event hidden from `markers`
+   * by a local filter (e.g. the service category filter): the selected view
+   * still opens on it and steps through the visible list.
+   */
+  selectedMarker?: ChartEventMarker;
   /** Nothing is read yet: the panel shows Render's skeleton. */
   loading: boolean;
+  /** The event read failed with no loaded events to show. */
+  error?: boolean;
   /** Epoch ms of the oldest loaded event while older ones are unread. */
   loadedFrom?: number;
   /** The empty list's line ("It’s been quiet for last 12 hours."). */
@@ -91,11 +118,30 @@ export function EventTimelinePanel({
     }
     return [...byDay.values()];
   }, [ordered]);
-  const index =
-    selectedTime === undefined
-      ? -1
-      : ordered.findIndex((marker) => marker.time === selectedTime);
-  const selected = index >= 0 ? ordered[index] : undefined;
+  const { selected, stepOrdered, stepIndex } = useMemo(() => {
+    if (selectedTime === undefined) {
+      return { selected: undefined, stepOrdered: ordered, stepIndex: -1 };
+    }
+    const found = ordered.findIndex((marker) => marker.time === selectedTime);
+    if (found >= 0) {
+      return {
+        selected: ordered[found],
+        stepOrdered: ordered,
+        stepIndex: found,
+      };
+    }
+    if (selectedMarker && selectedMarker.time === selectedTime) {
+      const merged = [...ordered, selectedMarker].sort(
+        (a, b) => b.time - a.time,
+      );
+      return {
+        selected: selectedMarker,
+        stepOrdered: merged,
+        stepIndex: merged.indexOf(selectedMarker),
+      };
+    }
+    return { selected: undefined, stepOrdered: ordered, stepIndex: -1 };
+  }, [ordered, selectedMarker, selectedTime]);
 
   // The event Back returned from: focused and marked in the list for a
   // second, as Render's.
@@ -149,14 +195,13 @@ export function EventTimelinePanel({
     >
       {selected ? (
         <SelectedEvent
-          key={selected.id}
           marker={selected}
           title={chartEventLabel(selected, t)}
           time={formatShortDateTime(selected.time, i18n.language)}
           details={details?.(selected)}
-          ordered={ordered}
-          older={ordered[index + 1]}
-          newer={ordered[index - 1]}
+          ordered={stepOrdered}
+          older={stepOrdered[stepIndex + 1]}
+          newer={stepOrdered[stepIndex - 1]}
           onSelect={onSelect}
           onBack={back}
           close={close}
@@ -241,6 +286,14 @@ export function EventTimelinePanel({
                     <Skeleton className="h-4 w-full" />
                   </div>
                 ))}
+              </div>
+            ) : error ? (
+              <div
+                role="alert"
+                className="my-auto flex items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground"
+              >
+                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                <span>{t("metrics.eventsError")}</span>
               </div>
             ) : loadedFrom === undefined ? (
               <div
@@ -337,14 +390,20 @@ function SelectedEvent({
           <div className="flex flex-wrap gap-2">{details.actions}</div>
         ) : null}
         {rows.length > 0 ? (
-          <dl className="flex flex-col gap-4 text-sm">
-            {rows.map((row) => (
-              <div key={row.label} className="flex flex-col gap-1">
-                <dt className="text-xs text-muted-foreground">{row.label}</dt>
-                <dd>{row.value}</dd>
-              </div>
-            ))}
-          </dl>
+          <div className="flex flex-col gap-4 text-sm">
+            {rows.map((row, index) =>
+              row.label ? (
+                <dl key={index} className="flex flex-col gap-1">
+                  <dt className="text-xs text-muted-foreground">{row.label}</dt>
+                  <dd className="break-words">{row.value}</dd>
+                </dl>
+              ) : (
+                <div key={index} className="break-words">
+                  {row.value}
+                </div>
+              ),
+            )}
+          </div>
         ) : null}
       </div>
       <footer className="mt-auto flex items-center justify-between border-t px-3 py-2">
