@@ -1,6 +1,6 @@
 # w6 · m1003 — A Pro workspace's service metrics stream to its OpenTelemetry provider, as Render's Metrics Stream does
 
-**Worker:** worker6 **Goal:** a Pro or higher workspace's Admin sets a metrics stream with a provider, URL and token through `/metrics-stream/{ownerId}`. bex then pushes its services' CPU, memory, network, HTTP and disk metrics under Render's names and attributes over OTLP, and in Datadog's own format to Datadog, as [render.com/docs/metrics-streams](https://render.com/docs/metrics-streams) and its [reference](https://render.com/docs/metrics-streams-reference) describe. **Status:** blocked (t001–t003, t005–t007 done; t004 walked 2026-12-12 and found the network series missing, fixed in `02a529c47e`; it waits for the production pin carrying it, t008 closes after it)
+**Worker:** worker6 **Goal:** a Pro or higher workspace's Admin sets a metrics stream with a provider, URL and token through `/metrics-stream/{ownerId}`. bex then pushes its services' CPU, memory, network, HTTP and disk metrics under Render's names and attributes over OTLP, and in Datadog's own format to Datadog, as [render.com/docs/metrics-streams](https://render.com/docs/metrics-streams) and its [reference](https://render.com/docs/metrics-streams-reference) describe. **Status:** done (2026-12-13; t004 walked production on 2026-12-12 and again on 2026-12-13 for the network series, fixed in `02a529c47e`)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | t001 | [`/v1/metrics-stream/{ownerId}` and its GraphQL, Pro and higher, Admin only, with a write-only token](done/t001.md) — **DONE** | 1h30m | w6/m1002/t001 |
 | t002 | [An exporter pushes each streaming workspace's service metrics over OTLP under Render's names and attributes](done/t002.md) — **DONE** | 3h | t001, w6/m1002/t004 |
 | t003 | [Datadog receives the same metrics in its own format](done/t003.md) — **DONE** | 1h | t002 |
-| t004 | [Walk on dev-6 and production with an OpenTelemetry collector, then the ledgers say what shipped](t004.md) | 1h15m | t003 |
+| t004 | [Walk on dev-6 and production with an OpenTelemetry collector, then the ledgers say what shipped](done/t004.md) — **DONE** | 1h15m | t003 |
 | t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t006, t007 |
 
 ## Definition of done
 
