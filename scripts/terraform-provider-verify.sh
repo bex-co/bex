@@ -51,6 +51,15 @@ set -euo pipefail
 #                      `bash scripts/qa-login.sh` names on its logout line).
 #                      Its member's role caps what the key may be granted.
 #
+# Rate limits (w22/077), package runs: before a test, the harness waits until
+# the services Render's recording of it creates keep at most 20 of the run's
+# service creates in any rolling hour (Render's per-user limit, which bex
+# enforces), counting what each test's re-recording spent. A test whose
+# recording shows it stopped on a rate limit (429, or GITHUB_RATE_LIMITED on a
+# dev stack without a GitHub App token) is run once more after the refusal's
+# Retry-After (an hour when it names none), and its row says so. A test that
+# failed for any other reason is not rerun. Waits are printed to stderr.
+#
 # The tests create real services, datastores, env groups, projects and
 # webhooks. Terraform destroys them at the end of each test; after it, every
 # resource that appeared in the workspace while the test ran is deleted too, so
@@ -236,6 +245,23 @@ if [ -n "${TF_VERIFY_KEY_GRANTS:-}" ]; then
   test_key="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["key"])' "$key_file")"
 fi
 
+# Rate limits (w22/077). The ledger holds one `<epoch> TAB <service creates>
+# TAB <test>` line per test run against the API, in the work directory, so a
+# later run there counts this one's creates too.
+ledger="$work/state/creates.tsv"
+paced=0
+# pace N LABEL: before a test that creates N services (as Render's recording
+# did), wait until they keep at most 20 creates in any rolling hour.
+pace() {
+  local delay
+  [ "$1" -gt 0 ] || return 0
+  delay="$(python3 -I "$helper" pace "$ledger" "$1")"
+  [ "$delay" -gt 0 ] || return 0
+  echo "==> $2 creates $1 service(s): waiting ${delay}s for Render's limit of 20 service creates an hour" >&2
+  paced=$((paced + delay))
+  sleep "$delay"
+}
+
 echo
 echo "| package | test | target | result | seconds | first error |"
 echo "| --- | --- | --- | --- | --- | --- |"
@@ -244,26 +270,45 @@ for pkg in "${selected[@]}"; do
   # Start from the provider's own cassettes, so the diff after the run is
   # exactly Render's recording against bex's.
   git -C "$src" checkout -q HEAD -- "internal/provider/$pkg"
-  for f in json stderr sweep; do : >"$work/logs/$pkg.$f"; done
+  for f in json stderr sweep limited; do : >"$work/logs/$pkg.$f"; done
   # One test per `go test`, each followed by a sweep: a resource bex created
   # but the provider lost from its state (it failed reading it back) is
-  # deleted before the next test reuses its name.
-  while IFS=$'\t' read -r dir test target; do
+  # deleted before the next test reuses its name. A test a rate limit
+  # stopped is run once more, after the refusal's Retry-After.
+  while IFS=$'\t' read -r dir test target creates cassettes; do
     if [ -n "${TF_VERIFY_RUN:-}" ] && ! grep -Eq -- "$TF_VERIFY_RUN" <<<"$test"; then continue; fi
-    [ "$target" = offline ] || python3 -I "$helper" snapshot "$work/state/before.json" 2>>"$work/logs/$pkg.sweep"
-    GOWORK=off GOFLAGS=-mod=readonly CHECKPOINT_DISABLE=1 TF_IN_AUTOMATION=1 \
-      TF_ACC=1 UPDATE_RECORDINGS=true TF_ACC_TERRAFORM_PATH="$terraform" \
-      RENDER_HOST="$api_origin/v1" RENDER_API_KEY="$test_key" RENDER_OWNER_ID="$RENDER_OWNER_ID" \
-      go -C "$src" test -count=1 -json -timeout "${TF_VERIFY_TIMEOUT:-60m}" -run "^$test\$" \
-      "./internal/provider/$pkg/$dir" >>"$work/logs/$pkg.json" 2>>"$work/logs/$pkg.stderr" || true
-    [ "$target" != offline ] || continue
-    echo "== $pkg/$dir $test" >>"$work/logs/$pkg.sweep"
-    python3 -I "$helper" sweep "$work/state/before.json" >>"$work/logs/$pkg.sweep" 2>&1 || {
-      status=1
-      echo "error: $pkg/$dir $test left resources the sweep could not delete (see $work/logs/$pkg.sweep)" >&2
-    }
+    attempt=1
+    while :; do
+      if [ "$target" != offline ]; then
+        pace "$creates" "$pkg/$dir $test"
+        python3 -I "$helper" snapshot "$work/state/before.json" 2>>"$work/logs/$pkg.sweep"
+      fi
+      touch "$work/state/attempt.start"
+      GOWORK=off GOFLAGS=-mod=readonly CHECKPOINT_DISABLE=1 TF_IN_AUTOMATION=1 \
+        TF_ACC=1 UPDATE_RECORDINGS=true TF_ACC_TERRAFORM_PATH="$terraform" \
+        RENDER_HOST="$api_origin/v1" RENDER_API_KEY="$test_key" RENDER_OWNER_ID="$RENDER_OWNER_ID" \
+        go -C "$src" test -count=1 -json -timeout "${TF_VERIFY_TIMEOUT:-60m}" -run "^$test\$" \
+        "./internal/provider/$pkg/$dir" >"$work/state/attempt.json" 2>>"$work/logs/$pkg.stderr" || true
+      cat "$work/state/attempt.json" >>"$work/logs/$pkg.json"
+      [ "$target" != offline ] || break
+      echo "== $pkg/$dir $test" >>"$work/logs/$pkg.sweep"
+      python3 -I "$helper" sweep "$work/state/before.json" >>"$work/logs/$pkg.sweep" 2>&1 || {
+        status=1
+        echo "error: $pkg/$dir $test left resources the sweep could not delete (see $work/logs/$pkg.sweep)" >&2
+      }
+      verdict="$(python3 -I "$helper" attempt "$src/internal/provider/$pkg/$dir" "$test" "$creates" "$cassettes" \
+        "$work/state/attempt.json" "$work/state/attempt.start")"
+      IFS=$'\t' read -r spent stop delay <<<"$verdict"
+      printf '%s\t%s\t%s\n' "$(date +%s)" "$spent" "$pkg/$dir $test" >>"$ledger"
+      [ "$stop" != - ] || break
+      printf '%s\t%s\t%s\t%s\t%s\n' "$dir" "$test" "$attempt" "$stop" "$delay" >>"$work/logs/$pkg.limited"
+      [ "$attempt" = 1 ] || break
+      echo "==> $pkg/$dir $test stopped on $stop: running it once more in ${delay}s" >&2
+      sleep "$delay"
+      attempt=2
+    done
   done < <(python3 -I "$helper" tests "$src" "$pkg")
-  python3 -I "$helper" summarize "$src" "$pkg" "$work/logs/$pkg.json" || status=1
+  python3 -I "$helper" summarize "$src" "$pkg" "$work/logs/$pkg.json" "$work/logs/$pkg.limited" || status=1
 done
 
 echo
@@ -271,6 +316,12 @@ echo "==> resources a test left behind, deleted by the sweep:"
 for pkg in "${selected[@]}"; do
   awk '/^== / { test = substr($0, 4) } /^  swept / { print "  " test ":" substr($0, 8) }' "$work/logs/$pkg.sweep"
 done
+echo "==> tests a rate limit stopped (each run once more):"
+for pkg in "${selected[@]}"; do
+  awk -F'\t' -v pkg="$pkg" '{ print "  " pkg "/" $1 " " $2 " (run " $3 "): " $4 (($3 == 1) ? ", rerun after " $5 "s" : ", not run again") }' \
+    "$work/logs/$pkg.limited"
+done
+echo "==> paced: ${paced}s waited before service creates, for Render's limit of 20 an hour"
 
 tarball="$work/recordings.tar.gz"
 {

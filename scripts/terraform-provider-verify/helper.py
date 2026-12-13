@@ -6,11 +6,25 @@ Subcommands, all stdlib-only and run with `python3 -I`:
                         RENDER_OWNER_ID and write their ids to OUT (JSON)
   sweep BEFORE          delete every resource listed now that BEFORE did not
                         hold, then confirm none of them is still listed
-  tests SRC PKG         print `<dir> TAB <test> TAB <bex|offline>` for every
+  tests SRC PKG         print `<dir> TAB <test> TAB <bex|offline> TAB
+                        <service creates> TAB <cassettes>` for every
                         top-level test of provider package PKG, whose sources
-                        live under SRC/internal/provider/PKG
-  summarize SRC PKG LOG print one table row per top-level test in a
-                        `go test -json` LOG of package PKG
+                        live under SRC/internal/provider/PKG: the creates in
+                        Render's recordings, and the cassette names
+                        (comma-separated, - for none)
+  pace LEDGER N         print the seconds to wait before N service creates
+                        keep at most 20 in any rolling hour of LEDGER's
+  attempt DIR TEST CREATES CASSETTES LOG MARKER
+                        print `<creates> TAB <stop> TAB <wait>` for one run
+                        of TEST in DIR: the service creates its recordings
+                        written since MARKER spent (CREATES without one), and
+                        when its `go test -json` LOG failed on a rate limit,
+                        that refusal and the seconds to wait before a rerun
+                        (stop - and wait 0 otherwise)
+  summarize SRC PKG LOG [LIMITED]
+                        print one table row per top-level test in a
+                        `go test -json` LOG of package PKG, noting each rerun
+                        LIMITED records
   example-config EXAMPLE OUT VARIANT VERSION
                         write the registry example directory EXAMPLE
                         (resource.tf) to OUT as Terraform would run it:
@@ -34,6 +48,7 @@ key is sent as a bearer header and never printed.
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -172,14 +187,16 @@ def cmd_sweep(before_path, wait_seconds=120):
 
 
 TEST_FUNC = re.compile(r"^func (Test\w+)\(t \*testing\.T\)", re.M)
+CASSETTE = re.compile(r'SetupRecordingProvider(?:ConfigureWait)?\(t, "([^"]+)"')
 
 
 def test_targets(pkg_dir):
-    """Map each test function to `bex` or `offline`.
+    """Map each test function to (`bex` or `offline`, its cassette names).
 
     A test whose body sets up the recording provider talks to RENDER_HOST
-    when UPDATE_RECORDINGS=true; every other test drives an httptest fake
-    or no server at all, so its result says nothing about bex.
+    when UPDATE_RECORDINGS=true and writes what it heard to
+    testdata/<cassette>.yaml beside it; every other test drives an httptest
+    fake or no server at all, so its result says nothing about bex.
     """
     targets = {}
     for root, _, files in os.walk(pkg_dir):
@@ -193,8 +210,176 @@ def test_targets(pkg_dir):
             for i, match in enumerate(matches):
                 end = matches[i + 1].start() if i + 1 < len(matches) else len(src)
                 body = src[match.start() : end]
-                targets[(rel, match.group(1))] = "bex" if "SetupRecordingProvider" in body else "offline"
+                target = "bex" if "SetupRecordingProvider" in body else "offline"
+                targets[(rel, match.group(1))] = (target, CASSETTE.findall(body))
     return targets
+
+
+# --- rate limits (w22/077) ----------------------------------------------------
+
+# Render's per-user limit on service creates: 20 an hour
+# (api-docs.render.com/reference/rate-limiting; bex enforces the same row
+# since w8-routine/410). The harness keeps at most 20 of its own creates in
+# any rolling hour, which stays inside the limit however it is metered: a
+# fixed hour, a sliding one, or bex's bucket of 20 refilling one every three
+# minutes. A rerun waits for a refusal's Retry-After, or this hour when it
+# names none; GitHub's anonymous limit on a dev stack is hourly too.
+CREATES_PER_HOUR = 20
+HOUR = 3600
+INTERACTION = re.compile(r"^    - id: \d+[ \t]*$", re.M)
+
+
+def cassette_interactions(path):
+    """The interactions of a go-vcr cassette, in order.
+
+    Each is a dict: the request's `method`, `path` and `uri` (path and
+    query), and the response's `code`, `retry_after` (seconds, or None) and
+    raw `response` text. A line reader of go-vcr's own layout (requests and
+    responses at eight spaces, header values at sixteen), so the harness needs
+    no YAML library. A missing file has none.
+    """
+    try:
+        with open(path) as fh:
+            text = fh.read()
+    except OSError:
+        return []
+    starts = [m.start() for m in INTERACTION.finditer(text)]
+    interactions = []
+    for i, start in enumerate(starts):
+        block = text[start : starts[i + 1] if i + 1 < len(starts) else len(text)]
+        request_text, _, response = block.partition("\n      response:\n")
+        method = re.search(r"^        method: (\S+)", request_text, re.M)
+        url = re.search(r"^        url: (\S+)", request_text, re.M)
+        code = re.search(r"^        code: (\d+)", response, re.M)
+        retry = re.search(r"^            Retry-After:\n                - \"?(\d+)\"?$", response, re.M)
+        parts = urllib.parse.urlsplit(url.group(1).strip("'\"") if url else "")
+        interactions.append(
+            {
+                "method": method.group(1) if method else "",
+                "path": parts.path,
+                "uri": parts.path + ("?" + parts.query if parts.query else ""),
+                "code": int(code.group(1)) if code else 0,
+                "retry_after": int(retry.group(1)) if retry else None,
+                "response": response,
+            }
+        )
+    return interactions
+
+
+def service_creates(interactions):
+    """How many `POST /v1/services` the API counted: all but a 429."""
+    return sum(1 for it in interactions if it["method"] == "POST" and it["path"] == "/v1/services" and it["code"] != 429)
+
+
+def rate_limit_stop(interactions):
+    """The rate-limit refusal a failed test stopped on, or None.
+
+    Returns (what refused it, Retry-After seconds or None). The first refusal
+    in the recording decides: a 429, or a 503 naming GITHUB_RATE_LIMITED (a
+    dev stack checks public repositories anonymously). Any other refusal
+    first means the test failed for another reason. A 404 is no refusal here:
+    the provider reads optional settings and checks each destroy with reads
+    that answer 404. A 429 followed by the same request is one the provider's
+    own retry got past (it retries a GET; a create's retry fails on its own
+    empty body and never reaches the API).
+    """
+    for i, it in enumerate(interactions):
+        if it["code"] < 400 or it["code"] == 404:
+            continue
+        following = interactions[i + 1] if i + 1 < len(interactions) else None
+        if it["code"] == 429:
+            if following and (following["method"], following["uri"]) == (it["method"], it["uri"]):
+                continue
+            return f"429 on {it['method']} {it['path']}", it["retry_after"]
+        if it["code"] == 503 and "GITHUB_RATE_LIMITED" in it["response"]:
+            return f"GITHUB_RATE_LIMITED on {it['method']} {it['path']}", it["retry_after"]
+        return None
+    return None
+
+
+def pace_wait(entries, creates, now, limit=CREATES_PER_HOUR, window=HOUR):
+    """Seconds to wait before `creates` more service creates keep at most
+    `limit` in every rolling `window`, given the ledger's (time, creates)
+    entries. 0 when they fit now."""
+    if creates <= 0:
+        return 0
+    recent = sorted((t, n) for t, n in entries if t > now - window and n > 0)
+    excess = sum(n for _, n in recent) + min(creates, limit) - limit
+    for t, n in recent:
+        if excess <= 0:
+            break
+        excess -= n
+        if excess <= 0:
+            return max(0, math.ceil(t + window - now))
+    return 0
+
+
+def read_ledger(path):
+    """The ledger's (time, creates) entries: one `<epoch> TAB <creates> TAB
+    <test>` line per test that ran against the API."""
+    entries = []
+    try:
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return entries
+    for line in lines:
+        fields = line.split("\t")
+        try:
+            entries.append((float(fields[0]), int(fields[1])))
+        except (IndexError, ValueError):
+            continue
+    return entries
+
+
+def cmd_pace(ledger, creates):
+    print(pace_wait(read_ledger(ledger), int(creates), time.time()))
+    return 0
+
+
+def test_result(log_path, test):
+    """The last pass, fail or skip `go test -json` reported for a top-level test."""
+    result = None
+    try:
+        with open(log_path) as fh:
+            lines = fh.readlines()
+    except OSError:
+        return None
+    for raw in lines:
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if event.get("Test") == test and event.get("Action") in ("pass", "fail", "skip"):
+            result = event["Action"]
+    return result
+
+
+def cmd_attempt(test_dir, test, expected, cassettes, log_path, marker):
+    """Print `<creates spent> TAB <rate-limit stop, or -> TAB <seconds before a rerun>`.
+
+    Only a cassette written since MARKER was touched is this attempt's: two
+    tests may share one, and a test killed before its cleanup writes none.
+    Without one, the test is taken to have spent what Render's recording did.
+    """
+    since = os.stat(marker).st_mtime_ns
+    fresh = []
+    for name in cassettes.split(","):
+        path = os.path.join(test_dir, "testdata", name + ".yaml")
+        with contextlib.suppress(OSError):
+            written = os.stat(path).st_mtime_ns
+            if written >= since:
+                fresh.append((written, path))
+    interactions = [it for _, path in sorted(fresh) for it in cassette_interactions(path)]
+    spent = service_creates(interactions) if fresh else int(expected)
+    stop, wait = "-", 0
+    if test_result(log_path, test) == "fail":
+        found = rate_limit_stop(interactions)
+        if found:
+            stop = found[0]
+            wait = min(found[1], HOUR) if found[1] else HOUR
+    print(f"{spent}\t{stop}\t{wait}")
+    return 0
 
 
 STEP_ERROR = re.compile(r"Step \d+/\d+ error: .*")
@@ -238,14 +423,32 @@ def first_error(lines):
 
 
 def cmd_tests(src, pkg):
-    for (rel, test), target in sorted(test_targets(os.path.join(src, "internal", "provider", pkg)).items()):
-        print(f"{rel}\t{test}\t{target}")
+    pkg_dir = os.path.join(src, "internal", "provider", pkg)
+    for (rel, test), (target, cassettes) in sorted(test_targets(pkg_dir).items()):
+        paths = [os.path.join(pkg_dir, rel, "testdata", name + ".yaml") for name in cassettes]
+        creates = sum(service_creates(cassette_interactions(path)) for path in paths)
+        print(f"{rel}\t{test}\t{target}\t{creates}\t{','.join(cassettes) or '-'}")
     return 0
 
 
-def cmd_summarize(src, pkg, log_path):
+def read_limited(path):
+    """(dir, test) -> the rate-limit stops of its attempts, in order: one
+    `<dir> TAB <test> TAB <attempt> TAB <stop> TAB <wait>` line each."""
+    stops = {}
+    if not path:
+        return stops
+    with contextlib.suppress(OSError), open(path) as fh:
+        for line in fh.read().splitlines():
+            fields = line.split("\t")
+            if len(fields) >= 4:
+                stops.setdefault((fields[0], fields[1]), []).append(fields[3])
+    return stops
+
+
+def cmd_summarize(src, pkg, log_path, limited_path=None):
     pkg_dir = os.path.join(src, "internal", "provider", pkg)
     targets = test_targets(pkg_dir)
+    limited = read_limited(limited_path)
     prefix = "terraform-provider-render/internal/provider/" + pkg
     results, outputs, build_failures = {}, {}, []
     with open(log_path) as fh:
@@ -265,7 +468,10 @@ def cmd_summarize(src, pkg, log_path):
             if "/" in test:
                 continue
             key = (rel, test)
-            if action == "output":
+            if action == "run":
+                # A rerun: its output, not the stopped attempt's, says why.
+                outputs[key] = []
+            elif action == "output":
                 outputs.setdefault(key, []).append(event.get("Output", ""))
             elif action in ("pass", "fail", "skip"):
                 results[key] = (action, event.get("Elapsed", 0))
@@ -273,12 +479,17 @@ def cmd_summarize(src, pkg, log_path):
     for key in sorted(results):
         rel, test = key
         action, elapsed = results[key]
-        target = targets.get(key, "bex")
+        target = targets.get(key, ("bex", []))[0]
         reason = first_error(outputs.get(key, [])) if action == "fail" else "-"
         if action == "fail" and target == "bex":
             failed += 1
         where = pkg if rel == "." else f"{pkg}/{rel}"
-        print(f"| {where} | {test} | {target} | {action.upper()} | {elapsed:.0f} | {reason} |")
+        result = action.upper()
+        stops = limited.get(key, [])
+        if stops:
+            again = f"; stopped again on {stops[1]}" if len(stops) > 1 else ""
+            result += f" (rerun after {stops[0]}{again})"
+        print(f"| {where} | {test} | {target} | {result} | {elapsed:.0f} | {reason} |")
     for rel in sorted(set(build_failures)):
         failed += 1
         print(f"| {pkg}/{rel} | (build) | - | FAIL | 0 | the package did not compile |")
@@ -655,8 +866,12 @@ def main(argv):
         return cmd_sweep(argv[1], int(os.environ.get("TF_VERIFY_SWEEP_WAIT", "120")))
     if len(argv) >= 3 and argv[0] == "tests":
         return cmd_tests(argv[1], argv[2])
+    if len(argv) >= 3 and argv[0] == "pace":
+        return cmd_pace(argv[1], argv[2])
+    if len(argv) >= 7 and argv[0] == "attempt":
+        return cmd_attempt(*argv[1:7])
     if len(argv) >= 4 and argv[0] == "summarize":
-        return cmd_summarize(argv[1], argv[2], argv[3])
+        return cmd_summarize(argv[1], argv[2], argv[3], argv[4] if len(argv) >= 5 else None)
     if len(argv) >= 5 and argv[0] == "example-config":
         return cmd_example_config(argv[1], argv[2], argv[3], argv[4])
     if len(argv) >= 6 and argv[0] in VARIANTS:

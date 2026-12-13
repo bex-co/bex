@@ -120,11 +120,84 @@ package internal
 func TestUnit(t *testing.T) {}
 GO
 
+# cassette FILE INTERACTION...: a go-vcr cassette in the layout the
+# provider's recorder writes, one INTERACTION per `METHOD PATH CODE
+# [RETRY_AFTER|- [CODE_IN_BODY]]`.
+cassette() {
+  local file="$1" i=0 method path code retry body
+  shift
+  mkdir -p "$(dirname "$file")"
+  {
+    printf -- '---\nversion: 2\ninteractions:\n'
+    for spec in "$@"; do
+      read -r method path code retry body <<<"$spec"
+      printf '    - id: %s\n      request:\n        proto: HTTP/1.1\n' "$i"
+      printf "        body: '{\"name\":\"x\"}'\n        headers:\n            Authorization:\n                - some-api-key\n"
+      printf '        url: https://api.testing.render.com%s\n        method: %s\n' "$path" "$method"
+      printf '      response:\n        proto: HTTP/2.0\n        body: |\n            {"code":"%s","message":"m"}\n' "${body:-}"
+      printf '        headers:\n            Content-Type:\n                - application/json; charset=utf-8\n'
+      [ -z "${retry:-}" ] || [ "$retry" = - ] || printf '            Retry-After:\n                - "%s"\n' "$retry"
+      printf '        status: %s\n        code: %s\n        duration: 1ms\n' "$code" "$code"
+      i=$((i + 1))
+    done
+  } >"$file"
+}
+
+# Render's recording of TestLive creates a project and two services; the
+# refused create was not counted.
+cassette "$pkg_dir/resource/testdata/live_cassette.yaml" "POST /v1/projects 201" "POST /v1/services 201" \
+  "GET /v1/services/srv-1 200" "POST /v1/services 429 30" "POST /v1/services?x=1 201"
 listed="$(python3 -I "$helper" tests "$src" fakepkg)"
-[ "$listed" = "$(printf 'resource\tTestBroken\tbex\nresource\tTestDrift\tbex\nresource\tTestFake\toffline\nresource\tTestLive\tbex\nresource/internal\tTestUnit\toffline')" ] ||
-  fail "tests should list every top-level test with its directory and target: $listed"
+[ "$listed" = "$(printf 'resource\tTestBroken\tbex\t0\tbroken_cassette\nresource\tTestDrift\tbex\t0\tdrift_cassette\nresource\tTestFake\toffline\t0\t-\nresource\tTestLive\tbex\t2\tlive_cassette\nresource/internal\tTestUnit\toffline\t0\t-')" ] ||
+  fail "tests should list every top-level test with its directory, target, Render's service creates and cassettes: $listed"
 [ -z "$(python3 -I "$helper" tests "$src" emptypkg)" ] || fail "a package with no tests lists none"
-ok "tests: each test with its directory, recorded against bex or offline"
+ok "tests: each test with its directory, target, the service creates Render's recording made, and its cassettes"
+
+python3 -I - "$helper" "$pkg_dir/resource/testdata/live_cassette.yaml" <<'PY' || fail "the cassette reader and the rate-limit rules"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("helper", sys.argv[1])
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+got = h.cassette_interactions(sys.argv[2])
+assert [(i["method"], i["uri"], i["code"], i["retry_after"]) for i in got] == [
+    ("POST", "/v1/projects", 201, None),
+    ("POST", "/v1/services", 201, None),
+    ("GET", "/v1/services/srv-1", 200, None),
+    ("POST", "/v1/services", 429, 30),
+    ("POST", "/v1/services?x=1", 201, None),
+], got
+assert h.cassette_interactions(sys.argv[2] + ".missing") == []
+
+def it(method, uri, code, retry=None, body=""):
+    return {"method": method, "path": uri.split("?")[0], "uri": uri, "code": code, "retry_after": retry, "response": body}
+
+create = it("POST", "/v1/services", 201)
+stop = h.rate_limit_stop
+# Stopped at its first request, or at a create after the project it made.
+assert stop([it("POST", "/v1/services", 429, 180)]) == ("429 on POST /v1/services", 180)
+assert stop([it("POST", "/v1/projects", 201), it("POST", "/v1/services", 429), it("DELETE", "/v1/projects/p", 204)]) == ("429 on POST /v1/services", None)
+assert stop([it("PATCH", "/v1/services/srv-1", 503, 600, '{"code":"GITHUB_RATE_LIMITED"}')]) == ("GITHUB_RATE_LIMITED on PATCH /v1/services/srv-1", 600)
+# Any other refusal first is another reason; a 404 read is none; a GET the
+# provider retried past is not where it stopped.
+assert stop([it("POST", "/v1/services", 400), it("GET", "/v1/x", 429)]) is None
+assert stop([it("POST", "/v1/services", 503, None, '{"code":"REQUEST_TIMEOUT"}')]) is None
+assert stop([create, it("GET", "/v1/logs/streams/resource/srv-1", 404), it("POST", "/v1/services", 429, 5)]) == ("429 on POST /v1/services", 5)
+assert stop([it("GET", "/v1/services/srv-1", 429), it("GET", "/v1/services/srv-1", 200), it("PATCH", "/v1/services/srv-1", 400)]) is None
+assert stop([it("GET", "/v1/services/srv-1", 429), it("GET", "/v1/services/srv-1", 429, 9)]) == ("429 on GET /v1/services/srv-1", 9)
+assert stop([create, create]) is None and stop([]) is None
+
+pace = h.pace_wait
+now = 100000.0
+assert pace([], 1, now) == 0
+assert pace([(now - 10, 19)], 1, now) == 0
+assert pace([(now - 10, 19)], 0, now) == 0
+assert pace([(now - 3590, 20)], 1, now) == 10, pace([(now - 3590, 20)], 1, now)
+assert pace([(now - 3600, 20)], 1, now) == 0, "an entry an hour old has left the window"
+assert pace([(now - 3500, 5), (now - 3000, 10), (now - 100, 5)], 2, now) == 100
+assert pace([(now - 3500, 5), (now - 3000, 10), (now - 100, 5)], 6, now) == 600
+assert pace([(now - 3500, 1), (now - 3400, 0), (now - 5000, 20), (now - 50, 19)], 2, now) == 3550
+PY
+ok "cassettes: read in go-vcr's layout; a rate-limit stop is the first refusal; pacing keeps 20 creates in any hour"
 
 base=terraform-provider-render/internal/provider/fakepkg
 event() { jq -nc --arg p "$base/$1" --arg t "$2" --arg a "$3" --arg o "${4:-}" --argjson e "${5:-0}" \
@@ -550,6 +623,9 @@ cat >"$tmp/bin/git" <<SH
 case " \$* " in *" rev-parse HEAD "*) echo $provider_commit ;; esac
 exit 0
 SH
+# FAKE_GO_ATTEMPTS (w22/077): one `<recording>:<pass|fail>` per run of the
+# test; run N copies the Nth recording over FAKE_GO_CASSETTE, as the
+# provider's recorder writes its cassette, and answers its result.
 cat >"$tmp/bin/go" <<'SH'
 #!/usr/bin/env bash
 test="$(sed -n 's/.*-run ^\(Test[A-Za-z]*\)\$.*/\1/p' <<<"$*")"
@@ -559,9 +635,20 @@ pkg=terraform-provider-render/internal/provider/project/resource
 echo "{\"Action\":\"run\",\"Package\":\"$pkg\",\"Test\":\"$test\"}"
 action=pass
 [ -z "${FAKE_GO_FAIL:-}" ] || action=fail
+if [ -n "${FAKE_GO_ATTEMPTS:-}" ]; then
+  read -ra attempts <<<"$FAKE_GO_ATTEMPTS"
+  n="$(grep -c "^$test " "$FAKE_GO_KEYS")"
+  spec="${attempts[$((n - 1))]}"
+  cp "${spec%%:*}" "$FAKE_GO_CASSETTE"
+  action="${spec##*:}"
+  [ "$action" = pass ] ||
+    echo "{\"Action\":\"output\",\"Package\":\"$pkg\",\"Test\":\"$test\",\"Output\":\"    resource_test.go:9: Step 1/1 error: run $n, $(basename "${spec%%:*}")\\n\"}"
+fi
 echo "{\"Action\":\"$action\",\"Package\":\"$pkg\",\"Test\":\"$test\",\"Elapsed\":1}"
 SH
-chmod +x "$work/terraform/terraform" "$tmp/bin/git" "$tmp/bin/go"
+# The script's waits, logged instead of slept.
+printf '#!/usr/bin/env bash\necho "$1" >>"$FAKE_SLEEPS"\n' >"$tmp/bin/sleep"
+chmod +x "$work/terraform/terraform" "$tmp/bin/git" "$tmp/bin/go" "$tmp/bin/sleep"
 printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tory_kratos_session\tsess-test\n' >"$tmp/session.jar"
 chmod 600 "$tmp/session.jar"
 export FAKE_API="$api" FAKE_GO_KEYS="$tmp/go-keys.log"
@@ -622,5 +709,85 @@ set -e
   fail "TF_VERIFY_KEY_GRANTS should be refused for examples (got $code: $out)"
 [ "$code2" != 0 ] && grep -q "TF_VERIFY_SESSION_JAR" <<<"$out2" || fail "a scoped run needs the session jar (got $code2: $out2)"
 ok "scoped key: refused outside package runs and without a session jar"
+
+# --- rate limits (w22/077) ------------------------------------------------------
+
+# The same package run, where Render's recording of TestProject creates one
+# service and each run of the fake `go test` writes a recording that answers
+# as the case says.
+rec="$tmp/recordings"
+recorded="$work/terraform-provider-render/internal/provider/project/resource/testdata/project_cassette.yaml"
+cassette "$rec/render.yaml" "POST /v1/services 201" "GET /v1/services/srv-1 200" "DELETE /v1/services/srv-1 204"
+cassette "$rec/created.yaml" "POST /v1/services 201" "GET /v1/logs/streams/resource/srv-2 404" "DELETE /v1/services/srv-2 204"
+cassette "$rec/429.yaml" "POST /v1/services 429 7"
+cassette "$rec/429-bare.yaml" "POST /v1/services 429"
+cassette "$rec/github.yaml" "POST /v1/services 503 9 GITHUB_RATE_LIMITED"
+cassette "$rec/400.yaml" "POST /v1/services 400 - INVALID"
+ledger="$work/state/creates.tsv"
+mkdir -p "$(dirname "$recorded")"
+export FAKE_GO_CASSETTE="$recorded" FAKE_SLEEPS="$tmp/sleeps.log"
+
+run_limited() {
+  cp "$rec/render.yaml" "$recorded"
+  : >"$FAKE_SLEEPS"
+  run_scoped env -u TF_VERIFY_KEY_GRANTS "$@"
+  sleeps="$(tr '\n' ' ' <"$FAKE_SLEEPS")"
+  runs="$(grep -c '^TestProject ' "$FAKE_GO_KEYS" || true)"
+}
+
+rm -f "$ledger"
+run_limited FAKE_GO_ATTEMPTS="$rec/429.yaml:fail $rec/created.yaml:pass"
+[ "$code" = 0 ] && [ "$runs" = 2 ] || fail "a test a 429 stopped should run once more and pass (got $code, $runs runs: $out)"
+grep -qxF '| project/resource | TestProject | bex | PASS (rerun after 429 on POST /v1/services) | 1 | - |' <<<"$out" ||
+  fail "the row should say the test was rerun and why: $out"
+[ "$sleeps" = "7 " ] || fail "the rerun should wait the refusal's Retry-After (slept: $sleeps)"
+grep -qF "project/resource TestProject stopped on 429 on POST /v1/services: running it once more in 7s" <<<"$out" &&
+  grep -qF "  project/resource TestProject (run 1): 429 on POST /v1/services, rerun after 7s" <<<"$out" ||
+  fail "the rerun should be announced and listed at the end: $out"
+[ "$(cut -f2 "$ledger" | tr '\n' ' ')" = "0 1 " ] || fail "the refused run spent no create and the rerun one: $(cat "$ledger")"
+[ "$(grep -c '^== project/resource TestProject$' "$work/logs/project.sweep")" = 2 ] || fail "each run should be swept"
+ok "rate limit: a test a 429 stopped runs once more after Retry-After, and its row says so"
+
+rm -f "$ledger"
+run_limited FAKE_GO_ATTEMPTS="$rec/github.yaml:fail $rec/created.yaml:pass"
+[ "$code" = 0 ] && [ "$runs" = 2 ] && [ "$sleeps" = "9 " ] &&
+  grep -qxF '| project/resource | TestProject | bex | PASS (rerun after GITHUB_RATE_LIMITED on POST /v1/services) | 1 | - |' <<<"$out" ||
+  fail "a test GitHub's anonymous limit stopped should run once more after its Retry-After (got $code, $runs runs, slept $sleeps: $out)"
+ok "rate limit: GITHUB_RATE_LIMITED is rerun the same way"
+
+run_limited FAKE_GO_ATTEMPTS="$rec/400.yaml:fail"
+[ "$code" = 1 ] && [ "$runs" = 1 ] && [ -z "$sleeps" ] || fail "a test that failed for another reason must not be rerun (got $code, $runs runs, slept $sleeps: $out)"
+grep -qxF '| project/resource | TestProject | bex | FAIL | 1 | Step 1/1 error: run 1, 400.yaml |' <<<"$out" ||
+  fail "its row is a plain failure: $out"
+run_limited FAKE_GO_ATTEMPTS="$rec/429.yaml:pass"
+[ "$code" = 0 ] && [ "$runs" = 1 ] && [ -z "$sleeps" ] && grep -qxF '| project/resource | TestProject | bex | PASS | 1 | - |' <<<"$out" ||
+  fail "a test that passed is not rerun, whatever its recording holds (got $code, $runs runs, slept $sleeps: $out)"
+cp "$rec/429.yaml" "$recorded"
+run_scoped env -u TF_VERIFY_KEY_GRANTS FAKE_GO_FAIL=1
+[ "$code" = 1 ] && [ "$(grep -c '^TestProject ' "$FAKE_GO_KEYS")" = 1 ] ||
+  fail "a refusal in a recording the run did not write is not this run's: no rerun (got $code: $out)"
+[ "$(tail -1 "$ledger" | cut -f2)" = 0 ] || fail "without a fresh recording the run counts what Render's recording created: $(cat "$ledger")"
+ok "rate limit: a test that failed for another reason, or left no recording, is not rerun"
+
+rm -f "$ledger"
+run_limited FAKE_GO_ATTEMPTS="$rec/429-bare.yaml:fail $rec/429.yaml:fail"
+[ "$code" = 1 ] && [ "$runs" = 2 ] && [ "$sleeps" = "3600 " ] ||
+  fail "a test is rerun once only, after the hour when the 429 names no Retry-After (got $code, $runs runs, slept $sleeps: $out)"
+grep -qxF '| project/resource | TestProject | bex | FAIL (rerun after 429 on POST /v1/services; stopped again on 429 on POST /v1/services) | 1 | Step 1/1 error: run 2, 429.yaml |' <<<"$out" ||
+  fail "the row should give the rerun's own error and both stops: $out"
+grep -qF "TestProject (run 2): 429 on POST /v1/services, not run again" <<<"$out" || fail "the second stop should be listed: $out"
+ok "rate limit: rerun once only; the row gives the rerun's error"
+
+printf '%s\t20\tearlier\n' "$(($(date +%s) - 3590))" >"$ledger"
+run_limited FAKE_GO_ATTEMPTS="$rec/created.yaml:pass"
+[ "$code" = 0 ] && [ "$runs" = 1 ] || fail "a paced test should run once (got $code: $out)"
+[ "${sleeps% }" -ge 8 ] && [ "${sleeps% }" -le 11 ] && grep -qF "waiting ${sleeps% }s for Render's limit of 20 service creates an hour" <<<"$out" &&
+  grep -qF "==> paced: ${sleeps% }s waited" <<<"$out" ||
+  fail "a create past 20 in the hour should wait until the oldest leaves it (slept: $sleeps: $out)"
+printf '%s\t20\tearlier\n' "$(($(date +%s) - 3700))" >"$ledger"
+run_limited FAKE_GO_ATTEMPTS="$rec/created.yaml:pass"
+[ "$code" = 0 ] && [ -z "$sleeps" ] || fail "creates more than an hour old do not count (slept: $sleeps)"
+[ "$(tail -1 "$ledger" | cut -f2-)" = "$(printf '1\tproject/resource TestProject')" ] || fail "each run is added to the ledger: $(cat "$ledger")"
+ok "rate limit: a test waits until its creates keep 20 in any rolling hour"
 
 echo "terraform-provider-verify: $pass checks passed"
