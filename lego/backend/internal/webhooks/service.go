@@ -795,11 +795,6 @@ func (s *Service) ListPage(ctx context.Context, ownerIDs []string, cursor string
 		ownerSet[ownerID] = true
 		normalizedOwners = append(normalizedOwners, ownerID)
 	}
-	if len(normalizedOwners) > core.MaxPageLimit {
-		return nil, core.NewBadRequestError("WEBHOOK_OWNER_FILTER_LIMIT",
-			fmt.Sprintf("ownerId accepts at most %d distinct values", core.MaxPageLimit),
-			map[string]any{"limit": core.MaxPageLimit})
-	}
 	tenantSet := make(map[string]bool, len(normalizedOwners))
 	for _, ownerID := range normalizedOwners {
 		scoped := core.WithWorkspace(ctx, ownerID)
@@ -811,6 +806,14 @@ func (s *Service) ListPage(ctx context.Context, ownerIDs []string, cursor string
 			tenantID = s.WorkspaceOrDefault(scoped)
 		}
 		tenantSet[tenantID] = true
+	}
+	// The distinct-owner cap is judged only once every named workspace is
+	// authorized: an unauthorized caller naming too many owners reads the
+	// authz refusal, never the cap's 400.
+	if len(normalizedOwners) > core.MaxPageLimit {
+		return nil, core.NewBadRequestError("WEBHOOK_OWNER_FILTER_LIMIT",
+			fmt.Sprintf("ownerId accepts at most %d distinct values", core.MaxPageLimit),
+			map[string]any{"limit": core.MaxPageLimit})
 	}
 	if s.Store == nil {
 		return nil, core.ErrWebhooksUnavailable

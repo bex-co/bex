@@ -303,6 +303,17 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 	if s.Projects == nil {
 		return ProjectMetrics{}, ErrProjectMetricsUnavailable
 	}
+	// The project scope resolves (and authorizes) before the metric, groupBy,
+	// window, region or filter document is judged, like the REST
+	// project-scope reads: an unauthorized caller reads the scope's refusal,
+	// never an argument's 400 naming which argument was wrong.
+	workspace, all, err := s.Projects.ProjectLogResources(ctx, q.Project)
+	if err != nil {
+		return ProjectMetrics{}, err
+	}
+	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
+		return ProjectMetrics{}, err
+	}
 	if !slices.Contains(projectMetricIDs, q.Metric) {
 		return ProjectMetrics{}, fmt.Errorf("%w: a project metrics view charts %v, not %q", core.ErrBadRequest, projectMetricIDs, q.Metric)
 	}
@@ -321,13 +332,6 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 		if doc, err = savedsearch.ParseValue(q.FilterDocument, savedsearch.TypeMetrics); err != nil {
 			return ProjectMetrics{}, err
 		}
-	}
-	workspace, all, err := s.Projects.ProjectLogResources(ctx, q.Project)
-	if err != nil {
-		return ProjectMetrics{}, err
-	}
-	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
-		return ProjectMetrics{}, err
 	}
 	// Every region the view keeps, or only the one its Region picker names
 	// (w8/427): every resource runs in bex's one data center, so a view whose
