@@ -135,12 +135,7 @@ type Service struct {
 	// LogStreamOverrides removes the log stream overrides of a deleted
 	// Postgres and its read replicas, and of a replica an update removed
 	// (w22/m1041). nil removes none.
-	LogStreamOverrides LogStreamOverrideRemover
-}
-
-// LogStreamOverrideRemover is logstreams.OverrideRemover.
-type LogStreamOverrideRemover interface {
-	RemoveOverrides(ctx context.Context, workspaceID string, resourceIDs ...string) error
+	LogStreamOverrides core.LogStreamOverrideRemover
 }
 
 // removeLogStreamOverrides drops the log stream overrides of d's resources

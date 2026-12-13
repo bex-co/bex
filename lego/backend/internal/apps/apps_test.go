@@ -1768,6 +1768,51 @@ func TestDeleteUnlinksEnvGroupsBeforeRemovingTheService(t *testing.T) {
 	gone(t, cl, "web")
 }
 
+type logStreamOverrideRemover struct {
+	err   error
+	calls [][]string
+}
+
+func (r *logStreamOverrideRemover) RemoveOverrides(_ context.Context, ws string, ids ...string) error {
+	r.calls = append(r.calls, append([]string{ws}, ids...))
+	return r.err
+}
+
+// w22/081: a deleted service's log stream override goes with it, as on
+// Render, keyed by the service's public id. A failed removal does not fail the
+// delete that already happened, and a delete that fails first removes nothing.
+func TestDeleteRemovesTheServicesLogStreamOverride(t *testing.T) {
+	fixture := func() *appv1alpha1.App {
+		a := managedApp("web", "srv-1")
+		a.Labels[core.LabelTenant] = "tea-logs"
+		return a
+	}
+	for _, removeErr := range []error{nil, errors.New("injected store failure")} {
+		svc, cl := newService(&recordingStore{}, fixture())
+		remover := &logStreamOverrideRemover{err: removeErr}
+		svc.LogStreamOverrides = remover
+		if err := svc.Delete(context.Background(), "web"); err != nil {
+			t.Fatalf("Delete with removal error %v: %v", removeErr, err)
+		}
+		if want := []string{"tea-logs", "srv-1"}; len(remover.calls) != 1 || !slices.Equal(remover.calls[0], want) {
+			t.Fatalf("removed = %v, want %v", remover.calls, want)
+		}
+		gone(t, cl, "web")
+	}
+
+	svc, cl := newService(&recordingStore{}, fixture())
+	remover := &logStreamOverrideRemover{}
+	svc.LogStreamOverrides = remover
+	svc.SecretsEraser = &appDeletePurger{err: errors.New("injected OpenBao failure")}
+	if err := svc.Delete(context.Background(), "web"); err == nil {
+		t.Fatal("Delete unexpectedly succeeded while secret purge failed")
+	}
+	if len(remover.calls) != 0 {
+		t.Fatalf("a failed delete removed overrides: %v", remover.calls)
+	}
+	getApp(t, cl, "web")
+}
+
 func TestDeleteUnmanagedAppSkipsStore(t *testing.T) {
 	rec := &recordingStore{}
 	a := sampleApp("hand")

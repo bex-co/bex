@@ -306,6 +306,9 @@ type Service struct {
 	// EnvGroupLinks, when set, removes a deleted service from every env group
 	// its spec mounts (w5/m120).
 	EnvGroupLinks AppEnvGroupUnlinker
+	// LogStreamOverrides removes a deleted service's log stream override
+	// (w22/081). nil removes none.
+	LogStreamOverrides core.LogStreamOverrideRemover
 	// EnvGroups, when set (OpenBao is wired), materializes a render.yaml's
 	// envVarGroups: and links them to services via fromGroup (w1/m35), riding the
 	// env-groups feature through a narrow seam. nil => a manifest using
@@ -4323,6 +4326,14 @@ func (s *Service) Delete(ctx context.Context, name string) error {
 	// what matters.
 	if err := client.IgnoreNotFound(s.Client.Delete(ctx, a)); err != nil {
 		return err
+	}
+	// Its log stream override goes with it, as on Render. A failure is
+	// logged, not returned: the service is gone, and the override list names
+	// no resource that is gone.
+	if s.LogStreamOverrides != nil {
+		if err := s.LogStreamOverrides.RemoveOverrides(ctx, a.Labels[core.LabelTenant], core.AppPublicID(a)); err != nil {
+			log.Printf("apps: %s: remove log stream override: %v", core.AppPublicID(a), err)
+		}
 	}
 	// A caller that deferred allowed rows (a build source's delete) records
 	// the action itself.

@@ -6,7 +6,31 @@ import type {
   LogStreamDefaultView,
   LogStreamEligibilityView,
   LogStreamOverrideView,
+  LogStreamResourceView,
 } from "@/features/observability/types";
+
+/** An override of a resource, named as bex-api's logStreamSettings names it. */
+function override(
+  resource: LogStreamResourceView,
+  setting: "send" | "drop" = "drop",
+  endpoint = "",
+): LogStreamOverrideView {
+  return {
+    resourceId: resource.id,
+    setting,
+    endpoint,
+    hasToken: false,
+    resource,
+  };
+}
+
+const API = { id: "srv-api", name: "api", type: "SERVER", subtype: "web" };
+const WORKER = {
+  id: "srv-worker",
+  name: "worker",
+  type: "SERVER",
+  subtype: "worker",
+};
 
 const state: {
   defaultStream: LogStreamDefaultView;
@@ -42,7 +66,10 @@ vi.mock("@tanstack/react-router", () => ({
   }) => (
     <a
       className={className}
-      href={`${to.replace("$serviceId", params?.serviceId ?? "")}#${hash}`}
+      href={
+        to.replace(/\$(\w+)/g, (_, key: string) => params?.[key] ?? "") +
+        (hash ? `#${hash}` : "")
+      }
     >
       {children}
     </a>
@@ -62,16 +89,6 @@ vi.mock("@/features/observability/hooks/use-log-stream-actions", () => ({
 let canManage = true;
 vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
   useCapabilities: () => ({ canManage, loaded: true }),
-}));
-
-vi.mock("@/features/services/hooks/use-services", () => ({
-  useServices: () => ({
-    services: [
-      { id: "srv-api", name: "api", type: "web_service" },
-      { id: "srv-worker", name: "worker", type: "background_worker" },
-      { id: "srv-site", name: "docs", type: "static_site" },
-    ],
-  }),
 }));
 
 beforeEach(() => {
@@ -214,9 +231,7 @@ describe("the default destination", () => {
 describe("who may change it", () => {
   it("disables every control for a non-admin and says why", () => {
     canManage = false;
-    state.overrides = [
-      { resourceId: "srv-api", setting: "drop", endpoint: "", hasToken: false },
-    ];
+    state.overrides = [override(API)];
     render(<LogStreamsPanel />);
     expect(screen.getByRole("button", { name: /Set default/ })).toBeDisabled();
   });
@@ -230,13 +245,8 @@ describe("overrides", () => {
       hasToken: false,
     };
     state.overrides = [
-      { resourceId: "srv-api", setting: "drop", endpoint: "", hasToken: false },
-      {
-        resourceId: "srv-worker",
-        setting: "send",
-        endpoint: "other.example.com:9",
-        hasToken: true,
-      },
+      override(API),
+      override(WORKER, "send", "other.example.com:9"),
     ];
   });
 
@@ -278,27 +288,108 @@ describe("a failed read", () => {
 
 describe("the overrides list", () => {
   const many = (n: number): LogStreamOverrideView[] =>
-    Array.from({ length: n }, (_, i) => ({
-      resourceId: `srv-${i}`,
-      setting: "send" as const,
-      endpoint: `logs${i}.example.com:514`,
-      hasToken: false,
-    }));
+    Array.from({ length: n }, (_, i) =>
+      override(
+        { id: `srv-${i}`, name: `svc-${i}`, type: "SERVER", subtype: "web" },
+        "send",
+        `logs${i}.example.com:514`,
+      ),
+    );
 
   it("links each service name to its own Log Stream section", () => {
-    state.overrides = [
-      {
-        resourceId: "srv-api",
-        setting: "send",
-        endpoint: "logs.example.com:514",
-        hasToken: false,
-      },
-    ];
+    state.overrides = [override(API, "send", "logs.example.com:514")];
     render(<LogStreamsPanel />);
     expect(screen.getByRole("link", { name: "api" })).toHaveAttribute(
       "href",
       "/services/srv-api/settings#service-log-stream",
     );
+  });
+
+  // w22/081: Render's Service cell names every row's resource with its icon;
+  // bex's named only services, so a datastore's or replica's row showed a raw
+  // id linked to a service page that does not exist.
+  it("names a Postgres's, a read replica's and a Key Value's override and links each to a page that exists", () => {
+    state.overrides = [
+      override({
+        id: "dpg-d1abcdefghijklmnopq0",
+        name: "main-db",
+        type: "POSTGRES",
+        subtype: null,
+      }),
+      override({
+        id: "dpg-d1abcdefghijklmnopq0-ro-read-replica",
+        name: "main-db-read-replica",
+        type: "POSTGRES",
+        subtype: null,
+      }),
+      override({
+        id: "red-d1abcdefghijklmnopq0",
+        name: "cache",
+        type: "REDIS",
+        subtype: null,
+      }),
+      override({
+        id: "crn-d1abcdefghijklmnopq0",
+        name: "nightly",
+        type: "CRON_JOB",
+        subtype: null,
+      }),
+      override({
+        id: "srv-d1abcdefghijklmnopq0",
+        name: "internal",
+        type: "SERVER",
+        subtype: "pserv",
+      }),
+    ];
+    render(<LogStreamsPanel />);
+    const hrefs = Object.fromEntries(
+      within(screen.getByRole("table"))
+        .getAllByRole("link")
+        .map((a) => [a.textContent, a.getAttribute("href")]),
+    );
+    expect(hrefs).toEqual({
+      "main-db": "/databases/dpg-d1abcdefghijklmnopq0",
+      "main-db-read-replica": "/databases/dpg-d1abcdefghijklmnopq0#metadata",
+      cache: "/keyvalue/red-d1abcdefghijklmnopq0",
+      nightly: "/services/crn-d1abcdefghijklmnopq0/settings#service-log-stream",
+      internal:
+        "/services/srv-d1abcdefghijklmnopq0/settings#service-log-stream",
+    });
+    expect(screen.queryByText(/^(dpg|red|srv|crn)-/)).toBeNull();
+    const types = (name: string) =>
+      within(screen.getByRole("row", { name: new RegExp(name) }))
+        .getByRole("img")
+        .getAttribute("aria-label");
+    expect(types("main-db-read-replica")).toBe("Postgres");
+    expect(types("cache")).toBe("Key Value");
+    expect(types("nightly")).toBe("Cron Job");
+    expect(types("internal")).toBe("Private Service");
+  });
+
+  it("shows a resource of a type it does not know by name, linking nowhere", () => {
+    state.overrides = [
+      override({ id: "x-1", name: "mystery", type: "WORKFLOW", subtype: null }),
+    ];
+    render(<LogStreamsPanel />);
+    expect(screen.getByText("mystery")).toBeVisible();
+    expect(within(screen.getByRole("table")).queryByRole("link")).toBeNull();
+  });
+
+  it("searches overrides by their resource's name", async () => {
+    state.overrides = [
+      ...many(4),
+      override({
+        id: "red-d1abcdefghijklmnopq0",
+        name: "cache",
+        type: "REDIS",
+        subtype: null,
+      }),
+    ];
+    const user = userEvent.setup();
+    render(<LogStreamsPanel />);
+    await user.type(screen.getByRole("searchbox"), "cach");
+    expect(screen.getAllByRole("row")).toHaveLength(1 + 1);
+    expect(screen.getByRole("link", { name: "cache" })).toBeVisible();
   });
 
   it("shows five rows a page and no pager below ten rows", () => {

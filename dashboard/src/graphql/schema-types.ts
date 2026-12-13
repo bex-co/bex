@@ -2608,8 +2608,17 @@ export type LogStreamOverride = {
   __typename: 'LogStreamOverride';
   endpoint: Maybe<Scalars['String']['output']>;
   hasToken: Scalars['Boolean']['output'];
+  resource: LogStreamResource;
   resourceId: Maybe<Scalars['String']['output']>;
   setting: Maybe<Scalars['String']['output']>;
+};
+
+export type LogStreamResource = {
+  __typename: 'LogStreamResource';
+  id: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  subtype: Maybe<Scalars['String']['output']>;
+  type: Scalars['String']['output'];
 };
 
 export type LogStreamSettings = {

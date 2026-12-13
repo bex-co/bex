@@ -4,6 +4,7 @@ import {
   READ_REPLICA_NAME_MAX_LENGTH,
   readReplicaAddBlock,
   readReplicaNameProblem,
+  readReplicaPrimaryId,
 } from "@/features/databases/lib/read-replicas";
 import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 
@@ -93,5 +94,28 @@ describe("readReplicaAddBlock", () => {
     expect(
       readReplicaAddBlock({ diskSizeGB: 10, readReplicas: [] }, PLAN),
     ).toBeNull();
+  });
+});
+
+describe("readReplicaPrimaryId", () => {
+  it("reads a replica's Postgres off its id, as SplitReadReplicaID does", () => {
+    expect(
+      readReplicaPrimaryId("dpg-d1abcdefghijklmnopq0-ro-read-replica"),
+    ).toBe("dpg-d1abcdefghijklmnopq0");
+    // The first `-ro-` ends the database id; a replica name may hold another.
+    expect(readReplicaPrimaryId("dpg-d1abcdefghijklmnopq0-ro-a-ro-b")).toBe(
+      "dpg-d1abcdefghijklmnopq0",
+    );
+  });
+
+  it("is null for a Postgres's own id and any other resource", () => {
+    for (const id of [
+      "dpg-d1abcdefghijklmnopq0",
+      "dpg-d1abcdefghijklmnopq0-ro-",
+      "srv-d1abcdefghijklmnopq0-ro-x",
+      "red-d1abcdefghijklmnopq0",
+    ]) {
+      expect(readReplicaPrimaryId(id)).toBeNull();
+    }
   });
 });

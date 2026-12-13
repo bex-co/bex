@@ -56,6 +56,7 @@ export function useLogStreams(): UseLogStreamsResult {
         setting: o.setting === "drop" ? "drop" : "send",
         endpoint: o.endpoint ?? "",
         hasToken: o.hasToken,
+        resource: o.resource,
       })),
       eligibility: {
         canDrop: plan?.canDrop ?? false,

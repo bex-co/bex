@@ -1228,6 +1228,9 @@ func NewServer(base *core.Base, d Deps) *Server {
 		retirements = candidate
 	}
 	logStreams := &logstreams.Service{Base: base, Store: d.LogStreamStore, Secret: d.Secrets}
+	// A deleted service's, Key Value's or Postgres's log stream override goes
+	// with it, as on Render (w22/m1041, w22/081).
+	logStreamOverrides := &logstreams.OverrideRemover{Service: logStreams}
 	pg := &postgres.Service{
 		Base:               base,
 		Retirements:        retirements,
@@ -1237,7 +1240,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Metadata:           resourceMetadata,
 		PodLogs:            d.PodLogs,
 		MCPEgressIPs:       d.MCPEgressIPs,
-		LogStreamOverrides: &logstreams.OverrideRemover{Service: logStreams},
+		LogStreamOverrides: logStreamOverrides,
 	}
 	pg.DatabaseLogs = datastoreLogsAdapter(logSvc)
 	// The almost-full warning's usage read: the disk graph's own series
@@ -1245,7 +1248,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	if d.DiskUsage != nil {
 		pg.StorageUsed = metrics.DatabaseStorageUsed(d.DiskUsage)
 	}
-	kv := &keyvalue.Service{Base: base, Retirements: retirements, Protection: protectionStore, Owners: workspaceSvc, Metadata: resourceMetadata}
+	kv := &keyvalue.Service{Base: base, Retirements: retirements, Protection: protectionStore, Owners: workspaceSvc, Metadata: resourceMetadata, LogStreamOverrides: logStreamOverrides}
 	kv.PodLogs = d.PodLogs
 	kv.KeyValueLogs = datastoreLogsAdapter(logSvc)
 	workspaceSvc.IPLayerTargets = []workspaces.IPLayerTarget{pg, kv}
@@ -1526,6 +1529,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	appearanceSvc.OTPEnabled, appearanceSvc.SignedInWithGoogle = workspaceSvc.OwnLoginGuards()
 	appsSvc := &apps.Service{Base: base, ProxiedHosts: d.ProxiedHosts, ImageCompatibilityWorkspaces: d.ImageCompatibilityWorkspaces, PrivateImagePortsDisabled: d.PrivateImagePortsDisabled, OutboundIPSet: d.OutboundIPs, Store: d.Store, EnvironmentProtection: protectionStore, Placements: d.AppPlacements, EventFacts: d.EventFacts, CronRunHistory: d.CronRunHistory, CronRunActors: d.CronRunActors, ActorEmails: identityEmailLookup{d.Identities}, BaseDomain: d.BaseDomain, DashboardHost: hostOf(d.DashboardURL), PlatformHosts: []string{hostOf(d.DeployHookBaseURL), sshHost}, ReservedDomains: d.ReservedDomains, ACMEDelegationZone: d.ACMEDelegationZone, EdgeIPv4: d.EdgeIPv4, MaxCustomDomainsPerService: d.MaxCustomDomainsPerService, MaxCustomDomainsPerWorkspace: d.MaxCustomDomainsPerWorkspace, CustomDomainMeter: d.CustomDomainMeter, SSHHost: sshHost, ShellTicketSecret: d.ShellTicketSecret, ShellWSURL: d.ShellWSURL, DiskSnapshots: d.DiskSnapshots, SnapshotSecret: d.DiskSnapshotSecret, GitHub: gh.DeployTokenSource(), Commits: gh.DeployCommitSource(), CommitList: gh.DeployCommitSource(), Checks: gh.DeployChecksSource(), RegistryCreds: rc.DeployPullSecretSource(), Blueprints: d.BlueprintsStore, GitFetcher: gh.BlueprintFileFetcher(), BlueprintGroups: blueprintGroups, BlueprintGroupsTx: blueprintGroupsTx, MaxGroupings: d.MaxBlueprintGroupings, GroupingReclaim: groupingReclaim, EnvGroups: envGroupApplier, EnvGroupLinks: &envgroups.WorkspacePurger{Service: envGroupsSvc}, EnvSeeder: envSeeder, EnvCopier: envCopier, EnvNames: envNames, EnvGroupExport: envGroupExport, CreateSecrets: createSecrets, Environments: environmentCreateResolver, EnvironmentWorkspace: environmentsSvc.OwnerWorkspace, ExitGuards: environments.ExitGuards(environmentsSvc), Owners: workspaceSvc, Metadata: resourceMetadata, RestartDeploy: restartDeploy, ResumeDeploy: resumeDeploy, TriggerSourceDeploy: triggerSourceDeploy, DeferNewCommit: deferNewCommit, ManagedOIDC: d.OIDCIssuer != nil}
 	wireFreeHoursGate(appsSvc, d)
+	appsSvc.LogStreamOverrides = logStreamOverrides
 	jobsSvc := &jobs.Service{Base: base, Store: d.JobStore, EventFacts: d.EventFacts, Protection: appsSvc.ProtectionGuard()}
 	appsSvc.StartCronShell = jobsSvc.CronShellStarter()
 	rc.RebindService = appsSvc.RegistryCredentialRebinder()

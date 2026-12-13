@@ -17,13 +17,16 @@ limitations under the License.
 package logstreams
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Audit verbs, one per operation, so a log reader finds who changed a stream.
@@ -77,6 +80,29 @@ type ResourceView struct {
 	Setting    string
 	Endpoint   string
 	HasToken   bool
+	// Resource names what the override is for; ListResources fills it.
+	Resource Resource
+}
+
+// Resource types, as Render's logStreamSettings row names its resource (the
+// dashboard bundle's enum; docs/render-artifacts/observability-page.md).
+const (
+	ResourceServer   = "SERVER"
+	ResourceCronJob  = "CRON_JOB"
+	ResourcePostgres = "POSTGRES"
+	ResourceRedis    = "REDIS"
+)
+
+// Resource is the resource an override names, as Render's logStreamSettings
+// row carries it: `resource {id name type subtype}`.
+type Resource struct {
+	ID   string
+	Name string
+	// Type is one of the Resource* types. A read replica is a POSTGRES.
+	Type string
+	// Subtype is a SERVER's kind (web, pserv, worker, static); "" for any
+	// other type.
+	Subtype string
 }
 
 // Eligibility is what the workspace's plan lets it override, as the dashboard
@@ -440,8 +466,11 @@ func (s *Service) authorizeResourcesList(ctx context.Context, owners []string) e
 	return nil
 }
 
-// ListResources lists a workspace's overrides, by resource id. ownerID ""
-// means the caller's own workspace.
+// ListResources lists a workspace's overrides, by resource id, each naming
+// its resource. ownerID "" means the caller's own workspace. An override of a
+// resource that is gone is not listed: deletes remove it (OverrideRemover),
+// and one written before they did, or whose removal failed, names nothing, as
+// no row of Render's does.
 func (s *Service) ListResources(ctx context.Context, ownerID string) ([]ResourceView, error) {
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbListResources, core.RelCanView, ownerID)
 	if err != nil {
@@ -454,11 +483,71 @@ func (s *Service) ListResources(ctx context.Context, ownerID string) ([]Resource
 	if err != nil {
 		return nil, err
 	}
+	rows = slices.DeleteFunc(rows, func(r store.LogStreamSetting) bool { return r.ResourceID == OwnerResource })
 	out := make([]ResourceView, 0, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	resources, err := s.workspaceResources(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
-		if r.ResourceID != OwnerResource {
-			out = append(out, resourceView(r))
+		if res, ok := resources[r.ResourceID]; ok {
+			v := resourceView(r)
+			v.Resource = res
+			out = append(out, v)
 		}
+	}
+	return out, nil
+}
+
+// serverSubtypes is Render's SERVER subtype of each service type a log
+// stream override names; a cron job is a CRON_JOB of its own.
+var serverSubtypes = map[string]string{
+	"": "web", appv1alpha1.TypeWebService: "web", appv1alpha1.TypePrivateService: "pserv",
+	appv1alpha1.TypeBackgroundWorker: "worker", appv1alpha1.TypeStaticSite: "static",
+}
+
+// workspaceResources is every resource of ws an override can name, by its
+// id: its services, its Postgres instances and their read replicas (a
+// replica named `<name>-<replica>`, as the log and metrics streams name it,
+// ADR129 D8c and D13), and its Key Values.
+func (s *Service) workspaceResources(ctx context.Context, ws string) (map[string]Resource, error) {
+	out := map[string]Resource{}
+	var apps appv1alpha1.AppList
+	if err := s.ListByTenant(ctx, &apps, ws); err != nil {
+		return nil, err
+	}
+	services := core.ServiceApps(apps.Items)
+	for i := range services {
+		a := &services[i]
+		r := Resource{ID: core.AppPublicID(a), Name: core.AppPublicName(a), Type: ResourceServer, Subtype: serverSubtypes[a.Spec.Type]}
+		if a.Spec.Type == appv1alpha1.TypeCronJob {
+			r.Type = ResourceCronJob
+		}
+		out[r.ID] = r
+	}
+	var dbs appv1alpha1.DatabaseList
+	if err := s.ListByTenant(ctx, &dbs, ws); err != nil {
+		return nil, err
+	}
+	for i := range dbs.Items {
+		d := &dbs.Items[i]
+		name := cmp.Or(d.Spec.Name, d.Name)
+		out[d.Name] = Resource{ID: d.Name, Name: name, Type: ResourcePostgres}
+		for _, r := range d.Spec.ReadReplicas {
+			id := core.ReadReplicaID(d.Name, r.Name)
+			out[id] = Resource{ID: id, Name: name + "-" + r.Name, Type: ResourcePostgres}
+		}
+	}
+	var kvs appv1alpha1.KeyValueList
+	if err := s.ListByTenant(ctx, &kvs, ws); err != nil {
+		return nil, err
+	}
+	for i := range kvs.Items {
+		kv := &kvs.Items[i]
+		out[kv.Name] = Resource{ID: kv.Name, Name: cmp.Or(kv.Spec.Name, kv.Name), Type: ResourceRedis}
 	}
 	return out, nil
 }
@@ -484,14 +573,16 @@ func (s *Service) Eligibility(ctx context.Context, ownerID string) (Eligibility,
 }
 
 // OverrideRemover deletes the overrides, tokens included, of resources that
-// are gone: a deleted Postgres's and its read replicas', and a replica its
-// Postgres no longer has (postgres.Service.LogStreamOverrides). A replica's id
-// is its name, so one added again under that name starts with no override,
-// as a new replica does on Render. It is not a Service method: it is an
-// internal operation without caller authorization, as WorkspacePurger is.
+// are gone: a deleted service's (apps.Service.LogStreamOverrides) and Key
+// Value's (keyvalue.Service.LogStreamOverrides), a deleted Postgres's and its
+// read replicas', and a replica its Postgres no longer has
+// (postgres.Service.LogStreamOverrides). A replica's id is its name, so one
+// added again under that name starts with no override, as a new replica does
+// on Render. It is not a Service method: it is an internal operation without
+// caller authorization, as WorkspacePurger is.
 type OverrideRemover struct{ *Service }
 
-// RemoveOverrides implements postgres.LogStreamOverrideRemover. An absent
+// RemoveOverrides implements core.LogStreamOverrideRemover. An absent
 // override is no error.
 func (r *OverrideRemover) RemoveOverrides(ctx context.Context, workspaceID string, resourceIDs ...string) error {
 	if r == nil || r.Service == nil || !r.configured() || workspaceID == "" {

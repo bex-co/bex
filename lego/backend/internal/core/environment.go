@@ -61,6 +61,15 @@ type KeyValueDeleter interface {
 	DeleteKeyValue(ctx context.Context, name string) error
 }
 
+// LogStreamOverrideRemover removes the log stream overrides, tokens included,
+// of a workspace's resources that are gone: a deleted service, Key Value or
+// Postgres and a removed read replica, as Render drops a deleted resource's
+// override (w22/m1041, w22/081). An absent override is no error.
+// logstreams.OverrideRemover is the single implementation.
+type LogStreamOverrideRemover interface {
+	RemoveOverrides(ctx context.Context, workspaceID string, resourceIDs ...string) error
+}
+
 // environments.Service is the single implementation wired by the composition
 // root. Unknown ids and ids in another workspace both return ErrNotFound so
 // foreign environment IDs cannot be enumerated (w31/195).

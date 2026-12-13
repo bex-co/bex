@@ -29,6 +29,20 @@ import { databaseStorageGB } from "@/features/databases/lib/storage";
  */
 export const READ_REPLICA_NAME_MAX_LENGTH = 35;
 
+/** The infix of a read replica's id, `<database id>-ro-<name>`. */
+const READ_REPLICA_ID_INFIX = "-ro-";
+
+/**
+ * The Postgres a read replica's id belongs to, or null for any other id. A
+ * database id holds no `-ro-` of its own, so the first one ends it, as
+ * SplitReadReplicaID reads it (lego/backend/internal/core/datastore_status.go).
+ */
+export function readReplicaPrimaryId(id: string): string | null {
+  const at = id.indexOf(READ_REPLICA_ID_INFIX);
+  if (!id.startsWith("dpg-") || at < 0) return null;
+  return id.length > at + READ_REPLICA_ID_INFIX.length ? id.slice(0, at) : null;
+}
+
 /**
  * Why bex-api would refuse a new replica of this name, or null when it
  * accepts it — the dashboard copy of checkReadReplicaNames. Both are tested

@@ -1,6 +1,14 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, MoreHorizontal, Plus, ShieldAlert } from "lucide-react";
+import {
+  AlertTriangle,
+  Database,
+  KeyRound,
+  MoreHorizontal,
+  Plus,
+  ShieldAlert,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -34,7 +42,14 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { isForbiddenError } from "@/common/lib/graphql-error";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useServices } from "@/features/services/hooks/use-services";
+import { readReplicaPrimaryId } from "@/features/databases/lib/read-replicas";
+import {
+  SERVICE_TYPE_ICON,
+  SERVICE_TYPE_LABEL,
+} from "@/features/services/lib/service-type";
+import type { ServiceTypeKey } from "@/features/services/types";
+import type { LogStreamResourceView } from "@/features/observability/types";
+import type { en } from "@/i18n";
 import {
   DefaultDestinationDialog,
   LOG_STREAMS_DOCS,
@@ -65,16 +80,14 @@ export function LogStreamsPanel() {
   const { defaultStream, overrides, loading, error } = useLogStreams();
   const actions = useLogStreamActions();
   const { canManage, loaded } = useCapabilities();
-  const { services } = useServices({ poll: false });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [filter, setFilter] = useState("");
 
-  const nameOf = (id: string) => services.find((s) => s.id === id)?.name ?? id;
   const rows = overrides.filter((o) => {
     const q = filter.trim().toLowerCase();
     return (
       q === "" ||
-      nameOf(o.resourceId).toLowerCase().includes(q) ||
+      o.resource.name.toLowerCase().includes(q) ||
       o.endpoint.toLowerCase().includes(q)
     );
   });
@@ -226,14 +239,7 @@ export function LogStreamsPanel() {
                       {pageRows.map((o) => (
                         <TableRow key={o.resourceId}>
                           <TableCell className="truncate text-sm">
-                            <Link
-                              to="/services/$serviceId/settings"
-                              params={{ serviceId: o.resourceId }}
-                              hash="service-log-stream"
-                              className="text-primary hover:underline"
-                            >
-                              {nameOf(o.resourceId)}
-                            </Link>
+                            <OverrideResource resource={o.resource} />
                           </TableCell>
                           <TableCell className="text-sm">
                             {o.setting === "drop" ? (
@@ -281,6 +287,103 @@ export function LogStreamsPanel() {
         />
       ) : null}
     </Card>
+  );
+}
+
+/** Render's SERVER subtypes, as the service type keys bex draws and names them with. */
+const SERVER_SUBTYPES: Readonly<Record<string, ServiceTypeKey>> = {
+  web: "web",
+  pserv: "private",
+  worker: "worker",
+  static: "static",
+};
+
+const RESOURCE_LINK_CLASS = "text-primary truncate hover:underline";
+
+/**
+ * An override's resource as the Overrides table shows it: its type's icon and
+ * name, and a link to where its log stream is set (null for a type bex does
+ * not know). A service's links to its Log Stream section, as Render's does; a
+ * Postgres's or Key Value's to its own page, where Render's own link lands
+ * too; a read replica's to its Postgres's Info, which lists it.
+ */
+function resourceDisplay(
+  r: LogStreamResourceView,
+): { icon: LucideIcon; label: keyof typeof en; link: ReactNode } | null {
+  switch (r.type) {
+    case "SERVER":
+    case "CRON_JOB": {
+      // Render reads a SERVER with no subtype as a web service.
+      const key: ServiceTypeKey =
+        r.type === "CRON_JOB"
+          ? "cron"
+          : (SERVER_SUBTYPES[r.subtype ?? "web"] ?? "unknown");
+      return {
+        icon: SERVICE_TYPE_ICON[key],
+        label: SERVICE_TYPE_LABEL[key],
+        link: (
+          <Link
+            to="/services/$serviceId/settings"
+            params={{ serviceId: r.id }}
+            hash="service-log-stream"
+            className={RESOURCE_LINK_CLASS}
+          >
+            {r.name}
+          </Link>
+        ),
+      };
+    }
+    case "POSTGRES": {
+      const primary = readReplicaPrimaryId(r.id);
+      return {
+        icon: Database,
+        label: "common.createTypePostgres",
+        link: (
+          <Link
+            to="/databases/$databaseId"
+            params={{ databaseId: primary ?? r.id }}
+            hash={primary ? "metadata" : undefined}
+            className={RESOURCE_LINK_CLASS}
+          >
+            {r.name}
+          </Link>
+        ),
+      };
+    }
+    case "REDIS":
+      return {
+        icon: KeyRound,
+        label: "keyvalue.resourceType",
+        link: (
+          <Link
+            to="/keyvalue/$keyValueId"
+            params={{ keyValueId: r.id }}
+            className={RESOURCE_LINK_CLASS}
+          >
+            {r.name}
+          </Link>
+        ),
+      };
+    default:
+      return null;
+  }
+}
+
+/** Render's Service cell: the resource's icon and name, linking to it. */
+function OverrideResource({ resource }: { resource: LogStreamResourceView }) {
+  const { t } = useTranslations();
+  const shown = resourceDisplay(resource);
+  if (!shown) return <span>{resource.name}</span>;
+  const Icon = shown.icon;
+  return (
+    <span className="inline-flex max-w-full items-center gap-2">
+      <Icon
+        role="img"
+        aria-label={t(shown.label)}
+        className="text-muted-foreground size-4 shrink-0"
+      />
+      {shown.link}
+    </span>
   );
 }
 

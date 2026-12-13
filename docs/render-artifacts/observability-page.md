@@ -33,7 +33,7 @@ A toggle row "Include preview logs" with its own Edit, Save and Cancel, disabled
 
 Shown only when the workspace has overrides. Row label "Overrides", help "These services have log stream overrides configured." A search field filters by name or endpoint. A table with columns **Service** and **Log Endpoint**, five rows a page (5, 10, 25), the pager shown from ten rows.
 
-- **Service cell:** the resource's icon and name, linking to the service's `settings#service-log-stream`. The workspace's own row (a resource of type owner) is the name only.
+- **Service cell:** the resource's icon and name, linking to the service's `settings#service-log-stream`. The workspace's own row (a resource of type owner) is the name only. The bundle (read 2026-12-13) types each row's resource `SERVER` (subtype `web`, `pserv`, `worker` or `static`, a null subtype read as `web`), `CRON_JOB`, `POSTGRES`, `REDIS` or `OWNER`, and builds a Postgres's and a Key Value's link as its own page with `settings#service-log-stream` appended. bex names each row's resource the same way and links a datastore to its own page and a read replica to its Postgres's Info (w22/081, [ADR129](../ADR129-telemetry-streams.md) D8d).
 - **Log Endpoint cell:** the badge "Excluded" for `setting: drop`, else the endpoint.
 - The page edits no override. Each one is edited on the service's own Settings page, below. bex matches this (w6/280): no "Add override" button, no row menu, no plan line on Hobby, and the section is absent when the workspace has no overrides.
 

@@ -41,6 +41,17 @@ func newSettingsView(owner OwnerView, overrides []ResourceView) settingsView {
 }
 
 var (
+	// logStreamResourceGQLType is Render's `resource {id name type subtype}`
+	// on a logStreamSettings row (w22/081): subtype is null but for a SERVER.
+	logStreamResourceGQLType = graphql.NewObject(graphql.ObjectConfig{
+		Name: "LogStreamResource",
+		Fields: graphql.Fields{
+			"id":      gqlutil.ReqStrField(func(v Resource) any { return v.ID }),
+			"name":    gqlutil.ReqStrField(func(v Resource) any { return v.Name }),
+			"type":    gqlutil.ReqStrField(func(v Resource) any { return v.Type }),
+			"subtype": gqlutil.OptionalStrField(func(v Resource) any { return v.Subtype }),
+		},
+	})
 	logStreamOverrideGQLType = graphql.NewObject(graphql.ObjectConfig{
 		Name: "LogStreamOverride",
 		Fields: graphql.Fields{
@@ -48,6 +59,7 @@ var (
 			"setting":    gqlutil.StrField(func(v ResourceView) any { return v.Setting }),
 			"endpoint":   gqlutil.StrField(func(v ResourceView) any { return v.Endpoint }),
 			"hasToken":   gqlutil.ReqBoolField(func(v ResourceView) any { return v.HasToken }),
+			"resource":   gqlutil.Typed(graphql.NewNonNull(logStreamResourceGQLType), func(v ResourceView) any { return v.Resource }),
 		},
 	})
 	logStreamSettingsGQLType = graphql.NewObject(graphql.ObjectConfig{

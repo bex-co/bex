@@ -2189,8 +2189,16 @@ type LogStreamEligibility {
 type LogStreamOverride {
   endpoint: String
   hasToken: Boolean!
+  resource: LogStreamResource!
   resourceId: String
   setting: String
+}
+
+type LogStreamResource {
+  id: String!
+  name: String!
+  subtype: String
+  type: String!
 }
 
 type LogStreamSettings {

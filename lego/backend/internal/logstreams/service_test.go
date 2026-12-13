@@ -115,9 +115,10 @@ const (
 )
 
 func database(ws, name string, replicas ...string) *appv1alpha1.Database {
-	d := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{
-		Name: name, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws, core.LabelServiceName: "main-db"},
-	}}
+	d := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws, core.LabelServiceName: "main-db"}},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "main-db"},
+	}
 	for _, r := range replicas {
 		d.Spec.ReadReplicas = append(d.Spec.ReadReplicas, appv1alpha1.DatabaseReadReplica{Name: r})
 	}

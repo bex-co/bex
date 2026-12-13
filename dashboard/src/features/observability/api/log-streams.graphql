@@ -2,7 +2,8 @@
 # Render's logStreamSettings, updateLogStream, deleteLogStreamSetting and
 # ownerLogStreamEligability, with bex's flat arguments. No type carries the
 # token: the dashboard learns only that one is stored (hasToken), and sends a
-# new one as a mutation argument.
+# new one as a mutation argument. Each override names its resource as Render's
+# row does, `resource {id name type subtype}` (w22/081).
 
 query LogStreamSettings($ownerId: String) {
   logStreamSettings(ownerId: $ownerId) {
@@ -15,6 +16,12 @@ query LogStreamSettings($ownerId: String) {
       setting
       endpoint
       hasToken
+      resource {
+        id
+        name
+        type
+        subtype
+      }
     }
   }
 }
@@ -55,6 +62,12 @@ mutation UpdateLogStream(
       setting
       endpoint
       hasToken
+      resource {
+        id
+        name
+        type
+        subtype
+      }
     }
   }
 }

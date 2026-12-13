@@ -30,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"slices"
@@ -79,6 +80,9 @@ type Service struct {
 	// PodLogs backs the direct-pod fallback when KeyValueLogs is nil (no durable
 	// store). nil with no KeyValueLogs source => ErrLogsUnavailable.
 	PodLogs core.PodLogSource
+	// LogStreamOverrides removes a deleted Key Value's log stream override
+	// (w22/081). nil removes none.
+	LogStreamOverrides core.LogStreamOverrideRemover
 }
 
 // KeyValueView is the Render-shaped "key-value" object. maxmemoryPolicy /
@@ -931,7 +935,18 @@ func (s *Service) DeleteKeyValue(ctx context.Context, name string) error {
 			return core.HideCause(fmt.Errorf("%w: could not retain %s's usage before deleting it; retry", core.ErrUnavailable, kv.Name), err)
 		}
 	}
-	return s.Client.Delete(ctx, kv)
+	if err := s.Client.Delete(ctx, kv); err != nil {
+		return err
+	}
+	// Its log stream override goes with it, as on Render. A failure is
+	// logged, not returned: the delete has happened, and the override list
+	// names no resource that is gone.
+	if s.LogStreamOverrides != nil {
+		if err := s.LogStreamOverrides.RemoveOverrides(ctx, kv.Labels[core.LabelTenant], kv.Name); err != nil {
+			log.Printf("keyvalue %s: remove log stream override: %v", kv.Name, err)
+		}
+	}
+	return nil
 }
 
 // EnableInternalAuth requires the password on internal (private-network)
