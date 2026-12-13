@@ -1183,6 +1183,13 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
 	}
 	noteReservedRoles(&db, owner)
+	// The owner's password, Render's 32 characters, before CloudNativePG
+	// would generate its own for the Cluster created below.
+	if cluster.GetResourceVersion() == "" {
+		if err := r.ensureApplicationSecret(ctx, &db, dbname, owner); err != nil {
+			return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
+		}
+	}
 	publicNames := databaseServerAltDNSNames(&db, r.DBDomain)
 	publicTLS := r.preparePublicTLS(ctx, &db, cluster, publicNames)
 	serverTLSSecret, serverCASecret := "", ""
@@ -1507,10 +1514,11 @@ func unobservedOperandPostgresql(cluster *unstructured.Unstructured) (map[string
 }
 
 // stampConnectionStatus records how consumers reach this Database and what its
-// backups resolved to. CNPG generates Secret "<cluster>-app" (username/password/
-// dbname/host/port/uri) and Service "<cluster>-rw". host is the private host
-// (databaseInternalHost), which the internal Database URL bex-api answers
-// names.
+// backups resolved to. Secret "<cluster>-app" (username/password/dbname/host/
+// port/uri) is the operator's (ensureApplicationSecret), or CNPG's on a
+// database created before w22/078, and CNPG makes Service "<cluster>-rw".
+// host is the private host (databaseInternalHost), which the internal
+// Database URL bex-api answers names.
 //
 // connectionSecret is the Secret now current for the default credential; empty
 // keeps the previous value, so a rotation never briefly hands consumers the

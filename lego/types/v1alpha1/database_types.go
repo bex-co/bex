@@ -536,8 +536,10 @@ type DatabaseUser struct {
 	CreatedAt *metav1.Time `json:"createdAt,omitempty"`
 }
 
-// ApplicationSecretName is CNPG's generated "<id>-app" Secret: the create-time
-// owner's credentials (username/password/dbname/host/port/uri).
+// ApplicationSecretName is the "<id>-app" Secret: the create-time owner's
+// credentials (username/password/dbname/host/port/uri), in CNPG's key set.
+// The operator writes it for a database created since w22/078, with Render's
+// 32-character password; CNPG generated it for one created before.
 func ApplicationSecretName(resourceID string) string { return resourceID + "-app" }
 
 // PoolerSecretName is the operator-owned Secret whose "uri" targets the

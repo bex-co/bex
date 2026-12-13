@@ -327,8 +327,9 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 
 	// A distinct Secret per issuance keeps concurrent creators and abandoned
 	// attempts from overwriting the credential referenced by the successful CR
-	// patch. The digest exposes no useful password material: pw has 192 random
-	// bits and only a 128-bit prefix is used as a Kubernetes-safe generation id.
+	// patch. The digest exposes no useful password material: pw has about 190
+	// random bits and only a 128-bit prefix is used as a Kubernetes-safe
+	// generation id.
 	secretName := postgresUserSecretName(name, pw)
 	createdAt := metav1.NewTime(s.Now())
 	sec := &corev1.Secret{

@@ -42,7 +42,7 @@ import (
 // store's id only once status says Valkey knows it, and no string carries the
 // password while every string the store has could do without it.
 func TestKeyValueConnectionStringsTakeRendersShapes(t *testing.T) {
-	const password = "pa-ss_word-0123456789abcdefghijk" // base64url, like credpw's
+	const password = "pa-ss_word-0123456789abcdefghijk" // base64url, as credpw minted before w22/078; a store keeps its password
 	const externalCLI = " REDISCLI_AUTH=" + password + " valkey-cli --user red-kv -h oregon-keyvalue.kv.bex.co -p 6379 --tls"
 	for _, tc := range []struct {
 		name                                  string

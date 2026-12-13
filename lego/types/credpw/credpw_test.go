@@ -17,31 +17,37 @@ limitations under the License.
 package credpw
 
 import (
-	"encoding/base64"
 	"regexp"
+	"strings"
 	"testing"
 )
 
-// urlSafe is the shape both callers rely on: 32 RawURLEncoding characters,
-// none of which need escaping inside a connection URI.
-var urlSafe = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
+// renderShape is Render's password: 32 letters and digits (w22/078), which
+// none of the callers' URIs, pgpass lines or JDBC query strings escape.
+var renderShape = regexp.MustCompile(`^[A-Za-z0-9]{32}$`)
 
-func TestGenerateIsURLSafeAndFresh(t *testing.T) {
+func TestGenerateIsRendersShapeAndFresh(t *testing.T) {
 	seen := make(map[string]struct{}, 64)
+	var drawn strings.Builder
 	for i := 0; i < 64; i++ {
 		pw, err := Generate()
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
-		if !urlSafe.MatchString(pw) {
-			t.Fatalf("Generate() = %q, want 32 URL-safe characters", pw)
-		}
-		if raw, err := base64.RawURLEncoding.DecodeString(pw); err != nil || len(raw) != passwordBytes {
-			t.Fatalf("Generate() = %q does not decode to %d bytes: %v", pw, passwordBytes, err)
+		if !renderShape.MatchString(pw) {
+			t.Fatalf("Generate() = %q, want 32 letters and digits", pw)
 		}
 		if _, dup := seen[pw]; dup {
 			t.Fatalf("Generate() repeated %q across 64 draws", pw)
 		}
 		seen[pw] = struct{}{}
+		drawn.WriteString(pw)
+	}
+	// 2048 draws reach every one of the 62 symbols but with negligible
+	// odds (about 62·e^-33), so a symbol never drawn is a narrowed alphabet.
+	for _, symbol := range alphabet {
+		if !strings.ContainsRune(drawn.String(), symbol) {
+			t.Errorf("%q never drawn in 2048 characters: the alphabet is narrowed", symbol)
+		}
 	}
 }

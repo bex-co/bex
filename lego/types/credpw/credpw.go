@@ -16,32 +16,46 @@ limitations under the License.
 
 // Package credpw generates the random passwords bex writes into Kubernetes
 // Secrets for platform-managed credentials: a managed KeyValue instance's
-// password (the operator, internal/controller/keyvalue_controller.go) and an
-// added Postgres role's password (bex-api, internal/postgres/access.go).
+// password (the operator, internal/controller/keyvalue_controller.go), a new
+// Postgres's owner password (the operator,
+// internal/controller/database_application_secret.go) and an added Postgres
+// role's password (bex-api, internal/postgres/access.go).
 //
 // It is a leaf utility shared by both sides of the App CR boundary on
-// purpose. The two callers used to carry byte-identical copies, and nothing
-// tied them together: changing one (the byte length, the encoding) would
-// silently diverge the other. One mint path keeps the scheme they promise in
-// their comments true.
+// purpose. The callers used to carry byte-identical copies, and nothing tied
+// them together: changing one (the length, the alphabet) would silently
+// diverge the others. One mint path keeps the scheme they promise in their
+// comments true.
 package credpw
 
 import (
 	"crypto/rand"
-	"encoding/base64"
+	"math/big"
 )
 
-// passwordBytes is the entropy behind one password: 24 bytes = 192 bits.
-// RawURLEncoding then yields 32 URL-safe characters with no `+`, `/`, or `=`,
-// so a password embeds cleanly in a `redis://default:<password>@host`
-// connection URI (and a Postgres URI) without escaping.
-const passwordBytes = 24
+// Length is a password's length: Render's, whose Postgres and Key Value
+// passwords are 32 alphanumeric characters (its Terraform provider's
+// recordings, and the 32-character checks of its Postgres resource test;
+// w22/078).
+const Length = 32
 
-// Generate returns a fresh URL-safe random password.
+// alphabet is Render's: letters and digits, so a password embeds in a
+// `postgresql://user:<password>@host` or `redis://default:<password>@host`
+// URI, a pgpass line or a JDBC query string without escaping. 32 draws from
+// 62 symbols carry about 190 bits.
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// Generate returns a fresh password of Length alphanumeric characters, each
+// drawn uniformly from crypto/rand.
 func Generate() (string, error) {
-	b := make([]byte, passwordBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
+	out := make([]byte, Length)
+	limit := big.NewInt(int64(len(alphabet)))
+	for i := range out {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
+		}
+		out[i] = alphabet[n.Int64()]
 	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	return string(out), nil
 }

@@ -103,13 +103,14 @@ func applicationSecretHost(db *appv1alpha1.Database, internalHost string) string
 	return db.Name + "-" + cnpgReadWrite
 }
 
-// reconcileApplicationSecretHost writes the private host into CNPG's
+// reconcileApplicationSecretHost writes the private host into the
 // "<id>-app" Secret, which a fromDatabase `host` reference reads, so a
-// service gets Render's `dpg-<id>-a` on its next deploy. CNPG writes that
-// Secret's data once and afterwards patches only its labels and annotations
-// (createOrPatchClusterCredentialSecret), so the value stays. A default
-// credential's own Secret copies it (defaultConnectionData). A Secret CNPG
-// has not generated yet is left for a later pass.
+// service gets Render's `dpg-<id>-a` on its next deploy. CNPG writes the
+// data of a Secret it generated once and afterwards patches only its labels
+// and annotations (createOrPatchClusterCredentialSecret), and never writes
+// one the operator made (ensureApplicationSecret), so the value stays. A
+// default credential's own Secret copies it (defaultConnectionData). A
+// Secret that does not exist yet is left for a later pass.
 func (r *DatabaseReconciler) reconcileApplicationSecretHost(ctx context.Context, db *appv1alpha1.Database, internalHost string) error {
 	sec, ok, err := r.optionalSecret(ctx, db.Namespace, appv1alpha1.ApplicationSecretName(db.Name))
 	if !ok || err != nil {
