@@ -595,7 +595,13 @@ func (s *Service) ListKeyValues(ctx context.Context, ownerID string) ([]KeyValue
 		}
 		out = append(out, s.view(&items[i]))
 	}
-	return out, nil
+	// Id order is this list's contract on every surface: REST pages in it
+	// (StablePage), so the unpaged GraphQL and MCP lists must answer in it
+	// too. The cluster-wide label list orders by namespace then name, which
+	// disagrees with id order whenever a workspace's stores span the shared
+	// namespace and its own (mid-cutover) — sorting here, in the one verb
+	// every surface shares, keeps all of them in agreement (w2/121).
+	return core.SortedByCursor(out, func(kv KeyValueView) string { return kv.ID }), nil
 }
 
 // ensureKeyValueNameAvailable enforces Render's workspace-scoped display-name

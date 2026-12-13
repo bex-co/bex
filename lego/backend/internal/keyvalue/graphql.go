@@ -151,7 +151,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return keep(gqlutil.DatastoreRow{ID: kv.ID, Name: kv.Name, EnvironmentID: kv.EnvironmentID, Region: kv.Region,
 						Suspended: kv.Suspended, CreatedAt: kv.CreatedAt, UpdatedAt: kv.UpdatedAt})
 				})
-				return gqlutil.Page(p, out, func(kv KeyValueView) string { return kv.ID })
+				// PageByID: REST answers id order, so an unpaged list sorts
+				// by id too (w2/121) — the cluster-wide store list orders by
+				// namespace then name and disagrees mid-cutover.
+				return gqlutil.PageByID(p, out, func(kv KeyValueView) string { return kv.ID })
 			},
 		},
 		"keyValue": gqlutil.IDVerb(keyValueGQLType, s.GetKeyValue),
