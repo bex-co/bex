@@ -47,5 +47,5 @@ On `https://api.bex.co`, as the QA user's Kratos session (it reaches four worksp
 - **One-workspace key:** `list_services` with no `workspaceId` lists the same 3 `bex-canary` services as naming it and as REST `/v1/services` with the key. `list_postgres_instances` with none is served (`No Postgres instances found`), `list_workspaces` lists 1, and `list_agent_sessions` on `/mcp/cloud-agents` is served with and without `workspaceId`.
 - **Not seen from outside:** that the sole workspace is never stored. A key's calls cannot show it on production; `TestMCPServesASoleWorkspaceCaller` and the api package's sole-workspace tests pin it ([t007](done/t007.md)).
 - **Definition of done item 3:** ADR006, the ADR018 identity row, the MCP pin notes and the skills pack carry the rule since t001 and t003, and `test (backend)` and `test (bex CLI)` passed on `main` at `b68890cc17`.
-- **Upstream since `11c519d`:** #292 (`394b927`) infers the workspace from a named resource for read-only tools behind `resource-workspace`; that is [w37/023](../../023.md).
+- **Upstream since `11c519d`:** #292 (`394b927`) infers the workspace from a named resource for read-only tools behind `resource-workspace`; that is [w37/023](../../done/023.md).
 - The key is revoked and the session logged out. Nothing else was created.
