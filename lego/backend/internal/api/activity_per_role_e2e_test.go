@@ -29,7 +29,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
@@ -153,24 +152,36 @@ func TestActivityPerRoleE2E(t *testing.T) {
 	// tied to the first deploy (rev-1), and one one-off job row so the activity
 	// matrix proves Billing reads none of them through service reads,
 	// serviceInstances, or jobs.{List,Get} (w33/m1049).
-	var cronApp appv1alpha1.App
-	if err := kube.Get(ctx, client.ObjectKey{Namespace: "default", Name: core.CRName(ws.ID, "cron-"+run)}, &cronApp); err != nil {
-		t.Fatalf("get cron App: %v", err)
+	var appList appv1alpha1.AppList
+	if err := kube.List(ctx, &appList); err != nil {
+		t.Fatalf("list Apps: %v", err)
+	}
+	var cronApp, webApp *appv1alpha1.App
+	for i := range appList.Items {
+		switch appList.Items[i].Labels[core.LabelAppID] {
+		case cron.Service.ID:
+			cronApp = &appList.Items[i]
+		case web:
+			webApp = &appList.Items[i]
+		}
+	}
+	if cronApp == nil || webApp == nil {
+		t.Fatalf("seeded Apps not found in fake kube: cron=%v web=%v", cronApp != nil, webApp != nil)
 	}
 	cronRunName := "cron-" + run + "-run-1"
 	cronApp.Status.LastSuccessfulRunAt = "2026-12-12T08:00:00Z"
 	cronApp.Status.Runs = []appv1alpha1.CronRun{{
 		Name: cronRunName, StartedAt: "2026-12-12T07:59:00Z", FinishedAt: "2026-12-12T08:00:00Z", Status: appv1alpha1.CronRunSucceeded,
 	}}
-	if err := kube.Update(ctx, &cronApp); err != nil {
+	if err := kube.Update(ctx, cronApp); err != nil {
 		t.Fatalf("update cron status: %v", err)
 	}
 	webPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "web-" + run + "-pod-1",
-			Namespace: "default",
+			Namespace: webApp.Namespace,
 			Labels: map[string]string{
-				core.PodLabelApp:      core.CRName(ws.ID, name),
+				core.PodLabelApp:      webApp.Name,
 				core.PodLabelRevision: "rev-1",
 			},
 		},
