@@ -77,6 +77,22 @@ func (s *Service) managementCredential(ctx context.Context, id, verb string) (co
 	return ctx, row, mapStoreErr(err)
 }
 
+// authorizeValidateRegistryCredentialUpdate is
+// ValidateRegistryCredentialUpdate's head for the GraphQL adapter, which
+// resolves the replacement's registry/host before calling the verb: it
+// scopes the credential and authorizes can_manage under the verb's own
+// name so an unauthorized caller reads the authz refusal, never a 400
+// naming the argument. The deferred audit keeps an allowed head silent —
+// the verb's managementCredential records the one row.
+func (s *Service) authorizeValidateRegistryCredentialUpdate(ctx context.Context, id string) error {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	ctx, err := s.scopeCredential(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.AuthorizeAs(ctx, "registrycreds.ValidateRegistryCredentialUpdate", core.RelCanManage)
+}
+
 // ServicesForRegistryCredential lists the bindings an admin must move before
 // deleting a workspace credential.
 func (s *Service) ServicesForRegistryCredential(ctx context.Context, id string) ([]boundService, error) {

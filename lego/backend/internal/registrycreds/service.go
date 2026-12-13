@@ -182,6 +182,33 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]CredentialView, e
 	return out, nil
 }
 
+// authorizeList is List's head for the REST adapter, which judges the
+// type/time filters before calling the verb: it authorizes can_view on
+// every named workspace (failing on the first refusal, as ListForCaller
+// does), or — when no owners are named — mirrors ListForCaller's
+// ListOwnerIDs fan-out (which skips unreadable member workspaces rather
+// than failing the list, only authorizing the single default workspace
+// when the caller has no member list). Reads record no allowed row, and
+// a denial is written at once under the verb's own name.
+func (s *Service) authorizeList(ctx context.Context, owners []string) error {
+	if len(owners) == 0 {
+		members, err := s.Base.ListOwnerIDs(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if len(members) == 0 {
+			return s.AuthorizeAs(core.WithWorkspace(ctx, ""), "registrycreds.List", core.RelCanView)
+		}
+		return nil
+	}
+	for _, owner := range owners {
+		if err := s.AuthorizeAs(core.WithWorkspace(ctx, owner), "registrycreds.List", core.RelCanView); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // scopeCredential resolves the workspace a by-id credential verb acts in: the
 // one the adapter named from `ownerId`, else the credential's own (w4/m172), so
 // a credential in a non-default workspace is reachable by id alone. A caller
@@ -233,6 +260,17 @@ type CreateRequest struct {
 	Username  string
 	Secret    string
 	ExpiresAt *time.Time
+}
+
+// authorizeCreate is Create's head for the adapters, which resolve the
+// registry/host and parse expiresAt before calling the verb: it
+// authorizes the target workspace's can_manage so an unauthorized caller
+// reads the authz refusal, never a 400 naming the argument. Deferred
+// audit, like authorizeList.
+func (s *Service) authorizeCreate(ctx context.Context, ownerID string) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.Create")
+	ctx = core.WithWorkspace(ctx, ownerID)
+	return s.Authorize(ctx, core.RelCanManage)
 }
 
 // Create stores a new credential: the metadata row in Postgres, the secret in
@@ -320,6 +358,20 @@ type UpdateRequest struct {
 	Secret       *string
 	ExpiresAtSet bool
 	ExpiresAt    *time.Time
+}
+
+// authorizeUpdate is Update's head for the adapters, which judge the
+// registry/expiry arguments before calling the verb: it scopes the
+// credential and authorizes its workspace's can_manage in the verb's own
+// order so an unauthorized caller reads the authz refusal, never a 400
+// naming the argument. Deferred audit, like authorizeList.
+func (s *Service) authorizeUpdate(ctx context.Context, id string) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.Update")
+	ctx, err := s.scopeCredential(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.Authorize(ctx, core.RelCanManage)
 }
 
 // Update changes a credential's name/username/expiry and/or rotates its
