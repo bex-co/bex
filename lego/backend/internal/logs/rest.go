@@ -139,43 +139,11 @@ func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
+	all, err := s.queryLogLabelValues(ctx, resolved, label, q)
+	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	if resolved.Scoped {
-		if err := checkLabel(label, DiscoverableLabels); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		if err := q.validate(); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-	}
-	all := []string{}
-	for _, res := range resolved.IDs {
-		if q.skipDatastoreForLabelValues(res, label) {
-			if !resolved.Scoped {
-				if _, err := s.authorizeLogOwner(ctx, res); err != nil {
-					core.WriteErr(w, err)
-					return
-				}
-			}
-			continue
-		}
-		values, err := s.LogLabelValues(ctx, label, q.forResource(res))
-		if err != nil {
-			if resolved.Scoped && (errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrNotFound)) {
-				continue
-			}
-			core.WriteErr(w, err)
-			return
-		}
-		all = append(all, values...)
-	}
-	slices.Sort(all)
-	all = slices.Compact(all)
 	// Render's limitParam on a bare array: at most `limit` values (20 when
 	// absent or below one, as /v1/logs reads it), the first in sorted order;
 	// Render does not document its order. GraphQL and MCP, which call
@@ -301,6 +269,13 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
+	}
+	if !resolved.Scoped {
+		resolved.IDs, q, err = s.resolveSandboxSelection(ctx, resolved.IDs, q)
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 	}
 
 	queries := make([]LogQuery, 0, len(resolved.IDs))

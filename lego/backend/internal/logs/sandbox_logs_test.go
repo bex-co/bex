@@ -75,25 +75,46 @@ type scriptedSandboxes struct {
 	workspace      string
 	visible        []string
 	timed          []scriptedSandbox
+	groups         map[string][]string // optional multi-group visible map; nil falls back to sbxGroup + visible/timed
+	groupRefuse    map[string]error    // optional per-group refusal (e.g. revoking one group mid-tail)
 	workspaceCalls int
 	scopeCalls     int
+	scopesCalls    int
 	fresh          int
+	freshByGroup   map[string]int
 	lastSince      time.Time
 	lastUntil      time.Time
 	refuse         error // set to refuse every read from now on
+}
+
+func (s *scriptedSandboxes) groupVisibleLocked(group string) ([]string, bool, error) {
+	if s.refuse != nil {
+		return nil, false, s.refuse
+	}
+	if err := s.groupRefuse[group]; err != nil {
+		return nil, false, err
+	}
+	if s.groups != nil {
+		vis, ok := s.groups[group]
+		if !ok {
+			return nil, false, core.SandboxGroupNotFound(group)
+		}
+		return vis, true, nil
+	}
+	if group != sbxGroup {
+		return nil, false, core.SandboxGroupNotFound(group)
+	}
+	return s.visible, false, nil
 }
 
 func (s *scriptedSandboxes) SandboxLogWorkspace(_ context.Context, group string) (SandboxLogScope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.workspaceCalls++
-	if s.refuse != nil {
-		return SandboxLogScope{}, s.refuse
+	if _, _, err := s.groupVisibleLocked(group); err != nil {
+		return SandboxLogScope{}, err
 	}
-	if group != sbxGroup {
-		return SandboxLogScope{}, core.SandboxGroupNotFound(group)
-	}
-	return SandboxLogScope{Workspace: s.workspace, Namespace: s.workspace + sbxSandboxs}, nil
+	return SandboxLogScope{Group: group, Workspace: s.workspace, Namespace: s.workspace + sbxSandboxs}, nil
 }
 
 func (s *scriptedSandboxes) SandboxLogScope(_ context.Context, q SandboxLogQuery) (SandboxLogScope, error) {
@@ -104,15 +125,17 @@ func (s *scriptedSandboxes) SandboxLogScope(_ context.Context, q SandboxLogQuery
 	s.lastUntil = q.Until
 	if q.Fresh {
 		s.fresh++
+		if s.freshByGroup == nil {
+			s.freshByGroup = map[string]int{}
+		}
+		s.freshByGroup[q.Group]++
 	}
-	if s.refuse != nil {
-		return SandboxLogScope{}, s.refuse
+	vis, multi, err := s.groupVisibleLocked(q.Group)
+	if err != nil {
+		return SandboxLogScope{}, err
 	}
-	if q.Group != sbxGroup {
-		return SandboxLogScope{}, core.SandboxGroupNotFound(q.Group)
-	}
-	scope := SandboxLogScope{Workspace: s.workspace, Namespace: s.workspace + sbxSandboxs, Sandboxes: []string{}}
-	if len(s.timed) > 0 {
+	scope := SandboxLogScope{Group: q.Group, Workspace: s.workspace, Namespace: s.workspace + sbxSandboxs, Sandboxes: []string{}}
+	if !multi && len(s.timed) > 0 {
 		if len(q.Sandboxes) == 0 {
 			if !q.Since.IsZero() && !q.Until.IsZero() && q.Until.Before(q.Since) {
 				return scope, nil
@@ -140,14 +163,14 @@ func (s *scriptedSandboxes) SandboxLogScope(_ context.Context, q SandboxLogQuery
 		return scope, nil
 	}
 	if len(q.Sandboxes) == 0 {
-		scope.Sandboxes = slices.Clone(s.visible)
+		scope.Sandboxes = slices.Clone(vis)
 		return scope, nil
 	}
 	for _, id := range q.Sandboxes {
 		if slices.Contains(scope.Sandboxes, id) {
 			continue
 		}
-		if !slices.Contains(s.visible, id) {
+		if !slices.Contains(vis, id) {
 			return SandboxLogScope{}, core.NewNotFoundError("SANDBOX_NOT_FOUND", "sandbox not found", map[string]any{"id": id})
 		}
 		scope.Sandboxes = append(scope.Sandboxes, id)
@@ -155,16 +178,81 @@ func (s *scriptedSandboxes) SandboxLogScope(_ context.Context, q SandboxLogQuery
 	return scope, nil
 }
 
+func (s *scriptedSandboxes) SandboxLogScopes(_ context.Context, q SandboxLogScopesQuery) ([]SandboxLogScope, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scopesCalls++
+	if q.Fresh {
+		s.fresh++
+	}
+	groups := make([]string, 0, len(q.Groups))
+	for _, g := range q.Groups {
+		if !slices.Contains(groups, g) {
+			groups = append(groups, g)
+		}
+	}
+	scopes := make([]SandboxLogScope, len(groups))
+	groupBoxes := make([][]string, len(groups))
+	for i, g := range groups {
+		vis, multi, err := s.groupVisibleLocked(g)
+		if err != nil {
+			return nil, err
+		}
+		scopes[i] = SandboxLogScope{
+			Group:     g,
+			Workspace: s.workspace,
+			Namespace: s.workspace + sbxSandboxs,
+			Sandboxes: []string{},
+		}
+		if !multi && len(s.timed) > 0 {
+			ids := make([]string, len(s.timed))
+			for j, box := range s.timed {
+				ids[j] = box.id
+			}
+			groupBoxes[i] = ids
+		} else {
+			groupBoxes[i] = vis
+		}
+	}
+	ownerIdx := make(map[string]int)
+	for i, boxes := range groupBoxes {
+		for _, id := range boxes {
+			if _, exists := ownerIdx[id]; !exists {
+				ownerIdx[id] = i
+			}
+		}
+	}
+	seen := make(map[string]struct{}, len(q.Sandboxes))
+	for _, id := range q.Sandboxes {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		idx, ok := ownerIdx[id]
+		if !ok {
+			return nil, core.NewNotFoundError("SANDBOX_NOT_FOUND", "sandbox not found", map[string]any{"id": id})
+		}
+		scopes[idx].Sandboxes = append(scopes[idx].Sandboxes, id)
+	}
+	return scopes, nil
+}
+
 func (s *scriptedSandboxes) callCount() (calls, fresh int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.workspaceCalls + s.scopeCalls, s.fresh
+	return s.workspaceCalls + s.scopeCalls + s.scopesCalls, s.fresh
 }
 
 func (s *scriptedSandboxes) splitCallCounts() (workspaceCalls, scopeCalls, fresh int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.workspaceCalls, s.scopeCalls, s.fresh
+	return s.workspaceCalls, s.scopeCalls + s.scopesCalls, s.fresh
+}
+
+func (s *scriptedSandboxes) scopesCallCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scopesCalls
 }
 
 func (s *scriptedSandboxes) resetCounts() {
@@ -172,7 +260,9 @@ func (s *scriptedSandboxes) resetCounts() {
 	defer s.mu.Unlock()
 	s.workspaceCalls = 0
 	s.scopeCalls = 0
+	s.scopesCalls = 0
 	s.fresh = 0
+	s.freshByGroup = nil
 	s.lastSince = time.Time{}
 	s.lastUntil = time.Time{}
 }
@@ -187,6 +277,21 @@ func (s *scriptedSandboxes) setRefuse(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refuse = err
+}
+
+func (s *scriptedSandboxes) setGroupRefuse(group string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.groupRefuse == nil {
+		s.groupRefuse = map[string]error{}
+	}
+	s.groupRefuse[group] = err
+}
+
+func (s *scriptedSandboxes) freshCount(group string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.freshByGroup[group]
 }
 
 // lokiPushLine is one line pushed to the test Loki.
@@ -1445,5 +1550,892 @@ func TestSandboxGroupRetentionFloorAppliesBeforeCountingMembers(t *testing.T) {
 		if got.Message != "in-retention-line" {
 			t.Errorf("unfiltered live tail (%s) = %+v, want in-retention-line", transport, got)
 		}
+	}
+}
+
+const (
+	sbxGroup2    = "sbg-d4b2c0j5lhkc73a1b2c2"
+	sbxGroup3    = "sbg-d4b2c0j5lhkc73a1b2c3"
+	sbxOneSel    = "sbx-d4b2c0j5lhkc73a1b2d1"
+	sbxOneUnsel  = "sbx-d4b2c0j5lhkc73a1b2d2"
+	sbxTwoSel    = "sbx-d4b2c0j5lhkc73a1b2d3"
+	sbxTwoUnsel  = "sbx-d4b2c0j5lhkc73a1b2d4"
+	sbxThreeOnly = "sbx-d4b2c0j5lhkc73a1b2d5"
+)
+
+// sandboxMemoryStore is a deterministic, race-safe in-memory store for sandbox
+// lines that honors namespace, q.sandboxes, time window, level, direction, and
+// limit identically to Loki's query_range / label-values semantics, while
+// recording every queried sandbox slice.
+type sandboxMemoryStore struct {
+	mu      sync.Mutex
+	entries []LogEntry // stored with namespace in Labels["_ns"]
+	reads   [][]string // q.sandboxes per History call
+	valReqs [][]string // q.sandboxes per LabelValues call
+}
+
+func (m *sandboxMemoryStore) add(ns, sandbox, level string, at time.Time, msg string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.entries = append(m.entries, LogEntry{
+		Timestamp: at.UTC().Format(time.RFC3339Nano),
+		Message:   msg,
+		Labels: map[string]string{
+			"_ns":        ns,
+			LabelSandbox: sandbox,
+			LabelLevel:   level,
+			LabelType:    LogTypeSandbox,
+		},
+	})
+}
+
+func (m *sandboxMemoryStore) resetCounts() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads = nil
+	m.valReqs = nil
+}
+
+func (m *sandboxMemoryStore) recordedReads() (reads, valReqs [][]string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.reads), slices.Clone(m.valReqs)
+}
+
+func (m *sandboxMemoryStore) matchLocked(ns string, q LogQuery) []LogEntry {
+	from := q.readFrom()
+	var out []LogEntry
+	for _, e := range m.entries {
+		if e.Labels["_ns"] != ns {
+			continue
+		}
+		if !slices.Contains(q.sandboxes, e.Labels[LabelSandbox]) {
+			continue
+		}
+		t, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if !from.IsZero() && t.Before(from) {
+			continue
+		}
+		if !q.End.IsZero() && t.After(q.End) {
+			continue
+		}
+		if len(q.Level) > 0 && !slices.Contains(q.Level, e.Labels[LabelLevel]) {
+			continue
+		}
+		if !q.matchesText(e.Message) {
+			continue
+		}
+		labels := make(map[string]string, len(e.Labels)-1)
+		for k, v := range e.Labels {
+			if k != "_ns" {
+				labels[k] = v
+			}
+		}
+		out = append(out, LogEntry{Timestamp: e.Timestamp, Message: e.Message, Labels: labels})
+	}
+	slices.SortStableFunc(out, func(a, b LogEntry) int {
+		switch {
+		case core.TimestampLess(a.Timestamp, b.Timestamp):
+			return -1
+		case core.TimestampLess(b.Timestamp, a.Timestamp):
+			return 1
+		default:
+			return 0
+		}
+	})
+	return out
+}
+
+func (m *sandboxMemoryStore) history(_ context.Context, ns string, q LogQuery) ([]LogEntry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads = append(m.reads, slices.Clone(q.sandboxes))
+	matched := m.matchLocked(ns, q)
+	lim := int(q.Limit)
+	if lim <= 0 || len(matched) <= lim {
+		return matched, nil
+	}
+	if q.Direction == DirectionForward {
+		return matched[:lim], nil
+	}
+	return matched[len(matched)-lim:], nil
+}
+
+func (m *sandboxMemoryStore) labelValues(_ context.Context, ns, label string, q LogQuery) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.valReqs = append(m.valReqs, slices.Clone(q.sandboxes))
+	matched := m.matchLocked(ns, q)
+	var vals []string
+	for _, e := range matched {
+		if v := e.Labels[label]; v != "" {
+			vals = append(vals, v)
+		}
+	}
+	return vals, nil
+}
+
+func renderLogLabel(l renderLog, name string) string {
+	for _, lbl := range l.Labels {
+		if lbl.Name == name {
+			return lbl.Value
+		}
+	}
+	return ""
+}
+
+// subscribeLines opens /v1/logs/subscribe over NDJSON, SSE, or WebSocket and
+// reads wantCount renderLog frames before closing cleanly.
+func subscribeLines(t *testing.T, baseURL, transport, path string, wantCount int) []renderLog {
+	t.Helper()
+	switch transport {
+	case "ndjson", "sse":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if transport == "sse" {
+			req.Header.Set("Accept", "text/event-stream")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s GET %s: %v", transport, path, err)
+		}
+		defer resp.Body.Close()
+		wantCT := "application/x-ndjson"
+		if transport == "sse" {
+			wantCT = "text/event-stream"
+		}
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), wantCT) {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("%s GET %s = %d (%s) %s, want 200 %s", transport, path, resp.StatusCode, resp.Header.Get("Content-Type"), body, wantCT)
+		}
+		var out []renderLog
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if transport == "sse" {
+				data, ok := strings.CutPrefix(line, "data: ")
+				if !ok {
+					continue
+				}
+				line = data
+			} else if strings.TrimSpace(line) == "" {
+				continue
+			}
+			var got renderLog
+			if err := json.Unmarshal([]byte(line), &got); err != nil {
+				t.Fatalf("%s decode %q: %v", transport, line, err)
+			}
+			out = append(out, got)
+			if len(out) >= wantCount {
+				cancel()
+				return out
+			}
+		}
+		t.Fatalf("%s GET %s closed after %d/%d frames (err=%v)", transport, path, len(out), wantCount, sc.Err())
+		return nil
+	case "ws":
+		wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + path
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			status := 0
+			var body []byte
+			if resp != nil {
+				status = resp.StatusCode
+				body, _ = io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+			}
+			t.Fatalf("ws GET %s: dial failed (%d %s): %v", path, status, body, err)
+		}
+		defer conn.Close()
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			t.Fatalf("ws GET %s = HTTP %d, want 101", path, resp.StatusCode)
+		}
+		var out []renderLog
+		for len(out) < wantCount {
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			_, payload, err := conn.ReadMessage()
+			if err != nil {
+				t.Fatalf("ws GET %s read %d/%d: %v", path, len(out), wantCount, err)
+			}
+			var got renderLog
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatalf("ws decode %q: %v", payload, err)
+			}
+			out = append(out, got)
+		}
+		return out
+	default:
+		t.Fatalf("unknown transport %q", transport)
+		return nil
+	}
+}
+
+// w36/m1047: selecting sandboxes across multiple sandbox groups partitions
+// named IDs once across the authorized groups for history, label discovery,
+// pagination (both directions + lineBeyond next-page probes), and live tails
+// (NDJSON, SSE, WebSocket), skips groups with zero selected members without
+// widening them, and refuses unknown, hidden or out-of-scope IDs identically
+// to single-group reads before reads, slot admission or WebSocket upgrade.
+func TestMultiGroupSandboxLogsHistoryValuesPaginationAndLiveStream(t *testing.T) {
+	ws := "tea-m1047"
+	ns := ws + sbxSandboxs
+	baseTime := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+
+	store := &sandboxMemoryStore{}
+	// Unselected / hidden lines before, during, and after the selected window
+	// to prove unselected members and unselected groups never leak into pages,
+	// label values, boundary probes, or live streams.
+	store.add(ns, sbxOneUnsel, "warning", baseTime.Add(-time.Second), "unsel-g1-before")
+	store.add(ns, sbxOneSel, "info", baseTime, "g1-0")
+	store.add(ns, sbxOneSel, "error", baseTime.Add(time.Second), "shared-msg")
+	store.add(ns, sbxTwoSel, "debug", baseTime.Add(time.Second), "shared-msg") // coinciding timestamp & identical message
+	store.add(ns, sbxTwoSel, "critical", baseTime.Add(2*time.Second), "g2-2")
+	store.add(ns, sbxOneSel, "info", baseTime.Add(3*time.Second), "g1-3")
+	store.add(ns, sbxTwoSel, "debug", baseTime.Add(3*time.Second), "g2-3")
+	store.add(ns, sbxOneUnsel, "warning", baseTime.Add(4*time.Second), "unsel-g1-after")
+	store.add(ns, sbxTwoUnsel, "alert", baseTime.Add(4*time.Second), "unsel-g2-after")
+	store.add(ns, sbxThreeOnly, "emergency", baseTime.Add(4*time.Second), "out-of-scope-g3-after")
+	store.add(ns, sbxHidden, "alert", baseTime.Add(4*time.Second), "hidden-after")
+
+	sandboxes := &scriptedSandboxes{
+		workspace: ws,
+		groups: map[string][]string{
+			sbxGroup:  {sbxOneSel, sbxOneUnsel},
+			sbxGroup2: {sbxTwoSel, sbxTwoUnsel},
+			sbxGroup3: {sbxThreeOnly},
+		},
+	}
+	grants := &fixedGrant{g: core.AllKeyGrant()}
+	slots := &recordingSlotStore{}
+	svc := &Service{
+		Base:                    &core.Base{Client: fakeClientWith(sampleApp("web")), Namespace: "default", KeyGrants: grants, Plans: &tenantPlans{plan: "pro"}},
+		History:                 store.history,
+		LabelValues:             store.labelValues,
+		Sandboxes:               sandboxes,
+		MaxSSEConns:             4,
+		MaxSSEConnsPerSubject:   4,
+		MaxSSEConnsPerWorkspace: 4,
+		SubscriptionStore:       slots,
+		RequestPollInterval:     20 * time.Millisecond,
+		RevalidateInterval:      80 * time.Millisecond,
+		TailHeartbeatInterval:   time.Hour,
+	}
+	key := core.Identity{Subject: "key-m1047", ClientID: "key-m1047", Method: core.MethodOAuth2}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), key)))
+	}))
+	defer srv.Close()
+
+	startStr := baseTime.Add(-2 * time.Second).Format(time.RFC3339)
+	endStr := baseTime.Add(10 * time.Second).Format(time.RFC3339)
+	winQuery := "startTime=" + url.QueryEscape(startStr) + "&endTime=" + url.QueryEscape(endStr)
+
+	getJSON := func(path string, wantCode int) (string, *http.Response) {
+		t.Helper()
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != wantCode {
+			t.Fatalf("GET %s = %d %s, want %d", path, resp.StatusCode, body, wantCode)
+		}
+		return string(body), resp
+	}
+
+	// 1. Combined history read (REST & MCP): returns exact union of both
+	// selections, preserves each line's source group and sandbox label, keeps
+	// distinct IDs when timestamps and messages coincide, and partitions once.
+	sandboxes.resetCounts()
+	store.resetCounts()
+	bothPath := fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&sandbox=%s&direction=forward&limit=100&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, winQuery)
+	rawBody, _ := getJSON(bothPath, http.StatusOK)
+	var fwd renderLogList
+	if err := json.Unmarshal([]byte(rawBody), &fwd); err != nil {
+		t.Fatal(err)
+	}
+	wantForward := []string{"g1-0", "shared-msg", "shared-msg", "g2-2", "g1-3", "g2-3"}
+	if got := sandboxPageMessages(fwd); !slices.Equal(got, wantForward) || fwd.HasMore {
+		t.Fatalf("combined forward = %v (hasMore=%v), want %v (hasMore=false)", got, fwd.HasMore, wantForward)
+	}
+	if sandboxes.scopesCallCount() != 1 {
+		t.Errorf("SandboxLogScopes calls = %d, want 1", sandboxes.scopesCallCount())
+	}
+	// Verify resource/sandbox attribution and distinct record IDs on coinciding lines.
+	if renderLogLabel(fwd.Logs[1], "resource") != sbxGroup || renderLogLabel(fwd.Logs[1], LabelSandbox) != sbxOneSel ||
+		renderLogLabel(fwd.Logs[2], "resource") != sbxGroup2 || renderLogLabel(fwd.Logs[2], LabelSandbox) != sbxTwoSel {
+		t.Errorf("coinciding lines labels = %+v vs %+v", fwd.Logs[1].Labels, fwd.Logs[2].Labels)
+	}
+	if fwd.Logs[1].ID == fwd.Logs[2].ID || !strings.HasPrefix(fwd.Logs[1].ID, sbxOneSel+"-") || !strings.HasPrefix(fwd.Logs[2].ID, sbxTwoSel+"-") {
+		t.Errorf("coinciding lines IDs = %q vs %q, want distinct sandbox-prefixed IDs", fwd.Logs[1].ID, fwd.Logs[2].ID)
+	}
+
+	cs := mcpClientAs(t, svc, &key)
+	mcpOut, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "list_logs",
+		Arguments: map[string]any{
+			"resource":  []string{sbxGroup, sbxGroup2},
+			"sandbox":   []string{sbxOneSel, sbxTwoSel},
+			"direction": "forward",
+			"limit":     100,
+			"startTime": startStr,
+			"endTime":   endStr,
+		},
+	})
+	if err != nil || mcpOut.IsError {
+		t.Fatalf("MCP list_logs = %v %+v", err, mcpOut)
+	}
+	var mcpPage renderLogList
+	if err := json.Unmarshal([]byte(mcpOut.Content[0].(*mcp.TextContent).Text), &mcpPage); err != nil {
+		t.Fatal(err)
+	}
+	if got := sandboxPageMessages(mcpPage); !slices.Equal(got, wantForward) || mcpPage.HasMore {
+		t.Errorf("MCP combined forward = %v (hasMore=%v), want %v", got, mcpPage.HasMore, wantForward)
+	}
+
+	// 2. Label values (REST & MCP): only levels from the selected members
+	// (never warning/alert/emergency from unselected or hidden sandboxes).
+	wantLevels := []string{"critical", "debug", "error", "info"}
+	valBody, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=level&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, winQuery), http.StatusOK)
+	var gotLevels []string
+	if err := json.Unmarshal([]byte(valBody), &gotLevels); err != nil || !slices.Equal(gotLevels, wantLevels) {
+		t.Errorf("REST /v1/logs/values level = %s (%v), want %v", valBody, err, wantLevels)
+	}
+	typeBody, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=type&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, winQuery), http.StatusOK)
+	if strings.TrimSpace(typeBody) != `["sandbox"]` {
+		t.Errorf("REST /v1/logs/values type = %s, want [\"sandbox\"]", typeBody)
+	}
+	_, _ = getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=instance&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, winQuery), http.StatusBadRequest)
+
+	mcpVals, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "list_log_label_values",
+		Arguments: map[string]any{
+			"resource":  []string{sbxGroup, sbxGroup2},
+			"sandbox":   []string{sbxOneSel, sbxTwoSel},
+			"label":     "level",
+			"startTime": startStr,
+			"endTime":   endStr,
+		},
+	})
+	if err != nil || mcpVals.IsError {
+		t.Fatalf("MCP list_log_label_values = %v %+v", err, mcpVals)
+	}
+	var gotMCPLevels []string
+	if err := json.Unmarshal([]byte(mcpVals.Content[0].(*mcp.TextContent).Text), &gotMCPLevels); err != nil || !slices.Equal(gotMCPLevels, wantLevels) {
+		t.Errorf("MCP list_log_label_values = %v (%v), want %v", gotMCPLevels, err, wantLevels)
+	}
+
+	// 3. Group with no selected IDs contributes nothing, issues 0 store queries
+	// for the empty group, and never triggers too_many_resources even when the
+	// empty group holds 101 visible sandboxes.
+	manySecond := make([]string, maxLogResources+1)
+	for i := range manySecond {
+		manySecond[i] = fmt.Sprintf("sbx-d4b2c0j5lhkc73e1%04d", i)
+	}
+	manySecond[0] = sbxTwoSel
+	manySecond[1] = sbxTwoUnsel
+	sandboxes.mu.Lock()
+	sandboxes.groups[sbxGroup2] = manySecond
+	sandboxes.mu.Unlock()
+
+	store.resetCounts()
+	onlyOneBody, _ := getJSON(fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&direction=forward&limit=100&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, winQuery), http.StatusOK)
+	var onlyOne renderLogList
+	if err := json.Unmarshal([]byte(onlyOneBody), &onlyOne); err != nil {
+		t.Fatal(err)
+	}
+	if got := sandboxPageMessages(onlyOne); !slices.Equal(got, []string{"g1-0", "shared-msg", "g1-3"}) {
+		t.Errorf("group2 empty match history = %v, want g1's 3 lines only", got)
+	}
+	for _, l := range onlyOne.Logs {
+		if renderLogLabel(l, "resource") != sbxGroup {
+			t.Errorf("unexpected resource label %+v when group2 had no match", l.Labels)
+		}
+	}
+	reads, _ := store.recordedReads()
+	if len(reads) != 1 || !slices.Equal(reads[0], []string{sbxOneSel}) {
+		t.Errorf("store history reads for empty group2 = %v, want single read of [%s]", reads, sbxOneSel)
+	}
+	store.resetCounts()
+	onlyOneVals, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&label=level&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, winQuery), http.StatusOK)
+	if strings.TrimSpace(onlyOneVals) != `["error","info"]` {
+		t.Errorf("group2 empty match values = %s, want [\"error\",\"info\"]", onlyOneVals)
+	}
+	_, valReqs := store.recordedReads()
+	if len(valReqs) != 1 || !slices.Equal(valReqs[0], []string{sbxOneSel}) {
+		t.Errorf("store label-value reads for empty group2 = %v, want single read of [%s]", valReqs, sbxOneSel)
+	}
+
+	// Restore small group2 list for the rest of the checks.
+	sandboxes.mu.Lock()
+	sandboxes.groups[sbxGroup2] = []string{sbxTwoSel, sbxTwoUnsel}
+	sandboxes.mu.Unlock()
+
+	// 4. Pagination in both directions with small page sizes (limit=1, limit=2):
+	// no duplicates, no missing lines, last page clears hasMore.
+	walkPages := func(direction string, limit int) []renderLog {
+		t.Helper()
+		var walked []renderLog
+		curStart, curEnd := startStr, endStr
+		for pageNum := range 20 {
+			p := fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&sandbox=%s&direction=%s&limit=%d&startTime=%s&endTime=%s",
+				sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, direction, limit, url.QueryEscape(curStart), url.QueryEscape(curEnd))
+			body, _ := getJSON(p, http.StatusOK)
+			var page renderLogList
+			if err := json.Unmarshal([]byte(body), &page); err != nil {
+				t.Fatal(err)
+			}
+			walked = append(walked, page.Logs...)
+			if !page.HasMore {
+				return walked
+			}
+			if pageNum == 19 {
+				t.Fatalf("pagination %s limit=%d did not terminate", direction, limit)
+			}
+			curStart, curEnd = page.NextStartTime, page.NextEndTime
+		}
+		return walked
+	}
+	wantBackward := slices.Clone(wantForward)
+	slices.Reverse(wantBackward)
+	for _, limit := range []int{1, 2} {
+		fwdWalk := walkPages("forward", limit)
+		if got := sandboxPageMessages(renderLogList{Logs: fwdWalk}); !slices.Equal(got, wantForward) {
+			t.Errorf("forward walk limit=%d = %v, want %v", limit, got, wantForward)
+		}
+		bwdWalk := walkPages("backward", limit)
+		if got := sandboxPageMessages(renderLogList{Logs: bwdWalk}); !slices.Equal(got, wantBackward) {
+			t.Errorf("backward walk limit=%d = %v, want %v", limit, got, wantBackward)
+		}
+		// Every walked line has a unique ID (no duplicate across pages).
+		seenIDs := map[string]bool{}
+		for _, l := range fwdWalk {
+			if seenIDs[l.ID] {
+				t.Errorf("forward walk limit=%d duplicated ID %q", limit, l.ID)
+			}
+			seenIDs[l.ID] = true
+		}
+	}
+
+	// 4b. Dedicated lineBeyond next-page probe check: when a shared-timestamp
+	// group absorbs the probe line (limit=1, 2 lines at t1 on g1 + 1 at t1 on g2,
+	// with unselected sandboxes in g1, g2, and unselected g3 having lines at t2),
+	// lineBeyond uses the exact per-group partition and clears hasMore to false
+	// (then flips to true once a selected sandbox gets a line at t2).
+	probeStore := &sandboxMemoryStore{}
+	tProbe := baseTime.Add(5 * time.Minute)
+	probeStore.add(ns, sbxOneSel, "info", tProbe, "p-g1-a")
+	probeStore.add(ns, sbxOneSel, "info", tProbe, "p-g1-b")
+	probeStore.add(ns, sbxTwoSel, "debug", tProbe, "p-g2-a")
+	// Unselected lines AFTER tProbe in g1, g2, and unselected g3: must NEVER flip hasMore.
+	probeStore.add(ns, sbxOneUnsel, "warning", tProbe.Add(time.Second), "p-unsel-g1-later")
+	probeStore.add(ns, sbxTwoUnsel, "alert", tProbe.Add(time.Second), "p-unsel-g2-later")
+	probeStore.add(ns, sbxThreeOnly, "emergency", tProbe.Add(time.Second), "p-unsel-g3-later")
+	probeSvc := &Service{
+		Base:        &core.Base{Client: fakeClientWith(), Namespace: "default"},
+		History:     probeStore.history,
+		LabelValues: probeStore.labelValues,
+		Sandboxes:   sandboxes,
+	}
+	sandboxes.resetCounts()
+	probeQuery := fmt.Sprintf("/v1/logs?resource=%s&resource=%s&resource=%s&sandbox=%s&sandbox=%s&direction=forward&limit=1&startTime=%s&endTime=%s",
+		sbxGroup, sbxGroup2, sbxGroup3, sbxOneSel, sbxTwoSel,
+		url.QueryEscape(tProbe.Add(-time.Second).Format(time.RFC3339)),
+		url.QueryEscape(tProbe.Add(10*time.Second).Format(time.RFC3339)))
+	rec := serveREST(probeSvc, http.MethodGet, probeQuery)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("probe page = %d %s", rec.Code, rec.Body)
+	}
+	var probePage renderLogList
+	if err := json.Unmarshal(rec.Body.Bytes(), &probePage); err != nil {
+		t.Fatal(err)
+	}
+	if probePage.HasMore || len(probePage.Logs) != 3 {
+		t.Fatalf("lineBeyond with only unselected later lines = hasMore:%v len:%d, want hasMore:false len:3", probePage.HasMore, len(probePage.Logs))
+	}
+	probeReads, _ := probeStore.recordedReads()
+	if len(probeReads) != 4 {
+		t.Errorf("expected 2 initial reads + 2 lineBeyond probes (skipping unselected g3), got %d reads: %v", len(probeReads), probeReads)
+	}
+	if sandboxes.scopesCallCount() != 1 {
+		t.Errorf("lineBeyond re-called SandboxLogScopes (%d total), want 1", sandboxes.scopesCallCount())
+	}
+	// Now add a selected line after tProbe on sbxTwoSel: lineBeyond must set hasMore=true.
+	probeStore.add(ns, sbxTwoSel, "debug", tProbe.Add(2*time.Second), "p-g2-later")
+	rec = serveREST(probeSvc, http.MethodGet, probeQuery)
+	if err := json.Unmarshal(rec.Body.Bytes(), &probePage); err != nil || !probePage.HasMore {
+		t.Fatalf("lineBeyond with a selected later line = hasMore:%v (%v), want true", probePage.HasMore, err)
+	}
+	nextRec := serveREST(probeSvc, http.MethodGet, fmt.Sprintf("/v1/logs?resource=%s&resource=%s&resource=%s&sandbox=%s&sandbox=%s&direction=forward&limit=1&startTime=%s&endTime=%s",
+		sbxGroup, sbxGroup2, sbxGroup3, sbxOneSel, sbxTwoSel,
+		url.QueryEscape(probePage.NextStartTime), url.QueryEscape(probePage.NextEndTime)))
+	var probePage2 renderLogList
+	if err := json.Unmarshal(nextRec.Body.Bytes(), &probePage2); err != nil || probePage2.HasMore || !slices.Equal(sandboxPageMessages(probePage2), []string{"p-g2-later"}) {
+		t.Fatalf("probe page 2 = %+v (%v), want [p-g2-later] hasMore:false", probePage2, err)
+	}
+
+	// 5. Live streams on WebSocket, SSE, and NDJSON:
+	// 5a. Two groups with one selected member each stream both selections with
+	// accurate resource/sandbox labels, never unselected members, and account
+	// 2 subscription slots cleanly.
+	liveNow := time.Now().UTC().Truncate(time.Second)
+	store.add(ns, sbxOneSel, "info", liveNow, "live-g1")
+	store.add(ns, sbxTwoSel, "debug", liveNow.Add(10*time.Millisecond), "live-g2")
+	store.add(ns, sbxOneUnsel, "warning", liveNow.Add(20*time.Millisecond), "live-unsel-g1")
+	store.add(ns, sbxTwoUnsel, "alert", liveNow.Add(30*time.Millisecond), "live-unsel-g2")
+	liveStart := url.QueryEscape(liveNow.Add(-time.Second).Format(time.RFC3339))
+
+	for _, transport := range []string{"ndjson", "sse", "ws"} {
+		slots.reset()
+		frames := subscribeLines(t, srv.URL, transport,
+			fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s&sandbox=%s&startTime=%s",
+				sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, liveStart), 2)
+		waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+		gotByMsg := map[string]renderLog{}
+		for _, f := range frames {
+			gotByMsg[f.Message] = f
+		}
+		if len(gotByMsg) != 2 || gotByMsg["live-g1"].Message == "" || gotByMsg["live-g2"].Message == "" {
+			t.Errorf("%s streamed %+v, want both live-g1 and live-g2", transport, frames)
+		}
+		if renderLogLabel(gotByMsg["live-g1"], "resource") != sbxGroup || renderLogLabel(gotByMsg["live-g1"], LabelSandbox) != sbxOneSel {
+			t.Errorf("%s live-g1 labels = %+v", transport, gotByMsg["live-g1"].Labels)
+		}
+		if renderLogLabel(gotByMsg["live-g2"], "resource") != sbxGroup2 || renderLogLabel(gotByMsg["live-g2"], LabelSandbox) != sbxTwoSel {
+			t.Errorf("%s live-g2 labels = %+v", transport, gotByMsg["live-g2"].Labels)
+		}
+		if acq, rel := slots.counts(); acq != 2 || rel != 2 {
+			t.Errorf("%s 2-group slots = acquires:%d releases:%d, want 2/2", transport, acq, rel)
+		}
+	}
+
+	// 5b. Group with no matched sandbox is skipped in live subscribe: takes 1
+	// slot (succeeds under MaxSSEConns=1) and never widens on watchdog tick.
+	origMax := svc.MaxSSEConns
+	svc.MaxSSEConns = 1
+	slots.reset()
+	oneFrame := subscribeFirstLine(t, srv.URL, "ws",
+		fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s&startTime=%s",
+			sbxGroup, sbxGroup2, sbxOneSel, liveStart))
+	waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+	if oneFrame.Message != "live-g1" || renderLogLabel(oneFrame, "resource") != sbxGroup {
+		t.Errorf("empty-group2 ws frame = %+v, want live-g1 from %s", oneFrame, sbxGroup)
+	}
+	if acq, rel := slots.counts(); acq != 1 || rel != 1 {
+		t.Errorf("empty-group2 ws slots = %d/%d, want 1/1", acq, rel)
+	}
+	svc.MaxSSEConns = origMax
+
+	// 5c. Watchdog revocation of ONE of two followed groups cancels the sibling
+	// follower and closes the combined WebSocket with CloseTailRefused (4000).
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") +
+		fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s&sandbox=%s&startTime=%s",
+			sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, liveStart)
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial for revocation test: %v (resp=%v)", err, resp)
+	}
+	// Drain the initial two lines, wait for both watchdogs to tick once, then revoke g2 alone.
+	for range 2 {
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, _, err := conn.ReadMessage(); err != nil {
+			t.Fatalf("ws initial read: %v", err)
+		}
+	}
+	waitFor(t, func() bool { return sandboxes.freshCount(sbxGroup) > 0 && sandboxes.freshCount(sbxGroup2) > 0 })
+	sandboxes.setGroupRefuse(sbxGroup2, core.SandboxGroupNotFound(sbxGroup2))
+	closedRefused := false
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for range 5 {
+		_, _, rErr := conn.ReadMessage()
+		if rErr != nil {
+			var ce *websocket.CloseError
+			if errors.As(rErr, &ce) && ce.Code == CloseTailRefused {
+				closedRefused = true
+			}
+			break
+		}
+	}
+	_ = conn.Close()
+	sandboxes.setGroupRefuse(sbxGroup2, nil)
+	waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+	if !closedRefused {
+		t.Errorf("revoking one of two followed sandbox groups did not close WebSocket with CloseTailRefused (%d)", CloseTailRefused)
+	}
+
+	// 6. Refusals: unknown, hidden, and out-of-scope (3rd group) sandbox IDs
+	// beside a valid ID answer the exact single-group 404 SANDBOX_NOT_FOUND
+	// before reads, slot admission, streaming headers, or WebSocket 101 upgrade.
+	singleMissingBody, _ := getJSON("/v1/logs?resource="+sbxGroup+"&sandbox="+sbxUnknown+"&"+winQuery, http.StatusNotFound)
+	if !strings.Contains(singleMissingBody, "SANDBOX_NOT_FOUND") {
+		t.Fatalf("single-group missing sandbox = %s, want SANDBOX_NOT_FOUND", singleMissingBody)
+	}
+	for name, badID := range map[string]string{
+		"unknown":      sbxUnknown,
+		"hidden":       sbxHidden,
+		"out-of-scope": sbxThreeOnly,
+	} {
+		store.resetCounts()
+		slots.reset()
+		histBody, _ := getJSON(fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&sandbox=%s&%s",
+			sbxGroup, sbxGroup2, sbxOneSel, badID, winQuery), http.StatusNotFound)
+		if strings.ReplaceAll(histBody, badID, sbxUnknown) != singleMissingBody {
+			t.Errorf("history %s sandbox = %s, want single-group refusal %s", name, histBody, singleMissingBody)
+		}
+		valErrBody, _ := getJSON(fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=level&%s",
+			sbxGroup, sbxGroup2, sbxOneSel, badID, winQuery), http.StatusNotFound)
+		if strings.ReplaceAll(valErrBody, badID, sbxUnknown) != singleMissingBody {
+			t.Errorf("values %s sandbox = %s, want single-group refusal %s", name, valErrBody, singleMissingBody)
+		}
+		for _, transport := range []string{"ndjson", "sse", "ws"} {
+			st, ct, body := subscribeRefusal(t, srv.URL, transport,
+				fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s&sandbox=%s&startTime=%s",
+					sbxGroup, sbxGroup2, sbxOneSel, badID, liveStart))
+			if st != http.StatusNotFound || strings.ReplaceAll(body, badID, sbxUnknown) != singleMissingBody {
+				t.Errorf("%s %s sandbox = %d (%s) %s, want 404 %s", transport, name, st, ct, body, singleMissingBody)
+			}
+			if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") {
+				t.Errorf("%s %s sandbox leaked streaming content-type %q", transport, name, ct)
+			}
+		}
+		for _, tool := range []string{"list_logs", "list_log_label_values"} {
+			args := map[string]any{
+				"resource":  []string{sbxGroup, sbxGroup2},
+				"sandbox":   []string{sbxOneSel, badID},
+				"startTime": startStr,
+				"endTime":   endStr,
+			}
+			if tool == "list_log_label_values" {
+				args["label"] = "level"
+			}
+			out, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+			text := ""
+			if err == nil && len(out.Content) > 0 {
+				text = out.Content[0].(*mcp.TextContent).Text
+			}
+			if err != nil || !out.IsError || !strings.Contains(text, "SANDBOX_NOT_FOUND") {
+				t.Errorf("MCP %s %s sandbox = %v %q, want SANDBOX_NOT_FOUND", tool, name, err, text)
+			}
+		}
+		r, vr := store.recordedReads()
+		if len(r) != 0 || len(vr) != 0 {
+			t.Errorf("%s sandbox refusal read the log store (history=%d, values=%d), want 0", name, len(r), len(vr))
+		}
+		if acq, _ := slots.counts(); acq != 0 {
+			t.Errorf("%s sandbox refusal acquired %d slots, want 0", name, acq)
+		}
+	}
+
+	// Unknown second group fails before reads/slots/upgrade.
+	store.resetCounts()
+	slots.reset()
+	for _, transport := range []string{"ndjson", "sse", "ws"} {
+		st, _, body := subscribeRefusal(t, srv.URL, transport,
+			fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s", sbxGroup, unknownSbg, sbxOneSel))
+		if st != http.StatusNotFound || !strings.Contains(body, "SANDBOX_GROUP_NOT_FOUND") {
+			t.Errorf("%s unknown second group = %d %s, want 404 SANDBOX_GROUP_NOT_FOUND", transport, st, body)
+		}
+	}
+	if acq, _ := slots.counts(); acq != 0 {
+		t.Errorf("unknown second group acquired %d slots, want 0", acq)
+	}
+
+	// Unfiltered multi-group read and w2/m1010 no-group / mixed-resource rules remain intact.
+	unfiltBody, _ := getJSON(fmt.Sprintf("/v1/logs?resource=%s&resource=%s&direction=forward&limit=100&%s",
+		sbxGroup, sbxGroup2, winQuery), http.StatusOK)
+	var unfilt renderLogList
+	if err := json.Unmarshal([]byte(unfiltBody), &unfilt); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(sandboxPageMessages(unfilt), "unsel-g1-after") || !slices.Contains(sandboxPageMessages(unfilt), "unsel-g2-after") {
+		t.Errorf("unfiltered multi-group read lost unselected visible sandboxes: %v", sandboxPageMessages(unfilt))
+	}
+	mixedBody, _ := getJSON(fmt.Sprintf("/v1/logs?resource=%s&resource=web&sandbox=%s&%s", sbxGroup, sbxOneSel, winQuery), http.StatusBadRequest)
+	if !strings.Contains(mixedBody, "on their own") {
+		t.Errorf("mixed sandbox group + service = %s, want named 400", mixedBody)
+	}
+	noGroupBody, _ := getJSON("/v1/logs?resource=web&sandbox="+sbxOneSel+"&"+winQuery, http.StatusBadRequest)
+	if !strings.Contains(noGroupBody, "sandbox group resource (sbg-)") {
+		t.Errorf("w2/m1010 no-group sandbox filter = %s, want named 400", noGroupBody)
+	}
+
+	// Invalid sandbox filter on multi-group fails 400 without calling Sandboxes;
+	// missing key grant fails 403 ahead of filter/sandbox checks without calling Sandboxes.
+	sandboxes.resetCounts()
+	_, _ = getJSON(fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&type=app&%s", sbxGroup, sbxGroup2, sbxOneSel, winQuery), http.StatusBadRequest)
+	if calls, _ := sandboxes.callCount(); calls != 0 {
+		t.Errorf("invalid sandbox filter called Sandboxes %d times, want 0", calls)
+	}
+	grants.set(core.KeyGrantFromEntries([]string{"monitoring:read"}))
+	sandboxes.resetCounts()
+	grantErr, _ := getJSON(fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&type=app&%s", sbxGroup, sbxGroup2, sbxOneSel, winQuery), http.StatusForbidden)
+	if !strings.Contains(grantErr, core.KeyPermissionDeniedCode) {
+		t.Errorf("missing key grant = %s, want %s", grantErr, core.KeyPermissionDeniedCode)
+	}
+	if calls, _ := sandboxes.callCount(); calls != 0 {
+		t.Errorf("missing key grant called Sandboxes %d times, want 0", calls)
+	}
+	grants.set(core.AllKeyGrant())
+
+	// Single-group GraphQL logs, logLabelValues, and logRetention remain intact.
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlCtx := core.WithIdentity(context.Background(), key)
+	gqlRes := graphql.Do(graphql.Params{
+		Schema:  schema,
+		Context: gqlCtx,
+		RequestString: fmt.Sprintf(`{ logs(resource: %q, sandbox: [%q], direction: "forward", startTime: %q, endTime: %q) { logs { message resource sandbox } } logLabelValues(resource: %q, sandbox: [%q], label: "level", startTime: %q, endTime: %q) logRetention(resource: %q) { plan days } }`,
+			sbxGroup, sbxOneSel, startStr, endStr, sbxGroup, sbxOneSel, startStr, endStr, sbxGroup),
+	})
+	if len(gqlRes.Errors) > 0 {
+		t.Fatalf("single-group GraphQL failed: %v", gqlRes.Errors)
+	}
+	gqlData := gqlRes.Data.(map[string]any)
+	if rows := gqlData["logs"].(map[string]any)["logs"].([]any); len(rows) != 3 {
+		t.Errorf("single-group GraphQL logs count = %d, want 3", len(rows))
+	}
+	if vals := gqlData["logLabelValues"].([]any); !slices.Equal(vals, []any{"error", "info"}) {
+		t.Errorf("single-group GraphQL logLabelValues = %v, want [error info]", vals)
+	}
+	if ret := gqlData["logRetention"].(map[string]any); ret["plan"] != "pro" || ret["days"] != 14 {
+		t.Errorf("single-group GraphQL logRetention = %v, want pro/14", ret)
+	}
+}
+
+// w36/m1047: end-to-end multi-group sandbox logs verification against real Loki
+// (history union, label values, pagination, MCP, and live WebSocket/SSE/NDJSON).
+func TestMultiGroupSandboxLogsWithLoki(t *testing.T) {
+	base := os.Getenv("BEX_TEST_LOKI_URL")
+	if base == "" {
+		testenv.Skip(t, "BEX_TEST_LOKI_URL not set")
+	}
+	base = strings.TrimRight(base, "/")
+	ws := fmt.Sprintf("tea-m1047-%d", time.Now().UnixNano())
+	start := time.Now().UTC().Add(-15 * time.Minute).Truncate(time.Second)
+
+	lokiPush(t, base,
+		sandboxLine(ws, sbxOneSel, "info", start, "loki-g1-0"),
+		sandboxLine(ws, sbxOneSel, "error", start.Add(time.Second), "loki-shared"),
+		sandboxLine(ws, sbxTwoSel, "debug", start.Add(time.Second), "loki-shared"),
+		sandboxLine(ws, sbxTwoSel, "critical", start.Add(2*time.Second), "loki-g2-2"),
+		sandboxLine(ws, sbxOneUnsel, "warning", start.Add(3*time.Second), "loki-unsel-g1"),
+		sandboxLine(ws, sbxTwoUnsel, "alert", start.Add(3*time.Second), "loki-unsel-g2"),
+		sandboxLine(ws, sbxHidden, "emergency", start.Add(3*time.Second), "loki-hidden"),
+	)
+
+	hc := &http.Client{Timeout: 30 * time.Second}
+	sandboxes := &scriptedSandboxes{
+		workspace: ws,
+		groups: map[string][]string{
+			sbxGroup:  {sbxOneSel, sbxOneUnsel},
+			sbxGroup2: {sbxTwoSel, sbxTwoUnsel},
+		},
+	}
+	svc := &Service{
+		Base:                  &core.Base{Client: fakeClientWith(), Namespace: "default"},
+		History:               NewLokiSource(base, hc),
+		LabelValues:           NewLokiLabelValuesSource(base, hc),
+		Sandboxes:             sandboxes,
+		RequestPollInterval:   50 * time.Millisecond,
+		RevalidateInterval:    time.Hour,
+		TailHeartbeatInterval: time.Hour,
+	}
+	win := "startTime=" + url.QueryEscape(start.Add(-time.Second).Format(time.RFC3339)) +
+		"&endTime=" + url.QueryEscape(start.Add(time.Minute).Format(time.RFC3339))
+	bothURL := fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&sandbox=%s&direction=forward&limit=100&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, win)
+
+	// Wait for Loki to index the pushed streams.
+	deadline := time.Now().Add(15 * time.Second)
+	var page renderLogList
+	for {
+		rec := serveREST(svc, http.MethodGet, bothURL)
+		if rec.Code == http.StatusOK && json.Unmarshal(rec.Body.Bytes(), &page) == nil && len(page.Logs) == 4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Loki did not index all 4 selected multi-group lines: last=%d %s", rec.Code, rec.Body)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	wantMsgs := []string{"loki-g1-0", "loki-shared", "loki-shared", "loki-g2-2"}
+	if got := sandboxPageMessages(page); !slices.Equal(got, wantMsgs) || page.HasMore {
+		t.Fatalf("Loki combined history = %v (hasMore=%v), want %v", got, page.HasMore, wantMsgs)
+	}
+	// Label values cover only the selected members' levels.
+	valRec := serveREST(svc, http.MethodGet, fmt.Sprintf("/v1/logs/values?resource=%s&resource=%s&sandbox=%s&sandbox=%s&label=level&%s",
+		sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, win))
+	var levels []string
+	if valRec.Code != http.StatusOK || json.Unmarshal(valRec.Body.Bytes(), &levels) != nil || !slices.Equal(levels, []string{"critical", "debug", "error", "info"}) {
+		t.Errorf("Loki combined level values = %d %s, want [critical debug error info]", valRec.Code, valRec.Body)
+	}
+	// Walk forward with limit=2 across Loki.
+	var walked []string
+	curStart := start.Add(-time.Second).Format(time.RFC3339)
+	curEnd := start.Add(time.Minute).Format(time.RFC3339)
+	for range 10 {
+		rec := serveREST(svc, http.MethodGet, fmt.Sprintf("/v1/logs?resource=%s&resource=%s&sandbox=%s&sandbox=%s&direction=forward&limit=2&startTime=%s&endTime=%s",
+			sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel, url.QueryEscape(curStart), url.QueryEscape(curEnd)))
+		var p renderLogList
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &p) != nil {
+			t.Fatalf("Loki page = %d %s", rec.Code, rec.Body)
+		}
+		walked = append(walked, sandboxPageMessages(p)...)
+		if !p.HasMore {
+			break
+		}
+		curStart, curEnd = p.NextStartTime, p.NextEndTime
+	}
+	if !slices.Equal(walked, wantMsgs) {
+		t.Errorf("Loki paged walk = %v, want %v", walked, wantMsgs)
+	}
+	// Live WebSocket stream against real Loki receives fresh lines from both groups.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") +
+		fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&sandbox=%s&sandbox=%s", sbxGroup, sbxGroup2, sbxOneSel, sbxTwoSel)
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("Loki multi-group ws dial = %v (resp=%v)", err, resp)
+	}
+	defer conn.Close()
+	now := time.Now().UTC()
+	lokiPush(t, base,
+		sandboxLine(ws, sbxOneUnsel, "warning", now, "loki-live-unsel"),
+		sandboxLine(ws, sbxOneSel, "info", now.Add(10*time.Millisecond), "loki-live-g1"),
+		sandboxLine(ws, sbxTwoSel, "debug", now.Add(20*time.Millisecond), "loki-live-g2"),
+	)
+	gotLive := map[string]string{}
+	for len(gotLive) < 2 {
+		_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+		_, payload, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("Loki multi-group ws read (%v so far): %v", gotLive, err)
+		}
+		var l renderLog
+		if err := json.Unmarshal(payload, &l); err != nil {
+			t.Fatal(err)
+		}
+		gotLive[l.Message] = renderLogLabel(l, "resource")
+	}
+	if gotLive["loki-live-g1"] != sbxGroup || gotLive["loki-live-g2"] != sbxGroup2 {
+		t.Errorf("Loki multi-group ws received %v, want loki-live-g1->%s and loki-live-g2->%s", gotLive, sbxGroup, sbxGroup2)
 	}
 }

@@ -18,9 +18,7 @@ package logs
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -45,8 +43,8 @@ import (
 // logFilters is the filter set both tools share, in Render's shape (repeatable
 // filters are arrays). Embedded so the two tools can never drift apart.
 type logFilters struct {
-	Resource    []string `json:"resource,omitempty" jsonschema:"service (srv-), one-off job (job-), build source (bds-), managed Postgres (dpg-), Key Value (red-) or sandbox group (sbg-) ids to read logs for; required unless project is provided, or narrows project when both are set. A sandbox group is read on its own"`
-	Sandbox     []string `json:"sandbox,omitempty" jsonschema:"bex extension, Render's REST sandbox filter — the sandboxes (sbx-) of the sandbox group resource whose command output to read; omitted, every sandbox of the group"`
+	Resource    []string `json:"resource,omitempty" jsonschema:"service (srv-), one-off job (job-), build source (bds-), managed Postgres (dpg-), Key Value (red-) or sandbox group (sbg-) ids to read logs for; required unless project is provided, or narrows project when both are set. Sandbox groups are read on their own"`
+	Sandbox     []string `json:"sandbox,omitempty" jsonschema:"bex extension, Render's REST sandbox filter — the sandboxes (sbx-) of the requested sandbox group resource(s) whose command output to read; omitted, every sandbox of each group"`
 	Project     string   `json:"project,omitempty" jsonschema:"bex extension (Render REST parity) — project id (prj-...) whose services, cron jobs, Postgres and Key Value instances to read logs for"`
 	Environment string   `json:"environment,omitempty" jsonschema:"bex extension (Render REST parity) — environment id (evm-...) in the project; requires project"`
 	Region      string   `json:"region,omitempty" jsonschema:"bex extension (Render REST parity) — Render region filter (frankfurt|ohio|oregon|singapore|virginia); requires project"`
@@ -257,38 +255,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
 		q = jq
-		if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
+		all, err := s.queryLogLabelValues(ctx, resolved, in.Label, q)
+		if err != nil {
 			return nil, nil, err
 		}
-		if resolved.Scoped {
-			if err := checkLabel(in.Label, DiscoverableLabels); err != nil {
-				return nil, nil, err
-			}
-			if err := q.validate(); err != nil {
-				return nil, nil, err
-			}
-		}
-		all := []string{}
-		for _, id := range resolved.IDs {
-			if q.skipDatastoreForLabelValues(id, in.Label) {
-				if !resolved.Scoped {
-					if _, err := s.authorizeLogOwner(ctx, id); err != nil {
-						return nil, nil, err
-					}
-				}
-				continue
-			}
-			values, err := s.LogLabelValues(ctx, in.Label, q.forResource(id))
-			if err != nil {
-				if resolved.Scoped && (errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrNotFound)) {
-					continue
-				}
-				return nil, nil, err
-			}
-			all = append(all, values...)
-		}
-		slices.Sort(all)
 		// Render's text: the bare string array (pkg/logs/tools.go).
-		return mcputil.RenderText(slices.Compact(all))
+		return mcputil.RenderText(all)
 	})
 }

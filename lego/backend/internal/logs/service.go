@@ -395,14 +395,26 @@ type LogQuery struct {
 	// so it narrows a read to them (narrowToBuilds).
 	Build []string
 	// Sandbox is Render's `sandbox` filter (w1/m757): sandboxes of the
-	// sandbox group resource whose output to read. It is the caller's input:
-	// sandboxTarget resolves it, and only what that answers (sandboxes)
-	// reaches the store.
+	// sandbox group resource(s) whose output to read. It is the caller's input:
+	// sandboxTarget / resolveSandboxSelection resolves it, and only what that
+	// answers (sandboxes) reaches the store.
 	Sandbox []string
 	// sandboxes are the sandboxes a sandbox group read selects, by public
 	// id, as the sandbox service resolved them for the caller. Set by
 	// sandboxTarget, never by a caller.
 	sandboxes []string
+	// sandboxPartition, when non-nil, maps each authorized sandbox group in a
+	// multi-group named-sandbox read to its resolved SandboxLogScope (w36/m1047;
+	// an empty Sandboxes slice marks a group with zero matched members, keeping
+	// it distinct from an omitted Sandbox filter). Set by
+	// resolveSandboxSelection, never by a caller.
+	sandboxPartition map[string]SandboxLogScope
+	// sandboxResolved and sandboxScope carry the already-authorized single-group
+	// SandboxLogScope chosen by forResource from sandboxPartition, avoiding
+	// repeated group/member listings across page reads, boundary probes, label
+	// discovery, and subscription admission.
+	sandboxResolved bool
+	sandboxScope    SandboxLogScope
 
 	// appID and notBefore scope an App read to its own incarnation (w8/m124):
 	// a service recreated under a deleted one's name has a new id, and nothing

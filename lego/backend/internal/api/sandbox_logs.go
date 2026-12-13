@@ -28,14 +28,37 @@ import (
 // the other.
 type sandboxLogSource struct{ sandboxes *sandbox.Service }
 
+func toLogsSandboxScope(sc sandbox.LogScope) logs.SandboxLogScope {
+	return logs.SandboxLogScope{
+		Group:     sc.GroupID,
+		Workspace: sc.Workspace,
+		Namespace: sc.Namespace,
+		Sandboxes: sc.Sandboxes,
+	}
+}
+
 func (s sandboxLogSource) SandboxLogWorkspace(ctx context.Context, group string) (logs.SandboxLogScope, error) {
 	scope, err := s.sandboxes.LogGroupWorkspace(ctx, group)
-	return logs.SandboxLogScope{Workspace: scope.Workspace, Namespace: scope.Namespace}, err
+	return toLogsSandboxScope(scope), err
 }
 
 func (s sandboxLogSource) SandboxLogScope(ctx context.Context, q logs.SandboxLogQuery) (logs.SandboxLogScope, error) {
 	scope, err := s.sandboxes.LogScope(ctx, sandbox.LogScopeQuery{
 		GroupID: q.Group, Sandboxes: q.Sandboxes, Since: q.Since, Until: q.Until, Fresh: q.Fresh,
 	})
-	return logs.SandboxLogScope{Workspace: scope.Workspace, Namespace: scope.Namespace, Sandboxes: scope.Sandboxes}, err
+	return toLogsSandboxScope(scope), err
+}
+
+func (s sandboxLogSource) SandboxLogScopes(ctx context.Context, q logs.SandboxLogScopesQuery) ([]logs.SandboxLogScope, error) {
+	scopes, err := s.sandboxes.LogScopes(ctx, sandbox.LogScopesQuery{
+		GroupIDs: q.Groups, Sandboxes: q.Sandboxes, Fresh: q.Fresh,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]logs.SandboxLogScope, len(scopes))
+	for i, sc := range scopes {
+		out[i] = toLogsSandboxScope(sc)
+	}
+	return out, nil
 }

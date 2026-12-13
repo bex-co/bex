@@ -365,16 +365,67 @@ func (s *Service) resolveNamedResources(ctx context.Context, resources []string,
 	})
 }
 
-// forResource is q pointed at one resource. In a project-scoped or mixed
-// service+datastore read, a datastore's process log matches `app` (or untyped)
-// reads, but its own contract refuses a type filter, so q.Types is cleared
-// only when the query actually includes datastores.
+// forResource is q pointed at one resource. In a multi-group named-sandbox
+// read, q.sandboxPartition pins this resource to its own matched sandbox subset
+// (empty when none matched, distinct from an omitted filter). In a
+// project-scoped or mixed service+datastore read, a datastore's process log
+// matches `app` (or untyped) reads, but its own contract refuses a type filter,
+// so q.Types is cleared only when the query actually includes datastores.
 func (q LogQuery) forResource(id string) LogQuery {
 	q.App = id
+	if q.sandboxPartition != nil {
+		sc := q.sandboxPartition[id]
+		q.Sandbox = slices.Clone(sc.Sandboxes)
+		q.sandboxScope = sc
+		q.sandboxResolved = true
+	}
 	if (q.projectScope || q.mixedResources) && core.IsDatastoreResource(id) && q.includesDatastore() {
 		q.Types = nil
 	}
 	return q
+}
+
+// queryLogLabelValues discovers the distinct sorted values of label across
+// resolved's resources, shared by REST /v1/logs/values and MCP
+// list_log_label_values so sandbox partitioning, datastore skipping, and
+// scope-error handling stay identical on both surfaces.
+func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.ResolvedScope, label string, q LogQuery) ([]string, error) {
+	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
+		return nil, err
+	}
+	if resolved.Scoped {
+		if err := checkLabel(label, DiscoverableLabels); err != nil {
+			return nil, err
+		}
+		if err := q.validate(); err != nil {
+			return nil, err
+		}
+	}
+	resources, q, err := s.resolveSandboxSelection(ctx, resolved.IDs, q)
+	if err != nil {
+		return nil, err
+	}
+	all := []string{}
+	for _, res := range resources {
+		if q.skipDatastoreForLabelValues(res, label) {
+			if !resolved.Scoped {
+				if _, err := s.authorizeLogOwner(ctx, res); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		values, err := s.LogLabelValues(ctx, label, q.forResource(res))
+		if err != nil {
+			if resolved.Scoped && (errors.Is(err, core.ErrForbidden) || errors.Is(err, core.ErrNotFound)) {
+				continue
+			}
+			return nil, err
+		}
+		all = append(all, values...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all), nil
 }
 
 // queryProjectLogPage reads one page of a project view, and the resources it

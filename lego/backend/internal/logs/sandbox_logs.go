@@ -58,9 +58,20 @@ type SandboxLogQuery struct {
 	Fresh bool
 }
 
-// SandboxLogScope is the sandbox service's answer: the group's workspace,
-// its sandbox namespace and the public ids of the sandboxes to read.
+// SandboxLogScopesQuery asks the sandbox service to authorize a set of sandbox
+// groups and partition a named sandbox selection across them; see
+// SandboxLogSource.
+type SandboxLogScopesQuery struct {
+	Groups    []string
+	Sandboxes []string
+	Fresh     bool
+}
+
+// SandboxLogScope is the sandbox service's answer: the group id (populated on
+// multi-group resolution), the group's workspace, its sandbox namespace and
+// the public ids of the sandboxes to read.
 type SandboxLogScope struct {
+	Group     string
 	Workspace string
 	Namespace string
 	Sandboxes []string
@@ -73,6 +84,7 @@ type SandboxLogScope struct {
 type SandboxLogSource interface {
 	SandboxLogWorkspace(ctx context.Context, group string) (SandboxLogScope, error)
 	SandboxLogScope(ctx context.Context, q SandboxLogQuery) (SandboxLogScope, error)
+	SandboxLogScopes(ctx context.Context, q SandboxLogScopesQuery) ([]SandboxLogScope, error)
 }
 
 // sandboxLogLabels are the labels a sandbox line carries for discovery: its
@@ -137,6 +149,68 @@ func (s *Service) checkSandboxResources(ctx context.Context, resources []string,
 	return nil
 }
 
+// resolveSandboxSelection partitions a named `sandbox` filter once across
+// multiple authorized sandbox groups (w36/m1047). Every requested group is
+// authorized and every distinct named sandbox ID must match a visible member
+// of one of them; any unknown, hidden, or out-of-scope ID returns the same
+// SANDBOX_NOT_FOUND that a single-group read returns, before any store read or
+// subscription admission runs. Groups with zero matched members are kept as
+// empty entries in q.sandboxPartition (never widening to an unfiltered read)
+// and omitted from the returned active resource list.
+//
+// Non-sandbox reads, unfiltered group reads (len(q.Sandbox) == 0), and
+// single-group reads pass through unchanged (deduplicating repeated group IDs).
+func (s *Service) resolveSandboxSelection(ctx context.Context, resources []string, q LogQuery) ([]string, LogQuery, error) {
+	if len(resources) == 0 || !slices.ContainsFunc(resources, isSandboxGroupResource) {
+		return resources, q, nil
+	}
+	groups := savedsearch.Distinct(resources)
+	if err := s.checkSandboxResources(ctx, groups, q); err != nil {
+		return nil, q, err
+	}
+	if len(q.Sandbox) == 0 {
+		return groups, q, nil
+	}
+	if q.sandboxPartition != nil {
+		active := make([]string, 0, len(groups))
+		for _, g := range groups {
+			if len(q.sandboxPartition[g].Sandboxes) > 0 {
+				active = append(active, g)
+			}
+		}
+		return active, q, nil
+	}
+	if len(groups) == 1 {
+		return groups, q, nil
+	}
+	if err := q.validate(); err != nil {
+		return nil, q, err
+	}
+	if err := q.sandboxFilters(); err != nil {
+		return nil, q, err
+	}
+	if s.Sandboxes == nil {
+		return nil, q, core.ErrSandboxesUnavailable
+	}
+	scopes, err := s.Sandboxes.SandboxLogScopes(ctx, SandboxLogScopesQuery{
+		Groups:    groups,
+		Sandboxes: q.Sandbox,
+	})
+	if err != nil {
+		return nil, q, err
+	}
+	partition := make(map[string]SandboxLogScope, len(scopes))
+	active := make([]string, 0, len(scopes))
+	for _, sc := range scopes {
+		partition[sc.Group] = sc
+		if len(sc.Sandboxes) > 0 {
+			active = append(active, sc.Group)
+		}
+	}
+	q.sandboxPartition = partition
+	return active, q, nil
+}
+
 // sandboxTarget opens every sandbox group read (history, label discovery and
 // the live tail): the key's grant, the filters, group authorization and
 // workspace resolution, retention floor clamping, then member resolution, so
@@ -156,6 +230,13 @@ func (s *Service) sandboxTarget(ctx context.Context, q *LogQuery) (tailTarget, e
 	}
 	if s.Sandboxes == nil {
 		return tailTarget{}, core.ErrSandboxesUnavailable
+	}
+	if q.sandboxResolved {
+		if err := s.scopeToRetention(ctx, q.sandboxScope.Workspace, q, false); err != nil {
+			return tailTarget{}, err
+		}
+		q.App, q.sandboxes, q.Types = "", slices.Clone(q.sandboxScope.Sandboxes), nil
+		return tailTarget{resource: group, workspace: q.sandboxScope.Workspace, namespace: q.sandboxScope.Namespace}, nil
 	}
 	// Resolve the group's workspace and apply its plan retention floor before
 	// listing members whenever the query can reach past the shortest retention
@@ -313,12 +394,16 @@ func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string
 
 func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
 	named := q.Sandbox
+	resolved := q.sandboxResolved
 	target, err := s.sandboxTailTarget(ctx, &q)
 	if err != nil {
 		return err
 	}
 	if s.History == nil {
 		return core.ErrLogStoreUnavailable
+	}
+	if resolved && len(named) == 0 {
+		return nil
 	}
 	pq := q.normalized()
 	pq.Direction, pq.Limit, pq.End = DirectionForward, maxLogLimit, time.Time{}
@@ -330,7 +415,7 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 		if err != nil {
 			return err
 		}
-		if len(named) == 0 {
+		if !resolved && len(named) == 0 {
 			select {
 			case <-sandboxes:
 			default:
@@ -364,7 +449,7 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return context.Cause(ctx)
 		case latest := <-sandboxes:
 			pq.sandboxes = latest
 		case <-ticker.C:

@@ -228,6 +228,10 @@ func (s *Service) queryLogPage(ctx context.Context, resources []string, q LogQue
 	// The resources' workspace plans are read once for the whole page, the
 	// line-beyond probe included.
 	ctx = core.WithRequestMemo(ctx)
+	resources, q, err = s.resolveSandboxSelection(ctx, resources, q)
+	if err != nil {
+		return logPage{}, err
+	}
 	if !q.mixedResources && hasMixedLogResources(resources) {
 		q.mixedResources = true
 	}

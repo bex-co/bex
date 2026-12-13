@@ -258,3 +258,160 @@ func TestLogGroupAuthorizationRunsBeforeListingSandboxes(t *testing.T) {
 		})
 	}
 }
+
+// w36/m1047: LogScopes authorizes every requested group before listing, lists
+// each distinct workspace once, partitions deduplicated named sandbox IDs
+// across the groups' visible members, keeps empty groups distinct from
+// unfiltered reads, and answers unknown, hidden or out-of-scope IDs with the
+// single-group SANDBOX_NOT_FOUND refusal.
+func TestLogScopesPartitionsAcrossAuthorizedGroups(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "id-c": f.ws, "id-admin": f.ws, "id-viewer": f.ws, "id-billing": f.ws, "id-b": f.other}
+	f.svc.Base.Authz = adminChecker{}
+
+	g1 := f.createGroup(t, "group-one")
+	g2 := f.createGroup(t, "group-two")
+	g3 := f.createGroup(t, "group-three")
+
+	mine1 := f.createNamed(t, g1.ID, "mine-1")
+	unselected1 := f.createNamed(t, g1.ID, "unselected-1")
+	ended1 := f.createNamed(t, g1.ID, "ended-1")
+	f.terminate(t, ended1)
+	mine2 := f.createNamed(t, g2.ID, "mine-2")
+	unselected2 := f.createNamed(t, g2.ID, "unselected-2")
+	mine3 := f.createNamed(t, g3.ID, "mine-3")
+
+	createAsC := func(groupID string) string {
+		t.Helper()
+		data, code := f.query(t, dashboardCtx("id-c", "cy@example.com"), `mutation($g: String) { createSandbox(sandboxGroupId: $g) { id } }`, map[string]any{"g": groupID})
+		if code != "" {
+			t.Fatalf("second member create in %s refused: %s", groupID, code)
+		}
+		return data["createSandbox"].(map[string]any)["id"].(string)
+	}
+	theirs1 := createAsC(g1.ID)
+	theirs2 := createAsC(g2.ID)
+
+	// 1. Valid pair across two same-workspace groups resolves to one ID per
+	// group, excludes unselected and hidden members, and lists OpenSandbox once.
+	before := f.openSandboxListCalls()
+	scopes, err := f.svc.LogScopes(identityCtx("id-a"), LogScopesQuery{
+		GroupIDs:  []string{g1.ID, g2.ID},
+		Sandboxes: []string{mine1, mine2},
+	})
+	if err != nil {
+		t.Fatalf("LogScopes(valid pair) = %v", err)
+	}
+	if got := f.openSandboxListCalls() - before; got != 1 {
+		t.Errorf("LogScopes for 2 same-workspace groups listed OpenSandbox %d times, want 1", got)
+	}
+	if len(scopes) != 2 ||
+		scopes[0].GroupID != g1.ID || scopes[0].Workspace != f.ws || scopes[0].Namespace != store.SandboxNamespace(f.ws) || !slices.Equal(scopes[0].Sandboxes, []string{mine1}) ||
+		scopes[1].GroupID != g2.ID || scopes[1].Workspace != f.ws || scopes[1].Namespace != store.SandboxNamespace(f.ws) || !slices.Equal(scopes[1].Sandboxes, []string{mine2}) {
+		t.Fatalf("LogScopes(valid pair) = %+v, want %s:[%s] and %s:[%s] (excluding %s, %s, %s, %s)",
+			scopes, g1.ID, mine1, g2.ID, mine2, unselected1, unselected2, theirs1, theirs2)
+	}
+
+	// 2. Repeated group IDs and repeated sandbox IDs contribute once, and ended
+	// visible sandboxes resolve like live ones.
+	scopes, err = f.svc.LogScopes(identityCtx("id-a"), LogScopesQuery{
+		GroupIDs:  []string{g1.ID, g2.ID, g1.ID},
+		Sandboxes: []string{mine1, mine2, mine1, ended1, mine2},
+	})
+	if err != nil {
+		t.Fatalf("LogScopes(repeated + ended) = %v", err)
+	}
+	if len(scopes) != 2 || !slices.Equal(scopes[0].Sandboxes, []string{mine1, ended1}) || !slices.Equal(scopes[1].Sandboxes, []string{mine2}) {
+		t.Fatalf("LogScopes(repeated + ended) = %+v, want [%s %s] and [%s]", scopes, mine1, ended1, mine2)
+	}
+
+	// 3. A group with no selected IDs returns an empty slice (distinct from
+	// unfiltered), while still authorizing the group.
+	scopes, err = f.svc.LogScopes(identityCtx("id-a"), LogScopesQuery{
+		GroupIDs:  []string{g1.ID, g2.ID},
+		Sandboxes: []string{mine1},
+	})
+	if err != nil {
+		t.Fatalf("LogScopes(empty second group) = %v", err)
+	}
+	if len(scopes) != 2 || !slices.Equal(scopes[0].Sandboxes, []string{mine1}) || len(scopes[1].Sandboxes) != 0 {
+		t.Fatalf("LogScopes(empty second group) = %+v, want %s:[%s] and %s:[]", scopes, g1.ID, mine1, g2.ID)
+	}
+
+	// 4. An admin sees another member's hardened sandboxes across both groups.
+	scopes, err = f.svc.LogScopes(identityCtx("id-admin"), LogScopesQuery{
+		GroupIDs:  []string{g1.ID, g2.ID},
+		Sandboxes: []string{theirs1, theirs2},
+	})
+	if err != nil || len(scopes) != 2 || !slices.Equal(scopes[0].Sandboxes, []string{theirs1}) || !slices.Equal(scopes[1].Sandboxes, []string{theirs2}) {
+		t.Fatalf("admin LogScopes = %+v %v, want [%s] and [%s]", scopes, err, theirs1, theirs2)
+	}
+
+	// 5. Unknown, hidden (another member's), and out-of-scope (third group's)
+	// sandbox IDs beside a valid ID all return the exact single-group
+	// SANDBOX_NOT_FOUND refusal.
+	const unknownSandbox = "sbx-d4b2c0j5lhkc73a1b2v9"
+	_, singleErr := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{GroupID: g1.ID, Sandboxes: []string{unknownSandbox}})
+	wantSandboxNotFound := notFoundShape(t, singleErr)
+	for name, badID := range map[string]string{
+		"unknown":      unknownSandbox,
+		"hidden":       theirs2,
+		"out-of-scope": mine3,
+	} {
+		_, err := f.svc.LogScopes(identityCtx("id-a"), LogScopesQuery{
+			GroupIDs:  []string{g1.ID, g2.ID},
+			Sandboxes: []string{mine1, badID},
+		})
+		if got := notFoundShape(t, err); got != wantSandboxNotFound {
+			t.Errorf("LogScopes with %s sandbox (%s) = %q, want %q", name, badID, got, wantSandboxNotFound)
+		}
+	}
+
+	// 6. Unknown group, foreign workspace's group, mismatched explicit ownerId,
+	// and Viewer/Billing roles all fail before listing OpenSandbox.
+	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2v8"
+	before = f.openSandboxListCalls()
+	_, unknownGroupErr := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{GroupID: unknownGroup})
+	wantGroupNotFound := notFoundShape(t, unknownGroupErr)
+	if _, err := f.svc.LogScopes(identityCtx("id-a"), LogScopesQuery{GroupIDs: []string{g1.ID, unknownGroup}, Sandboxes: []string{mine1}}); notFoundShape(t, err) != wantGroupNotFound {
+		t.Errorf("LogScopes with unknown second group = %v, want %q", err, wantGroupNotFound)
+	}
+	if _, err := f.svc.LogScopes(identityCtx("id-b"), LogScopesQuery{GroupIDs: []string{g1.ID, g2.ID}, Sandboxes: []string{mine1}}); notFoundShape(t, err) != wantGroupNotFound {
+		t.Errorf("LogScopes from another workspace = %v, want %q", err, wantGroupNotFound)
+	}
+	if _, err := f.svc.LogScopes(core.WithWorkspace(identityCtx("id-a"), f.other), LogScopesQuery{GroupIDs: []string{g1.ID, g2.ID}, Sandboxes: []string{mine1}}); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("LogScopes under non-member ownerId = %v, want ErrForbidden", err)
+	}
+	if _, err := f.svc.LogScopes(core.WithWorkspace(identityCtx("id-b"), f.other), LogScopesQuery{GroupIDs: []string{g1.ID, g2.ID}, Sandboxes: []string{mine1}}); notFoundShape(t, err) != wantGroupNotFound {
+		t.Errorf("LogScopes under mismatched member ownerId = %v, want %q", err, wantGroupNotFound)
+	}
+	for _, tc := range []struct {
+		name      string
+		subject   string
+		allowView bool
+	}{
+		{"viewer", "id-viewer", true},
+		{"billing", "id-billing", false},
+	} {
+		f.svc.Base.Authz = denyLogsChecker{allowView: tc.allowView}
+		if _, err := f.svc.LogScopes(identityCtx(tc.subject), LogScopesQuery{GroupIDs: []string{g1.ID, g2.ID}, Sandboxes: []string{mine1}}); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("LogScopes(%s) = %v, want ErrForbidden", tc.name, err)
+		}
+	}
+	if got := f.openSandboxListCalls() - before; got != 0 {
+		t.Errorf("group-authz / unknown-group LogScopes refusals listed OpenSandbox %d times, want 0", got)
+	}
+
+	// 7. A deleting second group fails with SANDBOX_GROUP_NOT_FOUND before listing.
+	f.svc.Base.Authz = adminChecker{}
+	if _, err := f.st.MarkSandboxGroupDeleting(context.Background(), f.ws, g2.ID); err != nil {
+		t.Fatal(err)
+	}
+	before = f.openSandboxListCalls()
+	if _, err := f.svc.LogScopes(identityCtx("id-a"), LogScopesQuery{GroupIDs: []string{g1.ID, g2.ID}, Sandboxes: []string{mine1}}); notFoundShape(t, err) != wantGroupNotFound {
+		t.Errorf("LogScopes with deleting second group = %v, want %q", err, wantGroupNotFound)
+	}
+	if got := f.openSandboxListCalls() - before; got != 0 {
+		t.Errorf("deleting second group listed OpenSandbox %d times, want 0", got)
+	}
+}

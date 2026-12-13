@@ -18,7 +18,6 @@ package sandbox
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -41,10 +40,24 @@ type LogScopeQuery struct {
 	Fresh        bool
 }
 
-// LogScope is what a sandbox group read may return: the group's workspace,
-// that workspace's sandbox namespace, where the shipper keeps the lines, and
-// the public ids of the sandboxes to read.
+// LogScopesQuery resolves a log read across one or more sandbox groups: every
+// requested group is authorized in the caller's workspace, and each distinct
+// named sandbox ID must belong to the visible sandboxes of one of those groups.
+// When Sandboxes is empty, each group resolves its visible sandboxes that
+// existed during [Since, Until]. Fresh re-asks the caller's relation uncached,
+// as a live tail's watchdog does.
+type LogScopesQuery struct {
+	GroupIDs     []string
+	Sandboxes    []string
+	Since, Until time.Time
+	Fresh        bool
+}
+
+// LogScope is what a sandbox group read may return: the group id, the group's
+// workspace, that workspace's sandbox namespace, where the shipper keeps the
+// lines, and the public ids of the sandboxes to read.
 type LogScope struct {
+	GroupID   string
 	Workspace string
 	Namespace string
 	Sandboxes []string
@@ -91,7 +104,7 @@ func (s *Service) LogGroupWorkspace(ctx context.Context, groupID string) (LogSco
 		return LogScope{}, err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
-	return LogScope{Workspace: ws, Namespace: store.SandboxNamespace(ws)}, nil
+	return LogScope{GroupID: groupID, Workspace: ws, Namespace: store.SandboxNamespace(ws)}, nil
 }
 
 // LogScope authorizes a read of a group's sandbox output as a read of their
@@ -109,37 +122,129 @@ func (s *Service) LogGroupWorkspace(ctx context.Context, groupID string) (LogSco
 // cannot reach is the same SANDBOX_GROUP_NOT_FOUND. With none named it is
 // every such sandbox that existed during [Since, Until], newest first.
 func (s *Service) LogScope(ctx context.Context, q LogScopeQuery) (LogScope, error) {
-	ctx, err := s.authorizeLogGroup(ctx, q.GroupID, q.Fresh)
+	scopes, err := s.LogScopes(ctx, LogScopesQuery{
+		GroupIDs:  []string{q.GroupID},
+		Sandboxes: q.Sandboxes,
+		Since:     q.Since,
+		Until:     q.Until,
+		Fresh:     q.Fresh,
+	})
 	if err != nil {
 		return LogScope{}, err
 	}
-	ws := s.WorkspaceOrDefault(ctx)
-	scope := LogScope{Workspace: ws, Namespace: store.SandboxNamespace(ws), Sandboxes: []string{}}
+	return scopes[0], nil
+}
+
+// LogScopes authorizes every distinct group in q.GroupIDs before listing any
+// group's sandboxes, then resolves q.Sandboxes across the combined visible set
+// of those groups (preserving group order and deduplicating repeated IDs).
+// Each named sandbox ID is associated with its owning authorized group; an
+// unknown, hidden, or out-of-scope ID returns the same SANDBOX_NOT_FOUND that
+// single-group LogScope returns, and a group with no matched IDs keeps an
+// empty Sandboxes slice so the caller can skip it without widening to an
+// unfiltered read.
+func (s *Service) LogScopes(ctx context.Context, q LogScopesQuery) ([]LogScope, error) {
+	groupIDs := distinctStrings(q.GroupIDs)
+	if len(groupIDs) == 0 {
+		if _, err := s.authorizeLogGroup(ctx, "", q.Fresh); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	type wsGroups struct {
+		ctx      context.Context
+		groupIdx map[string]int
+	}
+	scopes := make([]LogScope, len(groupIDs))
+	var workspaces []string
+	byWS := make(map[string]*wsGroups)
+	for i, id := range groupIDs {
+		gctx, err := s.authorizeLogGroup(ctx, id, q.Fresh)
+		if err != nil {
+			return nil, err
+		}
+		ws := s.WorkspaceOrDefault(gctx)
+		scopes[i] = LogScope{
+			GroupID:   id,
+			Workspace: ws,
+			Namespace: store.SandboxNamespace(ws),
+			Sandboxes: []string{},
+		}
+		entry, ok := byWS[ws]
+		if !ok {
+			entry = &wsGroups{ctx: gctx, groupIdx: map[string]int{}}
+			byWS[ws] = entry
+			workspaces = append(workspaces, ws)
+		}
+		entry.groupIdx[id] = i
+	}
 	if len(q.Sandboxes) == 0 && !q.Since.IsZero() && !q.Until.IsZero() && q.Until.Before(q.Since) {
-		return scope, nil
+		return scopes, nil
 	}
-	_, boxes, err := s.groupSandboxes(ctx, q.GroupID)
-	if err != nil {
-		return LogScope{}, err
-	}
-	if len(q.Sandboxes) == 0 {
+	// List each distinct workspace once and partition its visible sandboxes
+	// across the requested groups in that workspace, preserving newest-first
+	// order for unfiltered reads and avoiding N identical workspace listings.
+	ownerIdx := make(map[string]int)
+	for _, ws := range workspaces {
+		entry := byWS[ws]
+		boxes, err := s.workspaceLogSandboxes(entry.ctx, ws, q.Fresh)
+		if err != nil {
+			return nil, err
+		}
 		for _, box := range boxes {
-			if existedDuring(box, q.Since, q.Until) {
-				scope.Sandboxes = append(scope.Sandboxes, box.ID)
+			idx, ok := entry.groupIdx[box.SandboxGroupID]
+			if !ok {
+				continue
+			}
+			if len(q.Sandboxes) == 0 {
+				if existedDuring(box, q.Since, q.Until) {
+					scopes[idx].Sandboxes = append(scopes[idx].Sandboxes, box.ID)
+				}
+				continue
+			}
+			if _, exists := ownerIdx[box.ID]; !exists {
+				ownerIdx[box.ID] = idx
 			}
 		}
-		return scope, nil
 	}
-	for _, id := range q.Sandboxes {
-		if slices.Contains(scope.Sandboxes, id) {
+	if len(q.Sandboxes) == 0 {
+		return scopes, nil
+	}
+	for _, id := range distinctStrings(q.Sandboxes) {
+		idx, ok := ownerIdx[id]
+		if !ok {
+			return nil, sandboxNotFound(id)
+		}
+		scopes[idx].Sandboxes = append(scopes[idx].Sandboxes, id)
+	}
+	return scopes, nil
+}
+
+// workspaceLogSandboxes returns every live and ended sandbox of ws that the
+// caller may see (newest first), memoized per request unless fresh is true.
+func (s *Service) workspaceLogSandboxes(ctx context.Context, ws string, fresh bool) ([]Sandbox, error) {
+	if fresh {
+		return s.listFilteredRules(ctx, renderListStatuses, "", "", false)
+	}
+	return core.Memoized(ctx, "sandbox.workspaceLogSandboxes:"+ws, func() ([]Sandbox, error) {
+		return s.listFilteredRules(ctx, renderListStatuses, "", "", false)
+	})
+}
+
+func distinctStrings(in []string) []string {
+	if len(in) <= 1 {
+		return in
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, v := range in {
+		if _, dup := seen[v]; dup {
 			continue
 		}
-		if !slices.ContainsFunc(boxes, func(box Sandbox) bool { return box.ID == id }) {
-			return LogScope{}, sandboxNotFound(id)
-		}
-		scope.Sandboxes = append(scope.Sandboxes, id)
+		seen[v] = struct{}{}
+		out = append(out, v)
 	}
-	return scope, nil
+	return out
 }
 
 // existedDuring reports whether box can have written a line in [since,
