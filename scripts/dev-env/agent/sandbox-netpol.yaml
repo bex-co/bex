@@ -5,9 +5,9 @@
 # (lego/backend/internal/store/namespaces.go, allowNetworkPolicies → RegimeSandbox
 # returns nil). In production the three sanctioned paths are granted by
 # CLUSTER-WIDE CILIUM policies instead:
-#     sandbox-agent-driver-ingress   gateway -> sandbox :8787
-#     sandbox-execd-ingress          gateway -> sandbox execd
-#     sandbox-ports-ingress          sandbox-ports edge -> a sandbox's own ports
+#     sandbox-agent-driver-ingress      gateway -> sandbox :8787
+#     sandbox-ports-ingress             sandbox-ports edge -> a sandbox's own ports
+#     sandbox-ports-execd-free-ingress  sandbox-ports edge -> 44772 of a Pod with no execd
 #     the DNS/FQDN/SNI egress allowlist
 # The CAPD mock runs CALICO, and deploy/gitops/overlays/local deletes every one
 # of those CiliumNetworkPolicy/CiliumClusterwideNetworkPolicy objects because the
@@ -20,7 +20,7 @@
 # Cilium rules and nothing more. They are deliberately NARROWER than a blanket
 # allow: egress is restricted to kube-dns and to the gateway Pod on its two
 # broker ports, ingress to the gateway Pod on the driver port and to the
-# sandbox-ports edge on every port but execd's.
+# sandbox-ports edge on every port, 44772 only where the Pod runs no execd.
 #
 # IMPORTANT — these objects intentionally carry NO `app.bex.co/managed-by` label.
 # pruneManagedNetworkPolicies() lists only labelled policies, so an unlabelled one
@@ -114,8 +114,9 @@ spec:
 ---
 # Public sandbox ports (w22/m937, ADR104 § Ports and public URLs): the
 # sandbox-ports edge dialing a Render sandbox's own ports, every TCP port but
-# execd's 44772. Production grants this with the cluster-wide Cilium
-# `sandbox-ports-ingress` policy, which also checks the edge's ServiceAccount.
+# 44772, where a Pod created before w22/m957 runs OpenSandbox's execd.
+# Production grants this with the cluster-wide Cilium `sandbox-ports-ingress`
+# policy, which also checks the edge's ServiceAccount.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -146,3 +147,33 @@ spec:
         - protocol: TCP
           port: 44773
           endPort: 65535
+---
+# 44772 of a Pod that runs no execd (w22/m957), which the BatchSandbox template
+# marks bex.co/execd=none: Cilium's `sandbox-ports-execd-free-ingress`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dev-local-sandbox-ports-execd-free-ingress
+  namespace: __SANDBOX_NS__
+spec:
+  podSelector:
+    matchLabels:
+      app.bex.co/regime: sandbox
+      bex.co/execd: none
+    matchExpressions:
+      - key: bex.co/sandbox-id
+        operator: Exists
+      - key: bex.co/agent-session
+        operator: DoesNotExist
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bex-sandbox-ports
+      ports:
+        - protocol: TCP
+          port: 44772

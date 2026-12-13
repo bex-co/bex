@@ -408,28 +408,6 @@ spec:
             - port: "8086"
               protocol: TCP
 ---
-# Execd is the only inbound path to a sandbox Pod. Kubernetes NetworkPolicy
-# cannot match a ServiceAccount, so this identity check must stay Cilium-native:
-# a Pod that merely spoofs the server workload label is still denied.
-apiVersion: cilium.io/v2
-kind: CiliumClusterwideNetworkPolicy
-metadata:
-  name: sandbox-execd-ingress
-spec:
-  endpointSelector:
-    matchLabels:
-      app.bex.co/regime: sandbox
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: opensandbox-system
-            k8s:io.cilium.k8s.policy.serviceaccount: opensandbox-server
-            k8s:app.kubernetes.io/name: opensandbox-server
-      toPorts:
-        - ports:
-            - port: "44772"
-              protocol: TCP
----
 # ADR047 D3: the in-sandbox agent driver exposes its AI SDK UI-message SSE and
 # raw-ACP WebSocket on one local HTTP port. The isolated gateway is the only
 # network identity allowed to reach it; tenant Pods, peer sandboxes, platform
@@ -456,13 +434,14 @@ spec:
 # Public sandbox ports (w22/m937, docs/ADR104-sandbox-render-parity.md § Ports
 # and public URLs): the sandbox-ports edge serves a /v1/sandboxes sandbox's
 # exposed ports at https://<sandboxId>--<port>.<base domain>. The edge is the
-# one identity this adds to a sandbox Pod's ingress, on every TCP port a
-# process may expose: all but execd's 44772, which stays opensandbox-server's
-# alone (sandbox-execd-ingress). Only Render sandboxes' Pods are selected (an
-# immutable bex.co/sandbox-id, sandbox-pod-admission.yaml); agent-session Pods
-# are not, so their driver (8787) and every other port stay closed to it. Which port of which
-# sandbox the edge forwards to is bex-api's answer from the exposed set; this
-# bounds what a compromised edge could reach to these ports of these Pods.
+# one identity this adds to a sandbox Pod's ingress, on every TCP port but
+# 44772, where a Pod created before w22/m957 still runs OpenSandbox's execd;
+# sandbox-ports-execd-free-ingress adds 44772 on every Pod that runs none.
+# Only Render sandboxes' Pods are selected (an immutable bex.co/sandbox-id,
+# sandbox-pod-admission.yaml); agent-session Pods are not, so their driver
+# (8787) and every other port stay closed to it. Which port of which sandbox
+# the edge forwards to is bex-api's answer from the exposed set; this bounds
+# what a compromised edge could reach to these ports of these Pods.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -489,6 +468,37 @@ spec:
               protocol: TCP
             - port: "44773"
               endPort: 65535
+              protocol: TCP
+---
+# 44772 is the user's like any other port on a Pod that runs no execd
+# (w22/m957, as on Render): the BatchSandbox template stamps bex.co/execd=none
+# together with the execd image whose execd exits at once, and a resumed Pod
+# keeps its sandbox's template, so the label is on exactly those Pods (an
+# immutable label, sandbox-pod-admission.yaml). A Pod without it keeps the
+# carve-out above, and bex-api never resolves its 44772 either.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: sandbox-ports-execd-free-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/regime: sandbox
+      bex.co/execd: none
+    matchExpressions:
+      - key: bex.co/sandbox-id
+        operator: Exists
+      - key: bex.co/agent-session
+        operator: DoesNotExist
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            k8s:io.cilium.k8s.policy.serviceaccount: bex-sandbox-ports
+            k8s:app.kubernetes.io/name: bex-sandbox-ports
+      toPorts:
+        - ports:
+            - port: "44772"
               protocol: TCP
 ---
 # Authenticate the lifecycle API's one inbound caller by Cilium identity, not a
@@ -642,9 +652,9 @@ spec:
 ---
 # The sandbox-ports edge faces the internet and forwards to sandbox Pods, so
 # its egress is exactly its two peers and DNS: bex-api's resolve verb, and the
-# exposable ports of /v1/sandboxes Pods (the mirror of sandbox-ports-ingress).
-# A compromised edge reaches no other platform service, no agent-session Pod
-# and no execd.
+# exposable ports of /v1/sandboxes Pods (the mirror of sandbox-ports-ingress
+# and sandbox-ports-execd-free-ingress). A compromised edge reaches no other
+# platform service, no agent-session Pod and no execd.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -688,6 +698,19 @@ spec:
               protocol: TCP
             - port: "44773"
               endPort: 65535
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:app.bex.co/regime: sandbox
+            k8s:bex.co/execd: none
+          matchExpressions:
+            - key: k8s:bex.co/sandbox-id
+              operator: Exists
+            - key: k8s:bex.co/agent-session
+              operator: DoesNotExist
+      toPorts:
+        - ports:
+            - port: "44772"
               protocol: TCP
 ---
 # Agent Git/model credential hops and the full-tier egress proxy (:8085,
@@ -821,10 +844,9 @@ spec:
 ---
 # A lifecycle-server compromise must not turn its control-plane bearer into an
 # unrestricted exfiltration primitive. Its only outbound dependencies are the
-# Kubernetes API, the bex-api tenant-key resolver, cluster DNS, and execd in a
-# sandbox Pod. Selecting the server in a Cilium policy makes every other egress
-# destination default-denied while allowing sandbox namespaces dynamically by
-# workload identity rather than by namespace name.
+# Kubernetes API, the bex-api tenant-key resolver and cluster DNS; it never
+# calls into a sandbox Pod (w22/m957 t001). Selecting the server in a Cilium
+# policy makes every other egress destination default-denied.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -872,13 +894,6 @@ spec:
             # on this cluster. The client dials 443; the classified
             # kube-apiserver backend receives 6443 (confirmed by Hubble).
             - port: "6443"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:app.bex.co/regime: sandbox
-      toPorts:
-        - ports:
-            - port: "44772"
               protocol: TCP
 ---
 # The controller has no DNS or external dependency: the in-cluster Kubernetes

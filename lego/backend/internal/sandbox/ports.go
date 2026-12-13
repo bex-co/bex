@@ -59,19 +59,19 @@ type ExposedPortStore interface {
 }
 
 // errPortNotExposed is a host that serves nothing: a port the sandbox has not
-// exposed, a sandbox that does not exist, or execd's port. The edge answers
-// 404.
+// exposed or a sandbox that does not exist. The edge answers 404.
 var errPortNotExposed = errors.New("sandbox port not exposed")
 
 // portReadTimeout bounds one resolve: the edge holds a request while it waits.
 const portReadTimeout = 5 * time.Second
 
-// resolvePort is where a request for the sandbox's port goes. It refuses
-// execd's port whatever the exposed set says, and an agent session's sandbox,
-// which has no public ports. A held port answers Held before any other read:
-// the hold takes the URL offline whatever the sandbox's state (w22/m938).
+// resolvePort is where a request for the sandbox's port goes. It refuses an
+// agent session's sandbox, which has no public ports, and never gives the
+// address of a pod that may still run execd for execd's port (w22/m957). A
+// held port answers Held before any other read: the hold takes the URL offline
+// whatever the sandbox's state (w22/m938).
 func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
-	if _, ok := sandboxhost.Label(sandboxID, port); !ok || port == sandboxhost.ExecdPort {
+	if _, ok := sandboxhost.Label(sandboxID, port); !ok {
 		return sandboxhost.Target{}, errPortNotExposed
 	}
 	if s.ExposedPorts == nil || s.Keys == nil || !s.enabled() {
@@ -112,16 +112,26 @@ func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (
 	if status != StatusRunning {
 		return target, nil
 	}
-	target.PodIP, err = s.sandboxPodIP(ctx, ws, sandboxID)
-	return target, err
+	pod, err := s.servingSandboxPod(ctx, ws, sandboxID)
+	switch {
+	case err != nil || pod == nil:
+		return target, err
+	case port == sandboxhost.ExecdPort && sandboxhost.RunsExecd(pod.Labels):
+		// A pod created before w22/m957 keeps execd on this port for the
+		// sandbox's whole life: the URL answers as a port nothing listens on.
+		target.NoListener = true
+	default:
+		target.PodIP = pod.Status.PodIP
+	}
+	return target, nil
 }
 
-// sandboxPodIP is the address of the sandbox's ready pod, "" when it has
-// none: a pod that is starting, ending or on a node that stopped answering
-// gets no request.
-func (s *Service) sandboxPodIP(ctx context.Context, workspace, sandboxID string) (string, error) {
+// servingSandboxPod is the sandbox's ready pod, nil when it has none: a pod
+// that is starting, ending or on a node that stopped answering gets no
+// request.
+func (s *Service) servingSandboxPod(ctx context.Context, workspace, sandboxID string) (*corev1.Pod, error) {
 	if s.Pods == nil {
-		return "", errors.New("sandbox ports: no pod reader")
+		return nil, errors.New("sandbox ports: no pod reader")
 	}
 	// The edge re-asks about every held port every 2 s, so the list is served
 	// from the API server's watch cache (resourceVersion 0), not etcd.
@@ -130,14 +140,14 @@ func (s *Service) sandboxPodIP(ctx context.Context, workspace, sandboxID string)
 		metadataPublicID: sandboxID,
 		metadataRegime:   metadataSandboxRegime,
 	}, &client.ListOptions{Raw: &metav1.ListOptions{ResourceVersion: "0"}}); err != nil {
-		return "", fmt.Errorf("sandbox ports: read the pod: %w", err)
+		return nil, fmt.Errorf("sandbox ports: read the pod: %w", err)
 	}
 	for i := range pods.Items {
 		if pod := &pods.Items[i]; servingPod(pod) {
-			return pod.Status.PodIP, nil
+			return pod, nil
 		}
 	}
-	return "", nil
+	return nil, nil
 }
 
 // servingPod reports a running, ready, non-terminating sandbox pod with an

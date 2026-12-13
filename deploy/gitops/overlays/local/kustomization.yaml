@@ -80,12 +80,6 @@ patches:
       apiVersion: cilium.io/v2
       kind: CiliumClusterwideNetworkPolicy
       metadata:
-        name: sandbox-execd-ingress
-      $patch: delete
-  - patch: |-
-      apiVersion: cilium.io/v2
-      kind: CiliumClusterwideNetworkPolicy
-      metadata:
         name: opensandbox-server-ingress
       $patch: delete
   - patch: |-
@@ -105,6 +99,12 @@ patches:
       kind: CiliumClusterwideNetworkPolicy
       metadata:
         name: sandbox-ports-ingress
+      $patch: delete
+  - patch: |-
+      apiVersion: cilium.io/v2
+      kind: CiliumClusterwideNetworkPolicy
+      metadata:
+        name: sandbox-ports-execd-free-ingress
       $patch: delete
   - patch: |-
       apiVersion: cilium.io/v2

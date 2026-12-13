@@ -1,5 +1,5 @@
-# OpenSandbox's execd image with bex's exec helper beside execd (w22/m790,
-# ADR104 D7).
+# OpenSandbox's execd image with bex's exec helper (w22/m790, ADR104 D7) and
+# no running execd (w22/m957).
 #
 # Every sandbox pod's execd-installer init container copies execd and
 # bootstrap.sh out of `execd_image` into /opt/opensandbox, and with bex's
@@ -9,6 +9,16 @@
 # execDispatch), so a command costs the sandbox about a quarter of the CPU the
 # shell wrapper does under gVisor. The helper stays out of the user's image
 # and out of every snapshot of it.
+#
+# execd itself is replaced by a script that exits at once. OpenSandbox's
+# bootstrap.sh starts `$EXECD &` before the user's command, and execd listens
+# on TCP 44772 with no socket option, so it took a port Render leaves to the
+# user. Nothing bex runs calls it: commands and files go through pods/exec
+# (ADR104 § Ports and public URLs, w22/m957 t001). With the script a sandbox
+# pod listens on nothing until the user's process does, and the installer and
+# bootstrap.sh run unchanged: the script is backgrounded and nothing waits on
+# it. A script rather than a binary serves both platforms, and bootstrap.sh
+# already needs /bin/sh in the user's image.
 #
 # Build (CI: sandbox-execd-image.yml, on main, for linux/amd64 and arm64; the
 # context is lego/):
@@ -27,7 +37,9 @@ COPY backend/go.mod backend/go.sum ./
 COPY backend/cmd/bex-exec/main.go ./cmd/bex-exec/
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH}" GOPROXY=off \
     go build -trimpath -ldflags='-s -w' -o /workspace/bex-exec ./cmd/bex-exec
+RUN printf '%s\n' '#!/bin/sh' '# bex starts no command runner in a sandbox (w22/m957).' 'exit 0' >/workspace/execd
 
 FROM opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219154a6a49a5d636217d2a3a
 # execd's working directory, where the installer copies from.
 COPY --from=builder --chmod=0755 /workspace/bex-exec /bex-exec
+COPY --from=builder --chmod=0755 /workspace/execd /execd

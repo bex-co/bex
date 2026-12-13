@@ -135,11 +135,10 @@ func TestPortVerbsFollowRendersContract(t *testing.T) {
 	}
 }
 
-// A port Render would refuse is a 400 on every verb, and so is execd's,
-// which no URL ever serves; nothing is written.
+// A port Render would refuse is a 400 on every verb; nothing is written.
 func TestPortVerbsRefuseAPortOutsideTheRange(t *testing.T) {
 	f := newExposedPortsFixture(t, "Running")
-	for _, port := range []any{0, -1, 65536, "http", sandboxhost.ExecdPort} {
+	for _, port := range []any{0, -1, 65536, "http"} {
 		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 			rec := f.port(method, port)
 			if _, code, _ := errorBody(t, rec); rec.Code != http.StatusBadRequest || code != CodeSandboxPortInvalid {
@@ -346,7 +345,6 @@ func TestCreateRefusesPortsItCannotServe(t *testing.T) {
 		code  string
 	}{
 		{"a port out of range", []PortRequest{{Port: 0}}, CodeSandboxPortInvalid},
-		{"execd's port", []PortRequest{{Port: sandboxhost.ExecdPort}}, CodeSandboxPortInvalid},
 		{"a port twice", []PortRequest{{Port: 8080}, {Port: 8080}}, CodeSandboxPortInvalid},
 		{"udp", []PortRequest{{Protocol: "udp", Port: 8080}}, CodeSandboxPortInvalid},
 		{"eleven ports", func() []PortRequest {
@@ -432,6 +430,57 @@ func TestPortVerbsAgreeAcrossGraphQLAndMCP(t *testing.T) {
 	}
 	if got := f.list(t); len(got) != MaxExposedPorts-2 {
 		t.Fatalf("after both hides the sandbox exposes %d ports, want %d", len(got), MaxExposedPorts-2)
+	}
+}
+
+// Render reserves no port, and since w22/m957 neither does bex: 44772, where
+// OpenSandbox's execd listened in a sandbox created before then, is exposed,
+// read, listed and hidden like any other port on REST, GraphQL and MCP, and a
+// create on each of them takes it and answers its URL.
+func TestEverySurfaceTakesPort44772(t *testing.T) {
+	const port = sandboxhost.ExecdPort
+	f := newExposedPortsFixture(t, "Running")
+	if got := decodePort(t, f.port(http.MethodPut, port)); got != portView(port) {
+		t.Fatalf("REST expose %d = %+v, want %+v", port, got, portView(port))
+	}
+	if got := decodePort(t, f.port(http.MethodGet, port)); got != portView(port) {
+		t.Fatalf("REST get %d = %+v", port, got)
+	}
+	if got := f.list(t); !slices.Equal(got, []ExposedPort{portView(port)}) {
+		t.Fatalf("REST list = %+v, want %d alone", got, port)
+	}
+	if rec := f.port(http.MethodDelete, port); rec.Code != http.StatusNoContent {
+		t.Fatalf("REST hide %d = %d %s", port, rec.Code, rec.Body)
+	}
+	gql := newGQLDriver(t, f.svc)
+	got := gql.run("exposeSandboxPort", `mutation($id: String!) { exposeSandboxPort(id: $id, port: 44772, ownerId: "tea-a") { url } }`,
+		map[string]any{"id": portsTestSbx})
+	if got.Code != "" || !strings.Contains(fmt.Sprint(got.Raw["result"]), portView(port).URL) {
+		t.Fatalf("GraphQL expose %d = %+v", port, got)
+	}
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	if got := mcpd.call("hide_sandbox_port", map[string]any{"id": portsTestSbx, "port": port}); got.Code != "" {
+		t.Fatalf("MCP hide %d = %+v", port, got)
+	}
+	if got := mcpd.call("expose_sandbox_port", map[string]any{"id": portsTestSbx, "port": port}); got.Code != "" ||
+		!strings.Contains(fmt.Sprint(got.Raw["result"]), portView(port).URL) {
+		t.Fatalf("MCP expose %d = %+v", port, got)
+	}
+
+	served := fmt.Sprintf("--%d.%s", port, portsTestDomain)
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes",
+		strings.NewReader(`{"exposedPorts":[{"protocol":"tcp","port":44772}]}`)).WithContext(callerCtx()))
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), served) {
+		t.Fatalf("REST create with %d = %d %s, want 201 and its URL", port, rec.Code, rec.Body)
+	}
+	created := gql.run("createSandbox", `mutation { createSandbox(exposedPorts: [{port: 44772}]) { id exposedPorts { port url } } }`, nil)
+	if created.Code != "" || !strings.Contains(fmt.Sprint(created.Raw["result"]), served) {
+		t.Fatalf("GraphQL create with %d = %+v", port, created)
+	}
+	spawned := mcpd.call("spawn_sandbox", map[string]any{"exposedPorts": []any{map[string]any{"protocol": "tcp", "port": port}}})
+	if spawned.Code != "" || !strings.Contains(fmt.Sprint(spawned.Raw["result"]), served) {
+		t.Fatalf("MCP spawn with %d = %+v", port, spawned)
 	}
 }
 

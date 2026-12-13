@@ -108,16 +108,11 @@ func (s *Service) portViews(sandboxID string, ports []int) []ExposedPort {
 	return out
 }
 
-// validatePort refuses a port Render would not accept and execd's, which no
-// URL ever serves (ADR104 § Ports and public URLs, Reserved ports).
+// validatePort refuses a port Render would not accept. Render reserves none,
+// and neither does bex (w22/m957, ADR104 § Ports and public URLs).
 func validatePort(port int) error {
 	if port < sandboxhost.MinPort || port > sandboxhost.MaxPort {
 		return portOutOfRange(port)
-	}
-	if port == sandboxhost.ExecdPort {
-		return core.NewBadRequestError(CodeSandboxPortInvalid,
-			fmt.Sprintf("port %d is reserved for the sandbox's command runner: expose another port", port),
-			map[string]any{"port": port})
 	}
 	return nil
 }

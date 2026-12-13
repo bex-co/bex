@@ -175,9 +175,10 @@ func portPod(name, sandboxID, ip string, ready bool, extra map[string]string) *c
 	}
 }
 
-// newPortsFixture serves one workspace whose sandbox exposes 8080 and 6080 and
-// execd's port, an agent session's sandbox that claims a port, and a sandbox
-// of another workspace that an exposed row wrongly names.
+// newPortsFixture serves one workspace whose sandbox exposes 8080, 6080 and
+// 44772, execd's port in a pod created before w22/m957, an agent session's
+// sandbox that claims a port, and a sandbox of another workspace that an
+// exposed row wrongly names.
 func newPortsFixture(t *testing.T, pods ...client.Object) *portsFixture {
 	t.Helper()
 	f := &portsFixture{state: map[string]string{portsSbx: "Running", portsAgent: "Running", portsOther: "Running"}}
@@ -270,9 +271,8 @@ func TestResolvePortServesARunningSandboxsReadyPod(t *testing.T) {
 }
 
 // Every host that serves nothing is one 404: a port not in the set, an
-// unknown sandbox, execd's port even when the set names it, an agent
-// session's sandbox, a sandbox whose workspace is not the set's, and a host
-// that is not a sandbox port at all.
+// unknown sandbox, an agent session's sandbox, a sandbox whose workspace is
+// not the set's, and a host that is not a sandbox port at all.
 func TestResolvePortNotFoundCases(t *testing.T) {
 	f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil))
 	for _, tc := range []struct {
@@ -282,7 +282,6 @@ func TestResolvePortNotFoundCases(t *testing.T) {
 	}{
 		{"port not exposed", portsSbx, 3000},
 		{"unknown sandbox", "sbx-d4mvfo6vpot3h9ff1fff", 8080},
-		{"execd", portsSbx, sandboxhost.ExecdPort},
 		{"agent session", portsAgent, 8080},
 		{"another workspace", portsOther, 8080},
 		{"port out of range", portsSbx, 65536},
@@ -299,6 +298,38 @@ func TestResolvePortNotFoundCases(t *testing.T) {
 	f.svc.PortResolveHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sandbox-ports/"+portsSbx+"/http", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("a non-numeric port answered %d", rec.Code)
+	}
+}
+
+// 44772 is served from a pod that runs no execd (w22/m957): one the BatchSandbox
+// template marked. A pod without the mark was created before then, or resumed
+// from such a sandbox's template, and may still run execd there, so the edge
+// is told nothing listens and never gets its address for 44772; its other
+// ports serve as before. The answer travels over the verb the edge calls.
+func TestResolvePortServes44772OnlyFromAPodWithoutExecd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		labels map[string]string
+		serves bool
+	}{
+		"marked":         {map[string]string{sandboxhost.ExecdLabel: sandboxhost.ExecdNone}, true},
+		"unmarked":       {nil, false},
+		"another value":  {map[string]string{sandboxhost.ExecdLabel: "true"}, false},
+		"an empty value": {map[string]string{sandboxhost.ExecdLabel: ""}, false},
+	} {
+		f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, tc.labels))
+		code, target := resolveOverHTTP(t, f.svc, portsSbx, sandboxhost.ExecdPort)
+		if code != http.StatusOK || target.Status != string(StatusRunning) || target.Workspace != portsWS {
+			t.Fatalf("%s: 44772 = %d %+v, want the running sandbox", name, code, target)
+		}
+		if tc.serves && (!target.Serves() || target.PodIP != "10.0.0.7" || target.NoListener) {
+			t.Errorf("%s: 44772 = %+v, want the pod's address", name, target)
+		}
+		if !tc.serves && (target.Serves() || target.PodIP != "" || !target.NoListener) {
+			t.Errorf("%s: 44772 = %+v, want no listener and no address", name, target)
+		}
+		if _, target := resolveOverHTTP(t, f.svc, portsSbx, 8080); !target.Serves() || target.PodIP != "10.0.0.7" || target.NoListener {
+			t.Errorf("%s: 8080 = %+v, want the pod's address", name, target)
+		}
 	}
 }
 
@@ -360,22 +391,22 @@ func (failingPorts) ExposedSandboxPort(context.Context, string, int) (store.Expo
 
 // A held sandbox's or workspace's port answers held with no address, before
 // any OpenSandbox or pod read, whatever the sandbox's state: the hold takes
-// the URL offline even while the sandbox runs (w22/m938). Execd's port and a
-// port that is not exposed stay 404 under a hold.
+// the URL offline even while the sandbox runs (w22/m938), 44772 included. A
+// port that is not exposed stays 404 under a hold.
 func TestResolvePortAnswersAHold(t *testing.T) {
 	for _, holder := range []string{portsSbx, portsWS} {
 		f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil))
 		f.svc.ExposedPorts.(*exposedSet).hold(holder)
 		f.svc.Client = NewClient("http://127.0.0.1:1") // a read would fail the resolve
-		code, target := resolveOverHTTP(t, f.svc, portsSbx, 8080)
-		if code != http.StatusOK || !target.Held || target.Serves() || target.PodIP != "" ||
-			target.Workspace != portsWS || target.Namespace != store.SandboxNamespace(portsWS) {
-			t.Fatalf("held by %s: %d %+v, want held with no address", holder, code, target)
-		}
-		for _, port := range []int{sandboxhost.ExecdPort, 3000} {
-			if code, _ := resolveOverHTTP(t, f.svc, portsSbx, port); code != http.StatusNotFound {
-				t.Fatalf("held by %s: port %d answered %d, want 404", holder, port, code)
+		for _, port := range []int{8080, sandboxhost.ExecdPort} {
+			code, target := resolveOverHTTP(t, f.svc, portsSbx, port)
+			if code != http.StatusOK || !target.Held || target.Serves() || target.PodIP != "" ||
+				target.Workspace != portsWS || target.Namespace != store.SandboxNamespace(portsWS) {
+				t.Fatalf("held by %s: port %d = %d %+v, want held with no address", holder, port, code, target)
 			}
+		}
+		if code, _ := resolveOverHTTP(t, f.svc, portsSbx, 3000); code != http.StatusNotFound {
+			t.Fatalf("held by %s: port 3000 answered %d, want 404", holder, code)
 		}
 	}
 }

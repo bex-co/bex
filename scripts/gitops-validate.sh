@@ -2504,17 +2504,16 @@ if [ -f "$EGRESS" ]; then
   [ "$sandbox_deny" = "host,kube-apiserver,remote-node:169.254.0.0/16,fe80::/10:10.0.0.0/8,100.64.0.0/10,172.16.0.0/12,192.168.0.0/16,fc00::/7:443:TCP" ] \
     || { echo "FAIL: sandbox host/node/metadata/private-rebinding deny is '$sandbox_deny'" >&2; fail=1; }
 
-  sandbox_execd_ingress="$(yq -N \
-    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-execd-ingress") |
-      [.spec.endpointSelector.matchLabels."app.bex.co/regime",
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.kubernetes.pod.namespace",
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
-       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:app.kubernetes.io/name",
-       .spec.ingress[0].toPorts[0].ports[0].protocol,
-       .spec.ingress[0].toPorts[0].ports[0].port] | join(":")' \
-    "$EGRESS" | tr -d '\n')"
-  [ "$sandbox_execd_ingress" = "sandbox:opensandbox-system:opensandbox-server:opensandbox-server:TCP:44772" ] \
-    || { echo "FAIL: sandbox execd ingress identity is '$sandbox_execd_ingress'" >&2; fail=1; }
+  # Nothing calls OpenSandbox's execd (w22/m957): no policy admits any identity
+  # to a sandbox Pod's 44772 but the edge, and only on a Pod that runs none
+  # (sandbox-ports-execd-free-ingress, checked below).
+  execd_admitted="$(yq -N -o=json -I=0 'select(.kind == "CiliumClusterwideNetworkPolicy")' "$EGRESS" | jq -r '
+    select(.metadata.name != "sandbox-ports-execd-free-ingress" and .metadata.name != "sandbox-ports-edge-egress") |
+    select([.spec.ingress[]?, .spec.egress[]? | .toPorts[]?.ports[]? |
+      (.port | tonumber) as $p | $p == 44772 or ($p <= 44772 and (.endPort // 0) >= 44772)] | any) |
+    .metadata.name' | sort -u | tr '\n' ' ')"
+  [ -z "$execd_admitted" ] \
+    || { echo "FAIL: these Cilium policies admit a sandbox Pod's 44772, where an old Pod runs execd: $execd_admitted" >&2; fail=1; }
 
   agent_driver_ingress="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-agent-driver-ingress") |
@@ -2564,20 +2563,27 @@ if [ -f "$EGRESS" ]; then
     || { echo "FAIL: sandbox exec-gateway deny complement drifted: '$exec_gateway_deny_keys'" >&2; fail=1; }
 
   # Public sandbox ports (w22/m937): the edge reaches /v1/sandboxes Pods on every
-  # TCP port but execd's 44772 and no agent-session Pod, and bex-api's :8095
-  # resolve verb admits the edge alone. Each side is pinned by exact identity.
+  # TCP port but 44772 and no agent-session Pod, and 44772 only on a Pod that
+  # runs no execd (bex.co/execd=none, w22/m957), and bex-api's :8095 resolve
+  # verb admits the edge alone. Each side is pinned by exact identity.
   sandbox_ports_ingress="$(yq -N -o=json -I=0 \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-ingress")' "$EGRESS" | jq -cS '
       {"selector": .spec.endpointSelector, "rules": (.spec.ingress | length), "denies": (.spec.ingressDeny | length),
        "from": .spec.ingress[0].fromEndpoints, "ports": .spec.ingress[0].toPorts}')"
   [ "$sandbox_ports_ingress" = '{"denies":0,"from":[{"matchLabels":{"k8s:app.kubernetes.io/name":"bex-sandbox-ports","k8s:io.cilium.k8s.policy.serviceaccount":"bex-sandbox-ports","k8s:io.kubernetes.pod.namespace":"bex-system"}}],"ports":[{"ports":[{"endPort":44771,"port":"1","protocol":"TCP"},{"endPort":65535,"port":"44773","protocol":"TCP"}]}],"rules":1,"selector":{"matchExpressions":[{"key":"bex.co/sandbox-id","operator":"Exists"},{"key":"bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"app.bex.co/regime":"sandbox"}}}' ] \
     || { echo "FAIL: sandbox-ports ingress is '$sandbox_ports_ingress': only the edge, only /v1/sandboxes Pods, every TCP port but 44772" >&2; fail=1; }
+  sandbox_ports_execd_free="$(yq -N -o=json -I=0 \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-execd-free-ingress")' "$EGRESS" | jq -cS '
+      {"selector": .spec.endpointSelector, "rules": (.spec.ingress | length), "denies": (.spec.ingressDeny | length),
+       "from": .spec.ingress[0].fromEndpoints, "ports": .spec.ingress[0].toPorts}')"
+  [ "$sandbox_ports_execd_free" = '{"denies":0,"from":[{"matchLabels":{"k8s:app.kubernetes.io/name":"bex-sandbox-ports","k8s:io.cilium.k8s.policy.serviceaccount":"bex-sandbox-ports","k8s:io.kubernetes.pod.namespace":"bex-system"}}],"ports":[{"ports":[{"port":"44772","protocol":"TCP"}]}],"rules":1,"selector":{"matchExpressions":[{"key":"bex.co/sandbox-id","operator":"Exists"},{"key":"bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"app.bex.co/regime":"sandbox","bex.co/execd":"none"}}}' ] \
+    || { echo "FAIL: sandbox-ports-execd-free-ingress is '$sandbox_ports_execd_free': only the edge, only 44772, only /v1/sandboxes Pods labelled bex.co/execd=none" >&2; fail=1; }
   sandbox_ports_egress="$(yq -N -o=json -I=0 \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-edge-egress")' "$EGRESS" | jq -cS '
       {"selector": .spec.endpointSelector.matchLabels, "rules": (.spec.egress | length),
-       "sandbox": .spec.egress[2], "api": .spec.egress[1]}')"
-  [ "$sandbox_ports_egress" = '{"api":{"toEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/name":"bex-api","k8s:io.cilium.k8s.policy.serviceaccount":"bex-api","k8s:io.kubernetes.pod.namespace":"bex-system"}}],"toPorts":[{"ports":[{"port":"8095","protocol":"TCP"}]}]},"rules":3,"sandbox":{"toEndpoints":[{"matchExpressions":[{"key":"k8s:bex.co/sandbox-id","operator":"Exists"},{"key":"k8s:bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"k8s:app.bex.co/regime":"sandbox"}}],"toPorts":[{"ports":[{"endPort":44771,"port":"1","protocol":"TCP"},{"endPort":65535,"port":"44773","protocol":"TCP"}]}]},"selector":{"k8s:app.kubernetes.io/name":"bex-sandbox-ports","k8s:io.cilium.k8s.policy.serviceaccount":"bex-sandbox-ports","k8s:io.kubernetes.pod.namespace":"bex-system"}}' ] \
-    || { echo "FAIL: sandbox-ports edge egress is '$sandbox_ports_egress': DNS, bex-api :8095, and /v1/sandboxes Pods but 44772, nothing else" >&2; fail=1; }
+       "sandbox": .spec.egress[2], "execdFree": .spec.egress[3], "api": .spec.egress[1]}')"
+  [ "$sandbox_ports_egress" = '{"api":{"toEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/name":"bex-api","k8s:io.cilium.k8s.policy.serviceaccount":"bex-api","k8s:io.kubernetes.pod.namespace":"bex-system"}}],"toPorts":[{"ports":[{"port":"8095","protocol":"TCP"}]}]},"execdFree":{"toEndpoints":[{"matchExpressions":[{"key":"k8s:bex.co/sandbox-id","operator":"Exists"},{"key":"k8s:bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"k8s:app.bex.co/regime":"sandbox","k8s:bex.co/execd":"none"}}],"toPorts":[{"ports":[{"port":"44772","protocol":"TCP"}]}]},"rules":4,"sandbox":{"toEndpoints":[{"matchExpressions":[{"key":"k8s:bex.co/sandbox-id","operator":"Exists"},{"key":"k8s:bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"k8s:app.bex.co/regime":"sandbox"}}],"toPorts":[{"ports":[{"endPort":44771,"port":"1","protocol":"TCP"},{"endPort":65535,"port":"44773","protocol":"TCP"}]}]},"selector":{"k8s:app.kubernetes.io/name":"bex-sandbox-ports","k8s:io.cilium.k8s.policy.serviceaccount":"bex-sandbox-ports","k8s:io.kubernetes.pod.namespace":"bex-system"}}' ] \
+    || { echo "FAIL: sandbox-ports edge egress is '$sandbox_ports_egress': DNS, bex-api :8095, /v1/sandboxes Pods but 44772, and 44772 of Pods labelled bex.co/execd=none, nothing else" >&2; fail=1; }
   resolver_ingress="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-resolver-ingress") |
       [.spec.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace",
@@ -2726,7 +2732,7 @@ if [ -f "$EGRESS" ]; then
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "opensandbox-server-egress") |
       .spec.egress[].toEntities[]?' "$EGRESS" | sort | paste -sd, -)"
   if [ "$server_selector" != "opensandbox-system:opensandbox-server" ] \
-    || [ "$server_ports" != "53,443,6443,8091,44772" ] \
+    || [ "$server_ports" != "53,443,6443,8091" ] \
     || [ "$server_entities" != "kube-apiserver" ]; then
     echo "FAIL: lifecycle-server egress is selector=$server_selector ports=$server_ports entities=$server_entities" >&2
     fail=1
@@ -2739,11 +2745,11 @@ if [ -f "$EGRESS" ]; then
        .metadata.name == "sandbox-egress-allow-all" or
        .metadata.name == "sandbox-credential-broker-egress" or
        .metadata.name == "sandbox-credential-broker-gateway-ingress" or
-       .metadata.name == "sandbox-execd-ingress" or
        .metadata.name == "opensandbox-server-ingress" or
        .metadata.name == "sandbox-exec-gateway-ingress" or
        .metadata.name == "agent-credential-gateway-ingress" or
        .metadata.name == "sandbox-ports-ingress" or
+       .metadata.name == "sandbox-ports-execd-free-ingress" or
        .metadata.name == "sandbox-ports-resolver-ingress" or
        .metadata.name == "sandbox-ports-edge-egress" or
        .metadata.name == "opensandbox-server-egress" or
@@ -3164,6 +3170,7 @@ for required_guard in \
   "object.metadata.?labels['bex.co/workspace'].orValue('') == oldObject.metadata.?labels['bex.co/workspace'].orValue('')" \
   "object.metadata.?labels['bex.co/agent-session'].orValue('') == oldObject.metadata.?labels['bex.co/agent-session'].orValue('')" \
   "object.metadata.?labels['bex.co/egress'].orValue('') == oldObject.metadata.?labels['bex.co/egress'].orValue('')" \
+  "object.metadata.?labels['bex.co/execd'].orValue('') == oldObject.metadata.?labels['bex.co/execd'].orValue('')" \
   "(has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'shared-filesystems'))" \
   "m.?subPath.orValue('').matches('^sfs-[0-9a-v]{20}\$')"; do
   grep -qF "$required_guard" deploy/gitops/base/sandbox-pod-admission.yaml \
@@ -3379,13 +3386,17 @@ for required_probe in \
   'learned approved public IP with approved SNI' \
   'private Kubernetes API target with approved SNI' \
   'sandbox to Kubernetes API' \
-  'same-workspace peer execd' \
-  'cross-workspace peer execd' \
+  'same-workspace peer 44772' \
+  'cross-workspace peer 44772' \
+  'nothing listens on 44772 of a Pod that runs no execd' \
+  'lifecycle-server namespace + ServiceAccount + workload identity to a sandbox'"'"'s 44772' \
   'digest-pinned execd or unexpectedly gained an egress sidecar' \
   'bex-api label spoof on the default ServiceAccount' \
   'bex-api namespace + ServiceAccount + workload identity' \
   'sandbox-ports edge identity to a sandbox'"'"'s user port' \
   'sandbox-ports edge identity to execd' \
+  'sandbox-ports edge identity to the user'"'"'s server on 44772 of a Pod that runs no execd' \
+  'sandbox-ports edge identity to 44772 of a Pod that may run execd' \
   'sandbox-ports label spoof on the default ServiceAccount to a sandbox'"'"'s user port' \
   'a same-workspace App to a sandbox'"'"'s user port' \
   'Traefik'"'"'s namespace and ServiceAccount to a sandbox'"'"'s user port' \

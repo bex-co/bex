@@ -174,8 +174,8 @@ func TestProxyForwardsAnExposedPort(t *testing.T) {
 	}
 }
 
-// Every host that serves nothing is a 404, and execd's port and a host that
-// is not a sandbox port never reach the resolver.
+// Every host that serves nothing is a 404, and a host that is not a sandbox
+// port never reaches the resolver.
 func TestProxyNotFound(t *testing.T) {
 	port, _ := sandboxServer(t)
 	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: *running()}}
@@ -183,7 +183,6 @@ func TestProxyNotFound(t *testing.T) {
 	for _, h := range []string{
 		host(port + 1),
 		"sbx-d4mvfo6vpot3h9ff1ccc--" + strconv.Itoa(port) + ".onbex.co",
-		host(sandboxhost.ExecdPort),
 		"dashboard.onbex.co",
 		"sbx-d4mvfo6vpot3h9ff1bbb--080.onbex.co",
 	} {
@@ -192,7 +191,7 @@ func TestProxyNotFound(t *testing.T) {
 		}
 	}
 	if n := r.calls.Load(); n != 2 {
-		t.Fatalf("resolver asked %d times, want 2 (execd's port and a non-sandbox host never ask)", n)
+		t.Fatalf("resolver asked %d times, want 2 (a non-sandbox host never asks)", n)
 	}
 }
 
@@ -265,6 +264,44 @@ func TestProxyNoListenerIs502(t *testing.T) {
 	code, body := get(t, srv, host(port))
 	if code != http.StatusBadGateway || !strings.Contains(body, "0.0.0.0") {
 		t.Fatalf("no listener = %d %q, want 502 naming the bind address", code, body)
+	}
+}
+
+// 44772 is a port like any other at the edge (w22/m957): it asks bex-api and
+// forwards where the answer points. For a pod that may still run execd there
+// the answer is NoListener, which the edge answers as a port nothing listens
+// on, without dialing the sandbox even if the answer also named an address.
+func TestProxyServes44772AndNeverDialsANoListenerAnswer(t *testing.T) {
+	port, seen := sandboxServer(t)
+	noListener := sandboxhost.Target{Workspace: "tea-a", Namespace: testNamespace, Status: "running", NoListener: true}
+	withAddress := noListener
+	withAddress.PodIP = "127.0.0.1"
+	r := &fakeResolver{targets: map[int]sandboxhost.Target{port: withAddress, sandboxhost.ExecdPort: noListener}}
+	srv := edge(t, &Proxy{Resolver: r})
+	for _, p := range []int{port, sandboxhost.ExecdPort} {
+		if code, body := get(t, srv, host(p)); code != http.StatusBadGateway || body != noListenerBody {
+			t.Fatalf("port %d with no listener = %d %q, want 502 %q", p, code, body, noListenerBody)
+		}
+	}
+	if len(seen) != 0 {
+		t.Fatal("a no-listener answer reached the sandbox")
+	}
+	if n := r.calls.Load(); n != 2 {
+		t.Fatalf("resolver asked %d times, want 2: the edge asks about 44772 like any port", n)
+	}
+
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(sandboxhost.ExecdPort)))
+	if err != nil {
+		t.Skipf("44772 is taken on this host, so the forward is not checked: %v", err)
+	}
+	user := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "the user's server on 44772")
+	}), ReadHeaderTimeout: time.Second}
+	go func() { _ = user.Serve(l) }()
+	t.Cleanup(func() { _ = user.Close() })
+	r2 := &fakeResolver{targets: map[int]sandboxhost.Target{sandboxhost.ExecdPort: *running()}}
+	if code, body := get(t, edge(t, &Proxy{Resolver: r2}), host(sandboxhost.ExecdPort)); code != http.StatusOK || body != "the user's server on 44772" {
+		t.Fatalf("44772 of a pod without execd = %d %q, want the user's server", code, body)
 	}
 }
 

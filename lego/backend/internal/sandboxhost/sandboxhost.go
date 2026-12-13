@@ -59,11 +59,28 @@ const (
 	RevokeWithin  = max(CacheTTL, WatchInterval) + time.Second
 )
 
-// ExecdPort is the port of the OpenSandbox execution daemon inside every
-// sandbox pod (docs/ADR042-sandbox-cluster-substrate.md). It runs commands for
-// whoever reaches it, so no public URL ever forwards to it, whatever a
-// sandbox's exposed set says, and the edge's network policy denies it too.
+// ExecdPort is the port OpenSandbox's execution daemon listens on in a sandbox
+// pod created before w22/m957 (docs/ADR042-sandbox-cluster-substrate.md). It
+// runs commands for whoever reaches it, so a pod that may still run it never
+// has this port served, and the edge's network policy denies it there too.
+// Every other pod runs none, and 44772 is the user's like any other port, as
+// on Render.
 const ExecdPort = 44772
+
+// ExecdLabel, with the value ExecdNone, marks a sandbox pod that runs no
+// execd. The BatchSandbox template (deploy/opensandbox/batchsandbox-template.yaml)
+// stamps it together with the pinned execd image whose execd exits at once,
+// and a resumed pod keeps the template its sandbox was created with, so the
+// label is on exactly the pods that run no execd. Cilium's
+// sandbox-ports-execd-free-ingress selects the same label.
+const (
+	ExecdLabel = "bex.co/execd"
+	ExecdNone  = "none"
+)
+
+// RunsExecd reports whether a sandbox pod with these labels may run execd on
+// ExecdPort: every pod not marked ExecdNone.
+func RunsExecd(podLabels map[string]string) bool { return podLabels[ExecdLabel] != ExecdNone }
 
 // Label is the host label of one sandbox port, "<sandboxId>--<port>". ok is
 // false for anything but a well-formed sbx- id and a port Render accepts.
@@ -138,10 +155,15 @@ type Target struct {
 	// URLs (w22/m938, docs/runbooks/sandbox-port-abuse.md): the edge answers
 	// 503 and ends the port's open requests, whatever the sandbox's state.
 	Held bool `json:"held,omitempty"`
+	// NoListener is a running sandbox whose port nothing of the user's can
+	// answer: ExecdPort on a pod that may still run execd. The edge answers
+	// as it does when nothing listens, 502, and PodIP is left empty, so an
+	// edge that predates the field answers 503 and never forwards.
+	NoListener bool `json:"noListener,omitempty"`
 }
 
 // Serves reports whether the edge may forward to the target.
-func (t Target) Serves() bool { return t.PodIP != "" && !t.Held }
+func (t Target) Serves() bool { return t.PodIP != "" && !t.Held && !t.NoListener }
 
 // isSandboxID reports a well-formed sbx- id.
 func isSandboxID(s string) bool {

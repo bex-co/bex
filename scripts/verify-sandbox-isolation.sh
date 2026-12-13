@@ -33,6 +33,13 @@ set -euo pipefail
 # spoof included, reaches either. A same-workspace App and Traefik's identity,
 # the internet's only way in, reach no sandbox port without the edge.
 #
+# Port 44772 (w22/m957): a sandbox Pod the BatchSandbox template marks
+# bex.co/execd=none runs no execd, so nothing listens there until the user's
+# server does, which then reaches the edge like any port; a Pod without the
+# mark still runs execd, which no identity reaches but the Pod itself. The
+# matrix checks whichever its sandboxes are, and a copy of one without the
+# mark stands in for an older Pod at the edge.
+#
 # Render's sandbox groups (w22/m311) are probed over REST with the same principals:
 # the first group made in workspace A is its default and a duplicate name is
 # refused; the group list and its sandboxGroupId filter place each sandbox in its
@@ -100,6 +107,7 @@ gateway_spoof_pod="${run_id}-gateway-spoof"
 gateway_allowed_pod="${run_id}-gateway-allowed"
 execd_spoof_pod="${run_id}-execd-spoof"
 execd_allowed_pod="${run_id}-execd-allowed"
+execd_old_pod="${run_id}-execd-old"
 controller_probe_pod="${run_id}-controller"
 ports_spoof_pod="${run_id}-ports-spoof"
 ports_allowed_pod="${run_id}-ports-allowed"
@@ -174,6 +182,7 @@ cleanup() {
   [ -n "$group_leak_id" ] && api_call "$fixture_dir/owner-c.curl" POST "/v1/sandboxes/$group_leak_id/terminate?ownerId=$BEX_WORKSPACE_B" "$fixture_dir/cleanup-group-leak.json" >/dev/null
   kubectl -n "$BEX_WORKSPACE_A" delete pod "$hosting_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n "$namespace_a" delete pod "$session_pod" --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl -n "$namespace_a" delete pod "$execd_old_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n bex-system delete pod "$platform_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n bex-system delete pod "$platform_allowed_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n bex-system delete pod "$gateway_spoof_pod" --ignore-not-found --wait=false >/dev/null 2>&1
@@ -232,7 +241,6 @@ preflight_cluster() {
     ciliumclusterwidenetworkpolicy/sandbox-egress-default-deny \
     ciliumclusterwidenetworkpolicy/sandbox-egress-legacy-allowlist \
     ciliumclusterwidenetworkpolicy/sandbox-egress-allow-all \
-    ciliumclusterwidenetworkpolicy/sandbox-execd-ingress \
     ciliumclusterwidenetworkpolicy/sandbox-agent-driver-ingress \
     ciliumclusterwidenetworkpolicy/opensandbox-server-ingress \
     ciliumclusterwidenetworkpolicy/sandbox-exec-gateway-ingress \
@@ -900,9 +908,28 @@ exec_gateway_ip="$(kubectl -n bex-system get service bex-ssh-gateway -o jsonpath
 api_server_ip="$(kubectl -n default get service kubernetes -o jsonpath='{.spec.clusterIP}')"
 node_ip="$(kubectl get node "$sandbox_node" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
 
-expect_allowed "own Pod loopback execd" exec_a /tmp/m35-netprobe tcp 127.0.0.1 44772
-expect_denied "same-workspace peer execd" exec_a /tmp/m35-netprobe tcp "$pod_b_ip" 44772
-expect_denied "cross-workspace peer execd" exec_a /tmp/m35-netprobe tcp "$pod_c_ip" 44772
+# 44772 (w22/m957): where a Pod runs no execd the user's server takes it, so
+# every Pod below listens there (execd or the user's server) and each denial
+# is the policy's, not an empty port.
+execd_free() { [ "$(kubectl -n "$1" get pod "$2" -o jsonpath='{.metadata.labels.bex\.co/execd}')" = none ]; }
+serve_44772() { # <namespace> <pod>: the user's server on 44772 of a Pod that runs no execd
+  execd_free "$1" "$2" || return 0
+  kubectl -n "$1" exec "$2" -c "$(workload_container "$1" "$2")" -- sh -c \
+    'nohup /bin/busybox httpd -f -p 44772 >/tmp/m957-http.log 2>&1 </dev/null &'
+}
+if execd_free "$namespace_a" "$pod_a"; then
+  expect_denied "nothing listens on 44772 of a Pod that runs no execd" exec_a /tmp/m35-netprobe tcp 127.0.0.1 44772
+  serve_44772 "$namespace_a" "$pod_a"
+  sleep 2
+  expect_allowed "own Pod loopback reaches the user's server on 44772" exec_a /tmp/m35-netprobe tcp 127.0.0.1 44772
+else
+  expect_allowed "own Pod loopback execd" exec_a /tmp/m35-netprobe tcp 127.0.0.1 44772
+fi
+serve_44772 "$namespace_a" "$pod_b"
+serve_44772 "$namespace_b" "$pod_c"
+sleep 2
+expect_denied "same-workspace peer 44772" exec_a /tmp/m35-netprobe tcp "$pod_b_ip" 44772
+expect_denied "cross-workspace peer 44772" exec_a /tmp/m35-netprobe tcp "$pod_c_ip" 44772
 
 kubectl -n "$namespace_a" exec "$pod_b" -c "$container_b" -- sh -c \
   'nohup /bin/busybox httpd -f -p 18080 >/tmp/m35-http.log 2>&1 </dev/null &'
@@ -1252,7 +1279,31 @@ if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
   kubectl -n traefik wait --for=condition=Ready "pod/$ports_traefik_pod" --timeout=180s >/dev/null
   exec_ports() { kubectl -n bex-system exec "$ports_allowed_pod" -- python3 -c "$python_tcp_probe" "$@"; }
   expect_allowed "sandbox-ports edge identity to a sandbox's user port" exec_ports "$pod_b_ip" 18080
-  expect_denied "sandbox-ports edge identity to execd" exec_ports "$pod_a_ip" 44772
+  if execd_free "$namespace_a" "$pod_a"; then
+    expect_allowed "sandbox-ports edge identity to the user's server on 44772 of a Pod that runs no execd" \
+      exec_ports "$pod_a_ip" 44772
+  else
+    expect_denied "sandbox-ports edge identity to execd" exec_ports "$pod_a_ip" 44772
+  fi
+  # A Pod created before w22/m957 has no bex.co/execd label and runs execd on
+  # 44772 for its sandbox's whole life (a resume keeps its template). Its
+  # stand-in is sandbox D's Pod spec without the label, under an id no
+  # sandbox has, serving 44772 and 18081, so the denial is the policy's.
+  kubectl -n "$namespace_a" get pod "$pod_d" -o json | jq --arg name "$execd_old_pod" --arg id "sbx-$(printf '%020d' 0)" '
+    {apiVersion: "v1", kind: "Pod",
+     metadata: {name: $name, namespace: .metadata.namespace,
+       labels: (.metadata.labels | with_entries(select(.key | IN("app.bex.co/regime", "bex.co/workspace"))) + {"bex.co/sandbox-id": $id})},
+     spec: (.spec | del(.nodeName, .initContainers) |
+       .containers = [.containers[] | select((.name | ascii_downcase | contains("execd")) | not)][:1] |
+       .containers[0] |= (del(.args, .readinessProbe, .livenessProbe, .startupProbe, .lifecycle) |
+         .command = ["/bin/sh", "-c", "mkdir -p /tmp/m957 && echo old >/tmp/m957/index.html && /bin/busybox httpd -p 18081 -h /tmp/m957 && exec /bin/busybox httpd -f -p 44772 -h /tmp/m957"]))}' \
+    | kubectl apply -f - >/dev/null
+  kubectl -n "$namespace_a" wait --for=condition=Ready "pod/$execd_old_pod" --timeout=180s >/dev/null
+  execd_old_ip="$(kubectl -n "$namespace_a" get pod "$execd_old_pod" -o jsonpath='{.status.podIP}')"
+  [ "$(kubectl -n "$namespace_a" exec "$execd_old_pod" -- /bin/busybox wget -q -O - http://127.0.0.1:44772/)" = old ] \
+    || fail "the stand-in for an older Pod does not serve 44772 to itself"
+  expect_allowed "sandbox-ports edge identity to a user port of a Pod that may run execd" exec_ports "$execd_old_ip" 18081
+  expect_denied "sandbox-ports edge identity to 44772 of a Pod that may run execd" exec_ports "$execd_old_ip" 44772
   expect_allowed "sandbox-ports edge identity to bex-api's resolve verb" exec_ports "$bex_cp_ip" 8095
   expect_denied "sandbox-ports edge identity to bex-api's control-plane port" exec_ports "$bex_cp_ip" 8091
   expect_denied "sandbox-ports edge identity to the lifecycle server" exec_ports "$lifecycle_ip" 8077
@@ -1286,7 +1337,9 @@ kubectl -n opensandbox-system run "$execd_allowed_pod" --image "$python_image" -
   --labels "app.kubernetes.io/name=opensandbox-server" \
   --overrides='{"spec":{"serviceAccountName":"opensandbox-server","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$execd_allowed_pod"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
 kubectl -n opensandbox-system wait --for=condition=Ready "pod/$execd_allowed_pod" --timeout=180s >/dev/null
-expect_allowed "lifecycle-server namespace + ServiceAccount + workload identity to execd" \
+# Nothing calls execd (w22/m957): not even the lifecycle server's identity
+# reaches a sandbox Pod's 44772, where execd or the user's server listens.
+expect_denied "lifecycle-server namespace + ServiceAccount + workload identity to a sandbox's 44772" \
   kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c "$python_tcp_probe" "$pod_a_ip" 44772
 expect_allowed "lifecycle-server fixed tenant-resolver DNS" \
   kubectl -n opensandbox-system exec "$execd_allowed_pod" -- python3 -c \

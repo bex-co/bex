@@ -138,6 +138,8 @@ func (a answer) refusal() (code int, body string, result requestResult, refused 
 		return http.StatusNotFound, notExposedBody, resultNotExposed, true
 	case a.target.Held:
 		return http.StatusServiceUnavailable, heldBody, resultHeld, true
+	case a.target.NoListener:
+		return http.StatusBadGateway, noListenerBody, resultNoListener, true
 	case !a.target.Serves():
 		return http.StatusServiceUnavailable, notRunningBody, resultNotRunning, true
 	}
@@ -229,7 +231,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer p.inFlight.Add(-1)
 	sandboxID, port, ok := sandboxhost.ParseHost(r.Host)
-	if !ok || port == sandboxhost.ExecdPort {
+	if !ok {
 		p.refuse(w, http.StatusNotFound, notExposedBody, resultNotExposed)
 		return
 	}

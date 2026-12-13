@@ -180,6 +180,27 @@
       }
     },
     {
+      "name": "sandboxes ports expose 44772",
+      "args": [
+        "sandboxes",
+        "ports",
+        "expose",
+        "sbx-daoco4pjg4r481aljit0",
+        "44772"
+      ],
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/44772",
+        "query": "ownerId=tea-bex",
+        "status": 200
+      },
+      "response": {
+        "protocol": "tcp",
+        "port": 44772,
+        "url": "https://sbx-daoco4pjg4r481aljit0--44772.bex.test"
+      }
+    },
+    {
       "name": "sandboxes ports expose past the limit",
       "args": [
         "sandboxes",
@@ -215,26 +236,6 @@
       "refusal": {
         "id": "bad_request",
         "message": "port 0 is outside the supported range: use a port from 1 to 65535"
-      }
-    },
-    {
-      "name": "sandboxes ports expose execd's port",
-      "args": [
-        "sandboxes",
-        "ports",
-        "expose",
-        "sbx-daoco4pjg4r481aljit0",
-        "44772"
-      ],
-      "request": {
-        "method": "PUT",
-        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/44772",
-        "query": "ownerId=tea-bex",
-        "status": 400
-      },
-      "refusal": {
-        "id": "bad_request",
-        "message": "port 44772 is reserved for the sandbox's command runner: expose another port"
       }
     }
   ]

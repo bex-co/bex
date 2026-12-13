@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks a built execd image (execd.Dockerfile, w22/m790) from the inside:
-# OpenSandbox's execd and bootstrap.sh are where the installer copies them
-# from, and bex-exec beside them runs a command as the exec wrapper does.
+# execd and OpenSandbox's bootstrap.sh are where the installer copies them
+# from, bex-exec beside them runs a command as the exec wrapper does, and
+# execd exits at once without listening on any port (w22/m957).
 # sandbox-execd-image.yml runs it in the pushed digest on each platform:
 #
 #   docker run --rm -i --entrypoint /bin/sh <ref> -s < deploy/opensandbox/execd-check.sh
@@ -39,4 +40,27 @@ grep -q '^exe-check 4 [0-9][0-9]*$' /tmp/bex-exec-check/exits || fail "the exit 
 out=$(./bex-exec v0 'echo "fallback $1"' arg)
 [ "$out" = "fallback arg" ] || fail "an unknown contract ran '$out', want the fallback"
 
-echo "execd image OK: execd, bootstrap.sh and bex-exec ($size bytes)"
+# No command runner (w22/m957): execd exits at once and never listens, so
+# every port of a sandbox is the user's, 44772 included. bootstrap.sh starts
+# it as `$EXECD &`, so it is started here the same way.
+listeners() { # each listening TCP socket of this network namespace, as hex address:port
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | while read -r _ local _ state _; do
+    [ "$state" != 0A ] || printf '%s ' "$local"
+  done
+}
+[ -z "$(listeners)" ] || fail "something listens before execd starts: $(listeners)"
+./execd >/dev/null 2>&1 &
+pid=$!
+for _ in 1 2 3; do
+  sleep 1
+  [ -z "$(listeners)" ] || fail "execd listens on $(listeners)(hex address:port)"
+done
+if kill -0 "$pid" 2>/dev/null; then
+  kill "$pid"
+  fail "execd is still running after 3 s"
+fi
+rc=0
+wait "$pid" || rc=$?
+[ "$rc" = 0 ] || fail "execd exited $rc"
+
+echo "execd image OK: execd listens on nothing, bootstrap.sh and bex-exec ($size bytes)"
