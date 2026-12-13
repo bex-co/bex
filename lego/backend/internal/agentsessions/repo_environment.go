@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
@@ -130,7 +131,7 @@ func validateRepoSteps(field string, steps []RepoStep, maxSteps, maxRun int) err
 			return repoEnvironmentInvalid(field, "a name appears twice", map[string]any{"name": step.Name})
 		}
 		seen[step.Name] = true
-		if step.Run == "" || len(step.Run) > maxRun || !core.ValidEnvValue(step.Run) {
+		if len(step.Run) > maxRun || strings.TrimSpace(step.Run) == "" || !core.ValidEnvValue(step.Run) {
 			return repoEnvironmentInvalid(field, fmt.Sprintf("a command is 1 B to %d KiB with no NUL byte", maxRun>>10), map[string]any{"name": step.Name, "maxBytes": maxRun})
 		}
 	}

@@ -177,6 +177,8 @@ func TestRepoEnvironmentRefusals(t *testing.T) {
 		{"bad name", "acme/api", RepoEnvironmentInput{Setup: []RepoStep{step("-x", "true")}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
 		{"duplicate name", "acme/api", RepoEnvironmentInput{Setup: []RepoStep{step("a", "true"), step("a", "false")}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
 		{"empty command", "acme/api", RepoEnvironmentInput{Setup: []RepoStep{step("a", "")}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
+		{"whitespace setup command", "acme/api", RepoEnvironmentInput{Setup: []RepoStep{step("a", "   ")}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
+		{"whitespace check command", "acme/api", RepoEnvironmentInput{Checks: []RepoStep{step("a", "   \t\n  ")}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
 		{"long setup", "acme/api", RepoEnvironmentInput{Setup: []RepoStep{step("a", strings.Repeat("x", maxRepoSetupRunBytes+1))}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
 		{"long check", "acme/api", RepoEnvironmentInput{Checks: []RepoStep{step("a", strings.Repeat("x", maxRepoCheckRunBytes+1))}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
 		{"NUL byte", "acme/api", RepoEnvironmentInput{Setup: []RepoStep{step("a", "a\x00b")}}, "AGENT_REPO_ENVIRONMENT_INVALID"},
@@ -321,5 +323,151 @@ func TestOnlyTheSetupFailureCodeIsBelievedFromTheDriver(t *testing.T) {
 	c.Reconcile(context.Background())
 	if row := st.rows[id]; row.Phase != PhaseFailed || row.FailureReasonCode != "" {
 		t.Fatalf("a code the driver may not set was believed: %+v", row)
+	}
+}
+
+type recordingRepoBuilds struct {
+	RepoEnvironmentBuildStore
+	queued []store.NewAgentRepoEnvironmentBuild
+}
+
+func (r *recordingRepoBuilds) QueueAgentRepoEnvironmentBuild(_ context.Context, in store.NewAgentRepoEnvironmentBuild) (store.AgentRepoEnvironmentBuild, error) {
+	r.queued = append(r.queued, in)
+	return store.AgentRepoEnvironmentBuild{
+		ID:          "arb-test",
+		WorkspaceID: in.WorkspaceID,
+		Repo:        in.Repo,
+		Trigger:     in.Trigger,
+		Status:      "queued",
+		CreatedAt:   time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC),
+	}, nil
+}
+
+func (r *recordingRepoBuilds) LatestAgentRepoEnvironmentBuilds(_ context.Context, _ string) ([]store.AgentRepoEnvironmentBuild, error) {
+	return nil, nil
+}
+
+func TestRepoEnvironmentRejectsWhitespaceOnlyRunAcrossSurfaces(t *testing.T) {
+	svc, _ := secretService()
+	envs := newFakeRepoEnvs()
+	builds := &recordingRepoBuilds{}
+	svc.RepoEnvs = envs
+	svc.RepoBuilds = builds
+	svc.Builders = &fakeBuilders{base: "agent:1"}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	serve := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(caller("admin")))
+		return rec
+	}
+	schema := environmentSchema(t, svc)
+	client := newMCPClient(t, caller("admin"), svc)
+
+	// 1. Direct Service calls: whitespace-only setup and check commands refuse
+	// with AGENT_REPO_ENVIRONMENT_INVALID and field "setup"/"checks", persist
+	// nothing, and queue no build.
+	for _, tc := range []struct {
+		name      string
+		in        RepoEnvironmentInput
+		wantField string
+	}{
+		{"setup spaces", RepoEnvironmentInput{Setup: []RepoStep{{Name: "init", Run: "   "}}}, "setup"},
+		{"setup tabs and newlines", RepoEnvironmentInput{Setup: []RepoStep{{Name: "init", Run: "   \t\n  "}}}, "setup"},
+		{"setup unicode space", RepoEnvironmentInput{Setup: []RepoStep{{Name: "init", Run: "\u00a0"}}}, "setup"},
+		{"checks spaces", RepoEnvironmentInput{Checks: []RepoStep{{Name: "lint", Run: "   "}}}, "checks"},
+		{"checks tabs and newlines", RepoEnvironmentInput{Checks: []RepoStep{{Name: "lint", Run: "\t\n"}}}, "checks"},
+	} {
+		_, err := svc.SetRepoEnvironment(caller("admin"), "tea-a", "acme/ws", tc.in)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != "AGENT_REPO_ENVIRONMENT_INVALID" {
+			t.Errorf("service %s: err = %v, want AGENT_REPO_ENVIRONMENT_INVALID", tc.name, err)
+			continue
+		}
+		if field, _ := coded.Params["field"].(string); field != tc.wantField {
+			t.Errorf("service %s: field = %q, want %q", tc.name, field, tc.wantField)
+		}
+	}
+
+	// 2. MCP set_agent_repo_environment rejects whitespace-only setup and checks.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"setup", map[string]any{"ownerId": "tea-a", "repo": "acme/mcp-setup", "setup": []any{map[string]any{"name": "init", "run": "   "}}, "checks": []any{}}},
+		{"checks", map[string]any{"ownerId": "tea-a", "repo": "acme/mcp-checks", "setup": []any{}, "checks": []any{map[string]any{"name": "lint", "run": "\t\n"}}}},
+	} {
+		res, err := client.CallTool(caller("admin"), &mcp.CallToolParams{Name: "set_agent_repo_environment", Arguments: tc.args})
+		if err != nil {
+			t.Fatalf("MCP %s: transport err = %v", tc.name, err)
+		}
+		if !res.IsError || !strings.Contains(mcpText(res), "AGENT_REPO_ENVIRONMENT_INVALID") {
+			t.Errorf("MCP %s: res = isError=%v text=%q, want AGENT_REPO_ENVIRONMENT_INVALID", tc.name, res.IsError, mcpText(res))
+		}
+	}
+
+	// 3. REST PUT /v1/agent-repo-environments/{owner}/{repo} rejects whitespace-only setup and checks.
+	for _, tc := range []struct {
+		name      string
+		repo      string
+		body      string
+		wantField string
+	}{
+		{"setup", "acme/rest-setup", `{"setup":[{"name":"init","run":"   \t\n  "}],"checks":[]}`, `"field":"setup"`},
+		{"checks", "acme/rest-checks", `{"setup":[],"checks":[{"name":"lint","run":"   "}]}`, `"field":"checks"`},
+	} {
+		rec := serve(http.MethodPut, "/v1/agent-repo-environments/"+tc.repo+"?ownerId=tea-a", tc.body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "AGENT_REPO_ENVIRONMENT_INVALID") || !strings.Contains(rec.Body.String(), tc.wantField) {
+			t.Errorf("REST %s: %d %s", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 4. GraphQL setAgentRepoEnvironment rejects whitespace-only setup and checks.
+	for _, tc := range []struct {
+		name      string
+		query     string
+		wantField string
+	}{
+		{"setup", `mutation { setAgentRepoEnvironment(ownerId: "tea-a", repo: "acme/gql-setup", setup: [{name: "init", run: "   "}], checks: []) { repo } }`, "setup"},
+		{"checks", `mutation { setAgentRepoEnvironment(ownerId: "tea-a", repo: "acme/gql-checks", setup: [], checks: [{name: "lint", run: " \t\n "}]) { repo } }`, "checks"},
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: caller("admin"), RequestString: tc.query})
+		if len(res.Errors) == 0 {
+			t.Errorf("GraphQL %s: succeeded, want AGENT_REPO_ENVIRONMENT_INVALID", tc.name)
+			continue
+		}
+		ext := res.Errors[0].Extensions
+		if ext["code"] != "AGENT_REPO_ENVIRONMENT_INVALID" || ext["field"] != tc.wantField {
+			t.Errorf("GraphQL %s: extensions = %v, want code=AGENT_REPO_ENVIRONMENT_INVALID field=%s", tc.name, ext, tc.wantField)
+		}
+	}
+
+	if len(envs.rows) != 0 {
+		t.Fatalf("whitespace-only inputs persisted %d environments: %+v", len(envs.rows), envs.rows)
+	}
+	if len(builds.queued) != 0 {
+		t.Fatalf("whitespace-only inputs queued %d builds: %+v", len(builds.queued), builds.queued)
+	}
+
+	// 5. Positive control: indented multi-line commands pass verbatim without
+	// mangling shell indentation, and setup saves still queue a build.
+	indentedSetup := "  echo ok\n  echo done\n"
+	indentedCheck := "  go test ./...\n"
+	saved, err := svc.SetRepoEnvironment(caller("admin"), "tea-a", "acme/indented", RepoEnvironmentInput{
+		Setup:  []RepoStep{{Name: "init", Run: indentedSetup}},
+		Checks: []RepoStep{{Name: "test", Run: indentedCheck}},
+	})
+	if err != nil {
+		t.Fatalf("indented multi-line commands refused: %v", err)
+	}
+	if len(saved.Setup) != 1 || saved.Setup[0].Run != indentedSetup {
+		t.Fatalf("setup run mutated: got %q, want %q", saved.Setup[0].Run, indentedSetup)
+	}
+	if len(saved.Checks) != 1 || saved.Checks[0].Run != indentedCheck {
+		t.Fatalf("checks run mutated: got %q, want %q", saved.Checks[0].Run, indentedCheck)
+	}
+	if len(builds.queued) != 1 || builds.queued[0].Repo != "acme/indented" {
+		t.Fatalf("expected 1 queued build for valid setup, got %+v", builds.queued)
 	}
 }
