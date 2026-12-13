@@ -39,7 +39,12 @@ import (
 // flight under Render's Wait (and cancels it under Override); the deferred
 // worker runs it again as a deploy_only trigger, which selects the build then.
 func (s *Service) deployStoredBuild(ctx context.Context, a *appv1alpha1.App, trigger string) (DeployView, error) {
-	if a.Spec.Suspended {
+	// A deploy that applies a paid plan saved on a service its Free plan
+	// suspended lifts that hold (core.DeployLiftsFreePlanSuspension, w6/m609),
+	// as a standard deploy does: the selected release runs the saved spec.
+	// Anything else suspended never reaches here (validateTrigger refused it),
+	// and is refused again before any row or write.
+	if a.Spec.Suspended && !core.DeployLiftsFreePlanSuspension(a) {
 		return DeployView{}, fmt.Errorf("%w: service %q is suspended", core.ErrConflict, core.AppPublicName(a))
 	}
 	// Refused before any row or write when there is nothing to deploy.
@@ -58,7 +63,7 @@ func (s *Service) deployStoredBuild(ctx context.Context, a *appv1alpha1.App, tri
 	}
 	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		return s.storedBuild(ctx, a)
-	}, selectedOpening{rowTrigger: trigger, triggeredBy: triggeredBy})
+	}, selectedOpening{rowTrigger: trigger, triggeredBy: triggeredBy, liftSuspension: true})
 	if err != nil {
 		return DeployView{}, err
 	}
