@@ -1,6 +1,6 @@
 # w6 · m1034 — A workspace connects Slack as its notification destination, as on Render
 
-**Worker:** worker6 **Goal:** a workspace Admin connects a Slack channel as the workspace's Notification Destination with **Connect Slack**, and disconnects it, on Render's notifications page. REST, GraphQL and MCP read `slackEnabled: true` while it is connected, as Render's owner notification settings do. [m1035](../../m1035/README.md) then posts the events. **Status:** todo
+**Worker:** worker6 **Goal:** a workspace Admin connects a Slack channel as the workspace's Notification Destination with **Connect Slack**, and disconnects it, on Render's notifications page. REST, GraphQL and MCP read `slackEnabled: true` while it is connected, as Render's owner notification settings do. [m1035](../m1035/README.md) then posts the events. **Status:** todo
 
 ## Tasks (in order)
 

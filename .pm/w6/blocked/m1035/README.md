@@ -1,6 +1,6 @@
 # w6 · m1035 — Every event Render sends to Slack posts to the workspace's channel at its notification level
 
-**Worker:** worker6 **Goal:** once a workspace has connected Slack ([m1034](../blocked/m1034/README.md)), bex posts to its channel each event that Render's notifications table sends to Slack, under the same service override and workspace level as email. That includes the Slack-only events: a one-off job failing, a deploy going live and a service becoming healthy. A destination Slack revokes stops cleanly and asks for a reconnect. **Status:** todo
+**Worker:** worker6 **Goal:** once a workspace has connected Slack ([m1034](../m1034/README.md)), bex posts to its channel each event that Render's notifications table sends to Slack, under the same service override and workspace level as email. That includes the Slack-only events: a one-off job failing, a deploy going live and a service becoming healthy. A destination Slack revokes stops cleanly and asks for a reconnect. **Status:** blocked (needs the user: confirm in one line that Slack notification delivery is reopened (third-party notification integrations), and provide bex's Slack app credentials and a test Slack workspace per [m1034](../m1034/README.md)'s gate; until then nothing is built)
 
 ## Tasks (in order)
 
@@ -42,13 +42,13 @@
     - Every Email-and-Slack event is emailed. Failure alerts go through `AlertEmailWorker`, which tails the event feed with a durable watermark and folds repeat failures into an hourly digest (`lego/backend/internal/notifications/alert_email_worker.go:40-52`). Deploys go through `NotifyDeploy`.
     - A one-off job's end is a `job_run_ended` fact (`lego/backend/internal/jobs/service.go:674`) that no channel but push and webhooks reads (ADR018 row: "— (Render: Slack only, which bex does not send)").
     - A deploy going live and `server_available` are deliberately not emailed (w6/238).
-- **User decision:** see [m1034](../blocked/m1034/README.md#source--goal-linkage). Filing reopened the Slack non-goal.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). The ledger row it closes is [ADR018 § Platform events & integrations](../../../docs/ADR018/platform-events-integrations.md), Notifications.
+- **User decision:** see [m1034](../m1034/README.md#source--goal-linkage). Filing reopened the Slack non-goal.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). The ledger row it closes is [ADR018 § Platform events & integrations](../../../../docs/ADR018/platform-events-integrations.md), Notifications.
 - **Expected outcome:**
   - A team's Slack channel shows what it showed on Render.
   - A failed one-off job is reported somewhere for the first time.
   - Hobby workspaces get Slack alerts with no webhook bridge.
 - **Why now:** m1034 alone gives a connected channel that stays silent. These two milestones are one feature split at the point where a user can check the connection.
-- **Assumption:** no Render Slack message has been captured. That needs a Render account, the same gate as [w6/228](../blocked/228.md). Each message reuses the lead and cause of the email for the same event. A capture can align them later as a follow-up.
-- **Not built:** Preview Notifications (PR previews are a non-goal), and deploy-started posts (Render has none; see [w6/277](../done/277.md)).
+- **Assumption:** no Render Slack message has been captured. That needs a Render account, the same gate as [w6/228](../228.md). Each message reuses the lead and cause of the email for the same event. A capture can align them later as a follow-up.
+- **Not built:** Preview Notifications (PR previews are a non-goal), and deploy-started posts (Render has none; see [w6/277](../../done/277.md)).
 - **Render parity task included (t007):** the change touches what the notifications surfaces report (`slackEnabled`, the broken state) and Render's observable delivery.
