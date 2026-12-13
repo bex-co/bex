@@ -36,6 +36,6 @@ Total: **8 tasks, ~6h25m**.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); Render's Terraform provider is a client bex is verified against ([ADR018 § Deployment sources & IaC](../../../../docs/ADR018/deployment-sources-iac.md)).
 - **Expected outcome:** the Terraform row's grade is measured at production's current pin. Every surface of the provider has a live grade, and each regression has its own item.
 - **Why now:** the grade is 18 days and over a thousand commits old. The examples changed upstream on 2026-12-11. The log and metrics stream routes went live on production on 2026-12-12 and are read on every refresh.
-- **Overlap:** [w22/m1041](../../m1041/README.md) fixes and grades the log stream tests. Run O grades them as production runs them, and t005 files nothing m1041 already owns.
+- **Overlap:** [w22/m1041](../m1041/README.md) fixes and grades the log stream tests. Run O grades them as production runs them, and t005 files nothing m1041 already owns.
 - **Render parity task:** omitted. This milestone changes the harness and the ledgers only, and each failure it finds is filed as its own item with its own parity check.
 - **Ship gate:** none. Nothing here touches `lego/backend`, so it ships while the shared colima VM is short of space.
