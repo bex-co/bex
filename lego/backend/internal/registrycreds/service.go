@@ -182,6 +182,18 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]CredentialView, e
 	return out, nil
 }
 
+// authorizeList is List's head for the REST adapter, which judges the
+// type/time filters before calling the verb: it authorizes the named
+// (or default) workspace's can_view so an unauthorized caller reads the
+// authz refusal, never a 400 naming the filter. The deferred audit keeps
+// an allowed head silent — List records the one row — while a denial is
+// written at once under the verb's own name.
+func (s *Service) authorizeList(ctx context.Context, ownerID string) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.List")
+	ctx = core.WithWorkspace(ctx, ownerID)
+	return s.Authorize(ctx, core.RelCanView)
+}
+
 // scopeCredential resolves the workspace a by-id credential verb acts in: the
 // one the adapter named from `ownerId`, else the credential's own (w4/m172), so
 // a credential in a non-default workspace is reachable by id alone. A caller
@@ -233,6 +245,17 @@ type CreateRequest struct {
 	Username  string
 	Secret    string
 	ExpiresAt *time.Time
+}
+
+// authorizeCreate is Create's head for the adapters, which resolve the
+// registry/host and parse expiresAt before calling the verb: it
+// authorizes the target workspace's can_manage so an unauthorized caller
+// reads the authz refusal, never a 400 naming the argument. Deferred
+// audit, like authorizeList.
+func (s *Service) authorizeCreate(ctx context.Context, ownerID string) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.Create")
+	ctx = core.WithWorkspace(ctx, ownerID)
+	return s.Authorize(ctx, core.RelCanManage)
 }
 
 // Create stores a new credential: the metadata row in Postgres, the secret in
@@ -320,6 +343,20 @@ type UpdateRequest struct {
 	Secret       *string
 	ExpiresAtSet bool
 	ExpiresAt    *time.Time
+}
+
+// authorizeUpdate is Update's head for the adapters, which judge the
+// registry/expiry arguments before calling the verb: it scopes the
+// credential and authorizes its workspace's can_manage in the verb's own
+// order so an unauthorized caller reads the authz refusal, never a 400
+// naming the argument. Deferred audit, like authorizeList.
+func (s *Service) authorizeUpdate(ctx context.Context, id string) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.Update")
+	ctx, err := s.scopeCredential(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.Authorize(ctx, core.RelCanManage)
 }
 
 // Update changes a credential's name/username/expiry and/or rotates its

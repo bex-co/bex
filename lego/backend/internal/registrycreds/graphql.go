@@ -246,6 +246,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"replaceWithNew":        gqlutil.Arg(replacementCredentialGQLInput),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the replacement's registry/host.
+				if err := s.authorizeValidateRegistryCredentialUpdate(p.Context, gqlutil.Str(p.Args, "id")); err != nil {
+					return nil, err
+				}
 				var candidate *CreateRequest
 				if input, ok := p.Args["replaceWithNew"].(map[string]any); ok {
 					host, err := createHost(gqlutil.Str(input, "registryType"), gqlutil.Str(input, "host"))
@@ -294,6 +298,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"expiresAt": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging registry/host/expiry.
+				if err := s.authorizeCreate(p.Context, gqlutil.Str(p.Args, "ownerId")); err != nil {
+					return nil, err
+				}
 				host, err := createHost(gqlutil.Str(p.Args, "registry"), gqlutil.Str(p.Args, "host"))
 				if err != nil {
 					return nil, err
@@ -321,6 +329,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"expiresAt": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging expiresAt.
+				if err := s.authorizeUpdate(gqlutil.OwnerScoped(p), p.Args["id"].(string)); err != nil {
+					return nil, err
+				}
 				req := UpdateRequest{
 					Name: gqlutil.StrPtr(p.Args, "name"), Username: gqlutil.StrPtr(p.Args, "username"),
 					Secret: gqlutil.StrPtr(p.Args, "authToken"),

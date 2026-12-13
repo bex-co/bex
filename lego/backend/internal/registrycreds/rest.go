@@ -129,6 +129,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// validator, so one this handler ignored would return an unfiltered
 		// list the caller believes is filtered (w5/163). Same helpers and order
 		// as the disks and Key Value lists.
+		// Authorize before judging the filters, like the sibling lists.
+		ownerID := ""
+		if owners := core.QueryList(q, "ownerId"); len(owners) > 0 {
+			ownerID = owners[0]
+		}
+		if err := s.authorizeList(r.Context(), ownerID); err != nil {
+			return nil, err
+		}
 		types := core.QueryNameList(r.URL, "type")
 		for _, registry := range types {
 			if err := checkRenderRegistry("type", registry); err != nil {
@@ -165,6 +173,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		var req createCredentialRequest
 		if err := core.DecodeJSON(r, &req); err != nil {
 			core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
+			return
+		}
+		// Authorize before judging registry/host/expiry.
+		if err := s.authorizeCreate(r.Context(), req.OwnerID); err != nil {
+			core.WriteErr(w, err)
 			return
 		}
 		host, err := createHost(req.Registry, req.Host)
@@ -204,6 +217,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		var req patchCredentialRequest
 		if err := core.DecodeJSON(r, &req); err != nil {
 			core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
+			return
+		}
+		// Authorize before judging registry/expiry.
+		if err := s.authorizeUpdate(restOwnerScoped(r), r.PathValue("id")); err != nil {
+			core.WriteErr(w, err)
 			return
 		}
 		if req.Registry != nil {
