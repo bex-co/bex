@@ -7259,12 +7259,28 @@ func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (
 // Render blocks all inbound traffic"); the allow-all rule opens the service
 // again (core.ServiceAllowListToSpec, w8/m157). Only meaningful for
 // web_service and static_site.
+// authorizeSetIPAllowList is SetIPAllowList's authorize head: the
+// can_create check under deferred allowed-write audit, named with the
+// verb, so a denial records at once and an allowed head stays silent for
+// the verb's one row. Adapters that judge arguments before calling the
+// verb (the GraphQL resolver's shape checks) run it first, so unauthorized
+// callers read the authz refusal instead of the argument's 400 — the
+// ordering authorizeCreate established for the creates.
+func (s *Service) authorizeSetIPAllowList(ctx context.Context, name string) (context.Context, *appv1alpha1.App, error) {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbSetIPAllowList)
+	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
+	return ctx, a, err
+}
+
 func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []core.IPAllowListEntry) (AppView, error) {
-	if err := core.ValidateAllowList(entries); err != nil {
+	ctx, a, err := s.authorizeSetIPAllowList(ctx, name)
+	if err != nil {
 		return AppView{}, err
 	}
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
-	if err != nil {
+	// CIDRs are judged only once the caller is known to be allowed to
+	// write: an unauthorized caller reads the authz refusal above, never
+	// this 400 (stageIPAllowList re-judges them on the app below).
+	if err := core.ValidateAllowList(entries); err != nil {
 		return AppView{}, err
 	}
 	saved, err := s.stageIPAllowList(ctx, a, entries)

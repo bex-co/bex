@@ -2422,6 +2422,12 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"entries": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(gqlutil.IPAllowEntryInputType))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging any argument below: an
+				// unauthorized caller reads the authz refusal, not
+				// the argument's 400.
+				if _, _, err := s.authorizeSetIPAllowList(p.Context, p.Args["id"].(string)); err != nil {
+					return nil, err
+				}
 				_, entriesSet := p.Args["entries"]
 				_, cidrsSet := p.Args["cidrs"]
 				if !entriesSet && !cidrsSet {
