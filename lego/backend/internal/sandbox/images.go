@@ -457,11 +457,19 @@ func failureCode(b store.SandboxBuild) *string {
 
 // imageGroup scopes a group verb, authorizes rel there and loads the group.
 func (s *Service) imageGroup(ctx context.Context, groupID, rel string) (context.Context, store.SandboxGroup, error) {
+	return s.imageGroupAs(ctx, groupID, rel, core.CurrentVerb(ctx))
+}
+
+// imageGroupAs is imageGroup with the audit verb named by the caller, for a
+// list adapter that authorizes before judging its arguments: the verb the
+// ListImages call recorded (sandbox.ListImages), not the closure's frame.
+func (s *Service) imageGroupAs(ctx context.Context, groupID, rel, verb string) (context.Context, store.SandboxGroup, error) {
 	ctx, err := s.scopeGroup(ctx, groupID)
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
-	if err := s.Authorize(ctx, rel); err != nil {
+	err = s.AuthorizeAs(ctx, verb, rel)
+	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
 	if err := s.requireImages(); err != nil {
@@ -901,6 +909,13 @@ func (s *Service) ListImages(ctx context.Context, groupID, imageName string, sta
 	if err != nil {
 		return nil, "", err
 	}
+	return s.listImagesFetched(ctx, group, imageName, statuses, after, limit)
+}
+
+// listImagesFetched is ListImages past its group resolution: the GraphQL and
+// MCP adapters resolve the group first (naming the sandbox.ListImages verb)
+// so a denied caller reads the refusal, never the limit's 400.
+func (s *Service) listImagesFetched(ctx context.Context, group store.SandboxGroup, imageName string, statuses []string, after string, limit int) ([]Build, string, error) {
 	if err := checkListCursor(after, ids.SandboxBuild); err != nil {
 		return nil, "", err
 	}

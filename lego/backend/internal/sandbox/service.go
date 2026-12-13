@@ -2110,11 +2110,19 @@ func (s *Service) Get(ctx context.Context, id string) (Sandbox, error) {
 // getLive is Get, with the live sandbox it read: nil for one still being
 // created or already ended.
 func (s *Service) getLive(ctx context.Context, id string) (Sandbox, *osSandbox, error) {
+	return s.getLiveAs(ctx, id, core.CurrentVerb(ctx))
+}
+
+// getLiveAs is getLive with the audit verb named by the caller, for a
+// GraphQL adapter that authorizes before judging its time arguments: the
+// verb the calling verb recorded, not the closure's frame.
+func (s *Service) getLiveAs(ctx context.Context, id, verb string) (Sandbox, *osSandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, "", id)
 	if err != nil {
 		return Sandbox{}, nil, err
 	}
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+	err = s.AuthorizeAs(ctx, verb, core.RelCanView)
+	if err != nil {
 		return Sandbox{}, nil, err
 	}
 	if !s.enabled() {

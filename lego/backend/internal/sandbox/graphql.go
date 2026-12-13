@@ -207,13 +207,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Resolve (and authorize) the sandbox before judging the
+				// limit, like the sibling lists: a denied caller reads
+				// the refusal, never the limit's 400. The As seam keeps
+				// the sandbox.ListExecutions audit verb the REST/MCP
+				// verb recorded (w21/093), not this resolver's name.
+				h, err := s.executionsTargetAs(gqlutil.OwnerScoped(p), p.Args["id"].(string), core.RelCanView, "sandbox.ListExecutions")
+				if err != nil {
+					return nil, err
+				}
 				limit, err := gqlutil.PageLimitOrDefault(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				// Through the verb REST and MCP call, so the history read records
-				// sandbox.ListExecutions, not this resolver's name (w21/093).
-				envelopes, err := s.ListExecutions(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "cursor"), limit)
+				envelopes, err := s.listExecutionsFetched(gqlutil.OwnerScoped(p), h, gqlutil.Str(p.Args, "cursor"), limit)
 				if err != nil {
 					return nil, err
 				}

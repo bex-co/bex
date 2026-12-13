@@ -163,11 +163,19 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_executions", Title: "List sandbox executions", Description: "List a sandbox's recorded command runs and file transfers, newest first, with each one's command or path, caller, start and stop time, and exit code.",
 		InputSchema: mcputil.InputSchema[listExecutionsArgs]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listExecutionsArgs) (*mcp.CallToolResult, listExecutionsResult, error) {
+			// Resolve (and authorize) the sandbox before judging the
+			// limit, like the sibling lists. The As seam keeps the
+			// sandbox.ListExecutions audit verb the service verb recorded.
+			wctx := core.WithWorkspace(ctx, in.OwnerID)
+			h, err := s.executionsTargetAs(wctx, in.ID, core.RelCanView, "sandbox.ListExecutions")
+			if err != nil {
+				return nil, listExecutionsResult{}, err
+			}
 			limit, err := core.ValidatePageLimitOrDefault(in.Limit)
 			if err != nil {
 				return nil, listExecutionsResult{}, err
 			}
-			out, err := s.ListExecutions(core.WithWorkspace(ctx, in.OwnerID), in.ID, in.Cursor, limit)
+			out, err := s.listExecutionsFetched(wctx, h, in.Cursor, limit)
 			return nil, listExecutionsResult{Executions: out}, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "stop_sandbox_execution", Title: "Stop sandbox execution", Description: "Stop a running command in a sandbox without terminating the sandbox: its processes get SIGTERM, then SIGKILL after 5 seconds. Takes the sandbox id and the execution id (exe-…, from list_sandbox_executions). Idempotent when the command has already finished. A file transfer cannot be stopped.", Annotations: mcputil.DestructiveAnnotations(true)},

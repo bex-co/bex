@@ -359,6 +359,12 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 			Args: graphql.FieldConfigArgument{"input": gqlutil.ReqArg(sandboxesForGroupInput)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				input, ctx := inputArg(p)
+				// Resolve (and authorize) the group before judging the
+				// time arguments, like the sibling lists.
+				ctx, boxes, err := s.groupSandboxesAs(ctx, gqlutil.Str(input, "sandboxGroupId"), "sandbox.ListGroupSandboxes")
+				if err != nil {
+					return nil, err
+				}
 				after, err := timeArg(input, "createdAfter")
 				if err != nil {
 					return nil, err
@@ -367,7 +373,7 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.ListGroupSandboxes(ctx, GroupSandboxQuery{
+				return s.listGroupSandboxesFetched(ctx, boxes, GroupSandboxQuery{
 					GroupID: gqlutil.Str(input, "sandboxGroupId"), Statuses: gqlutil.StringList(input["statuses"]),
 					Search: gqlutil.Str(input, "search"), CreatedAfter: after, CreatedBefore: before,
 					SourceSnapshotID: gqlutil.Str(input, "sourceSnapshotId"),
@@ -385,6 +391,12 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 				"endedBefore":    gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Resolve (and authorize) the group before judging the
+				// time arguments, like the sibling lists.
+				_, boxes, err := s.groupSandboxesAs(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), "sandbox.GroupRuns")
+				if err != nil {
+					return nil, err
+				}
 				after, err := timeArg(p.Args, "endedAfter")
 				if err != nil {
 					return nil, err
@@ -393,7 +405,7 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.GroupRuns(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), after, before)
+				return s.groupRunsFetched(boxes, after, before)
 			},
 		},
 		"sandboxEvents": &graphql.Field{
@@ -406,11 +418,17 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 				"limit":     gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Resolve (and authorize) the sandbox before judging
+				// the time argument, like the sibling lists.
+				ctx, box, live, err := s.eventsTargetAs(gqlutil.OwnerScoped(p), p.Args["sandboxId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				before, err := timeArg(p.Args, "before")
 				if err != nil {
 					return nil, err
 				}
-				return s.ListEvents(gqlutil.OwnerScoped(p), p.Args["sandboxId"].(string), before, gqlutil.Str(p.Args, "beforeId"), gqlutil.Int(p.Args, "limit"))
+				return s.listEventsFetched(ctx, box, live, before, gqlutil.Str(p.Args, "beforeId"), gqlutil.Int(p.Args, "limit"))
 			},
 		},
 		"sandboxSnapshotsForGroup": &graphql.Field{
@@ -418,6 +436,12 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 			Args: graphql.FieldConfigArgument{"input": gqlutil.ReqArg(sandboxSnapshotsForGroupInput)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				input, ctx := inputArg(p)
+				// Resolve (and authorize) the group before judging the
+				// time arguments, like the sibling lists.
+				ctx, group, err := s.snapshotGroupAs(ctx, gqlutil.Str(input, "sandboxGroupId"), core.RelCanView, "sandbox.SearchSnapshots")
+				if err != nil {
+					return nil, err
+				}
 				after, err := timeArg(input, "createdAfter")
 				if err != nil {
 					return nil, err
@@ -426,7 +450,7 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.SearchSnapshots(ctx, gqlutil.Str(input, "sandboxGroupId"), SnapshotQuery{
+				return s.searchSnapshotsFetched(ctx, group, SnapshotQuery{
 					Statuses: gqlutil.StringList(input["statuses"]), Search: gqlutil.Str(input, "search"),
 					SourceSandboxID: gqlutil.Str(input, "sourceSandboxId"), CreatedAfter: after, CreatedBefore: before,
 					Cursor: gqlutil.Str(input, "cursor"), Limit: gqlutil.ClampedLimit(input),

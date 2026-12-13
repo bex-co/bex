@@ -69,11 +69,19 @@ const (
 // rules (a page reads its own). One GraphQL document reads it once: the list,
 // its run summary and the running count poll together.
 func (s *Service) groupSandboxes(ctx context.Context, groupID string) (context.Context, []Sandbox, error) {
+	return s.groupSandboxesAs(ctx, groupID, core.CurrentVerb(ctx))
+}
+
+// groupSandboxesAs is groupSandboxes with the audit verb named by the
+// caller, for a GraphQL adapter that authorizes before judging its time
+// arguments: the verb the calling verb recorded, not the closure's frame.
+func (s *Service) groupSandboxesAs(ctx context.Context, groupID, verb string) (context.Context, []Sandbox, error) {
 	ctx, err := s.scopeGroup(ctx, groupID)
 	if err != nil {
 		return ctx, nil, err
 	}
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+	err = s.AuthorizeAs(ctx, verb, core.RelCanView)
+	if err != nil {
 		return ctx, nil, err
 	}
 	if err := validateGroupID(groupID); err != nil {
@@ -109,11 +117,18 @@ func pageAfter[T any](items []T, cursor string, limit int, cursorOf func(T) stri
 // ListGroupSandboxes is one page of a group's sandboxes. A group of another
 // workspace is not found.
 func (s *Service) ListGroupSandboxes(ctx context.Context, q GroupSandboxQuery) (GroupSandboxPage, error) {
-	want, err := parseStatusFilter(q.Statuses)
+	ctx, boxes, err := s.groupSandboxes(ctx, q.GroupID)
 	if err != nil {
 		return GroupSandboxPage{}, err
 	}
-	ctx, boxes, err := s.groupSandboxes(ctx, q.GroupID)
+	return s.listGroupSandboxesFetched(ctx, boxes, q)
+}
+
+// listGroupSandboxesFetched is ListGroupSandboxes past its group resolution:
+// the status filter and window are judged here, after authorization, so a
+// denied caller reads the refusal, never an argument's 400.
+func (s *Service) listGroupSandboxesFetched(ctx context.Context, boxes []Sandbox, q GroupSandboxQuery) (GroupSandboxPage, error) {
+	want, err := parseStatusFilter(q.Statuses)
 	if err != nil {
 		return GroupSandboxPage{}, err
 	}
@@ -197,6 +212,11 @@ func (s *Service) GroupRuns(ctx context.Context, groupID string, after, before *
 	if err != nil {
 		return GroupRunSummary{}, err
 	}
+	return s.groupRunsFetched(boxes, after, before)
+}
+
+// groupRunsFetched is GroupRuns past its group resolution.
+func (s *Service) groupRunsFetched(boxes []Sandbox, after, before *time.Time) (GroupRunSummary, error) {
 	if err := validatePtrWindow(after, before); err != nil {
 		return GroupRunSummary{}, err
 	}

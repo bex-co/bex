@@ -317,14 +317,28 @@ func beforeCursor(e Event, before *time.Time, beforeID string) bool {
 // cursor: the events older than before, or as old with a smaller id than
 // beforeID. A sandbox of another workspace is not found.
 func (s *Service) ListEvents(ctx context.Context, sandboxID string, before *time.Time, beforeID string, limit int) (EventPage, error) {
+	ctx, box, live, err := s.eventsTargetAs(ctx, sandboxID)
+	if err != nil {
+		return EventPage{}, err
+	}
+	return s.listEventsFetched(ctx, box, live, before, beforeID, limit)
+}
+
+// eventsTargetAs resolves a sandbox for its timeline under the
+// sandbox.ListEvents verb.
+func (s *Service) eventsTargetAs(ctx context.Context, sandboxID string) (context.Context, Sandbox, *osSandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, "", sandboxID)
 	if err != nil {
-		return EventPage{}, err
+		return ctx, Sandbox{}, nil, err
 	}
-	box, live, err := s.getLive(ctx, sandboxID)
-	if err != nil {
-		return EventPage{}, err
-	}
+	box, live, err := s.getLiveAs(ctx, sandboxID, "sandbox.ListEvents")
+	return ctx, box, live, err
+}
+
+// listEventsFetched is ListEvents past its sandbox resolution: the GraphQL
+// adapter resolves first (naming the sandbox.ListEvents verb) so a denied
+// caller reads the refusal, never the `before` argument's 400.
+func (s *Service) listEventsFetched(ctx context.Context, box Sandbox, live *osSandbox, before *time.Time, beforeID string, limit int) (EventPage, error) {
 	ws := s.WorkspaceOrDefault(ctx)
 	if s.Executions != nil {
 		// As a history read does (w1/228): a command whose stream ended

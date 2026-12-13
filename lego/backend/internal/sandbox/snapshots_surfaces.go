@@ -123,11 +123,19 @@ func (s *Service) snapshotQueryFields() graphql.Fields {
 				"limit":          gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Resolve (and authorize) the group before judging the
+				// limit, like the sibling lists: a denied caller reads
+				// the refusal, never the limit's 400. The As seam keeps
+				// the sandbox.ListSnapshots audit verb.
+				ctx, group, err := s.snapshotGroupAs(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), core.RelCanView, "sandbox.ListSnapshots")
+				if err != nil {
+					return nil, err
+				}
 				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
 				if err != nil {
 					return nil, err
 				}
-				snaps, _, err := s.ListSnapshots(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
+				snaps, _, err := s.listSnapshotsFetched(ctx, group, gqlutil.Str(p.Args, "name"),
 					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), limit)
 				return snaps, err
 			},
@@ -249,11 +257,16 @@ func (s *Service) registerSnapshotMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_snapshots", Title: "List sandbox snapshots", Description: "List the snapshots of a sandbox group, newest first, without deleted and expired ones. Optional name keeps one name's versions; optional status keeps creating, available or failed ones.",
 		InputSchema: mcputil.InputSchema[listSnapshotsArgs]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listSnapshotsArgs) (*mcp.CallToolResult, listSnapshotsResult, error) {
+			// Resolve (and authorize) the group before judging the limit.
+			ctx, group, err := s.snapshotGroupAs(ctx, in.SandboxGroupID, core.RelCanView, "sandbox.ListSnapshots")
+			if err != nil {
+				return nil, listSnapshotsResult{}, err
+			}
 			limit, err := validateSandboxPageLimit(in.Limit)
 			if err != nil {
 				return nil, listSnapshotsResult{}, err
 			}
-			out, next, err := s.ListSnapshots(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
+			out, next, err := s.listSnapshotsFetched(ctx, group, in.Name, in.Status, in.Cursor, limit)
 			return nil, listSnapshotsResult{SandboxSnapshots: out, Cursor: next}, err
 		})
 }
