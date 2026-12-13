@@ -74,11 +74,14 @@ var catalogRoleExceptions = map[catalogRoleExceptionKey]string{
 	{"workspaces:read", "*usage.Service.MonthToDate"}:           "Workspaces Read covers Viewer member/webhook reads alongside Developer/Admin/Billing can_view_billing reads (w9/m620)",
 
 	// Render's Services Read and Build sources Read (can_view) are grantable by
-	// Billing for non-sensitive resource names, while cron runs and build
-	// history gate on can_view_activity (held by Viewer/Contributor/Developer/
-	// Admin and withheld from Billing per w9/m621).
+	// Billing for non-sensitive resource names, while cron runs, one-off jobs,
+	// and build history gate on can_view_activity (held by
+	// Viewer/Contributor/Developer/Admin and withheld from Billing per w9/m621,
+	// w33/m1049).
 	{"services:read", "*apps.Service.GetCronRun"}:         "Billing can grant Services Read (can_view) for service names while cron runs gate on can_view_activity (w9/m621)",
 	{"services:read", "*apps.Service.ListCronRuns"}:       "Billing can grant Services Read (can_view) for service names while cron runs gate on can_view_activity (w9/m621)",
+	{"services:read", "*jobs.Service.Get"}:                "Billing can grant Services Read (can_view) for service names while one-off jobs gate on can_view_activity (w33/m1049)",
+	{"services:read", "*jobs.Service.List"}:               "Billing can grant Services Read (can_view) for service names while one-off jobs gate on can_view_activity (w33/m1049)",
 	{"build_sources:read", "*deploys.Service.GetBuild"}:   "Billing can grant Build sources Read (can_view) for build-source names while builds gate on can_view_activity (w9/m621)",
 	{"build_sources:read", "*deploys.Service.ListBuilds"}: "Billing can grant Build sources Read (can_view) for build-source names while builds gate on can_view_activity (w9/m621)",
 
