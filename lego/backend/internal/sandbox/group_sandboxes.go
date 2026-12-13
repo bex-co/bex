@@ -69,7 +69,7 @@ const (
 // rules (a page reads its own). One GraphQL document reads it once: the list,
 // its run summary and the running count poll together.
 func (s *Service) groupSandboxes(ctx context.Context, groupID string) (context.Context, []Sandbox, error) {
-	return s.groupSandboxesAs(ctx, groupID, "")
+	return s.groupSandboxesAs(ctx, groupID, core.CurrentVerb(ctx))
 }
 
 // groupSandboxesAs is groupSandboxes with the audit verb named by the
@@ -80,11 +80,7 @@ func (s *Service) groupSandboxesAs(ctx context.Context, groupID, verb string) (c
 	if err != nil {
 		return ctx, nil, err
 	}
-	if verb != "" {
-		err = s.AuthorizeAs(ctx, verb, core.RelCanView)
-	} else {
-		err = s.Authorize(ctx, core.RelCanView)
-	}
+	err = s.AuthorizeAs(ctx, verb, core.RelCanView)
 	if err != nil {
 		return ctx, nil, err
 	}

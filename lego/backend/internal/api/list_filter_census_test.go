@@ -414,9 +414,15 @@ var censusUnwired = map[string]string{
 	"list-environments":             "w2/111",
 	"list-builds-in-build-source":   "w2/111",
 	"list-webhook-events":           "w2/111",
-	"list-sandbox-groups":           "w2/111",
-	"list-sandbox-snapshots":        "w2/111",
-	"list-sandbox-executions":       "w2/111",
+	// list-sandbox-builds joins its sandbox siblings here: its GraphQL and
+	// MCP adapters now resolve the group before judging filters (the
+	// authorize-first order), and the census fixture has no sbg-1 group or
+	// images store, so those surfaces answer not-found before filter
+	// handling. Wiring that fixture is w2/111's work, as for the siblings.
+	"list-sandbox-builds":     "w2/111",
+	"list-sandbox-groups":     "w2/111",
+	"list-sandbox-snapshots":  "w2/111",
+	"list-sandbox-executions": "w2/111",
 }
 
 // TestListFiltersMeanTheSameOnEverySurface is w2/m1012: each served Render

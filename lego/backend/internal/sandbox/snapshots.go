@@ -579,7 +579,7 @@ func (s *Service) snapshotOwner(id string) core.ResourceOwner {
 
 // snapshotGroup scopes a group verb, authorizes rel there and loads the group.
 func (s *Service) snapshotGroup(ctx context.Context, groupID, rel string) (context.Context, store.SandboxGroup, error) {
-	return s.snapshotGroupAs(ctx, groupID, rel, "")
+	return s.snapshotGroupAs(ctx, groupID, rel, core.CurrentVerb(ctx))
 }
 
 // snapshotGroupAs is snapshotGroup with the audit verb named by the caller,
@@ -590,11 +590,7 @@ func (s *Service) snapshotGroupAs(ctx context.Context, groupID, rel, verb string
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
-	if verb != "" {
-		err = s.AuthorizeAs(ctx, verb, rel)
-	} else {
-		err = s.Authorize(ctx, rel)
-	}
+	err = s.AuthorizeAs(ctx, verb, rel)
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}

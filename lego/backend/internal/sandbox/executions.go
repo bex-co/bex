@@ -223,7 +223,10 @@ func (s *Service) stopExecutionAt(ctx context.Context, workspace, executionID st
 // command, and in an agent session's sandbox needs agents.manage, as the
 // command's exec did.
 func (s *Service) executionsTarget(ctx context.Context, sandboxID, relation string) (historyTarget, error) {
-	return s.executionsTargetAs(ctx, sandboxID, relation, "")
+	// Hand the calling verb's name down: executionsTargetAs always
+	// authorizes with AuthorizeAs, so no derived-verb frame remains for a
+	// closure caller to be misrecorded under.
+	return s.executionsTargetAs(ctx, sandboxID, relation, core.CurrentVerb(ctx))
 }
 
 // executionsTargetAs is executionsTarget with the audit verb named by the
@@ -235,11 +238,7 @@ func (s *Service) executionsTargetAs(ctx context.Context, sandboxID, relation, v
 	if err != nil {
 		return historyTarget{}, err
 	}
-	if verb != "" {
-		err = s.AuthorizeAs(ctx, verb, relation)
-	} else {
-		err = s.Authorize(ctx, relation)
-	}
+	err = s.AuthorizeAs(ctx, verb, relation)
 	if err != nil {
 		return historyTarget{}, err
 	}

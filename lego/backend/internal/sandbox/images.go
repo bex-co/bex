@@ -457,7 +457,7 @@ func failureCode(b store.SandboxBuild) *string {
 
 // imageGroup scopes a group verb, authorizes rel there and loads the group.
 func (s *Service) imageGroup(ctx context.Context, groupID, rel string) (context.Context, store.SandboxGroup, error) {
-	return s.imageGroupAs(ctx, groupID, rel, "")
+	return s.imageGroupAs(ctx, groupID, rel, core.CurrentVerb(ctx))
 }
 
 // imageGroupAs is imageGroup with the audit verb named by the caller, for a
@@ -468,11 +468,7 @@ func (s *Service) imageGroupAs(ctx context.Context, groupID, rel, verb string) (
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
-	if verb != "" {
-		err = s.AuthorizeAs(ctx, verb, rel)
-	} else {
-		err = s.Authorize(ctx, rel)
-	}
+	err = s.AuthorizeAs(ctx, verb, rel)
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
