@@ -84,6 +84,7 @@ var _ = Describe("Application container policy admission", func() {
 		// identity the operator policies do not match reaches it alone.
 		const shapeAuthorName = "system:serviceaccount:bex-build:shape-author"
 		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "workload-admission-test"}, Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"}},
 			{APIGroups: []string{"apps"}, Resources: []string{"deployments", "statefulsets"}, Verbs: []string{"get", "create", "update", "delete"}},
 			{APIGroups: []string{"batch"}, Resources: []string{"jobs", "cronjobs"}, Verbs: []string{"get", "list", "create", "update", "patch", "delete"}},
 			{APIGroups: []string{"batch"}, Resources: []string{"cronjobs/status"}, Verbs: []string{"update", "patch"}},
