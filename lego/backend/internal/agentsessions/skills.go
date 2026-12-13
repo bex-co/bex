@@ -349,6 +349,14 @@ func (s *Service) DeleteAgentSkill(ctx context.Context, ownerID, ref string) err
 // routes do; a name is looked up in ownerID (or the caller's workspace). A
 // skill of another workspace reads as not found.
 func (s *Service) scopeSkill(ctx context.Context, ownerID, ref, relation, target string) (store.AgentSkill, error) {
+	return s.scopeSkillAs(ctx, ownerID, ref, relation, target, "")
+}
+
+// scopeSkillAs is scopeSkill with the audit verb named by the caller, for a
+// head an adapter runs before judging arguments: callerVerb would record
+// the adapter closure instead of the verb. An empty verb derives it, as
+// scopeSkill's callers have always recorded.
+func (s *Service) scopeSkillAs(ctx context.Context, ownerID, ref, relation, target, verb string) (store.AgentSkill, error) {
 	var row store.AgentSkill
 	var owner core.ResourceOwner
 	if s.Skills != nil && isSkillID(ref) {
@@ -362,7 +370,13 @@ func (s *Service) scopeSkill(ctx context.Context, ownerID, ref, relation, target
 	if err != nil {
 		return store.AgentSkill{}, err
 	}
-	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, relation, ownerID, target)
+	authorize := s.AuthorizeWorkspaceTarget
+	if verb != "" {
+		authorize = func(ctx context.Context, relation, workspaceID, target string) (string, error) {
+			return s.AuthorizeWorkspaceTargetAs(ctx, verb, relation, workspaceID, target)
+		}
+	}
+	workspaceID, err := authorize(ctx, relation, ownerID, target)
 	if err != nil {
 		return store.AgentSkill{}, err
 	}

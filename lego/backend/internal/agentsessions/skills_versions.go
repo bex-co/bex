@@ -119,11 +119,26 @@ func (s *Service) skillVersionViews(ctx context.Context, rows []store.AgentSkill
 // AgentSkillVersions lists a skill's saved versions, newest first, without
 // their content. Reading versions needs what reading the skill does.
 func (s *Service) AgentSkillVersions(ctx context.Context, ownerID, ref, cursor string, limit int) (AgentSkillVersionList, error) {
-	row, err := s.scopeSkill(ctx, ownerID, ref, core.RelCanCreate, "")
+	row, err := s.authorizeAgentSkillVersions(ctx, ownerID, ref)
 	if err != nil {
 		return AgentSkillVersionList{}, err
 	}
+	return s.agentSkillVersionsFetched(ctx, row, cursor, limit)
+}
+
+// authorizeAgentSkillVersions is AgentSkillVersions' head: it authorizes the
+// versions read and loads the skill. Adapters run it before judging the limit
+// so an unauthorized caller reads the authz refusal, never the limit's 400.
+// The As seam keeps the agentsessions.AgentSkillVersions audit verb.
+func (s *Service) authorizeAgentSkillVersions(ctx context.Context, ownerID, ref string) (store.AgentSkill, error) {
+	return s.scopeSkillAs(ctx, ownerID, ref, core.RelCanCreate, "", "agentsessions.AgentSkillVersions")
+}
+
+// agentSkillVersionsFetched is AgentSkillVersions for a skill the caller
+// already authorized (authorizeAgentSkillVersions), without the gate.
+func (s *Service) agentSkillVersionsFetched(ctx context.Context, row store.AgentSkill, cursor string, limit int) (AgentSkillVersionList, error) {
 	before := 0
+	var err error
 	if cursor != "" {
 		if before, err = strconv.Atoi(cursor); err != nil || before < 1 {
 			return AgentSkillVersionList{}, skillInvalid("cursor", "cursor must be a value returned as nextCursor")
@@ -155,10 +170,25 @@ func (s *Service) AgentSkillVersions(ctx context.Context, ownerID, ref, cursor s
 // from the live skill, so a version backfilled by the migration reads exactly
 // as the skill does.
 func (s *Service) AgentSkillVersion(ctx context.Context, ownerID, ref string, version int) (AgentSkillVersion, error) {
-	row, err := s.scopeSkill(ctx, ownerID, ref, core.RelCanCreate, "")
+	row, err := s.authorizeAgentSkillVersion(ctx, ownerID, ref)
 	if err != nil {
 		return AgentSkillVersion{}, err
 	}
+	return s.agentSkillVersionFetched(ctx, row, ref, version)
+}
+
+// authorizeAgentSkillVersion is AgentSkillVersion's head: it authorizes the
+// version read and loads the skill. Adapters run it before judging the
+// version argument so an unauthorized caller reads the authz refusal, never
+// the version's 400. The As seam keeps the agentsessions.AgentSkillVersion
+// audit verb.
+func (s *Service) authorizeAgentSkillVersion(ctx context.Context, ownerID, ref string) (store.AgentSkill, error) {
+	return s.scopeSkillAs(ctx, ownerID, ref, core.RelCanCreate, "", "agentsessions.AgentSkillVersion")
+}
+
+// agentSkillVersionFetched is AgentSkillVersion for a skill the caller
+// already authorized (authorizeAgentSkillVersion), without the gate.
+func (s *Service) agentSkillVersionFetched(ctx context.Context, row store.AgentSkill, ref string, version int) (AgentSkillVersion, error) {
 	if version < 1 {
 		return AgentSkillVersion{}, skillInvalid("version", "version is a positive whole number")
 	}

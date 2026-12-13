@@ -199,6 +199,13 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/transcript", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		// Authorize-first head, like the session list: the session is
+		// authorized before afterSeq/limit are judged, so an unauthorized
+		// caller reads the authz refusal, never a 400 naming the argument.
+		if err := s.authorizeTranscript(r.Context(), r.PathValue("id")); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		// Absent means -1 (the whole transcript); an explicit 0 is a real cursor
 		// position, so presence is checked before the shared int64 parse + 400.
 		afterSeq := int64(-1)
@@ -215,7 +222,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		page, err := s.Transcript(r.Context(), r.PathValue("id"), afterSeq, limit)
+		page, err := s.transcriptFetched(r.Context(), r.PathValue("id"), afterSeq, limit)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -223,12 +230,17 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		core.WriteJSON(w, http.StatusOK, page)
 	})
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/tool-outputs/{toolCallId}", func(w http.ResponseWriter, r *http.Request) {
+		// Authorize-first head, like the transcript read.
+		if err := s.authorizeToolOutput(r.Context(), r.PathValue("id")); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		turn, err := strconv.Atoi(r.URL.Query().Get("turn"))
 		if err != nil {
 			core.WriteErr(w, core.NewBadRequestError("AGENT_SESSION_TURN_INVALID", "turn query parameter must be a non-negative integer", nil))
 			return
 		}
-		out, err := s.ToolOutput(r.Context(), r.PathValue("id"), turn, r.PathValue("toolCallId"))
+		out, err := s.toolOutputFetched(r.Context(), r.PathValue("id"), turn, r.PathValue("toolCallId"))
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -333,18 +345,29 @@ func (s *Service) registerSkillREST(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /v1/agent-skills/{ref}/versions", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
+		// Authorize-first head, like the session list: the skill is
+		// authorized before the limit is judged.
+		row, err := s.authorizeAgentSkillVersions(r.Context(), q.Get("ownerId"), r.PathValue("ref"))
+		if err != nil {
+			return nil, err
+		}
 		limit, err := core.QueryLimit(q)
 		if err != nil {
 			return nil, err
 		}
-		return s.AgentSkillVersions(r.Context(), q.Get("ownerId"), r.PathValue("ref"), q.Get("cursor"), limit)
+		return s.agentSkillVersionsFetched(r.Context(), row, q.Get("cursor"), limit)
 	}))
 	mux.HandleFunc("GET /v1/agent-skills/{ref}/versions/{version}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
+		// Authorize-first head, like the versions list.
+		row, err := s.authorizeAgentSkillVersion(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("ref"))
+		if err != nil {
+			return nil, err
+		}
 		version, err := strconv.Atoi(r.PathValue("version"))
 		if err != nil {
 			return nil, skillInvalid("version", "version is a positive whole number")
 		}
-		return s.AgentSkillVersion(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("ref"), version)
+		return s.agentSkillVersionFetched(r.Context(), row, r.PathValue("ref"), version)
 	}))
 	mux.HandleFunc("PATCH /v1/agent-skills/{ref}", func(w http.ResponseWriter, r *http.Request) {
 		in, ok := decode(w, r)
@@ -481,6 +504,11 @@ func (s *Service) registerAttachmentREST(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /v1/agent-sessions/{id}/attachments", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		// Authorize-first head, like the transcript read.
+		if err := s.authorizeListAttachments(r.Context(), r.PathValue("id")); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		limit, err := core.QueryLimit(q)
 		if err != nil {
 			core.WriteErr(w, err)
@@ -495,7 +523,7 @@ func (s *Service) registerAttachmentREST(mux *http.ServeMux) {
 			}
 			turn = &n
 		}
-		list, err := s.ListAttachments(r.Context(), r.PathValue("id"), AttachmentListQuery{
+		list, err := s.listAttachmentsFetched(r.Context(), r.PathValue("id"), AttachmentListQuery{
 			Direction: q.Get("direction"), Turn: turn, Cursor: q.Get("cursor"), Limit: limit,
 		})
 		if err != nil {

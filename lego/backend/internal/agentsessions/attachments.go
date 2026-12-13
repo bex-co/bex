@@ -394,9 +394,23 @@ func (s *Service) presign(ctx context.Context, row store.AgentAttachment) (strin
 
 // ListAttachments pages a session's attachments, oldest first.
 func (s *Service) ListAttachments(ctx context.Context, sessionID string, q AttachmentListQuery) ([]Attachment, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	if err := s.authorizeListAttachments(ctx, sessionID); err != nil {
 		return nil, err
 	}
+	return s.listAttachmentsFetched(ctx, sessionID, q)
+}
+
+// authorizeListAttachments is ListAttachments' head: it authorizes the
+// session read. Adapters run it before judging limit/turn so an unauthorized
+// caller reads the authz refusal, never a 400 naming which argument was
+// wrong. The As seam keeps the agentsessions.ListAttachments audit verb.
+func (s *Service) authorizeListAttachments(ctx context.Context, sessionID string) error {
+	return s.AuthorizeOnAs(ctx, "agentsessions.ListAttachments", core.RelCanOperate, sessionObject(sessionID))
+}
+
+// listAttachmentsFetched is ListAttachments for a session the caller already
+// authorized (authorizeListAttachments), without the gate.
+func (s *Service) listAttachmentsFetched(ctx context.Context, sessionID string, q AttachmentListQuery) ([]Attachment, error) {
 	if !s.attachmentsEnabled() {
 		return nil, errAttachmentsUnavailable
 	}

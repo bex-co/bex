@@ -340,6 +340,10 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 		InputSchema: mcputil.InputSchema[transcriptArgs](),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in transcriptArgs) (*mcp.CallToolResult, TranscriptPage, error) {
+			// Authorize-first head, like the session list.
+			if err := s.authorizeTranscript(ctx, in.ID); err != nil {
+				return nil, TranscriptPage{}, err
+			}
 			afterSeq := int64(-1)
 			if in.AfterSeq != nil {
 				afterSeq = *in.AfterSeq
@@ -348,7 +352,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, TranscriptPage{}, err
 			}
-			out, err := s.Transcript(ctx, in.ID, afterSeq, limit)
+			out, err := s.transcriptFetched(ctx, in.ID, afterSeq, limit)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_tool_output", Title: "Get agent session tool output", Description: "Read the complete output of one tool call in a cloud coding-agent session. A transcript tool part flagged fullOutput: true stores only the head and tail of a long output inline (around a [bex: N chars clipped] marker); this returns the full text by field (output, errorText, terminal:<terminalId>), each capped at 1 MiB. Pass the session id, the part's turn and its toolCallId. Not found when no full copy was kept."},
@@ -440,11 +444,16 @@ func (s *Service) registerSkillMCP(server *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listAgentSkillVersionsArgs](),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAgentSkillVersionsArgs) (*mcp.CallToolResult, AgentSkillVersionList, error) {
+			// Authorize-first head, like the session list.
+			row, err := s.authorizeAgentSkillVersions(ctx, in.OwnerID, in.Skill)
+			if err != nil {
+				return nil, AgentSkillVersionList{}, err
+			}
 			limit, err := positiveMCPLimit(in.Limit)
 			if err != nil {
 				return nil, AgentSkillVersionList{}, err
 			}
-			out, err := s.AgentSkillVersions(ctx, in.OwnerID, in.Skill, in.Cursor, limit)
+			out, err := s.agentSkillVersionsFetched(ctx, row, in.Cursor, limit)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_skill_version", Title: "Get agent skill version", Description: "Read one saved version of a workspace skill: its whole SKILL.md (content) and a unified line diff against the previous version. To restore a version, pass its content to update_agent_skill with ifVersion set to the skill's current version; that writes a new version."},
@@ -563,11 +572,15 @@ func (s *Service) registerAttachmentMCP(server *mcp.Server) {
 		Description: "List a cloud coding-agent session's files, oldest first: inputs the users attached and outputs the agent shared, each with a downloadUrl valid for 15 minutes. Filter by direction (input or output) and turn; page with cursor (the previous page's last id) until a shorter page.",
 		InputSchema: mcputil.InputSchema[listAttachmentsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listAttachmentsArgs) (*mcp.CallToolResult, listAttachmentsResult, error) {
+		// Authorize-first head, like the transcript read.
+		if err := s.authorizeListAttachments(ctx, in.ID); err != nil {
+			return nil, listAttachmentsResult{}, err
+		}
 		limit, err := positiveMCPLimit(in.Limit)
 		if err != nil {
 			return nil, listAttachmentsResult{}, err
 		}
-		list, err := s.ListAttachments(ctx, in.ID, AttachmentListQuery{Direction: in.Direction, Turn: in.Turn, Cursor: in.Cursor, Limit: limit})
+		list, err := s.listAttachmentsFetched(ctx, in.ID, AttachmentListQuery{Direction: in.Direction, Turn: in.Turn, Cursor: in.Cursor, Limit: limit})
 		return nil, listAttachmentsResult{Attachments: list}, err
 	})
 	mcputil.AddTool(server, &mcp.Tool{

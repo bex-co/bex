@@ -917,6 +917,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":    gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the session list.
+				if err := s.authorizeTranscript(p.Context, gqlutil.Str(p.Args, "id")); err != nil {
+					return nil, err
+				}
 				afterSeq := int64(-1)
 				if n, ok := p.Args["afterSeq"].(int); ok {
 					afterSeq = int64(n)
@@ -925,7 +929,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.Transcript(p.Context, gqlutil.Str(p.Args, "id"), afterSeq, limit)
+				return s.transcriptFetched(p.Context, gqlutil.Str(p.Args, "id"), afterSeq, limit)
 			},
 		},
 		"agentSessionToolOutput": &graphql.Field{
@@ -964,6 +968,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"turn":      gqlutil.Arg(graphql.Int),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the transcript read.
+				if err := s.authorizeListAttachments(p.Context, gqlutil.Str(p.Args, "id")); err != nil {
+					return nil, err
+				}
 				limit, err := gqlutil.PositiveLimit(p.Args)
 				if err != nil {
 					return nil, err
@@ -973,7 +981,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					n := gqlutil.Int(p.Args, "turn")
 					turn = &n
 				}
-				return s.ListAttachments(p.Context, gqlutil.Str(p.Args, "id"), AttachmentListQuery{
+				return s.listAttachmentsFetched(p.Context, gqlutil.Str(p.Args, "id"), AttachmentListQuery{
 					Direction: gqlutil.Str(p.Args, "direction"), Turn: turn, Cursor: gqlutil.Str(p.Args, "cursor"), Limit: limit,
 				})
 			},
