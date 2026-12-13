@@ -106,11 +106,12 @@ _Render's documented behavior (not a user decision)._
 
 Render's OpenAPI specification states: _"Avoid overlapping credential configurations for the same hostname. Multiple matching credentials are not combined."_ Since 2026-12-10, render.com/docs/sandboxes-brokered-credentials § Credential matching (read 2026-12-10, `w22/m958`) also names the order: "If multiple enabled credentials match a request, Render _currently_ applies whichever matching credential was created earliest. _Render does not guarantee this behavior and might change it without notice._"
 
-bex does the same since [w22/065](../.pm/w22/blocked/065.md). Of the enabled credentials matching `(domain, method, path)`, the broker injects the earliest-created one, and no second credential is applied to the same request.
+bex does the same since [w22/065](../.pm/w22/done/065.md). Of the enabled credentials matching `(domain, method, path)`, the broker injects the earliest-created one, and no second credential is applied to the same request.
 
 - A credential's creation time is `sandbox_group_credentials.created_at`. Update and restore keep it.
 - A delete followed by a create of the same id makes a new credential, created then.
 - Equal creation times fall back to the smaller `credentialId` (`sandbox.CompareBrokerCredentials`).
+- Production-verified 2026-12-13 on pin `19c25c3dff0f`: in a disposable group in `bex-canary`, header credential `zz-first` on `httpbin.org`, then `aa-second` with the same header. A sandbox's `curl https://httpbin.org/headers` carried `zz-first`'s value; once `zz-first` was deleted and created again, it carried `aa-second`'s.
 
 Until w22/065, bex applied the smallest matching `credentialId`, when Render documented no order. `GET .../credentials` still lists by id.
 
@@ -133,7 +134,7 @@ Runtime credential injection (implemented in `w2/m534` and wired to sandbox Pods
 ## Open divergences awaiting user sign-off
 
 1. **Proxy-based interception (`HTTPS_PROXY` + Sandbox Broker CA) vs Render's Firecracker transparent TCP-443 interception (`w2/m534`–`m535`):** clients inside a bex sandbox that ignore standard `HTTPS_PROXY`/`HTTP_PROXY` environment variables or pin specific upstream TLS root certificates will not receive injected credentials. Recorded in [ADR018](ADR018-render-parity.md) as a divergence awaiting user sign-off; closing it without proxy env vars would require transparent TPROXY/eBPF interception on the gVisor node pool.
-2. **Overlap order (D5), closed by [w22/065](../.pm/w22/blocked/065.md):** bex selected the lexicographically smallest matching `credentialId` while Render's OpenAPI said only that matching credentials are not combined. Since 2026-12-10 Render's docs say it currently applies the earliest-created match, and bex applies that one too.
+2. **Overlap order (D5), closed by [w22/065](../.pm/w22/done/065.md):** bex selected the lexicographically smallest matching `credentialId` while Render's OpenAPI said only that matching credentials are not combined. Since 2026-12-10 Render's docs say it currently applies the earliest-created match, and bex applies that one too.
 3. **Write-only OpenBao secret storage (D3):** secret values live in OpenBao under `tenants/<ws>/sandbox-groups/<sbg>/credentials/<sha256(id)>/<fingerprint>` rather than Postgres; this is an internal custody choice with no customer-visible API divergence, recorded here for transparency.
 
 ## Consequences
