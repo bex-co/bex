@@ -6,12 +6,12 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Reproduce the cold-fill wait and pin it with a failing test | 30m | — |
-| [t002](t002.md) | The fill runs at origin speed, whatever the first client does | 60m | t001 |
-| [t003](t003.md) | A client reads the object while it is still being filled | 90m | t002 |
-| [t004](t004.md) | Failure modes: origin abort, purge and over-cap mid-fill | 60m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t001](done/t001.md) | Reproduce the cold-fill wait and pin it with a failing test — **DONE** | 30m | — |
+| [t002](done/t002.md) | The fill runs at origin speed, whatever the first client does — **DONE** | 60m | t001 |
+| [t003](done/t003.md) | A client reads the object while it is still being filled — **DONE** | 90m | t002 |
+| [t004](done/t004.md) | Failure modes: origin abort, purge and over-cap mid-fill — **DONE** | 60m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 20m | t005, t006 |
 
 ## Definition of done

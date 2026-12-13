@@ -51,16 +51,16 @@ func ifRangeAllows(reqHeader, header http.Header) bool {
 // 200 OK entry and writes a 206 Partial Content (single or multipart/byteranges)
 // or 416 Range Not Satisfiable response. It returns false when Range is absent,
 // ignored, or rejected by If-Range, telling the caller to send the full 200.
-func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, body *os.File) bool {
+func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, body io.ReaderAt) (bool, error) {
 	if e.status != http.StatusOK || len(reqHeader.Values("Range")) == 0 {
-		return false
+		return false, nil
 	}
 	if !ifRangeAllows(reqHeader, e.header) {
-		return false
+		return false, nil
 	}
 	ranges, ok := byterange.Parse(reqHeader.Get("Range"), e.size)
 	if !ok {
-		return false
+		return false, nil
 	}
 
 	header := w.Header()
@@ -73,7 +73,7 @@ func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, 
 		// not leak onto it.
 		header.Del("Accept-Ranges")
 		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-		return true
+		return true, nil
 	}
 
 	if len(ranges) == 1 {
@@ -90,15 +90,14 @@ func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, 
 			buf = proxyBuffers.Get()
 			defer proxyBuffers.Put(buf)
 		}
-		_ = writeRangeBytes(w, e, body, r, buf)
-		return true
+		return true, writeRangeBytes(w, e, body, r, buf)
 	}
 
 	partContentType := e.header.Get("Content-Type")
 	boundary := multipart.NewWriter(io.Discard).Boundary()
 	totalLen, err := multipartRangesLength(boundary, partContentType, e.size, ranges)
 	if err != nil {
-		return false
+		return false, nil
 	}
 
 	header.Del("Content-Range")
@@ -115,19 +114,18 @@ func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, 
 	}
 	mw := multipart.NewWriter(w)
 	if err := mw.SetBoundary(boundary); err != nil {
-		return true
+		return true, err
 	}
 	for _, r := range ranges {
 		pw, err := mw.CreatePart(rangePartHeader(r, e.size, partContentType))
 		if err != nil {
-			return true
+			return true, err
 		}
 		if err := writeRangeBytes(pw, e, body, r, buf); err != nil {
-			return true
+			return true, err
 		}
 	}
-	_ = mw.Close()
-	return true
+	return true, mw.Close()
 }
 
 func formatContentRange(r byterange.Range, size int64) string {
@@ -144,7 +142,7 @@ func rangePartHeader(r byterange.Range, size int64, contentType string) textprot
 	return hdr
 }
 
-func writeRangeBytes(dst io.Writer, e *entry, body *os.File, r byterange.Range, buf []byte) error {
+func writeRangeBytes(dst io.Writer, e *entry, body io.ReaderAt, r byterange.Range, buf []byte) error {
 	if body != nil {
 		_, err := io.CopyBuffer(dst, io.NewSectionReader(body, r.First, r.Length()), buf)
 		return err

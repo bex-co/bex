@@ -394,6 +394,12 @@ type flight struct {
 	status      string
 	key         string
 	handler     *Handler
+	// live is the fill's file, which clients read as it is written (live.go),
+	// once the origin's response is known to be one; ready closes then, or
+	// when the flight settles without one.
+	live      atomic.Pointer[liveFill]
+	ready     chan struct{}
+	readyOnce sync.Once
 }
 
 // startFlightLocked registers a new active flight for key while h.mu is held
@@ -401,6 +407,7 @@ type flight struct {
 func (h *Handler) startFlightLocked(key string) *flight {
 	f := &flight{
 		done:    make(chan struct{}),
+		ready:   make(chan struct{}),
 		key:     key,
 		handler: h,
 	}
@@ -433,6 +440,7 @@ func (f *flight) settle(e *entry, status string) {
 			f.detachLocked()
 			f.handler.unlock()
 		}
+		f.readyOnce.Do(func() { close(f.ready) })
 		close(f.done)
 	})
 }
@@ -457,7 +465,16 @@ type fill struct {
 	// stale is the retained expired entry being revalidated or held for
 	// stale-if-error fallback; its disk body file is refcounted in h.fileRefs
 	// for the lifetime of this fill.
-	stale           *entry
+	stale *entry
+	// live is the fill when it streams to its clients from its file
+	// (live.go); liveBody is the leader's handle on it. Once started, the
+	// fill runs to its end whatever becomes of the leader's request:
+	// cancelOrigin stops the origin's request, and liveStarted stops the
+	// leader's own cancellation from doing it.
+	live            *liveFill
+	liveBody        *liveBody
+	liveStarted     atomic.Bool
+	cancelOrigin    context.CancelFunc
 	revalidating    bool
 	handledInDecide bool
 	rangedResp      *rangedResponse
@@ -1133,6 +1150,16 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key string, acce
 	}
 	if f, ok := h.flights[key]; ok {
 		h.unlock()
+		lv, ok := f.waitLive(r.Context())
+		if !ok {
+			return
+		}
+		if lv != nil && encodingAcceptedPrefs(prefs, acceptValues, lv.entry.header.Values("Content-Encoding")) {
+			if body, err := lv.open(r.Context()); err == nil {
+				h.serveLive(w, r, lv, body, statusHit, true)
+				return
+			}
+		}
 		select {
 		case <-f.done:
 		case <-r.Context().Done():
@@ -1265,7 +1292,22 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 		purges:     &h.generation,
 		stamps:     filling,
 	}
+	// The origin's request outlives the leader's once the fill is live.
+	originCtx, cancelOrigin := context.WithCancel(context.WithoutCancel(r.Context()))
+	st.cancelOrigin = cancelOrigin
+	stopWatch := context.AfterFunc(r.Context(), func() {
+		if !st.liveStarted.Load() {
+			cancelOrigin()
+		}
+	})
 	defer func() {
+		stopWatch()
+		if st.live != nil {
+			// fillLive owns the fill from here: its file, budget, flight
+			// and the stale entry's file.
+			return
+		}
+		cancelOrigin()
 		if st.rangedResp != nil && st.rangedResp.body != nil {
 			_ = st.rangedResp.body.Close()
 			st.rangedResp.body = nil
@@ -1292,8 +1334,7 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 	// origin can answer 304. A HEAD is filled with a GET, as Cloudflare fills
 	// one (developers.cloudflare.com/cache/concepts/cache-behavior): the page
 	// is stored, and decide sends the leader its header fields alone.
-	out := r.Clone(context.WithValue(r.Context(), fillKey{}, nil))
-	out = out.WithContext(context.WithValue(out.Context(), fillKey{}, st))
+	out := r.Clone(context.WithValue(originCtx, fillKey{}, st))
 	out.Method = http.MethodGet
 	out.Header.Del("If-None-Match")
 	out.Header.Del("If-Modified-Since")
@@ -1311,6 +1352,10 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 	}
 	out.Header.Set("Accept-Encoding", bucketAcceptHeaders[bucket])
 	h.proxy.ServeHTTP(&teeWriter{ResponseWriter: w, st: st}, out)
+	if st.live != nil {
+		h.serveLive(w, r, st.live, st.liveBody, fetched, false)
+		return nil, ""
+	}
 	if st.rangedResp != nil {
 		rr := st.rangedResp
 		st.rangedResp = nil
@@ -1397,19 +1442,11 @@ func (h *Handler) decide(resp *http.Response) error {
 	resp.Header.Set(StatusHeader, status)
 	unmodified := !st.background && notModified(st.client, resp.StatusCode, resp.Header)
 	if unmodified || st.head || st.background {
-		if st.keep {
-			// The limit stops reading a body that overflows: nothing is stored.
-			if _, err := io.Copy(st, io.LimitReader(resp.Body, st.maxBody+1)); err != nil {
-				st.discard()
-			}
-		}
-		_ = resp.Body.Close()
-		resp.Body = http.NoBody
-		if unmodified {
-			resp.StatusCode, resp.ContentLength = http.StatusNotModified, 0
-			notModifiedHeader(resp.Header)
-		}
+		answerWithoutBody(resp, st, unmodified)
 		return nil
+	}
+	if cacheable && h.startLive(resp, st) {
+		return errServeLive
 	}
 	if !st.ranged {
 		return nil
@@ -1426,6 +1463,25 @@ func (h *Handler) decide(resp *http.Response) error {
 		return errProxyOriginalRange
 	}
 	return nil
+}
+
+// answerWithoutBody sends a leader that is answered no body (a 304 to its own
+// validators, a HEAD) or none at all (a background refresh) the header fields
+// alone, reading a kept body into the store first, since the leader is sent
+// none of it.
+func answerWithoutBody(resp *http.Response, st *fill, unmodified bool) {
+	if st.keep {
+		// The limit stops reading a body that overflows: nothing is stored.
+		if _, err := io.Copy(st, io.LimitReader(resp.Body, st.maxBody+1)); err != nil {
+			st.discard()
+		}
+	}
+	_ = resp.Body.Close()
+	resp.Body = http.NoBody
+	if unmodified {
+		resp.StatusCode, resp.ContentLength = http.StatusNotModified, 0
+		notModifiedHeader(resp.Header)
+	}
 }
 
 // handleRangedFill buffers a cacheable 200 OK fill (up to MaxObjectBytes),
@@ -1569,7 +1625,7 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 // or transport errors when stale-if-error applies (RFC 5861 §4), settling
 // waiting followers with STALE too; otherwise it answers 502 Bad Gateway.
 func (h *Handler) handleProxyError(rw http.ResponseWriter, out *http.Request, err error) {
-	if errors.Is(err, errRangeReady) || errors.Is(err, errProxyOriginalRange) {
+	if errors.Is(err, errRangeReady) || errors.Is(err, errProxyOriginalRange) || errors.Is(err, errServeLive) {
 		return
 	}
 	st, _ := out.Context().Value(fillKey{}).(*fill)
@@ -1990,9 +2046,18 @@ func (h *Handler) writeEntryWithStatus(w http.ResponseWriter, method string, req
 }
 
 func (h *Handler) writeEntry(w http.ResponseWriter, method string, reqHeader http.Header, e *entry, body *os.File, cacheStatus string, withAge bool) {
+	var src io.ReaderAt
 	if body != nil {
 		defer func() { _ = body.Close() }()
+		src = body
 	}
+	_ = h.writeEntryFrom(w, method, reqHeader, e, src, cacheStatus, withAge)
+}
+
+// writeEntryFrom is writeEntry over any body that can be read at an offset,
+// including one still being filled (live.go). It returns the error that cut
+// the body short, if any, after the header went out.
+func (h *Handler) writeEntryFrom(w http.ResponseWriter, method string, reqHeader http.Header, e *entry, body io.ReaderAt, cacheStatus string, withAge bool) error {
 	header := w.Header()
 	for k, vs := range e.header {
 		header[k] = append([]string(nil), vs...)
@@ -2004,25 +2069,36 @@ func (h *Handler) writeEntry(w http.ResponseWriter, method string, reqHeader htt
 	if notModified(reqHeader, e.status, header) {
 		notModifiedHeader(header)
 		w.WriteHeader(http.StatusNotModified)
-		return
+		return nil
 	}
-	if method == http.MethodGet && writeRangeResponse(w, reqHeader, e, body) {
-		return
+	if method == http.MethodGet {
+		if handled, err := writeRangeResponse(w, reqHeader, e, body); handled {
+			return err
+		}
 	}
 	if e.status == http.StatusNoContent {
 		header.Del("Content-Length")
 		w.WriteHeader(e.status)
-		return
+		return nil
 	}
 	header.Set("Content-Length", strconv.FormatInt(e.size, 10))
 	w.WriteHeader(e.status)
 	switch {
 	case method == http.MethodHead:
 	case body != nil:
-		// The file was opened before any eviction could unlink it, and an
-		// open file stays readable after its name is gone.
-		_, _ = io.Copy(w, body)
+		// A stored file was opened before any eviction could unlink it, and
+		// an open file stays readable after its name is gone.
+		if f, ok := body.(*os.File); ok {
+			_, err := io.Copy(w, f)
+			return err
+		}
+		buf := proxyBuffers.Get()
+		defer proxyBuffers.Put(buf)
+		_, err := io.CopyBuffer(w, io.NewSectionReader(body, 0, e.size), buf)
+		return err
 	default:
-		_, _ = w.Write(e.body)
+		_, err := w.Write(e.body)
+		return err
 	}
+	return nil
 }
