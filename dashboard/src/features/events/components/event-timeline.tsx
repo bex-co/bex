@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { useServiceBase } from "@/features/services/lib/service-base";
@@ -8,10 +8,6 @@ import {
   type ServiceEventView,
   type UseServiceEventsResult,
 } from "@/features/events/hooks/use-service-events";
-import {
-  filterTimelineEvents,
-  type EventTimelineFilter,
-} from "@/features/events/lib/timeline";
 import {
   EventTimelinePanel,
   MAX_EVENT_TIMELINE_EVENTS,
@@ -37,9 +33,10 @@ export interface EventTimelineProps {
   endTime: string;
   /** Active range id for Render's quiet empty-state wording ("last 12 hours"). */
   rangeId?: RangeSelection["id"];
-  filter?: EventTimelineFilter;
   /** Pre-fetched feed from the host page; fetched directly when omitted. */
   feed?: EventTimelineFeed;
+  /** Shown under the empty state (e.g. Render's "Reset filters" when no type is picked). */
+  emptyStateEnd?: ReactNode;
   /** Epoch ms of the page's selected event, if one is selected. */
   selectedTime?: number;
   /** Selects an event, or with none returns to the list. */
@@ -52,10 +49,10 @@ export interface EventTimelineProps {
 }
 
 /**
- * Service adapter over Render's shared `EventTimelinePanel` (w37/m1064):
- * filters the service's events by the Metrics toolbar's category filter while
- * keeping a selected event visible even when the category filter hides it, and
- * supplies Render's per-type actions and details via `serviceEventDetails`.
+ * Service adapter over Render's shared `EventTimelinePanel` (w37/m1064,
+ * w37/020): lists the service events the Metrics events picker read (the same
+ * events marking the charts) and supplies Render's per-type actions and
+ * details via `serviceEventDetails`.
  */
 export function EventTimeline(props: EventTimelineProps) {
   if (props.feed) {
@@ -82,8 +79,8 @@ function ServiceEventTimeline({
   startTime,
   endTime,
   rangeId = "custom",
-  filter = "all",
   feed,
+  emptyStateEnd,
   selectedTime,
   onSelectEvent,
   onHoverTime,
@@ -99,25 +96,16 @@ function ServiceEventTimeline({
     () => new Map(events.map((event) => [event.id, event])),
     [events],
   );
-  const allMarkers = useMemo(
+  const markers = useMemo(
     () => toChartEventMarkers(events, startTime, endTime),
     [events, startTime, endTime],
-  );
-  const visibleMarkers = useMemo(
-    () =>
-      toChartEventMarkers(
-        filterTimelineEvents(events, startTime, endTime, filter),
-        startTime,
-        endTime,
-      ),
-    [events, startTime, endTime, filter],
   );
   const selectedMarker = useMemo(
     () =>
       selectedTime === undefined
         ? undefined
-        : allMarkers.find((marker) => marker.time === selectedTime),
-    [allMarkers, selectedTime],
+        : markers.find((marker) => marker.time === selectedTime),
+    [markers, selectedTime],
   );
   const selectedEvent = selectedMarker
     ? eventsById.get(selectedMarker.id)
@@ -147,12 +135,12 @@ function ServiceEventTimeline({
 
   return (
     <EventTimelinePanel
-      markers={visibleMarkers}
-      selectedMarker={selectedMarker}
+      markers={markers}
       loading={loading && events.length === 0}
       error={Boolean(error)}
       loadedFrom={loadedFrom}
       quiet={t(`metrics.eventTimelineQuiet.${rangeId}`)}
+      emptyStateEnd={emptyStateEnd}
       selectedTime={selectedTime}
       onSelect={(marker) =>
         onSelectEvent(marker ? eventsById.get(marker.id) : undefined)

@@ -19,18 +19,6 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "すべてのイベント",
     description: "All event categories",
   },
-  "metrics.eventsFilterDeploys": {
-    message: "デプロイ",
-    description: "Deploy events category",
-  },
-  "metrics.eventsFilterLifecycle": {
-    message: "ライフサイクル",
-    description: "Lifecycle events category",
-  },
-  "metrics.eventsFilterConfig": {
-    message: "構成",
-    description: "Configuration events category",
-  },
   "metrics.eventsLoading": {
     message: "イベントを読み込み中…",
     description: "Event timeline loading state",
@@ -1755,8 +1743,7 @@ const jaMetrics: Record<string, TranslationEntry> = {
       "Suffix appended to a deploy event trigger when the build cache was cleared (Render's wording, w37/m1064)",
   },
   "metrics.eventDetailDeployLoadError": {
-    message:
-      "このデプロイのコミット、トリガー、理由を読み込めませんでした。",
+    message: "このデプロイのコミット、トリガー、理由を読み込めませんでした。",
     description:
       "Fallback notice shown in a selected deploy event when deploy details fail to load (Render's wording, w37/m1064)",
   },
@@ -1949,6 +1936,165 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "インスタンス",
     description:
       "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.serviceEventGroup.deploy": {
+    message: "デプロイ",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.serviceStatus": {
+    message: "サービスの状態",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.scaling": {
+    message: "スケーリング",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenance": {
+    message: "メンテナンス",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenanceMode": {
+    message: "メンテナンスモード",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.edgeCache": {
+    message: "エッジキャッシュ",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventType.DeployStarted": {
+    message: "デプロイ開始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DeployEnded": {
+    message: "デプロイ終了",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookStarted": {
+    message: "初回デプロイフック開始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookEnded": {
+    message: "初回デプロイフック終了",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderRemoved": {
+    message: "再開",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderAdded": {
+    message: "一時停止",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DiskSnapshotRestored": {
+    message: "ディスクのスナップショットを復元",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerFailed": {
+    message: "インスタンスの障害",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceResumed": {
+    message: "サービスを再開",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceSuspended": {
+    message: "サービスを一時停止",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerAvailable": {
+    message: "サービスが復旧しました",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingStarted": {
+    message: "オートスケーリング開始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingEnded": {
+    message: "オートスケーリング終了",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingConfigChanged": {
+    message: "オートスケーリング設定を変更",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ExtraInstancesChanged": {
+    message: "インスタンス数を変更",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.BranchDeleted": {
+    message: "ブランチを変更",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.CommitIgnored": {
+    message: "コミットを無視",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.PlanChanged": {
+    message: "コンピュートプランを変更",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceStarted": {
+    message: "メンテナンスを開始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceEnded": {
+    message: "メンテナンスが終了",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployStarted": {
+    message: "メンテナンスデプロイ開始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployEnded": {
+    message: "メンテナンスデプロイ終了",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeEnabled": {
+    message: "メンテナンスモード設定を変更",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeURIUpdated": {
+    message: "メンテナンスモードの URI を更新",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheEnabled": {
+    message: "エッジキャッシュを有効化",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheDisabled": {
+    message: "エッジキャッシュを無効化",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCachePurged": {
+    message: "エッジキャッシュをパージ",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
   },
 };
 

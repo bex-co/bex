@@ -1155,22 +1155,22 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ).toHaveLength(8);
   });
 
-  // w3/106: MetricsFilters' row is two 160 px selects and a 38 px toggle, each
-  // 44 px tall below lg (the touch rule); a 32 px frame there started the
-  // cards 12 px above the page's at 390, and the range select was 32 px short.
+  // w3/106, w37/020: MetricsFilters' row has the 160 px range select on the
+  // left and the events picker + 38 px timeline toggle grouped on the right,
+  // each 44 px tall below lg (the touch rule).
   it("draws a service's metrics toolbar at the ready row's sizes", () => {
     const { container } = render(<ServiceMetricsSkeleton />);
     const toolbar = container.querySelector(
       '[data-skeleton-region="metrics-filters"]',
     )!;
     expect(toolbar).toHaveClass("max-sm:flex-nowrap", "max-sm:gap-2");
-    const [events, range, toggle] = toolbar.querySelectorAll(
+    const [range, events, toggle] = toolbar.querySelectorAll(
       '[data-slot="skeleton"]',
     );
-    for (const select of [events, range]) {
-      expect(select).toHaveClass("h-8", "w-40", "max-lg:h-11", "max-sm:flex-1");
-    }
-    expect(toggle).toHaveClass("ml-auto", "h-8", "w-[38px]", "max-lg:size-11");
+    expect(range).toHaveClass("h-8", "w-40", "max-lg:h-11", "max-sm:flex-1");
+    expect(events).toHaveClass("h-8", "w-36", "max-lg:h-11", "max-sm:size-11");
+    expect(toggle).toHaveClass("h-8", "w-[38px]", "max-lg:size-11");
+    expect(events.parentElement).toHaveClass("ml-auto");
   });
 
   it("keeps static metrics free of the application-metrics region", () => {

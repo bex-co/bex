@@ -3889,16 +3889,18 @@ export function ServiceMetricsSkeleton({
           <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11" />
         </Region>
       ) : (
-        // MetricsFilters' row: the events and range selects (160 px, sharing
-        // a phone's width) and the timeline toggle, each 44 px tall below lg
-        // or on a coarse pointer, where the touch rule grows the ready ones.
+        // MetricsFilters' row (w37/020): the range select on the left and
+        // Render's events picker (icon-only on phones) + timeline toggle on the
+        // right, each 44 px tall below lg or on a coarse pointer.
         <Region
           name="metrics-filters"
           className="flex flex-wrap items-center gap-3 max-sm:flex-nowrap max-sm:gap-2"
         >
           <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11 max-sm:w-auto max-sm:flex-1" />
-          <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11 max-sm:w-auto max-sm:flex-1" />
-          <Skeleton className="ml-auto h-8 w-[38px] max-lg:size-11 pointer-coarse:size-11" />
+          <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
+            <Skeleton className="h-8 w-36 max-lg:h-11 pointer-coarse:h-11 max-sm:size-11" />
+            <Skeleton className="h-8 w-[38px] max-lg:size-11 pointer-coarse:size-11" />
+          </div>
         </Region>
       )}
       {!staticSite && !cronJob && !freeServiceId ? (

@@ -45,6 +45,10 @@ export interface UseServiceEventsOptions {
   limit: number;
   startTime: string;
   endTime: string;
+  /** Comma-separated bex event types to request (GraphQL `type` filter). */
+  type?: string;
+  /** Skip the read altogether (e.g. when no event type is picked). */
+  skip?: boolean;
   /**
    * Continue into fixed-width windows before startTime after cursor pages in
    * the current window are exhausted. The lower bound is normally the
@@ -105,6 +109,8 @@ export function useServiceEvents(
     limit,
     startTime,
     endTime,
+    type,
+    skip = false,
     historyStartTime,
     windowHours = DEFAULT_WINDOW_HOURS,
     autoPaginate = false,
@@ -112,20 +118,27 @@ export function useServiceEvents(
     live = false,
   } = options;
   const variables = useMemo(
-    () => ({ serviceId, startTime, endTime, limit }),
-    [serviceId, startTime, endTime, limit],
+    () => ({
+      serviceId,
+      ...(type ? { type } : {}),
+      startTime,
+      endTime,
+      limit,
+    }),
+    [serviceId, type, startTime, endTime, limit],
   );
   const { data, loading, error, refetch, fetchMore } = useQuery(
     ServiceEventsDocument,
     {
       variables,
+      skip,
       fetchPolicy: "cache-and-network",
       notifyOnNetworkStatusChange: true,
       errorPolicy: "all",
     },
   );
   const pageRef = useRef<PageState | null>(null);
-  const requestKey = `${live}\u0000${serviceId}\u0000${startTime}\u0000${endTime}\u0000${limit}\u0000${maxEvents ?? ""}`;
+  const requestKey = `${live}\u0000${skip}\u0000${serviceId}\u0000${type ?? ""}\u0000${startTime}\u0000${endTime}\u0000${limit}\u0000${maxEvents ?? ""}`;
   const requestKeyRef = useRef(requestKey);
   const generationRef = useRef(0);
   const historyStartRef = useRef(historyStartTime);
@@ -179,7 +192,7 @@ export function useServiceEvents(
   }, []);
 
   useEffect(() => {
-    if (!data || pageRef.current) return;
+    if (skip || !data || pageRef.current) return;
     const page = eventViews(data.serviceEvents);
     const state = {
       startTime,
@@ -190,16 +203,24 @@ export function useServiceEvents(
     pageRef.current = state;
     setHasMore(!state.exhausted || canEnterEarlierWindow(state));
     setInitializedKey(requestKey);
-  }, [canEnterEarlierWindow, data, endTime, limit, requestKey, startTime]);
+  }, [
+    canEnterEarlierWindow,
+    data,
+    endTime,
+    limit,
+    requestKey,
+    skip,
+    startTime,
+  ]);
 
   useEffect(() => {
     const page = pageRef.current;
-    if (!page) return;
+    if (skip || !page) return;
     setHasMore(!page.exhausted || canEnterEarlierWindow(page));
-  }, [canEnterEarlierWindow, historyStartTime]);
+  }, [canEnterEarlierWindow, historyStartTime, skip]);
 
   const loadMore = useCallback(async () => {
-    if (loadingMoreRef.current) return;
+    if (skip || loadingMoreRef.current) return;
     let page = pageRef.current;
     if (!page) return;
 
@@ -234,6 +255,7 @@ export function useServiceEvents(
       const result = await fetchMore({
         variables: {
           serviceId,
+          ...(type ? { type } : {}),
           startTime: page.startTime,
           endTime: page.endTime,
           cursor: page.cursor,
@@ -273,12 +295,14 @@ export function useServiceEvents(
     limit,
     requestKey,
     serviceId,
+    skip,
+    type,
     windowHours,
   ]);
 
   const rawEvents = useMemo(
-    () => eventViews(data?.serviceEvents),
-    [data?.serviceEvents],
+    () => (skip ? [] : eventViews(data?.serviceEvents)),
+    [data?.serviceEvents, skip],
   );
   const atCap = maxEvents !== undefined && rawEvents.length >= maxEvents;
   const trimmed = maxEvents !== undefined && rawEvents.length > maxEvents;
@@ -289,6 +313,7 @@ export function useServiceEvents(
 
   useEffect(() => {
     if (
+      skip ||
       !autoPaginate ||
       loading ||
       loadingMore ||
@@ -307,10 +332,11 @@ export function useServiceEvents(
     loading,
     loadingMore,
     readError,
+    skip,
   ]);
 
   const refreshHead = useCallback(async () => {
-    if (refreshingRef.current) return;
+    if (skip || refreshingRef.current) return;
     const generation = generationRef.current;
     const isCurrent = () =>
       mountedRef.current &&
@@ -334,6 +360,7 @@ export function useServiceEvents(
         const result = await fetchMore({
           variables: {
             serviceId,
+            ...(type ? { type } : {}),
             startTime: new Date(headStart).toISOString(),
             endTime: new Date(now).toISOString(),
             limit,
@@ -370,27 +397,30 @@ export function useServiceEvents(
     } finally {
       if (isCurrent()) refreshingRef.current = false;
     }
-  }, [fetchMore, limit, requestKey, serviceId, windowHours]);
+  }, [fetchMore, limit, requestKey, serviceId, skip, type, windowHours]);
 
   useEffect(() => {
-    if (!live) return;
+    if (!live || skip) return;
     const timer = setInterval(() => {
       if (!skipPollWhenHidden()) void refreshHead();
     }, RESOURCE_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [live, refreshHead]);
+  }, [live, refreshHead, skip]);
 
   const resetAndRefetch = useCallback(async () => {
+    if (skip) return undefined;
     setReadError(undefined);
     pageRef.current = null;
     setHasMore(false);
     return refetch(variables);
-  }, [refetch, variables]);
+  }, [refetch, skip, variables]);
 
-  const effectiveError = readError ?? error;
-  const initialPagePending = Boolean(data) && initializedKey !== requestKey;
+  const effectiveError = skip ? undefined : (readError ?? error);
+  const initialPagePending =
+    !skip && Boolean(data) && initializedKey !== requestKey;
   const moreUnread =
-    hasMore || trimmed || (initialPagePending && rawEvents.length >= limit);
+    !skip &&
+    (hasMore || trimmed || (initialPagePending && rawEvents.length >= limit));
   const oldest = validTime(events.at(-1)?.timestamp ?? undefined);
   const windowStart = validTime(startTime);
   const loadedFrom =
@@ -400,18 +430,19 @@ export function useServiceEvents(
       ? oldest
       : undefined;
   const settled =
-    !loading &&
-    !loadingMore &&
-    !initialPagePending &&
-    Boolean(data) &&
-    !effectiveError &&
-    (!hasMore || atCap);
+    skip ||
+    (!loading &&
+      !loadingMore &&
+      !initialPagePending &&
+      Boolean(data) &&
+      !effectiveError &&
+      (!hasMore || atCap));
 
   return {
     events,
-    loading,
-    loadingMore,
-    hasMore,
+    loading: !skip && loading,
+    loadingMore: !skip && loadingMore,
+    hasMore: !skip && hasMore,
     settled,
     loadedFrom,
     error: effectiveError,

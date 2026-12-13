@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -18,6 +26,7 @@ import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-d
 import { useLogLabelValues } from "@/features/logs/hooks/use-log-label-values";
 import { useServiceInstances } from "@/features/services/hooks/use-service-instances";
 import { useServiceEvents } from "@/features/events/hooks/use-service-events";
+import { SERVICE_METRICS_EVENT_TYPE_IDS } from "@/features/metrics/lib/service-event-types";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { viewerCapabilities } from "@/test/mocks/capabilities";
@@ -701,7 +710,10 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
 
       it.each([
         [800, "starts closed between 768 and 919 pixels"],
-        [500, "starts closed and opens as an overlay with Collapse and Escape below 768 pixels"],
+        [
+          500,
+          "starts closed and opens as an overlay with Collapse and Escape below 768 pixels",
+        ],
       ])("%i: %s", async (width) => {
         vi.spyOn(
           HTMLElement.prototype,
@@ -787,6 +799,277 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       expect(searchOf(router)).toMatchObject({
         rangeStart: AT("12:00:00"),
         rangeEnd: AT("13:00:00"),
+      });
+    });
+
+    // w37/020: Render's service events picker narrows the shared useServiceEvents
+    // read (so chart markers and timeline show the same picked types), starts on
+    // Render's four default types, syncs non-default picks into `?et=` without a
+    // history entry, and offers "Reset filters" in the timeline when none is picked.
+    describe("Render's service events picker (w37/020)", () => {
+      const ALL_EVENTS = [
+        {
+          id: "evt-deploy",
+          type: "deploy_ended",
+          timestamp: AT("12:20:00"),
+          details: { deployStatus: "succeeded", deployId: "dep-1" },
+        },
+        {
+          id: "evt-fail",
+          type: "server_failed",
+          timestamp: AT("12:30:00"),
+        },
+        {
+          id: "evt-plan",
+          type: "plan_changed",
+          timestamp: AT("12:40:00"),
+          details: { planFrom: "starter", planTo: "standard" },
+        },
+      ];
+
+      beforeEach(() => {
+        // Simulate server-side `type` + `skip` filtering so chart markers and
+        // timeline reflect the exact read ServiceMetricsCharts asks for.
+        vi.mocked(useServiceEvents).mockImplementation((_id, opts) => {
+          const allowed = opts.type ? new Set(opts.type.split(",")) : null;
+          const filtered = opts.skip
+            ? []
+            : ALL_EVENTS.filter((e) => !allowed || allowed.has(e.type));
+          return {
+            events: filtered,
+            loading: false,
+            loadingMore: false,
+            hasMore: false,
+            settled: true,
+            loadedFrom: undefined,
+            error: undefined,
+            loadMore: vi.fn(),
+            refetch: vi.fn(),
+          } as never;
+        });
+      });
+
+      const timeline = () =>
+        screen.getByRole("region", { name: "Event timeline" });
+
+      it("opens on Render's four default types, narrows both chart markers and timeline, and resets on Reset filters", async () => {
+        const router = await mountMetricsRoute(PAGE);
+        const entries = router.history.length;
+
+        // Opens with Render's 4 defaults (DeployStarted, DeployEnded,
+        // DiskSnapshotRestored, ServerFailed) and omits `et` at default.
+        expect(
+          await screen.findByRole("button", { name: "Filter events 4" }),
+        ).toBeVisible();
+        expect(searchOf(router).et).toBeUndefined();
+        expect(useServiceEvents).toHaveBeenLastCalledWith(
+          "srv-1",
+          expect.objectContaining({
+            type: "deploy_ended,deploy_started,disk_snapshot_restored,server_failed",
+            skip: false,
+          }),
+        );
+
+        // Both chart markers and the timeline show Deploy live + Instance failed,
+        // and NEITHER shows Compute plan changed (not among the four defaults).
+        expect(
+          screen.getAllByRole("button", { name: "Deploy live" }).length,
+        ).toBeGreaterThan(0);
+        expect(
+          screen.getAllByRole("button", { name: "Instance failed" }).length,
+        ).toBeGreaterThan(0);
+        expect(
+          screen.queryAllByRole("button", { name: "Instance type changed" }),
+        ).toHaveLength(0);
+        expect(
+          within(timeline()).getByRole("button", { name: /Deploy live/ }),
+        ).toBeVisible();
+        expect(
+          within(timeline()).getByRole("button", { name: /Instance failed/ }),
+        ).toBeVisible();
+        expect(
+          within(timeline()).queryByRole("button", {
+            name: /Instance type changed/,
+          }),
+        ).toBeNull();
+
+        // Adding Compute Plan Changed writes `?et=` without adding a history
+        // entry, widens the read, and adds the marker to both charts & timeline.
+        await userEvent.click(
+          screen.getByRole("button", { name: "Filter events 4" }),
+        );
+        const menu = await screen.findByRole("dialog", {
+          name: "Filter events",
+        });
+        await userEvent.click(
+          within(menu).getByRole("checkbox", { name: "Compute Plan Changed" }),
+        );
+
+        await waitFor(() =>
+          expect(searchOf(router).et).toBe(
+            "DeployStarted,DeployEnded,DiskSnapshotRestored,ServerFailed,PlanChanged",
+          ),
+        );
+        expect(router.history.length).toBe(entries);
+        expect(
+          screen.getByRole("button", { name: "Filter events 5" }),
+        ).toBeVisible();
+        expect(
+          screen.getAllByRole("button", { name: "Instance type changed" })
+            .length,
+        ).toBeGreaterThan(0);
+        expect(
+          within(timeline()).getByRole("button", {
+            name: /Instance type changed/,
+          }),
+        ).toBeVisible();
+
+        // Clearing all types skips the read, drops `et`, clears chart markers
+        // and timeline, and shows "Reset filters" in the empty timeline.
+        await userEvent.click(
+          within(menu).getByRole("checkbox", { name: "All events" }),
+        );
+        await waitFor(() => expect(searchOf(router).et).toBeUndefined());
+        expect(
+          screen.getByRole("button", { name: "Filter events 0" }),
+        ).toBeVisible();
+        expect(useServiceEvents).toHaveBeenLastCalledWith(
+          "srv-1",
+          expect.objectContaining({ skip: true, type: undefined }),
+        );
+        expect(
+          screen.queryAllByRole("button", { name: "Deploy live" }),
+        ).toHaveLength(0);
+        expect(within(timeline()).getByText("No events")).toBeVisible();
+
+        // Clicking "All events" while none is picked selects all 27 types and
+        // writes all 27 ids to `et`.
+        await userEvent.click(
+          within(menu).getByRole("checkbox", { name: "All events" }),
+        );
+        await waitFor(() =>
+          expect(searchOf(router).et).toBe(
+            SERVICE_METRICS_EVENT_TYPE_IDS.join(","),
+          ),
+        );
+        expect(
+          screen.getByRole("button", { name: "Filter events 27" }),
+        ).toBeVisible();
+
+        // Clear back to none and close the menu, then use the timeline's
+        // "Reset filters" link to return to Render's four defaults.
+        await userEvent.click(
+          within(menu).getByRole("checkbox", { name: "All events" }),
+        );
+        await userEvent.keyboard("{Escape}");
+        await userEvent.click(
+          within(timeline()).getByRole("button", { name: "Reset filters" }),
+        );
+
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Filter events 4" }),
+          ).toBeVisible(),
+        );
+        expect(searchOf(router).et).toBeUndefined();
+        expect(useServiceEvents).toHaveBeenLastCalledWith(
+          "srv-1",
+          expect.objectContaining({
+            type: "deploy_ended,deploy_started,disk_snapshot_restored,server_failed",
+            skip: false,
+          }),
+        );
+        expect(
+          within(timeline()).getByRole("button", { name: /Deploy live/ }),
+        ).toBeVisible();
+        expect(
+          within(timeline()).queryByRole("button", {
+            name: /Instance type changed/,
+          }),
+        ).toBeNull();
+      });
+
+      it("reads deep-linked `?et=`, skips unemitted/unknown picks, drops unselected `?event=`, and re-syncs on navigation", async () => {
+        const router = await mountMetricsRoute(
+          `${PAGE}&et=ServerFailed,PlanChanged&event=${AT("12:40:00")}`,
+        );
+
+        expect(
+          await screen.findByRole("button", { name: "Filter events 2" }),
+        ).toBeVisible();
+        expect(useServiceEvents).toHaveBeenLastCalledWith(
+          "srv-1",
+          expect.objectContaining({
+            type: "plan_changed,server_failed",
+            skip: false,
+          }),
+        );
+        // The linked PlanChanged event opens selected in the timeline.
+        expect(
+          await screen.findByRole("heading", {
+            level: 3,
+            name: "Instance type changed",
+          }),
+        ).toBeVisible();
+        expect(
+          screen.queryAllByRole("button", { name: "Deploy live" }),
+        ).toHaveLength(0);
+
+        // Unchecking Compute Plan Changed drops `?event=` once settled.
+        await userEvent.click(
+          screen.getByRole("button", { name: "Filter events 2" }),
+        );
+        const menu = await screen.findByRole("dialog", {
+          name: "Filter events",
+        });
+        await userEvent.click(
+          within(menu).getByRole("checkbox", { name: "Compute Plan Changed" }),
+        );
+        await userEvent.keyboard("{Escape}");
+
+        await waitFor(() => expect(searchOf(router).event).toBeUndefined());
+        expect(searchOf(router).et).toBe("ServerFailed");
+
+        // Navigating to an `et` of only unemitted Maintenance types skips the read.
+        await router.navigate({
+          to: "/services/$serviceId/metrics",
+          params: { serviceId: "srv-1" },
+          search: {
+            range: "custom",
+            rangeStart: AT("12:00:00"),
+            rangeEnd: AT("13:00:00"),
+            et: "MaintenanceStarted",
+          } as never,
+        });
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Filter events 1" }),
+          ).toBeVisible(),
+        );
+        expect(useServiceEvents).toHaveBeenLastCalledWith(
+          "srv-1",
+          expect.objectContaining({ skip: true }),
+        );
+
+        // Navigating to an unknown `et` picks nothing and offers Reset filters.
+        await router.navigate({
+          to: "/services/$serviceId/metrics",
+          params: { serviceId: "srv-1" },
+          search: {
+            range: "custom",
+            rangeStart: AT("12:00:00"),
+            rangeEnd: AT("13:00:00"),
+            et: "Bogus",
+          } as never,
+        });
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Filter events 0" }),
+          ).toBeVisible(),
+        );
+        expect(
+          within(timeline()).getByRole("button", { name: "Reset filters" }),
+        ).toBeVisible();
       });
     });
   });

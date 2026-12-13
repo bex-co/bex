@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { ChevronDown, ListFilter } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
@@ -25,23 +25,27 @@ const OPTION_CLASS =
   "flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50 max-lg:min-h-11 pointer-coarse:min-h-11";
 
 /**
- * Render's events picker on a Metrics toolbar (w37/m1007): a button reading
- * "Events" with the count of picked types, opening a 400-pixel menu at its
- * bottom right with a search box, "All events", and each group's checkbox,
- * collapse button and types. The items come in the order the menu lists them.
- * A Postgres's Metrics uses it; a service's (w37/020) can give it its own list.
+ * Render's events picker on a Metrics toolbar (w37/m1007, w37/020): a button
+ * reading its label ("Events" on Postgres, "Filter events" on services) with
+ * the count of picked types, opening a 400-pixel menu at its bottom right with
+ * a search box, "All events", and each group's checkbox, collapse button and
+ * types (plus ungrouped items where `group === null`). The items come in the
+ * order the menu lists them.
  */
 export function EventsPicker({
   items,
   picked,
   onChange,
   groupLabel,
+  label: labelProp,
 }: {
   items: readonly EventPickerItem[];
   picked: readonly string[];
   onChange: (picked: string[]) => void;
   /** A group's translated name. */
   groupLabel: (group: string) => string;
+  /** Trigger and menu accessible label; defaults to Postgres's "Events". */
+  label?: string;
 }) {
   const { t } = useTranslations();
   const [query, setQuery] = useState("");
@@ -57,7 +61,7 @@ export function EventsPicker({
   const searching = query.trim() !== "";
   const all = items.map((item) => item.id);
   const allState = checkboxState(picked.length, all.length);
-  const title = t("metrics.eventsPicker");
+  const title = labelProp ?? t("metrics.eventsPicker");
 
   const itemRows = (group: readonly EventPickerItem[]) =>
     group.map((item) => (
@@ -76,9 +80,13 @@ export function EventsPicker({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="font-normal">
+        <Button
+          variant="outline"
+          size="sm"
+          className="font-normal max-lg:min-w-11 pointer-coarse:min-w-11"
+        >
           <ListFilter aria-hidden="true" />
-          <span className="max-sm:sr-only">{title}</span>
+          <span className="max-sm:sr-only">{title}</span>{" "}
           <Badge variant="secondary" className="max-sm:hidden">
             {picked.length}
           </Badge>
@@ -116,7 +124,11 @@ export function EventsPicker({
         {groups.size > 0 ? (
           <ul className="h-[21.5rem] max-h-[50vh] overflow-y-auto p-2">
             {[...groups].map(([group, members]) => {
-              if (group === null) return itemRows(members);
+              if (group === null) {
+                return (
+                  <Fragment key="__ungrouped__">{itemRows(members)}</Fragment>
+                );
+              }
               const name = groupLabel(group);
               const ids = members.map((item) => item.id);
               const open = searching || !collapsed.has(group);

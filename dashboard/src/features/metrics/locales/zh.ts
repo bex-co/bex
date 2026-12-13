@@ -19,18 +19,6 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "全部事件",
     description: "All event categories",
   },
-  "metrics.eventsFilterDeploys": {
-    message: "部署",
-    description: "Deploy events category",
-  },
-  "metrics.eventsFilterLifecycle": {
-    message: "生命周期",
-    description: "Lifecycle events category",
-  },
-  "metrics.eventsFilterConfig": {
-    message: "配置",
-    description: "Configuration events category",
-  },
   "metrics.eventsLoading": {
     message: "正在加载事件…",
     description: "Event timeline loading state",
@@ -1882,8 +1870,7 @@ const zhMetrics: Record<string, TranslationEntry> = {
       "Label for the deleted branch on a selected Branch deleted event (Render's wording, w37/m1064)",
   },
   "metrics.eventDetailBranchDeletedAbout": {
-    message:
-      "此服务之前跟踪的分支已被删除。现在此服务正在跟踪分支 {branch}。",
+    message: "此服务之前跟踪的分支已被删除。现在此服务正在跟踪分支 {branch}。",
     description:
       "About text for a selected Branch deleted event; branch is the new branch name (Render's wording, w37/m1064)",
   },
@@ -1937,6 +1924,165 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "实例",
     description:
       "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.serviceEventGroup.deploy": {
+    message: "部署",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.serviceStatus": {
+    message: "服务状态",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.scaling": {
+    message: "伸缩",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenance": {
+    message: "维护",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenanceMode": {
+    message: "维护模式",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.edgeCache": {
+    message: "边缘缓存",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventType.DeployStarted": {
+    message: "部署已开始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DeployEnded": {
+    message: "部署已结束",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookStarted": {
+    message: "首次部署钩子已开始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookEnded": {
+    message: "首次部署钩子已结束",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderRemoved": {
+    message: "已恢复",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderAdded": {
+    message: "已暂停",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DiskSnapshotRestored": {
+    message: "已从快照恢复磁盘",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerFailed": {
+    message: "实例失败",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceResumed": {
+    message: "服务已恢复运行",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceSuspended": {
+    message: "服务已暂停",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerAvailable": {
+    message: "服务已恢复健康",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingStarted": {
+    message: "自动伸缩已开始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingEnded": {
+    message: "自动伸缩已结束",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingConfigChanged": {
+    message: "自动伸缩配置已更改",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ExtraInstancesChanged": {
+    message: "实例数量已更改",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.BranchDeleted": {
+    message: "分支已更改",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.CommitIgnored": {
+    message: "提交已忽略",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.PlanChanged": {
+    message: "计算套餐已更改",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceStarted": {
+    message: "维护已开始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceEnded": {
+    message: "维护已结束",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployStarted": {
+    message: "维护部署已开始",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployEnded": {
+    message: "维护部署已结束",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeEnabled": {
+    message: "维护模式配置已更改",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeURIUpdated": {
+    message: "维护模式 URI 已更新",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheEnabled": {
+    message: "边缘缓存已启用",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheDisabled": {
+    message: "边缘缓存已停用",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCachePurged": {
+    message: "边缘缓存已清除",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
   },
 };
 

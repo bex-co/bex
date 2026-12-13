@@ -3,10 +3,6 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { EventTimeline } from "../event-timeline";
-import {
-  filterTimelineEvents,
-  type EventTimelineFilter,
-} from "../../lib/timeline";
 import type { ServiceEventView } from "../../hooks/use-service-events";
 
 const eventsState: {
@@ -67,111 +63,20 @@ beforeEach(() => {
   useEventsSpy.mockReset();
 });
 
-describe("filterTimelineEvents", () => {
-  const events = [
-    event("before", "deploy_started", "2026-07-15T08:59:00Z"),
-    event("deploy", "deploy_ended", "2026-07-15T09:30:00Z"),
-    event("life", "server_restarted", "2026-07-15T09:40:00Z"),
-    event("config", "env_vars_changed", "2026-07-15T09:50:00Z"),
-  ];
-
-  it("composes the selected metrics range with the event category", () => {
-    const args = [
-      events,
-      "2026-07-15T09:00:00Z",
-      "2026-07-15T10:00:00Z",
-    ] as const;
-    expect(filterTimelineEvents(...args, "all").map((item) => item.id)).toEqual(
-      ["deploy", "life", "config"],
-    );
-    expect(
-      filterTimelineEvents(...args, "deploy").map((item) => item.id),
-    ).toEqual(["deploy"]);
-    expect(
-      filterTimelineEvents(...args, "lifecycle").map((item) => item.id),
-    ).toEqual(["life"]);
-    expect(
-      filterTimelineEvents(...args, "config").map((item) => item.id),
-    ).toEqual(["config"]);
-  });
-});
-
-describe("filterTimelineEvents lifecycle category", () => {
-  const range = ["2026-10-10T11:00:00Z", "2026-10-10T12:00:00Z"] as const;
-  const ids = (list: ServiceEventView[], filter: EventTimelineFilter) =>
-    filterTimelineEvents(list, ...range, filter).map((item) => item.id);
-
-  // The captured w4/236 dataset: runtime suspend/resume facts landed under
-  // Configuration because Lifecycle only knew the suspender intents.
-  const captured = [
-    event("d1", "deploy_started", "2026-10-10T11:01:00Z"),
-    event("d2", "deploy_ended", "2026-10-10T11:02:00Z"),
-    event("n1", "display_name_changed", "2026-10-10T11:10:00Z"),
-    event("n2", "display_name_changed", "2026-10-10T11:11:00Z"),
-    event("idle", "idle_timeout_changed", "2026-10-10T11:12:00Z"),
-    event("sa", "suspender_added", "2026-10-10T11:20:00Z"),
-    event("ss", "service_suspended", "2026-10-10T11:20:05Z"),
-    event("sr", "suspender_removed", "2026-10-10T11:25:00Z"),
-    event("res", "service_resumed", "2026-10-10T11:25:05Z"),
-  ];
-
-  it("files runtime suspend/resume under Lifecycle, not Configuration", () => {
-    expect(ids(captured, "all")).toHaveLength(9);
-    expect(ids(captured, "deploy")).toEqual(["d1", "d2"]);
-    expect(ids(captured, "lifecycle")).toEqual(["sa", "ss", "sr", "res"]);
-    expect(ids(captured, "config")).toEqual(["n1", "n2", "idle"]);
-  });
-
-  it.each([
-    "service_suspended",
-    "service_resumed",
-    "service_hibernated",
-    "service_woken",
-    "server_failed",
-    "server_available",
-    "server_restarted",
-    "suspender_added",
-    "suspender_removed",
-    "autoscaling_started",
-    "autoscaling_ended",
-    "instance_count_changed",
-    "autoscaling_config_changed",
-    "plan_changed",
-  ])("%s is Lifecycle only", (type) => {
-    const list = [event("x", type, "2026-10-10T11:30:00Z")];
-    expect(ids(list, "lifecycle")).toEqual(["x"]);
-    expect(ids(list, "config")).toEqual([]);
-    expect(ids(list, "deploy")).toEqual([]);
-  });
-
-  it("keeps unknown and missing types under Configuration and drops bad timestamps", () => {
-    const list = [
-      event("unknown", "brand_new_fact", "2026-10-10T11:30:00Z"),
-      { ...event("untyped", "", "2026-10-10T11:31:00Z"), type: null },
-      event("start-edge", "service_woken", "2026-10-10T11:00:00Z"),
-      event("end-edge", "service_hibernated", "2026-10-10T12:00:00Z"),
-      event("late", "service_suspended", "2026-10-10T12:00:01Z"),
-      event("invalid", "service_resumed", "not-a-date"),
-    ] as ServiceEventView[];
-    expect(ids(list, "config")).toEqual(["unknown", "untyped"]);
-    expect(ids(list, "lifecycle")).toEqual(["start-edge", "end-edge"]);
-    expect(ids(list, "all")).toEqual([
-      "unknown",
-      "untyped",
-      "start-edge",
-      "end-edge",
-    ]);
-  });
-});
-
 describe("EventTimeline", () => {
-  it("reuses the shared service-events read with Render's 2,000 cap and shows a range-aware empty state", () => {
+  it("reuses the shared service-events read with Render's 2,000 cap and shows a range-aware empty state and emptyStateEnd", async () => {
+    const onReset = vi.fn();
     render(
       <EventTimeline
         serviceId="srv-web"
         startTime="2026-07-15T09:00:00Z"
         endTime="2026-07-15T10:00:00Z"
         rangeId="12h"
+        emptyStateEnd={
+          <button type="button" onClick={onReset}>
+            Reset filters
+          </button>
+        }
         onSelectEvent={vi.fn()}
       />,
     );
@@ -187,6 +92,10 @@ describe("EventTimeline", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "It’s been quiet for last 12 hours.",
     );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reset filters" }),
+    );
+    expect(onReset).toHaveBeenCalledOnce();
   });
 
   it("groups events newest first under sticky day headings and shows status icons for success/failure", () => {
@@ -252,7 +161,9 @@ describe("EventTimeline", () => {
     );
 
     eventsState.error = undefined;
-    eventsState.events = [event("deploy", "deploy_ended", "2026-07-15T09:30:00Z")];
+    eventsState.events = [
+      event("deploy", "deploy_ended", "2026-07-15T09:30:00Z"),
+    ];
     eventsState.loadedFrom = Date.parse("2026-07-15T09:30:00Z");
     rerender(
       <EventTimeline
@@ -267,7 +178,9 @@ describe("EventTimeline", () => {
     ).toBeVisible();
 
     // When loaded events are all outside/filtered out and older events weren't loaded.
-    eventsState.events = [event("later", "deploy_ended", "2026-07-15T11:30:00Z")];
+    eventsState.events = [
+      event("later", "deploy_ended", "2026-07-15T11:30:00Z"),
+    ];
     eventsState.loadedFrom = Date.parse("2026-07-15T11:30:00Z");
     rerender(
       <EventTimeline
@@ -282,7 +195,9 @@ describe("EventTimeline", () => {
   });
 
   it("reports row hover timestamps and clears on mouse leave", async () => {
-    eventsState.events = [event("deploy", "deploy_ended", "2026-07-15T09:30:00Z")];
+    eventsState.events = [
+      event("deploy", "deploy_ended", "2026-07-15T09:30:00Z"),
+    ];
     const onHoverTime = vi.fn();
     render(
       <EventTimeline
@@ -295,8 +210,12 @@ describe("EventTimeline", () => {
     );
 
     const panel = screen.getByRole("region", { name: "Event timeline" });
-    await userEvent.hover(within(panel).getByRole("button", { name: /Deploy ended/ }));
-    expect(onHoverTime).toHaveBeenLastCalledWith(Date.parse("2026-07-15T09:30:00Z"));
+    await userEvent.hover(
+      within(panel).getByRole("button", { name: /Deploy ended/ }),
+    );
+    expect(onHoverTime).toHaveBeenLastCalledWith(
+      Date.parse("2026-07-15T09:30:00Z"),
+    );
     await userEvent.unhover(panel);
     expect(onHoverTime).toHaveBeenLastCalledWith(undefined);
   });
@@ -320,11 +239,9 @@ describe("EventTimeline's selected event", () => {
   /** The timeline with the page's selection, kept here as the page keeps it. */
   function Selectable({
     initial,
-    filter,
     onSelect = () => {},
   }: {
     initial?: string;
-    filter?: "deploy";
     onSelect?: (event: ServiceEventView | undefined) => void;
   }) {
     const [selected, setSelected] = useState(initial);
@@ -335,7 +252,6 @@ describe("EventTimeline's selected event", () => {
           serviceId="srv-web"
           startTime={at("09:00")}
           endTime={at("10:00")}
-          filter={filter}
           selectedTime={selected ? Date.parse(selected) : undefined}
           onSelectEvent={(next) => {
             onSelect(next);
@@ -420,9 +336,10 @@ describe("EventTimeline's selected event", () => {
 
     expect(onSelect).toHaveBeenCalledWith(undefined);
     const item = (name: RegExp) =>
-      within(
-        screen.getByRole("region", { name: "Event timeline" }),
-      ).getByRole("button", { name });
+      within(screen.getByRole("region", { name: "Event timeline" })).getByRole(
+        "button",
+        { name },
+      );
     expect(item(/Deploy live/)).toHaveFocus();
 
     await userEvent.click(item(/Server restarted/));
@@ -430,17 +347,6 @@ describe("EventTimeline's selected event", () => {
       screen.getByRole("button", { name: "Return to overview" }),
     );
     expect(item(/Server restarted/)).toHaveFocus();
-  });
-
-  it("shows a selected event the category filter hides from the list", () => {
-    render(<Selectable initial={at("09:50")} filter="deploy" />);
-
-    expect(
-      screen.getByRole("heading", { level: 3, name: "Server restarted" }),
-    ).toBeVisible();
-    // Previous reaches the deploy events the filter lists.
-    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   });
 
   it("shows the list while the selected time names none of its events", () => {

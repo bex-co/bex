@@ -19,18 +19,6 @@ const enMetrics: Record<string, TranslationEntry> = {
     message: "All events",
     description: "All event categories",
   },
-  "metrics.eventsFilterDeploys": {
-    message: "Deploys",
-    description: "Deploy events category",
-  },
-  "metrics.eventsFilterLifecycle": {
-    message: "Lifecycle",
-    description: "Lifecycle events category",
-  },
-  "metrics.eventsFilterConfig": {
-    message: "Configuration",
-    description: "Configuration events category",
-  },
   "metrics.eventsLoading": {
     message: "Loading events…",
     description: "Event timeline loading state",
@@ -1797,8 +1785,7 @@ const enMetrics: Record<string, TranslationEntry> = {
       "Suffix appended to a deploy event trigger when the build cache was cleared (Render's wording, w37/m1064)",
   },
   "metrics.eventDetailDeployLoadError": {
-    message:
-      "Couldn't load the commit, trigger, and reason for this deploy.",
+    message: "Couldn't load the commit, trigger, and reason for this deploy.",
     description:
       "Fallback notice shown in a selected deploy event when deploy details fail to load (Render's wording, w37/m1064)",
   },
@@ -1996,6 +1983,165 @@ const enMetrics: Record<string, TranslationEntry> = {
     message: "Instance",
     description:
       "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.serviceEventGroup.deploy": {
+    message: "Deploy",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.serviceStatus": {
+    message: "Service Status",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.scaling": {
+    message: "Scaling",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenance": {
+    message: "Maintenance",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenanceMode": {
+    message: "Maintenance Mode",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.edgeCache": {
+    message: "Edge Cache",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventType.DeployStarted": {
+    message: "Deploy Started",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DeployEnded": {
+    message: "Deploy Ended",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookStarted": {
+    message: "Initial Deploy Hook Started",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookEnded": {
+    message: "Initial Deploy Hook Ended",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderRemoved": {
+    message: "Resumed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderAdded": {
+    message: "Suspended",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DiskSnapshotRestored": {
+    message: "Disk Snapshot Restored",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerFailed": {
+    message: "Instance Failed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceResumed": {
+    message: "Service Resumed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceSuspended": {
+    message: "Service Suspended",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerAvailable": {
+    message: "Service Recovered",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingStarted": {
+    message: "Autoscaling Started",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingEnded": {
+    message: "Autoscaling Ended",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingConfigChanged": {
+    message: "Autoscaling Config Changed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ExtraInstancesChanged": {
+    message: "Instance Count Changed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.BranchDeleted": {
+    message: "Branch Changed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.CommitIgnored": {
+    message: "Commit Ignored",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.PlanChanged": {
+    message: "Compute Plan Changed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceStarted": {
+    message: "Maintenance Started",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceEnded": {
+    message: "Maintenance Ended",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployStarted": {
+    message: "Maintenance Deploy Started",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployEnded": {
+    message: "Maintenance Deploy Ended",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeEnabled": {
+    message: "Maintenance Mode Config Changed",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeURIUpdated": {
+    message: "Maintenance Mode URI Updated",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheEnabled": {
+    message: "Edge Cache Enabled",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheDisabled": {
+    message: "Edge Cache Disabled",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCachePurged": {
+    message: "Edge Cache Purged",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
   },
 };
 

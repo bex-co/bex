@@ -62,7 +62,6 @@ export interface EventTimelineDetails {
  */
 export function EventTimelinePanel({
   markers,
-  selectedMarker,
   loading,
   error = false,
   loadedFrom,
@@ -77,12 +76,6 @@ export function EventTimelinePanel({
 }: {
   /** The window's events, in any order. */
   markers: readonly ChartEventMarker[];
-  /**
-   * Fallback marker when `selectedTime` names an event hidden from `markers`
-   * by a local filter (e.g. the service category filter): the selected view
-   * still opens on it and steps through the visible list.
-   */
-  selectedMarker?: ChartEventMarker;
   /** Nothing is read yet: the panel shows Render's skeleton. */
   loading: boolean;
   /** The event read failed with no loaded events to show. */
@@ -118,30 +111,11 @@ export function EventTimelinePanel({
     }
     return [...byDay.values()];
   }, [ordered]);
-  const { selected, stepOrdered, stepIndex } = useMemo(() => {
-    if (selectedTime === undefined) {
-      return { selected: undefined, stepOrdered: ordered, stepIndex: -1 };
-    }
-    const found = ordered.findIndex((marker) => marker.time === selectedTime);
-    if (found >= 0) {
-      return {
-        selected: ordered[found],
-        stepOrdered: ordered,
-        stepIndex: found,
-      };
-    }
-    if (selectedMarker && selectedMarker.time === selectedTime) {
-      const merged = [...ordered, selectedMarker].sort(
-        (a, b) => b.time - a.time,
-      );
-      return {
-        selected: selectedMarker,
-        stepOrdered: merged,
-        stepIndex: merged.indexOf(selectedMarker),
-      };
-    }
-    return { selected: undefined, stepOrdered: ordered, stepIndex: -1 };
-  }, [ordered, selectedMarker, selectedTime]);
+  const selectedIndex =
+    selectedTime === undefined
+      ? -1
+      : ordered.findIndex((marker) => marker.time === selectedTime);
+  const selected = selectedIndex >= 0 ? ordered[selectedIndex] : undefined;
 
   // The event Back returned from: focused and marked in the list for a
   // second, as Render's.
@@ -199,9 +173,9 @@ export function EventTimelinePanel({
           title={chartEventLabel(selected, t)}
           time={formatShortDateTime(selected.time, i18n.language)}
           details={details?.(selected)}
-          ordered={stepOrdered}
-          older={stepOrdered[stepIndex + 1]}
-          newer={stepOrdered[stepIndex - 1]}
+          ordered={ordered}
+          older={ordered[selectedIndex + 1]}
+          newer={ordered[selectedIndex - 1]}
           onSelect={onSelect}
           onBack={back}
           close={close}

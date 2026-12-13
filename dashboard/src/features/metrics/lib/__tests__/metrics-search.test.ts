@@ -59,6 +59,7 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
       s: "5xx",
       h: "api.example.com",
       p: "/API/v1/*",
+      et: undefined,
       event: undefined,
       ares: undefined,
       rres: undefined,
@@ -82,6 +83,18 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
       ...CLEARED_SERVICE_METRICS_SEARCH,
       s: "404",
     });
+  });
+
+  it("preserves Render's et event-type query param (w37/020)", () => {
+    expect(
+      parseServiceMetricsSearch({ et: "DeployStarted,ServerFailed" }),
+    ).toStrictEqual({
+      ...CLEARED_SERVICE_METRICS_SEARCH,
+      et: "DeployStarted,ServerFailed",
+    });
+    expect(parseServiceMetricsSearch({ et: "" })).toStrictEqual(
+      CLEARED_SERVICE_METRICS_SEARCH,
+    );
   });
 
   it("accepts every supported value for a, r, l, and s", () => {

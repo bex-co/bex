@@ -19,18 +19,6 @@ const esMetrics: Record<string, TranslationEntry> = {
     message: "Todos los eventos",
     description: "All event categories",
   },
-  "metrics.eventsFilterDeploys": {
-    message: "Despliegues",
-    description: "Deploy events category",
-  },
-  "metrics.eventsFilterLifecycle": {
-    message: "Ciclo de vida",
-    description: "Lifecycle events category",
-  },
-  "metrics.eventsFilterConfig": {
-    message: "Configuración",
-    description: "Configuration events category",
-  },
   "metrics.eventsLoading": {
     message: "Cargando eventos…",
     description: "Event timeline loading state",
@@ -2058,6 +2046,165 @@ const esMetrics: Record<string, TranslationEntry> = {
     message: "Instancia",
     description:
       "Label for the instance ID row on a selected Disk snapshot restored event (Render's wording, w37/m1064)",
+  },
+  "metrics.serviceEventGroup.deploy": {
+    message: "Despliegue",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.serviceStatus": {
+    message: "Estado del servicio",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.scaling": {
+    message: "Escalado",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenance": {
+    message: "Mantenimiento",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.maintenanceMode": {
+    message: "Modo de mantenimiento",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventGroup.edgeCache": {
+    message: "Caché perimetral",
+    description: "A service's Metrics events picker group, Render's (w37/020)",
+  },
+  "metrics.serviceEventType.DeployStarted": {
+    message: "Despliegue iniciado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DeployEnded": {
+    message: "Despliegue finalizado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookStarted": {
+    message: "Hook de despliegue inicial iniciado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.InitialDeployHookEnded": {
+    message: "Hook de despliegue inicial finalizado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderRemoved": {
+    message: "Reanudado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SuspenderAdded": {
+    message: "Suspendido",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.DiskSnapshotRestored": {
+    message: "Snapshot de disco restaurado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerFailed": {
+    message: "Falló la instancia",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceResumed": {
+    message: "Servicio reanudado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServiceSuspended": {
+    message: "Servicio suspendido",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ServerAvailable": {
+    message: "Servicio recuperado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingStarted": {
+    message: "Escalado automático iniciado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingEnded": {
+    message: "Escalado automático finalizado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.AutoscalingConfigChanged": {
+    message: "Configuración de escalado automático cambiada",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.ExtraInstancesChanged": {
+    message: "Número de instancias cambiado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.BranchDeleted": {
+    message: "Rama cambiada",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.CommitIgnored": {
+    message: "Commit ignorado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.PlanChanged": {
+    message: "Plan de cómputo cambiado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceStarted": {
+    message: "Mantenimiento iniciado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceEnded": {
+    message: "Mantenimiento finalizado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployStarted": {
+    message: "Despliegue de mantenimiento iniciado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.SystemRedeployEnded": {
+    message: "Despliegue de mantenimiento finalizado",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeEnabled": {
+    message: "Configuración del modo de mantenimiento cambiada",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.MaintenanceModeURIUpdated": {
+    message: "URI del modo de mantenimiento actualizada",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheEnabled": {
+    message: "Caché perimetral activada",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCacheDisabled": {
+    message: "Caché perimetral desactivada",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
+  },
+  "metrics.serviceEventType.EdgeCachePurged": {
+    message: "Caché perimetral purgada",
+    description:
+      "A service's Metrics events picker type, Render's startCase'd label (w37/020)",
   },
 };
 

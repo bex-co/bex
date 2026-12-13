@@ -65,7 +65,8 @@ const NO_DATABASE_METRICS_SEARCH = {
   et: undefined,
   event: undefined,
 };
-// A service/static Metrics page's keys: range + Render's short filter keys (w3/161).
+// A service/static Metrics page's keys: range + Render's short filter keys
+// (w3/161), selected event (w37/006), and events picker filter (w37/020).
 const NO_SERVICE_METRICS_SEARCH = {
   ...NO_METRICS_RANGE,
   i: undefined,
@@ -76,6 +77,7 @@ const NO_SERVICE_METRICS_SEARCH = {
   s: undefined,
   h: undefined,
   p: undefined,
+  et: undefined,
   event: undefined,
   ares: undefined,
   rres: undefined,
@@ -476,12 +478,16 @@ describe.each([
     },
     NO_SERVICE_METRICS_SEARCH,
   ],
-  // Render's selected event (w37/006): the event's timestamp, kept as is.
+  // Render's selected event (w37/006) and events picker (w37/020).
   [
     "/services/$serviceId/metrics",
     ServiceMetricsRoute,
-    { event: "2026-12-10T12:20:00.123Z" },
-    { ...NO_SERVICE_METRICS_SEARCH, event: "2026-12-10T12:20:00.123Z" },
+    { event: "2026-12-10T12:20:00.123Z", et: "DeployStarted,ServerFailed" },
+    {
+      ...NO_SERVICE_METRICS_SEARCH,
+      event: "2026-12-10T12:20:00.123Z",
+      et: "DeployStarted,ServerFailed",
+    },
   ],
   [
     "/static/$serviceId/metrics",

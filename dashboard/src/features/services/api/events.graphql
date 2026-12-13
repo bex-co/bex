@@ -29,6 +29,7 @@ fragment ServiceEventUserFields on EventUser {
 # must never be treated as a deploy id.
 query ServiceEvents(
   $serviceId: String!
+  $type: String
   $startTime: String!
   $endTime: String!
   $cursor: String
@@ -36,6 +37,7 @@ query ServiceEvents(
 ) {
   serviceEvents(
     serviceId: $serviceId
+    type: $type
     startTime: $startTime
     endTime: $endTime
     cursor: $cursor

@@ -57,7 +57,8 @@ function countAsterisks(s: string): number {
  *   `i` (instances), `u` (unit), `a` (app aggregation), `r` (request group by),
  *   `l` (response percentile), and the comma lists `s` (status codes), `h`
  *   (hosts) and `p` (paths, w6/m870).
- * - Render's `event`, the selected event's timestamp (w37/006).
+ * - Render's `et` (picked event types, w37/020) and `event` (selected event
+ *   timestamp, w37/006).
  * - Render keys bex has no control for (`ares`, `rres`, `m`) are tombstoned so
  *   raw query values never linger on writes.
  */
@@ -70,6 +71,8 @@ export interface ServiceMetricsSearch extends MetricsRangeSearch {
   s?: string;
   h?: string;
   p?: string;
+  /** Picked event types, Render's `et` (w37/020). */
+  et?: string;
   /** The selected event's timestamp, Render's `event` (w37/006). */
   event?: string;
   ares?: undefined;
@@ -88,6 +91,7 @@ export const CLEARED_SERVICE_METRICS_SEARCH = {
   s: undefined,
   h: undefined,
   p: undefined,
+  et: undefined,
   event: undefined,
   ares: undefined,
   rres: undefined,
@@ -210,6 +214,7 @@ export function parseServiceMetricsSearch(
     s: parseStatusCodeParam(search.s),
     h: parseHostParam(search.h),
     p: parsePathParam(search.p),
+    et: str(search.et),
     event: str(search.event),
   };
 }

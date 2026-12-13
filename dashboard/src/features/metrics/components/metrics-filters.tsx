@@ -1,22 +1,16 @@
 import { PanelRight } from "lucide-react";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/common/components/ui/select.tsx";
 import { Button } from "@/common/components/ui/button.tsx";
+import { EventsPicker } from "@/features/metrics/components/events-picker";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
 import type { RangePreset, RangeSelection } from "@/features/metrics/lib/range";
-import type { EventTimelineFilter } from "@/features/events/lib/timeline";
+import { SERVICE_METRICS_EVENT_TYPES } from "@/features/metrics/lib/service-event-types";
 import { useTranslations } from "@/common/hooks/use-translations";
 
-/** The event filter and the show-timeline toggle, which travel together. */
+/** The event picker and the show-timeline toggle, which travel together. */
 interface MetricsEventControls {
-  filter: EventTimelineFilter;
-  onFilterChange: (filter: EventTimelineFilter) => void;
+  pickedTypes: readonly string[];
+  onPickedTypesChange: (picked: string[]) => void;
   timelineShown: boolean;
   onTimelineShownChange: (shown: boolean) => void;
 }
@@ -37,9 +31,9 @@ interface MetricsFiltersProps {
 }
 
 /**
- * Render's minimal Metrics toolbar (captured live 2026-07-17, w5/m42):
- * `[event filter] [time range ▾] … [show-timeline toggle]`. Time is the only
- * page-level dimension — every chart reads the same range so the numbers
+ * Render's Metrics toolbar (`ServiceMetrics`, w37/020):
+ * `[time range ▾] … [Filter events N] [show-timeline toggle]`. Time is the
+ * only page-level dimension — every chart reads the same range so the numbers
  * always agree; the per-card controls (Percentage/Total, Status Code,
  * Percentile) live on the cards they alter, exactly where Render puts them.
  * The range reaches back only as far as the workspace plan keeps metrics
@@ -82,57 +76,39 @@ export function MetricsFilters({
   );
 
   return (
-    // One row on a phone too: the two selects share the width beside the
-    // timeline toggle, which wrapped alone onto a second row.
+    // One row on a phone too: the range picker takes the left and Render's
+    // events picker (icon-only on phones) and timeline toggle sit at the right.
     <div className="flex flex-wrap items-center gap-3 max-sm:flex-nowrap max-sm:gap-2">
-      <Select
-        value={events.filter}
-        onValueChange={(value) =>
-          events.onFilterChange(value as EventTimelineFilter)
-        }
-      >
-        <SelectTrigger
-          size="sm"
-          className="w-40 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
-          aria-label={t("metrics.eventsFilterLabel")}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">{t("metrics.eventsFilterAll")}</SelectItem>
-          <SelectItem value="deploy">
-            {t("metrics.eventsFilterDeploys")}
-          </SelectItem>
-          <SelectItem value="lifecycle">
-            {t("metrics.eventsFilterLifecycle")}
-          </SelectItem>
-          <SelectItem value="config">
-            {t("metrics.eventsFilterConfig")}
-          </SelectItem>
-        </SelectContent>
-      </Select>
-
       <RangeSelect
         range={range}
         onRangeChange={onRangeChange}
         bound={rangeBound}
         presets={presets}
         customLink={customLink}
-        // Shares the phone row with the events select and the toggle.
         triggerClassName="max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
       />
 
-      <Button
-        size="sm"
-        variant={events.timelineShown ? "default" : "outline"}
-        className="ml-auto max-lg:min-w-11 pointer-coarse:min-w-11"
-        aria-pressed={events.timelineShown}
-        aria-label={timelineToggleLabel}
-        title={timelineToggleLabel}
-        onClick={() => events.onTimelineShownChange(!events.timelineShown)}
-      >
-        <PanelRight aria-hidden="true" />
-      </Button>
+      <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:gap-2">
+        <EventsPicker
+          items={SERVICE_METRICS_EVENT_TYPES}
+          picked={events.pickedTypes}
+          onChange={events.onPickedTypesChange}
+          groupLabel={(group) => t(`metrics.serviceEventGroup.${group}`)}
+          label={t("metrics.eventsFilterLabel")}
+        />
+
+        <Button
+          size="sm"
+          variant={events.timelineShown ? "default" : "outline"}
+          className="max-lg:min-w-11 pointer-coarse:min-w-11"
+          aria-pressed={events.timelineShown}
+          aria-label={timelineToggleLabel}
+          title={timelineToggleLabel}
+          onClick={() => events.onTimelineShownChange(!events.timelineShown)}
+        >
+          <PanelRight aria-hidden="true" />
+        </Button>
+      </div>
     </div>
   );
 }

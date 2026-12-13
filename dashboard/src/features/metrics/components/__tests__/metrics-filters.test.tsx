@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -16,6 +17,10 @@ import {
 import { ApolloProvider } from "@apollo/client/react";
 import { MetricsFilters } from "../metrics-filters";
 import { DEFAULT_RANGE_PRESET } from "../../lib/range";
+import {
+  DEFAULT_SERVICE_METRICS_EVENT_TYPES,
+  SERVICE_METRICS_EVENT_TYPE_IDS,
+} from "../../lib/service-event-types";
 
 // w7/m427: the Metrics toolbar's range picker reaches back only as far as the
 // service's workspace plan keeps metrics, as bex-api's metricsRetention
@@ -47,9 +52,17 @@ function mount(
   retention: Retention,
   {
     events = true,
+    pickedTypes = DEFAULT_SERVICE_METRICS_EVENT_TYPES,
+    onPickedTypesChange = vi.fn(),
     timelineShown = false,
     logsPath,
-  }: { events?: boolean; timelineShown?: boolean; logsPath?: string } = {},
+  }: {
+    events?: boolean;
+    pickedTypes?: readonly string[];
+    onPickedTypesChange?: (picked: string[]) => void;
+    timelineShown?: boolean;
+    logsPath?: string;
+  } = {},
 ) {
   const onRangeChange = vi.fn();
   const reads: Record<string, unknown>[] = [];
@@ -84,8 +97,8 @@ function mount(
         events={
           events
             ? {
-                filter: "all",
-                onFilterChange: vi.fn(),
+                pickedTypes,
+                onPickedTypesChange,
                 timelineShown,
                 onTimelineShownChange: vi.fn(),
               }
@@ -95,7 +108,7 @@ function mount(
       />
     </ApolloProvider>,
   );
-  return { onRangeChange, reads };
+  return { onRangeChange, onPickedTypesChange, reads };
 }
 
 const WIDE_PRESETS = ["Last 7 days", "Last 14 days", "Last 30 days"];
@@ -196,6 +209,9 @@ describe("MetricsFilters without event controls", () => {
       screen.getByLabelText("Time range"),
     ]);
     expect(
+      screen.queryByRole("button", { name: /^Filter events/ }),
+    ).not.toBeInTheDocument();
+    expect(
       screen.queryByRole("button", { name: "Show event timeline" }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByLabelText("Time range"));
@@ -204,11 +220,16 @@ describe("MetricsFilters without event controls", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the event filter and timeline toggle beside it otherwise", async () => {
+  it("keeps Render's events picker and timeline toggle beside the range picker otherwise", async () => {
     const { reads } = mount(null);
     await waitFor(() => expect(reads).toHaveLength(1));
 
-    expect(screen.getAllByRole("combobox")).toHaveLength(2);
+    expect(screen.getAllByRole("combobox")).toEqual([
+      screen.getByLabelText("Time range"),
+    ]);
+    expect(
+      screen.getByRole("button", { name: "Filter events 4" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
         name: "Show event timeline",
@@ -225,6 +246,129 @@ describe("MetricsFilters without event controls", () => {
         pressed: true,
       }),
     ).toBeInTheDocument();
+  });
+});
+
+// w37/020: Render's service Metrics events picker lists its six groups, three
+// ungrouped types and 27 event types in Render's order, with the four default
+// types checked when opened, keyword search, group checkboxes and All events.
+describe("MetricsFilters Render service events picker (w37/020)", () => {
+  it("lists all groups, ungrouped types and 27 types with the four defaults checked and no key warnings", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      const user = userEvent.setup();
+      const onPickedTypesChange = vi.fn();
+      const { reads } = mount(null, { onPickedTypesChange });
+      await waitFor(() => expect(reads).toHaveLength(1));
+
+      await user.click(screen.getByRole("button", { name: "Filter events 4" }));
+      const menu = await screen.findByRole("dialog", { name: "Filter events" });
+
+      // All events is indeterminate while the four default types are picked.
+      expect(
+        within(menu).getByRole("checkbox", { name: "All events" }),
+      ).toHaveAttribute("aria-checked", "mixed");
+
+      const checked = within(menu)
+        .getAllByRole("checkbox", { checked: true })
+        .map((el) => el.getAttribute("aria-label"));
+      expect(checked).toEqual([
+        "Deploy Started",
+        "Deploy Ended",
+        "Disk Snapshot Restored",
+        "Instance Failed",
+      ]);
+
+      // All six groups and the three ungrouped types sit in Render's order.
+      const checkboxes = within(menu)
+        .getAllByRole("checkbox")
+        .map((el) => el.getAttribute("aria-label"));
+      expect(checkboxes).toEqual([
+        "All events",
+        "Deploy",
+        "Deploy Started",
+        "Deploy Ended",
+        "Initial Deploy Hook Started",
+        "Initial Deploy Hook Ended",
+        "Service Status",
+        "Resumed",
+        "Suspended",
+        "Disk Snapshot Restored",
+        "Instance Failed",
+        "Service Resumed",
+        "Service Suspended",
+        "Service Recovered",
+        "Scaling",
+        "Autoscaling Started",
+        "Autoscaling Ended",
+        "Autoscaling Config Changed",
+        "Instance Count Changed",
+        "Branch Changed",
+        "Commit Ignored",
+        "Compute Plan Changed",
+        "Maintenance",
+        "Maintenance Started",
+        "Maintenance Ended",
+        "Maintenance Deploy Started",
+        "Maintenance Deploy Ended",
+        "Maintenance Mode",
+        "Maintenance Mode Config Changed",
+        "Maintenance Mode URI Updated",
+        "Edge Cache",
+        "Edge Cache Enabled",
+        "Edge Cache Disabled",
+        "Edge Cache Purged",
+      ]);
+
+      // Keyword search finds "Instance Failed" via "OOM" and "Edge Cache" via "CDN".
+      const search = within(menu).getByRole("searchbox", {
+        name: "Search events",
+      });
+      await user.type(search, "OOM");
+      expect(
+        within(menu)
+          .getAllByRole("checkbox")
+          .map((el) => el.getAttribute("aria-label")),
+      ).toEqual(["All events", "Service Status", "Instance Failed"]);
+
+      // Clicking All events while anything is picked clears every type.
+      await user.click(
+        within(menu).getByRole("checkbox", { name: "All events" }),
+      );
+      expect(onPickedTypesChange).toHaveBeenLastCalledWith([]);
+
+      // Clicking an ungrouped type toggles it onto the current pick.
+      await user.clear(search);
+      await user.click(
+        within(menu).getByRole("checkbox", { name: "Compute Plan Changed" }),
+      );
+      expect(onPickedTypesChange).toHaveBeenLastCalledWith([
+        ...DEFAULT_SERVICE_METRICS_EVENT_TYPES,
+        "PlanChanged",
+      ]);
+
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("selects all 27 types when All events is clicked with none picked", async () => {
+    const user = userEvent.setup();
+    const onPickedTypesChange = vi.fn();
+    const { reads } = mount(null, { pickedTypes: [], onPickedTypesChange });
+    await waitFor(() => expect(reads).toHaveLength(1));
+
+    await user.click(screen.getByRole("button", { name: "Filter events 0" }));
+    const menu = await screen.findByRole("dialog", { name: "Filter events" });
+    await user.click(
+      within(menu).getByRole("checkbox", { name: "All events" }),
+    );
+    expect(onPickedTypesChange).toHaveBeenCalledWith(
+      SERVICE_METRICS_EVENT_TYPE_IDS,
+    );
   });
 });
 

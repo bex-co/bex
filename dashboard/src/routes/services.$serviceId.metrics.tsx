@@ -35,7 +35,14 @@ import {
   unitToParam,
   type ServiceMetricsSearch,
 } from "@/features/metrics/lib/metrics-search";
+import { Button } from "@/common/components/ui/button";
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
+import {
+  DEFAULT_SERVICE_METRICS_EVENT_TYPES,
+  serviceEventTypesFromParam,
+  serviceEventTypesToParam,
+  serviceEventsTypeFilter,
+} from "@/features/metrics/lib/service-event-types";
 import {
   hasBandwidthOnlyMetrics,
   serviceMetricsEmptyKind,
@@ -61,7 +68,6 @@ import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { formatTimeWindow } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EventTimeline } from "@/features/events/components/event-timeline";
-import type { EventTimelineFilter } from "@/features/events/lib/timeline";
 import { useServiceEvents } from "@/features/events/hooks/use-service-events";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
@@ -85,8 +91,8 @@ export const Route = createFileRoute("/services/$serviceId/metrics")({
   pendingComponent: ServiceMetricsPending,
   // Persists the time range (`range`, `rangeStart`/`rangeEnd` — w6/065) plus
   // Render's short Metrics keys (`i`, `u`, `a`, `r`, `l`, `s`, `h`, `p`, and
-  // inbound `t` — w3/m707, w3/161) and its selected `event` (w37/006) so deep
-  // links and reloads open the same chart state.
+  // inbound `t` — w3/m707, w3/161), picked event types (`et` — w37/020) and
+  // selected `event` (w37/006) so deep links and reloads open the same state.
   validateSearch: parseServiceMetricsSearch,
 });
 
@@ -323,15 +329,43 @@ function ServiceMetricsCharts({
   onSearchChange: (patch: Partial<ServiceMetricsSearch>) => void;
   window: ReturnType<typeof useLiveRange> & { pollIntervalMs: number };
 }) {
-  const [eventFilter, setEventFilter] = useState<EventTimelineFilter>("all");
+  const { t } = useTranslations();
 
-  // Chart event markers and timeline feed (Render parity, w37/m1064): one
-  // bounded 2,000-event read feeds both every chart's markers and the side
-  // timeline panel.
+  // Render's service events picker (w37/020): starts on Render's four default
+  // types (DeployStarted, DeployEnded, ServerFailed, DiskSnapshotRestored),
+  // mirrors non-default picks to `et` with `replace: true`, and re-syncs when
+  // navigation changes `et`.
+  const [pickedTypes, setPickedTypes] = useState(() =>
+    serviceEventTypesFromParam(search.et),
+  );
+  const [seenEventTypes, setSeenEventTypes] = useState(search.et);
+  if (search.et !== seenEventTypes) {
+    setSeenEventTypes(search.et);
+    if (search.et !== serviceEventTypesToParam(pickedTypes)) {
+      setPickedTypes(serviceEventTypesFromParam(search.et));
+    }
+  }
+  const pickTypes = useCallback(
+    (next: readonly string[]) => {
+      setPickedTypes(next);
+      onSearchChange({ et: serviceEventTypesToParam(next) });
+    },
+    [onSearchChange],
+  );
+  const { skip: noEventTypes, type: eventTypeFilter } = useMemo(
+    () => serviceEventsTypeFilter(pickedTypes),
+    [pickedTypes],
+  );
+
+  // Chart event markers and timeline feed (Render parity, w37/m1064, w37/020):
+  // one bounded 2,000-event read narrowed to the picked event types feeds both
+  // every chart's markers and the side timeline panel.
   const eventsFeed = useServiceEvents(serviceId, {
     limit: 100,
     startTime: window.startTime,
     endTime: window.endTime,
+    type: eventTypeFilter,
+    skip: noEventTypes,
     autoPaginate: true,
     maxEvents: MAX_EVENT_TIMELINE_EVENTS,
   });
@@ -425,8 +459,8 @@ function ServiceMetricsCharts({
           presets={presets}
           logsPath={logsPath}
           events={{
-            filter: eventFilter,
-            onFilterChange: setEventFilter,
+            pickedTypes,
+            onPickedTypesChange: pickTypes,
             timelineShown: timelineOpen,
             onTimelineShownChange: toggleTimeline,
           }}
@@ -503,8 +537,21 @@ function ServiceMetricsCharts({
                 startTime={window.startTime}
                 endTime={window.endTime}
                 rangeId={range.id}
-                filter={eventFilter}
                 feed={eventsFeed}
+                emptyStateEnd={
+                  pickedTypes.length === 0 ? (
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="mt-2 h-auto p-0"
+                      onClick={() =>
+                        pickTypes(DEFAULT_SERVICE_METRICS_EVENT_TYPES)
+                      }
+                    >
+                      {t("metrics.eventTimelineResetFilters")}
+                    </Button>
+                  ) : undefined
+                }
                 selectedTime={selectedMarker?.time}
                 onSelectEvent={selectEvent}
                 onHoverTime={setHoveredTime}
