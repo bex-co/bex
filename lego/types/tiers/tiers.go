@@ -313,10 +313,12 @@ func (c PostgresCatalog) ByID(id string) (PostgresTier, bool) {
 }
 
 // Resolve is the plan a Database runs on for its spec.plan: that tier, or the
-// default for an empty or unknown id. The operator sizes the server and the
-// external front door admits its routes from the same resolution.
+// default for an empty or unknown id. An accepted Render alias spelling
+// resolves to its rung, as MaxStorageGB already accepts it, so the operator
+// sizing the server, the front door admitting its routes, and the storage
+// ceiling judging the same stored plan cannot disagree on its spelling.
 func (c PostgresCatalog) Resolve(id string) PostgresTier {
-	if t, ok := c.byID[id]; ok {
+	if t, ok := c.byID[c.CanonicalID(id)]; ok {
 		return t
 	}
 	return c.Default()
@@ -433,9 +435,10 @@ func (c ValkeyCatalog) ByID(id string) (ValkeyTier, bool) {
 }
 
 // Resolve is the plan a KeyValue runs on for its spec.plan: that tier, or the
-// default for an empty or unknown id (the Postgres sibling's rule).
+// default for an empty or unknown id (the Postgres sibling's rule, Render
+// aliases included).
 func (c ValkeyCatalog) Resolve(id string) ValkeyTier {
-	if t, ok := c.byID[id]; ok {
+	if t, ok := c.byID[c.CanonicalID(id)]; ok {
 		return t
 	}
 	return c.Default()
