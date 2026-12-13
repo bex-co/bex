@@ -1089,17 +1089,32 @@ func rollbackSecondFreeDatabaseFor(ctx context.Context, b *core.Base, tenantID s
 
 // CreatePostgres provisions a managed Postgres (a Database CR the operator
 // projects to a CNPG Cluster).
-func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest) (PostgresView, error) {
+// authorizeCreatePostgres is CreatePostgres's authorize head: the scoped-key
+// grant an environment placement composes, then the workspace can_create
+// check, under deferred allowed-write audit so a denial records at once
+// under the create verb and an allowed head stays silent for the verb's own
+// row. Adapters that judge arguments before calling the verb (MCP's
+// diskSizeGb checks) run it first, so unauthorized callers read the authz
+// refusal instead of the argument's 400.
+func (s *Service) authorizeCreatePostgres(ctx context.Context, req CreatePostgresRequest) (context.Context, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
-	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "postgres.CreatePostgres")
 	if strings.TrimSpace(req.EnvironmentID) != "" {
 		// Placing a new database into an environment composes projects.move on
 		// top of postgres.manage (w34-routine/061).
 		if err := s.RequireKeyGrant(ctx, core.KeyProjectsMove); err != nil {
-			return PostgresView{}, err
+			return ctx, err
 		}
 	}
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
+func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest) (PostgresView, error) {
+	ctx, err := s.authorizeCreatePostgres(ctx, req)
+	if err != nil {
 		return PostgresView{}, err
 	}
 	if err := core.CheckDatastoreName(req.Name); err != nil {

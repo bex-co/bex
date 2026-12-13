@@ -147,6 +147,42 @@ func TestPostgresAuthzBeforeValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("MCP create_postgres: authz beats diskSizeGb step and free-plan disk", func(t *testing.T) {
+		_, _, _, csDeny, sinkDeny := newEnv(t, denyAllRelations{})
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+			want string // the authorized call's argument refusal, which a denied caller must not read
+		}{
+			{"off-step diskSizeGb", map[string]any{"name": "x", "plan": "basic-256mb", "diskSizeGb": 7}, errPostgresDiskSizeStep.Error()},
+			{"free-plan diskSizeGb", map[string]any{"name": "x", "diskSizeGb": 5}, errFreePostgresDiskSize.Error()},
+		} {
+			sinkDeny.events = nil
+			isErr, text := callMCP(t, csDeny, "create_postgres", tc.args)
+			if !isErr || !strings.Contains(text, "FORBIDDEN") {
+				t.Fatalf("unauthorized %s => isErr=%v text=%q, want FORBIDDEN (not %q)", tc.name, isErr, text, tc.want)
+			}
+			assertDeniedAudit(t, sinkDeny, "unauthorized MCP create_postgres "+tc.name)
+		}
+
+		// Authorized caller still reads the argument refusals, worded as
+		// Render's server words them (w2/m1037).
+		_, _, _, csAllow, _ := newEnv(t, allowAllRelations{})
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+			want string
+		}{
+			{"off-step diskSizeGb", map[string]any{"name": "x", "plan": "basic-256mb", "diskSizeGb": 7}, errPostgresDiskSizeStep.Error()},
+			{"free-plan diskSizeGb", map[string]any{"name": "x", "diskSizeGb": 5}, errFreePostgresDiskSize.Error()},
+		} {
+			isErr, text := callMCP(t, csAllow, "create_postgres", tc.args)
+			if !isErr || !strings.Contains(text, tc.want) {
+				t.Fatalf("authorized %s => isErr=%v text=%q, want %q", tc.name, isErr, text, tc.want)
+			}
+		}
+	})
+
 	t.Run("REST POST /v1/postgres/{id}/recovery: authz beats datadogApiKey and datadogSite", func(t *testing.T) {
 		_, muxDeny, _, _, sinkDeny := newEnv(t, denyAllRelations{})
 		for _, body := range []string{

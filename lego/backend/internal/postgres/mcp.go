@@ -188,6 +188,18 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropTypes("version", "number", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
+		// Authorize before judging the version spelling or diskSizeGb below:
+		// an unauthorized caller reads the authz refusal, not the argument's
+		// 400. The head is the verb's own (deferred audit), so CreatePostgres
+		// still records the one row.
+		headCtx, err := s.authorizeCreatePostgres(ctx, CreatePostgresRequest{
+			OwnerID:       core.NamedWorkspace(ctx),
+			EnvironmentID: in.EnvironmentID,
+		})
+		if err != nil {
+			return nil, renderPostgres{}, err
+		}
+		ctx = headCtx
 		var versionPtr *string
 		if in.Version != nil {
 			if raw, ok := in.Version.(string); ok && raw == "" {
