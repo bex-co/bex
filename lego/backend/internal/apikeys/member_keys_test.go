@@ -82,22 +82,42 @@ func TestEveryMemberRoleMintsAKeyCappedAtTheirRole(t *testing.T) {
 	if _, err := svc.CreateAPIKey(asPerson("bill"), "", "deploys", grantEntries("deploys:read")); codeOf(err) != core.KeyPermissionAboveRoleCode {
 		t.Errorf("Billing's Deploys Read = %v, want refused", err)
 	}
-	// The role caps the grant: a Viewer names no Write, Run or Read & write.
-	for _, entry := range []string{"services:read_write", "deploys_run:run", "services_env:write", "monitoring:read"} {
+	// The role caps the grant: a Viewer names no Write, Run, Read & write,
+	// or Developer-gated Read levels (agents:read, git:read: w36/m1044).
+	for _, entry := range []string{"services:read_write", "deploys_run:run", "services_env:write", "monitoring:read", "agents:read", "git:read"} {
 		if _, err := svc.CreateAPIKey(asPerson("viewer"), "", "too-much", grantEntries(entry)); codeOf(err) != core.KeyPermissionAboveRoleCode {
 			t.Errorf("Viewer's %s = %v, want 403 %s", entry, err, core.KeyPermissionAboveRoleCode)
 		}
 	}
-	// A Contributor reads logs and runs deploys; it creates nothing.
+	// A Contributor reads logs and runs deploys; it creates nothing and cannot
+	// grant Developer-gated Read levels (agents:read, git:read: w36/m1044).
 	if _, err := svc.CreateAPIKey(asPerson("contrib"), "", "ops", grantEntries("monitoring:read", "deploys_run:run")); err != nil {
 		t.Errorf("Contributor's logs and deploys: %v", err)
 	}
-	if _, err := svc.CreateAPIKey(asPerson("contrib"), "", "create", grantEntries("services:read_write")); codeOf(err) != core.KeyPermissionAboveRoleCode {
-		t.Errorf("Contributor's Services Read & write = %v, want refused", err)
+	for _, entry := range []string{"services:read_write", "agents:read", "git:read"} {
+		if _, err := svc.CreateAPIKey(asPerson("contrib"), "", "create", grantEntries(entry)); codeOf(err) != core.KeyPermissionAboveRoleCode {
+			t.Errorf("Contributor's %s = %v, want 403 %s", entry, err, core.KeyPermissionAboveRoleCode)
+		}
 	}
-	// Billing grants what it holds: no logs, events or metrics.
-	if _, err := svc.CreateAPIKey(asPerson("bill"), "", "logs", grantEntries("monitoring:read")); codeOf(err) != core.KeyPermissionAboveRoleCode {
-		t.Errorf("Billing's Monitoring Read = %v, want refused", err)
+	// Developer and Admin can grant agents:read and git:read on mint and edit.
+	for _, subject := range []string{"dev", "boss"} {
+		k, err := svc.CreateAPIKey(asPerson(subject), "", "agents-git-ro", grantEntries("agents:read", "git:read"))
+		if err != nil {
+			t.Errorf("%s's agents:read + git:read mint: %v", subject, err)
+			continue
+		}
+		if _, err := svc.UpdateAPIKeyPermissions(asPerson(subject), "", k.ID, *grantEntries("agents:read")); err != nil {
+			t.Errorf("%s's agents:read edit: %v", subject, err)
+		}
+		if _, err := svc.UpdateAPIKeyPermissions(asPerson(subject), "", k.ID, *grantEntries("git:read")); err != nil {
+			t.Errorf("%s's git:read edit: %v", subject, err)
+		}
+	}
+	// Billing grants what it holds: no logs, events, metrics, or Developer reads.
+	for _, entry := range []string{"monitoring:read", "agents:read", "git:read"} {
+		if _, err := svc.CreateAPIKey(asPerson("bill"), "", "above", grantEntries(entry)); codeOf(err) != core.KeyPermissionAboveRoleCode {
+			t.Errorf("Billing's %s = %v, want 403 %s", entry, err, core.KeyPermissionAboveRoleCode)
+		}
 	}
 	if _, err := svc.CreateAPIKey(asPerson("bill"), "", "usage", grantEntries("workspaces:read")); err != nil {
 		t.Errorf("Billing's Workspaces Read: %v", err)
@@ -138,6 +158,8 @@ func TestCatalogMarksAViewersAndABillingMembersLevels(t *testing.T) {
 			"deploys_run:run":     {false, "contributor"},
 			"workspaces:read":     {true, "viewer"},
 			"audit_logs:read":     {false, "admin"},
+			"agents:read":         {false, "developer"},
+			"git:read":            {false, "developer"},
 		} {
 			if lv := got[entry]; lv.Grantable != want.grantable || lv.RequiredRole != want.role {
 				t.Errorf("%s's %s = grantable %v needs %q, want %v %q", subject, entry, lv.Grantable, lv.RequiredRole, want.grantable, want.role)
@@ -146,6 +168,16 @@ func TestCatalogMarksAViewersAndABillingMembersLevels(t *testing.T) {
 	}
 	if lv := levels("contrib")["deploys_run:run"]; !lv.Grantable {
 		t.Errorf("Contributor's Run deployments = %+v, want grantable", lv)
+	}
+	for _, entry := range []string{"agents:read", "git:read"} {
+		if lv := levels("contrib")[entry]; lv.Grantable || lv.RequiredRole != "developer" {
+			t.Errorf("Contributor's %s = grantable %v needs %q, want false developer", entry, lv.Grantable, lv.RequiredRole)
+		}
+		for _, subject := range []string{"dev", "boss"} {
+			if lv := levels(subject)[entry]; !lv.Grantable || lv.RequiredRole != "developer" {
+				t.Errorf("%s's %s = grantable %v needs %q, want true developer", subject, entry, lv.Grantable, lv.RequiredRole)
+			}
+		}
 	}
 	// Deployment information is the one Viewer level a Billing member does
 	// not hold (w9/m621): it names can_view_activity, and the level it shows
@@ -296,6 +328,17 @@ func TestOnlyTheCreatorEditsAndOnlyAnAdminRevokesAnothersKey(t *testing.T) {
 	}
 	if _, err := svc.UpdateAPIKeyPermissions(asPerson("viewer"), "", viewerKey.ID, *grantEntries("services:read_write")); codeOf(err) != core.KeyPermissionAboveRoleCode {
 		t.Errorf("Viewer widens their own key past Viewer = %v, want refused", err)
+	}
+	contribKey := mint("contrib")
+	for _, tc := range []struct{ subject, keyID string }{
+		{"viewer", viewerKey.ID},
+		{"contrib", contribKey.ID},
+	} {
+		for _, entry := range []string{"agents:read", "git:read"} {
+			if _, err := svc.UpdateAPIKeyPermissions(asPerson(tc.subject), "", tc.keyID, *grantEntries(entry)); codeOf(err) != core.KeyPermissionAboveRoleCode {
+				t.Errorf("%s widens own key to %s = %v, want 403 %s", tc.subject, entry, err, core.KeyPermissionAboveRoleCode)
+			}
+		}
 	}
 	// An unknown key is no one's own: a Developer is refused it as they are
 	// refused anyone's; an Admin is told it does not exist.

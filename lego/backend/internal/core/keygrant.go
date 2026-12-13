@@ -161,12 +161,18 @@ type KeyActionInfo struct {
 	Bex  bool      `json:"bex"`
 }
 
-// KeyPermissionLevel is one level a permission offers: the actions it grants
-// and the workspace relations its creator must hold to grant it.
+// KeyPermissionLevel is one level a permission offers: the actions it grants,
+// the workspace relations its creator must hold to grant it (Relations), and
+// optionally the workspace capability relations it projects in
+// KeyGrant.CoversRelation (CapabilityRelations; when empty, CoversRelation
+// uses Relations). Separating CapabilityRelations lets a read-only level
+// require a stronger creator role without reporting write or create capability
+// in CoversRelation.
 type KeyPermissionLevel struct {
-	Level     KeyLevel
-	Actions   []KeyAction
-	Relations []string
+	Level               KeyLevel
+	Actions             []KeyAction
+	Relations           []string
+	CapabilityRelations []string
 }
 
 // KeyPermission is one "Permission" row group of Render's table.
@@ -187,6 +193,18 @@ type KeyArea struct {
 
 func lvl(level KeyLevel, relations []string, actions ...KeyAction) KeyPermissionLevel {
 	return KeyPermissionLevel{Level: level, Actions: actions, Relations: relations}
+}
+
+func (l KeyPermissionLevel) withCapabilityRelations(relations ...string) KeyPermissionLevel {
+	l.CapabilityRelations = relations
+	return l
+}
+
+func (l KeyPermissionLevel) capabilityRelations() []string {
+	if len(l.CapabilityRelations) > 0 {
+		return l.CapabilityRelations
+	}
+	return l.Relations
 }
 
 func rels(r ...string) []string { return r }
@@ -282,9 +300,21 @@ var KeyActions = []KeyActionInfo{
 // (.pm/DO_NOT_DO.md), so it has nothing to grant. A level's Relations are the
 // workspace relations its creator must hold to grant it: the relation bex's
 // own verbs decide its actions with, the strongest where a level bundles
-// several, except that Projects Read & write needs only a Developer's
-// can_create (its protected-environment action stays refused to a Developer's
-// key by the creator ceiling, I6).
+// several, with three Render-backed mixed-role exceptions where Render's table
+// mandates a single level and the creator ceiling (I6) keeps the stronger
+// verbs to an Admin's key:
+//   - Projects Read & write needs only a Developer's can_create, while
+//     configuring protected environments / ACLs stays Admin-only (can_manage).
+//   - Manage sandbox credentials (sandbox_credentials: write) needs only a
+//     Developer's can_create: Render's table offers one Write level while
+//     Render's cli-reference and sandboxes-sdk-python split routing updates
+//     (injection, methods, paths, enabled -> Developer, can_create) from
+//     secret custody (Create, Delete, Restore, and domain/value updates ->
+//     Admin, can_manage; w36/m1044).
+//   - Workspaces Read needs only can_view (Viewer / Billing), while listing
+//     pending workspace invites stays Admin-only (can_manage) and reading
+//     workspace usage / billing details stays Developer / Admin / Billing
+//     (can_view_billing).
 var KeyPermissionCatalog = []KeyArea{
 	{ID: "services", Name: "Services", Permissions: []KeyPermission{
 		{ID: "services", Name: "Web and private services, static sites, background workers, and cron jobs", Levels: []KeyPermissionLevel{
@@ -414,7 +444,7 @@ var KeyPermissionCatalog = []KeyArea{
 	}},
 	{ID: "cloud_agents", Name: "Cloud agents", Bex: true, Permissions: []KeyPermission{
 		{ID: "agents", Name: "Agent sessions, automations, skills, and repository environments", Levels: []KeyPermissionLevel{
-			lvl(KeyLevelRead, rels(RelCanView), KeyAgentsView),
+			lvl(KeyLevelRead, rels(RelCanCreate), KeyAgentsView).withCapabilityRelations(RelCanView),
 			lvl(KeyLevelReadWrite, rels(RelCanView, RelCanCreate), KeyAgentsView, KeyAgentsManage),
 		}},
 		// Setting and deleting an agent secret is an Admin's (agentsessions
@@ -426,7 +456,7 @@ var KeyPermissionCatalog = []KeyArea{
 	}},
 	{ID: "git", Name: "Git", Bex: true, Permissions: []KeyPermission{
 		{ID: "git", Name: "Git connections and repositories", Levels: []KeyPermissionLevel{
-			lvl(KeyLevelRead, rels(RelCanView), KeyGitView),
+			lvl(KeyLevelRead, rels(RelCanCreate), KeyGitView).withCapabilityRelations(RelCanView),
 			lvl(KeyLevelReadWrite, rels(RelCanView, RelCanManage), KeyGitView, KeyGitManage),
 		}},
 	}},
@@ -550,8 +580,9 @@ func (g KeyGrant) has(a KeyAction) bool {
 //     KeyPermissionCatalog or grants a runtime-operate action whose catalog
 //     level lists only its stronger can_create creator relation.
 //   - can_view, can_create, can_view_sensitive, can_manage, and
-//     can_view_activity check whether any granted level declares that
-//     relation in KeyPermissionCatalog.
+//     can_view_activity check whether any granted level covers that
+//     capability relation in KeyPermissionCatalog (CapabilityRelations when
+//     set, else Relations).
 //   - An unknown relation returns false (fail closed).
 func (g KeyGrant) CoversRelation(relation string) bool {
 	if g.Organization != "" {
@@ -593,7 +624,7 @@ func (g KeyGrant) CoversRelation(relation string) bool {
 
 func (g KeyGrant) hasRelation(relation string) bool {
 	for _, e := range g.Grants {
-		if l, ok := LookupKeyPermissionLevel(e.Permission, e.Level); ok && slices.Contains(l.Relations, relation) {
+		if l, ok := LookupKeyPermissionLevel(e.Permission, e.Level); ok && slices.Contains(l.capabilityRelations(), relation) {
 			return true
 		}
 	}

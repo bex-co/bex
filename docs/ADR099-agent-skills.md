@@ -60,7 +60,7 @@ Limits follow the Agent Skills format where it sets one:
 
 A breach answers `400 AGENT_SKILL_LIMIT_EXCEEDED` with the limit in `details`. A duplicate name answers `409 AGENT_SKILL_CONFLICT`.
 
-Skills are instructions, not secrets: they are stored in Postgres and readable by any workspace member. Credentials belong in session secrets ([ADR098](ADR098-agent-session-secrets.md)); the dashboard says so next to the editor.
+Skills are instructions, not secrets: they are stored in Postgres and readable by workspace developers and admins. Credentials belong in session secrets ([ADR098](ADR098-agent-session-secrets.md)); the dashboard says so next to the editor.
 
 **Version history.** Every save keeps an immutable version, so a bad edit to instructions that agents load automatically can be found and undone. This is Devin's playbook history (Preview, Edit and Version history tabs; each version has a commit-like message, author, time and short id, with a Changes diff and a Content view). `agent_skills.version` stays the optimistic-concurrency counter (`ifVersion` on update → `409` on mismatch); the history table records what each number was.
 

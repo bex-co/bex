@@ -3312,7 +3312,7 @@
       "readOnlyHint": false,
       "title": "Create agent skill"
     },
-    "description": "Add a workspace skill (workspace admins only): name, description and body, or a whole SKILL.md as content. Skills are instructions, not secrets: every member can read them. triggers [\"user\"] applies it only when invoked. At most 100 per workspace; enabled skills total at most 1 MiB.",
+    "description": "Add a workspace skill (workspace admins only): name, description and body, or a whole SKILL.md as content. Skills are instructions, not secrets: workspace developers and admins can read them. triggers [\"user\"] applies it only when invoked. At most 100 per workspace; enabled skills total at most 1 MiB.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

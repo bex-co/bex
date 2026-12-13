@@ -452,7 +452,7 @@ func (s *Service) registerSkillMCP(server *mcp.Server) {
 			out, err := s.AgentSkillVersion(ctx, in.OwnerID, in.Skill, in.Version)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_skill", Title: "Create agent skill", Description: "Add a workspace skill (workspace admins only): name, description and body, or a whole SKILL.md as content. Skills are instructions, not secrets: every member can read them. triggers [\"user\"] applies it only when invoked. At most 100 per workspace; enabled skills total at most 1 MiB."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_skill", Title: "Create agent skill", Description: "Add a workspace skill (workspace admins only): name, description and body, or a whole SKILL.md as content. Skills are instructions, not secrets: workspace developers and admins can read them. triggers [\"user\"] applies it only when invoked. At most 100 per workspace; enabled skills total at most 1 MiB."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createAgentSkillArgs) (*mcp.CallToolResult, AgentSkill, error) {
 			out, err := s.CreateAgentSkill(ctx, in.OwnerID, in.AgentSkillInput)
 			return nil, out, err

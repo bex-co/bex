@@ -74,6 +74,10 @@ func TestScopedAPIKeyViewerCapabilitiesAcrossSurfaces(t *testing.T) {
 	grants.set(clearKey.Subject, grantOf())
 	svcReadKey := keyOf("key-services-read")
 	grants.set(svcReadKey.Subject, grantOf("services:read"))
+	agentsReadKey := keyOf("key-agents-read")
+	grants.set(agentsReadKey.Subject, grantOf("agents:read"))
+	gitReadKey := keyOf("key-git-read")
+	grants.set(gitReadKey.Subject, grantOf("git:read"))
 	allKey := keyOf("key-all")
 	grants.set(allKey.Subject, core.AllKeyGrant())
 	human := core.Identity{Subject: "admin-human", Method: core.MethodSession}
@@ -134,6 +138,8 @@ func TestScopedAPIKeyViewerCapabilitiesAcrossSurfaces(t *testing.T) {
 	}{
 		{"Clear-All key", clearKey, map[string]bool{}},
 		{"services:read key", svcReadKey, map[string]bool{core.RelCanView: true}},
+		{"agents:read key", agentsReadKey, map[string]bool{core.RelCanView: true}},
+		{"git:read key", gitReadKey, map[string]bool{core.RelCanView: true}},
 		{"All key", allKey, allTrue},
 		{"human session", human, allTrue},
 	} {

@@ -46,6 +46,8 @@ func TestAgentMCPToolsGolden(t *testing.T) {
 
 // TestOnlyAttachMentionsTickets guards the ADR094 drift fix: spawn and resume
 // never mint an attach ticket, so their descriptions must not claim to.
+// It also pins create_agent_skill's read-access copy to skills.go's RelCanCreate
+// enforcement (w36/m1044).
 func TestOnlyAttachMentionsTickets(t *testing.T) {
 	tools := listAgentTools(t)
 	for _, tool := range tools {
@@ -54,6 +56,14 @@ func TestOnlyAttachMentionsTickets(t *testing.T) {
 				if strings.Contains(tool.Description, bad) {
 					t.Errorf("%s still claims to mint a ticket: %q", tool.Name, tool.Description)
 				}
+			}
+		}
+		if tool.Name == "create_agent_skill" {
+			if strings.Contains(strings.ToLower(tool.Description), "every member can read") {
+				t.Errorf("create_agent_skill still claims every member can read skills: %q", tool.Description)
+			}
+			if !strings.Contains(strings.ToLower(tool.Description), "developers and admins can read") {
+				t.Errorf("create_agent_skill should state developers and admins can read skills: %q", tool.Description)
 			}
 		}
 	}

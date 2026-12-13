@@ -328,7 +328,7 @@ const API_KEY_PERMISSION_CATALOG_SAMPLE = [
     bex: true,
     permissions: [
       catalogPermission("git", "Git connections and repositories", [
-        catalogLevel("read", "Read", true, "viewer", [
+        catalogLevel("read", "Read", true, "developer", [
           ["git.view", "View Git connections and repositories", true],
         ]),
         catalogLevel("read_write", "Read & write", false, "admin", [

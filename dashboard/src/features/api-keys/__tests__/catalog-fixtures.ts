@@ -106,7 +106,7 @@ export const CATALOG: PermissionAreaView[] = [
         id: "git",
         name: "Git connections and repositories",
         levels: [
-          level("read", "Read", true, "viewer", [
+          level("read", "Read", true, "developer", [
             "View Git connections and repositories",
           ]),
           level("read_write", "Read & write", false, "admin", [

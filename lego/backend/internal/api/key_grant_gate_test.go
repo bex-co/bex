@@ -1070,3 +1070,252 @@ func TestDeploysPermissionCatalogAndMintAcrossSurfaces(t *testing.T) {
 		}
 	})
 }
+
+type memKeyBinder struct {
+	mu     sync.Mutex
+	bound  map[string]string
+	grants map[string]core.KeyGrant
+}
+
+func newMemKeyBinder() *memKeyBinder {
+	return &memKeyBinder{bound: map[string]string{}, grants: map[string]core.KeyGrant{}}
+}
+
+func (b *memKeyBinder) BindKey(_ context.Context, clientID, tenantID, _ string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.bound[clientID] = tenantID
+	return nil
+}
+
+func (b *memKeyBinder) UnbindKey(_ context.Context, clientID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.bound, clientID)
+	delete(b.grants, clientID)
+	return nil
+}
+
+func (b *memKeyBinder) TenantForKey(_ context.Context, clientID string) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t, ok := b.bound[clientID]
+	return t, ok
+}
+
+func (b *memKeyBinder) SetKeyGrant(_ context.Context, clientID string, g core.KeyGrant) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.bound[clientID]; !ok {
+		return core.ErrNotFound
+	}
+	b.grants[clientID] = g
+	return nil
+}
+
+func (b *memKeyBinder) APIKeyGrantsOfTenant(_ context.Context, tenantID string) (map[string]core.KeyGrant, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]core.KeyGrant{}
+	for id, g := range b.grants {
+		if b.bound[id] == tenantID {
+			out[id] = g
+		}
+	}
+	return out, nil
+}
+
+// w36/m1044: REST GET /v1/api-keys/permissions, GraphQL apiKeyPermissionCatalog,
+// MCP list_api_key_permissions, and CreateAPIKey / UpdateAPIKeyPermissions agree
+// across all 5 member roles (viewer, contributor, billing, developer, admin):
+// agents:read, git:read, and sandbox_credentials:write all report requiredRole
+// "developer" (grantable for developer/admin; refused with 403
+// api_key_permission_above_role for viewer/contributor/billing).
+func TestCatalogRoleGrantabilityAcrossSurfaces(t *testing.T) {
+	roles := subjectRoles{
+		"viewer":      "viewer",
+		"contributor": "contributor",
+		"billing":     "billing",
+		"developer":   "developer",
+		"admin":       "admin",
+	}
+	base := &core.Base{
+		Client:    fakeClient(sampleApp("web")),
+		Namespace: "default",
+		Workspace: coretest.Workspaces{"tea-a"},
+		Authz:     roles,
+	}
+	newRoleServer := func(t *testing.T) *Server {
+		t.Helper()
+		srv := NewServer(base, Deps{APIKeys: newFakeKeyStore(), KeyBinder: newMemKeyBinder()})
+		schema, err := srv.newSchema()
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.schema = schema
+		return srv
+	}
+	catalogSrv := newRoleServer(t)
+
+	type levelView struct {
+		Level        string `json:"level"`
+		Grantable    bool   `json:"grantable"`
+		RequiredRole string `json:"requiredRole"`
+	}
+	type permView struct {
+		ID     string      `json:"id"`
+		Levels []levelView `json:"levels"`
+	}
+	type areaView struct {
+		ID          string     `json:"id"`
+		Permissions []permView `json:"permissions"`
+	}
+	indexLevels := func(areas []areaView) map[string]levelView {
+		out := map[string]levelView{}
+		for _, a := range areas {
+			for _, p := range a.Permissions {
+				for _, l := range p.Levels {
+					out[p.ID+":"+l.Level] = l
+				}
+			}
+		}
+		return out
+	}
+
+	mux := catalogSrv.restHandler()
+	restHandler := catalogSrv.withScopeClassREST(mux, mux)
+	checked := []string{"agents:read", "git:read", "sandbox_credentials:write"}
+
+	for _, role := range workspaceRoles {
+		person := core.Identity{Subject: role, Method: core.MethodSession}
+		wantGrantable := role == "developer" || role == "admin"
+
+		t.Run(role+"/catalog", func(t *testing.T) {
+			// REST
+			req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/permissions?ownerId=tea-a", nil).
+				WithContext(core.WithIdentity(context.Background(), person))
+			rec := httptest.NewRecorder()
+			restHandler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("REST catalog = %d %s", rec.Code, rec.Body.String())
+			}
+			var restAreas []areaView
+			if err := json.Unmarshal(rec.Body.Bytes(), &restAreas); err != nil {
+				t.Fatalf("decode REST catalog: %v", err)
+			}
+			// GraphQL
+			gqlOut := graphqlDo(t, catalogSrv, person, `{ apiKeyPermissionCatalog(ownerId: "tea-a") { id permissions { id levels { level grantable requiredRole } } } }`)
+			if gqlOut["errors"] != nil {
+				t.Fatalf("GraphQL catalog errors: %v", gqlOut["errors"])
+			}
+			raw, _ := json.Marshal(gqlOut["data"].(map[string]any)["apiKeyPermissionCatalog"])
+			var gqlAreas []areaView
+			if err := json.Unmarshal(raw, &gqlAreas); err != nil {
+				t.Fatalf("decode GraphQL catalog: %v", err)
+			}
+			// MCP
+			mcpRes := mcpCall(t, catalogSrv, person, "list_api_key_permissions", map[string]any{"workspaceId": "tea-a"})
+			if mcpRes.IsError {
+				t.Fatalf("MCP catalog error: %s", mcpText(mcpRes))
+			}
+			var mcpPayload struct {
+				Areas []areaView `json:"areas"`
+			}
+			if err := json.Unmarshal([]byte(mcpText(mcpRes)), &mcpPayload); err != nil {
+				t.Fatalf("decode MCP catalog: %v", err)
+			}
+
+			for surface, areas := range map[string][]areaView{"REST": restAreas, "GraphQL": gqlAreas, "MCP": mcpPayload.Areas} {
+				byKey := indexLevels(areas)
+				for _, entry := range checked {
+					lv, ok := byKey[entry]
+					if !ok {
+						t.Errorf("%s catalog missing %s", surface, entry)
+						continue
+					}
+					if lv.RequiredRole != "developer" || lv.Grantable != wantGrantable {
+						t.Errorf("%s %s for %s = {grantable:%v requiredRole:%q}, want {grantable:%v requiredRole:\"developer\"}",
+							surface, entry, role, lv.Grantable, lv.RequiredRole, wantGrantable)
+					}
+				}
+			}
+		})
+
+		t.Run(role+"/mint_and_edit", func(t *testing.T) {
+			for _, perm := range []string{"agents", "git"} {
+				// Fresh server per (role, perm) so the per-workspace mint rate
+				// limiter never masks grantability assertions.
+				srv := newRoleServer(t)
+				baseStatus, baseBody := restAs(t, srv, person, http.MethodPost, "/v1/api-keys?ownerId=tea-a",
+					`{"name":"base-`+role+`-`+perm+`","permissions":{"all":false,"grants":[]}}`)
+				if baseStatus != http.StatusCreated {
+					t.Fatalf("baseline Clear-All mint for %s = %d %v", role, baseStatus, baseBody)
+				}
+				keyID, _ := baseBody["id"].(string)
+
+				// REST mint & edit
+				mintBody := `{"name":"mint-` + role + `-` + perm + `","permissions":{"all":false,"grants":[{"permission":"` + perm + `","level":"read"}]}}`
+				editBody := `{"permissions":{"all":false,"grants":[{"permission":"` + perm + `","level":"read"}]}}`
+				st, body := restAs(t, srv, person, http.MethodPost, "/v1/api-keys?ownerId=tea-a", mintBody)
+				editSt, editResp := restAs(t, srv, person, http.MethodPatch, "/v1/api-keys/"+keyID+"?ownerId=tea-a", editBody)
+				if wantGrantable {
+					if st != http.StatusCreated {
+						t.Errorf("REST mint %s:read as %s = %d %v, want 201", perm, role, st, body)
+					}
+					if editSt != http.StatusOK {
+						t.Errorf("REST edit %s:read as %s = %d %v, want 200", perm, role, editSt, editResp)
+					}
+				} else {
+					if st != http.StatusForbidden || body["code"] != core.KeyPermissionAboveRoleCode {
+						t.Errorf("REST mint %s:read as %s = %d %v, want 403 %s", perm, role, st, body, core.KeyPermissionAboveRoleCode)
+					}
+					if editSt != http.StatusForbidden || editResp["code"] != core.KeyPermissionAboveRoleCode {
+						t.Errorf("REST edit %s:read as %s = %d %v, want 403 %s", perm, role, editSt, editResp, core.KeyPermissionAboveRoleCode)
+					}
+				}
+
+				// GraphQL mint & edit
+				gqlMint := graphqlDo(t, srv, person, `mutation { createApiKey(ownerId: "tea-a", name: "gql-`+role+`-`+perm+`", permissions: {all: false, grants: [{permission: "`+perm+`", level: "read"}]}) { id } }`)
+				gqlEdit := graphqlDo(t, srv, person, `mutation { updateApiKeyPermissions(ownerId: "tea-a", id: "`+keyID+`", permissions: {all: false, grants: [{permission: "`+perm+`", level: "read"}]}) { id } }`)
+				if wantGrantable {
+					if gqlMint["errors"] != nil {
+						t.Errorf("GraphQL createApiKey %s:read as %s errors: %v", perm, role, gqlMint["errors"])
+					}
+					if gqlEdit["errors"] != nil {
+						t.Errorf("GraphQL updateApiKeyPermissions %s:read as %s errors: %v", perm, role, gqlEdit["errors"])
+					}
+				} else {
+					if code := graphqlCode(gqlMint); code != core.KeyPermissionAboveRoleCode {
+						t.Errorf("GraphQL createApiKey %s:read as %s code = %q, want %q (%v)", perm, role, code, core.KeyPermissionAboveRoleCode, gqlMint)
+					}
+					if code := graphqlCode(gqlEdit); code != core.KeyPermissionAboveRoleCode {
+						t.Errorf("GraphQL updateApiKeyPermissions %s:read as %s code = %q, want %q (%v)", perm, role, code, core.KeyPermissionAboveRoleCode, gqlEdit)
+					}
+				}
+
+				// MCP mint & edit
+				mcpPerms := map[string]any{
+					"all":    false,
+					"grants": []map[string]any{{"permission": perm, "level": "read"}},
+				}
+				mcpMint := mcpCall(t, srv, person, "create_api_key", map[string]any{"workspaceId": "tea-a", "name": "mcp-" + role + "-" + perm, "permissions": mcpPerms})
+				mcpEdit := mcpCall(t, srv, person, "update_api_key_permissions", map[string]any{"workspaceId": "tea-a", "keyId": keyID, "permissions": mcpPerms})
+				if wantGrantable {
+					if mcpMint.IsError {
+						t.Errorf("MCP create_api_key %s:read as %s error: %s", perm, role, mcpText(mcpMint))
+					}
+					if mcpEdit.IsError {
+						t.Errorf("MCP update_api_key_permissions %s:read as %s error: %s", perm, role, mcpText(mcpEdit))
+					}
+				} else {
+					if !mcpMint.IsError || !strings.Contains(mcpText(mcpMint), core.KeyPermissionAboveRoleCode) {
+						t.Errorf("MCP create_api_key %s:read as %s = isError=%v text=%q, want %s", perm, role, mcpMint.IsError, mcpText(mcpMint), core.KeyPermissionAboveRoleCode)
+					}
+					if !mcpEdit.IsError || !strings.Contains(mcpText(mcpEdit), core.KeyPermissionAboveRoleCode) {
+						t.Errorf("MCP update_api_key_permissions %s:read as %s = isError=%v text=%q, want %s", perm, role, mcpEdit.IsError, mcpText(mcpEdit), core.KeyPermissionAboveRoleCode)
+					}
+				}
+			}
+		})
+	}
+}

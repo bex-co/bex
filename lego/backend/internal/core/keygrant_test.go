@@ -254,6 +254,18 @@ func TestKeyPermissionCatalogShapes(t *testing.T) {
 						t.Errorf("%s %s names relation %s, which maps to no member role", p.ID, l.Level, rel)
 					}
 				}
+				for _, rel := range l.CapabilityRelations {
+					if _, ok := relationRole[rel]; !ok {
+						t.Errorf("%s %s names capability relation %s, which maps to no member role", p.ID, l.Level, rel)
+					}
+				}
+				if l.Level == KeyLevelRead {
+					for _, rel := range l.capabilityRelations() {
+						if rel == RelCanCreate || rel == RelCanOperate {
+							t.Errorf("%s %s is read-only but projects %s in CoversRelation; separate CapabilityRelations from creator Relations", p.ID, l.Level, rel)
+						}
+					}
+				}
 			}
 		}
 	}
@@ -440,8 +452,15 @@ func (r relationsOf) Check(_ context.Context, subject, relation, object string) 
 }
 
 func TestRequireGrantableKeyGrant(t *testing.T) {
+	viewer := []string{RelCanView, RelCanViewActivity, RelCanManageSSHKeys}
+	contributor := []string{RelCanView, RelCanViewActivity, RelCanViewLogs, RelCanOperate, RelCanManageSSHKeys}
 	developer := []string{RelCanView, RelCanViewLogs, RelCanOperate, RelCanCreate, RelCanViewSensitive, RelCanManageKeys}
-	b := &Base{Authz: relationsOf{"user:dev": developer, "user:admin": append(slices.Clone(developer), RelCanManage)}}
+	b := &Base{Authz: relationsOf{
+		"user:viewer":  viewer,
+		"user:contrib": contributor,
+		"user:dev":     developer,
+		"user:admin":   append(slices.Clone(developer), RelCanManage),
+	}}
 	ctx := context.Background()
 	webhooks := KeyGrant{Grants: []KeyGrantEntry{{Permission: "workspaces", Level: KeyLevelReadWrite}}}
 	err := b.RequireGrantableKeyGrant(ctx, "dev", "tea-a", webhooks)
@@ -451,6 +470,31 @@ func TestRequireGrantableKeyGrant(t *testing.T) {
 	}
 	if err := b.RequireGrantableKeyGrant(ctx, "admin", "tea-a", webhooks); err != nil {
 		t.Fatalf("Admin granting Workspaces Read & write: %v", err)
+	}
+	// agents:read and git:read require Developer (RelCanCreate) for creator
+	// grantability (w36/m1044): Viewer and Contributor are refused with
+	// requiredRole "developer", while Developer and Admin succeed.
+	for _, perm := range []string{"agents", "git"} {
+		lv, ok := LookupKeyPermissionLevel(perm, KeyLevelRead)
+		if !ok {
+			t.Fatalf("%s:read missing from catalog", perm)
+		}
+		if got := KeyLevelRequiredRole(lv); got != "developer" {
+			t.Errorf("KeyLevelRequiredRole(%s:read) = %q, want developer", perm, got)
+		}
+		g := KeyGrant{Grants: []KeyGrantEntry{{Permission: perm, Level: KeyLevelRead}}}
+		for _, subject := range []string{"viewer", "contrib"} {
+			err := b.RequireGrantableKeyGrant(ctx, subject, "tea-a", g)
+			var c *CodedError
+			if !errors.As(err, &c) || c.Code != KeyPermissionAboveRoleCode || c.Params["requiredRole"] != "developer" {
+				t.Errorf("%s granting %s:read = %v, want %s requiredRole=developer", subject, perm, err, KeyPermissionAboveRoleCode)
+			}
+		}
+		for _, subject := range []string{"dev", "admin"} {
+			if err := b.RequireGrantableKeyGrant(ctx, subject, "tea-a", g); err != nil {
+				t.Errorf("%s granting %s:read: %v", subject, perm, err)
+			}
+		}
 	}
 	// Projects Read & write needs a Developer; its protected-environment
 	// action stays the creator ceiling's to refuse.
@@ -541,6 +585,18 @@ func TestKeyGrantCoversRelation(t *testing.T) {
 		{"read-only datastore/deploy/env-group key covers view and activity only",
 			KeyGrantFromEntries([]string{"deploys:read", "postgres:read", "key_value:read", "env_groups:read"}),
 			wantSet(RelCanView, RelCanViewActivity)},
+		{"agents:read requires developer to grant but covers only can_view",
+			KeyGrantFromEntries([]string{"agents:read"}),
+			wantSet(RelCanView)},
+		{"git:read requires developer to grant but covers only can_view",
+			KeyGrantFromEntries([]string{"git:read"}),
+			wantSet(RelCanView)},
+		{"agents:read_write covers view/operate/create",
+			KeyGrantFromEntries([]string{"agents:read_write"}),
+			wantSet(RelCanView, RelCanOperate, RelCanCreate)},
+		{"git:read_write covers view and manage",
+			KeyGrantFromEntries([]string{"git:read_write"}),
+			wantSet(RelCanView, RelCanManage)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

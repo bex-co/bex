@@ -519,12 +519,9 @@ describe("CreateApiKeyDialog — a Viewer mints a key capped at their role (w9/m
       within(dialog).getByRole("button", { name: "Generate API key" }),
     );
 
-    // Environment variables at Read needs a Developer: it stays None.
+    // Environment variables and Git at Read need a Developer: they stay None.
     expect(create).toHaveBeenCalledWith("deploy-agent", {
-      grants: [
-        { permission: "services", level: "read" },
-        { permission: "git", level: "read" },
-      ],
+      grants: [{ permission: "services", level: "read" }],
     });
   });
 
@@ -554,5 +551,15 @@ describe("CreateApiKeyDialog — a Viewer mints a key capped at their role (w9/m
     for (const name of ["Read", "Write", "Read & write"]) {
       expect(env.getByRole("radio", { name })).toBeDisabled();
     }
+    const git = within(
+      within(dialog).getByRole("radiogroup", {
+        name: "Git connections and repositories",
+      }),
+    );
+    const gitRead = git.getByRole("radio", { name: "Read" });
+    expect(gitRead).toBeDisabled();
+    expect(gitRead).toHaveAccessibleDescription(
+      "Read requires the Developer role.",
+    );
   });
 });
