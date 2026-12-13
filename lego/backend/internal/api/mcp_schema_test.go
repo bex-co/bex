@@ -161,6 +161,8 @@ var declaredNullableTools = map[string]string{
 	"update_agent_environment":      "/properties/agentModelMonthlySpendCapUsd /properties/automationsGithubCliEnabled",
 	"update_agent_session":          "/properties/agentConfig/properties/githubCli",
 	"set_sandbox_group_environment": "/properties/environmentId",
+	// A null address or tax ID removes it, as an omitted one does (w2/125).
+	"update_billing_info": "/properties/address /properties/taxId",
 }
 
 // TestMCPSchemasHaveNoUndeclaredNullableProperties guards w9/m797 (w31/406) and

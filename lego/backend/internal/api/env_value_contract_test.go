@@ -133,6 +133,9 @@ func (c *contractHarness) fixtureID(k resourceKind) string {
 		c.base.KeyCreators = attributedKeys{}
 		c.base.Workspace.(fakeWorkspace)["alice"] = "tea-cli"
 		c.fixtureIDs[k] = "user"
+	case kindWorkspaceBilling:
+		c.base.KeyCreators = attributedKeys{}
+		c.fixtureIDs[k] = "tea-cli"
 	default:
 		c.t.Fatalf("no fixture of kind %d", k)
 	}
@@ -183,6 +186,7 @@ func newContractHarness(t *testing.T) *contractHarness {
 	}
 	h, srv := serverWith(t, base, Deps{Secrets: st, EnvGroupsStore: envgroupstest.New(), ProjectsStore: pes, EnvironmentsStore: pes, WebhookStore: whs, Store: dks,
 		RegistryCredsStore: newFakeRCStore(), NotificationsStore: &ownerPolicyStore{rows: map[string]store.NotificationOwnerPolicy{}},
+		WorkspaceStore: &writeCensusWorkspaceStore{}, BillingInfo: &writeCensusBillingInfo{}, Billing: writeCensusBillingProvider{},
 		SandboxClient: sandbox.NewClient("http://127.0.0.1:1"), SandboxGroups: sbs, SandboxImages: &sandbox.Images{Store: sbs},
 		SandboxSnapshots: &sandbox.Snapshots{Store: sbs}, SandboxExecutions: sbs, SandboxRecords: sbs, SandboxCredentials: newConformSandboxCredStore("tea-cli", defaultGroup)})
 	// The harness caller reads a webhook's signing secret omitted, where the

@@ -199,13 +199,10 @@ GQL Mutation.setEnvironmentKeyValues | update with comparable fields, not yet al
 GQL Mutation.setEnvironmentServices | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 GQL Mutation.setIdleTimeout | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 GQL Mutation.setImage | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
-GQL Mutation.setMaxShutdownDelay | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 GQL Mutation.setObjectBucketPublic | update with comparable fields, not yet aliased: sandbox and object storage settings
 GQL Mutation.setOrganizationRequireGoogleLogin | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.setOrganizationRequireTwoFactor | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.setPipelineSpendLimit | update with comparable fields, not yet aliased: workspace and organization settings
-GQL Mutation.setPort | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
-GQL Mutation.setPreDeployCommand | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 GQL Mutation.setProjectDatabases | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 GQL Mutation.setProjectKeyValues | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 GQL Mutation.setProjectServices | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
@@ -218,8 +215,6 @@ GQL Mutation.setSandboxGroupEnvironment | update with comparable fields, not yet
 GQL Mutation.setStartCommand | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 GQL Mutation.setStaticHeaders | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 GQL Mutation.setStaticRoutes | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
-GQL Mutation.setWorkspaceBillingEmail | update with comparable fields, not yet aliased: workspace and organization settings
-GQL Mutation.setWorkspaceBillingInfo | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.setWorkspaceIPAllowList | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.setWorkspaceOverlappingDeployPolicy | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.setWorkspacePrivacy | update with comparable fields, not yet aliased: workspace and organization settings
@@ -403,8 +398,6 @@ MCP update_agent_environment | update with comparable fields, not yet aliased: a
 MCP update_agent_session | update with comparable fields, not yet aliased: agent sessions, skills, automations and secrets
 MCP update_agent_skill | update with comparable fields, not yet aliased: agent sessions, skills, automations and secrets
 MCP update_api_key_permissions | update with comparable fields, not yet aliased: API key permissions (needs a KeyBinder and grant store fixture)
-MCP update_billing_email | update with comparable fields, not yet aliased: workspace and organization settings
-MCP update_billing_info | update with comparable fields, not yet aliased: workspace and organization settings
 MCP update_blueprint | update with comparable fields, not yet aliased: blueprints
 MCP update_environment_variables | update with comparable fields, not yet aliased: other settings with no fixture on contractHarness yet
 MCP update_static_headers | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
@@ -615,6 +608,4 @@ REST PUT /v1/sandboxes/{id}/ports/{port} | update with comparable fields, not ye
 REST PUT /v1/services/{id}/autoscaling | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 REST PUT /v1/services/{id}/headers | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 REST PUT /v1/services/{id}/routes | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
-REST PUT /v1/workspaces/{workspaceId}/billing/email | update with comparable fields, not yet aliased: workspace and organization settings
-REST PUT /v1/workspaces/{workspaceId}/billing/info | update with comparable fields, not yet aliased: workspace and organization settings
 `

@@ -76,6 +76,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "update_billing_info",
 		Title:       "Update billing info",
 		Description: "Replace the workspace's billing info shown on every later invoice: companyName (empty bills the workspace's name), address and taxId; an omitted address or taxId is removed. A field Stripe or bex refuses answers BILLING_INFO_INVALID naming it. Showing a tax ID collects no tax. Requires the Admin or Billing role. bex extension over Render's MCP.",
+		InputSchema: mcputil.InputSchema[billingInfoArgs](mcputil.NullableProperty("address", "taxId")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in billingInfoArgs) (*mcp.CallToolResult, BillingInfo, error) {
 		out, err := s.SetBillingInfo(ctx, core.NamedWorkspace(ctx), in.input())
 		return nil, out, err

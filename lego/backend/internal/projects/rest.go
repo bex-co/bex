@@ -204,7 +204,13 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return nil, err
 		}
 		if req.Name == nil {
-			return s.Get(r.Context(), r.PathValue("id"))
+			// The unchanged project, in Render's shape like every other
+			// answer of this route (the bare view had no owner, w2/125).
+			p, err := s.Get(r.Context(), r.PathValue("id"))
+			if err != nil {
+				return nil, err
+			}
+			return s.renderProject(r.Context(), p)
 		}
 		if strings.TrimSpace(*req.Name) == "" {
 			return nil, fmt.Errorf("%w: name: must not be blank", core.ErrBadRequest)

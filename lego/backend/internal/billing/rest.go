@@ -58,12 +58,22 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		core.WriteJSON(w, http.StatusOK, info)
 	})
 	mux.HandleFunc("PUT /v1/workspaces/{workspaceId}/billing/info", func(w http.ResponseWriter, r *http.Request) {
-		req, err := core.DecodeBody[BillingInfoInput](r)
+		// A null company name is refused, as GraphQL and MCP refuse it
+		// (w2/125); a null address or tax ID removes it, as an omitted one does.
+		req, err := core.DecodeBody[struct {
+			CompanyName core.StringField `json:"companyName"`
+			Address     *BillingAddress  `json:"address"`
+			TaxID       *BillingTaxID    `json:"taxId"`
+		}](r)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
 		}
-		info, err := s.SetBillingInfo(r.Context(), r.PathValue("workspaceId"), req)
+		in := BillingInfoInput{Address: req.Address, TaxID: req.TaxID}
+		if name := req.CompanyName.Ptr(); name != nil {
+			in.CompanyName = *name
+		}
+		info, err := s.SetBillingInfo(r.Context(), r.PathValue("workspaceId"), in)
 		if err != nil {
 			core.WriteErr(w, err)
 			return

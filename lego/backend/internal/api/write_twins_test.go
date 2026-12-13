@@ -57,6 +57,8 @@ const (
 	kindCustomDomain
 	kindUserNotifications
 	kindBuildSource
+	kindWorkspaceBilling
+	kindWorkspaceBillingInfo
 )
 
 // restPath is the resource's GET route.
@@ -291,6 +293,17 @@ func maintenanceValue(v string) any {
 	return map[string]any{"enabled": v, "uri": "https://example.com/maintenance"}
 }
 
+// billingAddressValue encodes a country as a billing address in it; an
+// unknown word is a wrong country code.
+func billingAddressValue(v string) any {
+	return map[string]any{"line1": "1 Main St", "city": "Springfield", "postalCode": "12345", "country": v}
+}
+
+// billingTaxIDValue encodes a tax ID type as a tax ID of it.
+func billingTaxIDValue(v string) any {
+	return map[string]any{"type": v, "value": "DE123456789"}
+}
+
 // boolValue encodes "enabled" and "disabled" as a JSON boolean and any other
 // word as that word, a wrong-typed boolean.
 func boolValue(v string) any {
@@ -453,6 +466,38 @@ var writeFields = []writeField{
 			{name: "REST PATCH /v1/notification-settings/overrides/services/{id}", ops: []string{"REST PATCH /v1/notification-settings/overrides/services/{id}"}, send: restOverride("previewNotificationsEnabled")},
 			{name: "GraphQL setPreviewNotificationsEnabled", ops: []string{"GQL Mutation.setPreviewNotificationsEnabled"}, send: gqlMutation("setPreviewNotificationsEnabled", "value", "String!")},
 			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: mcpUpdateService("previewNotificationsEnabled")},
+		}},
+	// w2/125: two more service settings an image-backed service takes.
+	{name: "preDeployCommand", valid: "npm run migrate", other: "bin/migrate", unknown: "echo hi", accepts: []string{"empty", "unknown value"},
+		read: func(d map[string]any) string { return nested(d, "serviceDetails", "preDeployCommand") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/services/{id}", ops: []string{"REST PATCH /v1/services/{id}"}, send: restPatch("serviceDetails", "preDeployCommand")},
+			{name: "GraphQL setPreDeployCommand", ops: []string{"GQL Mutation.setPreDeployCommand"}, send: gqlMutation("setPreDeployCommand", "command", "String!")},
+			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: mcpUpdateService("preDeployCommand")},
+		}},
+	{name: "maxShutdownDelaySeconds", valid: "60", other: "120", unknown: "bogus_seconds",
+		read: func(d map[string]any) string {
+			if n, ok := nestedAny(d, "serviceDetails", "maxShutdownDelaySeconds").(float64); ok {
+				return strconv.Itoa(int(n))
+			}
+			return ""
+		},
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/services/{id}", ops: []string{"REST PATCH /v1/services/{id}"}, send: objectValued("bogus_seconds", intValue, restPatch("serviceDetails", "maxShutdownDelaySeconds"))},
+			{name: "GraphQL setMaxShutdownDelay", ops: []string{"GQL Mutation.setMaxShutdownDelay"}, send: objectValued("bogus_seconds", intValue, gqlMutation("setMaxShutdownDelay", "seconds", "Int!"))},
+			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: objectValued("bogus_seconds", intValue, mcpUpdateService("maxShutdownDelaySeconds"))},
+		}},
+	{name: "port", valid: "8080", other: "9090", unknown: "bogus_port",
+		read: func(d map[string]any) string {
+			if n, ok := nestedAny(d, "serviceDetails", "port").(float64); ok {
+				return strconv.Itoa(int(n))
+			}
+			return ""
+		},
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/services/{id}", ops: []string{"REST PATCH /v1/services/{id}"}, send: objectValued("bogus_port", intValue, restPatch("serviceDetails", "port"))},
+			{name: "GraphQL setPort", ops: []string{"GQL Mutation.setPort"}, send: objectValued("bogus_port", intValue, gqlMutation("setPort", "port", "Int!"))},
+			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: objectValued("bogus_port", intValue, mcpUpdateService("port"))},
 		}},
 	{name: "cacheProfile", valid: "origin-controlled", other: "origin-controlled-all", unknown: "bogus_profile",
 		read: func(d map[string]any) string { return nested(d, "serviceDetails", "cache", "profile") },

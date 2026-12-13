@@ -97,6 +97,9 @@ var graphqlPartialUpdateArgs = map[string][]string{
 	// updateRegistryCredential's four fields are all optional; the dashboard
 	// leaves a blank one out (w2/123).
 	"updateRegistryCredential": {"name", "username", "authToken", "expiresAt"},
+	// A null company name is refused, as REST and MCP refuse it (w2/125); a
+	// null address or tax ID removes it, which the dashboard sends.
+	"setWorkspaceBillingInfo": {"companyName"},
 }
 
 // graphqlPartialUpdateInputFields is graphqlPartialUpdateArgs for a partial

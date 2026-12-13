@@ -48,8 +48,10 @@ type patchServiceRequest struct {
 		Plan optionalPlan `json:"plan"`
 		// HealthCheckPath is presence-aware: "" clears the path, but null is
 		// refused as update_service and setHealthCheckPath refuse it.
-		HealthCheckPath  optionalText `json:"healthCheckPath"`
-		PreDeployCommand *string      `json:"preDeployCommand"`
+		HealthCheckPath optionalText `json:"healthCheckPath"`
+		// PreDeployCommand is presence-aware the same way: "" clears it, null
+		// is refused as GraphQL and MCP refuse it (w2/125).
+		PreDeployCommand optionalText `json:"preDeployCommand"`
 		Schedule         *string      `json:"schedule"`
 		PublishPath      *string      `json:"publishPath"`
 		BuildCommand     *string      `json:"buildCommand"`
@@ -87,7 +89,7 @@ type patchServiceRequest struct {
 		// service finds the port under serviceDetails (w4/m121). The nested
 		// spelling wins when both are sent, matching healthCheckPath and
 		// preDeployCommand.
-		Port *int32 `json:"port"`
+		Port optionalPort `json:"port"`
 	} `json:"serviceDetails"`
 	// BuildSourceID is Render's top-level servicePATCH buildSourceId: a
 	// non-empty value links the service to that build source.
@@ -176,6 +178,24 @@ func (v *optionalInt32) UnmarshalJSON(data []byte) error {
 	var value int32
 	if string(data) == "null" || json.Unmarshal(data, &value) != nil {
 		return &core.JSONFieldError{Message: "maxShutdownDelaySeconds must be a whole number of seconds"}
+	}
+	v.Value = value
+	v.Set = true
+	return nil
+}
+
+// optionalPort is serviceDetails.port on PATCH: Set tells an omitted port
+// (leave unchanged) from an explicit one, and a null or non-integer is a
+// field-named 400, as GraphQL and MCP refuse it (w2/125).
+type optionalPort struct {
+	Value int32
+	Set   bool
+}
+
+func (v *optionalPort) UnmarshalJSON(data []byte) error {
+	var value int32
+	if string(data) == "null" || json.Unmarshal(data, &value) != nil {
+		return &core.JSONFieldError{Message: "port must be a whole number"}
 	}
 	v.Value = value
 	v.Set = true
@@ -1240,8 +1260,8 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		if req.ServiceDetails.HealthCheckPath.Set {
 			f.healthCheckPath = &req.ServiceDetails.HealthCheckPath.Value
 		}
-		if req.ServiceDetails.PreDeployCommand != nil {
-			f.preDeployCommand = req.ServiceDetails.PreDeployCommand
+		if req.ServiceDetails.PreDeployCommand.Set {
+			f.preDeployCommand = &req.ServiceDetails.PreDeployCommand.Value
 		}
 		if req.ServiceDetails.Schedule != nil {
 			f.schedule = req.ServiceDetails.Schedule
@@ -1249,8 +1269,8 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		if req.ServiceDetails.RenderSubdomainPolicy.Set {
 			f.renderSubdomainPolicy = req.ServiceDetails.RenderSubdomainPolicy.ptr()
 		}
-		if req.ServiceDetails.Port != nil {
-			f.port = req.ServiceDetails.Port
+		if req.ServiceDetails.Port.Set {
+			f.port = &req.ServiceDetails.Port.Value
 		}
 		if c := req.ServiceDetails.Cache; c != nil {
 			f.cacheProfile = &c.Profile

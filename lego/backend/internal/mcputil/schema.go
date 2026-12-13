@@ -208,6 +208,22 @@ func NullableEnvVarValue(list string) SchemaOption {
 	}
 }
 
+// NullableProperty lets the named top-level properties also send null, which
+// the tool's handler reads as an omission (a pointer argument): an update whose
+// omitted part is removed (update_billing_info's address and taxId, as on REST
+// and GraphQL, w2/125).
+func NullableProperty(names ...string) SchemaOption {
+	return func(s *jsonschema.Schema) {
+		for _, name := range names {
+			prop := mustProperty(s, name)
+			if prop.Type == "" {
+				panic(fmt.Sprintf("mcputil.NullableProperty(%q): property has no single type", name))
+			}
+			prop.Type, prop.Types = "", []string{"null", prop.Type}
+		}
+	}
+}
+
 // NullableSecretFileContent is NullableEnvVarValue's twin for the secret-file
 // list: each item may send `"content": null` beside `delete: true` or
 // `fromName`, as REST and GraphQL accept; a null content alone is still

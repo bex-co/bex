@@ -152,6 +152,36 @@ var genResources = map[resourceKind]genResource{
 			c.fixtureID(kindUserNotifications)
 			return "get_notification_settings", map[string]any{}
 		}},
+	// The harness workspace's billing: the key is attributed to a person, as
+	// the billing email takes the export class (w2/125).
+	kindWorkspaceBilling: {
+		scope: func(c *contractHarness) map[string]string {
+			c.fixtureID(kindWorkspaceBilling)
+			return map[string]string{"workspaceId": "tea-cli"}
+		},
+		names: []string{"workspaceId"},
+		get: func(c *contractHarness) string {
+			c.fixtureID(kindWorkspaceBilling)
+			return "/v1/workspaces/tea-cli/billing/email"
+		},
+		mcpGet: func(c *contractHarness) (string, map[string]any) {
+			c.fixtureID(kindWorkspaceBilling)
+			return "get_billing_email", map[string]any{}
+		}},
+	kindWorkspaceBillingInfo: {
+		scope: func(c *contractHarness) map[string]string {
+			c.fixtureID(kindWorkspaceBilling)
+			return map[string]string{"workspaceId": "tea-cli"}
+		},
+		names: []string{"workspaceId"},
+		get: func(c *contractHarness) string {
+			c.fixtureID(kindWorkspaceBilling)
+			return "/v1/workspaces/tea-cli/billing/info"
+		},
+		mcpGet: func(c *contractHarness) (string, map[string]any) {
+			c.fixtureID(kindWorkspaceBilling)
+			return "get_billing_info", map[string]any{}
+		}},
 	kindBuildSource: {
 		scope: func(c *contractHarness) map[string]string {
 			return map[string]string{"id": c.bdsID, "buildSourceId": c.bdsID}
@@ -820,6 +850,25 @@ var genRows = []genRow{
 	{writeField: writeField{name: "buildSource name", kind: kindBuildSource, valid: "mono", other: "mono-two", unknown: longName,
 		read: func(d map[string]any) string { return nested(d, "name") }},
 		alias: "REST PATCH /v1/build-sources/{buildSourceId} name | GQL updateBuildSource name | MCP update_build_source name"},
+	// The workspace's billing email (w2/125), a bex extension: the harness
+	// workspace is on Pro, the lowest plan that sets its own.
+	{writeField: writeField{name: "workspace billing email", kind: kindWorkspaceBilling, valid: "alpha@example.com", other: "beta@example.com", unknown: "not-an-email", required: true,
+		read: func(d map[string]any) string { return nested(d, "email") }},
+		alias: "REST PUT /v1/workspaces/{workspaceId}/billing/email email | GQL setWorkspaceBillingEmail email | MCP update_billing_email email"},
+	// The workspace's billing info (w2/125), a bex extension: a PUT that replaces
+	// the company name, address and tax ID together, so an omitted one is cleared
+	// and the harness workspace starts with none.
+	{writeField: writeField{name: "workspace billing companyName", kind: kindWorkspaceBillingInfo, valid: "Acme Inc", other: "Acme Ltd", unknown: longName, accepts: []string{"empty"},
+		read: func(d map[string]any) string { return nested(d, "companyName") }},
+		alias: "REST PUT /v1/workspaces/{workspaceId}/billing/info companyName | GQL setWorkspaceBillingInfo companyName | MCP update_billing_info companyName"},
+	{writeField: writeField{name: "workspace billing address", kind: kindWorkspaceBillingInfo, valid: "US", other: "GB", unknown: "usa", accepts: []string{"null"},
+		read: func(d map[string]any) string { return nested(d, "address", "country") }},
+		alias:  "REST PUT /v1/workspaces/{workspaceId}/billing/info address | GQL setWorkspaceBillingInfo address | MCP update_billing_info address",
+		encode: billingAddressValue},
+	{writeField: writeField{name: "workspace billing taxId", kind: kindWorkspaceBillingInfo, valid: "eu_vat", other: "gb_vat", unknown: "bogus_tax", accepts: []string{"null"},
+		read: func(d map[string]any) string { return nested(d, "taxId", "type") }},
+		alias:  "REST PUT /v1/workspaces/{workspaceId}/billing/info taxId | GQL setWorkspaceBillingInfo taxId | MCP update_billing_info taxId",
+		encode: billingTaxIDValue},
 	// sandbox groups: concurrencyLimit is required by Render's schema.
 	{writeField: writeField{name: "sandboxGroup concurrencyLimit", kind: kindSandboxGroup, valid: "5", other: "7", unknown: "0", required: true,
 		read: func(d map[string]any) string {
