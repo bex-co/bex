@@ -2889,6 +2889,10 @@ for batchsandbox_template in \
     "$batchsandbox_template" | tr -d '\n')"
   [ "$batchsandbox_ndots" = "1" ] \
     || { echo "FAIL: $batchsandbox_template must set dnsConfig ndots to \"1\" (got '$batchsandbox_ndots')" >&2; fail=1; }
+  # The Pod runs no execd (w22/m957): the label that lets bex-api and Cilium
+  # serve 44772 ships with the execd image whose execd exits at once.
+  [ "$(yq -N '.spec.template.metadata.labels."bex.co/execd"' "$batchsandbox_template")" = none ] \
+    || { echo "FAIL: $batchsandbox_template must label its Pods bex.co/execd: none, as its execd image runs none" >&2; fail=1; }
   # Both keep /tmp on the root filesystem a snapshot and a suspension commit:
   # the sandbox container's one mount under /tmp, read-only, from an emptyDir,
   # keeps gVisor's own tmpfs off /tmp (w4/m819; sandbox-runsc-tmp.yml proves
@@ -2908,7 +2912,7 @@ for required in \
   '[secure_runtime]' \
   'type = "gvisor"' \
   'k8s_runtime_class = "gvisor"' \
-  'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea"' \
+  'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-bf46d25b0ad0a5744e68fc562a48d617b0df39ba@sha256:4cb13110876dc4696d5cd0bb395bbd0e95256b48e05c99b4623fe2a414211d94"' \
   '[kubernetes.execd_init_resources]' \
   'limits = { cpu = "500m" }' \
   'requests = { cpu = "100m" }' \
@@ -2936,10 +2940,15 @@ if grep -Ev '^[[:space:]]*(#.*|$|[A-Za-z0-9_.-]+==[^[:space:]]+)$' deploy/opensa
   echo "FAIL: OpenSandbox requirements.lock contains an unpinned dependency" >&2
   fail=1
 fi
+# The Docker runtime keeps execd, which its provider may call; the Kubernetes
+# one stamps the hosted template, labelled as running none (w22/m957).
 for legacy_config in deploy/opensandbox/sandbox.toml deploy/opensandbox/sandbox-k8s.toml; do
+  legacy_execd='ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea'
+  [ "$legacy_config" = deploy/opensandbox/sandbox.toml ] \
+    || legacy_execd='ghcr.io/bex-co/bex-operator:sandbox-execd-bf46d25b0ad0a5744e68fc562a48d617b0df39ba@sha256:4cb13110876dc4696d5cd0bb395bbd0e95256b48e05c99b4623fe2a414211d94'
   for required in \
     'LEGACY LOCAL-DEV ONLY' \
-    'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea"' \
+    "execd_image = \"$legacy_execd\"" \
     'image = "opensandbox/egress:v1.0.12@sha256:ddf92e8f303c5715c8bbe8f346af80d7f14efaef6d760add92bf50e558b06c2a"'; do
     grep -qF "$required" "$legacy_config" \
       || { echo "FAIL: $legacy_config lost legacy-path pin/guard: $required" >&2; fail=1; }

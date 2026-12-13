@@ -19,7 +19,9 @@ level = "INFO"
 
 [runtime]
 type = "kubernetes"
-execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea"
+# The hosted pin: this runtime stamps batchsandbox-template.yaml, whose
+# bex.co/execd label says the Pod runs no execd (w22/m957).
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-bf46d25b0ad0a5744e68fc562a48d617b0df39ba@sha256:4cb13110876dc4696d5cd0bb395bbd0e95256b48e05c99b4623fe2a414211d94"
 
 [storage]
 allowed_host_paths = []

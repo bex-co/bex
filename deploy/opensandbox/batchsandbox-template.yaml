@@ -17,6 +17,14 @@ spec:
     metadata:
       labels:
         app.bex.co/regime: sandbox
+        # The Pod runs no execd (w22/m957): sandbox-cluster.toml's execd_image
+        # installs a script that exits at once in its place, so 44772 is the
+        # user's. This label ships with that pin and a resumed Pod keeps its
+        # sandbox's template, so it marks exactly the Pods without execd: the
+        # resolve verb (sandboxhost.RunsExecd) and Cilium's
+        # sandbox-ports-execd-free-ingress serve 44772 only on them. Guarded
+        # by scripts/gitops-validate.sh.
+        bex.co/execd: none
     spec:
       runtimeClassName: gvisor
       automountServiceAccountToken: false

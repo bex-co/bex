@@ -1,13 +1,13 @@
 # w22 · m957 — A bex sandbox serves port 44772 like any other port, as on Render: sandbox Pods stop running OpenSandbox's execd, and the reservation goes
 
-**Worker:** worker22 **Goal:** every port from 1 to 65535 of a Render sandbox on bex is the user's: a server the user runs on 44772 binds it, `ports expose` takes it, and its public URL serves it, as on Render. **Status:** todo (t001 and t003 done)
+**Worker:** worker22 **Goal:** every port from 1 to 65535 of a Render sandbox on bex is the user's: a server the user runs on 44772 binds it, `ports expose` takes it, and its public URL serves it, as on Render. **Status:** todo (t001 to t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Prove nothing bex runs reaches execd: an inventory of every caller, and a dev-N run with execd killed — **DONE** | 45m | — |
-| [t002](t002.md) | Sandbox Pods stop running execd: bex's execd image installs a command runner that listens on nothing, pinned in `sandbox-cluster.toml` | 1h | t001 |
+| [t002](done/t002.md) | Sandbox Pods stop running execd: bex's execd image installs a command runner that listens on nothing, pinned in `sandbox-cluster.toml` — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | bex-api and the edge stop refusing 44772, except for a Pod that still runs execd — **DONE** | 1h | t002 |
 | [t004](t004.md) | Cilium: the execd ingress and the server's 44772 egress go, the edge reaches every TCP port of a new Pod; validators, the dev-env policy and the isolation matrix follow | 1h | t003 |
 | [t005](t005.md) | Walk it with the unmodified Render CLI on dev-N and on production; ADR104, ADR042, ADR018 and the checklist follow | 45m | t004 |
