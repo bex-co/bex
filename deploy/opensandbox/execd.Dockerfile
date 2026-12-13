@@ -1,5 +1,6 @@
-# OpenSandbox's execd image with bex's exec helper (w22/m790, ADR104 D7) and
-# no running execd (w22/m957).
+# OpenSandbox's execd image with bex's exec helper (w22/m790, ADR104 D7), no
+# running execd (w22/m957) and a bootstrap.sh that reads no environment
+# variable (w22/m1088).
 #
 # Every sandbox pod's execd-installer init container copies execd and
 # bootstrap.sh out of `execd_image` into /opt/opensandbox, and with bex's
@@ -19,6 +20,19 @@
 # bootstrap.sh run unchanged: the script is backgrounded and nothing waits on
 # it. A script rather than a binary serves both platforms, and bootstrap.sh
 # already needs /bin/sh in the user's image.
+#
+# bootstrap.sh is bex's own (below). The server starts every sandbox's main
+# container as `/opt/opensandbox/bootstrap.sh <entrypoint>` with the create's
+# env, and OpenSandbox's script read five of the caller's names before the
+# entrypoint ran: BOOTSTRAP_CMD ran in its place (BOOTSTRAP_SHELL chose the
+# shell), EXECD named what it started, EXECD_ENVS a file it created, and a
+# truthy OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT made it wait 30 s for a CA
+# file. Render reserves no env name, so bex's script reads none and keeps the
+# one duty bex needs: the entrypoint runs as its child and a TERM reaches it
+# (a `sleep` as PID 1 would ignore TERM, and every delete or suspend would
+# wait out the grace period), after which it exits 0; otherwise it exits with
+# the entrypoint's status. It starts no execd and takes no `-c` form: bex
+# always passes an entrypoint (internal/sandbox resolveCreate).
 #
 # Build (CI: sandbox-execd-image.yml, on main, for linux/amd64 and arm64; the
 # context is lego/):
@@ -43,3 +57,20 @@ FROM opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219
 # execd's working directory, where the installer copies from.
 COPY --from=builder --chmod=0755 /workspace/bex-exec /bex-exec
 COPY --from=builder --chmod=0755 /workspace/execd /execd
+COPY --chmod=0755 <<'EOF' /bootstrap.sh
+#!/bin/sh
+# bex's sandbox start (w22/m1088, deploy/opensandbox/execd.Dockerfile). No
+# environment variable changes what it does, and it sets none, so the
+# entrypoint and every command see exactly the env the sandbox was created
+# with (PATH finds the entrypoint, as for any command). The entrypoint's pid is
+# kept in $1, which no caller's variable can hold, and the trap is in place
+# before it starts.
+if [ "$#" -eq 0 ]; then
+	echo "bootstrap.sh: no entrypoint to run" >&2
+	exit 64
+fi
+trap 'kill -TERM "$1" 2>/dev/null; wait "$1" 2>/dev/null; exit 0' TERM
+"$@" &
+set -- "$!"
+wait "$1"
+EOF
