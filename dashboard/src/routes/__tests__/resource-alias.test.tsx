@@ -45,6 +45,7 @@ const SNP = idOf("snp");
 const EXS = idOf("exs");
 const BLP = idOf("blp");
 const WHK = idOf("whk");
+const BDS = idOf("bds");
 
 type ScriptHandlers = Parameters<typeof scriptedClient>[0];
 
@@ -95,7 +96,9 @@ async function visitResource(
   return { router, script };
 }
 
-function fullHref(router: { state: { location: { pathname: string; searchStr: string; hash: string } } }) {
+function fullHref(router: {
+  state: { location: { pathname: string; searchStr: string; hash: string } };
+}) {
   const { pathname, searchStr, hash } = router.state.location;
   return `${pathname}${searchStr}${hash ? `#${hash}` : ""}`;
 }
@@ -238,6 +241,16 @@ describe("/resource/<id> redirector (w3/159)", () => {
           }),
         } satisfies ScriptHandlers,
       ],
+      [
+        "build source",
+        `/resource/${BDS}/settings?a=1#x`,
+        `/build-sources/${BDS}/settings?a=1#x`,
+        {
+          BuildSource: () => ({
+            buildSource: { __typename: "BuildSource", id: BDS },
+          }),
+        } satisfies ScriptHandlers,
+      ],
     ])("redirects a found %s", async (_label, from, expected, handlers) => {
       const { router } = await visitResource(from, handlers);
       expect(fullHref(router)).toBe(expected);
@@ -346,6 +359,7 @@ describe("/resource/<id> redirector (w3/159)", () => {
       ["exs", EXS, "Blueprint", "Blueprint not found"],
       ["blp", BLP, "Blueprint", "Blueprint not found"],
       ["whk", WHK, "WebhookEndpoint", "Webhook not found"],
+      ["bds", BDS, "BuildSource", "Build source not found"],
     ])(
       "draws %s dead id (%s) as %s",
       async (_prefix, id, opName, expectedHeading) => {
@@ -396,6 +410,18 @@ describe("/resource/<id> redirector (w3/159)", () => {
       expect(
         stateRegion().getByRole("link", { name: "Return home" }),
       ).toHaveAttribute("href", "/");
+      expect(router.state.location.pathname).toBe(path);
+    });
+
+    it("draws Access denied for a refused build source", async () => {
+      const path = `/resource/${BDS}`;
+      const { router } = await visitResource(path, {
+        BuildSource: () => refusal("FORBIDDEN"),
+      });
+      expect(
+        await screen.findByRole("heading", { name: "Access denied" }),
+      ).toBeInTheDocument();
+      expect(stateRegion().getByText(BDS)).toBeInTheDocument();
       expect(router.state.location.pathname).toBe(path);
     });
 

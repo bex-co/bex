@@ -642,6 +642,11 @@ const ruCommon: Record<string, TranslationEntry> = {
     description:
       "Title of /resource/<sbx-id> whose sandbox id leads nowhere (Render's ResourceRedirector, w3/159)",
   },
+  "common.buildSourceNotFoundTitle": {
+    message: "Источник сборки не найден",
+    description:
+      "Title of /resource/<bds-id> whose build source id leads nowhere (Render's ResourceRedirector, w6/282)",
+  },
   "common.sandboxSnapshotNotFoundTitle": {
     message: "Снимок песочницы не найден",
     description:
