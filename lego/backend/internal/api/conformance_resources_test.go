@@ -120,6 +120,10 @@ func (s *conformDiskStore) SetAppSource(context.Context, string, string, string,
 	return true, nil
 }
 
+// SetAppDisplayName accepts a build source rename; the harness reads the name
+// back from the App (w2/124).
+func (s *conformDiskStore) SetAppDisplayName(context.Context, string, string) error { return nil }
+
 func newConformDiskStore() *conformDiskStore {
 	return &conformDiskStore{disks: map[string]store.Disk{}}
 }

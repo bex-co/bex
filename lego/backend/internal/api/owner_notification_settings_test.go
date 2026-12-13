@@ -37,14 +37,15 @@ type ownerPolicyStore struct {
 	notifications.NotificationsStore
 	mu   sync.Mutex
 	rows map[string]store.NotificationOwnerPolicy
-	// members are the caller's own preferences, keyed "<tenant>/<subject>" (w2/124).
+	// members are the caller's own preferences, keyed by workspace: the harness has
+	// one person, reached as a REST key and as an MCP session alike (w2/124).
 	members map[string]store.NotificationSettings
 }
 
 func (s *ownerPolicyStore) GetNotificationSettings(_ context.Context, tenantID, subject string) (store.NotificationSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row, ok := s.members[tenantID+"/"+subject]
+	row, ok := s.members[tenantID]
 	if !ok {
 		return store.NotificationSettings{}, store.ErrNotFound
 	}
@@ -58,7 +59,7 @@ func (s *ownerPolicyStore) UpsertNotificationSettings(_ context.Context, tenantI
 		s.members = map[string]store.NotificationSettings{}
 	}
 	row := store.NotificationSettings{TenantID: tenantID, Subject: subject, DeployStarted: deployStarted, DeploySucceeded: deploySucceeded, DeployFailed: deployFailed}
-	s.members[tenantID+"/"+subject] = row
+	s.members[tenantID] = row
 	return row, nil
 }
 
