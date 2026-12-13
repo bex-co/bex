@@ -72,8 +72,8 @@ var listTwins = map[string]listTwin{
 	"list-key-value":            {graphql: "keyValues", mcp: []string{"list_key_value"}, rest: "key-value"},
 	"list-redis":                {graphql: "keyValues", mcp: []string{"list_key_value"}, rest: "redis"},
 	"list-env-groups":           {graphql: "envGroups", mcp: []string{"list_env_groups"}, rest: "env-groups"},
-	"list-projects":             {graphql: "projects", mcp: []string{"list_projects"}, rest: "projects"},
-	"list-environments":         {graphql: "environments", mcp: []string{"list_environments"}, rest: "environments"},
+	"list-projects":             {graphql: "projects", mcp: []string{"list_projects"}, rest: "projects", restFixed: map[string]string{"ownerId": "tea-a"}},
+	"list-environments":         {graphql: "environments", mcp: []string{"list_environments"}, rest: "environments", restFixed: map[string]string{"projectId": "prj-1"}},
 	"list-deploys": {graphql: "deploys", mcp: []string{"list_deploys"}, rest: "services/web/deploys",
 		gqlFixed: map[string]any{"serviceId": "web"}, mcpFixed: map[string]any{"serviceId": "web"}},
 	"list-builds-in-build-source": {graphql: "builds", mcp: []string{"list_build_source_builds"}, rest: "build-sources/bds-1/builds",
@@ -101,10 +101,10 @@ var listTwins = map[string]listTwin{
 	"list-sandboxes": {graphql: "sandboxes", mcp: []string{"list_sandboxes"}, rest: "sandboxes"},
 	"list-sandbox-executions": {graphql: "sandboxExecutions", mcp: []string{"list_sandbox_executions"}, rest: "sandboxes/sbx-1/execs",
 		gqlFixed: map[string]any{"id": "sbx-1"}, mcpFixed: map[string]any{"id": "sbx-1"}},
-	"list-sandbox-groups": {graphql: "sandboxGroups", mcp: []string{"list_sandbox_groups"}, rest: "sandbox-groups"},
+	"list-sandbox-groups": {graphql: "sandboxGroups", mcp: []string{"list_sandbox_groups"}, rest: "sandbox-groups", restFixed: map[string]string{"ownerId": "tea-a"}},
 	"list-sandbox-builds": {graphql: "sandboxImages", mcp: []string{"list_sandbox_images"}, rest: "sandbox-groups/sbg-1/builds",
 		gqlFixed: map[string]any{"sandboxGroupId": "sbg-1"}, mcpFixed: map[string]any{"sandboxGroupId": "sbg-1"}},
-	"list-sandbox-snapshots": {graphql: "sandboxSnapshots", mcp: []string{"list_sandbox_snapshots"}, rest: "sandbox-groups/sbg-1/snapshots",
+	"list-sandbox-snapshots": {graphql: "sandboxSnapshots", mcp: []string{"list_sandbox_snapshots"}, rest: "sandbox-groups/sbg-1/snapshots", restFixed: map[string]string{"ownerId": "tea-a"},
 		gqlFixed: map[string]any{"sandboxGroupId": "sbg-1"}, mcpFixed: map[string]any{"sandboxGroupId": "sbg-1"}},
 }
 

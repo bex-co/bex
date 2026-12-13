@@ -922,7 +922,7 @@ func (s *Service) listImagesFetched(ctx context.Context, group store.SandboxGrou
 	for _, st := range statuses {
 		if !slices.Contains(buildStatuses, st) {
 			return nil, "", core.NewBadRequestError(CodeInvalidBuildStatus,
-				fmt.Sprintf("%q is not a build status; use %s", st, strings.Join(buildStatuses, ", ")),
+				"status must be one of "+strings.Join(buildStatuses, "|"),
 				map[string]any{"field": "status", "supported": buildStatuses})
 		}
 	}

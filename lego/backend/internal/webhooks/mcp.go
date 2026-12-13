@@ -47,12 +47,12 @@ type createEndpointArgs struct {
 }
 
 type listDeliveriesArgs struct {
-	ID         string `json:"id" jsonschema:"the webhook endpoint id (whk-…), as returned by list_webhook_endpoints"`
-	Cursor     string `json:"cursor,omitempty" jsonschema:"opaque cursor from the final item of the previous page"`
-	Limit      *int   `json:"limit,omitempty" jsonschema:"maximum delivery records to return (default 20, maximum 100)"`
-	SentAfter  string `json:"sentAfter,omitempty" jsonschema:"strict RFC3339 lower bound on attempt send time"`
-	SentBefore string `json:"sentBefore,omitempty" jsonschema:"strict RFC3339 upper bound on attempt send time"`
-	Status     string `json:"status,omitempty" jsonschema:"attempt outcome: delivered or failed; omit for all completed attempts"`
+	ID         string  `json:"id" jsonschema:"the webhook endpoint id (whk-…), as returned by list_webhook_endpoints"`
+	Cursor     string  `json:"cursor,omitempty" jsonschema:"opaque cursor from the final item of the previous page"`
+	Limit      *int    `json:"limit,omitempty" jsonschema:"maximum delivery records to return (default 20, maximum 100)"`
+	SentAfter  *string `json:"sentAfter,omitempty" jsonschema:"strict RFC3339 lower bound on attempt send time"`
+	SentBefore *string `json:"sentBefore,omitempty" jsonschema:"strict RFC3339 upper bound on attempt send time"`
+	Status     string  `json:"status,omitempty" jsonschema:"attempt outcome: delivered or failed; omit for all completed attempts"`
 }
 
 type listDeliveriesResult struct {
@@ -128,11 +128,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}
-		sentAfter, err := core.ParseTime("sentAfter", in.SentAfter)
+		sentAfter, err := core.ParseTimeArg("sentAfter", in.SentAfter)
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}
-		sentBefore, err := core.ParseTime("sentBefore", in.SentBefore)
+		sentBefore, err := core.ParseTimeArg("sentBefore", in.SentBefore)
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}

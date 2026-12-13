@@ -36,9 +36,11 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // answer is what one surface said to one filter: a refusal with its sentence,
@@ -84,6 +86,11 @@ type censusEnv struct {
 	mcpArgs   map[string]map[string]bool
 	mcpArrays map[string][]string
 	pin       *renderMCPContract
+	// fixture maps the placeholder ids listTwins names ("blp-1") to the ids of
+	// the rows the census seeded.
+	fixture map[string]string
+	// foreign is the id of a row a second workspace owns, by list.
+	foreign map[string]string
 }
 
 func newCensusEnv(t *testing.T) *censusEnv {
@@ -99,13 +106,58 @@ func newCensusEnv(t *testing.T) *censusEnv {
 		Workspace: coretest.Workspaces{"tea-a"},
 		Clock:     func() time.Time { return at },
 	}
-	sandboxUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// A list that is not refused first reads the runtime; it has none here.
-		w.WriteHeader(http.StatusInternalServerError)
+	fixture := map[string]string{
+		"blp-1": ids.New(ids.Blueprint), "whk-1": ids.New(ids.Webhook), "bds-1": "bds-aaaaaaaaaaaaaaaaaaaa",
+	}
+	bps, bpID := newConformBlueprintStore("tea-a")
+	bps.bps[fixture["blp-1"]], bps.syncs[fixture["blp-1"]] = bps.bps[bpID], bps.syncs[bpID]
+	whs := newConformWebhookStore()
+	whs.endpoints[fixture["whk-1"]] = store.WebhookEndpoint{ID: fixture["whk-1"], TenantID: "tea-a", Name: "hook",
+		URL: "https://example.com/hook", Enabled: true, CreatedAt: at, UpdatedAt: at}
+	pes := newConformProjectEnvStore()
+	prj := ids.New(ids.Project)
+	pes.projects[prj] = store.Project{ID: prj, TenantID: "tea-a", Name: "alpha", CreatedAt: at, UpdatedAt: at}
+	evm := ids.New(ids.Environment)
+	pes.envs[evm] = store.Environment{ID: evm, ProjectID: prj, TenantID: "tea-a", Name: "prod", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected"}
+	fixture["prj-1"] = prj
+	foreignPrj := ids.New(ids.Project)
+	pes.projects[foreignPrj] = store.Project{ID: foreignPrj, TenantID: "tea-b", Name: "other", CreatedAt: at, UpdatedAt: at}
+	// The sandbox lists read the group, image, snapshot and execution stores
+	// the conformance suite's fake provides; the sandbox listed by id has ended,
+	// so its record answers where the runtime has none.
+	sbs := newConformSandboxStore("tea-a")
+	var group string
+	for id := range sbs.groups {
+		group = id
+	}
+	foreignGroup := ids.New(ids.SandboxGroup)
+	sbs.groups[foreignGroup] = store.SandboxGroup{ID: foreignGroup, WorkspaceID: "tea-b", Name: "other", ConcurrencyLimit: 2, CreatedAt: at, UpdatedAt: at}
+	box := ids.New(ids.Sandbox)
+	fixture["sbg-1"], fixture["sbx-1"] = group, box
+	build := store.SandboxBuild{ID: ids.New(ids.SandboxBuild), WorkspaceID: "tea-a", SandboxGroupID: group, Name: "img",
+		Status: store.SandboxBuildSucceeded, CreatedAt: at, UpdatedAt: at}
+	sbs.builds[build.ID] = build
+	snap := store.SandboxSnapshot{ID: ids.New(ids.SandboxSnapshot), WorkspaceID: "tea-a", SandboxGroupID: group, SourceSandboxID: box,
+		Kind: store.SandboxSnapshotFilesystem, Status: store.SandboxSnapshotAvailable, Plan: string(sandbox.DefaultPlan), RequestedAt: at}
+	sbs.snapshots[snap.ID] = snap
+	exe := store.SandboxExecution{ID: ids.New(ids.SandboxExecution), WorkspaceID: "tea-a", SandboxID: box,
+		Type: "runs", Operation: "sync", Command: "true", Subject: "user-1", StartedAt: at}
+	sbs.execs[exe.ID] = exe
+	view, _ := json.Marshal(sandbox.Sandbox{ID: box})
+	sbs.records[box] = store.SandboxRecord{WorkspaceID: "tea-a", SandboxID: box, Owner: "user-1", View: view, TerminatedAt: &at}
+	sandboxUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A sandbox looked up by id is not there; the list is empty.
+		if strings.HasPrefix(r.URL.Path, "/sandboxes/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"items":[],"pagination":{"page":1,"pageSize":200,"totalItems":0,"totalPages":1,"hasNextPage":false}}`))
 	}))
 	t.Cleanup(sandboxUpstream.Close)
 	h, srv := serverWith(t, base, Deps{EventStore: eventFixture(at), JobStore: &listQueryJobStore{},
-		SandboxClient:          sandbox.NewClient(sandboxUpstream.URL),
+		Secrets: newMemSecretStore(), BlueprintsStore: bps, WebhookStore: whs, ProjectsStore: pes, EnvironmentsStore: pes, EnvGroupsStore: newConformEnvGroupStore(),
+		SandboxClient: sandbox.NewClient(sandboxUpstream.URL), SandboxGroups: sbs, SandboxImages: &sandbox.Images{Store: sbs},
+		SandboxSnapshots: &sandbox.Snapshots{Store: sbs}, SandboxExecutions: sbs, SandboxRecords: sbs, DeployStore: newConformMutableDeployStore(),
 		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
 		SandboxDefaultTemplate: "base",
 		SandboxDefaultPlan:     sandbox.PlanStarter, PodLogs: staticLogs(map[string][]string{}),
@@ -118,8 +170,9 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &censusEnv{t: t, h: h, cs: mcpSessionAs(t, srv, "user-1"), schema: &schema, pin: pin,
-		ctx: core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: core.MethodSession})}
+	env := &censusEnv{t: t, h: h, cs: mcpSessionAs(t, srv, "user-1"), schema: &schema, pin: pin, fixture: fixture,
+		foreign: map[string]string{"prj": foreignPrj, "sbg": foreignGroup},
+		ctx:     core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: core.MethodSession})}
 	env.mcpArgs = map[string]map[string]bool{}
 	env.mcpArrays = map[string][]string{}
 	for _, bt := range enumerateBexTools(t) {
@@ -133,6 +186,40 @@ func newCensusEnv(t *testing.T) *censusEnv {
 		env.mcpArgs[bt.Name] = args
 	}
 	return env
+}
+
+// twin is listTwins[op] with the placeholder ids replaced by the seeded rows.
+func (e *censusEnv) twin(op string) listTwin {
+	tw := listTwins[op]
+	sub := func(v string) string {
+		for k, id := range e.fixture {
+			v = strings.ReplaceAll(v, k, id)
+		}
+		return v
+	}
+	swap := func(in map[string]any) map[string]any {
+		if in == nil {
+			return nil
+		}
+		out := map[string]any{}
+		for k, v := range in {
+			if str, ok := v.(string); ok {
+				v = sub(str)
+			}
+			out[k] = v
+		}
+		return out
+	}
+	tw.rest = sub(tw.rest)
+	tw.gqlFixed, tw.mcpFixed = swap(tw.gqlFixed), swap(tw.mcpFixed)
+	if tw.restFixed != nil {
+		fixed := map[string]string{}
+		for k, v := range tw.restFixed {
+			fixed[k] = sub(v)
+		}
+		tw.restFixed = fixed
+	}
+	return tw
 }
 
 func (e *censusEnv) rest(path string, q url.Values) answer {
@@ -366,9 +453,11 @@ func (e *censusEnv) disagreement(answers map[string]answer) string {
 	return strings.Join(diffs, "; ")
 }
 
-// stripToolCode drops the leading CODE: an MCP tool puts before a Core error.
+// stripToolCode drops the leading code an MCP tool puts before a Core error:
+// NOT_FOUND, or a sandbox error's snake_case invalid_cursor.
 func stripToolCode(message string) string {
-	if code, rest, ok := strings.Cut(message, ": "); ok && code == strings.ToUpper(code) && !strings.Contains(code, " ") {
+	if code, rest, ok := strings.Cut(message, ": "); ok && !strings.Contains(code, " ") &&
+		(code == strings.ToUpper(code) || (code == strings.ToLower(code) && strings.Contains(code, "_"))) {
 		return rest
 	}
 	return message
@@ -398,24 +487,7 @@ var censusDrift = map[string]string{}
 // censusUnwired is every twin the in-memory server cannot drive end to end,
 // with what is missing and the note that owns wiring it. A twin the census
 // does reach fails the test until it is removed.
-var censusUnwired = map[string]string{
-	"list-blueprint-syncs":          "w2/111",
-	"get-env-vars-for-service":      "w2/111",
-	"list-secret-files-for-service": "w2/111",
-	"list-projects":                 "w2/111",
-	"list-environments":             "w2/111",
-	"list-builds-in-build-source":   "w2/111",
-	"list-webhook-events":           "w2/111",
-	// list-sandbox-builds joins its sandbox siblings here: its GraphQL and
-	// MCP adapters now resolve the group before judging filters (the
-	// authorize-first order), and the census fixture has no sbg-1 group or
-	// images store, so those surfaces answer not-found before filter
-	// handling. Wiring that fixture is w2/111's work, as for the siblings.
-	"list-sandbox-builds":     "w2/111",
-	"list-sandbox-groups":     "w2/111",
-	"list-sandbox-snapshots":  "w2/111",
-	"list-sandbox-executions": "w2/111",
-}
+var censusUnwired = map[string]string{}
 
 // TestListFiltersMeanTheSameOnEverySurface is w2/m1012: each served Render
 // list is sent the same invalid filters on REST, its GraphQL field and its MCP
@@ -428,7 +500,7 @@ func TestListFiltersMeanTheSameOnEverySurface(t *testing.T) {
 	seenDrift := map[string]bool{}
 	reachedBy, askedOf := map[string]map[string]bool{}, map[string]map[string]bool{}
 	for _, op := range slices.Sorted(maps.Keys(listTwins)) {
-		tw := listTwins[op]
+		tw := env.twin(op)
 		cases := filterCases(op, restFilterParams(t, op))
 		if len(cases) == 0 {
 			t.Errorf("%s: the pinned operation declares no filter the census can send", op)
@@ -498,7 +570,7 @@ type validCase struct {
 
 // validCases are the filters the in-memory fixtures can answer: the lists
 // that hold rows there. The other lists stay with their per-package tests
-// until w2/111 wires their stores.
+// until a case here covers them.
 var validCases = map[string][]validCase{
 	"list-services": {
 		{"first page of two", map[string][]string{"limit": {"2"}}, 2},
@@ -511,6 +583,19 @@ var validCases = map[string][]validCase{
 		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 3},
 		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
 		{"a two sided window", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}, "createdBefore": {"2999-01-01T00:00:00Z"}}, 3},
+	},
+	"list-projects": {
+		{"one name", map[string][]string{"name": {"alpha"}}, 1},
+		{"a name no project has", map[string][]string{"name": {"missing"}}, 0},
+		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 1},
+		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
+	},
+	"list-environments": {
+		{"one name", map[string][]string{"name": {"prod"}}, 1},
+		{"a name no environment has", map[string][]string{"name": {"missing"}}, 0},
+	},
+	"list-sandbox-groups": {
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
 	},
 	"list-events": {
 		{"a page of two", map[string][]string{"limit": {"2"}}, 2},
@@ -568,6 +653,9 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 	switch {
 	case surface == "REST", surface == "REST repeated":
 		q := url.Values{}
+		for k, v := range tw.restFixed {
+			q.Set(k, v)
+		}
 		for k, vs := range vc.params {
 			if surface == "REST" {
 				q.Set(k, strings.Join(vs, ","))
@@ -594,6 +682,9 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 			args[k] = v
 		}
 		for _, a := range field.Args {
+			if v, ok := tw.restFixed[a.PrivateName]; ok {
+				args[a.PrivateName] = v
+			}
 			vs, ok := vc.params[a.PrivateName]
 			if !ok {
 				continue
@@ -615,6 +706,11 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 		for k, v := range tw.mcpFixed {
 			args[k] = v
 		}
+		for k, v := range tw.restFixed {
+			if e.mcpArgs[tool][k] {
+				args[k] = v
+			}
+		}
 		for k, vs := range vc.params {
 			if e.mcpArgs[tool][k] {
 				args[k] = shaped(k, vs, slices.Contains(e.mcpArrays[tool], k))
@@ -634,6 +730,9 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 		} else {
 			text := rendertest.MCPText(e.t, res)
 			text, _, _ = strings.Cut(text, rendertest.MCPCursorMarker)
+			if strings.HasPrefix(text, "No more ") {
+				return []string{}, ""
+			}
 			if err := json.Unmarshal([]byte(text), &doc); err != nil {
 				e.t.Fatalf("%s answered %q, not JSON", tool, text)
 			}
@@ -667,13 +766,19 @@ func gqlArgs(args map[string]any) string {
 func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 	env := newCensusEnv(t)
 	for _, op := range slices.Sorted(maps.Keys(validCases)) {
-		tw := listTwins[op]
+		tw := env.twin(op)
 		for _, vc := range validCases[op] {
 			t.Run(op+" | "+vc.name, func(t *testing.T) {
 				env.t = t
 				surfaces := []string{"REST", "REST repeated"}
-				if env.schema.QueryType().Fields()[tw.graphql] != nil {
-					surfaces = append(surfaces, "GraphQL "+tw.graphql)
+				if field := env.schema.QueryType().Fields()[tw.graphql]; field != nil {
+					declared := true
+					for k := range vc.params {
+						declared = declared && slices.ContainsFunc(field.Args, func(a *graphql.Argument) bool { return a.PrivateName == k })
+					}
+					if declared {
+						surfaces = append(surfaces, "GraphQL "+tw.graphql)
+					}
 				}
 				for _, tool := range tw.mcp {
 					declared := true
@@ -702,5 +807,51 @@ func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface is w2/m1012's
+// cross-workspace cursor: the id of a row another workspace owns is sent to
+// each list that holds rows, on REST, GraphQL and MCP, and the surfaces answer
+// in one class and one sentence. A surface that took the id as a place in this
+// workspace's list would say that other workspace's row exists.
+func TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface(t *testing.T) {
+	env := newCensusEnv(t)
+	foreign := map[string]string{
+		"list-services":       "srv-ffffffffffffffffffff",
+		"list-build-sources":  "bds-ffffffffffffffffffff",
+		"list-projects":       env.foreign["prj"],
+		"list-sandbox-groups": env.foreign["sbg"],
+	}
+	for _, op := range slices.Sorted(maps.Keys(foreign)) {
+		t.Run(op, func(t *testing.T) {
+			env.t = t
+			answers := env.surfacesOf(env.twin(op), filterCase{"foreign cursor", [][2]string{{"cursor", foreign[op]}}, false})
+			if len(answers) < 2 {
+				t.Fatalf("only %v answered", slices.Sorted(maps.Keys(answers)))
+			}
+			if d := env.disagreement(answers); d != "" {
+				t.Errorf("%s", d)
+			}
+			// A surface that accepts it lists the same rows as REST, and never the
+			// other workspace's row.
+			tw, vc := env.twin(op), validCase{name: "foreign cursor", params: map[string][]string{"cursor": {foreign[op]}}}
+			want, refused := env.rowsOf(tw, vc, "REST")
+			if answers["REST"].refused != (refused != "") {
+				t.Fatalf("REST answered %s but rowsOf refused %q", answers["REST"], refused)
+			}
+			if slices.Contains(want, foreign[op]) {
+				t.Errorf("REST listed the other workspace's row %s", foreign[op])
+			}
+			for name := range answers {
+				if name == "REST" {
+					continue
+				}
+				got, refused := env.rowsOf(tw, vc, name)
+				if refused == "" && !slices.Equal(got, want) {
+					t.Errorf("%s listed %v, REST listed %v", name, got, want)
+				}
+			}
+		})
 	}
 }

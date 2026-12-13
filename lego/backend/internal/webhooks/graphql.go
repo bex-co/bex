@@ -124,11 +124,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				sentAfter, err := core.ParseTime("sentAfter", gqlutil.Str(p.Args, "sentAfter"))
+				sentAfter, err := core.ParseTimeArg("sentAfter", gqlutil.StrPtr(p.Args, "sentAfter"))
 				if err != nil {
 					return nil, err
 				}
-				sentBefore, err := core.ParseTime("sentBefore", gqlutil.Str(p.Args, "sentBefore"))
+				sentBefore, err := core.ParseTimeArg("sentBefore", gqlutil.StrPtr(p.Args, "sentBefore"))
 				if err != nil {
 					return nil, err
 				}

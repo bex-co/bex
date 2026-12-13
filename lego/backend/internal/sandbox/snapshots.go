@@ -669,7 +669,7 @@ func validateSnapshotStatuses(statuses []string) error {
 	for _, st := range statuses {
 		if !slices.Contains(snapshotStatuses, st) {
 			return core.NewBadRequestError(CodeInvalidSnapshotStatus,
-				fmt.Sprintf("%q is not a snapshot status; use %s", st, strings.Join(snapshotStatuses, ", ")),
+				"status must be one of "+strings.Join(snapshotStatuses, "|"),
 				map[string]any{"field": "status", "supported": snapshotStatuses})
 		}
 	}
