@@ -61,7 +61,7 @@ var byIDResolutions = map[string]byIDResolution{
 	"env-groups":              {"envgroups", "ScopeByID", "meta/locator workspace routing read, then fetchGroup", []string{"authorizeGroup"}},
 	"environments":            {"environments", "ScopeByID", "GetEnvironment routing read, then requireEnvironment", []string{"scopeEnvironment"}},
 	"projects":                {"projects", "authorizedProject", "GetProject, authorized on the project's tenant", nil},
-	"logs":                    {"logstreams", "AuthorizeAppAs", "/v1/logs/streams/resource/{resourceId}: a service, Postgres or Key Value found cluster-wide and authorized on its own workspace (AuthorizeAppAs, AuthorizeDatabaseAs, AuthorizeKeyValueAs); the owner route's id is the workspace, authorized by AuthorizeWorkspaceAs", []string{"resolveResource"}},
+	"logs":                    {"logstreams", "AuthorizeAppAs", "/v1/logs/streams/resource/{resourceId}: a service, Postgres (a read replica as its Postgres) or Key Value found cluster-wide and authorized on its own workspace (AuthorizeAppAs, AuthorizeDatabaseAs, AuthorizeKeyValueAs); the owner route's id is the workspace, authorized by AuthorizeWorkspaceAs", []string{"resolveResource"}},
 	"metrics-stream":          {"metricsstream", "AuthorizeWorkspaceAs", "/v1/metrics-stream/{ownerId}: the id is the workspace, authorized by AuthorizeWorkspaceAs", nil},
 	"webhooks":                {"webhooks", "ScopeByID", "WebhookEndpointWorkspace routing read", []string{"scopeEndpoint"}},
 	"registrycredentials":     {"registrycreds", "ScopeByID", "GetRegistryCredentialByID routing read", []string{"scopeCredential"}},

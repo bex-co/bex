@@ -1,14 +1,14 @@
 # w22 · m1041 — Render's Terraform provider manages log streams, the metrics stream and `log_stream_override` on bex: a default stream with no endpoint and a read replica's override answer as on Render
 
-**Worker:** worker22 **Goal:** the pinned `render-oss/render` provider's `render_log_stream`, `render_metrics_stream` and every resource's `log_stream_override` apply, refresh with an empty plan, and destroy against bex, as the provider's own recordings show them doing against Render. **Status:** blocked (6 GiB free on the shared colima Docker VM for `/land`'s real-DB backend suite, from the user; t001–t003, t007 and t008 are implemented and verified and kept in the stash `loopx/w22/m1041`; t004–t006 and t009 follow the landing)
+**Worker:** worker22 **Goal:** the pinned `render-oss/render` provider's `render_log_stream`, `render_metrics_stream` and every resource's `log_stream_override` apply, refresh with an empty plan, and destroy against bex, as the provider's own recordings show them doing against Render. **Status:** todo (t001–t003 done; t007 and t008 done over them, to run again if t006 changes code; unblocked 2026-12-13)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The default log stream takes `preview` alone: an owner `PUT` with an empty or absent `endpoint` answers 200 when none is stored, as on Render | 1h | — |
-| [t002](t002.md) | A Postgres read replica's id is a log stream override target on REST and GraphQL, and the forwarder drops a dropped replica's lines | 1h30m | — |
-| [t003](t003.md) | Replay the provider's recorded log stream and metrics stream bodies through the composed server | 45m | t001, t002 |
+| [t001](done/t001.md) | The default log stream takes `preview` alone: an owner `PUT` with an empty or absent `endpoint` answers 200 when none is stored, as on Render — **DONE** | 1h | — |
+| [t002](done/t002.md) | A Postgres read replica's id is a log stream override target on REST and GraphQL, and the forwarder drops a dropped replica's lines — **DONE** | 1h30m | — |
+| [t003](done/t003.md) | Replay the provider's recorded log stream and metrics stream bodies through the composed server — **DONE** | 45m | t001, t002 |
 | [t004](t004.md) | Re-record on `dev-10`: `logstreams`, `metricstream` and the five tests that stop at `log_stream_override`, plus the packages that pass today | 1h30m | t003 |
 | [t005](t005.md) | The ledgers: the Terraform checklist's rows and omission list, ADR018's Terraform row, ADR129 | 30m | t004 |
 | [t006](t006.md) | Render parity | 30m | t005 |
@@ -27,7 +27,7 @@ Total: **9 tasks, ~6h40m**.
    - `TestNotificationResource` (the `logstreams` package's one test, named so upstream) and `TestMetricStreamResource` pass;
    - `TestKeyValueResource`, `TestRedisResource`, `TestWebServiceResource`, `TestAccPostgresDataSource` and `TestAccPostgresResource` pass `log_stream_override`. Each one passes, or stops at a later step that links its own board item;
    - every test that passed in Runs K–N still passes.
-5. `docs/terraform-compatibility-checklist.md` and [ADR018 § Deployment sources & IaC](../../../../docs/ADR018/deployment-sources-iac.md)'s Terraform row no longer list log streams, the metrics stream or `log_stream_override` among the omissions.
+5. `docs/terraform-compatibility-checklist.md` and [ADR018 § Deployment sources & IaC](../../../docs/ADR018/deployment-sources-iac.md)'s Terraform row no longer list log streams, the metrics stream or `log_stream_override` among the omissions.
 
 ## Source + Goal linkage
 
@@ -36,7 +36,7 @@ Total: **9 tasks, ~6h40m**.
   - **A read replica's override.** For every read replica, the provider reads and writes `/logs/streams/resource/{replicaId}` (`postgres/logstream.go`, `GetReplicaLogStreamOverrides`). Render's recording `postgres_datasource_cassette.yaml` answers 200 to `{"setting":"drop"}` for both the primary and the replica. bex's `resolveResource` sends a `dpg-` id to `AuthorizeDatabaseAs`, which looks up a primary by name only (`service.go:251`, `core/base.go:2072`). So a replica id (`dpg-…-ro-<name>`, `core.ReadReplicaID`) answers 404, and `TestAccPostgresDataSource` sets one (`read_replicas.0.log_stream_override.setting = "drop"`).
   - **Already as on Render:** a resource `GET` with no override answers 404, and `{"setting":"drop"}` with empty `endpoint` and `token` is accepted. The metrics stream's body and answer (`ownerId`, `provider`, `url`; no token) match `metric_streams_resource_cassette.yaml`. t003 pins these so they cannot drift.
   - **Stops in the checklist (Run K–N):** `logstreams` 0/1 and `metricstream` 0/1 (404 before w6). Five tests stop at `log_stream_override`: the keyvalue, redis, webservice and postgres resources and the postgres data source. The checklist's `logstreams` row already says "rerun the provider's acceptance test to move this row", and w6/m1002 t007 says "w22 tracks the provider". `python3 scripts/pm-search.py log_stream_override` finds no open item.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). The user reopened external log and metric drains on 2026-12-10 ([`.pm/DO_NOT_DO.md`](../../../DO_NOT_DO.md), [ADR129](../../../../docs/ADR129-telemetry-streams.md)), and Render's Terraform provider is a client bex is verified against ([ADR018 § Deployment sources & IaC](../../../../docs/ADR018/deployment-sources-iac.md)).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). The user reopened external log and metric drains on 2026-12-10 ([`.pm/DO_NOT_DO.md`](../../DO_NOT_DO.md), [ADR129](../../../docs/ADR129-telemetry-streams.md)), and Render's Terraform provider is a client bex is verified against ([ADR018 § Deployment sources & IaC](../../../docs/ADR018/deployment-sources-iac.md)).
 - **Expected outcome:** seven provider tests move from omission to pass, or to a later stop with its own item. A Render user's Terraform configuration with a `render_log_stream`, a `render_metrics_stream` or a `log_stream_override` (including a replica's) applies on bex unchanged.
 - **Why now:** production has served these routes since `f671026b8f`, so a Render user's configuration now reaches them. It fails on the first `apply` of the provider's documented minimal `render_log_stream` and of any Postgres with a replica override. The checklist still grades the routes as missing.
 - **Render parity task:** included (t006). t001 and t002 change REST and GraphQL answers.
@@ -51,3 +51,11 @@ Worked on 2026-12-12 by the `/loopx w22` worker at `origin/main` `463d88b5d0`; p
 - **Next, once the VM has room:** `git stash apply` the stash, run `bash scripts/ship-gates.sh origin/main`, and `/land` t001–t003. Then t004 on `dev-10` at the landed commit, t005's ledgers, t006's walk, t007 again if t006 changed code, and t009.
 - **For t006,** read from the dashboard's code (`log-streams-panel.tsx`), not yet walked: the Observability page treats a default with no endpoint as no default (`hasDefault` is `endpoint !== ""`), and it names an override by the service list only, so a Postgres's, Key Value's or read replica's override shows its raw id. Render's dashboard for either case is not documented.
 - **Not done here:** t004's live run. The shared VM is nearly full, and the five datastore tests create Postgres and Key Value volumes there.
+
+## Unblock 2026-12-13
+
+- **Affected:** w22/m1041, every task. The only gate was disk space for `/land`'s real-DB backend suite.
+- **Source:** verified evidence. `colima ssh -- df -m /var/lib/docker` on 2026-12-13 reports 45039 MiB free on the shared colima VM, above the 6144 MiB `scripts/backend-test-deps.sh` requires (2.3 GiB on 2026-12-12).
+- **Chosen behavior:** unchanged from the filing and t001–t002's progress (ADR129 D7a, D8c). No new decision.
+- **Remaining gates:** none.
+- **Next:** `git stash apply` `loopx/w22/m1041` onto current `main`, resolve what landed since, run the suites and `bash scripts/ship-gates.sh origin/main`, and `/land` t001–t003 with t007 and t008. Then t004 on `dev-10` at the landed commit (production's bex-canary once its pin carries the commit, if `dev-10` cannot take a deploy live, as w22/m1042 found), t005's ledgers, t006's walk and t009. Acceptance: the definition of done above.

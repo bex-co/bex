@@ -1227,15 +1227,17 @@ func NewServer(base *core.Base, d Deps) *Server {
 	if candidate, ok := d.Store.(store.UsageRetirementRecorder); ok {
 		retirements = candidate
 	}
+	logStreams := &logstreams.Service{Base: base, Store: d.LogStreamStore, Secret: d.Secrets}
 	pg := &postgres.Service{
-		Base:         base,
-		Retirements:  retirements,
-		Protection:   protectionStore,
-		ExportSigner: exportSigner,
-		Owners:       workspaceSvc,
-		Metadata:     resourceMetadata,
-		PodLogs:      d.PodLogs,
-		MCPEgressIPs: d.MCPEgressIPs,
+		Base:               base,
+		Retirements:        retirements,
+		Protection:         protectionStore,
+		ExportSigner:       exportSigner,
+		Owners:             workspaceSvc,
+		Metadata:           resourceMetadata,
+		PodLogs:            d.PodLogs,
+		MCPEgressIPs:       d.MCPEgressIPs,
+		LogStreamOverrides: &logstreams.OverrideRemover{Service: logStreams},
 	}
 	pg.DatabaseLogs = datastoreLogsAdapter(logSvc)
 	// The almost-full warning's usage read: the disk graph's own series
@@ -1684,7 +1686,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Environments:     environmentsSvc,
 		GitHub:           gh,
 		RegistryCreds:    rc,
-		LogStreams:       &logstreams.Service{Base: base, Store: d.LogStreamStore, Secret: d.Secrets},
+		LogStreams:       logStreams,
 		MetricsStream:    &metricsstream.Service{Base: base, Store: d.MetricsStreamStore, Secret: d.Secrets},
 		Webhooks:         &webhooks.Service{Base: base, Store: d.WebhookStore, Metrics: d.WebhookMetrics, UserIDs: userIDLookup(d.EventStore)},
 		Jobs:             jobsSvc,

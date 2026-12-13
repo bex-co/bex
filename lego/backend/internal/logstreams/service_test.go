@@ -107,7 +107,22 @@ func (members) IsMember(_ context.Context, _ core.Identity, ws string) (bool, er
 const (
 	testWS  = "tea-a"
 	testSrv = "srv-aaaaaaaaaaaaaaaaaaaa"
+	// testDB has one read replica, testReplica; otherDB is another
+	// workspace's Postgres with a replica of the same name.
+	testDB      = "dpg-aaaaaaaaaaaaaaaaaaaa"
+	testReplica = testDB + "-ro-read-replica"
+	otherDB     = "dpg-bbbbbbbbbbbbbbbbbbbb"
 )
+
+func database(ws, name string, replicas ...string) *appv1alpha1.Database {
+	d := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{
+		Name: name, Namespace: ws, Labels: map[string]string{core.LabelTenant: ws, core.LabelServiceName: "main-db"},
+	}}
+	for _, r := range replicas {
+		d.Spec.ReadReplicas = append(d.Spec.ReadReplicas, appv1alpha1.DatabaseReadReplica{Name: r})
+	}
+	return d
+}
 
 func k8s(objs ...client.Object) client.Client {
 	scheme := runtime.NewScheme()
@@ -127,7 +142,8 @@ func newTest(plan string) (*Service, *memStore, *memKV) {
 	}}
 	svc := &Service{
 		Base: &core.Base{
-			Namespace: "default", Client: k8s(app), Workspace: members{}, Authz: roles{},
+			Namespace: "default", Client: k8s(app, database(testWS, testDB, "read-replica"), database("tea-b", otherDB, "read-replica")),
+			Workspace: members{}, Authz: roles{},
 			Plans: core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil }),
 		},
 		Store: st, Secret: kv,
@@ -208,7 +224,7 @@ func TestEndpointsThatAreNotPublicAreRefused(t *testing.T) {
 			t.Errorf("endpoint %q = %v, want a bad request", endpoint, err)
 		}
 	}
-	for _, endpoint := range []string{"", "logs.example.com", "logs.example.com:0", "logs.example.com:99999", "http://logs.example.com/x", "https://u:p@logs.example.com/x", "gone.example.com:6514"} {
+	for _, endpoint := range []string{"logs.example.com", "logs.example.com:0", "logs.example.com:99999", "http://logs.example.com/x", "https://u:p@logs.example.com/x", "gone.example.com:6514"} {
 		if _, err := svc.PutOwner(as("admin"), testWS, OwnerInput{Endpoint: str(endpoint), Preview: SettingSend}); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("endpoint %q = %v, want a bad request", endpoint, err)
 		}
@@ -218,13 +234,56 @@ func TestEndpointsThatAreNotPublicAreRefused(t *testing.T) {
 	}
 }
 
-func TestOwnerPutNeedsPreviewAndAnEndpoint(t *testing.T) {
-	svc, _, _ := newTest("hobby")
-	if _, err := svc.PutOwner(as("admin"), testWS, OwnerInput{Endpoint: str("logs.example.com:6514"), Preview: "maybe"}); !errors.Is(err, core.ErrBadRequest) {
+// TestOwnerPutNeedsOnlyPreview: Render's schema requires only `preview`, and
+// Render's Terraform provider sends `render_log_stream { preview = "drop" }`
+// as {"endpoint":"","preview":"drop","token":""}, which Render answers 200
+// (log_streams_resource_cassette.yaml, provider v1.9.2). A default with no
+// endpoint streams nothing (the forwarder's Deliverable).
+func TestOwnerPutNeedsOnlyPreview(t *testing.T) {
+	ctx := as("admin")
+	svc, st, kv := newTest("hobby")
+	if _, err := svc.PutOwner(ctx, testWS, OwnerInput{Endpoint: str("logs.example.com:6514"), Preview: "maybe"}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("a bad preview = %v", err)
 	}
-	if _, err := svc.PutOwner(as("admin"), testWS, OwnerInput{Preview: SettingSend}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("a first write with no endpoint = %v", err)
+	for name, in := range map[string]OwnerInput{
+		"the provider's body": {Endpoint: str(""), Token: str(""), Preview: SettingDrop},
+		"no endpoint at all":  {Preview: SettingDrop},
+	} {
+		st.rows, kv.m = map[string]store.LogStreamSetting{}, map[string]map[string]string{}
+		got, err := svc.PutOwner(ctx, testWS, in)
+		want := OwnerView{OwnerID: testWS, Preview: SettingDrop}
+		if err != nil || got != want {
+			t.Errorf("%s on an unset stream = %+v, %v; want %+v", name, got, err, want)
+		}
+		if read, err := svc.GetOwner(ctx, testWS); err != nil || read != want {
+			t.Errorf("%s then GET = %+v, %v; want %+v", name, read, err, want)
+		}
+		if row := st.rows[testWS+"/"]; row.Endpoint != "" || row.HasToken || len(kv.m) != 0 {
+			t.Errorf("%s stored %+v and tokens %v, want no endpoint and no token", name, row, kv.m)
+		}
+	}
+}
+
+// TestOwnerEmptyEndpointClearsTheStoredOne: an omitted endpoint keeps the
+// stored one, while "" stores none, with its token. Render's provider sends ""
+// for an endpoint the configuration no longer sets, and reads the answer back
+// into its state, so keeping the stored endpoint would fail its apply as an
+// inconsistent result.
+func TestOwnerEmptyEndpointClearsTheStoredOne(t *testing.T) {
+	ctx := as("admin")
+	svc, st, kv := newTest("hobby")
+	if _, err := svc.PutOwner(ctx, testWS, OwnerInput{Endpoint: str("logs.example.com:6514"), Token: str("s3cret"), Preview: SettingSend}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.PutOwner(ctx, testWS, OwnerInput{Preview: SettingDrop}); err != nil || got.Endpoint != "logs.example.com:6514" || !got.HasToken {
+		t.Fatalf("an omitted endpoint = %+v, %v; want the stored endpoint and token kept", got, err)
+	}
+	got, err := svc.PutOwner(ctx, testWS, OwnerInput{Endpoint: str(""), Token: str(""), Preview: SettingDrop})
+	if err != nil || got.Endpoint != "" || got.HasToken {
+		t.Fatalf("an empty endpoint = %+v, %v; want no endpoint and no token", got, err)
+	}
+	if _, ok := kv.m[SecretPath(testWS, OwnerResource)]; ok || st.rows[testWS+"/"].HasToken {
+		t.Fatal("the token outlived the endpoint it was for")
 	}
 }
 

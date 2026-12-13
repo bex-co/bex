@@ -317,6 +317,7 @@ func (f *Forwarder) tick(ctx context.Context, ws string, cursor time.Time) time.
 // route sends one line to its destination, or nowhere: a resource the
 // directory does not know has no setting to apply, a dropped resource sends
 // nothing, and a workspace with no default sends only what an override sends.
+// A read replica with no override of its own follows its Postgres's.
 func (f *Forwarder) route(ws string, e Entry) {
 	f.mu.RLock()
 	p, dir := f.plan[ws], f.dir
@@ -331,7 +332,11 @@ func (f *Forwarder) route(ws string, e Entry) {
 		return
 	}
 	spec := p.def
-	if o, has := p.overrides[res.ID]; has {
+	o, has := p.overrides[res.ID]
+	if !has && res.Parent != "" {
+		o, has = p.overrides[res.Parent]
+	}
+	if has {
 		if o.drop {
 			f.mu.RUnlock()
 			return

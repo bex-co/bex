@@ -147,6 +147,11 @@ func ReadReplicaID(primaryID, name string) string {
 	return appv1alpha1.ReadReplicaID(primaryID, name)
 }
 
+// HasReadReplica reports whether d declares a read replica named name.
+func HasReadReplica(d *appv1alpha1.Database, name string) bool {
+	return slices.ContainsFunc(d.Spec.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == name })
+}
+
 // SplitReadReplicaID is ReadReplicaID's inverse for a Postgres's dpg- id: ok
 // is false for any id that is not "<dpg- id>-ro-<name>". A dpg- id holds no
 // "-ro-" of its own, so the first one ends it (w6/m871).

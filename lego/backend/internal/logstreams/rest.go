@@ -34,9 +34,12 @@ type ownerWire struct {
 	Preview  string `json:"preview"`
 }
 
+// resourceWire carries `endpoint` even when empty: Render answers a `drop`
+// override as {"endpoint":"","resourceId":…,"setting":"drop"} (the Terraform
+// provider's postgres_datasource_cassette.yaml).
 type resourceWire struct {
 	ResourceID string `json:"resourceId"`
-	Endpoint   string `json:"endpoint,omitempty"`
+	Endpoint   string `json:"endpoint"`
 	Setting    string `json:"setting"`
 }
 

@@ -28,12 +28,16 @@ import (
 
 // Resource is a streamable resource of a workspace.
 type Resource struct {
-	// ID is the public id the settings are keyed by (srv-, dpg-, red-).
+	// ID is the public id the settings are keyed by (srv-, dpg-, red-, or a
+	// Postgres read replica's `<dpg- id>-ro-<name>`).
 	ID string
 	// Slug is the name the syslog line carries as its host.
 	Slug string
 	// Type is the type word of the line's app name.
 	Type string
+	// Parent is a read replica's Postgres, whose override the replica's lines
+	// follow when the replica has none of its own; "" for any other resource.
+	Parent string
 }
 
 // Kinds of Loki stream a resource is found by.
@@ -69,13 +73,16 @@ func (d Directory) resource(ws string, labels map[string]string) (Resource, bool
 		r, ok := byName[dirKey(kindApp, labels["app"])]
 		return r, ok
 	case "postgres":
+		// A Postgres's and each read replica's CNPG cluster is a key of its
+		// own; a cluster no key names (a replica being removed) is its
+		// Postgres's, whose name it extends.
 		name := labels["database"]
 		if r, ok := byName[dirKey(kindDatabase, name)]; ok {
 			return r, true
 		}
 		var best Resource
 		for k, r := range byName {
-			if id, ok := strings.CutPrefix(k, kindDatabase+"/"); ok && strings.HasPrefix(name, id+"-") && len(id) > len(best.ID) {
+			if id, ok := strings.CutPrefix(k, kindDatabase+"/"); ok && r.Parent == "" && strings.HasPrefix(name, id+"-") && len(id) > len(best.ID) {
 				best = r
 			}
 		}
@@ -128,7 +135,16 @@ func (k K8sLister) Resources(ctx context.Context) (Directory, error) {
 	}
 	for i := range dbs.Items {
 		d := &dbs.Items[i]
-		add(d.Labels[core.LabelTenant], dirKey(kindDatabase, d.Name), Resource{ID: d.Name, Slug: slugOf(d.Labels, d.Name), Type: "postgres"})
+		ws, slug := d.Labels[core.LabelTenant], slugOf(d.Labels, d.Name)
+		add(ws, dirKey(kindDatabase, d.Name), Resource{ID: d.Name, Slug: slug, Type: "postgres"})
+		// Each read replica is a resource of its own, named as the metrics
+		// stream names it (ADR129 D13), so its override applies to its lines
+		// and not to its Postgres's.
+		for _, r := range d.Spec.ReadReplicas {
+			add(ws, dirKey(kindDatabase, appv1alpha1.ReadReplicaClusterName(d.Name, r.Name)), Resource{
+				ID: core.ReadReplicaID(d.Name, r.Name), Slug: slug + "-" + r.Name, Type: "postgres", Parent: d.Name,
+			})
+		}
 	}
 	var kvs appv1alpha1.KeyValueList
 	if err := k.Client.List(ctx, &kvs); err != nil {

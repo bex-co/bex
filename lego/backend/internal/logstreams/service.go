@@ -18,6 +18,7 @@ package logstreams
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -166,12 +167,12 @@ func (s *Service) putOwnerFetched(ctx context.Context, ws string, in OwnerInput)
 		return OwnerView{}, err
 	}
 	endpoint := cur.Endpoint
-	if in.Endpoint != nil && *in.Endpoint != "" {
-		if endpoint, err = CheckEndpoint(ctx, *in.Endpoint, s.Resolve); err != nil {
-			return OwnerView{}, err
+	if in.Endpoint != nil {
+		if endpoint = *in.Endpoint; endpoint != "" {
+			if endpoint, err = CheckEndpoint(ctx, endpoint, s.Resolve); err != nil {
+				return OwnerView{}, err
+			}
 		}
-	} else if !had || cur.Endpoint == "" {
-		return OwnerView{}, fmt.Errorf("%w: endpoint is required", core.ErrBadRequest)
 	}
 	hasToken, err := s.writeToken(ctx, ws, OwnerResource, in.Token, had && cur.HasToken && endpoint == cur.Endpoint)
 	if err != nil {
@@ -187,10 +188,12 @@ func (s *Service) putOwnerFetched(ctx context.Context, ws string, in OwnerInput)
 	return OwnerView{OwnerID: ws, Endpoint: row.Endpoint, Preview: row.Setting, HasToken: row.HasToken}, nil
 }
 
-// PutOwner sets the workspace's default stream. Admin only. An omitted
-// endpoint keeps the stored one; an omitted token keeps the stored token
-// unless the endpoint changed, which drops it: a token meant for one provider
-// is never sent to another.
+// PutOwner sets the workspace's default stream. Admin only. `preview` alone is
+// required, as in Render's schema: an omitted endpoint keeps the stored one,
+// and an empty one stores none, which streams nothing (Render's Terraform
+// provider sends "" for an unset endpoint, and Render answers 200). An omitted
+// token keeps the stored token unless the endpoint changed, which drops it: a
+// token meant for one provider is never sent to another.
 func (s *Service) PutOwner(ctx context.Context, ownerID string, in OwnerInput) (OwnerView, error) {
 	ctx, ws, err := s.authorizeOwnerWrite(ctx, ownerID)
 	if err != nil {
@@ -247,16 +250,30 @@ func (s *Service) remove(ctx context.Context, ws, resourceID, what string) error
 }
 
 // resolveResource finds the workspace and canonical id of a service, cron job,
-// Postgres or Key Value named by id, authorizing relation on it.
+// Postgres, Postgres read replica or Key Value named by id, authorizing
+// relation on it. A read replica (`<dpg- id>-ro-<name>`, core.ReadReplicaID)
+// is authorized as its Postgres, which owns it, and keeps its own id, as
+// Render's Terraform provider reads and writes each replica's override by
+// the replica's id.
 func (s *Service) resolveResource(ctx context.Context, verb, relation, id string) (ws, canonical string, err error) {
 	id = strings.TrimSpace(id)
 	switch {
 	case strings.HasPrefix(id, "dpg-"):
-		d, err := s.AuthorizeDatabaseAs(ctx, verb, relation, id)
+		primary, replica, isReplica := core.SplitReadReplicaID(id)
+		if !isReplica {
+			primary = id
+		}
+		d, err := s.AuthorizeDatabaseAs(ctx, verb, relation, primary)
 		if err != nil {
 			return "", "", err
 		}
-		return d.Labels[core.LabelTenant], d.Name, nil
+		if !isReplica {
+			return d.Labels[core.LabelTenant], d.Name, nil
+		}
+		if !core.HasReadReplica(d, replica) {
+			return "", "", core.NotFound("read replica")
+		}
+		return d.Labels[core.LabelTenant], core.ReadReplicaID(d.Name, replica), nil
 	case strings.HasPrefix(id, "red-"):
 		kv, err := s.AuthorizeKeyValueAs(ctx, verb, relation, id)
 		if err != nil {
@@ -464,6 +481,28 @@ func (s *Service) Eligibility(ctx context.Context, ownerID string) (Eligibility,
 		CanDrop:     core.PlanAllows(plan, core.FeatureLogStreamDrop),
 		CanRedirect: core.PlanAllows(plan, core.FeatureLogStreamRedirect),
 	}, nil
+}
+
+// OverrideRemover deletes the overrides, tokens included, of resources that
+// are gone: a deleted Postgres's and its read replicas', and a replica its
+// Postgres no longer has (postgres.Service.LogStreamOverrides). A replica's id
+// is its name, so one added again under that name starts with no override,
+// as a new replica does on Render. It is not a Service method: it is an
+// internal operation without caller authorization, as WorkspacePurger is.
+type OverrideRemover struct{ *Service }
+
+// RemoveOverrides implements postgres.LogStreamOverrideRemover. An absent
+// override is no error.
+func (r *OverrideRemover) RemoveOverrides(ctx context.Context, workspaceID string, resourceIDs ...string) error {
+	if r == nil || r.Service == nil || !r.configured() || workspaceID == "" {
+		return nil
+	}
+	for _, id := range resourceIDs {
+		if err := r.remove(ctx, workspaceID, id, "log stream override"); err != nil && !errors.Is(err, core.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // WorkspacePurger removes a workspace's tokens from OpenBao before its row is

@@ -877,7 +877,7 @@ func postgresTargetOf(db *appv1alpha1.Database, resource string) (postgresTarget
 	if !isReplica {
 		return postgresTarget{db: db, id: db.Name, cluster: db.Name}, nil
 	}
-	if !slices.ContainsFunc(db.Spec.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == replica }) {
+	if !core.HasReadReplica(db, replica) {
 		return postgresTarget{}, core.ErrNotFound
 	}
 	return postgresTarget{

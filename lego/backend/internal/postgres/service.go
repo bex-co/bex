@@ -26,6 +26,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -131,6 +132,39 @@ type Service struct {
 	// names when a database's allowlist misses one (w37/m944). nil means
 	// unknown, as Render's MCP_EGRESS_IPS unset.
 	MCPEgressIPs []netip.Addr
+	// LogStreamOverrides removes the log stream overrides of a deleted
+	// Postgres and its read replicas, and of a replica an update removed
+	// (w22/m1041). nil removes none.
+	LogStreamOverrides LogStreamOverrideRemover
+}
+
+// LogStreamOverrideRemover is logstreams.OverrideRemover.
+type LogStreamOverrideRemover interface {
+	RemoveOverrides(ctx context.Context, workspaceID string, resourceIDs ...string) error
+}
+
+// removeLogStreamOverrides drops the log stream overrides of d's resources
+// named by ids (d's own id or its replicas'), which are gone. A failure is
+// logged, not returned: the delete or update it follows has happened.
+func (s *Service) removeLogStreamOverrides(ctx context.Context, d *appv1alpha1.Database, ids ...string) {
+	if s.LogStreamOverrides == nil || len(ids) == 0 {
+		return
+	}
+	if err := s.LogStreamOverrides.RemoveOverrides(ctx, d.Labels[core.LabelTenant], ids...); err != nil {
+		log.Printf("postgres %s: remove log stream overrides: %v", d.Name, err)
+	}
+}
+
+// removedReplicaIDs is the ids of the read replicas in before that d no
+// longer has.
+func removedReplicaIDs(d *appv1alpha1.Database, before []appv1alpha1.DatabaseReadReplica) []string {
+	var out []string
+	for _, r := range before {
+		if !core.HasReadReplica(d, r.Name) {
+			out = append(out, core.ReadReplicaID(d.Name, r.Name))
+		}
+	}
+	return out
 }
 
 // PostgresView is the Render-shaped "postgres" object.
@@ -1272,7 +1306,15 @@ func (s *Service) deleteDatabase(ctx context.Context, d *appv1alpha1.Database, o
 			return core.HideCause(fmt.Errorf("%w: could not retain %s's usage before deleting it; retry", core.ErrUnavailable, d.Name), err)
 		}
 	}
-	return s.Client.Delete(ctx, d, opts...)
+	if err := s.Client.Delete(ctx, d, opts...); err != nil {
+		return err
+	}
+	gone := []string{d.Name}
+	for _, r := range d.Spec.ReadReplicas {
+		gone = append(gone, core.ReadReplicaID(d.Name, r.Name))
+	}
+	s.removeLogStreamOverrides(ctx, d, gone...)
+	return nil
 }
 
 // InternalConnection is a database's default credential on its private
@@ -2125,6 +2167,7 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 		}
 		if !dryRun {
 			s.recordUpdateEffects(ctx, d, before)
+			s.removeLogStreamOverrides(ctx, d, removedReplicaIDs(d, before.ReadReplicas)...)
 		}
 	}
 	// A dry run returns the view of the unchanged CR, so echo the requested
