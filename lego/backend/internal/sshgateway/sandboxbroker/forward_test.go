@@ -35,6 +35,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -480,6 +481,53 @@ func TestBrokerMITMHTTP2ToHTTP1Upstream(t *testing.T) {
 	}
 	if resp.Trailer.Get("X-Upstream-Trailer") != "done" {
 		t.Fatalf("h1 upstream trailer lost: %v", resp.Trailer)
+	}
+}
+
+// w22/091: a request with no body reaches the upstream with none, over every
+// client and upstream protocol. An h2 GET whose HEADERS frame ends the stream
+// arrived as an empty chunked body (an empty DATA frame over h2), and an empty
+// POST lost its Content-Length: 0.
+func TestBrokerMITMBodylessRequestStaysBodyless(t *testing.T) {
+	type seen struct {
+		Proto               string
+		ContentLength       int64
+		TransferEncoding    []string
+		ContentLengthHeader []string
+		Body                string
+		Token               string
+	}
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.NewEncoder(w).Encode(seen{r.Proto, r.ContentLength, r.TransferEncoding, r.Header.Values("Content-Length"), string(body), r.Header.Get("X-Qa-Token")})
+	})
+	for _, upstreamH2 := range []bool{true, false} {
+		h := newForwardHarness(t, upstream, upstreamH2, []sandbox.BrokerCredential{headerCred("qa-h")}, nil)
+		for _, client := range []*http.Client{h.h1Client(), h.h2Client(t)} {
+			for _, tc := range []struct {
+				method       string
+				wantCLHeader []string
+			}{
+				{http.MethodGet, nil},
+				{http.MethodDelete, nil},
+				// net/http writes Content-Length: 0 for an empty POST, PUT or PATCH.
+				{http.MethodPost, []string{"0"}},
+			} {
+				req, _ := http.NewRequest(tc.method, "https://api.example.com/anything/x", http.NoBody)
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatalf("%s: %v", tc.method, err)
+				}
+				var echo seen
+				_ = json.NewDecoder(resp.Body).Decode(&echo)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusOK || echo.Token != "Bearer fixture-qa-h" || echo.ContentLength != 0 ||
+					len(echo.TransferEncoding) != 0 || echo.Body != "" || !slices.Equal(echo.ContentLengthHeader, tc.wantCLHeader) {
+					t.Errorf("bodyless %s from a %s client to a %s upstream: %d, upstream saw %+v; want ContentLength 0, Content-Length header %q, no Transfer-Encoding",
+						tc.method, resp.Proto, echo.Proto, resp.StatusCode, echo, tc.wantCLHeader)
+				}
+			}
+		}
 	}
 }
 

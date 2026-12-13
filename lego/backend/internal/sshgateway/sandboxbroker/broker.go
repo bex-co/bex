@@ -525,6 +525,12 @@ func (m *mitmConn) upstreamRequest(ctx context.Context, inReq *http.Request) (*h
 	outReq.RequestURI = ""
 	outReq.Host = m.connectHost
 	outReq.Body = inReq.Body
+	if inReq.ContentLength == 0 {
+		// An h2 request whose HEADERS frame ends the stream has a non-nil empty
+		// Body, which net/http's client sends as a body of unknown length: an
+		// empty DATA frame over h2, chunked over HTTP/1.1 (w22/091).
+		outReq.Body = http.NoBody
+	}
 	outReq.ContentLength = inReq.ContentLength
 	outReq.TransferEncoding = slices.Clone(inReq.TransferEncoding)
 	upgrade := sshgateway.UpgradeType(inReq.Header)
