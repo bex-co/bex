@@ -41,6 +41,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/backend/internal/webhooks"
 )
 
 // answer is what one surface said to one filter: a refusal with its sentence,
@@ -114,6 +115,25 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	whs := newConformWebhookStore()
 	whs.endpoints[fixture["whk-1"]] = store.WebhookEndpoint{ID: fixture["whk-1"], TenantID: "tea-a", Name: "hook",
 		URL: "https://example.com/hook", Enabled: true, CreatedAt: at, UpdatedAt: at}
+	// Two deliveries a week apart, one delivered and one failed, so status and
+	// the sent window each leave one row; another workspace's endpoint holds a
+	// delivery whose id is the foreign cursor (w2/115).
+	early, late := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	attempt := func(endpoint, status string, sent time.Time) store.WebhookAttempt {
+		return store.WebhookAttempt{ID: ids.New(ids.WebhookDelivery), EndpointID: endpoint, EventID: ids.New(ids.Event),
+			EventType: webhooks.TypeDeployEnded, ServiceID: ids.New(ids.Service), Status: status, AttemptNumber: 1,
+			StatusCode: 200, SentAt: &sent, CreatedAt: sent}
+	}
+	whs.attempts[fixture["whk-1"]] = []store.WebhookAttempt{
+		attempt(fixture["whk-1"], store.WebhookAttemptDelivered, late), attempt(fixture["whk-1"], store.WebhookAttemptFailed, early)}
+	foreignHook := ids.New(ids.Webhook)
+	whs.endpoints[foreignHook] = store.WebhookEndpoint{ID: foreignHook, TenantID: "tea-b", Name: "other",
+		URL: "https://example.com/other", Enabled: true, CreatedAt: at, UpdatedAt: at}
+	foreignDelivery := attempt(foreignHook, store.WebhookAttemptDelivered, late)
+	whs.attempts[foreignHook] = []store.WebhookAttempt{foreignDelivery}
+	// A second sync of another workspace's blueprint is the foreign sync cursor.
+	foreignBP, foreignBPID := newConformBlueprintStore("tea-b")
+	bps.bps[foreignBPID], bps.syncs[foreignBPID] = foreignBP.bps[foreignBPID], foreignBP.syncs[foreignBPID]
 	pes := newConformProjectEnvStore()
 	prj := ids.New(ids.Project)
 	pes.projects[prj] = store.Project{ID: prj, TenantID: "tea-a", Name: "alpha", CreatedAt: at, UpdatedAt: at}
@@ -137,12 +157,24 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	build := store.SandboxBuild{ID: ids.New(ids.SandboxBuild), WorkspaceID: "tea-a", SandboxGroupID: group, Name: "img",
 		Status: store.SandboxBuildSucceeded, CreatedAt: at, UpdatedAt: at}
 	sbs.builds[build.ID] = build
+	failedBuild := build
+	failedBuild.ID, failedBuild.Status, failedBuild.Name = ids.New(ids.SandboxBuild), store.SandboxBuildFailed, "img-failed"
+	sbs.builds[failedBuild.ID] = failedBuild
 	snap := store.SandboxSnapshot{ID: ids.New(ids.SandboxSnapshot), WorkspaceID: "tea-a", SandboxGroupID: group, SourceSandboxID: box,
 		Kind: store.SandboxSnapshotFilesystem, Status: store.SandboxSnapshotAvailable, Plan: string(sandbox.DefaultPlan), RequestedAt: at}
 	sbs.snapshots[snap.ID] = snap
+	creating := snap
+	creating.ID, creating.Status = ids.New(ids.SandboxSnapshot), store.SandboxSnapshotCreating
+	sbs.snapshots[creating.ID] = creating
+	foreignSnap := snap
+	foreignSnap.ID, foreignSnap.WorkspaceID, foreignSnap.SandboxGroupID = ids.New(ids.SandboxSnapshot), "tea-b", foreignGroup
+	sbs.snapshots[foreignSnap.ID] = foreignSnap
 	exe := store.SandboxExecution{ID: ids.New(ids.SandboxExecution), WorkspaceID: "tea-a", SandboxID: box,
 		Type: "runs", Operation: "sync", Command: "true", Subject: "user-1", StartedAt: at}
 	sbs.execs[exe.ID] = exe
+	foreignExe := exe
+	foreignExe.ID, foreignExe.WorkspaceID, foreignExe.SandboxID = ids.New(ids.SandboxExecution), "tea-b", ids.New(ids.Sandbox)
+	sbs.execs[foreignExe.ID] = foreignExe
 	view, _ := json.Marshal(sandbox.Sandbox{ID: box})
 	sbs.records[box] = store.SandboxRecord{WorkspaceID: "tea-a", SandboxID: box, Owner: "user-1", View: view, TerminatedAt: &at}
 	sandboxUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,8 +203,9 @@ func newCensusEnv(t *testing.T) *censusEnv {
 		t.Fatal(err)
 	}
 	env := &censusEnv{t: t, h: h, cs: mcpSessionAs(t, srv, "user-1"), schema: &schema, pin: pin, fixture: fixture,
-		foreign: map[string]string{"prj": foreignPrj, "sbg": foreignGroup},
-		ctx:     core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: core.MethodSession})}
+		foreign: map[string]string{"prj": foreignPrj, "sbg": foreignGroup, "whd": foreignDelivery.ID, "bsy": foreignBP.syncs[foreignBPID][0].ID,
+			"snp": foreignSnap.ID, "exe": foreignExe.ID},
+		ctx: core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: core.MethodSession})}
 	env.mcpArgs = map[string]map[string]bool{}
 	env.mcpArrays = map[string][]string{}
 	for _, bt := range enumerateBexTools(t) {
@@ -594,6 +627,27 @@ var validCases = map[string][]validCase{
 		{"one name", map[string][]string{"name": {"prod"}}, 1},
 		{"a name no environment has", map[string][]string{"name": {"missing"}}, 0},
 	},
+	"list-webhook-events": {
+		{"delivered only", map[string][]string{"status": {"delivered"}}, 1},
+		{"failed only", map[string][]string{"status": {"failed"}}, 1},
+		{"sent after the first", map[string][]string{"sentAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"sent before the second", map[string][]string{"sentBefore": {"2026-07-02T00:00:00Z"}}, 1},
+		{"a two sided window", map[string][]string{"sentAfter": {"2026-06-01T00:00:00Z"}, "sentBefore": {"2026-08-01T00:00:00Z"}}, 2},
+		{"a status and a window that exclude it", map[string][]string{"status": {"failed"}, "sentAfter": {"2026-07-02T00:00:00Z"}}, 0},
+	},
+	"list-sandbox-builds": {
+		{"succeeded only", map[string][]string{"status": {"succeeded"}}, 1},
+		{"failed only", map[string][]string{"status": {"failed"}}, 1},
+		{"two statuses", map[string][]string{"status": {"succeeded", "failed"}}, 2},
+	},
+	"list-sandbox-snapshots": {
+		{"available only", map[string][]string{"status": {"available"}}, 1},
+		{"creating only", map[string][]string{"status": {"creating"}}, 1},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+	},
+	"list-sandbox-executions": {
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+	},
 	"list-sandbox-groups": {
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
 	},
@@ -818,10 +872,14 @@ func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 func TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface(t *testing.T) {
 	env := newCensusEnv(t)
 	foreign := map[string]string{
-		"list-services":       "srv-ffffffffffffffffffff",
-		"list-build-sources":  "bds-ffffffffffffffffffff",
-		"list-projects":       env.foreign["prj"],
-		"list-sandbox-groups": env.foreign["sbg"],
+		"list-services":           "srv-ffffffffffffffffffff",
+		"list-build-sources":      "bds-ffffffffffffffffffff",
+		"list-projects":           env.foreign["prj"],
+		"list-sandbox-groups":     env.foreign["sbg"],
+		"list-webhook-events":     env.foreign["whd"],
+		"list-blueprint-syncs":    env.foreign["bsy"],
+		"list-sandbox-snapshots":  env.foreign["snp"],
+		"list-sandbox-executions": env.foreign["exe"],
 	}
 	for _, op := range slices.Sorted(maps.Keys(foreign)) {
 		t.Run(op, func(t *testing.T) {
@@ -853,5 +911,82 @@ func TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+// censusUndeclared holds the REST filters a surface does not declare, each
+// with why (w2/115). The census skips a surface that does not declare a
+// parameter, so without this list such a gap passes in silence.
+var censusUndeclared = map[string]string{
+	// Render's MCP list_projects takes cursor and workspaceId only
+	// (openapi/render-mcp-tools.json, pinned), so bex's tool matches it: the
+	// filters are REST's, and GraphQL projects declares them (w2/115).
+	"list-projects | MCP list_projects | createdAfter":  "Render's list_projects declares cursor and workspaceId only",
+	"list-projects | MCP list_projects | createdBefore": "Render's list_projects declares cursor and workspaceId only",
+	"list-projects | MCP list_projects | name":          "Render's list_projects declares cursor and workspaceId only",
+	"list-projects | MCP list_projects | updatedAfter":  "Render's list_projects declares cursor and workspaceId only",
+	"list-projects | MCP list_projects | updatedBefore": "Render's list_projects declares cursor and workspaceId only",
+}
+
+// censusUndeclaredUnaudited are the lists whose undeclared pairs nobody has
+// judged yet: each is skipped until its pairs are declared or recorded above,
+// and the entry removed. A list in neither place is judged now.
+var censusUndeclaredUnaudited = map[string]string{
+	"list-events":               "w2/117",
+	"list-headers":              "w2/117",
+	"list-routes":               "w2/117",
+	"list-blueprints":           "w2/117",
+	"list-build-sources":        "w2/117",
+	"list-disks":                "w2/117",
+	"list-env-groups":           "w2/117",
+	"list-environments":         "w2/117",
+	"list-key-value":            "w2/117",
+	"list-logs":                 "w2/117",
+	"list-logs-values":          "w2/117",
+	"list-owners":               "w2/117",
+	"list-postgres":             "w2/117",
+	"list-redis":                "w2/117",
+	"list-registry-credentials": "w2/117",
+	"list-sandboxes":            "w2/117",
+	"list-services":             "w2/117",
+	"list-webhooks":             "w2/117",
+}
+
+func TestEveryRESTListFilterIsDeclaredOrRecordedOnEverySurface(t *testing.T) {
+	env := newCensusEnv(t)
+	seen := map[string]bool{}
+	for _, op := range slices.Sorted(maps.Keys(listTwins)) {
+		tw := env.twin(op)
+		declared := restFilterParams(t, op)
+		if censusUndeclaredUnaudited[op] != "" {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(declared)) {
+			if name == "ownerId" || name == "cursor" {
+				continue
+			}
+			var gaps []string
+			if field := env.schema.QueryType().Fields()[tw.graphql]; field != nil &&
+				!slices.ContainsFunc(field.Args, func(a *graphql.Argument) bool { return a.PrivateName == name }) {
+				gaps = append(gaps, "GraphQL "+tw.graphql)
+			}
+			for _, tool := range tw.mcp {
+				if env.mcpArgs[tool] != nil && !env.mcpArgs[tool][name] {
+					gaps = append(gaps, "MCP "+tool)
+				}
+			}
+			for _, g := range gaps {
+				key := op + " | " + g + " | " + name
+				seen[key] = true
+				if censusUndeclared[key] == "" {
+					t.Errorf("%s: REST declares %s and this surface does not; declare it or record it in censusUndeclared with why", key, name)
+				}
+			}
+		}
+	}
+	for key := range censusUndeclared {
+		if !seen[key] {
+			t.Errorf("censusUndeclared[%q] is declared now: remove it", key)
+		}
 	}
 }

@@ -3160,7 +3160,7 @@ type Query {
   postgresAdminApps(databaseId: String!): [PostgresAdminApp]
   project(id: String!): Project
   projectMetrics(query: ProjectMetricsQueryInput!): ProjectMetrics
-  projects(cursor: String, limit: Int, ownerId: String!): [Project]
+  projects(createdAfter: String, createdBefore: String, cursor: String, limit: Int, name: [String!], ownerId: String!, updatedAfter: String, updatedBefore: String): [Project]
   pushEventUrgencies: [PushEventUrgency!]!
   pushNotificationSettings: PushNotificationSettings
   pushNotificationsAvailable(ownerId: String): Boolean!

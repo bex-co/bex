@@ -463,15 +463,17 @@ func (s *conformSandboxStore) SandboxBuild(_ context.Context, ws, gid, id string
 	return b, nil
 }
 
-func (s *conformSandboxStore) SandboxBuilds(_ context.Context, ws, gid, _ string, _ []string) ([]store.SandboxBuild, error) {
+func (s *conformSandboxStore) SandboxBuilds(_ context.Context, ws, gid, _ string, statuses []string) ([]store.SandboxBuild, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.SandboxBuild
 	for _, b := range s.builds {
-		if b.WorkspaceID == ws && b.SandboxGroupID == gid {
+		if b.WorkspaceID == ws && b.SandboxGroupID == gid && (len(statuses) == 0 || slices.Contains(statuses, b.Status)) {
 			out = append(out, b)
 		}
 	}
+	// The store lists newest first; a map has no order, and a page needs one.
+	slices.SortFunc(out, func(a, b store.SandboxBuild) int { return strings.Compare(b.ID, a.ID) })
 	return out, nil
 }
 
@@ -546,15 +548,16 @@ func (s *conformSandboxStore) SandboxSnapshot(_ context.Context, ws, gid, id str
 	return snap, nil
 }
 
-func (s *conformSandboxStore) SandboxSnapshots(_ context.Context, ws, gid, _ string, _ []string, _ time.Time) ([]store.SandboxSnapshot, error) {
+func (s *conformSandboxStore) SandboxSnapshots(_ context.Context, ws, gid, _ string, statuses []string, _ time.Time) ([]store.SandboxSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.SandboxSnapshot
 	for _, snap := range s.snapshots {
-		if snap.WorkspaceID == ws && snap.SandboxGroupID == gid {
+		if snap.WorkspaceID == ws && snap.SandboxGroupID == gid && (len(statuses) == 0 || slices.Contains(statuses, snap.Status)) {
 			out = append(out, snap)
 		}
 	}
+	slices.SortFunc(out, func(a, b store.SandboxSnapshot) int { return strings.Compare(b.ID, a.ID) })
 	return out, nil
 }
 

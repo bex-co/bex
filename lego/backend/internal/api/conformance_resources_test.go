@@ -442,7 +442,17 @@ func (s *conformWebhookStore) DeleteWebhookEndpoint(_ context.Context, tenantID,
 func (s *conformWebhookStore) ListWebhookAttempts(_ context.Context, filter store.WebhookAttemptFilter) ([]store.WebhookAttempt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.attempts[filter.EndpointID]), nil
+	var out []store.WebhookAttempt
+	for _, a := range s.attempts[filter.EndpointID] {
+		switch {
+		case filter.Status != "" && a.Status != filter.Status,
+			!filter.SentAfter.IsZero() && (a.SentAt == nil || !a.SentAt.After(filter.SentAfter)),
+			!filter.SentBefore.IsZero() && (a.SentAt == nil || !a.SentAt.Before(filter.SentBefore)):
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
 }
 
 type conformEnvGroupStore struct {
