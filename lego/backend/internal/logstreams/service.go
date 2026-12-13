@@ -135,15 +135,26 @@ func (s *Service) GetOwner(ctx context.Context, ownerID string) (OwnerView, erro
 	return OwnerView{OwnerID: ws, Endpoint: row.Endpoint, Preview: row.Setting, HasToken: row.HasToken}, nil
 }
 
-// PutOwner sets the workspace's default stream. Admin only. An omitted
-// endpoint keeps the stored one; an omitted token keeps the stored token
-// unless the endpoint changed, which drops it: a token meant for one provider
-// is never sent to another.
-func (s *Service) PutOwner(ctx context.Context, ownerID string, in OwnerInput) (OwnerView, error) {
+// authorizeOwnerWrite is PutOwner's head for adapters that judge
+// surface-required fields before calling it (the REST and GraphQL owner
+// writes' preview presence): it authorizes canManage on the workspace before
+// the adapter judges anything, so an unauthorized caller reads the authz
+// refusal, never the field's 400. The deferred audit keeps an allowed head
+// silent (the fetched tail records the one row once the write lands) while a
+// denial is written at once under logstreams.PutOwner, so every path audits
+// as PutOwner does. The checks after authorization run in PutOwner's own
+// order.
+func (s *Service) authorizeOwnerWrite(ctx context.Context, ownerID string) (context.Context, string, error) {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	ws, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbPutOwner, core.RelCanManage, ownerID)
-	if err != nil {
-		return OwnerView{}, err
-	}
+	return ctx, ws, err
+}
+
+// putOwnerFetched is PutOwner for a caller the adapter already authorized
+// (authorizeOwnerWrite): the checks after authorization, recording the one
+// allowed-write row once the write lands, as PutOwner's own authorization
+// does for direct callers.
+func (s *Service) putOwnerFetched(ctx context.Context, ws string, in OwnerInput) (OwnerView, error) {
 	if !s.configured() {
 		return OwnerView{}, unavailable()
 	}
@@ -172,7 +183,20 @@ func (s *Service) PutOwner(ctx context.Context, ownerID string, in OwnerInput) (
 	if err != nil {
 		return OwnerView{}, err
 	}
+	s.RecordAllowedWrite(ctx, AuditVerbPutOwner, core.RelCanManage, ws, "", "")
 	return OwnerView{OwnerID: ws, Endpoint: row.Endpoint, Preview: row.Setting, HasToken: row.HasToken}, nil
+}
+
+// PutOwner sets the workspace's default stream. Admin only. An omitted
+// endpoint keeps the stored one; an omitted token keeps the stored token
+// unless the endpoint changed, which drops it: a token meant for one provider
+// is never sent to another.
+func (s *Service) PutOwner(ctx context.Context, ownerID string, in OwnerInput) (OwnerView, error) {
+	ctx, ws, err := s.authorizeOwnerWrite(ctx, ownerID)
+	if err != nil {
+		return OwnerView{}, err
+	}
+	return s.putOwnerFetched(ctx, ws, in)
 }
 
 // writeToken stores a supplied token, keeps the stored one when keep holds and
@@ -284,14 +308,25 @@ func resourceView(r store.LogStreamSetting) ResourceView {
 	return ResourceView{OwnerID: r.WorkspaceID, ResourceID: r.ResourceID, Setting: r.Setting, Endpoint: r.Endpoint, HasToken: r.HasToken}
 }
 
-// PutResource sets one resource's override. Admin only. `drop` needs Pro or
-// higher and `send` Scale or higher, checked after authorization. Render's
-// body rules: `send` needs an endpoint, `drop` allows none.
-func (s *Service) PutResource(ctx context.Context, resourceID string, in ResourceInput) (ResourceView, error) {
+// authorizePutResource is PutResource's head for adapters that judge
+// surface-required fields before calling it (the REST resource write's
+// setting presence): it authorizes before the adapter judges anything, so an
+// unauthorized caller reads the authz refusal, never the field's 400. The
+// deferred audit keeps an allowed head silent (the fetched tail records the
+// one row once the write lands) while a denial is written at once under
+// logstreams.PutResource, so every path audits as PutResource does. The
+// checks after authorization run in PutResource's own order.
+func (s *Service) authorizePutResource(ctx context.Context, resourceID string) (context.Context, string, string, error) {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	ws, id, err := s.authorizeResourceWrite(ctx, AuditVerbPutResource, resourceID)
-	if err != nil {
-		return ResourceView{}, err
-	}
+	return ctx, ws, id, err
+}
+
+// putResourceFetched is PutResource for a caller the adapter already
+// authorized (authorizePutResource): the checks after authorization,
+// recording the one allowed-write row once the write lands, as PutResource's
+// own authorization does for direct callers.
+func (s *Service) putResourceFetched(ctx context.Context, ws, id string, in ResourceInput) (ResourceView, error) {
 	if !s.configured() {
 		return ResourceView{}, unavailable()
 	}
@@ -331,7 +366,19 @@ func (s *Service) PutResource(ctx context.Context, resourceID string, in Resourc
 	if err != nil {
 		return ResourceView{}, err
 	}
+	s.RecordAllowedWrite(ctx, AuditVerbPutResource, core.RelCanManage, ws, "", "")
 	return resourceView(row), nil
+}
+
+// PutResource sets one resource's override. Admin only. `drop` needs Pro or
+// higher and `send` Scale or higher, checked after authorization. Render's
+// body rules: `send` needs an endpoint, `drop` allows none.
+func (s *Service) PutResource(ctx context.Context, resourceID string, in ResourceInput) (ResourceView, error) {
+	ctx, ws, id, err := s.authorizePutResource(ctx, resourceID)
+	if err != nil {
+		return ResourceView{}, err
+	}
+	return s.putResourceFetched(ctx, ws, id, in)
 }
 
 // DeleteResource removes one resource's override, so its logs follow the
@@ -345,6 +392,35 @@ func (s *Service) DeleteResource(ctx context.Context, resourceID string) error {
 		return unavailable()
 	}
 	return s.remove(ctx, ws, id, "log stream override")
+}
+
+// authorizeResourcesList is the resource-list read's head for the adapter
+// that judges the setting filter before listing (the REST resource list): it
+// authorizes canView on every workspace the list will read before the adapter
+// judges anything, so an unauthorized caller reads the authz refusal, never
+// the filter's 400. Named owners fail the request on the first refusal, as
+// the fan-out does; with no owners the fan-out skips what the caller cannot
+// read, so there is nothing to refuse and the head only surfaces a fan-out
+// failure. Reads record no allowed row, so the head needs no deferral and
+// every path audits as ListResources does.
+func (s *Service) authorizeResourcesList(ctx context.Context, owners []string) error {
+	if len(owners) == 0 {
+		members, err := s.Base.ListOwnerIDs(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if len(members) == 0 {
+			_, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbListResources, core.RelCanView, "")
+			return err
+		}
+		return nil
+	}
+	for _, owner := range owners {
+		if _, err := s.AuthorizeWorkspaceAs(ctx, AuditVerbListResources, core.RelCanView, owner); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListResources lists a workspace's overrides, by resource id. ownerID ""
