@@ -519,6 +519,25 @@ func Page[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([
 	return core.StablePage(items, cursor, limit, cursorSet || limitSet, cursorOf), nil
 }
 
+// PageInOrder is Page for a list whose own order is the contract, one REST
+// pages as it stands (the sandboxes list, newest first): a requested page is a
+// slice of the items in that order, not of their id order. Unpaged, it returns
+// every item.
+func PageInOrder[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([]T, error) {
+	cursor, cursorSet := p.Args["cursor"].(string)
+	limit, limitSet, err := PageLimitRange(p.Args)
+	if err != nil {
+		return nil, err
+	}
+	if !limitSet {
+		limit = core.DefaultPageLimit
+	}
+	if !cursorSet && !limitSet {
+		return items, nil
+	}
+	return core.Page(items, cursor, limit, cursorOf), nil
+}
+
 // OwnerScoped selects the requested workspace from a resolver's optional
 // `ownerId` argument, preserving the caller's default context when it is
 // omitted. Every by-id verb binds it: a resource created under `ownerId: B`

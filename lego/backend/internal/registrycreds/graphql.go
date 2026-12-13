@@ -174,7 +174,8 @@ var replacementCredentialGQLInput = graphql.NewInputObject(graphql.InputObjectCo
 func filterCredentialViews(args map[string]any, views []CredentialView) ([]CredentialView, error) {
 	types := gqlutil.StringList(args["type"])
 	for _, registry := range types {
-		if err := checkRenderRegistry("type", registry); err != nil {
+		// The sentence REST's request gate answers for a type outside Render's enum.
+		if _, err := core.ParseEnum("type", registry, renderRegistries...); err != nil {
 			return nil, err
 		}
 	}

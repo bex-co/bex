@@ -26,6 +26,7 @@ package api
 // contract without growing rendertest.Allowlist.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -333,10 +334,35 @@ func (s *conformBlueprintStore) ReleaseBlueprintResourceClaims(context.Context, 
 	return nil
 }
 
-func (s *conformBlueprintStore) ListBlueprintSyncs(_ context.Context, blueprintID, _ string, _ int) ([]store.BlueprintSync, error) {
+// ListBlueprintSyncs pages as the PG store does: newest first, the cursor
+// exclusive and found among every blueprint's syncs, a limit.
+func (s *conformBlueprintStore) ListBlueprintSyncs(_ context.Context, blueprintID, cursor string, limit int) ([]store.BlueprintSync, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.syncs[blueprintID]), nil
+	runs := slices.Clone(s.syncs[blueprintID])
+	slices.SortFunc(runs, func(a, b store.BlueprintSync) int {
+		return -cmp.Or(a.StartedAt.Compare(b.StartedAt), strings.Compare(a.ID, b.ID))
+	})
+	if cursor != "" {
+		var at *store.BlueprintSync
+		for _, group := range s.syncs {
+			for i := range group {
+				if group[i].ID == cursor {
+					at = &group[i]
+				}
+			}
+		}
+		if at == nil {
+			return nil, nil
+		}
+		runs = slices.DeleteFunc(runs, func(r store.BlueprintSync) bool {
+			return r.StartedAt.After(at.StartedAt) || (r.StartedAt.Equal(at.StartedAt) && r.ID >= at.ID)
+		})
+	}
+	if limit = core.PageLimitOrAbsent(limit); len(runs) > limit {
+		runs = runs[:limit]
+	}
+	return runs, nil
 }
 
 type conformWebhookStore struct {
@@ -380,14 +406,23 @@ func (s *conformWebhookStore) CreateWebhookEndpoint(_ context.Context, tenantID,
 	return ep, nil
 }
 
-func (s *conformWebhookStore) ListWebhookEndpoints(_ context.Context, tenantIDs []string, _ time.Time, _ string, _ int) ([]store.WebhookEndpoint, error) {
+// ListWebhookEndpoints pages as the PG store does: newest first, keyset-paged
+// after (created_at, id), a limit.
+func (s *conformWebhookStore) ListWebhookEndpoints(_ context.Context, tenantIDs []string, afterAt time.Time, afterKey string, limit int) ([]store.WebhookEndpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.WebhookEndpoint
 	for _, ep := range s.endpoints {
-		if len(tenantIDs) == 0 || slices.Contains(tenantIDs, ep.TenantID) {
+		if (len(tenantIDs) == 0 || slices.Contains(tenantIDs, ep.TenantID)) &&
+			(afterAt.IsZero() || ep.CreatedAt.Before(afterAt) || (ep.CreatedAt.Equal(afterAt) && ep.ID < afterKey)) {
 			out = append(out, ep)
 		}
+	}
+	slices.SortFunc(out, func(a, b store.WebhookEndpoint) int {
+		return -cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
+	if limit = core.PageLimitOrAbsent(limit); len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -827,10 +862,36 @@ func (s *conformMutableDeployStore) LatestDeployCommit(context.Context, string) 
 	return store.CommitInfo{Hash: "0123456789abcdef0123456789abcdef01234567", Message: "init"}, nil
 }
 
-func (s *conformMutableDeployStore) ListDeploys(_ context.Context, appID string, _ store.DeployFilter) ([]store.Deploy, error) {
+// ListDeploys filters and pages as the PG store does: the statuses and the
+// created and updated windows, newest first, an exclusive keyset cursor on
+// (created_at, id), a limit.
+func (s *conformMutableDeployStore) ListDeploys(_ context.Context, appID string, f store.DeployFilter) ([]store.Deploy, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.byApp[appID]), nil
+	out := slices.Clone(s.byApp[appID])
+	slices.SortFunc(out, func(a, b store.Deploy) int {
+		return -cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
+	var at *store.Deploy
+	if f.Cursor != "" {
+		if i := slices.IndexFunc(out, func(d store.Deploy) bool { return d.ID == f.Cursor }); i >= 0 {
+			at = &out[i]
+		} else {
+			return nil, nil
+		}
+	}
+	out = slices.DeleteFunc(out, func(d store.Deploy) bool {
+		return (len(f.Statuses) > 0 && !slices.Contains(f.Statuses, d.Status)) ||
+			(!f.CreatedAfter.IsZero() && !d.CreatedAt.After(f.CreatedAfter)) ||
+			(!f.CreatedBefore.IsZero() && !d.CreatedAt.Before(f.CreatedBefore)) ||
+			(!f.UpdatedAfter.IsZero() && !d.UpdatedAt.After(f.UpdatedAfter)) ||
+			(!f.UpdatedBefore.IsZero() && !d.UpdatedAt.Before(f.UpdatedBefore)) ||
+			(at != nil && (d.CreatedAt.After(at.CreatedAt) || (d.CreatedAt.Equal(at.CreatedAt) && d.ID >= at.ID)))
+	})
+	if limit := core.PageLimitOrAbsent(f.Limit); len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (s *conformMutableDeployStore) GetDeploy(_ context.Context, appID, deployID string) (store.Deploy, error) {

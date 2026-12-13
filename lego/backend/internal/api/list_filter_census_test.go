@@ -33,6 +33,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
@@ -42,6 +43,8 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/webhooks"
+	"github.com/bex-co/bex/lego/backend/internal/workspaces"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // answer is what one surface said to one filter: a refusal with its sentence,
@@ -79,8 +82,13 @@ func refusalSentence(message string) string {
 }
 
 type censusEnv struct {
-	t         *testing.T
-	h         http.Handler
+	t *testing.T
+	h http.Handler
+	// excused is h for the REST paths in censusSpecMisdeclared: the same
+	// handler, whose response violations land in excusedTB instead of failing the
+	// test, so TestCensusSpecExceptionsStayScoped can judge them.
+	excused   http.Handler
+	excusedTB *recordingTB
 	cs        *mcp.ClientSession
 	schema    *graphql.Schema
 	ctx       context.Context
@@ -97,8 +105,24 @@ type censusEnv struct {
 func newCensusEnv(t *testing.T) *censusEnv {
 	t.Helper()
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	// Two Key Value stores and two Postgres databases a week apart, and one of
+	// each in another workspace, which the tenant label keeps out of every list.
+	earlyDS, lateDS := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 8, 0, 0, 0, 0, time.UTC)
+	datastore := func(tenant, name string, created time.Time) (*appv1alpha1.KeyValue, *appv1alpha1.Database) {
+		meta := func(id string) metav1.ObjectMeta {
+			return metav1.ObjectMeta{Name: id, Namespace: "default", Labels: map[string]string{core.LabelTenant: tenant},
+				CreationTimestamp: metav1.NewTime(created)}
+		}
+		return &appv1alpha1.KeyValue{ObjectMeta: meta(ids.New(ids.KeyValue)), Spec: appv1alpha1.KeyValueSpec{Name: name, Plan: "starter"},
+				Status: appv1alpha1.KeyValueStatus{Phase: appv1alpha1.KVPhaseReady}},
+			&appv1alpha1.Database{ObjectMeta: meta(ids.New(ids.Postgres)), Spec: appv1alpha1.DatabaseSpec{Name: name, Plan: "starter"},
+				Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady}}
+	}
+	kvEarly, dbEarly := datastore("tea-a", "cache", earlyDS)
+	kvLate, dbLate := datastore("tea-a", "queue", lateDS)
+	kvForeign, dbForeign := datastore("tea-b", "other", lateDS)
 	base := &core.Base{
-		Client: fakeClient(eventsApp(),
+		Client: fakeClient(kvEarly, kvLate, kvForeign, dbEarly, dbLate, dbForeign, eventsApp(),
 			tenantBuildSource("tea-a", "bds-aaaaaaaaaaaaaaaaaaaa", "alpha"),
 			tenantBuildSource("tea-a", "bds-bbbbbbbbbbbbbbbbbbbb", "beta"),
 			tenantBuildSource("tea-a", "bds-cccccccccccccccccccc", "gamma"),
@@ -114,7 +138,10 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	bps.bps[fixture["blp-1"]], bps.syncs[fixture["blp-1"]] = bps.bps[bpID], bps.syncs[bpID]
 	whs := newConformWebhookStore()
 	whs.endpoints[fixture["whk-1"]] = store.WebhookEndpoint{ID: fixture["whk-1"], TenantID: "tea-a", Name: "hook",
-		URL: "https://example.com/hook", Enabled: true, CreatedAt: at, UpdatedAt: at}
+		URL: "https://example.com/hook", Secret: "whsec_a", Enabled: true, CreatedAt: at, UpdatedAt: at}
+	secondHook := ids.New(ids.Webhook)
+	whs.endpoints[secondHook] = store.WebhookEndpoint{ID: secondHook, TenantID: "tea-a", Name: "second",
+		URL: "https://example.com/second", Secret: "whsec_b", Enabled: true, CreatedAt: at.Add(time.Hour), UpdatedAt: at.Add(time.Hour)}
 	// Two deliveries a week apart, one delivered and one failed, so status and
 	// the sent window each leave one row; another workspace's endpoint holds a
 	// delivery whose id is the foreign cursor (w2/115).
@@ -128,9 +155,11 @@ func newCensusEnv(t *testing.T) *censusEnv {
 		attempt(fixture["whk-1"], store.WebhookAttemptDelivered, late), attempt(fixture["whk-1"], store.WebhookAttemptFailed, early)}
 	foreignHook := ids.New(ids.Webhook)
 	whs.endpoints[foreignHook] = store.WebhookEndpoint{ID: foreignHook, TenantID: "tea-b", Name: "other",
-		URL: "https://example.com/other", Enabled: true, CreatedAt: at, UpdatedAt: at}
+		URL: "https://example.com/other", Secret: "whsec_c", Enabled: true, CreatedAt: at, UpdatedAt: at}
 	foreignDelivery := attempt(foreignHook, store.WebhookAttemptDelivered, late)
 	whs.attempts[foreignHook] = []store.WebhookAttempt{foreignDelivery}
+	bps.syncs[fixture["blp-1"]] = append(bps.syncs[fixture["blp-1"]], store.BlueprintSync{ID: ids.New(ids.BlueprintSync),
+		BlueprintID: fixture["blp-1"], CommitID: "fedcba9876543210fedcba9876543210fedcba98", State: "success", StartedAt: at, CreatedAt: at})
 	// A second sync of another workspace's blueprint is the foreign sync cursor.
 	foreignBP, foreignBPID := newConformBlueprintStore("tea-b")
 	bps.bps[foreignBPID], bps.syncs[foreignBPID] = foreignBP.bps[foreignBPID], foreignBP.syncs[foreignBPID]
@@ -139,9 +168,11 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	pes.projects[prj] = store.Project{ID: prj, TenantID: "tea-a", Name: "alpha", CreatedAt: at, UpdatedAt: at}
 	evm := ids.New(ids.Environment)
 	pes.envs[evm] = store.Environment{ID: evm, ProjectID: prj, TenantID: "tea-a", Name: "prod", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected"}
-	fixture["prj-1"] = prj
+	fixture["prj-1"], fixture["evm-1"] = prj, evm
 	foreignPrj := ids.New(ids.Project)
 	pes.projects[foreignPrj] = store.Project{ID: foreignPrj, TenantID: "tea-b", Name: "other", CreatedAt: at, UpdatedAt: at}
+	foreignEvm := ids.New(ids.Environment)
+	pes.envs[foreignEvm] = store.Environment{ID: foreignEvm, ProjectID: foreignPrj, TenantID: "tea-b", Name: "other", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected"}
 	// The sandbox lists read the group, image, snapshot and execution stores
 	// the conformance suite's fake provides; the sandbox listed by id has ended,
 	// so its record answers where the runtime has none.
@@ -150,6 +181,12 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	for id := range sbs.groups {
 		group = id
 	}
+	secondGroup := ids.New(ids.SandboxGroup)
+	sbs.groups[secondGroup] = store.SandboxGroup{ID: secondGroup, WorkspaceID: "tea-a", Name: "second", ConcurrencyLimit: 2, CreatedAt: at, UpdatedAt: at}
+	// "sbg-first" is whichever of the two groups the PG order lists first (ties on
+	// created_at go to the larger id), the id a cursor
+	// page starts after.
+	fixture["sbg-first"] = max(group, secondGroup)
 	foreignGroup := ids.New(ids.SandboxGroup)
 	sbs.groups[foreignGroup] = store.SandboxGroup{ID: foreignGroup, WorkspaceID: "tea-b", Name: "other", ConcurrencyLimit: 2, CreatedAt: at, UpdatedAt: at}
 	box := ids.New(ids.Sandbox)
@@ -157,6 +194,9 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	build := store.SandboxBuild{ID: ids.New(ids.SandboxBuild), WorkspaceID: "tea-a", SandboxGroupID: group, Name: "img",
 		Status: store.SandboxBuildSucceeded, CreatedAt: at, UpdatedAt: at}
 	sbs.builds[build.ID] = build
+	foreignBuild := build
+	foreignBuild.ID, foreignBuild.WorkspaceID, foreignBuild.SandboxGroupID = ids.New(ids.SandboxBuild), "tea-b", foreignGroup
+	sbs.builds[foreignBuild.ID] = foreignBuild
 	failedBuild := build
 	failedBuild.ID, failedBuild.Status, failedBuild.Name = ids.New(ids.SandboxBuild), store.SandboxBuildFailed, "img-failed"
 	sbs.builds[failedBuild.ID] = failedBuild
@@ -177,23 +217,86 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	sbs.execs[foreignExe.ID] = foreignExe
 	view, _ := json.Marshal(sandbox.Sandbox{ID: box})
 	sbs.records[box] = store.SandboxRecord{WorkspaceID: "tea-a", SandboxID: box, Owner: "user-1", View: view, TerminatedAt: &at}
+	// Two builds of the first build source, a week apart.
+	deployStore := newConformMutableDeployStore()
+	for i, status := range []string{store.DeployLive, store.DeployBuildFailed} {
+		created := early.Add(time.Duration(i) * 7 * 24 * time.Hour)
+		deployStore.byApp[fixture["bds-1"]] = append(deployStore.byApp[fixture["bds-1"]], store.Deploy{ID: ids.New(ids.Deploy),
+			AppID: fixture["bds-1"], Trigger: store.TriggerAPI, Image: "img:v1", Status: status, CreatedAt: created, UpdatedAt: created})
+	}
+	foreignDeploy := store.Deploy{ID: ids.New(ids.Deploy), AppID: "bds-bbbbbbbbbbbbbbbbbbbb", Trigger: store.TriggerAPI, Image: "img:v1",
+		Status: store.DeployLive, CreatedAt: at, UpdatedAt: at}
+	deployStore.byApp[foreignDeploy.AppID] = []store.Deploy{foreignDeploy}
+	// Two disks a week apart, two registry credentials of different registries
+	// and two workspaces the caller belongs to; each list also holds a row of
+	// another workspace, whose id is the foreign cursor.
+	dks := newConformDiskStore()
+	for i, name := range []string{"data", "cache"} {
+		d, _ := dks.CreateDisk(context.Background(), "tea-a", "", name, "/"+name, 1)
+		d.CreatedAt = early.Add(time.Duration(i) * 7 * 24 * time.Hour)
+		d.UpdatedAt = d.CreatedAt
+		dks.disks[d.ID] = d
+	}
+	foreignDisk, _ := dks.CreateDisk(context.Background(), "tea-b", "", "other", "/other", 1)
+	rcs := newFakeRCStore()
+	for i, c := range []store.RegistryCredential{{Name: "hub", Host: "docker.io", Username: "alice"}, {Name: "gh", Host: "ghcr.io", Username: "bob"}} {
+		c.ID, c.WorkspaceID = ids.New(ids.RegistryCredential), "tea-a"
+		c.CreatedAt = early.Add(time.Duration(i) * 7 * 24 * time.Hour)
+		c.UpdatedAt = c.CreatedAt
+		rcs.rows[c.ID] = c
+	}
+	foreignCred := store.RegistryCredential{ID: ids.New(ids.RegistryCredential), WorkspaceID: "tea-b", Name: "other", Host: "docker.io", Username: "carol", CreatedAt: at, UpdatedAt: at}
+	rcs.rows[foreignCred.ID] = foreignCred
+	wss := &censusWorkspaceStore{tenants: []store.Tenant{
+		{ID: "tea-a", Name: "alpha", DisplayName: "Alpha Team", Plan: store.PlanPro, CreatedAt: early},
+		{ID: "tea-c", Name: "gamma", DisplayName: "Gamma Team", Plan: store.PlanPro, CreatedAt: late}}}
+	fixture["dsk-1"], fixture["rgc-1"] = foreignDisk.ID, foreignCred.ID
+	// Two env groups a week apart, one in the environment, and another
+	// workspace's group whose id is the foreign cursor.
+	evgs := newConformEnvGroupStore()
+	for i, g := range []store.EnvGroup{{Name: "shared", EnvironmentID: ids.EnvironmentStorageID(evm)}, {Name: "plain"}} {
+		g.ID, g.TenantID = ids.New(ids.EnvGroup), "tea-a"
+		g.CreatedAt = early.Add(time.Duration(i) * 7 * 24 * time.Hour)
+		g.UpdatedAt = g.CreatedAt
+		evgs.groups[g.ID] = g
+	}
+	foreignGroupEnv := store.EnvGroup{ID: ids.New(ids.EnvGroup), TenantID: "tea-b", Name: "other", CreatedAt: at, UpdatedAt: at}
+	evgs.groups[foreignGroupEnv.ID] = foreignGroupEnv
+	alpha, beta, foreignBox := ids.New(ids.Sandbox), ids.New(ids.Sandbox), ids.New(ids.Sandbox)
 	sandboxUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A sandbox looked up by id is not there; the list is empty.
 		if strings.HasPrefix(r.URL.Path, "/sandboxes/") {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		w.Write([]byte(`{"items":[],"pagination":{"page":1,"pageSize":200,"totalItems":0,"totalPages":1,"hasNextPage":false}}`))
+		// Two running and suspended sandboxes of the workspace, and one of
+		// another workspace the list must leave out.
+		item := func(id, workspace, state string, created time.Time) map[string]any {
+			return map[string]any{"id": id, "createdAt": created, "status": map[string]string{"state": state}, "metadata": map[string]string{
+				"bex.co/owner": "user-1", "bex.co/workspace": workspace, "app.bex.co/regime": "sandbox", "bex.co/network-policy": "deny-all"}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"items":      []any{item(alpha, "tea-a", "Running", at), item(beta, "tea-a", "Paused", at.Add(time.Hour)), item(foreignBox, "tea-b", "Running", at)},
+			"pagination": map[string]any{"page": 1, "pageSize": 200, "totalItems": 3, "totalPages": 1, "hasNextPage": false}})
 	}))
 	t.Cleanup(sandboxUpstream.Close)
+	// Three variables and two secret files on the service the env lists name.
+	secretStore := newMemSecretStore()
+	secretStore.m["tea-a/"+envKey("web")] = map[string]string{"ALPHA": "1", "BETA": "2", "GAMMA": "3"}
+	secretStore.m["tea-a/services/web/files"] = map[string]string{"a.pem": "one", "b.pem": "two"}
 	h, srv := serverWith(t, base, Deps{EventStore: eventFixture(at), JobStore: &listQueryJobStore{},
-		Secrets: newMemSecretStore(), BlueprintsStore: bps, WebhookStore: whs, ProjectsStore: pes, EnvironmentsStore: pes, EnvGroupsStore: newConformEnvGroupStore(),
+		Secrets: secretStore, BlueprintsStore: censusBlueprintStore{bps}, WebhookStore: whs, ProjectsStore: pes, EnvironmentsStore: pes, EnvGroupsStore: evgs,
+		Store: dks, RegistryCredsStore: rcs, WorkspaceStore: wss,
 		SandboxClient: sandbox.NewClient(sandboxUpstream.URL), SandboxGroups: sbs, SandboxImages: &sandbox.Images{Store: sbs},
-		SandboxSnapshots: &sandbox.Snapshots{Store: sbs}, SandboxExecutions: sbs, SandboxRecords: sbs, DeployStore: newConformMutableDeployStore(),
+		SandboxSnapshots: &sandbox.Snapshots{Store: sbs}, SandboxExecutions: sbs, SandboxRecords: sbs, DeployStore: deployStore,
 		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
 		SandboxDefaultTemplate: "base",
 		SandboxDefaultPlan:     sandbox.PlanStarter, PodLogs: staticLogs(map[string][]string{}),
 		LogLabelValues: func(context.Context, string, string, logs.LogQuery) ([]string, error) { return nil, nil }})
+	// The workspaces store lists two workspaces for the owners list, but the
+	// caller acts in tea-a alone: with membership narrowing on, every other list
+	// would also read tea-c and a tool would refuse to pick a workspace.
+	base.MemberWorkspaceIDs = nil
 	schema, err := srv.newSchema()
 	if err != nil {
 		t.Fatal(err)
@@ -202,9 +305,14 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &censusEnv{t: t, h: h, cs: mcpSessionAs(t, srv, "user-1"), schema: &schema, pin: pin, fixture: fixture,
+	excusedTB := &recordingTB{TB: t}
+	muxes, err := srv.composedMuxes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &censusEnv{t: t, h: h, excused: validatingRenderResponses(excusedTB, muxes.rest, srv.wrapMuxes(muxes), unconfiguredSources(srv)...), excusedTB: excusedTB, cs: mcpSessionAs(t, srv, "user-1"), schema: &schema, pin: pin, fixture: fixture,
 		foreign: map[string]string{"prj": foreignPrj, "sbg": foreignGroup, "whd": foreignDelivery.ID, "bsy": foreignBP.syncs[foreignBPID][0].ID,
-			"snp": foreignSnap.ID, "exe": foreignExe.ID},
+			"snp": foreignSnap.ID, "exe": foreignExe.ID, "dsk": foreignDisk.ID, "evm": foreignEvm, "sbb": foreignBuild.ID, "bld": foreignDeploy.ID, "sbx": foreignBox, "whk": foreignHook, "kv": kvForeign.Name, "pg": dbForeign.Name, "evg": foreignGroupEnv.ID, "rgc": foreignCred.ID},
 		ctx: core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: core.MethodSession})}
 	env.mcpArgs = map[string]map[string]bool{}
 	env.mcpArrays = map[string][]string{}
@@ -219,6 +327,41 @@ func newCensusEnv(t *testing.T) *censusEnv {
 		env.mcpArgs[bt.Name] = args
 	}
 	return env
+}
+
+// censusBlueprintStore is the conformance Blueprint store with the planning
+// half of the plan store, so GraphQL's sync list can ask whether a plan waits:
+// none does, and no other plan method is used.
+type censusBlueprintStore struct{ *conformBlueprintStore }
+
+func (censusBlueprintStore) CreatePlannedBlueprint(context.Context, store.Blueprint) (store.Blueprint, error) {
+	return store.Blueprint{}, store.ErrNotFound
+}
+func (censusBlueprintStore) UndoPlannedBlueprintCreate(context.Context, store.Blueprint) error {
+	return store.ErrNotFound
+}
+func (censusBlueprintStore) InsertPlannedBlueprintSync(context.Context, store.PlannedBlueprintSync) (store.PlannedBlueprintSync, error) {
+	return store.PlannedBlueprintSync{}, store.ErrNotFound
+}
+func (censusBlueprintStore) LatestBlueprintPlan(context.Context, string, time.Time) (store.PlannedBlueprintSync, error) {
+	return store.PlannedBlueprintSync{}, store.ErrNotFound
+}
+func (censusBlueprintStore) BlueprintPlannedSync(context.Context, string, string) (store.PlannedBlueprintSync, error) {
+	return store.PlannedBlueprintSync{}, store.ErrNotFound
+}
+func (censusBlueprintStore) SettleNoChangesPlan(context.Context, string, string, string) (store.Blueprint, error) {
+	return store.Blueprint{}, store.ErrNotFound
+}
+
+// censusWorkspaceStore lists the workspaces the caller belongs to; every other
+// WorkspaceStore method is left nil, so a list that needs one fails loudly.
+type censusWorkspaceStore struct {
+	workspaces.WorkspaceStore
+	tenants []store.Tenant
+}
+
+func (s *censusWorkspaceStore) ListTenantsForSubject(context.Context, string) ([]store.Tenant, error) {
+	return slices.Clone(s.tenants), nil
 }
 
 // twin is listTwins[op] with the placeholder ids replaced by the seeded rows.
@@ -255,13 +398,22 @@ func (e *censusEnv) twin(op string) listTwin {
 	return tw
 }
 
+// handlerFor is the handler a REST path is sent to: the checked one, except for
+// a path whose pinned response schema is wrong (censusSpecMisdeclared).
+func (e *censusEnv) handlerFor(path string) http.Handler {
+	if base, _, _ := strings.Cut(path, "?"); censusSpecMisdeclared[base] != nil {
+		return e.excused
+	}
+	return e.h
+}
+
 func (e *censusEnv) rest(path string, q url.Values) answer {
 	e.t.Helper()
 	target := "/v1/" + path
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
-	rec := do(e.t, e.h, http.MethodGet, target, testToken, "")
+	rec := do(e.t, e.handlerFor(path), http.MethodGet, target, testToken, "")
 	if rec.Code < 400 {
 		return answer{}
 	}
@@ -517,14 +669,46 @@ var renderHandlerRange = map[string]string{
 // disagreement is gone fails the test, so the list only shrinks.
 var censusDrift = map[string]string{}
 
+// censusSpecMisdeclared is the REST list paths whose populated response cannot
+// pass the Render response check in this server, each for a reason of its own
+// below. Only these paths are sent to the
+// handler whose violations are recorded instead of failing; every other list
+// stays under the full check. violations is every line a response may draw
+// (row index as *), and TestCensusSpecExceptionsStayScoped fails when a
+// violation falls outside it or the path conforms again.
+//
+// GET /v1/webhooks: the pinned schema requires each webhook's signing secret,
+// and a caller who may not manage webhooks reads it omitted (webhooks/service.go
+// toView, w3/m282); the census caller is a member. The managers' list is held
+// to the schema by the conformance suite.
+//
+// GET /v1/env-groups: the pinned schema misdeclares what Render's live API
+// answers. Render's live response is a list of {envGroup, cursor}
+// (the shape bex answers, envgroups/rest.go), but the pinned spec declares the
+// items as envGroupMeta, which lacks the envGroup wrapper.
+var censusSpecMisdeclared = map[string][]string{
+	"webhooks": {`/*/webhook/secret: property "secret" is missing`},
+	"env-groups": {
+		`/*/id: property "id" is missing`, `/*/name: property "name" is missing`, `/*/ownerId: property "ownerId" is missing`,
+		`/*/createdAt: property "createdAt" is missing`, `/*/updatedAt: property "updatedAt" is missing`,
+		`/*/serviceLinks: property "serviceLinks" is missing`,
+	},
+}
+
+// censusStoreOrder is the lists whose GraphQL field answers a list with no
+// limit or cursor in the store's order, where REST sorts by id
+// (core.StablePage keeps the order of an unpaged list). The valid-filter test
+// compares such a list's unpaged rows as a set, and a paged one in order.
+var censusStoreOrder = map[string]string{
+	"list-disks":                "w2/121: GraphQL disks lists an unpaged list in store order, REST by id",
+	"list-registry-credentials": "w2/121: GraphQL registryCredentials lists an unpaged list in store order, REST by id",
+	"list-env-groups":           "w2/121: GraphQL envGroups lists an unpaged list in store order, REST by id",
+}
+
 // censusUnwired is every twin the in-memory server cannot drive end to end,
 // with what is missing and the note that owns wiring it. A twin the census
 // does reach fails the test until it is removed.
-var censusUnwired = map[string]string{
-	"list-disks":                "w2/117: the census server has no control-plane store, so GraphQL disks answers before its filters",
-	"list-registry-credentials": "w2/117: the census server has no registry credential store",
-	"list-owners":               "w2/117: the census server has no workspaces store",
-}
+var censusUnwired = map[string]string{}
 
 // TestListFiltersMeanTheSameOnEverySurface is w2/m1012: each served Render
 // list is sent the same invalid filters on REST, its GraphQL field and its MCP
@@ -660,10 +844,114 @@ var validCases = map[string][]validCase{
 	},
 	"list-sandbox-groups": {
 		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"everything", map[string][]string{"limit": {"100"}}, 2},
+		{"the page after the first", map[string][]string{"cursor": {"sbg-first"}}, 1},
+	},
+	"list-webhooks": {
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"everything", map[string][]string{"limit": {"100"}}, 2},
+	},
+	"list-blueprint-syncs": {
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"everything", map[string][]string{"limit": {"100"}}, 2},
+	},
+	"list-disks": {
+		{"one name", map[string][]string{"name": {"data"}}, 1},
+		{"names comma or repeated", map[string][]string{"name": {"data", "cache"}}, 2},
+		{"a name no disk has", map[string][]string{"name": {"missing"}}, 0},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
+		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"created before the second", map[string][]string{"createdBefore": {"2026-07-02T00:00:00Z"}}, 1},
+		{"updated after the first", map[string][]string{"updatedAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
+	},
+	"list-registry-credentials": {
+		{"one name", map[string][]string{"name": {"hub"}}, 1},
+		{"a name no credential has", map[string][]string{"name": {"missing"}}, 0},
+		{"one registry", map[string][]string{"type": {"GITHUB"}}, 1},
+		{"a registry no credential uses", map[string][]string{"type": {"GITLAB"}}, 0},
+		{"one username", map[string][]string{"username": {"alice"}}, 1},
+		{"two usernames", map[string][]string{"username": {"alice", "bob"}}, 2},
+		{"a username and a registry that exclude it", map[string][]string{"username": {"alice"}, "type": {"GITHUB"}}, 0},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
+		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"created before the second", map[string][]string{"createdBefore": {"2026-07-02T00:00:00Z"}}, 1},
+		{"updated after the first", map[string][]string{"updatedAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
+	},
+	"list-env-groups": {
+		{"one name", map[string][]string{"name": {"shared"}}, 1},
+		{"a name no group has", map[string][]string{"name": {"missing"}}, 0},
+		{"the environment's group", map[string][]string{"environmentId": {"evm-1"}}, 1},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
+		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"created before the second", map[string][]string{"createdBefore": {"2026-07-02T00:00:00Z"}}, 1},
+		{"updated after the first", map[string][]string{"updatedAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
+	},
+	"list-key-value": {
+		{"one name", map[string][]string{"name": {"cache"}}, 1},
+		{"a name no store has", map[string][]string{"name": {"missing"}}, 0},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
+		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"created before the second", map[string][]string{"createdBefore": {"2026-07-02T00:00:00Z"}}, 1},
+		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
+	},
+	"list-postgres": {
+		{"one name", map[string][]string{"name": {"cache"}}, 1},
+		{"a name no database has", map[string][]string{"name": {"missing"}}, 0},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 2},
+		{"created after the first", map[string][]string{"createdAfter": {"2026-07-02T00:00:00Z"}}, 1},
+		{"created before the second", map[string][]string{"createdBefore": {"2026-07-02T00:00:00Z"}}, 1},
+		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
+	},
+	"get-env-vars-for-service": {
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"a page of two", map[string][]string{"limit": {"2"}}, 2},
+		{"everything", map[string][]string{"limit": {"100"}}, 3},
+	},
+	"list-secret-files-for-service": {
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"everything", map[string][]string{"limit": {"100"}}, 2},
+	},
+	"list-builds-in-build-source": {
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"everything", map[string][]string{"limit": {"100"}}, 2},
+	},
+	"list-sandboxes": {
+		{"running only", map[string][]string{"status": {"running"}}, 1},
+		{"suspended only", map[string][]string{"status": {"suspended"}}, 1},
+		{"two statuses", map[string][]string{"status": {"running", "suspended"}}, 2},
+		{"a status no sandbox has", map[string][]string{"status": {"creating"}}, 0},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"everything", map[string][]string{"limit": {"100"}}, 2},
+	},
+	"list-owners": {
+		{"one name", map[string][]string{"name": {"Alpha Team"}}, 1},
+		{"a slug", map[string][]string{"name": {"gamma"}}, 1},
+		{"a name no workspace has", map[string][]string{"name": {"missing"}}, 0},
+		{"a page of one", map[string][]string{"limit": {"1"}}, 1},
+		{"an email no workspace has", map[string][]string{"email": {"nobody@example.com"}}, 0},
 	},
 	"list-events": {
 		{"a page of two", map[string][]string{"limit": {"2"}}, 2},
 	},
+}
+
+// sameRows compares a surface's rows with REST's, in order, except for an
+// unpaged list in censusStoreOrder.
+func sameRows(op string, vc validCase, got, want []string) bool {
+	_, limited := vc.params["limit"]
+	_, paged := vc.params["cursor"]
+	if censusStoreOrder[op] != "" && !limited && !paged {
+		return slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want)))
+	}
+	return slices.Equal(got, want)
 }
 
 // rowIDs is the id of each row of a list response in order: the first "id"
@@ -682,21 +970,23 @@ func rowIDs(t *testing.T, doc any) []string {
 			}
 		}
 	}
-	var first func(any) string
-	first = func(node any) string {
+	// The row's identity is its first "id"; a row without one (an environment
+	// variable, a secret file) is named by its "key" or "name".
+	var first func(any, string) string
+	first = func(node any, field string) string {
 		switch v := node.(type) {
 		case map[string]any:
-			if id, ok := v["id"].(string); ok {
+			if id, ok := v[field].(string); ok {
 				return id
 			}
 			for _, key := range slices.Sorted(maps.Keys(v)) {
-				if id := first(v[key]); id != "" {
+				if id := first(v[key], field); id != "" {
 					return id
 				}
 			}
 		case []any:
 			for _, item := range v {
-				if id := first(item); id != "" {
+				if id := first(item, field); id != "" {
 					return id
 				}
 			}
@@ -705,7 +995,13 @@ func rowIDs(t *testing.T, doc any) []string {
 	}
 	ids := []string{}
 	for _, row := range rows {
-		ids = append(ids, first(row))
+		id := first(row, "id")
+		for _, field := range []string{"key", "name"} {
+			if id == "" {
+				id = first(row, field)
+			}
+		}
+		ids = append(ids, id)
 	}
 	return ids
 }
@@ -714,6 +1010,16 @@ func rowIDs(t *testing.T, doc any) []string {
 // refused is the refusal's text.
 func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []string, refused string) {
 	e.t.Helper()
+	params := map[string][]string{}
+	for k, vs := range vc.params {
+		for _, v := range vs {
+			for placeholder, id := range e.fixture {
+				v = strings.ReplaceAll(v, placeholder, id)
+			}
+			params[k] = append(params[k], v)
+		}
+	}
+	vc.params = params
 	switch {
 	case surface == "REST", surface == "REST repeated":
 		q := url.Values{}
@@ -730,7 +1036,7 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 		// A comma that separates members travels as itself: REST keeps a
 		// percent-encoded comma in a name literal.
 		raw := strings.ReplaceAll(q.Encode(), "%2C", ",")
-		rec := do(e.t, e.h, http.MethodGet, "/v1/"+tw.rest+"?"+raw, testToken, "")
+		rec := do(e.t, e.handlerFor(tw.rest), http.MethodGet, "/v1/"+tw.rest+"?"+raw, testToken, "")
 		if rec.Code != http.StatusOK {
 			return nil, rec.Body.String()
 		}
@@ -755,8 +1061,16 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 			}
 			args[a.PrivateName] = shaped(a.PrivateName, vs, strings.Contains(a.Type.String(), "["))
 		}
-		query := "{ " + tw.graphql + "(" + gqlArgs(args) + ") { id } }"
-		res := graphql.Do(graphql.Params{Schema: *e.schema, RequestString: query, Context: e.ctx})
+		// A row is selected by its id; one without an id (an environment variable,
+		// a secret file) by every field.
+		var res *graphql.Result
+		for _, selection := range []string{" { id }", gqlRowSelection(field.Type, 3)} {
+			query := "{ " + tw.graphql + "(" + gqlArgs(args) + ")" + selection + " }"
+			res = graphql.Do(graphql.Params{Schema: *e.schema, RequestString: query, Context: e.ctx})
+			if len(res.Errors) == 0 || !strings.HasPrefix(res.Errors[0].Message, "Cannot query field") {
+				break
+			}
+		}
 		if len(res.Errors) > 0 {
 			return nil, res.Errors[0].Message
 		}
@@ -803,6 +1117,39 @@ func (e *censusEnv) rowsOf(tw listTwin, vc validCase, surface string) (ids []str
 		}
 		return rowIDs(e.t, doc), ""
 	}
+}
+
+// gqlRowSelection selects the scalar fields of a row's type and of the objects
+// inside it, to depth levels, for a row that has no id of its own.
+func gqlRowSelection(t graphql.Type, depth int) string {
+	switch x := t.(type) {
+	case *graphql.NonNull:
+		return gqlRowSelection(x.OfType, depth)
+	case *graphql.List:
+		return gqlRowSelection(x.OfType, depth)
+	case *graphql.Object:
+		var fields []string
+		for _, name := range slices.Sorted(maps.Keys(x.Fields())) {
+			def := x.Fields()[name]
+			if slices.ContainsFunc(def.Args, func(a *graphql.Argument) bool { return a.Type.String() != strings.TrimSuffix(a.Type.String(), "!") }) {
+				continue
+			}
+			switch graphql.GetNullable(def.Type).(type) {
+			case *graphql.Scalar, *graphql.Enum:
+				fields = append(fields, name)
+			case *graphql.Object, *graphql.List:
+				if depth > 1 {
+					if sub := gqlRowSelection(def.Type, depth-1); sub != "" {
+						fields = append(fields, name+sub)
+					}
+				}
+			}
+		}
+		if len(fields) > 0 {
+			return " { " + strings.Join(fields, " ") + " }"
+		}
+	}
+	return ""
 }
 
 // shaped is a case value as one surface takes it: a list for a list
@@ -865,13 +1212,43 @@ func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 					switch {
 					case refused != "":
 						t.Errorf("%s refused a valid filter: %s", surface, refused)
-					case !slices.Equal(got, want):
+					case !sameRows(op, vc, got, want):
 						t.Errorf("%s listed %v, REST listed %v", surface, got, want)
 					}
 				}
 			})
 		}
 	}
+}
+
+// TestCensusSpecExceptionsStayScoped holds censusSpecMisdeclared to what it
+// says: each path it names still draws a violation from the pinned schema with
+// rows in the list, and every violation line is one recorded, so the exception
+// cannot shield an unrelated defect and goes when the spec is fixed.
+func TestCensusSpecExceptionsStayScoped(t *testing.T) {
+	row := regexp.MustCompile(`^/\d+/`)
+	for path, allowed := range censusSpecMisdeclared {
+		env := newCensusEnv(t)
+		do(t, env.excused, http.MethodGet, "/v1/"+path, testToken, "")
+		if len(env.excusedTB.errors) == 0 {
+			t.Errorf("GET /v1/%s conforms to the pinned schema now: remove it from censusSpecMisdeclared", path)
+		}
+		for _, violation := range env.excusedTB.errors {
+			for _, line := range strings.Split(violation, "\n")[2:] {
+				if line = row.ReplaceAllString(strings.TrimSpace(line), "/*/"); !slices.Contains(allowed, line) {
+					t.Errorf("GET /v1/%s: a violation outside the recorded exception: %s", path, line)
+				}
+			}
+		}
+	}
+}
+
+// censusNoForeignCursor is the lists with rows whose cursor names no row
+// another workspace could own, each with why.
+var censusNoForeignCursor = map[string]string{
+	"list-events":                   "the cursor is an event key of one service's own history; no other workspace's row has a key in it",
+	"get-env-vars-for-service":      "the cursor is a variable name inside one service's own map",
+	"list-secret-files-for-service": "the cursor is a file name inside one service's own map",
 }
 
 // TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface is w2/m1012's
@@ -882,14 +1259,33 @@ func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 func TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface(t *testing.T) {
 	env := newCensusEnv(t)
 	foreign := map[string]string{
-		"list-services":           "srv-ffffffffffffffffffff",
-		"list-build-sources":      "bds-ffffffffffffffffffff",
-		"list-projects":           env.foreign["prj"],
-		"list-sandbox-groups":     env.foreign["sbg"],
-		"list-webhook-events":     env.foreign["whd"],
-		"list-blueprint-syncs":    env.foreign["bsy"],
-		"list-sandbox-snapshots":  env.foreign["snp"],
-		"list-sandbox-executions": env.foreign["exe"],
+		"list-services":               "srv-ffffffffffffffffffff",
+		"list-build-sources":          "bds-ffffffffffffffffffff",
+		"list-projects":               env.foreign["prj"],
+		"list-sandbox-groups":         env.foreign["sbg"],
+		"list-webhook-events":         env.foreign["whd"],
+		"list-blueprint-syncs":        env.foreign["bsy"],
+		"list-sandbox-snapshots":      env.foreign["snp"],
+		"list-sandbox-executions":     env.foreign["exe"],
+		"list-disks":                  env.foreign["dsk"],
+		"list-registry-credentials":   env.foreign["rgc"],
+		"list-env-groups":             env.foreign["evg"],
+		"list-key-value":              env.foreign["kv"],
+		"list-postgres":               env.foreign["pg"],
+		"list-webhooks":               env.foreign["whk"],
+		"list-owners":                 "tea-b",
+		"list-environments":           env.foreign["evm"],
+		"list-sandbox-builds":         env.foreign["sbb"],
+		"list-builds-in-build-source": env.foreign["bld"],
+		"list-sandboxes":              env.foreign["sbx"],
+	}
+	for op := range validCases {
+		switch reason, exempt := censusNoForeignCursor[op]; {
+		case exempt && foreign[op] != "":
+			t.Errorf("%s has a foreign cursor now (%s): remove it from censusNoForeignCursor", op, reason)
+		case !exempt && foreign[op] == "":
+			t.Errorf("%s holds rows and has no foreign cursor: add one, or record why in censusNoForeignCursor", op)
+		}
 	}
 	for _, op := range slices.Sorted(maps.Keys(foreign)) {
 		t.Run(op, func(t *testing.T) {

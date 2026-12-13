@@ -198,7 +198,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return gqlutil.Page(p, out, func(b Sandbox) string { return b.ID })
+				// REST's order: newest first, which a page keeps.
+				return gqlutil.PageInOrder(p, out, func(b Sandbox) string { return b.ID })
 			},
 		},
 		// Render's execution history, newest first (w32/m298).

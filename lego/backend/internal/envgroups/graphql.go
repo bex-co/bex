@@ -24,6 +24,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	"github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // graphql.go is the env-groups GraphQL fragment. Types carry distinct names
@@ -286,6 +287,12 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				filter.Names, filter.EnvironmentIDs = rows.Names, gqlutil.StringList(p.Args["environmentId"])
+				// Match on the storage spelling, as REST's head does: the public
+				// evm- alias every view answers with names the same environment
+				// as its env- key.
+				for i, environmentID := range filter.EnvironmentIDs {
+					filter.EnvironmentIDs[i] = id.EnvironmentStorageID(environmentID)
+				}
 				filter.CreatedBefore, filter.CreatedAfter = rows.Created.Before, rows.Created.After
 				filter.UpdatedBefore, filter.UpdatedAfter = rows.Updated.Before, rows.Updated.After
 				groups, err := s.listEnvGroupsFilteredFetched(bound, filter)

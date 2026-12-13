@@ -25,6 +25,7 @@ package api
 // validated against the pinned OpenAPI contract without growing Allowlist.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -356,6 +357,10 @@ func (s *conformSandboxStore) SandboxGroups(_ context.Context, ws string) ([]sto
 			out = append(out, g)
 		}
 	}
+	// The PG store's order: newest first, then by id.
+	slices.SortFunc(out, func(a, b store.SandboxGroup) int {
+		return -cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
 	return out, nil
 }
 
