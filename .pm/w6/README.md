@@ -784,7 +784,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [x] **273** — [The log forwarder records why an HTTPS destination refused a batch](done/273.md) (~1h) ← found while running /loopx w6 (2026-12-12)
 - [x] **274** — [A check refuses a change that rewrites a workstream README as a whole file](done/274.md) (~1h) ← found while running /loopx w6 (2026-12-12)
 - [x] **275** — [main's dashboard-operations ledger test passes again](done/275.md) (~1h) — done 2026-12-12 ← found while running /loopx w6 (2026-12-12)
-- [ ] **276** — [A finished job of a deleted service stops being listed](276.md) (~1h) ← found while running /loopx w6 (2026-12-12)
+- [x] **276** — [A finished job of a deleted service stops being listed](done/276.md) (~1h) — closed 2026-12-13, not reproducible: a deleted worker's AppJob and App were gone in 10 s and its jobs list answered 404 ← found while running /loopx w6 (2026-12-12)
 - [x] **107** — [Ship gates run the native custody tests when a custody-pinned file changes](done/107.md) — done 2026-11-07 ← `/pm-brainstorm w6` 2026-11-07
 - [x] **108** — [Runner-pool docs match the three pools, their limits and caches](done/108.md) — done 2026-11-07 ← `/pm-brainstorm w6` 2026-11-07
 - [x] **109** — [pg-operand verifies its image before pushing it](done/109.md) — done 2026-11-08 ← `/pm-brainstorm w6` 2026-11-07
