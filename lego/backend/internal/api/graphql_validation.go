@@ -52,6 +52,8 @@ func (s *Server) runGraphQL(ctx context.Context, body graphqlRequestBody, doc *a
 		result = &graphql.Result{Errors: v.Errors}
 	} else if errs := booleanVariableErrors(s.schema, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
 		result = &graphql.Result{Errors: errs}
+	} else if errs := nullPartialUpdateErrors(doc, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
+		result = &graphql.Result{Errors: errs}
 	} else {
 		result = graphql.Execute(graphql.ExecuteParams{
 			Schema:        s.schema,
@@ -76,6 +78,71 @@ func operationDefinitions(doc *ast.Document) []*ast.OperationDefinition {
 		}
 	}
 	return ops
+}
+
+// graphqlPartialUpdateArgs names, for each partial-update mutation, the
+// optional arguments whose absence means "leave it unchanged" and whose null
+// REST and MCP refuse. graphql-go drops an argument given as null from
+// p.Args, so a resolver reading them by pointer (gqlutil.StrPtr, BoolPtr,
+// IntPtr) cannot tell null from an omission and would answer success
+// (w2/122). Arguments that are legitimately nullable (ownerId, confirm,
+// dryRun, filters) are not listed; TestGraphQLPartialUpdateArgsAreSchemaArguments
+// holds each entry to the schema.
+var graphqlPartialUpdateArgs = map[string][]string{
+	"updateDisk":            {"name", "mountPath", "sizeGB"},
+	"updateWebhookEndpoint": {"name", "url", "enabled"},
+}
+
+// nullPartialUpdateErrors refuses a variable bound to null for a listed
+// argument of a listed mutation, wherever in the operation (aliases,
+// fragments) the mutation field sits.
+func nullPartialUpdateErrors(doc *ast.Document, op *ast.OperationDefinition, vars map[string]any) []gqlerrors.FormattedError {
+	if op == nil || op.Operation != ast.OperationTypeMutation {
+		return nil
+	}
+	fragments := map[string]*ast.FragmentDefinition{}
+	for _, def := range doc.Definitions {
+		if f, ok := def.(*ast.FragmentDefinition); ok && f.Name != nil {
+			fragments[f.Name.Value] = f
+		}
+	}
+	var errs []gqlerrors.FormattedError
+	visited := map[string]bool{}
+	var walk func(set *ast.SelectionSet)
+	walk = func(set *ast.SelectionSet) {
+		if set == nil {
+			return
+		}
+		for _, sel := range set.Selections {
+			switch sel := sel.(type) {
+			case *ast.Field:
+				if sel.Name == nil {
+					continue
+				}
+				for _, arg := range sel.Arguments {
+					v, ok := arg.Value.(*ast.Variable)
+					if arg.Name == nil || !ok || v.Name == nil || !slices.Contains(graphqlPartialUpdateArgs[sel.Name.Value], arg.Name.Value) {
+						continue
+					}
+					if value, given := vars[v.Name.Value]; given && value == nil {
+						errs = append(errs, gqlerrors.FormatError(validationError(
+							fmt.Sprintf(`Argument "%s" of "%s" cannot be null; omit it to leave it unchanged.`, arg.Name.Value, sel.Name.Value), arg)))
+					}
+				}
+			case *ast.InlineFragment:
+				walk(sel.SelectionSet)
+			case *ast.FragmentSpread:
+				if sel.Name != nil && !visited[sel.Name.Value] {
+					visited[sel.Name.Value] = true
+					if f := fragments[sel.Name.Value]; f != nil {
+						walk(f.SelectionSet)
+					}
+				}
+			}
+		}
+	}
+	walk(op.SelectionSet)
+	return errs
 }
 
 // booleanVariableErrors refuses a variable that reaches a Boolean with a value

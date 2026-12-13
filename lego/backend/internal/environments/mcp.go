@@ -18,6 +18,7 @@ package environments
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -158,8 +159,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 // preflightEnvironmentPatch validates authorization, name/ACL/plan rules, and
 // every requested membership list read-only before applyEnvironmentPatch runs
 // its first write op (w31/086, w31/303). An empty patch still enforces write
-// authorization (RelCanCreate) before falling through to PatchOps's read-only
-// no-op return.
+// authorization (RelCanCreate) first, then is refused as REST and GraphQL
+// refuse it (w2/122).
 func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnvironmentArgs, patch EnvironmentPatch) error {
 	authCtx, err := s.scopeEnvironment(ctx, in.ID)
 	if err != nil {
@@ -176,7 +177,9 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 	hasUpdate := patch.Name != nil || patch.hasACL()
 	hasMembers := in.ServiceIDs != nil || in.DatabaseIDs != nil || in.KeyValueIDs != nil || in.EnvGroupIDs != nil
 	if !hasUpdate && !hasMembers {
-		return nil
+		// REST PATCH and GraphQL updateEnvironment refuse an update that
+		// names nothing (Update); the third surface answers the same (w2/122).
+		return fmt.Errorf("%w: nothing to update: set name, an access rule or a membership list", core.ErrBadRequest)
 	}
 	proposed := e
 	if hasUpdate {

@@ -181,12 +181,25 @@ func TestUpdateEnvironmentRenameReplacesTheRetiredVerb(t *testing.T) {
 	}
 }
 
-func TestUpdateEnvironmentWithNoFieldsIsAReadOnlyNoOp(t *testing.T) {
-	_, id, call := updateEnvironmentFixture(t)
-
-	got := call(map[string]any{"id": id})
-	if got.Name != "production" || !slices.Equal(got.ServiceIDs, []string{"web"}) {
-		t.Fatalf("empty update_environment changed state: %+v", got)
+// w2/122: an update that names nothing is a 400 here as it is on REST PATCH
+// and GraphQL updateEnvironment, and it changes nothing.
+func TestUpdateEnvironmentWithNoFieldsIsRefusedAsOnRESTAndGraphQL(t *testing.T) {
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	svc, _ := newServiceWithClient(st, sampleApp("web"))
+	svc.Databases = newDatabaseIndex()
+	svc.KeyValues = newKeyValueIndex()
+	svc.EnvGroups = &fakeEnvGroupIndex{}
+	e, err := svc.Create(ctxAs("user-a"), "prj-1", "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.applyEnvironmentPatch(ctxAs("user-a"), updateEnvironmentArgs{ID: e.ID})
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "nothing to update") {
+		t.Fatalf("empty update_environment = %v, want a 400 nothing to update", err)
+	}
+	if got, err := svc.Get(ctxAs("user-a"), e.ID); err != nil || got.Name != "production" {
+		t.Fatalf("refused update changed state: %+v %v", got, err)
 	}
 }
 

@@ -668,7 +668,11 @@ var writeFields = []writeField{
 			{name: "GraphQL renameProject", ops: []string{"GQL Mutation.renameProject"}, send: storeGQL(kindProject, "renameProject", "name", "String!", false)},
 			{name: "MCP update_project", ops: []string{"MCP update_project"}, send: storeMCP(kindProject, "name")},
 		}},
-	{name: "environment name", kind: kindEnvironment, valid: "staging", other: "qa", unknown: strings.Repeat("x", 300),
+	// required: an environment update that names nothing is a 400 on every
+	// surface (w2/122), though Render's environmentPATCHInput declares no
+	// required field and Render's answer to {} is unverified: bex's own rule,
+	// recorded in ADR018.
+	{name: "environment name", kind: kindEnvironment, valid: "staging", other: "qa", unknown: strings.Repeat("x", 300), required: true,
 		read: func(d map[string]any) string { return nested(d, "name") },
 		surfaces: []writeSurface{
 			{name: "REST PATCH /v1/environments/{id}", ops: []string{"REST PATCH /v1/environments/{id}"}, send: storeREST(kindEnvironment, "name")},
@@ -848,25 +852,7 @@ func (c *contractHarness) resource(k resourceKind) (string, map[string]any) {
 // writeCensusPending is every case the surfaces still answer differently,
 // keyed "<field> | <surface> | <input>", with the inbox note that owns it. A
 // key whose case now agrees fails the test, so the list only shrinks.
-var writeCensusPending = map[string]string{
-	"environment name | REST PATCH /v1/environments/{id} | omitted": writeEmptyEnvOwner,
-	"environment name | GraphQL updateEnvironment | omitted":        writeEmptyEnvOwner,
-	"webhook name | GraphQL updateWebhookEndpoint | null":           writeNullOwner,
-	"webhook url | GraphQL updateWebhookEndpoint | null":            writeNullOwner,
-	"webhook enabled | GraphQL updateWebhookEndpoint | null":        writeNullOwner,
-	"disk name | GraphQL updateDisk | null":                         writeNullOwner,
-	"disk mountPath | GraphQL updateDisk | null":                    writeNullOwner,
-	"disk sizeGB | GraphQL updateDisk | null":                       writeNullOwner,
-}
-
-// writeEmptyEnvOwner is the note for REST and GraphQL refusing an environment
-// update that names no field where update_environment takes it as no change.
-const writeEmptyEnvOwner = "w2/122: an empty environment update is a 400 on REST and GraphQL and a no-op on MCP"
-
-// writeNullOwner is the note for GraphQL reading an explicit null of an
-// optional mutation argument as an omission: graphql-go drops the key, so a
-// resolver cannot tell it from an omitted one, where REST and MCP refuse it.
-const writeNullOwner = "w2/122: GraphQL reads a null for an optional mutation argument as an omission"
+var writeCensusPending = map[string]string{}
 
 func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 	seen := map[string]bool{}

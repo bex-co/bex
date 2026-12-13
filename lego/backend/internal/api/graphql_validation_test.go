@@ -541,3 +541,59 @@ func TestSetMaintenanceModeRefusesAStringEnabled(t *testing.T) {
 		t.Errorf("errors = %+v", got.Errors)
 	}
 }
+
+// TestGraphQLPartialUpdateArgsAreSchemaArguments holds graphqlPartialUpdateArgs
+// to the schema: each entry is a nullable argument of a mutation that exists.
+func TestGraphQLPartialUpdateArgsAreSchemaArguments(t *testing.T) {
+	srv, _ := scopedKeyServer(t)
+	fields := srv.schema.MutationType().Fields()
+	for mutation, names := range graphqlPartialUpdateArgs {
+		def, ok := fields[mutation]
+		if !ok {
+			t.Errorf("%s is not a mutation", mutation)
+			continue
+		}
+		for _, name := range names {
+			var found *graphql.Argument
+			for _, a := range def.Args {
+				if a.Name() == name {
+					found = a
+				}
+			}
+			if found == nil {
+				t.Errorf("%s has no argument %s", mutation, name)
+			} else if _, nonNull := found.Type.(*graphql.NonNull); nonNull {
+				t.Errorf("%s(%s) is required, so null is already refused: drop it", mutation, name)
+			}
+		}
+	}
+}
+
+// TestGraphQLRefusesNullForAPartialUpdateArgument is w2/122: a variable bound
+// to null for a listed argument is refused, through an alias or a fragment;
+// an omitted variable, a value, and a null for an unlisted argument pass.
+func TestGraphQLRefusesNullForAPartialUpdateArgument(t *testing.T) {
+	cases := []struct {
+		name, doc string
+		vars      map[string]any
+		refused   bool
+	}{
+		{"null", `mutation($v: String) { updateDisk(id: "d", name: $v) { id } }`, map[string]any{"v": nil}, true},
+		{"alias", `mutation($v: Int) { a: updateDisk(id: "d", sizeGB: $v) { id } }`, map[string]any{"v": nil}, true},
+		{"fragment", `mutation($v: Boolean) { ...F } fragment F on Mutation { updateWebhookEndpoint(id: "w", enabled: $v) { id } }`, map[string]any{"v": nil}, true},
+		{"inline fragment", `mutation($v: String) { ... { updateWebhookEndpoint(id: "w", url: $v) { id } } }`, map[string]any{"v": nil}, true},
+		{"omitted", `mutation($v: String) { updateDisk(id: "d", name: $v) { id } }`, map[string]any{}, false},
+		{"value", `mutation($v: String) { updateDisk(id: "d", name: $v) { id } }`, map[string]any{"v": "x"}, false},
+		{"unlisted argument", `mutation($v: String) { updateWebhookEndpoint(id: "w", ownerId: $v) { id } }`, map[string]any{"v": nil}, false},
+		{"other mutation", `mutation($v: String) { deleteDisk(id: $v) }`, map[string]any{"v": nil}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := mustParseGraphQL(t, c.doc)
+			errs := nullPartialUpdateErrors(doc, selectGraphQLOperation(operationDefinitions(doc), ""), c.vars)
+			if (len(errs) > 0) != c.refused {
+				t.Fatalf("refused=%v, want %v: %v", len(errs) > 0, c.refused, errs)
+			}
+		})
+	}
+}
