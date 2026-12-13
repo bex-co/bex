@@ -572,11 +572,17 @@ func StablePage[T any](items []T, after string, limit int, requested bool, curso
 	if !requested {
 		return items
 	}
+	return Page(SortedByCursor(items, cursorOf), after, limit, cursorOf)
+}
+
+// SortedByCursor is a copy of items in cursor (id) order, the order REST
+// answers every list in.
+func SortedByCursor[T any](items []T, cursorOf func(T) string) []T {
 	ordered := slices.Clone(items)
 	slices.SortStableFunc(ordered, func(a, b T) int {
 		return cmp.Compare(cursorOf(a), cursorOf(b))
 	})
-	return Page(ordered, after, limit, cursorOf)
+	return ordered
 }
 
 // ParseLimit64 parses an optional integer query param value without echoing

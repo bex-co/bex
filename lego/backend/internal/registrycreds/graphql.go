@@ -197,7 +197,12 @@ func filterCredentialViews(args map[string]any, views []CredentialView) ([]Crede
 			(len(usernames) == 0 || slices.Contains(usernames, v.Username)) &&
 			f.KeepRFC3339(v.Name, v.CreatedAt, v.UpdatedAt)
 	})
-	return core.StablePage(views, cursor, limit, cursorSet || limitSet, func(v CredentialView) string { return v.ID }), nil
+	byID := func(v CredentialView) string { return v.ID }
+	if !cursorSet && !limitSet {
+		// REST answers id order, so an unpaged list does too (w2/121).
+		return core.SortedByCursor(views, byID), nil
+	}
+	return core.StablePage(views, cursor, limit, true, byID), nil
 }
 
 // GraphQLQuery returns registryCredentials(ownerId), registryCredential(id,

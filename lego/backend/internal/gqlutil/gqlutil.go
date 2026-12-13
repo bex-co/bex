@@ -519,6 +519,21 @@ func Page[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([
 	return core.StablePage(items, cursor, limit, cursorSet || limitSet, cursorOf), nil
 }
 
+// PageByID is Page for a list REST always answers in id order: an unpaged
+// list is every item sorted by id (Page leaves it in store order, so one
+// workspace read two orders, w2/121), a requested page is Page's.
+func PageByID[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([]T, error) {
+	_, cursorSet := p.Args["cursor"].(string)
+	_, limitSet, err := PageLimitRange(p.Args)
+	if err != nil {
+		return nil, err
+	}
+	if !cursorSet && !limitSet {
+		return core.SortedByCursor(items, cursorOf), nil
+	}
+	return Page(p, items, cursorOf)
+}
+
 // PageInOrder is Page for a list whose own order is the contract, one REST
 // pages as it stands (the sandboxes list, newest first): a requested page is a
 // slice of the items in that order, not of their id order. Unpaged, it returns

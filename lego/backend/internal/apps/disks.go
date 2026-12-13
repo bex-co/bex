@@ -722,7 +722,7 @@ func (s *Service) diskGQLQueryFields() graphql.Fields {
 				disks = core.Filter(disks, func(d DiskView) bool {
 					return (len(diskIDs) == 0 || slices.Contains(diskIDs, d.ID)) && f.Keep(d.Name, d.CreatedAt, d.UpdatedAt)
 				})
-				return gqlutil.Page(p, disks, func(d DiskView) string { return d.ID })
+				return gqlutil.PageByID(p, disks, func(d DiskView) string { return d.ID })
 			},
 		},
 		"disk": &graphql.Field{

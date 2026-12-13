@@ -695,16 +695,6 @@ var censusSpecMisdeclared = map[string][]string{
 	},
 }
 
-// censusStoreOrder is the lists whose GraphQL field answers a list with no
-// limit or cursor in the store's order, where REST sorts by id
-// (core.StablePage keeps the order of an unpaged list). The valid-filter test
-// compares such a list's unpaged rows as a set, and a paged one in order.
-var censusStoreOrder = map[string]string{
-	"list-disks":                "w2/121: GraphQL disks lists an unpaged list in store order, REST by id",
-	"list-registry-credentials": "w2/121: GraphQL registryCredentials lists an unpaged list in store order, REST by id",
-	"list-env-groups":           "w2/121: GraphQL envGroups lists an unpaged list in store order, REST by id",
-}
-
 // censusUnwired is every twin the in-memory server cannot drive end to end,
 // with what is missing and the note that owns wiring it. A twin the census
 // does reach fails the test until it is removed.
@@ -941,17 +931,6 @@ var validCases = map[string][]validCase{
 	"list-events": {
 		{"a page of two", map[string][]string{"limit": {"2"}}, 2},
 	},
-}
-
-// sameRows compares a surface's rows with REST's, in order, except for an
-// unpaged list in censusStoreOrder.
-func sameRows(op string, vc validCase, got, want []string) bool {
-	_, limited := vc.params["limit"]
-	_, paged := vc.params["cursor"]
-	if censusStoreOrder[op] != "" && !limited && !paged {
-		return slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want)))
-	}
-	return slices.Equal(got, want)
 }
 
 // rowIDs is the id of each row of a list response in order: the first "id"
@@ -1212,7 +1191,7 @@ func TestListFiltersReturnTheSameRowsOnEverySurface(t *testing.T) {
 					switch {
 					case refused != "":
 						t.Errorf("%s refused a valid filter: %s", surface, refused)
-					case !sameRows(op, vc, got, want):
+					case !slices.Equal(got, want):
 						t.Errorf("%s listed %v, REST listed %v", surface, got, want)
 					}
 				}
