@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   toChartEventMarkers,
   toDatabaseEventMarkers,
+  databaseEventTime,
   clusterMarkers,
   type ChartEventMarker,
 } from "../chart-events";
@@ -339,9 +340,11 @@ describe("toDatabaseEventMarkers", () => {
       timestamp,
       details: {
         __typename: "ServiceEventDetails",
+        coverageEnd: null,
         enabled: null,
         leaderId: null,
         message: null,
+        oom: null,
         reasonCode: null,
         planFrom: null,
         planTo: null,
@@ -509,6 +512,12 @@ describe("toDatabaseEventMarkers", () => {
   );
 
   it("titles an outage out of memory apart, as Render's OOM variant", () => {
+    expect(
+      look(dbEvent("postgres_unavailable", { oom: true })),
+    ).toMatchObject({
+      kind: "failure",
+      labelKey: "metrics.eventDatabaseUnavailableOom",
+    });
     expect(
       look(dbEvent("postgres_unavailable", { reasonCode: "oom_killed" })),
     ).toMatchObject({
@@ -687,11 +696,34 @@ describe("toDatabaseEventMarkers", () => {
     });
   });
 
-  it("marks the window's events at their time, a WAL archive failure included, oldest first", () => {
+  it("places a WAL archive failure at its coverage end when recorded, else at its timestamp", () => {
+    const withCoverage = dbEvent(
+      "postgres_wal_archive_failed",
+      { coverageEnd: "2026-07-17T10:15:00Z" },
+      "2026-07-17T10:50:00Z",
+    );
+    const withoutCoverage = {
+      ...dbEvent("postgres_wal_archive_failed", {}, "2026-07-17T10:35:00Z"),
+      id: "evt-wal-no-coverage",
+    };
+    const coverageBeforeWindow = {
+      ...dbEvent(
+        "postgres_wal_archive_failed",
+        { coverageEnd: "2026-07-17T09:50:00Z" },
+        "2026-07-17T10:10:00Z",
+      ),
+      id: "evt-wal-before-window",
+    };
+
+    expect(databaseEventTime(withCoverage)).toBe("2026-07-17T10:15:00Z");
+    expect(databaseEventTime(withoutCoverage)).toBe("2026-07-17T10:35:00Z");
+
     const markers = toDatabaseEventMarkers(
       [
         dbEvent("postgres_restarted", {}, "2026-07-17T10:45:00Z"),
-        dbEvent("postgres_wal_archive_failed", {}, "2026-07-17T10:15:00Z"),
+        withCoverage,
+        withoutCoverage,
+        coverageBeforeWindow,
         dbEvent("postgres_available", {}, "2026-07-17T09:59:00Z"),
         dbEvent("postgres_created", {}, "not a time"),
       ],
@@ -700,6 +732,7 @@ describe("toDatabaseEventMarkers", () => {
     );
     expect(markers.map((m) => [m.id, m.time])).toEqual([
       ["evt-postgres_wal_archive_failed", Date.parse("2026-07-17T10:15:00Z")],
+      ["evt-wal-no-coverage", Date.parse("2026-07-17T10:35:00Z")],
       ["evt-postgres_restarted", Date.parse("2026-07-17T10:45:00Z")],
     ]);
   });

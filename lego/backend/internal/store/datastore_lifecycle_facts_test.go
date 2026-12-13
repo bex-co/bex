@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -300,6 +302,57 @@ func TestDatastoreWALArchiveFailureLatchesAndRearms(t *testing.T) {
 	obs.Suspended = false
 	if got := step("failed"); len(got) != 1 {
 		t.Fatalf("failure persisting after resume = %v", got)
+	}
+}
+
+// w37/m1014 t005: a WAL archive failure records its coverage end while keeping
+// the fact's own timestamp at detection; an unobserved end leaves it nil.
+func TestDatastoreWALArchiveFailureRecordsCoverageEnd(t *testing.T) {
+	st := newMemStore()
+	obs := pitrBase(t, st, "dpg-pitrwalcov00000001")
+	coverageEnd := obs.At.Add(-20 * time.Minute).UTC().Truncate(time.Second)
+
+	db := readyDatabase(obs.At)
+	db.Name = obs.DatastoreID
+	db.Labels = map[string]string{LabelTenant: obs.WorkspaceID}
+	db.Status.Conditions = append(db.Status.Conditions, metav1.Condition{
+		Type:    appv1alpha1.ConditionWALArchiving,
+		Status:  metav1.ConditionFalse,
+		Reason:  "WALArchiveStalled",
+		Message: "WAL archiving has stalled",
+	})
+	db.Status.WALArchiveCoverageEnd = coverageEnd.Format(time.RFC3339)
+
+	failObs, ok := observedDatabaseStateFor(db)
+	if !ok {
+		t.Fatal("database produced no observation")
+	}
+	failObs.At = obs.At.Add(time.Minute)
+	facts := recordPITR(t, st, failObs)
+	if len(facts) != 1 || facts[0].Type != DatastoreFactPostgresWALArchiveFailed {
+		t.Fatalf("facts = %+v, want one postgres_wal_archive_failed", facts)
+	}
+	if !facts[0].At.Equal(failObs.At) {
+		t.Errorf("At = %s, want detection time %s", facts[0].At, failObs.At)
+	}
+	if facts[0].WALCoverageEnd == nil || !facts[0].WALCoverageEnd.Equal(coverageEnd) {
+		t.Errorf("WALCoverageEnd = %v, want %s", facts[0].WALCoverageEnd, coverageEnd)
+	}
+
+	// Recover, then fail again without an observed coverage end.
+	obs.At = failObs.At.Add(time.Minute)
+	obs.WALArchiving = "ok"
+	recordPITR(t, st, obs)
+
+	db.Status.WALArchiveCoverageEnd = ""
+	unobserved, _ := observedDatabaseStateFor(db)
+	unobserved.At = obs.At.Add(time.Minute)
+	facts = recordPITR(t, st, unobserved)
+	if len(facts) != 1 || facts[0].Type != DatastoreFactPostgresWALArchiveFailed {
+		t.Fatalf("second facts = %+v, want one postgres_wal_archive_failed", facts)
+	}
+	if facts[0].WALCoverageEnd != nil {
+		t.Errorf("unobserved WALCoverageEnd = %v, want nil", facts[0].WALCoverageEnd)
 	}
 }
 

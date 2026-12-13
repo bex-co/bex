@@ -113,3 +113,54 @@ func TestPGDatastoreEventFromValuesHydrate(t *testing.T) {
 		t.Fatalf("hydrated %v, want the resize, the replica change and both upgrade edges", seen)
 	}
 }
+
+// TestPGDiskAutoscalingEnabledRoundTrip is w37/m1014 t002's store half:
+// audit_events.disk_autoscaling_enabled round-trips true, false, and NULL (for
+// rows recorded before the column existed) through both ListDatabaseEvents and
+// GetServiceEvent.
+func TestPGDiskAutoscalingEnabledRoundTrip(t *testing.T) {
+	st, pool, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	name := fmt.Sprintf("dpg-autoscale%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1`, tenant.ID)
+	})
+	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	on, off := true, false
+	inputs := []*bool{&on, &off, nil}
+	for i, val := range inputs {
+		ev := core.AuditEvent{
+			Verb: core.AuditVerbPostgresDiskAutoscalingChanged, Caller: "fixture-owner",
+			Resource: core.WorkspaceObject(tenant.ID), Target: core.DatabaseTarget(name), TargetName: "orders",
+			Outcome: core.AuditAllowed, At: base.Add(time.Duration(i) * time.Minute),
+			DiskAutoscalingEnabled: val,
+		}
+		if err := st.Record(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := st.ListDatabaseEvents(ctx, tenant.ID, name, DatabaseEventFilter{
+		Verbs: []string{core.AuditVerbPostgresDiskAutoscalingChanged}, FactTypes: []string{},
+		Since: base, Ascending: true, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != len(inputs) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(inputs))
+	}
+	for i, want := range inputs {
+		got := listed[i].Event.DiskAutoscalingEnabled
+		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Errorf("listed[%d].DiskAutoscalingEnabled = %v, want %v", i, got, want)
+		}
+		byID, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, listed[i].Event.Key))
+		if err != nil {
+			t.Fatalf("GetServiceEvent[%d]: %v", i, err)
+		}
+		gotByID := byID.Event.DiskAutoscalingEnabled
+		if (gotByID == nil) != (want == nil) || (gotByID != nil && *gotByID != *want) {
+			t.Errorf("byID[%d].DiskAutoscalingEnabled = %v, want %v", i, gotByID, want)
+		}
+	}
+}

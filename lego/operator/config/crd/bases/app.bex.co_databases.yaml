@@ -821,6 +821,14 @@ spec:
                   LastFailoverAt records the spec.failoverAt value the controller last acted
                   on, so the controller only triggers a switchover once per request.
                 type: string
+              lastOOMKilledAt:
+                description: |-
+                  LastOOMKilledAt is the RFC3339 completion time of the most recent
+                  out-of-memory kill observed on a postgres container of this database's
+                  CNPG instances (w37/m1014). Monotonic: kept across pod restarts or
+                  recreations so a two-pass control-plane outage debounce still sees the
+                  kill that caused the outage. Empty until an OOM kill is observed.
+                type: string
               observedGeneration:
                 description: ObservedGeneration is the .metadata.generation the controller
                   last reconciled.
@@ -944,6 +952,14 @@ spec:
                   ready-made connection URI (keys: username, password, dbname, host, port, uri).
                   The internal Database URL is that Secret's "uri" — the operator never copies
                   the password into status.
+                type: string
+              walArchiveCoverageEnd:
+                description: |-
+                  WALArchiveCoverageEnd is the RFC3339 time of the last successful WAL
+                  archival observed when WALArchiving became False (w37/m1014) — Render's
+                  postgres_wal_archive_failed coverageEnd. Kept while the failure lasts
+                  and cleared when archiving recovers or backups turn off. Empty when the
+                  last archival could not be observed.
                 type: string
             type: object
         required:

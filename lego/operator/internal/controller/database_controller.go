@@ -980,6 +980,10 @@ type DatabaseReconciler struct {
 	// failing, which CNPG still reports as ContinuousArchiving=True (w5/175).
 	// Nil mirrors CNPG's condition alone.
 	WALArchiveStallReader WALArchiveStallReader
+	// WALArchiveLastArchivedReader reads the last successful WAL archival time
+	// when WALArchiving becomes False (w37/m1014). Nil leaves
+	// status.walArchiveCoverageEnd unset unless a stall sample supplies it.
+	WALArchiveLastArchivedReader WALArchiveLastArchivedReader
 	// ReadReplicaSyncReader probes each ready read replica's CNPG instance
 	// manager (/pg/status) to detect stopped streaming (w4/m511). Nil skips
 	// sync probing in unit tests that do not run a status server.
@@ -2431,6 +2435,7 @@ func (r *DatabaseReconciler) readClusterStatus(
 		db.Status.HighAvailabilityEnabled = false
 		return cnpgClusterState{}
 	}
+	r.stampLastOOMKilledAt(ctx, db, cluster)
 	r.stampWALArchiving(ctx, db, cluster, backupEnabled)
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
 	phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase")
@@ -2451,6 +2456,52 @@ func (r *DatabaseReconciler) readClusterStatus(
 	// HighAvailabilityEnabled: HA is on in spec AND the cluster has ≥2 ready instances.
 	db.Status.HighAvailabilityEnabled = db.Spec.HighAvailability && ready >= 2
 	return state
+}
+
+// stampLastOOMKilledAt projects the most recent out-of-memory kill of any
+// postgres container in cluster's instance Pods onto status.lastOOMKilledAt
+// (w37/m1014). Monotonic so a replaced or restarted pod never erases the cause
+// before the control plane's two-pass outage debounce confirms the outage.
+func (r *DatabaseReconciler) stampLastOOMKilledAt(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured) {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(cluster.GetNamespace()), client.MatchingLabels{
+		cnpgClusterLabel: cluster.GetName(), cnpgPodRoleLabel: cnpgPodRoleInstance,
+	}); err != nil {
+		logf.FromContext(ctx).V(1).Info("list CloudNativePG instances for OOM status failed", "database", db.Name, "error", err)
+		return
+	}
+	latest := latestPostgresOOMKilledAt(pods.Items)
+	if latest.IsZero() {
+		return
+	}
+	if prev, err := time.Parse(time.RFC3339, db.Status.LastOOMKilledAt); err == nil && !latest.After(prev) {
+		return
+	}
+	db.Status.LastOOMKilledAt = latest.UTC().Format(time.RFC3339)
+}
+
+// latestPostgresOOMKilledAt returns the newest OOMKilled termination finish
+// time across every postgres container of pods, truncated to whole seconds UTC,
+// or zero when none is observed.
+func latestPostgresOOMKilledAt(pods []corev1.Pod) time.Time {
+	var latest time.Time
+	for i := range pods {
+		for _, cs := range pods[i].Status.ContainerStatuses {
+			if cs.Name != "postgres" {
+				continue
+			}
+			for _, term := range []*corev1.ContainerStateTerminated{cs.State.Terminated, cs.LastTerminationState.Terminated} {
+				if term == nil || term.Reason != containerReasonOOMKilled || term.FinishedAt.IsZero() {
+					continue
+				}
+				at := term.FinishedAt.UTC().Truncate(time.Second)
+				if at.After(latest) {
+					latest = at
+				}
+			}
+		}
+	}
+	return latest
 }
 
 // stampPrimaryStatus projects CNPG's primary and its promotion time onto the

@@ -139,6 +139,8 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresDiskSizeChanged, DiskSizeGB: &sixty, AuditChanges: store.AuditChanges{DiskSizeFromGB: &three}}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresHAChanged, HighAvailabilityEnabled: new(false)}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresReadReplicasChanged, AuditChanges: store.AuditChanges{ReadReplicasFrom: &two, ReadReplicasTo: &three}}},
+		{row: store.ServiceEventRow{Key: "pg-unavail:readiness", Source: store.EventSourceFact, FactType: TypePostgresUnavailable, ReasonCode: store.EventReasonReadinessFailed}},
+		{row: store.ServiceEventRow{Key: "pg-unavail:oom", Source: store.EventSourceFact, FactType: TypePostgresUnavailable, ReasonCode: store.EventReasonOOMKilled}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePostgresUpgradeStarted, VersionFrom: "16", VersionTo: "17"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePostgresUpgradeSucceeded, VersionFrom: "16", VersionTo: "17"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePostgresUpgradeFailed, VersionFrom: "16", VersionTo: "17"}},

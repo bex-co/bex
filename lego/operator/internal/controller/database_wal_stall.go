@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -65,6 +66,59 @@ type WALArchiveStall struct {
 // instance metrics from Prometheus; tests inject a deterministic reader.
 type WALArchiveStallReader func(ctx context.Context, namespace, database string) (*WALArchiveStall, error)
 
+// WALArchiveLastArchivedReader returns when one Database last archived a WAL
+// segment, or zero when never archived or unobserved (w37/m1014). Production
+// reads CNPG's pg_stat_archiver series from Prometheus; tests inject a
+// deterministic reader.
+type WALArchiveLastArchivedReader func(ctx context.Context, namespace, database string) (time.Time, error)
+
+func cnpgClusterPromSelector(namespace, database string) string {
+	return fmt.Sprintf(`namespace=%s,cnpg_io_cluster=%s`, strconv.Quote(namespace), strconv.Quote(database))
+}
+
+// NewPrometheusWALArchiveLastArchivedReader reads the last successful WAL
+// archival time for a CNPG cluster from Prometheus: directly from
+// cnpg_pg_stat_archiver_last_archived_time (> 0, since CNPG exports -1 when no
+// segment has ever been archived), falling back to the scrape timestamp minus
+// cnpg_pg_stat_archiver_seconds_since_last_archival (>= 0) when the direct
+// metric has not been scraped yet.
+func NewPrometheusWALArchiveLastArchivedReader(base string, hc *http.Client) WALArchiveLastArchivedReader {
+	if hc == nil {
+		hc = boundedhttp.Shared
+	}
+	base = strings.TrimRight(base, "/")
+	return func(ctx context.Context, namespace, database string) (time.Time, error) {
+		selector := cnpgClusterPromSelector(namespace, database)
+		samples, err := promInstantQuery(ctx, hc, base, fmt.Sprintf(
+			`max(cnpg_pg_stat_archiver_last_archived_time{%s} > 0)`, selector))
+		if err != nil {
+			return time.Time{}, fmt.Errorf("query last archived time: %w", err)
+		}
+		if at, ok := promEpochTime(samples); ok {
+			return at, nil
+		}
+		samples, err = promInstantQuery(ctx, hc, base, fmt.Sprintf(
+			`max((timestamp(cnpg_pg_stat_archiver_seconds_since_last_archival{%[1]s}) - cnpg_pg_stat_archiver_seconds_since_last_archival{%[1]s}) and (cnpg_pg_stat_archiver_seconds_since_last_archival{%[1]s} >= 0))`,
+			selector))
+		if err != nil {
+			return time.Time{}, fmt.Errorf("query seconds since last archival: %w", err)
+		}
+		at, _ := promEpochTime(samples)
+		return at, nil
+	}
+}
+
+func promEpochTime(samples []promInstantSample) (time.Time, bool) {
+	if len(samples) == 0 {
+		return time.Time{}, false
+	}
+	v := samples[0].value
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(int64(math.Round(v)), 0).UTC(), true
+}
+
 // NewPrometheusWALArchiveStallReader returns a reader over CNPG's
 // cnpg_collector_pg_wal_archive_status and pg_stat_archiver series, scraped by
 // the cnpg-tenant-db job. A segment count that never dropped to zero across
@@ -78,7 +132,7 @@ func NewPrometheusWALArchiveStallReader(base string, hc *http.Client) WALArchive
 	window := fmt.Sprintf("%dm", int(walArchiveStallAfter/time.Minute))
 	threshold := fmt.Sprintf("%d", int(walArchiveStallAfter/time.Second))
 	return func(ctx context.Context, namespace, database string) (*WALArchiveStall, error) {
-		selector := fmt.Sprintf(`namespace=%s,cnpg_io_cluster=%s`, strconv.Quote(namespace), strconv.Quote(database))
+		selector := cnpgClusterPromSelector(namespace, database)
 		ready, err := promInstantQuery(ctx, hc, base, fmt.Sprintf(
 			`min by (pod) (min_over_time(cnpg_collector_pg_wal_archive_status{%s,value="ready"}[%s])) > 0`, selector, window))
 		if err != nil {
@@ -123,39 +177,67 @@ func (r *DatabaseReconciler) walArchiveStallRequeue(backupEnabled bool) time.Dur
 // flapping it back to True, which would re-arm and re-send
 // postgres_wal_archive_failed on the next good read. A continuing stall keeps
 // its transition time and message, so it costs no status write per pass.
+//
+// On entering WALArchiving=False (from CNPG or a stall), status.walArchiveCoverageEnd
+// records the last successful WAL archival time; it is kept while the failure
+// persists and cleared once archiving recovers or backups turn off (w37/m1014).
 func (r *DatabaseReconciler) stampWALArchiving(ctx context.Context, db *appv1alpha1.Database, cluster *unstructured.Unstructured, backupEnabled bool) {
 	var previous *metav1.Condition
 	if cond := meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionWALArchiving); cond != nil {
 		previous = cond.DeepCopy()
 	}
 	stampWALArchivingCondition(db, cluster, backupEnabled)
-	if r.WALArchiveStallReader == nil {
-		return
-	}
+	var stall *WALArchiveStall
 	current := meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionWALArchiving)
-	if current == nil || current.Status != metav1.ConditionTrue {
-		return
-	}
-	wasStalled := previous != nil && previous.Reason == reasonWALArchiveStalled
-	stall, err := r.WALArchiveStallReader(ctx, db.Namespace, db.Name)
-	if err != nil {
-		logf.FromContext(ctx).Info("WAL archive stall probe unavailable", "name", db.Name, "reason", err)
-		if wasStalled {
-			meta.SetStatusCondition(&db.Status.Conditions, *previous)
+	if r.WALArchiveStallReader != nil && current != nil && current.Status == metav1.ConditionTrue {
+		wasStalled := previous != nil && previous.Reason == reasonWALArchiveStalled
+		found, err := r.WALArchiveStallReader(ctx, db.Namespace, db.Name)
+		if err != nil {
+			logf.FromContext(ctx).Info("WAL archive stall probe unavailable", "name", db.Name, "reason", err)
+			if wasStalled {
+				meta.SetStatusCondition(&db.Status.Conditions, *previous)
+			}
+		} else if found != nil {
+			stall = found
+			stalled := metav1.Condition{
+				Type: appv1alpha1.ConditionWALArchiving, Status: metav1.ConditionFalse, Reason: reasonWALArchiveStalled,
+				Message: fmt.Sprintf("WAL archiving has stalled: segments have waited on %s for over %s with nothing archived",
+					stall.Pod, walArchiveStallAfter),
+				ObservedGeneration: db.Generation,
+			}
+			if wasStalled {
+				stalled.LastTransitionTime = previous.LastTransitionTime
+			}
+			meta.SetStatusCondition(&db.Status.Conditions, stalled)
 		}
+	}
+	r.stampWALArchiveCoverageEnd(ctx, db, previous, stall)
+}
+
+func (r *DatabaseReconciler) stampWALArchiveCoverageEnd(ctx context.Context, db *appv1alpha1.Database, previous *metav1.Condition, stall *WALArchiveStall) {
+	current := meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionWALArchiving)
+	if current == nil || current.Status != metav1.ConditionFalse {
+		db.Status.WALArchiveCoverageEnd = ""
 		return
 	}
-	if stall == nil {
+	if previous != nil && previous.Status == metav1.ConditionFalse {
 		return
 	}
-	stalled := metav1.Condition{
-		Type: appv1alpha1.ConditionWALArchiving, Status: metav1.ConditionFalse, Reason: reasonWALArchiveStalled,
-		Message: fmt.Sprintf("WAL archiving has stalled: segments have waited on %s for over %s with nothing archived",
-			stall.Pod, walArchiveStallAfter),
-		ObservedGeneration: db.Generation,
+	var at time.Time
+	if r.WALArchiveLastArchivedReader != nil {
+		read, err := r.WALArchiveLastArchivedReader(ctx, db.Namespace, db.Name)
+		if err != nil {
+			logf.FromContext(ctx).Info("WAL archive coverage-end lookup unavailable", "name", db.Name, "reason", err)
+		} else {
+			at = read
+		}
 	}
-	if wasStalled {
-		stalled.LastTransitionTime = previous.LastTransitionTime
+	if at.IsZero() && stall != nil && stall.SinceLastArchive > 0 {
+		at = r.databaseNow().UTC().Add(-stall.SinceLastArchive).Truncate(time.Second)
 	}
-	meta.SetStatusCondition(&db.Status.Conditions, stalled)
+	if at.IsZero() {
+		db.Status.WALArchiveCoverageEnd = ""
+		return
+	}
+	db.Status.WALArchiveCoverageEnd = at.UTC().Truncate(time.Second).Format(time.RFC3339)
 }

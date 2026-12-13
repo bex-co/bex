@@ -1072,10 +1072,12 @@ spec:
                   - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
                     target_label: cnpg_io_cluster
                 metric_relabel_configs:
-                  # The archiver pair backs the operator's stalled-archive
-                  # probe (w5/175): segments waiting in archive_status/*.ready
+                  # The archiver series back the operator's stalled-archive
+                  # probe (w5/175) and WAL archive failure coverage end
+                  # (w37/m1014): segments waiting in archive_status/*.ready
                   # with nothing archived, which CNPG still reports as
-                  # ContinuousArchiving=True.
+                  # ContinuousArchiving=True, plus the last successful archival
+                  # time.
                   # The xact pair is the Transaction Volume graph (w7/m430),
                   # kept for a tenant Postgres's instance pods (the Database
                   # CR's dpg- id, or a read replica's "<id>-r-<10 hex>"
@@ -1084,7 +1086,7 @@ spec:
                   # its own databases: postgres and the templates hold the
                   # instance manager's and this exporter's queries.
                   - source_labels: [__name__]
-                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_(xact_commit|xact_rollback|blks_hit|blks_read|tup_inserted|tup_updated|tup_deleted|tup_fetched|deadlocks|conflicts|temp_files|temp_bytes)|cnpg_pg_database_(size_bytes|xid_age)|cnpg_pg_settings_setting|cnpg_bex_database_indexes_size_bytes|cnpg_bex_database_activity_(index_blks_hit|index_blks_read|table_seq_scans)|cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes|safe_wal_bytes|confirmed_flush_bytes)|cnpg_pg_stat_(bgwriter|checkpointer)_checkpoints_(timed|req)|cnpg_pg_stat_archiver_failed_count|cnpg_bex_checkpoint_age_seconds
+                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_archiver_last_archived_time|cnpg_pg_stat_database_(xact_commit|xact_rollback|blks_hit|blks_read|tup_inserted|tup_updated|tup_deleted|tup_fetched|deadlocks|conflicts|temp_files|temp_bytes)|cnpg_pg_database_(size_bytes|xid_age)|cnpg_pg_settings_setting|cnpg_bex_database_indexes_size_bytes|cnpg_bex_database_activity_(index_blks_hit|index_blks_read|table_seq_scans)|cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes|safe_wal_bytes|confirmed_flush_bytes)|cnpg_pg_stat_(bgwriter|checkpointer)_checkpoints_(timed|req)|cnpg_pg_stat_archiver_failed_count|cnpg_bex_checkpoint_age_seconds
                     action: keep
                   # Keep sender lag only for bex-managed read replicas.
                   - source_labels: [__name__, usename, application_name]

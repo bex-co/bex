@@ -1942,9 +1942,11 @@ describe("DatastoreMetricsPanel event markers", () => {
     timestamp: at(seconds),
     details: {
       __typename: "ServiceEventDetails",
+      coverageEnd: null,
       enabled: null,
       leaderId: null,
       message: null,
+      oom: null,
       reasonCode: null,
       planFrom: null,
       planTo: null,
@@ -2103,9 +2105,11 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
     timestamp: at(seconds),
     details: {
       __typename: "ServiceEventDetails",
+      coverageEnd: null,
       enabled: null,
       leaderId: null,
       message: null,
+      oom: null,
       reasonCode: null,
       planFrom: null,
       planTo: null,
@@ -2389,6 +2393,49 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       expect(rows[0].querySelector("svg")).not.toBeNull();
       expect(rows[1].querySelector("svg")).toBeNull();
       expect(rows[2].querySelector("svg")).not.toBeNull();
+    });
+
+    it("orders, groups by day and times a WAL archive failure at its coverage end", () => {
+      // Detected on July 6 (T0 + 100s = 2025-07-06T00:01:40Z, after RESTART),
+      // while its coverage ended on July 5 (T0 - 86_400s + 60s = 2025-07-05T00:01:00Z).
+      // Render places it under July 5, ahead of BACKUP, timed at coverageEnd.
+      const coverageEnd = at(-86_400 + 60);
+      const walFailed = dbEvent(
+        "evt-wal",
+        "postgres_wal_archive_failed",
+        100,
+        { coverageEnd },
+      );
+      mockUseDatabaseEvents.mockReturnValue(
+        eventsRead([walFailed, RESTART, BACKUP]),
+      );
+      renderPanel();
+      const panel = timeline()!;
+      const days = within(panel).getAllByRole("heading", { level: 4 });
+      expect(days.map((d) => d.textContent)).toEqual([
+        "July 6, 2025",
+        "July 5, 2025",
+      ]);
+      const rows = within(panel).getAllByRole("button");
+      expect(rows.map((r) => r.textContent)).toEqual([
+        expect.stringContaining("Database restarted"),
+        expect.stringContaining("WAL archive failed"),
+        expect.stringContaining("Backup failed"),
+      ]);
+      expect(rows[1].querySelector("time")).toHaveAttribute(
+        "dateTime",
+        coverageEnd,
+      );
+      // July 5's heading sits directly above WAL archive failed and Backup failed.
+      const july5Section = days[1].parentElement!;
+      expect(
+        within(july5Section)
+          .getAllByRole("button")
+          .map((r) => r.textContent),
+      ).toEqual([
+        expect.stringContaining("WAL archive failed"),
+        expect.stringContaining("Backup failed"),
+      ]);
     });
 
     it("hides and shows with Render's toggle", async () => {
@@ -2700,9 +2747,16 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
     it("explains an outage the database's memory caused, and a WAL archive failure", () => {
       let panel = selected(
         dbEvent("evt-o", "postgres_unavailable", 10, {
+          oom: true,
           reasonCode: "oom_killed",
         }),
       );
+      expect(
+        within(panel).getByRole("heading", {
+          level: 3,
+          name: "Database unavailable (OOM)",
+        }),
+      ).toBeVisible();
       expect(
         within(panel).getByText("The database ran out of memory."),
       ).toBeVisible();

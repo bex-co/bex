@@ -1313,12 +1313,13 @@ func (m *memStore) RecordObservedDatastoreState(_ context.Context, obs ObservedD
 	} else {
 		obs.Availability = previous.Availability
 	}
+	previousHealthyAt := previous.ReadyTransitionAt
+	// obs.At as the lower bound keeps the fake on observation-time stamps; the
+	// w4/196 transition stamping is pinned against real Postgres.
+	facts, nextExtras := observedDatastoreFacts(obs, previous.Availability, obs.At, previousHealthyAt, m.datastoreExtras[obs.DatastoreID])
 	if !(obs.AvailabilityObserved && obs.Availability == "healthy" && !obs.ReadyTransitionAt.IsZero()) {
 		obs.ReadyTransitionAt = previous.ReadyTransitionAt
 	}
-	// obs.At as the lower bound keeps the fake on observation-time stamps; the
-	// w4/196 transition stamping is pinned against real Postgres.
-	facts, nextExtras := observedDatastoreFacts(obs, previous.Availability, obs.At, m.datastoreExtras[obs.DatastoreID])
 	var inserted []DatastoreEventFact
 	for _, fact := range facts {
 		if _, exists := m.datastoreFacts[fact.SourceKey]; exists {

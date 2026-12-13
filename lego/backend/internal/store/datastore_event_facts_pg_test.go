@@ -342,3 +342,148 @@ func TestPGPointInTimeRecoveryEdges(t *testing.T) {
 		t.Errorf("archive failure detail = %q, %v", message, err)
 	}
 }
+
+// TestPGObservedDatabaseOOMOutageRecordsOOMKilled is w37/m1014 t004 on real
+// Postgres: migration 0415 admits oom_killed on datastore_event_facts, an OOM
+// outage records oom_killed through the checkpoint, and a later non-OOM outage
+// records readiness_failed even with the monotonic LastOOMKilledAt still set.
+func TestPGObservedDatabaseOOMOutageRecordsOOMKilled(t *testing.T) {
+	st, pool, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	rec := &Reconciler{Store: st}
+
+	id := "dpg-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM datastore_event_facts WHERE datastore_id = $1`, id)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM datastore_observed_checkpoints WHERE datastore_id = $1`, id)
+	})
+	observe := func(src *appv1alpha1.Database, ticks int) {
+		t.Helper()
+		src.Name = id
+		src.Labels = map[string]string{LabelTenant: tenant.ID}
+		obs, ok := observedDatabaseStateFor(src)
+		if !ok {
+			t.Fatalf("no observation for %s", src.Name)
+		}
+		for i := 0; i < ticks; i++ {
+			rec.recordDatastoreObservation(ctx, obs)
+		}
+	}
+
+	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	oomAt := base.Add(10 * time.Minute)
+	observe(readyDatabase(base), 2)
+	oomDown := downDatabase(oomAt.Add(2 * time.Second))
+	oomDown.Status.LastOOMKilledAt = oomAt.Format(time.RFC3339)
+	observe(oomDown, 2)
+
+	recovered := readyDatabase(base.Add(20 * time.Minute))
+	recovered.Status.LastOOMKilledAt = oomAt.Format(time.RFC3339)
+	observe(recovered, 2)
+
+	laterDown := downDatabase(base.Add(25 * time.Minute))
+	laterDown.Status.LastOOMKilledAt = oomAt.Format(time.RFC3339)
+	observe(laterDown, 2)
+
+	rows, err := pool.Query(ctx,
+		`SELECT reason_code FROM datastore_event_facts
+		 WHERE datastore_id = $1 AND fact_type = 'postgres_unavailable'
+		 ORDER BY at, source_key`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var reasons []string
+	for rows.Next() {
+		var reason string
+		if err := rows.Scan(&reason); err != nil {
+			t.Fatal(err)
+		}
+		reasons = append(reasons, reason)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(reasons) != 2 || reasons[0] != EventReasonOOMKilled || reasons[1] != EventReasonReadinessFailed {
+		t.Fatalf("unavailable reasons = %v, want [%s %s]", reasons, EventReasonOOMKilled, EventReasonReadinessFailed)
+	}
+}
+
+// TestPGWALArchiveCoverageEndRoundTrip is w37/m1014 t005 on real Postgres:
+// migration 0416 persists wal_coverage_end (and NULL when unobserved) while
+// keeping at at detection, and both GetServiceEvent and ListDatabaseEvents
+// read it back.
+func TestPGWALArchiveCoverageEndRoundTrip(t *testing.T) {
+	st, pool, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	id := "dpg-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM datastore_event_facts WHERE datastore_id = $1`, id)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM datastore_observed_checkpoints WHERE datastore_id = $1`, id)
+	})
+
+	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	coverageEnd := base.Add(-20 * time.Minute)
+	obs := ObservedDatastoreState{
+		DatastoreID: id, WorkspaceID: tenant.ID, Kind: DatastoreKindPostgres, At: base,
+		Phase: string(appv1alpha1.DBPhaseReady), Availability: "healthy", AvailabilityObserved: true,
+		ReadyTransitionAt: base, WALArchiving: "ok",
+	}
+	if _, err := st.RecordObservedDatastoreState(ctx, obs); err != nil {
+		t.Fatal(err)
+	}
+
+	// Failure 1 with observed coverageEnd.
+	detect1 := base.Add(time.Minute)
+	obs.At = detect1
+	obs.WALArchiving = "failed"
+	obs.WALArchivingMessage = "stalled"
+	obs.WALCoverageEnd = coverageEnd
+	facts1, err := st.RecordObservedDatastoreState(ctx, obs)
+	if err != nil || len(facts1) != 1 {
+		t.Fatalf("failure 1: facts=%+v err=%v", facts1, err)
+	}
+
+	// Recover, then failure 2 with unobserved coverageEnd.
+	obs.At = base.Add(2 * time.Minute)
+	obs.WALArchiving = "ok"
+	obs.WALCoverageEnd = time.Time{}
+	if _, err := st.RecordObservedDatastoreState(ctx, obs); err != nil {
+		t.Fatal(err)
+	}
+	detect2 := base.Add(3 * time.Minute)
+	obs.At = detect2
+	obs.WALArchiving = "failed"
+	obs.WALArchivingMessage = "s3 denied"
+	obs.WALCoverageEnd = time.Time{}
+	facts2, err := st.RecordObservedDatastoreState(ctx, obs)
+	if err != nil || len(facts2) != 1 {
+		t.Fatalf("failure 2: facts=%+v err=%v", facts2, err)
+	}
+
+	listed, err := st.ListDatabaseEvents(ctx, tenant.ID, id, DatabaseEventFilter{
+		FactTypes: []string{string(DatastoreFactPostgresWALArchiveFailed)},
+		Limit:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 {
+		t.Fatalf("listed %d WAL failure events, want 2", len(listed))
+	}
+	// Newest first: failure 2 (nil coverageEnd), then failure 1 (coverageEnd).
+	if !listed[0].Event.At.Equal(detect2) || listed[0].Event.WALCoverageEnd != nil {
+		t.Errorf("listed[0] At=%s WALCoverageEnd=%v, want At=%s nil", listed[0].Event.At, listed[0].Event.WALCoverageEnd, detect2)
+	}
+	if !listed[1].Event.At.Equal(detect1) || listed[1].Event.WALCoverageEnd == nil || !listed[1].Event.WALCoverageEnd.UTC().Equal(coverageEnd) {
+		t.Errorf("listed[1] At=%s WALCoverageEnd=%v, want At=%s %s", listed[1].Event.At, listed[1].Event.WALCoverageEnd, detect1, coverageEnd)
+	}
+
+	got, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, listed[1].Event.Key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Event.WALCoverageEnd == nil || !got.Event.WALCoverageEnd.UTC().Equal(coverageEnd) {
+		t.Errorf("GetServiceEvent WALCoverageEnd = %v, want %s", got.Event.WALCoverageEnd, coverageEnd)
+	}
+}

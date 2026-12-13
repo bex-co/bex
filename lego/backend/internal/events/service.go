@@ -1030,6 +1030,7 @@ type Details struct {
 	// rows recorded before them.
 	HighAvailabilityEnabled *bool
 	ConnectionPoolEnabled   *bool
+	DiskAutoscalingEnabled  *bool
 	DiskSizeGB              *int32
 	MaxmemoryPolicy         *string
 	PersistenceMode         *string
@@ -1083,6 +1084,9 @@ type Details struct {
 	// postgres_cluster_leader_changed (w2/m171): the instance that became
 	// primary — Render's leaderId.
 	LeaderID string
+	// postgres_wal_archive_failed (w37/m1014): when WAL archive coverage ended
+	// (last successful archival) — Render's coverageEnd.
+	CoverageEnd *time.Time
 	// service_disk_usage_high / _recovered (w2/m255), disk_snapshot_restored
 	// (w2/064) and disk_created / _updated / _deleted (w3/m317): Render's disk
 	// details. A disk event's size is DiskSizeGB, a resize's before DiskSizeFromGB.
@@ -1831,6 +1835,8 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.HighAvailabilityEnabled = r.HighAvailabilityEnabled
 		case TypePostgresConnectionPoolEnabledChanged:
 			ev.Details.ConnectionPoolEnabled, ev.Details.User = r.ConnectionPoolEnabled, callerRef(r.Caller)
+		case TypePostgresDiskAutoscalingEnabledChanged:
+			ev.Details.DiskAutoscalingEnabled = r.DiskAutoscalingEnabled
 		case TypePostgresDiskSizeChanged:
 			ev.Details.DiskSizeFromGB, ev.Details.DiskSizeGB, ev.Details.User = r.DiskSizeFromGB, r.DiskSizeGB, callerRef(r.Caller)
 		case TypePostgresReadReplicasChanged:
@@ -1977,6 +1983,8 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.TargetCPU = r.TargetCPU
 			ev.Details.CurrentMemory = r.CurrentMemory
 			ev.Details.TargetMemory = r.TargetMemory
+		case TypePostgresWALArchiveFailed:
+			ev.Details.CoverageEnd = r.WALCoverageEnd
 		}
 	}
 	return ev

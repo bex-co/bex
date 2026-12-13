@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 
@@ -64,12 +65,15 @@ func TestDatastoreEventDetailsOnRetrieve(t *testing.T) {
 			`{` + user + `,"fromDiskSize":10,"toDiskSize":15}`},
 		{"disk size recorded before its from-value", audit(core.AuditVerbPostgresDiskSizeChanged, "user-x", store.ServiceEventRow{DiskSizeGB: &fifteen}),
 			`{` + user + `,"toDiskSize":15}`},
-		{"ha on", audit(core.AuditVerbPostgresHAChanged, "user-x", store.ServiceEventRow{HighAvailabilityEnabled: &on}), `{"fromStatus":"disabled","toStatus":"enabled"}`},
-		{"ha off", audit(core.AuditVerbPostgresHAChanged, "user-x", store.ServiceEventRow{HighAvailabilityEnabled: &off}), `{"fromStatus":"enabled","toStatus":"disabled"}`},
+		{"ha on", audit(core.AuditVerbPostgresHAChanged, "user-x", store.ServiceEventRow{HighAvailabilityEnabled: &on}), `{"message":"High availability enabled","fromStatus":"disabled","toStatus":"enabled"}`},
+		{"ha off", audit(core.AuditVerbPostgresHAChanged, "user-x", store.ServiceEventRow{HighAvailabilityEnabled: &off}), `{"message":"High availability disabled","fromStatus":"enabled","toStatus":"disabled"}`},
+		{"ha with no recorded value", audit(core.AuditVerbPostgresHAChanged, "user-x", store.ServiceEventRow{}), `{}`},
 		{"read replicas", audit(core.AuditVerbPostgresReadReplicasChanged, "user-x", store.ServiceEventRow{AuditChanges: store.AuditChanges{ReadReplicasFrom: &zero, ReadReplicasTo: &two}}),
 			`{"fromReplicas":0,"toReplicas":2}`},
 		{"read replicas recorded before their counts", audit(core.AuditVerbPostgresReadReplicasChanged, "user-x", store.ServiceEventRow{}), `{}`},
-		{"disk autoscaling", audit(core.AuditVerbPostgresDiskAutoscalingChanged, "user-x", store.ServiceEventRow{}), `{}`},
+		{"disk autoscaling on", audit(core.AuditVerbPostgresDiskAutoscalingChanged, "user-x", store.ServiceEventRow{AuditChanges: store.AuditChanges{DiskAutoscalingEnabled: &on}}), `{"enabled":true}`},
+		{"disk autoscaling off", audit(core.AuditVerbPostgresDiskAutoscalingChanged, "user-x", store.ServiceEventRow{AuditChanges: store.AuditChanges{DiskAutoscalingEnabled: &off}}), `{"enabled":false}`},
+		{"disk autoscaling recorded before its value", audit(core.AuditVerbPostgresDiskAutoscalingChanged, "user-x", store.ServiceEventRow{}), `{}`},
 		{"upgrade started", fact(TypePostgresUpgradeStarted, versions), `{"fromVersion":"16","toVersion":"17"}`},
 		// w4/654: the caller of the version write the store joins.
 		{"upgrade started by its caller", fact(TypePostgresUpgradeStarted, store.ServiceEventRow{VersionFrom: "16", VersionTo: "17", Caller: "user-x"}),
@@ -86,6 +90,9 @@ func TestDatastoreEventDetailsOnRetrieve(t *testing.T) {
 		// and the leader.
 		{"available", fact(TypePostgresAvailable, store.ServiceEventRow{}), `{}`},
 		{"unavailable", fact(TypePostgresUnavailable, store.ServiceEventRow{ReasonCode: store.EventReasonReadinessFailed}), `{"reasonCode":"readiness_failed"}`},
+		{"unavailable oom", fact(TypePostgresUnavailable, store.ServiceEventRow{ReasonCode: store.EventReasonOOMKilled}), `{"reasonCode":"oom_killed","oom":true}`},
+		{"wal archive failed", fact(TypePostgresWALArchiveFailed, store.ServiceEventRow{WALCoverageEnd: new(now.Add(-20 * time.Minute))}), `{"coverageEnd":"` + now.Add(-20*time.Minute).UTC().Format(time.RFC3339) + `"}`},
+		{"wal archive failed without coverage end", fact(TypePostgresWALArchiveFailed, store.ServiceEventRow{}), `{}`},
 		{"leader changed", fact(TypePostgresClusterLeaderChanged, store.ServiceEventRow{LeaderID: "dpg-1-2"}), `{"leaderId":"dpg-1-2"}`},
 		{"backup started", audit(core.AuditVerbPostgresBackupStarted, "user-x", store.ServiceEventRow{}), `{}`},
 	} {
@@ -119,7 +126,7 @@ func TestDatastoreEventDetailsOnRetrieve(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(
-				`{serviceEvent(id:%q){details{user{id email} enabled fromDiskSize toDiskSize fromStatus toStatus fromReplicas toReplicas fromVersion toVersion restartReason message leaderId reasonCode}}}`, eventID)})
+				`{serviceEvent(id:%q){details{user{id email} enabled fromDiskSize toDiskSize fromStatus toStatus fromReplicas toReplicas fromVersion toVersion restartReason message leaderId oom coverageEnd reasonCode}}}`, eventID)})
 			if len(result.Errors) > 0 {
 				t.Fatal(result.Errors)
 			}

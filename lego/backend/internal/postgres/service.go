@@ -2339,7 +2339,7 @@ func (s *Service) recordUpdateEffects(ctx context.Context, d *appv1alpha1.Databa
 		recorded = true
 	}
 	if before.DiskAutoscaling != d.Spec.DiskAutoscaling {
-		s.RecordDatabaseEffect(ctx, d, core.DatabaseDiskAutoscalingChanged)
+		s.RecordDatabaseDiskAutoscalingChanged(ctx, d, d.Spec.DiskAutoscaling)
 		recorded = true
 	}
 	if before.Version != d.Spec.Version {

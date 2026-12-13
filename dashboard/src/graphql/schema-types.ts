@@ -7749,6 +7749,7 @@ export type ServiceEventDetails = {
   commitId: Maybe<Scalars['String']['output']>;
   commitMessage: Maybe<Scalars['String']['output']>;
   commitUrl: Maybe<Scalars['String']['output']>;
+  coverageEnd: Maybe<Scalars['String']['output']>;
   cronJobRunId: Maybe<Scalars['String']['output']>;
   currentCPU: Maybe<Scalars['Int']['output']>;
   currentMemory: Maybe<Scalars['Int']['output']>;
@@ -7791,6 +7792,7 @@ export type ServiceEventDetails = {
   message: Maybe<Scalars['String']['output']>;
   messageTemplate: Maybe<DeployReason>;
   mountPath: Maybe<Scalars['String']['output']>;
+  oom: Maybe<Scalars['Boolean']['output']>;
   planFrom: Maybe<Scalars['String']['output']>;
   planTo: Maybe<Scalars['String']['output']>;
   preDeployStatus: Maybe<Scalars['String']['output']>;

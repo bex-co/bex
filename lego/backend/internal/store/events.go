@@ -258,6 +258,9 @@ type ServiceEventRow struct {
 	TargetCPU     *int32
 	CurrentMemory *int32
 	TargetMemory  *int32
+	// WALCoverageEnd is postgres_wal_archive_failed's last successful WAL
+	// archival time (w37/m1014). Nil when unobserved or on any other event.
+	WALCoverageEnd *time.Time
 }
 
 // ServiceEventLookup is one globally-addressed event plus the resource identity
@@ -742,6 +745,8 @@ type AuditChanges struct {
 	// A managed-Postgres replica change's counts on each side (w4/m379).
 	ReadReplicasFrom *int32
 	ReadReplicasTo   *int32
+	// Whether a Postgres disk autoscaling toggle enabled or disabled it (w37/m1014).
+	DiskAutoscalingEnabled *bool
 	// A build-source link change's previous and new build source ids (w4/m510).
 	BuildSourceFrom *string
 	BuildSourceTo   *string
@@ -757,14 +762,14 @@ const auditChangesColumns = `a.maintenance_mode_to, a.disk_size_from_gb, a.maint
        a.auto_deploy_reason, a.auto_deploy_trigger, a.env_group_id, a.env_group_name,
        a.autoscaling_cpu_from, a.autoscaling_cpu_to, a.autoscaling_memory_from, a.autoscaling_memory_to,
        a.display_name_from, a.display_name_to, a.domain, a.autoscaling_enabled_from, a.edge_cache_enabled_to,
-       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to, a.disk_snapshot_created_at, a.service_event_actor`
+       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to, a.disk_snapshot_created_at, a.service_event_actor, a.disk_autoscaling_enabled`
 
 func (c *AuditChanges) scanDestinations() []any {
 	return []any{&c.MaintenanceModeTo, &c.DiskSizeFromGB, &c.MaintenanceURIFrom, &c.MaintenanceURITo,
 		&c.AutoDeployReason, &c.AutoDeployTrigger, &c.EnvGroupID, &c.EnvGroupName,
 		&c.AutoscalingCPUFrom, &c.AutoscalingCPUTo, &c.AutoscalingMemoryFrom, &c.AutoscalingMemoryTo,
 		&c.DisplayNameFrom, &c.DisplayNameTo, &c.Domain, &c.AutoscalingEnabledFrom, &c.EdgeCacheEnabledTo,
-		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo, &c.DiskSnapshotCreatedAt, &c.ServiceEventActor}
+		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo, &c.DiskSnapshotCreatedAt, &c.ServiceEventActor, &c.DiskAutoscalingEnabled}
 }
 
 // auditRowID is an audit row's id from its feed key ("<audit row id>:").
@@ -1019,6 +1024,7 @@ SELECT h.event_key AS key,
        CASE WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(df.leader_id, '') ELSE '' END AS leader_id,
        CASE WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(df.version_from, '') ELSE '' END AS version_from,
        CASE WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(df.version_to, '') ELSE '' END AS version_to,
+       CASE WHEN h.source = '` + EventSourceFact + `' THEN df.wal_coverage_end END AS wal_coverage_end,
        -- AuditChanges (w3/m317), read off the audit row this query already
        -- joins rather than in attachAuditChanges' second round trip; the join
        -- matches audit hits only, so any other hit reads NULLs.
@@ -1061,7 +1067,7 @@ func (s *PGStore) GetServiceEvent(ctx context.Context, workspaceID, eventID stri
 // indexedEventScanDestinations are indexedEventProjection's columns, in order.
 func indexedEventScanDestinations(out *ServiceEventLookup) []any {
 	r := &out.Event
-	return serviceEventScanDestinations(r, append([]any{&out.ServiceID, &r.LeaderID, &r.VersionFrom, &r.VersionTo}, r.AuditChanges.scanDestinations()...)...)
+	return serviceEventScanDestinations(r, append([]any{&out.ServiceID, &r.LeaderID, &r.VersionFrom, &r.VersionTo, &r.WALCoverageEnd}, r.AuditChanges.scanDestinations()...)...)
 }
 
 // attachIndexedEventDetails fills what indexedEventProjection's rows keep

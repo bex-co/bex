@@ -98,6 +98,7 @@ type AuditEvent struct {
 	// Key Value enums, never free-form.
 	HighAvailabilityEnabled *bool
 	ConnectionPoolEnabled   *bool
+	DiskAutoscalingEnabled  *bool
 	DiskSizeGB              *int32
 	MaxmemoryPolicy         *string
 	PersistenceMode         *string
@@ -653,23 +654,21 @@ const (
 	DatabaseUpdated
 	// Field effects whose Render events carry no value of their own (w5/m138).
 	DatabaseReadReplicasChanged
-	DatabaseDiskAutoscalingChanged
 	DatabaseVersionChanged
 	DatabaseIPAllowListChanged
 )
 
 var databaseAuditVerbs = map[DatabaseAuditEffect]string{
-	DatabaseCreated:                AuditVerbPostgresCreated,
-	DatabaseRestarted:              AuditVerbPostgresRestarted,
-	DatabaseCredentialsCreated:     AuditVerbPostgresCredentialsCreated,
-	DatabaseCredentialsDeleted:     AuditVerbPostgresCredentialsDeleted,
-	DatabaseBackupStarted:          AuditVerbPostgresBackupStarted,
-	DatabasePlanChanged:            AuditVerbPostgresPlanChanged,
-	DatabaseUpdated:                AuditVerbPostgresUpdated,
-	DatabaseReadReplicasChanged:    AuditVerbPostgresReadReplicasChanged,
-	DatabaseDiskAutoscalingChanged: AuditVerbPostgresDiskAutoscalingChanged,
-	DatabaseVersionChanged:         AuditVerbPostgresVersionChanged,
-	DatabaseIPAllowListChanged:     AuditVerbPostgresIPAllowListChanged,
+	DatabaseCreated:             AuditVerbPostgresCreated,
+	DatabaseRestarted:           AuditVerbPostgresRestarted,
+	DatabaseCredentialsCreated:  AuditVerbPostgresCredentialsCreated,
+	DatabaseCredentialsDeleted:  AuditVerbPostgresCredentialsDeleted,
+	DatabaseBackupStarted:       AuditVerbPostgresBackupStarted,
+	DatabasePlanChanged:         AuditVerbPostgresPlanChanged,
+	DatabaseUpdated:             AuditVerbPostgresUpdated,
+	DatabaseReadReplicasChanged: AuditVerbPostgresReadReplicasChanged,
+	DatabaseVersionChanged:      AuditVerbPostgresVersionChanged,
+	DatabaseIPAllowListChanged:  AuditVerbPostgresIPAllowListChanged,
 }
 
 // KeyValueAuditEffect is the closed successful-write vocabulary for Key Value.
@@ -1635,6 +1634,18 @@ func (b *Base) RecordDatabaseConnectionPoolChanged(ctx context.Context, d *appv1
 		return
 	}
 	ev.ConnectionPoolEnabled = &enabled
+	b.recordAudit(ctx, ev)
+}
+
+// RecordDatabaseDiskAutoscalingChanged is the disk-autoscaling sibling of
+// RecordDatabaseConnectionPoolChanged — Render's
+// postgres_disk_autoscaling_enabled_changed (w37/m1014).
+func (b *Base) RecordDatabaseDiskAutoscalingChanged(ctx context.Context, d *appv1alpha1.Database, enabled bool) {
+	ev, ok := b.databaseAuditEvent(ctx, d, AuditVerbPostgresDiskAutoscalingChanged)
+	if !ok {
+		return
+	}
+	ev.DiskAutoscalingEnabled = &enabled
 	b.recordAudit(ctx, ev)
 }
 

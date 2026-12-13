@@ -170,3 +170,178 @@ func TestDatastoreMetricsReportAStalledArchiveAsNotArchiving(t *testing.T) {
 		t.Fatalf("missing %q in:\n%s", want, got)
 	}
 }
+
+func TestPrometheusWALArchiveLastArchivedReader(t *testing.T) {
+	t.Run("reads cnpg_pg_stat_archiver_last_archived_time directly", func(t *testing.T) {
+		want := time.Date(2026, 12, 13, 9, 45, 0, 0, time.UTC)
+		var queries []string
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			q := req.URL.Query().Get("query")
+			queries = append(queries, q)
+			if !strings.Contains(q, `namespace="tenant",cnpg_io_cluster="dpg-one"`) {
+				t.Errorf("selector = %q", q)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"%d"]}]}}`, want.Unix())
+		}))
+		defer ts.Close()
+
+		got, err := NewPrometheusWALArchiveLastArchivedReader(ts.URL, ts.Client())(context.Background(), "tenant", "dpg-one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Equal(want) {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+		if len(queries) != 1 || !strings.Contains(queries[0], "cnpg_pg_stat_archiver_last_archived_time") {
+			t.Fatalf("queries = %v, want single direct query", queries)
+		}
+	})
+
+	t.Run("falls back to seconds_since_last_archival when direct series is empty", func(t *testing.T) {
+		want := time.Date(2026, 12, 13, 9, 30, 0, 0, time.UTC)
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			q := req.URL.Query().Get("query")
+			result := `[]`
+			if strings.Contains(q, "cnpg_pg_stat_archiver_seconds_since_last_archival") {
+				result = fmt.Sprintf(`[{"metric":{},"value":[1,"%d"]}]`, want.Unix())
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":%s}}`, result)
+		}))
+		defer ts.Close()
+
+		got, err := NewPrometheusWALArchiveLastArchivedReader(ts.URL, ts.Client())(context.Background(), "tenant", "dpg-one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Equal(want) {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("empty series returns zero time without error", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+		}))
+		defer ts.Close()
+
+		got, err := NewPrometheusWALArchiveLastArchivedReader(ts.URL, ts.Client())(context.Background(), "tenant", "dpg-one")
+		if err != nil || !got.IsZero() {
+			t.Fatalf("got %v, %v; want zero, nil", got, err)
+		}
+	})
+
+	t.Run("unreadable prometheus returns error", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer ts.Close()
+
+		if _, err := NewPrometheusWALArchiveLastArchivedReader(ts.URL, ts.Client())(context.Background(), "tenant", "dpg-one"); err == nil {
+			t.Fatal("expected error on 503")
+		}
+	})
+}
+
+func TestWALArchiveCoverageEndStatus(t *testing.T) {
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	archivedAt := now.Add(-25 * time.Minute)
+	laterArchivedAt := now.Add(-5 * time.Minute)
+
+	t.Run("CNPG failure stamps, retains, and clears on recovery", func(t *testing.T) {
+		calls := 0
+		r := &DatabaseReconciler{
+			Now: func() time.Time { return now },
+			WALArchiveLastArchivedReader: func(context.Context, string, string) (time.Time, error) {
+				calls++
+				if calls == 1 {
+					return archivedAt, nil
+				}
+				return laterArchivedAt, nil
+			},
+		}
+		db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-cov", Namespace: "tenant"}}
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("True", "ContinuousArchivingTrue", ""), true)
+		if db.Status.WALArchiveCoverageEnd != "" {
+			t.Fatalf("healthy coverageEnd = %q, want empty", db.Status.WALArchiveCoverageEnd)
+		}
+
+		// Transition into CNPG False records the last archival time.
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("False", "ContinuousArchivingFalse", "s3 denied"), true)
+		if db.Status.WALArchiveCoverageEnd != archivedAt.Format(time.RFC3339) {
+			t.Fatalf("failing coverageEnd = %q, want %q", db.Status.WALArchiveCoverageEnd, archivedAt.Format(time.RFC3339))
+		}
+		// Continuing failure keeps the original stamp and does not re-query.
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("False", "ContinuousArchivingFalse", "s3 denied"), true)
+		if calls != 1 || db.Status.WALArchiveCoverageEnd != archivedAt.Format(time.RFC3339) {
+			t.Fatalf("continuing failure calls=%d coverageEnd=%q", calls, db.Status.WALArchiveCoverageEnd)
+		}
+		// Recovery clears it.
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("True", "ContinuousArchivingTrue", ""), true)
+		if db.Status.WALArchiveCoverageEnd != "" {
+			t.Fatalf("recovered coverageEnd = %q, want empty", db.Status.WALArchiveCoverageEnd)
+		}
+		// Next episode re-reads the new coverage end.
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("False", "ContinuousArchivingFalse", "timeout"), true)
+		if calls != 2 || db.Status.WALArchiveCoverageEnd != laterArchivedAt.Format(time.RFC3339) {
+			t.Fatalf("second failure calls=%d coverageEnd=%q, want %q", calls, db.Status.WALArchiveCoverageEnd, laterArchivedAt.Format(time.RFC3339))
+		}
+	})
+
+	t.Run("CNPG failure with unreadable series leaves coverage end empty", func(t *testing.T) {
+		r := &DatabaseReconciler{
+			WALArchiveLastArchivedReader: func(context.Context, string, string) (time.Time, error) {
+				return time.Time{}, errors.New("prometheus: status 503")
+			},
+		}
+		db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-cov", Namespace: "tenant"}}
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("False", "ContinuousArchivingFalse", "s3 denied"), true)
+		if db.Status.WALArchiveCoverageEnd != "" {
+			t.Fatalf("unreadable coverageEnd = %q, want empty", db.Status.WALArchiveCoverageEnd)
+		}
+	})
+
+	t.Run("stall stamps coverage end and falls back to stall duration when reader is absent", func(t *testing.T) {
+		stalled := func(context.Context, string, string) (*WALArchiveStall, error) {
+			return &WALArchiveStall{Pod: "dpg-cov-1", ReadySegments: 2, SinceLastArchive: 23 * time.Minute}, nil
+		}
+		unreadable := func(context.Context, string, string) (*WALArchiveStall, error) {
+			return nil, errors.New("prometheus: status 503")
+		}
+		healthy := func(context.Context, string, string) (*WALArchiveStall, error) { return nil, nil }
+
+		db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-cov", Namespace: "tenant"}}
+		r := &DatabaseReconciler{
+			Now:                   func() time.Time { return now },
+			WALArchiveStallReader: stalled,
+		}
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("True", "ContinuousArchivingTrue", ""), true)
+		want := now.Add(-23 * time.Minute).Format(time.RFC3339)
+		if db.Status.WALArchiveCoverageEnd != want {
+			t.Fatalf("stall fallback coverageEnd = %q, want %q", db.Status.WALArchiveCoverageEnd, want)
+		}
+		// Unreadable stall probe keeps both the stall condition and its coverage end.
+		r.WALArchiveStallReader = unreadable
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("True", "ContinuousArchivingTrue", ""), true)
+		if db.Status.WALArchiveCoverageEnd != want {
+			t.Fatalf("unreadable stall probe cleared coverageEnd = %q, want %q", db.Status.WALArchiveCoverageEnd, want)
+		}
+		// Recovery clears it.
+		r.WALArchiveStallReader = healthy
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("True", "ContinuousArchivingTrue", ""), true)
+		if db.Status.WALArchiveCoverageEnd != "" {
+			t.Fatalf("recovered stall coverageEnd = %q, want empty", db.Status.WALArchiveCoverageEnd)
+		}
+		// When WALArchiveLastArchivedReader is wired, its exact timestamp wins.
+		r.WALArchiveStallReader = stalled
+		r.WALArchiveLastArchivedReader = func(context.Context, string, string) (time.Time, error) {
+			return archivedAt, nil
+		}
+		r.stampWALArchiving(context.Background(), db, clusterWithArchiving("True", "ContinuousArchivingTrue", ""), true)
+		if db.Status.WALArchiveCoverageEnd != archivedAt.Format(time.RFC3339) {
+			t.Fatalf("stall reader coverageEnd = %q, want %q", db.Status.WALArchiveCoverageEnd, archivedAt.Format(time.RFC3339))
+		}
+	})
+}

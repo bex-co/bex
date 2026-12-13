@@ -701,9 +701,10 @@ mutation DeployPostgresAdminApp(
 # page passes as `before` (it may repeat events of that instant, dropped by
 # id), of the types `include` names (bex's, every type when omitted). Each
 # event is the ServiceEvent serviceEvent(id) answers; the markers read its
-# type, time and the details that word its title: the pool toggle's
-# `enabled`, a failover's `leaderId`, the HA change's `message` and an
-# outage's `reasonCode`, and a suspend's or resume's `actor` and the person
+# type, time (a WAL archive failure's `coverageEnd`, w37/m1014) and the
+# details that word its title: the pool and disk-autoscaling toggles'
+# `enabled`, a failover's `leaderId`, the HA change's `message`, an outage's
+# `oom` and `reasonCode`, and a suspend's or resume's `actor` and the person
 # behind it (w37/m1013). The timeline's selected event reads the plan
 # change's `planFrom`/`planTo` and the person behind a restart or an upgrade.
 query DatabaseEvents(
@@ -728,9 +729,11 @@ query DatabaseEvents(
       type
       timestamp
       details {
+        coverageEnd
         enabled
         leaderId
         message
+        oom
         reasonCode
         planFrom
         planTo

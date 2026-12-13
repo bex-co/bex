@@ -6,6 +6,7 @@ import { Button } from "@/common/components/ui/button";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import type { EventTimelineDetails } from "@/features/metrics/components/event-timeline-panel";
 import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
+import { isDatabaseOomEvent } from "@/features/metrics/lib/chart-events";
 
 /**
  * A Postgres event's actions and details in its Metrics timeline, as
@@ -57,7 +58,7 @@ export function databaseEventDetails(
         ],
       };
     case "postgres_unavailable":
-      return details?.reasonCode === "oom_killed"
+      return isDatabaseOomEvent(details)
         ? {
             details: [
               {

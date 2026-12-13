@@ -169,7 +169,7 @@ func TestPostgresConfigurationEffectsProjectRenderNames(t *testing.T) {
 		{
 			name: "disk autoscaling on", patch: PostgresPatch{EnableDiskAutoscaling: &enabled},
 			wantVerb: core.AuditVerbPostgresDiskAutoscalingChanged, wantEvent: eventvocab.TypePostgresDiskAutoscalingEnabledChanged,
-			check: wantNoDatastoreDetail,
+			check: wantBoolDetail("diskAutoscalingEnabled", func(e core.AuditEvent) *bool { return e.DiskAutoscalingEnabled }, true),
 		},
 		{
 			name: "disk grown", patch: PostgresPatch{DiskSizeGB: &grown},
@@ -239,6 +239,25 @@ func TestPostgresConfigurationEffectsProjectRenderNames(t *testing.T) {
 		}
 	})
 
+	t.Run("disk autoscaling off", func(t *testing.T) {
+		db := &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "dpg-da", Namespace: "default"},
+			Spec:       appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-1gb", DiskAutoscaling: true},
+		}
+		svc, _ := newService(db)
+		sink := &webhookAuditSink{}
+		svc.Audit = sink
+
+		if _, err := svc.UpdatePostgres(context.Background(), db.Name, PostgresPatch{EnableDiskAutoscaling: &disabled}); err != nil {
+			t.Fatalf("UpdatePostgres: %v", err)
+		}
+		event := sink.events[len(sink.events)-1]
+		if event.Verb != core.AuditVerbPostgresDiskAutoscalingChanged ||
+			event.DiskAutoscalingEnabled == nil || *event.DiskAutoscalingEnabled {
+			t.Fatalf("disk autoscaling disable event = %+v", event)
+		}
+	})
+
 	// One atomic PATCH that changes two named fields records one row per field
 	// effect — the maintenance-mode shape.
 	t.Run("two fields in one patch record two effects", func(t *testing.T) {
@@ -263,15 +282,6 @@ func TestPostgresConfigurationEffectsProjectRenderNames(t *testing.T) {
 			t.Fatalf("effects = %v, want %v", got, want)
 		}
 	})
-}
-
-// wantNoDatastoreDetail is the thin-envelope events' check (w5/m138): Render's
-// payload names only the resource, so the row carries no typed value.
-func wantNoDatastoreDetail(e core.AuditEvent) error {
-	if e.HighAvailabilityEnabled != nil || e.ConnectionPoolEnabled != nil || e.DiskSizeGB != nil || e.ReadReplicasTo != nil {
-		return fmt.Errorf("thin event carries a typed detail: %+v", e)
-	}
-	return nil
 }
 
 func wantBoolDetail(field string, read func(core.AuditEvent) *bool, want bool) func(core.AuditEvent) error {

@@ -314,3 +314,90 @@ func TestRecordDatastoreObservationsSkipsUnownedCRs(t *testing.T) {
 		t.Fatal("an unlabeled Database was attributed to a workspace")
 	}
 }
+
+// w37/m1014 t004: a Postgres outage following an instance OOM kill records
+// oom_killed; recovery stays reason-free, and a later non-OOM outage keeps
+// readiness_failed even though LastOOMKilledAt is monotonic on the Database.
+func TestObservedDatabaseOOMOutageRecordsOOMKilled(t *testing.T) {
+	rec, st, _ := newGuardedReconciler()
+	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+
+	driveDatabase(t, rec, readyDatabase(base), 2)
+
+	oomAt := base.Add(10 * time.Minute)
+	oomDown := downDatabase(oomAt.Add(3 * time.Second))
+	oomDown.Status.LastOOMKilledAt = oomAt.Format(time.RFC3339)
+	driveDatabase(t, rec, oomDown, 2)
+
+	recovered := readyDatabase(base.Add(20 * time.Minute))
+	recovered.Status.LastOOMKilledAt = oomAt.Format(time.RFC3339)
+	driveDatabase(t, rec, recovered, 2)
+
+	laterDown := downDatabase(base.Add(25 * time.Minute))
+	laterDown.Status.LastOOMKilledAt = oomAt.Format(time.RFC3339)
+	driveDatabase(t, rec, laterDown, 2)
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var unavailable []DatastoreEventFact
+	for _, fact := range st.datastoreFacts {
+		switch fact.Type {
+		case DatastoreFactPostgresUnavailable:
+			unavailable = append(unavailable, fact)
+		case DatastoreFactPostgresAvailable:
+			if fact.ReasonCode != "" {
+				t.Errorf("postgres_available reason = %q, want empty", fact.ReasonCode)
+			}
+		}
+	}
+	if len(unavailable) != 2 {
+		t.Fatalf("unavailable facts = %d, want 2: %+v", len(unavailable), unavailable)
+	}
+	byKey := map[string]string{}
+	for _, f := range unavailable {
+		byKey[f.SourceKey] = f.ReasonCode
+	}
+	firstKey := datastoreFactSourceKey(ObservedDatastoreState{DatastoreID: "dpg-test", ReadyTransitionAt: oomAt.Add(3 * time.Second)}, DatastoreFactPostgresUnavailable)
+	secondKey := datastoreFactSourceKey(ObservedDatastoreState{DatastoreID: "dpg-test", ReadyTransitionAt: base.Add(25 * time.Minute)}, DatastoreFactPostgresUnavailable)
+	if byKey[firstKey] != EventReasonOOMKilled {
+		t.Errorf("OOM outage reason = %q, want %q (facts: %v)", byKey[firstKey], EventReasonOOMKilled, byKey)
+	}
+	if byKey[secondKey] != EventReasonReadinessFailed {
+		t.Errorf("subsequent non-OOM outage reason = %q, want %q (facts: %v)", byKey[secondKey], EventReasonReadinessFailed, byKey)
+	}
+}
+
+// An OOM kill long before an unrelated outage (e.g. a fast bounce that never
+// moved healthy_transition_at) must not taint that later outage, while an OOM
+// kill that finishes right after Ready=False (thrashing into OOM during
+// debounce) still attributes the outage to OOM.
+func TestObservedDatabaseOOMOutageWindowAndDebounceOrder(t *testing.T) {
+	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+
+	t.Run("stale OOM outside window falls back to readiness_failed", func(t *testing.T) {
+		rec, st, _ := newGuardedReconciler()
+		driveDatabase(t, rec, readyDatabase(base), 2)
+		down := downDatabase(base.Add(20 * time.Minute))
+		down.Status.LastOOMKilledAt = base.Add(time.Minute).Format(time.RFC3339)
+		driveDatabase(t, rec, down, 2)
+		got := st.datastoreFacts[datastoreFactSourceKeyFor(t, st, DatastoreFactPostgresUnavailable)].ReasonCode
+		if got != EventReasonReadinessFailed {
+			t.Fatalf("reason = %q, want %q", got, EventReasonReadinessFailed)
+		}
+	})
+
+	t.Run("OOM finishing during debounce still records oom_killed", func(t *testing.T) {
+		rec, st, _ := newGuardedReconciler()
+		driveDatabase(t, rec, readyDatabase(base), 2)
+		outageAt := base.Add(10 * time.Minute)
+		firstTick := downDatabase(outageAt)
+		driveDatabase(t, rec, firstTick, 1) // debounced before OOM lands
+		secondTick := downDatabase(outageAt)
+		secondTick.Status.LastOOMKilledAt = outageAt.Add(5 * time.Second).Format(time.RFC3339)
+		driveDatabase(t, rec, secondTick, 1) // confirmed after OOM kill
+		got := st.datastoreFacts[datastoreFactSourceKeyFor(t, st, DatastoreFactPostgresUnavailable)].ReasonCode
+		if got != EventReasonOOMKilled {
+			t.Fatalf("reason = %q, want %q", got, EventReasonOOMKilled)
+		}
+	})
+}

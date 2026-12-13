@@ -174,6 +174,12 @@ type renderDetails struct {
 	Reason       any    `json:"reason,omitempty"`
 	// postgres_cluster_leader_changed: Render's leaderId, the new primary.
 	LeaderID string `json:"leaderId,omitempty"`
+	// postgres_unavailable (w37/m1014): Render's oom flag when an instance
+	// out-of-memory kill caused the outage (omitted otherwise).
+	OOM *bool `json:"oom,omitempty"`
+	// postgres_wal_archive_failed (w37/m1014): Render's coverageEnd (RFC3339),
+	// when WAL archive coverage stopped advancing (omitted when unobserved).
+	CoverageEnd string `json:"coverageEnd,omitempty"`
 	// The Postgres transitions Render names both sides of (w4/m379):
 	// postgres_disk_size_changed's sizes in GB, postgres_ha_status_changed's
 	// status words, postgres_read_replicas_changed's counts and the
@@ -271,6 +277,21 @@ func haStatuses(enabled *bool) (from, to string) {
 		return "disabled", "enabled"
 	}
 	return "enabled", "disabled"
+}
+
+// haMessage is postgres_ha_status_changed's message (w37/m1014): Render's
+// server writes it and no public source records its exact wording, so bex
+// uses the words Render's dashboard toasts for its own HA toggle (ADR018).
+// A row with no recorded value carries none, so the dashboard falls back to
+// "HA status changed".
+func haMessage(enabled *bool) string {
+	if enabled == nil {
+		return ""
+	}
+	if *enabled {
+		return "High availability enabled"
+	}
+	return "High availability disabled"
 }
 
 // keyValueConfigRestartReason is key_value_config_restart's reason: bex's only
@@ -525,14 +546,25 @@ func toRenderEvent(e Event) renderEvent {
 		}
 	case TypePipelineMinutesExhausted:
 		d.BuildID = cmp.Or(e.Details.BuildID, e.Details.DeployID)
+	case TypePostgresUnavailable:
+		if e.Details.ReasonCode == store.EventReasonOOMKilled {
+			d.OOM = new(true)
+		}
+	case TypePostgresWALArchiveFailed:
+		if at := e.Details.CoverageEnd; at != nil && !at.IsZero() {
+			d.CoverageEnd = at.UTC().Format(time.RFC3339)
+		}
 	case TypePostgresClusterLeaderChanged:
 		d.LeaderID = e.Details.LeaderID
 	case TypePostgresConnectionPoolEnabledChanged:
 		d.Enabled = e.Details.ConnectionPoolEnabled
+	case TypePostgresDiskAutoscalingEnabledChanged:
+		d.Enabled = e.Details.DiskAutoscalingEnabled
 	case TypePostgresDiskSizeChanged:
 		d.FromDiskSize, d.ToDiskSize = e.Details.DiskSizeFromGB, e.Details.DiskSizeGB
 	case TypePostgresHAStatusChanged:
 		d.FromStatus, d.ToStatus = haStatuses(e.Details.HighAvailabilityEnabled)
+		d.Message = haMessage(e.Details.HighAvailabilityEnabled)
 	case TypePostgresReadReplicasChanged:
 		d.FromReplicas, d.ToReplicas = e.Details.ReadReplicasFrom, e.Details.ReadReplicasTo
 	case TypePostgresUpgradeStarted, TypePostgresUpgradeSucceeded, TypePostgresUpgradeFailed:

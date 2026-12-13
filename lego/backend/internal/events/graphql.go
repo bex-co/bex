@@ -228,6 +228,13 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		})},
 		// postgres_cluster_leader_changed (w2/m171): the new primary, Render's leaderId.
 		"leaderId": gqlutil.StrField(func(d Details) any { return d.LeaderID }),
+		// postgres_unavailable (w37/m1014): true when an instance OOM kill
+		// caused the outage, null otherwise.
+		"oom": gqlutil.BoolField(func(d Details) any { return d.render.OOM }),
+		// postgres_wal_archive_failed (w37/m1014): Render's coverageEnd
+		// (RFC3339), when WAL archive coverage stopped advancing; null when
+		// unobserved.
+		"coverageEnd": gqlutil.TimeField(func(d Details) any { return d.CoverageEnd }),
 		// The datastore members REST and MCP send since w4/m379 (w4/655), in
 		// Render's names and from the same view: the pool toggle's enabled, the
 		// disk resize's sizes in GB, the HA status words, the replica counts,

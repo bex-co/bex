@@ -400,13 +400,14 @@ func walArchiveFacts(obs ObservedDatastoreState, previous datastoreCheckpointExt
 		return nil
 	}
 	return []DatastoreEventFact{{
-		SourceKey:   fmt.Sprintf("%s:wal_archive_failed:%d", obs.DatastoreID, obs.At.UnixNano()),
-		WorkspaceID: obs.WorkspaceID,
-		DatastoreID: obs.DatastoreID,
-		Kind:        obs.Kind,
-		Type:        DatastoreFactPostgresWALArchiveFailed,
-		At:          obs.At,
-		BackupError: obs.WALArchivingMessage,
+		SourceKey:      fmt.Sprintf("%s:wal_archive_failed:%d", obs.DatastoreID, obs.At.UnixNano()),
+		WorkspaceID:    obs.WorkspaceID,
+		DatastoreID:    obs.DatastoreID,
+		Kind:           obs.Kind,
+		Type:           DatastoreFactPostgresWALArchiveFailed,
+		At:             obs.At,
+		BackupError:    obs.WALArchivingMessage,
+		WALCoverageEnd: nullTime(obs.WALCoverageEnd.UTC()),
 	}}
 }
 
@@ -521,6 +522,9 @@ func stampPITRObservation(obs *ObservedDatastoreState, status *appv1alpha1.Datab
 		case metav1.ConditionFalse:
 			obs.WALArchiving = walArchivingFailed
 			obs.WALArchivingMessage = c.Message
+			if parsed, err := time.Parse(time.RFC3339, status.WALArchiveCoverageEnd); err == nil {
+				obs.WALCoverageEnd = parsed.UTC()
+			}
 		}
 	}
 	for _, export := range status.Exports {

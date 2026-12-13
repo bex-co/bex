@@ -1092,6 +1092,22 @@ type DatabaseStatus struct {
 	// +optional
 	ActiveBackup *DatabaseActiveBackupStatus `json:"activeBackup,omitempty"`
 
+	// LastOOMKilledAt is the RFC3339 completion time of the most recent
+	// out-of-memory kill observed on a postgres container of this database's
+	// CNPG instances (w37/m1014). Monotonic: kept across pod restarts or
+	// recreations so a two-pass control-plane outage debounce still sees the
+	// kill that caused the outage. Empty until an OOM kill is observed.
+	// +optional
+	LastOOMKilledAt string `json:"lastOOMKilledAt,omitempty"`
+
+	// WALArchiveCoverageEnd is the RFC3339 time of the last successful WAL
+	// archival observed when WALArchiving became False (w37/m1014) — Render's
+	// postgres_wal_archive_failed coverageEnd. Kept while the failure lasts
+	// and cleared when archiving recovers or backups turn off. Empty when the
+	// last archival could not be observed.
+	// +optional
+	WALArchiveCoverageEnd string `json:"walArchiveCoverageEnd,omitempty"`
+
 	// Conditions represent the current state (Ready).
 	// +listType=map
 	// +listMapKey=type

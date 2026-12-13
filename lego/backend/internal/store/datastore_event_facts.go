@@ -101,6 +101,10 @@ type DatastoreEventFact struct {
 	// postgres_cluster_leader_changed fact — Render's details.leaderId. Empty
 	// on every other kind.
 	LeaderID string
+	// WALCoverageEnd is when WAL archive coverage stopped advancing on a
+	// postgres_wal_archive_failed fact — Render's details.coverageEnd
+	// (w37/m1014). Nil when unobserved or on any other kind.
+	WALCoverageEnd *time.Time
 }
 
 // ObservedDatastoreState is the small level-triggered snapshot the control-plane
@@ -126,6 +130,9 @@ type ObservedDatastoreState struct {
 	AvailabilityObserved bool
 	ReasonCode           string
 	ReadyTransitionAt    time.Time
+	// LastOOMKilledAt is Database.status.lastOOMKilledAt: when a Postgres
+	// instance's postgres container was most recently OOM-killed (w37/m1014).
+	LastOOMKilledAt time.Time
 	// AvailabilitySuppressed is the App snapshot's flag: a guard blanked this
 	// pass's conclusion, so it leaves the checkpoint's updated_at alone.
 	AvailabilitySuppressed bool
@@ -145,9 +152,11 @@ type ObservedDatastoreState struct {
 	ActiveBackupAt   time.Time
 
 	// WALArchiving is the WALArchiving condition: "" unreported (or backups
-	// off), walArchivingOK, or walArchivingFailed.
+	// off), walArchivingOK, or walArchivingFailed. WALCoverageEnd is
+	// Database.status.walArchiveCoverageEnd when WALArchiving is failed.
 	WALArchiving        string
 	WALArchivingMessage string
+	WALCoverageEnd      time.Time
 
 	// Exports are Database.status.exports that reached a terminal phase —
 	// Render's postgres_backup_completed/_failed.
@@ -275,10 +284,36 @@ func nextDatastoreAvailability(previous, observed string) string {
 	return observed
 }
 
+// postgresOOMOutageWindow bounds how far before a Postgres outage's start an
+// instance OOM kill may have finished and still be attributed as its cause
+// (w37/m1014). Kubelet stamps finishedAt on the node; CNPG drops readyInstances
+// and the operator sets Ready=False within seconds. Kills predating the last
+// healthy transition are already excluded by previousHealthyAt; this window
+// also stops a long-ago transient OOM bounce that never flipped Ready=False
+// from tainting a later unrelated outage.
+const postgresOOMOutageWindow = 5 * time.Minute
+
+func datastoreOutageReason(obs ObservedDatastoreState, previousHealthyAt, outageAt time.Time) string {
+	if obs.Kind != DatastoreKindPostgres || obs.LastOOMKilledAt.IsZero() {
+		return obs.ReasonCode
+	}
+	if !previousHealthyAt.IsZero() && obs.LastOOMKilledAt.Before(previousHealthyAt) {
+		return obs.ReasonCode
+	}
+	anchor := obs.ReadyTransitionAt
+	if anchor.IsZero() {
+		anchor = outageAt
+	}
+	if obs.LastOOMKilledAt.Before(anchor.Add(-postgresOOMOutageWindow)) {
+		return obs.ReasonCode
+	}
+	return EventReasonOOMKilled
+}
+
 // Capture the label on both kinds of fact, outside the checkpoint diff so a
 // rename alone cannot emit an event.
-func observedDatastoreFacts(obs ObservedDatastoreState, previousAvailability string, previousChangedAt time.Time, previousExtras datastoreCheckpointExtras) ([]DatastoreEventFact, datastoreCheckpointExtras) {
-	facts := observedDatastoreStateFacts(obs, previousAvailability, previousChangedAt)
+func observedDatastoreFacts(obs ObservedDatastoreState, previousAvailability string, previousChangedAt, previousHealthyAt time.Time, previousExtras datastoreCheckpointExtras) ([]DatastoreEventFact, datastoreCheckpointExtras) {
+	facts := observedDatastoreStateFacts(obs, previousAvailability, previousChangedAt, previousHealthyAt)
 	lifecycle, nextExtras := observedDatastoreLifecycleFacts(obs, previousExtras)
 	facts = append(facts, lifecycle...)
 	for i := range facts {
@@ -291,7 +326,7 @@ func observedDatastoreFacts(obs ObservedDatastoreState, previousAvailability str
 // crossed. Deliberately narrower than the App path's observedStateFacts: a
 // datastore's phase moves are covered by audit-derived facts (create, restart,
 // plan change), so only the availability dimension produces edges here.
-func observedDatastoreStateFacts(obs ObservedDatastoreState, previousAvailability string, previousChangedAt time.Time) []DatastoreEventFact {
+func observedDatastoreStateFacts(obs ObservedDatastoreState, previousAvailability string, previousChangedAt, previousHealthyAt time.Time) []DatastoreEventFact {
 	if obs.Availability == previousAvailability {
 		return nil
 	}
@@ -304,14 +339,19 @@ func observedDatastoreStateFacts(obs ObservedDatastoreState, previousAvailabilit
 	default:
 		return nil
 	}
+	at := availabilityEdgeAt(obs.ReadyTransitionAt, previousChangedAt, obs.At) // w4/196
+	reason := obs.ReasonCode
+	if typ == DatastoreFactPostgresUnavailable {
+		reason = datastoreOutageReason(obs, previousHealthyAt, at)
+	}
 	return []DatastoreEventFact{{
 		SourceKey:   datastoreFactSourceKey(obs, typ),
 		WorkspaceID: obs.WorkspaceID,
 		DatastoreID: obs.DatastoreID,
 		Kind:        obs.Kind,
 		Type:        typ,
-		At:          availabilityEdgeAt(obs.ReadyTransitionAt, previousChangedAt, obs.At), // w4/196
-		ReasonCode:  obs.ReasonCode,
+		At:          at,
+		ReasonCode:  reason,
 	}}
 }
 
@@ -333,8 +373,9 @@ func datastoreFactSourceKey(obs ObservedDatastoreState, typ DatastoreEventFactTy
 const insertDatastoreEventFactSQL = `
 INSERT INTO datastore_event_facts (
     source_key, workspace_id, datastore_id, kind, fact_type, at, reason_code,
-    backup_name, backup_error, version_from, version_to, scheduled, leader_id, display_name
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+    backup_name, backup_error, version_from, version_to, scheduled, leader_id, display_name,
+    wal_coverage_end
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 ON CONFLICT (source_key) DO NOTHING`
 
 // RecordObservedDatastoreState atomically advances a datastore checkpoint and
@@ -351,7 +392,7 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 	if obs.Availability != "" && obs.Availability != "healthy" && obs.Availability != "unhealthy" {
 		return nil, fmt.Errorf("invalid availability %q", obs.Availability)
 	}
-	if obs.ReasonCode != "" && obs.ReasonCode != EventReasonReadinessFailed {
+	if obs.ReasonCode != "" && obs.ReasonCode != EventReasonReadinessFailed && obs.ReasonCode != EventReasonOOMKilled {
 		return nil, fmt.Errorf("invalid observed reason code %q", obs.ReasonCode)
 	}
 	if obs.AvailabilitySuppressed && obs.AvailabilityObserved {
@@ -374,9 +415,9 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 		selectCheckpoint := `SELECT phase, availability, suspended,
 			last_backup_name, last_backup_phase, restore_outcome, upgrade_key,
 			started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas,
-			platform_suspender, suspender_generation, updated_at
+			platform_suspender, suspender_generation, healthy_transition_at, updated_at
 			FROM datastore_observed_checkpoints WHERE datastore_id = $1 FOR UPDATE`
-		var exportsSince, primarySince *time.Time
+		var exportsSince, primarySince, healthyAtPtr *time.Time
 		var staleReplicasRaw []byte
 		var previousPhase, previousAvailability string
 		var previousSuspended bool
@@ -388,7 +429,7 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 				&previousExtras.RestoreOutcome, &previousExtras.UpgradeKey,
 				&previousExtras.StartedBackup, &previousExtras.WALArchiving, &exportsSince,
 				&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw,
-				&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &previousChangedAt)
+				&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &healthyAtPtr, &previousChangedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The baseline latches through the same arming rule as every later
 			// pass, so a first-ever observation caught mid-provisioning records
@@ -428,10 +469,14 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 					&previousExtras.RestoreOutcome, &previousExtras.UpgradeKey,
 					&previousExtras.StartedBackup, &previousExtras.WALArchiving, &exportsSince,
 					&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw,
-					&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &previousChangedAt)
+					&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &healthyAtPtr, &previousChangedAt)
 		}
 		if err != nil {
 			return err
+		}
+		var previousHealthyAt time.Time
+		if healthyAtPtr != nil {
+			previousHealthyAt = healthyAtPtr.UTC()
 		}
 		if exportsSince != nil {
 			previousExtras.ExportsSince = exportsSince.UTC()
@@ -450,7 +495,7 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 			availability = nextDatastoreAvailability(previousAvailability, obs.Availability)
 		}
 		obs.Availability = availability
-		facts, nextExtras := observedDatastoreFacts(obs, previousAvailability, previousChangedAt, previousExtras)
+		facts, nextExtras := observedDatastoreFacts(obs, previousAvailability, previousChangedAt, previousHealthyAt, previousExtras)
 		for _, fact := range facts {
 			written, err := insertDatastoreEventFactTx(ctx, tx, fact)
 			if err != nil {
@@ -566,7 +611,7 @@ func insertDatastoreEventFactTx(ctx context.Context, tx pgx.Tx, fact DatastoreEv
 	tag, err := tx.Exec(ctx, insertDatastoreEventFactSQL,
 		fact.SourceKey, fact.WorkspaceID, fact.DatastoreID, fact.Kind, fact.Type, fact.At,
 		fact.ReasonCode, fact.BackupName, fact.BackupError, fact.VersionFrom, fact.VersionTo,
-		fact.Scheduled, fact.LeaderID, fact.DisplayName)
+		fact.Scheduled, fact.LeaderID, fact.DisplayName, fact.WALCoverageEnd)
 	return err == nil && tag.RowsAffected() > 0, err
 }
 

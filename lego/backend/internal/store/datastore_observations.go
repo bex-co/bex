@@ -163,6 +163,11 @@ func observedDatabaseStateFor(db *appv1alpha1.Database) (ObservedDatastoreState,
 	}
 	obs.DisplayName = db.Spec.Name
 	obs = applyDatastoreReadyCondition(obs, db.Status.Conditions, db.Status.Phase == appv1alpha1.DBPhaseReady)
+	if db.Status.LastOOMKilledAt != "" {
+		if at, err := time.Parse(time.RFC3339, db.Status.LastOOMKilledAt); err == nil {
+			obs.LastOOMKilledAt = at.UTC()
+		}
+	}
 	stampBackupObservation(&obs, db.Status.LastBackup)
 	stampPITRObservation(&obs, &db.Status)
 	stampPrimaryObservation(&obs, &db.Status)

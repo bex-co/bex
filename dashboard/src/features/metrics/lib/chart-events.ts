@@ -143,12 +143,13 @@ function markersInWindow<E extends { id: string; timestamp?: string | null }>(
   startTime: string,
   endTime: string,
   describe: (event: E) => Omit<ChartEventMarker, "id" | "time">,
+  timeOf: (event: E) => string | null | undefined = (event) => event.timestamp,
 ): ChartEventMarker[] {
   const start = Date.parse(startTime);
   const end = Date.parse(endTime);
   const markers: ChartEventMarker[] = [];
   for (const event of events) {
-    const time = Date.parse(event.timestamp ?? "");
+    const time = Date.parse(timeOf(event) ?? "");
     if (!Number.isFinite(time) || time < start || time > end) continue;
     markers.push({ id: event.id, time, ...describe(event) });
   }
@@ -293,12 +294,32 @@ function describeEvent(
 }
 
 /**
+ * The time a Postgres event sits at on the charts and in the event timeline, as
+ * Render's `D` (`event-timeline-utils-*.js`, w37/m1014): a WAL archive failure
+ * sits at its `coverageEnd` (when archive coverage stopped advancing), falling
+ * back to its `timestamp` when unobserved; every other event sits at its
+ * `timestamp`.
+ */
+export function databaseEventTime(
+  event: Pick<DatabaseEventView, "type" | "timestamp" | "details">,
+): string | null | undefined {
+  if (event.type === "postgres_wal_archive_failed") {
+    const coverageEnd = event.details?.coverageEnd;
+    if (coverageEnd && Number.isFinite(Date.parse(coverageEnd))) {
+      return coverageEnd;
+    }
+  }
+  return event.timestamp;
+}
+
+/**
  * Maps a Postgres's events (w37/m969) to chart markers for the window, as
  * toChartEventMarkers maps a service's, with Render's title and badge status
  * for each type (docs/render-artifacts/metrics-page.md, Postgres event
- * markers). Render places a WAL archive failure at its coverage end; bex's
- * event records none, so it marks its timestamp. viewerEmail tells the
- * viewer's own suspend or resume ("by you") from a teammate's (w37/m1013).
+ * markers). Places a WAL archive failure at its coverage end when recorded
+ * (databaseEventTime, w37/m1014), so both the charts and the event timeline
+ * order, group by day and time it there. viewerEmail tells the viewer's own
+ * suspend or resume ("by you") from a teammate's (w37/m1013).
  */
 export function toDatabaseEventMarkers(
   events: readonly DatabaseEventView[],
@@ -306,8 +327,12 @@ export function toDatabaseEventMarkers(
   endTime: string,
   viewerEmail: string | null = null,
 ): ChartEventMarker[] {
-  return markersInWindow(events, startTime, endTime, (event) =>
-    describeDatabaseEvent(event, viewerEmail),
+  return markersInWindow(
+    events,
+    startTime,
+    endTime,
+    (event) => describeDatabaseEvent(event, viewerEmail),
+    databaseEventTime,
   );
 }
 
@@ -452,6 +477,13 @@ function suspenderTitle(
   return isViewerEmail(email, viewerEmail) ? titles.you : titles.teamMember;
 }
 
+/** Reports whether a Postgres unavailable event's details mark an OOM kill. */
+export function isDatabaseOomEvent(
+  details: DatabaseEventView["details"],
+): boolean {
+  return Boolean(details?.oom || details?.reasonCode === "oom_killed");
+}
+
 /** One Postgres event's look: Render's title, status and icon. */
 function describeDatabaseEvent(
   event: DatabaseEventView,
@@ -493,7 +525,7 @@ function describeDatabaseEvent(
       };
     case "postgres_unavailable":
       // Render titles an outage the instance ran out of memory in apart.
-      return details?.reasonCode === "oom_killed"
+      return isDatabaseOomEvent(details)
         ? {
             ...DATABASE_EVENT_LOOKS[type],
             labelKey: "metrics.eventDatabaseUnavailableOom",

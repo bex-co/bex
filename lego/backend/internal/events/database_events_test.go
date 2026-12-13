@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -414,6 +415,239 @@ func TestDatabaseEventsListThePlatformsSuspensions(t *testing.T) {
 		d := page.Events[i].Details
 		if page.Events[i].Type != w.typ || d.Actor != w.actor || d.SuspendedByUser != nil || d.ResumedByUser != nil || d.ReasonCode != "" {
 			t.Errorf("event %d = %s %+v, want a %s with actor %s, no user and no reasonCode", i, page.Events[i].Type, d, w.typ, w.actor)
+		}
+	}
+}
+
+type databaseEventSurfaces struct {
+	t       *testing.T
+	dbName  string
+	st      *fakeStore
+	schema  graphql.Schema
+	mux     *http.ServeMux
+	session *mcp.ClientSession
+}
+
+type wireEvent struct {
+	Type      string         `json:"type"`
+	Timestamp string         `json:"timestamp"`
+	Details   map[string]any `json:"details"`
+}
+
+func newDatabaseEventSurfaces(t *testing.T, rows []store.ServiceEventLookup) *databaseEventSurfaces {
+	t.Helper()
+	db := sampleDatabase("tea-a")
+	for i := range rows {
+		rows[i].ServiceID = db.Name
+	}
+	st := &fakeStore{databaseRows: rows}
+	svc := newService(st, db)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	server := mcp.NewServer(&mcp.Implementation{Name: "db-events", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(t.Context(), a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "db-events", Version: "0"}, nil).Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return &databaseEventSurfaces{t: t, dbName: db.Name, st: st, schema: schema, mux: mux, session: session}
+}
+
+func (s *databaseEventSurfaces) gql(query string) map[string]any {
+	s.t.Helper()
+	res := graphql.Do(graphql.Params{Schema: s.schema, Context: s.t.Context(), RequestString: query})
+	if len(res.Errors) > 0 {
+		s.t.Fatalf("%s: %v", query, res.Errors)
+	}
+	raw, _ := json.Marshal(res.Data)
+	var data map[string]any
+	_ = json.Unmarshal(raw, &data)
+	return data
+}
+
+func (s *databaseEventSurfaces) listGQL(fields string) []map[string]any {
+	s.t.Helper()
+	raw := s.gql(fmt.Sprintf(`{ databaseEvents(databaseId: %q) { events { %s } } }`, s.dbName, fields))["databaseEvents"].(map[string]any)["events"].([]any)
+	out := make([]map[string]any, len(raw))
+	for i, item := range raw {
+		out[i] = item.(map[string]any)
+	}
+	return out
+}
+
+func (s *databaseEventSurfaces) checkSingleEvent(i int, listed map[string]any, fields string) (rest, mcpEv wireEvent) {
+	s.t.Helper()
+	s.st.lookup = s.st.databaseRows[i]
+	id := listed["id"].(string)
+	single := s.gql(fmt.Sprintf(`{ serviceEvent(id: %q) { %s } }`, id, fields))["serviceEvent"]
+	if !reflect.DeepEqual(listed, single) {
+		s.t.Errorf("serviceEvent[%d] = %v, databaseEvents = %v", i, single, listed)
+	}
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events/"+id, nil))
+	if rec.Code != http.StatusOK {
+		s.t.Fatalf("REST[%d] status %d: %s", i, rec.Code, rec.Body)
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &rest)
+	called, err := s.session.CallTool(s.t.Context(), &mcp.CallToolParams{Name: "get_service_event", Arguments: map[string]any{"id": id}})
+	if err != nil || called.IsError {
+		s.t.Fatalf("MCP[%d]: %v %+v", i, err, called)
+	}
+	rawMCP, _ := json.Marshal(called.StructuredContent)
+	var wrapped struct {
+		Event wireEvent `json:"event"`
+	}
+	_ = json.Unmarshal(rawMCP, &wrapped)
+	return rest, wrapped.Event
+}
+
+// TestDatabaseEventsDiskAutoscalingEnabled is w37/m1014 t002: an enable, a
+// disable and a pre-migration row each read their recorded enabled value (or
+// none) consistently across GraphQL databaseEvents, GraphQL serviceEvent(id),
+// REST GET /v1/events/{eventId} and MCP get_service_event.
+func TestDatabaseEventsDiskAutoscalingEnabled(t *testing.T) {
+	on, off := true, false
+	surf := newDatabaseEventSurfaces(t, []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "aud-da-on:", At: now.Add(-time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresDiskAutoscalingChanged, AuditChanges: store.AuditChanges{DiskAutoscalingEnabled: &on}}},
+		{Event: store.ServiceEventRow{Key: "aud-da-off:", At: now.Add(-2 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresDiskAutoscalingChanged, AuditChanges: store.AuditChanges{DiskAutoscalingEnabled: &off}}},
+		{Event: store.ServiceEventRow{Key: "aud-da-legacy:", At: now.Add(-3 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresDiskAutoscalingChanged}},
+	})
+	const fields = `id type serviceId timestamp details { enabled }`
+	listed := surf.listGQL(fields)
+	want := []any{true, false, nil}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(want))
+	}
+	for i, wantEnabled := range want {
+		ev := listed[i]
+		if ev["type"] != TypePostgresDiskAutoscalingEnabledChanged || ev["details"].(map[string]any)["enabled"] != wantEnabled {
+			t.Errorf("databaseEvents[%d] = %v, want enabled=%v", i, ev, wantEnabled)
+		}
+		rest, mcpEv := surf.checkSingleEvent(i, ev, fields)
+		for name, got := range map[string]wireEvent{"REST": rest, "MCP": mcpEv} {
+			val, ok := got.Details["enabled"]
+			if got.Type != TypePostgresDiskAutoscalingEnabledChanged || ok != (wantEnabled != nil) || (ok && val != wantEnabled) {
+				t.Errorf("%s[%d] = %+v, want enabled=%v", name, i, got, wantEnabled)
+			}
+		}
+	}
+}
+
+// TestDatabaseEventsHAStatusChangedMessage is w37/m1014 t003: an HA enable, a
+// disable and a row with no recorded value each read their message (or none)
+// consistently across GraphQL databaseEvents, GraphQL serviceEvent(id), REST
+// GET /v1/events/{eventId} and MCP get_service_event.
+func TestDatabaseEventsHAStatusChangedMessage(t *testing.T) {
+	on, off := true, false
+	surf := newDatabaseEventSurfaces(t, []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "aud-ha-on:", At: now.Add(-time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresHAChanged, HighAvailabilityEnabled: &on}},
+		{Event: store.ServiceEventRow{Key: "aud-ha-off:", At: now.Add(-2 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresHAChanged, HighAvailabilityEnabled: &off}},
+		{Event: store.ServiceEventRow{Key: "aud-ha-nil:", At: now.Add(-3 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresHAChanged}},
+	})
+	const fields = `id type serviceId timestamp details { message fromStatus toStatus }`
+	listed := surf.listGQL(fields)
+	want := []string{"High availability enabled", "High availability disabled", ""}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(want))
+	}
+	for i, wantMsg := range want {
+		ev := listed[i]
+		if ev["type"] != TypePostgresHAStatusChanged || ev["details"].(map[string]any)["message"] != wantMsg {
+			t.Errorf("databaseEvents[%d] = %v, want message=%q", i, ev, wantMsg)
+		}
+		rest, mcpEv := surf.checkSingleEvent(i, ev, fields)
+		for name, got := range map[string]wireEvent{"REST": rest, "MCP": mcpEv} {
+			val, ok := got.Details["message"]
+			if got.Type != TypePostgresHAStatusChanged || ok != (wantMsg != "") || (ok && val != wantMsg) {
+				t.Errorf("%s[%d] = %+v, want message=%q", name, i, got, wantMsg)
+			}
+		}
+	}
+}
+
+// TestDatabaseEventsPostgresUnavailableOOM is w37/m1014 t004: an OOM Postgres
+// outage reads reasonCode "oom_killed" and oom true across GraphQL
+// databaseEvents, GraphQL serviceEvent(id), REST GET /v1/events/{eventId} and
+// MCP get_service_event; another outage reads reasonCode "readiness_failed"
+// and no oom.
+func TestDatabaseEventsPostgresUnavailableOOM(t *testing.T) {
+	surf := newDatabaseEventSurfaces(t, []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "fact:dpg:unavail:oom", At: now.Add(-time.Minute), Source: store.EventSourceFact, FactType: TypePostgresUnavailable, ReasonCode: store.EventReasonOOMKilled}},
+		{Event: store.ServiceEventRow{Key: "fact:dpg:unavail:ready", At: now.Add(-2 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresUnavailable, ReasonCode: store.EventReasonReadinessFailed}},
+	})
+	const fields = `id type serviceId timestamp details { reasonCode oom }`
+	listed := surf.listGQL(fields)
+	want := []struct {
+		reason string
+		oom    any
+	}{
+		{store.EventReasonOOMKilled, true},
+		{store.EventReasonReadinessFailed, nil},
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(want))
+	}
+	for i, w := range want {
+		ev := listed[i]
+		details := ev["details"].(map[string]any)
+		if ev["type"] != TypePostgresUnavailable || details["reasonCode"] != w.reason || details["oom"] != w.oom {
+			t.Errorf("databaseEvents[%d] = %v, want reasonCode=%q oom=%v", i, ev, w.reason, w.oom)
+		}
+		rest, mcpEv := surf.checkSingleEvent(i, ev, fields)
+		for name, got := range map[string]wireEvent{"REST": rest, "MCP": mcpEv} {
+			val, ok := got.Details["oom"]
+			if got.Type != TypePostgresUnavailable || got.Details["reasonCode"] != w.reason || ok != (w.oom != nil) || (ok && val != w.oom) {
+				t.Errorf("%s[%d] = %+v, want reasonCode=%q oom=%v", name, i, got, w.reason, w.oom)
+			}
+		}
+	}
+}
+
+// TestDatabaseEventsWALArchiveCoverageEnd is w37/m1014 t005: a WAL archive
+// failure with an observed coverage end carries it as coverageEnd (RFC3339)
+// while keeping timestamp at detection, across GraphQL databaseEvents, GraphQL
+// serviceEvent(id), REST GET /v1/events/{eventId} and MCP get_service_event;
+// an unobserved failure carries no coverageEnd.
+func TestDatabaseEventsWALArchiveCoverageEnd(t *testing.T) {
+	detect1 := now.Add(-time.Minute).UTC().Truncate(time.Second)
+	coverageEnd := detect1.Add(-25 * time.Minute)
+	detect2 := now.Add(-2 * time.Minute).UTC().Truncate(time.Second)
+	surf := newDatabaseEventSurfaces(t, []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "fact:dpg:wal:cov", At: detect1, Source: store.EventSourceFact, FactType: TypePostgresWALArchiveFailed, WALCoverageEnd: &coverageEnd}},
+		{Event: store.ServiceEventRow{Key: "fact:dpg:wal:none", At: detect2, Source: store.EventSourceFact, FactType: TypePostgresWALArchiveFailed}},
+	})
+	const fields = `id type serviceId timestamp details { coverageEnd }`
+	listed := surf.listGQL(fields)
+	want := []struct {
+		timestamp   string
+		coverageEnd any
+	}{
+		{detect1.Format(time.RFC3339), coverageEnd.Format(time.RFC3339)},
+		{detect2.Format(time.RFC3339), nil},
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(want))
+	}
+	for i, w := range want {
+		ev := listed[i]
+		if ev["type"] != TypePostgresWALArchiveFailed || ev["timestamp"] != w.timestamp || ev["details"].(map[string]any)["coverageEnd"] != w.coverageEnd {
+			t.Errorf("databaseEvents[%d] = %v, want timestamp=%q coverageEnd=%v", i, ev, w.timestamp, w.coverageEnd)
+		}
+		rest, mcpEv := surf.checkSingleEvent(i, ev, fields)
+		for name, got := range map[string]wireEvent{"REST": rest, "MCP": mcpEv} {
+			val, ok := got.Details["coverageEnd"]
+			if got.Type != TypePostgresWALArchiveFailed || got.Timestamp != w.timestamp || ok != (w.coverageEnd != nil) || (ok && val != w.coverageEnd) {
+				t.Errorf("%s[%d] = %+v, want timestamp=%q coverageEnd=%v", name, i, got, w.timestamp, w.coverageEnd)
+			}
 		}
 	}
 }
