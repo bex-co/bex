@@ -56,7 +56,7 @@ type patchServiceRequest struct {
 		// pointer so "absent" (leave unchanged) is distinct from an explicit value;
 		// the nested spelling wins over the top-level one when both are sent,
 		// matching healthCheckPath/preDeployCommand/schedule (w6/m130).
-		RenderSubdomainPolicy *string         `json:"renderSubdomainPolicy"`
+		RenderSubdomainPolicy optionalString  `json:"renderSubdomainPolicy"`
 		EnvSpecific           json.RawMessage `json:"envSpecificDetails"`
 		Previews              json.RawMessage `json:"previews"`
 		// PullRequestPreviewsEnabled is declared by Render's PATCH schema and
@@ -132,11 +132,11 @@ type patchServiceRequest struct {
 	// notify | ignore, docs/render-artifacts/notify-on-fail.md). A pointer so
 	// "absent" (leave unchanged) is distinct from an explicit value; an
 	// unrecognized value is core.ErrBadRequest.
-	NotifyOnFail *string `json:"notifyOnFail"`
+	NotifyOnFail optionalString `json:"notifyOnFail"`
 	// RenderSubdomainPolicy is Render's renderSubdomainPolicy field: "enabled"
-	// or "disabled". A pointer so "absent" (leave unchanged) is distinct from
-	// an explicit value. "disabled" without a custom domain is core.ErrBadRequest.
-	RenderSubdomainPolicy *string `json:"renderSubdomainPolicy"`
+	// or "disabled". Presence-aware like NotifyOnFail: an explicit null reads as
+	// "" and is refused. "disabled" without a custom domain is core.ErrBadRequest.
+	RenderSubdomainPolicy optionalString `json:"renderSubdomainPolicy"`
 	// Schedule + Command are a cron_job's schedule expression and entrypoint
 	// override (w5/m18). Only honored when the target App is a cron_job
 	// (core.ErrBadRequest otherwise). Pointers so "absent" (leave unchanged) is
@@ -178,6 +178,34 @@ func (v *optionalInt32) UnmarshalJSON(data []byte) error {
 	v.Value = value
 	v.Set = true
 	return nil
+}
+
+// optionalString is an enum string on PATCH (notifyOnFail,
+// renderSubdomainPolicy): Set tells an omitted field (leave unchanged) from an
+// explicit one, and a null reads as "" so it reaches the enum's refusal, as
+// GraphQL and MCP refuse it (w2/113). A non-string is a field-named 400.
+type optionalString struct {
+	Value string
+	Set   bool
+}
+
+func (v *optionalString) UnmarshalJSON(data []byte) error {
+	v.Set = true
+	if string(data) == "null" {
+		return nil
+	}
+	if json.Unmarshal(data, &v.Value) != nil {
+		return &core.JSONFieldError{Message: "must be a string"}
+	}
+	return nil
+}
+
+// ptr is the field's value for the patch, nil when omitted.
+func (v optionalString) ptr() *string {
+	if !v.Set {
+		return nil
+	}
+	return &v.Value
 }
 
 // optionalPlan is serviceDetails.plan on PATCH: Set tells an omitted plan
@@ -1176,7 +1204,7 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		healthCheckPath:       req.HealthCheckPath,
 		preDeployCommand:      req.PreDeployCommand,
 		schedule:              req.Schedule,
-		renderSubdomainPolicy: req.RenderSubdomainPolicy,
+		renderSubdomainPolicy: req.RenderSubdomainPolicy.ptr(),
 		displayName:           req.DisplayName,
 		port:                  req.Port,
 		idleTTL:               req.IdleTTLSeconds,
@@ -1199,8 +1227,8 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		if req.ServiceDetails.Schedule != nil {
 			f.schedule = req.ServiceDetails.Schedule
 		}
-		if req.ServiceDetails.RenderSubdomainPolicy != nil {
-			f.renderSubdomainPolicy = req.ServiceDetails.RenderSubdomainPolicy
+		if req.ServiceDetails.RenderSubdomainPolicy.Set {
+			f.renderSubdomainPolicy = req.ServiceDetails.RenderSubdomainPolicy.ptr()
 		}
 		if req.ServiceDetails.Port != nil {
 			f.port = req.ServiceDetails.Port
@@ -1396,7 +1424,7 @@ func (req patchServiceRequest) toServicePatch(f patchFields, maintenanceMode *Ma
 		DockerfilePath:                 f.dockerfilePath,
 		DockerContext:                  f.dockerContext,
 		Port:                           f.port,
-		NotifyOnFail:                   req.NotifyOnFail,
+		NotifyOnFail:                   req.NotifyOnFail.ptr(),
 		RenderSubdomainPolicy:          f.renderSubdomainPolicy,
 		IPAllowList:                    f.ipAllowList,
 		CacheProfile:                   f.cacheProfile,

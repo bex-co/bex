@@ -207,10 +207,7 @@ func (c *contractHarness) service() (string, map[string]any) {
 // writeCensusPending is every case the surfaces still answer differently,
 // keyed "<field> | <surface> | <input>", with the inbox note that owns it. A
 // key whose case now agrees fails the test, so the list only shrinks.
-var writeCensusPending = map[string]string{
-	"notifyOnFail | REST PATCH /v1/services/{id} | null":          "w2/113",
-	"renderSubdomainPolicy | REST PATCH /v1/services/{id} | null": "w2/113",
-}
+var writeCensusPending = map[string]string{}
 
 func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 	seen := map[string]bool{}
