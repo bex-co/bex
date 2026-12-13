@@ -1,15 +1,23 @@
 # The workspace notification policy (w3/m271): Render's owner notification
 # settings (GET/PATCH /notification-settings/owners/{ownerId}). A service whose
 # notificationsToSend is "default" sends what notificationsToSend says here;
-# emailEnabled turns email off for the whole workspace. slackEnabled and
-# previewNotificationsEnabled always read false (both are non-goals). Any
-# member reads it; only admins (can_manage) write it.
+# emailEnabled turns email off for the whole workspace. slackEnabled is true
+# while the workspace has a working Slack connection (w6/m1034);
+# previewNotificationsEnabled always reads false (a non-goal). Any member reads
+# it; only admins (can_manage) write it. The Slack fields say whether Connect
+# Slack is offered at all, who is connected and whether Slack refused a post;
+# the webhook URL is never a field.
 fragment OwnerNotificationSettingsFields on OwnerNotificationSettings {
   ownerId
   emailEnabled
   notificationsToSend
   slackEnabled
   previewNotificationsEnabled
+  slackAvailable
+  slackConnected
+  slackBroken
+  slackTeamName
+  slackChannelName
 }
 
 query OwnerNotificationSettings($ownerId: String!) {
@@ -26,4 +34,15 @@ mutation UpdateOwnerNotificationSettings(
   updateOwnerNotificationSettings(ownerId: $ownerId, input: $input) {
     ...OwnerNotificationSettingsFields
   }
+}
+
+# Connect Slack (w6/m1034): the URL of Slack's consent screen, for an Admin.
+mutation SlackAuth($ownerId: String!) {
+  slackAuth(ownerId: $ownerId) {
+    authorizeUrl
+  }
+}
+
+mutation RemoveSlackAuth($ownerId: String!) {
+  removeSlackAuth(ownerId: $ownerId)
 }

@@ -562,10 +562,10 @@ Render's External URL warning in the same editor ("This variable references an E
 | `minimalWebhooksForOwner` | query | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
 | `notificationOverride` | query | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
 | `notificationSettings` | query | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
-| `removeSlackAuth` | mutation | non-goal | DO_NOT_DO: Slack deploy-notification delivery |
+| `removeSlackAuth` | mutation | gap | w6/m1034 |
 | `rerunWebhook` | mutation | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |
 | `resourceTypeByWebhookId` | query | matched | Render's `/resource/<id>` redirector (`ResourceRedirector`): bex reads the kind from the id's prefix instead, [dashboard-routes.md](dashboard-routes.md#renders-url-inventory) `/resource/:param` (w3-routine/m705) |
-| `slackAuth` | mutation | non-goal | DO_NOT_DO: Slack deploy-notification delivery |
+| `slackAuth` | mutation | gap | w6/m1034 |
 | `updateNotificationOverride` | mutation | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
 | `updateNotificationSettings` | mutation | matched | ADR018 § Platform events & integrations: Notifications (deploy/failure alerts); [notify-on-fail.md](notify-on-fail.md) |
 | `updateWebhook` | mutation | matched | ADR018 § Platform events & integrations: Outbound event webhooks; [webhooks-ui.md](webhooks-ui.md) |

@@ -135,7 +135,8 @@ var publicRoutes = map[string]bool{
 // wildcard-free route absent from this set fails the completeness guard, forcing
 // a classification decision rather than silent omission.
 var callerScopedRoutes = map[string]bool{
-	"POST /v1/invites/preview": true, // authenticated bearer preview; membership state is caller-specific
+	"GET /v1/notification-settings/slack/callback": true, // Slack's return redirect: the signed state names the workspace, and the caller must be the member who started it and still an Admin (w6/m1034)
+	"POST /v1/invites/preview":                     true, // authenticated bearer preview; membership state is caller-specific
 
 	// Collection lists — scoped to the caller's own workspace (or identity).
 	"GET /v1/logs/streams/resource": true, // the caller's own workspaces' overrides

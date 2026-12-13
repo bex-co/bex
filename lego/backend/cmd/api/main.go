@@ -34,6 +34,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -555,6 +556,15 @@ func main() {
 	// browser back to dashboard settings on success and with a bounded error code
 	// on state/install failures.
 	deps.DashboardURL = dashboardURL
+	if cfg.SlackClientID != "" && cfg.APIPublicURL != "" {
+		deps.SlackApp = notifications.SlackApp{
+			ClientID: cfg.SlackClientID, ClientSecret: cfg.SlackClientSecret,
+			CallbackURL:  strings.TrimRight(cfg.APIPublicURL, "/") + notifications.SlackCallbackPath,
+			OAuthBaseURL: cfg.SlackOAuthBaseURL,
+		}
+	} else if cfg.SlackClientID != "" {
+		log.Printf("bex-api: WARNING: BEX_SLACK_CLIENT_ID is set but BEX_API_PUBLIC_URL is not — Connect Slack is unavailable")
+	}
 	deps.DeployHookBaseURL = cfg.APIPublicURL
 	deps.SSHHost = cfg.SSHHost
 	// The Managed OIDC issuer (docs/ADR116-managed-oidc.md): its key set lives
@@ -1247,6 +1257,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 		&envgroups.WorkspacePurger{Service: &envgroups.Service{Base: base, Store: deps.Secrets, Groups: st}},
 		&registrycreds.WorkspacePurger{Service: &registrycreds.Service{Base: base, Store: st, Secret: deps.Secrets}},
 		&logstreams.WorkspacePurger{Service: &logstreams.Service{Base: base, Store: st, Secret: deps.Secrets}},
+		&notifications.SlackPurger{Secret: deps.Secrets},
 		&metricsstream.WorkspacePurger{Service: &metricsstream.Service{Base: base, Store: st, Secret: deps.Secrets}},
 		&postgres.WorkspacePurger{Service: &postgres.Service{Base: base}},
 		&keyvalue.WorkspacePurger{Service: &keyvalue.Service{Base: base}},

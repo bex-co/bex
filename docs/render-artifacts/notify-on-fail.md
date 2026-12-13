@@ -79,7 +79,7 @@ The per-service notification override **is already wired in the dashboard** — 
 ## Divergences from Render, stated
 
 - Workspace defaults remain member-scoped instead of Render's owner-wide email/Slack configuration.
-- Slack and preview-environment notification behavior are not implemented. A service override keeps `previewNotificationsEnabled` `default` or `false` and reads it back; nothing reads it, because bex has no previews, and `true` is refused (w9/112).
+- Slack is being built (w6/m1034 connects it, w6/m1035 posts to it). Preview-environment notification behavior is not implemented. A service override keeps `previewNotificationsEnabled` `default` or `false` and reads it back; nothing reads it, because bex has no previews, and `true` is refused (w9/112).
 - bex includes deploy-started email in `all`; Render's public enum does not enumerate individual event types.
 - Email is **plain-text** (the shared `mailer.SMTP` relay), where Render's is HTML; the "View Logs" target is bex's own deploy-detail route. The service name is quoted (`"backend-v2"`) where Render's prose is unquoted — cosmetic.
 

@@ -363,8 +363,14 @@ describe.each([
   [
     "/workspace/settings",
     WorkspaceSettingsRoute,
-    { plan: "upgrade" },
-    { plan: undefined },
+    { plan: "upgrade", slack: "yes", slack_error: "Not A Code" },
+    { plan: undefined, slack: undefined, slack_error: undefined },
+  ],
+  [
+    "/workspace/settings",
+    WorkspaceSettingsRoute,
+    { slack: "connected", slack_error: "expired_state" },
+    { plan: undefined, slack: "connected", slack_error: "expired_state" },
   ],
   // The project page's pre-w1/m682 keys, read only to redirect them.
   [

@@ -489,6 +489,99 @@ const esNotifications: Record<string, TranslationEntry> = {
       "Si está desactivado, no se envía ningún correo de notificación, sin importar la configuración de cada servicio.",
     description: "Workspace notification policy: email destination hint",
   },
+  "notifications.slackLabel": {
+    message: "Slack",
+    description: "Workspace notification policy: Slack destination row title",
+  },
+  "notifications.slackHint": {
+    message:
+      "Publica las notificaciones de este espacio de trabajo en un canal de Slack.",
+    description:
+      "Workspace notification policy: Slack destination hint before it is connected",
+  },
+  "notifications.slackConnectedHint": {
+    message: "Publicando en #{channel} de {team}.",
+    description:
+      "Workspace notification policy: Slack destination hint once connected; {team} is the Slack workspace and {channel} the channel without #",
+  },
+  "notifications.slackBrokenHint": {
+    message:
+      "Slack rechazó el último mensaje a #{channel} de {team}. Vuelve a conectar para reanudar.",
+    description:
+      "Workspace notification policy: Slack destination hint when Slack refused a post; {team} and {channel} as above",
+  },
+  "notifications.slackConnect": {
+    message: "Conectar Slack",
+    description: "Workspace notification policy: Connect Slack button",
+  },
+  "notifications.slackReconnect": {
+    message: "Volver a conectar",
+    description: "Workspace notification policy: Reconnect Slack button",
+  },
+  "notifications.slackDisconnect": {
+    message: "Desconectar",
+    description:
+      "Workspace notification policy: Disconnect Slack button and confirm label",
+  },
+  "notifications.slackDisconnectTitle": {
+    message: "¿Desconectar Slack?",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm title",
+  },
+  "notifications.slackDisconnectBody": {
+    message:
+      "Las notificaciones dejan de publicarse en #{channel} y bex elimina el webhook guardado.",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm body; {channel} is the channel without #",
+  },
+  "notifications.slackDisconnectCancel": {
+    message: "Cancelar",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm cancel",
+  },
+  "notifications.slackDisconnected": {
+    message: "Slack desconectado",
+    description: "Workspace notification policy: Slack disconnected toast",
+  },
+  "notifications.slackConnectFailed": {
+    message: "No se pudo iniciar la conexión con Slack. Inténtalo de nuevo.",
+    description: "Workspace notification policy: Slack connect failed alert",
+  },
+  "notifications.slackDisconnectFailed": {
+    message: "No se pudo desconectar Slack. Inténtalo de nuevo.",
+    description: "Workspace notification policy: Slack disconnect failed alert",
+  },
+  "notifications.slackResultConnected": {
+    message: "Slack está conectado.",
+    description:
+      "Workspace notification policy: shown after Slack's callback succeeded",
+  },
+  "notifications.slackResultDismiss": {
+    message: "Descartar",
+    description:
+      "Workspace notification policy: dismiss the Slack callback result",
+  },
+  "notifications.slackErrorRestart": {
+    message:
+      "Este enlace de Slack caducó, ya se usó o lo inició otro usuario. Empieza de nuevo con Conectar Slack.",
+    description:
+      "Workspace notification policy: Slack callback state expired, replayed or another user's",
+  },
+  "notifications.slackErrorNotAdmin": {
+    message:
+      "Solo los administradores del espacio de trabajo pueden conectar Slack.",
+    description: "Workspace notification policy: Slack callback by a non-admin",
+  },
+  "notifications.slackErrorDeclined": {
+    message: "Slack no completó la autorización.",
+    description:
+      "Workspace notification policy: Slack did not complete the authorization",
+  },
+  "notifications.slackErrorFailed": {
+    message: "No se pudo conectar Slack. Inténtalo de nuevo.",
+    description:
+      "Workspace notification policy: Slack callback failed for another reason",
+  },
   "notifications.workspaceLevelLabel": {
     message: "Notificaciones predeterminadas de los servicios",
     description: "Workspace notification policy: level radio group label",

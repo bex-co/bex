@@ -22,6 +22,7 @@ import {
   useOwnerNotificationSettings,
   type OwnerNotificationSettingsView,
 } from "@/features/notifications/hooks/use-owner-notification-settings";
+import { SlackDestinationRow } from "@/features/notifications/components/slack-destination-row";
 import {
   EMAIL_ROW_CLASS,
   LEVEL_OPTION_CLASS,
@@ -75,7 +76,16 @@ function policyPatch(
  * and which notifications a service on "Use workspace default" sends. Any
  * member sees it; only admins (can_manage) can change it.
  */
-export function WorkspaceNotificationsCard({ ownerId }: { ownerId: string }) {
+export function WorkspaceNotificationsCard({
+  ownerId,
+  slackResult = null,
+  onSlackResultSeen = () => {},
+}: {
+  ownerId: string;
+  /** Connect Slack's callback result: "connected" or a failure code. */
+  slackResult?: string | null;
+  onSlackResultSeen?: () => void;
+}) {
   const { t } = useTranslations();
   const { denied } = useCapabilities();
   const { settings, loading, refetch, update, saving } =
@@ -113,14 +123,20 @@ export function WorkspaceNotificationsCard({ ownerId }: { ownerId: string }) {
   return (
     <WorkspaceNotificationsForm
       key={settings.ownerId}
+      ownerId={ownerId}
       saved={settings}
       update={update}
       saving={saving}
+      slackResult={slackResult}
+      onSlackResultSeen={onSlackResultSeen}
     />
   );
 }
 
 interface FormProps {
+  ownerId: string;
+  slackResult: string | null;
+  onSlackResultSeen: () => void;
   saved: OwnerNotificationSettingsView;
   update: (
     input: OwnerNotificationSettingsInput,
@@ -128,7 +144,14 @@ interface FormProps {
   saving: boolean;
 }
 
-function WorkspaceNotificationsForm({ saved, update, saving }: FormProps) {
+function WorkspaceNotificationsForm({
+  ownerId,
+  slackResult,
+  onSlackResultSeen,
+  saved,
+  update,
+  saving,
+}: FormProps) {
   const { t } = useTranslations();
   const { canManage, denied } = useCapabilities();
   const emailId = `${useId()}-email`;
@@ -203,6 +226,14 @@ function WorkspaceNotificationsForm({ saved, update, saving }: FormProps) {
             onCheckedChange={(emailEnabled) => edit({ emailEnabled })}
           />
         </div>
+
+        <SlackDestinationRow
+          ownerId={ownerId}
+          settings={saved}
+          readOnly={readOnly}
+          result={slackResult}
+          onResultSeen={onSlackResultSeen}
+        />
 
         <div className="space-y-3">
           <div className="space-y-1">

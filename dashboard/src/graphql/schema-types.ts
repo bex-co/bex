@@ -2945,6 +2945,7 @@ export type Mutation = {
   registerNotificationDeviceSubscription: Maybe<NotificationDeviceSubscription>;
   registerNotificationWebPushSubscription: Maybe<NotificationWebPushSubscription>;
   removeOrganizationMember: Maybe<Scalars['Boolean']['output']>;
+  removeSlackAuth: Scalars['Boolean']['output'];
   removeWorkspaceMember: Maybe<Scalars['String']['output']>;
   renameDatabase: Maybe<Database>;
   renameEnvGroup: Maybe<EnvGroup>;
@@ -3056,6 +3057,7 @@ export type Mutation = {
   setWorkspacePrivacy: Maybe<Workspace>;
   setWorkspaceRequireGoogleLogin: Maybe<Workspace>;
   setWorkspaceRequireTwoFactor: Maybe<Workspace>;
+  slackAuth: SlackAuthorization;
   steerAgentSession: Maybe<AgentSession>;
   stopSandboxExecution: Scalars['Boolean']['output'];
   suspendDatabase: Maybe<Database>;
@@ -4054,6 +4056,11 @@ export type MutationRemoveOrganizationMemberArgs = {
 };
 
 
+export type MutationRemoveSlackAuthArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type MutationRemoveWorkspaceMemberArgs = {
   userId?: InputMaybe<Scalars['String']['input']>;
   workspaceId: Scalars['String']['input'];
@@ -4720,6 +4727,11 @@ export type MutationSetWorkspaceRequireTwoFactorArgs = {
 };
 
 
+export type MutationSlackAuthArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type MutationSteerAgentSessionArgs = {
   attachmentIds?: InputMaybe<Array<Scalars['String']['input']>>;
   egressAllowlist?: InputMaybe<Array<Scalars['String']['input']>>;
@@ -5304,7 +5316,12 @@ export type OwnerNotificationSettings = {
   notificationsToSend: Scalars['String']['output'];
   ownerId: Scalars['String']['output'];
   previewNotificationsEnabled: Scalars['Boolean']['output'];
+  slackAvailable: Scalars['Boolean']['output'];
+  slackBroken: Scalars['Boolean']['output'];
+  slackChannelName: Maybe<Scalars['String']['output']>;
+  slackConnected: Scalars['Boolean']['output'];
   slackEnabled: Scalars['Boolean']['output'];
+  slackTeamName: Maybe<Scalars['String']['output']>;
 };
 
 export type OwnerNotificationSettingsInput = {
@@ -7820,6 +7837,11 @@ export type SkippedBuildService = {
   __typename: 'SkippedBuildService';
   reason: Maybe<Scalars['String']['output']>;
   serviceId: Maybe<Scalars['String']['output']>;
+};
+
+export type SlackAuthorization = {
+  __typename: 'SlackAuthorization';
+  authorizeUrl: Scalars['String']['output'];
 };
 
 export type StaticHeader = {

@@ -74,8 +74,19 @@ export const Route = createFileRoute("/workspace/settings")({
   },
   // Typed optional (`plan?:`) so a navigation to this route (the switcher's
   // included) needn't pass `search`; the value always carries the key.
-  validateSearch: (search: Record<string, unknown>): { plan?: "change" } => ({
+  // `slack` and `slack_error` are Connect Slack's result (w6/m1034): bex-api's
+  // callback redirects here with `slack=connected` or one fixed failure code.
+  // Only those literals pass, so a hand-typed value shows nothing.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { plan?: "change"; slack?: "connected"; slack_error?: string } => ({
     plan: search.plan === "change" ? "change" : undefined,
+    slack: search.slack === "connected" ? "connected" : undefined,
+    slack_error:
+      typeof search.slack_error === "string" &&
+      /^[a-z_]{1,32}$/.test(search.slack_error)
+        ? search.slack_error
+        : undefined,
   }),
   head: ({ match }) =>
     translatedTitleHead("workspaces.switcherSettings", match),
@@ -106,6 +117,9 @@ function WorkspaceSettingsPage() {
   const { t } = useTranslations();
   const { currentWorkspace, loading, workspaces } = useWorkspace();
   const navigate = useNavigate();
+  const search = Route.useSearch();
+  const slackResult =
+    search.slack_error ?? (search.slack === "connected" ? "connected" : null);
   const hasMultipleWorkspaces = workspaces.length > 1;
   const audit = useAuditLog();
   const capabilities = useCapabilities();
@@ -250,7 +264,18 @@ function WorkspaceSettingsPage() {
               id="notifications"
               className={cn(SECTION_NAVIGATION_TARGET_CLASS, "space-y-6")}
             >
-              <WorkspaceNotificationsCard ownerId={currentWorkspace.id} />
+              <WorkspaceNotificationsCard
+                ownerId={currentWorkspace.id}
+                slackResult={slackResult}
+                onSlackResultSeen={() =>
+                  void navigate({
+                    to: "/workspace/settings",
+                    search: { slack: undefined, slack_error: undefined },
+                    hash: "notifications",
+                    replace: true,
+                  })
+                }
+              />
               <NotificationOverridesCard ownerId={currentWorkspace.id} />
             </section>
             <section

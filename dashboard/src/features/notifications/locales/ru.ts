@@ -493,6 +493,99 @@ const ruNotifications: Record<string, TranslationEntry> = {
       "Если выключено, письма с уведомлениями не отправляются независимо от настроек сервиса.",
     description: "Workspace notification policy: email destination hint",
   },
+  "notifications.slackLabel": {
+    message: "Slack",
+    description: "Workspace notification policy: Slack destination row title",
+  },
+  "notifications.slackHint": {
+    message:
+      "Публикуйте уведомления этого рабочего пространства в канале Slack.",
+    description:
+      "Workspace notification policy: Slack destination hint before it is connected",
+  },
+  "notifications.slackConnectedHint": {
+    message: "Публикация в #{channel} ({team}).",
+    description:
+      "Workspace notification policy: Slack destination hint once connected; {team} is the Slack workspace and {channel} the channel without #",
+  },
+  "notifications.slackBrokenHint": {
+    message:
+      "Slack отклонил последнее сообщение в #{channel} ({team}). Подключите заново, чтобы продолжить.",
+    description:
+      "Workspace notification policy: Slack destination hint when Slack refused a post; {team} and {channel} as above",
+  },
+  "notifications.slackConnect": {
+    message: "Подключить Slack",
+    description: "Workspace notification policy: Connect Slack button",
+  },
+  "notifications.slackReconnect": {
+    message: "Подключить заново",
+    description: "Workspace notification policy: Reconnect Slack button",
+  },
+  "notifications.slackDisconnect": {
+    message: "Отключить",
+    description:
+      "Workspace notification policy: Disconnect Slack button and confirm label",
+  },
+  "notifications.slackDisconnectTitle": {
+    message: "Отключить Slack?",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm title",
+  },
+  "notifications.slackDisconnectBody": {
+    message:
+      "Уведомления перестанут публиковаться в #{channel}, а bex удалит сохранённый вебхук.",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm body; {channel} is the channel without #",
+  },
+  "notifications.slackDisconnectCancel": {
+    message: "Отмена",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm cancel",
+  },
+  "notifications.slackDisconnected": {
+    message: "Slack отключён",
+    description: "Workspace notification policy: Slack disconnected toast",
+  },
+  "notifications.slackConnectFailed": {
+    message: "Не удалось начать подключение Slack. Повторите попытку.",
+    description: "Workspace notification policy: Slack connect failed alert",
+  },
+  "notifications.slackDisconnectFailed": {
+    message: "Не удалось отключить Slack. Повторите попытку.",
+    description: "Workspace notification policy: Slack disconnect failed alert",
+  },
+  "notifications.slackResultConnected": {
+    message: "Slack подключён.",
+    description:
+      "Workspace notification policy: shown after Slack's callback succeeded",
+  },
+  "notifications.slackResultDismiss": {
+    message: "Закрыть",
+    description:
+      "Workspace notification policy: dismiss the Slack callback result",
+  },
+  "notifications.slackErrorRestart": {
+    message:
+      "Эта ссылка Slack устарела, уже использована или начата другим пользователем. Начните заново с «Подключить Slack».",
+    description:
+      "Workspace notification policy: Slack callback state expired, replayed or another user's",
+  },
+  "notifications.slackErrorNotAdmin": {
+    message:
+      "Подключить Slack могут только администраторы рабочего пространства.",
+    description: "Workspace notification policy: Slack callback by a non-admin",
+  },
+  "notifications.slackErrorDeclined": {
+    message: "Slack не завершил авторизацию.",
+    description:
+      "Workspace notification policy: Slack did not complete the authorization",
+  },
+  "notifications.slackErrorFailed": {
+    message: "Не удалось подключить Slack. Повторите попытку.",
+    description:
+      "Workspace notification policy: Slack callback failed for another reason",
+  },
   "notifications.workspaceLevelLabel": {
     message: "Уведомления сервисов по умолчанию",
     description: "Workspace notification policy: level radio group label",

@@ -471,6 +471,97 @@ const koNotifications: Record<string, TranslationEntry> = {
     message: "끄면 서비스 설정과 관계없이 알림 이메일을 보내지 않습니다.",
     description: "Workspace notification policy: email destination hint",
   },
+  "notifications.slackLabel": {
+    message: "Slack",
+    description: "Workspace notification policy: Slack destination row title",
+  },
+  "notifications.slackHint": {
+    message: "이 워크스페이스의 알림을 Slack 채널에 게시합니다.",
+    description:
+      "Workspace notification policy: Slack destination hint before it is connected",
+  },
+  "notifications.slackConnectedHint": {
+    message: "{team}의 #{channel}에 게시 중입니다.",
+    description:
+      "Workspace notification policy: Slack destination hint once connected; {team} is the Slack workspace and {channel} the channel without #",
+  },
+  "notifications.slackBrokenHint": {
+    message:
+      "Slack이 {team}의 #{channel}로 보낸 마지막 메시지를 거부했습니다. 다시 연결하면 재개됩니다.",
+    description:
+      "Workspace notification policy: Slack destination hint when Slack refused a post; {team} and {channel} as above",
+  },
+  "notifications.slackConnect": {
+    message: "Slack 연결",
+    description: "Workspace notification policy: Connect Slack button",
+  },
+  "notifications.slackReconnect": {
+    message: "다시 연결",
+    description: "Workspace notification policy: Reconnect Slack button",
+  },
+  "notifications.slackDisconnect": {
+    message: "연결 해제",
+    description:
+      "Workspace notification policy: Disconnect Slack button and confirm label",
+  },
+  "notifications.slackDisconnectTitle": {
+    message: "Slack 연결을 해제할까요?",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm title",
+  },
+  "notifications.slackDisconnectBody": {
+    message:
+      "알림이 더 이상 #{channel}에 게시되지 않으며 bex가 저장된 웹훅을 삭제합니다.",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm body; {channel} is the channel without #",
+  },
+  "notifications.slackDisconnectCancel": {
+    message: "취소",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm cancel",
+  },
+  "notifications.slackDisconnected": {
+    message: "Slack 연결이 해제되었습니다",
+    description: "Workspace notification policy: Slack disconnected toast",
+  },
+  "notifications.slackConnectFailed": {
+    message: "Slack 연결을 시작하지 못했습니다. 다시 시도하세요.",
+    description: "Workspace notification policy: Slack connect failed alert",
+  },
+  "notifications.slackDisconnectFailed": {
+    message: "Slack 연결을 해제하지 못했습니다. 다시 시도하세요.",
+    description: "Workspace notification policy: Slack disconnect failed alert",
+  },
+  "notifications.slackResultConnected": {
+    message: "Slack이 연결되었습니다.",
+    description:
+      "Workspace notification policy: shown after Slack's callback succeeded",
+  },
+  "notifications.slackResultDismiss": {
+    message: "닫기",
+    description:
+      "Workspace notification policy: dismiss the Slack callback result",
+  },
+  "notifications.slackErrorRestart": {
+    message:
+      "이 Slack 링크는 만료되었거나 이미 사용되었거나 다른 사용자가 시작했습니다. Slack 연결로 다시 시작하세요.",
+    description:
+      "Workspace notification policy: Slack callback state expired, replayed or another user's",
+  },
+  "notifications.slackErrorNotAdmin": {
+    message: "워크스페이스 관리자만 Slack을 연결할 수 있습니다.",
+    description: "Workspace notification policy: Slack callback by a non-admin",
+  },
+  "notifications.slackErrorDeclined": {
+    message: "Slack이 승인을 완료하지 않았습니다.",
+    description:
+      "Workspace notification policy: Slack did not complete the authorization",
+  },
+  "notifications.slackErrorFailed": {
+    message: "Slack을 연결하지 못했습니다. 다시 시도하세요.",
+    description:
+      "Workspace notification policy: Slack callback failed for another reason",
+  },
   "notifications.workspaceLevelLabel": {
     message: "서비스 기본 알림",
     description: "Workspace notification policy: level radio group label",

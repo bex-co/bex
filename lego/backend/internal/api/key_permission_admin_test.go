@@ -68,6 +68,8 @@ var adminOnlyVerbs = map[string][]string{
 	"*members.Service.ResendInvite":                             {"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend", "GQL Mutation.resendWorkspaceInvite", "MCP resend_workspace_invite"},
 	"*members.Service.RevokeInvite":                             {"REST DELETE /v1/workspaces/{workspaceId}/invites/{inviteId}", "GQL Mutation.revokeWorkspaceInvite", "MCP revoke_workspace_invite"},
 	"*members.Service.RevokeOrganizationInvite":                 {"GQL Mutation.revokeOrganizationInvite", "MCP revoke_organization_invite"},
+	"*notifications.Service.StartSlackConnect":                  {"REST POST /v1/notification-settings/owners/{ownerId}/slack", "GQL Mutation.slackAuth"},
+	"*notifications.Service.DisconnectSlack":                    {"REST DELETE /v1/notification-settings/owners/{ownerId}/slack", "GQL Mutation.removeSlackAuth", "MCP disconnect_slack_notifications"},
 	"*notifications.Service.UpdateOwnerSettings":                {"REST PATCH /v1/notification-settings/owners/{ownerId}", "GQL Mutation.updateOwnerNotificationSettings", "MCP update_owner_notification_settings"},
 	"*registrycreds.Service.Create":                             {"REST POST /v1/registrycredentials", "GQL Mutation.createRegistryCredential", "MCP create_registry_credential"},
 	"*registrycreds.Service.Delete":                             {"REST DELETE /v1/registrycredentials/{id}", "GQL Mutation.deleteRegistryCredential", "MCP delete_registry_credential"},

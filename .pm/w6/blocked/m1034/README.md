@@ -1,15 +1,15 @@
 # w6 · m1034 — A workspace connects Slack as its notification destination, as on Render
 
-**Worker:** worker6 **Goal:** a workspace Admin connects a Slack channel as the workspace's Notification Destination with **Connect Slack**, and disconnects it, on Render's notifications page. REST, GraphQL and MCP read `slackEnabled: true` while it is connected, as Render's owner notification settings do. [m1035](../m1035/README.md) then posts the events. **Status:** todo
+**Worker:** worker6 **Goal:** a workspace Admin connects a Slack channel as the workspace's Notification Destination with **Connect Slack**, and disconnects it, on Render's notifications page. REST, GraphQL and MCP read `slackEnabled: true` while it is connected, as Render's owner notification settings do. [m1035](../../m1035/README.md) then posts the events. **Status:** todo
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The records say Slack is roadmap, and how bex connects it](t001.md) | 30m | — |
-| t002 | [bex's Slack app and the OAuth exchange that stores a workspace's incoming webhook](t002.md) | 2h | t001 |
-| t003 | [REST, GraphQL and MCP read the connection, and Admins disconnect it](t003.md) | 1h30m | t002 |
-| t004 | [The notifications page connects and disconnects Slack](t004.md) | 1h30m | t003 |
+| t001 | [The records say Slack is roadmap, and how bex connects it](done/t001.md) — **DONE** | 30m | — |
+| t002 | [bex's Slack app and the OAuth exchange that stores a workspace's incoming webhook](done/t002.md) — **DONE** | 2h | t001 |
+| t003 | [REST, GraphQL and MCP read the connection, and Admins disconnect it](done/t003.md) — **DONE** | 1h30m | t002 |
+| t004 | [The notifications page connects and disconnects Slack](done/t004.md) — **DONE** | 1h30m | t003 |
 | t005 | [Walk connect, disconnect and the refused callbacks on dev-6](t005.md) | 1h | t004 |
 | t006 | [Walk the connection on production](t006.md) | 45m | t005 |
 | t007 | [Render parity](t007.md) | 30m | t006 |
@@ -40,7 +40,7 @@
     - `slackAuth` and `removeSlackAuth` are non-goal rows (`docs/render-artifacts/dashboard-operations.md:565,568`). `DeliveryChannel` says it does not create "an ambient third-party (for example Slack) sink" (`delivery_policy.go:51-53`).
     - ADR052 records Slack as a non-goal (`docs/ADR052-notifications.md:43,81,107`).
 - **User decision:** filing reopens `.pm/DO_NOT_DO.md`'s "Slack deploy-notification delivery" entry, as the proposal said it would (amended at filing, 2026-12-12). t001 amends ADR052, ADR018 and the ledgers for both milestones.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). The ledger row it changes is [ADR018 § Platform events & integrations](../../../docs/ADR018/platform-events-integrations.md), Notifications.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). The ledger row it changes is [ADR018 § Platform events & integrations](../../../../docs/ADR018/platform-events-integrations.md), Notifications.
 - **Expected outcome:** a team moving from Render reconnects its Slack channel in one click, on any plan, with no webhook bridge to run.
 - **Why now:**
   - The non-goal's reason, "the same external-integration class as the already-rejected log/metric drains", fell when the drains were reopened on 2026-12-10 (w6/m1002–m1006).

@@ -40,6 +40,7 @@ import (
 
 // RegisterREST mounts the notification-settings endpoints on the shared mux.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
+	s.RegisterSlackREST(mux)
 	mux.HandleFunc("GET /v1/notification-settings/owners/{ownerId}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.GetOwnerSettings(r.Context(), r.PathValue("ownerId"))
 	}))

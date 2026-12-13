@@ -408,6 +408,7 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			// is a credential nobody owns.
 			`DELETE FROM object_access_keys WHERE created_by = $1`,
 			`DELETE FROM github_connect_transactions WHERE subject = $1`,
+			`DELETE FROM slack_connect_transactions WHERE subject = $1`,
 			// The claim selector's pending choices (ADR078 §3a) are the same
 			// class as the connect transaction above: in-flight, subject-bound
 			// browser state that authorizes a binding. Delete rather than
@@ -445,6 +446,7 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			// stays as a tombstone (w1/m657, ADR115 D11).
 			`UPDATE organization_api_keys SET created_by = $2, revoked_at = coalesce(revoked_at, now()) WHERE created_by = $1`,
 			`UPDATE webhook_endpoints SET created_by = $2 WHERE created_by = $1`,
+			`UPDATE notification_slack_connections SET created_by = $2 WHERE created_by = $1`,
 			`UPDATE agent_session_attachments SET created_by = $2 WHERE created_by = $1`,
 			`UPDATE agent_skills SET updated_by = $2 WHERE updated_by = $1`,
 			`UPDATE agent_skill_versions SET created_by = $2 WHERE created_by = $1`,

@@ -468,6 +468,97 @@ const enNotifications: Record<string, TranslationEntry> = {
       "Off sends no notification email, whatever a service's setting says.",
     description: "Workspace notification policy: email destination hint",
   },
+  "notifications.slackLabel": {
+    message: "Slack",
+    description: "Workspace notification policy: Slack destination row title",
+  },
+  "notifications.slackHint": {
+    message: "Post this workspace's notifications to a Slack channel.",
+    description:
+      "Workspace notification policy: Slack destination hint before it is connected",
+  },
+  "notifications.slackConnectedHint": {
+    message: "Posting to #{channel} in {team}.",
+    description:
+      "Workspace notification policy: Slack destination hint once connected; {team} is the Slack workspace and {channel} the channel without #",
+  },
+  "notifications.slackBrokenHint": {
+    message:
+      "Slack refused the last message to #{channel} in {team}. Reconnect to resume.",
+    description:
+      "Workspace notification policy: Slack destination hint when Slack refused a post; {team} and {channel} as above",
+  },
+  "notifications.slackConnect": {
+    message: "Connect Slack",
+    description: "Workspace notification policy: Connect Slack button",
+  },
+  "notifications.slackReconnect": {
+    message: "Reconnect",
+    description: "Workspace notification policy: Reconnect Slack button",
+  },
+  "notifications.slackDisconnect": {
+    message: "Disconnect",
+    description:
+      "Workspace notification policy: Disconnect Slack button and confirm label",
+  },
+  "notifications.slackDisconnectTitle": {
+    message: "Disconnect Slack?",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm title",
+  },
+  "notifications.slackDisconnectBody": {
+    message:
+      "Notifications stop posting to #{channel}, and bex deletes the stored webhook.",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm body; {channel} is the channel without #",
+  },
+  "notifications.slackDisconnectCancel": {
+    message: "Cancel",
+    description:
+      "Workspace notification policy: Disconnect Slack confirm cancel",
+  },
+  "notifications.slackDisconnected": {
+    message: "Slack disconnected",
+    description: "Workspace notification policy: Slack disconnected toast",
+  },
+  "notifications.slackConnectFailed": {
+    message: "Could not start the Slack connection. Try again.",
+    description: "Workspace notification policy: Slack connect failed alert",
+  },
+  "notifications.slackDisconnectFailed": {
+    message: "Could not disconnect Slack. Try again.",
+    description: "Workspace notification policy: Slack disconnect failed alert",
+  },
+  "notifications.slackResultConnected": {
+    message: "Slack is connected.",
+    description:
+      "Workspace notification policy: shown after Slack's callback succeeded",
+  },
+  "notifications.slackResultDismiss": {
+    message: "Dismiss",
+    description:
+      "Workspace notification policy: dismiss the Slack callback result",
+  },
+  "notifications.slackErrorRestart": {
+    message:
+      "This Slack link expired, was already used or was started by another user. Start again with Connect Slack.",
+    description:
+      "Workspace notification policy: Slack callback state expired, replayed or another user's",
+  },
+  "notifications.slackErrorNotAdmin": {
+    message: "Only workspace admins can connect Slack.",
+    description: "Workspace notification policy: Slack callback by a non-admin",
+  },
+  "notifications.slackErrorDeclined": {
+    message: "Slack did not complete the authorization.",
+    description:
+      "Workspace notification policy: Slack did not complete the authorization",
+  },
+  "notifications.slackErrorFailed": {
+    message: "Slack could not be connected. Try again.",
+    description:
+      "Workspace notification policy: Slack callback failed for another reason",
+  },
   "notifications.workspaceLevelLabel": {
     message: "Default service notifications",
     description: "Workspace notification policy: level radio group label",

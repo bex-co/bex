@@ -45,6 +45,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/usage"
 	"github.com/bex-co/bex/lego/backend/internal/webhooks"
 	"github.com/bex-co/bex/lego/types/netutil"
@@ -199,6 +200,12 @@ type Config struct {
 	GitHubAppSlug         string
 	GitHubAppClientID     string
 	GitHubAppClientSecret string
+	// Slack app for Connect Slack (w6/m1034). Unset leaves the Slack
+	// destination unavailable. SlackOAuthBaseURL is dev-only: refused on the
+	// default control plane.
+	SlackClientID     string
+	SlackClientSecret string
+	SlackOAuthBaseURL string
 
 	// Invite delivery (w4/m12): the same SMTP relay Kratos's courier uses.
 	SMTPAddr     string
@@ -604,6 +611,15 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.GitHubAppClientID = getenv("BEX_GITHUB_APP_CLIENT_ID")
 	cfg.GitHubAppClientSecret = getenv("BEX_GITHUB_APP_CLIENT_SECRET")
 
+	// Slack app (w6/m1034). The OAuth base override points the install at a
+	// fake Slack on a dev control plane and is refused on production's.
+	cfg.SlackClientID = getenv("BEX_SLACK_CLIENT_ID")
+	cfg.SlackClientSecret = getenv("BEX_SLACK_CLIENT_SECRET")
+	cfg.SlackOAuthBaseURL = strings.TrimSpace(getenv("BEX_SLACK_OAUTH_BASE_URL"))
+	if (cfg.SlackClientID == "") != (cfg.SlackClientSecret == "") {
+		p.errorf("BEX_SLACK_CLIENT_ID and BEX_SLACK_CLIENT_SECRET must be set together")
+	}
+
 	// SMTP.
 	cfg.SMTPAddr = getenv("BEX_SMTP_ADDR")
 	cfg.SMTPFrom = getenv("BEX_SMTP_FROM")
@@ -707,6 +723,9 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 	cfg.AgentDevModelRoute = strings.TrimSpace(getenv("BEX_AGENT_DEV_MODEL_ROUTE"))
 	cfg.AgentDevModel = strings.TrimSpace(getenv("BEX_AGENT_DEV_MODEL"))
 	p.err(agentsession.ValidateDevModelRoute(cfg.AgentDevModelRoute, cfg.AgentDevModel, cfg.CPIdentity))
+	if cfg.SlackOAuthBaseURL != "" && (cfg.CPIdentity == "" || cfg.CPIdentity == store.DefaultControlPlaneIdentity) {
+		p.errorf("BEX_SLACK_OAUTH_BASE_URL is dev-only and refused on the %q control plane (set BEX_CP_IDENTITY to a dev identity)", store.DefaultControlPlaneIdentity)
+	}
 	p.platformModelRoute(cfg)
 	cfg.OpenSandboxURL = getenv("BEX_OPENSANDBOX_URL")
 	if cfg.OpenSandboxURL != "" {

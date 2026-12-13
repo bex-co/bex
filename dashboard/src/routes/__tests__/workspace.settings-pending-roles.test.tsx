@@ -62,6 +62,13 @@ vi.mock(
   "@/features/workspaces/components/workspace-login-requirement-card",
   () => ({ WorkspaceLoginRequirementCard: () => <div>Login card</div> }),
 );
+vi.mock("@/features/notifications/hooks/use-slack-destination", () => ({
+  useSlackDestination: () => ({
+    connect: async () => {},
+    disconnect: async () => {},
+    busy: false,
+  }),
+}));
 vi.mock(
   "@/features/notifications/components/notification-overrides-card",
   () => ({ NotificationOverridesCard: () => <div>Overrides card</div> }),

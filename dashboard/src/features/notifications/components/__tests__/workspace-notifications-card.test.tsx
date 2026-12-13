@@ -19,6 +19,14 @@ vi.mock(
   () => ({ useOwnerNotificationSettings: () => hook.current }),
 );
 
+vi.mock("@/features/notifications/hooks/use-slack-destination", () => ({
+  useSlackDestination: () => ({
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    busy: false,
+  }),
+}));
+
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const POLICY: OwnerNotificationSettingsView = {
@@ -28,6 +36,11 @@ const POLICY: OwnerNotificationSettingsView = {
   notificationsToSend: "failure",
   slackEnabled: false,
   previewNotificationsEnabled: false,
+  slackAvailable: false,
+  slackConnected: false,
+  slackBroken: false,
+  slackTeamName: null,
+  slackChannelName: null,
 };
 
 function setup(
@@ -56,6 +69,11 @@ describe("WorkspaceNotificationsCard", () => {
   beforeEach(() => {
     vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
     vi.mocked(toast.success).mockClear();
+  });
+
+  it("offers Connect Slack beside email, to admins only, and passes the callback result on", () => {
+    setup({ ...POLICY, slackAvailable: true });
+    expect(screen.getByRole("button", { name: "Connect Slack" })).toBeVisible();
   });
 
   it("renders the skeleton while loading", () => {

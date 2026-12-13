@@ -960,6 +960,9 @@ type Deps struct {
 	// notifications.Mailer structurally) — nil Mailer leaves NotifyDeploy a
 	// silent no-op, same degrade-quietly shape as invite delivery.
 	NotificationsStore notifications.NotificationsStore
+	// SlackApp is bex's Slack app for Connect Slack (w6/m1034); the zero value
+	// leaves the Slack destination unavailable.
+	SlackApp notifications.SlackApp
 	// PushAvailable is true only when an explicitly configured transport passed
 	// startup validation. It lets clients distinguish permission denial from a
 	// server-disabled channel without exposing provider configuration.
@@ -1349,7 +1352,11 @@ func NewServer(base *core.Base, d Deps) *Server {
 		PushAvailable:    &d.PushAvailable,
 		WebPushAvailable: &d.WebPushAvailable,
 		VAPIDPublicKey:   d.WebPushVAPIDPublicKey,
+		Secret:           d.Secrets,
+		SlackApp:         d.SlackApp,
 	}
+	// The same store holds the Slack connection; a store-less API has none.
+	notificationsSvc.SlackStore, _ = d.NotificationsStore.(notifications.SlackConnectionStore)
 	sshHost := ""
 	if d.SSHKeysStore != nil {
 		// Advertising an SSH address without the identity-key store would send

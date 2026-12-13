@@ -1,6 +1,6 @@
 # w6 · m1035 — Every event Render sends to Slack posts to the workspace's channel at its notification level
 
-**Worker:** worker6 **Goal:** once a workspace has connected Slack ([m1034](../m1034/README.md)), bex posts to its channel each event that Render's notifications table sends to Slack, under the same service override and workspace level as email. That includes the Slack-only events: a one-off job failing, a deploy going live and a service becoming healthy. A destination Slack revokes stops cleanly and asks for a reconnect. **Status:** todo
+**Worker:** worker6 **Goal:** once a workspace has connected Slack ([m1034](../blocked/m1034/README.md)), bex posts to its channel each event that Render's notifications table sends to Slack, under the same service override and workspace level as email. That includes the Slack-only events: a one-off job failing, a deploy going live and a service becoming healthy. A destination Slack revokes stops cleanly and asks for a reconnect. **Status:** todo
 
 ## Tasks (in order)
 
@@ -42,7 +42,7 @@
     - Every Email-and-Slack event is emailed. Failure alerts go through `AlertEmailWorker`, which tails the event feed with a durable watermark and folds repeat failures into an hourly digest (`lego/backend/internal/notifications/alert_email_worker.go:40-52`). Deploys go through `NotifyDeploy`.
     - A one-off job's end is a `job_run_ended` fact (`lego/backend/internal/jobs/service.go:674`) that no channel but push and webhooks reads (ADR018 row: "— (Render: Slack only, which bex does not send)").
     - A deploy going live and `server_available` are deliberately not emailed (w6/238).
-- **User decision:** see [m1034](../m1034/README.md#source--goal-linkage). Filing reopened the Slack non-goal.
+- **User decision:** see [m1034](../blocked/m1034/README.md#source--goal-linkage). Filing reopened the Slack non-goal.
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). The ledger row it closes is [ADR018 § Platform events & integrations](../../../docs/ADR018/platform-events-integrations.md), Notifications.
 - **Expected outcome:**
   - A team's Slack channel shows what it showed on Render.

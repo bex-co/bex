@@ -63,9 +63,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_owner_notification_settings",
 		Title:       "Get owner notification settings",
-		Description: "Get a workspace's notification policy, as on Render's owner notification settings: emailEnabled, notificationsToSend (none, failure or all — what a service whose notificationsToSend is default sends), and slackEnabled/previewNotificationsEnabled (always false; bex has no Slack or preview environments).",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, OwnerSettingsView, error) {
-		v, err := s.GetOwnerSettings(ctx, "")
+		Description: "Get a workspace's notification policy, as on Render's owner notification settings: emailEnabled, notificationsToSend (none, failure or all — what a service whose notificationsToSend is default sends), slackEnabled (true while the workspace has a working Slack connection, with slackTeamName and slackChannelName; connecting Slack is done in the dashboard) and previewNotificationsEnabled (always false; bex has no preview environments).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, OwnerSettingsWithSlack, error) {
+		v, err := s.getOwnerSettingsWithSlack(ctx, "")
 		return nil, v, err
 	})
 
@@ -73,8 +73,19 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "update_owner_notification_settings",
 		Title:       "Update owner notification settings",
 		Description: "Update a workspace's notification policy (workspace admins only). Omitted fields keep their value: emailEnabled turns email on or off for the workspace; notificationsToSend none|failure|all is what every service on its default sends (a service's own override still wins); previewNotificationsEnabled accepts only false.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in OwnerSettingsInput) (*mcp.CallToolResult, OwnerSettingsView, error) {
-		v, err := s.UpdateOwnerSettings(ctx, "", in)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in OwnerSettingsInput) (*mcp.CallToolResult, OwnerSettingsWithSlack, error) {
+		v, err := s.updateOwnerSettingsWithSlack(ctx, "", in)
 		return nil, v, err
+	})
+
+	// Connecting Slack stays browser-only, as GitHub's claimGit is; an agent
+	// can disconnect it (workspace admins only).
+	mcputil.AddTool(srv, &mcp.Tool{
+		Name:        "disconnect_slack_notifications",
+		Title:       "Disconnect Slack notifications",
+		Description: "Disconnect the workspace's Slack notification destination and delete the stored webhook (workspace admins only). Connecting Slack needs the dashboard's Connect Slack button. bex extension over Render's MCP.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, map[string]bool, error) {
+		err := s.DisconnectSlack(ctx, "")
+		return nil, map[string]bool{"disconnected": err == nil}, err
 	})
 }

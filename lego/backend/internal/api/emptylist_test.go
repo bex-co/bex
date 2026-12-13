@@ -223,6 +223,7 @@ var unreachableArrayRoutes = map[string]string{
 
 // scalarRoutes are the GETs whose 200 body contains no JSON array at all.
 var scalarRoutes = map[string]bool{
+	"GET /v1/notification-settings/slack/callback":                   true, // a redirect, or {connected: true}
 	"GET /v1/objects/{ownerId}/{region}/{key...}":                    true, // a presigned URL and its expiry
 	"GET /v1/object-storage/{ownerId}/buckets/{bucket}":              true, // one bucket's facts
 	"GET /v1/object-storage/{ownerId}/buckets/{bucket}/public":       true, // whether it is public and its host

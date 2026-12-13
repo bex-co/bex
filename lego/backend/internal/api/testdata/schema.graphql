@@ -2482,6 +2482,7 @@ type Mutation {
   registerNotificationDeviceSubscription(deviceId: String!, ownerId: String, platform: String!, provider: String!, sessionId: String!, token: String!): NotificationDeviceSubscription
   registerNotificationWebPushSubscription(auth: String!, browserId: String!, endpoint: String!, p256dh: String!): NotificationWebPushSubscription
   removeOrganizationMember(organizationId: String!, userId: String): Boolean
+  removeSlackAuth(ownerId: String): Boolean!
   removeWorkspaceMember(userId: String, workspaceId: String!): String
   renameDatabase(confirm: String, dryRun: Boolean, id: String!, name: String!): Database
   renameEnvGroup(confirm: String, id: String!, name: String!): EnvGroup
@@ -2581,6 +2582,7 @@ type Mutation {
   setWorkspacePrivacy(privacy: String!, workspaceId: String!): Workspace
   setWorkspaceRequireGoogleLogin(enabled: Boolean!, workspaceId: String!): Workspace
   setWorkspaceRequireTwoFactor(enabled: Boolean!, workspaceId: String!): Workspace
+  slackAuth(ownerId: String): SlackAuthorization!
   steerAgentSession(attachmentIds: [String!], egressAllowlist: [String!], id: String!, idempotencyKey: String, model: String, outputRequired: Boolean, outputSchema: String, prompt: String!, secretNames: [String!], secrets: [AgentSessionSecretInput!], skills: [AgentSessionSkillInput!]): AgentSession
   stopSandboxExecution(executionId: String!, ownerId: String, sandboxId: String!): Boolean!
   suspendDatabase(confirm: String, id: String!): Database
@@ -2798,7 +2800,12 @@ type OwnerNotificationSettings {
   notificationsToSend: String!
   ownerId: String!
   previewNotificationsEnabled: Boolean!
+  slackAvailable: Boolean!
+  slackBroken: Boolean!
+  slackChannelName: String
+  slackConnected: Boolean!
   slackEnabled: Boolean!
+  slackTeamName: String
 }
 
 input OwnerNotificationSettingsInput {
@@ -3961,6 +3968,10 @@ type ShellSession {
 type SkippedBuildService {
   reason: String
   serviceId: String
+}
+
+type SlackAuthorization {
+  authorizeUrl: String!
 }
 
 type StaticHeader {

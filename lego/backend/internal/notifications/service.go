@@ -134,6 +134,11 @@ type Service struct {
 	// VAPIDPublicKey is the uncompressed P-256 point browsers use as
 	// applicationServerKey. Empty when the channel is unset.
 	VAPIDPublicKey string
+	// SlackStore, Secret and SlackApp are the workspace's Slack destination
+	// (w6/m1034): nil/zero leaves Slack unavailable and slackEnabled false.
+	SlackStore SlackConnectionStore
+	Secret     core.SecretKV
+	SlackApp   SlackApp
 }
 
 // IsPushAvailable reports validated server composition without provider or

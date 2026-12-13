@@ -34,8 +34,9 @@ import (
 // each member's own preferences then narrow personal email delivery.
 
 // OwnerSettingsView is Render's owner notification settings object.
-// slackEnabled and previewNotificationsEnabled are always false: Slack and PR
-// previews are recorded non-goals (.pm/DO_NOT_DO.md).
+// slackEnabled is true while the workspace has a working Slack connection
+// (w6/m1034); previewNotificationsEnabled is always false: PR previews are a
+// recorded non-goal (.pm/DO_NOT_DO.md).
 type OwnerSettingsView struct {
 	OwnerID                     string `json:"ownerId"`
 	SlackEnabled                bool   `json:"slackEnabled"`
@@ -110,7 +111,7 @@ func (s *Service) GetOwnerSettings(ctx context.Context, ownerID string) (OwnerSe
 	if err != nil {
 		return OwnerSettingsView{}, err
 	}
-	return ownerSettingsView(workspaceID, policy), nil
+	return s.withSlackEnabled(ctx, ownerSettingsView(workspaceID, policy))
 }
 
 // UpdateOwnerSettings applies Render's partial PATCH. Admin-only (can_manage
@@ -141,7 +142,7 @@ func (s *Service) UpdateOwnerSettings(ctx context.Context, ownerID string, input
 	if err != nil {
 		return OwnerSettingsView{}, err
 	}
-	return ownerSettingsView(workspaceID, OwnerPolicy{EmailEnabled: row.EmailEnabled, NotificationsToSend: row.NotificationsToSend}), nil
+	return s.withSlackEnabled(ctx, ownerSettingsView(workspaceID, OwnerPolicy{EmailEnabled: row.EmailEnabled, NotificationsToSend: row.NotificationsToSend}))
 }
 
 func ownerSettingsView(workspaceID string, p OwnerPolicy) OwnerSettingsView {

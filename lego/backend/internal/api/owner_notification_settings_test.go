@@ -140,12 +140,26 @@ func TestOwnerNotificationSettingsRenderConformance(t *testing.T) {
 	// MCP serves the same object, and refuses previews the same way.
 	cs := mcpSessionAs(t, srv, "client-1")
 	got := callTool[map[string]any](t, cs, "get_owner_notification_settings", map[string]any{"workspaceId": "tea-cli"})
+	// The Slack destination's extra fields (w6/m1034) ride beside Render's.
+	dropSlackExtras := func(m map[string]any) map[string]any {
+		for k := range m {
+			if strings.HasPrefix(k, "slack") && k != "slackEnabled" {
+				delete(m, k)
+			}
+		}
+		return m
+	}
+	if _, ok := got["slackAvailable"]; !ok {
+		t.Fatalf("MCP get_owner_notification_settings = %v, want slackAvailable", got)
+	}
+	got = dropSlackExtras(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("MCP get_owner_notification_settings = %v, want %v", got, want)
 	}
 	callToolError(t, cs, "update_owner_notification_settings", map[string]any{"workspaceId": "tea-cli", "previewNotificationsEnabled": true})
 	got = callTool[map[string]any](t, cs, "update_owner_notification_settings", map[string]any{"workspaceId": "tea-cli", "emailEnabled": true})
 	want["emailEnabled"] = true
+	got = dropSlackExtras(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("MCP update_owner_notification_settings = %v, want %v", got, want)
 	}

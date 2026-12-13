@@ -458,6 +458,21 @@ spec:
                   name: bex-github-app
                   key: client-secret
                   optional: true
+            # Connect Slack (w6/m1034): bex's Slack app. Created out-of-band by
+            # scripts/slack-app-secret.sh; optional, so a cluster without the app
+            # starts and reports Slack unavailable.
+            - name: BEX_SLACK_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: bex-slack-app
+                  key: client-id
+                  optional: true
+            - name: BEX_SLACK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: bex-slack-app
+                  key: client-secret
+                  optional: true
             # Second accepted webhook HMAC key (w2/m9) so app-signed pushes
             # redeploy hands-free. Empty => only BEX_WEBHOOK_SECRET is accepted.
             - name: BEX_GITHUB_WEBHOOK_SECRET

@@ -44,11 +44,27 @@ var notificationSettingsGQLType = graphql.NewObject(graphql.ObjectConfig{
 var ownerNotificationSettingsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "OwnerNotificationSettings",
 	Fields: graphql.Fields{
-		"ownerId":                     gqlutil.ReqStrField(func(v OwnerSettingsView) any { return v.OwnerID }),
-		"slackEnabled":                gqlutil.ReqBoolField(func(v OwnerSettingsView) any { return v.SlackEnabled }),
-		"emailEnabled":                gqlutil.ReqBoolField(func(v OwnerSettingsView) any { return v.EmailEnabled }),
-		"previewNotificationsEnabled": gqlutil.ReqBoolField(func(v OwnerSettingsView) any { return v.PreviewNotificationsEnabled }),
-		"notificationsToSend":         gqlutil.ReqStrField(func(v OwnerSettingsView) any { return v.NotificationsToSend }),
+		"ownerId":                     gqlutil.ReqStrField(func(v OwnerSettingsWithSlack) any { return v.OwnerID }),
+		"slackEnabled":                gqlutil.ReqBoolField(func(v OwnerSettingsWithSlack) any { return v.SlackEnabled }),
+		"emailEnabled":                gqlutil.ReqBoolField(func(v OwnerSettingsWithSlack) any { return v.EmailEnabled }),
+		"previewNotificationsEnabled": gqlutil.ReqBoolField(func(v OwnerSettingsWithSlack) any { return v.PreviewNotificationsEnabled }),
+		"notificationsToSend":         gqlutil.ReqStrField(func(v OwnerSettingsWithSlack) any { return v.NotificationsToSend }),
+		// The Slack destination (w6/m1034): Render's dashboard reads
+		// slackConnected; the names say where bex posts. The webhook URL is
+		// never a field.
+		"slackConnected":   gqlutil.ReqBoolField(func(v OwnerSettingsWithSlack) any { return v.Connected }),
+		"slackBroken":      gqlutil.ReqBoolField(func(v OwnerSettingsWithSlack) any { return v.Broken }),
+		"slackAvailable":   gqlutil.ReqBoolField(func(v OwnerSettingsWithSlack) any { return v.Available }),
+		"slackTeamName":    gqlutil.StrField(func(v OwnerSettingsWithSlack) any { return v.TeamName }),
+		"slackChannelName": gqlutil.StrField(func(v OwnerSettingsWithSlack) any { return v.ChannelName }),
+	},
+})
+
+// slackAuthorizationGQLType is slackAuth's result: where to send the browser.
+var slackAuthorizationGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "SlackAuthorization",
+	Fields: graphql.Fields{
+		"authorizeUrl": gqlutil.ReqStrField(func(v SlackAuthorization) any { return v.AuthorizeURL }),
 	},
 })
 
@@ -276,7 +292,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Type: graphql.NewNonNull(ownerNotificationSettingsGQLType),
 			Args: graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.GetOwnerSettings(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				return s.getOwnerSettingsWithSlack(p.Context, gqlutil.Str(p.Args, "ownerId"))
 			},
 		},
 		"pushNotificationSettings": &graphql.Field{
@@ -371,7 +387,23 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"input":   gqlutil.ReqArg(ownerNotificationSettingsGQLInput),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.UpdateOwnerSettings(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlOwnerSettingsInput(p.Args["input"].(map[string]any)))
+				return s.updateOwnerSettingsWithSlack(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlOwnerSettingsInput(p.Args["input"].(map[string]any)))
+			},
+		},
+		// Connect Slack and its removal (w6/m1034): Render's slackAuth and
+		// removeSlackAuth. Admin only.
+		"slackAuth": &graphql.Field{
+			Type: graphql.NewNonNull(slackAuthorizationGQLType),
+			Args: graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.StartSlackConnect(p.Context, gqlutil.Str(p.Args, "ownerId"))
+			},
+		},
+		"removeSlackAuth": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.Boolean),
+			Args: graphql.FieldConfigArgument{"ownerId": gqlutil.Arg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return true, s.DisconnectSlack(p.Context, gqlutil.Str(p.Args, "ownerId"))
 			},
 		},
 		"updatePushNotificationSettings": &graphql.Field{

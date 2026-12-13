@@ -1,0 +1,26 @@
+# bex's Slack app (w6/m1034): create it at https://api.slack.com/apps with
+# "From an app manifest", paste this file, then turn public distribution on
+# (Manage Distribution) so any workspace's Admin can connect their own Slack.
+# Put the app's client ID and secret in .env as BEX_SLACK_CLIENT_ID and
+# BEX_SLACK_CLIENT_SECRET and run scripts/slack-app-secret.sh.
+#
+# The only scope is incoming-webhook: Slack's consent screen asks the user for
+# one channel, and bex keeps only the webhook URL it returns (in OpenBao).
+display_information:
+  name: bex
+  description: Posts your bex workspace's deploy and service notifications to a Slack channel.
+  background_color: "#111111"
+features:
+  bot_user:
+    display_name: bex
+    always_online: false
+oauth_config:
+  redirect_urls:
+    - https://api.bex.co/v1/notification-settings/slack/callback
+  scopes:
+    bot:
+      - incoming-webhook
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
