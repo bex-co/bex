@@ -429,6 +429,12 @@ type Config struct {
 
 	// Serving knobs (skipped entirely in stdio mode, like the inline reads
 	// they replaced — a local agent's leftover env must not fail a subprocess).
+	//
+	// PprofAddr (BEX_PPROF_ADDR) is where net/http/pprof listens, on a server
+	// of its own (w22/m1089); unset serves none. pprof is unauthenticated, so
+	// anything but a loopback IP and a port refuses startup: in a pod, only
+	// `kubectl port-forward` reaches loopback.
+	PprofAddr                    string
 	MaxBodyBytes                 int64
 	MaxQueryHours                int
 	MaxSSEConns                  int64
@@ -924,6 +930,7 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 
 	// Serving knobs — skipped in stdio mode (the HTTP surface never starts).
 	if !cfg.MCPStdio {
+		cfg.PprofAddr = p.loopbackAddr("BEX_PPROF_ADDR")
 		cfg.MaxBodyBytes = int64(p.quietInt("BEX_MAX_BODY_BYTES", "2097152"))
 		cfg.MaxQueryHours = p.quietInt("BEX_MAX_QUERY_HOURS", "720")
 		cfg.MaxSSEConns = int64(p.quietInt("BEX_MAX_SSE_CONNS", "100"))
@@ -1115,6 +1122,22 @@ func (p *parser) edgeIPv4(name string) string {
 	addr, err := netip.ParseAddr(v)
 	if err != nil || !addr.Is4() || netutil.UnsafeOriginIP(net.IP(addr.AsSlice())) {
 		p.errorf("%s: %q is not a public IPv4 address", name, v)
+		return ""
+	}
+	return addr.String()
+}
+
+// loopbackAddr — policy "fail": unset ⇒ ""; otherwise a loopback IP and a
+// port, because what listens there is unauthenticated. A hostname, a wildcard
+// or a pod-network address refuses startup.
+func (p *parser) loopbackAddr(name string) string {
+	v := strings.TrimSpace(p.getenv(name))
+	if v == "" {
+		return ""
+	}
+	addr, err := netip.ParseAddrPort(v)
+	if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
+		p.errorf("%s: %q is not a loopback IP and port such as 127.0.0.1:6060; what listens there is unauthenticated", name, v)
 		return ""
 	}
 	return addr.String()

@@ -812,6 +812,9 @@ func main() {
 		}
 		return
 	}
+	if cfg.PprofAddr != "" {
+		startPprofServer(ctx, cfg.PprofAddr)
+	}
 
 	// Deploy-hook credentials created before the digest index existed must be
 	// indexed before the public HTTP route can serve. This is the sole intentional
@@ -875,13 +878,7 @@ func main() {
 	// acknowledged. No-op without the control-plane store.
 	go srv.GitWebhook().RunInbox(ctx)
 
-	// /readyz mounts OUTSIDE the product handler (w1/m52): it is a deployment
-	// lifecycle endpoint for the readiness probe, not part of the Render-shaped
-	// API surface, so internal/api stays untouched and parity-clean. Everything
-	// else falls through to the product handler unchanged.
-	root := http.NewServeMux()
-	root.Handle("GET /readyz", ready.Handler())
-	root.Handle("/", handler)
+	root := publicRoot(ready, handler)
 
 	addr := cfg.APIAddr
 	// The request-telemetry middleware is the OUTERMOST wrapper (w3/m84): a
@@ -905,6 +902,19 @@ func main() {
 	if err := serve.UntilShutdown(ctx, httpSrv, serve.Options{Readiness: ready, DrainWindow: drainWindow, Streams: streams, StreamTimeout: streamDrainBound}); err != nil {
 		log.Fatalf("bex-api: %v", err)
 	}
+}
+
+// publicRoot is the public listener's mux. /readyz mounts OUTSIDE the product
+// handler (w1/m52): it is a deployment lifecycle endpoint for the readiness
+// probe, not part of the Render-shaped API surface, so internal/api stays
+// untouched and parity-clean. Everything else falls through to the product
+// handler unchanged; no debug path is mounted here (pprof has its own loopback
+// listener, startPprofServer).
+func publicRoot(ready *serve.Readiness, product http.Handler) *http.ServeMux {
+	root := http.NewServeMux()
+	root.Handle("GET /readyz", ready.Handler())
+	root.Handle("/", product)
+	return root
 }
 
 // wireObservability wires the optional log and metric history sources.

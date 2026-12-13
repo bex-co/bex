@@ -1,17 +1,17 @@
 # w22 · m1089 — bex-api stops being CPU-throttled: a limit sized to its bursts, pprof on loopback, and the replica that spends 2.4× the CPU explained
 
-**Worker:** worker22 **Goal:** bex-api answers every route at the speed its unthrottled replica already shows, because its CPU limit no longer clips its bursts, and the background work that makes one replica spend more than twice the other's CPU is named. **Status:** todo
+**Worker:** worker22 **Goal:** bex-api answers every route at the speed its unthrottled replica already shows, because its CPU limit no longer clips its bursts, and the background work that makes one replica spend more than twice the other's CPU is named. **Status:** todo (t002, t005, t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](t001.md) | bex-api's CPU limit fits its bursts: `limits.cpu` 200m → 1, a request that covers what it uses | 30m | — |
-| [t002](t002.md) | bex-api serves pprof on its pod's loopback, as the operator does, and the throttling alert says how to reach it | 40m | — |
+| [t002](done/t002.md) | bex-api serves pprof on its pod's loopback, as the operator does, and the throttling alert says how to reach it — **DONE** | 40m | — |
 | [t003](t003.md) | Profile the replica that spends 2.4× its sibling's CPU at the same request rate, and name what it runs | 45m | t002 |
 | [t004](t004.md) | Production before and after: throttling, same-route latency on both replicas, and the App projection pass | 45m | t001 |
-| [t005](t005.md) | Simplify | 15m | t003, t004 |
-| [t006](t006.md) | Test coverage | 30m | t003, t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t003, t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t003, t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, ~3h35m**.

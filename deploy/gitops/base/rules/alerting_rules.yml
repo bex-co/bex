@@ -971,7 +971,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.pod }}/{{ $labels.container }} is CPU-throttled in {{ $value | humanizePercentage }} of its scheduling periods"
-          description: "Over half of this container's 100 ms CFS periods were throttled for 30 minutes: its CPU limit is below its bursts, so it runs slow in wall time while kubectl top looks fine. Raise limits.cpu, or profile it (the operator serves pprof on its pod's loopback :6060). Context: .pm/w21/m421."
+          description: "Over half of this container's 100 ms CFS periods were throttled for 30 minutes: its CPU limit is below its bursts, so it runs slow in wall time while kubectl top looks fine. Raise limits.cpu, or profile it: the operator and bex-api each serve pprof on their pod's loopback :6060, so `kubectl -n bex-system port-forward pod/<pod> 6060` then `go tool pprof http://127.0.0.1:6060/debug/pprof/profile?seconds=60`. Context: w21/m421, w22/m1089."
 
       # The held half of the same wait (w6/m306, ADR060 D5). A release the
       # cluster ceiling holds, or one waiting on a datastore that is still

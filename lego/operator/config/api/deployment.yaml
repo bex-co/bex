@@ -72,6 +72,11 @@ spec:
               value: 400MiB
             - name: BEX_API_ADDR
               value: ":8090"
+            # pprof is unauthenticated: loopback only (bex-api refuses any
+            # other address at startup). Reach it with
+            # `kubectl port-forward pod/<bex-api> 6060` (w22/m1089).
+            - name: BEX_PPROF_ADDR
+              value: 127.0.0.1:6060
             - name: BEX_API_PUBLIC_URL # public origin used in copy-ready deploy-hook URLs
               value: https://api.bex.co
             - name: BEX_OIDC_ISSUER_URL # Managed OIDC issuer origin (docs/ADR116-managed-oidc.md); its host is config/api/ingress-oidc.yaml
@@ -789,10 +794,22 @@ spec:
           # 05:15-05:29 UTC on 2026-11-15, more on 2026-11-14), which the edge
           # answered with 502 and then 503 for every workspace. The request
           # covers the idle set so the scheduler reserves what the pod uses.
+          #
+          # w22/m1089: CPU likewise. A CFS period is 100 ms, so the old 200m
+          # limit allowed 20 ms of CPU per period, and any request, projection
+          # pass or GC cycle that needed more waited out the rest of it. Over
+          # the 7 days to 2026-12-13 a replica's steady-state throttled share
+          # had a median of 11.7% and a p90 of 60%; at the same 0.34 req/s
+          # the 84%-throttled replica answered the same routes 1.7-10x slower
+          # and ran the App projection pass in 2.7 s against 0.85 s. Observed
+          # use: 0.035-0.083 cores on 6-hour average, p99 up to 0.18 cores
+          # per 5 minutes. The request reserves that steady use; the limit
+          # leaves a whole core for bursts. Go derives GOMAXPROCS from the
+          # limit and floors it at 2, so the thread count does not change.
           resources:
             requests:
-              cpu: 10m
+              cpu: 100m
               memory: 128Mi
             limits:
-              cpu: 200m
+              cpu: "1"
               memory: 512Mi
