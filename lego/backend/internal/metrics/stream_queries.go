@@ -80,7 +80,11 @@ func StreamServiceQueries(app *appv1alpha1.App, routers []string) []StreamQuery 
 		{Name: "render.service.network.receive.bytes", Unit: "By", Cumulative: true,
 			Query: fmt.Sprintf(`sum by (pod) (container_network_receive_bytes_total{%s})`, podsOnly)},
 	}
-	if app.Spec.Type == appv1alpha1.TypeWebService {
+	// The empty type is the legacy spelling of web_service (the operator's
+	// isWebService, the API's normalizeType, the exporter's router lookup):
+	// an untyped service with routers is served at the public edge, so it
+	// streams HTTP reads like a web service does.
+	if app.Spec.Type == appv1alpha1.TypeWebService || app.Spec.Type == "" {
 		if matcher, ok := routerSelector(routers); ok {
 			q = append(q,
 				StreamQuery{Name: "render.service.http.requests.total", Unit: "{request}", Cumulative: true, HTTP: true,
