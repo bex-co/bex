@@ -77,7 +77,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// an unauthorized caller reads forbidden, never the
 				// argument's refusal. The As seam keeps the jobs.List audit
 				// verb the s.List call recorded instead of the closure.
-				a, err := s.AuthorizeAppAs(p.Context, "jobs.List", core.RelCanView, p.Args["serviceId"].(string))
+				a, err := s.AuthorizeAppAs(p.Context, "jobs.List", core.RelCanViewActivity, p.Args["serviceId"].(string))
 				if err != nil {
 					return nil, err
 				}

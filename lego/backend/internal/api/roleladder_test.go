@@ -381,11 +381,13 @@ var representativeVerbRelations = map[string]string{
 	"*metrics.Service.MetricsRetention":      core.RelCanViewActivity,
 	"*metrics.Service.MonthToDateBandwidth":  core.RelCanViewActivity,
 	"*metrics.Service.PathFilterSuggestions": core.RelCanViewActivity,
-	// Cron runs are Render's cron_job_run_started/ended service events, so
-	// their history goes with the events (ADR087's row: every role but
-	// Billing since w9/m621).
+	// Cron runs and one-off jobs are Render's cron_job_run_* / job_run_ended
+	// service events, so their history goes with the events (ADR087's row:
+	// every role but Billing since w9/m621 and w33/m1049).
 	"*apps.Service.ListCronRuns": core.RelCanViewActivity,
 	"*apps.Service.GetCronRun":   core.RelCanViewActivity,
+	"*jobs.Service.List":         core.RelCanViewActivity,
+	"*jobs.Service.Get":          core.RelCanViewActivity,
 	// can_view_logs — contributor and up (viewers can't see logs).
 	"*logs.Service.QueryLogs":             core.RelCanViewLogs,
 	"*keyvalue.Service.QueryKeyValueLogs": core.RelCanViewLogs,

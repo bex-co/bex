@@ -155,7 +155,7 @@ func (f ListFilter) candidates() store.JobListFilter {
 
 // List returns a service's one-off job history, newest first.
 func (s *Service) List(ctx context.Context, serviceID string, filter ListFilter) ([]JobView, error) {
-	a, err := s.AuthorizeApp(ctx, core.RelCanView, serviceID)
+	a, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, serviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +385,7 @@ func unfinished(j store.Job) bool {
 
 // Get fetches a single job by id, reading its run first while it is in flight.
 func (s *Service) Get(ctx context.Context, serviceID, jobID string) (JobView, error) {
-	a, err := s.AuthorizeApp(ctx, core.RelCanView, serviceID)
+	a, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, serviceID)
 	if err != nil {
 		return JobView{}, err
 	}

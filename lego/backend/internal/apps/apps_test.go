@@ -867,7 +867,8 @@ type recordingStore struct {
 	// releaseDeploys names the deploy row of an App's release generation,
 	// DeployIDByGeneration's answer (w1/m661); a release absent from it has
 	// none.
-	releaseDeploys map[releaseKey]string
+	releaseDeploys       map[releaseKey]string
+	releaseDeployLookups int
 	// liveDeploys seeds ListDeploys' answer, filtered by the requested
 	// statuses as the store filters; listErr fails the list. Empty (the
 	// default) means no deploy rows at all — the state the restart row
@@ -984,6 +985,7 @@ func (r *recordingStore) LatestDeployCommit(_ context.Context, _ string) (store.
 }
 
 func (r *recordingStore) DeployIDByGeneration(_ context.Context, appID string, generation int64) (string, error) {
+	r.releaseDeployLookups++
 	if r.err != nil {
 		return "", r.err
 	}

@@ -401,6 +401,157 @@ func TestGraphQLServiceInstancesDeployAndStatus(t *testing.T) {
 	}
 }
 
+// TestListInstanceDeploysGatesDeployIDOnActivityAndDeploysGrant proves
+// ServiceInstance.deployId is withheld (null on GraphQL, zero DeployIDByGeneration
+// store lookups) whenever the caller lacks core.RelCanViewActivity (Billing) or
+// core.KeyDeploysView (services:read-only scoped key), failing closed on authz
+// or grant-lookup errors, while callers holding both receive live deployIds
+// (w33/m1049 t003).
+func TestListInstanceDeploysGatesDeployIDOnActivityAndDeploysGrant(t *testing.T) {
+	created := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	apiKeyCtx := func() context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2,
+		})
+	}
+	humanCtx := asUser(context.Background(), "user-1")
+	allowViewAndActivity := func() *countingRelationChecker {
+		return &countingRelationChecker{allowed: map[string]bool{
+			core.RelCanView: true, core.RelCanViewActivity: true,
+		}}
+	}
+
+	cases := []struct {
+		name         string
+		ctx          context.Context
+		authz        *countingRelationChecker
+		grants       core.KeyGrantResolver
+		wantDeployID string
+		wantLookups  int
+	}{
+		{
+			name:         "scoped services:read only without deploys:read",
+			ctx:          apiKeyCtx(),
+			authz:        allowViewAndActivity(),
+			grants:       staticKeyGrants{grant: core.KeyGrantFromEntries([]string{"services:read"})},
+			wantDeployID: "",
+			wantLookups:  0,
+		},
+		{
+			name:         "billing role lacks RelCanViewActivity",
+			ctx:          humanCtx,
+			authz:        &countingRelationChecker{allowed: map[string]bool{core.RelCanView: true}},
+			grants:       nil,
+			wantDeployID: "",
+			wantLookups:  0,
+		},
+		{
+			name:         "activity authz unavailable fails closed",
+			ctx:          humanCtx,
+			authz:        &countingRelationChecker{allowed: map[string]bool{core.RelCanView: true}, errOn: core.RelCanViewActivity},
+			grants:       nil,
+			wantDeployID: "",
+			wantLookups:  0,
+		},
+		{
+			name:  "failing KeyGrantResolver fails closed",
+			ctx:   apiKeyCtx(),
+			authz: allowViewAndActivity(),
+			grants: keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+				return core.KeyGrant{}, errors.New("grant store down")
+			}),
+			wantDeployID: "",
+			wantLookups:  0,
+		},
+		{
+			name:         "scoped services:read with deploys:read",
+			ctx:          apiKeyCtx(),
+			authz:        allowViewAndActivity(),
+			grants:       staticKeyGrants{grant: core.KeyGrantFromEntries([]string{"services:read", "deploys:read"})},
+			wantDeployID: "dep-live",
+			wantLookups:  1,
+		},
+		{
+			name:         "All API key with activity",
+			ctx:          apiKeyCtx(),
+			authz:        allowViewAndActivity(),
+			grants:       staticKeyGrants{grant: core.AllKeyGrant()},
+			wantDeployID: "dep-live",
+			wantLookups:  1,
+		},
+		{
+			name:         "human viewer/developer session with activity",
+			ctx:          humanCtx,
+			authz:        allowViewAndActivity(),
+			grants:       staticKeyGrants{grant: core.KeyGrantFromEntries([]string{"services:read"})},
+			wantDeployID: "dep-live",
+			wantLookups:  1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := instanceTestApp()
+			app.Labels[core.LabelTenant] = "tea-a"
+			pod := revisionPod("web-live", app.Name, "rev-9", corev1.PodRunning, created)
+			st := &recordingStore{releaseDeploys: map[releaseKey]string{{testServiceID, 9}: "dep-live"}}
+			svc := instanceService(app, pod)
+			svc.Store = st
+			svc.Authz = tc.authz
+			svc.KeyGrants = tc.grants
+
+			got, err := svc.ListInstanceDeploys(tc.ctx, testServiceID)
+			if err != nil {
+				t.Fatalf("ListInstanceDeploys: %v", err)
+			}
+			if len(got) != 1 || got[0].ID != ids.ServiceInstanceID(testServiceID, pod.Name) || got[0].Status != "running" {
+				t.Fatalf("instances = %+v, want 1 running instance", got)
+			}
+			if got[0].DeployID != tc.wantDeployID {
+				t.Errorf("ListInstanceDeploys DeployID = %q, want %q", got[0].DeployID, tc.wantDeployID)
+			}
+			if st.releaseDeployLookups != tc.wantLookups {
+				t.Errorf("DeployIDByGeneration lookups = %d, want %d", st.releaseDeployLookups, tc.wantLookups)
+			}
+
+			// GraphQL Query.serviceInstances returns deployId: null when withheld.
+			st.releaseDeployLookups = 0
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+			})
+			if err != nil {
+				t.Fatalf("schema: %v", err)
+			}
+			res := graphql.Do(graphql.Params{
+				Schema:        schema,
+				Context:       tc.ctx,
+				RequestString: `{ serviceInstances(id: "` + testServiceID + `") { id createdAt deployId status } }`,
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL serviceInstances errors: %v", res.Errors)
+			}
+			rows := res.Data.(map[string]any)["serviceInstances"].([]any)
+			if len(rows) != 1 {
+				t.Fatalf("GraphQL serviceInstances len = %d, want 1", len(rows))
+			}
+			row := rows[0].(map[string]any)
+			if row["status"] != "running" || row["id"] != ids.ServiceInstanceID(testServiceID, pod.Name) {
+				t.Errorf("GraphQL serviceInstances row = %v, want running instance metadata", row)
+			}
+			if tc.wantDeployID == "" {
+				if row["deployId"] != nil {
+					t.Errorf("GraphQL serviceInstances leaked deployId = %v, want nil", row["deployId"])
+				}
+			} else if row["deployId"] != tc.wantDeployID {
+				t.Errorf("GraphQL serviceInstances deployId = %v, want %q", row["deployId"], tc.wantDeployID)
+			}
+			if st.releaseDeployLookups != tc.wantLookups {
+				t.Errorf("GraphQL DeployIDByGeneration lookups = %d, want %d", st.releaseDeployLookups, tc.wantLookups)
+			}
+		})
+	}
+}
+
 func TestRESTServiceInstancesEmptyMissingAndForeignWorkspace(t *testing.T) {
 	t.Run("empty is array not null", func(t *testing.T) {
 		app := instanceTestApp()

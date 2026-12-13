@@ -115,7 +115,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// reads 403/404, never a 400 naming which argument was wrong. The As
 		// seam keeps the audit verb the s.List call recorded (jobs.List)
 		// instead of the closure's frame.
-		a, err := s.AuthorizeAppAs(r.Context(), "jobs.List", core.RelCanView, r.PathValue("id"))
+		a, err := s.AuthorizeAppAs(r.Context(), "jobs.List", core.RelCanViewActivity, r.PathValue("id"))
 		if err != nil {
 			core.WriteErr(w, err)
 			return

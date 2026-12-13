@@ -27,7 +27,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
@@ -111,7 +113,7 @@ func TestActivityPerRoleE2E(t *testing.T) {
 		Store: st, WorkspaceStore: st, MembersStore: st,
 		MembersGranter: roles, MembersRevoker: roles,
 		APIKeys: keys, KeyBinder: resolver,
-		ProjectsStore: st, EnvironmentsStore: st, DeployStore: st, EventStore: st,
+		ProjectsStore: st, EnvironmentsStore: st, DeployStore: st, EventStore: st, JobStore: st,
 	})
 	mux := srv.restHandler()
 	gated := srv.withScopeClassREST(mux, mux)
@@ -146,6 +148,46 @@ func TestActivityPerRoleE2E(t *testing.T) {
 	var cron struct{ Service struct{ ID string } }
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &cron) != nil || cron.Service.ID == "" {
 		t.Fatalf("the Admin creates a cron job: %d %s", rec.Code, rec.Body)
+	}
+	// Seed one recorded cron run + lastSuccessfulRunAt, one running web pod
+	// tied to the first deploy (rev-1), and one one-off job row so the activity
+	// matrix proves Billing reads none of them through service reads,
+	// serviceInstances, or jobs.{List,Get} (w33/m1049).
+	var cronApp appv1alpha1.App
+	if err := kube.Get(ctx, client.ObjectKey{Namespace: "default", Name: core.CRName(ws.ID, "cron-"+run)}, &cronApp); err != nil {
+		t.Fatalf("get cron App: %v", err)
+	}
+	cronRunName := "cron-" + run + "-run-1"
+	cronApp.Status.LastSuccessfulRunAt = "2026-12-12T08:00:00Z"
+	cronApp.Status.Runs = []appv1alpha1.CronRun{{
+		Name: cronRunName, StartedAt: "2026-12-12T07:59:00Z", FinishedAt: "2026-12-12T08:00:00Z", Status: appv1alpha1.CronRunSucceeded,
+	}}
+	if err := kube.Update(ctx, &cronApp); err != nil {
+		t.Fatalf("update cron status: %v", err)
+	}
+	webPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "web-" + run + "-pod-1",
+			Namespace: "default",
+			Labels: map[string]string{
+				core.PodLabelApp:      core.CRName(ws.ID, name),
+				core.PodLabelRevision: "rev-1",
+			},
+		},
+		Status: corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
+	}
+	if err := kube.Create(ctx, webPod); err != nil {
+		t.Fatalf("seed web pod: %v", err)
+	}
+	jobRow, err := st.CreateJob(ctx, store.Job{
+		ID: "job-" + strings.ToLower(run), ServiceName: web, TenantID: ws.ID,
+		StartCommand: "echo ok", PlanID: "plan-srv-006", Status: store.JobSucceeded,
+	})
+	if err != nil {
+		t.Fatalf("seed job: %v", err)
 	}
 	rec = rest(session(admin), http.MethodPost, "/v1/projects", `{"name":"p-`+run+`","ownerId":"`+ws.ID+`","environments":[{"name":"production"}]}`)
 	var project struct{ ID string }
@@ -185,11 +227,13 @@ func TestActivityPerRoleE2E(t *testing.T) {
 			t.Errorf("%s's GraphQL service = %v, want its name", who, out)
 		}
 
-		// Events, deploy history and metrics, on each surface.
+		// Events, deploy history, one-off jobs, and metrics, on each surface.
 		restReads := map[string]*httptest.ResponseRecorder{
 			"GET events":                   rest(id, http.MethodGet, "/v1/services/"+web+"/events", ""),
 			"GET deploys":                  rest(id, http.MethodGet, "/v1/services/"+web+"/deploys", ""),
 			"GET deploy":                   rest(id, http.MethodGet, "/v1/services/"+web+"/deploys/"+deployID, ""),
+			"GET jobs":                     rest(id, http.MethodGet, "/v1/services/"+web+"/jobs", ""),
+			"GET job":                      rest(id, http.MethodGet, "/v1/services/"+web+"/jobs/"+jobRow.ID, ""),
 			"GET /v1/metrics/cpu":          rest(id, http.MethodGet, "/v1/metrics/cpu?resource="+web, ""),
 			"GET /v1/metrics/cpu project":  rest(id, http.MethodGet, "/v1/metrics/cpu?project="+project.ID, ""),
 			"GET /v1/metrics/disk-usage":   rest(id, http.MethodGet, "/v1/metrics/disk-usage?resource="+dbID, ""),
@@ -200,6 +244,8 @@ func TestActivityPerRoleE2E(t *testing.T) {
 			"serviceEvents":    graphqlDo(t, srv, id, fmt.Sprintf(`{ serviceEvents(serviceId: %q) { id } }`, web)),
 			"deploys":          graphqlDo(t, srv, id, fmt.Sprintf(`{ deploys(serviceId: %q) { id } }`, web)),
 			"deploy":           graphqlDo(t, srv, id, fmt.Sprintf(`{ deploy(serviceId: %q, deployId: %q) { id } }`, web, deployID)),
+			"jobs":             graphqlDo(t, srv, id, fmt.Sprintf(`{ jobs(serviceId: %q) { id } }`, web)),
+			"job":              graphqlDo(t, srv, id, fmt.Sprintf(`{ job(serviceId: %q, jobId: %q) { id } }`, web, jobRow.ID)),
 			"metrics":          graphqlDo(t, srv, id, fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: "CPU"}) { series { unit } } }`, web)),
 			"datastoreMetrics": graphqlDo(t, srv, id, fmt.Sprintf(`{ datastoreMetrics(query: {kind: "database", resource: %q, name: "DB_CONNECTIONS"}) { unit } }`, dbID)),
 			"projectMetrics":   graphqlDo(t, srv, id, fmt.Sprintf(`{ projectMetrics(query: {project: %q, name: "CPU"}) { series { unit } } }`, project.ID)),
@@ -209,6 +255,8 @@ func TestActivityPerRoleE2E(t *testing.T) {
 			"list_events":        mcpText(mcpCall(t, srv, id, "list_events", map[string]any{"serviceId": web})),
 			"list_deploys":       mcpText(mcpCall(t, srv, id, "list_deploys", map[string]any{"serviceId": web})),
 			"get_deploy":         mcpText(mcpCall(t, srv, id, "get_deploy", map[string]any{"serviceId": web, "deployId": deployID})),
+			"list_jobs":          mcpText(mcpCall(t, srv, id, "list_jobs", map[string]any{"serviceId": web})),
+			"get_job":            mcpText(mcpCall(t, srv, id, "get_job", map[string]any{"serviceId": web, "jobId": jobRow.ID})),
 			"get_metrics":        mcpText(mcpCall(t, srv, id, "get_metrics", map[string]any{"resourceId": web, "metricTypes": []string{"cpu_usage"}})),
 			"list_cron_job_runs": mcpText(mcpCall(t, srv, id, "list_cron_job_runs", map[string]any{"serviceId": cron.Service.ID})),
 		}
@@ -227,6 +275,44 @@ func TestActivityPerRoleE2E(t *testing.T) {
 				t.Errorf("%s's MCP %s = %s, want refused=%v", who, read, text, !activity)
 			}
 		}
+		// Service reads still return cron catalog metadata to Billing, but omit
+		// cron run history (runs / lastSuccessfulRunAt) across REST, GraphQL, and MCP.
+		cronREST := rest(id, http.MethodGet, "/v1/services/"+cron.Service.ID, "")
+		cronGQL := graphqlDo(t, srv, id, fmt.Sprintf(`{ service(id: %q) { name lastSuccessfulRunAt runs { name } } }`, cron.Service.ID))
+		cronMCP := mcpText(mcpCall(t, srv, id, "get_service", map[string]any{"serviceId": cron.Service.ID}))
+		if cronREST.Code != http.StatusOK || cronGQL["errors"] != nil {
+			t.Errorf("%s's cron service read failed: REST=%d GQL=%v", who, cronREST.Code, cronGQL)
+		}
+		if activity {
+			if !strings.Contains(cronREST.Body.String(), cronRunName) || !strings.Contains(fmt.Sprint(cronGQL["data"]), cronRunName) || !strings.Contains(cronMCP, cronRunName) {
+				t.Errorf("%s's cron service reads missed run %s: REST=%s GQL=%v MCP=%s", who, cronRunName, cronREST.Body, cronGQL, cronMCP)
+			}
+		} else {
+			if strings.Contains(cronREST.Body.String(), cronRunName) || strings.Contains(cronREST.Body.String(), "lastSuccessfulRunAt") ||
+				strings.Contains(fmt.Sprint(cronGQL["data"]), cronRunName) || strings.Contains(fmt.Sprint(cronGQL["data"]), "2026-12-12T08:00:00Z") ||
+				strings.Contains(cronMCP, cronRunName) || strings.Contains(cronMCP, "lastSuccessfulRunAt") {
+				t.Errorf("%s's cron service reads leaked activity: REST=%s GQL=%v MCP=%s", who, cronREST.Body, cronGQL, cronMCP)
+			}
+		}
+
+		// GraphQL serviceInstances keeps listing running instances for Billing
+		// while withholding deployId (null), and returns live deployId for Viewer+.
+		instGQL := graphqlDo(t, srv, id, fmt.Sprintf(`{ serviceInstances(id: %q) { id status deployId } }`, web))
+		if instGQL["errors"] != nil {
+			t.Errorf("%s's GraphQL serviceInstances failed: %v", who, instGQL)
+		} else if rows, _ := instGQL["data"].(map[string]any)["serviceInstances"].([]any); len(rows) != 1 {
+			t.Errorf("%s's GraphQL serviceInstances len = %d (%v), want 1", who, len(rows), instGQL)
+		} else {
+			row := rows[0].(map[string]any)
+			if activity {
+				if row["deployId"] != deployID {
+					t.Errorf("%s's serviceInstances deployId = %v, want %q", who, row["deployId"], deployID)
+				}
+			} else if row["deployId"] != nil {
+				t.Errorf("%s's serviceInstances leaked deployId = %v, want nil", who, row["deployId"])
+			}
+		}
+
 		// What an allowed role reads is the history itself.
 		if activity {
 			if rec := restReads["GET deploys"]; rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), deployID) {

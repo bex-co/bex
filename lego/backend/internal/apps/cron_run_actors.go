@@ -20,6 +20,8 @@ import (
 	"context"
 	"log"
 	"slices"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // EmailLookup resolves identity subjects to their emails; a subject without
@@ -63,9 +65,15 @@ func (s *Service) recordCronRunCancel(ctx context.Context, appID, runID string) 
 // the person (ADR038). canceledBy is named only on a run that did end
 // canceled: a cancel that lost the race to the run's own finish canceled
 // nothing. Best-effort, like the events feed's user objects: a lookup failure
-// leaves the runs as they were rather than failing the read.
+// leaves the runs as they were rather than failing the read. A scoped API key
+// without View workspace members (core.KeyWorkspaceMembers) — or whose grant
+// cannot be read — leaves both fields empty without querying CronRunActors or
+// ActorEmails (w33/m1049, keyPermissionOps).
 func (s *Service) withCronRunActors(ctx context.Context, appID string, runs []CronRunView) []CronRunView {
 	if s.CronRunActors == nil || appID == "" || len(runs) == 0 {
+		return runs
+	}
+	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err != nil || !granted {
 		return runs
 	}
 	runIDs := make([]string, len(runs))

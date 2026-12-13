@@ -23,8 +23,8 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 4), verified at `origin/main` `dcfaac9296` against [one-off-jobs-page.md](../../../docs/render-artifacts/one-off-jobs-page.md) and coordinated with open backend milestone [w33/m1049](../../w33/m1049/README.md) (whose `t004` explicitly left dashboard tabs out of scope).
+- **Source:** `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 4), verified at `origin/main` `dcfaac9296` against [one-off-jobs-page.md](../../../docs/render-artifacts/one-off-jobs-page.md) and coordinated with open backend milestone [w33/m1049](../../w33/done/m1049/README.md) (whose `t004` explicitly left dashboard tabs out of scope).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first) — completes the dashboard and GraphQL cells of **One-off jobs (run a command)** ([services-lifecycle.md](../../../docs/ADR018/services-lifecycle.md#L61)).
 - **Expected outcome:** The One-Off Jobs page matches Render's bundle on role gating, embedded log controls, live-to-finished log handoff, and GraphQL nullability.
-- **Why now:** [w33/m1049](../../w33/m1049/README.md) is denying `Billing` reads on `jobs` in `bex-api`; landing the matching dashboard gate immediately avoids a broken error screen for `Billing` users while closing the two embedded-log bugs from `w6/m999`.
+- **Why now:** [w33/m1049](../../w33/done/m1049/README.md) is denying `Billing` reads on `jobs` in `bex-api`; landing the matching dashboard gate immediately avoids a broken error screen for `Billing` users while closing the two embedded-log bugs from `w6/m999`.
 - **Render parity closing task:** Included (`t004`) because this milestone changes customer-facing GraphQL response nullability and dashboard navigation/UI behavior.

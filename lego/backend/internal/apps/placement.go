@@ -17,6 +17,7 @@ limitations under the License.
 package apps
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -52,6 +53,22 @@ func (s *Service) readViews(ctx context.Context, objects []appv1alpha1.App) ([]A
 		}
 	}
 	views := make([]AppView, 0, len(objects))
+	// Cron run history (Runs, LastSuccessfulRunAt) is service activity
+	// (RelCanViewActivity), which Billing lacks (w9/m621, w33/m1049). Memoize
+	// per workspace and probe only when a view actually carries run history.
+	var activityAllowed map[string]bool
+	canViewActivity := func(a *appv1alpha1.App) bool {
+		ws := cmp.Or(a.Labels[core.LabelTenant], s.WorkspaceOrDefault(ctx))
+		if allowed, ok := activityAllowed[ws]; ok {
+			return allowed
+		}
+		allowed := s.CanDecisionOn(ctx, core.RelCanViewActivity, core.WorkspaceObject(ws)).Allowed()
+		if activityAllowed == nil {
+			activityAllowed = make(map[string]bool, 1)
+		}
+		activityAllowed[ws] = allowed
+		return allowed
+	}
 	for i := range objects {
 		a := &objects[i]
 		// Deleting CRs and deleted source rows must not reappear while their
@@ -73,6 +90,10 @@ func (s *Service) readViews(ctx context.Context, objects []appv1alpha1.App) ([]A
 			}
 		}
 		v := s.view(a)
+		if (len(v.Runs) > 0 || v.LastSuccessfulRunAt != "") && !canViewActivity(a) {
+			v.Runs = nil
+			v.LastSuccessfulRunAt = ""
+		}
 		if fromStore {
 			// Empty committed IDs clear old labels after removal/deletion.
 			v.ProjectID, v.EnvironmentID = placement.ProjectID, ids.EnvironmentPublicID(placement.EnvironmentID)

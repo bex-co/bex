@@ -72,7 +72,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// unauthorized caller reads forbidden, never the argument's
 		// refusal. The As seam keeps the jobs.List audit verb the s.List
 		// call recorded instead of the closure's frame.
-		a, err := s.AuthorizeAppAs(ctx, "jobs.List", core.RelCanView, in.ServiceID)
+		a, err := s.AuthorizeAppAs(ctx, "jobs.List", core.RelCanViewActivity, in.ServiceID)
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}

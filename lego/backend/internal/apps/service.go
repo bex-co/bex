@@ -2106,11 +2106,23 @@ func (s *Service) ListInstances(ctx context.Context, name string) ([]ServiceInst
 // (w1/m661), and whether a shell opens on it (w1/m691): GraphQL's
 // serviceInstances. The deploy is the row of the release generation the pod's
 // revision label names; a release no deploy row records answers no deploy
-// rather than a guess.
+// rather than a guess. DeployID is withheld (without querying the deploy
+// store) when the caller lacks RelCanViewActivity (Billing) or the
+// core.KeyDeploysView scoped API-key grant (w33/m1049).
 func (s *Service) ListInstanceDeploys(ctx context.Context, name string) ([]ServiceInstanceDeployView, error) {
 	a, instances, err := s.listInstances(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if len(instances) == 0 || s.Store == nil {
+		return instances, nil
+	}
+	workspace := cmp.Or(a.Labels[core.LabelTenant], s.WorkspaceOrDefault(ctx))
+	if !s.CanDecisionOn(ctx, core.RelCanViewActivity, core.WorkspaceObject(workspace)).Allowed() {
+		return instances, nil
+	}
+	if granted, err := s.KeyGrantAllows(ctx, core.KeyDeploysView); err != nil || !granted {
+		return instances, nil
 	}
 	deploys := map[string]string{}
 	for i := range instances {

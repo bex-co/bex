@@ -63,9 +63,11 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // workspace members (core.KeyWorkspaceMembers), the permission that lists the
 // workspace's people and their emails (w1/m756). The rest of the read stays
 // the operation's: a deploy's triggerDetails.user and canceledBy (w1/m762)
-// under deploy, deploys and the deploy mutations (deploys.withPeople), and a
-// registry credential's createdByEmail under the registry credential
-// operations (registrycreds.withCreatorEmails). The activity feed
+// under deploy, deploys and the deploy mutations (deploys.withPeople), a cron
+// run's triggeredBy and canceledBy under get_service, cron-run reads and
+// cron-run trigger/cancel (apps.withCronRunActors, w33/m1049), and a registry
+// credential's createdByEmail under the registry credential operations
+// (registrycreds.withCreatorEmails). The activity feed
 // (events.resolveUsers) and the audit log (audit.resolveActors) degrade the
 // same way their outage modes do — usr- ids resolving with empty emails —
 // under the monitoring and audit-log operations, except a deploy_ended
@@ -83,6 +85,12 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // (core.KeyWorkspaceSettings, what the usage read needs) and for a member
 // without can_view_billing, under GQL Query.sandbox's own entry; the rest of
 // the sandbox read stays the operation's (sandbox.Service.costFor).
+//
+// A service instance's deployId (ServiceInstance.deployId, w33/m1049) answers
+// null, not a refusal, for a key without View deploys, their status, and
+// history (core.KeyDeploysView) and for a member without can_view_activity
+// (Billing), under GQL Query.serviceInstances's own entry; the rest of the
+// instance list stays the operation's (apps.Service.ListInstanceDeploys).
 //
 // A logs read of a sandbox group (w1/m757) also needs View execution history
 // and credential settings (core.KeySandboxesHistory) beside its entry's View
