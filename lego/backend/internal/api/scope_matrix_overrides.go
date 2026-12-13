@@ -198,13 +198,23 @@ var scopeClassOverrides = map[string]string{
 	"MCP change_workspace_member_role":                                 core.OpClassMint,
 	// An org invite, its redemption, and an org role change are membership
 	// issuance too (w7/m464, ADR115 D4; w34-routine/044): an org membership
-	// outlives the caller's credential.
+	// outlives the caller's credential. Removing an org member and the
+	// self-joins take the same mint gate at the verb: removal ends
+	// memberships in every org workspace past the caller's consent, and a
+	// join writes a durable (for JoinWorkspaceAsAdmin, administrator)
+	// membership even for the caller's own subject.
 	"GQL Mutation.acceptOrganizationInvite":     core.OpClassMint,
 	"GQL Mutation.inviteOrganizationMember":     core.OpClassMint,
 	"GQL Mutation.changeOrganizationMemberRole": core.OpClassMint,
+	"GQL Mutation.removeOrganizationMember":     core.OpClassMint,
+	"GQL Mutation.joinWorkspace":                core.OpClassMint,
+	"GQL Mutation.joinWorkspaceAsAdmin":         core.OpClassMint,
 	"MCP accept_organization_invite":            core.OpClassMint,
 	"MCP invite_organization_member":            core.OpClassMint,
 	"MCP change_organization_member_role":       core.OpClassMint,
+	"MCP remove_organization_member":            core.OpClassMint,
+	"MCP join_workspace":                        core.OpClassMint,
+	"MCP join_workspace_as_admin":               core.OpClassMint,
 
 	// Pure environment ACL mutations arm/disarm protected-environment Admin
 	// guards, network isolation, and inbound IP allow-lists (w31/276).
