@@ -31,7 +31,7 @@
 - **Expected outcome:** Render SDK and CLI reads of executions carry a `usr-` user id, and a developer is never locked out of a sandbox they made with their own key.
 - **Why now:** the only item of the brainstorm with a functional bug (the lockout); Render's contract requires the field; w34-routine/141 has waited since 2026-11-27 in a 251-note queue.
 - **Render parity task:** included: the milestone changes REST, GraphQL and MCP sandbox and execution reads.
-- **Collisions:** [w9/151](../blocked/151.md) and [w22/m957](../../w22/m957/README.md) (both blocked) change the sandbox ports edge and execd, not these files. w6/253 (`6c5f840845`) changed `credentials_validate.go`, which this milestone does not touch.
+- **Collisions:** [w9/151](../blocked/151.md) and [w22/m957](../../w22/blocked/m957/README.md) (both blocked) change the sandbox ports edge and execd, not these files. w6/253 (`6c5f840845`) changed `credentials_validate.go`, which this milestone does not touch.
 
 ## Outcome
 
