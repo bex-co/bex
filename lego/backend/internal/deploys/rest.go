@@ -197,9 +197,9 @@ func filterFromQuery(q url.Values) (ListFilter, error) {
 	}
 	return FilterOf(
 		q["status"],
-		q.Get("createdBefore"), q.Get("createdAfter"),
-		q.Get("updatedBefore"), q.Get("updatedAfter"),
-		q.Get("finishedBefore"), q.Get("finishedAfter"),
+		core.QueryArg(q, "createdBefore"), core.QueryArg(q, "createdAfter"),
+		core.QueryArg(q, "updatedBefore"), core.QueryArg(q, "updatedAfter"),
+		core.QueryArg(q, "finishedBefore"), core.QueryArg(q, "finishedAfter"),
 		q.Get("cursor"), cmp.Or(int(limit), core.DefaultPageLimit),
 	)
 }

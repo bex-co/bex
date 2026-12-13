@@ -347,9 +347,9 @@ func filterFromArgs(args map[string]any) (ListFilter, error) {
 	}
 	return FilterOf(
 		statuses,
-		str("createdBefore"), str("createdAfter"),
-		str("updatedBefore"), str("updatedAfter"),
-		str("finishedBefore"), str("finishedAfter"),
+		gqlutil.StrPtr(args, "createdBefore"), gqlutil.StrPtr(args, "createdAfter"),
+		gqlutil.StrPtr(args, "updatedBefore"), gqlutil.StrPtr(args, "updatedAfter"),
+		gqlutil.StrPtr(args, "finishedBefore"), gqlutil.StrPtr(args, "finishedAfter"),
 		str("cursor"), limit,
 	)
 }

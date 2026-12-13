@@ -407,8 +407,8 @@ func (s *Service) handleKeyValueLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	entries, err := s.QueryKeyValueLogs(r.Context(), r.PathValue("id"), KeyValueLogQuery{
 		Search:       q.Get("text"),
-		StartTimeRaw: q.Get("startTime"),
-		EndTimeRaw:   q.Get("endTime"),
+		StartTimeRaw: core.QueryArg(q, "startTime"),
+		EndTimeRaw:   core.QueryArg(q, "endTime"),
 		LimitRaw:     q.Get("limit"),
 		Direction:    q.Get("direction"),
 		Instance:     q["instance"],

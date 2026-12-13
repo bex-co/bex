@@ -1128,7 +1128,7 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 	}
 	q.Types = types
 
-	q.Since, q.End, err = core.ParseTimeWindow(v.Get("startTime"), v.Get("endTime"))
+	q.Since, q.End, err = core.ParseTimeWindowArg(core.QueryArg(v, "startTime"), core.QueryArg(v, "endTime"))
 	if err != nil {
 		return LogQuery{}, err
 	}

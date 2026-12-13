@@ -122,10 +122,10 @@ func checkSandboxResources(resources []string, q LogQuery) error {
 			groups++
 		}
 	}
-	switch {
-	case groups == 0 && len(q.Sandbox) > 0:
-		return fmt.Errorf("%w: the sandbox filter applies to a sandbox group resource (sbg-)", core.ErrBadRequest)
-	case groups > 0 && groups < len(resources):
+	if groups == 0 {
+		return q.refuseSandboxFilters()
+	}
+	if groups < len(resources) {
 		return fmt.Errorf("%w: a sandbox group's logs are read on their own, without services, Postgres or Key Value", core.ErrBadRequest)
 	}
 	return nil

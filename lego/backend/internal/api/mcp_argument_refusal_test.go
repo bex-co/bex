@@ -81,6 +81,15 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"get_metrics quantile null", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"http_latency"}, "httpLatencyQuantile": nil}, "httpLatencyQuantile parameter error: parameter httpLatencyQuantile is not of expected type: float64"},
 		{"list_events startTime null", "list_events", map[string]any{"serviceId": "web", "startTime": nil}, "parameter startTime is not of expected type: string"},
 		{"list_events eventTypes null", "list_events", map[string]any{"serviceId": "web", "eventTypes": nil}, "parameter eventTypes is not a valid array"},
+		// A time bound sent null is the type refusal, not an omitted bound; "" and a
+		// malformed value reach the handler and are refused there (w2/m1010).
+		{"list_logs startTime null", "list_logs", map[string]any{"resource": []string{"web"}, "startTime": nil}, "parameter startTime is not of expected type: string"},
+		{"list_logs endTime null", "list_logs", map[string]any{"resource": []string{"web"}, "endTime": nil}, "parameter endTime is not of expected type: string"},
+		{"list_log_label_values startTime null", "list_log_label_values", map[string]any{"label": "level", "resource": []string{"web"}, "startTime": nil}, "parameter startTime is not of expected type: string"},
+		{"get_metrics startTime null", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "startTime": nil}, "startTime parameter error: parameter startTime is not of expected type: string"},
+		{"get_metrics endTime null", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "endTime": nil}, "endTime parameter error: parameter endTime is not of expected type: string"},
+		{"get_metrics startTime empty", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "startTime": ""}, `invalid startTime format, expected RFC3339: parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`},
+		{"get_metrics endTime malformed", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "endTime": "yesterday"}, `invalid endTime format, expected RFC3339: parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`},
 		{"list_logs resource null", "list_logs", map[string]any{"resource": nil}, "parameter resource is not a valid array"},
 		{"list_logs level null", "list_logs", map[string]any{"resource": []string{"web"}, "level": nil}, "parameter level is not a valid array"},
 		{"list_log_label_values resource null", "list_log_label_values", map[string]any{"label": "level", "resource": nil}, "parameter resource is not a valid array"},

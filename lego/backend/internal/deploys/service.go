@@ -567,7 +567,7 @@ type ListFilter struct {
 // the filtered one. A limit is 0 (absent, the store's page) or Render's
 // 1-100, and every status is one of Render's: a status outside them would
 // answer an empty list as if no deploy had it (w37/m978).
-func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter, cursor string, limit int) (ListFilter, error) {
+func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
 	if limit != 0 {
 		if err := core.CheckLimitRange(int64(limit), core.MaxPageLimit); err != nil {
 			return ListFilter{}, err
@@ -578,22 +578,22 @@ func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, upd
 	}
 	f := ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit}
 	var err error
-	if f.CreatedBefore, err = core.ParseTime("createdBefore", createdBefore); err != nil {
+	if f.CreatedBefore, err = core.ParseTimeArg("createdBefore", createdBefore); err != nil {
 		return ListFilter{}, err
 	}
-	if f.CreatedAfter, err = core.ParseTime("createdAfter", createdAfter); err != nil {
+	if f.CreatedAfter, err = core.ParseTimeArg("createdAfter", createdAfter); err != nil {
 		return ListFilter{}, err
 	}
-	if f.UpdatedBefore, err = core.ParseTime("updatedBefore", updatedBefore); err != nil {
+	if f.UpdatedBefore, err = core.ParseTimeArg("updatedBefore", updatedBefore); err != nil {
 		return ListFilter{}, err
 	}
-	if f.UpdatedAfter, err = core.ParseTime("updatedAfter", updatedAfter); err != nil {
+	if f.UpdatedAfter, err = core.ParseTimeArg("updatedAfter", updatedAfter); err != nil {
 		return ListFilter{}, err
 	}
-	if f.FinishedBefore, err = core.ParseTime("finishedBefore", finishedBefore); err != nil {
+	if f.FinishedBefore, err = core.ParseTimeArg("finishedBefore", finishedBefore); err != nil {
 		return ListFilter{}, err
 	}
-	if f.FinishedAfter, err = core.ParseTime("finishedAfter", finishedAfter); err != nil {
+	if f.FinishedAfter, err = core.ParseTimeArg("finishedAfter", finishedAfter); err != nil {
 		return ListFilter{}, err
 	}
 	return f, nil

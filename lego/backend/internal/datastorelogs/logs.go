@@ -71,8 +71,8 @@ type Query struct {
 	// Optional raw transport inputs resolved AFTER resource authorization via
 	// Resolve() so unauthorized or nonexistent-ID callers receive 403/404 before
 	// input validation runs (w36/m843 t005, w34-routine/224).
-	StartTimeRaw string
-	EndTimeRaw   string
+	StartTimeRaw *string
+	EndTimeRaw   *string
 	LimitRaw     string
 	LimitPtr     *int
 }
@@ -97,13 +97,13 @@ func (q *Query) Resolve() error {
 		q.Limit = int64(*q.LimitPtr)
 		q.LimitPtr = nil
 	}
-	if q.StartTimeRaw != "" || q.EndTimeRaw != "" {
-		since, end, err := core.ParseTimeWindow(q.StartTimeRaw, q.EndTimeRaw)
+	if q.StartTimeRaw != nil || q.EndTimeRaw != nil {
+		since, end, err := core.ParseTimeWindowArg(q.StartTimeRaw, q.EndTimeRaw)
 		if err != nil {
 			return err
 		}
 		q.Since, q.End = since, end
-		q.StartTimeRaw, q.EndTimeRaw = "", ""
+		q.StartTimeRaw, q.EndTimeRaw = nil, nil
 	}
 	return nil
 }

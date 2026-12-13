@@ -675,8 +675,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				return s.QueryDatabaseLogs(p.Context, p.Args["id"].(string), DatabaseLogQuery{
 					Search:       gqlutil.Str(p.Args, "text"),
-					StartTimeRaw: gqlutil.Str(p.Args, "startTime"),
-					EndTimeRaw:   gqlutil.Str(p.Args, "endTime"),
+					StartTimeRaw: gqlutil.StrPtr(p.Args, "startTime"),
+					EndTimeRaw:   gqlutil.StrPtr(p.Args, "endTime"),
 					LimitPtr:     limitPtr,
 					Direction:    gqlutil.Str(p.Args, "direction"),
 					Instance:     gqlutil.StringList(p.Args["instance"]),

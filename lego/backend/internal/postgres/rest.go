@@ -404,8 +404,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		q := r.URL.Query()
 		return s.QueryDatabaseLogs(r.Context(), r.PathValue("id"), DatabaseLogQuery{
 			Search:       q.Get("text"),
-			StartTimeRaw: q.Get("startTime"),
-			EndTimeRaw:   q.Get("endTime"),
+			StartTimeRaw: core.QueryArg(q, "startTime"),
+			EndTimeRaw:   core.QueryArg(q, "endTime"),
 			LimitRaw:     q.Get("limit"),
 			Direction:    q.Get("direction"),
 			Instance:     q["instance"],

@@ -193,12 +193,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 // present value, "" included, must be RFC3339, refused in Render's sentence
 // with time.Parse's reason (ADR006 § MCP argument refusals).
 func parseListEventsTime(field string, value *string) (time.Time, error) {
-	if value == nil {
-		return time.Time{}, nil
-	}
-	parsed, err := time.Parse(time.RFC3339, *value)
-	if err != nil {
-		return time.Time{}, core.BadRequestSentence(fmt.Sprintf("invalid %s, expected RFC3339 (e.g. 2024-01-01T12:00:00Z): %v", field, err))
-	}
-	return parsed, nil
+	return core.ParseTimeArgAs(field, value, func(field string, parseErr error) string {
+		return fmt.Sprintf("invalid %s, expected RFC3339 (e.g. 2024-01-01T12:00:00Z): %v", field, parseErr)
+	})
 }

@@ -486,7 +486,7 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{7}}, "metricTypes must be an array of strings"},
 		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{"bogus"}}, "invalid metric type: bogus. Must be one of: cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"},
 		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{}}, "at least one metric type must be specified"},
-		{"get_metrics", metric(map[string]any{"startTime": "yesterday"}), "bad request: startTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"},
+		{"get_metrics", metric(map[string]any{"startTime": "yesterday"}), `invalid startTime format, expected RFC3339: parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`},
 		{"get_metrics", metric(map[string]any{"cpuUsageAggregationMethod": "P99"}), "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
 		{"get_metrics", metric(map[string]any{"httpLatencyQuantile": 2}), "invalid httpLatencyQuantile: 2.000000. Must be between 0.0 and 1.0"},
 		{"get_metrics", metric(map[string]any{"httpPath": 7}), "httpPath parameter error: parameter httpPath is not of expected type: string"},

@@ -44,8 +44,8 @@ type getMetricsArgs struct {
 	Environment string   `json:"environment,omitempty" jsonschema:"bex extension (Render REST parity) — environment id (evm-...) whose readable resources to read metrics for"`
 	Region      string   `json:"region,omitempty" jsonschema:"bex extension (Render REST parity) — Render region filter (frankfurt|ohio|oregon|singapore|virginia); requires project or environment"`
 	MetricTypes []string `json:"metricTypes" jsonschema:"Render's metric types: cpu_usage|memory_usage|http_request_count|http_latency|instance_count|bandwidth_usage|cpu_limit|memory_limit|cpu_target|memory_target, plus active_connections for a Postgres (dpg-) or Key Value (red-) resource. bex's own ids cpu|memory|http_requests|bandwidth keep working. cpu_target/memory_target report the App's configured autoscale-target utilization and are omitted when autoscaling is disabled"`
-	StartTime   string   `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window (request metrics)"`
-	EndTime     string   `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window (request metrics)"`
+	StartTime   *string  `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window (request metrics)"`
+	EndTime     *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window (request metrics)"`
 	// Resolution is Render's spelling; ResolutionSeconds is the legacy bex alias.
 	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"request-metric step in seconds — Render's MCP spelling; bandwidth (bex) refuses a step below 60 or a window shorter than 60 seconds"`
 	ResolutionSeconds *float64 `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
@@ -320,13 +320,32 @@ func (a getMetricsArgs) checkBeforeWorkspace() error {
 	if len(a.MetricTypes) == 0 {
 		return errNoMetricTypes
 	}
-	if _, _, err := core.ParseTimeWindow(a.StartTime, a.EndTime); err != nil {
+	if _, _, err := a.window(); err != nil {
 		return err
 	}
 	if a.HTTPLatencyQuantile != nil {
 		return mcpMetricsError(checkQuantileRange(MetricQuery{Quantile: *a.HTTPLatencyQuantile}), "")
 	}
 	return nil
+}
+
+// window reads startTime and endTime as Render's get_metrics handler does:
+// omitted is an open bound and a present value, "" included, must be RFC3339
+// (pkg/metrics/tools.go at render-oss/render-mcp-server@cec23e4).
+func (a getMetricsArgs) window() (start, end time.Time, err error) {
+	if start, err = core.ParseTimeArgAs("startTime", a.StartTime, renderMetricsTimeRefusal); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if end, err = core.ParseTimeArgAs("endTime", a.EndTime, renderMetricsTimeRefusal); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return start, end, nil
+}
+
+// renderMetricsTimeRefusal is get_metrics' sentence for a bound that is not
+// RFC3339: Render's handler wording around time.Parse's error.
+func renderMetricsTimeRefusal(field string, parseErr error) string {
+	return fmt.Sprintf("invalid %s format, expected RFC3339: %s", field, parseErr)
 }
 
 // RegisterMCP adds the get_metrics tool to the shared MCP server.
@@ -338,7 +357,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[getMetricsArgs](
 			mcputil.PropEnum("aggregateHttpRequestCountsBy", "host", "statusCode"),
 			mcputil.PropEnum("cpuUsageAggregationMethod", "AVG", cpuAggregationMax, cpuAggregationMin),
-			mcputil.NonNullProps("resolution", "httpLatencyQuantile"),
+			mcputil.NonNullProps("resolution", "httpLatencyQuantile", "startTime", "endTime"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
 		// Each value is read trimmed, and a blank one is absent (w9/m801,
@@ -402,10 +421,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			}
 			q.ReplicaAggregate, q.AggregateMax = replica, aggMax
 		}
-		if q.Start, err = core.ParseTime("startTime", in.StartTime); err != nil {
-			return nil, nil, err
-		}
-		if q.End, err = core.ParseTime("endTime", in.EndTime); err != nil {
+		if q.Start, q.End, err = in.window(); err != nil {
 			return nil, nil, err
 		}
 		if scoped && len(explicit) == 0 {
@@ -522,8 +538,8 @@ type getDatastoreMetricsArgs struct {
 	Resource          string   `json:"resource,omitempty" jsonschema:"legacy spelling of resourceId — the CR name, not the display name; ignored when resourceId is also set"`
 	Kind              string   `json:"kind,omitempty" jsonschema:"database|keyvalue|service; omit to infer it from the id prefix (red- keyvalue, srv- service, otherwise database); service reads the disk attached to a service (ADR082)"`
 	MetricTypes       []string `json:"metricTypes" jsonschema:"metric ids: disk|disk_capacity (Database, KeyValue, or a service with an attached disk) | db_connections|replication_lag|replication_apply_lag (Database only; each lag metric returns one series per read replica with host set to the replica ID) | database_size|database_transaction_exhaustion|database_transaction_exhaustion_limit (Postgres database gauges) | database_replication_slot_active|database_replication_slot_lag|database_replication_slot_retained_wal (per logical slot, labeled slotName) | database_load (average active session count by waitEventType and waitEvent) | kv_memory|kv_connections (KeyValue only) | cpu|memory|memory_rss|memory_cache|cpu_limit|memory_limit (Database or KeyValue: the datastore's own container's CPU, working set, resident set and page cache; a KeyValue's memory is kv_memory) | network_activity|transaction_volume|lock_delayed_queries|lock_delayed_seconds (Database only; per-bucket bytes, counts or seconds, network split by direction read|write; lock_delayed_queries counts the queries a lock delayed a second or more and lock_delayed_seconds adds up how long they waited, both from the log store) | disk_activity (Database, KeyValue, or a service with a disk; bytes read and written per bucket, by direction) | disk_operations (Database or a service with a disk; read and write operations per bucket, by direction)"`
-	StartTime         string   `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window"`
-	EndTime           string   `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window"`
+	StartTime         *string  `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window"`
+	EndTime           *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window"`
 	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"step in seconds — Render-shaped alias of resolutionSeconds"`
 	ResolutionSeconds *float64 `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
 	Percentage        bool     `json:"percentage,omitempty" jsonschema:"report cpu and the memory metrics as a percentage of each instance's limit"`
@@ -545,6 +561,7 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 		Name:        "get_datastore_metrics",
 		Title:       "Get datastore metrics",
 		Description: "Get disk usage, disk activity and operations, cpu/memory (working set, resident set and page cache) and their limits, active-connections, replication and apply lag with the replica ID in host, database size, transaction ID exhaustion and its limit, logical replication slot activity, lag and retained WAL, database load by wait event, network activity, transaction volume, and lock-delayed queries and the seconds they waited (Postgres), and connections (Key Value) metrics for one managed Postgres (or one of its read replicas, by its id) or Key Value instance — or, with kind=service, the used/capacity bytes of the persistent disk attached to a service (ADR082) — as Render-shaped time-series. bex extension (no Render equivalent).",
+		InputSchema: mcputil.InputSchema[getDatastoreMetricsArgs](mcputil.NonNullProps("startTime", "endTime")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDatastoreMetricsArgs) (*mcp.CallToolResult, datastoreMetricsResult, error) {
 		if len(in.MetricTypes) == 0 {
 			return nil, datastoreMetricsResult{}, errNoMetricTypes
@@ -569,10 +586,7 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 			Resolution: resolution,
 			Percentage: in.Percentage,
 		}
-		if q.Start, err = core.ParseTime("startTime", in.StartTime); err != nil {
-			return nil, datastoreMetricsResult{}, err
-		}
-		if q.End, err = core.ParseTime("endTime", in.EndTime); err != nil {
+		if q.Start, q.End, err = core.ParseTimeWindowArg(in.StartTime, in.EndTime); err != nil {
 			return nil, datastoreMetricsResult{}, err
 		}
 		if err := checkFanOut(1, len(in.MetricTypes), 1); err != nil {

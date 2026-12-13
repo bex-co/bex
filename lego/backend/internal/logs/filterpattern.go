@@ -54,7 +54,7 @@ func (q LogQuery) validateFilterPatterns() error {
 		values []string
 	}{
 		{"text", q.Search}, {"host", q.Host}, {"statusCode", q.StatusCode},
-		{"method", q.Method}, {"path", q.Path}, {"instance", q.Instance},
+		{"method", q.Method}, {"path", q.Path}, {"instance", q.Instance}, {"level", q.Level},
 	} {
 		for _, v := range f.values {
 			if len(v) > maxFilterPatternLen {

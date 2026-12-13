@@ -46,12 +46,12 @@ import (
 type listDeploysArgs struct {
 	ServiceID      string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
 	Statuses       []string `json:"status,omitempty" jsonschema:"include deploys in any of these Render lifecycle statuses"`
-	CreatedBefore  string   `json:"createdBefore,omitempty" jsonschema:"include deploys created before this RFC3339 timestamp"`
-	CreatedAfter   string   `json:"createdAfter,omitempty" jsonschema:"include deploys created after this RFC3339 timestamp"`
-	UpdatedBefore  string   `json:"updatedBefore,omitempty" jsonschema:"include deploys updated before this RFC3339 timestamp"`
-	UpdatedAfter   string   `json:"updatedAfter,omitempty" jsonschema:"include deploys updated after this RFC3339 timestamp"`
-	FinishedBefore string   `json:"finishedBefore,omitempty" jsonschema:"include deploys finished before this RFC3339 timestamp"`
-	FinishedAfter  string   `json:"finishedAfter,omitempty" jsonschema:"include deploys finished after this RFC3339 timestamp"`
+	CreatedBefore  *string  `json:"createdBefore,omitempty" jsonschema:"include deploys created before this RFC3339 timestamp"`
+	CreatedAfter   *string  `json:"createdAfter,omitempty" jsonschema:"include deploys created after this RFC3339 timestamp"`
+	UpdatedBefore  *string  `json:"updatedBefore,omitempty" jsonschema:"include deploys updated before this RFC3339 timestamp"`
+	UpdatedAfter   *string  `json:"updatedAfter,omitempty" jsonschema:"include deploys updated after this RFC3339 timestamp"`
+	FinishedBefore *string  `json:"finishedBefore,omitempty" jsonschema:"include deploys finished before this RFC3339 timestamp"`
+	FinishedAfter  *string  `json:"finishedAfter,omitempty" jsonschema:"include deploys finished after this RFC3339 timestamp"`
 	Limit          *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_deploys result); omit for the first page"`
 }
@@ -120,7 +120,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "List deploys",
 		Description: "List a service's deploy history, newest first, with Render lifecycle status and created/updated/finished timestamp filters. Returns Render's text: a JSON array of up to `limit` deploys (default 10), then `cursor: <id>` — pass it back as cursor to fetch the next page; an empty page (`[]`, cursor \"\") means the end.",
 		InputSchema: mcputil.InputSchema[listDeploysArgs](
-			mcputil.NonNullProps("limit"),
+			mcputil.NonNullProps("limit", "createdBefore", "createdAfter", "updatedBefore", "updatedAfter", "finishedBefore", "finishedAfter"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
 		// Authorize before judging the filter arguments, like the REST list

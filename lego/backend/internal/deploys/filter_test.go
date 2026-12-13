@@ -67,30 +67,34 @@ func seedHistory(ds *fakeStore) (base time.Time) {
 
 func TestFilterOfRejectsMalformedParams(t *testing.T) {
 	for _, tc := range []struct {
-		before, after string
+		before, after *string
 		limit         int
 	}{
-		{"yesterday", "", 0},
-		{"", "2026-13-45", 0},
-		{"1699999999", "", 0}, // an epoch, not RFC3339
-		{"", "", -1},          // a negative limit must never read as "unbounded"
-		{"", "", 101},         // nor one above Render's 100 as the store's clamp (w37/m978)
+		{ptr("yesterday"), nil, 0},
+		{nil, ptr("2026-13-45"), 0},
+		{ptr("1699999999"), nil, 0}, // an epoch, not RFC3339
+		{ptr(""), nil, 0},           // a bound sent empty is present, not omitted (w2/m1010)
+		{nil, ptr(""), 0},
+		{nil, nil, -1},  // a negative limit must never read as "unbounded"
+		{nil, nil, 101}, // nor one above Render's 100 as the store's clamp (w37/m978)
 	} {
-		if _, err := FilterOf(nil, tc.before, tc.after, "", "", "", "", "", tc.limit); !errors.Is(err, core.ErrBadRequest) {
-			t.Errorf("FilterOf(before=%q, after=%q, limit=%d): want core.ErrBadRequest, got %v", tc.before, tc.after, tc.limit, err)
+		if _, err := FilterOf(nil, tc.before, tc.after, nil, nil, nil, nil, "", tc.limit); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("FilterOf(before=%v, after=%v, limit=%d): want core.ErrBadRequest, got %v", tc.before, tc.after, tc.limit, err)
 		}
 	}
 }
 
+func ptr(s string) *string { return &s }
+
 func TestFilterOfParses(t *testing.T) {
-	f, err := FilterOf([]string{"live"}, "2026-07-01T00:05:00Z", "2026-07-01T00:00:00Z", "", "", "", "", "dep-3", 7)
+	f, err := FilterOf([]string{"live"}, ptr("2026-07-01T00:05:00Z"), ptr("2026-07-01T00:00:00Z"), nil, nil, nil, nil, "dep-3", 7)
 	if err != nil {
 		t.Fatalf("FilterOf: %v", err)
 	}
 	if f.CreatedBefore.IsZero() || f.CreatedAfter.IsZero() || f.Cursor != "dep-3" || len(f.Statuses) != 1 || f.Limit != 7 {
 		t.Errorf("FilterOf = %+v", f)
 	}
-	if empty, err := FilterOf(nil, "", "", "", "", "", "", "", 0); err != nil ||
+	if empty, err := FilterOf(nil, nil, nil, nil, nil, nil, nil, "", 0); err != nil ||
 		len(empty.Statuses) != 0 || !empty.CreatedBefore.IsZero() || !empty.CreatedAfter.IsZero() ||
 		empty.Cursor != "" || empty.Limit != 0 {
 		t.Errorf("all-absent params must be the zero filter (the full history), got %+v (err %v)", empty, err)
@@ -664,5 +668,20 @@ func TestDeployPaginationSurfaceParity(t *testing.T) {
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("%s walk = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// w2/m1010: GraphQL tells an omitted deploy bound from one sent "".
+func TestFilterFromArgsRefusesABoundSentEmpty(t *testing.T) {
+	for _, key := range []string{"createdBefore", "createdAfter", "updatedBefore", "updatedAfter", "finishedBefore", "finishedAfter"} {
+		if _, err := filterFromArgs(map[string]any{key: ""}); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("filterFromArgs(%s: \"\") = %v, want a bad request", key, err)
+		}
+		if _, err := filterFromArgs(map[string]any{key: "2026-07-01T00:00:00Z"}); err != nil {
+			t.Errorf("filterFromArgs(%s: valid) = %v", key, err)
+		}
+	}
+	if _, err := filterFromArgs(map[string]any{}); err != nil {
+		t.Errorf("filterFromArgs(none) = %v", err)
 	}
 }

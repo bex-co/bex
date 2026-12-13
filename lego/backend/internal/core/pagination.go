@@ -200,6 +200,33 @@ func ParseTimeArg(field string, value *string) (time.Time, error) {
 	return ParseTime(field, *value)
 }
 
+// ParseTimeWindowArg is ParseTimeWindow over ParseTimeArg: a window whose
+// bounds are each omitted (nil) or present and valid.
+func ParseTimeWindowArg(startTime, endTime *string) (since, end time.Time, err error) {
+	if since, err = ParseTimeArg("startTime", startTime); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if end, err = ParseTimeArg("endTime", endTime); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return since, end, nil
+}
+
+// ParseTimeArgAs is ParseTimeArg for an MCP tool that shares Render's name:
+// a present value, "" included, goes to time.Parse(time.RFC3339, …) and a
+// failure is refused in the sentence refuse builds from field and Go's parse
+// error, as the Render handler words it (ADR006 § MCP argument refusals).
+func ParseTimeArgAs(field string, value *string, refuse func(field string, parseErr error) string) (time.Time, error) {
+	if value == nil {
+		return time.Time{}, nil
+	}
+	parsed, err := time.Parse(time.RFC3339, *value)
+	if err != nil {
+		return time.Time{}, BadRequestSentence(refuse(field, err))
+	}
+	return parsed, nil
+}
+
 // QueryArg reads an optional query value as a pointer: nil when the key is
 // absent, "" when it is sent empty (`?startTime=`).
 func QueryArg(q url.Values, key string) *string {

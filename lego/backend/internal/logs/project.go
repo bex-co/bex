@@ -82,6 +82,11 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 	if err := resourcemeta.CheckRequestedRegion(region); err != nil {
 		return projectView{}, err
 	}
+	// A project view reads no sandbox group, so what only a group carries is
+	// refused as any other read without one refuses it (w2/m1010).
+	if err := q.refuseSandboxFilters(); err != nil {
+		return projectView{}, err
+	}
 	v := projectView{project: project, region: region, viewType: savedsearch.TypeApplicationLogs}
 	switch {
 	case len(q.Types) == 0 || slices.Equal(q.Types, []string{LogTypeApp}):

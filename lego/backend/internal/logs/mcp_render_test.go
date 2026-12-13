@@ -115,34 +115,38 @@ func TestMCPListLogsIsRESTsBody(t *testing.T) {
 }
 
 // TestMCPListLogsAndLabelValuesRejectMalformedTimestamps guards w9/m799/t001
-// (w31/003): malformed startTime/endTime on list_logs and list_log_label_values
-// must return a non-echoing RFC3339 bad request, never scrubbed to "internal error".
+// (w31/003) and w2/m1010: a present startTime/endTime on list_logs and
+// list_log_label_values, "" included, goes to time.Parse(time.RFC3339, …) and
+// its error is the answer, as Render's handler (pkg/logs/tools.go) does:
+// never scrubbed to "internal error" and never read as an omitted bound.
 func TestMCPListLogsAndLabelValuesRejectMalformedTimestamps(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	cs := mcpLogsClient(t, svc)
 	ctx := context.Background()
-	const bad = "not-a-timestamp-SECRET"
 
 	for _, tool := range []string{"list_logs", "list_log_label_values"} {
 		for _, field := range []string{"startTime", "endTime"} {
-			t.Run(tool+"/"+field, func(t *testing.T) {
-				args := map[string]any{"resource": []string{"web"}, field: bad}
-				if tool == "list_log_label_values" {
-					args["label"] = "level"
-				}
-				res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
-				if err != nil {
-					t.Fatalf("protocol error: %v", err)
-				}
-				if !res.IsError {
-					t.Fatalf("got success %+v, want error", res.Content)
-				}
-				text := rendertest.MCPText(t, res)
-				want := "bad request: " + field + " must be an RFC3339 timestamp"
-				if !strings.Contains(text, want) || strings.Contains(text, "internal error") || strings.Contains(text, bad) {
-					t.Errorf("%s %s error = %q, want %q without raw input or internal error", tool, field, text, want)
-				}
-			})
+			for _, tc := range []struct{ name, value, want string }{
+				{"malformed", "yesterday", `parsing time "yesterday" as "2006-01-02T15:04:05Z07:00": cannot parse "yesterday" as "2006"`},
+				{"empty", "", `parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`},
+			} {
+				t.Run(tool+"/"+field+"/"+tc.name, func(t *testing.T) {
+					args := map[string]any{"resource": []string{"web"}, field: tc.value}
+					if tool == "list_log_label_values" {
+						args["label"] = "level"
+					}
+					res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+					if err != nil {
+						t.Fatalf("protocol error: %v", err)
+					}
+					if !res.IsError {
+						t.Fatalf("got success %+v, want error", res.Content)
+					}
+					if text := rendertest.MCPText(t, res); text != tc.want {
+						t.Errorf("%s %s=%q error = %q, want %q", tool, field, tc.value, text, tc.want)
+					}
+				})
+			}
 		}
 	}
 }

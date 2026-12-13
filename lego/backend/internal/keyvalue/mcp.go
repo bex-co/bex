@@ -235,6 +235,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "get_key_value_logs",
 		Title:       "Get Key Value logs",
 		Description: "Return recent log lines from a managed Valkey/Redis key-value store, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live Valkey pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent endpoint.",
+		InputSchema: mcputil.InputSchema[kvLogsArgs](mcputil.NonNullProps("startTime", "endTime")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in kvLogsArgs) (*mcp.CallToolResult, kvLogsResult, error) {
 		// Raw filter inputs ride through unresolved so authorization runs
 		// before input validation, like get_postgres_logs.
@@ -267,8 +268,8 @@ func (s *Service) mcpKeyValue(ctx context.Context, v KeyValueView, err error) (*
 type kvLogsArgs struct {
 	KeyValueID string   `json:"keyValueId" jsonschema:"the key-value id, as returned by list_key_value"`
 	Text       string   `json:"text,omitempty" jsonschema:"case-insensitive substring to match against log lines"`
-	StartTime  string   `json:"startTime,omitempty" jsonschema:"RFC3339 lower bound (inclusive)"`
-	EndTime    string   `json:"endTime,omitempty" jsonschema:"RFC3339 upper bound (exclusive)"`
+	StartTime  *string  `json:"startTime,omitempty" jsonschema:"RFC3339 lower bound (inclusive)"`
+	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 upper bound (exclusive)"`
 	Limit      *int     `json:"limit,omitempty" jsonschema:"max lines to return (1–100, default 20)"`
 	Direction  string   `json:"direction,omitempty" jsonschema:"backward (default, newest) or forward (oldest)"`
 	Instance   []string `json:"instance,omitempty" jsonschema:"restrict to these pod names (empty = all replicas)"`

@@ -236,8 +236,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 type postgresLogsArgs struct {
 	PostgresID string   `json:"postgresId" jsonschema:"the immutable postgres id, as returned by list_postgres_instances"`
 	Text       string   `json:"text,omitempty" jsonschema:"case-insensitive substring to match against log lines"`
-	StartTime  string   `json:"startTime,omitempty" jsonschema:"RFC3339 lower bound (inclusive)"`
-	EndTime    string   `json:"endTime,omitempty" jsonschema:"RFC3339 upper bound (exclusive)"`
+	StartTime  *string  `json:"startTime,omitempty" jsonschema:"RFC3339 lower bound (inclusive)"`
+	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 upper bound (exclusive)"`
 	Limit      *int     `json:"limit,omitempty" jsonschema:"max lines to return (1–100, default 20)"`
 	Direction  string   `json:"direction,omitempty" jsonschema:"backward (default, newest) or forward (oldest)"`
 	Instance   []string `json:"instance,omitempty" jsonschema:"restrict to these pod names (empty = all replicas)"`
@@ -252,6 +252,7 @@ func (s *Service) registerLogsMCP(srv *mcp.Server) {
 		Name:        "get_postgres_logs",
 		Title:       "Get Postgres logs",
 		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live CNPG pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent REST endpoint.",
+		InputSchema: mcputil.InputSchema[postgresLogsArgs](mcputil.NonNullProps("startTime", "endTime")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresLogsArgs) (*mcp.CallToolResult, postgresLogsResult, error) {
 		entries, err := s.QueryDatabaseLogs(ctx, in.PostgresID, DatabaseLogQuery{
 			Search:       in.Text,

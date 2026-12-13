@@ -1091,12 +1091,10 @@ func metricsFilterValues(input map[string]any) map[string][]string {
 // than silently falling back to the default window, which would answer a
 // window other than the one the caller asked for.
 func windowFromInput(input map[string]any) (start, end time.Time, resolution time.Duration, err error) {
-	rawStart, _ := input["start"].(string)
-	if start, err = core.ParseTime("start", rawStart); err != nil {
+	if start, err = core.ParseTimeArg("start", gqlutil.StrPtr(input, "start")); err != nil {
 		return time.Time{}, time.Time{}, 0, err
 	}
-	rawEnd, _ := input["end"].(string)
-	if end, err = core.ParseTime("end", rawEnd); err != nil {
+	if end, err = core.ParseTimeArg("end", gqlutil.StrPtr(input, "end")); err != nil {
 		return time.Time{}, time.Time{}, 0, err
 	}
 	if n, ok := input["resolution"].(int); ok {

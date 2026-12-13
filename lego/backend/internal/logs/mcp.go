@@ -60,8 +60,8 @@ type logFilters struct {
 	Build       []string `json:"build,omitempty" jsonschema:"bex extension, Render's REST build filter — filter build logs by build ID (dep- for service builds, bld- for Build Source builds)"`
 	Text        []string `json:"text,omitempty" jsonschema:"case-insensitive literal substrings, * wildcards or /regex/ (RE2); match any nonempty value"`
 	TextMode    string   `json:"textMode,omitempty" jsonschema:"bex extension — what text matches: raw (default, the stored message bytes) | display (the text a terminal shows, ANSI styling and overwritten text excluded); returned messages stay raw either way"`
-	StartTime   string   `json:"startTime,omitempty" jsonschema:"RFC3339 lower time bound (inclusive); defaults to 1 hour ago (one hour before endTime when endTime is earlier)"`
-	EndTime     string   `json:"endTime,omitempty" jsonschema:"RFC3339 upper time bound (inclusive); defaults to the current time"`
+	StartTime   *string  `json:"startTime,omitempty" jsonschema:"RFC3339 lower time bound (inclusive); defaults to 1 hour ago (one hour before endTime when endTime is earlier)"`
+	EndTime     *string  `json:"endTime,omitempty" jsonschema:"RFC3339 upper time bound (inclusive); defaults to the current time"`
 	Direction   string   `json:"direction,omitempty" jsonschema:"which end of the time range to take lines from: backward (default, most recent) | forward (oldest)"`
 }
 
@@ -115,11 +115,19 @@ func (f logFilters) query() (LogQuery, error) {
 		return LogQuery{}, err
 	}
 	q.Types = types
-	if q.Since, q.End, err = core.ParseTimeWindow(f.StartTime, f.EndTime); err != nil {
+	if q.Since, err = core.ParseTimeArgAs("startTime", f.StartTime, renderLogTimeRefusal); err != nil {
+		return LogQuery{}, err
+	}
+	if q.End, err = core.ParseTimeArgAs("endTime", f.EndTime, renderLogTimeRefusal); err != nil {
 		return LogQuery{}, err
 	}
 	return q, nil
 }
+
+// renderLogTimeRefusal is Render's list_logs and list_log_label_values answer
+// to a bound that is not RFC3339, "" included: time.Parse's own error, which
+// quotes the value (pkg/logs/tools.go at render-oss/render-mcp-server@cec23e4).
+func renderLogTimeRefusal(_ string, parseErr error) string { return parseErr.Error() }
 
 var mcpLogDirections = []string{DirectionBackward, DirectionForward}
 
@@ -153,6 +161,7 @@ func (f logFilters) scope() savedsearch.ScopeRequest {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcpLogNonNullProps := mcputil.NonNullProps(
 		"resource", "level", "type", "instance", "host", "statusCode", "method", "path", "text",
+		"startTime", "endTime",
 	)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:  "list_logs",
