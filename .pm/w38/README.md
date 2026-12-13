@@ -1,0 +1,14 @@
+# w38 — project workstream (worker38)
+
+**Worker:** worker38. This is a general-purpose bex workstream. It may take work anywhere in the project; the milestones below are scheduled work and historical records, not a permanent purpose, specialty, or ownership boundary.
+
+## Milestones
+
+- [ ] **m1051** — [Enforce billing, protected-environment, and sensitive-access gates on one-off jobs, ephemeral shells, and cron shells](m1051/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 1; verified at `dcfaac9296`)
+- [ ] **m1052** — [Emit Render's structured `details.reason` (`FailureReason`) on `job_run_ended` across operator, events, webhooks, GraphQL, MCP, and dashboard](m1052/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 2; verified at `dcfaac9296`)
+- [ ] **m1053** — [Fix cron job dashboard shell startup timeout, failure reconnect storm, and leaked sandbox/SSH copy](m1053/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 3; verified at `dcfaac9296`)
+- [ ] **m1054** — [Align the dashboard One-Off Jobs page, Billing-role nav/page gate, embedded job logs, and GraphQL job timestamps with Render's bundle](m1054/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 4; verified at `dcfaac9296`)
+
+## Inbox
+
+- [ ] **001** — [Exclude one-off job and ephemeral shell pods from service live log tail / pod-log fallback, and silence `native-init`'s `==> Running '/bex-ssh idle'` banner](001.md) (~45m) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 5; verified at `dcfaac9296`)
