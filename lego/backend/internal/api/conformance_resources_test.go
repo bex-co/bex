@@ -114,6 +114,12 @@ type conformDiskStore struct {
 	disks map[string]store.Disk
 }
 
+// SetAppSource accepts the source tuple a build source update commits (w2/124);
+// the harness reads the source back from the App, not from this store.
+func (s *conformDiskStore) SetAppSource(context.Context, string, string, string, string, *string) (bool, error) {
+	return true, nil
+}
+
 func newConformDiskStore() *conformDiskStore {
 	return &conformDiskStore{disks: map[string]store.Disk{}}
 }

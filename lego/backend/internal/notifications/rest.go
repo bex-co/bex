@@ -83,15 +83,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return nil, err
 		}
 		ownerID := r.URL.Query().Get("ownerId")
-		cur, err := s.GetSettings(r.Context(), ownerID)
-		if err != nil {
-			return nil, err
-		}
-		if req.DeployStarted == nil && req.DeploySucceeded == nil && req.DeployFailed == nil {
-			return cur, nil
-		}
-		return s.UpdateSettings(r.Context(), ownerID,
-			pick(req.DeployStarted, cur.DeployStarted), pick(req.DeploySucceeded, cur.DeploySucceeded), pick(req.DeployFailed, cur.DeployFailed))
+		return s.PatchSettings(r.Context(), ownerID, req.DeployStarted.Ptr(), req.DeploySucceeded.Ptr(), req.DeployFailed.Ptr())
 	}))
 	mux.HandleFunc("GET /v1/notification-settings/push", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.GetPushSettings(r.Context())
@@ -177,14 +169,9 @@ func inboxLimit(r *http.Request) (int, error) {
 // settingsPatch is the REST body of PATCH /v1/notification-settings; a nil
 // field was not sent and leaves the stored preference alone.
 type settingsPatch struct {
-	DeployStarted   *bool `json:"deployStarted"`
-	DeploySucceeded *bool `json:"deploySucceeded"`
-	DeployFailed    *bool `json:"deployFailed"`
-}
-
-func pick(sent *bool, current bool) bool {
-	if sent != nil {
-		return *sent
-	}
-	return current
+	// core.BoolField: an explicit null is refused, as GraphQL and MCP refuse it
+	// (w2/124), where *bool read it as an omission.
+	DeployStarted   core.BoolField `json:"deployStarted"`
+	DeploySucceeded core.BoolField `json:"deploySucceeded"`
+	DeployFailed    core.BoolField `json:"deployFailed"`
 }

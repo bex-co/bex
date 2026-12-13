@@ -37,6 +37,29 @@ type ownerPolicyStore struct {
 	notifications.NotificationsStore
 	mu   sync.Mutex
 	rows map[string]store.NotificationOwnerPolicy
+	// members are the caller's own preferences, keyed "<tenant>/<subject>" (w2/124).
+	members map[string]store.NotificationSettings
+}
+
+func (s *ownerPolicyStore) GetNotificationSettings(_ context.Context, tenantID, subject string) (store.NotificationSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.members[tenantID+"/"+subject]
+	if !ok {
+		return store.NotificationSettings{}, store.ErrNotFound
+	}
+	return row, nil
+}
+
+func (s *ownerPolicyStore) UpsertNotificationSettings(_ context.Context, tenantID, subject string, deployStarted, deploySucceeded, deployFailed bool) (store.NotificationSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.members == nil {
+		s.members = map[string]store.NotificationSettings{}
+	}
+	row := store.NotificationSettings{TenantID: tenantID, Subject: subject, DeployStarted: deployStarted, DeploySucceeded: deploySucceeded, DeployFailed: deployFailed}
+	s.members[tenantID+"/"+subject] = row
+	return row, nil
 }
 
 func (s *ownerPolicyStore) GetNotificationOwnerPolicy(_ context.Context, workspaceID string) (store.NotificationOwnerPolicy, error) {

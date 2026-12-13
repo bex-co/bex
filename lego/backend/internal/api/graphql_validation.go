@@ -91,6 +91,9 @@ func operationDefinitions(doc *ast.Document) []*ast.OperationDefinition {
 var graphqlPartialUpdateArgs = map[string][]string{
 	"updateDisk":            {"name", "mountPath", "sizeGB"},
 	"updateWebhookEndpoint": {"name", "url", "enabled"},
+	// The member's own preferences: all three optional (w2/124).
+	"updateBuildSource":          {"name"},
+	"updateNotificationSettings": {"deployStarted", "deploySucceeded", "deployFailed"},
 	// updateRegistryCredential's four fields are all optional; the dashboard
 	// leaves a blank one out (w2/123).
 	"updateRegistryCredential": {"name", "username", "authToken", "expiresAt"},

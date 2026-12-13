@@ -55,6 +55,8 @@ const (
 	kindSandboxGroup
 	kindSandboxCredential
 	kindCustomDomain
+	kindUserNotifications
+	kindBuildSource
 )
 
 // restPath is the resource's GET route.
@@ -305,6 +307,9 @@ func boolValue(v string) any {
 func allowListValue(v string) any {
 	return []any{map[string]any{"cidrBlock": v, "description": "census"}}
 }
+
+// cidrListValue encodes a CIDR as a one-entry list of bare CIDRs.
+func cidrListValue(v string) any { return []any{v} }
 
 // intValue encodes a decimal word as a JSON integer and any other word as
 // that word, a wrong-typed integer.

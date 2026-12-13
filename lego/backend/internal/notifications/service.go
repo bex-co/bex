@@ -585,6 +585,29 @@ func (s *Service) UpdateSettings(ctx context.Context, ownerID string, deployStar
 	return toView(row), nil
 }
 
+// PatchSettings is the partial update every surface shares (w2/124): a
+// preference the caller leaves out (nil) keeps its stored value, and an update
+// that names none changes nothing. Render has no member-level notification
+// settings, so this is bex's own shape; REST has always taken it (w4/478), and
+// GraphQL and MCP used to require deployFailed.
+func (s *Service) PatchSettings(ctx context.Context, ownerID string, deployStarted, deploySucceeded, deployFailed *bool) (SettingsView, error) {
+	cur, err := s.GetSettings(ctx, ownerID)
+	if err != nil {
+		return SettingsView{}, err
+	}
+	if deployStarted == nil && deploySucceeded == nil && deployFailed == nil {
+		return cur, nil
+	}
+	return s.UpdateSettings(ctx, ownerID, pick(deployStarted, cur.DeployStarted), pick(deploySucceeded, cur.DeploySucceeded), pick(deployFailed, cur.DeployFailed))
+}
+
+func pick(sent *bool, current bool) bool {
+	if sent != nil {
+		return *sent
+	}
+	return current
+}
+
 const (
 	maxPushPolicyRanges    = 32
 	maxPushPolicyOverrides = 100

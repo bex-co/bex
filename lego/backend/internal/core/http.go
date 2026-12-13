@@ -1038,3 +1038,18 @@ func (f *StringField) UnmarshalJSON(data []byte) error {
 
 // Ptr is the value, nil when the key was omitted.
 func (f StringField) Ptr() *string { return f.value }
+
+// StringListField is a JSON array of strings that, unlike []string, refuses an
+// explicit null instead of reading it as the empty list (w2/124): a PUT that
+// replaces a list says what the list becomes. An omitted key stays empty.
+type StringListField []string
+
+// UnmarshalJSON takes an array of strings and refuses null and every other type.
+func (f *StringListField) UnmarshalJSON(data []byte) error {
+	var v []string
+	if string(bytes.TrimSpace(data)) == "null" || json.Unmarshal(data, &v) != nil {
+		return errors.New("must be an array of strings")
+	}
+	*f = v
+	return nil
+}

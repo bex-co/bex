@@ -388,7 +388,7 @@ func (s *Service) handleCreateKeyValue(w http.ResponseWriter, r *http.Request) {
 // entry with an empty description.
 func (s *Service) handleSetIPAllowList(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		CIDRs []string `json:"cidrs"`
+		CIDRs core.StringListField `json:"cidrs"`
 	}
 	if err := core.DecodeJSON(r, &req); err != nil {
 		writeBadRequestBody(w, err)

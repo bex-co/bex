@@ -247,12 +247,10 @@ GQL Mutation.updateAgentSession | update with comparable fields, not yet aliased
 GQL Mutation.updateAgentSkill | update with comparable fields, not yet aliased: agent sessions, skills, automations and secrets
 GQL Mutation.updateApiKeyPermissions | update with comparable fields, not yet aliased: API key permissions (needs a KeyBinder and grant store fixture)
 GQL Mutation.updateBlueprint | update with comparable fields, not yet aliased: blueprints
-GQL Mutation.updateBuildSource | update with comparable fields, not yet aliased: build sources
 GQL Mutation.updateCronJob | update with comparable fields, not yet aliased: other settings with no fixture on contractHarness yet
 GQL Mutation.updateDatabaseHighAvailability | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet
 GQL Mutation.updateIs2FARequiredForOrg | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.updateLogStream | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
-GQL Mutation.updateNotificationSettings | update with comparable fields, not yet aliased: user notification settings
 GQL Mutation.updateOrgAllowedLoginMethods | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.updateOtelIntegration | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
 GQL Mutation.updatePushNotificationSettings | update with comparable fields, not yet aliased: user notification settings
@@ -408,9 +406,7 @@ MCP update_api_key_permissions | update with comparable fields, not yet aliased:
 MCP update_billing_email | update with comparable fields, not yet aliased: workspace and organization settings
 MCP update_billing_info | update with comparable fields, not yet aliased: workspace and organization settings
 MCP update_blueprint | update with comparable fields, not yet aliased: blueprints
-MCP update_build_source | update with comparable fields, not yet aliased: build sources
 MCP update_environment_variables | update with comparable fields, not yet aliased: other settings with no fixture on contractHarness yet
-MCP update_notification_settings | update with comparable fields, not yet aliased: user notification settings
 MCP update_static_headers | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 MCP update_static_routes | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
 MCP upload_agent_attachment | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
@@ -481,9 +477,7 @@ REST PATCH /v1/agent-sessions/{id}/queued-messages/{messageId} | update with com
 REST PATCH /v1/agent-skills/{ref} | update with comparable fields, not yet aliased: agent sessions, skills, automations and secrets
 REST PATCH /v1/api-keys/{id} | update with comparable fields, not yet aliased: API key permissions (needs a KeyBinder and grant store fixture)
 REST PATCH /v1/blueprints/{id} | update with comparable fields, not yet aliased: blueprints
-REST PATCH /v1/build-sources/{buildSourceId} | update with comparable fields, not yet aliased: build sources
 REST PATCH /v1/environments/{id}/acl | update with comparable fields, not yet aliased: other settings with no fixture on contractHarness yet
-REST PATCH /v1/notification-settings | update with comparable fields, not yet aliased: user notification settings
 REST PATCH /v1/notification-settings/push | update with comparable fields, not yet aliased: user notification settings
 REST PATCH /v1/owners/{ownerId}/members/{userId} | update with comparable fields, not yet aliased: workspace and organization settings
 REST PATCH /v1/services/{id}/routes/{routeId} | update with comparable fields, not yet aliased: service settings that PATCH /v1/services/{id} rows would also cover
@@ -609,13 +603,11 @@ REST PUT /v1/environments/{id}/database-links | update with comparable fields, n
 REST PUT /v1/environments/{id}/env-group-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 REST PUT /v1/environments/{id}/keyvalue-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 REST PUT /v1/environments/{id}/service-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
-REST PUT /v1/key-value/{id}/ip-allow-list | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet
 REST PUT /v1/logs/streams/owner/{ownerId} | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
 REST PUT /v1/logs/streams/resource/{resourceId} | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
 REST PUT /v1/metrics-stream/{ownerId} | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes
 REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public | update with comparable fields, not yet aliased: sandbox and object storage settings
 REST PUT /v1/objects/{ownerId}/{region}/{key...} | update with comparable fields, not yet aliased: sandbox and object storage settings
-REST PUT /v1/postgres/{id}/ip-allow-list | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet
 REST PUT /v1/projects/{id}/database-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 REST PUT /v1/projects/{id}/keyvalue-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources
 REST PUT /v1/projects/{id}/service-links | update with comparable fields, not yet aliased: link sets (an array of ids) of environments, projects and build sources

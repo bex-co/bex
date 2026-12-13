@@ -352,7 +352,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("PUT "+base+"/{id}/ip-allow-list", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			CIDRs []string `json:"cidrs"`
+			CIDRs core.StringListField `json:"cidrs"`
 		}
 		if !decodeOr400(w, r, &req) {
 			return

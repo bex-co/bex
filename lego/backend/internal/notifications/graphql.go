@@ -371,14 +371,18 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"deployStarted":   &graphql.ArgumentConfig{Type: graphql.Boolean, Description: "Only false is accepted: a deploy starting is not emailed, as on Render."},
 				"deploySucceeded": &graphql.ArgumentConfig{Type: graphql.Boolean, Description: "Only false is accepted: live deploys are not emailed, as on Render."},
-				"deployFailed":    gqlutil.ReqArg(graphql.Boolean),
+				"deployFailed":    &graphql.ArgumentConfig{Type: graphql.Boolean, Description: "Email me about failures. Left out, it keeps its stored value."},
 				"ownerId":         gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				deployStarted, _ := p.Args["deployStarted"].(bool)
-				deploySucceeded, _ := p.Args["deploySucceeded"].(bool)
-				return s.UpdateSettings(p.Context, gqlutil.Str(p.Args, "ownerId"),
-					deployStarted, deploySucceeded, p.Args["deployFailed"].(bool))
+				flag := func(name string) *bool {
+					if v, ok := p.Args[name].(bool); ok {
+						return &v
+					}
+					return nil
+				}
+				return s.PatchSettings(p.Context, gqlutil.Str(p.Args, "ownerId"),
+					flag("deployStarted"), flag("deploySucceeded"), flag("deployFailed"))
 			},
 		},
 		"updateOwnerNotificationSettings": &graphql.Field{

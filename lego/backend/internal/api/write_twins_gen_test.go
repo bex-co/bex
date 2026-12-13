@@ -137,6 +137,30 @@ var genResources = map[resourceKind]genResource{
 		mcpGet: func(*contractHarness) (string, map[string]any) {
 			return "get_owner_notification_settings", map[string]any{}
 		}},
+	// The caller's own deploy-notification preferences (w2/124): a bex
+	// extension, so no resource id; the workspace is the caller's default.
+	kindUserNotifications: {
+		scope: func(c *contractHarness) map[string]string {
+			c.fixtureID(kindUserNotifications)
+			return map[string]string{}
+		},
+		get: func(c *contractHarness) string {
+			c.fixtureID(kindUserNotifications)
+			return "/v1/notification-settings"
+		},
+		mcpGet: func(c *contractHarness) (string, map[string]any) {
+			c.fixtureID(kindUserNotifications)
+			return "get_notification_settings", map[string]any{}
+		}},
+	kindBuildSource: {
+		scope: func(c *contractHarness) map[string]string {
+			return map[string]string{"id": c.bdsID, "buildSourceId": c.bdsID}
+		},
+		names: []string{"id", "buildSourceId"},
+		get:   func(c *contractHarness) string { return "/v1/build-sources/" + c.bdsID },
+		mcpGet: func(c *contractHarness) (string, map[string]any) {
+			return "get_build_source", map[string]any{"buildSourceId": c.bdsID}
+		}},
 	kindSandboxGroup: {
 		scope: scopeOf(fixtureID(kindSandboxGroup), "id", "sandboxGroupId"), names: []string{"id", "sandboxGroupId"},
 		get: func(c *contractHarness) string { return "/v1/sandbox-groups/" + c.fixtureID(kindSandboxGroup) },
@@ -214,6 +238,7 @@ func parseAlias(line string) []genSurface {
 		switch surface {
 		case "REST":
 			g.op, g.field = rest[0]+" "+rest[1], rest[2]
+			g.field, g.setter = strings.CutSuffix(g.field, "!")
 		case "MCP", "GQL":
 			g.op, g.field = rest[0], rest[1]
 			if surface == "GQL" {
@@ -422,6 +447,9 @@ type genSend = func(c *contractHarness, in writeInput, valid string) (contractOu
 func restSender(res genResource, g genSurface) genSend {
 	method, pattern, _ := strings.Cut(g.op, " ")
 	return func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+		if !in.set && g.setter {
+			return contractOutcome{}, false
+		}
 		body := map[string]any{}
 		if in.set {
 			body[g.field] = pick(in, valid)
@@ -506,7 +534,11 @@ func gqlSender(ws *writeSchemas, res genResource, g genSurface) genSend {
 		if vars != nil {
 			decl = fmt.Sprintf("($v: %s)", d.varType)
 		}
-		return c.gql(fmt.Sprintf(`mutation%s { %s(%s)%s }`, decl, g.op, strings.Join(args, ", "), selection), vars), true
+		call := g.op
+		if len(args) > 0 {
+			call += "(" + strings.Join(args, ", ") + ")"
+		}
+		return c.gql(fmt.Sprintf(`mutation%s { %s%s }`, decl, call, selection), vars), true
 	}
 }
 
@@ -585,13 +617,16 @@ var writeModifierArgs = map[string]bool{"workspaceId": true, "ownerId": true, "c
 // writeFieldsNotDriven is every field a driven operation declares that no alias
 // row writes yet, keyed "<operation> <field>", with the reason.
 var writeFieldsNotDriven = map[string]string{
-	"GQL Mutation.setDatabaseIpAllowList cidrs":                                           "the alternative to entries (a list of bare CIDRs): needs a row of its own with an encode function",
-	"GQL Mutation.setKeyValueIpAllowList cidrs":                                           "the alternative to entries (a list of bare CIDRs): needs a row of its own with an encode function",
+	"GQL Mutation.updateBuildSource git":                                                  "a nested source object (the repository or the image) that needs its own encode function and a fixture the fake cluster can build: the next slice",
+	"GQL Mutation.updateBuildSource image":                                                "a nested source object (the repository or the image) that needs its own encode function and a fixture the fake cluster can build: the next slice",
+	"MCP update_build_source git":                                                         "a nested source object (the repository or the image) that needs its own encode function and a fixture the fake cluster can build: the next slice",
+	"MCP update_build_source image":                                                       "a nested source object (the repository or the image) that needs its own encode function and a fixture the fake cluster can build: the next slice",
+	"REST PATCH /v1/build-sources/{buildSourceId} git":                                    "a nested source object (the repository or the image) that needs its own encode function and a fixture the fake cluster can build: the next slice",
+	"REST PATCH /v1/build-sources/{buildSourceId} image":                                  "a nested source object (the repository or the image) that needs its own encode function and a fixture the fake cluster can build: the next slice",
 	"GQL Mutation.updateEnvironment ipAllowList":                                          "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"GQL Mutation.updateEnvironment ipAllowListEntries":                                   "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"GQL Mutation.updateEnvironment networkIsolationEnabled":                              "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"GQL Mutation.updateEnvironment protectedStatus":                                      "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
-	"GQL Mutation.updateOwnerNotificationSettings input.previewNotificationsEnabled":      "true is refused by name, so the field has one valid value and no second value; needs a one-sided row",
 	"GQL Mutation.updateSandboxGroupCredential input.injection":                           "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"GQL Mutation.updateSandboxGroupCredential input.methods":                             "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"GQL Mutation.updateSandboxGroupCredential input.paths":                               "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
@@ -599,16 +634,13 @@ var writeFieldsNotDriven = map[string]string{
 	"GQL Mutation.updateWebhookEndpoint eventTypes":                                       "REST names it eventFilter and the others eventTypes, and the value is an array: needs an encode function",
 	"MCP update_environment databaseIds":                                                  "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment envGroupIds":                                                  "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
-	"MCP update_environment ipAllowList":                                                  "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment ipAllowListCidrs":                                             "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
+	"MCP update_environment ipAllowList":                                                  "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment keyValueIds":                                                  "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment networkIsolationEnabled":                                      "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment protectedStatus":                                              "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_environment serviceIds":                                                   "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
-	"MCP update_key_value ipAllowListCidrs":                                               "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
-	"MCP update_owner_notification_settings previewNotificationsEnabled":                  "true is refused by name, so the field has one valid value and no second value; needs a one-sided row",
 	"MCP update_postgres enableHighAvailability":                                          "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
-	"MCP update_postgres ipAllowListCidrs":                                                "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_postgres parameterOverrides":                                              "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_postgres readReplicas":                                                    "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"MCP update_project databaseIds":                                                      "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
@@ -621,12 +653,11 @@ var writeFieldsNotDriven = map[string]string{
 	"REST PATCH /v1/environments/{id} ipAllowList":                                        "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"REST PATCH /v1/environments/{id} networkIsolationEnabled":                            "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"REST PATCH /v1/environments/{id} protectedStatus":                                    "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
-	"REST PATCH /v1/notification-settings/owners/{ownerId} previewNotificationsEnabled":   "true is refused by name, so the field has one valid value and no second value; needs a one-sided row",
 	"REST PATCH /v1/postgres/{id} datadogAPIKey":                                          "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"REST PATCH /v1/postgres/{id} datadogSite":                                            "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"REST PATCH /v1/postgres/{id} enableHighAvailability":                                 "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"REST PATCH /v1/postgres/{id} readReplicas":                                           "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
-	"REST PATCH /v1/registrycredentials/{id} registry":                                    "REST-only: GraphQL and MCP offer no registry argument to compare it with",
+	"REST PATCH /v1/registrycredentials/{id} registry":                                    "an echo, not a stored field: Render sends the registry with the update and bex checks it names the stored host (a credential's host never changes), so GraphQL and MCP, which Render has no counterpart for, take no such argument; held by TestRegistryCredentialPatchRegistryIsAnEchoOfTheStoredHost",
 	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId} injection": "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId} methods":   "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
 	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId} paths":     "an array- or object-valued setting that needs its own encode function or a linked-resource fixture: the next slice",
@@ -756,6 +787,39 @@ var genRows = []genRow{
 	{writeField: writeField{name: "owner notificationsToSend", kind: kindOwnerNotifications, valid: "all", other: "none", unknown: "bogus_policy",
 		read: func(d map[string]any) string { return nested(d, "notificationsToSend") }},
 		alias: "REST PATCH /v1/notification-settings/owners/{ownerId} notificationsToSend | GQL updateOwnerNotificationSettings input.notificationsToSend | MCP update_owner_notification_settings notificationsToSend"},
+	// user notification settings (w2/124): bex's own, so Render does not decide
+	// whether deployFailed is required. Every surface takes it as optional (a
+	// partial update, as REST always did) and an update naming nothing changes
+	// nothing. deployStarted and deploySucceeded take only false: the row's two
+	// values are both false, so the round trip reads false back and the refusal
+	// cases run.
+	{writeField: writeField{name: "user deployFailed", kind: kindUserNotifications, valid: "disabled", other: "enabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string { return boolRead(d, "deployFailed") }},
+		alias: "REST PATCH /v1/notification-settings deployFailed | GQL updateNotificationSettings deployFailed | MCP update_notification_settings deployFailed"},
+	{writeField: writeField{name: "user deployStarted", kind: kindUserNotifications, valid: "disabled", other: "disabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string { return boolRead(d, "deployStarted") }},
+		alias: "REST PATCH /v1/notification-settings deployStarted | GQL updateNotificationSettings deployStarted | MCP update_notification_settings deployStarted"},
+	{writeField: writeField{name: "user deploySucceeded", kind: kindUserNotifications, valid: "disabled", other: "disabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string { return boolRead(d, "deploySucceeded") }},
+		alias: "REST PATCH /v1/notification-settings deploySucceeded | GQL updateNotificationSettings deploySucceeded | MCP update_notification_settings deploySucceeded"},
+	// previewNotificationsEnabled takes only false (true is refused by name: bex has
+	// no preview environments), so both of the row's values are false.
+	{writeField: writeField{name: "owner previewNotificationsEnabled", kind: kindOwnerNotifications, valid: "disabled", other: "disabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string { return boolRead(d, "previewNotificationsEnabled") }},
+		alias: "REST PATCH /v1/notification-settings/owners/{ownerId} previewNotificationsEnabled | GQL updateOwnerNotificationSettings input.previewNotificationsEnabled | MCP update_owner_notification_settings previewNotificationsEnabled"},
+	// The bare-CIDR form of an allow list (w2/124): REST PUT, the GraphQL
+	// setter's alternative to entries, and the MCP tool's cidrs argument.
+	{writeField: writeField{name: "keyValue ipAllowList cidrs", kind: kindKeyValue, valid: "10.0.0.0/8", other: "192.168.0.0/16", unknown: "not-a-cidr",
+		read: func(d map[string]any) string { return firstCIDR(d["ipAllowList"]) }},
+		alias:  "REST PUT /v1/key-value/{id}/ip-allow-list cidrs! | GQL setKeyValueIpAllowList cidrs! | MCP update_key_value ipAllowListCidrs",
+		encode: cidrListValue},
+	{writeField: writeField{name: "postgres ipAllowList cidrs", kind: kindPostgres, valid: "10.0.0.0/8", other: "192.168.0.0/16", unknown: "not-a-cidr",
+		read: func(d map[string]any) string { return firstCIDR(d["ipAllowList"]) }},
+		alias:  "REST PUT /v1/postgres/{id}/ip-allow-list cidrs! | GQL setDatabaseIpAllowList cidrs! | MCP update_postgres ipAllowListCidrs",
+		encode: cidrListValue},
+	{writeField: writeField{name: "buildSource name", kind: kindBuildSource, valid: "mono", other: "mono-two", unknown: longName,
+		read: func(d map[string]any) string { return nested(d, "name") }},
+		alias: "REST PATCH /v1/build-sources/{buildSourceId} name | GQL updateBuildSource name | MCP update_build_source name"},
 	// sandbox groups: concurrencyLimit is required by Render's schema.
 	{writeField: writeField{name: "sandboxGroup concurrencyLimit", kind: kindSandboxGroup, valid: "5", other: "7", unknown: "0", required: true,
 		read: func(d map[string]any) string {
@@ -863,5 +927,27 @@ func TestGeneratedRowsCoverEveryDeclaredField(t *testing.T) {
 		if !seen[key] {
 			t.Errorf("writeFieldsNotDriven[%q] names a field its operation no longer declares: remove it", key)
 		}
+	}
+}
+
+// TestRegistryCredentialPatchRegistryIsAnEchoOfTheStoredHost holds the one
+// REST-only field of registry credential updates (w2/124): Render sends
+// `registry` with the update, so bex takes it, but a credential's host never
+// changes, so it must name the stored host's registry; GraphQL and MCP have no
+// such argument (Render's MCP has none either).
+func TestRegistryCredentialPatchRegistryIsAnEchoOfTheStoredHost(t *testing.T) {
+	c := newContractHarness(t)
+	path := "/v1/registrycredentials/" + c.fixtureID(kindRegistryCredential)
+	for _, tc := range []struct {
+		registry string
+		refused  bool
+	}{{"GITHUB", false}, {"DOCKER", true}, {"NOPE", true}} {
+		got := c.rest("PATCH", path, map[string]any{"registry": tc.registry, "name": "echo"})
+		if got.refused != tc.refused {
+			t.Errorf("PATCH registry %q refused = %v, want %v", tc.registry, got.refused, tc.refused)
+		}
+	}
+	if got := c.rest("PATCH", path, map[string]any{"registry": nil}); !got.refused {
+		t.Error("PATCH registry null was accepted")
 	}
 }

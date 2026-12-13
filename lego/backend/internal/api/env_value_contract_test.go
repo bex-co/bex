@@ -95,6 +95,7 @@ type contractHarness struct {
 	fixtureIDs map[resourceKind]string
 	// sandboxes is the sandbox store behind the harness's sandbox groups.
 	sandboxes *conformSandboxStore
+	base      *core.Base
 }
 
 // fixtureID is the id of the harness's fixture resource of a kind, created on
@@ -126,6 +127,12 @@ func (c *contractHarness) fixtureID(k resourceKind) string {
 			c.t.Fatalf("create sandbox group credential = %d %s", rec.Code, rec.Body)
 		}
 		c.fixtureIDs[k] = sandboxCredentialID
+	case kindUserNotifications:
+		// Personal preferences belong to a person: the harness's API key is
+		// attributed to one.
+		c.base.KeyCreators = attributedKeys{}
+		c.base.Workspace.(fakeWorkspace)["alice"] = "tea-cli"
+		c.fixtureIDs[k] = "user"
 	default:
 		c.t.Fatalf("no fixture of kind %d", k)
 	}
@@ -203,7 +210,7 @@ func newContractHarness(t *testing.T) *contractHarness {
 		}
 		validated.ServeHTTP(w, r)
 	})
-	return &contractHarness{t: t, h: h, mcp: mcpSessionAs(t, srv, "client-1"), store: st, bdsID: bdsID, fixtureIDs: fixtureIDs, sandboxes: sbs}
+	return &contractHarness{t: t, h: h, mcp: mcpSessionAs(t, srv, "client-1"), store: st, bdsID: bdsID, fixtureIDs: fixtureIDs, sandboxes: sbs, base: base}
 }
 
 func (c *contractHarness) rest(method, path string, body any) contractOutcome {
@@ -774,4 +781,11 @@ func (c *contractHarness) groupPath(name string) func() string {
 		c.t.Fatalf("no group named %s", name)
 		return ""
 	}
+}
+
+// attributedKeys says every API key was minted by one person (w2/124).
+type attributedKeys struct{}
+
+func (attributedKeys) APIKeyCreator(_ context.Context, clientID string) (string, bool, error) {
+	return "alice", clientID != "alice", nil
 }
