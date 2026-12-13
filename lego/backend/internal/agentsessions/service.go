@@ -1585,9 +1585,25 @@ const (
 // (write) order: a harvest that completes a partial item re-inserts it under a
 // fresh seq with the same (turn, partIndex), which supersedes the partial.
 func (s *Service) Transcript(ctx context.Context, sessionID string, afterSeq int64, limit int) (TranscriptPage, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	if err := s.authorizeTranscript(ctx, sessionID); err != nil {
 		return TranscriptPage{}, err
 	}
+	return s.transcriptFetched(ctx, sessionID, afterSeq, limit)
+}
+
+// authorizeTranscript is Transcript's head: it authorizes the session read.
+// Adapters run it before judging afterSeq/limit so an unauthorized caller
+// reads the authz refusal, never a 400 naming which argument was wrong. The
+// As seam keeps the agentsessions.Transcript audit verb the s.Transcript
+// call recorded instead of the closure's frame.
+func (s *Service) authorizeTranscript(ctx context.Context, sessionID string) error {
+	return s.AuthorizeOnAs(ctx, "agentsessions.Transcript", core.RelCanOperate, sessionObject(sessionID))
+}
+
+// transcriptFetched is Transcript for a session the caller already
+// authorized (authorizeTranscript): the enabled check, the page bounds, and
+// the parts, without the gate.
+func (s *Service) transcriptFetched(ctx context.Context, sessionID string, afterSeq int64, limit int) (TranscriptPage, error) {
 	if !s.enabled() {
 		return TranscriptPage{}, core.ErrAgentSessionsUnavailable
 	}
@@ -1665,9 +1681,23 @@ const maxToolCallIDLength = 512
 // were kept, or one over the session's full-output cap — answers the typed
 // AGENT_SESSION_TOOL_OUTPUT_NOT_FOUND.
 func (s *Service) ToolOutput(ctx context.Context, sessionID string, turn int, toolCallID string) (ToolOutput, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	if err := s.authorizeToolOutput(ctx, sessionID); err != nil {
 		return ToolOutput{}, err
 	}
+	return s.toolOutputFetched(ctx, sessionID, turn, toolCallID)
+}
+
+// authorizeToolOutput is ToolOutput's head: it authorizes the session read.
+// Adapters run it before judging the turn argument so an unauthorized caller
+// reads the authz refusal, never the turn's 400. The As seam keeps the
+// agentsessions.ToolOutput audit verb the s.ToolOutput call recorded.
+func (s *Service) authorizeToolOutput(ctx context.Context, sessionID string) error {
+	return s.AuthorizeOnAs(ctx, "agentsessions.ToolOutput", core.RelCanOperate, sessionObject(sessionID))
+}
+
+// toolOutputFetched is ToolOutput for a session the caller already
+// authorized (authorizeToolOutput), without the gate.
+func (s *Service) toolOutputFetched(ctx context.Context, sessionID string, turn int, toolCallID string) (ToolOutput, error) {
 	if !s.enabled() {
 		return ToolOutput{}, core.ErrAgentSessionsUnavailable
 	}

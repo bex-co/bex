@@ -179,11 +179,16 @@ func (s *Service) skillQueries() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the session list.
+				row, err := s.authorizeAgentSkillVersions(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "id"))
+				if err != nil {
+					return nil, err
+				}
 				limit, err := automationLimitArg(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				return s.AgentSkillVersions(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "id"), gqlutil.Str(p.Args, "cursor"), limit)
+				return s.agentSkillVersionsFetched(p.Context, row, gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"agentSkillVersion": &graphql.Field{

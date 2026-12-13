@@ -69,7 +69,7 @@ var byIDResolutions = map[string]byIDResolution{
 	"agent-sessions":          {"agentsessions", "sessionObject", "OpenFGA check on the session object itself", nil},
 	"agent-secrets":           {"", "", "the path segment is a secret name, not an id: authorized on the exact ownerId workspace (ADR098)", nil},
 	"agent-repo-environments": {"", "", "the path segments are a repository's owner/name, not an id: authorized on the exact ownerId workspace (ADR109)", nil},
-	"agent-skills":            {"agentsessions", "ScopeByID", "agent_skills workspace routing read for a skl- id; a name is looked up in ownerId (ADR099)", []string{"scopeSkill"}},
+	"agent-skills":            {"agentsessions", "ScopeByID", "agent_skills workspace routing read for a skl- id; a name is looked up in ownerId (ADR099); scopeSkill and scopeSkillAs both resolve through it", []string{"scopeSkillAs"}},
 	"agent-automations":       {"agentsessions", "ScopeByID", "agent_automations workspace routing read for an aut- id; a name is looked up in ownerId (ADR101)", []string{"scopeAutomation"}},
 	"agent-attachments":       {"agentsessions", "ScopeByID", "agent_session_attachments workspace routing read (ADR095)", []string{"scopeAttachment"}},
 	"git":                     {"github", "ScopeByVisibleID", "claim selection / installation routing reads (visible-only: GitHub ids are enumerable)", []string{"scopeSelection", "scopeInstallation"}},
