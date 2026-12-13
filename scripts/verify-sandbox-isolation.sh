@@ -558,7 +558,6 @@ fi
   || fail "sandbox A reads a region other than its group's ($group_region): $(head -c 300 "$fixture_dir/sandbox-a.json")"
 owner_a="$(jq -er '.owner' "$fixture_dir/sandbox-a.json")"
 owner_b="$(jq -er '.owner' "$fixture_dir/sandbox-b.json")"
-[ "$owner_a" != "$owner_b" ] || fail "the two workspace-A identities resolved to the same sandbox owner"
 for expectation in sandbox-a.json:allow-all sandbox-b.json:deny-all sandbox-c.json:deny-all sandbox-d.json:allow-list; do
   file="${expectation%%:*}" want="${expectation#*:}"
   [ "$(jq -r '.networkPolicy.type + ":" + .networkPolicy.default' "$fixture_dir/$file")" = "$want:$want" ] \
@@ -633,6 +632,15 @@ cr_b="$(find_batchsandbox "$namespace_a" "$sandbox_b_id" "$owner_b" base)"
 owner_c="$(jq -er '.owner' "$fixture_dir/sandbox-c.json")"
 cr_c="$(find_batchsandbox "$namespace_b" "$sandbox_c_id" "$owner_c" base)"
 cr_d="$(find_batchsandbox "$namespace_a" "$sandbox_d_id" "$owner_a" base)"
+# The two workspace-A identities must own their sandboxes apart, or every
+# owner-isolation probe above proves nothing. Compare the owner label bex-api
+# stamps, the subject its owner checks key on: since w9/m1015 the read's owner
+# names the person who minted the key, and these keys name none, so both
+# sandboxes read an empty owner.
+owner_label_a="$(kubectl -n "$namespace_a" get batchsandbox "$cr_a" -o jsonpath='{.metadata.labels.bex\.co/owner}')"
+owner_label_b="$(kubectl -n "$namespace_a" get batchsandbox "$cr_b" -o jsonpath='{.metadata.labels.bex\.co/owner}')"
+[ -n "$owner_label_a" ] && [ "$owner_label_a" != "$owner_label_b" ] \
+  || fail "the two workspace-A identities resolved to the same sandbox owner"
 
 # find_session_batchsandbox <namespace> <session id>: the BatchSandbox bex-api
 # created for an agent session, which carries the session's label. The
