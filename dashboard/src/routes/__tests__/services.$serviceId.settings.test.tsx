@@ -1308,7 +1308,13 @@ describe("ServiceSettingsPage", () => {
     it("shows an override, and a drop as excluded with no token", async () => {
       logStreamState.eligibility = { canDrop: true, canRedirect: true };
       logStreamState.overrides = [
-        { resourceId: "app", setting: "drop", endpoint: "", hasToken: false },
+        {
+          resourceId: "app",
+          setting: "drop",
+          endpoint: "",
+          hasToken: false,
+          resource: { id: "app", name: "app", type: "SERVER", subtype: "web" },
+        },
       ];
       serverState.service = svc({});
       renderSettings();
