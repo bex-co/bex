@@ -954,6 +954,17 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[createWebServiceArgs](append(slices.Clone(mcpComputeCreateSchemaOpts),
 			mcputil.PropEnum("type", mcpCreateWebServiceTypes...))...),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createWebServiceArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
+		// Authorize before judging any argument below: an unauthorized
+		// caller reads the authz refusal, not the argument's 400.
+		headCtx, err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx), in.Type, createKeyGrantNeeds{
+			envOrSecrets: len(in.EnvVars) > 0 || len(in.SecretFiles) > 0,
+			buildSource:  strings.TrimSpace(in.BuildSourceID) != "",
+			environment:  strings.TrimSpace(in.EnvironmentID) != "",
+		})
+		if err != nil {
+			return nil, serviceAndDeploy{}, err
+		}
+		ctx = headCtx
 		req, err := in.createRequest(ctx)
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
@@ -967,6 +978,15 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Description: "Create a cron job that runs a repo/image's command on a schedule, and get back Render's {service, deployId}. A name already used in the target workspace is rejected (name already in use) rather than redeployed — use restart_service to redeploy an existing one. Tracks Render's MCP tool.",
 		InputSchema: mcputil.InputSchema[createCronJobArgs](mcpComputeCreateSchemaOpts...),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createCronJobArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
+		headCtx, err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx), appv1alpha1.TypeCronJob, createKeyGrantNeeds{
+			envOrSecrets: len(in.EnvVars) > 0 || len(in.SecretFiles) > 0,
+			buildSource:  strings.TrimSpace(in.BuildSourceID) != "",
+			environment:  strings.TrimSpace(in.EnvironmentID) != "",
+		})
+		if err != nil {
+			return nil, serviceAndDeploy{}, err
+		}
+		ctx = headCtx
 		req, err := in.createRequest(ctx)
 		if err != nil {
 			return nil, serviceAndDeploy{}, err
@@ -984,6 +1004,14 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			mcputil.NullableEnvVarValue("envVars"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createStaticSiteArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
+		headCtx, err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx), appv1alpha1.TypeStaticSite, createKeyGrantNeeds{
+			envOrSecrets: len(in.EnvVars) > 0 || len(in.SecretFiles) > 0,
+			environment:  strings.TrimSpace(in.EnvironmentID) != "",
+		})
+		if err != nil {
+			return nil, serviceAndDeploy{}, err
+		}
+		ctx = headCtx
 		req, err := in.createRequest(ctx)
 		if err != nil {
 			return nil, serviceAndDeploy{}, err

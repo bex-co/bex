@@ -2915,6 +2915,51 @@ func (s *Service) stampWorkspaceLayer(ctx context.Context, a *appv1alpha1.App, t
 	return nil
 }
 
+// createKeyGrantNeeds names which composite-create scoped-key grants a
+// create composes, read off the wire inputs before any of them is validated:
+// the head below must judge grants from presence alone, exactly as
+// Create judges them from the resolved request.
+type createKeyGrantNeeds struct {
+	envOrSecrets bool
+	buildSource  bool
+	envGroups    bool
+	environment  bool
+}
+
+func createKeyGrantNeedsFor(req CreateRequest) createKeyGrantNeeds {
+	return createKeyGrantNeeds{
+		envOrSecrets: len(req.Env) > 0 || len(req.SecretFiles) > 0,
+		buildSource:  strings.TrimSpace(req.BuildSourceID) != "",
+		envGroups:    len(req.EnvGroupIDs) > 0,
+		// DeployPostgresAdminApp inherits the source database's environment
+		// rather than taking a caller-chosen environmentId, so it does not
+		// require projects.move (mirroring postgres.Service.Recover).
+		environment: strings.TrimSpace(req.EnvironmentID) != "" && req.adminApp == nil,
+	}
+}
+
+// authorizeCreate is Create's authorize head: the workspace is bound and
+// resolved once for the authorization, the write and the audit row — the
+// create never acts in another workspace — then the can_create check and
+// the composite scoped-key grants run under deferred allowed-write audit,
+// named with the create verb for the service type, so a denial records at
+// once and an allowed head stays silent for Create's one row. Adapters that
+// judge arguments before calling the verb (every create transport's
+// wire-to-request step) run it first, so unauthorized callers read the
+// authz refusal instead of the argument's 400.
+func (s *Service) authorizeCreate(ctx context.Context, ownerID, serviceType string, needs createKeyGrantNeeds) (context.Context, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	ctx = s.WithResolvedWorkspace(ctx)
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), createVerb(serviceType))
+	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+		return ctx, err
+	}
+	if err := s.requireCreateKeyGrants(ctx, needs); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
 // Create writes the App CR for a new service, or updates it in place when one
 // of the same name already exists — the same verb "deploy this" rides (Deploy
 // maps a repo + render.yaml onto a CreateRequest, docs/ADR006-bex-api.md). Repeating the
@@ -2937,21 +2982,16 @@ func (s *Service) stampWorkspaceLayer(ctx context.Context, a *appv1alpha1.App, t
 // App's tenant label and its store row — so a create can never be authorized
 // against one workspace and land in another.
 func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error) {
-	ctx = core.WithWorkspace(ctx, req.OwnerID)
-	// Resolved once for the authorization, the write and the audit row: the
-	// create never acts in another workspace.
-	ctx = s.WithResolvedWorkspace(ctx)
 	req.RootDir = store.NormalizeRootDir(req.RootDir) // `./`, `server/` and `/server` are one directory (w8/165)
 	// The one CreateServerEvent is written once the service exists, naming
 	// it: a dry-run (w5/m116) and a create refused after authorization (a
 	// name in use, a region, a plan) record none, while a denial is still
 	// recorded here (w4/m321 t011, t012).
-	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
+	headCtx, err := s.authorizeCreate(ctx, req.OwnerID, req.Type, createKeyGrantNeedsFor(req))
+	if err != nil {
 		return AppView{}, err
 	}
-	if err := s.requireCreateKeyGrants(ctx, req); err != nil {
-		return AppView{}, err
-	}
+	ctx = headCtx
 	if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
 		return AppView{}, err
 	}
@@ -3018,18 +3058,18 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 // placement needs projects.move. DeployPostgresAdminApp inherits the source
 // database's environment rather than taking a caller-chosen environmentId, so
 // it does not require projects.move (mirroring postgres.Service.Recover).
-func (s *Service) requireCreateKeyGrants(ctx context.Context, req CreateRequest) error {
+func (s *Service) requireCreateKeyGrants(ctx context.Context, needs createKeyGrantNeeds) error {
 	needed := []core.KeyAction{core.KeyServicesManage}
-	if len(req.Env) > 0 || len(req.SecretFiles) > 0 {
+	if needs.envOrSecrets {
 		needed = append(needed, core.KeyServicesEnvSet)
 	}
-	if strings.TrimSpace(req.BuildSourceID) != "" {
+	if needs.buildSource {
 		needed = append(needed, core.KeyBuildSourcesManage)
 	}
-	if len(req.EnvGroupIDs) > 0 {
+	if needs.envGroups {
 		needed = append(needed, core.KeyEnvGroupsManage, core.KeyEnvGroupsValues)
 	}
-	if strings.TrimSpace(req.EnvironmentID) != "" && req.adminApp == nil {
+	if needs.environment {
 		needed = append(needed, core.KeyProjectsMove)
 	}
 	return s.RequireMissingKeyGrants(ctx, needed...)

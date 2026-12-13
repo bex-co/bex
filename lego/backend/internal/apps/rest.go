@@ -1556,6 +1556,21 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	if err := core.DecodeJSON(r, &req); err != nil {
 		return CreateRequest{}, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 	}
+	// Authorize before judging any field below: an unauthorized caller
+	// reads the authz refusal, not the body's 400. The head changes no
+	// behavior for an authorized caller (Create re-runs it on the
+	// resolved request).
+	buildSourceID := ""
+	if req.ServiceDetails != nil && req.ServiceDetails.BuildSourceID != nil {
+		buildSourceID = *req.ServiceDetails.BuildSourceID
+	}
+	if _, err := s.authorizeCreate(r.Context(), req.OwnerID, req.Type, createKeyGrantNeeds{
+		envOrSecrets: len(req.EnvVars) > 0 || len(req.SecretFiles) > 0,
+		buildSource:  strings.TrimSpace(buildSourceID) != "",
+		environment:  strings.TrimSpace(req.EnvironmentID) != "",
+	}); err != nil {
+		return CreateRequest{}, err
+	}
 	if field := req.unsupportedField(); field != "" {
 		return CreateRequest{}, fmt.Errorf("%w: services %s is not supported by this platform", core.ErrBadRequest, field)
 	}

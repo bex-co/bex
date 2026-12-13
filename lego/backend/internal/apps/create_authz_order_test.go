@@ -1,0 +1,170 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License. You may obtain
+a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package apps
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
+
+// TestServiceCreatesAuthorizeBeforeJudgingArguments pins the create
+// transports' guard order: the workspace can_create check (and the scoped-key
+// grants a composite create composes) run before any MCP/REST/GraphQL
+// argument validation, so an unauthorized caller reads the authz refusal —
+// with its denied audit row — never the argument's 400. An authorized caller
+// still reads each surface's 400 byte-identical. This is the apps slice of
+// the ordering the postgres MCP create head (#466) left deferred here.
+func TestServiceCreatesAuthorizeBeforeJudgingArguments(t *testing.T) {
+	deniedAudit := func(t *testing.T, sink *captureAuditSink, label string) {
+		t.Helper()
+		for _, ev := range sink.events {
+			if ev.Outcome == core.AuditDenied {
+				return
+			}
+		}
+		t.Errorf("%s: expected a denied audit row, got %+v", label, sink.events)
+	}
+	newCreateSvc := func(authz core.Checker) (*Service, *captureAuditSink) {
+		svc, _ := newService(nil)
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		if authz != nil {
+			svc.Authz = authz
+		}
+		return svc, sink
+	}
+
+	t.Run("MCP creates: authz beats handler argument refusals", func(t *testing.T) {
+		ctx := listAuthzIdentityCtx()
+		// Each cell's bad argument reaches the handler's own validation
+		// (the SDK's schema validation runs first and is transport, not
+		// the handler's judgment).
+		cells := []struct {
+			tool string
+			args map[string]any
+			want string // the authorized call's argument refusal
+		}{
+			{"create_web_service", map[string]any{"name": "x", "image": "nginx:1", "runtime": "image", "replicas": 0}, "replicas must be 1-100"},
+			{"create_cron_job", map[string]any{"name": "x", "image": "nginx:1", "runtime": "image", "schedule": "0 * * * *", "envVars": []map[string]any{{"key": "A"}}}, "ENVIRONMENT_VALUE_INPUT_INVALID"},
+			{"create_static_site", map[string]any{"name": "x", "repo": "https://github.com/acme/x", "ipAllowList": []string{"1.2.3.4/32"}, "ipAllowListEntries": []map[string]any{{"cidrBlock": "5.6.7.8/32", "description": "d"}}}, "ipAllowList and ipAllowListEntries are set to conflicting values"},
+		}
+		denySvc, sinkDeny := newCreateSvc(denyAllAppsLists{})
+		csDeny := listAuthzMCPSession(t, ctx, denySvc)
+		for _, tc := range cells {
+			sinkDeny.events = nil
+			res, err := csDeny.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			msg := mcpAppsCallText(res, err)
+			if !strings.Contains(msg, "FORBIDDEN") || strings.Contains(msg, tc.want) {
+				t.Errorf("unauthorized %s %v => %q, want FORBIDDEN (not %q)", tc.tool, tc.args, msg, tc.want)
+			}
+			deniedAudit(t, sinkDeny, "unauthorized MCP "+tc.tool)
+		}
+
+		allowSvc, _ := newCreateSvc(nil)
+		csAllow := listAuthzMCPSession(t, ctx, allowSvc)
+		for _, tc := range cells {
+			res, err := csAllow.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if msg := mcpAppsCallText(res, err); !strings.Contains(msg, tc.want) {
+				t.Errorf("authorized %s %v => %q, want %q", tc.tool, tc.args, msg, tc.want)
+			}
+		}
+	})
+
+	t.Run("MCP create_web_service: scoped-key grant beats replicas refusal", func(t *testing.T) {
+		// A key holding services:read_write (manage) but not the env-set
+		// grant a create naming envVars composes: the grant refusal must
+		// arrive before the replicas 400, as Create's head orders them.
+		svc, _ := newCreateSvc(nil)
+		svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries([]string{"services:read_write"})}
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", ClientID: "key-create", Method: core.MethodOAuth2})
+		cs := listAuthzMCPSession(t, ctx, svc)
+		args := map[string]any{
+			"name": "x", "image": "nginx:1", "runtime": "image", "replicas": 0,
+			"envVars": []map[string]any{{"key": "A", "value": "1"}},
+		}
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_web_service", Arguments: args})
+		msg := mcpAppsCallText(res, err)
+		if !strings.Contains(msg, "not granted the permission") || strings.Contains(msg, "replicas must be") {
+			t.Errorf("under-scoped create_web_service => %q, want the key-grant refusal, not the replicas 400", msg)
+		}
+	})
+
+	t.Run("REST POST /v1/services: authz beats unsupported previews and numInstances", func(t *testing.T) {
+		ctx := listAuthzIdentityCtx()
+		bodies := []string{
+			`{"name":"x","type":"web_service","serviceDetails":{"pullRequestPreviewsEnabled":true}}`,
+			`{"name":"x","type":"web_service","serviceDetails":{"numInstances":-1}}`,
+		}
+		denySvc, sinkDeny := newCreateSvc(denyAllAppsLists{})
+		muxDeny := http.NewServeMux()
+		denySvc.RegisterREST(muxDeny)
+		for _, body := range bodies {
+			sinkDeny.events = nil
+			rec := httptest.NewRecorder()
+			muxDeny.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)).WithContext(ctx))
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("unauthorized REST create %s => %d %s, want 403", body, rec.Code, rec.Body.String())
+			}
+			deniedAudit(t, sinkDeny, "unauthorized REST create")
+		}
+
+		allowSvc, _ := newCreateSvc(nil)
+		muxAllow := http.NewServeMux()
+		allowSvc.RegisterREST(muxAllow)
+		wants := []string{"is not supported by this platform", "numInstances must be 1-"}
+		for i, body := range bodies {
+			rec := httptest.NewRecorder()
+			muxAllow.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)).WithContext(ctx))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), wants[i]) {
+				t.Errorf("authorized REST create %s => %d %s, want 400 %q", body, rec.Code, rec.Body.String(), wants[i])
+			}
+		}
+	})
+
+	t.Run("GraphQL createService: authz beats autoDeployTrigger refusal", func(t *testing.T) {
+		ctx := listAuthzIdentityCtx()
+		const mutation = `mutation { createService(name: "x", image: "nginx:1", runtime: "image", autoDeployTrigger: "bogus") { id } }`
+		denySvc, sinkDeny := newCreateSvc(denyAllAppsLists{})
+		schemaDeny := blueprintSchema(t, denySvc)
+		res := graphql.Do(graphql.Params{Schema: schemaDeny, Context: ctx, RequestString: mutation})
+		raw, _ := json.Marshal(res.Errors)
+		if len(res.Errors) == 0 || !strings.Contains(string(raw), "FORBIDDEN") {
+			t.Fatalf("unauthorized createService => %s, want FORBIDDEN", raw)
+		}
+		if strings.Contains(string(raw), "autoDeployTrigger must be") {
+			t.Fatalf("unauthorized createService read the argument refusal: %s", raw)
+		}
+		deniedAudit(t, sinkDeny, "unauthorized GraphQL createService")
+
+		allowSvc, _ := newCreateSvc(nil)
+		schemaAllow := blueprintSchema(t, allowSvc)
+		res = graphql.Do(graphql.Params{Schema: schemaAllow, Context: ctx, RequestString: mutation})
+		raw, _ = json.Marshal(res.Errors)
+		if len(res.Errors) == 0 || !strings.Contains(string(raw), "autoDeployTrigger must be") {
+			t.Fatalf("authorized createService => %s, want the autoDeployTrigger 400", raw)
+		}
+	})
+}
