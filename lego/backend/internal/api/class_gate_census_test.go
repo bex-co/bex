@@ -103,6 +103,8 @@ var classGateCensus = map[string]classGate{
 	"members.Service.ChangeRole": {gate: exportGate, ops: []string{
 		"REST PATCH /v1/workspaces/{workspaceId}/members/{userId}", "REST PATCH /v1/owners/{ownerId}/members/{userId}",
 		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
+	"members.Service.authorizeChangeRole": {gate: exportGate, ops: []string{
+		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
 	"members.Service.InviteToOrganization": {gate: mintGate, ops: []string{
 		"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member"}},
 	"members.Service.PreviewOrganizationInvite": {gate: mintGate, ops: []string{
@@ -110,6 +112,8 @@ var classGateCensus = map[string]classGate{
 	"members.Service.AcceptOrganizationInvite": {gate: mintGate, ops: []string{
 		"GQL Mutation.acceptOrganizationInvite", "MCP accept_organization_invite"}},
 	"members.Service.ChangeOrganizationRole": {gate: mintGate, ops: []string{
+		"GQL Mutation.changeOrganizationMemberRole", "MCP change_organization_member_role"}},
+	"members.Service.authorizeChangeOrganizationRole": {gate: mintGate, ops: []string{
 		"GQL Mutation.changeOrganizationMemberRole", "MCP change_organization_member_role"}},
 
 	// Workspaces and organizations.

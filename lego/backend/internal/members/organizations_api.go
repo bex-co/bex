@@ -199,6 +199,11 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				member, err := memberArg(p.Args)
 				if err != nil {
+					// Authorize before judging userId's presence, as the
+					// workspace mutations do.
+					if _, authErr := s.authorizeChangeOrganizationRole(p.Context, p.Args["organizationId"].(string), ""); authErr != nil {
+						return nil, authErr
+					}
 					return nil, err
 				}
 				return s.ChangeOrganizationRole(p.Context, p.Args["organizationId"].(string), member, p.Args["role"].(string))
@@ -213,6 +218,9 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				member, err := memberArg(p.Args)
 				if err != nil {
+					if _, authErr := s.authorizeRemoveFromOrganization(p.Context, p.Args["organizationId"].(string), ""); authErr != nil {
+						return nil, authErr
+					}
 					return nil, err
 				}
 				return ok(s.RemoveFromOrganization(p.Context, p.Args["organizationId"].(string), member))
@@ -330,6 +338,9 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgRoleArgs) (*mcp.CallToolResult, OrganizationMemberView, error) {
 		member, err := pickMember(in.UserID)
 		if err != nil {
+			if _, authErr := s.authorizeChangeOrganizationRole(ctx, in.OrganizationID, ""); authErr != nil {
+				return nil, OrganizationMemberView{}, authErr
+			}
 			return nil, OrganizationMemberView{}, err
 		}
 		m, err := s.ChangeOrganizationRole(ctx, in.OrganizationID, member, in.Role)
@@ -342,6 +353,9 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgMemberArgs) (*mcp.CallToolResult, okResult, error) {
 		member, err := pickMember(in.UserID)
 		if err != nil {
+			if _, authErr := s.authorizeRemoveFromOrganization(ctx, in.OrganizationID, ""); authErr != nil {
+				return nil, okResult{}, authErr
+			}
 			return nil, okResult{}, err
 		}
 		err = s.RemoveFromOrganization(ctx, in.OrganizationID, member)
