@@ -20,7 +20,7 @@ Sandboxes already ship groups (`w22/m311`, `w2/m359`), images (`w2/m358`), snaps
 
 ## Decision
 
-> **Note on attribution:** Decisions D2, D5, and D6 below carry architectural recommendations from the 2026-11-18 `/pm-brainstorm` resting on [ADR008 § Render parity first](ADR008-vision.md#render-parity-first) and existing bex platform architecture (ADR013, ADR062, ADR098, ADR112). They are **not** explicit user sign-offs; open divergences awaiting user sign-off are explicitly flagged in [§ Open divergences awaiting user sign-off](#open-divergences-awaiting-user-sign-off).
+> **Note on attribution:** Decisions D2 and D6 below carry architectural recommendations from the 2026-11-18 `/pm-brainstorm` resting on [ADR008 § Render parity first](ADR008-vision.md#render-parity-first) and existing bex platform architecture (ADR013, ADR062, ADR098, ADR112). They are **not** explicit user sign-offs; open divergences awaiting user sign-off are explicitly flagged in [§ Open divergences awaiting user sign-off](#open-divergences-awaiting-user-sign-off).
 
 ### D1 — Control-plane data model and pinned Render limits
 
@@ -40,7 +40,7 @@ All seven operations match the pinned Render OpenAPI contract (`lego/backend/int
 | Versioning & retention | Each credential has a monotonic `int64` version ID starting at `1` (`version.id >= 1`), incremented on every create, update, or restore. `restoredFromVersionId` is set only on versions created by `restore` and omitted on create/update versions. Each credential retains its **current configuration** plus the **3 most recently active distinct prior configurations** (identified by fingerprint). When a 4th distinct prior configuration is evicted, **all** version rows referencing that evicted configuration are deleted, and its OpenBao secret entry is purged. |
 | List & status codes | `GET .../credentials` returns a bare JSON array sorted lexicographically by `id` (`[]` when empty). `GET .../versions` returns a bare JSON array sorted newest version ID first. `POST .../credentials` answers `201 Created`; `GET`/`PATCH`/`POST .../restore` answer `200 OK`; `DELETE` answers **`202 Accepted`** with an empty body and is idempotent (repeated deletes or absent credentials in an existing group answer `202`). Temporary write contention on the group lock answers `429` with `Retry-After` and `RateLimit-*` headers (`429SandboxCredentialRateLimitOrConflict`). |
 
-**Render's own pages, read 2026-12-10 (`w22/m958`).** Render made brokering generally available on 2026-12-10, with render.com/docs/sandboxes-brokered-credentials and three limits on render.com/docs/sandboxes-limits. Its "25" credentials a group and "4" retained configurations are D1's. Its "5 KB" a secret value is the "5 KiB (5120 UTF-8 bytes)" of the OpenAPI's `value`, which D1 enforces. Its matching rules, injection methods, versions, admin-only writes and per-method API key permissions ("Manage sandbox credentials: Write" for writes, "Sandbox lifecycle and snapshots: Read" for reads, on both SDK reference pages) are D1's and D4's. Render asks a sandbox that predates its group's first credential to suspend and resume before it is injected. bex's sandboxes always carry the proxy, so a new credential applies to them at once (D6, `w2/m535`). The one difference is the overlap order (D5).
+**Render's own pages, read 2026-12-10 (`w22/m958`).** Render made brokering generally available on 2026-12-10, with render.com/docs/sandboxes-brokered-credentials and three limits on render.com/docs/sandboxes-limits. Its "25" credentials a group and "4" retained configurations are D1's. Its "5 KB" a secret value is the "5 KiB (5120 UTF-8 bytes)" of the OpenAPI's `value`, which D1 enforces. Its matching rules, injection methods, versions, admin-only writes and per-method API key permissions ("Manage sandbox credentials: Write" for writes, "Sandbox lifecycle and snapshots: Read" for reads, on both SDK reference pages) are D1's and D4's. Render asks a sandbox that predates its group's first credential to suspend and resume before it is injected. bex's sandboxes always carry the proxy, so a new credential applies to them at once (D6, `w2/m535`). Which of several overlapping credentials applies is Render's order too, the earliest-created (D5, w22/065).
 
 **Query injection and path matching on the wire (`w8-routine/m970`, 2026-12-11).** A `query` credential sets only its own pair, as Render's page says it "sets the value of a named URL query parameter" (render.com/docs/sandboxes-brokered-credentials, read 2026-12-11). The pair takes the place of the first pair whose percent-decoded name is the credential's `name`, later ones are dropped, and with none it is appended. Every other pair reaches the destination byte for byte as the sandbox sent it: order, `%20`, a bare `flag`, `,` and `;` included, and a pair that does not decode (`a=%zz`) never fails the request. A request path the broker cannot match safely, one with a `.` or `..` segment (literal or percent-encoded), a backslash or `%5C`, or an empty segment (`//`, as in `/https://example.com/`), is forwarded unchanged. A credential with `paths` never matches such a path, so no normalization can carry its secret onto a path its pattern did not mean (ADR123 F3), and a credential without `paths`, which matches "_all_ paths on the hostname", is injected into it. Until then the broker re-encoded and sorted the whole query (`502` on `;` or a bad escape) and answered every such path with its own `400`, whether or not a credential covered it.
 
@@ -100,15 +100,19 @@ Additional security boundaries:
 - **Audit trail:** every write verb (`CreateGroupCredential`, `UpdateGroupCredential`, `DeleteGroupCredential`, `RestoreGroupCredential`) records a workspace audit event via `core.Base.Authorize` (and every denial records an audit denial). Secret values never enter audit events.
 - **Account deletion (`updated_by`):** `sandbox_group_credential_versions.updated_by` stores the raw caller subject so `CleanupAccountSubject` anonymizes deleted accounts; API responses project `updated_by` through `core.PublicUserIDs` (`usr-…` for humans).
 
-### D5 — Deterministic overlap tie-breaking
+### D5 — Overlapping credentials: the earliest-created match
 
-_Recommendation resting on Render's OpenAPI documentation (not a user decision)._
+_Render's documented behavior (not a user decision)._
 
-Render's OpenAPI specification states: _"Avoid overlapping credential configurations for the same hostname. Multiple matching credentials are not combined."_ It does not publish a tie-breaking order when multiple enabled credentials match the same request.
+Render's OpenAPI specification states: _"Avoid overlapping credential configurations for the same hostname. Multiple matching credentials are not combined."_ Since 2026-12-10, render.com/docs/sandboxes-brokered-credentials § Credential matching (read 2026-12-10, `w22/m958`) also names the order: "If multiple enabled credentials match a request, Render _currently_ applies whichever matching credential was created earliest. _Render does not guarantee this behavior and might change it without notice._"
 
-bex resolves overlapping matches deterministically by **lexicographical ascending `credentialId`** (the same order `GET .../credentials` returns). The first enabled credential matching `(domain, method, path)` is injected; no second credential is applied to the same request.
+bex does the same since [w22/065](../.pm/w22/065.md). Of the enabled credentials matching `(domain, method, path)`, the broker injects the earliest-created one, and no second credential is applied to the same request.
 
-**Render documents an order since 2026-12-10.** render.com/docs/sandboxes-brokered-credentials § Credential matching (read 2026-12-10, `w22/m958`): "If multiple enabled credentials match a request, Render _currently_ applies whichever matching credential was created earliest. _Render does not guarantee this behavior and might change it without notice._" Aligning bex's broker with it is [w22/065](../.pm/w22/blocked/065.md).
+- A credential's creation time is `sandbox_group_credentials.created_at`. Update and restore keep it.
+- A delete followed by a create of the same id makes a new credential, created then.
+- Equal creation times fall back to the smaller `credentialId` (`sandbox.CompareBrokerCredentials`).
+
+Until w22/065, bex applied the smallest matching `credentialId`, when Render documented no order. `GET .../credentials` still lists by id.
 
 ### D6 — Pod-bound outbound HTTPS broker data plane (`w2/m534`–`m535`)
 
@@ -129,7 +133,7 @@ Runtime credential injection (implemented in `w2/m534` and wired to sandbox Pods
 ## Open divergences awaiting user sign-off
 
 1. **Proxy-based interception (`HTTPS_PROXY` + Sandbox Broker CA) vs Render's Firecracker transparent TCP-443 interception (`w2/m534`–`m535`):** clients inside a bex sandbox that ignore standard `HTTPS_PROXY`/`HTTP_PROXY` environment variables or pin specific upstream TLS root certificates will not receive injected credentials. Recorded in [ADR018](ADR018-render-parity.md) as a divergence awaiting user sign-off; closing it without proxy env vars would require transparent TPROXY/eBPF interception on the gVisor node pool.
-2. **Overlap tie-breaking order (D5):** Render's OpenAPI says only that multiple matching credentials are not combined. bex selects the lexicographically smallest matching `credentialId`. Since 2026-12-10 Render's docs say it currently applies the earliest-created match, so bex aligns to it in [w22/065](../.pm/w22/blocked/065.md).
+2. **Overlap order (D5), closed by [w22/065](../.pm/w22/065.md):** bex selected the lexicographically smallest matching `credentialId` while Render's OpenAPI said only that matching credentials are not combined. Since 2026-12-10 Render's docs say it currently applies the earliest-created match, and bex applies that one too.
 3. **Write-only OpenBao secret storage (D3):** secret values live in OpenBao under `tenants/<ws>/sandbox-groups/<sbg>/credentials/<sha256(id)>/<fingerprint>` rather than Postgres; this is an internal custody choice with no customer-visible API divergence, recorded here for transparency.
 
 ## Consequences

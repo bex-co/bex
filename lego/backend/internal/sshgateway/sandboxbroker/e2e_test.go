@@ -311,6 +311,8 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 				Injection: store.SandboxCredentialInjection{Type: "query", Name: "api_key"},
 			},
 		},
+		// The overlap pair: c-ovl-z was created first, c-ovl-a (the smaller id) a
+		// minute later, and Render applies the earliest-created match.
 		{
 			// An empty secret value is allowed, as on Render (w6/253).
 			ID: "c-empty", CurrentSecretRef: "ref-e", CurrentVersion: store.SandboxCredentialVersion{ID: 1, Fingerprint: "fp-e"},
@@ -321,6 +323,7 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 		},
 		{
 			ID: "c-ovl-z", CurrentSecretRef: "ref-oz", CurrentVersion: store.SandboxCredentialVersion{ID: 1, Fingerprint: "fp-oz"},
+			CreatedAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
 			Config: store.SandboxCredentialConfig{
 				Domain: "overlap.example.com", Enabled: true,
 				Injection: store.SandboxCredentialInjection{Type: "header", Name: "X-Overlap-Z"},
@@ -328,6 +331,7 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 		},
 		{
 			ID: "c-ovl-a", CurrentSecretRef: "ref-oa", CurrentVersion: store.SandboxCredentialVersion{ID: 1, Fingerprint: "fp-oa"},
+			CreatedAt: time.Date(2026, 12, 10, 9, 1, 0, 0, time.UTC),
 			Config: store.SandboxCredentialConfig{
 				Domain: "overlap.example.com", Enabled: true,
 				Injection: store.SandboxCredentialInjection{Type: "header", Name: "X-Overlap-A"},
@@ -557,14 +561,14 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 		t.Fatalf("non-matching path injected Authorization=%q", got.Header["Authorization"])
 	}
 
-	// --- 6. Overlapping credentials: deterministic single-match (c-ovl-a wins, c-ovl-z NOT injected) ---
+	// --- 6. Overlapping credentials: one match only, the earliest-created (c-ovl-z wins over the smaller id c-ovl-a) ---
 	resp, err = client.Get("https://overlap.example.com/anything")
 	if err != nil {
 		t.Fatalf("overlap request: %v", err)
 	}
 	got = decodeEcho(t, resp)
-	if got.Header["X-Overlap-A"] != secretOverlapA || got.Header["X-Overlap-Z"] != "" {
-		t.Fatalf("overlap headers = (A=%q, Z=%q), want only A", got.Header["X-Overlap-A"], got.Header["X-Overlap-Z"])
+	if got.Header["X-Overlap-Z"] != secretOverlapZ || got.Header["X-Overlap-A"] != "" {
+		t.Fatalf("overlap headers = (A=%q, Z=%q), want only Z", got.Header["X-Overlap-A"], got.Header["X-Overlap-Z"])
 	}
 
 	// --- 7. Uncredentialed host completes raw TLS pass-through with upstream's real leaf cert ---

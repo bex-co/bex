@@ -17,7 +17,6 @@ limitations under the License.
 package sandboxbroker
 
 import (
-	"cmp"
 	"path"
 	"slices"
 	"strings"
@@ -47,9 +46,9 @@ func HasCredentialForHost(creds []sandbox.BrokerCredential, host string) bool {
 
 // MatchCredential selects the single winning credential for an outbound HTTPS
 // (port 443) request using Render's matching semantics (domain, methods, paths)
-// and ADR122 D5's deterministic single-match non-combination rule
-// (lexicographically smallest ID wins). overlap is true when at least two
-// credentials matched the request.
+// and ADR122 D5's single-match non-combination rule: the earliest-created
+// match wins, the id breaking ties (sandbox.CompareBrokerCredentials). overlap
+// is true when at least two credentials matched the request.
 func MatchCredential(creds []sandbox.BrokerCredential, host, method, reqPath string) (*sandbox.BrokerCredential, bool) {
 	return matchCredentialPaths(creds, host, method, reqPath, "")
 }
@@ -72,13 +71,9 @@ func matchCredentialPaths(creds []sandbox.BrokerCredential, host, method, reqPat
 	}
 
 	ordered := creds
-	if !slices.IsSortedFunc(creds, func(a, b sandbox.BrokerCredential) int {
-		return cmp.Compare(a.ID, b.ID)
-	}) {
+	if !slices.IsSortedFunc(creds, sandbox.CompareBrokerCredentials) {
 		ordered = slices.Clone(creds)
-		slices.SortFunc(ordered, func(a, b sandbox.BrokerCredential) int {
-			return cmp.Compare(a.ID, b.ID)
-		})
+		slices.SortFunc(ordered, sandbox.CompareBrokerCredentials)
 	}
 
 	var winner *sandbox.BrokerCredential

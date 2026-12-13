@@ -96,6 +96,16 @@ type BrokerCredential struct {
 	Injection GroupCredentialInjection `json:"injection"`
 	Value     string                   `json:"value"`
 	VersionID int64                    `json:"versionId"`
+	// CreatedAt is when the credential was created. Update and restore keep
+	// it; a delete and a create of the same id make a new credential.
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// CompareBrokerCredentials orders credentials earliest-created first, the id
+// breaking ties: of several enabled credentials matching one request, the
+// broker applies the first, as Render does (ADR122 D5).
+func CompareBrokerCredentials(a, b BrokerCredential) int {
+	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 }
 
 // String redacts Value so fmt/log formatting can never leak secret material.
@@ -107,7 +117,8 @@ func (c BrokerCredential) String() string {
 func (c BrokerCredential) GoString() string { return c.String() }
 
 // BrokerLookupResponse is the control-plane answer for one verified sandbox Pod:
-// its authoritative networkPolicy and enabled group credentials (sorted by ID).
+// its authoritative networkPolicy and enabled group credentials, in
+// CompareBrokerCredentials order.
 type BrokerLookupResponse struct {
 	WorkspaceID    string             `json:"workspaceId"`
 	SandboxID      string             `json:"sandboxId"`
@@ -217,11 +228,6 @@ func (r *BrokerLookupResolver) Lookup(ctx context.Context, req BrokerLookupReque
 	if err != nil {
 		return BrokerLookupResponse{}, ErrBrokerUnavailable
 	}
-	// Deterministic lexicographical ascending ID order (ADR122 D5).
-	slices.SortFunc(rows, func(a, b store.SandboxCredential) int {
-		return cmp.Compare(a.ID, b.ID)
-	})
-
 	enabledRows := make([]store.SandboxCredential, 0, len(rows))
 	for _, row := range rows {
 		if row.Config.Enabled {
@@ -259,9 +265,11 @@ func (r *BrokerLookupResolver) Lookup(ctx context.Context, req BrokerLookupReque
 				},
 				Value:     secretVal,
 				VersionID: row.CurrentVersion.ID,
+				CreatedAt: row.CreatedAt,
 			})
 		}
 	}
+	slices.SortFunc(creds, CompareBrokerCredentials)
 
 	return BrokerLookupResponse{
 		WorkspaceID:    req.WorkspaceID,

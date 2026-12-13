@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -599,5 +600,51 @@ func TestBrokerLookupPolicyFallbackAndClientCacheBounds(t *testing.T) {
 	client.mu.Unlock()
 	if cacheLen > 3 {
 		t.Fatalf("client cache grew past MaxCacheEntries=3: got %d", cacheLen)
+	}
+}
+
+// The gateway gets each credential's creation time and the credentials
+// earliest-created first, so an overlap applies the earliest-created match
+// (ADR122 D5).
+func TestBrokerLookupOrdersEarliestCreatedFirst(t *testing.T) {
+	st, _, vault := seedBrokerFixture(t, &NetworkPolicy{Default: NetworkPolicyAllowAll})
+	created := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	st.mu.Lock()
+	// The store lists by id, cred-a first, as Postgres does.
+	slices.Reverse(st.creds["tea-1|sbg-12345"])
+	for i := range st.creds["tea-1|sbg-12345"] {
+		c := &st.creds["tea-1|sbg-12345"][i]
+		switch c.ID {
+		case "cred-a": // the smaller id, created a minute after cred-b
+			c.CreatedAt = created.Add(time.Minute)
+		case "cred-b":
+			c.CreatedAt = created
+		}
+	}
+	st.mu.Unlock()
+
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	srv := httptest.NewServer(&BrokerLookupHandler{
+		Secret:   secret,
+		Resolver: &BrokerLookupResolver{Store: st, Vault: vault},
+		Nonce:    &fakeBrokerNonce{},
+	})
+	defer srv.Close()
+	client := &BrokerLookupClient{URL: srv.URL, Secret: secret}
+	resp, err := client.Lookup(context.Background(), BrokerLookupRequest{
+		WorkspaceID: "tea-1", SandboxID: "sbx-12345", SandboxGroupID: "sbg-12345", PodName: "p", PodUID: "u",
+	})
+	if err != nil {
+		t.Fatalf("Lookup: %v", err)
+	}
+	if len(resp.Credentials) != 2 {
+		t.Fatalf("got %d creds, want 2", len(resp.Credentials))
+	}
+	first, second := resp.Credentials[0], resp.Credentials[1]
+	if first.ID != "cred-b" || !first.CreatedAt.Equal(created) {
+		t.Fatalf("first = %s created %s, want cred-b created %s", first.ID, first.CreatedAt, created)
+	}
+	if second.ID != "cred-a" || !second.CreatedAt.Equal(created.Add(time.Minute)) {
+		t.Fatalf("second = %s created %s, want cred-a created %s", second.ID, second.CreatedAt, created.Add(time.Minute))
 	}
 }

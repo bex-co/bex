@@ -149,6 +149,12 @@ func TestSandboxGroupCredentialsLifecyclePG(t *testing.T) {
 	if len(list) != 2 || list[0].ID != "ApiKey" || list[1].ID != "apikey" {
 		t.Fatalf("list order = %+v, want [ApiKey, apikey]", list)
 	}
+	// The broker applies the earliest-created of overlapping credentials
+	// (ADR122 D5): update and restore keep created_at, below.
+	createdAt := list[0].CreatedAt
+	if createdAt.IsZero() {
+		t.Fatal("list returned no created_at")
+	}
 
 	// Verify raw secret never appears in any Postgres column of either table.
 	var leaked int
@@ -301,6 +307,9 @@ func TestSandboxGroupCredentialsLifecyclePG(t *testing.T) {
 	if gotCred.CurrentVersion.UpdatedBy != "deleted-usr-b" {
 		t.Fatalf("updated_by after CleanupAccountSubject = %q, want %q", gotCred.CurrentVersion.UpdatedBy, "deleted-usr-b")
 	}
+	if !gotCred.CreatedAt.Equal(createdAt) {
+		t.Fatalf("created_at after 13 updates and a restore = %s, want %s", gotCred.CreatedAt, createdAt)
+	}
 
 	// Idempotent delete returns all secret refs on first call and none on repeat.
 	refs, deleted, err := st.DeleteSandboxGroupCredential(ctx, ws, g.ID, "ApiKey", nil)
@@ -310,6 +319,18 @@ func TestSandboxGroupCredentialsLifecyclePG(t *testing.T) {
 	refs2, deleted2, err := st.DeleteSandboxGroupCredential(ctx, ws, g.ID, "ApiKey", nil)
 	if err != nil || deleted2 || len(refs2) != 0 {
 		t.Fatalf("repeat delete = (%v, %v, %v), want idempotent no-op", refs2, deleted2, err)
+	}
+
+	// A create after the delete makes a new credential: it is created now.
+	if _, _, err := st.CreateSandboxGroupCredential(ctx, ws, g.ID, "ApiKey", makeCredPrepare(baseCfg, "sec-1", "usr-a")); err != nil {
+		t.Fatalf("re-create ApiKey: %v", err)
+	}
+	recreated, err := st.GetSandboxGroupCredential(ctx, ws, g.ID, "ApiKey")
+	if err != nil {
+		t.Fatalf("get re-created ApiKey: %v", err)
+	}
+	if !recreated.CreatedAt.After(createdAt) {
+		t.Fatalf("re-created ApiKey created_at = %s, want after the first create's %s", recreated.CreatedAt, createdAt)
 	}
 }
 

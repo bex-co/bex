@@ -179,7 +179,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{"outcome"}),
 		sandboxBrokerOverlaps: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "sandbox_broker_overlaps_total",
-			Help: "Sandbox credential broker requests where multiple enabled credentials matched and the deterministic lexicographical-ID winner was injected.",
+			Help: "Sandbox credential broker requests where multiple enabled credentials matched and the earliest-created one was injected.",
 		}),
 		sandboxBrokerLookupSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "sandbox_broker_lookup_duration_seconds",

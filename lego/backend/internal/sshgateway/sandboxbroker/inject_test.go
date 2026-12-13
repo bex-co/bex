@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
@@ -131,6 +132,33 @@ func TestMatchCredentialAndNonCombination(t *testing.T) {
 	winner, overlap = MatchCredential(creds, "other.example.com", "PATCH", "/anything/at/all")
 	if winner == nil || winner.ID != "cred-any" || overlap {
 		t.Fatalf("wildcard method/path = (%v, %v), want (cred-any, false)", winner, overlap)
+	}
+}
+
+// Render: "If multiple enabled credentials match a request, Render currently
+// applies whichever matching credential was created earliest"
+// (render.com/docs/sandboxes-brokered-credentials, read 2026-12-10).
+func TestMatchCredentialEarliestCreatedWins(t *testing.T) {
+	first := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	creds := []sandbox.BrokerCredential{
+		// Created a minute after cred-z, with the smaller id.
+		{ID: "cred-a", Domain: "httpbin.org", Value: "later", CreatedAt: first.Add(time.Minute)},
+		{ID: "cred-z", Domain: "httpbin.org", Value: "earlier", CreatedAt: first},
+		// Created at the same instant as cred-z: the id breaks the tie.
+		{ID: "cred-y", Domain: "httpbin.org", Methods: []string{"POST"}, Value: "tie", CreatedAt: first},
+	}
+
+	winner, overlap := MatchCredential(creds, "httpbin.org", "GET", "/headers")
+	if winner == nil || winner.ID != "cred-z" || !overlap {
+		t.Fatalf("GET = (%v, %v), want (cred-z, true): the earliest-created match", winner, overlap)
+	}
+	winner, overlap = MatchCredential(creds, "httpbin.org", "POST", "/post")
+	if winner == nil || winner.ID != "cred-y" || !overlap {
+		t.Fatalf("POST = (%v, %v), want (cred-y, true): equal creation times fall back to the id", winner, overlap)
+	}
+	// The caller's slice keeps its order.
+	if creds[0].ID != "cred-a" || creds[1].ID != "cred-z" || creds[2].ID != "cred-y" {
+		t.Fatalf("MatchCredential reordered its input: %v", creds)
 	}
 }
 
