@@ -166,6 +166,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			}
 			return nil, fmt.Errorf("%w: invalid request body", core.ErrBadRequest)
 		}
+		// Authorize before judging name/ownerId presence: an unauthorized
+		// caller reads the authz refusal, never the fields' 400.
+		if err := s.authorizeCreateWithEnvironments(r.Context(), req.OwnerID, req.Environments); err != nil {
+			return nil, err
+		}
 		if strings.TrimSpace(req.Name) == "" || req.OwnerID == "" {
 			return nil, fmt.Errorf("%w: name and ownerId are required", core.ErrBadRequest)
 		}
@@ -189,6 +194,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Name string `json:"name"`
 		}](r)
 		if err != nil {
+			return nil, err
+		}
+		// Authorize before judging the name: an unauthorized caller reads
+		// the authz refusal, never the blank-name 400.
+		if err := s.authorizeRenameProject(r.Context(), r.PathValue("id")); err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(req.Name) == "" {

@@ -453,6 +453,12 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				"content": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the content's presence: an
+				// unauthorized caller reads the authz refusal, never the
+				// content's 400.
+				if err := s.authorizeSetEnvGroupFile(p.Context, p.Args["id"].(string)); err != nil {
+					return false, err
+				}
 				content, err := core.SecretFileContent(p.Args["name"].(string), gqlutil.StrPtr(p.Args, "content"))
 				if err != nil {
 					return false, err

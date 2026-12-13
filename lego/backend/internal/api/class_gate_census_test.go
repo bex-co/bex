@@ -147,7 +147,9 @@ var classGateCensus = map[string]classGate{
 	// Gates on one branch of a write.
 	"webhooks.Service.Update":                 {gate: exportGate, branch: "a new destination URL (w9/m481)"},
 	"projects.Service.createWithEnvironments": {gate: exportGate, branch: "environments created with access-control settings (w31/276)"},
-	"environments.Service.createWithACL":      {gate: exportGate, branch: "an environment created with access-control settings (w31/276)"},
+	"projects.Service.authorizeCreateWithEnvironments": {gate: exportGate,
+		branch: "environments created with access-control settings, judged by the REST create before its name/ownerId check"},
+	"environments.Service.createWithACL": {gate: exportGate, branch: "an environment created with access-control settings (w31/276)"},
 	"environments.Service.authorizeWorkspaceACLPolicy": {gate: exportGate,
 		branch: "a change to an environment's access-control settings, or a move into one that has them (w31/276)"},
 	"environments.Service.authorizeACLBearingMutationAs": {gate: exportGate,
