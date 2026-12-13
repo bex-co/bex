@@ -178,13 +178,13 @@ func TestGraphQLBatchControls(t *testing.T) {
 		cancel()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader("["+stepOp("a", 1)+"]")).WithContext(ctx)
-		_, _, outcome := srv.serveGraphQL(rec, req)
+		observations := srv.serveGraphQL(rec, req)
 		var results []wireResult
 		if err := json.Unmarshal(rec.Body.Bytes(), &results); err != nil || len(results) != 1 {
 			t.Fatalf("results = %s (%v)", rec.Body, err)
 		}
-		if errCode(results[0]) != core.CodeOperationNotStarted || outcome != gqlOutcomeUnavailable {
-			t.Errorf("result = %+v outcome %q, want %s / %s", results[0], outcome, core.CodeOperationNotStarted, gqlOutcomeUnavailable)
+		if errCode(results[0]) != core.CodeOperationNotStarted || len(observations) != 1 || observations[0].outcome != gqlOutcomeUnavailable {
+			t.Errorf("result = %+v observations %+v, want %s / %s", results[0], observations, core.CodeOperationNotStarted, gqlOutcomeUnavailable)
 		}
 		if got := probe.names(); len(got) != 0 {
 			t.Errorf("started = %v, want none", got)

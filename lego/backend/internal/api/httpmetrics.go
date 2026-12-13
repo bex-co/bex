@@ -56,7 +56,9 @@ import (
 //     scope-matrix table (classifiedOps — CI-generated from the schema) knows it;
 //     everything else, including an anonymous or unparseable document, is
 //     "other". type is query/mutation/subscription, outcome the closed
-//     classification below.
+//     classification below. Each member of a batch is one observation of its
+//     own time (w22/m1090); a request refused before any document ran is one
+//     "other" observation.
 //   - MCP tool: the REGISTERED tool name only — an unknown tool creates no
 //     series at all.
 //
@@ -169,7 +171,7 @@ func NewOriginMetrics(reg prometheus.Registerer) *OriginMetrics {
 		}, []string{"surface"}),
 		graphql: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "bex", Subsystem: "api", Name: "graphql_operation_duration_seconds",
-			Help:    "GraphQL document handling duration by schema operation, operation type, and outcome class.",
+			Help:    "GraphQL document handling duration by schema operation, operation type, and outcome class. Each member of a batched request is observed on its own, under its own operation.",
 			Buckets: core.RequestDurationBuckets,
 		}, []string{"operation", "type", "outcome"}),
 		mcpTools: prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -327,8 +329,9 @@ func (m *OriginMetrics) middleware(surfaceOf func(*http.Request) string, next ht
 	})
 }
 
-// observeGraphQL records one document's handling. A nil receiver (metrics not
-// wired — tests, stdio mode) is a no-op.
+// observeGraphQL records one document's handling: a whole single-operation
+// request, or one member of a batch. A nil receiver (metrics not wired —
+// tests, stdio mode) is a no-op.
 func (m *OriginMetrics) observeGraphQL(operation, opType, outcome string, d time.Duration) {
 	if m == nil {
 		return

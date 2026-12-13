@@ -1,17 +1,17 @@
 # w22 · m1090 — Stripe never holds a dashboard page's GraphQL batch, and every batch member is timed under its own name
 
-**Worker:** worker22 **Goal:** a dashboard page's reads answer without waiting for Stripe. Billing readiness makes half the Stripe calls and goes out on its own request. bex-api's GraphQL metrics give each batched operation its own time, so slow operations are ranked by what they cost instead of what they were batched with. **Status:** todo
+**Worker:** worker22 **Goal:** a dashboard page's reads answer without waiting for Stripe. Billing readiness makes half the Stripe calls and goes out on its own request. bex-api's GraphQL metrics give each batched operation its own time, so slow operations are ranked by what they cost instead of what they were batched with. **Status:** todo (t001, t002, t003, t005, t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Each member of a GraphQL batch is timed under its own operation, not the first member's | 45m | — |
-| [t002](t002.md) | Billing readiness reads Stripe's account-wide tax registrations once and caches them, and fetches the customer and its subscription together | 1h15m | — |
-| [t003](t003.md) | The dashboard sends billing readiness on its own request, so a page's other reads do not wait for Stripe | 30m | — |
+| [t001](done/t001.md) | Each member of a GraphQL batch is timed under its own operation, not the first member's — **DONE** | 45m | — |
+| [t002](done/t002.md) | Billing readiness reads Stripe's account-wide tax registrations once and caches them, and fetches the customer and its subscription together — **DONE** | 1h15m | — |
+| [t003](done/t003.md) | The dashboard sends billing readiness on its own request, so a page's other reads do not wait for Stripe — **DONE** | 30m | — |
 | [t004](t004.md) | Production: honest per-operation ranking, billing readiness before and after, and the next slow operation filed | 45m | t001, t002, t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, ~4h25m**.

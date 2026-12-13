@@ -115,10 +115,7 @@ func TestGraphQLEmptyQueriesHaveInvalidTelemetry(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(body))
 			req = req.WithContext(core.WithIdentity(req.Context(), core.Identity{Subject: "client-1", Method: "session"}))
 			rec := httptest.NewRecorder()
-			operation, opType, outcome := srv.serveGraphQL(rec, req)
-			if outcome != gqlOutcomeInvalid {
-				t.Errorf("outcome=%q, want%q", outcome, gqlOutcomeInvalid)
-			}
+			observations := srv.serveGraphQL(rec, req)
 			if strings.Contains(body, "services") {
 				var results []graphql.Result
 				if err := json.Unmarshal(rec.Body.Bytes(), &results); err != nil {
@@ -128,11 +125,26 @@ func TestGraphQLEmptyQueriesHaveInvalidTelemetry(t *testing.T) {
 					t.Fatalf("valid leading batch operation failed: %s", rec.Body.String())
 				}
 				assertEmptyGraphQLQueryError(t, results[1])
-				if operation != "services" || opType != gqlTypeQuery {
-					t.Errorf("mixed batch dimensions: %q %q", operation, opType)
+				// Each member is observed under its own dimensions: the valid
+				// one does not take the empty one's outcome, nor it the valid
+				// one's operation.
+				if len(observations) != 2 ||
+					observations[0].operation != "services" || observations[0].opType != gqlTypeQuery || observations[0].outcome != gqlOutcomeOK ||
+					observations[1].operation != gqlOperationOther || observations[1].opType != gqlTypeQuery || observations[1].outcome != gqlOutcomeInvalid {
+					t.Errorf("mixed batch observations = %+v", observations)
 				}
-			} else if operation != gqlOperationOther || opType != gqlTypeQuery {
-				t.Errorf("unbounded telemetry dimensions: operation=%q type=%q", operation, opType)
+				return
+			}
+			if len(observations) == 0 {
+				t.Fatal("no observation")
+			}
+			for _, o := range observations {
+				if o.outcome != gqlOutcomeInvalid {
+					t.Errorf("outcome=%q, want %q", o.outcome, gqlOutcomeInvalid)
+				}
+				if o.operation != gqlOperationOther || o.opType != gqlTypeQuery {
+					t.Errorf("unbounded telemetry dimensions: operation=%q type=%q", o.operation, o.opType)
+				}
 			}
 		})
 	}

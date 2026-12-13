@@ -5227,7 +5227,7 @@ dashboards:
              "id": 17,
              "type": "timeseries",
              "title": "GraphQL operations: mutation error ratio + p95",
-             "description": "GraphQL answers 200 with an errors array, so the HTTP panels above cannot see a broken mutation at all. outcome is a closed class set (ok/denied/not_found/invalid/conflict/payment_required/unavailable/rejected/internal); operation is the schema field, unknown documents fold to other.",
+             "description": "GraphQL answers 200 with an errors array, so the HTTP panels above cannot see a broken mutation at all. outcome is a closed class set (ok/denied/not_found/invalid/conflict/payment_required/unavailable/rejected/internal); operation is the schema field, unknown documents fold to other. Each member of a batched request is timed on its own, under its own operation.",
              "gridPos": {
                "h": 9,
                "w": 12,

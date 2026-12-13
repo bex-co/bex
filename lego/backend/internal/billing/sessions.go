@@ -60,8 +60,15 @@ func isStateError(err error) bool {
 // Readiness resolves Stripe objects without creating them. This makes GET a
 // true read: estimate-only/excluded workspaces do not gain billing objects just
 // because an admin opens the Usage page.
+//
+// The dashboard's shell and billing pages read it, and the payment dialog polls
+// it every 2 s, so it spends as few Stripe round trips as it can (w22/m1090):
+// the account's tax registrations come from a short cache, and the Customer
+// and its Subscription are fetched together. A workspace with no mapping row
+// still costs a Customer Search on every read: see findCustomer.
 func (c *StripeClient) Readiness(ctx context.Context, workspaceID string) (Readiness, error) {
-	out := Readiness{Mode: c.mode(), Tax: c.taxReadiness(ctx, nil)}
+	accountTax := c.accountTax(ctx, c.cachedTaxRegistrations)
+	out := Readiness{Mode: c.mode(), Tax: subscriptionTax(accountTax, nil)}
 	customerID, found, err := c.findCustomer(ctx, workspaceID)
 	if err != nil {
 		return out, err
@@ -76,13 +83,21 @@ func (c *StripeClient) Readiness(ctx context.Context, workspaceID string) (Readi
 	// Expanded so Readiness can name the card ("visa ···4242") instead of only
 	// reporting that one exists; unexpanded, Stripe returns the id alone.
 	customerParams.AddExpand("invoice_settings.default_payment_method")
-	customer, err := c.sc.Customers.Get(customerID, customerParams)
-	if err != nil {
+	var customer *stripe.Customer
+	customerErr := make(chan error, 1)
+	go func() {
+		var err error
+		customer, err = c.sc.Customers.Get(customerID, customerParams)
+		customerErr <- err
+	}()
+	subscription, subscriptionErr := c.findSubscriptionObject(ctx, workspaceID, customerID)
+	// The Customer's error wins when both fail, as it did when the Customer
+	// was read first and a failure stopped the read there.
+	if err := <-customerErr; err != nil {
 		return out, fmt.Errorf("stripe: retrieve customer for %s: %w", workspaceID, err)
 	}
-	subscription, err := c.findSubscriptionObject(ctx, workspaceID, customerID)
-	if err != nil {
-		return out, err
+	if subscriptionErr != nil {
+		return out, subscriptionErr
 	}
 	if subscription == nil {
 		out.PaymentMethodReady = customerDefaultPaymentMethod(customer) != ""
@@ -98,7 +113,7 @@ func (c *StripeClient) Readiness(ctx context.Context, workspaceID string) (Readi
 	} else {
 		describeCard(&out, customerCard(customer))
 	}
-	out.Tax = c.taxReadiness(ctx, subscription)
+	out.Tax = subscriptionTax(accountTax, subscription)
 	return out, nil
 }
 
@@ -567,7 +582,17 @@ func (c *StripeClient) liveSubscription(ctx context.Context, workspaceID, custom
 	return found[0], nil
 }
 
+// taxReadiness is the tax readiness Checkout and card binding act on. They
+// count the account's registrations afresh: what they decide is written to
+// Stripe.
 func (c *StripeClient) taxReadiness(ctx context.Context, subscription *stripe.Subscription) TaxReadiness {
+	return subscriptionTax(c.accountTax(ctx, c.countTaxRegistrations), subscription)
+}
+
+// accountTax is the part of tax readiness every workspace shares: the
+// product's tax configuration and the account's active registrations, which
+// count counts.
+func (c *StripeClient) accountTax(ctx context.Context, count func(context.Context) (int, error)) TaxReadiness {
 	if c.taxCode == "" && c.taxBehavior == "" {
 		return c.unconfiguredTax("product_tax_not_configured")
 	}
@@ -577,28 +602,55 @@ func (c *StripeClient) taxReadiness(ctx context.Context, subscription *stripe.Su
 	if _, err := c.resolvePriceIDs(ctx); err != nil {
 		return c.unconfiguredTax("catalog_not_tax_ready")
 	}
-	params := &stripe.TaxRegistrationListParams{Status: stripe.String(string(stripe.TaxRegistrationStatusActive))}
-	params.Context = ctx
-	iter := c.sc.TaxRegistrations.List(params)
-	registrations := 0
-	for iter.Next() {
-		registration := iter.TaxRegistration()
-		if c.expectedLivemode(registration.Livemode) {
-			registrations++
-		}
-	}
-	if iter.Err() != nil {
+	registrations, err := count(ctx)
+	if err != nil {
 		return c.unconfiguredTax("registration_verification_failed")
 	}
 	if registrations == 0 {
 		return c.unconfiguredTax("active_registration_missing")
 	}
-	enabled := subscription != nil && subscription.AutomaticTax != nil && subscription.AutomaticTax.Enabled
-	reason := ""
-	if !enabled {
-		reason = "payment_setup_required"
+	return TaxReadiness{Configured: true, ProductTaxCode: c.taxCode, TaxBehavior: c.taxBehavior, RegistrationCount: registrations}
+}
+
+// subscriptionTax completes the account's tax readiness with whether the
+// workspace's Subscription collects tax.
+func subscriptionTax(tax TaxReadiness, subscription *stripe.Subscription) TaxReadiness {
+	if !tax.Configured {
+		return tax
 	}
-	return TaxReadiness{Configured: true, Enabled: enabled, Reason: reason, ProductTaxCode: c.taxCode, TaxBehavior: c.taxBehavior, RegistrationCount: registrations}
+	tax.Enabled = subscription != nil && subscription.AutomaticTax != nil && subscription.AutomaticTax.Enabled
+	if !tax.Enabled {
+		tax.Reason = "payment_setup_required"
+	}
+	return tax
+}
+
+// countTaxRegistrations counts the account's active tax registrations in the
+// client's mode.
+func (c *StripeClient) countTaxRegistrations(ctx context.Context) (int, error) {
+	params := &stripe.TaxRegistrationListParams{Status: stripe.String(string(stripe.TaxRegistrationStatusActive))}
+	params.Context = ctx
+	iter := c.sc.TaxRegistrations.List(params)
+	registrations := 0
+	for iter.Next() {
+		if c.expectedLivemode(iter.TaxRegistration().Livemode) {
+			registrations++
+		}
+	}
+	return registrations, iter.Err()
+}
+
+// taxRegistrationsTTL is how long Readiness reuses a count of the account's
+// tax registrations. They are an operator's Stripe setting, the same for every
+// workspace, so a registration added in Stripe reaches readiness's
+// registrationCount up to this much later.
+const taxRegistrationsTTL = 5 * time.Minute
+
+// cachedTaxRegistrations is countTaxRegistrations for Readiness, reused for
+// taxRegistrationsTTL and keyed by the client's mode. A failed count is never
+// kept: the next read asks Stripe again.
+func (c *StripeClient) cachedTaxRegistrations(ctx context.Context) (int, error) {
+	return c.taxRegistrations.Load(ctx, c.mode(), taxRegistrationsTTL, c.countTaxRegistrations)
 }
 
 func (c *StripeClient) unconfiguredTax(reason string) TaxReadiness {

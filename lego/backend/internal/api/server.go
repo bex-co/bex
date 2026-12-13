@@ -2420,10 +2420,17 @@ func (s *Server) composeSchema() (graphql.Schema, error) {
 // worked).
 func (s *Server) graphqlHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		operation, opType, outcome := s.serveGraphQL(w, r)
-		s.OriginMetrics.observeGraphQL(operation, opType, outcome, time.Since(start))
+		for _, o := range s.serveGraphQL(w, r) {
+			s.OriginMetrics.observeGraphQL(o.operation, o.opType, o.outcome, o.took)
+		}
 	})
+}
+
+// graphqlObservation is one document's telemetry: its bounded dimensions and
+// how long it took.
+type graphqlObservation struct {
+	operation, opType, outcome string
+	took                       time.Duration
 }
 
 // graphqlRequestBody is one GraphQL-over-HTTP operation (single or batch element).
@@ -2433,43 +2440,53 @@ type graphqlRequestBody struct {
 	Variables     map[string]any `json:"variables"`
 }
 
-// serveGraphQL answers one GraphQL request and returns its bounded telemetry
-// dimensions. The request context already carries the caller Identity (attached
-// by the auth middleware), which the feature resolvers' authorize gate reads.
+// serveGraphQL answers one GraphQL request and returns the telemetry of each
+// document it ran. The request context already carries the caller Identity
+// (attached by the auth middleware), which the feature resolvers' authorize
+// gate reads.
 //
 // Bodies may be a single operation object or a JSON array of operations (the
 // Apollo BatchHttpLink shape). A batch shares one auth admission slot — which
 // is what stops the Metrics page's fan-out from shedding the session (w4/m100)
 // — but each member costs a rate-limit token, as it would sent alone, and the
 // members share one validation budget (gqlBudget).
-func (s *Server) serveGraphQL(w http.ResponseWriter, r *http.Request) (operation, opType, outcome string) {
-	operation, opType = gqlOperationOther, gqlTypeQuery
+//
+// A single operation is timed from the start of the request. Each member of a
+// batch is timed on its own, under its own operation: the members run one after
+// another, so timing the whole POST under its first member credited that
+// member with every other member's cost (w22/m1090). A request refused before
+// any document runs is one observation with no operation to name.
+func (s *Server) serveGraphQL(w http.ResponseWriter, r *http.Request) []graphqlObservation {
+	start := time.Now()
+	refused := func(outcome string) []graphqlObservation {
+		return []graphqlObservation{{gqlOperationOther, gqlTypeQuery, outcome, time.Since(start)}}
+	}
 	limit := graphqlBodyLimit(s.MaxBodyBytes)
 	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		core.WriteErrStatus(w, http.StatusBadRequest, "bad request")
-		return operation, opType, gqlOutcomeInvalid
+		return refused(gqlOutcomeInvalid)
 	}
 	if int64(len(raw)) > limit {
 		core.WriteErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", limit))
-		return operation, opType, gqlOutcomeInvalid
+		return refused(gqlOutcomeInvalid)
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		core.WriteErrStatus(w, http.StatusBadRequest, "bad request")
-		return operation, opType, gqlOutcomeInvalid
+		return refused(gqlOutcomeInvalid)
 	}
 	if raw[0] == '[' {
 		var bodies []graphqlRequestBody
 		if err := json.Unmarshal(raw, &bodies); err != nil || len(bodies) == 0 {
 			core.WriteErrStatus(w, http.StatusBadRequest, "bad request")
-			return operation, opType, gqlOutcomeInvalid
+			return refused(gqlOutcomeInvalid)
 		}
 		// Cap batch size so one POST cannot amplify into unbounded resolver work.
 		const maxGraphQLBatch = 32
 		if len(bodies) > maxGraphQLBatch {
 			core.WriteErrStatus(w, http.StatusBadRequest, "bad request")
-			return operation, opType, gqlOutcomeInvalid
+			return refused(gqlOutcomeInvalid)
 		}
 		// The limiter charged the request one token; each further member
 		// costs one more, before any of them runs.
@@ -2478,7 +2495,7 @@ func (s *Server) serveGraphQL(w http.ResponseWriter, r *http.Request) (operation
 			var ok bool
 			ok, batchUsedStore = s.RateLimiter.admit(w, r, len(bodies)-1)
 			if !ok {
-				return operation, opType, gqlOutcomeRejected
+				return refused(gqlOutcomeRejected)
 			}
 		}
 		// One execution deadline for the whole array: the HTTP write deadline
@@ -2488,6 +2505,7 @@ func (s *Server) serveGraphQL(w http.ResponseWriter, r *http.Request) (operation
 		ctx, cancel := context.WithTimeout(r.Context(), s.execBudget())
 		defer cancel()
 		results := make([]*graphql.Result, len(bodies))
+		observations := make([]graphqlObservation, len(bodies))
 		budget := &gqlBudget{}
 		for i := range bodies {
 			memberCtx := ctx
@@ -2496,27 +2514,24 @@ func (s *Server) serveGraphQL(w http.ResponseWriter, r *http.Request) (operation
 				// sandbox-only member gives its own back (w22/m443).
 				memberCtx = core.WithRateLimitScope(ctx, core.RateLimitScopeFrom(ctx).Another(batchUsedStore))
 			}
+			began := time.Now()
 			op, typ, out, result := s.executeGraphQL(memberCtx, bodies[i], budget)
 			results[i] = result
-			if i == 0 {
-				operation, opType, outcome = op, typ, out
-			} else if out != gqlOutcomeOK && outcome == gqlOutcomeOK {
-				outcome = out
-			}
+			observations[i] = graphqlObservation{op, typ, out, time.Since(began)}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(results)
-		return operation, opType, outcome
+		return observations
 	}
 	var body graphqlRequestBody
 	if err := json.Unmarshal(raw, &body); err != nil {
 		core.WriteErrStatus(w, http.StatusBadRequest, "bad request")
-		return operation, opType, gqlOutcomeInvalid
+		return refused(gqlOutcomeInvalid)
 	}
 	operation, opType, outcome, result := s.executeGraphQL(r.Context(), body, &gqlBudget{})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)
-	return operation, opType, outcome
+	return []graphqlObservation{{operation, opType, outcome, time.Since(start)}}
 }
 
 // executeGraphQL runs one document against the compiled schema, drawing its

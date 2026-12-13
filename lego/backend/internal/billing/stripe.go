@@ -224,6 +224,9 @@ type StripeClient struct {
 	syncedContracts map[string]bool
 	// priceByKey maps each resolved catalog lookup key to its Price.
 	priceByKey map[string]string
+	// taxRegistrations caches the count of the account's active tax
+	// registrations, by mode (cachedTaxRegistrations).
+	taxRegistrations core.TTLCache[int]
 
 	billingEpoch          time.Time
 	compCouponID          string
@@ -348,6 +351,13 @@ func (c *StripeClient) EnsureCustomer(ctx context.Context, tenantID string) erro
 // findCustomer resolves a workspace without creating it. Billing reads use
 // this path so a billing_excluded workspace can never gain a Stripe Customer
 // merely because somebody opened its usage page.
+//
+// A workspace with no mapping row costs a Customer Search on every call, and
+// a miss is deliberately not cached (w22/m1090). Adoption and EnsureCustomer
+// tag the Customer in Stripe before they write the mapping, and a failed
+// mapping write leaves a tagged Customer that only this search finds until
+// the webhook is redelivered. A cached miss would hide it from readiness,
+// and would let EnsureCustomer mint a second Customer for the workspace.
 func (c *StripeClient) findCustomer(ctx context.Context, tenantID string) (string, bool, error) {
 	// With persistence wired, the mapping — not this replica's cache — is the
 	// authority: another replica may have reclaimed the Customer and dropped
