@@ -68,10 +68,20 @@ func (s *Service) putField(requireProvider bool) *graphql.Field {
 		},
 		Resolve: func(p graphql.ResolveParams) (any, error) {
 			in := Input{Provider: gqlutil.StrPtr(p.Args, "provider"), URL: gqlutil.StrPtr(p.Args, "url"), Token: gqlutil.StrPtr(p.Args, "token")}
-			if requireProvider && in.Provider == nil {
-				return nil, fmt.Errorf("%w: provider is required", core.ErrBadRequest)
+			ctx := p.Context
+			if requireProvider {
+				// The create authorizes before the required provider is
+				// judged, like REST's PUT: an unauthorized caller reads
+				// the authz refusal, never the field's 400.
+				var err error
+				if ctx, err = s.authorizePutCreate(ctx, gqlutil.Str(p.Args, "ownerId")); err != nil {
+					return nil, err
+				}
+				if in.Provider == nil {
+					return nil, fmt.Errorf("%w: provider is required", core.ErrBadRequest)
+				}
 			}
-			return s.Put(p.Context, gqlutil.Str(p.Args, "ownerId"), in)
+			return s.Put(ctx, gqlutil.Str(p.Args, "ownerId"), in)
 		},
 	}
 }
