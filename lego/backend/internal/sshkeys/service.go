@@ -50,10 +50,19 @@ type Service struct {
 	Store Store
 }
 
+var errSSHKeysPersonRequired = core.NewForbiddenError(
+	"SSH_KEYS_PERSON_REQUIRED",
+	"SSH keys belong to a signed-in person, not an API key",
+	nil,
+)
+
 func callerSubject(ctx context.Context) (string, error) {
 	id, ok := core.IdentityFrom(ctx)
 	if !ok || strings.TrimSpace(id.Subject) == "" {
 		return "", core.ErrForbidden
+	}
+	if id.Method != core.MethodSession && (id.Method != core.MethodOAuth2 || !id.Human) {
+		return "", errSSHKeysPersonRequired
 	}
 	return id.Subject, nil
 }
@@ -147,17 +156,25 @@ func (s *Service) List(ctx context.Context) ([]store.SSHKey, error) {
 	if err := s.Authorize(ctx, core.RelCanManageSSHKeys); err != nil {
 		return nil, err
 	}
-	if s.Store == nil {
-		return nil, core.ErrSSHKeysUnavailable
-	}
 	subject, err := callerSubject(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if s.Store == nil {
+		return nil, core.ErrSSHKeysUnavailable
 	}
 	return s.Store.ListSSHKeys(ctx, subject)
 }
 
 func (s *Service) Delete(ctx context.Context, id string) error {
+	// Deleting an SSH key removes an account-global login credential; keep it
+	// on the same direct human / platform-client boundary as Create so a
+	// workspace-bound API key or third-party OAuth client cannot silently hit
+	// 404 under a client UUID or revoke a person's SSH keys across workspaces
+	// (w34-routine/046).
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return err
+	}
 	if err := s.Authorize(ctx, core.RelCanManageSSHKeys); err != nil {
 		return err
 	}

@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -228,4 +230,234 @@ func TestSSHAddressIsNotAdvertisedWithoutKeyEnrollmentStore(t *testing.T) {
 	if view.SSHAddress != app.Labels[core.LabelAppID]+"@ssh.bex.co" {
 		t.Fatalf("address with key store = %q", view.SSHAddress)
 	}
+}
+
+// TestSSHKeysAPIKeyRefusedAcrossSurfaces pins w34-routine/046 across REST,
+// GraphQL, and MCP:
+//   - An All-permissions API key minted by a human who has registered SSH keys
+//     is refused 403 SSH_KEYS_PERSON_REQUIRED on List (never silently
+//     returning [] / {"sshKeys":[]}) and 403 FORBIDDEN on Create and Delete
+//     (never returning 404 NOT_FOUND for the creator's key or an unknown id).
+//   - A scoped API key is refused 403 api_key_permission_denied (KeyNoGrant)
+//     on all 9 operations.
+//   - A third-party human OAuth token (bex.read + bex.write) can list its own
+//     SSH keys across all three surfaces, but is refused 403 FORBIDDEN on
+//     Create and Delete.
+//   - A direct human Kratos session and a first-party platform CLI OAuth token
+//     still list, create, and delete their own SSH keys across all three
+//     surfaces.
+func TestSSHKeysAPIKeyRefusedAcrossSurfaces(t *testing.T) {
+	st := &surfaceSSHKeyStore{keys: map[string]store.SSHKey{}}
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	base := &core.Base{
+		Client:          fakeClient(sampleApp("web")),
+		Namespace:       "default",
+		Workspace:       coretest.Workspaces{"tea-a"},
+		KeyCreators:     coretest.KeyCreators{"key-all": "human-1", "key-scoped": "human-1"},
+		KeyGrants:       grants,
+		PlatformClients: coretest.PlatformClients{"platform-cli": true},
+	}
+	srv := NewServer(base, Deps{SSHKeysStore: st})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+
+	seedID := ids.New(ids.SSHKey)
+	seedPub := surfacePublicKey(t)
+	st.keys[seedID] = store.SSHKey{
+		ID:          seedID,
+		Subject:     "human-1",
+		Name:        "creator-laptop",
+		PublicKey:   seedPub,
+		Fingerprint: "SHA256:creator",
+		CreatedAt:   time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC),
+	}
+
+	allKey := keyOf("key-all")
+	grants.set(allKey.Subject, core.AllKeyGrant())
+	scopedKey := keyOf("key-scoped")
+	grants.set(scopedKey.Subject, grantOf("services:read_write", "workspaces:read_write"))
+	thirdPartyHuman := core.Identity{
+		Subject:         "human-1",
+		Method:          core.MethodOAuth2,
+		ClientID:        "dcr-agent-7",
+		Human:           true,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+	}
+	platformCLI := core.Identity{
+		Subject:         "human-1",
+		Method:          core.MethodOAuth2,
+		ClientID:        "platform-cli",
+		Human:           true,
+		PlatformClient:  true,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+	}
+	humanSession := core.Identity{Subject: "human-1", Method: core.MethodSession, Human: true}
+
+	newPub := surfacePublicKey(t)
+	createBody, _ := json.Marshal(map[string]string{"name": "qa-test", "publicKey": newPub})
+
+	t.Run("All API key is refused 403 on List, Create, and Delete across all surfaces", func(t *testing.T) {
+		// REST List -> 403 SSH_KEYS_PERSON_REQUIRED (never 200 []).
+		status, body := restAs(t, srv, allKey, http.MethodGet, "/v1/ssh-keys", "")
+		if status != http.StatusForbidden || body["code"] != "SSH_KEYS_PERSON_REQUIRED" {
+			t.Fatalf("All key REST GET /v1/ssh-keys = %d %v, want 403 SSH_KEYS_PERSON_REQUIRED", status, body)
+		}
+		// GraphQL List -> SSH_KEYS_PERSON_REQUIRED (never data.sshKeys: []).
+		gqlOut := graphqlDo(t, srv, allKey, `{ sshKeys { id name fingerprint } }`)
+		if code := graphqlCode(gqlOut); code != "SSH_KEYS_PERSON_REQUIRED" {
+			t.Fatalf("All key GQL sshKeys code = %q (%v), want SSH_KEYS_PERSON_REQUIRED", code, gqlOut)
+		}
+		// MCP List -> isError SSH_KEYS_PERSON_REQUIRED (never {"sshKeys":[]}).
+		mcpRes := mcpCall(t, srv, allKey, "list_ssh_keys", map[string]any{})
+		if txt := mcpText(mcpRes); !mcpRes.IsError || !strings.Contains(txt, "SSH_KEYS_PERSON_REQUIRED") {
+			t.Fatalf("All key MCP list_ssh_keys = isError=%v %q, want SSH_KEYS_PERSON_REQUIRED", mcpRes.IsError, txt)
+		}
+
+		// REST/GraphQL/MCP Delete (both creator's real key and unknown id) -> 403 FORBIDDEN (never 404 NOT_FOUND).
+		for _, targetID := range []string{seedID, ids.New(ids.SSHKey), "malformed"} {
+			status, body = restAs(t, srv, allKey, http.MethodDelete, "/v1/ssh-keys/"+targetID, "")
+			if status != http.StatusForbidden || body["code"] == core.KeyPermissionDeniedCode {
+				t.Fatalf("All key REST DELETE /v1/ssh-keys/%s = %d %v, want 403 FORBIDDEN", targetID, status, body)
+			}
+			gqlOut = graphqlDo(t, srv, allKey, fmt.Sprintf(`mutation { deleteSSHKey(id: %q) }`, targetID))
+			if code := graphqlCode(gqlOut); code != "FORBIDDEN" {
+				t.Fatalf("All key GQL deleteSSHKey(%s) code = %q (%v), want FORBIDDEN", targetID, code, gqlOut)
+			}
+			mcpRes = mcpCall(t, srv, allKey, "delete_ssh_key", map[string]any{"id": targetID})
+			if txt := mcpText(mcpRes); !mcpRes.IsError || !strings.Contains(txt, "FORBIDDEN") || strings.Contains(txt, "NOT_FOUND") {
+				t.Fatalf("All key MCP delete_ssh_key(%s) = isError=%v %q, want FORBIDDEN", targetID, mcpRes.IsError, txt)
+			}
+		}
+
+		// Control: Create stays 403 FORBIDDEN on all three surfaces.
+		status, body = restAs(t, srv, allKey, http.MethodPost, "/v1/ssh-keys", string(createBody))
+		if status != http.StatusForbidden || body["code"] == core.KeyPermissionDeniedCode {
+			t.Fatalf("All key REST POST /v1/ssh-keys = %d %v, want 403 FORBIDDEN", status, body)
+		}
+		gqlOut = graphqlDo(t, srv, allKey, fmt.Sprintf(`mutation { createSSHKey(name: "qa-test", publicKey: %q) { id } }`, newPub))
+		if code := graphqlCode(gqlOut); code != "FORBIDDEN" {
+			t.Fatalf("All key GQL createSSHKey code = %q (%v), want FORBIDDEN", code, gqlOut)
+		}
+		mcpRes = mcpCall(t, srv, allKey, "add_ssh_key", map[string]any{"name": "qa-test", "publicKey": newPub})
+		if txt := mcpText(mcpRes); !mcpRes.IsError || !strings.Contains(txt, "FORBIDDEN") {
+			t.Fatalf("All key MCP add_ssh_key = isError=%v %q, want FORBIDDEN", mcpRes.IsError, txt)
+		}
+		if _, stillThere := st.keys[seedID]; !stillThere || len(st.keys) != 1 {
+			t.Fatalf("API key mutated creator's SSH keys: %+v", st.keys)
+		}
+	})
+
+	t.Run("Scoped API key is refused with KeyNoGrant across all surfaces", func(t *testing.T) {
+		for _, c := range []struct{ method, path, body string }{
+			{http.MethodGet, "/v1/ssh-keys", ""},
+			{http.MethodPost, "/v1/ssh-keys", string(createBody)},
+			{http.MethodDelete, "/v1/ssh-keys/" + seedID, ""},
+		} {
+			if status, body := restAs(t, srv, scopedKey, c.method, c.path, c.body); !grantRefused(status, body) {
+				t.Fatalf("scoped key REST %s %s = %d %v, want 403 %s", c.method, c.path, status, body, core.KeyPermissionDeniedCode)
+			}
+		}
+		for _, doc := range []string{
+			`{ sshKeys { id } }`,
+			fmt.Sprintf(`mutation { createSSHKey(name: "qa-test", publicKey: %q) { id } }`, newPub),
+			fmt.Sprintf(`mutation { deleteSSHKey(id: %q) }`, seedID),
+		} {
+			if out := graphqlDo(t, srv, scopedKey, doc); graphqlCode(out) != core.KeyPermissionDeniedCode {
+				t.Fatalf("scoped key GQL %s = %v, want %s", doc, out, core.KeyPermissionDeniedCode)
+			}
+		}
+		for _, tc := range []struct {
+			name string
+			args map[string]any
+		}{
+			{"list_ssh_keys", map[string]any{}},
+			{"add_ssh_key", map[string]any{"name": "qa-test", "publicKey": newPub}},
+			{"delete_ssh_key", map[string]any{"id": seedID}},
+		} {
+			res := mcpCall(t, srv, scopedKey, tc.name, tc.args)
+			if txt := mcpText(res); !res.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) {
+				t.Fatalf("scoped key MCP %s = isError=%v %q, want %s", tc.name, res.IsError, txt, core.KeyPermissionDeniedCode)
+			}
+		}
+	})
+
+	t.Run("Third-party human OAuth token can list its keys but cannot create or delete", func(t *testing.T) {
+		// List works on REST, GraphQL, and MCP.
+		r := newRESTRequest(t, srv, thirdPartyHuman, http.MethodGet, "/v1/ssh-keys", "")
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), seedID) {
+			t.Fatalf("third-party human REST GET /v1/ssh-keys = %d %s, want 200 containing %s", r.Code, r.Body.String(), seedID)
+		}
+		gqlOut := graphqlDo(t, srv, thirdPartyHuman, `{ sshKeys { id name } }`)
+		if gqlOut["errors"] != nil {
+			t.Fatalf("third-party human GQL sshKeys failed: %v", gqlOut)
+		}
+		gqlKeys, _ := gqlOut["data"].(map[string]any)["sshKeys"].([]any)
+		if len(gqlKeys) != 1 {
+			t.Fatalf("third-party human GQL sshKeys = %v, want 1 key", gqlKeys)
+		}
+		mcpRes := mcpCall(t, srv, thirdPartyHuman, "list_ssh_keys", map[string]any{})
+		if txt := mcpText(mcpRes); mcpRes.IsError || !strings.Contains(txt, seedID) {
+			t.Fatalf("third-party human MCP list_ssh_keys = isError=%v %q, want %s", mcpRes.IsError, txt, seedID)
+		}
+
+		// Delete and Create are refused 403 FORBIDDEN across all surfaces.
+		status, body := restAs(t, srv, thirdPartyHuman, http.MethodDelete, "/v1/ssh-keys/"+seedID, "")
+		if status != http.StatusForbidden {
+			t.Fatalf("third-party human REST DELETE = %d %v, want 403", status, body)
+		}
+		if out := graphqlDo(t, srv, thirdPartyHuman, fmt.Sprintf(`mutation { deleteSSHKey(id: %q) }`, seedID)); graphqlCode(out) != "FORBIDDEN" {
+			t.Fatalf("third-party human GQL deleteSSHKey = %v, want FORBIDDEN", out)
+		}
+		mcpRes = mcpCall(t, srv, thirdPartyHuman, "delete_ssh_key", map[string]any{"id": seedID})
+		if txt := mcpText(mcpRes); !mcpRes.IsError || !strings.Contains(txt, "FORBIDDEN") {
+			t.Fatalf("third-party human MCP delete_ssh_key = isError=%v %q, want FORBIDDEN", mcpRes.IsError, txt)
+		}
+		if _, stillThere := st.keys[seedID]; !stillThere {
+			t.Fatalf("third-party human deleted SSH key %s", seedID)
+		}
+	})
+
+	t.Run("Human session and first-party platform CLI list, create, and delete unchanged", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			id   core.Identity
+		}{
+			{"Kratos session", humanSession},
+			{"first-party platform CLI", platformCLI},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				pub := surfacePublicKey(t)
+				body, _ := json.Marshal(map[string]string{"name": tc.name, "publicKey": pub})
+				createdRec := newRESTRequest(t, srv, tc.id, http.MethodPost, "/v1/ssh-keys", string(body))
+				if createdRec.Code != http.StatusCreated {
+					t.Fatalf("REST create = %d %s", createdRec.Code, createdRec.Body.String())
+				}
+				var created store.SSHKey
+				if err := json.Unmarshal(createdRec.Body.Bytes(), &created); err != nil || created.ID == "" {
+					t.Fatalf("decode created key: %v %s", err, createdRec.Body.String())
+				}
+				mcpList := mcpCall(t, srv, tc.id, "list_ssh_keys", map[string]any{})
+				if txt := mcpText(mcpList); mcpList.IsError || !strings.Contains(txt, created.ID) || !strings.Contains(txt, seedID) {
+					t.Fatalf("MCP list_ssh_keys = isError=%v %q, want both %s and %s", mcpList.IsError, txt, seedID, created.ID)
+				}
+				mcpDel := mcpCall(t, srv, tc.id, "delete_ssh_key", map[string]any{"id": created.ID})
+				if txt := mcpText(mcpDel); mcpDel.IsError || !strings.Contains(txt, `"deleted":true`) {
+					t.Fatalf("MCP delete_ssh_key = isError=%v %q, want deleted=true", mcpDel.IsError, txt)
+				}
+			})
+		}
+	})
+}
+
+func newRESTRequest(t *testing.T, srv *Server, id core.Identity, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(core.WithIdentity(context.Background(), id))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux := srv.restHandler()
+	srv.withScopeClassREST(mux, mux).ServeHTTP(rec, req)
+	return rec
 }

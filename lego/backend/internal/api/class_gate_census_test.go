@@ -69,6 +69,8 @@ var classGateCensus = map[string]classGate{
 		"GQL Mutation.revokeOrganizationAPIToken"}},
 	"sshkeys.Service.Create": {gate: mintGate, ops: []string{
 		"REST POST /v1/ssh-keys", "GQL Mutation.createSSHKey", "MCP add_ssh_key"}},
+	"sshkeys.Service.Delete": {gate: mintGate, ops: []string{
+		"REST DELETE /v1/ssh-keys/{id}", "GQL Mutation.deleteSSHKey", "MCP delete_ssh_key"}},
 	"api.objectStorageAdmin.CreateAccessKey": {gate: mintGate, ops: []string{
 		"REST POST /v1/object-storage/{ownerId}/access-keys", "GQL Mutation.createObjectAccessKey"}},
 	"api.objectStorageAdmin.RevokeAccessKey": {gate: mintGate, ops: []string{

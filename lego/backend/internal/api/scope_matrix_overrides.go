@@ -57,6 +57,7 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.updateApiKeyPermissions": core.OpClassMint,
 	"MCP update_api_key_permissions":       core.OpClassMint,
 	"REST POST /v1/ssh-keys":               core.OpClassMint,
+	"REST DELETE /v1/ssh-keys/{id}":        core.OpClassMint,
 	// S3 access keys are durable credentials (ADR112 D3, ADR012 § 7): creating
 	// and revoking one are human-only, with the mint class.
 	"REST POST /v1/object-storage/{ownerId}/access-keys":        core.OpClassMint,
@@ -74,6 +75,7 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.createRouterKey":                              core.OpClassMint,
 	"GQL Query.routerOverview":                                  core.OpClassSensitive,
 	"GQL Mutation.createSSHKey":                                 core.OpClassMint,
+	"GQL Mutation.deleteSSHKey":                                 core.OpClassMint,
 	"GQL Mutation.createDatabaseUser":                           core.OpClassMint,
 	"GQL Mutation.createDatabaseCredential":                     core.OpClassMint,
 	"GQL Mutation.deleteDatabaseUser":                           core.OpClassMint,
@@ -83,6 +85,7 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.regenerateDeployHook":                         core.OpClassMint,
 	"MCP create_api_key":                                        core.OpClassMint,
 	"MCP add_ssh_key":                                           core.OpClassMint,
+	"MCP delete_ssh_key":                                        core.OpClassMint,
 	"MCP create_postgres_user":                                  core.OpClassMint,
 	"MCP create_postgres_credential":                            core.OpClassMint,
 	"MCP delete_postgres_user":                                  core.OpClassMint,
