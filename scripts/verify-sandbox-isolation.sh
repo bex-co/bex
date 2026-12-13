@@ -570,16 +570,19 @@ jq -e '.networkPolicy.rules == [{"domain":"api.github.com","protocol":"https"}]'
   || fail "a read of the allow-list sandbox lost its rules"
 pass "public create returns each Render network policy durably for distinct principals"
 
+# A name OpenSandbox's start would still act on is refused by name until
+# w22/m1088 t004 (bootstrap.sh touches the file EXECD_ENVS names); every
+# other name, BEX_ ones included, reaches the sandbox as on Render.
 reserved_env_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes" "$fixture_dir/reserved-env.json" \
   --header 'Content-Type: application/json' \
-  --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"plan\":\"starter\",\"env\":{\"BEX_PROBE\":\"1\"}}")"
+  --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"plan\":\"starter\",\"env\":{\"EXECD_ENVS\":\"/tmp/m1088-probe\"}}")"
 if [ "$reserved_env_status" != 400 ]; then
   if [[ "$reserved_env_status" =~ ^2 ]] && jq -e '.id' "$fixture_dir/reserved-env.json" >/dev/null 2>&1; then
     api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$(jq -r '.id' "$fixture_dir/reserved-env.json")/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-reserved.json" >/dev/null
   fi
-  fail "a reserved env name returned $reserved_env_status, want 400"
+  fail "a held env name returned $reserved_env_status, want 400"
 fi
-expect_message "a reserved env name" "$fixture_dir/reserved-env.json" 'is reserved for the platform'
+expect_message "a held env name" "$fixture_dir/reserved-env.json" '^environment variable "EXECD_ENVS" '
 
 echo "==> verify owner/member/admin and cross-workspace behavior"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/get-own.json"

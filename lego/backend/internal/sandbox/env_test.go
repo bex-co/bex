@@ -23,8 +23,12 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -60,6 +64,90 @@ func TestCreateInjectsEnvAndNeverEchoesIt(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), secret) || strings.Contains(rec.Body.String(), `"env"`) {
 		t.Errorf("create response carries the env: %s", rec.Body.String())
+	}
+}
+
+// w22/m1088: the names Render takes that bex refused (BEX_, EXECD_ and
+// OPENSANDBOX_ prefixes) reach the OpenSandbox create unchanged on REST,
+// GraphQL and MCP, and the names OpenSandbox would still drop, hide or run are
+// refused by name on all three, before any create.
+func TestPlatformEnvNamesAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
+	accepted := map[string]string{
+		"BEX_AGENT_MODEL_API_KEY": "k",
+		"BEX_X":                   "1",
+		"EXECD_TOKEN":             "t",
+		"OPENSANDBOX_X":           "o",
+		"BOOTSTRAP_SHELL":         "/bin/sh",
+	}
+	held := []string{"EXECD", "EXECD_ENVS", "BOOTSTRAP_CMD", "OPENSANDBOX_EGRESS_MODE", "OPENSANDBOX_EGRESS_FOO", "OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT"}
+
+	svc, got := recordingUpstream(t)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := mcpClient(t, svc)
+	gqlEnv := func(env map[string]string) string {
+		var pairs []string
+		for k, v := range env {
+			pairs = append(pairs, fmt.Sprintf(`{key: %q, value: %q}`, k, v))
+		}
+		return `mutation { createSandbox(template: "node", env: [` + strings.Join(pairs, ", ") + `]) { id } }`
+	}
+	creates := map[string]func(env map[string]string) (refusal string){
+		"REST": func(env map[string]string) string {
+			body, _ := json.Marshal(map[string]any{"template": "node", "env": env})
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(string(body))).WithContext(callerCtx()))
+			switch rec.Code {
+			case http.StatusCreated:
+				return ""
+			case http.StatusBadRequest:
+				return rec.Body.String()
+			}
+			t.Fatalf("REST create = %d: %s", rec.Code, rec.Body.String())
+			return ""
+		},
+		"GraphQL": func(env map[string]string) string {
+			res := graphql.Do(graphql.Params{Schema: schema, RequestString: gqlEnv(env), Context: callerCtx()})
+			if len(res.Errors) == 0 {
+				return ""
+			}
+			return fmt.Sprintf("%v %v", res.Errors[0].Extensions["code"], res.Errors[0].Message)
+		},
+		"MCP": func(env map[string]string) string {
+			res, err := client.CallTool(callerCtx(), &mcp.CallToolParams{Name: "spawn_sandbox", Arguments: map[string]any{"template": "node", "env": env}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.IsError {
+				return ""
+			}
+			return res.Content[0].(*mcp.TextContent).Text
+		},
+	}
+	for surface, create := range creates {
+		*got = createRequest{}
+		if refusal := create(accepted); refusal != "" {
+			t.Errorf("%s refused %v: %s", surface, slices.Sorted(maps.Keys(accepted)), refusal)
+		} else if !maps.Equal(got.Env, accepted) {
+			t.Errorf("%s: OpenSandbox env = %v, want %v", surface, got.Env, accepted)
+		}
+		for _, name := range held {
+			*got = createRequest{}
+			refusal := create(map[string]string{name: "v", "OTHER": "1"})
+			if !strings.Contains(refusal, CodeSandboxEnvInvalid) || !strings.Contains(refusal, `"`+name+`"`) {
+				t.Errorf("%s create with %s = %q, want %s naming it", surface, name, refusal, CodeSandboxEnvInvalid)
+			}
+			if got.Env != nil {
+				t.Errorf("%s create with %s reached OpenSandbox", surface, name)
+			}
+		}
 	}
 }
 
@@ -99,11 +187,21 @@ func TestValidateSandboxEnv(t *testing.T) {
 		{"dotted name, as Render's templates use", map[string]string{"discovery.type": "single-node"}, ""},
 		{"NUL in a value", map[string]string{"BIN": "a\x00b"}, "NUL byte"},
 		{"one entry over execve's limit", map[string]string{"HUGE": strings.Repeat("a", 131072)}, "too large"},
-		{"bex prefix", map[string]string{"BEX_AGENT_MODEL_API_KEY": "x"}, "reserved"},
-		{"bex prefix, any case", map[string]string{"bex_x": "x"}, "reserved"},
-		{"OpenSandbox exec daemon", map[string]string{"EXECD_TOKEN": "x"}, "reserved"},
-		{"OpenSandbox", map[string]string{"OPENSANDBOX_X": "x"}, "reserved"},
-		{"a name merely containing BEX", map[string]string{"MY_BEX_URL": "x"}, ""},
+		// Render reserves no name (w22/m1088): the platform's prefixes are
+		// the caller's.
+		{"bex's prefix", map[string]string{"BEX_AGENT_MODEL_API_KEY": "x"}, ""},
+		{"bex's prefix, lower case", map[string]string{"bex_x": "x"}, ""},
+		{"an exec daemon name", map[string]string{"EXECD_TOKEN": "x"}, ""},
+		{"OpenSandbox's prefix", map[string]string{"OPENSANDBOX_X": "x"}, ""},
+		{"bootstrap.sh's shell, inert without its command", map[string]string{"BOOTSTRAP_SHELL": "/bin/false"}, ""},
+		{"a held name in another case", map[string]string{"execd": "x", "bootstrap_cmd": "x", "opensandbox_egress_mode": "x"}, ""},
+		// Held until t004: OpenSandbox would drop, hide or run these.
+		{"the runtime's EXECD", map[string]string{"EXECD": "/bin/false"}, `"EXECD" cannot be set on a sandbox yet`},
+		{"bootstrap.sh's env file", map[string]string{"EXECD_ENVS": "/root/marker"}, `"EXECD_ENVS" cannot be set`},
+		{"bootstrap.sh's command", map[string]string{"BOOTSTRAP_CMD": "exit 1"}, `"BOOTSTRAP_CMD" cannot be set`},
+		{"an egress sidecar name", map[string]string{"OPENSANDBOX_EGRESS_MODE": "dns"}, "names starting with OPENSANDBOX_EGRESS_"},
+		{"an unknown egress name", map[string]string{"OPENSANDBOX_EGRESS_FOO": "x"}, `"OPENSANDBOX_EGRESS_FOO"`},
+		{"the transparent-proxy wait", map[string]string{"OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT": "1"}, `"OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateSandboxEnv(tc.env)

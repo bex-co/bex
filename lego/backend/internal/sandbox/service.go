@@ -454,14 +454,32 @@ const (
 	maxSandboxEnvBytes = 256 * 1024
 )
 
-// reservedSandboxEnvPrefixes are the platform's own variables in a sandbox:
-// bex's, and those OpenSandbox gives its in-sandbox exec daemon. A caller
-// value would shadow them in its own sandbox, so they are refused by name.
-var reservedSandboxEnvPrefixes = []string{"BEX_", "EXECD_", "OPENSANDBOX_"}
+// heldSandboxEnvReason says why name cannot reach a sandbox as sent yet, or
+// "" when it can. Render reserves no env name, but OpenSandbox 0.2.2's server
+// and the bootstrap.sh of the pinned execd image (v1.0.16) act on these, so
+// they are refused until every sandbox starts through a server and a start
+// that leave the caller's env alone (w22/m1088 t002 and t003; t004 removes
+// this, ADR042 § Sandbox environment variables). Names are compared exactly,
+// as the server and bootstrap.sh compare them.
+func heldSandboxEnvReason(name string) string {
+	switch {
+	case name == "EXECD":
+		return "the sandbox runtime sets its own EXECD after the caller's, which hides it"
+	case name == "EXECD_ENVS":
+		return "the sandbox's start creates a file at the path it names"
+	case name == "BOOTSTRAP_CMD":
+		return "the sandbox's start would run it in place of its own"
+	case strings.HasPrefix(name, "OPENSANDBOX_EGRESS_"):
+		// Moved out of the sandbox's env for an egress sidecar bex does not
+		// run, or refused when the server does not know the name.
+		return "the sandbox runtime drops or refuses names starting with OPENSANDBOX_EGRESS_"
+	}
+	return ""
+}
 
-// validateSandboxEnv applies Render's limits, the platform prefixes above, and
-// a service's env rules. A
-// refusal names the variable, never its value: values are often secrets.
+// validateSandboxEnv applies Render's limits, a service's env rules, and the
+// held names above. A refusal names the variable, never its value: values are
+// often secrets.
 func validateSandboxEnv(env map[string]string) error {
 	if len(env) > maxSandboxEnvVars {
 		return core.NewBadRequestError(CodeSandboxEnvInvalid,
@@ -485,13 +503,10 @@ func validateSandboxEnv(env map[string]string) error {
 				fmt.Sprintf("environment variable %q is too large: a process cannot start with a NAME=value entry over %d bytes", name, core.MaxEnvEntryBytes-1),
 				map[string]any{"field": "env", "name": name, "maxBytes": core.MaxEnvEntryBytes - 1})
 		}
-		upper := strings.ToUpper(name)
-		for _, prefix := range reservedSandboxEnvPrefixes {
-			if strings.HasPrefix(upper, prefix) {
-				return core.NewBadRequestError(CodeSandboxEnvInvalid,
-					fmt.Sprintf("environment variable %q is reserved for the platform (names starting with %s)", name, prefix),
-					map[string]any{"field": "env", "name": name})
-			}
+		if reason := heldSandboxEnvReason(name); reason != "" {
+			return core.NewBadRequestError(CodeSandboxEnvInvalid,
+				fmt.Sprintf("environment variable %q cannot be set on a sandbox yet: %s", name, reason),
+				map[string]any{"field": "env", "name": name})
 		}
 		size += len(name) + len(value)
 	}

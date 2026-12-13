@@ -1,12 +1,12 @@
 # w22 · m1088 — A sandbox create takes every env name Render takes: bex-api drops its `BEX_`, `EXECD_` and `OPENSANDBOX_` refusal, and OpenSandbox's server and bootstrap stop consuming the caller's names
 
-**Worker:** worker22 **Goal:** a sandbox created with any environment variable Render takes starts as one without it, and every command in it sees exactly the caller's value, on REST, GraphQL and MCP, as on Render. **Status:** todo
+**Worker:** worker22 **Goal:** a sandbox created with any environment variable Render takes starts as one without it, and every command in it sees exactly the caller's value, on REST, GraphQL and MCP, as on Render. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-api takes `BEX_*` and every `EXECD_*` and `OPENSANDBOX_*` name nothing in the Pod reads, and refuses until t004 only the names whose value OpenSandbox would drop, hide or run | 45m | — |
+| [t001](done/t001.md) | bex-api takes `BEX_*` and every `EXECD_*` and `OPENSANDBOX_*` name nothing in the Pod reads, and refuses until t004 only the names whose value OpenSandbox would drop, hide or run — **DONE** | 45m | — |
 | [t002](t002.md) | A carried OpenSandbox server patch keeps every caller name in a sandbox's env: no egress split without a network policy, and no `EXECD` of its own after the caller's | 1h | — |
 | [t003](t003.md) | A sandbox's start reads none of the caller's names: `BOOTSTRAP_CMD`, `BOOTSTRAP_SHELL`, `EXECD`, `EXECD_ENVS` and `OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT` change nothing at start | 1h | t002 |
 | [t004](t004.md) | bex-api takes every name once production runs t002 and t003; ADR042, ADR018 and the CLI checklist follow | 45m | t001, t003 |
