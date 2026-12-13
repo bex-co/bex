@@ -22,7 +22,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** /pm-brainstorm for w37 (one aspect of Render parity: Metrics), 2026-12-09, item 2. Absorbs [w34-routine/479](../../../w34-routine/done/479.md), [w34-routine/153](../../../w34-routine/done/153.md) and [w34-routine/478](../../../w34-routine/done/478.md), re-checked against the code at `76ace742ea`. Related: [w34-routine/033](../../../w34-routine/blocked/033.md), whose finished fix waits in w34-routine.
+- **Source:** /pm-brainstorm for w37 (one aspect of Render parity: Metrics), 2026-12-09, item 2. Absorbs [w34-routine/479](../../../w34-routine/done/479.md), [w34-routine/153](../../../w34-routine/done/153.md) and [w34-routine/478](../../../w34-routine/done/478.md), re-checked against the code at `76ace742ea`. Related: [w34-routine/033](../../../w34-routine/done/033.md), whose finished fix waits in w34-routine.
 - **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../../docs/ADR006-bex-api.md) (one Core, three adapters) and the [ADR018 Metrics rows](../../../../docs/ADR018/metrics.md#metrics).
 - **Expected outcome:** Render's REST contract answers bad input with 400; bex stops answering 200 whenever the scope or window happens to be empty.
 - **Why now:** Each of the early-return branches needs its own patch in `metrics/{rest,graphql,project,service,datastore}.go`. One worker can do them in sequence; separate w34-routine runs would collide. Landing w34-routine/033 first (`/unblock w34-routine`) avoids redoing its part.
@@ -37,4 +37,4 @@ Closed 2026-12-10. Every metrics read judges its query in full before it answers
 - **Bandwidth sources (t003):** the 2025-03-09 floor is checked on the window with its omitted start filled in, before the cap. Cases cover an end alone before the floor, one across it, one on an empty project, and one on it (`TestBandwidthSourcesRefusals`).
 - Each new test fails with its fix reverted. Render parity is recorded in [ADR018 Metrics](../../../../docs/ADR018/metrics.md#bad-input-on-an-empty-scope-or-window).
 
-**Still parked in [w34-routine/033](../../../w34-routine/blocked/033.md) (not landed on `origin/main` at `a731cfefa5`; its stash is `loopx/w34-routine/033` in the w34 checkout):** MCP `get_metrics`' window, latency-plan and percentile checks on an empty scope, and GraphQL `metrics`' percentile check on one. m927 did not reimplement them. It added only w34-routine/479's argument checks to `get_metrics`, in a block above 033's insertion point.
+**Still parked in [w34-routine/033](../../../w34-routine/done/033.md) (not landed on `origin/main` at `a731cfefa5`; its stash is `loopx/w34-routine/033` in the w34 checkout):** MCP `get_metrics`' window, latency-plan and percentile checks on an empty scope, and GraphQL `metrics`' percentile check on one. m927 did not reimplement them. It added only w34-routine/479's argument checks to `get_metrics`, in a block above 033's insertion point.

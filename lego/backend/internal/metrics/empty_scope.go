@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -25,15 +26,14 @@ import (
 // A project, environment or region scope with nothing to read answers empty,
 // but only after refusing what a read of any one of its resources would
 // refuse, so bad input is the same 400 whether or not the scope holds data
-// (w37/m927, w34-routine/479). Each check below is the one the per-resource
-// read itself runs. The scope is already authorized as a whole
-// (resolveMetricScope), so judging the input first leaks nothing.
+// (w37/m927, w34-routine/479, w34-routine/033). Each check below is the one
+// the per-resource read itself runs. The scope is already authorized as a
+// whole (resolveMetricScope), so judging the input first leaks nothing.
 
 // checkEmptyMetricRead refuses, for a scope with no resource to read, what a
 // read of q.Metric refuses past authorization: the window, the workspace
 // plan's latency gate, the arguments, the plan's host and path gate
-// (w37/m924) and the step. Percentiles are judged where they are parsed:
-// REST's parseMetricParams, and GraphQL's and MCP's in w34-routine/033.
+// (w37/m924), the percentiles (w34-routine/033), and the step.
 func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q MetricQuery) error {
 	var err error
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
@@ -50,9 +50,45 @@ func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q 
 	if err := s.requireRequestFilters(ctx, workspace, q); err != nil {
 		return err
 	}
+	if err := checkQuantileArgs(q); err != nil {
+		return err
+	}
 	q = q.normalized(s.Now())
 	_, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution)
 	return err
+}
+
+// checkMetricNonPlanArgs runs every non-plan validation from
+// checkEmptyMetricRead. Used by MCP get_metrics when a workspace plan does not
+// support http_latency (Render MCP answers an empty latency series instead of
+// failing the call, w37/m897) so malformed arguments, percentiles, and windows
+// still fail on Hobby just as on Pro (w34-routine/033).
+func (s *Service) checkMetricNonPlanArgs(q MetricQuery) error {
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+		return err
+	}
+	if q, err = checkMetricArgs(q); err != nil {
+		return err
+	}
+	if err := checkQuantileArgs(q); err != nil {
+		return err
+	}
+	q = q.normalized(s.Now())
+	_, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution)
+	return err
+}
+
+// checkQuantileArgs validates both percentile bounds ([0, 1]) and the
+// per-request percentile count limit (matching Metrics and MetricsWithQuantiles).
+func checkQuantileArgs(q MetricQuery) error {
+	if err := checkQuantileRange(q); err != nil {
+		return err
+	}
+	if len(normalizeQuantiles(q.Quantiles)) > maxLatencyQuantiles {
+		return fmt.Errorf("%w: at most %d latency percentiles per request", core.ErrBadRequest, maxLatencyQuantiles)
+	}
+	return nil
 }
 
 // checkMetricArgs judges q's arguments against q.Metric whichever resource

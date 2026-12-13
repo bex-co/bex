@@ -626,6 +626,7 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 		}
 	}
 	skipUnreadable := resolved.Scoped && len(in.scope.Resources) == 0
+	anyRead := false
 	for _, res := range resolved.IDs {
 		var series []QuantileSeries
 		if isBandwidth {
@@ -639,7 +640,13 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 			}
 			return nil, err
 		}
+		anyRead = true
 		out = append(out, series...)
+	}
+	if skipUnreadable && !anyRead {
+		if err := s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, in.query); err != nil {
+			return nil, err
+		}
 	}
 	if resolved.Scoped && !in.byResource && q.GroupBy != "" && q.Metric != MetricHTTPLatency {
 		out = sumByLabel(seriesGroupLabel(q.GroupBy), out)
@@ -708,6 +715,9 @@ func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string)
 		return nil, err
 	}
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+		return nil, err
+	}
+	if err := checkQuantileRange(q); err != nil {
 		return nil, err
 	}
 	q.Metric = MetricDisk

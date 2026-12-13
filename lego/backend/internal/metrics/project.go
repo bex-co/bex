@@ -347,6 +347,9 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 			return ProjectMetrics{}, err
 		}
 	}
+	if err := checkQuantileArgs(MetricQuery{Quantiles: q.Quantiles}); err != nil {
+		return ProjectMetrics{}, err
+	}
 	charted := 0
 	for _, r := range scoped {
 		if chartsResource(q.Metric, r) {
@@ -357,8 +360,17 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 		return ProjectMetrics{}, err
 	}
 	// One window for every resource, so each one's series share the grid the
-	// groups add up on.
-	mq := MetricQuery{Metric: q.Metric, Start: q.Start, End: q.End, Resolution: q.Resolution, Quantiles: q.Quantiles}.normalized(s.Now())
+	// groups add up on. Validate capStart + checkReadWindow once up front so an
+	// empty scope (or one with zero charted resources) refuses invalid windows
+	// identically to a populated one (w34-routine/033).
+	start, err := s.capStart(q.Start, q.End)
+	if err != nil {
+		return ProjectMetrics{}, err
+	}
+	mq := MetricQuery{Metric: q.Metric, Start: start, End: q.End, Resolution: q.Resolution, Quantiles: q.Quantiles}.normalized(s.Now())
+	if _, err := checkReadWindow(mq.Metric, mq.Start, mq.End, mq.Resolution); err != nil {
+		return ProjectMetrics{}, err
+	}
 	if groupBy == ProjectGroupByStatusCode {
 		mq.GroupBy = groupByStatus
 	}

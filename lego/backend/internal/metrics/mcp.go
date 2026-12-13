@@ -264,7 +264,7 @@ func mcpMetricsError(err error, metricType string) error {
 	return err
 }
 
-func mcpMetricReadError(q MetricQuery, err error) error {
+func (s *Service) mcpMetricReadError(q MetricQuery, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -278,7 +278,9 @@ func mcpMetricReadError(q MetricQuery, err error) error {
 	if q.Metric == MetricHTTPLatency && errors.As(err, &coded) &&
 		coded.Code == core.PlanFeatureRequiredCode && coded.Params["feature"] == "latencyMetrics" {
 		// The shared read checks the workspace's plan before its arguments.
-		return checkQuantileRange(q)
+		// Validate every non-plan argument so malformed filters, percentiles,
+		// and windows still fail on Hobby just as on Pro (w34-routine/033).
+		return s.checkMetricNonPlanArgs(q)
 	}
 	return err
 }
@@ -424,18 +426,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return nil, nil, err
 		}
 		if scoped && len(explicit) == 0 {
-			// A scope is authorized as a whole, so each metric's arguments are
-			// judged before any resource is read: one with nothing to read
-			// refuses them as one with a service does (w37/m927), and so is a
-			// host or path below Pro (w37/m924). Its window, latency plan and
-			// percentiles are w34-routine/033's.
+			// A scope is authorized as a whole, so each metric's window, plan
+			// gates, arguments, percentiles and step are judged before any
+			// resource is read: an empty scope (or one filtered to zero
+			// resources) refuses them as a read of one service does
+			// (w37/m927, w37/m924, w34-routine/033).
 			for _, metricType := range in.MetricTypes {
-				read, err := checkMetricArgs(scope.forMetric(q, metricIDFor(metricType)))
-				if err != nil {
-					return nil, nil, err
-				}
-				if err := s.requireRequestFilters(ctx, resolved.WorkspaceID, read); err != nil {
-					return nil, nil, err
+				read := scope.forMetric(q, metricIDFor(metricType))
+				if err := s.mcpMetricReadError(read, s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, read)); err != nil {
+					return nil, nil, mcpMetricsError(err, metricType)
 				}
 			}
 		}
@@ -486,7 +485,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				}
 				// An unavailable metric must not erase the series that were
 				// successfully read for this resource.
-				err = mcpMetricReadError(read, err)
+				err = s.mcpMetricReadError(read, err)
 				if err != nil {
 					if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
 						skipped = true

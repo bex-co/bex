@@ -202,10 +202,14 @@ func TestEmptyScopeRefusesWhatAResourceRefuses(t *testing.T) {
 		"GraphQL metrics CPU blank instance":      gqlRefusal(`{ metrics(query: {name: "CPU", filters: [%s, {field: "INSTANCE", values: [""]}]}) { series { unit } } }`),
 		"GraphQL metrics DISK_USAGE percentage":   gqlRefusal(`{ metrics(query: {name: "DISK_USAGE", percentage: true, filters: [%s]}) { series { unit } } }`),
 		"GraphQL metrics DISK_USAGE instance":     gqlRefusal(`{ metrics(query: {name: "DISK_USAGE", filters: [%s, {field: "INSTANCE", values: ["web-1"]}]}) { series { unit } } }`),
-		// MCP get_metrics (479 repro 5).
+		"GraphQL metrics HTTP_LATENCY quantile":   gqlRefusal(`{ metrics(query: {name: "HTTP_LATENCY", parameters: [{quantile: 5.0}], filters: [%s]}) { series { unit } } }`),
+		// MCP get_metrics (479 repro 5 & w34-routine/033).
 		"MCP http_request_count wildcards": mcpRefusal(map[string]any{"metricTypes": []string{"http_request_count"}, "httpPath": ninePaths}),
 		"MCP cpu_usage blank instance":     mcpRefusal(map[string]any{"metricTypes": []string{"cpu_usage"}, "instance": []string{""}}),
 		"MCP http_latency host length":     mcpRefusal(map[string]any{"metricTypes": []string{"http_latency"}, "httpHost": strings.Repeat("h", maxHostPatternLen+1)}),
+		"MCP http_latency quantile":        mcpRefusal(map[string]any{"metricTypes": []string{"http_latency"}, "httpLatencyQuantile": 5.0}),
+		"MCP cpu_usage inverted window":    mcpRefusal(map[string]any{"metricTypes": []string{"cpu_usage"}, "startTime": "2026-12-01T00:00:00Z", "endTime": "2026-01-01T00:00:00Z"}),
+		"MCP cpu_usage future start":       mcpRefusal(map[string]any{"metricTypes": []string{"cpu_usage"}, "startTime": "2099-01-01T00:00:00Z"}),
 	}
 	for name, probe := range probes {
 		t.Run(name, func(t *testing.T) {

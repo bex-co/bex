@@ -26,7 +26,7 @@ This is the Metrics part of the [Render parity matrix](../ADR018-render-parity.m
 - **A window before the service existed or past the plan's retention, and a disk read of a service with no disk,** answer empty only after an unknown metric, a `percentage` with no limit to divide by, an inverted window and the point budget are refused (`TestEmptyWindowsAnswerOnlyAValidQuery`, [w34-routine/153](../../.pm/w34-routine/done/153.md)).
 - **`GET /v1/metrics/bandwidth-sources`** refuses a window that starts before 2025-03-09 when only `endTime` is given, because an omitted `startTime` opens the window an hour before `endTime`. This is Render's "bandwidth sources data is only available after 2025-03-09" ([w34-routine/478](../../.pm/w34-routine/done/478.md)).
 
-Still parked: the window, plan and percentile checks of MCP `get_metrics` on an empty scope, and GraphQL `metrics`' percentile check on one, are [w34-routine/033](../../.pm/w34-routine/blocked/033.md)'s finished fix, which waits in w34-routine.
+**Closed (2026-12-13, [w34-routine/033](../../.pm/w34-routine/done/033.md)):** MCP `get_metrics` now runs `checkEmptyMetricRead` (through `mcpMetricReadError`, so valid Hobby `http_latency` stays empty per w37/m897 while malformed filters, percentiles, and windows fail) on every project or environment scope before any resource is read, GraphQL `metrics` (`checkEmptyMetricRead`, including all-unreadable scopes) and `projectMetrics` enforce quantile bounds/count and window checks post-authorization on empty scopes too (`TestMCPEmptyScopeValidation`, `TestGraphQLMetricsEmptyScopeQuantileValidation`, `TestEmptyScopeRefusesWhatAResourceRefuses`).
 
 ### A resource named twice
 
