@@ -14,7 +14,7 @@ without the fixture's # header:
     render-postgres-prices.tsv    Postgres: compute, price, RAM, connections, plan ID
     render-keyvalue-prices.tsv    Key Value: compute, price, RAM, storage, connections, plan ID
     render-cron-prices.tsv        Cron Jobs: compute, price per minute, RAM, plan ID
-    render-workflow-prices.tsv    Workflows: compute, price, RAM, plan ID
+    render-workflow-prices.tsv    Workflows: compute, price, RAM, memory price, plan ID
     render-sandbox-prices.tsv     Sandboxes: compute, CPU price, RAM, memory price, plan ID
     render-pricing-faq.tsv        the FAQ: question, answer
     render-plan-table.tsv         the plan comparison table: section, row, 4 plans
@@ -47,7 +47,7 @@ PRICE_TABLES = (
     ("render-postgres-prices.tsv", ("## Compute", "### Postgres"), ("Compute", "Price", "RAM", "Connections", "Plan ID")),
     ("render-keyvalue-prices.tsv", ("## Compute", "### Key Value"), ("Compute", "Price", "RAM", "Storage", "Connections", "Plan ID")),
     ("render-cron-prices.tsv", ("## Compute", "### Cron Jobs"), ("Compute", "Price", "RAM", "Plan ID")),
-    ("render-workflow-prices.tsv", ("## Compute", "### Workflows"), ("Compute", "Price", "RAM", "Plan ID")),
+    ("render-workflow-prices.tsv", ("## Compute", "### Workflows"), ("Compute", "Price", "RAM", "Column 4", "Plan ID")),
     ("render-sandbox-prices.tsv", ("## Compute", "### Sandboxes"), ("Compute", "Price", "RAM", "Memory price", "Plan ID")),
 )
 

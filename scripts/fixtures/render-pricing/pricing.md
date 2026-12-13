@@ -148,8 +148,8 @@ Deploy for free, scale compute as you need.
 | Compute | Price | RAM | Storage | Connections | Plan ID |
 |---|---|---|---|---|---|
 | Free | $0/month | 25 MB RAM | -- | 50 connections | free |
-| Standard CPU | $10/month | 256 MB RAM | 256 MB storage | 200 connections | 256mb |
-| Standard CPU | $20/month | 1 GB RAM | 2.5 GB storage | 250 connections | 1g |
+| Standard CPU | $10/month | 256 MB RAM | 256 MB storage | 250 connections | 256mb |
+| Standard CPU | $20/month | 1 GB RAM | 2.5 GB storage | 1,000 connections | 1g |
 | Standard CPU | $60/month | 3 GB RAM | 3 GB storage | 3,000 connections | 3g |
 | Standard CPU | $100/month | 5 GB RAM | 5 GB storage | 5,000 connections | 5g |
 | Standard CPU | $200/month | 10 GB RAM | 10 GB storage | 10,000 connections | 10g |
@@ -182,18 +182,20 @@ Deploy for free, scale compute as you need.
 ### Workflows
 
 - Fully managed durable execution
-- Sub-second task spin-up
-- Automatic task retries
-- Run up to 10,000 CPUs of parallel task compute
+- Sub-second spin-up
+- Flex plan billed on active CPU and memory
+- [Run state retention](https://render.com/docs/workflows-limits#state-retention) for $0.25/GB
+- Run up to 10,000 CPUs of parallel compute
+- Higher limits [on request](https://render.com/docs/workflows-limits)
 
-| Compute | Price | RAM | Plan ID |
-|---|---|---|---|
-| Up to 1 CPU | $0.20 / active CPU hour; $0.05 / active GB hour | Up to 4GB RAM | flex |
-| 2 CPU | $0.40/hour | 4 GB RAM | 2c-4g |
-| 2 CPU | $0.70/hour | 8 GB RAM | 2c-8g |
-| 4 CPU | $1.00/hour | 8 GB RAM | 4c-8g |
-| 4 CPU | $1.50/hour | 16 GB RAM | 4c-16g |
-| 8 CPU | $2.50/hour | 32 GB RAM | 8c-32g |
+| Compute | Price | RAM | Column 4 | Plan ID |
+|---|---|---|---|---|
+| Up to 1 CPU | $0.20 / active CPU hour | Up to 4GB RAM | $0.05 / active GB hour | flex |
+| 2 CPU | $0.40/hour | 4 GB RAM | Included in hourly price | 2c-4g |
+| 2 CPU | $0.70/hour | 8 GB RAM | Included in hourly price | 2c-8g |
+| 4 CPU | $1.00/hour | 8 GB RAM | Included in hourly price | 4c-8g |
+| 4 CPU | $1.50/hour | 16 GB RAM | Included in hourly price | 4c-16g |
+| 8 CPU | $2.50/hour | 32 GB RAM | Included in hourly price | 8c-32g |
 
 ### Sandboxes
 
@@ -248,10 +250,11 @@ Compare features across workspace plans.
 | Key-value (Redis-compatible) | ✓ | ✓ | ✓ | ✓ |
 | Cron jobs | ✓ | ✓ | ✓ | ✓ |
 | Workflows | ✓ | ✓ | ✓ | ✓ |
-| - Parallel task compute (The combined CPU and RAM a workflow service's task runs can use at once.) | 10,000 CPU (40,000 GB RAM) | 10,000 CPU (40,000 GB RAM) | 10,000 CPU (40,000 GB RAM) | Custom |
-| - New task compute per minute (The CPU and RAM a workflow service can start for new task runs each minute. Runs over the limit wait in the queue.) | 16 CPU (64 GB RAM) | 32 CPU (128 GB RAM) | 32 CPU (128 GB RAM) | Custom |
+| - Parallel compute (The combined CPU and RAM a workflow service's runs can use at once.) | 10,000 CPU (40,000 GB RAM) | 10,000 CPU (40,000 GB RAM) | 10,000 CPU (40,000 GB RAM) | Custom |
+| - New compute per minute (The CPU and RAM a workflow service can start for new runs each minute. Runs over the limit wait in the queue.) | 16 CPU (64 GB RAM) | 32 CPU (128 GB RAM) | 32 CPU (128 GB RAM) | Custom |
+| - Run state retention (Inputs and return values for each run and step, kept for 30 days for retries and debugging. Each GB is billed once.) | $0.25 per GB | $0.25 per GB | $0.25 per GB | $0.25 per GB |
 | Sandboxes | ✓ | ✓ | ✓ | ✓ |
-| - Default concurrent sandboxes (The number of sandboxes your workspace can run at once. Contact support ([support@render.com](mailto:support@render.com)) to raise it.) | 100 | 1,000 (Up to 5,000 on request) | 1,000 (Up to 10,000 on request) | Custom |
+| - Default concurrent sandboxes (The number of sandboxes each sandbox group can run at once. Each workspace can have up to 10 groups by default. Contact support ([support@render.com](mailto:support@render.com)) to raise it.) | 100 | 1,000 (Up to 5,000 on request) | 1,000 (Up to 10,000 on request) | Custom |
 | - Maximum session length (How long a sandbox can run continuously before it ends.) | No limit | No limit | No limit | No limit |
 | - Snapshot storage (Storage for saved sandbox snapshots.) | $0.08 per GB per month | $0.08 per GB per month | $0.08 per GB per month | $0.08 per GB per month |
 | Service scaling | ✓ | ✓ | ✓ | ✓ |
@@ -369,7 +372,7 @@ Render charges for three things: your workspace plan (flat subscription), metere
 
 ### How am I billed for compute?
 
-[Compute plans](https://render.com/pricing#compute) are set at a per-service basis, and billing is prorated to the second. If you create a web service on a paid compute plan and turn it off 24 hours later, you are only billed for 24 hours of compute. This also applies to service types that spin up and shut down automatically, like Cron Jobs and Workflows. You are only billed for compute when these services are actively running your workload.
+[Compute plans](https://render.com/pricing#compute) are set at a per-service basis, and billing is prorated to the second. If you create a web service on a paid compute plan and turn it off 24 hours later, you are only billed for 24 hours of compute. This also applies to service types that spin up and shut down automatically, like Cron Jobs and Workflows. You are only billed for compute when these services are actively running your workload. For Render Sandboxes, you pay for the CPU each sandbox actually uses plus its provisioned memory, and nothing for compute while it's suspended.
 
 ### My Pro or Scale workspace did not have any activity or services this month. Will I still be charged for the workspace subscription? 
 

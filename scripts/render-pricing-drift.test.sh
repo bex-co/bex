@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unit tests for render-pricing-drift.sh. Network-free: the two pages are
 # file:// URLs to copies of render.com's markdown (pricing.md read on
-# 2026-12-09, platform-features-by-plan.md on 2026-11-26;
+# 2026-12-10, platform-features-by-plan.md on 2026-11-26;
 # scripts/fixtures/render-pricing/), so what is under test is the script's own
 # logic: the parser reproduces every fixture in
 # lego/backend/internal/pricing/testdata/ from the pages, a changed, added or
@@ -57,7 +57,7 @@ page_with() { # page_with <name> <page> <sed expression>
   echo "$sandbox/$1.md"
 }
 
-check "the pages as read pass" 0 "all 202 rows match the fixtures" run_with "$pricing" "$features"
+check "the pages as read pass" 0 "all 203 rows match the fixtures" run_with "$pricing" "$features"
 
 # parse writes each table exactly as its fixture holds it, header aside: the
 # fixtures are the parser's reading of the page, not a hand copy.
@@ -108,12 +108,18 @@ check "a changed FAQ answer fails" 1 'changed: faq: Why was I charged $1 after a
   run_with "$(page_with faq "$pricing" 's#The charge is refunded after the transaction completes.#The charge is kept.#')" "$features"
 check "a feature Render drops fails" 1 'removed: features: Webhooks' \
   run_with "$pricing" "$(page_with no-webhooks "$features" '/^##### Webhooks$/d')"
-check "the Key Value limit disagreement resolving fails" 1 'render.com/pricing now shows 250 connections, where it showed 200' \
-  run_with "$(page_with kv "$pricing" 's#| 256 MB storage | 200 connections | 256mb |#| 256 MB storage | 250 connections | 256mb |#')" "$features"
+check "a Key Value connection limit leaving connlimit's fails" 1 'keyvalue: 256mb: Render allows 200 connections, pricing.yaml keyvalue starter allows 250 (connlimit)' \
+  run_with "$(page_with kv "$pricing" 's#| 256 MB storage | 250 connections | 256mb |#| 256 MB storage | 200 connections | 256mb |#')" "$features"
 
 # Pages the parser cannot read fail by name, never as rows that all vanished.
 check "a table whose columns changed fails" 1 "Postgres's columns are now" \
   run_with "$(page_with columns "$pricing" 's#^| Compute | Price | RAM | Connections | Plan ID |$#| Compute | Price | RAM | Storage | Plan ID |#')" "$features"
+# Workflows' memory price has its own column since 2026-12-10 ("Column 4" in
+# the markdown copy): the four-column table it replaced no longer reads.
+check "the four-column Workflows table fails" 1 "Workflows's columns are now ['Compute', 'Price', 'RAM', 'Plan ID']" \
+  run_with "$(page_with workflows "$pricing" 's#^| Compute | Price | RAM | Column 4 | Plan ID |$#| Compute | Price | RAM | Plan ID |#')" "$features"
+check "a changed Workflows memory price fails" 1 'changed: workflows: flex' \
+  run_with "$(page_with workflows-memory "$pricing" 's#| $0.05 / active GB hour | flex |#| $0.06 / active GB hour | flex |#')" "$features"
 check "a section Render renamed fails" 1 "has no ## Compute > ### Postgres section" \
   run_with "$(page_with renamed "$pricing" 's#^\#\#\# Postgres$#\#\#\# Databases#')" "$features"
 printf '<!DOCTYPE html><html><body>Service unavailable</body></html>\n' >"$sandbox/error.md"

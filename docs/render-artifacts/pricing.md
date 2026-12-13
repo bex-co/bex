@@ -110,7 +110,7 @@ $0.005 per build-minute above the plan's included build-minute allowance.
 
 ## Workspace plan comparison table (read 2026-11-16, w7/m429)
 
-Source: render.com/pricing, the workspace plan comparison table, read from the page's embedded table data on 2026-11-16: every row and every column as the page displays it ("✓" a tick, "—" a blank cell, a cell's footnote after it). The same rows are the fixture `lego/backend/internal/pricing/testdata/render-plan-table.tsv`, and `plan_table_test.go` fails while any row has no disposition in bex ([ADR030 §9](../ADR030-pricing.md#9-workspace-plans-gate-renders-plan-features-w8-routinem137-w8-routinem138)). One cell the page does not display: the Wildcard domains row's ticks carry the text "$0.25 per domain per month" on every plan in the data, so whether Render bills a wildcard domain outside the included count is unverified.
+Source: render.com/pricing, the workspace plan comparison table, read from the page's embedded table data on 2026-11-16 (re-read 2026-12-10, `w22/m958`: the Workflows rows "Parallel task compute" and "New task compute per minute" became "Parallel compute" and "New compute per minute" with the same values, and "Run state retention" was added, all non-goals): every row and every column as the page displays it ("✓" a tick, "—" a blank cell, a cell's footnote after it). The same rows are the fixture `lego/backend/internal/pricing/testdata/render-plan-table.tsv`, and `plan_table_test.go` fails while any row has no disposition in bex ([ADR030 §9](../ADR030-pricing.md#9-workspace-plans-gate-renders-plan-features-w8-routinem137-w8-routinem138)). One cell the page does not display: the Wildcard domains row's ticks carry the text "$0.25 per domain per month" on every plan in the data, so whether Render bills a wildcard domain outside the included count is unverified.
 
 | Section | Row | Hobby | Pro | Scale | Enterprise |
 | --- | --- | --- | --- | --- | --- |
@@ -130,8 +130,9 @@ Source: render.com/pricing, the workspace plan comparison table, read from the p
 | Render Services & Storage | Key-value (Redis-compatible) | ✓ | ✓ | ✓ | ✓ |
 | Render Services & Storage | Cron jobs | ✓ | ✓ | ✓ | ✓ |
 | Render Services & Storage | Workflows | ✓ | ✓ | ✓ | ✓ |
-| Render Services & Storage | Parallel task compute | 10,000 CPU 40,000 GB RAM | 10,000 CPU 40,000 GB RAM | 10,000 CPU 40,000 GB RAM | Custom |
-| Render Services & Storage | New task compute per minute | 16 CPU 64 GB RAM | 32 CPU 128 GB RAM | 32 CPU 128 GB RAM | Custom |
+| Render Services & Storage | Parallel compute | 10,000 CPU 40,000 GB RAM | 10,000 CPU 40,000 GB RAM | 10,000 CPU 40,000 GB RAM | Custom |
+| Render Services & Storage | New compute per minute | 16 CPU 64 GB RAM | 32 CPU 128 GB RAM | 32 CPU 128 GB RAM | Custom |
+| Render Services & Storage | Run state retention | $0.25 per GB | $0.25 per GB | $0.25 per GB | $0.25 per GB |
 | Render Services & Storage | Sandboxes | ✓ | ✓ | ✓ | ✓ |
 | Render Services & Storage | Default concurrent sandboxes | 100 | 1,000 Up to 5,000 on request | 1,000 Up to 10,000 on request | Custom |
 | Render Services & Storage | Maximum session length | No limit | No limit | No limit | No limit |

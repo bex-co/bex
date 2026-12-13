@@ -5,10 +5,13 @@
 # the HTML table's first row ("Compute: Render services run on compute"), a
 # link to the compute prices that the markdown copy does not carry and
 # render-compute-prices.tsv now captures. Columns: section, row, Hobby, Pro,
-# Scale, Enterprise. Captured in full in docs/render-artifacts/pricing.md; the
-# guard is plan_table_test.go (w7/m429). scripts/render-pricing-drift.sh
-# re-reads the page every week and fails on any changed, added or removed row
-# (w4/m690).
+# Scale, Enterprise. Re-read 2026-12-10: Render renamed the Workflows rows
+# "Parallel task compute" and "New task compute per minute" to "Parallel
+# compute" and "New compute per minute", with the same values, and added "Run
+# state retention" ($0.25 per GB on every plan). Captured in full in
+# docs/render-artifacts/pricing.md; the guard is plan_table_test.go (w7/m429).
+# scripts/render-pricing-drift.sh re-reads the page every week and fails on any
+# changed, added or removed row (w4/m690).
 Render Services & Storage	Maximum services	25	Unlimited	Unlimited	Unlimited
 Render Services & Storage	Static Sites	yes	yes	yes	yes
 Render Services & Storage	Standard services	yes	yes	yes	yes
@@ -24,8 +27,9 @@ Render Services & Storage	High availability	yes	yes	yes	yes
 Render Services & Storage	Key-value (Redis-compatible)	yes	yes	yes	yes
 Render Services & Storage	Cron jobs	yes	yes	yes	yes
 Render Services & Storage	Workflows	yes	yes	yes	yes
-Render Services & Storage	Parallel task compute	10,000 CPU 40,000 GB RAM	10,000 CPU 40,000 GB RAM	10,000 CPU 40,000 GB RAM	Custom
-Render Services & Storage	New task compute per minute	16 CPU 64 GB RAM	32 CPU 128 GB RAM	32 CPU 128 GB RAM	Custom
+Render Services & Storage	Parallel compute	10,000 CPU 40,000 GB RAM	10,000 CPU 40,000 GB RAM	10,000 CPU 40,000 GB RAM	Custom
+Render Services & Storage	New compute per minute	16 CPU 64 GB RAM	32 CPU 128 GB RAM	32 CPU 128 GB RAM	Custom
+Render Services & Storage	Run state retention	$0.25 per GB	$0.25 per GB	$0.25 per GB	$0.25 per GB
 Render Services & Storage	Sandboxes	yes	yes	yes	yes
 Render Services & Storage	Default concurrent sandboxes	100	1,000 Up to 5,000 on request	1,000 Up to 10,000 on request	Custom
 Render Services & Storage	Maximum session length	No limit	No limit	No limit	No limit

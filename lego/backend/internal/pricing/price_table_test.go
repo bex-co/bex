@@ -57,7 +57,7 @@ var priceFixtures = []struct {
 	{"render-postgres-prices.tsv", "postgres", 5, 4},
 	{"render-keyvalue-prices.tsv", "keyvalue", 6, 5},
 	{"render-cron-prices.tsv", "cron", 4, 3},
-	{"render-workflow-prices.tsv", "workflows", 4, 3},
+	{"render-workflow-prices.tsv", "workflows", 5, 4},
 	{"render-sandbox-prices.tsv", "sandboxes", 5, 4},
 	{"render-pricing-faq.tsv", "faq", 2, 0},
 }
@@ -133,16 +133,6 @@ func renderConnections(cell string) (int32, bool) {
 	return int32(n), err == nil
 }
 
-// keyValueConnectionDisagreements are the Key Value plans whose connection
-// limit on render.com/pricing differs from render.com/docs/compute-plans
-// (both read 2026-11-26): plan ID → the pricing page's figure. bex enforces
-// compute-plans' 250 and 1,000 (connlimit.Valkey, w6/m456): it is Render's
-// plan reference, listing each plan ID beside its legacy name and limit; its
-// figures follow the one connection per megabyte every larger plan has on
-// both pages; and the higher limit never refuses a client Render would admit.
-// ADR030 §9 records the choice.
-var keyValueConnectionDisagreements = map[string]int32{"256mb": 200, "1g": 250}
-
 // instanceTier is a Render plan bex sells as one tier: the tier's monthly
 // price is Render's × 0.70 to the cent, it runs Render's RAM (and, for a
 // datastore, Render's connection limit), and the tier catalog's aliases
@@ -212,13 +202,6 @@ func checkConnections(t reporter, row planRow, ref string, limit int32) {
 	shown, ok := renderConnections(cell)
 	if !ok {
 		t.Errorf("%s: unreadable connections %q", row.key, cell)
-		return
-	}
-	planID := row.values[len(row.values)-1]
-	if pricingPage, disagrees := keyValueConnectionDisagreements[planID]; disagrees && strings.HasPrefix(row.key, "keyvalue: ") {
-		if shown != pricingPage {
-			t.Errorf("%s: render.com/pricing now shows %s, where it showed %d against compute-plans' %d: re-read both pages and update keyValueConnectionDisagreements and ADR030 §9", row.key, cell, pricingPage, limit)
-		}
 		return
 	}
 	if shown != limit {
@@ -403,7 +386,7 @@ var priceDispositions = map[string]planDisposition{
 	// § Frequently Asked Questions
 	"faq: How does billing work?": rule("ADR030 §2: a plan fee (pricing.yaml workspace), metered usage and compute"),
 
-	"faq: How am I billed for compute?": rule("pricing.yaml compute usdPerSecond: instance_seconds billed per second (ADR023), a cron job only while a run executes (ADR030 §7)"),
+	"faq: How am I billed for compute?": rule("pricing.yaml compute usdPerSecond: instance_seconds billed per second (ADR023), a cron job only while a run executes (ADR030 §7), a sandbox for the CPU it uses and its provisioned memory and no compute while suspended (ADR030 §15, §17)"),
 
 	"faq: My Pro or Scale workspace did not have any activity or services this month. Will I still be charged for the workspace subscription?": rule("ADR030 §19, w4/blocked/m689: bex charges no plan fee yet, so it has none to waive"),
 
@@ -540,17 +523,18 @@ func TestPriceTableGuardReportsAddedAndRemovedRows(t *testing.T) {
 	}
 }
 
-// The Key Value connection disagreement holds both ways: Render's pricing
-// page moving to compute-plans' figure fails, as does any other limit
-// leaving connlimit's.
-func TestKeyValueConnectionDisagreementIsChecked(t *testing.T) {
+// Every Key Value plan's connections are held to connlimit's, both ways:
+// render.com/pricing and render.com/docs/compute-plans agree since 2026-12-10
+// (ADR030 §9).
+func TestKeyValueConnectionsFollowConnlimit(t *testing.T) {
 	for _, tt := range []struct {
 		planID, cell string
 		fail         bool
 	}{
-		{"256mb", "200 connections", false},
-		{"256mb", "250 connections", true},
-		{"1g", "1,000 connections", true},
+		{"256mb", "250 connections", false},
+		{"256mb", "200 connections", true},
+		{"1g", "1,000 connections", false},
+		{"1g", "250 connections", true},
 		{"3g", "3,000 connections", false},
 		{"3g", "3,500 connections", true},
 	} {
