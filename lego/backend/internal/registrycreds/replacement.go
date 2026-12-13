@@ -110,7 +110,32 @@ func (s *Service) ValidateRegistryCredentialUpdate(ctx context.Context, id, exis
 	if err != nil {
 		return replacementValidation{}, err
 	}
-	return s.checkReplacementImages(ctx, row, bindings, candidate)
+	validation, err := s.checkReplacementImages(ctx, row, bindings, candidate)
+	if err != nil || !validation.Valid {
+		return validation, err
+	}
+	// The apply refuses a replacement another rotation already selected for
+	// these services, so the preview refuses it too: a green preview the
+	// apply then rejects wastes the user's replacement (created or chosen on
+	// the preview's word). A replacement that names no existing credential
+	// can never match a pending selection, so any pending rotation blocks it.
+	if err := checkNoForeignPendingRotation(bindings, existingID); err != nil {
+		return replacementValidation{}, err
+	}
+	return validation, nil
+}
+
+// checkNoForeignPendingRotation refuses a replacement the apply would refuse:
+// a binding whose in-progress rotation already selected another credential.
+// Shared by the preview and the apply so the two never disagree about which
+// target may proceed.
+func checkNoForeignPendingRotation(bindings []replacementBinding, newID string) error {
+	for _, binding := range bindings {
+		if binding.pendingTarget != "" && binding.pendingTarget != newID {
+			return core.NewConflictError("REGISTRY_CREDENTIAL_REPLACEMENT_PENDING", "retry with the replacement credential already selected for these services", nil)
+		}
+	}
+	return nil
 }
 
 type replacementBinding struct {
@@ -230,10 +255,8 @@ func (s *Service) UpdateRegistryCredentialOnServices(ctx context.Context, oldID,
 			return core.NewConflictError("REGISTRY_CREDENTIAL_BINDING_CHANGED",
 				"the replacement or its services changed during validation; retry the operation", nil)
 		}
-		for _, binding := range current {
-			if binding.pendingTarget != "" && binding.pendingTarget != newID {
-				return core.NewConflictError("REGISTRY_CREDENTIAL_REPLACEMENT_PENDING", "retry with the replacement credential already selected for these services", nil)
-			}
+		if err := checkNoForeignPendingRotation(current, newID); err != nil {
+			return err
 		}
 
 		host, err := canonicalRegistryHost(row.Host)
