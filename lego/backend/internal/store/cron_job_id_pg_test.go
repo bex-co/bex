@@ -103,7 +103,7 @@ func TestCreateAppMintsCronJobPrefixAndMigration0418PG(t *testing.T) {
 	// name equals that crn- id.
 	auditID := ids.New(ids.Audit)
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO audit_events (id, at, actor_subject, auth_method, workspace_id, verb, resource, target, outcome)
+		INSERT INTO audit_events (id, at, caller, caller_method, workspace_id, verb, resource, target, outcome)
 		VALUES ($1, $2, 'crn-id-owner', 'session', $3, 'apps.Suspend', $4, $5, 'allowed')`,
 		auditID, now, ws.ID, "workspace:"+ws.ID, "service:"+cron.ID); err != nil {
 		t.Fatalf("insert audit_event for crn-: %v", err)
@@ -132,7 +132,7 @@ func TestCreateAppMintsCronJobPrefixAndMigration0418PG(t *testing.T) {
 	}
 	spuriousAuditID := ids.New(ids.Audit)
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO audit_events (id, at, actor_subject, auth_method, workspace_id, verb, resource, target, outcome)
+		INSERT INTO audit_events (id, at, caller, caller_method, workspace_id, verb, resource, target, outcome)
 		VALUES ($1, $2, 'crn-id-owner', 'session', $3, 'apps.Suspend', $4, $5, 'allowed')`,
 		spuriousAuditID, now.Add(time.Second), ws.ID, "workspace:"+ws.ID, "service:"+otherCronID); err != nil {
 		t.Fatalf("insert audit_event for deleted crn- target: %v", err)
