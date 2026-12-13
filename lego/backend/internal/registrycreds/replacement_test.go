@@ -160,6 +160,78 @@ func TestRegistryCredentialReplacementResumesAndKeepsHistoricalPulls(t *testing.
 	}
 }
 
+// Validate is the apply's preview: when a service's rotation already selected
+// another credential, the preview refuses exactly as the apply does instead
+// of reporting Valid and letting the apply fail after the user acted on it.
+func TestRegistryCredentialReplacementPreviewRefusesPendingRotation(t *testing.T) {
+	s, registry, _ := imageCheckService(t)
+	ctx := t.Context()
+	registry.Push("private/service:1", registryread.DefaultPlatform)
+	img := registrytest.Ref("private/service:1")
+	mk := func(secret string) CreateRequest {
+		return CreateRequest{Host: registrytest.Host, Username: registrytest.Username, Secret: secret}
+	}
+	old, err := s.Create(ctx, mk("old-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := s.Create(ctx, mk(registrytest.Password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	divergent, err := s.Create(ctx, mk(registrytest.Password))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "one", Namespace: "default"},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: img, RegistryCredentialID: &old.ID},
+	}
+	if err := s.Client.Create(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	// An interrupted rotation toward `selected` left its marker behind: the
+	// pull Secret for the replacement carries rotation-from=old.
+	marker := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      appv1alpha1.ExternalRegistryPullSecretName("one", selected.ID),
+			Namespace: "default",
+			Labels: map[string]string{
+				rotationFromLabel:                       old.ID,
+				appv1alpha1.LabelRegistryPullApp:        "one",
+				appv1alpha1.LabelRegistryPullCredential: selected.ID,
+			},
+		},
+		Type: corev1.SecretTypeDockerConfigJson,
+	}
+	if err := s.Client.Create(ctx, marker); err != nil {
+		t.Fatal(err)
+	}
+	pendingCode := func(err error) string {
+		var coded *core.CodedError
+		if errors.As(err, &coded) {
+			return coded.Code
+		}
+		return ""
+	}
+	if result, err := s.ValidateRegistryCredentialUpdate(ctx, old.ID, divergent.ID, nil); err == nil {
+		t.Fatalf("validate toward a credential the pending rotation did not select: Valid=%v, want the REGISTRY_CREDENTIAL_REPLACEMENT_PENDING refusal", result.Valid)
+	} else if got := pendingCode(err); got != "REGISTRY_CREDENTIAL_REPLACEMENT_PENDING" {
+		t.Fatalf("validate error code = %q, want REGISTRY_CREDENTIAL_REPLACEMENT_PENDING (%v)", got, err)
+	}
+	s.RebindService = func(ctx context.Context, name, oldID, newID string) error {
+		t.Fatal("refused replacement must not rebind a service")
+		return nil
+	}
+	if err := s.UpdateRegistryCredentialOnServices(ctx, old.ID, divergent.ID); pendingCode(err) != "REGISTRY_CREDENTIAL_REPLACEMENT_PENDING" {
+		t.Fatalf("apply error code = %q, want REGISTRY_CREDENTIAL_REPLACEMENT_PENDING (%v)", pendingCode(err), err)
+	}
+	// The rotation the marker selected still validates: preview and apply agree.
+	if result, err := s.ValidateRegistryCredentialUpdate(ctx, old.ID, selected.ID, nil); err != nil || !result.Valid {
+		t.Fatalf("validate toward the selected credential: %+v, %v", result, err)
+	}
+}
+
 type interruptedAliasWrite struct {
 	client.Client
 	oldID, newID string
