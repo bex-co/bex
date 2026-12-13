@@ -594,6 +594,47 @@ type CreateRequest struct {
 	Enabled    bool
 }
 
+// authorizeWebhookCreate is Create's head for adapters that must judge
+// surface-required fields (the REST create's enabled, ownerId and eventFilter
+// presence): it authorizes before the adapter judges any of them, so an
+// unauthorized caller reads the authz refusal, never a 400 naming which field
+// was wrong — the log-stream-write half of the authorize-before-validate
+// contract. The deferred audit keeps an allowed head silent (Create records
+// the one row once the endpoint lands) while a denial is written at once
+// under the same verb Create records, so every path audits as
+// webhooks.Create. The checks run in Create's own order.
+func (s *Service) authorizeWebhookCreate(ctx context.Context, ownerID string) (context.Context, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "webhooks.Create", core.RelCanManage); err != nil {
+		return ctx, err
+	}
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
+// authorizeWebhookUpdate is Update's head for adapters that must judge a raw
+// field before calling it (the REST PATCH's eventFilter shape): it scopes
+// and authorizes before the adapter judges anything, so an unauthorized
+// caller reads the authz refusal, never the field's 400. The credential-class
+// gate stays inside Update, which judges it per URL after validation — a
+// delegated caller renaming an endpoint passes this head and is still refused
+// only when it repoints. The deferred audit keeps an allowed head silent
+// (Update's held check records the row) while a denial is written at once
+// under the same verb Update records, so every path audits as
+// webhooks.Update.
+func (s *Service) authorizeWebhookUpdate(ctx context.Context, ownerID, id string) (context.Context, error) {
+	ctx, err := s.scopeEndpoint(ctx, ownerID, id)
+	if err != nil {
+		return ctx, err
+	}
+	if err := s.AuthorizeTargetAs(core.WithDeferredAllowedWriteAudit(ctx), "webhooks.Update", core.RelCanManage, core.WebhookTarget(id)); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
 // Create registers a new endpoint and returns it WITH its freshly minted
 // signing secret, which later manager reads return too (w3/m282). Admin-only
 // (RelCanManage) plus AuthorizeExportClass: an endpoint exports the workspace's

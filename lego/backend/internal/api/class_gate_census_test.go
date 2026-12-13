@@ -88,6 +88,8 @@ var classGateCensus = map[string]classGate{
 		"MCP delete_postgres_user", "MCP delete_postgres_credential"}},
 	"webhooks.Service.Create": {gate: exportGate, ops: []string{
 		"REST POST /v1/webhooks", "GQL Mutation.createWebhookEndpoint", "MCP create_webhook_endpoint"}},
+	"webhooks.Service.authorizeWebhookCreate": {gate: exportGate, ops: []string{
+		"REST POST /v1/webhooks"}},
 
 	// Membership.
 	"members.Service.Invite": {gate: mintGate, ops: []string{

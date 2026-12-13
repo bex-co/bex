@@ -184,6 +184,18 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
+		// The endpoint authorizes before the required fields are judged,
+		// like the deliveries reads: an unauthorized caller reads the authz
+		// refusal, never a 400 naming which field was wrong.
+		var ownerID string
+		if req.OwnerID != nil {
+			ownerID = *req.OwnerID
+		}
+		ctx, err := s.authorizeWebhookCreate(r.Context(), ownerID)
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		if req.Enabled == nil {
 			core.WriteErr(w, core.NewBadRequestError("WEBHOOK_ENABLED_REQUIRED", "enabled is required", map[string]any{"field": "enabled"}))
 			return
@@ -201,7 +213,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, core.NewBadRequestError("WEBHOOK_EVENT_FILTER_REQUIRED", "eventFilter is required", map[string]any{"field": "eventFilter"}))
 			return
 		}
-		v, err := s.Create(r.Context(), CreateRequest{
+		v, err := s.Create(ctx, CreateRequest{
 			OwnerID:    *req.OwnerID,
 			Name:       req.Name,
 			URL:        req.URL,
@@ -276,12 +288,20 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
+		// The endpoint authorizes before the filter shape is judged, like
+		// the deliveries reads: an unauthorized caller reads the authz
+		// refusal, never the eventFilter's 400.
+		ctx, err := s.authorizeWebhookUpdate(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		eventTypes, err := decodeEventFilter(req.EventFilter)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
 		}
-		v, err := s.Update(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"), UpdateRequest{
+		v, err := s.Update(ctx, r.URL.Query().Get("ownerId"), r.PathValue("id"), UpdateRequest{
 			Name:       req.Name,
 			URL:        req.URL,
 			Enabled:    req.Enabled,
