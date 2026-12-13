@@ -4,6 +4,11 @@
 
 ## Milestones
 
+- [ ] **m1045** — [Honor explicit time bounds on sandbox and one-off job log streams](m1045/README.md) (6 tasks, ~2h40m) ← sandbox logs brainstorm item 3, verified at `d535540db8` on 2026-12-12. Starts after w36/009.
+- [ ] **m1046** — [Keep the first lines of a sandbox that joins a busy log stream](m1046/README.md) (6 tasks, ~2h50m) ← sandbox logs brainstorm item 4, verified at `d535540db8` on 2026-12-12. Starts after w36/008 and w36/m1045.
+- [ ] **m1047** — [Filter logs by sandbox ID across multiple sandbox groups](m1047/README.md) (7 tasks, ~3h05m) ← sandbox logs brainstorm item 5, verified at `d535540db8` on 2026-12-12. Starts after w36/009.
+- [ ] **m1044** — [The permission catalog offers a level only to roles whose keys can use it, without widening `CoversRelation`](m1044/README.md) (6 tasks, ~2h45m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, item 3), re-verified at `origin/main` `5f66615a4b` and live Render docs on 2026-12-12; absorbs w34-routine/228, 388 (`109` already shipped in `w33/m974`)
+
 - [x] **m981** — **DONE 2026-12-11** — [Key Value's MCP writes answer Render's Key Value object, and a concurrent write retries instead of answering 500](done/m981/README.md) (7 tasks) ← /pm-brainstorm one aspect of render parity to w37, 2026-12-10 (round 3: Managed Key Value, item 1; filed to w36 at the user's request; verified at `bf34fb3ac4`; absorbs the Key Value slices of w34-routine/145, 329)
 - [ ] **m982** — **BLOCKED (t003's live check needs the user: there is no `dev-36` (`scripts/dev-env.sh` takes 1 to 10), and production has no API that puts a workspace into billing enforcement and no second QA login to act as a Developer; either give w36 a dev-N stack, or provide a Developer QA login for a protected environment and approve putting a disposable workspace into billing enforcement through the production control-plane database; then close out)** — [Key Value setting changes obey billing enforcement and protected environments, as Postgres's do](blocked/m982/README.md) (7 tasks; t001, t002 and t004–t006 done) ← /pm-brainstorm one aspect of render parity to w37, 2026-12-10 (round 3: Managed Key Value, item 2; filed to w36 at the user's request; verified at `bf34fb3ac4`; absorbs w34-routine/362 and 114's remainder)
 - [x] **m834** — [Build-source deploy security, operator `Wait` overlap policy, deferred `serviceScope`, and historical build/deploy provenance](done/m834/README.md) (9 tasks) ← from `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs `w34-routine/070`, `296`, `323`, `507` and the build-source slices of `w34-routine/373`, `489`
@@ -29,6 +34,11 @@
 - [x] **m953** — [A sync's page and Approve answer only for the plan Render would approve, in sanitized words](done/m953/README.md) (7 tasks, ~2h40m) ← same brainstorm, item 5; absorbs w34-routine/245, 528, 330, 439, 448
 
 ## Inbox
+
+- [ ] **008** — [Refresh sandbox log access and membership on every live check](008.md) (~45m) ← transferred from w34-routine/460, sandbox logs brainstorm item 1, checked at `d535540db8` on 2026-12-12
+- [ ] **009** — [Check the selected sandbox and time range before opening the stream](009.md) (~55m) ← transferred from w34-routine/451, item 2, checked at `d535540db8` on 2026-12-12
+- [ ] **010** — [Withhold `Sandbox.source` email, cron-run `triggeredBy`/`canceledBy` emails, and `serviceInstances.deployId` from scoped keys and Billing callers lacking their Render permissions](010.md) (~55m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, items 1–2 remainders), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/453 (remainder), 454, 247
+- [ ] **011** — [Stop echoing caller `permission` and `level` values in `ValidateKeyGrant` and `RequireGrantableKeyGrant`](011.md) (~15m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (scoped API keys, item 5 remainder), re-verified at `origin/main` `5f66615a4b` on 2026-12-12; transferred from w34-routine/434
 
 - [x] **001** — [Auto-detect local Node toolchain (`~/.local/toolchains/node-*/bin`) in `scripts/ship-gates.sh`](done/001.md) (~30m) ← from `w36` Build Sources retrospective 2026-12-07
 - [x] **002** — [Pin `LC_ALL=C` in `lego/operator/internal/build` shell tests and `lego/operator/Makefile`](done/002.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
