@@ -55,7 +55,17 @@
 
 - [x] **m976** — [Blueprint values stay with the callers who may read them](done/m976/README.md) (11 tasks) ← same brainstorm, item 3; absorbs w34-routine/219, 255, 346 (its `fromDatabase` and Key Value half; the rest shipped in `c08ea40ade` and `178f4e2e2a`). Done 2026-12-11: t006 checked `d78ccf58f0` on production, and t011 checked on pin `e1dcd4c3be0e` that a refused sync keeps the Blueprint's stored file.
 
+- [ ] **m1048** — [Workspace and organization plan downgrades preview real billable domains across org workspaces, stay open during dunning, clear cached login gates at once, and enforce legacy IP-rule and protected-environment guards](m1048/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 1; verified against Render docs and `origin/main` `7fe1164001`; transfers w34-routine/327, 328, 333, 334, 380).
+
+- [ ] **m1049** — [Enforce Render's `Billing` role and scoped API-key visibility boundaries on cron runs, one-off jobs, and running instances across REST, GraphQL and MCP](m1049/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 2; verified against Render's role table, API-key permissions, and `origin/main` `7fe1164001`; transfers w34-routine/256, 454, 247).
+
+- [ ] **m1050** — [Workspace billing email and billing-info writes validate addresses before Stripe, reject malformed `taxId.type`, and roll back orphaned Stripe Tax IDs atomically across REST, GraphQL and MCP](m1050/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 3; verified against Render billing artifacts and `origin/main` `7fe1164001`; transfers w34-routine/236, 248, 139).
+
 ## Inbox
+
+- [ ] **030** — [Organization and workspace role mutations return the full member shape (`workspaceRoles`, `isSelf`, `isOwner`) across GraphQL, MCP and REST](030.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 4; verified on `origin/main` `7fe1164001`; transfers w34-routine/331 and the remaining `IsOwner` gap of w34-routine/268)
+
+- [ ] **031** — [`SetWorkspacePrivacy` rejects blank/whitespace `privacy`, and MCP `set_workspace_privacy` / `create_organization_workspace` return `organizationId` and `privacy`](031.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 5; verified on `origin/main` `7fe1164001`; transfers w34-routine/336, 337)
 
 - [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.
 
