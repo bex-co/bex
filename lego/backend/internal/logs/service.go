@@ -1027,15 +1027,28 @@ func (q LogQuery) capToLimit(entries []LogEntry) []LogEntry {
 }
 
 // NormalizeTypes maps Render's repeatable `type` filter onto the canonical set
-// (app/request/build), accepting the `application` alias and treating ""/"all" as
-// "every type". An unrecognized value is reported so the adapter can refuse it
-// (REST 400) instead of silently widening the query. Shared by all three surfaces.
+// (app/request/build/predeploy/sandbox), accepting the `application` alias and
+// treating "all" as "every type". An unrecognized value is reported so the adapter
+// can refuse it (REST 400) instead of silently widening the query. Shared by all
+// three surfaces. Every element is validated regardless of order: "" and "all"
+// never short-circuit the scan, so ["all", "bogus"] and ["bogus", "all"] refuse
+// alike (418). An empty token beside explicit types is ignored — it neither
+// widens the query to every type nor discards the explicit selection — while an
+// empty-only filter still means every type, as a lone "" always has.
+// Pre-deploy logs are requested on their own (LogQuery.validate's rule, enforced
+// here so label-value discovery and the tails, which share this helper, refuse
+// identically): predeploy beside "all", "", or any other canonical type is a bad
+// request. Sandbox has no such rule here — its exclusivity is resource-dependent
+// (sandboxFilters / refuseSandboxFilters), so a sandbox type rides through.
 func NormalizeTypes(types []string) ([]string, error) {
 	var out []string
+	sawAll, sawEmpty := false, false
 	for _, t := range types {
 		switch t {
-		case "", "all":
-			return nil, nil // one "all" means all — no narrowing
+		case "":
+			sawEmpty = true
+		case "all":
+			sawAll = true
 		case LogTypeApp, logTypeApplicationAlias:
 			out = append(out, LogTypeApp)
 		case LogTypeRequest:
@@ -1050,7 +1063,14 @@ func NormalizeTypes(types []string) ([]string, error) {
 			return nil, fmt.Errorf("%w: unknown log type %q (want app|request|build|predeploy|sandbox)", core.ErrBadRequest, t)
 		}
 	}
-	return slices.Compact(slices.Sorted(slices.Values(out))), nil
+	out = slices.Compact(slices.Sorted(slices.Values(out)))
+	if slices.Contains(out, LogTypePreDeploy) && (sawAll || sawEmpty || len(out) > 1) {
+		return nil, fmt.Errorf("%w: log type %q must be requested on its own", core.ErrBadRequest, LogTypePreDeploy)
+	}
+	if sawAll {
+		return nil, nil // one "all" means all — no narrowing
+	}
+	return out, nil
 }
 
 // scopeQueryTypes maps raw `type` filter values for a pre-authorization scope

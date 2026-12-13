@@ -249,14 +249,43 @@ func TestNormalizeTypes(t *testing.T) {
 		wantErr bool
 	}{
 		{nil, nil, false},             // no filter => all
+		{[]string{}, nil, false},      // empty filter => all
 		{[]string{"all"}, nil, false}, // explicit all
+		{[]string{""}, nil, false},    // explicit empty => all
 		{[]string{"app"}, []string{"app"}, false},
 		{[]string{"application"}, []string{"app"}, false}, // alias
 		{[]string{"request"}, []string{"request"}, false},
 		{[]string{"build"}, []string{"build"}, false},
+		{[]string{"predeploy"}, []string{"predeploy"}, false},
+		{[]string{"sandbox"}, []string{"sandbox"}, false},
 		{[]string{"app", "request"}, []string{"app", "request"}, false}, // both kept — a real union
 		{[]string{"app", "app"}, []string{"app"}, false},                // deduped
 		{[]string{"bogus"}, nil, true},                                  // unknown => error, not "all"
+		// Order symmetry: ""/"all" must not short-circuit validation of the
+		// rest of the slice (418).
+		{[]string{"all", "bogus"}, nil, true},
+		{[]string{"bogus", "all"}, nil, true},
+		{[]string{"", "bogus"}, nil, true},
+		{[]string{"bogus", ""}, nil, true},
+		{[]string{"app", "all", "bogus"}, nil, true},
+		// predeploy exclusivity, in every position and against every widening
+		// token (418), matching LogQuery.validate.
+		{[]string{"predeploy", "all"}, nil, true},
+		{[]string{"all", "predeploy"}, nil, true},
+		{[]string{"predeploy", ""}, nil, true},
+		{[]string{"", "predeploy"}, nil, true},
+		{[]string{"predeploy", "app"}, nil, true},
+		{[]string{"app", "predeploy"}, nil, true},
+		{[]string{"predeploy", "bogus"}, nil, true},
+		// An empty token beside explicit types is ignored, never widening the
+		// query to all types or discarding the explicit selection (418).
+		{[]string{"", "app"}, []string{"app"}, false},
+		{[]string{"app", ""}, []string{"app"}, false},
+		{[]string{"", "app", "request"}, []string{"app", "request"}, false},
+		// "all" beside non-exclusive types still means every type, in either
+		// order.
+		{[]string{"app", "all"}, nil, false},
+		{[]string{"all", "app"}, nil, false},
 	}
 	for _, c := range cases {
 		got, err := NormalizeTypes(c.in)
@@ -272,6 +301,58 @@ func TestNormalizeTypes(t *testing.T) {
 	_, err := NormalizeTypes([]string{"bogus"})
 	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "bogus") {
 		t.Errorf("unknown type must be a bad request naming the value, got %v", err)
+	}
+	// An unknown value after "all" is the same bad request, naming the value.
+	_, err = NormalizeTypes([]string{"all", "BOGUS"})
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "BOGUS") {
+		t.Errorf("unknown type after all must be a bad request naming the value, got %v", err)
+	}
+	// Predeploy mixed with a widening token carries LogQuery.validate's
+	// exclusivity refusal, whichever token widened it.
+	for _, in := range [][]string{{"predeploy", "all"}, {"all", "predeploy"}, {"predeploy", ""}, {"predeploy", "app"}} {
+		_, err := NormalizeTypes(in)
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `log type "predeploy" must be requested on its own`) {
+			t.Errorf("NormalizeTypes(%v) must refuse predeploy exclusivity, got %v", in, err)
+		}
+	}
+}
+
+// TestNormalizeTypesRESTOrderSymmetry pins the wire behavior behind 418: REST
+// refuses an unknown type after "all" and predeploy mixed with "all" with a
+// 400 in either order, and an empty type beside an explicit one keeps the
+// explicit selection instead of widening to every type.
+func TestNormalizeTypesRESTOrderSymmetry(t *testing.T) {
+	svc := newService(map[string][]string{
+		"web-1": {"2026-07-05T00:00:01Z first boot ok"},
+	}, sampleApp("web"), podFor("web", "web-1"))
+
+	for _, path := range []string{
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=all&type=BOGUS",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=BOGUS&type=all",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=&type=BOGUS",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=predeploy&type=all",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=all&type=predeploy",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=predeploy&type=",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=predeploy&type=app",
+	} {
+		rec := serveREST(svc, "GET", path)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("GET %s = %d (%s), want 400", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// An empty type beside an explicit one narrows to the explicit type: the
+	// app line still answers, and an empty-only filter still means all types.
+	for _, path := range []string{
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=&type=app",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=app&type=",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=",
+		"/v1/logs?resource=web&startTime=" + fixtureDay + "&type=all",
+	} {
+		rec := serveREST(svc, "GET", path)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d (%s), want 200", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
