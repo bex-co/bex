@@ -50,9 +50,6 @@ import (
 // diskDefaultSizeGB is Render's Blueprint default; diskMinSizeGB and
 // diskMaxSizeGB bound the sizes a user may ask for.
 const (
-	// diskFreeTier is the plan a disk may not be attached to: the free tier
-	// sleeps and is not billable, and Render restricts disks to paid services.
-	diskFreeTier      = "free"
 	diskDefaultSizeGB = 10
 	// diskMinSizeGB is Render's smallest disk, 1 GB (w8/215). Hetzner's
 	// smallest Cloud Volume is 10 GB, so a 1-9 GB disk sits on a 10 GB volume
@@ -230,7 +227,16 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 	if err != nil {
 		return DiskView{}, err
 	}
-	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
+	tenantID := a.Labels[core.LabelTenant]
+	// Growing a disk increases billed provisioned storage, so it goes through
+	// the same payment-method gate as AddDisk (RequireBillingFor with
+	// paidIntent=true); non-billable renames, remounts, and no-ops stay on
+	// RequireBillingMutation (dunning enforcement only).
+	if sizeGB != nil && *sizeGB > disk.SizeGB {
+		if err := s.RequireBillingFor(ctx, tenantID, true); err != nil {
+			return DiskView{}, err
+		}
+	} else if err := s.RequireBillingMutation(ctx, tenantID); err != nil {
 		return DiskView{}, err
 	}
 	if name, err = trimAndValidate(name, validateDiskName); err != nil {
@@ -373,7 +379,7 @@ func diskShapeRefusals(spec appv1alpha1.AppSpec) []diskShapeRefusal {
 		return nil
 	}
 	var refusals []diskShapeRefusal
-	if spec.Tier == "" || spec.Tier == diskFreeTier {
+	if !core.PaidPlan(spec.Tier) {
 		refusals = append(refusals, diskShapeRefusal{"plan", diskPaidPlanRefusal})
 	}
 	if spec.Replicas > 1 {
@@ -404,8 +410,12 @@ func validateDisk(a *appv1alpha1.App, name, mountPath string, sizeGB, currentGB 
 		return "", "", 0, fmt.Errorf("%w: a %s cannot have a disk; disks are supported on web services, private services and background workers",
 			core.ErrBadRequest, serviceType)
 	}
-	if a.Spec.Tier == "" || a.Spec.Tier == diskFreeTier {
+	if !core.PaidPlan(a.Spec.Tier) {
 		return "", "", 0, fmt.Errorf("%w: %s", core.ErrBadRequest, diskPaidPlanRefusal)
+	}
+	if running := a.RunningTier(); running != a.Spec.Tier && !core.PaidPlan(running) {
+		return "", "", 0, fmt.Errorf("%w: %s; deploy the saved %s plan first",
+			core.ErrBadRequest, diskPaidPlanRefusal, planLabel(a.Spec.Tier))
 	}
 	if a.Spec.Replicas > 1 {
 		return "", "", 0, fmt.Errorf("%w: %s", core.ErrBadRequest, diskInstancesRefusal(a.Spec.Replicas))

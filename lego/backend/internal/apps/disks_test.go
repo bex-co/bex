@@ -1201,3 +1201,260 @@ func TestMCPServicesIncludeDiskIDAndRegistryCredentialMatchingREST(t *testing.T)
 	}
 	assertServiceEnrichment(t, "MCP list_services", mcpList[0])
 }
+
+// w35/m825 t001: validateDisk checks both Spec.Tier and App.RunningTier() so a
+// Free-running service with a save-only paid upgrade cannot attach a disk until
+// the paid plan is deployed, a paid service with a save-only Free downgrade
+// cannot enter an invalid free+disk state, and initial paid creates (where
+// Status.ServedTier == "") keep working across REST, GraphQL, MCP, and Blueprints.
+func TestAddDiskRespectsRunningTierForSaveOnlyPlans(t *testing.T) {
+	t.Run("free-running with save-only starter refuses AddDisk across REST GraphQL and MCP", func(t *testing.T) {
+		app := diskEligibleApp("web")
+		app.Spec.Tier = "starter"
+		app.Status.ServedTier = "free"
+		svc, cl, st := newDiskService(app)
+		ctx := core.WithWorkspace(context.Background(), "tea-disks")
+
+		_, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+		if !errors.Is(err, core.ErrBadRequest) ||
+			!strings.Contains(err.Error(), "paid compute plan") ||
+			!strings.Contains(err.Error(), "deploy the saved starter plan first") {
+			t.Fatalf("AddDisk = %v, want 400 naming paid plan and deploy-first", err)
+		}
+		if len(st.disks) != 0 || getApp(t, cl, "web").Spec.Disk != nil {
+			t.Fatalf("refused AddDisk persisted state: disks=%d spec=%+v", len(st.disks), getApp(t, cl, "web").Spec.Disk)
+		}
+
+		// REST POST /v1/disks
+		mux := diskRESTMux(t, svc)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/disks",
+			strings.NewReader(`{"serviceId":"srv-web","name":"data","mountPath":"/var/data","sizeGB":10}`)).WithContext(ctx))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "deploy the saved starter plan first") {
+			t.Fatalf("REST POST /v1/disks => %d %s, want 400 deploy-first", rec.Code, rec.Body.String())
+		}
+
+		// GraphQL addDisk
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.diskGQLQueryFields()}),
+			Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.diskGQLMutationFields()}),
+		})
+		if err != nil {
+			t.Fatalf("schema: %v", err)
+		}
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: `mutation { addDisk(serviceId: "srv-web", name: "data", mountPath: "/var/data", sizeGB: 10) { id } }`,
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "deploy the saved starter plan first") {
+			t.Fatalf("GraphQL addDisk errors = %+v, want deploy-first error", res.Errors)
+		}
+
+		// MCP add_disk
+		msg := callAppsMCPError(t, svc, "add_disk", map[string]any{
+			"serviceId": "srv-web", "name": "data", "mountPath": "/var/data", "sizeGB": 10,
+		})
+		if !strings.Contains(msg, "deploy the saved starter plan first") {
+			t.Fatalf("MCP add_disk error = %q, want deploy-first error", msg)
+		}
+	})
+
+	t.Run("paid-running with save-only free downgrade refuses AddDisk", func(t *testing.T) {
+		app := diskEligibleApp("web")
+		app.Spec.Tier = "free"
+		app.Status.ServedTier = "starter"
+		svc, cl, st := newDiskService(app)
+
+		_, err := svc.AddDisk(context.Background(), "web", "data", "/var/data", 10)
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "paid compute plan") {
+			t.Fatalf("AddDisk with saved free downgrade = %v, want 400 paid compute plan", err)
+		}
+		if len(st.disks) != 0 || getApp(t, cl, "web").Spec.Disk != nil {
+			t.Fatalf("refused AddDisk persisted state: disks=%d spec=%+v", len(st.disks), getApp(t, cl, "web").Spec.Disk)
+		}
+	})
+
+	t.Run("paid-running with save-only paid upgrade and post-deploy starter allow AddDisk", func(t *testing.T) {
+		for _, tc := range []struct{ name, specTier, servedTier string }{
+			{"paid-to-paid save-only", "pro", "starter"},
+			{"after deploy reaches starter", "starter", "starter"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := diskEligibleApp("web")
+				app.Spec.Tier = tc.specTier
+				app.Status.ServedTier = tc.servedTier
+				svc, _, _ := newDiskService(app)
+
+				if _, err := svc.AddDisk(context.Background(), "web", "data", "/var/data", 10); err != nil {
+					t.Fatalf("AddDisk(%s): %v", tc.name, err)
+				}
+			})
+		}
+	})
+
+	t.Run("initial paid create with inline disk succeeds across REST dryRun GraphQL and Blueprint", func(t *testing.T) {
+		svc, _ := newService(&recordingStore{disks: map[string]store.Disk{}})
+		mux := diskRESTMux(t, svc)
+		body := `{"name":"web-new","type":"web_service","repo":"https://github.com/o/r","serviceDetails":{"plan":"starter","disk":{"name":"data","mountPath":"/var/data","sizeGB":10}}}`
+
+		recDry := httptest.NewRecorder()
+		mux.ServeHTTP(recDry, httptest.NewRequest("POST", "/v1/services?dryRun=true", strings.NewReader(body)))
+		if recDry.Code != http.StatusOK {
+			t.Fatalf("POST /v1/services?dryRun=true => %d %s, want 200", recDry.Code, recDry.Body.String())
+		}
+
+		recCreate := httptest.NewRecorder()
+		mux.ServeHTTP(recCreate, httptest.NewRequest("POST", "/v1/services", strings.NewReader(body)))
+		if recCreate.Code != http.StatusCreated {
+			t.Fatalf("POST /v1/services => %d %s, want 201", recCreate.Code, recCreate.Body.String())
+		}
+
+		manifest := "services:\n  - type: web\n    name: web-bp\n    runtime: image\n    image:\n      url: nginx:1\n    plan: starter\n    disk:\n      name: data\n      mountPath: /var/data\n      sizeGB: 10\n"
+		v, err := workspaceValidator(t).ValidateBlueprint(ownershipCtx(), connOwner, manifest, "")
+		if err != nil || !v.Valid {
+			t.Fatalf("ValidateBlueprint: err=%v valid=%v result=%+v", err, v.Valid, v)
+		}
+	})
+}
+
+// w35/m825 t002: UpdateDisk requires a payment method on file (RequireBillingFor
+// with paidIntent=true) whenever sizeGB grows, matching AddDisk, while keeping
+// non-billable renames, remounts, and no-ops on RequireBillingMutation.
+func TestUpdateDiskPaymentGateRequiresCardOnlyOnGrowth(t *testing.T) {
+	t.Run("growth without payment method fails with PAYMENT_METHOD_REQUIRED", func(t *testing.T) {
+		svc, cl, st := newDiskService(diskEligibleApp("web"))
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		ctx := core.WithWorkspace(context.Background(), "tea-disks")
+
+		created, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk: %v", err)
+		}
+		sink.events = nil
+
+		gate := &rejectingPaymentGate{}
+		svc.Payment = gate
+
+		_, err = svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(25)))
+		if !errors.Is(err, core.ErrPaymentRequired) {
+			t.Fatalf("UpdateDisk grow err = %v, want ErrPaymentRequired", err)
+		}
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.PaymentRequiredCode {
+			t.Fatalf("UpdateDisk grow code = %v, want %s", err, core.PaymentRequiredCode)
+		}
+		if len(gate.calls) != 1 || gate.calls[0] != "tea-disks" {
+			t.Fatalf("payment gate calls = %v, want [tea-disks]", gate.calls)
+		}
+		if st.disks[created.ID].SizeGB != 10 || getApp(t, cl, "web").Spec.Disk.SizeGB != 10 {
+			t.Fatalf("refused grow mutated size: store=%d cr=%d", st.disks[created.ID].SizeGB, getApp(t, cl, "web").Spec.Disk.SizeGB)
+		}
+		if len(sink.events) != 0 {
+			t.Fatalf("refused grow emitted audit events: %+v", sink.events)
+		}
+
+		// REST surfaces 402 PAYMENT_METHOD_REQUIRED.
+		mux := diskRESTMux(t, svc)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("PATCH", "/v1/disks/"+created.ID, strings.NewReader(`{"sizeGB":25}`)).WithContext(ctx))
+		if rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), core.PaymentRequiredCode) {
+			t.Fatalf("REST PATCH /v1/disks/%s => %d %s, want 402 %s", created.ID, rec.Code, rec.Body.String(), core.PaymentRequiredCode)
+		}
+	})
+
+	t.Run("non-billable rename remount no-op and shrink skip payment gate", func(t *testing.T) {
+		svc, _, _ := newDiskService(diskEligibleApp("web"))
+		ctx := core.WithWorkspace(context.Background(), "tea-disks")
+		created, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk: %v", err)
+		}
+
+		gate := &rejectingPaymentGate{}
+		svc.Payment = gate
+
+		renamed, err := svc.UpdateDisk(ctx, created.ID, ptr.To("renamed"), nil, nil)
+		if err != nil || renamed.Name != "renamed" {
+			t.Fatalf("rename without payment method = %+v, %v", renamed, err)
+		}
+		remounted, err := svc.UpdateDisk(ctx, created.ID, nil, ptr.To("/var/new"), nil)
+		if err != nil || remounted.MountPath != "/var/new" {
+			t.Fatalf("remount without payment method = %+v, %v", remounted, err)
+		}
+		noop, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(10)))
+		if err != nil || noop.SizeGB != 10 {
+			t.Fatalf("same-size no-op without payment method = %+v, %v", noop, err)
+		}
+		if _, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(5))); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("shrink without payment method = %v, want 400", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("non-growth updates consulted payment gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("growth with payment method on file succeeds", func(t *testing.T) {
+		svc, cl, _ := newDiskService(diskEligibleApp("web"))
+		ctx := core.WithWorkspace(context.Background(), "tea-disks")
+		created, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk: %v", err)
+		}
+
+		gate := &acceptingPaymentGate{}
+		svc.Payment = gate
+
+		grown, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(30)))
+		if err != nil || grown.SizeGB != 30 {
+			t.Fatalf("UpdateDisk grow with payment method = %+v, %v", grown, err)
+		}
+		if gate.calls != 1 {
+			t.Fatalf("payment gate calls = %d, want 1", gate.calls)
+		}
+		if got := getApp(t, cl, "web").Spec.Disk.SizeGB; got != 30 {
+			t.Fatalf("spec.disk.sizeGB = %d, want 30", got)
+		}
+	})
+
+	t.Run("delinquent workspace is refused on both rename and growth", func(t *testing.T) {
+		svc, _, _ := newDiskService(diskEligibleApp("web"))
+		ctx := core.WithWorkspace(context.Background(), "tea-disks")
+		created, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk: %v", err)
+		}
+
+		svc.Payment = &acceptingPaymentGate{}
+		svc.Billing = &enforcingBillingGate{enforced: "tea-disks"}
+
+		if _, err := svc.UpdateDisk(ctx, created.ID, ptr.To("renamed"), nil, nil); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("delinquent rename err = %v, want ErrBillingEnforced", err)
+		}
+		if _, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(20))); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("delinquent grow err = %v, want ErrBillingEnforced", err)
+		}
+	})
+
+	t.Run("growth on untiered CR still requires payment method", func(t *testing.T) {
+		app := diskEligibleApp("web")
+		svc, cl, _ := newDiskService(app)
+		ctx := core.WithWorkspace(context.Background(), "tea-disks")
+		created, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk: %v", err)
+		}
+		live := getApp(t, cl, "web")
+		live.Spec.Tier = ""
+		if err := cl.Update(ctx, live); err != nil {
+			t.Fatalf("clear tier: %v", err)
+		}
+
+		gate := &rejectingPaymentGate{}
+		svc.Payment = gate
+		if _, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(20))); !errors.Is(err, core.ErrPaymentRequired) || len(gate.calls) != 1 {
+			t.Fatalf("untiered grow err=%v calls=%v, want ErrPaymentRequired", err, gate.calls)
+		}
+	})
+}

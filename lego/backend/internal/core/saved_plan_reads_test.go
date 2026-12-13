@@ -77,6 +77,7 @@ var savedPlanReads = map[string]savedPlanRead{
 	"apps.Service.requireFreeHoursAvailable": {1, "after the running plan's check: a paid plan saved resumes through the deploy that applies it, spending no Free hours (w5/m929)"},
 	"jobs.resolvePlan":                       {1, "a one-off job needs a paid saved and a paid running plan, and runs on the running one by default (w6/m998)"},
 	"jobs.shellPlan":                         {1, "an ephemeral shell needs a paid saved and a paid running plan, and runs on the running one by default (w6/m1000)"},
+	"apps.validateDisk":                      {3, "a disk needs a paid saved and a paid running plan, and names the saved plan when it awaits deploy (w35/m825)"},
 
 	// The plan a deploy, a resume or a rollback will run.
 	"apps.Service.resume":                    {1, "a service with a paid plan saved resumes through the deploy that applies it (w5/m773, w5/m929)"},
@@ -111,8 +112,6 @@ var savedPlanReadsToFix = map[string]savedPlanReadToFix{
 		"the shell row is enabled on a saved paid plan while the instances run Free, and disabled on a saved Free plan while they run a paid one", "w5/m928"},
 	"apps.Service.validateMaintenanceMode": {1,
 		"turning Maintenance Mode on takes effect at the save, yet only the saved plan is judged; m928 adds the running plan's check in checkMaintenanceMode", "w5/m928"},
-	"apps.validateDisk": {2,
-		"a disk attaches to a Free-running service once a paid plan is saved, before the deploy that applies it", "w35/m825"},
 }
 
 // specTierUse is what one function does with an App's plan.
