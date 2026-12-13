@@ -48,7 +48,7 @@ const costCurrency = "USD"
 // cannot be answered. A failed read is logged and reads nil too, as outcomeCost
 // does: a partial figure would understate the bill.
 func (s *Service) costFor(ctx context.Context, ws, sandboxID string) *string {
-	if s.BilledUsage == nil || !s.CanDecisionOn(ctx, core.RelCanViewBilling, core.WorkspaceObject(ws)).Allowed() {
+	if s.BilledUsage == nil || s.AuthorizeFreshOn(ctx, core.RelCanViewBilling, core.WorkspaceObject(ws)) != nil {
 		return nil
 	}
 	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceSettings); err != nil || !granted {

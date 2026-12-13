@@ -1039,3 +1039,79 @@ func TestSnapshotRestorePreservesBrokerWiringWithZeroSecrets(t *testing.T) {
 		t.Fatalf("deny-all restored sandbox must not receive broker CA bootstrap: %v", sealedBox.entrypoint)
 	}
 }
+
+// w33/m1061 (t002, w34-routine/238): CreateSnapshot verifies sandbox existence
+// (and ended state) before validating snapshotTTL/kind/name payload fields, so
+// a missing sandbox answers 404 SANDBOX_NOT_FOUND even with an invalid TTL or
+// unsupported kind across REST, GraphQL, and MCP.
+func TestCreateSnapshotChecksSandboxExistenceBeforePayloadValidation(t *testing.T) {
+	f := newSnapshotFixture(t)
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+
+	missingID := "sbx-" + strings.Repeat("z", 20)
+	past := f.now.Add(-time.Hour).UTC().Format(time.RFC3339)
+	tooLongTTL := int64(maxSnapshotTTL/time.Second) + 1
+
+	// Missing sandbox with invalid TTL / expiresAt / kind / name -> 404 on REST, GraphQL, and MCP.
+	for name, body := range map[string]string{
+		"runtime kind":     `{"kind":"runtime"}`,
+		"ttl above max":    fmt.Sprintf(`{"kind":"filesystem","ttlSeconds":%d}`, tooLongTTL),
+		"past expiresAt":   fmt.Sprintf(`{"kind":"filesystem","expiresAt":%q}`, past),
+		"both ttl and exp": fmt.Sprintf(`{"kind":"filesystem","ttlSeconds":60,"expiresAt":%q}`, f.now.Add(time.Hour).UTC().Format(time.RFC3339)),
+		"invalid name":     `{"kind":"filesystem","name":"snp-bad"}`,
+	} {
+		code, out := f.capture(t, missingID, body)
+		if code != http.StatusNotFound || errCode(out) != "SANDBOX_NOT_FOUND" {
+			t.Errorf("REST missing sandbox (%s) = %d %s, want 404 SANDBOX_NOT_FOUND", name, code, out)
+		}
+	}
+	if out := gql.run("createSandboxSnapshot",
+		`mutation($id: String!, $ttl: Int) { createSandboxSnapshot(sandboxId: $id, kind: "filesystem", ttlSeconds: $ttl) { id } }`,
+		map[string]any{"id": missingID, "ttl": -5}); out.Code != "SANDBOX_NOT_FOUND" {
+		t.Errorf("GraphQL missing sandbox with negative ttlSeconds = %+v, want SANDBOX_NOT_FOUND", out)
+	}
+	if out := gql.run("createSandboxSnapshot",
+		`mutation($id: String!) { createSandboxSnapshot(sandboxId: $id, kind: "runtime") { id } }`,
+		map[string]any{"id": missingID}); out.Code != "SANDBOX_NOT_FOUND" {
+		t.Errorf("GraphQL missing sandbox with runtime kind = %+v, want SANDBOX_NOT_FOUND", out)
+	}
+	if out := mcpd.call("create_sandbox_snapshot", map[string]any{"sandboxId": missingID, "kind": "filesystem", "ttlSeconds": -5}); out.Code != "SANDBOX_NOT_FOUND" {
+		t.Errorf("MCP missing sandbox with negative ttlSeconds = %+v, want SANDBOX_NOT_FOUND", out)
+	}
+	if out := mcpd.call("create_sandbox_snapshot", map[string]any{"sandboxId": missingID, "kind": "runtime"}); out.Code != "SANDBOX_NOT_FOUND" {
+		t.Errorf("MCP missing sandbox with runtime kind = %+v, want SANDBOX_NOT_FOUND", out)
+	}
+
+	// Ended sandbox with invalid TTL / kind -> 409 SANDBOX_NOT_RUNNING before payload validation.
+	f.svc.Records = f.st
+	ended := f.sandbox(t, "")
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+ended.ID+"/terminate", ""); code != http.StatusNoContent {
+		t.Fatalf("terminate = %d %s", code, body)
+	}
+	if code, out := f.capture(t, ended.ID, fmt.Sprintf(`{"kind":"filesystem","expiresAt":%q}`, past)); code != http.StatusConflict || errCode(out) != CodeSandboxNotRunning {
+		t.Errorf("REST ended sandbox with past expiresAt = %d %s, want 409 %s", code, out, CodeSandboxNotRunning)
+	}
+	if out := gql.run("createSandboxSnapshot",
+		`mutation($id: String!, $ttl: Int) { createSandboxSnapshot(sandboxId: $id, kind: "filesystem", ttlSeconds: $ttl) { id } }`,
+		map[string]any{"id": ended.ID, "ttl": -5}); out.Code != CodeSandboxNotRunning {
+		t.Errorf("GraphQL ended sandbox with negative ttlSeconds = %+v, want %s", out, CodeSandboxNotRunning)
+	}
+	if out := mcpd.call("create_sandbox_snapshot", map[string]any{"sandboxId": ended.ID, "kind": "runtime"}); out.Code != CodeSandboxNotRunning {
+		t.Errorf("MCP ended sandbox with runtime kind = %+v, want %s", out, CodeSandboxNotRunning)
+	}
+
+	// Control: existing running sandbox still returns 400 on invalid TTL.
+	running := f.sandbox(t, "")
+	if code, out := f.capture(t, running.ID, fmt.Sprintf(`{"kind":"filesystem","ttlSeconds":%d}`, tooLongTTL)); code != http.StatusBadRequest || errCode(out) != CodeSandboxSnapshotInvalid {
+		t.Errorf("REST running sandbox with ttl above max = %d %s, want 400 %s", code, out, CodeSandboxSnapshotInvalid)
+	}
+	if out := gql.run("createSandboxSnapshot",
+		`mutation($id: String!, $ttl: Int) { createSandboxSnapshot(sandboxId: $id, kind: "filesystem", ttlSeconds: $ttl) { id } }`,
+		map[string]any{"id": running.ID, "ttl": -5}); out.Code != CodeSandboxSnapshotInvalid {
+		t.Errorf("GraphQL running sandbox with negative ttlSeconds = %+v, want %s", out, CodeSandboxSnapshotInvalid)
+	}
+	if out := mcpd.call("create_sandbox_snapshot", map[string]any{"sandboxId": running.ID, "kind": "filesystem", "ttlSeconds": -5}); out.Code != CodeSandboxSnapshotInvalid {
+		t.Errorf("MCP running sandbox with negative ttlSeconds = %+v, want %s", out, CodeSandboxSnapshotInvalid)
+	}
+}

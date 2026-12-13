@@ -390,11 +390,6 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	if err := s.requireSnapshots(); err != nil {
 		return Snapshot{}, err
 	}
-	now := s.Now()
-	ttl, err := snapshotTTL(req, now)
-	if err != nil {
-		return Snapshot{}, err
-	}
 	key, err := s.workspaceKey(ctx)
 	if err != nil {
 		return Snapshot{}, err
@@ -432,6 +427,11 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
 			return Snapshot{}, err
 		}
+	}
+	now := s.Now()
+	ttl, err := snapshotTTL(req, now)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	if status := mapOpenSandboxStatus(raw.Status.State); status != StatusRunning {
 		return Snapshot{}, snapshotSourceNotRunning(canonicalID(raw), status)

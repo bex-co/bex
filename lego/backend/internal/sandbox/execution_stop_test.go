@@ -909,3 +909,235 @@ func TestStopExecutionAgreesAcrossRESTGraphQLMCP(t *testing.T) {
 		})
 	}
 }
+
+// spyExecutions wraps fakeExecutions to count SandboxExecution lookups and
+// StopSandboxExecution mutations so tests can prove refused calls never probe
+// or close execution records.
+type spyExecutions struct {
+	*fakeExecutions
+	getCalls  int
+	stopCalls int
+}
+
+func (s *spyExecutions) SandboxExecution(ctx context.Context, ws, sandboxID, executionID string) (store.SandboxExecution, error) {
+	s.mu.Lock()
+	s.getCalls++
+	s.mu.Unlock()
+	return s.fakeExecutions.SandboxExecution(ctx, ws, sandboxID, executionID)
+}
+
+func (s *spyExecutions) StopSandboxExecution(ctx context.Context, ws, executionID string, stoppedAt time.Time, exitCode *int) error {
+	s.mu.Lock()
+	s.stopCalls++
+	s.mu.Unlock()
+	return s.fakeExecutions.StopSandboxExecution(ctx, ws, executionID, stoppedAt, exitCode)
+}
+
+// w33/m1061 (t002): StopExecution on an agent-session sandbox (live running,
+// live paused, or ended) enforces fresh OpenFGA RelCanViewSensitive on the
+// session object AND rejects with CodeSandboxExecutionNotStoppable before
+// reading or mutating any execution record or emitting an allowed-write audit
+// row.
+func TestStopExecutionAgentSessionRequiresFreshSensitiveAndRefusesBeforeRecordLookup(t *testing.T) {
+	cases := []struct {
+		name     string
+		setupBox func(t *testing.T, f *idleFixture, execs *fakeExecutions) (sandboxID, sessionID string)
+	}{
+		{
+			name: "live running agent session",
+			setupBox: func(_ *testing.T, f *idleFixture, _ *fakeExecutions) (string, string) {
+				f.os.set("os-1", func(b *fakeBox) {
+					b.state = "Running"
+					b.metadata[metadataAgentSession] = "ags-live"
+				})
+				return "os-1", "ags-live"
+			},
+		},
+		{
+			name: "live paused agent session",
+			setupBox: func(_ *testing.T, f *idleFixture, _ *fakeExecutions) (string, string) {
+				f.os.set("os-1", func(b *fakeBox) {
+					b.state = "Paused"
+					b.metadata[metadataAgentSession] = "ags-paused"
+				})
+				return "os-1", "ags-paused"
+			},
+		},
+		{
+			name: "ended agent session",
+			setupBox: func(t *testing.T, f *idleFixture, execs *fakeExecutions) (string, string) {
+				t.Helper()
+				recs := &endedRecords{}
+				ended := f.now.Add(-time.Minute)
+				view, err := json.Marshal(Sandbox{ID: "os-agent-ended", Owner: "id-a", Plan: PlanStarter, Status: StatusTerminated})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := recs.RecordSandbox(context.Background(), store.SandboxRecord{
+					WorkspaceID: "tea-a", SandboxID: "os-agent-ended", Owner: "id-a",
+					View: view, TerminatedAt: &ended, AgentSessionID: "ags-ended",
+				}); err != nil {
+					t.Fatal(err)
+				}
+				f.svc.Records = recs
+				execs.rows = append(execs.rows, store.SandboxExecution{
+					ID: "exe-ended", WorkspaceID: "tea-a", SandboxID: "os-agent-ended",
+					Type: ExecutionTypeRuns, Operation: ConnectOperationStream, Command: "sleep 60",
+					StartedAt: f.now.Add(-2 * time.Minute),
+				})
+				return "os-agent-ended", "ags-ended"
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, baseExecs := commandsFixture(t)
+			spy := &spyExecutions{fakeExecutions: baseExecs}
+			f.svc.Executions = spy
+			audit := &executionAuditRows{}
+			f.svc.Audit = audit
+
+			sandboxID, _ := tc.setupBox(t, f, baseExecs)
+			execID := "exe-1"
+			if sandboxID == "os-agent-ended" {
+				execID = "exe-ended"
+			}
+
+			// 1. Cached Check allows everything, fresh CheckFresh denies
+			// RelCanViewSensitive on agent_session:* -> 403 before record lookup
+			// or mutation, zero allowed audit rows.
+			f.svc.Authz = sessionOnlySensitiveDenyChecker{}
+			err := f.svc.StopExecution(callerCtx(), sandboxID, execID)
+			if !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("StopExecution without fresh session RelCanViewSensitive = %v, want ErrForbidden", err)
+			}
+			if spy.getCalls != 0 || spy.stopCalls != 0 {
+				t.Fatalf("denied StopExecution touched execution store: gets=%d stops=%d", spy.getCalls, spy.stopCalls)
+			}
+
+			// 2. Authorized caller (holds fresh session RelCanViewSensitive) ->
+			// 400 SANDBOX_EXECUTION_NOT_STOPPABLE before record lookup or mutation.
+			f.svc.Authz = adminChecker{}
+			err = f.svc.StopExecution(callerCtx(), sandboxID, execID)
+			if !errors.Is(err, core.ErrBadRequest) || codeOf(err) != CodeSandboxExecutionNotStoppable {
+				t.Fatalf("StopExecution on agent session = %v, want 400 %s", err, CodeSandboxExecutionNotStoppable)
+			}
+			if spy.getCalls != 0 || spy.stopCalls != 0 {
+				t.Fatalf("agent-session StopExecution touched execution store: gets=%d stops=%d", spy.getCalls, spy.stopCalls)
+			}
+			for _, r := range baseExecs.snapshot() {
+				if r.ID == execID && r.StoppedAt != nil {
+					t.Fatalf("open execution record %s was closed on agent-session sandbox: %+v", execID, r)
+				}
+			}
+			audit.mu.Lock()
+			for _, ev := range audit.events {
+				if ev.Outcome == core.AuditAllowed {
+					t.Errorf("refused agent-session StopExecution recorded allowed audit row: %+v", ev)
+				}
+			}
+			audit.mu.Unlock()
+		})
+	}
+}
+
+// w33/m1061 (t002): StopExecution defers allowed-write auditing, emits zero
+// allowed rows on refused calls and on idempotent already-stopped (StoppedAt !=
+// nil) no-ops (even under core.WithHeldWrites), enforces fresh workspace
+// RelCanViewSensitive, and emits exactly one allowed row when an active stop
+// actually completes.
+func TestStopExecutionDefersAuditAndSuppressesNoOpAndRefusedRows(t *testing.T) {
+	f, execs := commandsFixture(t)
+	audit := &executionAuditRows{}
+	f.svc.Audit = audit
+
+	at, zero := f.now.Add(-5*time.Minute), 0
+	execs.rows = append(execs.rows,
+		store.SandboxExecution{ID: "exe-done", WorkspaceID: "tea-a", SandboxID: "os-1", Type: ExecutionTypeRuns, Operation: ConnectOperationStream, Command: "true", StartedAt: f.now.Add(-6 * time.Minute), StoppedAt: &at, ExitCode: &zero},
+		store.SandboxExecution{ID: "exe-file", WorkspaceID: "tea-a", SandboxID: "os-1", Type: ExecutionTypeFiles, Operation: "upload", Command: "/tmp/x", StartedAt: f.now.Add(-time.Minute)},
+	)
+
+	allowedCount := func() int {
+		audit.mu.Lock()
+		defer audit.mu.Unlock()
+		n := 0
+		for _, ev := range audit.events {
+			if ev.Verb == "sandbox.StopExecution" && ev.Outcome == core.AuditAllowed {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Refused calls emit zero allowed rows.
+	_ = f.svc.StopExecution(callerCtx(), "os-missing", "exe-1")
+	_ = f.svc.StopExecution(callerCtx(), "os-1", "exe-missing")
+	_ = f.svc.StopExecution(callerCtx(), "os-1", "exe-file")
+	f.answerStop("running exe-1\n", 0)
+	if err := f.svc.StopExecution(callerCtx(), "os-1", "exe-1"); codeOf(err) != CodeSandboxUnreachable {
+		t.Fatalf("still-running stop = %v, want %s", err, CodeSandboxUnreachable)
+	}
+	if n := allowedCount(); n != 0 {
+		t.Fatalf("refused StopExecution calls emitted %d allowed rows, want 0", n)
+	}
+
+	// Fresh workspace RelCanViewSensitive revocation denies with zero allowed rows.
+	f.svc.Authz = execWorkspaceSensitiveChecker{}
+	if err := f.svc.StopExecution(callerCtx(), "os-1", "exe-1"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("StopExecution without fresh workspace RelCanViewSensitive = %v, want ErrForbidden", err)
+	}
+	if n := allowedCount(); n != 0 {
+		t.Fatalf("fresh-sensitive refusal emitted %d allowed rows, want 0", n)
+	}
+	f.svc.Authz = nil
+
+	// Idempotent already-stopped (StoppedAt != nil) call returns nil and emits
+	// zero allowed rows, including when wrapped in core.WithHeldWrites.
+	heldCtx, held := core.WithHeldWrites(callerCtx())
+	if err := f.svc.StopExecution(heldCtx, "os-1", "exe-done"); err != nil {
+		t.Fatalf("idempotent stop = %v", err)
+	}
+	held.Commit()
+	if n := allowedCount(); n != 0 {
+		t.Fatalf("idempotent already-stopped no-op emitted %d allowed rows, want 0", n)
+	}
+
+	// Active stop of an open running command emits exactly 1 allowed row;
+	// repeating it is now a StoppedAt != nil no-op and adds 0 rows.
+	ended := f.now.Add(-time.Second)
+	f.answerStop(fmt.Sprintf("exited exe-1 143 %d\n", ended.Unix()), 0)
+	if err := f.svc.StopExecution(callerCtx(), "os-1", "exe-1"); err != nil {
+		t.Fatalf("active stop = %v", err)
+	}
+	if n := allowedCount(); n != 1 {
+		t.Fatalf("active stop emitted %d allowed rows, want 1", n)
+	}
+	if err := f.svc.StopExecution(callerCtx(), "os-1", "exe-1"); err != nil {
+		t.Fatalf("second idempotent stop = %v", err)
+	}
+	if n := allowedCount(); n != 1 {
+		t.Fatalf("second idempotent stop changed allowed rows to %d, want 1", n)
+	}
+
+	// Active stop of an open command on a paused sandbox emits 1 allowed row;
+	// repeating it emits 0 more.
+	execs.rows = append(execs.rows, store.SandboxExecution{
+		ID: "exe-paused", WorkspaceID: "tea-a", SandboxID: "os-1",
+		Type: ExecutionTypeRuns, Operation: ConnectOperationStream, Command: "sleep 60",
+		StartedAt: f.now.Add(-time.Minute),
+	})
+	f.os.set("os-1", func(b *fakeBox) { b.state = "Paused" })
+	if err := f.svc.StopExecution(callerCtx(), "os-1", "exe-paused"); err != nil {
+		t.Fatalf("paused active stop = %v", err)
+	}
+	if n := allowedCount(); n != 2 {
+		t.Fatalf("paused active stop emitted %d allowed rows total, want 2", n)
+	}
+	if err := f.svc.StopExecution(callerCtx(), "os-1", "exe-paused"); err != nil {
+		t.Fatalf("paused repeat stop = %v", err)
+	}
+	if n := allowedCount(); n != 2 {
+		t.Fatalf("paused repeat stop changed allowed rows to %d, want 2", n)
+	}
+}

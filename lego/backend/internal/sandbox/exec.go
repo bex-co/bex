@@ -393,11 +393,12 @@ func (s *Service) openExecution(ctx context.Context, req ExecRequest, target exe
 
 // authorizeExecTarget is the exec gate shared by the direct exec verbs and the
 // run connect-token mint (ConnectRun): it resolves the workspace, authorizes
-// can_create, resolves the owned sandbox, and applies the agent-session rule
-// below. It returns the resolved workspace and the live sandbox object; it
-// opens no stream and mints nothing, but it does record the interaction and
-// resume a sandbox that was suspended for inactivity (ensureRunning), so the
-// run token is minted, and the command runs, against a running sandbox.
+// can_create and fresh can_view_sensitive, resolves the owned sandbox, and
+// applies the agent-session rule below. It returns the resolved workspace and
+// the live sandbox object; it opens no stream and mints nothing, but it does
+// record the interaction and resume a sandbox that was suspended for inactivity
+// (ensureRunning), so the run token is minted, and the command runs, against a
+// running sandbox.
 //
 // refusal is the caller's input judged by the verb (nil accepts it): a direct
 // exec and every redeem must name a command, and the run connect mint, which
@@ -411,6 +412,9 @@ func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID st
 		return "", osSandbox{}, err
 	}
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+		return "", osSandbox{}, err
+	}
+	if err := s.AuthorizeFresh(ctx, core.RelCanViewSensitive); err != nil {
 		return "", osSandbox{}, err
 	}
 	if refusal != nil {

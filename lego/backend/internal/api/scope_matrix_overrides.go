@@ -179,6 +179,22 @@ var scopeClassOverrides = map[string]string{
 	"REST POST /v1/agent-sessions/{id}/shell-ticket": core.OpClassSensitive,
 	"GQL Mutation.createAgentSessionShellSession":    core.OpClassSensitive,
 
+	// Sandbox command execution, file transfer, execution stop, and snapshot
+	// capture: arbitrary command execution, file access, and rootfs capture are
+	// sensitive (bex.sensitive, matching shell tickets), not mint. Scoped API
+	// keys remain CapabilityExempt and governed by key_permission_ops.go
+	// (w33/m1061).
+	"MCP sandbox_exec":                                     core.OpClassSensitive,
+	"REST POST /v1/sandboxes/{id}/exec":                    core.OpClassSensitive,
+	"REST POST /v1/sandboxes/{id}/runs/{operation}/token":  core.OpClassSensitive,
+	"REST POST /v1/sandboxes/{id}/files/{operation}/token": core.OpClassSensitive,
+	"MCP stop_sandbox_execution":                           core.OpClassSensitive,
+	"REST POST /v1/sandboxes/{id}/execs/{execId}/stop":     core.OpClassSensitive,
+	"GQL Mutation.stopSandboxExecution":                    core.OpClassSensitive,
+	"MCP create_sandbox_snapshot":                          core.OpClassSensitive,
+	"REST POST /v1/sandboxes/{id}/snapshots":               core.OpClassSensitive,
+	"GQL Mutation.createSandboxSnapshot":                   core.OpClassSensitive,
+
 	// Membership issuance and redemption (an invite, its resend, its
 	// redemption, a role change) are mint too: each establishes a durable
 	// membership that outlives the caller's credential (round 24, H-1;

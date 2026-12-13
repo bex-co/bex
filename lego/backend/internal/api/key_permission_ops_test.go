@@ -176,12 +176,13 @@ var anyKeyWrites = map[string]bool{
 	"REST POST /v1/cli-telemetry-events": true,
 }
 
-// secretViews are the actions that reveal a secret's value: what every
+// secretViews are the actions that reveal a secret's value or grant dedicated
+// sensitive access inside a workload (sandbox_execution: execute): what every
 // sensitive operation needs one of.
 var secretViews = map[core.KeyAction]bool{
 	core.KeyServicesEnv: true, core.KeyEnvGroupsValues: true, core.KeyBuildSourcesEnv: true,
 	core.KeyPostgresCredentials: true, core.KeyPostgresExports: true, core.KeyKeyValueConnection: true,
-	core.KeyObjectsView: true,
+	core.KeyObjectsView: true, core.KeySandboxesExec: true, core.KeySandboxesFiles: true,
 }
 
 // sensitiveWithoutASecretView are the sensitive operations that need no
@@ -189,10 +190,15 @@ var secretViews = map[core.KeyAction]bool{
 // is a write that reads every environment variable and secret file, and it
 // passed this guard on Services Read & write alone until w33/m974.
 var sensitiveWithoutASecretView = map[string]string{
-	"REST POST /v1/agent-sessions/{id}/shell-ticket": "an agent session's Terminal reads its sandbox, which Sandbox execution " +
-		"already reads by running a command; it also needs agents.manage (w31/168)",
-	"GQL Mutation.createAgentSessionShellSession": "an agent session's Terminal reads its sandbox, which Sandbox execution " +
-		"already reads by running a command; it also needs agents.manage (w31/168)",
+	"MCP create_sandbox_snapshot": "Render's API-keys table places Sandbox lifecycle and snapshots under " +
+		"sandboxes: read_write (KeySandboxesSnapshots, w36/m1044); human OAuth tokens still require bex.sensitive " +
+		"and agent-session sandboxes additionally require agents.manage + fresh session can_view_sensitive (w33/m1061)",
+	"REST POST /v1/sandboxes/{id}/snapshots": "Render's API-keys table places Sandbox lifecycle and snapshots under " +
+		"sandboxes: read_write (KeySandboxesSnapshots, w36/m1044); human OAuth tokens still require bex.sensitive " +
+		"and agent-session sandboxes additionally require agents.manage + fresh session can_view_sensitive (w33/m1061)",
+	"GQL Mutation.createSandboxSnapshot": "Render's API-keys table places Sandbox lifecycle and snapshots under " +
+		"sandboxes: read_write (KeySandboxesSnapshots, w36/m1044); human OAuth tokens still require bex.sensitive " +
+		"and agent-session sandboxes additionally require agents.manage + fresh session can_view_sensitive (w33/m1061)",
 }
 
 // sensitiveLackingASecretView is the guard's comparison: the sensitive

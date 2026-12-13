@@ -31,6 +31,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/cliauth"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
 func scopedAPI(t *testing.T, sub, clientID, scope string, aud []string, platform map[string]bool) (http.Handler, *Server, *fakeAuditSink) {
@@ -710,4 +711,203 @@ func TestExecuteDatabaseQueryIsSensitiveOnEverySurface(t *testing.T) {
 			t.Errorf("write GQL query extensions = %v, want insufficient_token_scope requiring bex.sensitive", e.Extensions)
 		}
 	}
+}
+
+// TestSandboxSensitiveScopeMatrixAndScopedAPIKeys pins w33/m1061 across REST,
+// GraphQL, and MCP:
+//  1. A delegated human OAuth token holding only bex.write (without
+//     bex.sensitive) receives 403 insufficient_token_scope naming bex.sensitive
+//     (audited as api.ScopeClass) on all 10 sandbox exec, file-transfer,
+//     stop-execution, and snapshot-capture operations.
+//  2. A delegated human OAuth token holding bex.write + bex.sensitive clears
+//     the scope gate on all 10 operations with zero api.ScopeClass denials.
+//  3. A Render-scoped API key holding sandboxes:read_write clears the scope
+//     and key-permission gates on snapshot capture across REST, GraphQL, and
+//     MCP (matching render.com/docs/api-keys and w36/m1044), while still being
+//     refused exec, file-transfer, and stop-execution.
+//  4. A Render-scoped API key holding sandbox_execution:execute clears the
+//     scope and key-permission gates on all 7 exec, file-transfer, and
+//     stop-execution operations on non-agent sandboxes across REST, GraphQL,
+//     and MCP.
+func TestSandboxSensitiveScopeMatrixAndScopedAPIKeys(t *testing.T) {
+	newSandboxScopeServer := func(t *testing.T, scope string, grants *grantStore) (http.Handler, *Server, *fakeAuditSink) {
+		t.Helper()
+		sink := &fakeAuditSink{}
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/sandboxes" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte("[]"))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(upstream.Close)
+		records := newConformSandboxStore("tea-default")
+		base := &core.Base{
+			Client:    fakeClient(sampleApp("web")),
+			Namespace: "default",
+			Workspace: fakeWorkspace{"identity-1": "tea-default", "key-rw": "tea-default", "key-exec": "tea-default"},
+			Authz:     &fakeChecker{allow: true},
+			Audit:     sink,
+			KeyGrants: grants,
+		}
+		srv := NewServer(base, Deps{
+			SandboxClient:     sandbox.NewClient(upstream.URL),
+			SandboxRecords:    records,
+			SandboxExecutions: records,
+		})
+		if scope == "" {
+			schema, err := srv.newSchema()
+			if err != nil {
+				t.Fatalf("newSchema: %v", err)
+			}
+			srv.schema = schema
+			return nil, srv, sink
+		}
+		hydra := newClassHydraScoped(t, "identity-1", "dcr-client", "openid "+scope,
+			[]string{bexResource}, map[string]bool{"dcr-client": false})
+		srv.HydraAdminURL = hydra.url
+		srv.OAuthResource = bexResource
+		srv.OAuthRequireAudience = true
+		srv.OAuthPlatformClients = hydra.platformClientIDs
+		h, err := srv.Handler()
+		if err != nil {
+			t.Fatalf("Handler: %v", err)
+		}
+		return h, srv, sink
+	}
+
+	type restCase struct {
+		name, path, body string
+	}
+	restCases := []restCase{
+		{"REST exec", "/v1/sandboxes/sbx-00000000000000000000/exec", `{"command":"echo hi"}`},
+		{"REST run token", "/v1/sandboxes/sbx-00000000000000000000/runs/stream/token", `{}`},
+		{"REST file token", "/v1/sandboxes/sbx-00000000000000000000/files/download/token?path=/etc/hostname", ""},
+		{"REST stop exec", "/v1/sandboxes/sbx-00000000000000000000/execs/exe-00000000000000000000/stop", ""},
+		{"REST create snapshot", "/v1/sandboxes/sbx-00000000000000000000/snapshots", `{"kind":"filesystem"}`},
+	}
+	gqlCases := []struct {
+		name, query string
+	}{
+		{"GQL stopSandboxExecution", `{"query":"mutation { stopSandboxExecution(sandboxId:\"sbx-00000000000000000000\", executionId:\"exe-00000000000000000000\") }"}`},
+		{"GQL createSandboxSnapshot", `{"query":"mutation { createSandboxSnapshot(sandboxId:\"sbx-00000000000000000000\", kind:\"filesystem\") { id } }"}`},
+	}
+	mcpCases := []struct {
+		name, tool string
+		args       map[string]any
+	}{
+		{"MCP sandbox_exec", "sandbox_exec", map[string]any{"id": "sbx-00000000000000000000", "command": "echo hi"}},
+		{"MCP stop_sandbox_execution", "stop_sandbox_execution", map[string]any{"sandboxId": "sbx-00000000000000000000", "executionId": "exe-00000000000000000000"}},
+		{"MCP create_sandbox_snapshot", "create_sandbox_snapshot", map[string]any{"sandboxId": "sbx-00000000000000000000", "kind": "filesystem"}},
+	}
+
+	// 1. Delegated human OAuth token holding ONLY bex.write -> 403 insufficient_token_scope on all 10.
+	t.Run("write-only OAuth refused on all 10", func(t *testing.T) {
+		h, srv, sink := newSandboxScopeServer(t, core.ScopeWrite, nil)
+		for _, tc := range restCases {
+			assertRESTInsufficientScope(t, do(t, h, http.MethodPost, tc.path, testToken, tc.body), core.ScopeSensitive)
+		}
+		for _, tc := range gqlCases {
+			assertGQLInsufficientScope(t, do(t, h, http.MethodPost, "/graphql", testToken, tc.query), core.ScopeSensitive)
+		}
+		cs := mcpSessionIdentity(t, srv, core.Identity{
+			Subject: "identity-1", Method: "oauth2", ClientID: "dcr-client", Human: true,
+			CanonicalScopes: core.ScopeWrite, AcceptedAudience: bexResource,
+		})
+		for _, tc := range mcpCases {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("%s transport: %v", tc.name, err)
+			}
+			if res == nil || !res.IsError || !strings.Contains(fmtMCP(res), core.InsufficientScopeCode) || !strings.Contains(fmtMCP(res), core.ScopeSensitive) {
+				t.Errorf("%s = %s, want %s naming %s", tc.name, fmtMCP(res), core.InsufficientScopeCode, core.ScopeSensitive)
+			}
+		}
+		if got := len(auditOfVerb(sink.events, core.AuditVerbScopeClass)); got != 10 {
+			t.Errorf("api.ScopeClass denials = %d, want 10 (one per operation)", got)
+		}
+	})
+
+	// 2. Delegated human OAuth token holding bex.write + bex.sensitive -> clears scope gate on all 10.
+	t.Run("write+sensitive OAuth clears scope gate on all 10", func(t *testing.T) {
+		h, srv, sink := newSandboxScopeServer(t, core.ScopeWrite+" "+core.ScopeSensitive, nil)
+		for _, tc := range restCases {
+			w := do(t, h, http.MethodPost, tc.path, testToken, tc.body)
+			if bodyCode(w) == core.InsufficientScopeCode {
+				t.Errorf("%s refused for insufficient_token_scope: %d %s", tc.name, w.Code, w.Body.String())
+			}
+		}
+		for _, tc := range gqlCases {
+			w := do(t, h, http.MethodPost, "/graphql", testToken, tc.query)
+			if strings.Contains(w.Body.String(), core.InsufficientScopeCode) {
+				t.Errorf("%s refused for insufficient_token_scope: %s", tc.name, w.Body.String())
+			}
+		}
+		cs := mcpSessionIdentity(t, srv, core.Identity{
+			Subject: "identity-1", Method: "oauth2", ClientID: "dcr-client", Human: true,
+			CanonicalScopes: core.ScopeWrite + " " + core.ScopeSensitive, AcceptedAudience: bexResource,
+		})
+		for _, tc := range mcpCases {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("%s transport: %v", tc.name, err)
+			}
+			if strings.Contains(fmtMCP(res), core.InsufficientScopeCode) {
+				t.Errorf("%s refused for insufficient_token_scope: %s", tc.name, fmtMCP(res))
+			}
+		}
+		if got := len(auditOfVerb(sink.events, core.AuditVerbScopeClass)); got != 0 {
+			t.Errorf("api.ScopeClass denials = %d, want 0", got)
+		}
+	})
+
+	// 3 & 4. Render-scoped API keys: sandboxes:read_write clears snapshots;
+	// sandbox_execution:execute clears exec, file-transfer, and stop-execution.
+	t.Run("Render scoped API keys", func(t *testing.T) {
+		grants := &grantStore{grants: map[string]core.KeyGrant{
+			"key-rw":   grantOf("sandboxes:read_write"),
+			"key-exec": grantOf("sandbox_execution:execute"),
+		}}
+		_, srv, sink := newSandboxScopeServer(t, "", grants)
+
+		rwKey := keyOf("key-rw")
+		execKey := keyOf("key-exec")
+
+		// sandboxes:read_write passes CreateSnapshot across REST, GraphQL, and MCP.
+		if status, body := restAs(t, srv, rwKey, http.MethodPost, "/v1/sandboxes/sbx-00000000000000000000/snapshots", `{"kind":"filesystem"}`); status == http.StatusForbidden {
+			t.Errorf("sandboxes:read_write REST CreateSnapshot = 403 %v, want scope & key-grant pass", body)
+		}
+		if out := graphqlDo(t, srv, rwKey, `mutation { createSandboxSnapshot(sandboxId: "sbx-00000000000000000000", kind: "filesystem") { id } }`); graphqlCode(out) == core.KeyPermissionDeniedCode || graphqlCode(out) == core.InsufficientScopeCode {
+			t.Errorf("sandboxes:read_write GQL createSandboxSnapshot = %v, want scope & key-grant pass", out)
+		}
+		if res := mcpCall(t, srv, rwKey, "create_sandbox_snapshot", map[string]any{"sandboxId": "sbx-00000000000000000000", "kind": "filesystem"}); strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) || strings.Contains(mcpText(res), core.InsufficientScopeCode) {
+			t.Errorf("sandboxes:read_write MCP create_sandbox_snapshot = %s, want scope & key-grant pass", mcpText(res))
+		}
+		// sandboxes:read_write is still refused sandbox execution.
+		if status, body := restAs(t, srv, rwKey, http.MethodPost, "/v1/sandboxes/sbx-00000000000000000000/exec", `{"command":"echo hi"}`); !grantRefused(status, body) {
+			t.Errorf("sandboxes:read_write REST exec = %d %v, want 403 api_key_permission_denied", status, body)
+		}
+
+		// sandbox_execution:execute passes all 7 exec, file-transfer, and stop-execution ops across REST, GraphQL, and MCP.
+		for _, tc := range restCases[:4] {
+			status, body := restAs(t, srv, execKey, http.MethodPost, tc.path, tc.body)
+			if status == http.StatusForbidden {
+				t.Errorf("sandbox_execution:execute %s = 403 %v, want scope & key-grant pass", tc.name, body)
+			}
+		}
+		if out := graphqlDo(t, srv, execKey, `mutation { stopSandboxExecution(sandboxId: "sbx-00000000000000000000", executionId: "exe-00000000000000000000") }`); graphqlCode(out) == core.KeyPermissionDeniedCode || graphqlCode(out) == core.InsufficientScopeCode {
+			t.Errorf("sandbox_execution:execute GQL stopSandboxExecution = %v, want scope & key-grant pass", out)
+		}
+		for _, tc := range mcpCases[:2] {
+			if res := mcpCall(t, srv, execKey, tc.tool, tc.args); strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) || strings.Contains(mcpText(res), core.InsufficientScopeCode) {
+				t.Errorf("sandbox_execution:execute %s = %s, want scope & key-grant pass", tc.name, mcpText(res))
+			}
+		}
+		// Only the intentional sandboxes:read_write -> /exec refusal should have
+		// emitted a dispatch-gate denial; all 10 allowed key calls emitted 0.
+		if refusals := auditOfVerb(sink.events, core.AuditVerbScopeClass); len(refusals) != 1 || refusals[0].Caller != "key-rw" {
+			t.Errorf("dispatch denials = %+v, want only the 1 expected key-rw refusal on exec", refusals)
+		}
+	})
 }

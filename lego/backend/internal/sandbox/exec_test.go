@@ -817,3 +817,67 @@ func TestExecHandsTheCommandStringToTheWrapperAsOneUntouchedArgument(t *testing.
 		t.Errorf("exit code = %d, want 3 returned as data", res.ExitCode)
 	}
 }
+
+// execWorkspaceSensitiveChecker allows cached Check for everything and fresh
+// RelCanCreate, but denies fresh RelCanViewSensitive — modeling a caller whose
+// sensitive access is missing or just revoked while a positive cache entry is
+// still warm.
+type execWorkspaceSensitiveChecker struct{}
+
+func (execWorkspaceSensitiveChecker) Check(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+func (execWorkspaceSensitiveChecker) CheckFresh(_ context.Context, _, relation, _ string) (bool, error) {
+	return relation != core.RelCanViewSensitive, nil
+}
+
+// w33/m1061 (t001): authorizeExecTarget enforces fresh workspace
+// RelCanViewSensitive (and therefore bex.sensitive on delegated OAuth tokens)
+// even on non-agent sandboxes before reaching OpenSandbox or the gateway.
+func TestExecRequiresFreshWorkspaceViewSensitive(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("refused exec must not query OpenSandbox")
+	}))
+	t.Cleanup(upstream.Close)
+	gw := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("refused exec must not reach gateway")
+	}))
+	t.Cleanup(gw.Close)
+
+	svc := &Service{
+		Base: &core.Base{
+			Namespace: "default",
+			Workspace: fakeWorkspace{"id-a": "tea-a"},
+			Authz:     execWorkspaceSensitiveChecker{},
+		},
+		Client: NewClient(upstream.URL),
+		Exec:   &ExecConfig{Secret: []byte("s"), GatewayURL: gw.URL, Client: gw.Client()},
+	}
+
+	// 1. Fresh RelCanViewSensitive denied on a non-agent sandbox.
+	if _, err := svc.ExecBuffered(callerCtx(), ExecRequest{OwnerID: "tea-a", SandboxID: "os-1", Command: "id"}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("ExecBuffered without fresh RelCanViewSensitive = %v, want ErrForbidden", err)
+	}
+	rr := httptest.NewRecorder()
+	if err := svc.StreamExec(callerCtx(), ExecRequest{OwnerID: "tea-a", SandboxID: "os-1", Command: "id"}, rr, rr.Flush); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("StreamExec without fresh RelCanViewSensitive = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.ConnectRun(callerCtx(), ConnectRequest{OwnerID: "tea-a", SandboxID: "os-1", Operation: ConnectOperationStream, Command: "id"}, "https://api.example.com"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("ConnectRun without fresh RelCanViewSensitive = %v, want ErrForbidden", err)
+	}
+
+	// 2. Delegated human OAuth token holding only bex.write (no bex.sensitive)
+	// fails with insufficient_token_scope before touching OpenSandbox even when
+	// OpenFGA allows everything.
+	svc.Authz = adminChecker{}
+	writeOnly := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "id-a", Method: core.MethodOAuth2, ClientID: "dcr-client", Human: true,
+		CanonicalScopes: core.ScopeWrite,
+	})
+	if _, err := svc.ExecBuffered(writeOnly, ExecRequest{OwnerID: "tea-a", SandboxID: "os-1", Command: "id"}); codeOf(err) != core.InsufficientScopeCode {
+		t.Fatalf("ExecBuffered with bex.write only = %v, want %s", err, core.InsufficientScopeCode)
+	}
+	if _, err := svc.ConnectRun(writeOnly, ConnectRequest{OwnerID: "tea-a", SandboxID: "os-1", Operation: ConnectOperationStream, Command: "id"}, "https://api.example.com"); codeOf(err) != core.InsufficientScopeCode {
+		t.Fatalf("ConnectRun with bex.write only = %v, want %s", err, core.InsufficientScopeCode)
+	}
+}

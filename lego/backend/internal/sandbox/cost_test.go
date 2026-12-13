@@ -240,3 +240,136 @@ func TestSandboxCostIsABillingDetail(t *testing.T) {
 		t.Errorf("a failed usage read answers cost %v, want null", got)
 	}
 }
+
+// staleBillingChecker models OpenFGA's PositiveTTL cache window after a member
+// is demoted from Developer/Billing to Viewer/Contributor or removed: cached
+// Check still returns true for RelCanViewBilling, while uncached CheckFresh
+// returns the live post-demotion answer (or an outage error).
+type staleBillingChecker struct {
+	workspace   string
+	freshAllow  bool
+	freshErr    error
+	freshChecks atomic.Int32
+}
+
+func (c *staleBillingChecker) Check(_ context.Context, _, relation, object string) (bool, error) {
+	if object != core.WorkspaceObject(c.workspace) {
+		return false, nil
+	}
+	return relation == core.RelCanView || relation == core.RelCanCreate || relation == core.RelCanViewBilling, nil
+}
+
+func (c *staleBillingChecker) CheckFresh(_ context.Context, _, relation, object string) (bool, error) {
+	if object != core.WorkspaceObject(c.workspace) {
+		return false, nil
+	}
+	if relation == core.RelCanViewBilling {
+		c.freshChecks.Add(1)
+		if c.freshErr != nil {
+			return false, c.freshErr
+		}
+		return c.freshAllow, nil
+	}
+	return relation == core.RelCanView || relation == core.RelCanCreate, nil
+}
+
+// w33/m1061 (t003): sandbox.Service.costFor verifies RelCanViewBilling
+// uncached so demoting or removing a workspace member immediately hides billed
+// USD cost on GraphQL Query.sandbox without waiting for OpenFGA cache expiry
+// and without emitting spurious denial audit rows.
+func TestSandboxCostUsesUncachedBillingAuthorization(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	f.st.SandboxUsageBilledFrom = pricing.Default.SandboxUsageBilledFrom()
+	switchAt := f.st.SandboxUsageBilledFrom
+
+	checker := &staleBillingChecker{workspace: f.ws, freshAllow: true}
+	audit := &executionAuditRows{}
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "member-1": f.ws}
+	f.svc.Base.Authz = checker
+	f.svc.Base.Audit = audit
+	usage := &countingBilledUsage{store: f.st}
+	f.svc.BilledUsage = usage
+
+	g := f.createGroup(t, "fresh-cost")
+	data, code := f.query(t, dashboardCtx("member-1", ""), `mutation($g: String) { createSandbox(sandboxGroupId: $g) { id } }`, map[string]any{"g": g.ID})
+	if code != "" {
+		t.Fatalf("createSandbox: %s", code)
+	}
+	sbID := data["createSandbox"].(map[string]any)["id"].(string)
+	if _, err := f.st.Pool.Exec(context.Background(), `
+		INSERT INTO usage_hourly (workspace_id, service_id, kind, tier, resource_kind, window_start, quantity)
+		VALUES ($1, $2, $3, 'starter', 'sandbox', $4, 3600)`,
+		f.ws, sbID, store.UsageKindSandboxCPUSeconds, switchAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Before demotion (freshAllow=true): returns exact billed USD cost via CheckFresh.
+	usage.reads.Store(0)
+	checker.freshChecks.Store(0)
+	data, code = f.query(t, dashboardCtx("member-1", ""), sandboxCostQuery, map[string]any{"id": sbID})
+	if code != "" {
+		t.Fatalf("pre-demotion sandbox read: %s", code)
+	}
+	box := data["sandbox"].(map[string]any)
+	cost, ok := box["cost"].(map[string]any)
+	if !ok || cost["amountUsd"] != "0.084" || cost["currency"] != "USD" {
+		t.Fatalf("pre-demotion cost = %v, want 0.084 USD", box["cost"])
+	}
+	if checker.freshChecks.Load() != 1 || usage.reads.Load() != 1 {
+		t.Fatalf("pre-demotion freshChecks=%d usageReads=%d, want 1 and 1", checker.freshChecks.Load(), usage.reads.Load())
+	}
+
+	// 2. Member is demoted to Viewer/Contributor: cached Check still returns
+	// true for RelCanViewBilling, but CheckFresh returns false -> immediate
+	// cost: null, zero billed-usage reads, zero denial audit rows.
+	checker.freshAllow = false
+	usage.reads.Store(0)
+	audit.mu.Lock()
+	audit.events = nil
+	audit.mu.Unlock()
+
+	data, code = f.query(t, dashboardCtx("member-1", ""), sandboxCostQuery, map[string]any{"id": sbID})
+	if code != "" {
+		t.Fatalf("post-demotion sandbox read must succeed with cost: null, got %s", code)
+	}
+	box = data["sandbox"].(map[string]any)
+	if box["cost"] != nil {
+		t.Fatalf("post-demotion cost = %v, want null (stale positive cache must be bypassed)", box["cost"])
+	}
+	if usage.reads.Load() != 0 {
+		t.Fatalf("post-demotion read queried BilledUsage %d times, want 0", usage.reads.Load())
+	}
+	audit.mu.Lock()
+	if len(audit.events) != 0 {
+		t.Fatalf("post-demotion cost hiding emitted %d audit events, want 0: %+v", len(audit.events), audit.events)
+	}
+	audit.mu.Unlock()
+
+	// 3. OpenFGA outage on CheckFresh fails closed to cost: null with zero usage reads.
+	checker.freshErr = errors.New("openfga down")
+	data, code = f.query(t, dashboardCtx("member-1", ""), sandboxCostQuery, map[string]any{"id": sbID})
+	if code != "" {
+		t.Fatalf("authz-unavailable sandbox read must succeed with cost: null, got %s", code)
+	}
+	if box := data["sandbox"].(map[string]any); box["cost"] != nil {
+		t.Fatalf("authz-unavailable cost = %v, want null", box["cost"])
+	}
+	if usage.reads.Load() != 0 {
+		t.Fatalf("authz-unavailable read queried BilledUsage %d times, want 0", usage.reads.Load())
+	}
+
+	// 4. Delegated OAuth token missing RelCanViewBilling capability (bex.read)
+	// fails closed to cost: null even when OpenFGA allows fresh.
+	checker.freshErr = nil
+	checker.freshAllow = true
+	writeOnlyCtx := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "member-1", Method: core.MethodOAuth2, ClientID: "dcr-client", Human: true,
+		CanonicalScopes: core.ScopeWrite,
+	})
+	if got := f.svc.costFor(writeOnlyCtx, f.ws, sbID); got != nil {
+		t.Fatalf("costFor with bex.write-only OAuth token = %q, want nil", *got)
+	}
+	if usage.reads.Load() != 0 {
+		t.Fatalf("write-only OAuth costFor queried BilledUsage %d times, want 0", usage.reads.Load())
+	}
+}

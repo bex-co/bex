@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -242,6 +243,11 @@ func (s *Service) executionsTargetAs(ctx context.Context, sandboxID, relation, v
 	if err != nil {
 		return historyTarget{}, err
 	}
+	if relation != core.RelCanView {
+		if err := s.AuthorizeFresh(ctx, core.RelCanViewSensitive); err != nil {
+			return historyTarget{}, err
+		}
+	}
 	if !s.enabled() || s.Executions == nil {
 		return historyTarget{}, core.ErrSandboxesUnavailable
 	}
@@ -266,25 +272,28 @@ func (s *Service) executionsTargetAs(ctx context.Context, sandboxID, relation, v
 			if err := gate(box.agentSession, sandboxID, action); err != nil {
 				return historyTarget{}, err
 			}
-			return historyTarget{workspace: ws, sandboxID: box.ID}, nil
+			return historyTarget{workspace: ws, sandboxID: box.ID, agentSession: box.agentSession}, nil
 		}
 		// An ended sandbox's history stays readable with its record (w3/m318).
 		box, err := s.orEnded(ctx, ws, sandboxID, err)
 		if err == nil {
 			err = gate(box.agentSession, sandboxID, action)
 		}
-		return historyTarget{workspace: ws, sandboxID: box.ID}, err
+		return historyTarget{workspace: ws, sandboxID: box.ID, agentSession: box.agentSession}, err
 	}
-	if err := gate(raw.Metadata[metadataAgentSession], sandboxID, action); err != nil {
+	session := raw.Metadata[metadataAgentSession]
+	if err := gate(session, sandboxID, action); err != nil {
 		return historyTarget{}, err
 	}
-	return historyTarget{workspace: ws, sandboxID: canonicalID(raw), live: &raw}, nil
+	return historyTarget{workspace: ws, sandboxID: canonicalID(raw), agentSession: session, live: &raw}, nil
 }
 
 // historyTarget is the sandbox a history read resolved to: its workspace,
-// public id, and the live sandbox (nil once it has ended).
+// public id, agent-session binding when any, and the live sandbox (nil once it
+// has ended or while unlisted).
 type historyTarget struct {
 	workspace, sandboxID string
+	agentSession         string
 	live                 *osSandbox
 }
 
@@ -376,9 +385,23 @@ const CodeSandboxExecutionStopped = "SANDBOX_EXECUTION_STOPPED"
 // (stoppedBeforeStart then refuses its start) or one that died with its
 // wrapper.
 func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID string) error {
-	h, err := s.executionsTarget(ctx, sandboxID, core.RelCanCreate)
+	origDefer := core.DefersAllowedWriteAudit(ctx)
+	h, err := s.executionsTargetAs(core.WithDeferredAllowedWriteAudit(ctx), sandboxID, core.RelCanCreate, "sandbox.StopExecution")
 	if err != nil {
 		return err
+	}
+	if h.agentSession != "" {
+		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(h.agentSession)); err != nil {
+			return err
+		}
+	}
+	if h.agentSession != "" || (h.live != nil && !idleTracked(*h.live)) {
+		// Its commands are not in a registry (agentExecArgv), so there is no
+		// process to find. Refuse before reading or mutating execution records
+		// on both live and ended agent-session sandboxes.
+		return core.NewBadRequestError(CodeSandboxExecutionNotStoppable,
+			"Commands in an agent session's sandbox cannot be stopped with this endpoint.",
+			map[string]any{"id": executionID})
 	}
 	row, err := s.executionRecord(ctx, h, executionID)
 	if err != nil {
@@ -392,6 +415,11 @@ func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID stri
 	if row.StoppedAt != nil {
 		return nil
 	}
+	recordAllowed := func() {
+		if !origDefer {
+			s.RecordAllowedWrite(ctx, "sandbox.StopExecution", core.RelCanCreate, h.workspace, "", row.ID)
+		}
+	}
 	// A command is reached only in a sandbox that runs, or that reads a state
 	// bex cannot tell from running (errored, unknown, not reported yet: the
 	// gateway answers for one that turns out to be gone).
@@ -401,14 +429,8 @@ func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID stri
 	}
 	if status != StatusRunning && status != StatusErrored {
 		s.stopExecution(ctx, h.workspace, row.ID, nil)
+		recordAllowed()
 		return nil
-	}
-	if !idleTracked(*h.live) {
-		// Its commands are not in a registry (agentExecArgv), so there is no
-		// process to find.
-		return core.NewBadRequestError(CodeSandboxExecutionNotStoppable,
-			"Commands in an agent session's sandbox cannot be stopped with this endpoint.",
-			map[string]any{"id": row.ID})
 	}
 	if !s.execEnabled() {
 		return core.ErrSandboxesUnavailable
@@ -417,6 +439,7 @@ func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID stri
 	if _, gone := TerminationOf(err); gone {
 		// The sandbox's container ended under the stop, and its commands with it.
 		s.stopExecution(ctx, h.workspace, row.ID, nil)
+		recordAllowed()
 		return nil
 	}
 	if err != nil {
@@ -432,6 +455,7 @@ func (s *Service) StopExecution(ctx context.Context, sandboxID, executionID stri
 	default:
 		s.stopExecution(ctx, h.workspace, row.ID, nil)
 	}
+	recordAllowed()
 	return nil
 }
 

@@ -609,3 +609,50 @@ func TestFileConnectRechecksSandboxOwnershipAtRedemption(t *testing.T) {
 		t.Fatal("sandbox whose ownership changed reached gateway")
 	}
 }
+
+// sessionOnlySensitiveDenyChecker allows workspace RelCanCreate and workspace
+// RelCanViewSensitive fresh, but denies RelCanViewSensitive on session objects.
+type sessionOnlySensitiveDenyChecker struct{}
+
+func (sessionOnlySensitiveDenyChecker) Check(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+func (sessionOnlySensitiveDenyChecker) CheckFresh(_ context.Context, _, relation, object string) (bool, error) {
+	if relation == core.RelCanViewSensitive && strings.HasPrefix(object, core.AgentSessionObjectPrefix) {
+		return false, nil
+	}
+	return true, nil
+}
+
+// w33/m1061 (t001): authorizeFileTarget enforces fresh workspace
+// RelCanViewSensitive on non-agent sandboxes AND still enforces session-object
+// RelCanViewSensitive on agent-session sandboxes.
+func TestFileConnectRequiresFreshWorkspaceAndSessionViewSensitive(t *testing.T) {
+	// 1. Non-agent sandbox refuses caller lacking fresh workspace RelCanViewSensitive.
+	f := newFileConnectFixture(t, "id-a", fileSensitiveChecker{}, nil)
+	for _, operation := range []string{"upload", "download"} {
+		_, err := f.svc.ConnectFile(identityCtx("id-a"), FileConnectRequest{OwnerID: "tea-a", SandboxID: "os-1", Operation: operation, Path: "/workspace/out.txt"}, f.api.URL)
+		if !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s on non-agent sandbox without fresh RelCanViewSensitive = %v, want ErrForbidden", operation, err)
+		}
+	}
+
+	// 2. Delegated human OAuth token holding only bex.write (no bex.sensitive)
+	// receives insufficient_token_scope even when OpenFGA allows everything.
+	f.svc.Authz = adminChecker{}
+	writeOnly := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "id-a", Method: core.MethodOAuth2, ClientID: "dcr-client", Human: true,
+		CanonicalScopes: core.ScopeWrite,
+	})
+	if _, err := f.svc.ConnectFile(writeOnly, FileConnectRequest{OwnerID: "tea-a", SandboxID: "os-1", Operation: "download", Path: "/workspace/out.txt"}, f.api.URL); codeOf(err) != core.InsufficientScopeCode {
+		t.Errorf("ConnectFile with bex.write only = %v, want %s", err, core.InsufficientScopeCode)
+	}
+
+	// 3. Agent-session sandbox still refuses when workspace RelCanViewSensitive
+	// passes but session-object RelCanViewSensitive fails fresh.
+	f.svc.Authz = sessionOnlySensitiveDenyChecker{}
+	f.svc.Client = agentSessionSandboxClient(t, "id-a")
+	if _, err := f.svc.ConnectFile(identityCtx("id-a"), FileConnectRequest{OwnerID: "tea-a", SandboxID: "os-agent", Operation: "download", Path: "/workspace/out.txt"}, f.api.URL); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("ConnectFile on agent sandbox without session RelCanViewSensitive = %v, want ErrForbidden", err)
+	}
+}

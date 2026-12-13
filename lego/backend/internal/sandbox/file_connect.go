@@ -108,14 +108,18 @@ const (
 
 // authorizeFileTarget preserves exec's owner/admin and agent-session boundary,
 // recording the check under verb.
-// Both reading credentials and writing executable content require can_create;
-// the fresh check makes a role revoked since mint effective at redemption.
+// Both reading credentials and writing executable content require can_create
+// and fresh can_view_sensitive; the fresh checks make a role revoked since mint
+// effective at redemption.
 func (s *Service) authorizeFileTarget(ctx context.Context, verb string, req FileConnectRequest) (string, osSandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, req.OwnerID, req.SandboxID)
 	if err != nil {
 		return "", osSandbox{}, err
 	}
 	if err := s.AuthorizeAs(ctx, verb, core.RelCanCreate); err != nil {
+		return "", osSandbox{}, err
+	}
+	if err := s.AuthorizeFresh(ctx, core.RelCanViewSensitive); err != nil {
 		return "", osSandbox{}, err
 	}
 	if err := s.fileAvailabilityError(); err != nil {
@@ -130,9 +134,6 @@ func (s *Service) authorizeFileTarget(ctx context.Context, verb string, req File
 	ws, ok := s.Tenant(ctx)
 	if !ok {
 		return "", osSandbox{}, fmt.Errorf("%w: no workspace resolved for file transfer", core.ErrForbidden)
-	}
-	if err := s.AuthorizeFreshOn(ctx, core.RelCanCreate, core.WorkspaceObject(ws)); err != nil {
-		return "", osSandbox{}, err
 	}
 	key, err := s.workspaceKey(ctx)
 	if err != nil {
