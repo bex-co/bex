@@ -387,7 +387,7 @@ func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey,
 // record's view, creating. ok is false for any other sandbox, which the
 // caller answers as before.
 func (s *Service) creatingSandbox(ctx context.Context, ws, id string, err error) (box Sandbox, ok bool, _ error) {
-	if s.Records == nil || !errors.Is(err, core.ErrNotFound) {
+	if !validOpenSandboxID(id) || s.Records == nil || !errors.Is(err, core.ErrNotFound) {
 		return Sandbox{}, false, nil
 	}
 	r, err := s.Records.GetSandboxRecord(ctx, ws, id)

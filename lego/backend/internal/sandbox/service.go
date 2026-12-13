@@ -851,6 +851,9 @@ func isPublicSandboxID(idStr string) bool {
 // tenant's object), re-checked here in case a server ignores the filter. It
 // performs no authorization; ownedSandbox owns the ownership boundary.
 func (s *Service) resolveSandbox(ctx context.Context, key, idStr string) (osSandbox, error) {
+	if !validOpenSandboxID(idStr) {
+		return osSandbox{}, errOpenSandboxNotFound
+	}
 	if !isPublicSandboxID(idStr) {
 		return s.Client.Get(ctx, key, idStr)
 	}
