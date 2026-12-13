@@ -197,18 +197,18 @@ func (s *Service) Record(ctx context.Context, in EventInput) (string, error) {
 	}
 	// Ingest truncates and never rejects a long value, but a string no store can
 	// hold is refused as it is on every surface (w4/519), whatever route fed it.
-	for name, v := range map[string]string{
+	for _, v := range map[string]string{
 		"command": in.Command, "completionKind": in.CompletionKind, "cliVersion": in.CLIVersion,
 		"os": in.OS, "arch": in.Arch, "outputFormat": in.OutputFormat, "installationId": in.InstallationID,
 		"bexVersion": in.BexVersion, "reportedWorkspaceId": in.ReportedWorkspaceID,
 	} {
 		if !core.ValidText(v) {
-			return "", core.NewInvalidTextError("field", name)
+			return "", core.NewInvalidTextError("field")
 		}
 	}
 	for _, signals := range [][]string{in.AgentSignals, in.CISignals} {
 		if slices.ContainsFunc(signals, func(v string) bool { return !core.ValidText(v) }) {
-			return "", core.NewInvalidTextError("field", "signals")
+			return "", core.NewInvalidTextError("field")
 		}
 	}
 	command := strings.TrimSpace(in.Command)

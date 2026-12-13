@@ -81,8 +81,8 @@ func withRESTJSONBody(next http.Handler) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(data))
-		if name, bad := invalidBodyText(r, data); bad {
-			core.WriteErr(w, core.NewInvalidTextError("request body field", name))
+		if _, bad := invalidBodyText(r, data); bad {
+			core.WriteErr(w, core.NewInvalidTextError("request body field"))
 			return
 		}
 		next.ServeHTTP(w, r)

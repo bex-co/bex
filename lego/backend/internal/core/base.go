@@ -2807,13 +2807,14 @@ func ValidText(s string) bool {
 const InvalidTextCode = "INVALID_TEXT"
 
 // NewInvalidTextError is the boundary's 400 for a request string that is not
-// ValidText. kind is "query parameter" (REST) or "argument" (GraphQL); name is
-// the parameter, argument or variable that carried it. It depends only on the
-// string, never on membership or existence, so it is no existence oracle.
-func NewInvalidTextError(kind, name string) *CodedError {
+// ValidText. kind is "query parameter" (REST), "request body field" or
+// "argument" (GraphQL, MCP). The answer names the kind and never the caller's
+// key, parameter or variable name: that name is itself caller text, and echoing
+// it handed a probe back its own bytes (w2/112). It depends only on the string,
+// never on membership or existence, so it is no existence oracle.
+func NewInvalidTextError(kind string) *CodedError {
 	return NewBadRequestError(InvalidTextCode,
-		fmt.Sprintf("invalid %s %q: text must be valid UTF-8 and must not contain NUL", kind, name),
-		map[string]any{"name": name})
+		fmt.Sprintf("invalid %s: text must be valid UTF-8 and must not contain NUL", kind), nil)
 }
 
 // validFGAObject reports whether object ("type:id") is one OpenFGA accepts:

@@ -2163,7 +2163,7 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// Render's codes (w8/411). The request budget sits in front of the gate on
 	// all three surfaces, so the gate's own dependency calls end inside the
 	// write timeout too (w3/176).
-	mux.Handle(restMountPattern, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(withValidQueryText(restBodyLimit(s.MaxBodyBytes)(s.withScopeClassREST(restMux, withRESTJSONBody(s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))))
+	mux.Handle(restMountPattern, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(restBodyLimit(s.MaxBodyBytes)(s.withRESTGates(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))
 	// GraphQL is body-bearing JSON and supports POST only. A method-qualified
 	// pattern makes ServeMux return 405 before auth/body decoding for GET (whose
 	// generic body limiter intentionally skips bodies). Both carry the
@@ -2547,8 +2547,8 @@ func (s *Server) executeGraphQL(parent context.Context, body graphqlRequestBody,
 		if err := s.requireGraphQLScopeFrom(parent, fragments, ops, body.OperationName, body.Variables); err != nil {
 			return operation, opType, graphqlOutcome(err), graphqlErrorResult(err)
 		}
-		if name, bad := invalidGraphQLText(&s.schema, fragments, ops, body.Variables); bad {
-			err := core.NewInvalidTextError("argument", name)
+		if _, bad := invalidGraphQLText(&s.schema, fragments, ops, body.Variables); bad {
+			err := core.NewInvalidTextError("argument")
 			return operation, opType, graphqlOutcome(err), graphqlErrorResult(err)
 		}
 	}
@@ -3154,4 +3154,12 @@ func userIDLookup(st any) core.UserIDLookup {
 		return lookup
 	}
 	return nil
+}
+
+// withRESTGates is the order REST judges a request in once it is authenticated:
+// the scope and key-permission gate, then the text guard on the query, then the
+// strict body decode and its text guard. A caller refused for what it may not do
+// is told so whatever its strings hold, as GraphQL's and MCP's are (w2/112).
+func (s *Server) withRESTGates(mux *http.ServeMux, next http.Handler) http.Handler {
+	return s.withScopeClassREST(mux, withValidQueryText(withRESTJSONBody(next)))
 }

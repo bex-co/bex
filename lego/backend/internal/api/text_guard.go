@@ -46,8 +46,8 @@ import (
 // r.URL.Query() hands the route.
 func withValidQueryText(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if name, bad := invalidQueryText(r.URL.RawQuery); bad {
-			core.WriteErr(w, core.NewInvalidTextError("query parameter", name))
+		if _, bad := invalidQueryText(r.URL.RawQuery); bad {
+			core.WriteErr(w, core.NewInvalidTextError("query parameter"))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -134,7 +134,7 @@ func invalidGraphQLText(schema *graphql.Schema, fragments map[string]*ast.Fragme
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if !files.validVariable(name, variables[name]) {
+		if !core.ValidText(name) || !files.validVariable(name, variables[name]) {
 			return "$" + name, true
 		}
 	}

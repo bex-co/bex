@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -54,6 +55,7 @@ func TestBoundaryRefusesUnbindableText(t *testing.T) {
 		"literal in list": {`{"query":"{ services(name:[\"ok\",\"a\\u0000\"]) { id } }"}`, "name"},
 		"variable":        {`{"query":"query($id: String!) { service(id:$id) { id } }","variables":{"id":"x\u0000"}}`, "$id"},
 		"nested variable": {`{"query":"query($v: [String]) { services(name:$v) { id } }","variables":{"v":["ok","\u0000"]}}`, "$v"},
+		"variable name":   {`{"query":"{ services { id } }","variables":{"bad\u0000key":"ok"}}`, "$bad"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result := gql(tc.body)
@@ -61,8 +63,8 @@ func TestBoundaryRefusesUnbindableText(t *testing.T) {
 				t.Fatalf("result = %+v, want one error and no data", result)
 			}
 			e := result.Errors[0]
-			if e.Extensions["code"] != core.InvalidTextCode || !strings.Contains(e.Message, `"`+tc.arg+`"`) {
-				t.Fatalf("error = %q %v, want %s naming %q", e.Message, e.Extensions, core.InvalidTextCode, tc.arg)
+			if e.Extensions["code"] != core.InvalidTextCode || e.Message != "invalid argument: text must be valid UTF-8 and must not contain NUL" || e.Extensions["name"] != nil {
+				t.Fatalf("error = %q %v, want %s naming the kind and not %q", e.Message, e.Extensions, core.InvalidTextCode, tc.arg)
 			}
 		})
 	}
@@ -110,17 +112,87 @@ func TestMCPCallRefusesUnbindableText(t *testing.T) {
 	for args, name := range map[string]string{
 		`{"serviceId":"\u0000"}`:               "serviceId",
 		`{"filter":{"tags":["ok","a\u0000"]}}`: "filter",
+		`{"CANARY\u0000":"x"}`:                 "CANARY",
 	} {
 		res, ok := call(args).(*mcp.CallToolResult)
 		if !ok || !res.IsError || reached {
 			t.Fatalf("%s: result %+v reached=%v, want a refusal before the tool", args, res, reached)
 		}
 		raw, _ := json.Marshal(res.Content)
-		if !strings.Contains(string(raw), `invalid argument \"`+name+`\"`) {
-			t.Fatalf("%s: content %s, want it to name %q", args, raw, name)
+		if !strings.Contains(string(raw), `invalid argument: text must be`) || strings.Contains(string(raw), name) {
+			t.Fatalf("%s: content %s, want the kind and not %q", args, raw, name)
 		}
 	}
 	if call(`{"serviceId":"😀"}`); !reached {
 		t.Fatal("legal text did not reach the tool")
+	}
+}
+
+// w2/112: one forbidden request answers the same on REST, GraphQL and MCP. A
+// key that may not do what it asks is refused api_key_permission_denied, and the
+// refusal is audited, whether or not a string of the request holds a NUL; a key
+// that may gets 400 INVALID_TEXT that names the kind and never the caller's own
+// key, parameter or variable name.
+func TestTextGuardRunsAfterTheKeyGateOnEverySurface(t *testing.T) {
+	sink := &lockedAuditSink{}
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", KeyGrants: grants, Audit: sink}
+	srv := NewServer(base, Deps{})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	readOnly, all := keyOf("key-read-only"), keyOf("key-all")
+	grants.set(readOnly.Subject, grantOf("services:read"))
+	const canary = "SECRET_CANARY"
+
+	rest := func(id core.Identity, method, path string) (int, string) {
+		req := httptest.NewRequest(method, path, strings.NewReader(`{}`)).WithContext(core.WithIdentity(context.Background(), id))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux := srv.restHandler()
+		srv.withRESTGates(mux, mux).ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	denials := func() int { return len(auditOfVerb(sink.events, core.AuditVerbScopeClass)) }
+
+	for _, path := range []string{"/v1/services?x=%00", "/v1/services?" + canary + "%00=1", "/v1/services?" + canary + "=%FF"} {
+		before := denials()
+		status, body := rest(readOnly, http.MethodPost, path)
+		if status != http.StatusForbidden || !strings.Contains(body, core.KeyPermissionDeniedCode) || denials() != before+1 {
+			t.Errorf("REST read-only key POST %s = %d %s, audited %d, want 403 %s and one audited denial", path, status, body, denials()-before, core.KeyPermissionDeniedCode)
+		}
+	}
+	status, body := rest(all, http.MethodGet, "/v1/services?"+canary+"%00=1")
+	if status != http.StatusBadRequest || !strings.Contains(body, core.InvalidTextCode) || strings.Contains(body, canary) || strings.Contains(body, `"params"`) {
+		t.Errorf("REST all-permissions key = %d %s, want 400 INVALID_TEXT without the parameter name", status, body)
+	}
+
+	const mutation = `mutation($id: String!) { deleteService(id: $id) }`
+	before := denials()
+	out := graphqlDoVars(t, srv, readOnly, mutation, map[string]any{"id": "a\x00b"})
+	if graphqlCode(out) != core.KeyPermissionDeniedCode || denials() != before+1 {
+		t.Errorf("GraphQL read-only key = %v, audited %d, want %s and one audited denial", out, denials()-before, core.KeyPermissionDeniedCode)
+	}
+	for name, vars := range map[string]map[string]any{
+		"a NUL in a value":         {"id": "a\x00b"},
+		"a NUL in a variable name": {"id": "ok", canary + "\x00": "x"},
+	} {
+		out := graphqlDoVars(t, srv, all, `{ services { id } }`, vars)
+		raw, _ := json.Marshal(out)
+		if graphqlCode(out) != core.InvalidTextCode || strings.Contains(string(raw), canary) {
+			t.Errorf("GraphQL all-permissions key with %s = %s, want INVALID_TEXT without the name", name, raw)
+		}
+	}
+
+	before = denials()
+	res := mcpCall(t, srv, readOnly, "create_web_service", map[string]any{"name": "a\x00b"})
+	if !res.IsError || !strings.Contains(mcpText(res), "not granted") || denials() != before+1 {
+		t.Errorf("MCP read-only key = %s, audited %d, want a permission refusal and one audited denial", mcpText(res), denials()-before)
+	}
+	res = mcpCall(t, srv, all, "list_services", map[string]any{canary + "\x00": "x"})
+	if !res.IsError || !strings.Contains(mcpText(res), "invalid argument: text must be") || strings.Contains(mcpText(res), canary) {
+		t.Errorf("MCP all-permissions key = %s, want INVALID_TEXT without the argument name", mcpText(res))
 	}
 }

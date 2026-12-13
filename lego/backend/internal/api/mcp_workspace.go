@@ -146,14 +146,17 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 	if !ok || call.Params == nil {
 		return next(ctx, method, req)
 	}
-	if name, bad := invalidMCPText(call.Params.Name, call.Params.Arguments); bad {
-		return mcpCallError(ctx, core.NewInvalidTextError("argument", name)), nil
-	}
 	if !gate.registry.registered(ctx, call) {
 		return nil, mcpToolNotFound(call.Params.Name)
 	}
 	if err := mcpRequireScope(ctx, checkScope, call.Params.Name, call.Params.Arguments); err != nil {
 		return mcpCallError(ctx, err), nil
+	}
+	// The text guard runs after the capability gate, as GraphQL's and REST's do:
+	// a key that may not call the tool is told so whatever its arguments hold
+	// (w2/112).
+	if _, bad := invalidMCPText(call.Params.Name, call.Params.Arguments); bad {
+		return mcpCallError(ctx, core.NewInvalidTextError("argument")), nil
 	}
 	if _, callerScoped := mcpCallerScopedTools[call.Params.Name]; callerScoped {
 		ctx = mcpMarkCloudAgentsToolset(ctx, call.Params.Name)
