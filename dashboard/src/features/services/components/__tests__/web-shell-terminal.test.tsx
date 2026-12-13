@@ -908,6 +908,65 @@ describe("WebShellTerminal", () => {
         expect(createShellSession).toHaveBeenCalledTimes(7);
       });
 
+      // w38/m1053: a cron job's temporary shell must stop in 1 attempt on
+      // startup failure, 90s startup timeout, or pre-output socket drop so it
+      // never spawns 6 billed AppJob pods automatically, while preserving
+      // explicit manual retry via "Start a new shell".
+      it.each([
+        ["startup failure (start_failed)", startFailed],
+        [
+          "90s startup timeout (start_timeout)",
+          {
+            type: "error",
+            reason: "start_timeout",
+            message:
+              "the temporary shell instance did not start in time; start a new shell to try again",
+          },
+        ],
+        [
+          "instance_gone before output",
+          {
+            type: "error",
+            reason: "instance_gone",
+            message: "the instance this session ran on stopped",
+          },
+        ],
+        ["socket close before output", null],
+      ])(
+        "stops an ephemeral cron shell in 1 attempt on %s without sandbox wording, and retries only on manual button click",
+        async (_, frame) => {
+          render(<WebShellTerminal serviceId="srv-cron" ephemeral />);
+          await advance();
+          expect(createShellSession).toHaveBeenCalledTimes(1);
+          await act(async () => {
+            lastSocket().open();
+            lastSocket().frame({ type: "starting" });
+            if (frame) lastSocket().frame(frame);
+            else lastSocket().drop(1006);
+          });
+          const statusBar = screen.getByRole("status");
+          expect(statusBar).toHaveTextContent("The shell couldn't start.");
+          expect(statusBar.textContent?.toLowerCase()).not.toContain("sandbox");
+          expect(statusIcon("text-red-400")).not.toBeNull();
+          expect(statusBar).not.toHaveTextContent("Reconnecting…");
+          // No automatic retries even after full reconnect backoff window.
+          await advance(120_000);
+          expect(createShellSession).toHaveBeenCalledTimes(1);
+          expect(sockets()).toHaveLength(1);
+          // A stray keystroke must not silently spin up another billed AppJob.
+          act(() => h.typeInto("x"));
+          await advance(60_000);
+          expect(createShellSession).toHaveBeenCalledTimes(1);
+          // Explicit "Start a new shell" click starts a fresh attempt.
+          await act(async () => {
+            screen.getByRole("button", { name: "Start a new shell" }).click();
+          });
+          await advance();
+          expect(createShellSession).toHaveBeenCalledTimes(2);
+          expect(sockets()).toHaveLength(2);
+        },
+      );
+
       it("tries a lost stream again, then says the shell disconnected", async () => {
         render(<WebShellTerminal serviceId="srv-x" />);
         await advance();

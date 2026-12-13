@@ -73,19 +73,25 @@ vi.mock("@/features/services/components/web-shell-terminal", async () => {
       onAccessEnded,
       onRefused,
       maximized,
+      ephemeral = false,
     }: {
       instanceId?: string;
       onInstanceGone: (instanceId: string) => void;
       onAccessEnded?: () => void;
       onRefused: () => void;
       maximized: boolean;
+      ephemeral?: boolean;
     }) => {
       useEffect(() => {
         terminals.mounted++;
       }, []);
       return (
         <>
-          <div data-testid="terminal-target" data-maximized={String(maximized)}>
+          <div
+            data-testid="terminal-target"
+            data-maximized={String(maximized)}
+            data-ephemeral={String(ephemeral)}
+          >
             {instanceId ?? "unnamed"}
           </div>
           <button onClick={() => instanceId && onInstanceGone(instanceId)}>
@@ -894,5 +900,40 @@ describe("WebShellPanel's Maximize", () => {
       "truncate",
     );
     expect(maximize()).toBeEnabled();
+  });
+
+  // w38/m1053: cron job temporary shells pass ephemeral through to the terminal.
+  it("forwards ephemeral to WebShellTerminal", () => {
+    const instance: ShellInstance = {
+      instances: [],
+      selected: null,
+      named: null,
+      select: () => {},
+      drop: () => {},
+      refresh: () => {},
+    };
+    const { rerender } = render(
+      <WebShellPanel
+        serviceId="srv-cron"
+        instance={instance}
+        shell={allowed}
+        ephemeral
+      />,
+    );
+    expect(screen.getByTestId("terminal-target")).toHaveAttribute(
+      "data-ephemeral",
+      "true",
+    );
+    rerender(
+      <WebShellPanel
+        serviceId="srv-web"
+        instance={instance}
+        shell={allowed}
+      />,
+    );
+    expect(screen.getByTestId("terminal-target")).toHaveAttribute(
+      "data-ephemeral",
+      "false",
+    );
   });
 });

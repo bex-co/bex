@@ -254,6 +254,12 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderCronRedeploy": {
+    message:
+      "{intro} Deploye deinen Cron Job erneut, um den Shell-Zugriff zu aktivieren.",
+    description:
+      "The Shell page's header line for a cron job when the caller may use the shell but no release has gone live (w38/m1053; cron jobs do not support SSH)",
+  },
   "services.shellHeaderOffline": {
     message:
       "{intro} Du kannst dich nur per {link} mit einem laufenden Service verbinden. Dein Service läuft derzeit nicht.",

@@ -31,11 +31,11 @@ import {
 import { formatDuration } from "@/common/lib/format";
 import {
   endsSession,
+  isStartFailureReason,
   NO_SHELL,
   RECONNECT_TRIES,
   reconnectDelay,
   type ShellClose,
-  START_FAILED,
 } from "@/common/lib/shell-reconnect";
 import {
   enableUnicode11,
@@ -549,6 +549,7 @@ export function ReconnectingShellTerminal({
   onEnd,
   onRefused,
   maximized = false,
+  ephemeral = false,
 }: {
   mint: () => Promise<ShellTicket>;
   /** What a refused ticket mint shows in the terminal's place. */
@@ -557,6 +558,8 @@ export function ReconnectingShellTerminal({
   onEnd?: (reason: string) => void;
   onRefused?: () => void;
   maximized?: boolean;
+  /** Temporary cron-shell instance: do not auto-retry failed starts. */
+  ephemeral?: boolean;
 }) {
   const { t, i18n } = useTranslations();
   const language = i18n.language;
@@ -570,14 +573,15 @@ export function ReconnectingShellTerminal({
 
   // As ShellTerminal's: a change to the effect's inputs opens a new session,
   // so the view starts over. Keep this list in step with its dependencies.
-  const [session, setSession] = useState({ mint, copy, t, language });
+  const [session, setSession] = useState({ mint, copy, ephemeral, t, language });
   if (
     session.mint !== mint ||
     session.copy !== copy ||
+    session.ephemeral !== ephemeral ||
     session.t !== t ||
     session.language !== language
   ) {
-    setSession({ mint, copy, t, language });
+    setSession({ mint, copy, ephemeral, t, language });
     setView(STARTED);
   }
 
@@ -696,10 +700,15 @@ export function ReconnectingShellTerminal({
     const settle = (close: ShellClose) => {
       release();
       const reason = close.kind === "error" ? close.reason : undefined;
-      if (endsSession(close, hasOutput)) {
+      if (endsSession(close, hasOutput, { ephemeral })) {
         // An image with no /bin/sh: a key does not start another shell,
         // which would fail the same way. The button still does.
         if (reason === NO_SHELL) finish(t(copy.noShell), "critical");
+        else if (ephemeral && (!hasOutput || isStartFailureReason(reason)))
+          // An ephemeral cron shell that failed to start or timed out stops
+          // after 1 try; only an explicit click on "Start a new shell" starts
+          // another temporary pod (w38/m1053).
+          finish(t(copy.couldntStart), "critical");
         else if (close.kind === "exit" && close.code !== 0)
           finish(t(copy.exitedWithCode, { code: close.code }), "warning", true);
         else finish(t(copy.exited), "neutral", true);
@@ -708,7 +717,7 @@ export function ReconnectingShellTerminal({
       if (tries >= RECONNECT_TRIES) {
         // The last try's shell never started: Render's line for a shell that
         // couldn't start, where any other last close disconnected.
-        if (reason === START_FAILED)
+        if (isStartFailureReason(reason))
           finish(t(copy.couldntStart), "critical", true);
         else finish(t(copy.disconnected), "warning", true);
         return;
@@ -840,7 +849,7 @@ export function ReconnectingShellTerminal({
       release();
       term?.dispose();
     };
-  }, [mint, copy, t, language]);
+  }, [mint, copy, ephemeral, t, language]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => refit.current());

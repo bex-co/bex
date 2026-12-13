@@ -29,6 +29,7 @@ import {
   ShellLinePending,
   ShellReasonLine,
   type ShellHeaderReason,
+  type SshHeaderReason,
 } from "@/features/services/components/shell-header";
 import { ShellSampleTerminal } from "@/features/services/components/shell-sample-terminal";
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
@@ -124,11 +125,15 @@ export function ServiceShellPage({
   const unavailable = !eligible && (service !== null || !loading);
   // No release has gone live, so the shell decision will refuse (w1/201).
   const unreleased = eligible && awaitsFirstRelease(service);
-  const serviceReason = unreleased
-    ? "services.shellHeaderRedeploy"
-    : eligible && !cron && isReleasedServiceOffline(service)
-      ? "services.shellHeaderOffline"
-      : null;
+  const sshServiceReason: SshHeaderReason | null = cron
+    ? null
+    : unreleased
+      ? "services.shellHeaderRedeploy"
+      : eligible && isReleasedServiceOffline(service)
+        ? "services.shellHeaderOffline"
+        : null;
+  const serviceReason: ShellHeaderReason | null =
+    cron && unreleased ? "services.shellHeaderCronRedeploy" : sshServiceReason;
   // A suspended service says exactly why, and links to that remedy.
   const remedyFor = unavailable && service ? sshRemedy(service) : null;
   const remedy = remedyFor?.action ? remedyFor : null;
@@ -158,14 +163,26 @@ export function ServiceShellPage({
       : null;
 
   // The status messages share an introduction while access and keys load.
-  // A cron job has no SSH: its header line is Render's sentence alone.
+  // A cron job has no SSH: its header line is Render's sentence alone once
+  // released, or the cron-shell redeploy guidance before its first release
+  // (never promising SSH access, w38/m1053).
+  const cronRedeploy =
+    cron &&
+    (sshAnswer === "undeployed" ||
+      (unreleased && sshAnswer !== null && sshAnswer !== "refused"));
   const sshLine = cron ? (
-    <>{t("services.shellHeaderWithoutSsh")}</>
+    cronRedeploy ? (
+      t("services.shellHeaderCronRedeploy", {
+        intro: t("services.shellHeaderWithoutSsh"),
+      })
+    ) : (
+      t("services.shellHeaderWithoutSsh")
+    )
   ) : (
     <ShellSshLine
       command={command}
-      answer={sshAnswer ?? (serviceReason ? "refused" : null)}
-      serviceReason={serviceReason}
+      answer={sshAnswer ?? (sshServiceReason ? "refused" : null)}
+      serviceReason={sshServiceReason}
       returnTo={shellPath(serviceId, instance.named)}
     />
   );
@@ -230,6 +247,7 @@ export function ServiceShellPage({
               refetch().catch(() => {});
             }}
             unreleased={unreleased}
+            ephemeral={cron}
           />
         </section>
       ) : null}
@@ -305,7 +323,7 @@ function ShellSshLine({
   command: string | null;
   /** Null until the shell decision first answers. */
   answer: SshLineAnswer | null;
-  serviceReason: ShellHeaderReason | null;
+  serviceReason: SshHeaderReason | null;
   returnTo: string;
 }) {
   const { t } = useTranslations();

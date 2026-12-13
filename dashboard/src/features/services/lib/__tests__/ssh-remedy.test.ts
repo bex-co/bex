@@ -250,7 +250,7 @@ describe("shellAccess", () => {
         suspended: "not_suspended",
         revision: "",
       }),
-    ).toEqual({ eligible: true, unreleased: true });
+    ).toEqual({ eligible: true, cron: true, unreleased: true });
   });
 
   it("is undecided until the type is known", () => {

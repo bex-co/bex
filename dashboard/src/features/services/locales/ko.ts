@@ -251,6 +251,11 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderCronRedeploy": {
+    message: "{intro} 셸 액세스를 사용하려면 Cron Job을 다시 배포하세요.",
+    description:
+      "The Shell page's header line for a cron job when the caller may use the shell but no release has gone live (w38/m1053; cron jobs do not support SSH)",
+  },
   "services.shellHeaderOffline": {
     message:
       "{intro} 실행 중인 서비스에만 {link}로 연결할 수 있습니다. 현재 서비스가 실행 중이 아닙니다.",

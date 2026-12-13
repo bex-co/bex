@@ -46,6 +46,10 @@ import (
 // (docs.devin.ai/release-notes/2026, 2026-10-05).
 
 const (
+	// defaultShellStartTimeout is how long a cron job's Shell waits for its
+	// temporary instance to reach Running, matching the CLI ephemeral shell
+	// readiness ceiling (jobs/shell.go).
+	defaultShellStartTimeout = 90 * time.Second
 	// defaultWakePollInterval is how often a waiting Terminal reads whether
 	// its session settled, as a held SSH login does.
 	defaultWakePollInterval = 2 * time.Second
@@ -179,18 +183,38 @@ func (t ticketTarget) refusal(err error) string {
 }
 
 // refuse tells the terminal the first resolution refused, in refusal's words.
-// When the instance the ticket names is the one that is gone, it adds the
-// instance_gone reason, so the Shell page moves to another (w1/m691). The
-// resolver says that only after its fresh authorization passed, and what it
-// means for the caller's own service is what serviceInstances already shows.
-// A ticket that names no instance has none to move from, and keeps the bare
-// refusal.
+// A temporary cron shell that already failed to start emits start_failed
+// (w38/m1053). When the instance a pinned ticket names is the one that is
+// gone, it adds the instance_gone reason, so the Shell page moves to another
+// (w1/m691). The resolver says that only after its fresh authorization passed,
+// and what it means for the caller's own service is what serviceInstances
+// already shows. A ticket that names no instance has none to move from, and
+// keeps the bare refusal.
 func (t ticketTarget) refuse(ws *wsConn, err error) {
-	if t.pinned && watchdogEndReason(err) == endInstanceGone {
+	reason := watchdogEndReason(err)
+	if t.shell && reason == endStartFailed {
+		t.end(ws, endStartFailed)
+		return
+	}
+	if t.pinned && reason == endInstanceGone {
 		ws.endWith(endInstanceGone, t.refusal(err))
 		return
 	}
 	ws.fail(t.refusal(err))
+}
+
+func (s *Server) waitTimeout(t ticketTarget) time.Duration {
+	if t.shell {
+		return s.ShellStartTimeout
+	}
+	return s.WakeTimeout
+}
+
+func (t ticketTarget) waitTimeoutReason() string {
+	if t.shell {
+		return endStartTimeout
+	}
+	return endWakeTimeout
 }
 
 // endReason classifies the error the revalidation watchdog ended a live
@@ -369,7 +393,7 @@ func (s *Server) awaitSandbox(ctx context.Context, ws *wsConn, in *browserInput,
 
 func (s *Server) pollSandbox(ctx context.Context, ws *wsConn, in *browserInput, t ticketTarget) (string, apps.SSHInstanceTarget, error) {
 	started := time.Now()
-	ceiling := time.NewTimer(s.WakeTimeout)
+	ceiling := time.NewTimer(s.waitTimeout(t))
 	defer ceiling.Stop()
 	tick := time.NewTicker(s.wakePollInterval)
 	defer tick.Stop()
@@ -383,7 +407,7 @@ func (s *Server) pollSandbox(ctx context.Context, ws *wsConn, in *browserInput, 
 		case <-in.done:
 			return wakeAbandoned, apps.SSHInstanceTarget{}, errBrowserGone
 		case <-ceiling.C:
-			return wakeTimedOut, apps.SSHInstanceTarget{}, &waitEnd{reason: endWakeTimeout}
+			return wakeTimedOut, apps.SSHInstanceTarget{}, &waitEnd{reason: t.waitTimeoutReason()}
 		case <-progress.C:
 			_ = ws.control(serverControl{Type: "starting", Elapsed: int(time.Since(started).Round(time.Second) / time.Second)})
 			continue

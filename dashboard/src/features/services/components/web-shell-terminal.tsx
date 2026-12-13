@@ -104,6 +104,7 @@ export function WebShellTerminal({
   onAccessEnded,
   onRefused,
   maximized = false,
+  ephemeral = false,
 }: {
   serviceId: string;
   instanceId?: string;
@@ -114,6 +115,8 @@ export function WebShellTerminal({
   /** Its ticket mint was refused, which no try repeats. */
   onRefused?: () => void;
   maximized?: boolean;
+  /** Cron job temporary shell: stop after 1 failed start instead of auto-re-minting. */
+  ephemeral?: boolean;
 }) {
   const { createShellSession } = useShellSession();
   const mint = useCallback(
@@ -126,6 +129,7 @@ export function WebShellTerminal({
       refusal={shellMintRefusal}
       copy={SERVICE_SHELL_COPY}
       maximized={maximized}
+      ephemeral={ephemeral}
       onRefused={onRefused}
       onEnd={(reason) => {
         if (reason === INSTANCE_GONE && instanceId) {

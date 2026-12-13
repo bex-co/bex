@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
+import i18n, { switchLanguage } from "@/i18n/init";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
 import type { HasSSHKeyState } from "@/features/ssh-keys/hooks/use-has-ssh-key";
 import type { ServiceView } from "@/features/services/types";
@@ -71,6 +72,7 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
     onMaximizedChange,
     onAccessEnded,
     unreleased,
+    ephemeral = false,
   }: {
     serviceId: string;
     instance: { selected: string | null; select: (id: string) => void };
@@ -79,6 +81,7 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
     onMaximizedChange: (maximized: boolean) => void;
     onAccessEnded: () => void;
     unreleased: boolean;
+    ephemeral?: boolean;
   }) => (
     <div
       data-testid="web-shell-terminal"
@@ -86,6 +89,7 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
       data-instance={instance.selected}
       data-maximized={String(maximized)}
       data-unreleased={String(unreleased)}
+      data-ephemeral={String(ephemeral)}
     >
       {serviceId}
       <button onClick={() => instance.select("srv-example-one")}>
@@ -273,6 +277,7 @@ describe("service Shell page", () => {
     renderPage();
     const terminal = await screen.findByTestId("web-shell-terminal");
     expect(terminal).toHaveAttribute("data-shell", "ready");
+    expect(terminal).toHaveAttribute("data-ephemeral", "true");
     expect(terminal).not.toHaveAttribute("data-instance");
     expect(commandLine()).toHaveTextContent(
       "Run commands inside your service without setting up SSH.",
@@ -612,6 +617,171 @@ describe("the Shell before the first release goes live (w1/201)", () => {
       "data-unreleased",
       "false",
     );
+    expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
+      "data-ephemeral",
+      "false",
+    );
+  });
+});
+
+// w38/m1053: an unreleased cron job's Shell header must never promise SSH
+// access or reserve SSH add-key/redeploy copy in any of the 8 locales.
+describe("an unreleased cron job's Shell header (w38/m1053)", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  const unreleasedCron = () => {
+    serverState.service = {
+      id: "srv-example",
+      name: "example",
+      type: "cron_job",
+      plan: "starter",
+      suspended: false,
+      sshAddress: null,
+      revision: "",
+    } as ServiceView;
+  };
+  const shownLine = () =>
+    commandLine().querySelector('[data-shell-line="shown"]') as HTMLElement;
+  const heldLines = () =>
+    [...commandLine().querySelectorAll(".invisible[aria-hidden]")].map(
+      (line) => line.textContent,
+    );
+
+  it("shows cron-shell redeploy copy without SSH links or SSH-access promises, even without an SSH key", async () => {
+    unreleasedCron();
+    keys.hasKey = false;
+    vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
+      gate: {
+        kind: "blocked",
+        precondition: "no_running_instance",
+        reasonKey: "capabilities.blockedNoRunningInstance",
+      },
+      reason: "The service has no running instance yet.",
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(shownLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\. Redeploy your cron job to enable shell access\.$/,
+    );
+    expect(shownLine().textContent).not.toContain("enable SSH access");
+    expect(shownLine().textContent).not.toContain("add an SSH public key");
+    expect(within(commandLine()).queryByRole("link")).toBeNull();
+    expect(heldLines()).toEqual([
+      "Run commands inside your service without setting up SSH. Redeploy your cron job to enable shell access.",
+    ]);
+    expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
+      "data-ephemeral",
+      "true",
+    );
+  });
+
+  it("reserves only the cron redeploy line in both the checking view and its loading frame", async () => {
+    unreleasedCron();
+    vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
+      gate: { kind: "checking" },
+      reason: undefined,
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(shownLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\.$/,
+    );
+    const held = heldLines();
+    expect(held).toEqual([
+      "Run commands inside your service without setting up SSH. Redeploy your cron job to enable shell access.",
+    ]);
+    const { container } = render(
+      <ServiceShellSkeleton
+        access={{ eligible: true, cron: true, unreleased: true }}
+      />,
+    );
+    const frame = container.querySelector(
+      '[data-skeleton-region="web-terminal"] > header > div',
+    )!;
+    expect(
+      [...frame.querySelectorAll(".invisible[aria-hidden]")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(held);
+  });
+
+  it("keeps the bare intro sentence for a denied caller on an unreleased cron job", async () => {
+    unreleasedCron();
+    vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
+      gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
+      reason: "This action is limited to admins.",
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(shownLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\.$/,
+    );
+    expect(within(commandLine()).queryByRole("link")).toBeNull();
+  });
+
+  it.each([
+    [
+      "en",
+      "Run commands inside your service without setting up SSH. Redeploy your cron job to enable shell access.",
+    ],
+    [
+      "de",
+      "Führe Befehle in deinem Service aus, ohne SSH einzurichten. Deploye deinen Cron Job erneut, um den Shell-Zugriff zu aktivieren.",
+    ],
+    [
+      "es",
+      "Ejecuta comandos dentro de tu servicio sin configurar SSH. Vuelve a desplegar tu Cron Job para habilitar el acceso a shell.",
+    ],
+    [
+      "ja",
+      "SSH を設定せずに、サービス内でコマンドを実行できます。シェルアクセスを有効にするには、Cron Job を再デプロイしてください。",
+    ],
+    [
+      "ko",
+      "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다. 셸 액세스를 사용하려면 Cron Job을 다시 배포하세요.",
+    ],
+    [
+      "pt",
+      "Execute comandos dentro do seu serviço sem configurar SSH. Faça um novo deploy do Cron Job para habilitar o acesso ao shell.",
+    ],
+    [
+      "ru",
+      "Выполняйте команды внутри сервиса без настройки SSH. Разверните Cron Job заново, чтобы включить доступ к оболочке.",
+    ],
+    [
+      "zh",
+      "无需设置 SSH，即可在服务内运行命令。重新部署定时任务即可启用 Shell 访问。",
+    ],
+  ])("renders cron-shell redeploy copy in %s with no SSH link or SSH-access clause", async (lang, expected) => {
+    await switchLanguage(lang);
+    unreleasedCron();
+    vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
+      gate: {
+        kind: "blocked",
+        precondition: "no_running_instance",
+        reasonKey: "capabilities.blockedNoRunningInstance",
+      },
+      reason: "The service has no running instance yet.",
+    });
+    renderPage();
+    const heading = await screen.findByRole("heading", {
+      name: i18n.t("services.shellWebTitle"),
+    });
+    const line = heading.nextElementSibling as HTMLElement;
+    const shown = line.querySelector('[data-shell-line="shown"]') as HTMLElement;
+    expect(shown).toHaveTextContent(expected);
+    // Only the introductory "without setting up SSH" clause mentions SSH;
+    // the redeploy clause never links or promises SSH access.
+    const intro = i18n.t("services.shellHeaderWithoutSsh");
+    const suffix = (shown.textContent ?? "").slice(intro.length);
+    expect(suffix).not.toMatch(/SSH/i);
+    expect(within(line).queryByRole("link")).toBeNull();
   });
 });
 

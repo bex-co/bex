@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -141,5 +143,77 @@ func TestResolvingAStartingTemporaryInstanceNamesItToTheGateway(t *testing.T) {
 	var starting *ShellStarting
 	if !errors.Is(err, core.ErrConflict) || !errors.As(err, &starting) || starting.Target.ID != shellID+"."+sshServiceID || starting.Target.Namespace != "default" {
 		t.Fatalf("err = %v, want the starting instance, named", err)
+	}
+}
+
+func TestResolveEphemeralShellDistinguishesStartupFailureFromInstanceGone(t *testing.T) {
+	now := metav1.Now()
+	web := core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: core.MethodShell})
+
+	for name, tc := range map[string]struct {
+		job        *appv1alpha1.AppJob
+		wantReason string
+	}{
+		"failed before starting (ImagePullFailed)": {
+			job: &appv1alpha1.AppJob{
+				ObjectMeta: metav1.ObjectMeta{Name: shellID, Namespace: "default"},
+				Spec:       appv1alpha1.AppJobSpec{AppName: "web", Kind: appv1alpha1.AppJobKindShell, Tier: "starter"},
+				Status: appv1alpha1.AppJobStatus{
+					Phase:   appv1alpha1.AppJobFailed,
+					Reason:  appv1alpha1.AppJobReasonImagePullFailed,
+					Message: "image not found",
+				},
+			},
+			wantReason: ShellRefusalStartFailed,
+		},
+		"failed before running pod observed": {
+			job: &appv1alpha1.AppJob{
+				ObjectMeta: metav1.ObjectMeta{Name: shellID, Namespace: "default"},
+				Spec:       appv1alpha1.AppJobSpec{AppName: "web", Kind: appv1alpha1.AppJobKindShell, Tier: "starter"},
+				Status: appv1alpha1.AppJobStatus{
+					Phase:     appv1alpha1.AppJobFailed,
+					StartedAt: &now,
+				},
+			},
+			wantReason: ShellRefusalStartFailed,
+		},
+		"failed after running": {
+			job: &appv1alpha1.AppJob{
+				ObjectMeta: metav1.ObjectMeta{Name: shellID, Namespace: "default"},
+				Spec:       appv1alpha1.AppJobSpec{AppName: "web", Kind: appv1alpha1.AppJobKindShell, Tier: "starter"},
+				Status: appv1alpha1.AppJobStatus{
+					Phase:     appv1alpha1.AppJobFailed,
+					PodName:   shellID + "-x7k2p",
+					StartedAt: &now,
+				},
+			},
+			wantReason: ShellRefusalInstanceGone,
+		},
+		"succeeded after running": {
+			job:        shellJob(shellID, "web", appv1alpha1.AppJobSucceeded, shellID+"-x7k2p"),
+			wantReason: ShellRefusalInstanceGone,
+		},
+		"canceled": {
+			job:        shellJob(shellID, "web", appv1alpha1.AppJobCanceled, ""),
+			wantReason: ShellRefusalInstanceGone,
+		},
+		"missing": {
+			job:        nil,
+			wantReason: ShellRefusalInstanceGone,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := cronShellApp()
+			var cl = fakeClient(app)
+			if tc.job != nil {
+				cl = fakeClient(app, tc.job)
+			}
+			svc := &Service{Base: &core.Base{Client: cl, Namespace: "default"}}
+			_, err := svc.ResolveSSHSession(web, shellID+"."+sshServiceID)
+			var refusal *ShellRefusal
+			if !errors.Is(err, core.ErrNotFound) || !errors.As(err, &refusal) || refusal.Reason != tc.wantReason {
+				t.Fatalf("err = %v (refusal=%+v), want ErrNotFound with reason %q", err, refusal, tc.wantReason)
+			}
+		})
 	}
 }

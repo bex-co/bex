@@ -4288,7 +4288,9 @@ export function ServiceShellCardsSkeleton({
     );
   }
   const reason = access?.unreleased
-    ? "services.shellHeaderRedeploy"
+    ? access.cron
+      ? "services.shellHeaderCronRedeploy"
+      : "services.shellHeaderRedeploy"
     : access?.offline
       ? "services.shellHeaderOffline"
       : null;

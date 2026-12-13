@@ -116,7 +116,7 @@ export function isReleasedServiceOffline(
  * from the service's fields as a cache or the layout's loader holds them.
  */
 export type ShellAccess =
-  | { eligible: true; unreleased?: true; offline?: true }
+  | { eligible: true; cron?: true; unreleased?: true; offline?: true }
   | { eligible: false; upgrade: true }
   | { eligible: false; upgrade: false; remedy: SshRemedy };
 
@@ -159,10 +159,13 @@ export function shellAccess(
           plan != null &&
           plan !== "free";
   if (eligible) {
+    const cron = service.type === "cron_job";
     if (awaitsFirstRelease(service))
-      return { eligible: true, unreleased: true };
+      return cron
+        ? { eligible: true, cron: true, unreleased: true }
+        : { eligible: true, unreleased: true };
     // A cron job runs no instance between runs, so it is never offline.
-    if (service.type !== "cron_job" && isReleasedServiceOffline(service))
+    if (!cron && isReleasedServiceOffline(service))
       return { eligible: true, offline: true };
     return { eligible: true };
   }

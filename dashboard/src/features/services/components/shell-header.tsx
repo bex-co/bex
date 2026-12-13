@@ -36,10 +36,15 @@ export function ShellLinePending() {
   );
 }
 
-export type ShellHeaderReason =
-  "services.shellHeaderRedeploy" | "services.shellHeaderOffline";
+export type SshHeaderReason =
+  | "services.shellHeaderRedeploy"
+  | "services.shellHeaderOffline";
 
-/** Reserve the height of both the add-key and service-status messages. */
+export type ShellHeaderReason =
+  | SshHeaderReason
+  | "services.shellHeaderCronRedeploy";
+
+/** Reserve the height of the surface's applicable header status messages. */
 export function ShellReasonLine({
   children,
   reason,
@@ -49,13 +54,16 @@ export function ShellReasonLine({
 }) {
   const { t } = useTranslations();
   const intro = t("services.shellHeaderWithoutSsh");
-  const longer = [
-    t("services.shellHeaderNeedsKey", {
-      intro,
-      link: t("services.shellHeaderAddKeyLink"),
-    }),
-    t(reason, { intro, link: "SSH" }),
-  ];
+  const longer =
+    reason === "services.shellHeaderCronRedeploy"
+      ? [t(reason, { intro })]
+      : [
+          t("services.shellHeaderNeedsKey", {
+            intro,
+            link: t("services.shellHeaderAddKeyLink"),
+          }),
+          t(reason, { intro, link: "SSH" }),
+        ];
   return (
     <div className="grid grid-cols-1 *:col-start-1 *:row-start-1">
       {longer.map((line) => (

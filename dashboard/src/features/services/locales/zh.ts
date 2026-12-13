@@ -246,6 +246,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderCronRedeploy": {
+    message: "{intro}重新部署定时任务即可启用 Shell 访问。",
+    description:
+      "The Shell page's header line for a cron job when the caller may use the shell but no release has gone live (w38/m1053; cron jobs do not support SSH)",
+  },
   "services.shellHeaderOffline": {
     message:
       "{intro}你只能通过 {link} 连接到正在运行的服务。你的服务目前未运行。",

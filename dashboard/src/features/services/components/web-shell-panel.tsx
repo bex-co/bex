@@ -60,6 +60,7 @@ export function WebShellPanel({
   onMaximizedChange,
   onAccessEnded,
   unreleased = false,
+  ephemeral = false,
 }: {
   serviceId: string;
   instance: ShellInstance;
@@ -70,6 +71,8 @@ export function WebShellPanel({
   maximized?: boolean;
   onMaximizedChange?: (maximized: boolean) => void;
   onAccessEnded?: () => void;
+  /** Cron job temporary shell: do not auto-retry failed starts. */
+  ephemeral?: boolean;
 }) {
   const { instances, selected } = instance;
   // Which service's terminal the decision has let open: keyed, so another
@@ -156,6 +159,7 @@ export function WebShellPanel({
             onAccessEnded={onAccessEnded}
             onRefused={() => setMintRefusedOn(selected)}
             maximized={shown}
+            ephemeral={ephemeral}
           />
         )}
       </ShellOverlay>

@@ -141,6 +141,10 @@ type Server struct {
 	// sandbox that is starting: the start's own ceiling
 	// (agentsessions.SSHWakeTimeout) when 0.
 	WakeTimeout time.Duration
+	// ShellStartTimeout bounds how long a cron job's Shell waits for its
+	// temporary instance to reach Running: defaultShellStartTimeout (90s,
+	// matching jobs.defaultShellReadyTimeout) when 0.
+	ShellStartTimeout time.Duration
 	// wakePollInterval is how often a waiting Terminal reads whether the
 	// session settled (defaultWakePollInterval when 0), and wakeProgress how
 	// often it says it still waits (wakeProgressInterval); tests shorten them.
@@ -163,6 +167,9 @@ func (s *Server) defaults() {
 	}
 	if s.WakeTimeout <= 0 {
 		s.WakeTimeout = agentsessions.SSHWakeTimeout
+	}
+	if s.ShellStartTimeout <= 0 {
+		s.ShellStartTimeout = defaultShellStartTimeout
 	}
 	if s.wakePollInterval <= 0 {
 		s.wakePollInterval = defaultWakePollInterval
@@ -237,17 +244,19 @@ const (
 	endNoSandbox   = "no_sandbox"
 	endWakeTimeout = "wake_timeout"
 	// A service's exec stream failed for a cause no reason above names
-	// (w1/174, execFailure): the image has no /bin/sh, the stream broke after
-	// the shell wrote output, or it never started.
-	endNoShell     = "no_shell"
-	endStreamLost  = "stream_lost"
-	endStartFailed = "start_failed"
+	// (w1/174, execFailure), or a temporary shell instance failed or timed out
+	// before starting (w38/m1053).
+	endNoShell      = "no_shell"
+	endStreamLost   = "stream_lost"
+	endStartFailed  = apps.ShellRefusalStartFailed
+	endStartTimeout = "start_timeout"
 )
 
 var endMessages = map[string]string{
 	endNoShell:      "this image has no /bin/sh, so the shell can't start",
 	endStreamLost:   "the connection to the shell was lost",
 	endStartFailed:  "the shell couldn't start",
+	endStartTimeout: "the temporary shell instance did not start in time; start a new shell to try again",
 	endRevoked:      "your access to this service ended",
 	endNoSandbox:    "the sandbox did not start; open the Terminal again to try again",
 	endWakeTimeout:  "the sandbox did not start in time; open the Terminal again to try again",

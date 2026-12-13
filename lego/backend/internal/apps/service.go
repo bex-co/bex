@@ -1641,6 +1641,7 @@ const (
 	ShellRefusalSuspended    = "suspended"
 	ShellRefusalIneligible   = "ineligible"
 	ShellRefusalInstanceGone = "instance_gone"
+	ShellRefusalStartFailed  = "start_failed"
 )
 
 // ShellRefusal is a runtime-gate refusal of a shell or SSH session. It wraps
@@ -2528,6 +2529,11 @@ func (s *Service) resolveEphemeralShell(ctx context.Context, a *appv1alpha1.App,
 	case job.Spec.Kind != appv1alpha1.AppJobKindShell || job.Spec.AppName != a.Name || !job.DeletionTimestamp.IsZero():
 		// Another service's shell, or not a shell: as if it did not exist.
 		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
+	case job.Status.Phase == appv1alpha1.AppJobFailed && (job.Status.StartedAt == nil || job.Status.PodName == ""):
+		// The temporary instance failed before a running pod was ever observed
+		// (e.g. ImagePullFailed, ConfigUnavailable, ReleaseUnavailable, or an
+		// immediate startup crash), distinct from a running shell stopping.
+		return SSHInstanceTarget{}, shellRefusal(ShellRefusalStartFailed, core.ErrNotFound)
 	case job.Status.Phase.Terminal():
 		return SSHInstanceTarget{}, shellRefusal(ShellRefusalInstanceGone, core.ErrNotFound)
 	}

@@ -252,6 +252,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderCronRedeploy": {
+    message:
+      "{intro}シェルアクセスを有効にするには、Cron Job を再デプロイしてください。",
+    description:
+      "The Shell page's header line for a cron job when the caller may use the shell but no release has gone live (w38/m1053; cron jobs do not support SSH)",
+  },
   "services.shellHeaderOffline": {
     message:
       "{intro}{link} で接続できるのは実行中のサービスのみです。現在、このサービスは実行されていません。",
