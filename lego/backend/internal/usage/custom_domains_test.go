@@ -346,11 +346,7 @@ func TestCustomDomainsCountIsCurrentAndUnlimitedOnEnterprise(t *testing.T) {
 	if current.CustomDomains == nil || *current.CustomDomains != (CustomDomains{Used: 40, Unlimited: true}) {
 		t.Errorf("Enterprise customDomains = %+v, want 40 used, unlimited", current.CustomDomains)
 	}
-	june, err := ResolvePeriodEnd("2026-06", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	past, err := svc.monthToDateAt(ctx, "", june)
+	past, err := svc.monthToDateAt(ctx, "", "2026-06", now)
 	if err != nil {
 		t.Fatal(err)
 	}

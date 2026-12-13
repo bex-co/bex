@@ -1410,14 +1410,14 @@ func TestPeriodQueryIdenticalAcrossCompaction(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user:alice"})
 
 	marchEnd := time.Date(2026, 3, 31, 23, 59, 59, 0, time.UTC)
-	before, err := svc.monthToDateAt(ctx, "", marchEnd)
+	before, err := svc.monthToDateAt(ctx, "", "2026-03", marchEnd)
 	if err != nil {
 		t.Fatalf("pre-compaction query: %v", err)
 	}
 
 	svc.compact(ctx) // clock is July 15 → March is outside the hot window
 
-	after, err := svc.monthToDateAt(ctx, "", marchEnd)
+	after, err := svc.monthToDateAt(ctx, "", "2026-03", marchEnd)
 	if err != nil {
 		t.Fatalf("post-compaction query: %v", err)
 	}
