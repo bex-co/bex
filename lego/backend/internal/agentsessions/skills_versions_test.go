@@ -19,6 +19,7 @@ package agentsessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -371,6 +373,87 @@ func TestAgentSkillVersionErrorsAndAuthorization(t *testing.T) {
 	// has no write operation to refuse.
 	if status, _ := s.rest("/v1/agent-skills/"+created.ID+"/versions/1?ownerId=tea-a", "dev"); status != http.StatusOK {
 		t.Errorf("a developer read a version = %d", status)
+	}
+}
+
+// Non-positive version numbers (0, negative) are rejected as AGENT_SKILL_INVALID
+// on Service.AgentSkillVersion, REST, GraphQL and MCP alike, after authorization,
+// while positive missing versions keep returning AGENT_SKILL_VERSION_NOT_FOUND.
+func TestAgentSkillVersionRejectsNonPositiveVersionAcrossSurfaces(t *testing.T) {
+	s := newSkillVersionSurfaces(t)
+	created, err := s.svc.CreateAgentSkill(caller("admin"), "tea-a", AgentSkillInput{Content: str(deploySkill)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := environmentSchema(t, s.svc)
+	const wantMsg = "version is a positive whole number"
+
+	for _, version := range []int{0, -1} {
+		t.Run(fmt.Sprintf("version=%d", version), func(t *testing.T) {
+			// Direct service call.
+			_, err := s.svc.AgentSkillVersion(caller("dev"), "tea-a", created.ID, version)
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || !errors.Is(err, core.ErrBadRequest) || coded.Code != "AGENT_SKILL_INVALID" ||
+				coded.Error() != wantMsg || coded.Params["field"] != "version" {
+				t.Errorf("service version=%d: err = %v, want bad request AGENT_SKILL_INVALID (%s, field=version)", version, err, wantMsg)
+			}
+
+			// REST.
+			status, body := s.rest(fmt.Sprintf("/v1/agent-skills/%s/versions/%d?ownerId=tea-a", created.ID, version), "dev")
+			params, _ := body["params"].(map[string]any)
+			if status != http.StatusBadRequest || body["code"] != "AGENT_SKILL_INVALID" || body["message"] != wantMsg || params["field"] != "version" {
+				t.Errorf("REST version=%d = %d %v, want 400 AGENT_SKILL_INVALID (%s, field=version)", version, status, body, wantMsg)
+			}
+
+			// GraphQL.
+			res := graphql.Do(graphql.Params{
+				Schema:        schema,
+				Context:       caller("dev"),
+				RequestString: fmt.Sprintf(`{ agentSkillVersion(ownerId: "tea-a", id: %q, version: %d) { version } }`, created.ID, version),
+			})
+			if len(res.Errors) == 0 {
+				t.Errorf("GraphQL version=%d succeeded: %v", version, res.Data)
+			} else {
+				ext := res.Errors[0].Extensions
+				if ext["code"] != "AGENT_SKILL_INVALID" || ext["field"] != "version" || !strings.Contains(res.Errors[0].Message, wantMsg) {
+					t.Errorf("GraphQL version=%d error = %q ext=%v, want AGENT_SKILL_INVALID (%s, field=version)", version, res.Errors[0].Message, ext, wantMsg)
+				}
+			}
+
+			// MCP.
+			_, msg := s.mcp("get_agent_skill_version", map[string]any{"ownerId": "tea-a", "skill": created.ID, "version": version}, "dev")
+			if !strings.Contains(msg, "AGENT_SKILL_INVALID") || !strings.Contains(msg, wantMsg) {
+				t.Errorf("MCP version=%d error = %q, want AGENT_SKILL_INVALID (%s)", version, msg, wantMsg)
+			}
+
+			// Authorization still runs before input-detail errors on every surface.
+			if _, err := s.svc.AgentSkillVersion(caller("viewer"), "tea-a", created.ID, version); !errors.Is(err, core.ErrForbidden) {
+				t.Errorf("viewer service version=%d = %v, want ErrForbidden", version, err)
+			}
+			if status, _ := s.rest(fmt.Sprintf("/v1/agent-skills/%s/versions/%d?ownerId=tea-a", created.ID, version), "viewer"); status != http.StatusForbidden {
+				t.Errorf("viewer REST version=%d = %d, want 403", version, status)
+			}
+			if _, code := s.gql(fmt.Sprintf(`{ agentSkillVersion(ownerId: "tea-a", id: %q, version: %d) { version } }`, created.ID, version), "viewer"); code != "FORBIDDEN" {
+				t.Errorf("viewer GraphQL version=%d code = %q, want FORBIDDEN", version, code)
+			}
+			if _, msg := s.mcp("get_agent_skill_version", map[string]any{"ownerId": "tea-a", "skill": created.ID, "version": version}, "viewer"); !strings.Contains(msg, "FORBIDDEN") {
+				t.Errorf("viewer MCP version=%d = %q, want FORBIDDEN", version, msg)
+			}
+		})
+	}
+
+	// A positive version that does not exist continues returning AGENT_SKILL_VERSION_NOT_FOUND.
+	if _, err := s.svc.AgentSkillVersion(caller("dev"), "tea-a", created.ID, 999); codeOf(err) != "AGENT_SKILL_VERSION_NOT_FOUND" {
+		t.Errorf("service version=999 = %v, want AGENT_SKILL_VERSION_NOT_FOUND", err)
+	}
+	if status, body := s.rest("/v1/agent-skills/"+created.ID+"/versions/999?ownerId=tea-a", "dev"); status != http.StatusNotFound || body["code"] != "AGENT_SKILL_VERSION_NOT_FOUND" {
+		t.Errorf("REST version=999 = %d %v, want 404 AGENT_SKILL_VERSION_NOT_FOUND", status, body)
+	}
+	if _, code := s.gql(fmt.Sprintf(`{ agentSkillVersion(ownerId: "tea-a", id: %q, version: 999) { version } }`, created.ID), "dev"); code != "AGENT_SKILL_VERSION_NOT_FOUND" {
+		t.Errorf("GraphQL version=999 code = %q, want AGENT_SKILL_VERSION_NOT_FOUND", code)
+	}
+	if _, msg := s.mcp("get_agent_skill_version", map[string]any{"ownerId": "tea-a", "skill": created.ID, "version": 999}, "dev"); !strings.Contains(msg, "AGENT_SKILL_VERSION_NOT_FOUND") {
+		t.Errorf("MCP version=999 = %q, want AGENT_SKILL_VERSION_NOT_FOUND", msg)
 	}
 }
 
