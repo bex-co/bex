@@ -223,18 +223,30 @@ def test_targets(pkg_dir):
 # any rolling hour, which stays inside the limit however it is metered: a
 # fixed hour, a sliding one, or bex's bucket of 20 refilling one every three
 # minutes. A rerun waits for a refusal's Retry-After, or this hour when it
-# names none; GitHub's anonymous limit on a dev stack is hourly too.
+# names none; GitHub's anonymous limit on a dev stack is hourly too. A 429's
+# RateLimit-Reset, the seconds until the refusing row is full again, waits
+# longer when it is later (w22/082): Retry-After says when one more write
+# fits, and a test makes a burst of them.
 CREATES_PER_HOUR = 20
 HOUR = 3600
 INTERACTION = re.compile(r"^    - id: \d+[ \t]*$", re.M)
+
+
+def header_seconds(response, name):
+    """A response header's whole seconds in go-vcr's layout, or None. Go
+    writes header names canonical (`Ratelimit-Reset`), so the name is matched
+    without regard to case."""
+    value = re.search(rf"^            (?i:{re.escape(name)}):\n                - \"?(\d+)\"?$", response, re.M)
+    return int(value.group(1)) if value else None
 
 
 def cassette_interactions(path):
     """The interactions of a go-vcr cassette, in order.
 
     Each is a dict: the request's `method`, `path` and `uri` (path and
-    query), and the response's `code`, `retry_after` (seconds, or None) and
-    raw `response` text. A line reader of go-vcr's own layout (requests and
+    query), and the response's `code`, `retry_after` and `reset` (its
+    Retry-After and RateLimit-Reset seconds, each None when absent) and raw
+    `response` text. A line reader of go-vcr's own layout (requests and
     responses at eight spaces, header values at sixteen), so the harness needs
     no YAML library. A missing file has none.
     """
@@ -251,7 +263,6 @@ def cassette_interactions(path):
         method = re.search(r"^        method: (\S+)", request_text, re.M)
         url = re.search(r"^        url: (\S+)", request_text, re.M)
         code = re.search(r"^        code: (\d+)", response, re.M)
-        retry = re.search(r"^            Retry-After:\n                - \"?(\d+)\"?$", response, re.M)
         parts = urllib.parse.urlsplit(url.group(1).strip("'\"") if url else "")
         interactions.append(
             {
@@ -259,7 +270,8 @@ def cassette_interactions(path):
                 "path": parts.path,
                 "uri": parts.path + ("?" + parts.query if parts.query else ""),
                 "code": int(code.group(1)) if code else 0,
-                "retry_after": int(retry.group(1)) if retry else None,
+                "retry_after": header_seconds(response, "Retry-After"),
+                "reset": header_seconds(response, "RateLimit-Reset"),
                 "response": response,
             }
         )
@@ -274,14 +286,16 @@ def service_creates(interactions):
 def rate_limit_stop(interactions):
     """The rate-limit refusal a failed test stopped on, or None.
 
-    Returns (what refused it, Retry-After seconds or None). The first refusal
+    Returns (what refused it, seconds to wait or None). The first refusal
     in the recording decides: a 429, or a 503 naming GITHUB_RATE_LIMITED (a
-    dev stack checks public repositories anonymously). Any other refusal
-    first means the test failed for another reason. A 404 is no refusal here:
-    the provider reads optional settings and checks each destroy with reads
-    that answer 404. A 429 followed by the same request is one the provider's
-    own retry got past (it retries a GET; a create's retry fails on its own
-    empty body and never reaches the API).
+    dev stack checks public repositories anonymously). Its wait is its
+    Retry-After or, for a 429, its RateLimit-Reset when that is later; a
+    GITHUB_RATE_LIMITED 503's RateLimit-Reset is bex's own row, not GitHub's
+    limit. Any other refusal first means the test failed for another reason.
+    A 404 is no refusal here: the provider reads optional settings and checks
+    each destroy with reads that answer 404. A 429 followed by the same
+    request is one the provider's own retry got past (it retries a GET; a
+    create's retry fails on its own empty body and never reaches the API).
     """
     for i, it in enumerate(interactions):
         if it["code"] < 400 or it["code"] == 404:
@@ -290,7 +304,8 @@ def rate_limit_stop(interactions):
         if it["code"] == 429:
             if following and (following["method"], following["uri"]) == (it["method"], it["uri"]):
                 continue
-            return f"429 on {it['method']} {it['path']}", it["retry_after"]
+            waits = [w for w in (it["retry_after"], it["reset"]) if w is not None]
+            return f"429 on {it['method']} {it['path']}", max(waits, default=None)
         if it["code"] == 503 and "GITHUB_RATE_LIMITED" in it["response"]:
             return f"GITHUB_RATE_LIMITED on {it['method']} {it['path']}", it["retry_after"]
         return None

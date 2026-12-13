@@ -122,20 +122,23 @@ GO
 
 # cassette FILE INTERACTION...: a go-vcr cassette in the layout the
 # provider's recorder writes, one INTERACTION per `METHOD PATH CODE
-# [RETRY_AFTER|- [CODE_IN_BODY]]`.
+# [RETRY_AFTER|- [CODE_IN_BODY|- [RATELIMIT_RESET]]]`. Header names are
+# written as Go canonicalizes them (`Ratelimit-Reset`).
 cassette() {
-  local file="$1" i=0 method path code retry body
+  local file="$1" i=0 method path code retry body reset
   shift
   mkdir -p "$(dirname "$file")"
   {
     printf -- '---\nversion: 2\ninteractions:\n'
     for spec in "$@"; do
-      read -r method path code retry body <<<"$spec"
+      read -r method path code retry body reset <<<"$spec"
+      [ "${body:-}" != - ] || body=
       printf '    - id: %s\n      request:\n        proto: HTTP/1.1\n' "$i"
       printf "        body: '{\"name\":\"x\"}'\n        headers:\n            Authorization:\n                - some-api-key\n"
       printf '        url: https://api.testing.render.com%s\n        method: %s\n' "$path" "$method"
       printf '      response:\n        proto: HTTP/2.0\n        body: |\n            {"code":"%s","message":"m"}\n' "${body:-}"
       printf '        headers:\n            Content-Type:\n                - application/json; charset=utf-8\n'
+      [ -z "${reset:-}" ] || printf '            Ratelimit-Reset:\n                - "%s"\n' "$reset"
       [ -z "${retry:-}" ] || [ "$retry" = - ] || printf '            Retry-After:\n                - "%s"\n' "$retry"
       printf '        status: %s\n        code: %s\n        duration: 1ms\n' "$code" "$code"
       i=$((i + 1))
@@ -146,7 +149,7 @@ cassette() {
 # Render's recording of TestLive creates a project and two services; the
 # refused create was not counted.
 cassette "$pkg_dir/resource/testdata/live_cassette.yaml" "POST /v1/projects 201" "POST /v1/services 201" \
-  "GET /v1/services/srv-1 200" "POST /v1/services 429 30" "POST /v1/services?x=1 201"
+  "GET /v1/services/srv-1 200" "POST /v1/services 429 30 - 59" "POST /v1/services?x=1 201"
 listed="$(python3 -I "$helper" tests "$src" fakepkg)"
 [ "$listed" = "$(printf 'resource\tTestBroken\tbex\t0\tbroken_cassette\nresource\tTestDrift\tbex\t0\tdrift_cassette\nresource\tTestFake\toffline\t0\t-\nresource\tTestLive\tbex\t2\tlive_cassette\nresource/internal\tTestUnit\toffline\t0\t-')" ] ||
   fail "tests should list every top-level test with its directory, target, Render's service creates and cassettes: $listed"
@@ -159,17 +162,17 @@ spec = importlib.util.spec_from_file_location("helper", sys.argv[1])
 h = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(h)
 got = h.cassette_interactions(sys.argv[2])
-assert [(i["method"], i["uri"], i["code"], i["retry_after"]) for i in got] == [
-    ("POST", "/v1/projects", 201, None),
-    ("POST", "/v1/services", 201, None),
-    ("GET", "/v1/services/srv-1", 200, None),
-    ("POST", "/v1/services", 429, 30),
-    ("POST", "/v1/services?x=1", 201, None),
+assert [(i["method"], i["uri"], i["code"], i["retry_after"], i["reset"]) for i in got] == [
+    ("POST", "/v1/projects", 201, None, None),
+    ("POST", "/v1/services", 201, None, None),
+    ("GET", "/v1/services/srv-1", 200, None, None),
+    ("POST", "/v1/services", 429, 30, 59),
+    ("POST", "/v1/services?x=1", 201, None, None),
 ], got
 assert h.cassette_interactions(sys.argv[2] + ".missing") == []
 
-def it(method, uri, code, retry=None, body=""):
-    return {"method": method, "path": uri.split("?")[0], "uri": uri, "code": code, "retry_after": retry, "response": body}
+def it(method, uri, code, retry=None, body="", reset=None):
+    return {"method": method, "path": uri.split("?")[0], "uri": uri, "code": code, "retry_after": retry, "reset": reset, "response": body}
 
 create = it("POST", "/v1/services", 201)
 stop = h.rate_limit_stop
@@ -177,6 +180,13 @@ stop = h.rate_limit_stop
 assert stop([it("POST", "/v1/services", 429, 180)]) == ("429 on POST /v1/services", 180)
 assert stop([it("POST", "/v1/projects", 201), it("POST", "/v1/services", 429), it("DELETE", "/v1/projects/p", 204)]) == ("429 on POST /v1/services", None)
 assert stop([it("PATCH", "/v1/services/srv-1", 503, 600, '{"code":"GITHUB_RATE_LIMITED"}')]) == ("GITHUB_RATE_LIMITED on PATCH /v1/services/srv-1", 600)
+# A 429 waits for the later of Retry-After and RateLimit-Reset (w22/082): one
+# token back is not the burst a test's writes need. A GITHUB_RATE_LIMITED
+# 503's RateLimit-Reset is bex's own row, not GitHub's limit.
+assert stop([it("PUT", "/v1/services/srv-1/secret-files", 429, 1, reset=59)]) == ("429 on PUT /v1/services/srv-1/secret-files", 59)
+assert stop([it("PUT", "/v1/services/srv-1/secret-files", 429, 30, reset=5)]) == ("429 on PUT /v1/services/srv-1/secret-files", 30)
+assert stop([it("PUT", "/v1/services/srv-1/secret-files", 429, reset=40)]) == ("429 on PUT /v1/services/srv-1/secret-files", 40)
+assert stop([it("PATCH", "/v1/services/srv-1", 503, 600, '{"code":"GITHUB_RATE_LIMITED"}', reset=3000)]) == ("GITHUB_RATE_LIMITED on PATCH /v1/services/srv-1", 600)
 # Any other refusal first is another reason; a 404 read is none; a GET the
 # provider retried past is not where it stopped.
 assert stop([it("POST", "/v1/services", 400), it("GET", "/v1/x", 429)]) is None
@@ -721,7 +731,11 @@ cassette "$rec/render.yaml" "POST /v1/services 201" "GET /v1/services/srv-1 200"
 cassette "$rec/created.yaml" "POST /v1/services 201" "GET /v1/logs/streams/resource/srv-2 404" "DELETE /v1/services/srv-2 204"
 cassette "$rec/429.yaml" "POST /v1/services 429 7"
 cassette "$rec/429-bare.yaml" "POST /v1/services 429"
-cassette "$rec/github.yaml" "POST /v1/services 503 9 GITHUB_RATE_LIMITED"
+# Run Q's stop (w22/082): Render's 30 writes a minute, one token back in 1 s
+# and the row full again in 59 s.
+cassette "$rec/429-write.yaml" "POST /v1/services 201" "PATCH /v1/notification-settings/overrides/services/srv-2 429 1 - 59" \
+  "DELETE /v1/services/srv-2 204"
+cassette "$rec/github.yaml" "POST /v1/services 503 9 GITHUB_RATE_LIMITED 3000"
 cassette "$rec/400.yaml" "POST /v1/services 400 - INVALID"
 ledger="$work/state/creates.tsv"
 mkdir -p "$(dirname "$recorded")"
@@ -749,11 +763,21 @@ grep -qF "project/resource TestProject stopped on 429 on POST /v1/services: runn
 ok "rate limit: a test a 429 stopped runs once more after Retry-After, and its row says so"
 
 rm -f "$ledger"
+run_limited FAKE_GO_ATTEMPTS="$rec/429-write.yaml:fail $rec/created.yaml:pass"
+[ "$code" = 0 ] && [ "$runs" = 2 ] || fail "a test the write row stopped should run once more and pass (got $code, $runs runs: $out)"
+[ "${sleeps% }" -ge 59 ] 2>/dev/null ||
+  fail "the rerun should wait until RateLimit-Reset has refilled the row, not Retry-After's one write (slept: $sleeps)"
+grep -qxF '| project/resource | TestProject | bex | PASS (rerun after 429 on PATCH /v1/notification-settings/overrides/services/srv-2) | 1 | - |' <<<"$out" &&
+  grep -qF "running it once more in ${sleeps% }s" <<<"$out" || fail "the row and the announcement should name the stop and the wait: $out"
+[ "$(cut -f2 "$ledger" | tr '\n' ' ')" = "1 1 " ] || fail "the refused run's create counts: $(cat "$ledger")"
+ok "rate limit: a 429 is rerun once its RateLimit-Reset has passed when that is later than Retry-After"
+
+rm -f "$ledger"
 run_limited FAKE_GO_ATTEMPTS="$rec/github.yaml:fail $rec/created.yaml:pass"
 [ "$code" = 0 ] && [ "$runs" = 2 ] && [ "$sleeps" = "9 " ] &&
   grep -qxF '| project/resource | TestProject | bex | PASS (rerun after GITHUB_RATE_LIMITED on POST /v1/services) | 1 | - |' <<<"$out" ||
-  fail "a test GitHub's anonymous limit stopped should run once more after its Retry-After (got $code, $runs runs, slept $sleeps: $out)"
-ok "rate limit: GITHUB_RATE_LIMITED is rerun the same way"
+  fail "a test GitHub's anonymous limit stopped should run once more after its Retry-After, not bex's RateLimit-Reset (got $code, $runs runs, slept $sleeps: $out)"
+ok "rate limit: GITHUB_RATE_LIMITED is rerun after its Retry-After"
 
 run_limited FAKE_GO_ATTEMPTS="$rec/400.yaml:fail"
 [ "$code" = 1 ] && [ "$runs" = 1 ] && [ -z "$sleeps" ] || fail "a test that failed for another reason must not be rerun (got $code, $runs runs, slept $sleeps: $out)"

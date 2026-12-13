@@ -57,8 +57,9 @@ set -euo pipefail
 # enforces), counting what each test's re-recording spent. A test whose
 # recording shows it stopped on a rate limit (429, or GITHUB_RATE_LIMITED on a
 # dev stack without a GitHub App token) is run once more after the refusal's
-# Retry-After (an hour when it names none), and its row says so. A test that
-# failed for any other reason is not rerun. Waits are printed to stderr.
+# Retry-After (an hour when it names none), or a 429's RateLimit-Reset when
+# that is later (w22/082), and its row says so. A test that failed for any
+# other reason is not rerun. Waits are printed to stderr.
 #
 # The tests create real services, datastores, env groups, projects and
 # webhooks. Terraform destroys them at the end of each test; after it, every
@@ -274,7 +275,7 @@ for pkg in "${selected[@]}"; do
   # One test per `go test`, each followed by a sweep: a resource bex created
   # but the provider lost from its state (it failed reading it back) is
   # deleted before the next test reuses its name. A test a rate limit
-  # stopped is run once more, after the refusal's Retry-After.
+  # stopped is run once more, after the wait its refusal names.
   while IFS=$'\t' read -r dir test target creates cassettes; do
     if [ -n "${TF_VERIFY_RUN:-}" ] && ! grep -Eq -- "$TF_VERIFY_RUN" <<<"$test"; then continue; fi
     attempt=1
