@@ -117,6 +117,9 @@ func (f *fakeStore) ListWorkspaceEnvironments(_ context.Context, tenantID string
 			out = append(out, e)
 		}
 	}
+	// Creation order, like PGStore and ListEnvironments above: a page walks
+	// the list's own order since #463, so map order would make it random.
+	slices.SortFunc(out, func(a, b store.Environment) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return out, nil
 }
 
