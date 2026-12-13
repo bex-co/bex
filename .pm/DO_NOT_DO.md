@@ -82,6 +82,20 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - A scan or review that reports this finding again is dispositioned **accepted residual**.
   - Re-open only on an explicit user decision. Natural triggers: the KEK in the FUTURE-MAYBE OIDC entry gets built (then seal this table with it too), or anything other than bex-api can reach OpenSandbox.
 
+- **#AUTH-UPSTREAM — Do not invent authentication or security mechanisms. Delegate them to Ory Kratos, Ory Hydra and OpenFGA, configured rather than customized.** _(The `#AUTH-UPSTREAM` label is stable: cite this item by that anchor.)_ User decision 2026-12-12, on the `/pm-brainstorm one aspect of render parity to w7` proposal (account sign-in and security). Kratos owns identity, sign-up, sign-in, sessions, recovery, verification, email and password changes and second factors. Hydra owns OAuth2/OIDC clients, grants, tokens and consent. OpenFGA owns authorization decisions.
+  - Use what they ship: their configuration, their documented hooks, their self-service flows and their admin APIs, with Ory Elements for the UI. A stock feature of the platform's proxy (Traefik's RateLimit middleware, for one) counts as configuration.
+  - Do not add bex-side credential stores, token schemes, confirmation or verification flows, step-up checks, password checks or revocation logic beside or in front of an upstream's own.
+  - When Render does something these upstreams cannot be configured to do, ship the closest upstream behavior. Record the difference in its [ADR018](../docs/ADR018-render-parity.md) row as a divergence awaiting the user's sign-off, and do not build it. For auth and security, this rule narrows [ADR008 § Render parity first](../docs/ADR008-vision.md#render-parity-first).
+  - Where an upstream lacks something bex needs, prefer a newer upstream release or an upstream contribution over a local mechanism.
+  - This entry covers new work. Reviewing existing bex-side auth code against it is separate work, filed only on the user's request.
+  - Re-open only on an explicit user decision.
+
+- **#AUTH-DECLINED — Do not file the account-security parity items the owner declined on 2026-12-13.** _(The `#AUTH-DECLINED` label is stable: cite this item by that anchor.)_ User decision 2026-12-13: an owner call on the `/pm-brainstorm one aspect of render parity to w7` proposal after `#AUTH-UPSTREAM` reshaped it. Each gap below stays a divergence awaiting sign-off in [ADR018 identity, workspaces and account](../docs/ADR018/identity-workspaces-account.md), recorded there by the w7 inbox note filed the same day.
+  - **Confirming a new email before the switch.** Kratos v26.2.0 applies a settings email change at once and leaves the new address unverified. Do not build a bex pending-change store or confirmation link. Kratos master's settings-profile hook `verify_new_address` does this upstream: enable it in the Kratos upgrade that first ships it, which closes the divergence.
+  - **Render's password flows.** Do not add a current-password check to password change, switch recovery to Kratos's deprecated `link` method, build a "Set a new password" page or sign members out after a reset. Kratos's privileged session (re-authentication after `privileged_session_max_age`, default 1h) is the step-up. Also not worth filing: pinning that value at its default, a one-click `recovery_url` in the recovery email, or the `revoke_active_sessions` hook, which has no Render evidence.
+  - **Per-login CLI tokens in the dashboard.** `bex logout` already revokes only its own device's grant (`lego/backend/internal/cliauth/service.go`), and the dashboard's revoke signs out every CLI session. Do not build a bex login record or token hook for a per-login list. Do not set the CLI client's token lifespan to Render's 7 days either: Hydra rotates the refresh token on each refresh, so a lifespan setting likely gives a sliding window rather than Render's fixed 7 days from creation (unverified).
+  - Re-open only on an explicit user decision.
+
 ## Minimum bar for a meaningful milestone
 
 Every proposed milestone must include:

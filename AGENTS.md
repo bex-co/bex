@@ -9,6 +9,7 @@ bex is the open-source, AI-native Render alternative: Go in `lego/` (workspace m
   - A divergence stands only when its section file under [docs/ADR018/](docs/ADR018/) records the user's sign-off.
   - Allowlists and canaries are temporary: each needs a dated widen-to-every-workspace task in the same milestone.
   - Never park parity work on an optional decision: ship the parity-sufficient choice and file variants as follow-ups.
+  - Auth and security are the exception: use Kratos, Hydra and OpenFGA as configured, and record what they cannot match as a divergence awaiting sign-off instead of building it ([`.pm/DO_NOT_DO.md` `#AUTH-UPSTREAM`](.pm/DO_NOT_DO.md)).
 - **Commit or push only when the user runs `/land` (`$land` in Codex), `/loopx`, `/pmx` or `/qa-find-bugs`, or asks for an `rt-*` routine.** Claude Code's built-in `/ship` and `/steward` authorize nothing here. Honor audit-only or no-ship limits.
 - **Work in this checkout, on `main`; avoid `git worktree`.** Read another revision with `git show origin/main:<path>`, and edit only once `main` is up to date. Parallel loops run in separate clones (`/loopx`); the only worktree is the detached one `scripts/ship-gates.sh` makes for itself.
 - **A red main never blocks you.** Fix it first in a lone `fix(ci): …` commit if you can; otherwise ship anyway and report it.
