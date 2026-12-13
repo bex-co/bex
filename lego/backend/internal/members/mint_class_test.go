@@ -73,3 +73,42 @@ func TestMembershipIssuanceRefusesADelegatedThirdPartyToken(t *testing.T) {
 		t.Fatalf("session ChangeRole => %v, want success", err)
 	}
 }
+
+// TestOrgMembershipVerbsRefuseADelegatedThirdPartyToken is the organization
+// half of the same gap: ChangeOrganizationRole is MintClass-gated, but
+// RemoveFromOrganization and the self-join verbs carried no class gate, so a
+// consented third-party client acting for an org Owner could remove members
+// from the org (and every org workspace) or join its subject to an org
+// workspace as Admin — durable membership authority outliving the consent
+// (round 24, H-1). All three now take AuthorizeMintClass first, as their
+// gated siblings do. The org fake's removal/join writes answer ErrNotFound,
+// so only the refusal is asserted here; the class gate runs before them.
+func TestOrgMembershipVerbsRefuseADelegatedThirdPartyToken(t *testing.T) {
+	st := newFakeOrgInviteStore()
+	// owner-1 is an org Owner but deliberately not a workspace member: the
+	// join verbs are what would seat them (as Admin) in tea-1.
+	st.tenant.OrganizationID = "org-1"
+	st.tenant.Privacy = core.PrivacyPublic
+	st.orgMembers["owner-1"] = store.OrganizationMember{OrganizationID: "org-1", Subject: "owner-1", Role: core.OrgRoleOwner}
+	st.orgMembers["dev-1"] = store.OrganizationMember{OrganizationID: "org-1", Subject: "dev-1", Role: core.OrgRoleMember}
+
+	s := svc(st, newFakeGranter(), nil, allowAll{})
+	s.OrgTuples = &fakeOrgTupleWriter{}
+	s.Base.PlatformClients = coretest.PlatformClients{"platform-cli": true}
+
+	thirdParty := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "owner-1", Method: "oauth2", ClientID: "dcr-agent-7", Human: true, CanonicalScopes: core.ScopeWrite,
+	})
+	if err := s.RemoveFromOrganization(thirdParty, "org-1", "dev-1"); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("third-party RemoveFromOrganization => %v, want ErrForbidden", err)
+	}
+	if _, err := s.JoinWorkspaceAsAdmin(thirdParty, "tea-1"); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("third-party JoinWorkspaceAsAdmin => %v, want ErrForbidden", err)
+	}
+	if _, err := s.JoinWorkspace(thirdParty, "tea-1"); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("third-party JoinWorkspace => %v, want ErrForbidden", err)
+	}
+	if _, ok := st.orgMembers["dev-1"]; !ok {
+		t.Fatalf("a refused delegated token still removed the org member")
+	}
+}
