@@ -197,6 +197,24 @@ func NullableEnvVarValue(list string) SchemaOption {
 	}
 }
 
+// NullableSecretFileContent is NullableEnvVarValue's twin for the secret-file
+// list: each item may send `"content": null` beside `delete: true` or
+// `fromName`, as REST and GraphQL accept; a null content alone is still
+// core.InvalidSecretFileContentInput (w2/m1036).
+func NullableSecretFileContent(list string) SchemaOption {
+	return func(s *jsonschema.Schema) {
+		items := mustProperty(s, list).Items
+		if items == nil {
+			panic(fmt.Sprintf("mcputil.NullableSecretFileContent(%q): not a list of objects", list))
+		}
+		content := mustProperty(items, "content")
+		if content.Type != "string" {
+			panic(fmt.Sprintf("mcputil.NullableSecretFileContent(%q): content is not a string", list))
+		}
+		content.Type, content.Types = "", []string{"null", "string"}
+	}
+}
+
 // MergeEnums merges one or more string slices into a sorted, deduplicated slice.
 func MergeEnums(sets ...[]string) []string {
 	var merged []string

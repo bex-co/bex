@@ -288,6 +288,17 @@ func serviceLikeTarget(name string, base func(*contractHarness) string) contract
 			{name: "MCP patch_service_environment", sparse: true, write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
 				return c.tool("patch_service_environment", map[string]any{"serviceId": id, "saveMode": "save_only", "secretFiles": []any{e.json()}})
 			}},
+			{name: "REST PUT secret-files/{name}", write: func(c *contractHarness, base, _ string, e contractEntry) contractOutcome {
+				return c.rest("PUT", base+"/secret-files/"+e["name"].(string), e.without("name"))
+			}},
+			{name: "GraphQL setSecretFile", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+				return c.gql(`mutation($content: String) { setSecretFile(serviceId:"`+id+`", name:"`+e["name"].(string)+`", content:$content) }`, e.without("name"))
+			}},
+			{name: "MCP set_secret_file", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+				args := e.json()
+				args["serviceId"] = id
+				return c.tool("set_secret_file", args)
+			}},
 		},
 	}
 }
@@ -339,14 +350,25 @@ var envGroupTarget = contractTarget{
 		}},
 	},
 	fileWriters: []contractWriter{
-		{name: "REST PATCH contents", write: func(c *contractHarness, base, _ string, e contractEntry) contractOutcome {
+		{name: "REST PATCH contents", sparse: true, write: func(c *contractHarness, base, _ string, e contractEntry) contractOutcome {
 			return c.rest("PATCH", base+"/contents", map[string]any{"saveMode": "save_only", "secretFiles": []any{e.json()}})
 		}},
-		{name: "GraphQL patchEnvGroupEnvironment", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+		{name: "GraphQL patchEnvGroupEnvironment", sparse: true, write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
 			return c.gql(`mutation($f: [EnvGroupSecretFilePatchInput!]) { patchEnvGroupEnvironment(id:"`+id+`", saveMode:"save_only", secretFiles:$f) { revision } }`, map[string]any{"f": []any{e.json()}})
 		}},
-		{name: "MCP patch_env_group_environment", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+		{name: "MCP patch_env_group_environment", sparse: true, write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
 			return c.tool("patch_env_group_environment", map[string]any{"id": id, "saveMode": "save_only", "secretFiles": []any{e.json()}})
+		}},
+		{name: "REST PUT secret-files/{name}", write: func(c *contractHarness, base, _ string, e contractEntry) contractOutcome {
+			return c.rest("PUT", base+"/secret-files/"+e["name"].(string), e.without("name"))
+		}},
+		{name: "GraphQL setEnvGroupSecretFile", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+			return c.gql(`mutation($content: String) { setEnvGroupSecretFile(id:"`+id+`", name:"`+e["name"].(string)+`", content:$content) }`, e.without("name"))
+		}},
+		{name: "MCP set_env_group_secret_file", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+			args := e.json()
+			args["id"] = id
+			return c.tool("set_env_group_secret_file", args)
 		}},
 	},
 }
@@ -416,6 +438,21 @@ var secretFileShapes = []contractShape{
 	{name: "no content", entry: contractEntry{"name": contractFile}},
 	{name: "null content", entry: contractEntry{"name": contractFile, "content": nil}},
 	{name: "delete with empty content", sparse: true, entry: contractEntry{"name": contractFile, "delete": true, "content": ""}},
+	{name: "delete with null content", sparse: true, entry: contractEntry{"name": contractFile, "delete": true, "content": nil},
+		check: func(c *contractHarness, base string) error {
+			if got, ok := c.read(base + "/secret-files/" + contractFile); ok {
+				return fmt.Errorf("%s = %q, want it deleted", contractFile, got)
+			}
+			return nil
+		}},
+	{name: "rename with null content", sparse: true, entry: contractEntry{"name": "renamed.txt", "fromName": contractFile, "content": nil},
+		check: func(c *contractHarness, base string) error {
+			got, ok := c.read(base + "/secret-files/renamed.txt")
+			if _, left := c.read(base + "/secret-files/" + contractFile); !ok || got != contractContent || left {
+				return fmt.Errorf("renamed.txt = %q (stored %v), %s left %v; want the content moved", got, ok, contractFile, left)
+			}
+			return nil
+		}},
 	{name: "rename with empty content", sparse: true, entry: contractEntry{"name": "renamed.txt", "fromName": contractFile, "content": ""}},
 	{name: "empty content", entry: contractEntry{"name": contractFile, "content": ""},
 		check: func(c *contractHarness, base string) error {

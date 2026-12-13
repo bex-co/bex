@@ -87,6 +87,17 @@ func InvalidSecretFileContentInput(name string) error {
 	return fmt.Errorf("%w: secret file %q needs content", ErrBadRequest, name)
 }
 
+// SecretFileContent is the content of a single-file secret-file write, or
+// InvalidSecretFileContentInput when the caller left it out or sent null. An
+// explicit empty string is an empty file. One check for the REST and GraphQL
+// writes (w2/m1036).
+func SecretFileContent(name string, content *string) (string, error) {
+	if content == nil {
+		return "", InvalidSecretFileContentInput(name)
+	}
+	return *content, nil
+}
+
 type SecretFilePatch struct {
 	Name     string `json:"name"`
 	FromName string `json:"fromName,omitempty"`

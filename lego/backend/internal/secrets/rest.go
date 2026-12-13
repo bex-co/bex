@@ -201,12 +201,16 @@ func (s *Service) registerEnvRoutes(mux *http.ServeMux, p envRoutes) {
 	// an update too; the pinned client fills its typed result only on 201 (w8/074).
 	mux.HandleFunc("PUT "+base+"/{"+p.idParam+"}/secret-files/{"+p.fileParam+"}", p.scoped(core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		req, err := core.DecodeBody[struct {
-			Content string `json:"content"`
+			Content *string `json:"content"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		return s.SetSecretFile(WithStagedWrite(r.Context()), p.id(r), r.PathValue(p.fileParam), req.Content)
+		content, err := core.SecretFileContent(r.PathValue(p.fileParam), req.Content)
+		if err != nil {
+			return nil, err
+		}
+		return s.SetSecretFile(WithStagedWrite(r.Context()), p.id(r), r.PathValue(p.fileParam), content)
 	})))
 	// Render: delete => 204.
 	mux.HandleFunc("DELETE "+base+"/{"+p.idParam+"}/secret-files/{"+p.fileParam+"}", p.scoped(core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {

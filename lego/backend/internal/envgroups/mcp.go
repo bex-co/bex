@@ -273,7 +273,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "patch_env_group_environment",
 		Title:       "Patch environment group variables and files",
 		Description: "Apply one revision-aware sparse patch to an environment group's variables and files, then optionally deploy or rebuild each linked service once. A repo-backed service with Auto-Deploy off, a suspended service and a build source take the change at their next deploy instead, listed in pendingServiceIds.",
-		InputSchema: mcputil.InputSchema[patchEnvGroupEnvironmentArgs](mcputil.NullableEnvVarValue("envVars")),
+		InputSchema: mcputil.InputSchema[patchEnvGroupEnvironmentArgs](mcputil.NullableEnvVarValue("envVars"), mcputil.NullableSecretFileContent("secretFiles")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvGroupEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
 		result, err := s.PatchEnvironment(ctx, in.ID, EnvironmentPatch{
 			EnvVars: in.EnvVars, SecretFiles: in.SecretFiles, SaveMode: in.SaveMode, ExpectedRevision: in.ExpectedRevision,

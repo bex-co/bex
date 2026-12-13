@@ -453,8 +453,11 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				"content": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				content := gqlutil.Str(p.Args, "content")
-				_, err := s.SetEnvGroupFile(p.Context, p.Args["id"].(string), p.Args["name"].(string), content)
+				content, err := core.SecretFileContent(p.Args["name"].(string), gqlutil.StrPtr(p.Args, "content"))
+				if err != nil {
+					return false, err
+				}
+				_, err = s.SetEnvGroupFile(p.Context, p.Args["id"].(string), p.Args["name"].(string), content)
 				return err == nil, err
 			},
 		},

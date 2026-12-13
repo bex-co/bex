@@ -230,12 +230,16 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// Group secret files: upsert one, reveal one, delete one.
 	mux.HandleFunc("PUT /v1/env-groups/{id}/secret-files/{name}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		req, err := core.DecodeBody[struct {
-			Content string `json:"content"`
+			Content *string `json:"content"`
 		}](r)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.SetEnvGroupFile(r.Context(), r.PathValue("id"), r.PathValue("name"), req.Content); err != nil {
+		content, err := core.SecretFileContent(r.PathValue("name"), req.Content)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.SetEnvGroupFile(r.Context(), r.PathValue("id"), r.PathValue("name"), content); err != nil {
 			return nil, err
 		}
 		// Render answers a per-file write with the envGroup itself (w4/m242).
