@@ -143,10 +143,11 @@ func TestSandboxFiltersAreRefusedWhereNoSandboxGroupIsRead(t *testing.T) {
 // With no resource at all the sandbox type is refused too, not answered as an
 // empty page.
 func TestSandboxTypeWithNoResourcesResolvedIsRefused(t *testing.T) {
-	if err := checkSandboxResources(nil, LogQuery{Types: []string{LogTypeSandbox}}); err == nil || !strings.Contains(err.Error(), "sandbox group resource (sbg-)") {
+	svc := &Service{}
+	if err := svc.checkSandboxResources(context.Background(), nil, LogQuery{Types: []string{LogTypeSandbox}}); err == nil || !strings.Contains(err.Error(), "sandbox group resource (sbg-)") {
 		t.Errorf("checkSandboxResources(no resources, type=sandbox) = %v, want the sandbox refusal", err)
 	}
-	if err := checkSandboxResources([]string{sbxGroup}, LogQuery{Types: []string{LogTypeSandbox}, Sandbox: []string{"sbx-1"}}); err != nil {
+	if err := svc.checkSandboxResources(context.Background(), []string{sbxGroup}, LogQuery{Types: []string{LogTypeSandbox}, Sandbox: []string{"sbx-1"}}); err != nil {
 		t.Errorf("a sandbox group read refused its own filters: %v", err)
 	}
 }

@@ -66,6 +66,7 @@ type fakeOpenSandbox struct {
 	mu          sync.Mutex
 	boxes       map[string]*fakeBox
 	calls       []string
+	listCalls   int
 	writes      []string // ordered mutating calls (patch/renew/pause/resume/terminate)
 	renewals    []string // "<id> <expiresAt>", in order
 	pauseOK     bool
@@ -297,6 +298,7 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/sandboxes")
 	if r.Method == http.MethodGet && path == "" {
+		f.listCalls++
 		out := []osSandbox{}
 		for _, id := range slices.Sorted(maps.Keys(f.boxes)) {
 			out = append(out, f.view(id, f.boxes[id]))

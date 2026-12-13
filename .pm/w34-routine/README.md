@@ -432,7 +432,7 @@
 - [x] **447** — Transferred to [w36/m950](../w36/done/m950/README.md) ([QA evidence](../w36/done/m950/source-447.md)).
 - [x] **448** — Transferred to [w36/m953](../w36/done/m953/README.md) ([QA evidence](../w36/done/m953/source-448.md)).
 - [ ] **450** — [`apps` custom-domain hostname validators (`canonicalHostname`, `claimableHostname`, `errInvalidHostname`) echo arbitrary untrusted `name` values verbatim via `%q` and `params.hostname` / GraphQL `extensions.hostname` across MCP, REST, and GraphQL](450.md) (~20m) ← from `/qa-find-bugs-mcp w31` 2026-12-04 (minor)
-- [x] **451** — Transferred to [w36/009](../w36/009.md) on 2026-12-12 for sandbox log subscription admission and retention.
+- [x] **451** — Transferred to [w36/009](../w36/done/009.md) on 2026-12-12 for sandbox log subscription admission and retention.
 - [ ] **452** — [`logs.Service.sandboxLogLabelValues` echoes arbitrary untrusted `label` values verbatim via `%q` on GraphQL `logLabelValues` and validates `label` after group resolution](452.md) (~15m) ← from `/qa-find-bugs-mcp w31` 2026-12-04 (minor)
 - [x] **453** — [`sandbox.Service.withDetails` and `sandbox.Service.lifecycleEvents` leak workspace member email addresses (`Sandbox.source` and `SandboxLifecycleEvent.userEmail`) to scoped API keys lacking `View workspace members`](done/453.md) (~20m) ← from `/qa-find-bugs-mcp w31` 2026-12-04 (major) — remainder transferred to [w36/010](../w36/010.md)
 - [x] **454** — [`apps.Service.withCronRunActors` omits `KeyWorkspaceMembers`, leaking workspace member emails in `triggeredBy` / `canceledBy` to scoped API keys without `View workspace members` across MCP, REST, and GraphQL](done/454.md) (~20m) ← from `/qa-find-bugs-mcp w31` 2026-12-04 (major) — transferred to [w36/010](../w36/010.md)

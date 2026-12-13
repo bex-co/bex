@@ -139,7 +139,7 @@ func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := checkSandboxResources(resolved.IDs, q); err != nil {
+	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -224,7 +224,7 @@ func (s *Service) logsQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := checkSandboxResources(resolved.IDs, q); err != nil {
+	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -298,7 +298,7 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	if err := checkSandboxResources(resolved.IDs, q); err != nil {
+	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -650,7 +650,7 @@ func (s *Service) acquireSubscriptionWorkspace(ctx context.Context, q LogQuery) 
 	var skipsRequest bool
 	workspace, release, err := s.acquireSlotWithWorkspace(ctx, func() (string, error) {
 		if isSandboxGroupResource(q.App) {
-			return s.sandboxGroupWorkspace(ctx, q.App)
+			return s.sandboxSubscriptionWorkspace(ctx, q)
 		}
 		owner, err := s.authorizeLogOwner(ctx, q.App)
 		if err != nil {

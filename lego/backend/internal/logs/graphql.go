@@ -251,7 +251,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				if scopeReq.Project != "" {
-					if err := checkSandboxResources(resolved.IDs, q); err != nil {
+					if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 						return nil, err
 					}
 					if q.Limit == 0 {
@@ -275,7 +275,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					out["resources"] = resolved.Resources
 					return out, nil
 				}
-				if err := checkSandboxResources([]string{q.App}, q); err != nil {
+				if err := s.checkSandboxResources(p.Context, []string{q.App}, q); err != nil {
 					return nil, err
 				}
 				page, err := s.queryLogPage(p.Context, []string{q.App}, q)
@@ -332,7 +332,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					if err := checkLabel(label, projectDiscoverableLabels); err != nil {
 						return nil, err
 					}
-					if err := checkSandboxResources(resolved.IDs, q); err != nil {
+					if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 						return nil, err
 					}
 					if err := q.validate(); err != nil {
@@ -354,7 +354,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 					return slices.Compact(slices.Sorted(slices.Values(values))), nil
 				}
-				if err := checkSandboxResources([]string{q.App}, q); err != nil {
+				if err := s.checkSandboxResources(p.Context, []string{q.App}, q); err != nil {
 					return nil, err
 				}
 				return s.LogLabelValues(p.Context, label, q)

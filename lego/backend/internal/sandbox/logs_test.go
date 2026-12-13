@@ -139,3 +139,122 @@ func TestLogScopeIsTheHistoryBoundary(t *testing.T) {
 		t.Errorf("a deleted group is still read: %v", err)
 	}
 }
+
+// denyLogsChecker models a Viewer (has can_view, lacks can_view_logs) or
+// Billing member (lacks both) without calling OpenFGA.
+type denyLogsChecker struct {
+	allowView bool
+}
+
+func (c denyLogsChecker) Check(_ context.Context, _, relation, _ string) (bool, error) {
+	if relation == core.RelCanView {
+		return c.allowView, nil
+	}
+	if relation == core.RelCanViewLogs {
+		return false, nil
+	}
+	return false, nil
+}
+
+func (f *groupPagesFixture) openSandboxListCalls() int {
+	f.os.mu.Lock()
+	defer f.os.mu.Unlock()
+	return f.os.listCalls
+}
+
+// w36/009: LogGroupWorkspace and LogScope verify can_view, can_view_logs, and
+// group existence before listing any group members. LogGroupWorkspace resolves
+// the group's workspace and namespace without ever enumerating members, and an
+// inverted [Since, Until] window (e.g. retention floor past endTime) skips
+// member listing too.
+func TestLogGroupAuthorizationRunsBeforeListingSandboxes(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "id-viewer": f.ws, "id-billing": f.ws, "id-b": f.other}
+	f.svc.Base.Authz = adminChecker{}
+	_ = f.createGroup(t, "default")
+	g := f.createGroup(t, "logs")
+	mine := f.createNamed(t, g.ID, "mine")
+
+	// Control: an authorized LogScope for a valid window DOES list OpenSandbox.
+	before := f.openSandboxListCalls()
+	if got, err := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{GroupID: g.ID, Sandboxes: []string{mine}}); err != nil || !slices.Equal(got.Sandboxes, []string{mine}) {
+		t.Fatalf("LogScope(control) = %+v, %v", got, err)
+	}
+	if got := f.openSandboxListCalls() - before; got == 0 {
+		t.Fatalf("control LogScope did not list OpenSandbox (listCalls delta = 0); counter is not wired")
+	}
+
+	// 1. Authorized LogGroupWorkspace resolves workspace + namespace with 0 listings.
+	before = f.openSandboxListCalls()
+	wsScope, err := f.svc.LogGroupWorkspace(identityCtx("id-a"), g.ID)
+	if err != nil {
+		t.Fatalf("LogGroupWorkspace(authorized) = %v", err)
+	}
+	if wsScope.Workspace != f.ws || wsScope.Namespace != store.SandboxNamespace(f.ws) || len(wsScope.Sandboxes) != 0 {
+		t.Fatalf("LogGroupWorkspace = %+v, want workspace %s namespace %s with no sandboxes", wsScope, f.ws, store.SandboxNamespace(f.ws))
+	}
+	if got := f.openSandboxListCalls() - before; got != 0 {
+		t.Errorf("LogGroupWorkspace listed OpenSandbox %d times, want 0", got)
+	}
+
+	// 2. Unknown and foreign groups fail before listing.
+	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2v9"
+	before = f.openSandboxListCalls()
+	_, unknownErr := f.svc.LogGroupWorkspace(identityCtx("id-a"), unknownGroup)
+	wantNotFound := notFoundShape(t, unknownErr)
+	if _, err := f.svc.LogGroupWorkspace(identityCtx("id-b"), g.ID); notFoundShape(t, err) != wantNotFound {
+		t.Errorf("LogGroupWorkspace(foreign) = %v, want %q", err, wantNotFound)
+	}
+	if _, err := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{GroupID: unknownGroup}); notFoundShape(t, err) != wantNotFound {
+		t.Errorf("LogScope(unknown) = %v, want %q", err, wantNotFound)
+	}
+	if _, err := f.svc.LogScope(identityCtx("id-b"), LogScopeQuery{GroupID: g.ID}); notFoundShape(t, err) != wantNotFound {
+		t.Errorf("LogScope(foreign) = %v, want %q", err, wantNotFound)
+	}
+	if got := f.openSandboxListCalls() - before; got != 0 {
+		t.Errorf("unknown/foreign group log checks listed OpenSandbox %d times, want 0", got)
+	}
+
+	// 3. Inverted [Since, Until] on an unfiltered read (e.g. retention floor
+	// past End) returns empty without listing members.
+	before = f.openSandboxListCalls()
+	emptyScope, err := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{
+		GroupID: g.ID,
+		Since:   f.now,
+		Until:   f.now.Add(-time.Hour),
+	})
+	if err != nil || len(emptyScope.Sandboxes) != 0 || emptyScope.Workspace != f.ws {
+		t.Fatalf("LogScope(until < since) = %+v, %v; want empty sandboxes in %s", emptyScope, err, f.ws)
+	}
+	if got := f.openSandboxListCalls() - before; got != 0 {
+		t.Errorf("LogScope(until < since) listed OpenSandbox %d times, want 0", got)
+	}
+
+	// 4. Viewer (has can_view, lacks can_view_logs) and Billing (lacks both)
+	// are refused 403 before listing members on both LogGroupWorkspace and
+	// LogScope, for both real and unknown groups.
+	for _, tc := range []struct {
+		name      string
+		subject   string
+		allowView bool
+	}{
+		{"viewer", "id-viewer", true},
+		{"billing", "id-billing", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.svc.Base.Authz = denyLogsChecker{allowView: tc.allowView}
+			before := f.openSandboxListCalls()
+			for _, groupID := range []string{g.ID, unknownGroup} {
+				if _, err := f.svc.LogGroupWorkspace(identityCtx(tc.subject), groupID); !errors.Is(err, core.ErrForbidden) {
+					t.Errorf("LogGroupWorkspace(%s, %s) = %v, want ErrForbidden", tc.name, groupID, err)
+				}
+				if _, err := f.svc.LogScope(identityCtx(tc.subject), LogScopeQuery{GroupID: groupID, Sandboxes: []string{mine}}); !errors.Is(err, core.ErrForbidden) {
+					t.Errorf("LogScope(%s, %s) = %v, want ErrForbidden", tc.name, groupID, err)
+				}
+			}
+			if got := f.openSandboxListCalls() - before; got != 0 {
+				t.Errorf("%s log checks listed OpenSandbox %d times before denying 403, want 0", tc.name, got)
+			}
+		})
+	}
+}

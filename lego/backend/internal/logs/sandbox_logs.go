@@ -71,6 +71,7 @@ type SandboxLogScope struct {
 // answers the not-found an unknown id answers. The sandbox service
 // implements it (wired in api/server.go).
 type SandboxLogSource interface {
+	SandboxLogWorkspace(ctx context.Context, group string) (SandboxLogScope, error)
 	SandboxLogScope(ctx context.Context, q SandboxLogQuery) (SandboxLogScope, error)
 }
 
@@ -112,10 +113,12 @@ func (q LogQuery) refuseSandboxFilters() error {
 	return nil
 }
 
-// checkSandboxResources refuses a sandbox group read beside another kind of
-// resource, and the `sandbox` filter without a group: a request reads
-// sandbox groups alone, so every resource answers to one contract.
-func checkSandboxResources(resources []string, q LogQuery) error {
+// checkSandboxResources enforces the sandbox group key grants ahead of any
+// sandbox-specific resource or filter refusal, refuses a sandbox group read
+// beside another kind of resource, and refuses the `sandbox` filter or type
+// without a group: a request reads sandbox groups alone, so every resource
+// answers to one contract.
+func (s *Service) checkSandboxResources(ctx context.Context, resources []string, q LogQuery) error {
 	groups := 0
 	for _, r := range resources {
 		if isSandboxGroupResource(r) {
@@ -125,6 +128,9 @@ func checkSandboxResources(resources []string, q LogQuery) error {
 	if groups == 0 {
 		return q.refuseSandboxFilters()
 	}
+	if err := s.requireSandboxLogsGrant(ctx); err != nil {
+		return err
+	}
 	if groups < len(resources) {
 		return fmt.Errorf("%w: a sandbox group's logs are read on their own, without services, Postgres or Key Value", core.ErrBadRequest)
 	}
@@ -132,10 +138,11 @@ func checkSandboxResources(resources []string, q LogQuery) error {
 }
 
 // sandboxTarget opens every sandbox group read (history, label discovery and
-// the live tail): the key's grant, the filters, then the resolution, so a
-// refusal that does not depend on the group comes first and reads the same
-// for a group that exists and one that does not. It points q at the
-// resolved sandboxes and floors it at the workspace plan's retention.
+// the live tail): the key's grant, the filters, group authorization and
+// workspace resolution, retention floor clamping, then member resolution, so
+// missing grants fail before sandbox-specific filter errors, log permissions
+// fail before listing, and sandboxes ending before retention never count
+// against maxLogResources.
 func (s *Service) sandboxTarget(ctx context.Context, q *LogQuery) (tailTarget, error) {
 	group := q.App
 	if err := s.requireSandboxLogsGrant(ctx); err != nil {
@@ -149,6 +156,22 @@ func (s *Service) sandboxTarget(ctx context.Context, q *LogQuery) (tailTarget, e
 	}
 	if s.Sandboxes == nil {
 		return tailTarget{}, core.ErrSandboxesUnavailable
+	}
+	// Resolve the group's workspace and apply its plan retention floor before
+	// listing members whenever the query can reach past the shortest retention
+	// window, so pre-retention sandboxes never count against maxLogResources.
+	if q.mayReachPastFloor(time.Now(), false) {
+		wsScope, err := s.Sandboxes.SandboxLogWorkspace(ctx, group)
+		if err != nil {
+			return tailTarget{}, err
+		}
+		if err := s.scopeToRetention(ctx, wsScope.Workspace, q, false); err != nil {
+			return tailTarget{}, err
+		}
+		if since := q.readFrom(); len(q.Sandbox) == 0 && !since.IsZero() && !q.End.IsZero() && q.End.Before(since) {
+			q.App, q.sandboxes, q.Types = "", []string{}, nil
+			return tailTarget{resource: group, workspace: wsScope.Workspace, namespace: wsScope.Namespace}, nil
+		}
 	}
 	scope, err := s.Sandboxes.SandboxLogScope(ctx, SandboxLogQuery{
 		Group: group, Sandboxes: q.Sandbox, Since: q.readFrom(), Until: q.End,
@@ -164,9 +187,6 @@ func (s *Service) sandboxTarget(ctx context.Context, q *LogQuery) (tailTarget, e
 			map[string]any{"sandboxes": len(scope.Sandboxes), "maxSandboxes": maxLogResources})
 	}
 	q.App, q.sandboxes, q.Types = "", scope.Sandboxes, nil
-	if err := s.scopeToRetention(ctx, scope.Workspace, q, true); err != nil {
-		return tailTarget{}, err
-	}
 	return tailTarget{resource: group, workspace: scope.Workspace, namespace: scope.Namespace}, nil
 }
 
@@ -176,12 +196,41 @@ func (s *Service) requireSandboxLogsGrant(ctx context.Context) error {
 	return s.RequireKeyGrant(ctx, core.KeyMonitoringLogs, core.KeySandboxesHistory)
 }
 
-// sandboxGroupWorkspace authorizes a read of group's logs from now on and
-// answers its workspace: what a tail's slot and the retention window are
-// counted against.
+// sandboxGroupWorkspace authorizes a read of group's logs and answers its
+// workspace without listing group members (used by LogRetention).
 func (s *Service) sandboxGroupWorkspace(ctx context.Context, group string) (string, error) {
-	target, err := s.sandboxTarget(ctx, &LogQuery{App: group, Since: time.Now()})
-	return target.workspace, err
+	if err := s.requireSandboxLogsGrant(ctx); err != nil {
+		return "", err
+	}
+	if s.Sandboxes == nil {
+		return "", core.ErrSandboxesUnavailable
+	}
+	scope, err := s.Sandboxes.SandboxLogWorkspace(ctx, group)
+	return scope.Workspace, err
+}
+
+// sandboxTailTarget resolves a sandbox group live tail's target, defaulting an
+// omitted lower bound to the moment the tail opens so subscription admission
+// and the stream itself evaluate the same window and sandbox selection.
+func (s *Service) sandboxTailTarget(ctx context.Context, q *LogQuery) (tailTarget, error) {
+	if q.Since.IsZero() {
+		q.Since = time.Now().Add(-time.Second)
+	}
+	return s.sandboxTarget(ctx, q)
+}
+
+// sandboxSubscriptionWorkspace validates a sandbox group subscription's grant,
+// filters, group, selected sandboxes (or retention-clamped window count), and
+// log store availability before acquiring a slot or writing streaming headers.
+func (s *Service) sandboxSubscriptionWorkspace(ctx context.Context, q LogQuery) (string, error) {
+	target, err := s.sandboxTailTarget(ctx, &q)
+	if err != nil {
+		return "", err
+	}
+	if s.History == nil {
+		return "", core.ErrLogStoreUnavailable
+	}
+	return target.workspace, nil
 }
 
 // querySandboxLogs is a sandbox group's history read: the store is the only
@@ -264,12 +313,7 @@ func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string
 
 func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
 	named := q.Sandbox
-	// A tail reads from its window's start or the moment it opens, so only
-	// the sandboxes that existed since then are resolved.
-	if q.Since.IsZero() {
-		q.Since = time.Now().Add(-time.Second)
-	}
-	target, err := s.sandboxTarget(ctx, &q)
+	target, err := s.sandboxTailTarget(ctx, &q)
 	if err != nil {
 		return err
 	}

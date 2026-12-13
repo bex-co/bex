@@ -50,6 +50,50 @@ type LogScope struct {
 	Sandboxes []string
 }
 
+// authorizeLogGroup scopes ctx to groupID's workspace, verifies can_view and
+// can_view_logs (uncached when fresh is true), and confirms the live group
+// exists in that workspace — before any sandbox listing runs.
+func (s *Service) authorizeLogGroup(ctx context.Context, groupID string, fresh bool) (context.Context, error) {
+	ctx, err := s.scopeGroup(ctx, groupID)
+	if err != nil {
+		return ctx, err
+	}
+	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+		return ctx, err
+	}
+	// A sandbox's output is logs: the role's View service logs, which Render
+	// gives Admin, Developer and Contributor and denies Viewer and Billing,
+	// on top of the history read (a Viewer sees the events, not the output).
+	if err := s.Authorize(ctx, core.RelCanViewLogs); err != nil {
+		return ctx, err
+	}
+	if fresh {
+		if err := s.AuthorizeFresh(ctx, core.RelCanView); err != nil {
+			return ctx, err
+		}
+		if err := s.AuthorizeFresh(ctx, core.RelCanViewLogs); err != nil {
+			return ctx, err
+		}
+	}
+	if _, err := s.storedGroup(ctx, groupID); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
+// LogGroupWorkspace authorizes a read of groupID's logs and resolves its
+// workspace and sandbox namespace without listing group members. Callers that
+// only need the workspace plan (logRetention) or need the retention floor
+// before selecting members use this instead of LogScope.
+func (s *Service) LogGroupWorkspace(ctx context.Context, groupID string) (LogScope, error) {
+	ctx, err := s.authorizeLogGroup(ctx, groupID, false)
+	if err != nil {
+		return LogScope{}, err
+	}
+	ws := s.WorkspaceOrDefault(ctx)
+	return LogScope{Workspace: ws, Namespace: store.SandboxNamespace(ws)}, nil
+}
+
 // LogScope authorizes a read of a group's sandbox output as a read of their
 // execution history (executionsTarget) that also needs can_view_logs: the
 // group in a workspace the caller belongs to (an explicit ownerId binds it),
@@ -65,26 +109,19 @@ type LogScope struct {
 // cannot reach is the same SANDBOX_GROUP_NOT_FOUND. With none named it is
 // every such sandbox that existed during [Since, Until], newest first.
 func (s *Service) LogScope(ctx context.Context, q LogScopeQuery) (LogScope, error) {
-	ctx, boxes, err := s.groupSandboxes(ctx, q.GroupID)
+	ctx, err := s.authorizeLogGroup(ctx, q.GroupID, q.Fresh)
 	if err != nil {
 		return LogScope{}, err
 	}
-	// A sandbox's output is logs: the role's View service logs, which Render
-	// gives Admin, Developer and Contributor and denies Viewer and Billing,
-	// on top of the history read (a Viewer sees the events, not the output).
-	if err := s.Authorize(ctx, core.RelCanViewLogs); err != nil {
-		return LogScope{}, err
-	}
-	if q.Fresh {
-		if err := s.AuthorizeFresh(ctx, core.RelCanView); err != nil {
-			return LogScope{}, err
-		}
-		if err := s.AuthorizeFresh(ctx, core.RelCanViewLogs); err != nil {
-			return LogScope{}, err
-		}
-	}
 	ws := s.WorkspaceOrDefault(ctx)
 	scope := LogScope{Workspace: ws, Namespace: store.SandboxNamespace(ws), Sandboxes: []string{}}
+	if len(q.Sandboxes) == 0 && !q.Since.IsZero() && !q.Until.IsZero() && q.Until.Before(q.Since) {
+		return scope, nil
+	}
+	_, boxes, err := s.groupSandboxes(ctx, q.GroupID)
+	if err != nil {
+		return LogScope{}, err
+	}
 	if len(q.Sandboxes) == 0 {
 		for _, box := range boxes {
 			if existedDuring(box, q.Since, q.Until) {
@@ -109,6 +146,9 @@ func (s *Service) LogScope(ctx context.Context, q LogScopeQuery) (LogScope, erro
 // until]: created by its end and not ended before its start. A zero bound is
 // open, and a sandbox with no creation or end time is kept.
 func existedDuring(box Sandbox, since, until time.Time) bool {
+	if !since.IsZero() && !until.IsZero() && until.Before(since) {
+		return false
+	}
 	if box.CreatedAt != nil && !until.IsZero() && box.CreatedAt.After(until) {
 		return false
 	}

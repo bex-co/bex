@@ -203,7 +203,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
 		q = jq
-		if err := checkSandboxResources(resolved.IDs, q); err != nil {
+		if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 			return nil, renderLogList{}, err
 		}
 		if len(resolved.IDs) == 0 {
@@ -257,7 +257,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
 		q = jq
-		if err := checkSandboxResources(resolved.IDs, q); err != nil {
+		if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
 			return nil, nil, err
 		}
 		if resolved.Scoped {

@@ -833,9 +833,9 @@ type RetentionWindow struct {
 }
 
 // LogRetention is resource's log window — the floor every read of it applies
-// — for an App, managed Postgres or Key Value the caller may read the logs
-// of. nil, with no error, where no plan applies: logs then reach as far back
-// as the log store keeps them.
+// — for an App, managed Postgres, Key Value, or sandbox group the caller may
+// read the logs of. nil, with no error, where no plan applies: logs then reach
+// as far back as the log store keeps them.
 func (s *Service) LogRetention(ctx context.Context, resource string) (*RetentionWindow, error) {
 	workspace, err := s.logWorkspace(ctx, resource)
 	if err != nil {

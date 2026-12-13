@@ -28,6 +28,11 @@ import (
 // the other.
 type sandboxLogSource struct{ sandboxes *sandbox.Service }
 
+func (s sandboxLogSource) SandboxLogWorkspace(ctx context.Context, group string) (logs.SandboxLogScope, error) {
+	scope, err := s.sandboxes.LogGroupWorkspace(ctx, group)
+	return logs.SandboxLogScope{Workspace: scope.Workspace, Namespace: scope.Namespace}, err
+}
+
 func (s sandboxLogSource) SandboxLogScope(ctx context.Context, q logs.SandboxLogQuery) (logs.SandboxLogScope, error) {
 	scope, err := s.sandboxes.LogScope(ctx, sandbox.LogScopeQuery{
 		GroupID: q.Group, Sandboxes: q.Sandboxes, Since: q.Since, Until: q.Until, Fresh: q.Fresh,
