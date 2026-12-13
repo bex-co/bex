@@ -1985,6 +1985,13 @@ func (s *Service) Delete(ctx context.Context, id, confirmName string) error {
 	if s.Store == nil {
 		return core.ErrWorkspacesUnavailable
 	}
+	return s.deleteConfirmed(ctx, id, confirmName)
+}
+
+// deleteConfirmed is Delete once its caller is admitted: the confirmation, the
+// organization guard, the teardown, and the organization's record of it. The
+// operators' verb (OperatorDeleteHandler) shares it, so the two cannot drift.
+func (s *Service) deleteConfirmed(ctx context.Context, id, confirmName string) error {
 	t, err := s.Store.GetTenant(ctx, id)
 	if err != nil {
 		return mapStoreErr(err)

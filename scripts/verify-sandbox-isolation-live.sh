@@ -41,6 +41,12 @@ set -euo pipefail
 # m35-* Hydra clients and m35-a-/m35-b- workspaces older than
 #   BEX_VERIFY_STALE_FIXTURE_SECONDS=21600
 # (six hours, longer than any GitHub-hosted job can run), w9/119.
+#
+# Workspaces are created and deleted through bex-api's control-plane listener
+# (:8091, behind the bex-control-plane bearer): POST /v1/tenants and the
+# operators' POST /internal/workspace-delete, which runs deleteWorkspace's
+# teardown. The public deleteWorkspace refuses this wrapper's client_credentials
+# bootstrap since w33/m975 (w22/089).
 
 cd "$(dirname "$0")/.."
 
@@ -77,6 +83,7 @@ fixture_dir="$(mktemp -d)"
 umask 077
 
 forward_pids=()
+cp_port=""
 bootstrap_created=false
 workspace_a=""
 workspace_b=""
@@ -115,18 +122,6 @@ api_call() {
   curl --config "$auth_file" --silent --show-error \
     --request "$method" --output "$output" --write-out '%{http_code}' \
     "$api_url$path" "$@"
-}
-
-graphql_call() {
-  local auth_file="$1" query="$2" variables="$3" output="$4"
-  local payload code
-  payload="$(jq -nc --arg query "$query" --argjson variables "$variables" \
-    '{query:$query,variables:$variables}')"
-  code="$(api_call "$auth_file" POST /graphql "$output" \
-    --header 'Content-Type: application/json' --data-binary "$payload")"
-  [ "$code" = 200 ] || fail "GraphQL returned HTTP $code"
-  jq -e '((.errors // []) | length) == 0' "$output" >/dev/null \
-    || fail "GraphQL returned an application error"
 }
 
 fga_call() {
@@ -210,22 +205,21 @@ SQL
   [ "$code" = 200 ] || fail "granting $relation on $workspace for $name returned HTTP $code"
 }
 
-# delete_workspace tears one fixture workspace down through deleteWorkspace,
-# the product path: it revokes the people's tuples, runs the sandbox, billing and
-# secret purgers, and cascades the rows. It runs from the cleanup trap and the
-# stale sweep, so it reports a failure and returns: graphql_call's fail, run
-# here directly, would exit the whole trap (w9/119).
+# delete_workspace tears one fixture workspace down through the operators'
+# workspace delete, deleteWorkspace's own teardown: it revokes the people's
+# tuples, runs the sandbox, billing and secret purgers, and cascades the rows.
+# A 404 is a workspace already gone. It runs from the cleanup trap and the stale
+# sweep, so it reports a failure and returns (w9/119).
 delete_workspace() {
-  local id="$1" name="$2"
+  local id="$1" name="$2" code
   [ -n "$id" ] || return 0
-  if (graphql_call "$fixture_dir/bootstrap.curl" \
-    'mutation($id:String!,$confirmation:String!){deleteWorkspace(id:$id,confirmation:$confirmation)}' \
-    "$(jq -nc --arg id "$id" --arg confirmation "sudo delete workspace $name" \
-      '{id:$id,confirmation:$confirmation}')" \
-    "$fixture_dir/delete-workspace-$id.json") >/dev/null 2>&1; then
-    return 0
-  fi
-  echo "WARNING: deleting fixture workspace $id ($name) failed; the next run's stale sweep retries it" >&2
+  code="$(jq -nc --arg id "$id" --arg confirmation "sudo delete workspace $name" \
+    '{workspace:$id,confirmation:$confirmation}' \
+    | curl --silent --config "$fixture_dir/cp.curl" --output "$fixture_dir/delete-workspace-$id.json" \
+      --write-out '%{http_code}' --request POST --header 'Content-Type: application/json' \
+      --data-binary @- "http://127.0.0.1:${cp_port:-0}/internal/workspace-delete" 2>/dev/null)"
+  case "$code" in 204 | 404) return 0 ;; esac
+  echo "WARNING: deleting fixture workspace $id ($name) returned HTTP ${code:-none}; the next run's stale sweep retries it" >&2
   return 1
 }
 
@@ -277,8 +271,8 @@ remove_subjects() {
 # ever deletes. Only what this script mints qualifies: Hydra clients m35-* named m35*, and workspaces
 # m35-a-/m35-b-<10 digits>-<n> with a tea- id and no member but m35-* principals.
 # Each must be older than stale_after, longer than any run lives, so a
-# concurrent run's fixtures are never touched. This run's bootstrap seats itself
-# as admin of each stale workspace and deletes it through the product path.
+# concurrent run's fixtures are never touched. Each stale workspace goes through
+# delete_workspace, like this run's own.
 # The body is a subshell with errexit off: a failure warns and the sweep goes
 # on, because a leftover is a hygiene problem, not an isolation failure, and the
 # next run retries it.
@@ -340,8 +334,6 @@ SQL
     name="${workspace#* }"
     workspace="${workspace%% *}"
     echo "    workspace $workspace ($name)"
-    (bind_subject "$workspace" "$bootstrap_client" admin "the sweep on $name") >/dev/null 2>&1 \
-      || echo "WARNING: seating the bootstrap as admin of $workspace failed" >&2
     delete_workspace "$workspace" "$name"
   done
   for name in "${clients[@]}"; do
@@ -381,9 +373,10 @@ cleanup() {
           "$fixture_dir/delete-$key_id.json" >/dev/null 2>&1 || true
       fi
     done
-    delete_workspace "$workspace_a" "$workspace_name_a"
-    delete_workspace "$workspace_b" "$workspace_name_b"
   fi
+  # The workspaces go through the control-plane bearer, which no leg outlives.
+  delete_workspace "$workspace_a" "$workspace_name_a"
+  delete_workspace "$workspace_b" "$workspace_name_b"
 
   remove_subjects "$key_owner_a" "$key_owner_a2" "$shared_user" "$key_member_b" "$key_admin_a" "$key_owner_b"
   if [ "$bootstrap_created" = true ]; then
@@ -460,20 +453,7 @@ code="$(fga_call POST "/stores/$store_id/write" "$fixture_dir/fga-grant.json" \
 bootstrap_token="$(token_for "$bootstrap_client" "$bootstrap_secret" bootstrap)"
 write_auth_config "$bootstrap_token" "$fixture_dir/bootstrap.curl"
 
-echo "==> remove fixtures an earlier run left behind"
-sweep_stale_fixtures
-
-# Workspaces must exist before sandbox create is payment-gated (ADR046 +
-# BEX_REQUIRE_PAYMENT_METHOD=all). createWorkspace on the public GraphQL surface
-# refuses a Hydra bootstrap principal with no Stripe customer; the control-plane
-# POST /v1/tenants path is the operator exemption for disposable fixtures and
-# grants the bootstrap client admin so key mint + deleteWorkspace still work.
-# Workspace A stays on the paid "pro" tier: the matrix holds three concurrent
-# sandboxes there when the agent-driver leg runs, and the hobby sandbox-namespace
-# ResourceQuota (limits 4 CPU / 8 Gi = two sandboxes) cannot admit a third.
-# Workspace B stays hobby (one sandbox). Billing-exclude both immediately so
-# sandbox create itself is not payment-gated either.
-echo "==> create two disposable workspaces through the control-plane tenant API"
+echo "==> open the control-plane forward (tenant create and the operators' workspace delete)"
 # Match verify-tenant-isolation.sh: let the kernel pick the local port and
 # parse it out of the forward's own log. free_port()+bind races with other
 # forwards on the shared runner and was what left this step red after the
@@ -481,7 +461,6 @@ echo "==> create two disposable workspaces through the control-plane tenant API"
 kubectl -n "$api_namespace" port-forward deploy/bex-api ":8091" \
   >"$fixture_dir/cp-forward.log" 2>&1 &
 forward_pids+=("$!")
-cp_port=""
 for _ in $(seq 1 30); do
   cp_port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\).*/\1/p' \
     "$fixture_dir/cp-forward.log" | head -1)"
@@ -512,6 +491,21 @@ done
   fail "control-plane internal API forward did not become ready"
 }
 
+echo "==> remove fixtures an earlier run left behind"
+sweep_stale_fixtures
+
+# Workspaces must exist before sandbox create is payment-gated (ADR046 +
+# BEX_REQUIRE_PAYMENT_METHOD=all). createWorkspace on the public GraphQL surface
+# refuses a Hydra bootstrap principal with no Stripe customer; the control-plane
+# POST /v1/tenants path is the operator exemption for disposable fixtures and
+# grants the bootstrap client admin, so the elevated key that names it as its
+# creator acts as an admin (w9/m481).
+# Workspace A stays on the paid "pro" tier: the matrix holds three concurrent
+# sandboxes there when the agent-driver leg runs, and the hobby sandbox-namespace
+# ResourceQuota (limits 4 CPU / 8 Gi = two sandboxes) cannot admit a third.
+# Workspace B stays hobby (one sandbox). Billing-exclude both immediately so
+# sandbox create itself is not payment-gated either.
+echo "==> create two disposable workspaces through the control-plane tenant API"
 create_cp_tenant() {
   local name="$1" plan="$2" output="$3" code
   code="$(jq -nc --arg name "$name" --arg plan "$plan" --arg admin "$bootstrap_client" \

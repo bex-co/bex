@@ -3,7 +3,11 @@
 # fixture sweep (w9/119). Four production runs on 2026-11-15 leaked 16 API keys,
 # 4 bootstrap clients and 8 workspaces: their legs failed after the bootstrap's
 # 15-minute access token expired, the trap's first refused GraphQL call ran
-# fail, and its exit ended the trap before the Hydra and OpenFGA deletes. Stub
+# fail, and its exit ended the trap before the Hydra and OpenFGA deletes. Since
+# w33/m975 the public deleteWorkspace refuses the bootstrap's machine token, so
+# every run from 2026-12-11 left its workspaces behind (w22/089): the stub
+# bex-api refuses it the same way, and the workspaces must go through the
+# operators' delete on the control-plane listener. Stub
 # kubectl and curl stand in for the cluster, Hydra, OpenFGA and bex-api, and
 # keep the Hydra clients and tuples as files, so each case asserts the end
 # state: what this run created is gone, what an earlier run left is swept, and
@@ -146,13 +150,18 @@ case "$method $path" in
   "PATCH /v1/tenants/"*) ;;
   "DELETE /v1/api-keys/"*) if expired; then code=401; else code=204; fi ;;
   "POST /graphql")
+    # deleteWorkspace takes the mint class (w33/m975): a client_credentials
+    # token is refused whatever it asks.
+    code=200 body='{"data":null,"errors":[{"message":"forbidden","extensions":{"code":"FORBIDDEN"}}]}'
+    ;;
+  "POST /internal/workspace-delete")
     if [ -e "$STATE/api-down" ]; then
-      code=503 body='upstream unavailable'
-    elif expired; then
-      code=401 body='{"errors":[{"message":"unauthorized"}]}'
+      code=503 body='{"error":"upstream unavailable"}'
+    elif [ "$token" != cp-token ]; then
+      code=401 body='{"error":"unauthorized"}'
     else
-      echo "$data" | jq -c '.variables' >>"$STATE/deleted-workspaces"
-      body="$(echo "$data" | jq -c '{data:{deleteWorkspace:.variables.id}}')"
+      code=204 body=''
+      echo "$data" >>"$STATE/deleted-workspaces"
     fi
     ;;
 esac
@@ -228,8 +237,12 @@ rc="$(run_wrapper "$s" PROBE_MODE=expire)"
 check "expired token: the leg's failure is the exit code (1)" [ "$rc" = 1 ]
 check "expired token: cleanup mints a fresh bootstrap token" \
   [ "$(grep -c ' m35-bootstrap-' "$s/tokens")" = 2 ]
-check "expired token: both workspaces are deleted through deleteWorkspace" \
-  [ "$(jq -s 'map(.id) | sort == ["tea-00000000000000000001","tea-00000000000000000002"]' "$s/deleted-workspaces" 2>/dev/null)" = true ]
+check "expired token: both workspaces are deleted through the operators' delete" \
+  [ "$(jq -s 'map(.workspace) | sort == ["tea-00000000000000000001","tea-00000000000000000002"]' "$s/deleted-workspaces" 2>/dev/null)" = true ]
+check "expired token: no workspace delete goes to the public deleteWorkspace" \
+  bash -c '! grep -q "^POST /graphql" "$1/calls.log"' _ "$s"
+check "expired token: each delete carries the control-plane bearer" \
+  [ "$(grep -c '^POST /internal/workspace-delete cp-token$' "$s/calls.log")" = 2 ]
 check "expired token: every Hydra client the run minted is deleted" \
   [ "$(jq -s length "$s/clients.jsonl")" = 0 ]
 check "expired token: no tuple is left naming an m35 principal" \
@@ -260,10 +273,9 @@ echo "tea-dbsm1uuoou4c73fdrj6g m35-a-1115073618-2374" >"$s/stale-workspaces.txt"
 rc="$(run_wrapper "$s" PROBE_MODE=pass)"
 check "sweep: the run passes (0)" [ "$rc" = 0 ]
 check "sweep: the stale workspace is deleted with its confirmation phrase" \
-  grep -qx '{"id":"tea-dbsm1uuoou4c73fdrj6g","confirmation":"sudo delete workspace m35-a-1115073618-2374"}' "$s/deleted-workspaces"
-bootstrap="$(sed -n 's/^tok-1 //p' "$s/tokens")"
-check "sweep: this run's bootstrap is seated as admin of the stale workspace first" \
-  grep -q "client=$bootstrap .*tenant=tea-dbsm1uuoou4c73fdrj6g .*role=admin" "$s/sql.log"
+  grep -qx '{"workspace":"tea-dbsm1uuoou4c73fdrj6g","confirmation":"sudo delete workspace m35-a-1115073618-2374"}' "$s/deleted-workspaces"
+check "sweep: nobody is seated in the stale workspace to delete it" \
+  bash -c '! grep -q "tenant=tea-dbsm1uuoou4c73fdrj6g" "$1/sql.log"' _ "$s"
 check "sweep: the stale workspace query is bounded by the default age (21600 s)" \
   grep -q -- "-v stale=21600" "$s/sql.log"
 check "sweep: the stale key and bootstrap are deleted from Hydra" \
@@ -295,8 +307,8 @@ check "sweep down: the run's own fixtures are still removed" [ "$(jq -s length "
 s="$(new_state api-down)"
 rc="$(run_wrapper "$s" PROBE_MODE=api-down)"
 check "api down: the leg's failure is the exit code (1)" [ "$rc" = 1 ]
-check "api down: each workspace left behind is reported" \
-  [ "$(grep -c 'WARNING: deleting fixture workspace tea-' "$s/out.txt")" = 2 ]
+check "api down: each workspace left behind is reported with its status" \
+  [ "$(grep -c 'WARNING: deleting fixture workspace tea-.* returned HTTP 503' "$s/out.txt")" = 2 ]
 check "api down: every Hydra client the run minted is still deleted" \
   [ "$(jq -s length "$s/clients.jsonl")" = 0 ]
 check "api down: no tuple is left naming an m35 principal" \

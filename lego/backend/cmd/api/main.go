@@ -413,6 +413,7 @@ func main() {
 	platformRebuild := &lateHandler{}
 	logicalReplication := &lateHandler{}
 	sandboxPortHolds := &lateHandler{}
+	workspaceDeletes := &lateHandler{}
 	shareFiles := &lateHandler{}
 	agentResults := &lateHandler{}
 	agentSpawns := &lateHandler{}
@@ -534,7 +535,7 @@ func main() {
 		// ADR112 D4: the public bucket gateway's two verbs, mounted on :8091 when
 		// BEX_OBJECT_STORAGE_GATEWAY_TOKEN is set.
 		objectGateway := (&objectgw.Verbs{Token: cfg.ObjectGatewayToken, Service: deps.ObjectStorage, BaseDomain: cfg.BaseDomain}).Handler()
-		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), platformRebuild, logicalReplication, sandboxPortHolds, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway, ready)
+		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway, ready)
 	} else if opsRole != nil && !cfg.MCPStdio {
 		// ADR088 §4: without the control plane there is no :8091 mux to share,
 		// so a configured ops-role verb gets its own minimal cluster-internal
@@ -595,6 +596,7 @@ func main() {
 	if srv.Sandbox != nil && st != nil {
 		sandboxPortHolds.set(srv.Sandbox.PortHoldHandler(st, cfg.CPToken))
 	}
+	workspaceDeletes.set(workspaces.OperatorDeleteHandler(srv.Workspaces, cfg.CPToken))
 	if srv.AgentSessions != nil && st != nil && cfg.SandboxExecSecret != "" {
 		shareFiles.set(&agentsession.ShareFileHandler{Secret: []byte(cfg.SandboxExecSecret), Files: srv.AgentSessions, Nonce: st})
 		agentResults.set(&agentsession.ResultHandler{Secret: []byte(cfg.SandboxExecSecret), Results: srv.AgentSessions, Nonce: st})
@@ -1524,7 +1526,7 @@ func (t thresholdCharger) ChargeThreshold(ctx context.Context, charge agentsessi
 // unauthenticated. Fail closed at startup when BEX_CP_TOKEN is empty (w1/m53:
 // the token was set nowhere in prod, so the API had been serving open behind
 // the NetworkPolicy alone). BEX_CP_INSECURE=1 is a loud local-dev override.
-func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, platformRebuild, logicalReplication, sandboxPortHolds, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway http.Handler, ready *serve.Readiness) {
+func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway http.Handler, ready *serve.Readiness) {
 	// requireCPAuth ran in loadConfig — before migrations — so an empty
 	// BEX_CP_TOKEN (without the loud BEX_CP_INSECURE=1 local-dev override)
 	// never reaches this point.
@@ -1714,6 +1716,10 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 	// The operators' hold on public sandbox URLs (w22/m938): a kill switch for
 	// abuse, so no tenant surface. Same listener and bearer.
 	internalRoot.Handle("POST "+sandbox.PortHoldPath, sandboxPortHolds)
+	// The operators' workspace delete (w22/089): the teardown deleteWorkspace
+	// runs, for the disposable workspaces POST /v1/tenants creates. Same
+	// listener and bearer.
+	internalRoot.Handle("POST "+workspaces.OperatorDeletePath, workspaceDeletes)
 	internalRoot.Handle("/", internal.Handler())
 	cpAddr := cfg.CPAddr
 	// Metered as surface="internal": the projection/mint/ops-role verbs are not

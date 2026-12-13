@@ -170,7 +170,7 @@ The dashboard itself never uses OAuth — it authenticates with its Kratos sessi
 
   | Verb (operations) | Gate | Why |
   | --- | --- | --- |
-  | Delete a workspace (`deleteWorkspace`) | mint | irreversible; Render's API has no workspace delete. An All-permissions key is refused too, before the confirmation is read |
+  | Delete a workspace (`deleteWorkspace`) | mint | irreversible; Render's API has no workspace delete. An All-permissions key is refused too, before the confirmation is read. The isolation matrix's machine bootstrap is refused as well, so its disposable workspaces go through the operators' `POST /internal/workspace-delete` on the control-plane listener, the same teardown behind the control-plane bearer (w22/089) |
   | An org's name, two-factor rule and allowed login methods (`renameOrganization`, `setOrganizationRequireTwoFactor`, `updateIs2FARequiredForOrg`, `setOrganizationRequireGoogleLogin`, `updateOrgAllowedLoginMethods`) | mint | a weakened sign-in rule outlives consent; no key reaches an org |
   | Revoke an org's audit-log key (`revokeOrganizationAPIToken`) | mint | blinds whatever reads the org's audit log, as provisioning one is mint |
   | Delete an SSH key (`deleteSSHKey`, MCP `delete_ssh_key`, REST `DELETE /v1/ssh-keys/{id}`, `w34-routine/046`) | mint | removes an account-global login credential; keeps the same direct-human boundary as `createSSHKey` so a workspace-bound API key never hits a client-UUID 404 and a third-party agent cannot revoke a person's SSH keys across workspaces |
