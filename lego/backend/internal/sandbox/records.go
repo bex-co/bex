@@ -163,7 +163,7 @@ func (s *Service) writeRecord(ctx context.Context, ws string, box Sandbox, ended
 // owner-or-admin boundary as a live one), or an agent session's that the
 // caller's key may not see (agentSessionGate, as a live one), is not found.
 func (s *Service) endedSandbox(ctx context.Context, ws, id string) (Sandbox, error) {
-	if s.Records == nil {
+	if !validOpenSandboxID(id) || s.Records == nil {
 		return Sandbox{}, sandboxNotFound(id)
 	}
 	r, err := s.Records.EndedSandbox(ctx, ws, id, s.Now())

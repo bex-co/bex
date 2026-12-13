@@ -67,7 +67,7 @@ Render's order on every page: loading → its skeleton; data → the page; then 
 | Project (`/project/:id`) | `routes/project.$projectId.tsx` | Access denied + join hint | Page not found | Page not found | Page not found |
 | Sandbox group (`/sandbox-group/:id`) | `routes/sandbox-groups_.$sandboxGroupId.tsx` | Access denied + join hint | An error occurred | An error occurred | "Sandbox group not found" / "Sandbox group deleted" |
 | Workspace (`/w/:id/…`) | `routes/w.$.tsx` | not read from the bundle: `WorkspaceSettings` waits on the workspace's read and switches to its owner | — | — | — |
-| `/resource/<id>` (`ResourceRedirector-DwoXTM_f.js`) | `routes/resource.$.tsx` (w3-routine/m705, w3-routine/159) | Access denied + join hint | "`<Label>` not found" by the id's prefix (Service, Cron job, Database, Key Value instance, Environment group, Sandbox group, Sandbox, Sandbox snapshot, Blueprint, Webhook, …; "Resource" otherwise), Return home only | redirect home | the same not found |
+| `/resource/<id>` (`ResourceRedirector-DwoXTM_f.js`) | `routes/resource.$.tsx` (w3-routine/m705, w3-routine/159) | Access denied + join hint | "`<Label>` not found" by the id's prefix (Service, Cron job, Database, Key Value instance, Environment group, Sandbox group, Sandbox, Sandbox snapshot, Build source, Blueprint, Webhook, …; "Resource" otherwise), Return home only | redirect home | the same not found |
 
 Pages outside bex's call sites draw the same components: Dedicated IPs ("Go to Dedicated IPs") and Private Links ("Go to Private Links") use Page not found, and the workflow pages use all four. Workflows and preview environments are non-goals here.
 

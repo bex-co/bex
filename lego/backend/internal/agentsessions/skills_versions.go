@@ -159,6 +159,9 @@ func (s *Service) AgentSkillVersion(ctx context.Context, ownerID, ref string, ve
 	if err != nil {
 		return AgentSkillVersion{}, err
 	}
+	if version < 1 {
+		return AgentSkillVersion{}, skillInvalid("version", "version is a positive whole number")
+	}
 	stored, err := s.Skills.GetAgentSkillVersion(ctx, row.ID, version)
 	if errors.Is(err, store.ErrNotFound) {
 		return AgentSkillVersion{}, errSkillVersionNotFound(ref, version)

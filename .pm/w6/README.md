@@ -644,7 +644,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [x] **279** — [render-dashboard-ops reports six rows missing and five gone](done/279.md) (~1h) — done 2026-12-12 ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [ ] **280** — [The Observability Overrides list adds an "Add override" button and a Hobby line Render's page lacks](280.md) (~30m) ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [x] **281** — [A sandbox group's delete confirmation counts what goes with it, as Render's does](done/281.md) (~1h30m) — done 2026-12-12 ← found by [w6/279](done/279.md) 2026-12-12
-- [ ] **282** — [`/resource/bds-<id>` opens the Build Source, as Render's redirector does](282.md) (~1h) ← found by [w6/279](done/279.md) 2026-12-12
+- [x] **282** — [`/resource/bds-<id>` opens the Build Source, as Render's redirector does](done/282.md) (~1h) — done 2026-12-12 ← found by [w6/279](done/279.md) 2026-12-12
 - [ ] **283** — [`/sandbox-group/<id>/images` opens the Images page, as Render's does](283.md) (~45m) ← found by [w6/279](done/279.md) 2026-12-12
 - [ ] **284** — [The in-browser Shell measures characters with Unicode 11 widths, as Render's xterm does](284.md) (~1h) ← found by [w6/279](done/279.md) 2026-12-12
 - [x] **264** — [A canceled one-off job's events, and a project's log view of job lines, match Render's](done/264.md) (~1h) ← found by [w6/m998](done/m998/README.md) t007 2026-12-11: bex records `job_run_ended` only for a succeeded or failed job, and a project's log view reads no job lines; Render's docs settle neither

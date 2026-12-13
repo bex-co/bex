@@ -48,7 +48,7 @@ func (s *Service) scopeSandbox(ctx context.Context, ownerID, id string) (context
 // default-workspace path.
 func (s *Service) sandboxOwner(id string) core.ResourceOwner {
 	return func(ctx context.Context) ([]string, error) {
-		if id == "" || !s.enabled() || s.MemberWorkspaceIDs == nil {
+		if !validOpenSandboxID(id) || !s.enabled() || s.MemberWorkspaceIDs == nil {
 			return nil, nil
 		}
 		caller, ok := core.IdentityFrom(ctx)

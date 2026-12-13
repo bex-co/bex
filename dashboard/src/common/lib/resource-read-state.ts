@@ -17,6 +17,7 @@ export type MissingResourceKind =
   | "sandboxGroup"
   | "sandbox"
   | "sandboxSnapshot"
+  | "buildSource"
   | "blueprint"
   | "webhook"
   | "deploy"
@@ -40,6 +41,10 @@ export const MISSING_TITLE_KEYS = {
   sandboxSnapshot: [
     "common.sandboxSnapshotNotFoundTitle",
     "common.sandboxSnapshotNotFoundTitle",
+  ],
+  buildSource: [
+    "common.buildSourceNotFoundTitle",
+    "common.buildSourceNotFoundTitle",
   ],
   blueprint: [
     "common.blueprintNotFoundTitle",

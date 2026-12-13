@@ -431,9 +431,20 @@ func (c *Client) Create(ctx context.Context, tenantKey, image string, entrypoint
 	return s, nil
 }
 
+// validOpenSandboxID rejects empty and dot path segments ("", ".", "..") that
+// url.PathEscape leaves unescaped and would otherwise address OpenSandbox's
+// collection (/sandboxes/, /snapshots/) or parent endpoints instead of a single
+// resource.
+func validOpenSandboxID(id string) bool {
+	return id != "" && id != "." && id != ".."
+}
+
 // Get returns a sandbox's durable OpenSandbox representation. A missing object
 // remains distinguishable so the service can map it to one non-enumerating 404.
 func (c *Client) Get(ctx context.Context, tenantKey, id string) (osSandbox, error) {
+	if !validOpenSandboxID(id) {
+		return osSandbox{}, errOpenSandboxNotFound
+	}
 	data, code, err := c.do(ctx, http.MethodGet, "/sandboxes/"+url.PathEscape(id), tenantKey, nil)
 	if err != nil {
 		return osSandbox{}, err
@@ -571,11 +582,17 @@ func decodeSandboxList(data []byte) ([]osSandbox, *listPagination, error) {
 // Suspend pauses a sandbox (OpenSandbox rootfs snapshot, ADR042 D5). The
 // server answers 202 and moves the sandbox through Pausing to Paused.
 func (c *Client) Suspend(ctx context.Context, tenantKey, id string) error {
+	if !validOpenSandboxID(id) {
+		return errOpenSandboxNotFound
+	}
 	return c.expectOK(c.do(ctx, http.MethodPost, "/sandboxes/"+url.PathEscape(id)+"/pause", tenantKey, nil))
 }
 
 // Resume wakes a suspended sandbox: 202, then Resuming until Running.
 func (c *Client) Resume(ctx context.Context, tenantKey, id string) error {
+	if !validOpenSandboxID(id) {
+		return errOpenSandboxNotFound
+	}
 	return c.expectOK(c.do(ctx, http.MethodPost, "/sandboxes/"+url.PathEscape(id)+"/resume", tenantKey, nil))
 }
 
@@ -583,6 +600,9 @@ func (c *Client) Resume(ctx context.Context, tenantKey, id string) error {
 // RFC 7396 merge patch; absent keys are kept). It does not restart the
 // sandbox.
 func (c *Client) PatchMetadata(ctx context.Context, tenantKey, id string, values map[string]string) error {
+	if !validOpenSandboxID(id) {
+		return errOpenSandboxNotFound
+	}
 	return c.expectOK(c.do(ctx, http.MethodPatch, "/sandboxes/"+url.PathEscape(id)+"/metadata", tenantKey, values))
 }
 
@@ -591,12 +611,18 @@ func (c *Client) PatchMetadata(ctx context.Context, tenantKey, id string, values
 // than the current expiry. A sandbox created without a timeout has no expiry
 // to move: the server answers 409 (errOpenSandboxConflict).
 func (c *Client) RenewExpiration(ctx context.Context, tenantKey, id string, at time.Time) error {
+	if !validOpenSandboxID(id) {
+		return errOpenSandboxNotFound
+	}
 	return c.expectOK(c.do(ctx, http.MethodPost, "/sandboxes/"+url.PathEscape(id)+"/renew-expiration", tenantKey,
 		map[string]string{"expiresAt": at.UTC().Format(time.RFC3339)}))
 }
 
 // Terminate deletes a sandbox.
 func (c *Client) Terminate(ctx context.Context, tenantKey, id string) error {
+	if !validOpenSandboxID(id) {
+		return errOpenSandboxNotFound
+	}
 	_, code, err := c.do(ctx, http.MethodDelete, "/sandboxes/"+url.PathEscape(id), tenantKey, nil)
 	if err != nil {
 		return err
@@ -639,6 +665,9 @@ type osSnapshot struct {
 // not Running is a 409 (errOpenSandboxConflict). name only labels the
 // server's own record.
 func (c *Client) CreateSnapshot(ctx context.Context, tenantKey, sandboxID, name string) (osSnapshot, error) {
+	if !validOpenSandboxID(sandboxID) {
+		return osSnapshot{}, errOpenSandboxNotFound
+	}
 	data, code, err := c.do(ctx, http.MethodPost, "/sandboxes/"+url.PathEscape(sandboxID)+"/snapshots", tenantKey,
 		map[string]string{"name": name})
 	if err != nil {
@@ -659,6 +688,9 @@ func (c *Client) CreateSnapshot(ctx context.Context, tenantKey, sandboxID, name 
 // Snapshot reads one snapshot's state; a snapshot the server no longer has is
 // errOpenSandboxNotFound.
 func (c *Client) Snapshot(ctx context.Context, tenantKey, id string) (osSnapshot, error) {
+	if !validOpenSandboxID(id) {
+		return osSnapshot{}, errOpenSandboxNotFound
+	}
 	data, code, err := c.do(ctx, http.MethodGet, "/snapshots/"+url.PathEscape(id), tenantKey, nil)
 	if err != nil {
 		return osSnapshot{}, err
@@ -685,6 +717,9 @@ func decodeSnapshot(data []byte, op string) (osSnapshot, error) {
 // image stays in the registry. A snapshot already gone is deleted; one still
 // Creating is refused with a 409 (errOpenSandboxConflict).
 func (c *Client) DeleteSnapshot(ctx context.Context, tenantKey, id string) error {
+	if !validOpenSandboxID(id) {
+		return errOpenSandboxNotFound
+	}
 	_, code, err := c.do(ctx, http.MethodDelete, "/snapshots/"+url.PathEscape(id), tenantKey, nil)
 	if err != nil {
 		return err

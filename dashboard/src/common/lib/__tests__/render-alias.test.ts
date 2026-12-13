@@ -448,6 +448,21 @@ describe("resourceRedirectTarget", () => {
     });
   });
 
+  it("classifies a build source, keeping the sub-path", () => {
+    const bds = idOf("bds");
+    expect(resourceRedirectTarget([bds, "builds", "bld-1"])).toEqual({
+      outcome: "lookup",
+      prefix: "bds",
+      id: bds,
+      rest: ["builds", "bld-1"],
+      path: `/build-sources/${bds}/builds/bld-1`,
+    });
+    expect(resourceRedirectTarget([bds])).toMatchObject({
+      path: `/build-sources/${bds}`,
+    });
+    expect(resourceRedirectTarget(["bds-short"])).toEqual({ outcome: "home" });
+  });
+
   it("sends a project's id home, as Render's redirector does", () => {
     expect(resourceRedirectTarget([idOf("prj")])).toEqual({ outcome: "home" });
   });

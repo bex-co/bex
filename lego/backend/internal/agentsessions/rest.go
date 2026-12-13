@@ -341,7 +341,7 @@ func (s *Service) registerSkillREST(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /v1/agent-skills/{ref}/versions/{version}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		version, err := strconv.Atoi(r.PathValue("version"))
-		if err != nil || version < 1 {
+		if err != nil {
 			return nil, skillInvalid("version", "version is a positive whole number")
 		}
 		return s.AgentSkillVersion(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("ref"), version)

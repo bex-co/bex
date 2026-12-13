@@ -27,6 +27,7 @@ import { canonicalBlueprintLinkId } from "@/features/blueprints/lib/link-id";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import {
   BlueprintDocument,
+  BuildSourceDocument,
   DatabaseDocument,
   EnvGroupDocument,
   KeyValueDocument,
@@ -50,6 +51,7 @@ const RESOURCE_PREFIX_KIND: Record<
   sbg: "sandboxGroup",
   sbx: "sandbox",
   snp: "sandboxSnapshot",
+  bds: "buildSource",
   exs: "blueprint",
   blp: "blueprint",
   whk: "webhook",
@@ -182,6 +184,17 @@ async function resolveResourceDestination(
               ]) ?? path)
             : path;
         },
+      );
+    case "bds":
+      return loadRouteResource(
+        () =>
+          client.query({
+            query: BuildSourceDocument,
+            variables: { id },
+            fetchPolicy: "no-cache",
+            errorPolicy: "all",
+          }),
+        (data) => (data?.buildSource ? path : null),
       );
     case "exs":
     case "blp":

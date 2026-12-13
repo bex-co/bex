@@ -446,7 +446,8 @@ export type ResourceRedirectPrefix =
   | "evg"
   | "sbg"
   | "sbx"
-  | "snp";
+  | "snp"
+  | "bds";
 
 export type ResourceRedirectTarget =
   | {
@@ -522,6 +523,14 @@ export function resourceRedirectTarget([id = "", ...rest]: string[]):
           id,
           rest,
           path: `/sandboxes/${id}`,
+        };
+      case "bds":
+        return {
+          outcome: "lookup",
+          prefix,
+          id,
+          rest,
+          path: sub ? `/build-sources/${id}/${sub}` : `/build-sources/${id}`,
         };
       case "snp":
         return {
