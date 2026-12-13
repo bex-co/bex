@@ -5837,11 +5837,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "編集",
     description: "Button that unlocks the disk size field for editing.",
   },
-  "services.diskProvisionedLabel": {
-    message: "プロビジョニング済み {size} GB",
-    description:
-      "Provisioned disk size shown beside the usage chart heading; this is the size billing meters.",
-  },
   "services.diskDeleteCardTitle": {
     message: "ディスクを削除",
     description:
@@ -5851,17 +5846,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message:
       "ディスクはこのサービスから切り離され、ディスク上のすべてのデータが完全に削除されます。",
     description: "Subtitle of the delete-disk card, stating what is lost.",
-  },
-  "services.diskUsageTitle": {
-    message: "最近のメトリクス",
-    description:
-      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
-  },
-  "services.diskUsageDescription": {
-    message:
-      "マウントされたボリュームに書き込まれたバイト数を、プロビジョニング済みの容量と比較して表示します。課金対象は使用バイト数ではなく、プロビジョニングされたサイズです。",
-    description:
-      "Subtitle of the disk usage chart, stating that billing uses provisioned size.",
   },
   "services.diskRestoreStarted": {
     message: "ディスクを復元しています。完了するまでサービスは停止します。",

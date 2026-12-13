@@ -1,28 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import {
-  RouterProvider,
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
 import { Route as DatabaseMetricsRoute } from "../databases.$databaseId.metrics";
 import { Route as KeyValueMetricsRoute } from "../keyvalue.$keyValueId.metrics";
-import { Route as DiskRoute } from "../services.$serviceId.disk";
 import type { RangeSelection } from "@/features/metrics/lib/range";
 import {
   renderDatabasePages,
   renderKeyValuePages,
 } from "@/test/datastore-pages";
 
-// w4/703: the datastore Metrics range (then the Key Value tab, the Postgres
-// overview and the service Disk tab; a datastore's Metrics is its own page
-// since w3/m641 and w3/m649) lived in the panel's own state, so a reload or a
-// copied link dropped it while service Metrics and the datastore Logs tab kept
-// theirs in the URL (w6/065). Each production mount runs through its real route
+// w4/703: the datastore Metrics range (Postgres and Key Value; each is its own
+// page since w3/m641 and w3/m649; the service Disk tab keeps no range in its
+// URL since w37/018) lived in the panel's own state, so a reload or a copied
+// link dropped it while service Metrics and the datastore Logs tab kept theirs
+// in the URL (w6/065). Each production mount runs through its real route
 // component and validator; the panel is a stub that shows the range it was
 // handed and offers the picks, since its own suite covers the picker.
 
@@ -214,50 +206,6 @@ vi.mock("@/features/keyvalue/hooks/use-key-value-instance-types", () => ({
   }),
 }));
 
-vi.mock("@/features/services/hooks/use-server", () => ({
-  useServer: () => ({
-    service: { id: "srv-disk", type: "web_service", plan: "starter" },
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(),
-  }),
-}));
-vi.mock("@/features/services/hooks/use-disks", () => ({
-  useDisk: () => ({
-    disk: {
-      id: "dsk-1",
-      name: "data",
-      mountPath: "/var/data",
-      sizeGB: 10,
-      serviceId: "srv-disk",
-    },
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(),
-  }),
-  useDiskSnapshots: () => ({
-    snapshots: [],
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(),
-  }),
-  useDiskSnapshotWarning: () => null,
-  useDiskSnapshotHealth: () => ({
-    warning: null,
-    restore: null,
-    refetch: vi.fn(),
-  }),
-  useDiskMutations: () => ({
-    addDisk: vi.fn(),
-    growDisk: vi.fn(),
-    deleteDisk: vi.fn(),
-    restoreSnapshot: vi.fn(),
-    addError: null,
-    clearAddError: vi.fn(),
-    busy: false,
-  }),
-}));
-
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => ({ projects: [], loading: false, error: undefined }),
 }));
@@ -290,16 +238,6 @@ const MOUNTS = [
     defaultRange: "12h",
     keeps: {},
   },
-  {
-    // Render's Disk tab Recent Metrics card defaults to 48 hours (2d, w35/m827).
-    name: "service Disk tab",
-    route: DiskRoute,
-    path: "/services/$serviceId/disk",
-    base: "/services/srv-disk/disk?",
-    kind: "service",
-    defaultRange: "2d",
-    keeps: {},
-  },
 ] as const;
 
 type Mount = (typeof MOUNTS)[number];
@@ -308,24 +246,7 @@ async function renderAt(mount: Mount, href: string) {
   if (mount.kind === "database") {
     return renderDatabasePages({ "/metrics": DatabaseMetricsRoute }, href);
   }
-  if (mount.kind === "keyvalue") {
-    return renderKeyValuePages({ "/metrics": KeyValueMetricsRoute }, href);
-  }
-  const root = createRootRoute();
-  const page = createRoute({
-    getParentRoute: () => root,
-    path: mount.path,
-    validateSearch: mount.route.options.validateSearch,
-    component: mount.route.options.component,
-  });
-  const router = createRouter({
-    routeTree: root.addChildren([page]),
-    history: createMemoryHistory({ initialEntries: [href] }),
-    context: { client: {} as never, session: null },
-  });
-  await router.load();
-  render(<RouterProvider router={router} />);
-  return router;
+  return renderKeyValuePages({ "/metrics": KeyValueMetricsRoute }, href);
 }
 
 const shownRange = () => screen.findByTestId("metrics-range");

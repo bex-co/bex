@@ -5675,11 +5675,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "编辑",
     description: "Button that unlocks the disk size field for editing.",
   },
-  "services.diskProvisionedLabel": {
-    message: "已预配 {size} GB",
-    description:
-      "Provisioned disk size shown beside the usage chart heading; this is the size billing meters.",
-  },
   "services.diskDeleteCardTitle": {
     message: "删除磁盘",
     description:
@@ -5688,17 +5683,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.diskDeleteCardDescription": {
     message: "磁盘将从此服务分离，其上所有数据将被永久删除。",
     description: "Subtitle of the delete-disk card, stating what is lost.",
-  },
-  "services.diskUsageTitle": {
-    message: "近期指标",
-    description:
-      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
-  },
-  "services.diskUsageDescription": {
-    message:
-      "已写入挂载卷的字节数，与其预配容量对比。计费按预配容量计算，而非已用字节。",
-    description:
-      "Subtitle of the disk usage chart, stating that billing uses provisioned size.",
   },
   "services.diskRestoreStarted": {
     message: "正在恢复磁盘，恢复完成前服务将保持停止。",

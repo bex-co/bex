@@ -15,7 +15,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/common/components/ui/card.tsx";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
@@ -309,7 +308,7 @@ export interface MetricsReadReplica {
 }
 
 interface DatastoreMetricsPanelProps {
-  kind: DatastoreKind;
+  kind: Exclude<DatastoreKind, "service">;
   /** The Database or KeyValue typed id (`dpg-…`/`red-…`) — bex-api resolves it as the CR name; never the display name. */
   resource: string;
   /**
@@ -317,7 +316,7 @@ interface DatastoreMetricsPanelProps {
    * Replication Lag chart, one line per replica, and a selector that reads
    * one replica's metrics by its id instead of the Postgres's own. Render
    * shows the chart "only if your database has at least one read replica",
-   * so an HA standby alone draws none. Ignored for keyvalue and service.
+   * so an HA standby alone draws none. Ignored for keyvalue.
    */
   readReplicas?: readonly MetricsReadReplica[];
   /** The selected replica's name (URL `replica`); none is the Postgres. */
@@ -326,18 +325,10 @@ interface DatastoreMetricsPanelProps {
   /**
    * Render's Percentage/Total switch (URL `u`, as on service Metrics):
    * Percentage, Render's default, draws CPU, the Memory lines and Disk Usage
-   * as shares of their limits. Ignored for service (its disk tab has none).
+   * as shares of their limits.
    */
   percentage?: boolean;
   onPercentageChange?: (percentage: boolean) => void;
-  /**
-   * Authoritative capacity label for the Disk section (e.g. a service disk's
-   * provisioned size from GraphQL, w35/m827). Replaces the metrics-derived
-   * `Capacity N GB` label and its loading skeleton so capacity is never
-   * printed twice side by side; the `disk_capacity` series still supplies the
-   * chart's reference line.
-   */
-  diskCapacityLabel?: ReactNode;
   /**
    * The plan's connection limit, the "Limit" Render's Active Connections
    * chart reads beside its title for Key Value (w6/m459) and Postgres
@@ -348,22 +339,9 @@ interface DatastoreMetricsPanelProps {
    * Whether a Key Value instance is an in-memory Free store (w4/m726, no
    * persistent disk). Skips disk queries and shows Render's upgrade link to
    * `/keyvalue/<id>/plan` where the disk chart has no data (w5/m855). Ignored
-   * for database and service kinds.
+   * for database.
    */
   inMemory?: boolean;
-  /**
-   * Optional card heading. Omit on datastore Metrics tabs where the parent
-   * layout already renders the page's `<h2>Metrics</h2>` (w3-routine/207), or
-   * pass an explicit title (such as `"Recent Metrics"` on a service's attached
-   * disk tab, kind="service", ADR082) when the panel sits beside sibling cards.
-   */
-  title?: string;
-  description?: ReactNode;
-  /**
-   * Uncontrolled fallback range when `range` is omitted (e.g. 48h `2d` for the
-   * service Disk tab's Recent Metrics card, w35/m827). Defaults to 12h.
-   */
-  defaultRange?: RangeSelection;
   /**
    * The picked time range, threaded from the host route's URL in the w6/065
    * shape (`range`, `rangeStart`/`rangeEnd`) so it survives a reload and a
@@ -375,14 +353,13 @@ interface DatastoreMetricsPanelProps {
   /**
    * A Postgres's events picker, Render's `et` (w37/m1007): the picked type
    * ids, absent while every type is picked. A host that does not persist it
-   * keeps the pick in the panel. Ignored for keyvalue and service.
+   * keeps the pick in the panel. Ignored for keyvalue.
    */
   eventTypes?: string;
   onEventTypesChange?: (eventTypes: string | undefined) => void;
   /**
    * A Postgres's selected event, Render's `event`: its timestamp. A host
-   * that does not persist it keeps it in the panel. Ignored for keyvalue and
-   * service.
+   * that does not persist it keeps it in the panel. Ignored for keyvalue.
    */
   event?: string;
   onEventChange?: (event: string | undefined) => void;
@@ -401,25 +378,20 @@ interface DatastoreMetricsPanelProps {
  * with the plan's connection limit beside it (w6/m459, w6/138).
  *
  * Render's database-activity and disk graphs (w7/m430) sit where Render puts
- * them: Disk Activity under disk usage for all three kinds, Disk Operations for
- * Postgres and a service's disk, and Network Activity, Transaction Volume and
- * Lock-Delayed Queries among Postgres's database activity.
+ * them: Disk Activity under disk usage for both kinds, Disk Operations for
+ * Postgres, and Network Activity, Transaction Volume and Lock-Delayed Queries
+ * among Postgres's database activity.
  *
  * Under it, a Postgres or Key Value gets Render's Network Metrics card:
  * Outbound Bandwidth and its month's usage, on the same range (w6/m868), of
  * the selected read replica when there is one (w6/261).
  *
- * kind="service" (w1/m86) renders just the disk sections for the persistent
- * disk attached to a service: a service has no datastore process, so every
- * other chart is already gated off by isDatabase/isKeyValue.
- *
  * The toolbar has Render's preset ladder from the 12-hour default, bounded by
  * how far back the workspace plan keeps metrics (w7/m427), and every read
- * covers the chosen range. A Postgres or Key Value adds Render's
- * Percentage/Total switch, and a Postgres with read replicas a selector
- * reading one replica's metrics, the ones Render shows on its page (w6/m871).
- * Their Custom picker offers Render's Open in logs on the datastore's Logs
- * (w4/818); a service's disk chart has none, as Render's.
+ * covers the chosen range. Both kinds carry Render's Percentage/Total switch,
+ * and a Postgres with read replicas a selector reading one replica's metrics,
+ * the ones Render shows on its page (w6/m871). Their Custom picker offers
+ * Render's Open in logs on the datastore's Logs (w4/818).
  *
  * It sits behind the role's service-activity gate (w9/m621).
  */
@@ -439,12 +411,8 @@ function DatastoreMetrics({
   onReplicaChange,
   percentage: percentageProp,
   onPercentageChange,
-  diskCapacityLabel,
   connectionLimit,
   inMemory,
-  title,
-  description,
-  defaultRange = DEFAULT_RANGE_PRESET,
   range: rangeProp,
   onRangeChange,
   eventTypes,
@@ -458,20 +426,18 @@ function DatastoreMetrics({
   const isDatabase = kind === "database";
   const isKeyValue = kind === "keyvalue";
   const isInMemoryKeyValue = isKeyValue && Boolean(inMemory);
-  // A service's disk has no datastore process, so no CPU or memory.
-  const isDatastore = isDatabase || isKeyValue;
   const replicas = isDatabase ? (readReplicas ?? []) : [];
 
-  const [localRange, setLocalRange] = useState<RangeSelection>(defaultRange);
+  const [localRange, setLocalRange] =
+    useState<RangeSelection>(DEFAULT_RANGE_PRESET);
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
   // A drag zooms the range, as on Render's Postgres and Key Value pages
-  // (w37/m925). A service's Disk tab zooms its range picker too (w37/005):
-  // Render's disk card has none, and its uPlot zooms only its own view.
+  // (w37/m925).
   const zoom = useZoomToRange(setRange);
   // Percentage first, Render's default on both datastore pages.
   const [localPercentage, setLocalPercentage] = useState(true);
-  const percentage = isDatastore && (percentageProp ?? localPercentage);
+  const percentage = percentageProp ?? localPercentage;
   const setPercentage = onPercentageChange ?? setLocalPercentage;
   const [localReplica, setLocalReplica] = useState<string>();
   const [hiddenCharts, setHiddenCharts] = useState<DatabaseChartId[]>([]);
@@ -488,9 +454,7 @@ function DatastoreMetrics({
   const rangeBound = useMetricsRetentionBound(resource);
   const logsPath = isDatabase
     ? `/databases/${resource}/logs`
-    : isKeyValue
-      ? `/keyvalue/${resource}/logs`
-      : undefined;
+    : `/keyvalue/${resource}/logs`;
   // ONE live window for every read, as on the service Metrics page: its tick
   // refetches by moving start/end, so Apollo's own poll timer stays off. The
   // limit and capacity reads take it too, so a past custom range labels the
@@ -521,7 +485,7 @@ function DatastoreMetrics({
   // A Postgres's events, marked on every chart of its page as Render marks
   // them (w37/m969) and listed in its event timeline (w37/m1007): the
   // database's own, whichever replica the charts read, of the picked types.
-  // A Key Value's and a service disk's charts carry none, as on Render.
+  // A Key Value's charts carry none, as on Render.
   const {
     events,
     loading: eventsLoading,
@@ -663,19 +627,13 @@ function DatastoreMetrics({
   // and page cache (w6/m871). Both show their memory limit and reference
   // line, matching Render's Key Value Metrics page (w5/m855; 25 MiB on Free).
   // Percentage reads them as shares of those limits.
-  const usage = { ...live, percentage, skip: !isDatastore };
+  const usage = { ...live, percentage };
   const cpu = useDatastoreMetrics(kind, target, "cpu", usage);
-  const cpuLimit = useDatastoreMetrics(kind, target, "cpu_limit", {
-    ...live,
-    skip: !isDatastore,
-  });
+  const cpuLimit = useDatastoreMetrics(kind, target, "cpu_limit", live);
   const memory = useDatastoreMetrics(kind, target, "memory", usage);
   const memoryRss = useDatastoreMetrics(kind, target, "memory_rss", usage);
   const memoryCache = useDatastoreMetrics(kind, target, "memory_cache", usage);
-  const memoryLimit = useDatastoreMetrics(kind, target, "memory_limit", {
-    ...live,
-    skip: !isDatastore,
-  });
+  const memoryLimit = useDatastoreMetrics(kind, target, "memory_limit", live);
   // Render's disk and database-activity graphs (w7/m430). A Key Value has
   // Disk Activity only (skipped when in-memory Free, w5/m855); the
   // database-activity graphs are Postgres's.
@@ -755,16 +713,15 @@ function DatastoreMetrics({
   const diskCapacityValue = latestValue(diskCapacity.series);
   // Disk Usage reads as a share of the disk only once its size is known.
   const diskPercentage = percentage && Boolean(diskCapacityValue);
-  // A service's Disk Usage keys each line by its instance on Render.
   const diskSeries = useMemo(
     () =>
       toLineSeries(
         diskPercentage && diskCapacityValue
           ? toCapacityPercent(disk.series, diskCapacityValue)
           : disk.series,
-        isDatastore ? placeHue : instanceHue,
+        placeHue,
       ),
-    [disk.series, isDatastore, diskPercentage, diskCapacityValue],
+    [disk.series, diskPercentage, diskCapacityValue],
   );
 
   const connectionSeries = useMemo(
@@ -1068,28 +1025,24 @@ function DatastoreMetrics({
             title={t("metrics.diskTitle")}
             result={disk}
             headerExtra={
-              diskCapacityLabel !== undefined ? (
-                diskCapacityLabel
-              ) : (
-                <div className="flex flex-wrap items-center justify-end gap-3">
-                  {diskCapacityValue != null ? (
-                    <span className="text-xs text-muted-foreground">
-                      {t("metrics.diskCapacityLabel", {
-                        value: formatDiskCapacity(diskCapacityValue),
-                      })}
-                    </span>
-                  ) : diskCapacity.loading ? (
-                    // Hold the label's slot while it loads: beside the Postgres
-                    // autoscaling box at phone width it takes a row of its own,
-                    // so arriving late would push the chart down.
-                    <Skeleton
-                      aria-hidden="true"
-                      data-testid="disk-capacity-pending"
-                      className="h-4 w-24"
-                    />
-                  ) : null}
-                </div>
-              )
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {diskCapacityValue != null ? (
+                  <span className="text-xs text-muted-foreground">
+                    {t("metrics.diskCapacityLabel", {
+                      value: formatDiskCapacity(diskCapacityValue),
+                    })}
+                  </span>
+                ) : diskCapacity.loading ? (
+                  // Hold the label's slot while it loads: beside the Postgres
+                  // autoscaling box at phone width it takes a row of its own,
+                  // so arriving late would push the chart down.
+                  <Skeleton
+                    aria-hidden="true"
+                    data-testid="disk-capacity-pending"
+                    className="h-4 w-24"
+                  />
+                ) : null}
+              </div>
             }
           >
             <SvgLineChart
@@ -1131,38 +1084,34 @@ function DatastoreMetrics({
         </MetricSection>
       )}
 
-      {isDatastore && (
-        <>
-          <MetricSection
-            eventLane={isDatabase}
-            title={t("metrics.datastoreCpuTitle")}
-            result={cpu}
-            headerExtra={limitLabel("cpu", cpuLimitValue)}
-          >
-            <SvgLineChart
-              markers={markers}
-              unit={usageUnit(cpu.series[0]?.unit ?? "cpu")}
-              series={cpuSeries}
-              referenceValue={limitLine(cpuLimitValue)}
-            />
-          </MetricSection>
+      <MetricSection
+        eventLane={isDatabase}
+        title={t("metrics.datastoreCpuTitle")}
+        result={cpu}
+        headerExtra={limitLabel("cpu", cpuLimitValue)}
+      >
+        <SvgLineChart
+          markers={markers}
+          unit={usageUnit(cpu.series[0]?.unit ?? "cpu")}
+          series={cpuSeries}
+          referenceValue={limitLine(cpuLimitValue)}
+        />
+      </MetricSection>
 
-          <MetricSection
-            eventLane={isDatabase}
-            title={t("metrics.memoryTitle")}
-            result={memory}
-            headerExtra={limitLabel("bytes", memoryLimitValue)}
-          >
-            {/* No legend: Render names each line in the tooltip. */}
-            <SvgLineChart
-              markers={markers}
-              unit={usageUnit(memory.series[0]?.unit ?? "bytes")}
-              series={memorySeries}
-              referenceValue={limitLine(memoryLimitValue)}
-            />
-          </MetricSection>
-        </>
-      )}
+      <MetricSection
+        eventLane={isDatabase}
+        title={t("metrics.memoryTitle")}
+        result={memory}
+        headerExtra={limitLabel("bytes", memoryLimitValue)}
+      >
+        {/* No legend: Render names each line in the tooltip. */}
+        <SvgLineChart
+          markers={markers}
+          unit={usageUnit(memory.series[0]?.unit ?? "bytes")}
+          series={memorySeries}
+          referenceValue={limitLine(memoryLimitValue)}
+        />
+      </MetricSection>
 
       {isDatabase && (
         <>
@@ -1214,9 +1163,8 @@ function DatastoreMetrics({
   const panel = (
     <Card>
       <CardHeader>
-        {title ? <CardTitle>{title}</CardTitle> : null}
         <CardDescription>
-          {description ?? t("metrics.datastoreMetricsDescription")}
+          {t("metrics.datastoreMetricsDescription")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -1228,11 +1176,7 @@ function DatastoreMetrics({
             range={range}
             onRangeChange={setRange}
             bound={rangeBound}
-            customLink={
-              logsPath
-                ? { label: t("metrics.openInLogs"), path: logsPath }
-                : undefined
-            }
+            customLink={{ label: t("metrics.openInLogs"), path: logsPath }}
           />
           {replicas.length > 0 ? (
             <Select
@@ -1258,23 +1202,21 @@ function DatastoreMetrics({
               </SelectContent>
             </Select>
           ) : null}
-          {isDatastore ? (
-            <Tabs
-              value={percentage ? "percentage" : "total"}
-              onValueChange={(v) => setPercentage(v === "percentage")}
-            >
-              <TabsList className={TOUCH_SEGMENTS_CLASS}>
-                {/* The tabs switch the charts' unit and own no panel (an
-                    aria-controls to a missing id is invalid ARIA). */}
-                <TabsTrigger value="percentage" aria-controls={undefined}>
-                  {t("metrics.filterPercentage")}
-                </TabsTrigger>
-                <TabsTrigger value="total" aria-controls={undefined}>
-                  {t("metrics.filterTotal")}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          ) : null}
+          <Tabs
+            value={percentage ? "percentage" : "total"}
+            onValueChange={(v) => setPercentage(v === "percentage")}
+          >
+            <TabsList className={TOUCH_SEGMENTS_CLASS}>
+              {/* The tabs switch the charts' unit and own no panel (an
+                  aria-controls to a missing id is invalid ARIA). */}
+              <TabsTrigger value="percentage" aria-controls={undefined}>
+                {t("metrics.filterPercentage")}
+              </TabsTrigger>
+              <TabsTrigger value="total" aria-controls={undefined}>
+                {t("metrics.filterTotal")}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
           {isDatabase && (
             <DatabaseChartPicker
               charts={chartOptions}
@@ -1371,23 +1313,18 @@ function DatastoreMetrics({
   );
   // Render's Postgres and Key Value Metrics pages carry a Network Metrics
   // card with Outbound Bandwidth (w6/m868), and so does each read replica's,
-  // which reads the replica's own egress by its id (w6/261); a service's
-  // disk has none.
+  // which reads the replica's own egress by its id (w6/261).
   return (
     <ChartZoomContext value={zoom}>
       <ChartEventSelectionContext value={isDatabase ? selection : null}>
-        {isDatastore ? (
-          <div className="space-y-6">
-            {panel}
-            <DatastoreNetworkMetricsCard
-              resource={target}
-              window={live}
-              markers={markers}
-            />
-          </div>
-        ) : (
-          panel
-        )}
+        <div className="space-y-6">
+          {panel}
+          <DatastoreNetworkMetricsCard
+            resource={target}
+            window={live}
+            markers={markers}
+          />
+        </div>
       </ChartEventSelectionContext>
     </ChartZoomContext>
   );

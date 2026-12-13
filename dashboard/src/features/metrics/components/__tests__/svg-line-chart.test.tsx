@@ -401,3 +401,71 @@ describe("SvgLineChart instance actions (w4/717)", () => {
     expect(screen.getByTitle(id)).toHaveTextContent(/^klmno$/);
   });
 });
+
+// w37/018: viewDomain zooms the chart's own x viewport without widening back
+// to out-of-range samples, clips segments to the plot edges, and supports
+// double-click reset (matching Render's Disk card uPlot view zoom).
+describe("SvgLineChart viewDomain", () => {
+  const T0 = Date.parse("2026-12-10T00:00:00Z");
+  const HOUR = 60 * 60_000;
+  const FIVE_HOURS = [0, 1, 2, 3, 4].map((h) => ({
+    timestamp: new Date(T0 + h * HOUR).toISOString(),
+    value: (h + 1) * 10,
+  }));
+
+  it("clips x to viewDomain without widening to outer samples and filters visible frames", () => {
+    const { container } = render(
+      <SvgLineChart
+        unit="count"
+        series={[{ points: FIVE_HOURS, color: "var(--chart-1)" }]}
+        viewDomain={[T0 + HOUR, T0 + 3 * HOUR]}
+      />,
+    );
+
+    expect(
+      screen.getByRole("img", { name: "Line chart with 3 data points" }),
+    ).toBeInTheDocument();
+    const grid = container.querySelector("svg g > line")!;
+    const left = Number(grid.getAttribute("x1"));
+    const right = Number(grid.getAttribute("x2"));
+    const path = container.querySelector('svg path[fill="none"]')!;
+    const xs = Array.from(
+      path.getAttribute("d")!.matchAll(/[ML](-?[\d.]+),/g),
+      (m) => Number(m[1]),
+    );
+    // Samples at 1h, 2h, 3h land at left, midpoint, right; outer samples sit
+    // beyond the plot edges and are clipped by the plot's clipPath.
+    expect(xs[0]).toBeLessThan(left);
+    expect(xs[1]).toBeCloseTo(left, 6);
+    expect(xs[2]).toBeCloseTo((left + right) / 2, 6);
+    expect(xs[3]).toBeCloseTo(right, 6);
+    expect(xs[4]).toBeGreaterThan(right);
+    expect(container.querySelector("svg clipPath rect")).toHaveAttribute(
+      "x",
+      String(left),
+    );
+  });
+
+  it("stays mounted and resets on double-click when zoomed into a gap between samples", () => {
+    const onDoubleClick = vi.fn();
+    render(
+      <SvgLineChart
+        unit="count"
+        series={[{ points: FIVE_HOURS, color: "var(--chart-1)" }]}
+        viewDomain={[T0 + 0.25 * HOUR, T0 + 0.75 * HOUR]}
+        onDoubleClick={onDoubleClick}
+      />,
+    );
+
+    const chart = screen.getByRole("img", {
+      name: "Line chart with 0 data points",
+    });
+    expect(screen.queryByText("No data in range")).toBeNull();
+    // Hovering and arrow keys on an empty zoomed span stay safe.
+    fireEvent.pointerMove(chart, { clientX: 200, clientY: 80 });
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    fireEvent.doubleClick(chart);
+    expect(onDoubleClick).toHaveBeenCalledTimes(1);
+  });
+});

@@ -5808,11 +5808,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "편집",
     description: "Button that unlocks the disk size field for editing.",
   },
-  "services.diskProvisionedLabel": {
-    message: "프로비저닝됨 {size} GB",
-    description:
-      "Provisioned disk size shown beside the usage chart heading; this is the size billing meters.",
-  },
   "services.diskDeleteCardTitle": {
     message: "디스크 삭제",
     description:
@@ -5822,17 +5817,6 @@ const koServices: Record<string, TranslationEntry> = {
     message:
       "디스크가 이 서비스에서 분리되고 디스크의 모든 데이터가 영구적으로 삭제됩니다.",
     description: "Subtitle of the delete-disk card, stating what is lost.",
-  },
-  "services.diskUsageTitle": {
-    message: "최근 메트릭",
-    description:
-      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
-  },
-  "services.diskUsageDescription": {
-    message:
-      "마운트된 볼륨에 기록된 바이트 수를 프로비저닝된 용량과 비교해 보여 줍니다. 요금은 사용한 바이트가 아니라 프로비저닝된 크기를 기준으로 측정됩니다.",
-    description:
-      "Subtitle of the disk usage chart, stating that billing uses provisioned size.",
   },
   "services.diskRestoreStarted": {
     message: "디스크를 복원하는 중입니다. 완료될 때까지 서비스가 중지됩니다.",

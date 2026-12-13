@@ -69,6 +69,15 @@ interface SvgLineChartProps {
    * number, x spans the data alone.
    */
   domain?: readonly [start: number, end: number];
+  /**
+   * An exact x-axis viewport, [start, end] in ms (with end > start), that
+   * zooms the chart's own view without refetching (the Disk tab's Recent
+   * Metrics chart, w37/018 — Render's uPlot `drag.setScale`). Unlike `domain`,
+   * samples outside the span do not widen x and are clipped at the plot edges.
+   */
+  viewDomain?: readonly [start: number, end: number];
+  /** Double-clicking the plot (e.g. resetting a view-only zoom, as uPlot does). */
+  onDoubleClick?: () => void;
 }
 
 /** A lone sample's dot: about the 2px line's weight, under the 4px hover dot. */
@@ -100,8 +109,11 @@ export function SvgLineChart({
   markersServiceId,
   instanceActions,
   domain,
+  viewDomain,
+  onDoubleClick,
 }: SvgLineChartProps) {
   const { t, i18n } = useTranslations();
+  const plotClipId = useId();
   const [activeFrame, setActiveFrame] = useState<number | null>(null);
   const [activeSeries, setActiveSeries] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<OpenInstanceMenu | null>(null);
@@ -112,6 +124,7 @@ export function SvgLineChart({
   // Keyed by the bounds, not the tuple, so a caller's fresh array each
   // render does not re-lay the chart.
   const [domainStart, domainEnd] = domain ?? [];
+  const [viewStart, viewEnd] = viewDomain ?? [];
   const geo = useMemo(
     () =>
       buildGeometry(
@@ -122,8 +135,20 @@ export function SvgLineChart({
         HEIGHT,
         domainStart,
         domainEnd,
+        viewStart,
+        viewEnd,
       ),
-    [series, referenceValue, unit, WIDTH, HEIGHT, domainStart, domainEnd],
+    [
+      series,
+      referenceValue,
+      unit,
+      WIDTH,
+      HEIGHT,
+      domainStart,
+      domainEnd,
+      viewStart,
+      viewEnd,
+    ],
   );
 
   const eventClusters = useMemo(
@@ -159,7 +184,7 @@ export function SvgLineChart({
     return <EmptyChart message={emptyMessage} />;
   }
 
-  const { frames, xForT, yFor, yTicks, paths, referenceY, left } = geo;
+  const { frames, xForT, yFor, yTicks, paths, referenceY, left, clipped } = geo;
 
   function nearestPointForPointer(
     clientX: number,
@@ -258,9 +283,18 @@ export function SvgLineChart({
         aria-label={t("metrics.lineChartLabel", { count: frames.length })}
         tabIndex={0}
         {...drag.handlers}
+        onDoubleClick={
+          onDoubleClick
+            ? () => {
+                setActiveFrame(null);
+                setActiveSeries(null);
+                onDoubleClick();
+              }
+            : undefined
+        }
         onPointerMove={(e) => {
           drag.handlers.onPointerMove(e);
-          if (visibleMenu) return;
+          if (visibleMenu || frames.length === 0) return;
           const { frameIndex, rowIndex } = nearestPointForPointer(
             e.clientX,
             e.clientY,
@@ -277,6 +311,7 @@ export function SvgLineChart({
         onClick={
           hasInstanceSeries
             ? (e) => {
+                if (frames.length === 0) return;
                 const useExisting =
                   e.clientX === 0 && e.clientY === 0 && active != null;
                 if (useExisting) {
@@ -301,6 +336,7 @@ export function SvgLineChart({
         }
         onKeyDown={(e) => {
           if (e.key === "ArrowRight") {
+            if (frames.length === 0) return;
             const next = Math.min(frames.length - 1, (activeFrame ?? -1) + 1);
             setActiveFrame(next);
             const rows = frames[next]?.rows ?? [];
@@ -310,6 +346,7 @@ export function SvgLineChart({
               );
             }
           } else if (e.key === "ArrowLeft") {
+            if (frames.length === 0) return;
             const next = Math.max(0, (activeFrame ?? frames.length) - 1);
             setActiveFrame(next);
             const rows = frames[next]?.rows ?? [];
@@ -403,39 +440,54 @@ export function SvgLineChart({
           <ChartEventLines clusters={eventClusters} height={HEIGHT} />
         )}
 
+        {clipped && (
+          <defs>
+            <clipPath id={plotClipId}>
+              <rect
+                x={left}
+                y={0}
+                width={Math.max(0, WIDTH - left - PAD.right)}
+                height={HEIGHT}
+              />
+            </clipPath>
+          </defs>
+        )}
+
         {/* Area wash (~10% opacity, single series only) then the 2px lines;
             a lone sample, which no line strokes, as a dot. */}
-        {paths.map((p, i) =>
-          p.dot ? (
-            <circle
-              key={i}
-              cx={p.dot.x}
-              cy={p.dot.y}
-              r={LONE_POINT_RADIUS}
-              fill={p.color}
-            />
-          ) : (
-            <g key={i}>
-              {p.areaPath && (
-                <path
-                  d={p.areaPath}
-                  fill={p.color}
-                  opacity={0.1}
-                  stroke="none"
-                />
-              )}
-              <path
-                d={p.linePath}
-                fill="none"
-                stroke={p.color}
-                strokeWidth={2}
-                strokeDasharray={p.dashed ? "4 3" : undefined}
-                strokeLinejoin="round"
-                strokeLinecap="round"
+        <g clipPath={clipped ? `url(#${plotClipId})` : undefined}>
+          {paths.map((p, i) =>
+            p.dot ? (
+              <circle
+                key={i}
+                cx={p.dot.x}
+                cy={p.dot.y}
+                r={LONE_POINT_RADIUS}
+                fill={p.color}
               />
-            </g>
-          ),
-        )}
+            ) : (
+              <g key={i}>
+                {p.areaPath && (
+                  <path
+                    d={p.areaPath}
+                    fill={p.color}
+                    opacity={0.1}
+                    stroke="none"
+                  />
+                )}
+                <path
+                  d={p.linePath}
+                  fill="none"
+                  stroke={p.color}
+                  strokeWidth={2}
+                  strokeDasharray={p.dashed ? "4 3" : undefined}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              </g>
+            ),
+          )}
+        </g>
 
         {/* Crosshair + active markers, one per series with a sample here. */}
         {active && (
@@ -708,13 +760,16 @@ interface LineGeometry {
   maxT: number;
   /** xForT's inverse; null when the domain is a single instant. */
   tForX: ((x: number) => number) | null;
+  /** True while `viewDomain` clips the plot to a zoomed x viewport. */
+  clipped: boolean;
 }
 
 /**
  * Time-mapped geometry shared by every series: x from the union time domain
- * (widened to the caller's [domainStart, domainEnd] when given), y from the
- * union value domain (plus the reference value when it's close enough to the
- * data to draw without flattening it). Null when there is nothing to draw.
+ * (widened to the caller's [domainStart, domainEnd] when given, or zoomed to
+ * [viewStart, viewEnd] when set), y from the union value domain (plus the
+ * reference value when it's close enough to the data to draw without
+ * flattening it). Null when there is nothing to draw.
  */
 function buildGeometry(
   seriesList: LineSeriesInput[],
@@ -724,29 +779,54 @@ function buildGeometry(
   HEIGHT: number,
   domainStart: number | undefined,
   domainEnd: number | undefined,
+  viewStart: number | undefined,
+  viewEnd: number | undefined,
 ): LineGeometry | null {
   const drawn = seriesList.filter((s) => s.points.length > 0);
   if (drawn.length === 0) {
     return null;
   }
 
-  let minT =
-    domainStart != null && Number.isFinite(domainStart)
+  const clipped =
+    viewStart != null &&
+    viewEnd != null &&
+    Number.isFinite(viewStart) &&
+    Number.isFinite(viewEnd) &&
+    viewEnd > viewStart;
+
+  let minT = clipped
+    ? viewStart
+    : domainStart != null && Number.isFinite(domainStart)
       ? domainStart
       : Infinity;
-  let maxT =
-    domainEnd != null && Number.isFinite(domainEnd) ? domainEnd : -Infinity;
-  let dataMax = 0;
-  let minVal = 0;
+  let maxT = clipped
+    ? viewEnd
+    : domainEnd != null && Number.isFinite(domainEnd)
+      ? domainEnd
+      : -Infinity;
+  let allMax = 0;
+  let allMin = 0;
+  let viewMax = 0;
+  let viewMin = 0;
+  let hasInView = false;
   for (const { points } of drawn) {
     for (const { timestamp, value } of points) {
       const time = Date.parse(timestamp);
-      minT = Math.min(minT, time);
-      maxT = Math.max(maxT, time);
-      dataMax = Math.max(dataMax, value);
-      minVal = Math.min(minVal, value);
+      if (!clipped) {
+        minT = Math.min(minT, time);
+        maxT = Math.max(maxT, time);
+      }
+      allMax = Math.max(allMax, value);
+      allMin = Math.min(allMin, value);
+      if (clipped && time >= viewStart && time <= viewEnd) {
+        hasInView = true;
+        viewMax = Math.max(viewMax, value);
+        viewMin = Math.min(viewMin, value);
+      }
     }
   }
+  const dataMax = clipped && hasInView ? viewMax : allMax;
+  const minVal = clipped && hasInView ? viewMin : allMin;
   // Include a nearby reference (limit) in the domain; a far-away one (usage
   // at 1% of limit) would flatten the data to a hairline, so it's dropped.
   const showReference =
@@ -807,8 +887,13 @@ function buildGeometry(
     y: yFor(v),
   }));
 
+  const allFrames = groupPointsByTime(drawn);
+  const frames = clipped
+    ? allFrames.filter((f) => f.time >= viewStart && f.time <= viewEnd)
+    : allFrames;
+
   return {
-    frames: groupPointsByTime(drawn),
+    frames,
     xForT,
     yFor,
     yTicks,
@@ -822,5 +907,6 @@ function buildGeometry(
       maxT === minT
         ? null
         : (x: number) => minT + ((x - left) / innerWidth) * (maxT - minT),
+    clipped,
   };
 }

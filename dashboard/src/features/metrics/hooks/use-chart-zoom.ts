@@ -15,8 +15,9 @@ import { zoomRange, type RangeSelection } from "@/features/metrics/lib/range";
 // zoom"). Only a page that provides a zoom gets either: a service's (not a
 // cron job's), a static site's, a Postgres's and a Key Value's Metrics, the
 // pages whose charts Render's hand `onSelectRange`, and the Recent Metrics
-// cards (w37/005): the Scaling page's zooms its own range, as Render's does,
-// and the Disk tab's its range picker's.
+// cards: the Scaling page's zooms its own range (w37/005), and the Disk
+// tab's zooms only its chart's view without refetching or touching the URL
+// (w37/018), both as Render's do.
 
 /** Sets the page's range to the window [aMs, bMs], in either order. */
 export type ChartZoom = (aMs: number, bMs: number) => void;

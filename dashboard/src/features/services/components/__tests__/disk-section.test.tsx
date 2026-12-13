@@ -49,20 +49,12 @@ vi.mock("@/features/services/hooks/use-disks", () => ({
   }),
 }));
 
-// The usage chart is the datastore metrics panel with a service kind — its own
-// suite covers its behavior. Here it is stubbed to a marker so these tests stay
-// about the Disk tab's controls, and so they need no Apollo provider.
+// The usage chart is DiskRecentMetrics — its own suite covers zoom and empty
+// states. Here useDatastoreMetrics is stubbed so these tests stay about the
+// Disk tab's controls and need no Apollo provider.
 const mockUseDatastoreMetrics = vi.fn();
 vi.mock("@/features/metrics/hooks/use-datastore-metrics", () => ({
   useDatastoreMetrics: (...args: unknown[]) => mockUseDatastoreMetrics(...args),
-}));
-// Its range picker's plan bound is an Apollo read too (w7/072): unbounded here.
-vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
-  useMetricsRetentionBound: () => undefined,
-}));
-// A Postgres's chart markers read its events through Apollo (w37/m969).
-vi.mock("@/features/metrics/hooks/use-database-events", () => ({
-  useDatabaseEvents: () => ({ events: [] }),
 }));
 
 import { DiskSection } from "@/features/services/components/disk-section";
@@ -680,7 +672,7 @@ describe("DiskSection", () => {
 
   // The chart must ask for THIS service's disk, not a datastore's. Getting the
   // kind wrong would still render — it would just quietly graph nothing.
-  it("graphs the attached disk's usage under Recent Metrics (48h default) with a View all metrics link and one capacity label", () => {
+  it("graphs the attached disk's usage under Recent Metrics (48h) with Render's note, Disk Usage alone, Size label, and no range picker", () => {
     mockUseDisk.mockReturnValue(attached);
     mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
       metric === "disk_capacity"
@@ -721,15 +713,23 @@ describe("DiskSection", () => {
     );
 
     expect(screen.getByText("Recent Metrics")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Showing metrics for the past 48 hours\./),
+    ).toBeInTheDocument();
     const viewAll = screen.getByRole("link", { name: /view all metrics/i });
     expect(viewAll).toHaveAttribute("href", "/services/srv-1/metrics");
+    expect(screen.getByText("Disk Usage")).toBeInTheDocument();
     expect(
-      screen.getByRole("combobox", { name: "Time range" }),
-    ).toHaveTextContent("Last 2 days");
+      screen.queryByRole("combobox", { name: "Time range" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Disk Activity")).not.toBeInTheDocument();
+    expect(screen.queryByText("Disk Operations")).not.toBeInTheDocument();
 
-    // Single capacity label: Provisioned 10 GB is shown once, never duplicated
-    // beside metrics-derived "Capacity 10 GB".
-    expect(screen.getByText("Provisioned 10 GB")).toBeInTheDocument();
+    // Render's Size label ("Size 10 GB") shown once, never duplicated beside a
+    // metrics-derived "Capacity 10 GB".
+    expect(
+      screen.getByText("Disk Usage").parentElement,
+    ).toHaveTextContent("Size 10 GB");
     expect(screen.queryByText(/^Capacity /)).not.toBeInTheDocument();
 
     const diskCall = mockUseDatastoreMetrics.mock.calls.find(
@@ -746,8 +746,10 @@ describe("DiskSection", () => {
       c[1],
       c[2],
     ]);
-    expect(kinds).toContainEqual(["service", "srv-1", "disk"]);
-    expect(kinds).toContainEqual(["service", "srv-1", "disk_capacity"]);
+    expect(kinds).toEqual([
+      ["service", "srv-1", "disk"],
+      ["service", "srv-1", "disk_capacity"],
+    ]);
   });
 
   // Observability is not billing: the chart appears only once a disk exists,

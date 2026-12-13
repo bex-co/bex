@@ -5907,11 +5907,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Изменить",
     description: "Button that unlocks the disk size field for editing.",
   },
-  "services.diskProvisionedLabel": {
-    message: "Выделено {size} ГБ",
-    description:
-      "Provisioned disk size shown beside the usage chart heading; this is the size billing meters.",
-  },
   "services.diskDeleteCardTitle": {
     message: "Удалить диск",
     description:
@@ -5921,17 +5916,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message:
       "Диск будет отключён от этого сервиса, а все данные на нём будут удалены без возможности восстановления.",
     description: "Subtitle of the delete-disk card, stating what is lost.",
-  },
-  "services.diskUsageTitle": {
-    message: "Недавние метрики",
-    description:
-      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
-  },
-  "services.diskUsageDescription": {
-    message:
-      "Байты, записанные на смонтированный том, относительно выделенного объёма. Тарифицируется выделенный размер, а не использованные байты.",
-    description:
-      "Subtitle of the disk usage chart, stating that billing uses provisioned size.",
   },
   "services.diskRestoreStarted": {
     message: "Диск восстанавливается. Сервис остановлен до завершения.",

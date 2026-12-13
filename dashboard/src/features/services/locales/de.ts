@@ -5910,11 +5910,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Bearbeiten",
     description: "Button that unlocks the disk size field for editing.",
   },
-  "services.diskProvisionedLabel": {
-    message: "{size} GB bereitgestellt",
-    description:
-      "Provisioned disk size shown beside the usage chart heading; this is the size billing meters.",
-  },
   "services.diskDeleteCardTitle": {
     message: "Disk löschen",
     description:
@@ -5924,17 +5919,6 @@ const deServices: Record<string, TranslationEntry> = {
     message:
       "Die Disk wird von diesem Service getrennt und alle Daten darauf werden dauerhaft gelöscht.",
     description: "Subtitle of the delete-disk card, stating what is lost.",
-  },
-  "services.diskUsageTitle": {
-    message: "Aktuelle Metriken",
-    description:
-      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
-  },
-  "services.diskUsageDescription": {
-    message:
-      "Auf das eingebundene Volume geschriebene Bytes im Verhältnis zur bereitgestellten Kapazität. Abgerechnet wird die bereitgestellte Größe, nicht die belegten Bytes.",
-    description:
-      "Subtitle of the disk usage chart, stating that billing uses provisioned size.",
   },
   "services.diskRestoreStarted": {
     message:

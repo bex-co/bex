@@ -39,7 +39,11 @@ vi.mock("@/features/services/hooks/use-disks", () => ({
   }),
 }));
 
-import { ServiceDiskTab } from "../services.$serviceId.disk";
+import {
+  Route as ServiceDiskRoute,
+  ServiceDiskTab,
+} from "../services.$serviceId.disk";
+import { Route as StaticDiskRoute } from "../static.$serviceId.disk";
 
 function serverResult(
   service: Partial<ServiceView>,
@@ -74,7 +78,7 @@ describe("ServiceDiskTab (w35/m825)", () => {
     );
 
     render(
-      <ServiceDiskTab serviceId="srv-1" search={{}} navigate={vi.fn()} />,
+      <ServiceDiskTab serviceId="srv-1" />,
     );
 
     expect(
@@ -102,7 +106,7 @@ describe("ServiceDiskTab (w35/m825)", () => {
     );
 
     render(
-      <ServiceDiskTab serviceId="srv-1" search={{}} navigate={vi.fn()} />,
+      <ServiceDiskTab serviceId="srv-1" />,
     );
 
     expect(screen.getByText(/cannot use autoscaling/i)).toBeInTheDocument();
@@ -115,7 +119,7 @@ describe("ServiceDiskTab (w35/m825)", () => {
     );
 
     render(
-      <ServiceDiskTab serviceId="srv-1" search={{}} navigate={vi.fn()} />,
+      <ServiceDiskTab serviceId="srv-1" />,
     );
 
     expect(screen.getByText(/only run a single instance/i)).toBeInTheDocument();
@@ -140,10 +144,14 @@ describe("ServiceDiskTab (w35/m825)", () => {
       ),
     );
 
-    render(
-      <ServiceDiskTab serviceId="srv-1" search={{}} navigate={vi.fn()} />,
-    );
+    render(<ServiceDiskTab serviceId="srv-1" />);
 
     expect(screen.getByRole("button", { name: /add disk/i })).toBeEnabled();
+  });
+
+  // w37/018: Render's Disk page has no range picker and keeps no range in its URL.
+  it("declares no URL range search validator on the service or static Disk routes", () => {
+    expect(ServiceDiskRoute.options.validateSearch).toBeUndefined();
+    expect(StaticDiskRoute.options.validateSearch).toBeUndefined();
   });
 });

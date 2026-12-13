@@ -31,7 +31,6 @@ import {
   type DatabaseEventView,
 } from "@/features/metrics/hooks/use-database-events";
 import {
-  RECENT_METRICS_RANGE_PRESET,
   RANGE_PRESETS,
   clusterZoomWindow,
   zoomRange,
@@ -339,13 +338,13 @@ describe("DatastoreMetricsPanel", () => {
       "keyvalue",
       "sessions-cache",
       "memory",
-      expect.objectContaining({ skip: false }),
+      expect.not.objectContaining({ skip: true }),
     );
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "keyvalue",
       "sessions-cache",
       "memory_limit",
-      expect.objectContaining({ skip: false }),
+      expect.not.objectContaining({ skip: true }),
     );
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "keyvalue",
@@ -375,7 +374,7 @@ describe("DatastoreMetricsPanel", () => {
       "database",
       "pg",
       "memory",
-      expect.objectContaining({ skip: false }),
+      expect.not.objectContaining({ skip: true }),
     );
     expect(screen.getByText("Memory")).toBeInTheDocument();
     expect(screen.getAllByText("Active Connections")).toHaveLength(1);
@@ -395,22 +394,6 @@ describe("DatastoreMetricsPanel", () => {
     expect(screen.getByText("CPU")).toBeInTheDocument();
     expect(screen.getByText(/^Limit 0\.5/)).toBeInTheDocument();
     expect(screen.getByText(/^Limit 512/)).toBeInTheDocument();
-  });
-
-  it("asks no CPU or memory for a service's disk", () => {
-    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-
-    render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
-
-    for (const metric of ["cpu", "cpu_limit", "memory", "memory_limit"]) {
-      expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
-        "service",
-        "srv-x",
-        metric,
-        expect.objectContaining({ skip: true }),
-      );
-    }
-    expect(screen.queryByText("CPU")).not.toBeInTheDocument();
   });
 
   it("renders disk usage with a capacity reference label", () => {
@@ -474,52 +457,6 @@ describe("DatastoreMetricsPanel", () => {
       screen.queryByTestId("disk-capacity-pending"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/^Capacity /)).not.toBeInTheDocument();
-  });
-
-  // w35/m827: when a caller supplies an authoritative diskCapacityLabel (such
-  // as the Disk tab's Provisioned N GB from GraphQL), it replaces the
-  // metrics-derived Capacity label and its loading skeleton instead of
-  // printing both side by side.
-  it("replaces the metrics-derived Capacity label when diskCapacityLabel is supplied", () => {
-    const gib = 1024 * 1024 * 1024;
-    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
-      if (metric === "disk") return seriesResult("bytes", [0.5 * gib]);
-      if (metric === "disk_capacity") return seriesResult("bytes", [10 * gib]);
-      return emptyResult();
-    });
-
-    const { rerender } = render(
-      <DatastoreMetricsPanel
-        kind="service"
-        resource="srv-x"
-        defaultRange={RECENT_METRICS_RANGE_PRESET}
-        diskCapacityLabel={<span>Provisioned 10 GB</span>}
-      />,
-    );
-
-    expect(screen.getByText("Provisioned 10 GB")).toBeInTheDocument();
-    expect(screen.queryByText(/^Capacity /)).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("combobox", { name: "Time range" }),
-    ).toHaveTextContent("Last 2 days");
-
-    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
-      metric === "disk_capacity"
-        ? { ...emptyResult(), loading: true }
-        : emptyResult(),
-    );
-    rerender(
-      <DatastoreMetricsPanel
-        kind="service"
-        resource="srv-x"
-        defaultRange={RECENT_METRICS_RANGE_PRESET}
-        diskCapacityLabel={<span>Provisioned 10 GB</span>}
-      />,
-    );
-    expect(screen.getByText("Provisioned 10 GB")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("disk-capacity-pending"),
-    ).not.toBeInTheDocument();
   });
 
   it("renders the active-connections chart for a database resource", () => {
@@ -682,7 +619,7 @@ describe("DatastoreMetricsPanel", () => {
         "database",
         "pg-ro-west",
         metric,
-        expect.objectContaining({ skip: false }),
+        expect.not.objectContaining({ skip: true }),
       );
     }
     expect(mockUseDatastoreMetrics).not.toHaveBeenCalledWith(
@@ -841,14 +778,6 @@ describe("DatastoreMetricsPanel", () => {
       expect.objectContaining({ percentage: false }),
     );
     expect(within(section("Disk")).queryAllByText(/^\d+%$/)).toEqual([]);
-  });
-
-  it("offers no Percentage switch on a service's disk", () => {
-    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-    render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
-    expect(
-      screen.queryByRole("tab", { name: "Percentage" }),
-    ).not.toBeInTheDocument();
   });
 
   // w7/m430: Render's database Metrics page — disk storage, then database
@@ -1087,42 +1016,6 @@ describe("DatastoreMetricsPanel", () => {
     },
   );
 
-  it("gives a service's disk no Network Metrics card", () => {
-    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-    vi.mocked(useMetrics).mockClear();
-
-    render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
-
-    expect(screen.queryByText("Network Metrics")).not.toBeInTheDocument();
-    expect(useMetrics).not.toHaveBeenCalled();
-  });
-
-  it("gives a service's disk Disk Activity and Disk Operations beside its usage", () => {
-    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-
-    const { container } = render(
-      <DatastoreMetricsPanel kind="service" resource="srv-x" />,
-    );
-
-    expect(headings(container)).toEqual([
-      "Disk",
-      "Disk Activity",
-      "Disk Operations",
-    ]);
-    expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
-      "service",
-      "srv-x",
-      "disk_operations",
-      expect.objectContaining({ skip: false }),
-    );
-    expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
-      "service",
-      "srv-x",
-      "network_activity",
-      expect.objectContaining({ skip: true }),
-    );
-  });
-
   // w2/103: Render's database page names the series by what they measure
   // (`getSeriesLabel`), in the legend and the tooltip, and its legend lists
   // the top of the stack first.
@@ -1281,7 +1174,6 @@ describe("DatastoreMetricsPanel", () => {
       ["Disk", "Disk Activity", "CPU", "Memory", "Active Connections"],
       [],
     ],
-    ["service", ["Disk", "Disk Activity"], ["Disk Operations"]],
   ] as const)(
     "draws a %s's line charts with no legend and its bar charts with one",
     (kind, lines, bars) => {
@@ -1367,11 +1259,6 @@ describe("DatastoreMetricsPanel", () => {
     expect(strokes("Disk Activity")).toEqual([read, write, read, write]);
     expect(strokes("Memory")).toEqual(MEMORY_HUES);
     unmount();
-
-    // A service's Disk tab keys Disk Usage by instance.
-
-    render(<DatastoreMetricsPanel kind="service" resource="srv" />);
-    expect(strokes("Disk")).toEqual(byInstance);
   });
 
   it.each(["lock_delayed_queries", "lock_delayed_seconds"])(
@@ -1540,10 +1427,10 @@ describe("DatastoreMetricsPanel", () => {
       };
       mockUseMetricsRetentionBound.mockReturnValue(bound);
       mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-      render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
+      render(<DatastoreMetricsPanel kind="database" resource="dpg-x" />);
 
       // The window is the resource's own workspace plan's, read by its id.
-      expect(mockUseMetricsRetentionBound).toHaveBeenCalledWith("srv-x");
+      expect(mockUseMetricsRetentionBound).toHaveBeenCalledWith("dpg-x");
       await user.click(screen.getByRole("combobox", { name: "Time range" }));
       expect(
         screen.getByRole("option", { name: "Last 7 days" }),
@@ -1589,20 +1476,6 @@ describe("DatastoreMetricsPanel", () => {
         expect(link).toHaveAttribute("target", "_blank");
       },
     );
-
-    // Render's disk chart is not its Metrics page's range picker.
-    it("offers no Open in logs on a service's disk", async () => {
-      const user = userEvent.setup();
-      mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-      render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
-
-      await user.click(screen.getByRole("combobox", { name: "Time range" }));
-      await user.click(screen.getByRole("option", { name: /Custom/ }));
-      expect(screen.getByRole("dialog")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("link", { name: "Open in logs" }),
-      ).not.toBeInTheDocument();
-    });
   });
 
   it("reserves the database bar legends before data arrives so later charts stay put", () => {
@@ -1681,26 +1554,6 @@ describe("DatastoreMetricsPanel", () => {
       ).toHaveClass("h-8", "w-40");
     },
   );
-
-  // w3-routine/207: datastore Metrics tabs omit CardTitle (parent layout draws
-  // `<h2>Metrics</h2>`), while callers passing an explicit title (e.g. service
-  // Disk tab's "Recent Metrics") keep `<CardTitle>{title}</CardTitle>`.
-  it("renders CardTitle when an explicit title prop is supplied", () => {
-    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
-    const { container } = render(
-      <DatastoreMetricsPanel
-        kind="service"
-        resource="srv-x"
-        title="Recent Metrics"
-      />,
-    );
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Recent Metrics" }),
-    ).toBeInTheDocument();
-    expect(
-      container.querySelector('[data-slot="card-title"]'),
-    ).toHaveTextContent("Recent Metrics");
-  });
 });
 
 // w6/m459, w6/138: Render's Active Connections chart reads the plan's
@@ -1796,7 +1649,7 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
       "keyvalue",
       "red-free123",
       "memory_limit",
-      expect.objectContaining({ skip: false }),
+      expect.not.objectContaining({ skip: true }),
     );
     expect(screen.getByText("Limit 25 MiB")).toBeInTheDocument();
     expect(screen.getByText("Limit 50")).toBeInTheDocument();
@@ -1874,8 +1727,7 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
 });
 
 // w37/m925: a Postgres's and a Key Value's charts zoom the page on a drag, as
-// Render's. w37/005: a service's disk chart zooms too, through the range
-// picker bex's Disk tab has and Render's disk card has not.
+// Render's.
 describe("DatastoreMetricsPanel zoom", () => {
   beforeEach(() => {
     mockUseDatastoreMetrics.mockReset();
@@ -1891,7 +1743,6 @@ describe("DatastoreMetricsPanel zoom", () => {
   it.each([
     ["database", "dpg-abc"],
     ["keyvalue", "red-abc"],
-    ["service", "srv-abc"],
   ] as const)(
     "hands a drag across a %s's chart to the host as its custom range",
     (kind, resource) => {

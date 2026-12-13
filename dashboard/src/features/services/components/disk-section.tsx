@@ -1,5 +1,4 @@
 import { ServiceTabDescription } from "@/features/services/components/service-tab-description";
-import { Link } from "@tanstack/react-router";
 import {
   CheckCircle2,
   HardDrive,
@@ -43,12 +42,8 @@ import {
   useDiskSnapshots,
 } from "@/features/services/hooks/use-disks";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { DatastoreMetricsPanel } from "@/features/metrics/components/datastore-metrics-panel";
+import { DiskRecentMetrics } from "@/features/services/components/disk-recent-metrics";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
-import {
-  RECENT_METRICS_RANGE_PRESET,
-  type RangeSelection,
-} from "@/features/metrics/lib/range";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -115,8 +110,6 @@ export function DiskSection({
   serviceType,
   numInstances = 1,
   autoscalingEnabled = false,
-  range,
-  onRangeChange,
 }: {
   serviceId: string;
   plan: string | null;
@@ -124,9 +117,6 @@ export function DiskSection({
   serviceType: string | null;
   numInstances?: number | null;
   autoscalingEnabled?: boolean;
-  /** The disk chart's URL-persisted range, threaded from the route (w4/703). */
-  range?: RangeSelection;
-  onRangeChange?: (range: RangeSelection) => void;
 }) {
   const { t } = useTranslations();
   // Render's Disk tab on Free is its upgrade dialog alone (w1/m693), before
@@ -242,41 +232,15 @@ export function DiskSection({
     <div className="space-y-6">
       {
         <>
-          {/* The series is the same kubelet volume-stats pair a managed
-              datastore's disk chart reads, so it reuses that panel rather than
-              growing a second chart stack (ADR082 D6). Usage is observability
-              only — billing meters PROVISIONED GB (D9), which is why the
-              provisioned size rides in the header beside the chart, exactly as
-              Render prints "Size 1 GB" above its own. */}
-          {/* Usage is a service metric: left out for a role that may not
-              view it (w9/m621). */}
+          {/* Render's Disk page Recent Metrics card (w37/018): one Disk Usage
+              chart over the card's own 48 hours, with no range picker. Usage is
+              a service metric, so it stays hidden for a role that may not view
+              it (w9/m621). */}
           <ActivityGate fallback={null}>
-            <DatastoreMetricsPanel
-              kind="service"
-              resource={serviceId}
-              defaultRange={RECENT_METRICS_RANGE_PRESET}
-              range={range}
-              onRangeChange={onRangeChange}
-              title={t("services.diskUsageTitle")}
-              description={
-                <>
-                  {t("services.diskUsageDescription")}{" "}
-                  <Link
-                    to="/services/$serviceId/metrics"
-                    params={{ serviceId }}
-                    className="underline underline-offset-2 hover:text-foreground"
-                  >
-                    {t("services.scalingMetricsViewAll")}
-                  </Link>
-                </>
-              }
-              diskCapacityLabel={
-                <span className="text-xs text-muted-foreground">
-                  {t("services.diskProvisionedLabel", {
-                    size: String(disk.sizeGB),
-                  })}
-                </span>
-              }
+            <DiskRecentMetrics
+              key={serviceId}
+              serviceId={serviceId}
+              sizeGB={disk.sizeGB}
             />
           </ActivityGate>
           <Card>
