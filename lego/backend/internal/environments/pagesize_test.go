@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -54,6 +55,18 @@ func TestListEnvironmentsPagesAtTheAdvertisedDefault(t *testing.T) {
 			t.Fatalf("seed: %v", err)
 		}
 	}
+	// The fake stamps no CreatedAt (all zero), so its list order would be
+	// map-random; PG always stamps one. Restamp distinct creation times in
+	// name order so the store's creation order is deterministic, as in prod.
+	for i := range total {
+		name := fmt.Sprintf("env-%03d", i)
+		for id, e := range st.envs {
+			if e.ProjectID == "prj-1" && e.Name == name {
+				e.CreatedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Hour)
+				st.envs[id] = e
+			}
+		}
+	}
 	svc, _ := newServiceWithClient(st)
 	client := newMCPClient(t, ctx, svc)
 
@@ -71,20 +84,14 @@ func TestListEnvironmentsPagesAtTheAdvertisedDefault(t *testing.T) {
 		return out.Environments
 	}
 
-	// An unpaged call returns the store's own (map) order untouched, so its
-	// first element is arbitrary. A page is cursor-SORTED, so the cursor to
-	// resume from is the smallest id — taking all[0] here would make the
-	// expected page size depend on where a random id happened to sort.
+	// An unpaged call returns the store's own order untouched. A page walks
+	// that same (creation) order, like REST, so the cursor to resume from
+	// is the unpaged list's first element.
 	all := call(t, map[string]any{"projectId": "prj-1"})
 	if len(all) != total {
 		t.Fatalf("unpaged = %d environments, want all %d", len(all), total)
 	}
-	ids := make([]string, 0, len(all))
-	for _, e := range all {
-		ids = append(ids, e.ID)
-	}
-	slices.Sort(ids)
-	firstCursor := ids[0]
+	firstCursor := all[0].ID
 
 	t.Run("a cursor with no limit yields the default page, not one item", func(t *testing.T) {
 		got := len(call(t, map[string]any{"projectId": "prj-1", "cursor": firstCursor}))
@@ -110,15 +117,20 @@ func TestListEnvironmentsMCPPaginationReturnsCursor(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
 	st.addProject(store.Project{ID: "prj-empty", TenantID: "tea-a", Name: "empty-stack"})
+	// wantIDs is creation order: a paged walk follows the store's creation
+	// order like REST's, not id order. The fake stamps no CreatedAt, so
+	// restamp distinct times in creation order to pin that order (PG
+	// always stamps created_at).
 	wantIDs := make([]string, 0, 3)
-	for _, name := range []string{"alpha", "beta", "gamma"} {
+	for i, name := range []string{"alpha", "beta", "gamma"} {
 		env, err := st.CreateEnvironment(ctx, "prj-1", "tea-a", name)
 		if err != nil {
 			t.Fatalf("seed %s: %v", name, err)
 		}
+		env.CreatedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Hour)
+		st.envs[env.ID] = env
 		wantIDs = append(wantIDs, ids.EnvironmentPublicID(env.ID))
 	}
-	slices.Sort(wantIDs)
 
 	svc, _ := newServiceWithClient(st)
 	client := newMCPClient(t, ctx, svc)
