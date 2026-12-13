@@ -1,0 +1,40 @@
+# w22 · m1088 — A sandbox create takes every env name Render takes: bex-api drops its `BEX_`, `EXECD_` and `OPENSANDBOX_` refusal, and OpenSandbox's server and bootstrap stop consuming the caller's names
+
+**Worker:** worker22 **Goal:** a sandbox created with any environment variable Render takes starts as one without it, and every command in it sees exactly the caller's value, on REST, GraphQL and MCP, as on Render. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | bex-api takes `BEX_*` and every `EXECD_*` and `OPENSANDBOX_*` name nothing in the Pod reads, and refuses until t004 only the names whose value OpenSandbox would drop, hide or run | 45m | — |
+| [t002](t002.md) | A carried OpenSandbox server patch keeps every caller name in a sandbox's env: no egress split without a network policy, and no `EXECD` of its own after the caller's | 1h | — |
+| [t003](t003.md) | A sandbox's start reads none of the caller's names: `BOOTSTRAP_CMD`, `BOOTSTRAP_SHELL`, `EXECD`, `EXECD_ENVS` and `OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT` change nothing at start | 1h | t002 |
+| [t004](t004.md) | bex-api takes every name once production runs t002 and t003; ADR042, ADR018 and the CLI checklist follow | 45m | t001, t003 |
+| [t005](t005.md) | Walk it with the unmodified Render CLI v2.43.0 on dev-N and on production | 45m | t004 |
+| [t006](t006.md) | Render parity | 20m | t005 |
+| [t007](t007.md) | Simplify | 20m | t006 |
+| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t009](t009.md) | Closeout | 10m | t008 |
+
+Total: **9 tasks, ~5h35m**.
+
+## Definition of done
+
+1. A create naming any of `BEX_X`, `EXECD`, `EXECD_ENVS`, `EXECD_TOKEN`, `OPENSANDBOX_X`, `OPENSANDBOX_EGRESS_MODE`, `OPENSANDBOX_EGRESS_FOO`, `OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT`, `BOOTSTRAP_CMD` and `BOOTSTRAP_SHELL` answers on REST, GraphQL and MCP as a create without them does. `SANDBOX_ENV_INVALID` is left only for Render's limits (100 variables, 256 KB) and the name and value rules a service's env has. `go test ./...` in `lego/backend` passes.
+2. In such a sandbox, `env` run through an exec prints each caller value unchanged. The sandbox starts as fast as one without them, runs its entrypoint, starts its commands in `/root` (or an imported image's `WORKDIR`), and keeps the variables across a suspend and a resume.
+3. The server patch and the start change check themselves when their images build, pass on dev-N, and are in the production pin. The unmodified Render CLI v2.43.0 walk (t005) passes on production in a disposable sandbox.
+4. ADR042 § Sandbox environment variables names no reserved name. ADR018's `env` row in [render-operation-omissions.md](../../../docs/ADR018/render-operation-omissions.md) is ✅ with no divergence, and the CLI checklist's `--env-var` line agrees.
+
+## Source + Goal linkage
+
+- **Source:** promoted from inbox note [w22/090](../done/090.md), which w22/m957 t006 filed on 2026-12-13. render.com/docs/sandboxes-creating, /docs/sandboxes-limits, /docs/sandboxes-executing and /docs/sandboxes, read that day, name no reserved env-var name. bex refuses `BEX_`, `EXECD_` and `OPENSANDBOX_` (`reservedSandboxEnvPrefixes`, `lego/backend/internal/sandbox/service.go`) with no user sign-off, and [AGENTS.md](../../../AGENTS.md) lets a divergence stand only with one. None is needed to reach Render's behavior, so this milestone takes the parity option.
+- **Findings at promotion (2026-12-13):**
+  - **`BEX_` guards nothing in a public sandbox.** The public create refuses the agent-session templates whatever the env (`tmpl.SessionOnly`, `service.go` `Create`), and those are the only templates whose entrypoint reads `BEX_*` names. The base template sets no env. The credential broker injects only `HTTPS_PROXY`, `NO_PROXY` and the CA-bundle names, below the caller's (`BrokerConfig.Inject`, `broker_wiring.go`). `bex-exec` and the `sandboxdir` scripts read only `HOME`.
+  - **OpenSandbox 0.2.2's server consumes two of the caller's names.** Its `split_egress_env` (`opensandbox_server/services/helpers.py`, called from `k8s/create_helpers.py`) moves every `OPENSANDBOX_EGRESS_*` name out of the sandbox's env. Names on its allow-list are dropped, because bex sends no `networkPolicy` (`createRequest`, `internal/sandbox/client.go`), and any other name fails the create with its 400 `INVALID_PARAMETER`. Its `_build_main_container` (`k8s/provider_common.py`) appends `EXECD=/opt/opensandbox/execd` after the caller's env. Kubernetes keeps the last of two entries with one name, so a caller's `EXECD` is silently hidden. `EXECD` itself is not refused today: the prefix is `EXECD_`.
+  - **The pinned `bootstrap.sh` (`opensandbox/execd:v1.0.16`, the base of `deploy/opensandbox/execd.Dockerfile`) reads five of the caller's names before the entrypoint runs.** `BOOTSTRAP_CMD` is run in place of bex's entrypoint, so the start-directory record and the `sleep` never run. It is not refused today. `BOOTSTRAP_SHELL` matters only on that path. `EXECD` names what `$EXECD &` starts. `EXECD_ENVS` names a file it creates with `touch`. A truthy `OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT` makes it wait 30 s for a CA file that never comes; the server copies that one name into the sandbox's env as well.
+  - **Every other `EXECD_*` and `OPENSANDBOX_*` name reaches the sandbox unchanged**, and since w22/m957 no execd runs to read them.
+  - **The images ship differently.** `deploy.yml` builds the server image, and `scripts/opensandbox-server-image.sh` keys it on `patches/server-*`, so a new patch ships with the next deploy. The execd image is published by `sandbox-execd-image.yml` on `main` and then pinned in `sandbox-cluster.toml`, `sandbox-k8s.toml` and `scripts/dev-env/agent/sandbox-local.toml` (m957 t002). A resume keeps the init container a sandbox was created with (m957's correction of 2026-12-13), so only new sandboxes get a new `bootstrap.sh`.
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); [ADR042 § Sandbox environment variables](../../../docs/ADR042-sandbox-cluster-substrate.md#sandbox-environment-variables-w32m297); ADR018's `env` row.
+- **Expected outcome:** code written against Render's docs that sets any of these names on a sandbox runs on bex unchanged. A caller who sets `BOOTSTRAP_CMD` or `EXECD`, which bex takes today, gets a sandbox that starts normally and the value they set, instead of a sandbox that skips its own start or a value that is quietly replaced.
+- **Why now:** w22/m957 removed execd, the reason the `EXECD_` prefix was reserved, and is now in production (pin `19c25c3dff0f`). ADR018's row calls the refusal "a small recorded divergence" with no sign-off, which the parity rule does not allow to stand.
+- **Render parity task:** included (t006). The REST, GraphQL and MCP answers to a create change. The dashboard is `—` on both sides: neither Render's dashboard nor bex's creates a sandbox with env.
