@@ -513,6 +513,9 @@ func (s *Service) authorizeChangeOrganizationRole(ctx context.Context, orgID, me
 // same adapters and reason; see authorizeChangeRole.
 func (s *Service) authorizeRemoveFromOrganization(ctx context.Context, orgID, member string) (context.Context, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return ctx, err
+	}
 	err := s.AuthorizeOnTargetAs(ctx, core.AuditVerbOrgMemberRemoved, core.RelCanManage, core.OrganizationObject(orgID), core.MemberTarget(member))
 	return ctx, err
 }
@@ -617,6 +620,13 @@ func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member stri
 		return rerr
 	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	// Removing an org member ends their membership in every org workspace —
+	// durable authority destroyed past the caller's consent — so it takes
+	// ChangeOrganizationRole's credential-class gate (round 24, H-1): only a
+	// direct session or a platform client may end an org membership.
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return err
+	}
 	object := core.OrganizationObject(orgID)
 	if err := s.AuthorizeOnTarget(ctx, core.RelCanManage, object, core.MemberTarget(subject)); err != nil {
 		return err
@@ -694,6 +704,13 @@ func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member stri
 // to public workspaces only (they receive the Developer role)").
 func (s *Service) JoinWorkspace(ctx context.Context, workspaceID string) (JoinedWorkspaceView, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	// A join writes a durable membership that outlives the caller's consent,
+	// so it takes the membership-issuance credential-class gate (round 24,
+	// H-1), as Invite does: a delegated third-party token may not seat even
+	// its own subject.
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return JoinedWorkspaceView{}, err
+	}
 	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanJoin, workspaceID)
 	if err != nil {
 		return JoinedWorkspaceView{}, err
@@ -708,6 +725,13 @@ func (s *Service) JoinWorkspace(ctx context.Context, workspaceID string) (Joined
 // in the workspace at another role becomes its admin.
 func (s *Service) JoinWorkspaceAsAdmin(ctx context.Context, workspaceID string) (JoinedWorkspaceView, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	// Joining as Admin writes a durable administrator membership, so it
+	// takes the membership-issuance credential-class gate (round 24, H-1):
+	// a delegated third-party token must not promote its subject to Admin
+	// past the consent that issued it.
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return JoinedWorkspaceView{}, err
+	}
 	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanJoinAsAdmin, workspaceID)
 	if err != nil {
 		return JoinedWorkspaceView{}, err
