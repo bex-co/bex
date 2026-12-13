@@ -184,7 +184,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	fields := graphql.Fields{
 		"sandboxes": &graphql.Field{
 			Type: graphql.NewList(sandboxGQLType),
-			Args: graphql.FieldConfigArgument{
+			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
 				"ownerId": gqlutil.Arg(graphql.String),
 				// Render's list `status` filter; omitted = every status but terminated.
 				"status": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
@@ -192,9 +192,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"name": gqlutil.Arg(graphql.String),
 				// Render's group filter (w22/m311): the group must belong to ownerId.
 				"sandboxGroupId": gqlutil.Arg(graphql.String),
-			},
+			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.listFiltered(gqlutil.OwnerScoped(p), gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "name"), gqlutil.Str(p.Args, "sandboxGroupId"))
+				out, err := s.listFiltered(gqlutil.OwnerScoped(p), gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "name"), gqlutil.Str(p.Args, "sandboxGroupId"))
+				if err != nil {
+					return nil, err
+				}
+				return gqlutil.Page(p, out, func(b Sandbox) string { return b.ID })
 			},
 		},
 		// Render's execution history, newest first (w32/m298).

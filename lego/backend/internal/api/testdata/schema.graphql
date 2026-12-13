@@ -3064,7 +3064,7 @@ type Query {
   blueprintPreview(blueprintId: String, branch: String, commitId: String, existingResources: String, name: String, ownerId: String, path: String, repo: String!): BlueprintPreview
   blueprintSync(id: String!, ownerId: String, syncId: String!): BlueprintSyncDetail
   blueprintSyncs(cursor: String, id: String!, limit: Int, ownerId: String): [BlueprintSync]
-  blueprints(ownerId: String): [Blueprint]
+  blueprints(cursor: String, limit: Int, ownerId: String): [Blueprint]
   build(buildSourceId: String!, id: String!): Build
   buildSource(id: String!): BuildSource
   buildSources(createdAfter: String, createdBefore: String, cursor: String, limit: Int, name: [String!], ownerId: String, projectId: String, updatedAfter: String, updatedBefore: String): [BuildSource]
@@ -3092,7 +3092,7 @@ type Query {
   databaseTableScans(id: String!): [DatabaseTableScan]
   databaseTopQueries(id: String!): [DatabaseTopQuery]
   databaseUsers(id: String!): [DatabaseUser]
-  databases(cursor: String, limit: Int, ownerId: String): [Database]
+  databases(createdAfter: String, createdBefore: String, cursor: String, environmentId: [String!], limit: Int, name: [String!], ownerId: String, region: [String!], suspended: [String!], updatedAfter: String, updatedBefore: String): [Database]
   datastoreMetrics(query: DatastoreMetricsQueryInput!): [MetricSeries]
   defaultDataCenter: DataCenter!
   deploy(deployId: String!, serviceId: String!): Deploy
@@ -3102,16 +3102,16 @@ type Query {
   disk(id: String!): Disk
   diskSnapshotHealth(id: String!): DiskSnapshotHealth
   diskSnapshots(id: String!): [DiskSnapshot]
-  disks(serviceId: String): [Disk]
+  disks(createdAfter: String, createdBefore: String, cursor: String, diskId: [String!], limit: Int, name: [String!], serviceId: String, updatedAfter: String, updatedBefore: String): [Disk]
   enforcedLoginCheck(loginTypes: [LoginType!]!, organizationId: String!): EnforcedLoginCheck!
   envGroup(id: String!): EnvGroup
   envGroupActions(id: String!, ownerId: String): [ActionDecision!]!
   envGroupSecretFile(confirm: String, id: String!, name: String!): EnvGroupSecretFile
   envGroupVar(confirm: String, id: String!, key: String!): EnvGroupVar
-  envGroups(cursor: String, limit: Int, ownerId: String): [EnvGroup]
+  envGroups(createdAfter: String, createdBefore: String, cursor: String, environmentId: [String!], limit: Int, name: [String!], ownerId: String, updatedAfter: String, updatedBefore: String): [EnvGroup]
   envVars(cursor: String, limit: Int, serviceId: String!): [EnvVarWithCursor]
   environment(id: String!): Environment
-  environments(cursor: String, limit: Int, projectId: String!): [Environment]
+  environments(createdAfter: String, createdBefore: String, cursor: String, environmentId: [String!], limit: Int, name: [String!], projectId: String!, updatedAfter: String, updatedBefore: String): [Environment]
   firstServiceCreationCompleted(ownerId: String!): Boolean!
   generateBlueprint(envGroupIds: [String], keyValueIds: [String], ownerId: String, postgresIds: [String], serviceIds: [String]): GeneratedBlueprint
   gitClaimSelection(id: String!, ownerId: String): GitClaimSelection
@@ -3127,8 +3127,8 @@ type Query {
   keyValueInstanceTypes: [KeyValueInstanceType]
   keyValueIpAllowList(id: String!): [String]
   keyValueLogs(cursor: String, direction: String, endTime: String, id: String!, instance: [String], limit: Int, startTime: String, text: String): [KeyValueLogEntry]
-  keyValues(cursor: String, limit: Int, ownerId: String): [KeyValue]
-  logLabelValues(build: [String!], direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], label: String!, level: [String!], method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): [String!]
+  keyValues(createdAfter: String, createdBefore: String, cursor: String, environmentId: [String!], limit: Int, name: [String!], ownerId: String, region: [String!], suspended: [String!], updatedAfter: String, updatedBefore: String): [KeyValue]
+  logLabelValues(build: [String!], direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], label: String!, level: [String!], limit: Int, method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): [String!]
   logRetention(resource: String!): LogRetention
   logStreamSettings(ownerId: String): LogStreamSettings
   logs(build: [String!], deployId: String, direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], level: [String!], limit: Int, method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): LogList
@@ -3165,7 +3165,7 @@ type Query {
   pushNotificationSettings: PushNotificationSettings
   pushNotificationsAvailable(ownerId: String): Boolean!
   registryCredential(id: String!, ownerId: String): RegistryCredential
-  registryCredentials(ownerId: String): [RegistryCredential]
+  registryCredentials(createdAfter: String, createdBefore: String, cursor: String, limit: Int, name: [String!], ownerId: String, type: [String!], updatedAfter: String, updatedBefore: String, username: [String!]): [RegistryCredential]
   repoBranches(ownerId: String, repo: String!): [String]
   repoBranchesNamed(names: [String!]!, ownerId: String, repo: String!): [String!]
   repoRuntimeDetection(branch: String!, ownerId: String, repo: String!, rootDir: String): RepoRuntimeDetection
@@ -3189,7 +3189,7 @@ type Query {
   sandboxSnapshot(id: String!, ownerId: String, sandboxGroupId: String): SandboxSnapshot
   sandboxSnapshots(cursor: String, limit: Int, name: String, ownerId: String, sandboxGroupId: String!, status: [String!]): [SandboxSnapshot]
   sandboxSnapshotsForGroup(input: SandboxSnapshotsFilterInput!): SandboxSnapshotPage!
-  sandboxes(name: String, ownerId: String, sandboxGroupId: String, status: [String!]): [Sandbox]
+  sandboxes(cursor: String, limit: Int, name: String, ownerId: String, sandboxGroupId: String, status: [String!]): [Sandbox]
   sandboxesForGroup(input: SandboxesForGroupFilterInput!): SandboxesForGroupPage!
   savedSearch(id: String!): SavedSearch
   savedSearches(projectId: String!, type: SavedSearchType): [SavedSearch!]!
@@ -3201,7 +3201,7 @@ type Query {
   serviceEvents(cursor: String, endTime: String, limit: Int, serviceId: String!, startTime: String, type: String): [ServiceEvent]
   serviceInstances(id: String!): [ServiceInstance]
   serviceNameAvailable(name: String!): NameAvailability
-  services(cursor: String, limit: Int, ownerId: String): [Service]
+  services(createdAfter: String, createdBefore: String, cursor: String, env: [String!], environmentId: [String!], limit: Int, name: [String!], ownerId: String, region: [String!], suspended: [String!], type: [String!], updatedAfter: String, updatedBefore: String): [Service]
   servicesForRegistryCredential(registryCredentialId: String!): [RegistryCredentialService]
   session: Session!
   sshKeys: [SSHKey]
@@ -3215,7 +3215,7 @@ type Query {
   webPushVapidPublicKey(ownerId: String): String
   webhookDeliveries(cursor: String, endpointId: String!, limit: Int, ownerId: String, sentAfter: String, sentBefore: String, status: String): [WebhookDelivery]
   webhookEndpoint(id: String!, ownerId: String): WebhookEndpoint
-  webhookEndpoints(ownerId: String): [WebhookEndpoint]
+  webhookEndpoints(cursor: String, limit: Int, ownerId: String): [WebhookEndpoint]
   webhookEventTypes: [String]
   workspace(id: String!): Workspace
   workspaceBillingEmail(workspaceId: String!): WorkspaceBillingEmail
@@ -3223,7 +3223,7 @@ type Query {
   workspaceBillingReadiness(workspaceId: String!): WorkspaceBillingReadiness
   workspaceCreationAttempt(id: String!): WorkspaceCreationAttempt
   workspaceCreationPolicy(plan: String!): WorkspaceCreationPolicy
-  workspaceEnvironments(cursor: String, limit: Int, ownerId: String!): [Environment]
+  workspaceEnvironments(createdAfter: String, createdBefore: String, cursor: String, environmentId: [String!], limit: Int, name: [String!], ownerId: String!, updatedAfter: String, updatedBefore: String): [Environment]
   workspaceInvitePreview(token: String!): WorkspaceInvitePreview
   workspaceInvites(workspaceId: String!): [WorkspaceInvite]
   workspaceLimits(ownerId: String!): ResourceLimits
@@ -3233,7 +3233,7 @@ type Query {
   workspacePlanChangeBlockers(id: String!, plan: String!): [WorkspacePlanChangeBlocker!]!
   workspacePlanChangeEffects(id: String!, plan: String!): [WorkspacePlanChangeEffect!]!
   workspaceSeatUsage(workspaceId: String!): WorkspaceSeatUsage
-  workspaces: [Workspace]
+  workspaces(cursor: String, email: [String!], limit: Int, name: [String!]): [Workspace]
 }
 
 type ReadReplicaConnectionInfo {

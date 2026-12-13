@@ -20,12 +20,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/managedoidc"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -1485,6 +1487,51 @@ var syncBlueprintResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// The enums GET /v1/services pins for its type and env filters, in Render's order.
+var (
+	serviceTypeFilterEnum    = []string{"static_site", "web_service", "private_service", "background_worker", "cron_job"}
+	serviceRuntimeFilterEnum = []string{"docker", "elixir", "go", "node", "python", "ruby", "rust", "image"}
+)
+
+// gqlServiceFilter is GET /v1/services' filters as a row predicate over
+// GraphQL arguments, so the two surfaces keep the same rows (w2/117).
+func gqlServiceFilter(args map[string]any) (func(AppView) bool, error) {
+	f, err := gqlutil.ListFilterOf(args)
+	if err != nil {
+		return nil, err
+	}
+	var environmentIDs []string
+	for _, e := range gqlutil.StringList(args["environmentId"]) {
+		environmentIDs = append(environmentIDs, ids.EnvironmentPublicID(e))
+	}
+	types, runtimes, regions := gqlutil.StringList(args["type"]), gqlutil.StringList(args["env"]), gqlutil.StringList(args["region"])
+	suspended := gqlutil.StringList(args["suspended"])
+	for _, e := range []struct {
+		key  string
+		enum []string
+	}{{"type", serviceTypeFilterEnum}, {"env", serviceRuntimeFilterEnum}, {"region", gqlutil.RegionFilterEnum}} {
+		for _, value := range gqlutil.StringList(args[e.key]) {
+			if _, err := core.ParseEnum(e.key, value, e.enum...); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, value := range suspended {
+		if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
+			return nil, err
+		}
+	}
+	return func(a AppView) bool {
+		return (len(f.Names) == 0 || f.HasName(renderServiceName(a))) &&
+			(len(environmentIDs) == 0 || slices.Contains(environmentIDs, a.EnvironmentID)) &&
+			(len(types) == 0 || slices.Contains(types, effectiveType(a.Type))) &&
+			(len(suspended) == 0 || slices.Contains(suspended, core.SuspendedEnum(a.Suspended))) &&
+			(len(runtimes) == 0 || effectiveType(a.Type) != "static_site" && slices.Contains(runtimes, a.Runtime)) &&
+			(len(regions) == 0 || slices.Contains(regions, a.Region)) &&
+			f.Created.Contains(a.CreatedAt) && f.Updated.Contains(a.UpdatedAt)
+	}, nil
+}
+
 // GraphQLQuery returns the App read fields (Render dashboard names services /
 // server(id)) for the composition root to merge into the root Query.
 func (s *Service) GraphQLQuery() graphql.Fields {
@@ -1504,15 +1551,26 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		"services": &graphql.Field{
 			Type: graphql.NewList(serviceGQLType),
-			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
+			Args: gqlutil.ListFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
 				// ownerId mirrors Render's REST/MCP services list filter (w6/m2/t004).
 				"ownerId": gqlutil.Arg(graphql.String),
-			}),
+				// The rest are GET /v1/services' filters (w2/117).
+				"environmentId": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"type":          gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"suspended":     gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"env":           gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"region":        gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				out, err := s.List(p.Context, gqlutil.Str(p.Args, "ownerId"))
 				if err != nil {
 					return nil, err
 				}
+				keep, err := gqlServiceFilter(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				out = core.Filter(out, keep)
 				page, err := gqlutil.Page(p, out, func(a AppView) string { return a.ID })
 				if err != nil {
 					return nil, err
@@ -1645,11 +1703,15 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		// blueprints: list known render.yaml stack sources for a workspace (w2/m15).
 		"blueprints": &graphql.Field{
 			Type: graphql.NewList(blueprintGQLType),
-			Args: graphql.FieldConfigArgument{
+			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
 				"ownerId": gqlutil.Arg(graphql.String),
-			},
+			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListBlueprints(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				views, err := s.ListBlueprints(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
+				return gqlutil.Page(p, views, func(b BlueprintView) string { return b.ID })
 			},
 		},
 		// blueprint: fetch a single blueprint by id (w7/m27 — dashboard detail page).

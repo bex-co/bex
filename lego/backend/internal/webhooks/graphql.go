@@ -83,11 +83,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"webhookEndpoints": &graphql.Field{
 			Type: graphql.NewList(endpointGQLType),
-			Args: graphql.FieldConfigArgument{
+			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
 				"ownerId": gqlutil.Arg(graphql.String),
-			},
+			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.List(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				// The page is the service's, which judges the cursor as REST does;
+				// an absent limit keeps every endpoint, as the dashboard reads them.
+				limit, set, err := gqlutil.PageLimitRange(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				if !set {
+					limit = core.MaxPageLimit
+				}
+				return s.ListPage(p.Context, []string{gqlutil.Str(p.Args, "ownerId")}, gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"webhookEndpoint": &graphql.Field{

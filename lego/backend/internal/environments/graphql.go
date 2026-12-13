@@ -17,6 +17,8 @@ limitations under the License.
 package environments
 
 import (
+	"slices"
+
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -52,12 +54,36 @@ var environmentGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// environmentFilterArgs declares the filters REST's list-environments takes
+// beside the page: name, environmentId and the created* and updated* windows.
+func environmentFilterArgs(args graphql.FieldConfigArgument) graphql.FieldConfigArgument {
+	args["environmentId"] = gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String)))
+	return gqlutil.ListFilterArgs(gqlutil.PageArgs(args))
+}
+
+// environmentFilterOf is filterEnvironmentList's predicate over GraphQL arguments.
+func environmentFilterOf(args map[string]any) (func([]EnvironmentView) []EnvironmentView, error) {
+	f, err := gqlutil.ListFilterOf(args)
+	if err != nil {
+		return nil, err
+	}
+	var wanted []string
+	for _, id := range gqlutil.StringList(args["environmentId"]) {
+		wanted = append(wanted, ids.EnvironmentPublicID(id))
+	}
+	return func(in []EnvironmentView) []EnvironmentView {
+		return core.Filter(in, func(e EnvironmentView) bool {
+			return f.Keep(e.Name, e.CreatedAt, e.UpdatedAt) && (len(wanted) == 0 || slices.Contains(wanted, e.ID))
+		})
+	}, nil
+}
+
 // GraphQLQuery contributes the environments reads to the root Query.
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"environments": &graphql.Field{
 			Type: graphql.NewList(environmentGQLType),
-			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
+			Args: environmentFilterArgs(graphql.FieldConfigArgument{
 				"projectId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
@@ -72,10 +98,15 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
+				keep, err := environmentFilterOf(p.Args)
+				if err != nil {
+					return nil, err
+				}
 				out, err := s.listFetched(p.Context, project)
 				if err != nil {
 					return nil, err
 				}
+				out = keep(out)
 				if cursor, ok := p.Args["cursor"].(string); ok {
 					p.Args["cursor"] = ids.EnvironmentPublicID(cursor)
 				}
@@ -84,7 +115,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		"workspaceEnvironments": &graphql.Field{
 			Type: graphql.NewList(environmentGQLType),
-			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
+			Args: environmentFilterArgs(graphql.FieldConfigArgument{
 				"ownerId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
@@ -99,10 +130,15 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
+				keep, err := environmentFilterOf(p.Args)
+				if err != nil {
+					return nil, err
+				}
 				out, err := s.listWorkspaceFetched(p.Context, workspaceID)
 				if err != nil {
 					return nil, err
 				}
+				out = keep(out)
 				if cursor, ok := p.Args["cursor"].(string); ok {
 					p.Args["cursor"] = ids.EnvironmentPublicID(cursor)
 				}

@@ -17,6 +17,8 @@ limitations under the License.
 package registrycreds
 
 import (
+	"slices"
+
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -167,17 +169,53 @@ var replacementCredentialGQLInput = graphql.NewInputObject(graphql.InputObjectCo
 	},
 })
 
+// filterCredentialViews is REST's list-registrycredentials filters (type, name,
+// username, created*, updated*) and page over GraphQL arguments.
+func filterCredentialViews(args map[string]any, views []CredentialView) ([]CredentialView, error) {
+	types := gqlutil.StringList(args["type"])
+	for _, registry := range types {
+		if err := checkRenderRegistry("type", registry); err != nil {
+			return nil, err
+		}
+	}
+	usernames := gqlutil.StringList(args["username"])
+	f, err := gqlutil.ListFilterOf(args)
+	if err != nil {
+		return nil, err
+	}
+	limit, limitSet, err := gqlutil.PageLimitRange(args)
+	if err != nil {
+		return nil, err
+	}
+	if !limitSet {
+		limit = core.DefaultPageLimit
+	}
+	cursor, cursorSet := args["cursor"].(string)
+	views = core.Filter(views, func(v CredentialView) bool {
+		return (len(types) == 0 || slices.Contains(types, renderRegistry(v.Host))) &&
+			(len(usernames) == 0 || slices.Contains(usernames, v.Username)) &&
+			f.KeepRFC3339(v.Name, v.CreatedAt, v.UpdatedAt)
+	})
+	return core.StablePage(views, cursor, limit, cursorSet || limitSet, func(v CredentialView) string { return v.ID }), nil
+}
+
 // GraphQLQuery returns registryCredentials(ownerId), registryCredential(id,
 // ownerId), credential replacement preflights and isDeployableImage.
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"registryCredentials": &graphql.Field{
 			Type: graphql.NewList(credentialGQLType),
-			Args: graphql.FieldConfigArgument{
-				"ownerId": gqlutil.Arg(graphql.String),
-			},
+			Args: gqlutil.ListFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
+				"ownerId":  gqlutil.Arg(graphql.String),
+				"type":     gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"username": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				views, err := s.List(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
+				views, err = filterCredentialViews(p.Args, views)
 				if err != nil {
 					return nil, err
 				}

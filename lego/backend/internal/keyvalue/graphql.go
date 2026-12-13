@@ -131,18 +131,26 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"keyValues": &graphql.Field{
 			Type: graphql.NewList(keyValueGQLType),
-			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
+			Args: gqlutil.DatastoreFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
 				// ownerId mirrors Render's REST/MCP key-value list filter (w6/m4/t002).
 				"ownerId": gqlutil.Arg(graphql.String),
 				// Keep the dashboard's existing [KeyValue] result shape; these optional
 				// args only select a stable page when a caller opts in.
-			}),
+			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				ownerID := gqlutil.Str(p.Args, "ownerId")
 				out, err := s.ListKeyValues(p.Context, ownerID)
 				if err != nil {
 					return nil, err
 				}
+				keep, err := gqlutil.DatastoreFilterOf(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				out = core.Filter(out, func(kv KeyValueView) bool {
+					return keep(gqlutil.DatastoreRow{ID: kv.ID, Name: kv.Name, EnvironmentID: kv.EnvironmentID, Region: kv.Region,
+						Suspended: kv.Suspended, CreatedAt: kv.CreatedAt, UpdatedAt: kv.UpdatedAt})
+				})
 				return gqlutil.Page(p, out, func(kv KeyValueView) string { return kv.ID })
 			},
 		},

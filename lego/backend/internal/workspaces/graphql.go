@@ -19,6 +19,7 @@ package workspaces
 import (
 	"context"
 	"maps"
+	"slices"
 
 	"github.com/graphql-go/graphql"
 
@@ -321,8 +322,27 @@ func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 		},
 		"workspaces": &graphql.Field{
 			Type: graphql.NewList(s.workspaceType()),
+			// Render's GET /v1/owners filters (name, email) and page (w2/117).
+			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
+				"name":  gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"email": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				views, err := s.List(p.Context)
+				if err != nil {
+					return nil, err
+				}
+				names, emails := gqlutil.StringList(p.Args["name"]), gqlutil.StringList(p.Args["email"])
+				if len(names) > 0 || len(emails) > 0 {
+					owners, err := s.ListOwners(p.Context, OwnerFilter{Names: names, Emails: emails})
+					if err != nil {
+						return nil, err
+					}
+					views = slices.DeleteFunc(views, func(w WorkspaceView) bool {
+						return !slices.ContainsFunc(owners, func(o OwnerView) bool { return o.ID == w.ID })
+					})
+				}
+				views, err = gqlutil.Page(p, views, func(w WorkspaceView) string { return w.ID })
 				if err != nil {
 					return nil, err
 				}

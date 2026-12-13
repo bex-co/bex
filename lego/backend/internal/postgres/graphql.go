@@ -584,18 +584,26 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"databases": &graphql.Field{ // list; Render lists via env, bex offers a top-level list
 			Type: graphql.NewList(postgresGQLType),
-			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
+			Args: gqlutil.DatastoreFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
 				// ownerId mirrors Render's REST/MCP databases list filter (w6/m2/t004).
 				"ownerId": gqlutil.Arg(graphql.String),
 				// cursor/limit are bex's paged twin of this top-level dashboard list.
 				// The result remains [Database], so existing dashboard selections stay valid.
-			}),
+			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				ownerID := gqlutil.Str(p.Args, "ownerId")
 				out, err := s.ListPostgres(p.Context, ownerID)
 				if err != nil {
 					return nil, err
 				}
+				keep, err := gqlutil.DatastoreFilterOf(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				out = core.Filter(out, func(pg PostgresView) bool {
+					return keep(gqlutil.DatastoreRow{ID: pg.ID, Name: pg.Name, EnvironmentID: pg.EnvironmentID, Region: pg.Region,
+						Suspended: pg.Suspended, CreatedAt: pg.CreatedAt, UpdatedAt: pg.UpdatedAt})
+				})
 				return gqlutil.Page(p, out, func(pg PostgresView) string { return pg.ID })
 			},
 		},

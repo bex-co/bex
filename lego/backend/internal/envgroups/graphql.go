@@ -264,11 +264,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"envGroups": &graphql.Field{
 			Type: graphql.NewList(envGroupGQLType),
-			Args: graphql.FieldConfigArgument{
-				"ownerId": gqlutil.Arg(graphql.String),
-				"cursor":  gqlutil.Arg(graphql.String),
-				"limit":   gqlutil.Arg(graphql.Int),
-			},
+			Args: gqlutil.ListFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
+				"ownerId":       gqlutil.Arg(graphql.String),
+				"environmentId": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				// Authorize-first head, like the deploy, jobs and audit lists:
 				// the list's workspace is authorized before the limit is
@@ -282,6 +281,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
+				rows, err := gqlutil.ListFilterOf(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				filter.Names, filter.EnvironmentIDs = rows.Names, gqlutil.StringList(p.Args["environmentId"])
+				filter.CreatedBefore, filter.CreatedAfter = rows.Created.Before, rows.Created.After
+				filter.UpdatedBefore, filter.UpdatedAfter = rows.Updated.Before, rows.Updated.After
 				groups, err := s.listEnvGroupsFilteredFetched(bound, filter)
 				if err != nil {
 					return nil, err

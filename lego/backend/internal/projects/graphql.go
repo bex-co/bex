@@ -17,8 +17,6 @@ limitations under the License.
 package projects
 
 import (
-	"slices"
-
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -67,31 +65,6 @@ var savedSearchGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// gqlProjectFilter is REST's list-projects filters (name, created*, updated*)
-// as a row predicate, so the two surfaces keep the same rows (w2/115).
-func gqlProjectFilter(args map[string]any) (func(ProjectView) bool, error) {
-	var windows [2]core.TimeWindow
-	for i, field := range []string{"created", "updated"} {
-		before, err := core.ParseTimeArg(field+"Before", gqlutil.StrPtr(args, field+"Before"))
-		if err != nil {
-			return nil, err
-		}
-		after, err := core.ParseTimeArg(field+"After", gqlutil.StrPtr(args, field+"After"))
-		if err != nil {
-			return nil, err
-		}
-		windows[i] = core.TimeWindow{Before: before, After: after}
-		if err := windows[i].Validate(field+"Before", field+"After"); err != nil {
-			return nil, err
-		}
-	}
-	names := gqlutil.StringList(args["name"])
-	return func(p ProjectView) bool {
-		return (len(names) == 0 || slices.Contains(names, p.Name)) &&
-			windows[0].ContainsTime(p.CreatedAt) && windows[1].ContainsTime(p.UpdatedAt)
-	}, nil
-}
-
 // GraphQLQuery contributes the projects reads to the root Query.
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
@@ -111,14 +84,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		"savedSearch": gqlutil.IDVerb(savedSearchGQLType, s.SavedSearch),
 		"projects": &graphql.Field{
 			Type: graphql.NewList(projectGQLType),
-			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
-				"ownerId":       gqlutil.ReqArg(graphql.String),
-				"name":          gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
-				"createdBefore": gqlutil.Arg(graphql.String),
-				"createdAfter":  gqlutil.Arg(graphql.String),
-				"updatedBefore": gqlutil.Arg(graphql.String),
-				"updatedAfter":  gqlutil.Arg(graphql.String),
-			}),
+			Args: gqlutil.ListFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
+				"ownerId": gqlutil.ReqArg(graphql.String),
+			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				// Authorize before judging the limit, like the sibling
 				// lists: an unauthorized caller reads the authz refusal,
@@ -131,12 +99,12 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
-				keep, err := gqlProjectFilter(p.Args)
+				keep, err := gqlutil.ListFilterOf(p.Args)
 				if err != nil {
 					return nil, err
 				}
 				return s.listProjectsFetched(p.Context, workspaceID, func(ps []ProjectView) []ProjectView {
-					ps = core.Filter(ps, keep)
+					ps = core.Filter(ps, func(p ProjectView) bool { return keep.Keep(p.Name, p.CreatedAt, p.UpdatedAt) })
 					// The limit was judged above, so Page cannot refuse it.
 					page, _ := gqlutil.Page(p, ps, func(project ProjectView) string { return project.ID })
 					return page

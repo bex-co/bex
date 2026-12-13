@@ -702,12 +702,27 @@ func (s *Service) diskGQLQueryFields() graphql.Fields {
 	return graphql.Fields{
 		"disks": &graphql.Field{
 			Type: graphql.NewList(diskGQLType),
-			Args: graphql.FieldConfigArgument{
+			Args: gqlutil.ListFilterArgs(gqlutil.PageArgs(graphql.FieldConfigArgument{
 				"serviceId": &graphql.ArgumentConfig{Type: graphql.String},
-			},
+				"diskId":    gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+			})),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				serviceID, _ := p.Args["serviceId"].(string)
-				return s.ListDisks(p.Context, serviceID)
+				disks, err := s.ListDisks(p.Context, serviceID)
+				if err != nil {
+					return nil, err
+				}
+				// REST's list-disks filters (diskId, name, created*, updated*)
+				// and page, on the rows the caller may read (w2/117).
+				f, err := gqlutil.ListFilterOf(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				diskIDs := gqlutil.StringList(p.Args["diskId"])
+				disks = core.Filter(disks, func(d DiskView) bool {
+					return (len(diskIDs) == 0 || slices.Contains(diskIDs, d.ID)) && f.Keep(d.Name, d.CreatedAt, d.UpdatedAt)
+				})
+				return gqlutil.Page(p, disks, func(d DiskView) string { return d.ID })
 			},
 		},
 		"disk": &graphql.Field{

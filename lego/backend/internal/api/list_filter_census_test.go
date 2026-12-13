@@ -520,7 +520,11 @@ var censusDrift = map[string]string{}
 // censusUnwired is every twin the in-memory server cannot drive end to end,
 // with what is missing and the note that owns wiring it. A twin the census
 // does reach fails the test until it is removed.
-var censusUnwired = map[string]string{}
+var censusUnwired = map[string]string{
+	"list-disks":                "w2/117: the census server has no control-plane store, so GraphQL disks answers before its filters",
+	"list-registry-credentials": "w2/117: the census server has no registry credential store",
+	"list-owners":               "w2/117: the census server has no workspaces store",
+}
 
 // TestListFiltersMeanTheSameOnEverySurface is w2/m1012: each served Render
 // list is sent the same invalid filters on REST, its GraphQL field and its MCP
@@ -608,6 +612,10 @@ var validCases = map[string][]validCase{
 	"list-services": {
 		{"first page of two", map[string][]string{"limit": {"2"}}, 2},
 		{"one row", map[string][]string{"limit": {"1"}}, 1},
+		{"one name", map[string][]string{"name": {"api"}}, 1},
+		{"a name no service has", map[string][]string{"name": {"missing"}}, 0},
+		{"a window that excludes every row", map[string][]string{"createdBefore": {"2000-01-01T00:00:00Z"}}, 0},
+		{"a region no service has", map[string][]string{"region": {"singapore"}}, 0},
 	},
 	"list-build-sources": {
 		{"names comma or repeated", map[string][]string{"name": {"alpha", "beta"}}, 2},
@@ -626,6 +634,8 @@ var validCases = map[string][]validCase{
 	"list-environments": {
 		{"one name", map[string][]string{"name": {"prod"}}, 1},
 		{"a name no environment has", map[string][]string{"name": {"missing"}}, 0},
+		{"a window open at the top", map[string][]string{"createdAfter": {"2000-01-01T00:00:00Z"}}, 1},
+		{"a window that excludes every row", map[string][]string{"updatedBefore": {"2000-01-01T00:00:00Z"}}, 0},
 	},
 	"list-webhook-events": {
 		{"delivered only", map[string][]string{"status": {"delivered"}}, 1},
@@ -915,42 +925,80 @@ func TestListCursorFromAnotherWorkspaceMeansTheSameOnEverySurface(t *testing.T) 
 }
 
 // censusUndeclared holds the REST filters a surface does not declare, each
-// with why (w2/115). The census skips a surface that does not declare a
-// parameter, so without this list such a gap passes in silence.
-var censusUndeclared = map[string]string{
-	// Render's MCP list_projects takes cursor and workspaceId only
-	// (openapi/render-mcp-tools.json, pinned), so bex's tool matches it: the
-	// filters are REST's, and GraphQL projects declares them (w2/115).
-	"list-projects | MCP list_projects | createdAfter":  "Render's list_projects declares cursor and workspaceId only",
-	"list-projects | MCP list_projects | createdBefore": "Render's list_projects declares cursor and workspaceId only",
-	"list-projects | MCP list_projects | name":          "Render's list_projects declares cursor and workspaceId only",
-	"list-projects | MCP list_projects | updatedAfter":  "Render's list_projects declares cursor and workspaceId only",
-	"list-projects | MCP list_projects | updatedBefore": "Render's list_projects declares cursor and workspaceId only",
+// with why (w2/115, w2/117). The census skips a surface that does not declare a
+// parameter, so without this list such a gap passes in silence. An MCP tool
+// declares what Render's pinned tool declares (openapi/render-mcp-tools.json),
+// so a REST filter that tool lacks is REST's alone; a tool Render has no
+// counterpart for is bex's own and keeps its small argument set.
+var censusUndeclared = censusRecords(
+	censusRecord{"list-projects", "MCP list_projects", "Render's list_projects declares cursor and workspaceId only",
+		[]string{"createdAfter", "createdBefore", "name", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-owners", "MCP list_workspaces", "Render's list_workspaces declares no argument",
+		[]string{"email", "limit", "name"}},
+	censusRecord{"list-key-value", "MCP list_key_value", "Render's list_key_value declares workspaceId only",
+		[]string{"createdAfter", "createdBefore", "environmentId", "limit", "name", "region", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-redis", "MCP list_key_value", "Render's list_key_value declares workspaceId only",
+		[]string{"createdAfter", "createdBefore", "environmentId", "limit", "name", "region", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-postgres", "MCP list_postgres_instances", "Render's list_postgres_instances declares workspaceId only",
+		[]string{"createdAfter", "createdBefore", "environmentId", "includeReplicas", "limit", "name", "region", "suspended", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-postgres", "GraphQL databases", "bex has no read replicas, so REST ignores includeReplicas too",
+		[]string{"includeReplicas"}},
+	censusRecord{"list-services", "MCP list_services", "Render's list_services declares includePreviews, mode, type and workspaceId only",
+		[]string{"createdAfter", "createdBefore", "env", "environmentId", "limit", "name", "region", "suspended", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-services", "GraphQL services", "bex has no preview services (.pm/DO_NOT_DO.md), so either value lists the same",
+		[]string{"includePreviews"}},
+	censusRecord{"list-build-sources", "GraphQL buildSources", "bex has no preview services (.pm/DO_NOT_DO.md), so either value lists the same",
+		[]string{"includePreviews"}},
+	censusRecord{"list-build-sources", "MCP list_build_sources", "Render's pinned MCP has no such tool, and bex has no preview services (.pm/DO_NOT_DO.md)",
+		[]string{"includePreviews"}},
+	censusRecord{"list-events", "MCP list_events", "Render's list_events filters by eventTypes, which bex's tool takes; REST's type is the same filter, singular",
+		[]string{"type"}},
+	censusRecord{"list-logs", "GraphQL logs", "Render Workflows task runs are a recorded non-goal (.pm/DO_NOT_DO.md); REST refuses task and taskRun by name",
+		[]string{"task", "taskRun"}},
+	censusRecord{"list-logs", "MCP list_logs", "Render Workflows task runs are a recorded non-goal (.pm/DO_NOT_DO.md); mcp_parity.go records it",
+		[]string{"task", "taskRun"}},
+	censusRecord{"list-logs-values", "GraphQL logLabelValues", "Render Workflows task runs are a recorded non-goal (.pm/DO_NOT_DO.md); REST refuses task and taskRun by name",
+		[]string{"task", "taskRun"}},
+	censusRecord{"list-logs-values", "MCP list_log_label_values", "Render's list_log_label_values declares neither task, taskRun nor limit; task runs are a recorded non-goal",
+		[]string{"limit", "task", "taskRun"}},
+	censusRecord{"list-disks", "MCP list_disks", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"createdAfter", "createdBefore", "diskId", "limit", "name", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-env-groups", "MCP list_env_groups", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"createdAfter", "createdBefore", "environmentId", "name", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-environments", "MCP list_environments", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"createdAfter", "createdBefore", "environmentId", "name", "updatedAfter", "updatedBefore"}},
+	censusRecord{"list-registry-credentials", "MCP list_registry_credentials", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"createdAfter", "createdBefore", "limit", "name", "type", "updatedAfter", "updatedBefore", "username"}},
+	censusRecord{"list-sandboxes", "MCP list_sandboxes", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"limit"}},
+	censusRecord{"list-webhooks", "MCP list_webhook_endpoints", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"limit"}},
+	censusRecord{"list-headers", "MCP list_static_headers", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"limit", "name", "path", "value"}},
+	censusRecord{"list-routes", "MCP list_static_routes", "Render's pinned MCP has no such tool, so there is no contract to match",
+		[]string{"destination", "limit", "source", "type"}},
+)
+
+// censusRecord is one surface's undeclared REST filters and why.
+type censusRecord struct {
+	op, surface, why string
+	filters          []string
+}
+
+func censusRecords(records ...censusRecord) map[string]string {
+	out := map[string]string{}
+	for _, r := range records {
+		for _, name := range r.filters {
+			out[r.op+" | "+r.surface+" | "+name] = r.why
+		}
+	}
+	return out
 }
 
 // censusUndeclaredUnaudited are the lists whose undeclared pairs nobody has
 // judged yet: each is skipped until its pairs are declared or recorded above,
 // and the entry removed. A list in neither place is judged now.
-var censusUndeclaredUnaudited = map[string]string{
-	"list-events":               "w2/117",
-	"list-headers":              "w2/117",
-	"list-routes":               "w2/117",
-	"list-blueprints":           "w2/117",
-	"list-build-sources":        "w2/117",
-	"list-disks":                "w2/117",
-	"list-env-groups":           "w2/117",
-	"list-environments":         "w2/117",
-	"list-key-value":            "w2/117",
-	"list-logs":                 "w2/117",
-	"list-logs-values":          "w2/117",
-	"list-owners":               "w2/117",
-	"list-postgres":             "w2/117",
-	"list-redis":                "w2/117",
-	"list-registry-credentials": "w2/117",
-	"list-sandboxes":            "w2/117",
-	"list-services":             "w2/117",
-	"list-webhooks":             "w2/117",
-}
+var censusUndeclaredUnaudited = map[string]string{}
 
 func TestEveryRESTListFilterIsDeclaredOrRecordedOnEverySurface(t *testing.T) {
 	env := newCensusEnv(t)
