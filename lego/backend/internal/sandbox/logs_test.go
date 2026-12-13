@@ -415,3 +415,148 @@ func TestLogScopesPartitionsAcrossAuthorizedGroups(t *testing.T) {
 		t.Errorf("deleting second group listed OpenSandbox %d times, want 0", got)
 	}
 }
+
+// staleLogGrantChecker models a caller whose cached OpenFGA positive decision
+// still allows everything while the authoritative fresh check denies one
+// relation (e.g. Admin/Developer demoted to Viewer losing can_view_logs, or
+// removed from the workspace losing can_view).
+type staleLogGrantChecker struct {
+	denyFreshRelation string
+}
+
+func (staleLogGrantChecker) Check(_ context.Context, _, _, _ string) (bool, error) {
+	return true, nil
+}
+
+func (c staleLogGrantChecker) CheckFresh(_ context.Context, _, relation, _ string) (bool, error) {
+	return relation != c.denyFreshRelation, nil
+}
+
+// w36/008: on the same core.WithRequestMemo context, a Fresh: true log scope
+// check reloads group existence, fresh permissions (including Admin demotion
+// via staleAdminChecker and log-grant revocation via CheckFresh), and newly
+// started visible sandboxes — while single-request GraphQL reuse in
+// group_sandboxes.go remains intact.
+func TestLogScopeFreshReloadsUnderMemoizedContextAndKeepsGraphQLReuse(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "id-c": f.ws, "id-admin": f.ws, "id-b": f.other}
+	f.svc.Base.Authz = adminChecker{}
+	otherGroup := f.createGroup(t, "keep-graphql")
+	g := f.createGroup(t, "live-refresh")
+
+	// Start one sandbox owned by id-admin and one owned by id-c.
+	createAs := func(subject, email, groupID string) string {
+		t.Helper()
+		data, code := f.query(t, dashboardCtx(subject, email), `mutation($g: String) { createSandbox(sandboxGroupId: $g) { id } }`, map[string]any{"g": groupID})
+		if code != "" {
+			t.Fatalf("createSandbox as %s refused: %s", subject, code)
+		}
+		f.settleCreates()
+		return data["createSandbox"].(map[string]any)["id"].(string)
+	}
+	adminFirst := createAs("id-admin", "admin@example.com", g.ID)
+	theirs := createAs("id-c", "cy@example.com", g.ID)
+
+	memoCtx := core.WithRequestMemo(identityCtx("id-admin"))
+
+	// 1. Initial non-fresh LogScope populates requestMemo with the initial two sandboxes.
+	got, err := f.svc.LogScope(memoCtx, LogScopeQuery{GroupID: g.ID})
+	if err != nil {
+		t.Fatalf("initial LogScope: %v", err)
+	}
+	if !slices.Equal(sortedIDs(got.Sandboxes...), sortedIDs(adminFirst, theirs)) {
+		t.Fatalf("initial LogScope = %v, want [%s %s]", got.Sandboxes, adminFirst, theirs)
+	}
+
+	// Start a second sandbox in the same group after the memo was populated.
+	adminSecond := createAs("id-admin", "admin@example.com", g.ID)
+
+	// Non-fresh call on the same memoized context still reuses the single-request memo.
+	cached, err := f.svc.LogScope(memoCtx, LogScopeQuery{GroupID: g.ID})
+	if err != nil {
+		t.Fatalf("cached LogScope: %v", err)
+	}
+	if len(cached.Sandboxes) != 2 {
+		t.Fatalf("non-fresh LogScope on same memoized ctx = %v (len %d), want cached len 2", cached.Sandboxes, len(cached.Sandboxes))
+	}
+
+	// Fresh: true on the exact same memoized context MUST reload and discover adminSecond.
+	refreshed, err := f.svc.LogScope(memoCtx, LogScopeQuery{GroupID: g.ID, Fresh: true})
+	if err != nil {
+		t.Fatalf("fresh LogScope after second sandbox: %v", err)
+	}
+	if !slices.Equal(sortedIDs(refreshed.Sandboxes...), sortedIDs(adminFirst, adminSecond, theirs)) {
+		t.Fatalf("fresh LogScope = %v, want [%s %s %s]", refreshed.Sandboxes, adminFirst, adminSecond, theirs)
+	}
+
+	// 2. Replace Admin decision with staleAdminChecker (cached Check still says
+	// Admin; CheckFresh says non-Admin, while can_view + can_view_logs hold).
+	// On the SAME memoized context, Fresh: true must hide theirs in both named
+	// and unfiltered group reads.
+	f.svc.Base.Authz = staleAdminChecker{}
+	const unknownSandbox = "sbx-d4b2c0j5lhkc73a1b2v7"
+	_, unknownErr := f.svc.LogScope(identityCtx("id-a"), LogScopeQuery{GroupID: g.ID, Sandboxes: []string{unknownSandbox}})
+	wantSandboxNotFound := notFoundShape(t, unknownErr)
+
+	if _, err := f.svc.LogScope(memoCtx, LogScopeQuery{GroupID: g.ID, Sandboxes: []string{theirs}, Fresh: true}); notFoundShape(t, err) != wantSandboxNotFound {
+		t.Fatalf("fresh named LogScope after stale-cache Admin demotion = %v, want %q", err, wantSandboxNotFound)
+	}
+	afterDemotion, err := f.svc.LogScope(memoCtx, LogScopeQuery{GroupID: g.ID, Fresh: true})
+	if err != nil {
+		t.Fatalf("fresh unfiltered LogScope after Admin demotion: %v", err)
+	}
+	if !slices.Equal(sortedIDs(afterDemotion.Sandboxes...), sortedIDs(adminFirst, adminSecond)) {
+		t.Fatalf("fresh unfiltered LogScope after Admin demotion = %v, want only admin's own [%s %s] (without %s)",
+			afterDemotion.Sandboxes, adminFirst, adminSecond, theirs)
+	}
+
+	// 3. Revoking can_view_logs or can_view behind a stale positive cache ends
+	// the fresh check with ErrForbidden before listing OpenSandbox.
+	for _, rel := range []string{core.RelCanViewLogs, core.RelCanView} {
+		f.svc.Base.Authz = staleLogGrantChecker{denyFreshRelation: rel}
+		before := f.openSandboxListCalls()
+		if _, err := f.svc.LogScope(memoCtx, LogScopeQuery{GroupID: g.ID, Fresh: true}); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("fresh LogScope with revoked %s = %v, want ErrForbidden", rel, err)
+		}
+		if got := f.openSandboxListCalls() - before; got != 0 {
+			t.Errorf("fresh LogScope with revoked %s listed OpenSandbox %d times, want 0", rel, got)
+		}
+	}
+
+	// 4. Marking the group deleting ends the fresh check on the SAME memoized
+	// context with SANDBOX_GROUP_NOT_FOUND before listing OpenSandbox.
+	f.svc.Base.Authz = adminChecker{}
+	const unknownGroup = "sbg-d4b2c0j5lhkc73a1b2v6"
+	_, unknownGroupErr := f.svc.LogScope(identityCtx("id-admin"), LogScopeQuery{GroupID: unknownGroup})
+	wantGroupNotFound := notFoundShape(t, unknownGroupErr)
+
+	if _, err := f.st.MarkSandboxGroupDeleting(context.Background(), f.ws, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := f.openSandboxListCalls()
+	if _, err := f.svc.LogScope(memoCtx, LogScopeQuery{GroupID: g.ID, Fresh: true}); notFoundShape(t, err) != wantGroupNotFound {
+		t.Fatalf("fresh LogScope after group delete = %v, want %q", err, wantGroupNotFound)
+	}
+	if got := f.openSandboxListCalls() - before; got != 0 {
+		t.Errorf("fresh LogScope after group delete listed OpenSandbox %d times, want 0", got)
+	}
+
+	// 5. Single-request GraphQL reuse in group_sandboxes.go stays intact:
+	// ListGroupSandboxes, GroupRuns, and GroupRunningCount on one memoized
+	// request share a single OpenSandbox list call.
+	_ = createAs("id-a", "ada@example.com", otherGroup.ID)
+	gqlCtx := core.WithRequestMemo(dashboardCtx("id-a", "ada@example.com"))
+	before = f.openSandboxListCalls()
+	if _, err := f.svc.ListGroupSandboxes(gqlCtx, GroupSandboxQuery{GroupID: otherGroup.ID}); err != nil {
+		t.Fatalf("ListGroupSandboxes: %v", err)
+	}
+	if _, err := f.svc.GroupRuns(gqlCtx, otherGroup.ID, nil, nil); err != nil {
+		t.Fatalf("GroupRuns: %v", err)
+	}
+	if count, err := f.svc.GroupRunningCount(gqlCtx, otherGroup.ID); err != nil || count != 1 {
+		t.Fatalf("GroupRunningCount = %d, %v; want 1", count, err)
+	}
+	if got := f.openSandboxListCalls() - before; got != 1 {
+		t.Errorf("single-request GraphQL groupSandboxes reuse listed OpenSandbox %d times, want 1", got)
+	}
+}

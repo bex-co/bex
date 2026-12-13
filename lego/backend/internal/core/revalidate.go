@@ -53,7 +53,7 @@ func WithRevalidation(parent context.Context, interval time.Duration, check func
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := check(ctx); err != nil {
+				if err := check(WithoutRequestMemo(ctx)); err != nil {
 					cancelCause(err)
 					return
 				}

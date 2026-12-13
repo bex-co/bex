@@ -2439,3 +2439,362 @@ func TestMultiGroupSandboxLogsWithLoki(t *testing.T) {
 		t.Errorf("Loki multi-group ws received %v, want loki-live-g1->%s and loki-live-g2->%s", gotLive, sbxGroup, sbxGroup2)
 	}
 }
+
+// memoPoisoningSandboxes wraps scriptedSandboxes and deliberately caches every
+// SandboxLogScope call in core.Memoized — even when q.Fresh is true — so any
+// leak of admission-time core.WithRequestMemo into the live stream or watchdog
+// immediately freezes the resolved sandbox list and fails the test.
+type memoPoisoningSandboxes struct {
+	*scriptedSandboxes
+}
+
+func (m memoPoisoningSandboxes) SandboxLogScope(ctx context.Context, q SandboxLogQuery) (SandboxLogScope, error) {
+	return core.Memoized(ctx, "test.poison.sandboxLogScope:"+q.Group, func() (SandboxLogScope, error) {
+		return m.scriptedSandboxes.SandboxLogScope(ctx, q)
+	})
+}
+
+// liveTailClient reads renderLog frames and terminal errors from an open
+// /v1/logs/subscribe stream across WebSocket, SSE, or NDJSON.
+type liveTailClient struct {
+	transport string
+	cancel    context.CancelFunc
+	closeConn func()
+	logs      chan renderLog
+	termErr   chan string
+	wsCode    chan int
+	done      chan struct{}
+}
+
+func openLiveTail(t *testing.T, baseURL, transport, path string) *liveTailClient {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &liveTailClient{
+		transport: transport,
+		cancel:    cancel,
+		logs:      make(chan renderLog, 64),
+		termErr:   make(chan string, 4),
+		wsCode:    make(chan int, 1),
+		done:      make(chan struct{}),
+	}
+	switch transport {
+	case "ndjson", "sse":
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if transport == "sse" {
+			req.Header.Set("Accept", "text/event-stream")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("%s GET %s: %v", transport, path, err)
+		}
+		wantCT := "application/x-ndjson"
+		if transport == "sse" {
+			wantCT = "text/event-stream"
+		}
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), wantCT) {
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			cancel()
+			t.Fatalf("%s GET %s = %d (%s) %s, want 200 %s", transport, path, resp.StatusCode, resp.Header.Get("Content-Type"), body, wantCT)
+		}
+		c.closeConn = func() {
+			cancel()
+			_ = resp.Body.Close()
+		}
+		go func() {
+			defer close(c.done)
+			defer resp.Body.Close()
+			sc := bufio.NewScanner(resp.Body)
+			pendingErrEvent := false
+			for sc.Scan() {
+				line := sc.Text()
+				if transport == "sse" {
+					if line == "event: error" {
+						pendingErrEvent = true
+						continue
+					}
+					data, ok := strings.CutPrefix(line, "data: ")
+					if !ok {
+						continue
+					}
+					if pendingErrEvent {
+						pendingErrEvent = false
+						var msg string
+						if json.Unmarshal([]byte(data), &msg) == nil {
+							c.termErr <- msg
+						} else {
+							c.termErr <- data
+						}
+						continue
+					}
+					var l renderLog
+					if json.Unmarshal([]byte(data), &l) == nil {
+						c.logs <- l
+					}
+					continue
+				}
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+				var errObj struct {
+					Error string `json:"error"`
+				}
+				if json.Unmarshal([]byte(line), &errObj) == nil && errObj.Error != "" {
+					c.termErr <- errObj.Error
+					continue
+				}
+				var l renderLog
+				if json.Unmarshal([]byte(line), &l) == nil {
+					c.logs <- l
+				}
+			}
+		}()
+	case "ws":
+		wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + path
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			cancel()
+			t.Fatalf("ws GET %s: dial failed (%v): %v", path, resp, err)
+		}
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("ws GET %s = HTTP %d, want 101", path, resp.StatusCode)
+		}
+		c.closeConn = func() {
+			cancel()
+			_ = conn.Close()
+		}
+		go func() {
+			defer close(c.done)
+			defer conn.Close()
+			for {
+				_, payload, err := conn.ReadMessage()
+				if err != nil {
+					var ce *websocket.CloseError
+					if errors.As(err, &ce) {
+						c.wsCode <- ce.Code
+					}
+					return
+				}
+				var l renderLog
+				if json.Unmarshal(payload, &l) == nil {
+					if strings.HasPrefix(l.Message, "==> ") {
+						c.termErr <- strings.TrimPrefix(l.Message, "==> ")
+						continue
+					}
+					c.logs <- l
+				}
+			}
+		}()
+	default:
+		cancel()
+		t.Fatalf("unknown transport %q", transport)
+	}
+	t.Cleanup(c.closeConn)
+	return c
+}
+
+func (c *liveTailClient) nextLog(t *testing.T) renderLog {
+	t.Helper()
+	select {
+	case l := <-c.logs:
+		return l
+	case <-c.done:
+		t.Fatalf("%s stream closed before next log", c.transport)
+		return renderLog{}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s timed out waiting for next log", c.transport)
+		return renderLog{}
+	}
+}
+
+func (c *liveTailClient) expectTerminalError(t *testing.T, wantSubstr string) {
+	t.Helper()
+	select {
+	case <-c.done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s stream did not terminate after revocation/limit", c.transport)
+	}
+	var gotErr string
+	select {
+	case gotErr = <-c.termErr:
+	default:
+		t.Fatalf("%s stream closed without terminal error frame (want substring %q)", c.transport, wantSubstr)
+	}
+	if wantSubstr != "" && !strings.Contains(gotErr, wantSubstr) {
+		t.Errorf("%s terminal error = %q, want substring %q", c.transport, gotErr, wantSubstr)
+	}
+	if c.transport == "ws" {
+		select {
+		case code := <-c.wsCode:
+			if code != CloseTailRefused {
+				t.Errorf("ws close code = %d, want CloseTailRefused (%d)", code, CloseTailRefused)
+			}
+		default:
+			t.Errorf("ws closed without CloseTailRefused (%d)", CloseTailRefused)
+		}
+	}
+}
+
+// w36/008: admission memoization never leaks into live sandbox tails; newly
+// visible sandboxes join an open unfiltered group tail; a demoted/hidden
+// sandbox stops delivering lines without closing an unfiltered group tail; and
+// each refreshed unfiltered group reapplies the 100-resource cap before
+// querying the store across WebSocket, SSE, and NDJSON.
+func TestSandboxGroupLiveTailRefreshDiscoveryDemotionAndLimit(t *testing.T) {
+	ws := "tea-w36008"
+	ns := ws + sbxSandboxs
+	transports := []string{"ws", "sse", "ndjson"}
+
+	// 1. Newly visible sandbox joins open unfiltered tail & demoted/hidden
+	// sandbox drops off on the next check (with memoPoisoningSandboxes proving
+	// admission WithRequestMemo does NOT leak into live watchdog ticks).
+	for _, transport := range transports {
+		t.Run("discovery-and-hide/"+transport, func(t *testing.T) {
+			store := &sandboxMemoryStore{}
+			baseSandboxes := &scriptedSandboxes{
+				workspace: ws,
+				groups:    map[string][]string{sbxGroup: {sbxOneSel, sbxHidden}},
+			}
+			svc := &Service{
+				Base:                  &core.Base{Client: fakeClientWith(), Namespace: "default"},
+				History:               store.history,
+				Sandboxes:             memoPoisoningSandboxes{baseSandboxes},
+				RequestPollInterval:   15 * time.Millisecond,
+				RevalidateInterval:    35 * time.Millisecond,
+				TailHeartbeatInterval: time.Hour,
+			}
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			t0 := time.Now().UTC()
+			store.add(ns, sbxOneSel, "info", t0, "initial-mine")
+			store.add(ns, sbxHidden, "info", t0.Add(time.Millisecond), "initial-other")
+
+			startParam := url.QueryEscape(t0.Add(-time.Second).Format(time.RFC3339))
+			tail := openLiveTail(t, srv.URL, transport, "/v1/logs/subscribe?resource="+sbxGroup+"&startTime="+startParam)
+			seen := map[string]renderLog{}
+			for range 2 {
+				l := tail.nextLog(t)
+				seen[l.Message] = l
+			}
+			if seen["initial-mine"].Message == "" || seen["initial-other"].Message == "" {
+				t.Fatalf("%s initial frames = %+v, want both initial-mine and initial-other", transport, seen)
+			}
+
+			// Simulate Admin->Developer demotion (sbxHidden removed) AND a newly
+			// started visible sandbox (sbxTwoSel added) in the same group.
+			beforeFresh := baseSandboxes.freshCount(sbxGroup)
+			baseSandboxes.mu.Lock()
+			baseSandboxes.groups[sbxGroup] = []string{sbxOneSel, sbxTwoSel}
+			baseSandboxes.mu.Unlock()
+			// Wait for two fresh ticks so the main select loop has applied the update.
+			waitFor(t, func() bool { return baseSandboxes.freshCount(sbxGroup) >= beforeFresh+2 })
+			store.resetCounts()
+
+			tAfter := time.Now().UTC().Add(50 * time.Millisecond)
+			store.add(ns, sbxHidden, "warning", tAfter, "post-demotion-hidden")
+			store.add(ns, sbxTwoSel, "info", tAfter.Add(time.Millisecond), "joined-new-sandbox")
+
+			got := tail.nextLog(t)
+			if got.Message != "joined-new-sandbox" {
+				t.Fatalf("%s got %+v after refresh, want joined-new-sandbox (never post-demotion-hidden)", transport, got)
+			}
+			if renderLogLabel(got, "resource") != sbxGroup || renderLogLabel(got, LabelSandbox) != sbxTwoSel || renderLogLabel(got, LabelType) != LogTypeSandbox {
+				t.Errorf("%s joined sandbox labels = %+v, want resource=%s sandbox=%s type=sandbox", transport, got.Labels, sbxGroup, sbxTwoSel)
+			}
+			// Verify no store read after the refresh ever queried sbxHidden.
+			reads, _ := store.recordedReads()
+			for _, r := range reads {
+				if slices.Contains(r, sbxHidden) {
+					t.Errorf("%s queried hidden sandbox %s after refresh: %v", transport, sbxHidden, r)
+				}
+			}
+			tail.closeConn()
+			waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+		})
+	}
+
+	// 2. Refreshed group exceeding 100 sandboxes terminates the open unfiltered
+	// tail across WS, SSE, and NDJSON without ever querying the store with >100
+	// sandboxes — including when one group in a multi-group unfiltered tail grows
+	// past 100. A named tail on the same 101-sandbox group keeps streaming.
+	many := make([]string, maxLogResources+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("sbx-d4b2c0j5lhkc73f1%04d", i)
+	}
+	many[0] = sbxOneSel
+
+	for _, transport := range transports {
+		t.Run("refresh-100-limit/"+transport, func(t *testing.T) {
+			store := &sandboxMemoryStore{}
+			baseSandboxes := &scriptedSandboxes{
+				workspace: ws,
+				groups: map[string][]string{
+					sbxGroup:  {sbxOneSel},
+					sbxGroup2: {sbxTwoSel},
+				},
+			}
+			svc := &Service{
+				Base:                  &core.Base{Client: fakeClientWith(), Namespace: "default"},
+				History:               store.history,
+				Sandboxes:             memoPoisoningSandboxes{baseSandboxes},
+				RequestPollInterval:   15 * time.Millisecond,
+				RevalidateInterval:    35 * time.Millisecond,
+				TailHeartbeatInterval: time.Hour,
+			}
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			t0 := time.Now().UTC()
+			store.add(ns, sbxOneSel, "info", t0, "before-101-g1")
+			store.add(ns, sbxTwoSel, "info", t0.Add(time.Millisecond), "before-101-g2")
+			startParam := url.QueryEscape(t0.Add(-time.Second).Format(time.RFC3339))
+
+			// Multi-group unfiltered tail: growing sbxGroup to 101 ends the whole tail.
+			tail := openLiveTail(t, srv.URL, transport,
+				fmt.Sprintf("/v1/logs/subscribe?resource=%s&resource=%s&startTime=%s", sbxGroup, sbxGroup2, startParam))
+			for range 2 {
+				_ = tail.nextLog(t)
+			}
+
+			baseSandboxes.mu.Lock()
+			baseSandboxes.groups[sbxGroup] = many
+			baseSandboxes.mu.Unlock()
+
+			tail.expectTerminalError(t, "at most 100")
+			reads, _ := store.recordedReads()
+			for _, r := range reads {
+				if len(r) > maxLogResources {
+					t.Errorf("%s queried store with %d sandboxes (> %d limit)", transport, len(r), maxLogResources)
+				}
+			}
+			waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+
+			// Control: a named tail on the 101-sandbox group is NOT capped and keeps streaming.
+			namedTail := openLiveTail(t, srv.URL, transport,
+				fmt.Sprintf("/v1/logs/subscribe?resource=%s&sandbox=%s&startTime=%s", sbxGroup, sbxOneSel, startParam))
+			if l := namedTail.nextLog(t); l.Message != "before-101-g1" {
+				t.Fatalf("%s named tail initial = %+v", transport, l)
+			}
+			beforeFresh := baseSandboxes.freshCount(sbxGroup)
+			waitFor(t, func() bool { return baseSandboxes.freshCount(sbxGroup) >= beforeFresh+2 })
+			store.add(ns, sbxOneSel, "info", time.Now().UTC().Add(50*time.Millisecond), "named-still-streaming")
+			if l := namedTail.nextLog(t); l.Message != "named-still-streaming" {
+				t.Fatalf("%s named tail after 101-member refresh = %+v, want named-still-streaming", transport, l)
+			}
+			namedTail.closeConn()
+			waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
+		})
+	}
+}

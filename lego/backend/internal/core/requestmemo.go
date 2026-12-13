@@ -52,12 +52,22 @@ func WithRequestMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, requestMemoKey{}, &requestMemo{vals: map[string]any{}})
 }
 
+// WithoutRequestMemo clears any armed requestMemo on ctx so a long-lived
+// stream or periodic revalidation check cannot inherit admission-time cached
+// answers.
+func WithoutRequestMemo(ctx context.Context) context.Context {
+	if m, ok := ctx.Value(requestMemoKey{}).(*requestMemo); !ok || m == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, requestMemoKey{}, (*requestMemo)(nil))
+}
+
 // Memoized returns the answer for key, computing it at most once per armed
 // request. key must name the question AND its subject (e.g. the app id, the
 // host), or two different questions would share an answer.
 func Memoized[T any](ctx context.Context, key string, compute func() (T, error)) (T, error) {
 	m, ok := ctx.Value(requestMemoKey{}).(*requestMemo)
-	if !ok {
+	if !ok || m == nil {
 		return compute()
 	}
 	m.mu.Lock()

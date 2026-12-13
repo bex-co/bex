@@ -71,20 +71,21 @@ func (s *Service) authorizeLogGroup(ctx context.Context, groupID string, fresh b
 	if err != nil {
 		return ctx, err
 	}
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
-		return ctx, err
-	}
 	// A sandbox's output is logs: the role's View service logs, which Render
 	// gives Admin, Developer and Contributor and denies Viewer and Billing,
 	// on top of the history read (a Viewer sees the events, not the output).
-	if err := s.Authorize(ctx, core.RelCanViewLogs); err != nil {
-		return ctx, err
-	}
 	if fresh {
 		if err := s.AuthorizeFresh(ctx, core.RelCanView); err != nil {
 			return ctx, err
 		}
 		if err := s.AuthorizeFresh(ctx, core.RelCanViewLogs); err != nil {
+			return ctx, err
+		}
+	} else {
+		if err := s.Authorize(ctx, core.RelCanView); err != nil {
+			return ctx, err
+		}
+		if err := s.Authorize(ctx, core.RelCanViewLogs); err != nil {
 			return ctx, err
 		}
 	}
@@ -144,6 +145,9 @@ func (s *Service) LogScope(ctx context.Context, q LogScopeQuery) (LogScope, erro
 // empty Sandboxes slice so the caller can skip it without widening to an
 // unfiltered read.
 func (s *Service) LogScopes(ctx context.Context, q LogScopesQuery) ([]LogScope, error) {
+	if q.Fresh {
+		ctx = core.WithoutRequestMemo(ctx)
+	}
 	groupIDs := distinctStrings(q.GroupIDs)
 	if len(groupIDs) == 0 {
 		if _, err := s.authorizeLogGroup(ctx, "", q.Fresh); err != nil {

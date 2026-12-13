@@ -262,13 +262,24 @@ func (s *Service) sandboxTarget(ctx context.Context, q *LogQuery) (tailTarget, e
 	}
 	// A group-wide read selects at most a log read's resources; a read naming
 	// its sandboxes is bounded by the request instead.
-	if len(q.Sandbox) == 0 && len(scope.Sandboxes) > maxLogResources {
-		return tailTarget{}, core.NewBadRequestError(savedsearch.TooManyResourcesCode,
-			fmt.Sprintf("the sandbox group had %d sandboxes in this time range; at most %d are read at once — provide sandbox to narrow the query", len(scope.Sandboxes), maxLogResources),
-			map[string]any{"sandboxes": len(scope.Sandboxes), "maxSandboxes": maxLogResources})
+	if len(q.Sandbox) == 0 {
+		if err := checkSandboxCountLimit(len(scope.Sandboxes)); err != nil {
+			return tailTarget{}, err
+		}
 	}
 	q.App, q.sandboxes, q.Types = "", scope.Sandboxes, nil
 	return tailTarget{resource: group, workspace: scope.Workspace, namespace: scope.Namespace}, nil
+}
+
+// checkSandboxCountLimit applies Render's 100-resource cap to one unfiltered
+// sandbox group selection, both at initial read and on every live tail refresh.
+func checkSandboxCountLimit(n int) error {
+	if n > maxLogResources {
+		return core.NewBadRequestError(savedsearch.TooManyResourcesCode,
+			fmt.Sprintf("the sandbox group had %d sandboxes in this time range; at most %d are read at once — provide sandbox to narrow the query", n, maxLogResources),
+			map[string]any{"sandboxes": n, "maxSandboxes": maxLogResources})
+	}
+	return nil
 }
 
 // requireSandboxLogsGrant is a scoped key's part of a sandbox group read: View
@@ -367,16 +378,25 @@ func (s *Service) sandboxLogLabelValues(ctx context.Context, label string, q Log
 // store error is left for the next poll, as the request poll does.
 func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string, pq LogQuery, cursor *requestCursor, emit func(LogEntry) error) error {
 	for range 10 {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		pq.Since = cursor.at
 		if floor := time.Now().Add(-time.Minute); pq.Since.Before(floor) {
 			pq.Since = floor
 		}
 		entries, err := s.History(ctx, namespace, pq)
 		if err != nil {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
 			return nil
 		}
 		fresh := 0
 		for _, e := range setLogResource(entries, resource) {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
 			if !cursor.admit(e) {
 				continue
 			}
@@ -395,7 +415,9 @@ func (s *Service) drainStoreTail(ctx context.Context, namespace, resource string
 func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(LogEntry) error, heartbeat func() error) error {
 	named := q.Sandbox
 	resolved := q.sandboxResolved
-	target, err := s.sandboxTailTarget(ctx, &q)
+	// Keep admission/initial-read memoization strictly local to sandboxTailTarget;
+	// the live stream and its watchdog ticks run unmemoized (w36/008).
+	target, err := s.sandboxTailTarget(core.WithRequestMemo(ctx), &q)
 	if err != nil {
 		return err
 	}
@@ -416,6 +438,9 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 			return err
 		}
 		if !resolved && len(named) == 0 {
+			if err := checkSandboxCountLimit(len(scope.Sandboxes)); err != nil {
+				return err
+			}
 			select {
 			case <-sandboxes:
 			default:
@@ -424,7 +449,8 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 		}
 		return nil
 	}
-	ctx, stopWatchdog := core.WithRevalidation(ctx, s.revalidateInterval(), func(ctx context.Context) error {
+	liveCtx := core.WithoutRequestMemo(ctx)
+	ctx, stopWatchdog := core.WithRevalidation(liveCtx, s.revalidateInterval(), func(ctx context.Context) error {
 		if err := s.requireSandboxLogsGrant(ctx); err != nil {
 			return err
 		}
@@ -433,7 +459,18 @@ func (s *Service) followSandboxLogs(ctx context.Context, q LogQuery, emit func(L
 	defer stopWatchdog()
 
 	cursor := &requestCursor{at: q.Since, seen: map[string]struct{}{}}
+	applyLatest := func() {
+		select {
+		case latest := <-sandboxes:
+			pq.sandboxes = latest
+		default:
+		}
+	}
 	poll := func() error {
+		applyLatest()
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		if len(pq.sandboxes) == 0 {
 			return nil
 		}

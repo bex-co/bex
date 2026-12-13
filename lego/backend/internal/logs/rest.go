@@ -227,8 +227,11 @@ func (s *Service) logsQuery(w http.ResponseWriter, r *http.Request) {
 func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	// Mounted as a method value, this has no verb method beneath it: the tail's
 	// authorizations name FollowLogs, as the other surfaces' tail does (w21/093).
-	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbFollowLogs), r.URL.Query().Get("ownerId")))
-	r = r.WithContext(ctx)
+	// Keep admission memoization local to the pre-stream checks below so the
+	// long-lived stream and its revalidation ticks never inherit T=0 cached
+	// workspace plans or sandbox listings (w36/008).
+	baseCtx := core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbFollowLogs), r.URL.Query().Get("ownerId"))
+	r = r.WithContext(baseCtx)
 	v := r.URL.Query()
 	if v.Has("project") && v.Has("filterDocument") {
 		s.projectSubscribe(w, r)
@@ -261,17 +264,18 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
+	admissionCtx := core.WithRequestMemo(baseCtx)
+	resolved, err := s.resolveLogScope(admissionCtx, scopeReq, &q, nil)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
+	if err := s.checkSandboxResources(admissionCtx, resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
 	if !resolved.Scoped {
-		resolved.IDs, q, err = s.resolveSandboxSelection(ctx, resolved.IDs, q)
+		resolved.IDs, q, err = s.resolveSandboxSelection(admissionCtx, resolved.IDs, q)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -291,11 +295,11 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if resolved.Scoped {
-		if err := s.checkRequestLogsPlan(ctx, resolved.WorkspaceID, q); err != nil {
+		if err := s.checkRequestLogsPlan(admissionCtx, resolved.WorkspaceID, q); err != nil {
 			core.WriteErr(w, err)
 			return
 		}
-		release, err := s.acquireSlot(r.Context(), func() (string, error) { return resolved.WorkspaceID, nil })
+		release, err := s.acquireSlot(baseCtx, func() (string, error) { return resolved.WorkspaceID, nil })
 		if err != nil {
 			writeSubscriptionRefusal(w, err)
 			return
@@ -326,21 +330,21 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	// header or WebSocket 101 (w32/102).
 	for _, resource := range resolved.IDs {
 		if q.skipDatastoreForQuery(resource) {
-			if _, err := s.authorizeLogOwner(r.Context(), resource); err != nil {
+			if _, err := s.authorizeLogOwner(admissionCtx, resource); err != nil {
 				core.WriteErr(w, err)
 				return
 			}
 			continue
 		}
 		rq := q.forResource(resource)
-		workspace, skipsRequest, release, err := s.acquireSubscriptionWorkspace(r.Context(), rq)
+		workspace, skipsRequest, release, err := s.acquireSubscriptionWorkspaceWithAdmission(baseCtx, admissionCtx, rq)
 		if err != nil {
 			writeSubscriptionRefusal(w, err)
 			return
 		}
 		defer release()
 		if !skipsRequest {
-			if err := s.checkRequestLogsPlan(ctx, workspace, rq); err != nil {
+			if err := s.checkRequestLogsPlan(admissionCtx, workspace, rq); err != nil {
 				core.WriteErr(w, err)
 				return
 			}
@@ -621,13 +625,18 @@ func (s *Service) acquireSubscription(ctx context.Context, q LogQuery) (func(), 
 }
 
 func (s *Service) acquireSubscriptionWorkspace(ctx context.Context, q LogQuery) (string, bool, func(), error) {
-	ctx = core.WithAuditVerb(ctx, AuditVerbFollowLogs)
+	return s.acquireSubscriptionWorkspaceWithAdmission(ctx, ctx, q)
+}
+
+func (s *Service) acquireSubscriptionWorkspaceWithAdmission(streamCtx, admissionCtx context.Context, q LogQuery) (string, bool, func(), error) {
+	streamCtx = core.WithAuditVerb(streamCtx, AuditVerbFollowLogs)
+	admissionCtx = core.WithAuditVerb(admissionCtx, AuditVerbFollowLogs)
 	var skipsRequest bool
-	workspace, release, err := s.acquireSlotWithWorkspace(ctx, func() (string, error) {
+	workspace, release, err := s.acquireSlotWithWorkspace(streamCtx, func() (string, error) {
 		if isSandboxGroupResource(q.App) {
-			return s.sandboxSubscriptionWorkspace(ctx, q)
+			return s.sandboxSubscriptionWorkspace(admissionCtx, q)
 		}
-		owner, err := s.authorizeLogOwner(ctx, q.App)
+		owner, err := s.authorizeLogOwner(admissionCtx, q.App)
 		if err != nil {
 			return "", err
 		}
