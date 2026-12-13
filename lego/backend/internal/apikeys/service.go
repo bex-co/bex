@@ -771,6 +771,31 @@ func (s *Service) requireKeyIn(ctx context.Context, tenantID, id string) error {
 	return nil
 }
 
+// authorizeUpdateAPIKeyPermissions is UpdateAPIKeyPermissions' head for the
+// REST adapter, which must judge the body's permissions presence before
+// calling the verb: it runs the verb's own checks in its own order (mint
+// class, workspace scope, key relation) so an unauthorized caller reads the
+// authz refusal, never a 400 naming the missing field. The deferred audit
+// keeps an allowed head silent — the verb's Authorize records the one row —
+// while a denial is written at once under the verb's own name.
+func (s *Service) authorizeUpdateAPIKeyPermissions(ctx context.Context, ownerID, id string) (context.Context, error) {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return ctx, err
+	}
+	ctx, err := s.revokeScope(ctx, ownerID, id)
+	if err != nil {
+		return ctx, err
+	}
+	relation, _, err := s.keyRelation(ctx, id)
+	if err != nil {
+		return ctx, err
+	}
+	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "apikeys.UpdateAPIKeyPermissions", relation); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
 // UpdateAPIKeyPermissions changes a key's grant (w9/m496): Render's gear icon,
 // "Change your key's permissions, then click Save changes"
 // (render.com/docs/api-keys). It is a human verb, like minting (I8: a key

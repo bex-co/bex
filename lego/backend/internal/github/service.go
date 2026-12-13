@@ -412,6 +412,21 @@ type ClaimOptions struct {
 // flow instead — the one flow that always preserves state — and the callback
 // resolves the installation server-side from the authorizing user's admin set.
 // Admin-only, same transaction record as StartConnect (w1/m67 F3).
+// authorizeStartClaim is StartClaim's head for the REST adapter, which must
+// judge the installationId/chooser query arguments before calling the verb:
+// it authorizes can_manage in the named workspace first, so an unauthorized
+// caller reads the authz refusal, never a 400 naming which argument was
+// wrong. The deferred audit keeps an allowed head silent — StartClaim's
+// Authorize records the one row — while a denial is written at once under
+// the verb's own name.
+func (s *Service) authorizeStartClaim(ctx context.Context, ownerID string) (context.Context, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "github.StartClaim", core.RelCanManage); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
 func (s *Service) StartClaim(ctx context.Context, ownerID string, opts ClaimOptions) (Claim, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, core.RelCanManage); err != nil {
@@ -603,6 +618,25 @@ func (s *Service) GetClaimSelection(ctx context.Context, ownerID, selectionID st
 // can_manage, out-of-set choice — therefore never spends the caller's pending
 // choice (w4/m172: consuming first let a call routed to the wrong workspace
 // destroy the selection and then report it gone).
+// authorizeSelectClaim is SelectClaim's head for the REST adapter, which
+// must judge installationId's presence before calling the verb: it routes
+// the selection's workspace and authorizes can_manage first, in the verb's
+// own order, so an unauthorized caller reads the authz refusal, never the
+// argument's 400. The deferred audit keeps an allowed head silent —
+// SelectClaim's Authorize records the one row — while a denial is written
+// at once under the verb's own name. Routing only peeks (scopeSelection),
+// so a refused head never spends the pending choice.
+func (s *Service) authorizeSelectClaim(ctx context.Context, ownerID, selectionID string) (context.Context, error) {
+	ctx, err := s.scopeSelection(ctx, ownerID, selectionID)
+	if err != nil {
+		return ctx, err
+	}
+	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "github.SelectClaim", core.RelCanManage); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
 func (s *Service) SelectClaim(ctx context.Context, ownerID, selectionID string, installationID int64) (Connection, error) {
 	ctx, err := s.scopeSelection(ctx, ownerID, selectionID)
 	if err != nil {

@@ -63,6 +63,8 @@ var classGateCensus = map[string]classGate{
 		"REST POST /v1/api-keys", "GQL Mutation.createApiKey", "MCP create_api_key"}},
 	"apikeys.Service.UpdateAPIKeyPermissions": {gate: mintGate, ops: []string{
 		"REST PATCH /v1/api-keys/{id}", "GQL Mutation.updateApiKeyPermissions", "MCP update_api_key_permissions"}},
+	"apikeys.Service.authorizeUpdateAPIKeyPermissions": {gate: mintGate, ops: []string{
+		"REST PATCH /v1/api-keys/{id}"}},
 	"apikeys.Service.ProvisionOrganizationAuditLogToken": {gate: mintGate, ops: []string{
 		"GQL Mutation.provisionOrganizationAuditLogToken"}},
 	"apikeys.Service.RevokeOrganizationAPIToken": {gate: mintGate, ops: []string{
