@@ -1,6 +1,6 @@
-"""Helpers for scripts/terraform-provider-verify.sh (w9/m474).
+"""Helpers for scripts/terraform-provider-verify.sh (w9/m474, w22/m1042).
 
-Four subcommands, all stdlib-only and run with `python3 -I`:
+Subcommands, all stdlib-only and run with `python3 -I`:
 
   snapshot OUT          list every resource the provider's tests can create in
                         RENDER_OWNER_ID and write their ids to OUT (JSON)
@@ -11,15 +11,33 @@ Four subcommands, all stdlib-only and run with `python3 -I`:
                         live under SRC/internal/provider/PKG
   summarize SRC PKG LOG print one table row per top-level test in a
                         `go test -json` LOG of package PKG
+  example-config EXAMPLE OUT VARIANT VERSION
+                        write the registry example directory EXAMPLE
+                        (resource.tf) to OUT as Terraform would run it:
+                        placeholders substituted, and for VARIANT `stripped`
+                        the recorded omissions removed; print each change
+  examples ROOT WORK TERRAFORM VERSION NAME...
+                        run each registry example ROOT/NAME (resource.tf,
+                        import.sh) twice (as written, stripped): apply, a
+                        second plan that must be empty, a read of each data
+                        source against its resource, import.sh into a fresh
+                        state, destroy, then the sweep; print one table row
+                        per example and variant
+  supplementary ROOT WORK TERRAFORM VERSION NAME...
+                        the same for bex's own configurations ROOT/NAME, once
 
-snapshot and sweep read BEX_API_URL (the bex-api origin, with or without /v1)
-and RENDER_API_KEY / RENDER_OWNER_ID from the environment. The key is sent as a
-bearer header and never printed.
+snapshot, sweep and examples read BEX_API_URL (the bex-api origin, with or
+without /v1) and RENDER_API_KEY / RENDER_OWNER_ID from the environment. The
+key is sent as a bearer header and never printed.
 """
 
+import contextlib
+import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -59,6 +77,9 @@ def request(method, path, query=None):
     req = urllib.request.Request(url, method=method)
     req.add_header("Authorization", "Bearer " + os.environ["RENDER_API_KEY"])
     req.add_header("Accept", "application/json")
+    # Production's edge refuses urllib's default User-Agent with 403
+    # (Cloudflare error 1010), which would hide every resource from the sweep.
+    req.add_header("User-Agent", "bex-terraform-provider-verify")
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             body = resp.read()
@@ -88,7 +109,8 @@ def list_collection(collection):
     A collection the target does not serve (404) or cannot serve right now
     (an unconfigured secret store answers 503 for env groups on a bare dev
     stack) reads as empty, with a note on stderr: nothing can have been
-    created there either.
+    created there either. Any other refusal stops the run, since a sweep
+    that cannot list cannot find what a test left behind.
     """
     owner = os.environ["RENDER_OWNER_ID"]
     found, cursor = {}, None
@@ -97,9 +119,11 @@ def list_collection(collection):
         if cursor:
             query["cursor"] = cursor
         status, body = request("GET", "/" + collection, query)
-        if status != 200 or not isinstance(body, list):
+        if status in (404, 503):
             print(f"  note: GET /{collection} answered {status}; treated as empty", file=sys.stderr)
             return found
+        if status != 200 or not isinstance(body, list):
+            raise SystemExit(f"error: GET /{collection} answered {status}; the sweep cannot see what was created")
         for item in body:
             resource = unwrap(item)
             if resource:
@@ -263,6 +287,367 @@ def cmd_summarize(src, pkg, log_path):
     return 1 if failed else 0
 
 
+# --- registry examples (w22/m1042) ------------------------------------------
+
+# Values in the pinned examples that cannot work anywhere, each with the
+# working value the run uses instead. Every substitution is printed.
+PLACEHOLDERS = [
+    (
+        '"https://github.com/example/git-repo"',
+        '"https://github.com/render-examples/express-hello-world"',
+        "a repository that does not exist; Render's own Node example instead",
+    ),
+]
+
+PROVIDERS_TF = """terraform {
+  required_providers {
+    render = {
+      source  = "render-oss/render"
+      version = "%s"
+    }
+  }
+}
+
+# RENDER_HOST, RENDER_API_KEY and RENDER_OWNER_ID come from the environment.
+provider "render" {}
+"""
+
+
+def block_end(text, open_brace):
+    """The index just past the `}` closing the `{` at open_brace."""
+    depth, i, quoted = 0, open_brace, False
+    while i < len(text):
+        c = text[i]
+        if quoted:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                quoted = False
+        elif c == '"':
+            quoted = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise ValueError("unbalanced braces")
+
+
+def remove_blocks(text, name, keep=lambda body: False):
+    """Remove every `name = { ... }` attribute (with its line) unless keep(body)."""
+    pattern = re.compile(r"^[ \t]*" + re.escape(name) + r"[ \t]*=[ \t]*\{", re.M)
+    removed, pos = 0, 0
+    while True:
+        match = pattern.search(text, pos)
+        if not match:
+            return text, removed
+        end = block_end(text, match.end() - 1)
+        body = text[match.end() - 1 : end]
+        if keep(body):
+            pos = end
+            continue
+        if end < len(text) and text[end] == "\n":
+            end += 1
+        text = text[: match.start()] + text[end:]
+        removed += 1
+        pos = match.start()
+
+
+def previews_off(body):
+    return re.search(r'generation\s*=\s*"off"', body) is not None
+
+
+def strip_omissions(text):
+    """Remove the attributes bex refuses by a recorded omission or non-goal
+    (the Terraform checklist's list); return the text and changes."""
+    changes = []
+    text, n = remove_blocks(text, "previews", keep=previews_off)
+    if n:
+        changes.append(f"removed previews with generation other than off ×{n} (PR previews non-goal)")
+    text, n = remove_blocks(text, "parameter_overrides")
+    if n:
+        changes.append(f"removed parameter_overrides ×{n} (Render retired it, w2/066)")
+    text, n = re.subn(r'^[ \t]*preview_notifications_enabled[ \t]*=[ \t]*"true"[ \t]*\n', "", text, flags=re.M)
+    if n:
+        changes.append(f'removed preview_notifications_enabled = "true" ×{n} (recorded divergence)')
+    return text, changes
+
+
+def example_config(example_dir, out_dir, variant, version):
+    """Write the example as run and return the list of changes made to it."""
+    with open(os.path.join(example_dir, "resource.tf")) as fh:
+        text = fh.read()
+    changes = []
+    for old, new, why in PLACEHOLDERS:
+        if old in text:
+            text = text.replace(old, new)
+            changes.append(f"{old} -> {new} ({why})")
+    if variant == "stripped":
+        text, stripped = strip_omissions(text)
+        changes += stripped
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "main.tf"), "w") as fh:
+        fh.write(text)
+    with open(os.path.join(out_dir, "providers.tf"), "w") as fh:
+        fh.write(PROVIDERS_TF % version)
+    return changes
+
+
+def cmd_example_config(example_dir, out_dir, variant, version):
+    for change in example_config(example_dir, out_dir, variant, version):
+        print(change)
+    return 0
+
+
+IMPORT_LINE = re.compile(r"^\s*terraform import\s+(\S+)\s+(\S+)", re.M)
+
+
+def import_targets(import_sh):
+    """[(address, placeholder id)] from an example's import.sh."""
+    with open(import_sh) as fh:
+        return IMPORT_LINE.findall(fh.read())
+
+
+def state_resources(state):
+    """{address: values} for every resource in `terraform show -json` output."""
+    found = {}
+
+    def walk(module):
+        for res in module.get("resources", []):
+            found[res["address"]] = res.get("values", {})
+        for child in module.get("child_modules", []):
+            walk(child)
+
+    walk((state.get("values") or {}).get("root_module", {}))
+    return found
+
+
+def import_id(values, placeholder):
+    """The real id to import: the attribute whose value has the placeholder's
+    prefix (`srv-`, `evg-` …), `id` first; render_env_group_link imports by
+    its env_group_id."""
+    prefix = placeholder.split("-", 1)[0] + "-"
+    for value in [values.get("id")] + [values[k] for k in sorted(values)]:
+        if isinstance(value, str) and value.startswith(prefix):
+            return value
+    return values.get("id")
+
+
+def differing(applied, imported, prefix=""):
+    """The attribute paths whose imported value differs from the applied one,
+    descending into objects (`env_vars.INSTANCE_ID.generate_value`). Values
+    are never printed: they include secrets."""
+    out = []
+    for k in sorted(set(applied) | set(imported)):
+        a, b = applied.get(k), imported.get(k)
+        if a == b:
+            continue
+        if isinstance(a, dict) and isinstance(b, dict):
+            out += differing(a, b, prefix + k + ".")
+        else:
+            out.append(prefix + k)
+    return out
+
+
+def terraform(tf, cwd, args, log, timeout):
+    """Run Terraform, appending its output to log; return (exit code, output)."""
+    env = dict(os.environ, TF_IN_AUTOMATION="1", TF_INPUT="0", CHECKPOINT_DISABLE="1")
+    env["RENDER_HOST"] = api_base()
+    with open(log, "a") as fh:
+        fh.write(f"\n$ terraform {' '.join(args)}\n")
+    try:
+        proc = subprocess.run([tf] + args, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+        code, out = proc.returncode, proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as err:
+        # TimeoutExpired carries bytes whatever text= says.
+        code = 124
+        out = b"".join(x for x in (err.stdout, err.stderr) if x).decode(errors="replace")
+        out += f"\nError: timed out after {timeout} s\n"
+    with open(log, "a") as fh:
+        fh.write(out)
+    return code, out
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def tf_error(out):
+    """The first `Error:` of a Terraform run and the detail line after it."""
+    lines = [ANSI.sub("", line).strip(" │╷╵") for line in out.splitlines()]
+    for i, line in enumerate(lines):
+        if line.startswith("Error: "):
+            detail = [line[len("Error: ") :]]
+            for follow in lines[i + 1 :]:
+                if follow and not DETAIL_SKIP.match(follow):
+                    detail.append(follow)
+                    break
+            return " ".join(detail)
+    return "-"
+
+
+def plan_changes(out):
+    """The resource and attribute lines a non-empty plan would change."""
+    picked = []
+    for line in out.splitlines():
+        line = ANSI.sub("", line).strip()
+        if (line.startswith("# ") and (" will be " in line or " must be " in line)) or " -> " in line:
+            picked.append(line)
+        if len(picked) >= 3:
+            break
+    return " ".join(picked) or "the plan was not empty"
+
+
+def data_source_reads(resources):
+    """Each data source in the state against the resource it reads: "ok", or
+    the attributes both carry that it reads back differently."""
+    managed = {a: v for a, v in resources.items() if not a.startswith("data.")}
+    notes = []
+    for address, values in sorted(resources.items()):
+        if not address.startswith("data."):
+            continue
+        rtype = address.split(".")[1]
+        same_type = [v for a, v in managed.items() if a.split(".")[0] == rtype]
+        match = [v for v in same_type if v.get("id") == values.get("id")] or same_type[:1]
+        if not match:
+            notes.append(f"{address}: no {rtype} in the configuration")
+            continue
+        shared = set(values) & set(match[0])
+        diff = differing({k: values[k] for k in shared}, {k: match[0][k] for k in shared})
+        notes.append(f"{address}: " + ("ok" if not diff else "differs: " + ", ".join(diff)))
+    return notes
+
+
+def run_example(example_dir, base, tf, version, variant, timeout):
+    """Grade one configuration in one variant: a dict of step results and notes."""
+    shutil.rmtree(base, ignore_errors=True)
+    apply_dir, import_dir = os.path.join(base, "apply"), os.path.join(base, "import")
+    log = os.path.join(base, "terraform.log")
+    changes = example_config(example_dir, apply_dir, variant, version)
+    row = {"apply": "-", "plan": "-", "import": "-", "destroy": "-", "error": "-", "changes": changes, "swept": 0, "reads": []}
+
+    def fail(step, why):
+        row[step] = "FAIL"
+        if row["error"] == "-":
+            row["error"] = f"{step}: {why}"
+
+    def run(cwd, command, *args):
+        # Flags before the positional arguments, which end Terraform's flag
+        # parsing. TF_INPUT=0 in terraform() stands for -input=false.
+        return terraform(tf, cwd, [command, "-no-color", *args], log, timeout)
+
+    before = os.path.join(base, "before.json")
+    cmd_snapshot(before)
+    code, out = run(apply_dir, "init")
+    if code != 0:
+        fail("apply", "init: " + tf_error(out))
+        return row
+    code, out = run(apply_dir, "apply", "-auto-approve")
+    if code == 0:
+        row["apply"] = "ok"
+        code, out = run(apply_dir, "plan", "-detailed-exitcode")
+        if code == 0:
+            row["plan"] = "ok"
+        elif code == 2:
+            fail("plan", plan_changes(out))
+        else:
+            fail("plan", tf_error(out))
+        code, out = run(apply_dir, "show", "-json")
+        resources = state_resources(json.loads(out)) if code == 0 else {}
+        row["reads"] = data_source_reads(resources)
+        row["import"] = grade_import(run, example_dir, apply_dir, import_dir, resources, fail, row["changes"])
+    else:
+        fail("apply", tf_error(out))
+    code, out = run(apply_dir, "destroy", "-auto-approve")
+    if code == 0:
+        row["destroy"] = "ok"
+    else:
+        fail("destroy", tf_error(out))
+    sweep_log = io.StringIO()
+    with contextlib.redirect_stdout(sweep_log):
+        swept_ok = cmd_sweep(before, int(os.environ.get("TF_VERIFY_SWEEP_WAIT", "120"))) == 0
+    with open(os.path.join(base, "sweep.log"), "w") as fh:
+        fh.write(sweep_log.getvalue())
+    row["swept"] = sum(1 for line in sweep_log.getvalue().splitlines() if line.startswith("  swept "))
+    if not swept_ok:
+        fail("destroy", "the sweep could not delete what the example left (see sweep.log)")
+    return row
+
+
+def import_address(address, resources):
+    """The applied resource an import.sh line means: its own address, or, for
+    the registry examples' generic `<type>.resource_name`, the configuration's
+    one resource of that type."""
+    if address in resources:
+        return address
+    same = [a for a in resources if a.split(".")[0] == address.split(".")[0]]
+    return same[0] if len(same) == 1 else None
+
+
+def grade_import(run, example_dir, apply_dir, import_dir, resources, fail, notes):
+    """Run the example's import.sh against the applied ids in a fresh state."""
+    targets = import_targets(os.path.join(example_dir, "import.sh"))
+    if not targets:
+        fail("import", "import.sh names no `terraform import`")
+        return "FAIL"
+    os.makedirs(import_dir, exist_ok=True)
+    for f in ("main.tf", "providers.tf", ".terraform.lock.hcl"):
+        if os.path.exists(os.path.join(apply_dir, f)):
+            shutil.copy(os.path.join(apply_dir, f), import_dir)
+    code, out = run(import_dir, "init")
+    if code != 0:
+        fail("import", "init: " + tf_error(out))
+        return "FAIL"
+    differs = []
+    for written, placeholder in targets:
+        address = import_address(written, resources)
+        if address is None:
+            fail("import", f"{written} is not in the applied state")
+            return "FAIL"
+        if address != written:
+            notes.append(f"import.sh's {written} -> {address} (the address the example declares)")
+        real = import_id(resources[address], placeholder)
+        code, out = run(import_dir, "import", address, real)
+        if code != 0:
+            fail("import", tf_error(out))
+            return "FAIL"
+        code, out = run(import_dir, "show", "-json")
+        imported = state_resources(json.loads(out)).get(address, {}) if code == 0 else {}
+        differs += differing(resources[address], imported)
+    # The imported state is discarded: the applied state destroys everything.
+    shutil.rmtree(import_dir, ignore_errors=True)
+    return "ok, differs: " + ", ".join(differs) if differs else "ok"
+
+
+# The registry examples run as written and stripped; bex's own supplementary
+# configurations (scripts/terraform-provider-verify/supplementary) as written.
+VARIANTS = {"examples": ("written", "stripped"), "supplementary": ("written",)}
+
+
+def cmd_examples(mode, root, work, tf, version, names):
+    timeout = int(os.environ.get("TF_VERIFY_EXAMPLE_TIMEOUT", "1800"))
+    print("| configuration | variant | apply | second plan | import | destroy | swept | first error |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    failed, notes = 0, []
+    for name in names:
+        for variant in VARIANTS[mode]:
+            base = os.path.join(work, mode, variant, name)
+            row = run_example(os.path.join(root, name), base, tf, version, variant, timeout)
+            steps = [row[k] for k in ("apply", "plan", "import", "destroy")]
+            if any(s != "ok" and not s.startswith("ok,") for s in steps):
+                failed += 1
+            cells = [name, variant] + steps + [str(row["swept"]), row["error"][:300]]
+            print("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |", flush=True)
+            notes += [f"{name} ({variant}): {c}" for c in row["changes"]]
+            notes += [f"{name} ({variant}) reads {r}" for r in row["reads"]]
+    if notes:
+        print("\nchanges made to the configurations, and what each data source read back:")
+        for note in notes:
+            print("  " + note)
+    return 1 if failed else 0
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == "snapshot":
         return cmd_snapshot(argv[1])
@@ -272,6 +657,10 @@ def main(argv):
         return cmd_tests(argv[1], argv[2])
     if len(argv) >= 4 and argv[0] == "summarize":
         return cmd_summarize(argv[1], argv[2], argv[3])
+    if len(argv) >= 5 and argv[0] == "example-config":
+        return cmd_example_config(argv[1], argv[2], argv[3], argv[4])
+    if len(argv) >= 6 and argv[0] in VARIANTS:
+        return cmd_examples(argv[0], argv[1], argv[2], argv[3], argv[4], argv[5:])
     print(__doc__, file=sys.stderr)
     return 2
 

@@ -8,6 +8,21 @@ set -euo pipefail
 # docs/terraform-compatibility-checklist.md.
 #
 # Usage: scripts/terraform-provider-verify.sh <package>... | all
+#        scripts/terraform-provider-verify.sh examples [<example>...]
+#        scripts/terraform-provider-verify.sh supplementary [<configuration>...]
+#
+# `examples` (w22/m1042) runs the provider's registry examples instead
+# (examples/resources/<example>/resource.tf and import.sh at the pinned commit,
+# with the provider release of that commit from the Terraform registry), each
+# twice: as written, and with the attributes bex refuses by a recorded
+# omission or non-goal removed. Each pass grades apply, a second plan that
+# must be empty, import.sh's import into a fresh state, and destroy, then
+# sweeps what is left. Default: every example but render_dedicated_ip.
+#
+# `supplementary` grades bex's own configurations the same way, once each:
+# scripts/terraform-provider-verify/supplementary/<configuration>, for the
+# resources and data sources no upstream test runs against a real API. Each
+# data source is compared with the resource it reads.
 #
 # Required:
 #   BEX_API_URL      bex-api origin, e.g. https://api.bex.co or
@@ -30,6 +45,7 @@ set -euo pipefail
 
 provider_repo=https://github.com/render-oss/terraform-provider-render.git
 provider_commit=49d7c48f05108ce6adc213e08370b561ba6a193e # release v1.9.2, tip on 2026-12-07
+provider_version=1.9.2 # the registry release built from provider_commit
 terraform_version=1.17.2
 terraform_sha256() {
   case "$1" in
@@ -45,26 +61,56 @@ terraform_sha256() {
 packages=(backgroundworker cronjob dedicatedip envgroup keyvalue logstreams
   metricstream notifications postgres privateservice project redis
   registrycredential staticsite webhook webservice)
-
-usage() {
-  echo "usage: scripts/terraform-provider-verify.sh <package>... | all" >&2
-  echo "packages: ${packages[*]}" >&2
-  exit 2
-}
+# The registry examples (examples/resources/<name>). render_dedicated_ip is
+# not among them: dedicated IPs are a recorded non-goal.
+examples=(render_background_worker render_cron_job render_env_group
+  render_env_group_link render_postgres render_private_service render_project
+  render_redis render_registry_credential render_static_site render_web_service)
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
 helper="$repo_root/scripts/terraform-provider-verify/helper.py"
+supplementary_root="$repo_root/scripts/terraform-provider-verify/supplementary"
+supplementary=()
+for d in "$supplementary_root"/*/; do supplementary+=("$(basename "$d")"); done
+
+usage() {
+  echo "usage: scripts/terraform-provider-verify.sh <package>... | all" >&2
+  echo "       scripts/terraform-provider-verify.sh examples [<example>...]" >&2
+  echo "       scripts/terraform-provider-verify.sh supplementary [<configuration>...]" >&2
+  echo "packages: ${packages[*]}" >&2
+  echo "examples: ${examples[*]}" >&2
+  echo "supplementary configurations: ${supplementary[*]}" >&2
+  exit 2
+}
 
 [ "$#" -gt 0 ] || usage
+mode=packages
+kind="provider package"
+choices=("${packages[@]}")
+case "$1" in
+  examples)
+    mode=examples kind=example
+    choices=("${examples[@]}")
+    ;;
+  supplementary)
+    mode=supplementary kind=supplementary root_dir="$supplementary_root"
+    choices=("${supplementary[@]}")
+    ;;
+esac
+if [ "$mode" != packages ]; then
+  shift
+  [ "$#" -gt 0 ] || set -- "${choices[@]}"
+fi
 selected=()
 for arg in "$@"; do
-  if [ "$arg" = all ]; then
+  if [ "$mode" = packages ] && [ "$arg" = all ]; then
     selected=("${packages[@]}")
     break
   fi
+  [ "$arg" != render_dedicated_ip ] || { echo "error: render_dedicated_ip is a recorded non-goal (dedicated IPs); it has no grade to take" >&2; exit 2; }
   known=0
-  for p in "${packages[@]}"; do [ "$p" = "$arg" ] && known=1; done
-  [ "$known" = 1 ] || { echo "error: unknown provider package '$arg'" >&2; usage; }
+  for c in "${choices[@]}"; do [ "$c" = "$arg" ] && known=1; done
+  [ "$known" = 1 ] || { echo "error: unknown $kind '$arg'" >&2; usage; }
   selected+=("$arg")
 done
 
@@ -128,6 +174,23 @@ fi
 checked_out="$(git -C "$src" rev-parse HEAD)"
 [ "$checked_out" = "$provider_commit" ] || { echo "error: $src is at $checked_out, want $provider_commit" >&2; exit 1; }
 echo "==> render-oss/terraform-provider-render $provider_commit"
+
+if [ "$mode" != packages ]; then
+  # Terraform installs the release from the registry once, into one cache
+  # every configuration reads. Without a lock file Terraform would otherwise
+  # download it again for each and rewrite the cached binary in place, and
+  # macOS kills a process started from a signed binary rewritten that way.
+  export TF_PLUGIN_CACHE_DIR="$work/plugin-cache"
+  export TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=1
+  mkdir -p "$TF_PLUGIN_CACHE_DIR"
+  if [ "$mode" = examples ]; then root_dir="$src/examples/resources"; fi
+  echo
+  status=0
+  python3 -I "$helper" "$mode" "$root_dir" "$work" "$terraform" "$provider_version" "${selected[@]}" || status=1
+  echo
+  echo "==> configurations, Terraform logs and sweeps: $work/$mode/<variant>/<name>"
+  exit "$status"
+fi
 
 echo
 echo "| package | test | target | result | seconds | first error |"

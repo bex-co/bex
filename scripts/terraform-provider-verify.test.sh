@@ -42,6 +42,27 @@ set -e
 ok "unknown package refused before anything runs"
 
 set +e
+out="$(bash "$verify" examples render_web_service bogus 2>&1)"
+code=$?
+set -e
+[ "$code" = 2 ] && grep -q "unknown example 'bogus'" <<<"$out" || fail "an unknown example should be refused (got $code: $out)"
+ok "examples: an unknown example refused before anything runs"
+
+set +e
+out="$(bash "$verify" examples render_dedicated_ip 2>&1)"
+code=$?
+set -e
+[ "$code" = 2 ] && grep -q "render_dedicated_ip is a recorded non-goal" <<<"$out" || fail "the dedicated IP example should be refused as a non-goal (got $code: $out)"
+ok "examples: render_dedicated_ip refused as a recorded non-goal"
+
+set +e
+out="$(bash "$verify" examples webservice 2>&1)"
+code=$?
+set -e
+[ "$code" = 2 ] && grep -q "unknown example 'webservice'" <<<"$out" || fail "a package name is not an example (got $code: $out)"
+ok "examples: a package name is not an example"
+
+set +e
 out="$(env -u BEX_API_URL bash "$verify" webservice 2>&1)"
 code=$?
 set -e
@@ -173,7 +194,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # collection -> {id: name}; wrapped list items like Render's {cursor, <kind>}
 state = {"services": {f"srv-old{i:03d}": f"old-{i}" for i in range(120)}, "postgres": {}, "projects": {}, "registrycredentials": {}}
 kinds = {"services": "service", "postgres": "postgres", "projects": "project"}
-stuck, deletes = set(), []
+stuck, deletes, forbidden = set(), [], set()
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -193,7 +214,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, state)
         if self.headers.get("Authorization") != "Bearer test-key":
             return self.send(401, {"message": "unauthorized"})
+        # As production's edge does (Cloudflare error 1010).
+        if self.headers.get("User-Agent", "").startswith("Python-urllib"):
+            return self.send(403)
         coll = u.path.removeprefix("/v1/")
+        if coll in forbidden:
+            return self.send(403, {"message": "forbidden"})
         if coll == "env-groups":
             return self.send(503, {"code": "SECRETS_UNAVAILABLE"})
         if coll not in state:
@@ -215,6 +241,9 @@ class H(BaseHTTPRequestHandler):
             if q.get("stuck"):
                 stuck.add(q["id"])
             return self.send(200, {})
+        if u.path == "/control/forbid":
+            (forbidden.discard if q.get("off") else forbidden.add)(q["collection"])
+            return self.send(200, {})
         self.send(404)
     def do_DELETE(self):
         coll, _, rid = self.path.removeprefix("/v1/").partition("/")
@@ -235,7 +264,7 @@ api="http://127.0.0.1:$(cat "$tmp/port")"
 add() { curl -sf -X POST "$api/control/add?collection=$1&id=$2&name=$3${4:+&stuck=1}" >/dev/null; }
 export BEX_API_URL="$api/v1/" RENDER_API_KEY=test-key RENDER_OWNER_ID=tea-test TF_VERIFY_SWEEP_WAIT=0
 
-python3 -I "$helper" snapshot "$tmp/before.json" 2>"$tmp/snapshot.err"
+python3 -I "$helper" snapshot "$tmp/before.json" 2>"$tmp/snapshot.err" || fail "the snapshot should list every collection: $(cat "$tmp/snapshot.err")"
 [ "$(jq '.services | length' "$tmp/before.json")" = 120 ] || fail "the snapshot should follow the cursor past one page"
 grep -q "GET /env-groups answered 503" "$tmp/snapshot.err" || fail "an unavailable collection should be noted"
 ok "snapshot pages through every collection; an unavailable one is noted, not fatal"
@@ -262,5 +291,217 @@ set -e
 [ "$code" = 1 ] && grep -q "still listed after the sweep: services/srv-new3" "$tmp/sweep.out" ||
   fail "a resource that survives its DELETE should fail the sweep (got $code: $(cat "$tmp/sweep.out"))"
 ok "a resource still listed after its DELETE fails the sweep"
+
+curl -sf -X POST "$api/control/forbid?collection=services" >/dev/null
+set +e
+python3 -I "$helper" snapshot "$tmp/forbidden.json" >"$tmp/forbidden.out" 2>&1
+code=$?
+set -e
+curl -sf -X POST "$api/control/forbid?collection=services&off=1" >/dev/null
+[ "$code" != 0 ] && grep -q "GET /services answered 403; the sweep cannot see what was created" "$tmp/forbidden.out" ||
+  fail "a refused list should stop the run, not read as empty (got $code: $(cat "$tmp/forbidden.out"))"
+ok "a list the API refuses stops the run instead of reading as empty"
+
+# --- the registry examples (w22/m1042) ----------------------------------------
+
+# Fragments of the pinned examples (examples/resources/*/resource.tf at
+# provider_commit), each carrying what a pass changes.
+ex="$tmp/provider/examples/resources"
+mkdir -p "$ex/render_background_worker" "$ex/render_postgres" "$ex/render_web_service"
+cat >"$ex/render_background_worker/resource.tf" <<'TF'
+resource "render_background_worker" "git_example" {
+  name = "git-background-worker"
+  runtime_source = {
+    native_runtime = {
+      repo_url = "https://github.com/example/git-repo"
+      runtime  = "node"
+    }
+  }
+  previews = {
+    generation = "off"
+  }
+}
+TF
+cat >"$ex/render_postgres/resource.tf" <<'TF'
+resource "render_postgres" "example" {
+  name = "example-postgres-instance"
+  parameter_overrides = {
+    max_connections = "200"
+  }
+  read_replicas = [{
+    name = "read-replica"
+    parameter_overrides = {
+      max_connections = "150"
+    }
+  }]
+}
+TF
+cat >"$ex/render_web_service/resource.tf" <<'TF'
+resource "render_web_service" "web" {
+  name = "terraform-web-service"
+  env_vars = {
+    "key1" = { value = "a } brace in a string" },
+  }
+  previews = {
+    generation = "automatic"
+  }
+  notification_override = {
+    preview_notifications_enabled = "true"
+    notifications_to_send         = "failure"
+  }
+  log_stream_override = {
+    setting = "drop"
+  }
+}
+TF
+printf '# Import this resource using the service ID\nterraform import render_web_service.resource_name srv-cmtus5u22nds73amqgkg' >"$ex/render_web_service/import.sh"
+
+out="$(python3 -I "$helper" example-config "$ex/render_background_worker" "$tmp/cfg/worker" written 9.9.9)"
+grep -qF '"https://github.com/render-examples/express-hello-world"' "$tmp/cfg/worker/main.tf" &&
+  ! grep -q "example/git-repo" "$tmp/cfg/worker/main.tf" || fail "the placeholder repository should be substituted: $(cat "$tmp/cfg/worker/main.tf")"
+grep -qF '"https://github.com/example/git-repo" -> "https://github.com/render-examples/express-hello-world"' <<<"$out" ||
+  fail "each substitution should be printed: $out"
+grep -qF 'generation = "off"' "$tmp/cfg/worker/main.tf" || fail "previews off is no omission and stays"
+grep -qF 'source  = "render-oss/render"' "$tmp/cfg/worker/providers.tf" && grep -qF 'version = "9.9.9"' "$tmp/cfg/worker/providers.tf" ||
+  fail "providers.tf should pin the registry release: $(cat "$tmp/cfg/worker/providers.tf")"
+ok "example-config: placeholders substituted and printed, the registry release pinned"
+
+python3 -I "$helper" example-config "$ex/render_web_service" "$tmp/cfg/web-written" written 9.9.9 >/dev/null
+cmp -s "$ex/render_web_service/resource.tf" "$tmp/cfg/web-written/main.tf" || fail "the written pass runs the example unchanged"
+out="$(python3 -I "$helper" example-config "$ex/render_web_service" "$tmp/cfg/web" stripped 9.9.9)"
+web="$(cat "$tmp/cfg/web/main.tf")"
+! grep -q 'previews\|preview_notifications_enabled' <<<"$web" ||
+  fail "the stripped pass removes previews and preview notifications true: $web"
+grep -qF 'setting = "drop"' <<<"$web" || fail "log_stream_override is served since w6/m1002 and stays: $web"
+grep -qF 'notifications_to_send         = "failure"' <<<"$web" && grep -qF '"key1" = { value = "a } brace in a string" },' <<<"$web" &&
+  grep -q '^}$' <<<"$web" || fail "the stripped pass keeps everything else, a brace in a string included: $web"
+[ "$(grep -c removed <<<"$out")" = 2 ] || fail "each removal should be printed: $out"
+python3 -I "$helper" example-config "$ex/render_postgres" "$tmp/cfg/pg" stripped 9.9.9 >/dev/null
+! grep -q parameter_overrides "$tmp/cfg/pg/main.tf" && grep -qF 'name = "read-replica"' "$tmp/cfg/pg/main.tf" ||
+  fail "parameter_overrides is removed at the top and in a read replica: $(cat "$tmp/cfg/pg/main.tf")"
+ok "example-config: the stripped pass removes exactly the recorded omissions"
+
+# A fake terraform: plan answers FAKE_TF_PLAN_EXIT, show -json the resource
+# the example declares (its import shows FAKE_TF_IMPORTED_NAME), and every
+# call is logged.
+cat >"$tmp/terraform" <<'SH'
+#!/usr/bin/env bash
+echo "$PWD $*" >>"$FAKE_TF_LOG"
+name=terraform-web-service
+case "$1" in
+init | apply | destroy) exit 0 ;;
+plan)
+  echo '  # render_web_service.web will be updated in-place'
+  echo '      ~ name = "terraform-web-service" -> "renamed"'
+  exit "${FAKE_TF_PLAN_EXIT:-0}"
+  ;;
+import) touch imported; exit 0 ;;
+show)
+  [ ! -e imported ] || name="${FAKE_TF_IMPORTED_NAME:-$name}"
+  printf '{"values":{"root_module":{"resources":[{"address":"render_web_service.web","values":{"id":"srv-fake1","name":"%s"}}]}}}\n' "$name"
+  ;;
+esac
+SH
+chmod +x "$tmp/terraform"
+export FAKE_TF_LOG="$tmp/tf.log"
+
+run_examples() {
+  set +e
+  table="$(python3 -I "$helper" examples "$ex" "$tmp/work" "$tmp/terraform" 9.9.9 render_web_service 2>"$tmp/examples.err")"
+  code=$?
+  set -e
+}
+
+: >"$FAKE_TF_LOG"
+run_examples
+[ "$code" = 0 ] || fail "a clean example should pass (got $code: $table $(cat "$tmp/examples.err"))"
+grep -qxF '| render_web_service | written | ok | ok | ok | ok | 0 | - |' <<<"$table" || fail "written row: $table"
+grep -qxF '| render_web_service | stripped | ok | ok | ok | ok | 0 | - |' <<<"$table" || fail "stripped row: $table"
+grep -q "/examples/written/render_web_service/import import -no-color render_web_service.web srv-fake1$" "$FAKE_TF_LOG" ||
+  fail "import.sh should import the applied id at the example's address in a fresh directory, not its placeholders: $(cat "$FAKE_TF_LOG")"
+grep -qF "render_web_service (written): import.sh's render_web_service.resource_name -> render_web_service.web" <<<"$table" ||
+  fail "the import address substitution should be listed: $table"
+grep -q "/examples/stripped/render_web_service/apply destroy " "$FAKE_TF_LOG" || fail "each pass should destroy what it applied"
+grep -qF 'render_web_service (stripped): removed previews with generation other than off ×1' <<<"$table" || fail "the changes should be listed: $table"
+ok "examples: apply, an empty second plan, import of the applied id, destroy, per pass"
+
+FAKE_TF_PLAN_EXIT=2 run_examples
+[ "$code" = 1 ] || fail "a second plan with changes should fail the run (got $code)"
+grep -qF '| render_web_service | written | ok | FAIL | ok | ok | 0 | plan: # render_web_service.web will be updated in-place ~ name = "terraform-web-service" -> "renamed" |' <<<"$table" ||
+  fail "a non-empty second plan is a failing grade naming the change: $table"
+ok "examples: a second plan that is not empty fails, naming what it would change"
+
+FAKE_TF_PLAN_EXIT=1 run_examples
+grep -q '| render_web_service | written | ok | FAIL |' <<<"$table" && [ "$code" = 1 ] || fail "a plan error should fail: $table"
+FAKE_TF_IMPORTED_NAME=other run_examples
+[ "$code" = 0 ] && grep -qF '| render_web_service | written | ok | ok | ok, differs: name | ok | 0 | - |' <<<"$table" ||
+  fail "an import reading back other values passes and names them (got $code: $table)"
+ok "examples: a plan error fails; an import that reads back other values names them"
+
+python3 -I - "$helper" <<'PY' || fail "import_id should take the id with the placeholder's prefix"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("helper", sys.argv[1])
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+assert h.import_id({"id": "srv-1"}, "srv-cmtus5u22nds73amqgkg") == "srv-1"
+assert h.import_id({"id": "lnk", "env_group_id": "evg-2", "service_ids": ["srv-3"]}, "evg-comelc212bfj73aa6550") == "evg-2"
+PY
+ok "examples: render_env_group_link imports by its env group id"
+
+python3 -I - "$helper" <<'PY' || fail "differing should name the nested attribute that differs, never a value"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("helper", sys.argv[1])
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+applied = {"id": "evg-1", "env_vars": {"A": {"value": "s3cret", "generate_value": True}, "B": {"value": "x"}}, "num_instances": 2}
+imported = {"id": "evg-1", "env_vars": {"A": {"value": "s3cret", "generate_value": False}, "B": {"value": "x"}}, "num_instances": 1}
+got = h.differing(applied, imported)
+assert got == ["env_vars.A.generate_value", "num_instances"], got
+PY
+ok "examples: an import difference is named by its attribute path"
+
+python3 -I - "$helper" <<'PY' || fail "data_source_reads should compare each data source with its resource"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("helper", sys.argv[1])
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+state = {
+    "render_project.a": {"id": "prj-1", "name": "a", "environments": {"p": {"id": "evm-1"}}},
+    "render_project.b": {"id": "prj-2", "name": "b"},
+    "render_webhook.w": {"id": "whk-1", "name": "w", "secret": "s"},
+    "data.render_project.b": {"id": "prj-2", "name": "b"},
+    "data.render_project.a": {"id": "prj-1", "name": "a", "environments": {"p": {"id": "evm-2"}}},
+    "data.render_webhook.w": {"id": "whk-1", "name": "w"},
+    "data.render_cron_job.c": {"id": "crn-1"},
+}
+got = h.data_source_reads(state)
+assert got == [
+    "data.render_cron_job.c: no render_cron_job in the configuration",
+    "data.render_project.a: differs: environments.p.id",
+    "data.render_project.b: ok",
+    "data.render_webhook.w: ok",
+], got
+PY
+ok "a data source is compared with the resource of its id, on the attributes both carry"
+
+set +e
+out="$(bash "$verify" supplementary bogus 2>&1)"
+code=$?
+set -e
+[ "$code" = 2 ] && grep -q "unknown supplementary 'bogus'" <<<"$out" || fail "an unknown supplementary configuration should be refused (got $code: $out)"
+ok "supplementary: an unknown configuration refused"
+
+# Each supplementary configuration's import.sh imports resources its
+# resource.tf declares, so the import grade cannot miss by a typo.
+for dir in "$repo_root"/scripts/terraform-provider-verify/supplementary/*/; do
+  [ -f "$dir/resource.tf" ] && [ -f "$dir/import.sh" ] || fail "$dir needs resource.tf and import.sh"
+  n=0
+  while read -r address; do
+    n=$((n + 1))
+    grep -q "^resource \"${address%%.*}\" \"${address#*.}\"" "$dir/resource.tf" || fail "$dir/import.sh imports $address, which resource.tf does not declare"
+  done < <(sed -n 's/^terraform import \([^ ]*\) .*/\1/p' "$dir/import.sh")
+  [ "$n" -gt 0 ] || fail "$dir/import.sh imports nothing"
+done
+ok "supplementary: every import names a resource its configuration declares"
 
 echo "terraform-provider-verify: $pass checks passed"
