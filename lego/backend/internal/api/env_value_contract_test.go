@@ -87,6 +87,11 @@ type contractHarness struct {
 	store  *memSecretStore
 	bdsID  string
 	groups int
+	// groupID is the env group the write census creates on first use.
+	groupID string
+	// fixtureIDs are the ids of the project, environment, webhook endpoint and
+	// disk the harness seeds in tea-cli, by resource kind.
+	fixtureIDs map[resourceKind]string
 }
 
 func newContractHarness(t *testing.T) *contractHarness {
@@ -108,13 +113,51 @@ func newContractHarness(t *testing.T) *contractHarness {
 		ObjectMeta: metav1.ObjectMeta{Name: contractPostgresID, Namespace: "default",
 			Labels: map[string]string{core.LabelTenant: "tea-cli", core.LabelWorkspace: "tea-cli"}},
 		Spec:   appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-256mb", Version: "17"},
-		Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady},
+		Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, CurrentVersion: "17"},
 	}
-	base := &core.Base{Client: fakeClient(web, bds, kv, pg), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+	at := time.Unix(1_000_000, 0).UTC()
+	fixtureIDs := map[resourceKind]string{kindProject: ids.New(ids.Project), kindEnvironment: ids.New(ids.Environment), kindWebhook: ids.New(ids.Webhook)}
+	envStorageID := ids.EnvironmentStorageID(fixtureIDs[kindEnvironment])
+	pes := newConformProjectEnvStore()
+	pes.projects[fixtureIDs[kindProject]] = store.Project{ID: fixtureIDs[kindProject], TenantID: "tea-cli", Name: "alpha", CreatedAt: at, UpdatedAt: at}
+	pes.envs[envStorageID] = store.Environment{ID: envStorageID, ProjectID: fixtureIDs[kindProject], TenantID: "tea-cli",
+		Name: "prod", CreatedAt: at, UpdatedAt: at, ProtectedStatus: "unprotected"}
+	whs := newConformWebhookStore()
+	whs.endpoints[fixtureIDs[kindWebhook]] = store.WebhookEndpoint{ID: fixtureIDs[kindWebhook], TenantID: "tea-cli", Name: "hook",
+		URL: "https://example.com/hook", Secret: "whsec_a", Enabled: true, CreatedAt: at, UpdatedAt: at}
+	dks := newConformDiskStore()
+	disk, _ := dks.CreateDisk(context.Background(), "tea-cli", "web", "data", "/data", 1)
+	fixtureIDs[kindDisk] = disk.ID
+	base := &core.Base{Client: fakeClient(web, bds, kv, pg), Namespace: "default", Authz: &fakeChecker{allow: true}, Workspace: fakeWorkspace{"client-1": "tea-cli"},
 		Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }}
 	st := newMemSecretStore()
-	h, srv := serverWith(t, base, Deps{Secrets: st, EnvGroupsStore: envgroupstest.New()})
-	return &contractHarness{t: t, h: h, mcp: mcpSessionAs(t, srv, "client-1"), store: st, bdsID: bdsID}
+	h, srv := serverWith(t, base, Deps{Secrets: st, EnvGroupsStore: envgroupstest.New(), ProjectsStore: pes, EnvironmentsStore: pes, WebhookStore: whs, Store: dks})
+	// The harness caller reads a webhook's signing secret omitted, where the
+	// pinned schema requires it (webhooks/service.go toView): only /v1/webhooks
+	// goes to a handler that records its violations, and the test fails on any
+	// other than that one.
+	muxes, err := srv.composedMuxes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	excusedTB := &recordingTB{TB: t}
+	excused := validatingRenderResponses(excusedTB, muxes.rest, srv.wrapMuxes(muxes), unconfiguredSources(srv)...)
+	t.Cleanup(func() {
+		for _, violation := range excusedTB.errors {
+			if !strings.Contains(violation, `/secret: property "secret" is missing`) {
+				t.Errorf("a /v1/webhooks response broke the pinned schema beyond the redacted secret: %s", violation)
+			}
+		}
+	})
+	validated := h
+	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/webhooks") {
+			excused.ServeHTTP(w, r)
+			return
+		}
+		validated.ServeHTTP(w, r)
+	})
+	return &contractHarness{t: t, h: h, mcp: mcpSessionAs(t, srv, "client-1"), store: st, bdsID: bdsID, fixtureIDs: fixtureIDs}
 }
 
 func (c *contractHarness) rest(method, path string, body any) contractOutcome {

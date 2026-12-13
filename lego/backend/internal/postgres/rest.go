@@ -450,14 +450,17 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 // against a live bex-api: every one of those failed end to end.
 func (s *Service) handleUpdatePostgres(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name                   *string `json:"name,omitempty"`
-		DatadogAPIKey          *string `json:"datadogAPIKey,omitempty"`
-		DatadogSite            *string `json:"datadogSite,omitempty"`
-		Plan                   *string `json:"plan,omitempty"`
-		Version                *string `json:"version,omitempty"`
-		DiskSizeGB             *int32  `json:"diskSizeGB,omitempty"`
-		EnableDiskAutoscaling  *bool   `json:"enableDiskAutoscaling,omitempty"`
-		EnableHighAvailability *bool   `json:"enableHighAvailability,omitempty"`
+		Name          *string `json:"name,omitempty"`
+		DatadogAPIKey *string `json:"datadogAPIKey,omitempty"`
+		DatadogSite   *string `json:"datadogSite,omitempty"`
+		Plan          *string `json:"plan,omitempty"`
+		// Version and Public are refused on a null (core.StringField,
+		// core.BoolField): the pinned spec does not validate them, and GraphQL
+		// and MCP refuse a null (w2/120).
+		Version                core.StringField `json:"version"`
+		DiskSizeGB             *int32           `json:"diskSizeGB,omitempty"`
+		EnableDiskAutoscaling  *bool            `json:"enableDiskAutoscaling,omitempty"`
+		EnableHighAvailability *bool            `json:"enableHighAvailability,omitempty"`
 		// Pooler is bex's native bool form; ConnectionPool is Render's enum
 		// alias (w2/024). Both optional; resolvePooler folds them (identical
 		// intent fine, contradiction or unknown enum a named 400).
@@ -469,7 +472,7 @@ func (s *Service) handleUpdatePostgres(w http.ResponseWriter, r *http.Request) {
 		ParameterOverrides *map[string]string `json:"parameterOverrides,omitempty"`
 		// Public is bex's explicit external-endpoint control (w4/m116). Render
 		// clients never send it; omitted leaves the endpoint as it is.
-		Public *bool `json:"public,omitempty"`
+		Public core.BoolField `json:"public"`
 		// ReadReplicas is Render's full replacement replica set; [] removes all.
 		ReadReplicas *[]ReadReplicaInput `json:"readReplicas,omitempty"`
 		// PasswordEncryption is Render's switch to SCRAM (w2/106).
@@ -482,13 +485,13 @@ func (s *Service) handleUpdatePostgres(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	patch := PostgresPatch{
 		Name: req.Name, DatadogAPIKey: req.DatadogAPIKey, DatadogSite: req.DatadogSite,
-		Plan: req.Plan, Version: req.Version, DiskSizeGB: req.DiskSizeGB,
+		Plan: req.Plan, Version: req.Version.Ptr(), DiskSizeGB: req.DiskSizeGB,
 		EnableDiskAutoscaling: req.EnableDiskAutoscaling, EnableHighAvailability: req.EnableHighAvailability,
 		Pooler:             req.Pooler,
 		ConnectionPool:     req.ConnectionPool,
 		IPAllowList:        req.IPAllowList,
 		ParameterOverrides: req.ParameterOverrides,
-		Public:             req.Public,
+		Public:             req.Public.Ptr(),
 		ReadReplicas:       req.ReadReplicas,
 		PasswordEncryption: req.PasswordEncryption,
 	}

@@ -23,6 +23,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -44,12 +45,21 @@ const (
 	kindService resourceKind = iota
 	kindKeyValue
 	kindPostgres
+	kindEnvGroup
+	kindProject
+	kindEnvironment
+	kindWebhook
+	kindDisk
 )
 
 // restPath is the resource's GET route; mcpGet and mcpIDArg are the tool that
 // reads it.
-func (k resourceKind) restPath() string {
+func (c *contractHarness) restPath(k resourceKind) string {
 	switch k {
+	case kindEnvGroup:
+		return "/v1/env-groups/" + c.envGroup()
+	case kindProject, kindEnvironment, kindWebhook, kindDisk:
+		return storeSpecs[k].rest + c.fixtureIDs[k]
 	case kindKeyValue:
 		return kvSpec.rest + kvSpec.id
 	case kindPostgres:
@@ -58,8 +68,14 @@ func (k resourceKind) restPath() string {
 	return "/v1/services/web"
 }
 
-func (k resourceKind) mcpGet() (tool string, args map[string]any) {
+func (c *contractHarness) mcpGet(k resourceKind) (tool string, args map[string]any) {
 	switch k {
+	case kindEnvGroup:
+		return "get_env_group", map[string]any{"id": c.envGroup()}
+	case kindWebhook:
+		return "", nil
+	case kindProject, kindEnvironment, kindDisk:
+		return storeSpecs[k].get, map[string]any{storeSpecs[k].idArg: c.fixtureIDs[k]}
 	case kindKeyValue:
 		return "get_key_value", map[string]any{"keyValueId": kvSpec.id}
 	case kindPostgres:
@@ -117,6 +133,13 @@ type writeField struct {
 	// accepts names the inputs Render takes for this field although the enum
 	// default refuses them (an empty path clears a path).
 	accepts []string
+	// noReadBack, when set, says why a valid value cannot be written on the
+	// harness fixture, so the round trip skips the field; the refusal and
+	// omission cases still run.
+	noReadBack string
+	// required marks a field Render's schema requires: an omitted field is
+	// then a refusal on every surface.
+	required bool
 }
 
 func nested(doc map[string]any, path ...string) string {
@@ -291,6 +314,163 @@ func allowListValue(v string) any {
 	return []any{map[string]any{"cidrBlock": v, "description": "census"}}
 }
 
+// intValue encodes a decimal word as a JSON integer and any other word as
+// that word, a wrong-typed integer.
+func intValue(v string) any {
+	if n, err := strconv.Atoi(v); err == nil {
+		return n
+	}
+	return v
+}
+
+// boolRead reads a boolean setting back as "enabled" or "disabled".
+func boolRead(d map[string]any, field string) string {
+	if on, _ := d[field].(bool); on {
+		return "enabled"
+	}
+	return "disabled"
+}
+
+// firstCIDR is the first entry's cidrBlock of an ipAllowList value.
+func firstCIDR(list any) string {
+	l, _ := list.([]any)
+	if len(l) == 0 {
+		return ""
+	}
+	e, _ := l[0].(map[string]any)
+	s, _ := e["cidrBlock"].(string)
+	return s
+}
+
+// envGroup is the id of the harness's one environment group, created on first
+// use.
+func (c *contractHarness) envGroup() string {
+	c.t.Helper()
+	if c.groupID == "" {
+		rec := do(c.t, c.h, "POST", "/v1/env-groups", testToken, `{"name":"grp","ownerId":"tea-cli","envVars":[{"key":"A","value":"1"}]}`)
+		var g struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &g); err != nil || rec.Code != http.StatusCreated {
+			c.t.Fatalf("create env group = %d %s", rec.Code, rec.Body)
+		}
+		c.groupID = g.ID
+	}
+	return c.groupID
+}
+
+type groupSurface int
+
+const (
+	groupREST groupSurface = iota
+	groupGQL
+	groupMCP
+)
+
+// groupRename sends a rename of the harness's env group: its name is the one
+// field every surface takes, so an omitted name is an empty request.
+func groupRename(surface groupSurface) func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+	return func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+		id := c.envGroup()
+		switch surface {
+		case groupGQL:
+			if !in.set {
+				return contractOutcome{}, false
+			}
+			extra := ""
+			if in.sibling {
+				extra = `, bogusField: "x"`
+			}
+			return c.gql(fmt.Sprintf(`mutation($v: String!) { renameEnvGroup(id:%q, name:$v%s) { id } }`, id, extra),
+				map[string]any{"v": pick(in, valid)}), true
+		default:
+			body := map[string]any{}
+			if in.set {
+				body["name"] = pick(in, valid)
+			}
+			if in.sibling {
+				body["bogusField"] = "x"
+			}
+			if surface == groupREST {
+				return c.rest("PATCH", "/v1/env-groups/"+id, body), true
+			}
+			body["id"] = id
+			return c.tool("rename_env_group", body), true
+		}
+	}
+}
+
+// mustDoc is the resource's REST body, for a resource MCP has no get tool for.
+func (c *contractHarness) mustDoc(k resourceKind) map[string]any {
+	_, doc := c.resource(k)
+	return doc
+}
+
+// storeSpec is how the senders reach a resource the control-plane stores back:
+// its REST route, the MCP tool that reads it and updates it, and the name each
+// surface gives its id. A webhook endpoint has no MCP get tool.
+type storeSpec struct {
+	rest, get, update, idArg string
+}
+
+var storeSpecs = map[resourceKind]storeSpec{
+	kindProject:     {rest: "/v1/projects/", get: "get_project", update: "update_project", idArg: "id"},
+	kindEnvironment: {rest: "/v1/environments/", get: "get_environment", update: "update_environment", idArg: "id"},
+	kindWebhook:     {rest: "/v1/webhooks/", update: "update_webhook_endpoint", idArg: "id"},
+	kindDisk:        {rest: "/v1/disks/", get: "get_disk", update: "update_disk", idArg: "diskId"},
+}
+
+// storeREST patches one field of a stored resource; an omitted field is an
+// empty body, every field of these updates being optional.
+func storeREST(k resourceKind, field string) func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+	return func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+		body := map[string]any{}
+		if in.set {
+			body[field] = pick(in, valid)
+		}
+		if in.sibling {
+			body["bogusField"] = "x"
+		}
+		return c.rest("PATCH", storeSpecs[k].rest+c.fixtureIDs[k], body), true
+	}
+}
+
+// storeMCP is storeREST for the resource's update tool.
+func storeMCP(k resourceKind, field string) func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+	return func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+		spec := storeSpecs[k]
+		args := map[string]any{spec.idArg: c.fixtureIDs[k]}
+		if in.set {
+			args[field] = pick(in, valid)
+		}
+		if in.sibling {
+			args["bogusField"] = "x"
+		}
+		return c.tool(spec.update, args), true
+	}
+}
+
+// storeGQL is a mutation of a stored resource taking its id and the field;
+// optional says the field may be left out (a partial update), so an omitted
+// input sends the id alone.
+func storeGQL(k resourceKind, mutation, arg, varType string, optional bool) func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+	return func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+		extra := ""
+		if in.sibling {
+			extra = `, bogusField: "x"`
+		}
+		id := c.fixtureIDs[k]
+		if !in.set {
+			if !optional {
+				return contractOutcome{}, false
+			}
+			return c.gql(fmt.Sprintf(`mutation { %s(id:%q%s) { id } }`, mutation, id, extra), nil), true
+		}
+		return c.gql(fmt.Sprintf(`mutation($v: %s) { %s(id:%q, %s:$v%s) { id } }`, varType, mutation, id, arg, extra),
+			map[string]any{"v": pick(in, valid)}), true
+	}
+}
+
 // resSpec is how the senders reach a Key Value store or a Postgres database
 // of the harness: its route, its update tool and the setting an update that
 // omits the field under test writes instead, so the request is not empty.
@@ -418,6 +598,133 @@ var writeFields = []writeField{
 			{name: "GraphQL updateDatabaseConnectionPool", ops: []string{"GQL Mutation.updateDatabaseConnectionPool"}, send: pgSpec.gql("updateDatabaseConnectionPool", "connectionPool", "String!")},
 			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: pgSpec.mcp("connectionPool")},
 		}},
+	{name: "postgres name", kind: kindPostgres, valid: "billing", other: "ledger", unknown: strings.Repeat("x", 300),
+		read: func(d map[string]any) string { return nested(d, "name") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/postgres/{id}", ops: []string{"REST PATCH /v1/postgres/{id}"}, send: pgSpec.patch("name")},
+			{name: "GraphQL renameDatabase", ops: []string{"GQL Mutation.renameDatabase"}, send: pgSpec.gql("renameDatabase", "name", "String!")},
+			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: pgSpec.mcp("name")},
+		}},
+	{name: "postgres version", kind: kindPostgres, valid: "18", other: "18", unknown: "bogus_version",
+		noReadBack: "an upgrade of a durable plan needs a completed physical backup, which the fake cluster has none of",
+		read:       func(d map[string]any) string { return nested(d, "version") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/postgres/{id}", ops: []string{"REST PATCH /v1/postgres/{id}"}, send: pgSpec.patch("version")},
+			{name: "GraphQL updateDatabaseVersion", ops: []string{"GQL Mutation.updateDatabaseVersion"}, send: pgSpec.gql("updateDatabaseVersion", "version", "String!")},
+			{name: "GraphQL upgradeDatabase", ops: []string{"GQL Mutation.upgradeDatabase"}, send: pgSpec.gql("upgradeDatabase", "newVersion", "String!")},
+			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: pgSpec.mcp("version")},
+		}},
+	{name: "postgres diskSizeGB", kind: kindPostgres, valid: "10", other: "15", unknown: "7",
+		read: func(d map[string]any) string {
+			if n, ok := d["diskSizeGB"].(float64); ok {
+				return fmt.Sprint(int(n))
+			}
+			return ""
+		},
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/postgres/{id}", ops: []string{"REST PATCH /v1/postgres/{id}"}, send: objectValued("7", intValue, pgSpec.patch("diskSizeGB"))},
+			{name: "GraphQL updateDatabaseDiskSize", ops: []string{"GQL Mutation.updateDatabaseDiskSize"}, send: objectValued("7", intValue, pgSpec.gql("updateDatabaseDiskSize", "diskSizeGB", "Int!"))},
+			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: objectValued("7", intValue, pgSpec.mcp("diskSizeGB"))},
+		}},
+	{name: "postgres enableDiskAutoscaling", kind: kindPostgres, valid: "enabled", other: "disabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string { return boolRead(d, "diskAutoscalingEnabled") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/postgres/{id}", ops: []string{"REST PATCH /v1/postgres/{id}"}, send: objectValued("bogus_flag", boolValue, pgSpec.patch("enableDiskAutoscaling"))},
+			{name: "GraphQL updateDatabaseDiskAutoscaling", ops: []string{"GQL Mutation.updateDatabaseDiskAutoscaling"}, send: objectValued("bogus_flag", boolValue, pgSpec.gql("updateDatabaseDiskAutoscaling", "enabled", "Boolean!"))},
+			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: objectValued("bogus_flag", boolValue, pgSpec.mcp("enableDiskAutoscaling"))},
+		}},
+	{name: "postgres public", kind: kindPostgres, valid: "enabled", other: "disabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string { return boolRead(d, "public") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/postgres/{id}", ops: []string{"REST PATCH /v1/postgres/{id}"}, send: objectValued("bogus_flag", boolValue, pgSpec.patch("public"))},
+			{name: "GraphQL setDatabasePublic", ops: []string{"GQL Mutation.setDatabasePublic"}, send: objectValued("bogus_flag", boolValue, pgSpec.gql("setDatabasePublic", "public", "Boolean!"))},
+			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: objectValued("bogus_flag", boolValue, pgSpec.mcp("public"))},
+		}},
+	{name: "postgres passwordEncryption", kind: kindPostgres, valid: "scram-sha-256", other: "scram-sha-256", unknown: "bogus_encryption",
+		read: func(d map[string]any) string { return nested(d, "passwordEncryption") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/postgres/{id}", ops: []string{"REST PATCH /v1/postgres/{id}"}, send: pgSpec.patch("passwordEncryption")},
+			{name: "GraphQL updateDatabasePasswordEncryption", ops: []string{"GQL Mutation.updateDatabasePasswordEncryption"}, send: pgSpec.gql("updateDatabasePasswordEncryption", "passwordEncryption", "String!")},
+			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: pgSpec.mcp("passwordEncryption")},
+		}},
+	{name: "postgres ipAllowList", kind: kindPostgres, valid: "10.0.0.0/8", other: "192.168.0.0/16", unknown: "not-a-cidr",
+		read: func(d map[string]any) string { return firstCIDR(d["ipAllowList"]) },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/postgres/{id}", ops: []string{"REST PATCH /v1/postgres/{id}"}, send: objectValued("not-a-cidr", allowListValue, pgSpec.patch("ipAllowList"))},
+			{name: "GraphQL setDatabaseIpAllowList", ops: []string{"GQL Mutation.setDatabaseIpAllowList"}, send: objectValued("not-a-cidr", allowListValue, pgSpec.gql("setDatabaseIpAllowList", "entries", "[IPAllowListEntryInput!]"))},
+			{name: "MCP update_postgres", ops: []string{"MCP update_postgres"}, send: objectValued("not-a-cidr", allowListValue, pgSpec.mcp("ipAllowList"))},
+		}},
+	{name: "envGroup name", kind: kindEnvGroup, valid: "shared", other: "shared-two", unknown: strings.Repeat("x", 300), required: true,
+		read: func(d map[string]any) string { return nested(d, "name") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/env-groups/{id}", ops: []string{"REST PATCH /v1/env-groups/{id}"}, send: groupRename(groupREST)},
+			{name: "GraphQL renameEnvGroup", ops: []string{"GQL Mutation.renameEnvGroup"}, send: groupRename(groupGQL)},
+			{name: "MCP rename_env_group", ops: []string{"MCP rename_env_group"}, send: groupRename(groupMCP)},
+		}},
+	{name: "project name", kind: kindProject, valid: "beta", other: "gamma", unknown: strings.Repeat("x", 300),
+		read: func(d map[string]any) string { return nested(d, "name") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/projects/{id}", ops: []string{"REST PATCH /v1/projects/{id}"}, send: storeREST(kindProject, "name")},
+			{name: "GraphQL renameProject", ops: []string{"GQL Mutation.renameProject"}, send: storeGQL(kindProject, "renameProject", "name", "String!", false)},
+			{name: "MCP update_project", ops: []string{"MCP update_project"}, send: storeMCP(kindProject, "name")},
+		}},
+	{name: "environment name", kind: kindEnvironment, valid: "staging", other: "qa", unknown: strings.Repeat("x", 300),
+		read: func(d map[string]any) string { return nested(d, "name") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/environments/{id}", ops: []string{"REST PATCH /v1/environments/{id}"}, send: storeREST(kindEnvironment, "name")},
+			{name: "GraphQL renameEnvironment", ops: []string{"GQL Mutation.renameEnvironment"}, send: storeGQL(kindEnvironment, "renameEnvironment", "name", "String!", false)},
+			{name: "GraphQL updateEnvironment", ops: []string{"GQL Mutation.updateEnvironment"}, send: storeGQL(kindEnvironment, "updateEnvironment", "name", "String", true)},
+			{name: "MCP update_environment", ops: []string{"MCP update_environment"}, send: storeMCP(kindEnvironment, "name")},
+		}},
+	{name: "webhook name", kind: kindWebhook, valid: "primary", other: "secondary", unknown: strings.Repeat("x", 300),
+		read: func(d map[string]any) string { return nested(d, "name") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/webhooks/{id}", ops: []string{"REST PATCH /v1/webhooks/{id}"}, send: storeREST(kindWebhook, "name")},
+			{name: "GraphQL updateWebhookEndpoint", ops: []string{"GQL Mutation.updateWebhookEndpoint"}, send: storeGQL(kindWebhook, "updateWebhookEndpoint", "name", "String", true)},
+			{name: "MCP update_webhook_endpoint", ops: []string{"MCP update_webhook_endpoint"}, send: storeMCP(kindWebhook, "name")},
+		}},
+	{name: "webhook url", kind: kindWebhook, valid: "https://example.com/a", other: "https://example.com/b", unknown: "not a url",
+		noReadBack: "repointing a webhook takes the credential class the harness caller lacks (webhooks/service.go mayManageWorkspace)",
+		read:       func(d map[string]any) string { return nested(d, "url") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/webhooks/{id}", ops: []string{"REST PATCH /v1/webhooks/{id}"}, send: storeREST(kindWebhook, "url")},
+			{name: "GraphQL updateWebhookEndpoint", ops: []string{"GQL Mutation.updateWebhookEndpoint"}, send: storeGQL(kindWebhook, "updateWebhookEndpoint", "url", "String", true)},
+			{name: "MCP update_webhook_endpoint", ops: []string{"MCP update_webhook_endpoint"}, send: storeMCP(kindWebhook, "url")},
+		}},
+	{name: "webhook enabled", kind: kindWebhook, valid: "disabled", other: "enabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string { return boolRead(d, "enabled") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/webhooks/{id}", ops: []string{"REST PATCH /v1/webhooks/{id}"}, send: objectValued("bogus_flag", boolValue, storeREST(kindWebhook, "enabled"))},
+			{name: "GraphQL updateWebhookEndpoint", ops: []string{"GQL Mutation.updateWebhookEndpoint"}, send: objectValued("bogus_flag", boolValue, storeGQL(kindWebhook, "updateWebhookEndpoint", "enabled", "Boolean", true))},
+			{name: "GraphQL setWebhookEndpointEnabled", ops: []string{"GQL Mutation.setWebhookEndpointEnabled"}, send: objectValued("bogus_flag", boolValue, storeGQL(kindWebhook, "setWebhookEndpointEnabled", "enabled", "Boolean!", false))},
+			{name: "MCP update_webhook_endpoint", ops: []string{"MCP update_webhook_endpoint"}, send: objectValued("bogus_flag", boolValue, storeMCP(kindWebhook, "enabled"))},
+		}},
+	{name: "disk name", kind: kindDisk, valid: "files", other: "media", unknown: strings.Repeat("x", 300),
+		read: func(d map[string]any) string { return nested(d, "name") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/disks/{diskId}", ops: []string{"REST PATCH /v1/disks/{diskId}"}, send: storeREST(kindDisk, "name")},
+			{name: "GraphQL updateDisk", ops: []string{"GQL Mutation.updateDisk"}, send: storeGQL(kindDisk, "updateDisk", "name", "String", true)},
+			{name: "MCP update_disk", ops: []string{"MCP update_disk"}, send: storeMCP(kindDisk, "name")},
+		}},
+	{name: "disk mountPath", kind: kindDisk, valid: "/files", other: "/media", unknown: "relative/path",
+		read: func(d map[string]any) string { return nested(d, "mountPath") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/disks/{diskId}", ops: []string{"REST PATCH /v1/disks/{diskId}"}, send: storeREST(kindDisk, "mountPath")},
+			{name: "GraphQL updateDisk", ops: []string{"GQL Mutation.updateDisk"}, send: storeGQL(kindDisk, "updateDisk", "mountPath", "String", true)},
+			{name: "MCP update_disk", ops: []string{"MCP update_disk"}, send: storeMCP(kindDisk, "mountPath")},
+		}},
+	{name: "disk sizeGB", kind: kindDisk, valid: "5", other: "10", unknown: "0",
+		read: func(d map[string]any) string {
+			if n, ok := d["sizeGB"].(float64); ok {
+				return fmt.Sprint(int(n))
+			}
+			return ""
+		},
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/disks/{diskId}", ops: []string{"REST PATCH /v1/disks/{diskId}"}, send: objectValued("0", intValue, storeREST(kindDisk, "sizeGB"))},
+			{name: "GraphQL updateDisk", ops: []string{"GQL Mutation.updateDisk"}, send: objectValued("0", intValue, storeGQL(kindDisk, "updateDisk", "sizeGB", "Int", true))},
+			{name: "MCP update_disk", ops: []string{"MCP update_disk"}, send: objectValued("0", intValue, storeMCP(kindDisk, "sizeGB"))},
+		}},
 	{name: "keyValue persistenceMode", kind: kindKeyValue, valid: "snapshot", other: "journal_snapshot", unknown: "bogus_mode",
 		read: func(d map[string]any) string { return nested(d, "options", "persistenceMode") },
 		surfaces: []writeSurface{
@@ -525,9 +832,9 @@ var writeFields = []writeField{
 
 func (c *contractHarness) resource(k resourceKind) (string, map[string]any) {
 	c.t.Helper()
-	rec := do(c.t, c.h, "GET", k.restPath(), testToken, "")
+	rec := do(c.t, c.h, "GET", c.restPath(k), testToken, "")
 	if rec.Code != http.StatusOK {
-		c.t.Fatalf("GET %s = %d %s", k.restPath(), rec.Code, rec.Body)
+		c.t.Fatalf("GET %s = %d %s", c.restPath(k), rec.Code, rec.Body)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
@@ -541,7 +848,25 @@ func (c *contractHarness) resource(k resourceKind) (string, map[string]any) {
 // writeCensusPending is every case the surfaces still answer differently,
 // keyed "<field> | <surface> | <input>", with the inbox note that owns it. A
 // key whose case now agrees fails the test, so the list only shrinks.
-var writeCensusPending = map[string]string{}
+var writeCensusPending = map[string]string{
+	"environment name | REST PATCH /v1/environments/{id} | omitted": writeEmptyEnvOwner,
+	"environment name | GraphQL updateEnvironment | omitted":        writeEmptyEnvOwner,
+	"webhook name | GraphQL updateWebhookEndpoint | null":           writeNullOwner,
+	"webhook url | GraphQL updateWebhookEndpoint | null":            writeNullOwner,
+	"webhook enabled | GraphQL updateWebhookEndpoint | null":        writeNullOwner,
+	"disk name | GraphQL updateDisk | null":                         writeNullOwner,
+	"disk mountPath | GraphQL updateDisk | null":                    writeNullOwner,
+	"disk sizeGB | GraphQL updateDisk | null":                       writeNullOwner,
+}
+
+// writeEmptyEnvOwner is the note for REST and GraphQL refusing an environment
+// update that names no field where update_environment takes it as no change.
+const writeEmptyEnvOwner = "w2/122: an empty environment update is a 400 on REST and GraphQL and a no-op on MCP"
+
+// writeNullOwner is the note for GraphQL reading an explicit null of an
+// optional mutation argument as an omission: graphql-go drops the key, so a
+// resolver cannot tell it from an omitted one, where REST and MCP refuse it.
+const writeNullOwner = "w2/122: GraphQL reads a null for an optional mutation argument as an omission"
 
 func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 	seen := map[string]bool{}
@@ -556,7 +881,7 @@ func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 					if !ok {
 						continue
 					}
-					wantRefused := in.refused && !slices.Contains(f.accepts, in.name)
+					wantRefused := in.refused && !slices.Contains(f.accepts, in.name) || f.required && !in.set
 					wholeAfter, docAfter := c.resource(f.kind)
 					var problem string
 					switch {
@@ -564,7 +889,7 @@ func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 						problem = fmt.Sprintf("refused=%v, want %v (%s)", out.refused, wantRefused, out.detail)
 					case out.refused && wholeBefore != wholeAfter:
 						problem = "a refusal changed the stored service"
-					case !in.set && f.read(docBefore) != f.read(docAfter):
+					case !in.set && !f.required && f.read(docBefore) != f.read(docAfter):
 						problem = fmt.Sprintf("omission changed %s from %q to %q", f.name, f.read(docBefore), f.read(docAfter))
 					}
 					if problem != "" {
@@ -587,7 +912,10 @@ func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 // readSurfaces read the stored field back: REST GET and MCP get_service.
 func (c *contractHarness) readMCP(f writeField) string {
 	c.t.Helper()
-	tool, args := f.kind.mcpGet()
+	tool, args := c.mcpGet(f.kind)
+	if tool == "" {
+		return f.read(c.mustDoc(f.kind))
+	}
 	res, err := c.mcp.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil || res.IsError {
 		c.t.Fatalf("%s: %v %+v", tool, err, res)
@@ -603,6 +931,9 @@ func (c *contractHarness) readMCP(f writeField) string {
 // TestWrittenValuesReadBackTheSameOnEverySurface is w2/m1040 t003.
 func TestWrittenValuesReadBackTheSameOnEverySurface(t *testing.T) {
 	for _, f := range writeFields {
+		if f.noReadBack != "" {
+			continue
+		}
 		for _, valid := range []string{f.valid, f.other} {
 			for _, s := range f.surfaces {
 				t.Run(f.name+" | "+valid+" | "+s.name, func(t *testing.T) {

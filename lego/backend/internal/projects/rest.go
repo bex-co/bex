@@ -191,7 +191,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 
 	mux.HandleFunc("PATCH /v1/projects/{id}", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		req, err := core.DecodeBody[struct {
-			Name string `json:"name"`
+			// Render's projectPATCHInput requires nothing: an omitted name is
+			// no change, as update_project reads it (w2/120).
+			Name *string `json:"name"`
 		}](r)
 		if err != nil {
 			return nil, err
@@ -201,10 +203,13 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err := s.authorizeRenameProject(r.Context(), r.PathValue("id")); err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(req.Name) == "" {
+		if req.Name == nil {
+			return s.Get(r.Context(), r.PathValue("id"))
+		}
+		if strings.TrimSpace(*req.Name) == "" {
 			return nil, fmt.Errorf("%w: name: must not be blank", core.ErrBadRequest)
 		}
-		p, err := s.Rename(r.Context(), r.PathValue("id"), strings.TrimSpace(req.Name))
+		p, err := s.Rename(r.Context(), r.PathValue("id"), strings.TrimSpace(*req.Name))
 		if err != nil {
 			return nil, err
 		}

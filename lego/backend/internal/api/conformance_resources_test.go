@@ -134,6 +134,11 @@ func (s *conformDiskStore) CreateDisk(_ context.Context, tenantID, appID, name, 
 	return d, nil
 }
 
+// ServiceNameTaken: the fake holds no services, so no name is taken.
+func (*conformDiskStore) ServiceNameTaken(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
 func (s *conformDiskStore) GetDisk(_ context.Context, id string) (store.Disk, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -463,6 +468,25 @@ func (s *conformWebhookStore) UpdateWebhookEndpoint(_ context.Context, tenantID,
 	ep.Enabled = ptr.Deref(patch.Enabled, ep.Enabled)
 	ep.UpdatedAt = conformEpoch.Add(time.Minute)
 	s.endpoints[id] = ep
+	return ep, nil
+}
+
+func (s *conformWebhookStore) SetWebhookEndpointEnabled(_ context.Context, tenantID, id string, enabled bool, reason string) (store.WebhookEndpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ep, ok := s.endpoints[id]
+	if !ok || ep.TenantID != tenantID {
+		return store.WebhookEndpoint{}, store.ErrNotFound
+	}
+	if ep.Enabled != enabled {
+		ep.Enabled = enabled
+		ep.DisabledReason = ""
+		if !enabled {
+			ep.DisabledReason = reason
+		}
+		ep.UpdatedAt = conformEpoch.Add(time.Minute)
+		s.endpoints[id] = ep
+	}
 	return ep, nil
 }
 

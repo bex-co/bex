@@ -151,12 +151,8 @@ GQL Mutation.registerNotificationWebPushSubscription
 GQL Mutation.removeOrganizationMember
 GQL Mutation.removeSlackAuth
 GQL Mutation.removeWorkspaceMember
-GQL Mutation.renameDatabase
-GQL Mutation.renameEnvGroup
-GQL Mutation.renameEnvironment
 GQL Mutation.renameKeyValue
 GQL Mutation.renameOrganization
-GQL Mutation.renameProject
 GQL Mutation.renameWorkspace
 GQL Mutation.resendWebhookDelivery
 GQL Mutation.resendWorkspaceInvite
@@ -189,8 +185,6 @@ GQL Mutation.setAutoscaling
 GQL Mutation.setBranch
 GQL Mutation.setBuildCommand
 GQL Mutation.setBuildFilter
-GQL Mutation.setDatabaseIpAllowList
-GQL Mutation.setDatabasePublic
 GQL Mutation.setDatabaseReadReplicas
 GQL Mutation.setDefaultSandboxGroup
 GQL Mutation.setDockerContext
@@ -221,7 +215,6 @@ GQL Mutation.setSandboxGroupEnvironment
 GQL Mutation.setStartCommand
 GQL Mutation.setStaticHeaders
 GQL Mutation.setStaticRoutes
-GQL Mutation.setWebhookEndpointEnabled
 GQL Mutation.setWorkspaceBillingEmail
 GQL Mutation.setWorkspaceBillingInfo
 GQL Mutation.setWorkspaceIPAllowList
@@ -253,13 +246,7 @@ GQL Mutation.updateApiKeyPermissions
 GQL Mutation.updateBlueprint
 GQL Mutation.updateBuildSource
 GQL Mutation.updateCronJob
-GQL Mutation.updateDatabaseDiskAutoscaling
-GQL Mutation.updateDatabaseDiskSize
 GQL Mutation.updateDatabaseHighAvailability
-GQL Mutation.updateDatabasePasswordEncryption
-GQL Mutation.updateDatabaseVersion
-GQL Mutation.updateDisk
-GQL Mutation.updateEnvironment
 GQL Mutation.updateIs2FARequiredForOrg
 GQL Mutation.updateLogStream
 GQL Mutation.updateNotificationSettings
@@ -275,8 +262,6 @@ GQL Mutation.updateSandboxGroupCredential
 GQL Mutation.updateSavedSearch
 GQL Mutation.updateUserLogThemeSetting
 GQL Mutation.updateUserThemeSetting
-GQL Mutation.updateWebhookEndpoint
-GQL Mutation.upgradeDatabase
 GQL Mutation.verifyCustomDomain
 MCP accept_organization_invite
 MCP accept_workspace_invite
@@ -375,7 +360,6 @@ MCP recover_postgres
 MCP regenerate_deploy_hook
 MCP remove_organization_member
 MCP remove_workspace_member
-MCP rename_env_group
 MCP resend_webhook_delivery
 MCP resend_workspace_invite
 MCP restart_postgres
@@ -427,18 +411,14 @@ MCP update_billing_email
 MCP update_billing_info
 MCP update_blueprint
 MCP update_build_source
-MCP update_disk
-MCP update_environment
 MCP update_environment_variables
 MCP update_notification_settings
 MCP update_owner_notification_settings
-MCP update_project
 MCP update_registry_credential
 MCP update_sandbox_group
 MCP update_sandbox_group_credential
 MCP update_static_headers
 MCP update_static_routes
-MCP update_webhook_endpoint
 MCP upload_agent_attachment
 MCP verify_custom_domain
 REST DELETE /v1/agent-attachments/{id}
@@ -508,22 +488,17 @@ REST PATCH /v1/agent-skills/{ref}
 REST PATCH /v1/api-keys/{id}
 REST PATCH /v1/blueprints/{id}
 REST PATCH /v1/build-sources/{buildSourceId}
-REST PATCH /v1/disks/{diskId}
-REST PATCH /v1/env-groups/{id}
-REST PATCH /v1/environments/{id}
 REST PATCH /v1/environments/{id}/acl
 REST PATCH /v1/notification-settings
 REST PATCH /v1/notification-settings/owners/{ownerId}
 REST PATCH /v1/notification-settings/push
 REST PATCH /v1/owners/{ownerId}/members/{userId}
-REST PATCH /v1/projects/{id}
 REST PATCH /v1/redis/{id}
 REST PATCH /v1/registrycredentials/{id}
 REST PATCH /v1/sandbox-groups/{sandboxGroupId}
 REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}
 REST PATCH /v1/services/{id}/routes/{routeId}
 REST PATCH /v1/users/theme-settings
-REST PATCH /v1/webhooks/{id}
 REST PATCH /v1/workspaces/{workspaceId}/members/{userId}
 REST POST /v1/agent-attachments
 REST POST /v1/agent-automations

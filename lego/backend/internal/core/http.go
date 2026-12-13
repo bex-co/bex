@@ -1019,3 +1019,22 @@ func (b *BoolField) UnmarshalJSON(data []byte) error {
 
 // Ptr is the value, nil when the key was omitted.
 func (b BoolField) Ptr() *bool { return b.value }
+
+// StringField is BoolField for a string: an explicit null or a non-string is
+// refused instead of reading as an omission (w2/120).
+type StringField struct {
+	value *string
+}
+
+// UnmarshalJSON takes a string and refuses null and every other type.
+func (f *StringField) UnmarshalJSON(data []byte) error {
+	var v string
+	if string(bytes.TrimSpace(data)) == "null" || json.Unmarshal(data, &v) != nil {
+		return errors.New("must be a string")
+	}
+	f.value = &v
+	return nil
+}
+
+// Ptr is the value, nil when the key was omitted.
+func (f StringField) Ptr() *string { return f.value }
