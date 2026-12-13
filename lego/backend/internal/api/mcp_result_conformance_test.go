@@ -507,7 +507,7 @@ func TestMCPResultConformance(t *testing.T) {
 		"name": "mcp-web-new", "runtime": "image", "image": "nginx:1.27", "plan": "free",
 	})
 	call(t, "create_static_site", map[string]any{
-		"name": "mcp-static-new", "repo": "https://github.com/bex-co/site", "publishPath": "dist",
+		"name": "mcp-static-new", "repo": "https://github.com/bex-co/site", "buildCommand": "npm run build", "publishPath": "dist",
 	})
 	call(t, "create_cron_job", map[string]any{
 		"name": "mcp-cron-new", "runtime": "image", "image": "busybox:1.36", "schedule": "0 * * * *",

@@ -317,7 +317,7 @@ func TestCreateRefusesExplicitInstanceCountOnNonScalableTypes(t *testing.T) {
 		if res := callMCPTool(t, svc, "create_cron_job", map[string]any{"name": "job", "schedule": "0 * * * *", "image": "nginx:1", "runtime": "image", "plan": "starter"}); res.IsError {
 			t.Errorf("create_cron_job => %s", mcpResultText(res))
 		}
-		if res := callMCPTool(t, svc, "create_static_site", map[string]any{"name": "site", "repo": "https://github.com/acme/site", "publishPath": "dist"}); res.IsError {
+		if res := callMCPTool(t, svc, "create_static_site", map[string]any{"name": "site", "repo": "https://github.com/acme/site", "buildCommand": "", "publishPath": "dist"}); res.IsError {
 			t.Errorf("create_static_site => %s", mcpResultText(res))
 		}
 		if got := countApps(t, cl); got != 2 {

@@ -1481,9 +1481,10 @@ func TestCreateServiceAutoPairsDomains(t *testing.T) {
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{
 			Name: "create_static_site",
 			Arguments: map[string]any{
-				"name":    "mcp-site",
-				"repo":    "https://github.com/acme/site",
-				"domains": []string{"mcp-demo.co.uk"},
+				"name":         "mcp-site",
+				"repo":         "https://github.com/acme/site",
+				"buildCommand": "",
+				"domains":      []string{"mcp-demo.co.uk"},
 			},
 		})
 		if err != nil || res.IsError {

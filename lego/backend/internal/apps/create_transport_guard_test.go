@@ -253,7 +253,7 @@ var gqlCreateRules = map[string]wireRule{
 	"ownerId":                  to("OwnerID"),
 	"environmentId":            to("EnvironmentID"),
 	"type":                     to("Type"),
-	"schedule":                 to("Schedule"),
+	"schedule":                 to("Schedule").given("*/5 * * * *", "0 * * * *"),
 	"command":                  to("Command"),
 	"repo":                     to("Repo"),
 	"image":                    to("Image"),
@@ -313,7 +313,7 @@ var mcpCreateRules = map[string]wireRule{
 	"name":                     to("Name"),
 	"environmentId":            to("EnvironmentID"),
 	"type":                     to("Type", "Plan").given("web_service", "private_service"),
-	"schedule":                 to("Schedule"),
+	"schedule":                 to("Schedule").given("*/5 * * * *", "0 * * * *"),
 	"command":                  to("Command"),
 	"repo":                     to("Repo"),
 	"image":                    to("Image"),
@@ -681,6 +681,13 @@ func mcpCreateTransport[A interface {
 			if shape.build == "auto" && !shape.static {
 				in := cloneWire(shape.in)
 				in["builder"] = "auto"
+				shape.in = in
+			}
+			// MCP create_static_site requires buildCommand (matching Render's
+			// pinned schema; w37/022). REST and GraphQL leave it optional.
+			if shape.static {
+				in := cloneWire(shape.in)
+				in["buildCommand"] = "npm run build"
 				shape.in = in
 			}
 			mine = append(mine, shape)

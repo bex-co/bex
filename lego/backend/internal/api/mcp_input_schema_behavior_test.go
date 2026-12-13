@@ -103,11 +103,12 @@ func TestMCPComposedInputSchemaValidation(t *testing.T) {
 			{
 				tool: "create_static_site",
 				args: map[string]any{
-					"name":        "gen-static",
-					"repo":        "https://github.com/acme/site",
-					"publishPath": "dist",
-					"envVars":     []map[string]any{{"key": "SECRET", "generateValue": true}},
-					"dryRun":      true,
+					"name":         "gen-static",
+					"repo":         "https://github.com/acme/site",
+					"buildCommand": "",
+					"publishPath":  "dist",
+					"envVars":      []map[string]any{{"key": "SECRET", "generateValue": true}},
+					"dryRun":       true,
 				},
 			},
 		} {
@@ -450,7 +451,7 @@ func TestMCPRequiredNullRefusalsDoNotMutateState(t *testing.T) {
 		args map[string]any
 	}{
 		{"create_web_service", map[string]any{"name": "null-env-web", "runtime": "image", "image": "nginx:alpine", "envVars": nil, "dryRun": true}},
-		{"create_static_site", map[string]any{"name": "null-env-site", "repo": "https://github.com/acme/site", "publishPath": "dist", "envVars": nil, "dryRun": true}},
+		{"create_static_site", map[string]any{"name": "null-env-site", "repo": "https://github.com/acme/site", "buildCommand": "", "publishPath": "dist", "envVars": nil, "dryRun": true}},
 		{"create_cron_job", map[string]any{"name": "null-env-cron", "runtime": "image", "image": "busybox:1.36", "schedule": "0 * * * *", "envVars": nil, "dryRun": true}},
 	} {
 		if res, text := call(t, tc.tool, tc.args); res.IsError {

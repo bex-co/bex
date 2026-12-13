@@ -57,14 +57,15 @@ func TestCronScheduleContractAcrossSurfaces(t *testing.T) {
 		return err == nil, fmt.Sprint(err)
 	}
 
-	// The MCP tools' handlers are one line each — create_cron_job runs
-	// s.Create(in.toCreateRequest()) and update_service runs
-	// s.applyServicePatch(in) — so their rows drive exactly that code.
+	// The MCP tools' handlers delegate to createRequest + s.Create (create_cron_job,
+	// answering Render's validate.CronSchedule sentence per w37/022) and
+	// s.applyServicePatch (update_service, keeping checkCronSchedule's coded refusal).
 	surfaces := []struct {
-		name string
-		run  func(t *testing.T, schedule string) (accepted bool, detail string)
+		name    string
+		refusal string
+		run     func(t *testing.T, schedule string) (accepted bool, detail string)
 	}{
-		{"REST POST /v1/services", func(t *testing.T, schedule string) (bool, string) {
+		{"REST POST /v1/services", refusal, func(t *testing.T, schedule string) (bool, string) {
 			svc, _ := newService(nil)
 			mux := http.NewServeMux()
 			svc.RegisterREST(mux)
@@ -73,30 +74,34 @@ func TestCronScheduleContractAcrossSurfaces(t *testing.T) {
 			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)))
 			return rec.Code == http.StatusCreated, restRefusal(rec)
 		}},
-		{"REST PATCH /v1/services/{id}", func(t *testing.T, schedule string) (bool, string) {
+		{"REST PATCH /v1/services/{id}", refusal, func(t *testing.T, schedule string) (bool, string) {
 			svc, _ := newService(nil, cronApp("nightly"))
 			rec := serveRESTPatch(t, svc, "nightly", fmt.Sprintf(`{"schedule":%q}`, schedule))
 			return rec.Code == http.StatusOK, restRefusal(rec)
 		}},
-		{"GraphQL createService", func(t *testing.T, schedule string) (bool, string) {
+		{"GraphQL createService", refusal, func(t *testing.T, schedule string) (bool, string) {
 			svc, _ := newService(nil)
 			return graphQLOutcome(t, svc, fmt.Sprintf(`mutation { createService(name:"nightly", type:"cron_job", image:"job:v1", schedule:%q) { id } }`, schedule))
 		}},
-		{"GraphQL updateCronJob", func(t *testing.T, schedule string) (bool, string) {
+		{"GraphQL updateCronJob", refusal, func(t *testing.T, schedule string) (bool, string) {
 			svc, _ := newService(nil, cronApp("nightly"))
 			return graphQLOutcome(t, svc, fmt.Sprintf(`mutation { updateCronJob(id:"nightly", schedule:%q) { schedule } }`, schedule))
 		}},
-		{"MCP create_cron_job", func(t *testing.T, schedule string) (bool, string) {
+		{"MCP create_cron_job", "invalid schedule expression", func(t *testing.T, schedule string) (bool, string) {
 			svc, _ := newService(nil)
-			_, err := svc.Create(ctx, createCronJobArgs{Name: "nightly", Schedule: schedule, Image: "job:v1"}.toCreateRequest())
+			req, err := createCronJobArgs{Name: "nightly", Schedule: schedule, Image: "job:v1"}.createRequest(ctx)
+			if err != nil {
+				return verbOutcome(err)
+			}
+			_, err = svc.Create(ctx, req)
 			return verbOutcome(err)
 		}},
-		{"MCP update_service", func(t *testing.T, schedule string) (bool, string) {
+		{"MCP update_service", refusal, func(t *testing.T, schedule string) (bool, string) {
 			svc, _ := newService(nil, cronApp("nightly"))
 			_, err := svc.applyServicePatch(ctx, updateServiceArgs{ServiceID: "nightly", Schedule: sp(schedule)})
 			return verbOutcome(err)
 		}},
-		{"Blueprint validate", func(t *testing.T, schedule string) (bool, string) {
+		{"Blueprint validate", refusal, func(t *testing.T, schedule string) (bool, string) {
 			svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
 			manifest := fmt.Sprintf("services:\n  - name: nightly\n    type: cron\n    runtime: image\n    image:\n      url: docker.io/library/alpine:3\n    schedule: %q\n", schedule)
 			v, err := svc.ValidateBlueprint(ctx, "", manifest, "")
@@ -119,8 +124,8 @@ func TestCronScheduleContractAcrossSurfaces(t *testing.T) {
 				if accepted != (want == "") {
 					t.Fatalf("accepted = %v, table says code %q (%s)", accepted, want, detail)
 				}
-				if !accepted && !strings.Contains(detail, refusal) {
-					t.Errorf("refusal must say %q, got %s", refusal, detail)
+				if !accepted && !strings.Contains(detail, surface.refusal) {
+					t.Errorf("refusal must say %q, got %s", surface.refusal, detail)
 				}
 			})
 		}

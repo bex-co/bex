@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -194,13 +195,26 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 	if arg, ok := renderUnsentFirstArgument(tool, values, rest); ok && reads(arg) {
 		return renderMissingArgument(tool, arg), true
 	}
+	if sentence, ok := renderCreateToolRefusal(tool, values, rest); ok {
+		return sentence, true
+	}
 	if m := sdkMissingArguments.FindStringSubmatch(rest); m != nil {
-		// Render's handler names the first argument it reads; the SDK lists
-		// every missing one, in bex's schema order.
+		var missing []string
 		for _, name := range sdkQuotedName.FindAllStringSubmatch(m[1], -1) {
 			if slices.Contains(up.Required, name[1]) && reads(name[1]) {
-				return renderMissingArgument(tool, name[1]), true
+				missing = append(missing, name[1])
 			}
+		}
+		// Render's handler names the first argument it reads
+		// (mcpReadBeforeWorkspace records that order); fall back to the SDK's
+		// order for tools outside it.
+		for _, arg := range mcpReadBeforeWorkspace[tool] {
+			if slices.Contains(missing, arg) {
+				return renderMissingArgument(tool, arg), true
+			}
+		}
+		if len(missing) > 0 {
+			return renderMissingArgument(tool, missing[0]), true
 		}
 		return readsPast()
 	}
@@ -294,6 +308,79 @@ func renderUnsentFirstArgument(tool string, values map[string]json.RawMessage, r
 		}
 	}
 	return names[0], true
+}
+
+// renderCreateToolRefusal enforces the argument-check order of Render's three
+// service create tools (pkg/service/tools.go, w37/022) when the SDK refused a
+// later argument (missing name/schedule, bad plan, bad startCommand, etc.):
+//   - create_static_site reads buildCommand first.
+//   - create_web_service and create_cron_job with a native runtime read
+//     buildCommand then startCommand right after runtime.
+//   - create_cron_job checks schedule (present, string, then robfig/cron)
+//     before plan, region and name.
+func renderCreateToolRefusal(tool string, values map[string]json.RawMessage, rest string) (string, bool) {
+	switch tool {
+	case "create_static_site":
+		return requiredJSONString(tool, values, "buildCommand")
+	case "create_web_service", "create_cron_job":
+		if bds, ok := jsonStringValue(values["buildSourceId"]); !ok || strings.TrimSpace(bds) == "" {
+			if rt, ok := jsonStringValue(values["runtime"]); ok && apps.IsNativeRuntime(rt) {
+				if msg, bad := requiredJSONString(tool, values, "buildCommand"); bad {
+					return msg, true
+				}
+				if msg, bad := requiredJSONString(tool, values, "startCommand"); bad {
+					return msg, true
+				}
+			}
+		}
+		if tool == "create_cron_job" && !refusalPrecedesCronSchedule(rest) {
+			if msg, bad := requiredJSONString(tool, values, "schedule"); bad {
+				return msg, true
+			}
+			if sched, ok := jsonStringValue(values["schedule"]); ok {
+				if err := apps.CheckMCPCronSchedule(sched); err != nil {
+					return err.Error(), true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func jsonStringValue(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func requiredJSONString(tool string, values map[string]json.RawMessage, arg string) (string, bool) {
+	raw, sent := values[arg]
+	if !sent {
+		return renderMissingArgument(tool, arg), true
+	}
+	if _, ok := jsonStringValue(raw); !ok {
+		return renderParameterError(tool, arg, fmt.Sprintf("parameter %s is not of expected type: string", arg)), true
+	}
+	return "", false
+}
+
+// refusalPrecedesCronSchedule reports whether rest is an SDK property refusal
+// of an argument create_cron_job's Render handler reads before schedule.
+func refusalPrecedesCronSchedule(rest string) bool {
+	m := sdkArgumentRefusal.FindStringSubmatch(rest)
+	if m == nil {
+		return false
+	}
+	switch m[1] {
+	case "runtime", "buildCommand", "startCommand", "dockerfilePath", "dockerContext", "dockerCommand":
+		return true
+	}
+	return false
 }
 
 // renderMissingArgument is Render's refusal of a required argument the call

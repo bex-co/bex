@@ -139,7 +139,8 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"list mode", "list_services", map[string]any{"mode": "tiny"}, `invalid mode "tiny": must be full or compact`},
 		{"direction", "list_logs", map[string]any{"resource": []string{"web"}, "direction": "sideways"}, `invalid direction "sideways": must be one of: backward, forward`},
 		{"aggregation", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "cpuUsageAggregationMethod": "P99"}, "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
-		{"service plan", "create_web_service", map[string]any{"name": "w", "runtime": "node", "plan": "huge"}, "invalid service plan: huge"},
+		{"service plan", "create_web_service", map[string]any{"name": "w", "runtime": "node", "buildCommand": "npm ci", "startCommand": "npm start", "plan": "huge"}, "invalid service plan: huge"},
+		{"service plan docker", "create_web_service", map[string]any{"name": "w", "runtime": "docker", "plan": "huge"}, "invalid service plan: huge"},
 		{"key value plan", "create_key_value", map[string]any{"name": "kv", "plan": "huge"}, "invalid Key Value plan: huge"},
 		// A datastore's custom plan names the dashboard page, bex's own
 		// (w5/209).
@@ -175,6 +176,38 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"cron no runtime blank image", "create_cron_job", map[string]any{"name": "c", "schedule": "0 * * * *", "image": "  "}, "required parameter not present: runtime"},
 		{"web image stand-in bad plan", "create_web_service", map[string]any{"name": "w", "image": "nginx:1", "plan": "huge"}, "invalid service plan: huge"},
 		{"cron image stand-in missing schedule", "create_cron_job", map[string]any{"name": "c", "image": "nginx:1"}, "required parameter not present: schedule"},
+		// Native runtimes require buildCommand then startCommand before repo,
+		// plan, schedule or name (render-mcp-server validatedNativeCommands);
+		// static sites require buildCommand first (createValidatedStaticSiteRequest);
+		// cron schedules answer validate.CronSchedule (w37/022).
+		{"web native no buildCommand", "create_web_service", map[string]any{"name": "w", "runtime": "node"}, "required parameter not present: buildCommand"},
+		{"web native no buildCommand with repo and start", "create_web_service", map[string]any{"name": "w", "repo": repo, "runtime": "node", "startCommand": "npm start"}, "required parameter not present: buildCommand"},
+		{"web native no buildCommand before bad plan", "create_web_service", map[string]any{"name": "w", "runtime": "node", "plan": "huge"}, "required parameter not present: buildCommand"},
+		{"web native no buildCommand before missing name", "create_web_service", map[string]any{"runtime": "python"}, "required parameter not present: buildCommand"},
+		{"web native no startCommand", "create_web_service", map[string]any{"name": "w", "runtime": "node", "buildCommand": "npm ci"}, "required parameter not present: startCommand"},
+		{"web native empty buildCommand no startCommand", "create_web_service", map[string]any{"name": "w", "runtime": "go", "buildCommand": ""}, "required parameter not present: startCommand"},
+		{"web native no startCommand before repo", "create_web_service", map[string]any{"name": "w", "runtime": "rust", "buildCommand": "cargo build"}, "required parameter not present: startCommand"},
+		{"web native no startCommand before bad plan", "create_web_service", map[string]any{"name": "w", "runtime": "ruby", "buildCommand": "bundle install", "plan": "huge"}, "required parameter not present: startCommand"},
+		{"web native null buildCommand", "create_web_service", map[string]any{"name": "w", "runtime": "elixir", "buildCommand": nil, "startCommand": "mix run"}, "parameter buildCommand is not of expected type: string"},
+		{"web native null startCommand", "create_web_service", map[string]any{"name": "w", "runtime": "node", "buildCommand": "npm ci", "startCommand": nil}, "parameter startCommand is not of expected type: string"},
+		{"cron native no buildCommand", "create_cron_job", map[string]any{"name": "c", "runtime": "node", "schedule": "0 * * * *"}, "required parameter not present: buildCommand"},
+		{"cron native no buildCommand before bad schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "node", "schedule": "every day"}, "required parameter not present: buildCommand"},
+		{"cron native no buildCommand before missing schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "node"}, "required parameter not present: buildCommand"},
+		{"cron native no startCommand", "create_cron_job", map[string]any{"name": "c", "runtime": "node", "buildCommand": "", "schedule": "0 * * * *"}, "required parameter not present: startCommand"},
+		{"cron native no startCommand before bad schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "node", "buildCommand": "npm ci", "schedule": "every day"}, "required parameter not present: startCommand"},
+		{"cron native no startCommand before missing schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "node", "buildCommand": "npm ci"}, "required parameter not present: startCommand"},
+		{"static site no buildCommand", "create_static_site", map[string]any{"name": "s", "repo": repo}, "required parameter not present: buildCommand"},
+		{"static site nothing", "create_static_site", map[string]any{}, "required parameter not present: buildCommand"},
+		{"static site no buildCommand before mistyped name", "create_static_site", map[string]any{"name": 7}, "required parameter not present: buildCommand"},
+		{"static site null buildCommand", "create_static_site", map[string]any{"name": "s", "buildCommand": nil}, "parameter buildCommand is not of expected type: string"},
+		{"cron bad schedule docker", "create_cron_job", map[string]any{"name": "c", "runtime": "docker", "schedule": "every day"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"cron bad schedule native", "create_cron_job", map[string]any{"name": "c", "runtime": "node", "buildCommand": "", "startCommand": "node job.js", "schedule": "every day"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"cron bad schedule before bad plan", "create_cron_job", map[string]any{"name": "c", "runtime": "docker", "schedule": "every day", "plan": "huge"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"cron bad schedule before missing name", "create_cron_job", map[string]any{"runtime": "docker", "schedule": "every day"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"cron empty schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "docker", "schedule": ""}, `invalid schedule expression "": empty spec string (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"cron out-of-range schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "docker", "schedule": "99 99 * * *"}, `invalid schedule expression "99 99 * * *": end of range (99) above maximum (59): 99 (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"cron sunday 7 schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "image", "image": "busybox:1.36", "schedule": "0 0 * * 7"}, `invalid schedule expression "0 0 * * 7": end of range (7) above maximum (6): 7 (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"cron zero step schedule", "create_cron_job", map[string]any{"name": "c", "runtime": "docker", "schedule": "*/0 * * * *"}, `invalid schedule expression "*/0 * * * *": step of range should be a positive number: */0 (expected 5 fields: minute hour day-of-month month day-of-week)`},
 		// Render resolves workspaceId through pkg/validate before the tool
 		// runs.
 		{"workspaceId number", "list_services", map[string]any{"workspaceId": 1}, "parameter workspaceId is not of expected type: string"},
@@ -408,9 +441,14 @@ func TestMCPCreateRuntimeStandInsSucceed(t *testing.T) {
 		args map[string]any
 	}{
 		{"web image", "create_web_service", map[string]any{"name": "w-img", "image": "nginx:1", "dryRun": true}},
+		{"web docker", "create_web_service", map[string]any{"name": "w-dock", "repo": repo, "runtime": "docker", "dryRun": true}},
 		{"web buildpack", "create_web_service", map[string]any{"name": "w-bp", "repo": repo, "builder": "buildpack", "dryRun": true}},
+		{"web native empty buildCommand", "create_web_service", map[string]any{"name": "w-nat", "repo": repo, "runtime": "node", "buildCommand": "", "startCommand": "node server.js", "dryRun": true}},
 		{"cron image", "create_cron_job", map[string]any{"name": "c-img", "schedule": "0 * * * *", "image": "busybox:1.36", "dryRun": true}},
+		{"cron docker", "create_cron_job", map[string]any{"name": "c-dock", "schedule": "0 * * * *", "repo": repo, "runtime": "docker", "dryRun": true}},
 		{"cron buildpack", "create_cron_job", map[string]any{"name": "c-bp", "schedule": "0 * * * *", "repo": repo, "builder": "buildpack", "dryRun": true}},
+		{"cron native empty buildCommand", "create_cron_job", map[string]any{"name": "c-nat", "schedule": "0 * * * *", "repo": repo, "runtime": "node", "buildCommand": "", "startCommand": "node job.js", "dryRun": true}},
+		{"static empty buildCommand", "create_static_site", map[string]any{"name": "s-empty", "repo": repo, "buildCommand": "", "dryRun": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
@@ -457,10 +495,9 @@ func TestMCPRelaxedUpstreamRequiredArgsAreGuarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Documented exceptions where relaxing an upstream-required argument is
-	// intentionally not refused by the handler.
-	relaxedExceptions := map[string]string{
-		"create_static_site.buildCommand": "pre-built static sites need no build command (w2/m91)",
-	}
+	// intentionally not refused by the handler. Empty since w37/022 required
+	// buildCommand on create_static_site, matching Render's pin.
+	relaxedExceptions := map[string]string{}
 	// Minimal valid arguments satisfying every OTHER bex-required property on
 	// each renderReadsFirst tool, so schema validation passes and the tool's
 	// own handler must return Render's missing-argument sentence.
@@ -526,4 +563,71 @@ func TestMCPRelaxedUpstreamRequiredArgsAreGuarded(t *testing.T) {
 			t.Errorf("relaxedExceptions[%q] is stale (no longer relaxed vs pin); remove it", key)
 		}
 	}
+}
+
+// TestMCPCreateRefusalsLeaveRESTAndGraphQLUnchanged pins w37/022's boundary:
+// only MCP requires buildCommand on native/static creates and answers Render's
+// validate.CronSchedule sentence. REST and GraphQL still accept native and
+// static creates without buildCommand, keep resolveBuildStrategy's startCommand
+// wording, and keep the coded SCHEDULE_INVALID refusal.
+func TestMCPCreateRefusalsLeaveRESTAndGraphQLUnchanged(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	id := core.Identity{Subject: "user-1", Method: "session"}
+	const repo = "https://github.com/acme/app"
+
+	// REST: native without buildCommand succeeds (dryRun answers 200).
+	status, body := restAs(t, srv, id, http.MethodPost, "/v1/services",
+		`{"type":"web_service","name":"rest-nat","repo":"`+repo+`","dryRun":true,"serviceDetails":{"runtime":"node","envSpecificDetails":{"startCommand":"node server.js"}}}`)
+	if status != http.StatusOK {
+		t.Fatalf("REST native without buildCommand = %d %v, want 200", status, body)
+	}
+	// REST: static site without buildCommand succeeds.
+	status, body = restAs(t, srv, id, http.MethodPost, "/v1/services",
+		`{"type":"static_site","name":"rest-static","repo":"`+repo+`","dryRun":true,"serviceDetails":{"publishPath":"dist"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("REST static without buildCommand = %d %v, want 200", status, body)
+	}
+	// REST: native without startCommand keeps resolveBuildStrategy's refusal.
+	status, body = restAs(t, srv, id, http.MethodPost, "/v1/services",
+		`{"type":"web_service","name":"rest-nostart","repo":"`+repo+`","serviceDetails":{"runtime":"node","envSpecificDetails":{"buildCommand":"npm ci"}}}`)
+	if status != http.StatusBadRequest || !strings.Contains(toString(body["message"]), "native runtime node requires startCommand") {
+		t.Fatalf("REST native without startCommand = %d %v, want 400 native runtime node requires startCommand", status, body)
+	}
+	// REST: invalid cron schedule keeps coded SCHEDULE_INVALID.
+	status, body = restAs(t, srv, id, http.MethodPost, "/v1/services",
+		`{"type":"cron_job","name":"rest-cron","repo":"`+repo+`","schedule":"every day","serviceDetails":{"runtime":"docker"}}`)
+	if status != http.StatusBadRequest || !strings.Contains(toString(body["message"]), "schedule must be a valid 5-field cron expression") {
+		t.Fatalf("REST bad cron schedule = %d %v, want 400 SCHEDULE_INVALID wording", status, body)
+	}
+
+	// GraphQL: native without buildCommand succeeds.
+	out := graphqlDo(t, srv, id, `mutation { createService(name:"gql-nat", type:"web_service", repo:"`+repo+`", runtime:"node", startCommand:"node server.js", dryRun:true) { name } }`)
+	if out["errors"] != nil {
+		t.Fatalf("GraphQL native without buildCommand errors = %v", out["errors"])
+	}
+	// GraphQL: static site without buildCommand succeeds.
+	out = graphqlDo(t, srv, id, `mutation { createService(name:"gql-static", type:"static_site", repo:"`+repo+`", publishPath:"dist", dryRun:true) { name } }`)
+	if out["errors"] != nil {
+		t.Fatalf("GraphQL static without buildCommand errors = %v", out["errors"])
+	}
+	// GraphQL: native without startCommand keeps resolveBuildStrategy's refusal.
+	out = graphqlDo(t, srv, id, `mutation { createService(name:"gql-nostart", type:"web_service", repo:"`+repo+`", runtime:"node", buildCommand:"npm ci") { name } }`)
+	if errs, _ := json.Marshal(out["errors"]); !strings.Contains(string(errs), "native runtime node requires startCommand") {
+		t.Fatalf("GraphQL native without startCommand = %s, want native runtime node requires startCommand", errs)
+	}
+	// GraphQL: invalid cron schedule keeps coded SCHEDULE_INVALID.
+	out = graphqlDo(t, srv, id, `mutation { createService(name:"gql-cron", type:"cron_job", repo:"`+repo+`", runtime:"docker", schedule:"every day") { name } }`)
+	if errs, _ := json.Marshal(out["errors"]); !strings.Contains(string(errs), "SCHEDULE_INVALID") || !strings.Contains(string(errs), "schedule must be a valid 5-field cron expression") {
+		t.Fatalf("GraphQL bad cron schedule = %s, want SCHEDULE_INVALID", errs)
+	}
+}
+
+func toString(v any) string {
+	s, _ := v.(string)
+	return s
 }

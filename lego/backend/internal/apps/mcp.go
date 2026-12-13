@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/robfig/cron/v3"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
@@ -242,22 +243,14 @@ type createWebServiceArgs struct {
 	RootDir              string          `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos (default the repo root)"`
 	BuildFilter          *buildFilterArg `json:"buildFilter,omitempty" jsonschema:"Render's Build Filters: glob patterns (paths/ignoredPaths) gating git-push auto-deploys; omit for no filter"`
 	Runtime              string          `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
-	// buildCommand/startCommand are OPTIONAL, unlike Render's tool, which
-	// requires them because it is git-only (w4/114). bex added the image path
-	// and kept the required set verbatim, which deadlocked it: the schema
-	// refused their absence and the handler refused their presence
-	// ("prebuilt image services cannot declare buildCommand"), and no third
-	// value exists. Four service types were unreachable over MCP — every
-	// image-backed one — while REST and GraphQL created them happily.
-	//
-	// Nothing is weakened by relaxing the SCHEMA, because the rule lives in the
-	// core and is stated more precisely there: resolveBuildStrategy refuses a
-	// native runtime without its start command, on every surface, with a named
-	// error. Re-encoding that as an if/then in the schema would duplicate a
-	// rule the core owns and let the two drift. A native build command may be
-	// empty, as on Render: the build then runs none (w6/m782).
-	BuildCommand            string                  `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime service; omitted or empty runs no build command. Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
-	StartCommand            string                  `json:"startCommand,omitempty" jsonschema:"command used to start the service; required for a native runtime. Ignored when runtime is 'docker', as on Render: the Dockerfile's command runs unless dockerCommand is set. For runtime image it overrides the image's command (or pass dockerCommand)"`
+	// buildCommand/startCommand stay optional in the JSON Schema so runtime
+	// docker, runtime image, buildSourceId and builder are not deadlocked
+	// (w4/114). For a native runtime (blueprintNativeRuntime), checkNativeCommands
+	// requires both as Render's validatedNativeCommands does (w37/022): pointers
+	// distinguish absent (refused with Render's sentence) from "" (accepted,
+	// running no build command on native builds per w6/m782).
+	BuildCommand            *string                 `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime service; required for a native runtime (pass an empty string to run no build command). Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
+	StartCommand            *string                 `json:"startCommand,omitempty" jsonschema:"command used to start the service; required for a native runtime. Ignored when runtime is 'docker', as on Render: the Dockerfile's command runs unless dockerCommand is set. For runtime image it overrides the image's command (or pass dockerCommand)"`
 	DockerfilePath          string                  `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default Dockerfile)"`
 	DockerContext           string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
 	DockerCommand           string                  `json:"dockerCommand,omitempty" jsonschema:"overrides the image's startup command; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with startCommand, except with runtime docker, which ignores startCommand"`
@@ -336,7 +329,17 @@ type listCronJobRunsResult struct {
 // errNoRuntime is Render's refusal when create_web_service or create_cron_job
 // omits runtime and sends no bex stand-in (buildSourceId, image, builder),
 // matching render-oss/render-mcp-server pkg/service/tools.go (w9/m798 / w31/525).
-var errNoRuntime = core.BadRequestSentence("required parameter not present: runtime")
+var (
+	errNoRuntime      = core.BadRequestSentence("required parameter not present: runtime")
+	errNoBuildCommand = core.BadRequestSentence("required parameter not present: buildCommand")
+	errNoStartCommand = core.BadRequestSentence("required parameter not present: startCommand")
+)
+
+// IsNativeRuntime reports whether runtime is one of Render's native
+// source-build runtimes (elixir, go, node, python, ruby, rust).
+func IsNativeRuntime(runtime string) bool {
+	return blueprintNativeRuntime(runtime)
+}
 
 func checkRuntimeOrStandIn(runtime, buildSourceID, image, builder string) error {
 	for _, v := range []string{runtime, buildSourceID, image, builder} {
@@ -345,6 +348,46 @@ func checkRuntimeOrStandIn(runtime, buildSourceID, image, builder string) error 
 		}
 	}
 	return errNoRuntime
+}
+
+// checkNativeCommands enforces Render's validatedNativeCommands on MCP
+// create_web_service and create_cron_job (render-mcp-server
+// pkg/service/tools.go:392, w37/022): for a native runtime, buildCommand and
+// then startCommand must be present in the call (an empty string is accepted).
+// Non-native runtimes (docker, image) and stand-ins (buildSourceId, builder)
+// take neither (w4/114).
+func checkNativeCommands(runtime, buildSourceID string, buildCommand, startCommand *string) error {
+	if strings.TrimSpace(buildSourceID) != "" || !blueprintNativeRuntime(strings.ToLower(strings.TrimSpace(runtime))) {
+		return nil
+	}
+	if buildCommand == nil {
+		return errNoBuildCommand
+	}
+	if startCommand == nil {
+		return errNoStartCommand
+	}
+	return nil
+}
+
+// CheckMCPCronSchedule is Render's validate.CronSchedule for MCP
+// create_cron_job (render-mcp-server pkg/validate/params.go:182, w37/022).
+// REST and GraphQL keep checkCronSchedule's coded SCHEDULE_INVALID; only MCP's
+// create tool answers Render's sentence.
+func CheckMCPCronSchedule(schedule string) error {
+	if _, err := cron.ParseStandard(schedule); err != nil {
+		return core.BadRequestSentence(fmt.Sprintf(
+			"invalid schedule expression %q: %v (expected 5 fields: minute hour day-of-month month day-of-week)",
+			schedule, err,
+		))
+	}
+	return nil
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // dropNativeCommandsOnDocker clears the native commands of a runtime docker
@@ -356,9 +399,9 @@ func checkRuntimeOrStandIn(runtime, buildSourceID, image, builder string) error 
 // runtime's Docker arguments are already inert (dockerDetails), and bex's
 // runtime image and the stand-ins for an omitted runtime keep every argument
 // (w33/m972).
-func dropNativeCommandsOnDocker(runtime string, buildCommand, startCommand *string) {
+func dropNativeCommandsOnDocker(runtime string, buildCommand, startCommand **string) {
 	if strings.EqualFold(strings.TrimSpace(runtime), "docker") {
-		*buildCommand, *startCommand = "", ""
+		*buildCommand, *startCommand = nil, nil
 	}
 }
 
@@ -367,6 +410,10 @@ func dropNativeCommandsOnDocker(runtime string, buildCommand, startCommand *stri
 // reads runtime first (w37/m971).
 func (a createWebServiceArgs) checkRuntime() error {
 	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
+}
+
+func (a createWebServiceArgs) checkNativeCommands() error {
+	return checkNativeCommands(a.Runtime, a.BuildSourceID, a.BuildCommand, a.StartCommand)
 }
 
 // mcpCreateWebServiceTypes are the service types create_web_service creates; a
@@ -395,6 +442,10 @@ func (a createCronJobArgs) checkRuntime() error {
 	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
 }
 
+func (a createCronJobArgs) checkNativeCommands() error {
+	return checkNativeCommands(a.Runtime, a.BuildSourceID, a.BuildCommand, a.StartCommand)
+}
+
 // createRequest is create_web_service's whole wire-to-request step: the
 // tool's refusals, then toCreateRequest with the call's workspace, the
 // resolved allowlist and the checked instance count
@@ -404,6 +455,9 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 		return CreateRequest{}, err
 	}
 	if err := a.checkRuntime(); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := a.checkNativeCommands(); err != nil {
 		return CreateRequest{}, err
 	}
 	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
@@ -437,7 +491,7 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 // dockerDetails are the tool's docker arguments beside its build inputs.
 func (a createWebServiceArgs) dockerDetails() dockerDetails {
 	return dockerDetails{runtime: a.Runtime, builder: a.Builder, image: a.Image,
-		startCommand: a.StartCommand, dockerCommand: a.DockerCommand, dockerContext: a.DockerContext}
+		startCommand: derefString(a.StartCommand), dockerCommand: a.DockerCommand, dockerContext: a.DockerContext}
 }
 
 func (a createWebServiceArgs) toCreateRequest() CreateRequest {
@@ -465,7 +519,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		RootDir:                 a.RootDir,
 		BuildFilter:             a.BuildFilter.toView(),
 		Runtime:                 a.Runtime,
-		BuildCommand:            a.BuildCommand,
+		BuildCommand:            derefString(a.BuildCommand),
 		StartCommand:            startCommand,
 		DockerfilePath:          docker.dockerfileOnly(a.DockerfilePath),
 		DockerContext:           dockerContext,
@@ -500,11 +554,10 @@ type createCronJobArgs struct {
 	Branch               string  `json:"branch,omitempty" jsonschema:"branch to track when building from a repo (default: the repository's default branch)"`
 	RootDir              string  `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos (default the repo root)"`
 	Runtime              string  `json:"runtime,omitempty" jsonschema:"Render runtime: node, python, go, rust, ruby, elixir, docker, or image (a prebuilt OCI image — a bex extension, pass it with image and no repo); omit when using buildSourceId"`
-	// Optional for the same reason as create_web_service's pair (w4/114): this
-	// tool inherited the identical required set from Render's git-only tool,
-	// and reproduced the identical deadlock on the image path.
-	BuildCommand   string            `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime cron job; omitted or empty runs no build command. Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
-	StartCommand   string            `json:"startCommand,omitempty" jsonschema:"command run by the cron job; required for a native runtime. Ignored when runtime is 'docker', as on Render: each run uses the Dockerfile's command unless dockerCommand or command is set. For runtime image it overrides the image's command (or pass dockerCommand)"`
+	// Optional in the schema for the same reason as create_web_service's pair
+	// (w4/114); checkNativeCommands requires both for a native runtime (w37/022).
+	BuildCommand   *string           `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime cron job; required for a native runtime (pass an empty string to run no build command). Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
+	StartCommand   *string           `json:"startCommand,omitempty" jsonschema:"command run by the cron job; required for a native runtime. Ignored when runtime is 'docker', as on Render: each run uses the Dockerfile's command unless dockerCommand or command is set. For runtime image it overrides the image's command (or pass dockerCommand)"`
 	DockerfilePath string            `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default Dockerfile)"`
 	DockerContext  string            `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
 	DockerCommand  string            `json:"dockerCommand,omitempty" jsonschema:"overrides the image's command for each run; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with command, or with startCommand except with runtime docker, which ignores startCommand"`
@@ -521,6 +574,12 @@ type createCronJobArgs struct {
 // createRequest is create_cron_job's whole wire-to-request step.
 func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, error) {
 	if err := a.checkRuntime(); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := a.checkNativeCommands(); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := CheckMCPCronSchedule(a.Schedule); err != nil {
 		return CreateRequest{}, err
 	}
 	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
@@ -543,7 +602,7 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 // dockerDetails are the tool's docker arguments beside its build inputs.
 func (a createCronJobArgs) dockerDetails() dockerDetails {
 	return dockerDetails{runtime: a.Runtime, builder: a.Builder, image: a.Image,
-		startCommand: a.StartCommand, command: a.Command, dockerCommand: a.DockerCommand, dockerContext: a.DockerContext}
+		startCommand: derefString(a.StartCommand), command: a.Command, dockerCommand: a.DockerCommand, dockerContext: a.DockerContext}
 }
 
 func (a createCronJobArgs) toCreateRequest() CreateRequest {
@@ -567,7 +626,7 @@ func (a createCronJobArgs) toCreateRequest() CreateRequest {
 		Branch:               a.Branch,
 		RootDir:              a.RootDir,
 		Runtime:              a.Runtime,
-		BuildCommand:         a.BuildCommand,
+		BuildCommand:         derefString(a.BuildCommand),
 		StartCommand:         startCommand,
 		DockerfilePath:       docker.dockerfileOnly(a.DockerfilePath),
 		DockerContext:        dockerContext,
@@ -737,7 +796,7 @@ type createStaticSiteArgs struct {
 	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
 	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track (default: the repository's default branch)"`
 	RootDir            string                  `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos (default the repo root)"`
-	BuildCommand       string                  `json:"buildCommand,omitempty" jsonschema:"command used to build the static site (e.g. npm run build)"`
+	BuildCommand       string                  `json:"buildCommand" jsonschema:"command used to build the static site (e.g. npm run build; pass an empty string if no build step is needed)"`
 	PublishPath        string                  `json:"publishPath,omitempty" jsonschema:"the built output directory to serve as the site root, e.g. dist, build, or public (defaults to public when omitted or blank)"`
 	EnvVars            []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) build-time environment variables"`
 	SecretFiles        []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files available to the static-site build from first boot"`
@@ -959,7 +1018,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			return nil, serviceAndDeploy{}, err
 		}
 		return s.createdServiceResult(ctx)(s.Create(ctx, req))
-	}, createWebServiceArgs.checkRuntime)
+	}, createWebServiceArgs.checkRuntime, createWebServiceArgs.checkNativeCommands)
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_cron_job",
@@ -972,7 +1031,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			return nil, serviceAndDeploy{}, err
 		}
 		return s.createdServiceResult(ctx)(s.Create(ctx, req))
-	}, createCronJobArgs.checkRuntime, func(in createCronJobArgs) error { return checkCronJobSchedule(in.Schedule) })
+	}, createCronJobArgs.checkRuntime, createCronJobArgs.checkNativeCommands, func(in createCronJobArgs) error { return CheckMCPCronSchedule(in.Schedule) })
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_static_site",

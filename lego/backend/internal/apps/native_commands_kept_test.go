@@ -455,9 +455,10 @@ func TestBlueprintSyncOffTheImageForgetsKeptCommands(t *testing.T) {
 
 // w6/m782: Render keeps a native service with an empty build command and
 // builds it with none. REST create with `buildCommand: ""`, the same create
-// with the key omitted, MCP create_web_service without one and a Blueprint
-// each save a native web service whose build runs no command; one with no
-// start command is still refused.
+// with the key omitted, MCP create_web_service with `buildCommand: ""` (omitting
+// the key on MCP is refused with Render's required-parameter sentence, w37/022)
+// and a Blueprint each save a native web service whose build runs no command;
+// one with no start command is still refused.
 func TestNativeCreateTakesAnEmptyBuildCommand(t *testing.T) {
 	const repo = "https://github.com/bex-co/hello-node"
 	rest := func(details string) func(t *testing.T, svc *Service) string {
@@ -475,7 +476,7 @@ func TestNativeCreateTakesAnEmptyBuildCommand(t *testing.T) {
 		"REST with an empty key":    rest(`"buildCommand":"","startCommand":"node server.js"`),
 		"REST with the key omitted": rest(`"startCommand":"node server.js"`),
 		"MCP": func(t *testing.T, svc *Service) string {
-			res := callMCPTool(t, svc, "create_web_service", map[string]any{"name": "web", "repo": repo, "runtime": "node", "startCommand": "node server.js"})
+			res := callMCPTool(t, svc, "create_web_service", map[string]any{"name": "web", "repo": repo, "runtime": "node", "buildCommand": "", "startCommand": "node server.js"})
 			if res.IsError {
 				return mcpResultText(res)
 			}
@@ -502,6 +503,13 @@ func TestNativeCreateTakesAnEmptyBuildCommand(t *testing.T) {
 		spec, err := specFromCreate(st.services[0].req)
 		if err != nil || spec.BuildCommand != "" || buildStrategy(spec) != buildNative+":node" {
 			t.Fatalf("Blueprint service = %+v, %v; want a node native build with no build command", spec, err)
+		}
+	})
+	t.Run("MCP omitted buildCommand is refused", func(t *testing.T) {
+		svc, _ := newService(nil)
+		res := callMCPTool(t, svc, "create_web_service", map[string]any{"name": "web", "repo": repo, "runtime": "node", "startCommand": "node server.js"})
+		if !res.IsError || mcpResultText(res) != "required parameter not present: buildCommand" {
+			t.Fatalf("MCP native create without buildCommand = isError=%v %q, want Render's refusal", res.IsError, mcpResultText(res))
 		}
 	})
 	t.Run("no start command", func(t *testing.T) {

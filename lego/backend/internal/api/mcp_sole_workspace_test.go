@@ -401,7 +401,7 @@ const readsPast = "(the tool's no-workspace sentence)"
 // one it reads after the workspace, forwards to its API unchecked or does not
 // read at all answers the sentence (w37/m971, the milestone README's table).
 func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
-	srv, _, _, _ := soleWorkspaceServer(t)
+	srv, base, first, _ := soleWorkspaceServer(t)
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
 	envVar := []any{map[string]any{"key": "A", "value": "b"}}
 	metric := func(extra map[string]any) map[string]any {
@@ -429,21 +429,39 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"create_web_service", map[string]any{"name": "web"}, "required parameter not present: runtime"},
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "plan": "bogus"}, "invalid service plan: bogus"},
 		{"create_web_service", map[string]any{"name": 7, "runtime": "docker"}, "parameter name is not of expected type: string"},
-		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "startCommand": 7}, "parameter startCommand is not of expected type: string"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node"}, "required parameter not present: buildCommand"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "startCommand": 7}, "required parameter not present: buildCommand"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "plan": "bogus"}, "required parameter not present: buildCommand"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "buildCommand": ""}, "required parameter not present: startCommand"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "buildCommand": "npm ci", "startCommand": 7}, "parameter startCommand is not of expected type: string"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "buildCommand": "", "startCommand": ""}, readsPast},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "image", "image": "nginx:1"}, readsPast},
 		{"create_web_service", map[string]any{"name": "web", "runtime": "cobol"}, readsPast},                         // forwarded to Render's API
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "region": "mars"}, readsPast},      // forwarded too
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "autoDeploy": "maybe"}, readsPast}, // read after the workspace
 		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "envVars": "A=b", "plan": "bogus"}, "invalid service plan: bogus"},
 
-		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "every day"}, "SCHEDULE_INVALID: schedule must be a valid 5-field cron expression (e.g. '0 * * * *')"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "every day"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": ""}, `invalid schedule expression "": empty spec string (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "every day", "plan": "bogus"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "@daily"}, readsPast},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "0 0 31 2 *"}, readsPast},
 		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker"}, "required parameter not present: schedule"},
 		{"create_cron_job", map[string]any{"name": "cron", "schedule": "0 * * * *"}, "required parameter not present: runtime"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "node", "schedule": "0 * * * *"}, "required parameter not present: buildCommand"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "node", "schedule": "every day"}, "required parameter not present: buildCommand"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "node", "buildCommand": "", "schedule": "0 * * * *"}, "required parameter not present: startCommand"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "node", "buildCommand": "", "startCommand": "", "schedule": "0 * * * *"}, readsPast},
 		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "0 * * * *", "plan": "bogus"}, "invalid service plan: bogus"},
 		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "0 * * * *", "envVars": "A=b"}, readsPast},
 
-		{"create_static_site", map[string]any{"name": 7}, "parameter name is not of expected type: string"},
+		{"create_static_site", map[string]any{"name": "site"}, "required parameter not present: buildCommand"},
+		{"create_static_site", map[string]any{}, "required parameter not present: buildCommand"},
+		{"create_static_site", map[string]any{"name": 7}, "required parameter not present: buildCommand"},
+		{"create_static_site", map[string]any{"name": 7, "buildCommand": "make"}, "parameter name is not of expected type: string"},
 		{"create_static_site", map[string]any{"name": "site", "buildCommand": 7}, "parameter buildCommand is not of expected type: string"},
-		{"create_static_site", map[string]any{"name": "site", "autoDeploy": "maybe"}, readsPast},
+		{"create_static_site", map[string]any{"name": "site", "buildCommand": ""}, readsPast},
+		{"create_static_site", map[string]any{"name": "site", "buildCommand": "make", "autoDeploy": "maybe"}, readsPast},
 
 		{"run_cron_job", map[string]any{}, "required parameter not present: serviceId"},
 		{"run_cron_job", map[string]any{"serviceId": "srv-x", "cancelActiveRun": "yes"}, "parameter cancelActiveRun is not of expected type: bool"},
@@ -528,6 +546,34 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		if got := mcpText(res); !res.IsError || got != want {
 			t.Errorf("%s %v = error=%t %q\nwant %q", tc.tool, tc.args, res.IsError, got, want)
 		}
+	}
+	// Naming a workspace answers the same Render sentences for the w37/022
+	// create refusals (missing native commands, missing static buildCommand,
+	// invalid cron schedule) before repo is read, and creates nothing.
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"create_web_service", map[string]any{"workspaceId": first.ID, "name": "web", "runtime": "node"}, "required parameter not present: buildCommand"},
+		{"create_web_service", map[string]any{"workspaceId": first.ID, "name": "web", "runtime": "node", "buildCommand": ""}, "required parameter not present: startCommand"},
+		{"create_cron_job", map[string]any{"workspaceId": first.ID, "name": "cron", "runtime": "node", "schedule": "0 * * * *"}, "required parameter not present: buildCommand"},
+		{"create_cron_job", map[string]any{"workspaceId": first.ID, "name": "cron", "runtime": "node", "buildCommand": "", "schedule": "0 * * * *"}, "required parameter not present: startCommand"},
+		{"create_cron_job", map[string]any{"workspaceId": first.ID, "name": "cron", "runtime": "docker", "schedule": "every day"}, `invalid schedule expression "every day": expected exactly 5 fields, found 2: [every day] (expected 5 fields: minute hour day-of-month month day-of-week)`},
+		{"create_static_site", map[string]any{"workspaceId": first.ID, "name": "site"}, "required parameter not present: buildCommand"},
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil {
+			t.Errorf("%s %v: %v", tc.tool, tc.args, err)
+			continue
+		}
+		if got := mcpText(res); !res.IsError || got != tc.want {
+			t.Errorf("%s %v = error=%t %q\nwant %q", tc.tool, tc.args, res.IsError, got, tc.want)
+		}
+	}
+	var apps appv1alpha1.AppList
+	if err := base.Client.List(context.Background(), &apps); err != nil || len(apps.Items) != 2 {
+		t.Fatalf("after refused creates the cluster holds %d apps (%v), want the fixture's 2", len(apps.Items), err)
 	}
 }
 

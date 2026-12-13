@@ -292,7 +292,7 @@ func TestCompositeCreateServiceScopedKeyGrantsAcrossSurfaces(t *testing.T) {
 			args map[string]any
 		}{
 			{"create_web_service", map[string]any{"name": "plain-mcp-web", "plan": "free", "runtime": "image", "image": "traefik/whoami:v1.10"}},
-			{"create_static_site", map[string]any{"name": "plain-mcp-static", "repo": "https://github.com/acme/site", "publishPath": "dist"}},
+			{"create_static_site", map[string]any{"name": "plain-mcp-static", "repo": "https://github.com/acme/site", "buildCommand": "", "publishPath": "dist"}},
 			{"create_cron_job", map[string]any{"name": "plain-mcp-cron", "plan": "starter", "runtime": "image", "image": "traefik/whoami:v1.10", "schedule": "0 * * * *", "command": "echo hi"}},
 		} {
 			res := mcpCall(t, h.srv, svcOnly, tc.tool, tc.args)
@@ -347,7 +347,7 @@ func TestCompositeCreateServiceScopedKeyGrantsAcrossSurfaces(t *testing.T) {
 			restBody: `{"type":"static_site","name":"deny-static","ownerId":"tea-a","repo":"https://github.com/acme/site","environmentId":"` + h.envPubID + `","envVars":[{"key":"API","value":"1"}],"serviceDetails":{"publishPath":"dist"}}`,
 			gqlArgs:  `ownerId: "tea-a", name: "deny-static", type: "static_site", repo: "https://github.com/acme/site", publishPath: "dist", environmentId: "` + h.envPubID + `", envVars: [{key: "API", value: "1"}]`,
 			mcpTool:  "create_static_site",
-			mcpArgs:  map[string]any{"name": "deny-static", "repo": "https://github.com/acme/site", "publishPath": "dist", "environmentId": h.envPubID, "envVars": []map[string]any{{"key": "API", "value": "1"}}},
+			mcpArgs:  map[string]any{"name": "deny-static", "repo": "https://github.com/acme/site", "buildCommand": "", "publishPath": "dist", "environmentId": h.envPubID, "envVars": []map[string]any{{"key": "API", "value": "1"}}},
 			want:     []string{"projects.move", "services.env.set"},
 		},
 		{

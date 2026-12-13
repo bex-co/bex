@@ -190,7 +190,7 @@ func TestMCPCreateImageBlankDockerCommandKeepsStartCommand(t *testing.T) {
 func TestMCPCreateDockerArgsInertOnNativeRuntime(t *testing.T) {
 	web := createWebServiceArgs{
 		Name: "w", Repo: "https://github.com/x/w", Runtime: "node",
-		BuildCommand: "npm ci", StartCommand: "npm start",
+		BuildCommand: sp("npm ci"), StartCommand: sp("npm start"),
 		DockerCommand: "bin/server", DockerContext: "services/w",
 	}.toCreateRequest()
 	if web.StartCommand != "npm start" || web.DockerContext != "" {
@@ -199,7 +199,7 @@ func TestMCPCreateDockerArgsInertOnNativeRuntime(t *testing.T) {
 
 	cron := createCronJobArgs{
 		Name: "c", Schedule: "0 0 * * *", Repo: "https://github.com/x/c", Runtime: "python",
-		BuildCommand: "pip install -r requirements.txt", StartCommand: "python job.py",
+		BuildCommand: sp("pip install -r requirements.txt"), StartCommand: sp("python job.py"),
 		DockerCommand: "bin/report", DockerContext: "jobs/c",
 	}.toCreateRequest()
 	if cron.StartCommand != "python job.py" || cron.Command != "" || cron.DockerContext != "" {

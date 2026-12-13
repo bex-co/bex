@@ -87,7 +87,7 @@ func TestRenderNativeBuildContractAcrossCreateSurfaces(t *testing.T) {
 	t.Run("mcp", func(t *testing.T) {
 		req := createWebServiceArgs{
 			Name: "web", Repo: "https://github.com/x/web", Runtime: "python",
-			BuildCommand: "pip install -r requirements.txt", StartCommand: "gunicorn app:app",
+			BuildCommand: sp("pip install -r requirements.txt"), StartCommand: sp("gunicorn app:app"),
 		}.toCreateRequest()
 		if req.Runtime != "python" || req.BuildCommand == "" || req.StartCommand == "" {
 			t.Fatalf("request = %+v", req)
