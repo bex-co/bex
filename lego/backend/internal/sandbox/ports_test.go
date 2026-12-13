@@ -333,6 +333,42 @@ func TestResolvePortServes44772OnlyFromAPodWithoutExecd(t *testing.T) {
 	}
 }
 
+// A resume recreates a sandbox's pod from the template the sandbox was created
+// with (OpenSandbox's continueResume swaps only the images), so a sandbox
+// created before w22/m957 runs execd after every resume and one created since
+// never does. While the suspend's pod is still ending beside the resumed one,
+// 44772 follows the resumed pod, the one the edge is sent to: its label alone
+// decides, never the ending pod's.
+func TestResolvePort44772FollowsThePodAResumeStarted(t *testing.T) {
+	marked := map[string]string{sandboxhost.ExecdLabel: sandboxhost.ExecdNone}
+	for name, tc := range map[string]struct {
+		suspended, resumed map[string]string
+		serves             bool
+	}{
+		"created before w22/m957":     {nil, nil, false},
+		"created since w22/m957":      {marked, marked, true},
+		"only the ending pod marked":  {marked, nil, false},
+		"only the resumed pod marked": {nil, marked, true},
+	} {
+		// The ending pod sorts first, so a check that read any pod but the
+		// serving one would decide by it.
+		ending := portPod("os-sbx-0", portsSbx, "10.0.0.7", true, tc.suspended)
+		now := metav1.Now()
+		ending.DeletionTimestamp, ending.Finalizers = &now, []string{"test"}
+		f := newPortsFixture(t, ending, portPod("os-sbx-1", portsSbx, "10.0.0.8", true, tc.resumed))
+		_, target := resolveOverHTTP(t, f.svc, portsSbx, sandboxhost.ExecdPort)
+		if tc.serves && (!target.Serves() || target.PodIP != "10.0.0.8") {
+			t.Errorf("%s: 44772 = %+v, want the resumed pod's address", name, target)
+		}
+		if !tc.serves && (target.Serves() || target.PodIP != "" || !target.NoListener) {
+			t.Errorf("%s: 44772 = %+v, want no listener and no address", name, target)
+		}
+		if _, target := resolveOverHTTP(t, f.svc, portsSbx, 8080); !target.Serves() || target.PodIP != "10.0.0.8" {
+			t.Errorf("%s: 8080 = %+v, want the resumed pod's address", name, target)
+		}
+	}
+}
+
 // A sandbox that is not running gets no address, so the edge answers 503:
 // suspended, resuming, and suspending, whose frozen pod still reads Running
 // and Ready while the pause commits its disk.

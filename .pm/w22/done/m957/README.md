@@ -1,6 +1,6 @@
 # w22 · m957 — A bex sandbox serves port 44772 like any other port, as on Render: sandbox Pods stop running OpenSandbox's execd, and the reservation goes
 
-**Worker:** worker22 **Goal:** every port from 1 to 65535 of a Render sandbox on bex is the user's: a server the user runs on 44772 binds it, `ports expose` takes it, and its public URL serves it, as on Render. **Status:** blocked (t001 to t003 done; t004 shipped but for its production matrix run)
+**Worker:** worker22 **Goal:** every port from 1 to 65535 of a Render sandbox on bex is the user's: a server the user runs on 44772 binds it, `ports expose` takes it, and its public URL serves it, as on Render. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,12 +9,12 @@
 | [t001](done/t001.md) | Prove nothing bex runs reaches execd: an inventory of every caller, and a dev-N run with execd killed — **DONE** | 45m | — |
 | [t002](done/t002.md) | Sandbox Pods stop running execd: bex's execd image installs a command runner that listens on nothing, pinned in `sandbox-cluster.toml` — **DONE** | 1h | t001 |
 | [t003](done/t003.md) | bex-api and the edge stop refusing 44772, except for a Pod that still runs execd — **DONE** | 1h | t002 |
-| [t004](t004.md) | Cilium: the execd ingress and the server's 44772 egress go, the edge reaches every TCP port of a new Pod; validators, the dev-env policy and the isolation matrix follow | 1h | t003 |
-| [t005](t005.md) | Walk it with the unmodified Render CLI on dev-N and on production; ADR104, ADR042, ADR018 and the checklist follow | 45m | t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t004](done/t004.md) | Cilium: the execd ingress and the server's 44772 egress go, the edge reaches every TCP port of a new Pod; validators, the dev-env policy and the isolation matrix follow — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | Walk it with the unmodified Render CLI on dev-N and on production; ADR104, ADR042, ADR018 and the checklist follow — **DONE** | 45m | t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, ~6h**.
 
@@ -57,3 +57,19 @@ Total: **9 tasks, ~6h**.
 - **Done:** t002 and t003 shipped, with t004's policy, validator, dev-env and matrix changes. `bf46d25b0a`: bex-api, the edge, REST, GraphQL, MCP and the CLI contract take 44772; only a Pod labelled `bex.co/execd: none` is served there and admitted by Cilium; `sandbox-execd-ingress` and the lifecycle server's 44772 egress are gone; the execd image's execd exits at once. `f6e67a478c`: that image is pinned (`sandbox-execd-image.yml` run 49124159864, `execd-check.sh` passed on amd64 and arm64), and both BatchSandbox templates stamp the label. On dev-10 a Pod shaped like OpenSandbox's listened on nothing with the new image and a user's server bound 44772, where the old image's execd held it ([t002](done/t002.md)).
 - **Gate:** the edge and bex-api run the new code once production's pin carries it, and the rest is production-only: the isolation matrix needs Cilium and Hubble (dev-N runs Calico), dev-10 deploys no sandbox-ports edge, and dev-10's agent leg needs about 20 GB of the shared colima VM.
 - **Next:** once the pin carries `f6e67a478c`: dispatch `isolation-matrix.yml` and read the 44772 legs (t004 step 4); then t005 as the QA user in a disposable `bex-canary` sandbox with the unmodified Render CLI v2.43.0 (a new sandbox's Pod carries `bex.co/execd: none` and listens on nothing; `create --expose-ports 44772`, a server on 44772 served at its URL over HTTP and WebSocket, hide and expose again; t001's flow list re-run); then t006 to t009.
+
+## Unblocked 2026-12-13, second time (`/loopx w22`)
+
+- **Affected:** t004 (step 4) to t009. **Source:** verified evidence. The gate cleared by itself: production's pin `80b8034341` (`19c25c3dff0f`) carries `f6e67a478c` and w22/m939's `5cce7315d4` (`git merge-base --is-ancestor` holds for both). On production `opensandbox-server` mounts `opensandbox-config-md8c82gfd8`, whose `execd_image` is `sandbox-execd-bf46d25b…@sha256:4cb13110…` and whose BatchSandbox template stamps `bex.co/execd: none`; bex-api and `bex-sandbox-ports` run the pinned `bex-operator@sha256:c0224ae3…`; `sandbox-ports-execd-free-ingress` is applied.
+- **Next:** `isolation-matrix.yml` run 49142313056 (dispatched with the agent and retention legs, so an agent session's setup, held turn, Stop turn and next message run on the new pin), then t005's walk as the QA user in a disposable `bex-canary` sandbox, then t006 to t009.
+
+
+## Closeout 2026-12-13 (`/loopx w22`)
+
+- **Verdict: done.** Production's pin `19c25c3dff0f` serves 44772 like any other port in every sandbox created since it, walked with the unmodified Render CLI v2.43.0.
+- **DoD 1:** a new sandbox's Pod, a resumed one and a restored one carried `bex.co/execd: none`, listened on nothing and ran no execd, and t001's flows passed on it ([t005](done/t005.md)); an agent session's setup, held turn, Stop turn and next message passed in isolation-matrix run 49143927871 ([t004](done/t004.md)).
+- **DoD 2:** `ports expose … 44772` printed the URL, `create --expose-ports 44772` succeeded, and REST, GraphQL and MCP agreed live ([t006](done/t006.md)); `go test ./...` in `lego/backend` passed in the ship's real-DB gate.
+- **DoD 3:** a user's server on 44772 was served at `https://<sandboxId>--44772.onbex.co` over HTTPS and WebSocket on production. Not on dev-N: dev-10 deploys no sandbox-ports edge, and building its agent leg takes about 20 GB of the shared colima VM, so dev-10's evidence stays t001's and t002's (a user's server bound 44772 and answered through a port-forward).
+- **DoD 4:** the resolve verb answers `noListener` for 44772 of an unlabelled Pod, and the edge answers 502 without dialing (unit tests, and t008's resume case); the matrix's edge identity was denied 44772 of an unlabelled stand-in. No older Pod could be made live: the label is immutable on a Pod, and the three left on production were suspended.
+- **DoD 5:** ADR018's ports row is ✅, ADR104 § Reserved ports names none, and ADR042's flow table has no execd row.
+- **Found on the way:** the matrix's owner check broke with w9/m1015 (fixed in `70a41c9ab6`), its cleanup can no longer delete its workspaces since w33/m975 ([w22/089](../../089.md)), and bex refuses env names Render does not reserve ([w22/090](../../090.md)).
