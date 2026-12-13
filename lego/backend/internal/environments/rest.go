@@ -226,9 +226,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		return s.ChangeResources(r.Context(), r.PathValue("id"), req.ResourceIDs, true)
 	}, toRenderEnvironment))
+	// The id may also be one of the listed resources' own, as Render's
+	// Terraform provider sends it to move a resource (w22/083).
 	mux.HandleFunc("DELETE /v1/environments/{id}/resources", core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
-		_, err := s.ChangeResources(r.Context(), r.PathValue("id"), core.QueryList(r.URL.Query(), "resourceIds"), false)
-		return err
+		ctx := core.WithAuditVerb(r.Context(), "environments.ChangeResources")
+		return s.removeResources(ctx, r.PathValue("id"), core.QueryList(r.URL.Query(), "resourceIds"))
 	}))
 
 	// The four link routes replace an environment's full membership list for

@@ -25,6 +25,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // Render's environment-membership API (w8/188): POST and DELETE
@@ -137,24 +138,184 @@ func (s *Service) ChangeResources(ctx context.Context, id string, resourceIDs []
 }
 
 func (s *Service) changeResources(ctx context.Context, id string, resourceIDs []string, add, includeMembership bool) (EnvironmentView, error) {
+	w, err := s.planMembership(ctx, id, resourceIDs, add)
+	if err != nil {
+		return EnvironmentView{}, err
+	}
+	if err := s.applyMembership(ctx, w); err != nil {
+		return EnvironmentView{}, err
+	}
+	if !includeMembership {
+		return newView(w.e), nil
+	}
+	return s.toFullView(w.ctx, w.e)
+}
+
+// removeResources is REST's DELETE /environments/{id}/resources: it removes
+// the listed resources from environment id. Render's Terraform provider moves
+// a resource to another environment by removing it with the resource's own id
+// where the environment's goes, then adding it to the new one
+// (UpdateEnvironmentID, provider v1.9.2), and Render answers that removal 204
+// (w22/083). So an id that is one of resourceIDs removes each listed resource
+// from the environment it is in, under the same checks, guards and events as
+// a removal that names that environment. An id that names neither an
+// environment nor a listed resource in one is not found, as before.
+func (s *Service) removeResources(ctx context.Context, id string, resourceIDs []string) error {
+	if slices.Contains(resourceIDs, id) {
+		placed, err := s.placementsOf(ctx, id, resourceIDs)
+		if err != nil {
+			return err
+		}
+		if len(placed) > 0 {
+			// Every environment's removal is authorized and checked before
+			// the first changes, so the request stays all-or-nothing.
+			writes := make([]membershipWrite, 0, len(placed))
+			for _, p := range placed {
+				w, err := s.planMembership(ctx, ids.EnvironmentPublicID(p.environment), p.members, false)
+				if err != nil {
+					return err
+				}
+				writes = append(writes, w)
+			}
+			return s.applyMembership(ctx, writes...)
+		}
+	}
+	_, err := s.changeResources(ctx, id, resourceIDs, false, false)
+	return err
+}
+
+// environmentMembers is the listed resources that are in one environment.
+type environmentMembers struct {
+	environment string
+	members     []string
+}
+
+// placementsOf finds the environment each of resourceIDs is in, grouped by
+// environment in the order they are listed. It looks in the workspace that
+// holds resource id: found by id for a service, Postgres or Key Value, and
+// the caller's acting workspace for an env or sandbox group. It finds none
+// when a listed id is malformed, when no workspace the caller belongs to
+// holds id, or when id is in no environment. A listed resource in no
+// environment is left out, as a removal leaves a non-member.
+func (s *Service) placementsOf(ctx context.Context, id string, resourceIDs []string) ([]environmentMembers, error) {
+	want, err := classifyResources(resourceIDs)
+	if err != nil || s.Store == nil {
+		return nil, nil // the removal's own checks answer
+	}
+	kind, _ := ids.KindOf(id)
+	ctx, err = s.ScopeByVisibleID(ctx, "", s.memberOwner(kind, id))
+	if err != nil {
+		return nil, err
+	}
+	workspace, ok := s.Tenant(ctx)
+	if !ok {
+		return nil, nil
+	}
+	var listings []map[string][]string
+	if len(want.services) > 0 {
+		byEnvironment, err := s.Store.ListWorkspaceEnvironmentServices(ctx, workspace)
+		if err != nil {
+			return nil, err
+		}
+		listings = append(listings, byEnvironment)
+	}
+	for _, k := range []memberKind{
+		{requested: want.databases, idx: s.databases()},
+		{requested: want.keyValues, idx: s.keyValues()},
+		{requested: want.envGroups, idx: s.envGroups()},
+		{requested: want.sandboxGroups, idx: s.sandboxGroups()},
+	} {
+		if len(k.requested) == 0 {
+			continue
+		}
+		byEnvironment, err := idsByEnvironment(ctx, k.idx, workspace)
+		if err != nil {
+			return nil, err
+		}
+		listings = append(listings, byEnvironment)
+	}
+	environmentOf := map[string]string{}
+	for _, byEnvironment := range listings {
+		for environmentID, memberIDs := range byEnvironment {
+			for _, mid := range memberIDs {
+				environmentOf[mid] = environmentID
+			}
+		}
+	}
+	if environmentOf[id] == "" {
+		return nil, nil
+	}
+	var out []environmentMembers
+	for _, rid := range resourceIDs {
+		environmentID := environmentOf[rid]
+		if environmentID == "" {
+			continue
+		}
+		i := slices.IndexFunc(out, func(p environmentMembers) bool { return p.environment == environmentID })
+		if i < 0 {
+			i = len(out)
+			out = append(out, environmentMembers{environment: environmentID})
+		}
+		out[i].members = append(out[i].members, rid)
+	}
+	return out, nil
+}
+
+// memberOwner reads the workspace that holds member id, for the kinds core
+// finds by id: a service, Postgres or Key Value. Other kinds have none.
+func (s *Service) memberOwner(kind ids.Kind, id string) core.ResourceOwner {
+	var workspaceOf func(context.Context, string) (string, error)
+	switch kind {
+	case ids.Service:
+		workspaceOf = s.ServiceWorkspace
+	case ids.Postgres:
+		workspaceOf = s.DatabaseWorkspace
+	case ids.KeyValue:
+		workspaceOf = s.KeyValueWorkspace
+	default:
+		return nil
+	}
+	return func(ctx context.Context) ([]string, error) {
+		workspace, err := workspaceOf(ctx, id)
+		return []string{workspace}, err
+	}
+}
+
+// membershipWrite is one environment's ChangeResources request, authorized
+// and checked by planMembership, for applyMembership to apply.
+type membershipWrite struct {
+	id  string          // the environment as the request named it
+	ctx context.Context // bound to the environment's workspace
+	e   store.Environment
+	add bool
+	// kinds are the request's member kinds, in the order they apply.
+	kinds []memberKind
+	// audited is whether the request names a kind other than services, which
+	// record a move event of their own.
+	audited bool
+}
+
+// planMembership authorizes and checks a ChangeResources request on
+// environment id, changing nothing.
+func (s *Service) planMembership(ctx context.Context, id string, resourceIDs []string, add bool) (membershipWrite, error) {
 	// Write authorization and existence first (w31/360): a Viewer or non-Admin
 	// Developer on an ACL-bearing environment learns nothing about id format
 	// rules or sandbox group existence, and deferred allowed-write auditing
 	// keeps 400/403/404 refusals from emitting "status": "success" audit rows.
 	writeCtx, e, err := s.authorizeMembershipWrite(ctx, id)
 	if err != nil {
-		return EnvironmentView{}, err
+		return membershipWrite{}, err
 	}
 
 	if len(resourceIDs) == 0 {
-		return EnvironmentView{}, fmt.Errorf("%w: resourceIds is required", core.ErrBadRequest)
+		return membershipWrite{}, fmt.Errorf("%w: resourceIds is required", core.ErrBadRequest)
 	}
 	want, err := classifyResources(resourceIDs)
 	if err != nil {
-		return EnvironmentView{}, err
+		return membershipWrite{}, err
 	}
 	if err := s.requireSandboxGroups(writeCtx, e.TenantID, want.sandboxGroups); err != nil {
-		return EnvironmentView{}, err
+		return membershipWrite{}, err
 	}
 	// Sandbox groups go first, so that a protected environment a group would
 	// leave refuses the request before any other member changes (w22/m603).
@@ -171,12 +332,12 @@ func (s *Service) changeResources(ctx context.Context, id string, resourceIDs []
 	// never patches CRs or emits bogus forward+reverse service_moved events.
 	for _, k := range kinds {
 		if len(k.requested) > 0 && !k.services && k.idx == nil {
-			return EnvironmentView{}, ErrEnvironmentsUnavailable
+			return membershipWrite{}, ErrEnvironmentsUnavailable
 		}
 	}
 	exit, err := s.loadExitGuard(writeCtx, e.TenantID)
 	if err != nil {
-		return EnvironmentView{}, err
+		return membershipWrite{}, err
 	}
 	mode := removeMembers
 	if add {
@@ -192,40 +353,54 @@ func (s *Service) changeResources(ctx context.Context, id string, resourceIDs []
 		}
 		if k.services {
 			if err := s.preflightServices(preflightCtx, e, k.requested, mode, exit); err != nil {
-				return EnvironmentView{}, err
+				return membershipWrite{}, err
 			}
 			continue
 		}
 		if _, _, err := s.preflightMembers(preflightCtx, k.idx, e, k.requested, mode, exit); err != nil {
-			return EnvironmentView{}, err
+			return membershipWrite{}, err
 		}
 	}
+	return membershipWrite{
+		id: id, ctx: writeCtx, e: e, add: add, kinds: kinds,
+		audited: len(want.sandboxGroups)+len(want.databases)+len(want.keyValues)+len(want.envGroups) > 0,
+	}, nil
+}
 
-	var done []memberKind
-	for _, k := range kinds {
-		if len(k.requested) == 0 {
-			continue
-		}
-		var failed string
-		k.changed, failed, err = s.changeKind(writeCtx, k, id, k.requested, add)
-		done = append(done, k)
-		if err != nil {
-			// Reverse only the members this request changed: the others may
-			// have been placed by a concurrent request since.
-			var kept []string
-			for _, d := range slices.Backward(done) {
-				kept = append(kept, s.reverseKind(writeCtx, d, e.ID)...)
+// applyMembership applies the planned writes in turn, and each one's kinds in
+// their order. When one fails, every member the writes changed goes back to
+// where it was, newest first, and only those: the others may have been placed
+// by a concurrent request since.
+func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite) error {
+	type applied struct {
+		w membershipWrite
+		k memberKind
+	}
+	var done []applied
+	for _, w := range writes {
+		for _, k := range w.kinds {
+			if len(k.requested) == 0 {
+				continue
 			}
-			return EnvironmentView{}, membershipInterrupted(e.ID, kept, failed, err)
+			var failed string
+			var err error
+			k.changed, failed, err = s.changeKind(w.ctx, k, w.id, k.requested, w.add)
+			done = append(done, applied{w, k})
+			if err != nil {
+				var kept []string
+				for _, d := range slices.Backward(done) {
+					kept = append(kept, s.reverseKind(d.w.ctx, d.k, d.w.e.ID)...)
+				}
+				return membershipInterrupted(w.e.ID, kept, failed, err)
+			}
 		}
 	}
-	if len(want.sandboxGroups)+len(want.databases)+len(want.keyValues)+len(want.envGroups) > 0 {
-		s.RecordAllowedWrite(ctx, "environments.ChangeResources", core.RelCanCreate, e.TenantID, environmentTarget(e), e.Name)
+	for _, w := range writes {
+		if w.audited {
+			s.RecordAllowedWrite(ctx, "environments.ChangeResources", core.RelCanCreate, w.e.TenantID, environmentTarget(w.e), w.e.Name)
+		}
 	}
-	if !includeMembership {
-		return newView(e), nil
-	}
-	return s.toFullView(writeCtx, e)
+	return nil
 }
 
 // memberKind is one member kind of a ChangeResources request: the ids it names
