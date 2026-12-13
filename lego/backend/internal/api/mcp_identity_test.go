@@ -18,8 +18,12 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestMCPToolsNeverCallBexRender is w4/113. The consumer of an MCP tool schema
@@ -31,16 +35,17 @@ import (
 // and must never CALL ITSELF Render. A possessive ("Render's MCP", "Render's
 // schema") is a reference; a bare noun phrase naming the caller's own resource
 // is a mislabel.
-func TestMCPToolsNeverCallBexRender(t *testing.T) {
-	// Each phrase names something belonging to the CALLER. None of them can be
-	// read as bex describing Render's product.
-	mislabels := []string{
-		"render workspace",
-		"render account",
-		"your render",
-		"the render service",
-	}
+// Each phrase names something belonging to the CALLER. None of them can be
+// read as bex describing Render's product.
+var mcpRenderMislabels = []string{
+	"render workspace",
+	"render account",
+	"your render",
+	"the render service",
+	"render resource",
+}
 
+func TestMCPToolsNeverCallBexRender(t *testing.T) {
 	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
 		text := tool.Description
 		if tool.InputSchema != nil {
@@ -51,7 +56,7 @@ func TestMCPToolsNeverCallBexRender(t *testing.T) {
 			text += " " + string(raw)
 		}
 		lower := strings.ToLower(text)
-		for _, phrase := range mislabels {
+		for _, phrase := range mcpRenderMislabels {
 			if strings.Contains(lower, phrase) {
 				t.Errorf("tool %s names the caller's own resource as Render (%q) — bex may refer to Render, never call itself Render", tool.Name, phrase)
 			}
@@ -127,4 +132,69 @@ func TestMCPImageCreateIsReachable(t *testing.T) {
 			}
 		}
 	}
+}
+
+// renderBaseServerInstructions is render-oss/render-mcp-server@5a70a99
+// cmd/server.go baseServerInstructions (#316), which every initialize answers.
+const renderBaseServerInstructions = "Choosing a Render resource: use Render Workflows (`create_workflow`) for durable execution, " +
+	"multi-step pipelines, AI agent orchestration, fan-out, automatic retries, or long-running/on-demand background jobs " +
+	"written in TypeScript (`@renderinc/sdk/workflows`) or Python (`render`). Use `create_web_service` for HTTP/public web apps, " +
+	"`create_static_site` for static sites, and `create_cron_job` for simple recurring schedules. For untouched third-party " +
+	"queue workers (such as Celery or BullMQ) or multi-service stacks, use a Blueprint (`create_blueprint`)."
+
+// TestMCPInitializeAnswersRendersInstructions is w22/088: /mcp's initialize
+// answers Render's instructions after the Workflows sentence, so every tool
+// they name is one /mcp serves, and a narrow toolset mount, which serves tools
+// they do not name, answers none.
+func TestMCPInitializeAnswersRendersInstructions(t *testing.T) {
+	srv := fullyWiredServer()
+	served := map[string]bool{}
+	for _, tool := range listBexTools(t, srv).Tools {
+		served[tool.Name] = true
+	}
+
+	got := initializeInstructions(t, srv.mcpHTTPHandler())
+	if want := renderBaseServerInstructions[strings.Index(renderBaseServerInstructions, "Use `create_web_service`"):]; got != want {
+		t.Errorf("/mcp instructions = %q, want Render's after its Workflows sentence: %q", got, want)
+	}
+	for _, name := range []string{"create_web_service", "create_static_site", "create_cron_job", "create_blueprint"} {
+		if !strings.Contains(got, "`"+name+"`") {
+			t.Errorf("/mcp instructions do not name %s", name)
+		}
+	}
+	for _, m := range regexp.MustCompile("`([a-z]+(?:_[a-z]+)+)`").FindAllStringSubmatch(got, -1) {
+		if !served[m[1]] {
+			t.Errorf("/mcp instructions name %s, a tool /mcp does not serve", m[1])
+		}
+	}
+	for name := range mcpKnownUpstreamOnly {
+		if strings.Contains(got, name) {
+			t.Errorf("/mcp instructions name %s, a tool bex declines", name)
+		}
+	}
+	lower := strings.ToLower(got)
+	for _, phrase := range mcpRenderMislabels {
+		if strings.Contains(lower, phrase) {
+			t.Errorf("/mcp instructions call bex Render (%q)", phrase)
+		}
+	}
+
+	if got := initializeInstructions(t, srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)); got != "" {
+		t.Errorf("/mcp/%s instructions = %q, want none", ToolsetCloudAgents, got)
+	}
+}
+
+func initializeInstructions(t *testing.T, h http.Handler) string {
+	t.Helper()
+	rec := postMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initialize => %d %s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Result *mcp.InitializeResult `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Result == nil {
+		t.Fatalf("decode initialize %q: %v", rec.Body.String(), err)
+	}
+	return env.Result.Instructions
 }

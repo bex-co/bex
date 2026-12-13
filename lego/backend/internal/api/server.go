@@ -2797,16 +2797,30 @@ var mcpSchemaCache = mcp.NewSchemaCache()
 // gets a session (w37/m946).
 var mcpProtocolVersions = slices.DeleteFunc(mcp.SupportedProtocolVersions(), func(v string) bool { return v >= mcpSessionlessProtocol })
 
+// mcpServerInstructions is what /mcp's initialize answers as instructions:
+// Render's own (render-mcp-server #316, cmd/server.go baseServerInstructions,
+// sent on every initialize over HTTP and stdio) after its Workflows sentence,
+// which names create_workflow, a tool bex declines (mcpKnownUpstreamOnly), and
+// opens "Choosing a Render resource:", which bex cannot say of itself (w22/088).
+const mcpServerInstructions = "Use `create_web_service` for HTTP/public web apps, " +
+	"`create_static_site` for static sites, and `create_cron_job` for simple recurring schedules. For untouched third-party " +
+	"queue workers (such as Celery or BullMQ) or multi-service stacks, use a Blueprint (`create_blueprint`)."
+
 func (s *Server) buildMCPServer() *mcp.Server { return s.buildMCPServerFor(nil) }
 
 // buildMCPServerFor builds the MCP server with every feature registered; a
 // non-nil toolset narrows it to those tool names (list and call), so a narrow
 // mount can never drift from /mcp: it is the same registration, filtered.
 func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: mcpVersion}, &mcp.ServerOptions{
+	opts := &mcp.ServerOptions{
 		SchemaCache:               mcpSchemaCache,
 		SupportedProtocolVersions: mcpProtocolVersions,
-	})
+	}
+	if toolset == nil {
+		// A narrow mount serves tools the instructions do not name.
+		opts.Instructions = mcpServerInstructions
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: mcpVersion}, opts)
 	for _, f := range s.features() {
 		if r, ok := f.(mcpRegistrar); ok {
 			r.RegisterMCP(srv)
