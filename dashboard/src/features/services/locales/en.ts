@@ -6529,6 +6529,36 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Cron run failure reason: the run exceeded its deadline (w4/m114)",
   },
+  "services.eventsReason.job.non_zero_exit": {
+    message: "The job exited with status {exitCode}.",
+    description:
+      "One-off job failure reason: the container exited non-zero (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed": {
+    message: "The job ran out of memory ({memory} limit) and was stopped.",
+    description:
+      "One-off job failure reason: killed at its container memory limit, {memory} (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed_no_limit": {
+    message: "The job ran out of memory and was stopped.",
+    description:
+      "One-off job failure reason: killed for memory, limit unknown (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted": {
+    message: "The job was evicted from its node before it finished.",
+    description:
+      "One-off job failure reason: the job's pod was evicted, no reason recorded (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted_reason": {
+    message: "The job was evicted from its node before it finished. {result}",
+    description:
+      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.job.timed_out": {
+    message: "The job hit the 30-day limit and was stopped.",
+    description:
+      "One-off job failure reason: the job exceeded Render's 30-day deadline (w38/m1052)",
+  },
   "services.eventsTypeCronRunStarted": {
     message: "Cron run started",
     description: "Service activity type: cron run started",

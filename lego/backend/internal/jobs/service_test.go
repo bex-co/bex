@@ -23,6 +23,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 type recordingFactWriter struct{ facts []store.ServiceEventFact }
@@ -37,28 +38,132 @@ func (w *recordingFactWriter) InsertServiceEventFact(_ context.Context, f store.
 	return true, nil
 }
 
-// TestRecordJobRunEnded proves job_run_ended (w7/m66) fires for a job that ended
-// (succeeded, failed or canceled, Render's Job Run Ended status enum) and never
-// for a still-running or pending one.
+// TestRecordJobRunEnded proves job_run_ended (w7/m66, w38/m1052) fires for a
+// job that ended (succeeded, failed or canceled), populates structured failure
+// metadata only for failed jobs with observed pod/deadline reasons, and emits
+// nothing for still-running or pending jobs.
 func TestRecordJobRunEnded(t *testing.T) {
 	finished := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
-		name   string
-		status string
-		want   string // expected fact status, or "" for no fact
+		name           string
+		status         string
+		appJob         *appv1alpha1.AppJob
+		want           string // expected fact status, or "" for no fact
+		wantReasonCode string
+		wantExitCode   *int32
+		wantMemory     string
+		wantMessage    string
 	}{
-		{"succeeded", store.JobSucceeded, store.EventStatusSucceeded},
-		{"failed", store.JobFailed, store.EventStatusFailed},
-		{"canceled", store.JobCanceled, store.EventStatusCanceled},
-		{"running emits nothing", store.JobRunning, ""},
-		{"pending emits nothing", store.JobPending, ""},
+		{
+			name:   "succeeded omits failure metadata even if AppJob carries fields",
+			status: store.JobSucceeded,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Reason: appv1alpha1.CronRunReasonOOMKilled, ExitCode: new(int32(137)), MemoryLimit: "512Mi",
+			}},
+			want: store.EventStatusSucceeded,
+		},
+		{
+			name:   "canceled omits failure metadata",
+			status: store.JobCanceled,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Reason: appv1alpha1.AppJobReasonCanceled, ExitCode: new(int32(143)),
+			}},
+			want: store.EventStatusCanceled,
+		},
+		{
+			name:   "failed without AppJob emits bare failed fact",
+			status: store.JobFailed,
+			want:   store.EventStatusFailed,
+		},
+		{
+			name:   "failed non-zero exit",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:    appv1alpha1.AppJobFailed,
+				Reason:   appv1alpha1.CronRunReasonNonZeroExit,
+				ExitCode: new(int32(42)),
+			}},
+			want:           store.EventStatusFailed,
+			wantReasonCode: store.EventReasonNonZeroExit,
+			wantExitCode:   new(int32(42)),
+		},
+		{
+			name:   "failed OOMKilled with memory limit",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:       appv1alpha1.AppJobFailed,
+				Reason:      appv1alpha1.CronRunReasonOOMKilled,
+				ExitCode:    new(int32(137)),
+				MemoryLimit: "2Gi",
+			}},
+			want:           store.EventStatusFailed,
+			wantReasonCode: store.EventReasonOOMKilled,
+			wantExitCode:   new(int32(137)),
+			wantMemory:     "2Gi",
+		},
+		{
+			name:   "failed evicted with kubelet ephemeral-storage message is sanitized",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:          appv1alpha1.AppJobFailed,
+				Reason:         appv1alpha1.CronRunReasonEvicted,
+				ExitCode:       new(int32(137)),
+				EvictionReason: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.",
+			}},
+			want:           store.EventStatusFailed,
+			wantReasonCode: store.EventReasonEvicted,
+			wantMessage:    "Size of ephemeral filesystem exceeded the limit of 1GB.",
+		},
+		{
+			name:   "failed evicted with node pressure strips node figures",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:          appv1alpha1.AppJobFailed,
+				Reason:         appv1alpha1.CronRunReasonEvicted,
+				EvictionReason: "The node was low on resource: memory. Threshold quantity: 100Mi, available: 80Mi.",
+			}},
+			want:           store.EventStatusFailed,
+			wantReasonCode: store.EventReasonEvicted,
+			wantMessage:    "The machine running the instance ran low on memory.",
+		},
+		{
+			name:   "failed evicted without kubelet message keeps empty message",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:  appv1alpha1.AppJobFailed,
+				Reason: appv1alpha1.CronRunReasonEvicted,
+			}},
+			want:           store.EventStatusFailed,
+			wantReasonCode: store.EventReasonEvicted,
+		},
+		{
+			name:   "failed 30-day deadline exceeded",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:  appv1alpha1.AppJobFailed,
+				Reason: appv1alpha1.CronRunReasonDeadlineExceeded,
+			}},
+			want:           store.EventStatusFailed,
+			wantReasonCode: store.EventReasonTimedOut,
+		},
+		{
+			name:   "failed unmapped reason (image pull) leaves reason_code empty",
+			status: store.JobFailed,
+			appJob: &appv1alpha1.AppJob{Status: appv1alpha1.AppJobStatus{
+				Phase:  appv1alpha1.AppJobFailed,
+				Reason: appv1alpha1.AppJobReasonImagePullFailed,
+			}},
+			want: store.EventStatusFailed,
+		},
+		{name: "running emits nothing", status: store.JobRunning},
+		{name: "pending emits nothing", status: store.JobPending},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			writer := &recordingFactWriter{}
 			svc := &Service{Base: &core.Base{}, EventFacts: writer}
 			svc.recordJobRunEnded(context.Background(), "srv-1",
-				store.Job{ID: "job-1", Status: c.status, FinishedAt: &finished})
+				store.Job{ID: "job-1", Status: c.status, FinishedAt: &finished}, c.appJob)
 			if c.want == "" {
 				if len(writer.facts) != 0 {
 					t.Fatalf("status %q recorded %d facts, want 0", c.status, len(writer.facts))
@@ -73,6 +178,12 @@ func TestRecordJobRunEnded(t *testing.T) {
 				f.SourceKey != "job:job-1:run_ended" || f.AppID != "srv-1" || !f.At.Equal(finished) {
 				t.Fatalf("job_run_ended fact = %+v", f)
 			}
+			if f.ReasonCode != c.wantReasonCode || f.MemoryLimit != c.wantMemory || f.Message != c.wantMessage {
+				t.Fatalf("failure details = reason:%q mem:%q msg:%q, want %q %q %q", f.ReasonCode, f.MemoryLimit, f.Message, c.wantReasonCode, c.wantMemory, c.wantMessage)
+			}
+			if (f.ExitCode == nil) != (c.wantExitCode == nil) || (c.wantExitCode != nil && *f.ExitCode != *c.wantExitCode) {
+				t.Fatalf("exitCode = %v, want %v", f.ExitCode, c.wantExitCode)
+			}
 		})
 	}
 }
@@ -83,12 +194,12 @@ func TestRecordJobRunEnded(t *testing.T) {
 func TestRecordJobRunEndedNoOpWithoutWriterOrApp(t *testing.T) {
 	// nil EventFacts: no panic, no-op.
 	svc := &Service{Base: &core.Base{}}
-	svc.recordJobRunEnded(context.Background(), "srv-1", store.Job{ID: "job-1", Status: store.JobSucceeded})
+	svc.recordJobRunEnded(context.Background(), "srv-1", store.Job{ID: "job-1", Status: store.JobSucceeded}, nil)
 
 	// empty appID (hand-applied service, no Postgres row to key a fact on): no fact.
 	writer := &recordingFactWriter{}
 	svc2 := &Service{Base: &core.Base{}, EventFacts: writer}
-	svc2.recordJobRunEnded(context.Background(), "", store.Job{ID: "job-1", Status: store.JobSucceeded})
+	svc2.recordJobRunEnded(context.Background(), "", store.Job{ID: "job-1", Status: store.JobSucceeded}, nil)
 	if len(writer.facts) != 0 {
 		t.Fatalf("empty appID recorded %d facts, want 0", len(writer.facts))
 	}

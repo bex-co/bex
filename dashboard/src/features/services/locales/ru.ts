@@ -6637,6 +6637,37 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Cron run failure reason: the run exceeded its deadline (w4/m114)",
   },
+  "services.eventsReason.job.non_zero_exit": {
+    message: "Задача завершилась со статусом {exitCode}.",
+    description:
+      "One-off job failure reason: the container exited non-zero (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed": {
+    message:
+      "Задаче не хватило памяти (лимит {memory}), и она была остановлена.",
+    description:
+      "One-off job failure reason: killed at its container memory limit, {memory} (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed_no_limit": {
+    message: "Задаче не хватило памяти, и она была остановлена.",
+    description:
+      "One-off job failure reason: killed for memory, limit unknown (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted": {
+    message: "Задача была вытеснена с узла до завершения.",
+    description:
+      "One-off job failure reason: the job's pod was evicted, no reason recorded (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted_reason": {
+    message: "Задача была вытеснена с узла до завершения. {result}",
+    description:
+      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.job.timed_out": {
+    message: "Задача достигла 30-дневного лимита и была остановлена.",
+    description:
+      "One-off job failure reason: the job exceeded Render's 30-day deadline (w38/m1052)",
+  },
   "services.eventsTypeCronRunStarted": {
     message: "Запуск Cron начат",
     description: "Service activity type: cron run started",

@@ -203,6 +203,20 @@ type AppJobStatus struct {
 	// Message explains Reason in the service owner's terms.
 	// +optional
 	Message string `json:"message,omitempty"`
+
+	// MemoryLimit is the app container's memory limit (e.g. "512Mi", "2Gi")
+	// when Reason is OOMKilled, captured from the killed pod's spec so later
+	// plan changes never rewrite historical OOM events (w38/m1052).
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	MemoryLimit string `json:"memoryLimit,omitempty"`
+
+	// EvictionReason is the bounded kubelet message when Reason is Evicted
+	// (e.g. ephemeral storage limit or node pressure), which the control plane
+	// maps onto Render's evictionReason (w38/m1052).
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	EvictionReason string `json:"evictionReason,omitempty"`
 }
 
 // +kubebuilder:object:root=true

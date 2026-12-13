@@ -888,7 +888,10 @@ func cronRunFactsWithImage(appID string, run appv1alpha1.CronRun, defaultImage s
 		RunID:     runID,
 	}
 	if status == EventStatusFailed {
-		ended.ReasonCode, ended.ExitCode = cronRunReasonCodes[run.FailureReason], run.ExitCode
+		ended.ReasonCode, ended.ExitCode = RunFailureReasonCode(run.FailureReason), run.ExitCode
+		if run.FailureReason == appv1alpha1.CronRunReasonImagePullFailed {
+			ended.ReasonCode = EventReasonImagePullBackoff
+		}
 		if run.FailureReason == appv1alpha1.CronRunReasonOOMKilled {
 			ended.MemoryLimit = run.MemoryLimit
 		}
@@ -957,15 +960,23 @@ func CronRunNameFromStartedKey(key string) (string, bool) {
 	return rest[i+1:], true
 }
 
-// cronRunReasonCodes maps the operator's CronRun.FailureReason onto the closed
-// event reason codes (w4/m114). An unknown or empty reason maps to "", so a run
-// whose cause was not observed still records that it failed.
-var cronRunReasonCodes = map[string]string{
-	appv1alpha1.CronRunReasonNonZeroExit:      EventReasonNonZeroExit,
-	appv1alpha1.CronRunReasonOOMKilled:        EventReasonOOMKilled,
-	appv1alpha1.CronRunReasonEvicted:          EventReasonEvicted,
-	appv1alpha1.CronRunReasonDeadlineExceeded: EventReasonTimedOut,
-	appv1alpha1.CronRunReasonImagePullFailed:  EventReasonImagePullBackoff,
+// RunFailureReasonCode maps an operator run failure reason (CronRunReason*)
+// onto the closed service_event_facts reason_code vocabulary, or "" when none
+// applies. Shared by cron_job_run_ended (w4/m114) and job_run_ended
+// (w38/m1052).
+func RunFailureReasonCode(reason string) string {
+	switch reason {
+	case appv1alpha1.CronRunReasonNonZeroExit:
+		return EventReasonNonZeroExit
+	case appv1alpha1.CronRunReasonOOMKilled:
+		return EventReasonOOMKilled
+	case appv1alpha1.CronRunReasonEvicted:
+		return EventReasonEvicted
+	case appv1alpha1.CronRunReasonDeadlineExceeded:
+		return EventReasonTimedOut
+	default:
+		return ""
+	}
 }
 
 func parseObservedTime(value string) (time.Time, bool) {

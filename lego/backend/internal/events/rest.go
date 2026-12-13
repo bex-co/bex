@@ -234,16 +234,17 @@ const unhealthyMessage = "The instance failed its health check"
 // toFailureReason maps a failure's closed reason code onto Render's
 // failureReason object, the one Render's cron run, job and server_failed
 // events share; nil when the cause was not observed. timed_out is a cron
-// run's deadline, the only failure that records it. early_exit is a running
+// run's 12-hour deadline (CronRunActiveDeadlineSeconds) or a one-off job's
+// 30-day deadline (AppJobDeadlineSeconds, w38/m1052). early_exit is a running
 // service's process that ended on its own with status 0 (w8/m158). evicted
-// is a cron run's evicted pod, or a running instance the kubelet evicted,
-// which carries why (w10/m780). health_check_restart is an instance restarted
-// because its health check kept failing (w5/m816): Render's unhealthy, and
-// its nonZeroExit when the process answered the restart with one, as
-// Render's troubleshooting page reads 137: "Your service did not shut down
-// gracefully when Render restarted it because of repeated health check
+// is a cron run's, one-off job's, or running instance's evicted pod, which
+// carries why when recorded (w10/m780, w38/m1052). health_check_restart is an
+// instance restarted because its health check kept failing (w5/m816): Render's
+// unhealthy, and its nonZeroExit when the process answered the restart with
+// one, as Render's troubleshooting page reads 137: "Your service did not shut
+// down gracefully when Render restarted it because of repeated health check
 // failures."
-func toFailureReason(d Details) *FailureReason {
+func toFailureReason(eventType string, d Details) *FailureReason {
 	switch d.ReasonCode {
 	case store.EventReasonNonZeroExit:
 		return &FailureReason{NonZeroExit: d.ExitCode}
@@ -255,7 +256,15 @@ func toFailureReason(d Details) *FailureReason {
 	case store.EventReasonEvicted:
 		return &FailureReason{Evicted: true, EvictionReason: d.EvictionReason}
 	case store.EventReasonTimedOut:
-		timeout := appv1alpha1.CronRunActiveDeadlineSeconds
+		var timeout int64
+		switch eventType {
+		case TypeCronJobRunEnded:
+			timeout = appv1alpha1.CronRunActiveDeadlineSeconds
+		case TypeJobRunEnded:
+			timeout = appv1alpha1.AppJobDeadlineSeconds
+		default:
+			return nil
+		}
 		return &FailureReason{TimedOutSeconds: &timeout}
 	case store.EventReasonReadinessFailed:
 		return &FailureReason{Unhealthy: cmp.Or(d.HealthCheckResult, unhealthyMessage)}
@@ -484,7 +493,7 @@ func toRenderEvent(e Event) renderEvent {
 		d.ID, d.URL = e.Details.CommitID, e.Details.CommitURL
 		d.CommitID = ""
 	case TypeServerFailed:
-		if reason := toFailureReason(e.Details); reason != nil {
+		if reason := toFailureReason(e.Type, e.Details); reason != nil {
 			d.Reason = reason
 		}
 		d.ReasonCode = ""
@@ -501,6 +510,10 @@ func toRenderEvent(e Event) renderEvent {
 		d.Image, d.ReasonCode, d.DeployID = "", "", ""
 	case TypeJobRunEnded:
 		d.Status, d.JobID = e.Details.Status, e.Details.JobID
+		if reason := toFailureReason(e.Type, e.Details); reason != nil {
+			d.Reason = reason
+		}
+		d.ReasonCode = ""
 	case TypeServiceMoved:
 		d.ProjectFrom = e.Details.ProjectFrom
 		d.ProjectTo = e.Details.ProjectTo
@@ -522,7 +535,7 @@ func toRenderEvent(e Event) renderEvent {
 	case TypeCronJobRunEnded:
 		d.CronJobRunID = e.Details.CronJobRunID
 		d.Status = renderCronRunStatus(e.Details.Status)
-		if reason := toFailureReason(e.Details); reason != nil {
+		if reason := toFailureReason(e.Type, e.Details); reason != nil {
 			d.Reason = reason
 		}
 	case TypeBuildEnded:

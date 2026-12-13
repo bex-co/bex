@@ -770,8 +770,9 @@ type FailureReason struct {
 
 // OOMKilledInfo is Render's oomKilled object. memoryLimit is the plan's
 // limit for a service's instance (Details.MemoryLimit), or the killed
-// container's recorded memory limit on cron_job_run_ended (w22/m848; present
-// and empty only on pre-migration facts that recorded none).
+// container's recorded memory limit on cron_job_run_ended (w22/m848) and
+// job_run_ended (w38/m1052; present and empty only on pre-migration facts
+// that recorded none).
 type OOMKilledInfo struct {
 	MemoryLimit string `json:"memoryLimit"`
 }
@@ -1070,16 +1071,17 @@ type Details struct {
 	// MemoryLimit is the memory a container was killed at: its plan's limit on
 	// an OOM-killed server_failed (w8/m158), the killed container's recorded
 	// limit from service_event_facts on an OOM-killed cron_job_run_ended
-	// (w22/m848; empty on pre-migration rows), or the build's recorded limit on
-	// an OOM-killed build_ended (w33/m590).
+	// (w22/m848) or job_run_ended (w38/m1052; empty on pre-migration rows), or
+	// the build's recorded limit on an OOM-killed build_ended (w33/m590).
 	MemoryLimit string
 	// HealthCheckResult is what the failing health check of a server_failed
 	// whose ReasonCode is readiness_failed or health_check_restart last got
 	// back, in Render's words (w6/m634, w5/m816); empty when none was
 	// recorded.
 	HealthCheckResult string
-	// EvictionReason is why the kubelet evicted a server_failed instance whose
-	// ReasonCode is evicted, in Render's words (w10/m780).
+	// EvictionReason is why the kubelet evicted a server_failed instance
+	// (w10/m780) or job_run_ended pod (w38/m1052) whose ReasonCode is evicted,
+	// in Render's words.
 	EvictionReason string
 	// postgres_cluster_leader_changed (w2/m171): the instance that became
 	// primary — Render's leaderId.
@@ -1916,12 +1918,6 @@ func view(r store.ServiceEventRow, service string) Event {
 				ev.Details.CronJobRunID = ids.Derive(ids.CronRun, name)
 			}
 		}
-		if ev.Type == TypeJobRunEnded {
-			// Feed keys carry the "fact:" prefix the SQL composition adds;
-			// JobIDFromRunEndedKey reads the source key the jobs service
-			// recorded, so trim the prefix first.
-			ev.Details.JobID, _ = store.JobIDFromRunEndedKey(strings.TrimPrefix(r.Key, "fact:"))
-		}
 		ev.Details.ExitCode = r.FactExitCode
 		ev.Details.LeaderID = r.LeaderID
 		ev.Details.VersionFrom, ev.Details.VersionTo = r.VersionFrom, r.VersionTo
@@ -1975,6 +1971,22 @@ func view(r store.ServiceEventRow, service string) Event {
 		case TypeCronJobRunEnded:
 			if r.ReasonCode == store.EventReasonOOMKilled {
 				ev.Details.MemoryLimit = r.FactMemoryLimit
+			}
+		case TypeJobRunEnded:
+			// Feed keys carry the "fact:" prefix the SQL composition adds;
+			// JobIDFromRunEndedKey reads the source key the jobs service
+			// recorded, so trim the prefix first.
+			ev.Details.JobID, _ = store.JobIDFromRunEndedKey(strings.TrimPrefix(r.Key, "fact:"))
+			if r.FactStatus != store.EventStatusFailed {
+				ev.Details.ReasonCode = ""
+				ev.Details.ExitCode = nil
+				break
+			}
+			switch r.ReasonCode {
+			case store.EventReasonOOMKilled:
+				ev.Details.MemoryLimit = r.FactMemoryLimit
+			case store.EventReasonEvicted:
+				ev.Details.EvictionReason = r.JobEvictionReason
 			}
 		case TypeImagePullFailed:
 			ev.Details.Message = r.ImagePullMessage

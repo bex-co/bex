@@ -27,6 +27,18 @@ export const UNHEALTHY_WITHOUT_RESULT = "The instance failed its health check";
 const HEALTH_CHECK_REASONS = ["readiness_failed", "health_check_restart"];
 
 /**
+ * Failure reason codes a failed `job_run_ended` carries (w38/m1052): each gets
+ * job-specific wording (including the 30-day deadline, never cron's 12-hour
+ * limit, and OOM memory limit / eviction reason when recorded).
+ */
+const JOB_FAILURE_REASONS = [
+  "non_zero_exit",
+  "oom_killed",
+  "evicted",
+  "timed_out",
+];
+
+/**
  * What a `server_failed` instance's failing health check got back, in
  * Render's words ("HTTP health check failed with status code 503"), or null
  * when the event records none (w6/m634). Render shows it in English, so it is
@@ -73,26 +85,51 @@ export function restartExitKey(
 }
 
 /**
- * Why a `server_failed` instance was evicted, in Render's words ("Size of
- * ephemeral filesystem exceeded the limit of 1GB."), or null when the event
- * is no eviction or records no reason (w10/m780). Like a health check's
- * result, it is shown verbatim in every language.
+ * Why a `server_failed` instance (w10/m780) or failed `job_run_ended` pod
+ * (w38/m1052) was evicted, in Render's words ("Size of ephemeral filesystem
+ * exceeded the limit of 1GB."), or null when the event is no eviction or
+ * records no reason. Like a health check's result, it is shown verbatim in
+ * every language.
  */
 export function evictionReason(
   type: string,
   reasonCode: string | null,
   reason: string | null | undefined,
 ): string | null {
-  return type === "server_failed" && reasonCode === "evicted" && reason
+  return (type === "server_failed" || type === "job_run_ended") &&
+    reasonCode === "evicted" &&
+    reason
     ? reason
     : null;
+}
+
+function eventReasonScope(
+  type: string,
+  reasonCode: string,
+  hasResult: boolean,
+): "build" | "job" | "instance" | null {
+  if (type === "build_ended" && reasonCode === "oom_killed") {
+    return "build";
+  }
+  if (type === "job_run_ended" && JOB_FAILURE_REASONS.includes(reasonCode)) {
+    return "job";
+  }
+  if (
+    type === "server_failed" &&
+    (INSTANCE_EXIT_REASONS.includes(reasonCode) ||
+      (hasResult && HEALTH_CHECK_REASONS.includes(reasonCode)))
+  ) {
+    return "instance";
+  }
+  return null;
 }
 
 /**
  * The translation key for `reasonCode` on an event of `type`; a failed health
  * check with a recorded `result` (healthCheckResult) or an eviction with its
- * reason (evictionReason) gets the sentence that names it, and a build that
- * ran out of memory says so with its limit (w33/m590).
+ * reason (evictionReason) gets the sentence that names it, a build that ran
+ * out of memory says so with its limit (w33/m590), and a failed one-off job
+ * names its exit status, memory limit, eviction, or 30-day timeout (w38/m1052).
  */
 export function eventReasonKey(
   type: string,
@@ -100,26 +137,19 @@ export function eventReasonKey(
   memoryLimit?: string | null,
   result?: string | null,
 ): string {
-  if (type === "build_ended" && reasonCode === "oom_killed") {
-    return memoryLimit
-      ? "services.eventsReason.build.oom_killed"
-      : "services.eventsReason.build.oom_killed_no_limit";
-  }
-  if (result) {
-    if (reasonCode === "evicted") {
-      return "services.eventsReason.instance.evicted_reason";
-    }
-    return reasonCode === "health_check_restart"
-      ? "services.eventsReason.instance.health_check_restart_result"
-      : "services.eventsReason.instance.readiness_failed_result";
-  }
-  if (type !== "server_failed" || !INSTANCE_EXIT_REASONS.includes(reasonCode)) {
+  const scope = eventReasonScope(type, reasonCode, Boolean(result));
+  if (!scope) {
     return `services.eventsReason.${reasonCode}`;
   }
+  let key = reasonCode;
   if (reasonCode === "oom_killed" && !memoryLimit) {
-    return "services.eventsReason.instance.oom_killed_no_limit";
+    key = "oom_killed_no_limit";
+  } else if (result && reasonCode === "evicted") {
+    key = "evicted_reason";
+  } else if (result && HEALTH_CHECK_REASONS.includes(reasonCode)) {
+    key = `${reasonCode}_result`;
   }
-  return `services.eventsReason.instance.${reasonCode}`;
+  return `services.eventsReason.${scope}.${key}`;
 }
 
 /**

@@ -17,13 +17,19 @@ limitations under the License.
 package controller
 
 import (
+	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -41,6 +47,28 @@ func TestObserveAppJob(t *testing.T) {
 			Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: appContainerName, State: state}}},
 		}
 	}
+	podWithMemory := func(state corev1.ContainerState, limit string) corev1.Pod {
+		p := pod(state)
+		if limit != "" {
+			p.Spec.Containers = []corev1.Container{{
+				Name: appContainerName,
+				Resources: corev1.ResourceRequirements{
+					Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(limit)},
+				},
+			}}
+		}
+		return p
+	}
+	evictedPod := func(msg string) corev1.Pod {
+		return corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(now.Add(-10 * time.Minute))},
+			Status: corev1.PodStatus{
+				Phase:   corev1.PodFailed,
+				Reason:  podReasonEvicted,
+				Message: msg,
+			},
+		}
+	}
 	failedJob := func(reason string) *batchv1.Job {
 		return &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
 			Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: reason, LastTransitionTime: finished,
@@ -50,16 +78,20 @@ func TestObserveAppJob(t *testing.T) {
 	exited := func(code int32, reason string) corev1.ContainerState {
 		return corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Reason: reason, StartedAt: started, FinishedAt: finished}}
 	}
+	const ephemeralEvict = "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi."
+	overlongEvict := strings.Repeat("a", appv1alpha1.EvictionMessageMaxLength+40)
 	cases := []struct {
-		name       string
-		job        *batchv1.Job
-		pods       []corev1.Pod
-		phase      appv1alpha1.AppJobPhase
-		reason     string
-		exit       *int32
-		started    bool
-		finished   bool
-		pullFailed bool
+		name           string
+		job            *batchv1.Job
+		pods           []corev1.Pod
+		phase          appv1alpha1.AppJobPhase
+		reason         string
+		exit           *int32
+		memoryLimit    string
+		evictionReason string
+		started        bool
+		finished       bool
+		pullFailed     bool
 	}{
 		{name: "no pod yet is pending", job: &batchv1.Job{}, phase: appv1alpha1.AppJobPending},
 		{name: "a pulling pod is pending", job: &batchv1.Job{}, pods: []corev1.Pod{pod(corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}})}, phase: appv1alpha1.AppJobPending},
@@ -70,11 +102,13 @@ func TestObserveAppJob(t *testing.T) {
 			job: &batchv1.Job{Status: batchv1.JobStatus{CompletionTime: &finished, Conditions: []batchv1.JobCondition{{
 				Type: batchv1.JobComplete, Status: corev1.ConditionTrue,
 			}}}},
-			pods: []corev1.Pod{pod(exited(0, "Completed"))}, phase: appv1alpha1.AppJobSucceeded, exit: new(int32(0)), started: true, finished: true,
+			pods: []corev1.Pod{podWithMemory(exited(0, "Completed"), "512Mi")}, phase: appv1alpha1.AppJobSucceeded, exit: new(int32(0)), started: true, finished: true,
 		},
-		{name: "a non-zero exit failed", job: failedJob(batchv1.JobReasonBackoffLimitExceeded), pods: []corev1.Pod{pod(exited(1, "Error"))}, phase: appv1alpha1.AppJobFailed, reason: "NonZeroExit", exit: new(int32(1)), started: true, finished: true},
-		{name: "an out-of-memory kill failed", job: failedJob(batchv1.JobReasonBackoffLimitExceeded), pods: []corev1.Pod{pod(exited(137, "OOMKilled"))}, phase: appv1alpha1.AppJobFailed, reason: "OOMKilled", exit: new(int32(137)), started: true, finished: true},
-		{name: "30 days failed with the deadline", job: failedJob(batchv1.JobReasonDeadlineExceeded), phase: appv1alpha1.AppJobFailed, reason: "DeadlineExceeded", finished: true},
+		{name: "a non-zero exit failed", job: failedJob(batchv1.JobReasonBackoffLimitExceeded), pods: []corev1.Pod{podWithMemory(exited(1, "Error"), "512Mi")}, phase: appv1alpha1.AppJobFailed, reason: appv1alpha1.CronRunReasonNonZeroExit, exit: new(int32(1)), started: true, finished: true},
+		{name: "an out-of-memory kill failed with container memory limit", job: failedJob(batchv1.JobReasonBackoffLimitExceeded), pods: []corev1.Pod{podWithMemory(exited(137, "OOMKilled"), "512Mi")}, phase: appv1alpha1.AppJobFailed, reason: appv1alpha1.CronRunReasonOOMKilled, exit: new(int32(137)), memoryLimit: "512Mi", started: true, finished: true},
+		{name: "an evicted pod failed with bounded kubelet message", job: failedJob(batchv1.JobReasonBackoffLimitExceeded), pods: []corev1.Pod{evictedPod("  " + ephemeralEvict + "  ")}, phase: appv1alpha1.AppJobFailed, reason: appv1alpha1.CronRunReasonEvicted, evictionReason: ephemeralEvict, finished: true},
+		{name: "an overlong eviction message is bounded", job: failedJob(batchv1.JobReasonBackoffLimitExceeded), pods: []corev1.Pod{evictedPod(overlongEvict)}, phase: appv1alpha1.AppJobFailed, reason: appv1alpha1.CronRunReasonEvicted, evictionReason: appv1alpha1.BoundEvictionMessage(overlongEvict), finished: true},
+		{name: "30 days failed with the deadline", job: failedJob(batchv1.JobReasonDeadlineExceeded), phase: appv1alpha1.AppJobFailed, reason: appv1alpha1.CronRunReasonDeadlineExceeded, finished: true},
 		{
 			name:  "an image that can never be pulled is reported",
 			job:   &batchv1.Job{},
@@ -88,6 +122,9 @@ func TestObserveAppJob(t *testing.T) {
 			if seen.phase != c.phase || seen.reason != c.reason || seen.permanentPullFailure != c.pullFailed {
 				t.Fatalf("observed %+v", seen)
 			}
+			if seen.memoryLimit != c.memoryLimit || seen.evictionReason != c.evictionReason {
+				t.Fatalf("memoryLimit=%q evictionReason=%q, want %q %q", seen.memoryLimit, seen.evictionReason, c.memoryLimit, c.evictionReason)
+			}
 			if (seen.exitCode == nil) != (c.exit == nil) || (c.exit != nil && *seen.exitCode != *c.exit) {
 				t.Fatalf("exit code = %v, want %v", seen.exitCode, c.exit)
 			}
@@ -96,6 +133,95 @@ func TestObserveAppJob(t *testing.T) {
 			}
 			if c.finished != (seen.finishedAt != nil) || (c.finished && !seen.finishedAt.Equal(&finished)) {
 				t.Fatalf("finishedAt = %v", seen.finishedAt)
+			}
+		})
+	}
+}
+
+// TestAppJobObservePersistsFailureMetadata pins w38/m1052: AppJobReconciler
+// persists observed memoryLimit on OOMKilled and evictionReason on Evicted onto
+// AppJob.Status when the backing Kubernetes Job fails.
+func TestAppJobObservePersistsFailureMetadata(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := batchv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	started := metav1.NewTime(now.Add(-time.Minute))
+	finished := metav1.NewTime(now.Add(-time.Second))
+
+	for _, tc := range []struct {
+		name       string
+		pod        corev1.Pod
+		wantReason string
+		wantExit   *int32
+		wantMemory string
+		wantEvict  string
+	}{
+		{
+			name: "OOMKilled records memoryLimit and exitCode",
+			pod: corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1-pod", Labels: map[string]string{appv1alpha1.LabelJob: "job-1"}},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{
+					Name:      appContainerName,
+					Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")}},
+				}}},
+				Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+					Name:  appContainerName,
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled", StartedAt: started, FinishedAt: finished}},
+				}}},
+			},
+			wantReason: appv1alpha1.CronRunReasonOOMKilled,
+			wantExit:   new(int32(137)),
+			wantMemory: "2Gi",
+		},
+		{
+			name: "Evicted records evictionReason",
+			pod: corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1-pod", Labels: map[string]string{appv1alpha1.LabelJob: "job-1"}},
+				Status: corev1.PodStatus{
+					Phase:   corev1.PodFailed,
+					Reason:  podReasonEvicted,
+					Message: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.",
+				},
+			},
+			wantReason: appv1alpha1.CronRunReasonEvicted,
+			wantEvict:  "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appJob := &appv1alpha1.AppJob{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1"},
+				Spec:       appv1alpha1.AppJobSpec{AppName: "web", Command: "rake db:seed", Tier: "starter", Release: appv1alpha1.AppJobRelease{Generation: 1}},
+				Status:     appv1alpha1.AppJobStatus{Phase: appv1alpha1.AppJobRunning, JobName: "job-1"},
+			}
+			kj := &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "job-1"},
+				Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
+					Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: batchv1.JobReasonBackoffLimitExceeded, LastTransitionTime: finished,
+				}}},
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(appJob).WithObjects(appJob, kj, &tc.pod).Build()
+			r := &AppJobReconciler{Client: c, Scheme: scheme, Apps: &AppReconciler{Client: c, Scheme: scheme}, Now: func() time.Time { return now }}
+			if _, err := r.observe(context.Background(), appJob); err != nil {
+				t.Fatalf("observe: %v", err)
+			}
+			var got appv1alpha1.AppJob
+			if err := c.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "job-1"}, &got); err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if got.Status.Phase != appv1alpha1.AppJobFailed || got.Status.Reason != tc.wantReason ||
+				got.Status.MemoryLimit != tc.wantMemory || got.Status.EvictionReason != tc.wantEvict {
+				t.Fatalf("status = %+v", got.Status)
+			}
+			if (got.Status.ExitCode == nil) != (tc.wantExit == nil) || (tc.wantExit != nil && *got.Status.ExitCode != *tc.wantExit) {
+				t.Fatalf("exitCode = %v, want %v", got.Status.ExitCode, tc.wantExit)
 			}
 		})
 	}

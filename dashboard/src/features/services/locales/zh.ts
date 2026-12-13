@@ -6358,6 +6358,36 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "运行达到 12 小时上限，已被终止。",
     description: "定时任务运行失败原因：运行超出时限（w4/m114）",
   },
+  "services.eventsReason.job.non_zero_exit": {
+    message: "任务以状态码 {exitCode} 退出。",
+    description:
+      "One-off job failure reason: the container exited non-zero (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed": {
+    message: "任务内存不足（上限 {memory}），已被终止。",
+    description:
+      "One-off job failure reason: killed at its container memory limit, {memory} (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed_no_limit": {
+    message: "任务内存不足，已被终止。",
+    description:
+      "One-off job failure reason: killed for memory, limit unknown (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted": {
+    message: "任务在完成前被从节点驱逐。",
+    description:
+      "One-off job failure reason: the job's pod was evicted, no reason recorded (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted_reason": {
+    message: "任务在完成前被从节点驱逐。{result}",
+    description:
+      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.job.timed_out": {
+    message: "任务达到 30 天上限，已被终止。",
+    description:
+      "One-off job failure reason: the job exceeded Render's 30-day deadline (w38/m1052)",
+  },
   "services.eventsTypeCronRunStarted": {
     message: "定时任务已开始",
     description: "Service activity type: cron run started",

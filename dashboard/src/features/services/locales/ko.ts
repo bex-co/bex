@@ -6502,6 +6502,36 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Cron run failure reason: the run exceeded its deadline (w4/m114)",
   },
+  "services.eventsReason.job.non_zero_exit": {
+    message: "작업이 상태 코드 {exitCode}(으)로 종료되었습니다.",
+    description:
+      "One-off job failure reason: the container exited non-zero (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed": {
+    message: "작업의 메모리({memory} 제한)가 부족하여 중지되었습니다.",
+    description:
+      "One-off job failure reason: killed at its container memory limit, {memory} (w38/m1052)",
+  },
+  "services.eventsReason.job.oom_killed_no_limit": {
+    message: "작업의 메모리가 부족하여 중지되었습니다.",
+    description:
+      "One-off job failure reason: killed for memory, limit unknown (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted": {
+    message: "작업이 완료되기 전에 노드에서 축출되었습니다.",
+    description:
+      "One-off job failure reason: the job's pod was evicted, no reason recorded (w38/m1052)",
+  },
+  "services.eventsReason.job.evicted_reason": {
+    message: "작업이 완료되기 전에 노드에서 축출되었습니다. {result}",
+    description:
+      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.job.timed_out": {
+    message: "작업이 30일 제한에 도달하여 중지되었습니다.",
+    description:
+      "One-off job failure reason: the job exceeded Render's 30-day deadline (w38/m1052)",
+  },
   "services.eventsTypeCronRunStarted": {
     message: "Cron 실행 시작됨",
     description: "Service activity type: cron run started",

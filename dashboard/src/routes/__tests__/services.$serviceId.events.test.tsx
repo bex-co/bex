@@ -2604,3 +2604,97 @@ describe("ServiceEventsPage — the viewer's own actions read by you (w3-routine
     }
   });
 });
+
+// w38/m1052: failed job_run_ended rows display localized exit code, OOM memory
+// limit, eviction reason, or 30-day timeout copy (never cron's 12-hour copy),
+// while succeeded, canceled, and legacy rows show no failure reason.
+describe("ServiceEventsPage — job_run_ended failure reasons (w38/m1052)", () => {
+  const evict = "Size of ephemeral filesystem exceeded the limit of 1GB.";
+
+  function feed(...serviceEvents: unknown[]) {
+    mockUseQuery.mockReturnValue({
+      data: { serviceEvents },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    return renderEvents("app", "dev@example.com");
+  }
+
+  it("renders all four failed job_run_ended variants and omits reasons on succeeded/canceled/legacy rows", async () => {
+    feed(
+      row("job-exit", "job_run_ended", 10, {
+        status: "failed",
+        reasonCode: "non_zero_exit",
+        exitCode: 42,
+      }),
+      row("job-oom", "job_run_ended", 9, {
+        status: "failed",
+        reasonCode: "oom_killed",
+        exitCode: 137,
+        memoryLimit: "2Gi",
+      }),
+      row("job-oom-legacy", "job_run_ended", 8, {
+        status: "failed",
+        reasonCode: "oom_killed",
+        exitCode: 137,
+      }),
+      row("job-evict-reason", "job_run_ended", 7, {
+        status: "failed",
+        reasonCode: "evicted",
+        evictionReason: evict,
+      }),
+      row("job-evict-bare", "job_run_ended", 6, {
+        status: "failed",
+        reasonCode: "evicted",
+      }),
+      row("job-timeout", "job_run_ended", 5, {
+        status: "failed",
+        reasonCode: "timed_out",
+      }),
+      row("job-legacy-fail", "job_run_ended", 4, {
+        status: "failed",
+      }),
+      row("job-succeeded", "job_run_ended", 3, {
+        status: "succeeded",
+        reasonCode: "non_zero_exit",
+        exitCode: 1,
+      }),
+      row("job-canceled", "job_run_ended", 2, {
+        status: "canceled",
+        reasonCode: "timed_out",
+      }),
+    );
+
+    expect(
+      await screen.findByText("The job exited with status 42."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The job ran out of memory (2 GB limit) and was stopped.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The job ran out of memory and was stopped."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `The job was evicted from its node before it finished. ${evict}`,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The job was evicted from its node before it finished."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The job hit the 30-day limit and was stopped."),
+    ).toBeInTheDocument();
+    // Never cron's 12-hour timeout copy, and never any failure text for the
+    // succeeded (exit 1) or canceled (timed_out) rows.
+    expect(screen.queryByText(/12-hour/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("The job exited with status 1."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getAllByText("The job hit the 30-day limit and was stopped."),
+    ).toHaveLength(1);
+  });
+});

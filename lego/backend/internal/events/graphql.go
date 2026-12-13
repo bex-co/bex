@@ -201,13 +201,14 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"targetMemory":  gqlutil.IntField(func(d Details) any { return d.TargetMemory }),
 		"branchFrom":    gqlutil.StrField(func(d Details) any { return d.BranchFrom }),
 		"branchTo":      gqlutil.StrField(func(d Details) any { return d.BranchTo }),
-		// cron_job_run_ended (w4/m114): the run's crr- id, and the failed run's
-		// container exit status beside reasonCode non_zero_exit / oom_killed.
+		// cron_job_run_ended (w4/m114) and job_run_ended (w38/m1052): the run's
+		// crr- id (cron only), and the failed run's container exit status
+		// beside reasonCode non_zero_exit / oom_killed.
 		"cronJobRunId": gqlutil.StrField(func(d Details) any { return d.CronJobRunID }),
 		"exitCode":     gqlutil.IntField(func(d Details) any { return d.ExitCode }),
-		// server_failed (w8/m158) and cron_job_run_ended (w22/m848) with
-		// reasonCode oom_killed: the container's memory limit when killed, as a
-		// Kubernetes quantity ("512Mi", "2Gi").
+		// server_failed (w8/m158), cron_job_run_ended (w22/m848), and
+		// job_run_ended (w38/m1052) with reasonCode oom_killed: the container's
+		// memory limit when killed, as a Kubernetes quantity ("512Mi", "2Gi").
 		"memoryLimit": gqlutil.StrField(func(d Details) any { return d.MemoryLimit }),
 		// server_failed with reasonCode readiness_failed (w6/m634) or
 		// health_check_restart (w5/m816): REST's and MCP's
@@ -215,9 +216,9 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// back in Render's words, or the generic sentence when none was
 		// recorded. A restart's exitCode is its failureReason.nonZeroExit.
 		"unhealthy": gqlutil.StrField(func(d Details) any { return d.unhealthy }),
-		// server_failed with reasonCode evicted (w10/m780): REST's and MCP's
-		// failureReason.evictionReason, why the kubelet evicted the instance,
-		// in Render's words.
+		// server_failed (w10/m780) and job_run_ended (w38/m1052) with
+		// reasonCode evicted: REST's and MCP's failureReason.evictionReason,
+		// why the kubelet evicted the instance, in Render's words.
 		"evictionReason": gqlutil.StrField(func(d Details) any { return d.EvictionReason }),
 		// deploy_ended / build_ended / pre_deploy_ended (w8/m146, w33/m751): Render's buildDeployEndReason.
 		"reason": &graphql.Field{Type: endReasonGQLType, Resolve: gqlutil.Field(func(d Details) any {

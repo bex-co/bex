@@ -609,10 +609,14 @@ function EventRow({
   const commitMessage = details?.commitMessage || null;
   const startedAt = details?.startedAt || null;
   const finishedAt = details?.finishedAt || null;
-  const reasonCode = details?.reasonCode || null;
+  const reasonCode =
+    type === "job_run_ended" && factStatus !== "failed"
+      ? null
+      : details?.reasonCode || null;
   const memoryLimit = details?.memoryLimit || null;
   // w6/m634: what a failed health check got back, in Render's words; and
-  // w10/m780: why an instance was evicted, in Render's words.
+  // w10/m780, w38/m1052: why an instance or one-off job was evicted, in
+  // Render's words.
   const checkResult =
     healthCheckResult(type, reasonCode, details?.unhealthy) ??
     evictionReason(type, reasonCode, details?.evictionReason);

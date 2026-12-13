@@ -123,6 +123,13 @@ spec:
           status:
             description: AppJobStatus mirrors the job's Kubernetes Job.
             properties:
+              evictionReason:
+                description: |-
+                  EvictionReason is the bounded kubelet message when Reason is Evicted
+                  (e.g. ephemeral storage limit or node pressure), which the control plane
+                  maps onto Render's evictionReason (w38/m1052).
+                maxLength: 256
+                type: string
               exitCode:
                 description: ExitCode is the command's exit status, once it exited.
                 format: int32
@@ -140,6 +147,13 @@ spec:
                   JobName is the Kubernetes Job the operator created. Empty until it
                   exists, so a Job that disappears after it was created is told apart
                   from one never created.
+                type: string
+              memoryLimit:
+                description: |-
+                  MemoryLimit is the app container's memory limit (e.g. "512Mi", "2Gi")
+                  when Reason is OOMKilled, captured from the killed pod's spec so later
+                  plan changes never rewrite historical OOM events (w38/m1052).
+                maxLength: 32
                 type: string
               message:
                 description: Message explains Reason in the service owner's terms.

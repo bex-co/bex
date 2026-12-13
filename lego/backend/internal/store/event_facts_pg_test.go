@@ -876,3 +876,103 @@ func TestPGCronRunImagePullFailedRoundTrip(t *testing.T) {
 		t.Fatalf("ListCronRunRecords = %+v (%v), want 1 failed run", hist, err)
 	}
 }
+
+// TestPGJobRunEndedFailureDetailsRoundTrip is w38/m1052: failed job_run_ended
+// facts persist ReasonCode, ExitCode, MemoryLimit, and eviction Message; both
+// ListServiceEvents and GetServiceEvent (webhook hydration) return identical
+// details, and legacy rows written without failure metadata decode cleanly.
+func TestPGJobRunEndedFailureDetailsRoundTrip(t *testing.T) {
+	st, _, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	app, err := st.CreateApp(ctx, App{
+		TenantID: tenant.ID,
+		Name:     fmt.Sprintf("web-%d", time.Now().UnixNano()),
+		Image:    "busybox",
+		Branch:   "main",
+		Port:     80,
+		Replicas: 1,
+		Tier:     "starter",
+	})
+	if err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	base := time.Now().UTC().Truncate(time.Second)
+	const evictMsg = "Size of ephemeral filesystem exceeded the limit of 1GB."
+	facts := []ServiceEventFact{
+		{
+			SourceKey:   JobRunEndedKey("job-oom"),
+			AppID:       app.ID,
+			Type:        EventFactJobRunEnded,
+			At:          base.Add(-1 * time.Minute),
+			Status:      EventStatusFailed,
+			ReasonCode:  EventReasonOOMKilled,
+			ExitCode:    new(int32(137)),
+			MemoryLimit: "2Gi",
+		},
+		{
+			SourceKey:  JobRunEndedKey("job-evict"),
+			AppID:      app.ID,
+			Type:       EventFactJobRunEnded,
+			At:         base.Add(-2 * time.Minute),
+			Status:     EventStatusFailed,
+			ReasonCode: EventReasonEvicted,
+			Message:    evictMsg,
+		},
+		{
+			SourceKey:  JobRunEndedKey("job-exit"),
+			AppID:      app.ID,
+			Type:       EventFactJobRunEnded,
+			At:         base.Add(-3 * time.Minute),
+			Status:     EventStatusFailed,
+			ReasonCode: EventReasonNonZeroExit,
+			ExitCode:   new(int32(42)),
+		},
+		{
+			SourceKey:  JobRunEndedKey("job-timeout"),
+			AppID:      app.ID,
+			Type:       EventFactJobRunEnded,
+			At:         base.Add(-4 * time.Minute),
+			Status:     EventStatusFailed,
+			ReasonCode: EventReasonTimedOut,
+		},
+		{
+			SourceKey: JobRunEndedKey("job-legacy"),
+			AppID:     app.ID,
+			Type:      EventFactJobRunEnded,
+			At:        base.Add(-5 * time.Minute),
+			Status:    EventStatusFailed,
+		},
+	}
+	for _, f := range facts {
+		if _, err := st.InsertServiceEventFact(ctx, f); err != nil {
+			t.Fatalf("insert %s: %v", f.SourceKey, err)
+		}
+	}
+
+	rows, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{
+		FactTypes: []string{string(EventFactJobRunEnded)},
+	})
+	if err != nil {
+		t.Fatalf("list job_run_ended: %v", err)
+	}
+	if len(rows) != len(facts) {
+		t.Fatalf("got %d rows, want %d: %+v", len(rows), len(facts), rows)
+	}
+	checkRow := func(label string, r ServiceEventRow, want ServiceEventFact) {
+		t.Helper()
+		if r.ReasonCode != want.ReasonCode || r.FactMemoryLimit != want.MemoryLimit || r.JobEvictionReason != want.Message {
+			t.Fatalf("%s = reason %q mem %q evict %q, want %q %q %q", label, r.ReasonCode, r.FactMemoryLimit, r.JobEvictionReason, want.ReasonCode, want.MemoryLimit, want.Message)
+		}
+		if (r.FactExitCode == nil) != (want.ExitCode == nil) || (want.ExitCode != nil && *r.FactExitCode != *want.ExitCode) {
+			t.Fatalf("%s exitCode = %v, want %v", label, r.FactExitCode, want.ExitCode)
+		}
+	}
+	for i, want := range facts {
+		checkRow(fmt.Sprintf("list[%d]", i), rows[i], want)
+		got, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, rows[i].Key))
+		if err != nil {
+			t.Fatalf("GetServiceEvent[%d]: %v", i, err)
+		}
+		checkRow(fmt.Sprintf("get[%d]", i), got.Event, want)
+	}
+}

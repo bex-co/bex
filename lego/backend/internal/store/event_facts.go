@@ -301,11 +301,12 @@ type ServiceEventFact struct {
 	// EventStatus* or "" for the started/observed kinds that have no outcome.
 	// Closed set (w7/m66, w33/m750).
 	Status string
-	// ExitCode is a cron_job_run_ended detail (w4/m114): a failed run's
-	// container exit status (with ReasonCode non_zero_exit or oom_killed).
-	// RunID is the run's public crr- id on both cron_job_run_started (w4/259)
-	// and cron_job_run_ended. MemoryLimit is the killed container's memory
-	// limit (e.g. "512Mi") on an OOM-killed cron_job_run_ended (w22/m848) or
+	// ExitCode is a cron_job_run_ended (w4/m114) or job_run_ended (w38/m1052)
+	// detail: a failed run's container exit status (with ReasonCode
+	// non_zero_exit or oom_killed). RunID is the run's public crr- id on both
+	// cron_job_run_started (w4/259) and cron_job_run_ended. MemoryLimit is the
+	// killed container's memory limit (e.g. "512Mi") on an OOM-killed
+	// cron_job_run_ended (w22/m848), job_run_ended (w38/m1052), or
 	// server_failed (w5/m930).
 	ExitCode    *int32
 	RunID       string
@@ -316,9 +317,10 @@ type ServiceEventFact struct {
 	// BuildID and Message belong to artifact_fetch_failed (w4/m510): the build
 	// source build (bld-...) that could not be fetched and the pull failure
 	// message Render requires. A readiness_failed server_failed's Message is
-	// what its failing health check last got back (w6/m634), and an
-	// oom_killed build_ended's the memory limit its build ran out of
-	// (w33/m590).
+	// what its failing health check last got back (w6/m634), an evicted
+	// server_failed or job_run_ended's Message is Render's evictionReason
+	// (w10/m780, w38/m1052), and an oom_killed build_ended's the memory limit
+	// its build ran out of (w33/m590).
 	BuildID string
 	Message string
 	// CurrentCPU, TargetCPU, CurrentMemory, and TargetMemory belong to

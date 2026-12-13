@@ -332,7 +332,7 @@ func (s *Service) Create(ctx context.Context, serviceID, startCommand, planID st
 		// starting. Leave its outcome and inputs to the operator and sync.
 		if !errors.Is(err, errSnapshotUnknown) {
 			if failed, ferr := s.Store.ObserveJob(ctx, j.ID, store.JobFailed, nil, nil, store.JobNotStartedReason); ferr == nil {
-				s.recordJobRunEnded(ctx, store.ManagedAppID(a.Labels), failed)
+				s.recordJobRunEnded(ctx, store.ManagedAppID(a.Labels), failed, nil)
 			}
 		}
 		return JobView{}, fmt.Errorf("start job %s: %w", j.ID, err)
@@ -484,7 +484,7 @@ func (s *Service) reconcile(ctx context.Context, appID string, j store.Job, job 
 	case job != nil && job.Status.Phase.Terminal():
 		updated, err = s.observeRun(ctx, j, job)
 	case cancel || j.CancelRequestedAt != nil:
-		updated, err = s.stopRun(ctx, j, job, now)
+		updated, job, err = s.stopRun(ctx, j, job, now)
 	case job == nil:
 		return j, nil
 	default:
@@ -494,7 +494,7 @@ func (s *Service) reconcile(ctx context.Context, appID string, j store.Job, job 
 		// A concurrent observer won the terminal write.
 		updated, err = s.Store.GetJob(ctx, j.ServiceName, j.TenantID, j.ID)
 	} else if err == nil {
-		s.recordJobRunEnded(ctx, appID, updated)
+		s.recordJobRunEnded(ctx, appID, updated, job)
 	}
 	if err != nil {
 		return j, err
@@ -512,7 +512,9 @@ func (s *Service) observeRun(ctx context.Context, j store.Job, job *appv1alpha1.
 }
 
 // Only an accepted delete (or an already absent AppJob) closes the record.
-func (s *Service) stopRun(ctx context.Context, j store.Job, job *appv1alpha1.AppJob, now time.Time) (store.Job, error) {
+// Returns the terminal AppJob only when a conflict saw it already ended, so
+// recordJobRunEnded keeps its failure metadata; nil otherwise.
+func (s *Service) stopRun(ctx context.Context, j store.Job, job *appv1alpha1.AppJob, now time.Time) (store.Job, *appv1alpha1.AppJob, error) {
 	var started *time.Time
 	if job != nil {
 		started = timeOrNil(job.Status.StartedAt)
@@ -521,7 +523,7 @@ func (s *Service) stopRun(ctx context.Context, j store.Job, job *appv1alpha1.App
 		var err error
 		j, err = s.Store.RequestJobCancel(ctx, j.ID, started, now)
 		if err != nil {
-			return j, err
+			return j, nil, err
 		}
 	}
 	if job != nil && job.DeletionTimestamp.IsZero() {
@@ -530,23 +532,26 @@ func (s *Service) stopRun(ctx context.Context, j store.Job, job *appv1alpha1.App
 		if apierrors.IsConflict(err) {
 			current, getErr := s.readAppJob(ctx, job.Namespace, j.ID)
 			if getErr != nil {
-				return j, getErr
+				return j, nil, getErr
 			}
 			switch {
 			case current == nil:
-				return s.Store.FinishMissingJob(ctx, j.ID)
+				updated, ferr := s.Store.FinishMissingJob(ctx, j.ID)
+				return updated, nil, ferr
 			case current.Status.Phase.Terminal():
-				return s.observeRun(ctx, j, current)
+				updated, oerr := s.observeRun(ctx, j, current)
+				return updated, current, oerr
 			case !current.DeletionTimestamp.IsZero():
 				started = timeOrNil(current.Status.StartedAt)
 				err = nil
 			}
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
-			return j, fmt.Errorf("cancel job %s: %w", j.ID, err)
+			return j, nil, fmt.Errorf("cancel job %s: %w", j.ID, err)
 		}
 	}
-	return s.Store.ObserveJob(ctx, j.ID, store.JobCanceled, started, j.CancelRequestedAt, "")
+	updated, err := s.Store.ObserveJob(ctx, j.ID, store.JobCanceled, started, j.CancelRequestedAt, "")
+	return updated, nil, err
 }
 
 // storeStatus maps an AppJob's phase to Render's job status.
@@ -655,7 +660,7 @@ func (s *Service) syncJob(ctx context.Context, j store.Job, job *appv1alpha1.App
 // cancel also keeps its job_canceled audit event. Idempotent by source_key, so re-observing
 // a finished job (or a Create-failure that races the same close) never
 // double-records. Best-effort: a store error is logged, never surfaced.
-func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.Job) {
+func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.Job, job *appv1alpha1.AppJob) {
 	if s.EventFacts == nil || appID == "" {
 		return
 	}
@@ -680,6 +685,20 @@ func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.J
 		Type:      store.EventFactJobRunEnded,
 		At:        at,
 		Status:    status,
+	}
+	if status == store.EventStatusFailed && job != nil {
+		fact.ReasonCode = store.RunFailureReasonCode(job.Status.Reason)
+		switch fact.ReasonCode {
+		case store.EventReasonNonZeroExit:
+			fact.ExitCode = job.Status.ExitCode
+		case store.EventReasonOOMKilled:
+			fact.ExitCode = job.Status.ExitCode
+			fact.MemoryLimit = job.Status.MemoryLimit
+		case store.EventReasonEvicted:
+			if job.Status.EvictionReason != "" {
+				fact.Message = store.EvictionReason(job.Status.EvictionReason)
+			}
+		}
 	}
 	if _, err := s.EventFacts.InsertServiceEventFact(ctx, fact); err != nil {
 		log.Printf("events: record job run ended for %s: %v", j.ID, err)

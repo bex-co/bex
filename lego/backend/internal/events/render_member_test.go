@@ -78,6 +78,14 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Key: "hook:ok", Source: store.EventSourceFact, FactType: TypeInitialDeployHookEnded, DeployID: "dep-1", FactStatus: store.EventStatusSucceeded}},
 		{row: store.ServiceEventRow{Key: "hook:fail", Source: store.EventSourceFact, FactType: TypeInitialDeployHookEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}},
 		{row: store.ServiceEventRow{Key: "job:job-0123456789abcdefghij:run_ended", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactStatus: store.EventStatusSucceeded}},
+		// w38/m1052: failed job_run_ended emits Render's structured FailureReason
+		// (nonZeroExit, oomKilled.memoryLimit, evicted/evictionReason, 30-day timeout)
+		// while legacy failed facts without a recorded cause omit reason.
+		{row: store.ServiceEventRow{Key: "job:job-0123456789abcdefghij:run_ended", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactStatus: store.EventStatusFailed}},
+		{row: store.ServiceEventRow{Key: "job:job-0123456789abcdefghij:run_ended", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonNonZeroExit, FactExitCode: &three}},
+		{row: store.ServiceEventRow{Key: "job:job-0123456789abcdefghij:run_ended", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonOOMKilled, FactExitCode: &oomCode, FactMemoryLimit: "2Gi"}},
+		{row: store.ServiceEventRow{Key: "job:job-0123456789abcdefghij:run_ended", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonEvicted, JobEvictionReason: "Size of ephemeral filesystem exceeded the limit of 1GB."}},
+		{row: store.ServiceEventRow{Key: "job:job-0123456789abcdefghij:run_ended", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonTimedOut}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeCronJobRunStarted, FactRunID: "crn-0123456789abcdefghij"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactRunID: "crn-0123456789abcdefghij", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonEvicted}},
 		// w22/m848: an OOM-killed cron run emits its recorded container memory limit.

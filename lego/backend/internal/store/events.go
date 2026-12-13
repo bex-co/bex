@@ -214,12 +214,12 @@ type ServiceEventRow struct {
 	// started/observed kinds. A distinct column from the deploy-arm Status above,
 	// which carries a deploy row's terminal status (w7/m66).
 	FactStatus string
-	// FactExitCode belongs to cron_job_run_ended (w4/m114): the failed run's
-	// container exit status. FactRunID is the run's public crr- id on cron
-	// starts (w4/259) and ends. FactMemoryLimit is the killed container's
-	// memory limit on an OOM-killed cron_job_run_ended (w22/m848) or
-	// server_failed (w5/m930; "" on facts recorded before it), attached from
-	// service_event_facts.memory_limit.
+	// FactExitCode belongs to cron_job_run_ended (w4/m114) and job_run_ended
+	// (w38/m1052): the failed run's container exit status. FactRunID is the
+	// run's public crr- id on cron starts (w4/259) and ends. FactMemoryLimit is
+	// the killed container's memory limit on an OOM-killed cron_job_run_ended
+	// (w22/m848), job_run_ended (w38/m1052), or server_failed (w5/m930; "" on
+	// facts recorded before it), attached from service_event_facts.memory_limit.
 	FactExitCode    *int32
 	FactRunID       string
 	FactMemoryLimit string
@@ -250,6 +250,10 @@ type ServiceEventRow struct {
 	// build ran out of it (reason code oom_killed, w33/m590). Attached like
 	// ArtifactMessage, from the same column.
 	BuildMemoryLimit string
+	// JobEvictionReason is why the kubelet evicted a failed job_run_ended pod,
+	// in Render's words (w38/m1052); empty when none was recorded. Attached
+	// like ArtifactMessage, from the same column.
+	JobEvictionReason string
 	// CurrentCPU, TargetCPU, CurrentMemory, and TargetMemory are an
 	// autoscaling_started fact's rounded utilization percentages and configured
 	// targets (w33/m752). Nil on autoscaling_ended, bounds-only transitions,
@@ -1233,9 +1237,10 @@ func (s *PGStore) attachAutoscalingMetrics(ctx context.Context, rows []ServiceEv
 // UNION, in one read: an artifact_fetch_failed fact's ArtifactBuildID and
 // ArtifactMessage (w4/m510), a server_failed fact's ServerFailedMessage
 // (w6/m634, w10/m780), an image_pull_failed fact's ImagePullMessage (w4/m669),
-// an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848), and an
-// OOM-killed build_ended fact's BuildMemoryLimit (w33/m590), matching
-// attachDiskUsage so the UNION stays unchanged.
+// an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848), an
+// OOM-killed or evicted job_run_ended fact's FactMemoryLimit / JobEvictionReason
+// (w38/m1052), and an OOM-killed build_ended fact's BuildMemoryLimit
+// (w33/m590), matching attachDiskUsage so the UNION stays unchanged.
 func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
@@ -1267,6 +1272,11 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 				rows[i].ImagePullMessage = message
 			case EventFactCronRunEnded:
 				rows[i].FactMemoryLimit = memoryLimit
+			case EventFactJobRunEnded:
+				rows[i].FactMemoryLimit = memoryLimit
+				if rows[i].ReasonCode == EventReasonEvicted {
+					rows[i].JobEvictionReason = message
+				}
 			case EventFactBuildEnded:
 				rows[i].BuildMemoryLimit = message
 			default:
@@ -1284,6 +1294,8 @@ func factNeedsDetails(r ServiceEventRow) bool {
 		return true
 	case EventFactCronRunEnded, EventFactBuildEnded:
 		return r.ReasonCode == EventReasonOOMKilled
+	case EventFactJobRunEnded:
+		return r.ReasonCode == EventReasonOOMKilled || r.ReasonCode == EventReasonEvicted
 	default:
 		return false
 	}

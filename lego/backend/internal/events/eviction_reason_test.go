@@ -109,8 +109,11 @@ func TestServerFailedEvictionAgreesOnEverySurface(t *testing.T) {
 // A cron run's evicted pod keeps Render's bare {evicted: true}: the run
 // records no reason, and none is made up.
 func TestCronRunEvictionCarriesNoReason(t *testing.T) {
-	got := toFailureReason(Details{ReasonCode: store.EventReasonEvicted})
+	got := toFailureReason(TypeCronJobRunEnded, Details{ReasonCode: store.EventReasonEvicted})
 	if got == nil || !got.Evicted || got.EvictionReason != "" {
 		t.Fatalf("cron eviction = %+v, want evicted with no reason", got)
+	}
+	if got := toFailureReason(TypeServerFailed, Details{ReasonCode: store.EventReasonTimedOut}); got != nil {
+		t.Fatalf("server_failed timed_out = %+v, want nil", got)
 	}
 }

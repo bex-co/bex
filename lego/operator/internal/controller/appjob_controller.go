@@ -233,6 +233,8 @@ func (r *AppJobReconciler) end(ctx context.Context, job *appv1alpha1.AppJob, pha
 			job.Status.StartedAt = seen.startedAt
 		}
 		job.Status.ExitCode = seen.exitCode
+		job.Status.MemoryLimit = seen.memoryLimit
+		job.Status.EvictionReason = seen.evictionReason
 		job.Status.FinishedAt = seen.finishedAt
 	}
 	if job.Status.FinishedAt == nil {
@@ -286,13 +288,14 @@ func equalAppJobStatus(a, b *appv1alpha1.AppJobStatus) bool {
 
 // appJobObservation is what the Kubernetes Job and its pod show.
 type appJobObservation struct {
-	phase                appv1alpha1.AppJobPhase
-	reason, message      string
-	startedAt            *metav1.Time
-	finishedAt           *metav1.Time
-	exitCode             *int32
-	podName              string
-	permanentPullFailure bool
+	phase                       appv1alpha1.AppJobPhase
+	reason, message             string
+	memoryLimit, evictionReason string
+	startedAt                   *metav1.Time
+	finishedAt                  *metav1.Time
+	exitCode                    *int32
+	podName                     string
+	permanentPullFailure        bool
 }
 
 // observeAppJob reads a job's state from its Kubernetes Job and pods: Running
@@ -336,7 +339,7 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 		}
 	case execution.JobHasCondition(kj, batchv1.JobFailed):
 		seen.phase = appv1alpha1.AppJobFailed
-		seen.reason, seen.message = appJobFailure(kj, pods, shell)
+		appJobFailure(kj, pods, shell, &seen)
 		if seen.finishedAt == nil {
 			seen.finishedAt = &metav1.Time{Time: execution.JobFailedAt(kj)}
 		}
@@ -349,25 +352,32 @@ func observeAppJob(kj *batchv1.Job, pods []corev1.Pod, now time.Time, shell bool
 }
 
 // appJobFailure explains a failed job in the service owner's terms, in a
-// cron run's vocabulary (cronPodFailure).
-func appJobFailure(kj *batchv1.Job, pods []corev1.Pod, shell bool) (string, string) {
+// cron run's vocabulary (cronPodFailure), capturing container memoryLimit on
+// OOMKilled and the bounded kubelet eviction message on Evicted (w38/m1052).
+func appJobFailure(kj *batchv1.Job, pods []corev1.Pod, shell bool, out *appJobObservation) {
 	if execution.JobFailedReason(kj) == batchv1.JobReasonDeadlineExceeded {
+		out.reason = appv1alpha1.CronRunReasonDeadlineExceeded
 		if shell {
-			return appv1alpha1.CronRunReasonDeadlineExceeded, "The ephemeral shell ran for 24 hours and was stopped."
+			out.message = "The ephemeral shell ran for 24 hours and was stopped."
+			return
 		}
-		return appv1alpha1.CronRunReasonDeadlineExceeded, "The job ran for 30 days and was stopped, as a one-off job is."
+		out.message = "The job ran for 30 days and was stopped, as a one-off job is."
+		return
 	}
 	for i := range pods {
-		switch reason, exit, _ := cronPodFailure(&pods[i]); reason {
+		switch r, exit, mem := cronPodFailure(&pods[i]); r {
 		case appv1alpha1.CronRunReasonOOMKilled:
-			return reason, "The job ran out of memory."
+			out.reason, out.message, out.memoryLimit = r, "The job ran out of memory.", mem
+			return
 		case appv1alpha1.CronRunReasonEvicted:
-			return reason, "The job's instance was evicted."
+			out.reason, out.message, out.evictionReason = r, "The job's instance was evicted.", evictionMessage(&pods[i])
+			return
 		case appv1alpha1.CronRunReasonNonZeroExit:
-			return reason, fmt.Sprintf("The command exited with status %d.", *exit)
+			out.reason, out.message = r, fmt.Sprintf("The command exited with status %d.", *exit)
+			return
 		}
 	}
-	return "Failed", "The job failed before its command ran."
+	out.reason, out.message = "Failed", "The job failed before its command ran."
 }
 
 func startedOrNil(t metav1.Time) *metav1.Time {

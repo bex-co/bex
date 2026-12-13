@@ -828,3 +828,102 @@ func TestCreateBillingAndPaymentGatesAcrossSurfaces(t *testing.T) {
 		}
 	})
 }
+
+// TestReconcileRecordsJobRunEndedFailureDetails pins w38/m1052 end-to-end
+// through jobs.Service.reconcile: observing a failed AppJob threads its
+// Reason, ExitCode, MemoryLimit, and sanitized EvictionReason into the
+// job_run_ended ServiceEventFact, while succeeded and canceled jobs emit none.
+func TestReconcileRecordsJobRunEndedFailureDetails(t *testing.T) {
+	started := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	finished := started.Add(30 * time.Second)
+	for _, tc := range []struct {
+		name           string
+		phase          appv1alpha1.AppJobPhase
+		status         appv1alpha1.AppJobStatus
+		wantReasonCode string
+		wantExitCode   *int32
+		wantMemory     string
+		wantMessage    string
+	}{
+		{
+			name:  "non-zero exit",
+			phase: appv1alpha1.AppJobFailed,
+			status: appv1alpha1.AppJobStatus{
+				Reason:   appv1alpha1.CronRunReasonNonZeroExit,
+				ExitCode: new(int32(2)),
+				Message:  "The command exited with status 2.",
+			},
+			wantReasonCode: store.EventReasonNonZeroExit,
+			wantExitCode:   new(int32(2)),
+		},
+		{
+			name:  "oom killed",
+			phase: appv1alpha1.AppJobFailed,
+			status: appv1alpha1.AppJobStatus{
+				Reason:      appv1alpha1.CronRunReasonOOMKilled,
+				ExitCode:    new(int32(137)),
+				MemoryLimit: "512Mi",
+				Message:     "The job ran out of memory.",
+			},
+			wantReasonCode: store.EventReasonOOMKilled,
+			wantExitCode:   new(int32(137)),
+			wantMemory:     "512Mi",
+		},
+		{
+			name:  "evicted",
+			phase: appv1alpha1.AppJobFailed,
+			status: appv1alpha1.AppJobStatus{
+				Reason:         appv1alpha1.CronRunReasonEvicted,
+				EvictionReason: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.",
+				Message:        "The job's instance was evicted.",
+			},
+			wantReasonCode: store.EventReasonEvicted,
+			wantMessage:    "Size of ephemeral filesystem exceeded the limit of 1GB.",
+		},
+		{
+			name:  "30-day deadline",
+			phase: appv1alpha1.AppJobFailed,
+			status: appv1alpha1.AppJobStatus{
+				Reason:  appv1alpha1.CronRunReasonDeadlineExceeded,
+				Message: "The job ran for 30 days and was stopped, as a one-off job is.",
+			},
+			wantReasonCode: store.EventReasonTimedOut,
+		},
+		{
+			name:  "succeeded emits no failure reason",
+			phase: appv1alpha1.AppJobSucceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newJobsHarness(t, allowAllChecker{}, nil)
+			created := decodeJob(t, h.do(t, http.MethodPost, jobsPath, `{"startCommand":"rake db:migrate"}`))
+			var appJob appv1alpha1.AppJob
+			if err := h.cl.Get(context.Background(), client.ObjectKey{Namespace: h.namespace, Name: created.ID}, &appJob); err != nil {
+				t.Fatal(err)
+			}
+			appJob.Status = tc.status
+			appJob.Status.Phase = tc.phase
+			appJob.Status.StartedAt = new(metav1.NewTime(started))
+			appJob.Status.FinishedAt = new(metav1.NewTime(finished))
+			if err := h.cl.Status().Update(context.Background(), &appJob); err != nil {
+				t.Fatal(err)
+			}
+
+			rec := h.do(t, http.MethodGet, jobsPath+"/"+created.ID, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET job = %d %s", rec.Code, rec.Body.String())
+			}
+			if len(h.facts.facts) != 1 {
+				t.Fatalf("facts = %+v, want 1", h.facts.facts)
+			}
+			f := h.facts.facts[0]
+			if f.Type != store.EventFactJobRunEnded || f.ReasonCode != tc.wantReasonCode ||
+				f.MemoryLimit != tc.wantMemory || f.Message != tc.wantMessage {
+				t.Fatalf("fact = %+v, want reason=%q mem=%q msg=%q", f, tc.wantReasonCode, tc.wantMemory, tc.wantMessage)
+			}
+			if (f.ExitCode == nil) != (tc.wantExitCode == nil) || (tc.wantExitCode != nil && *f.ExitCode != *tc.wantExitCode) {
+				t.Fatalf("exitCode = %v, want %v", f.ExitCode, tc.wantExitCode)
+			}
+		})
+	}
+}

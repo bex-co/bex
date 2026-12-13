@@ -254,3 +254,68 @@ describe("autoDeployDisabledReasonKey", () => {
     expect(autoDeployDisabledReasonKey(null)).toBeNull();
   });
 });
+
+// w38/m1052: a failed one-off job names its exit status, OOM memory limit,
+// eviction reason, or 30-day deadline (never cron's 12-hour limit) across all
+// 8 shipped locales.
+describe("job_run_ended failure reasons (w38/m1052)", () => {
+  const evict = "Size of ephemeral filesystem exceeded the limit of 1GB.";
+
+  it("maps all four job_run_ended failure variants to job-specific keys", () => {
+    expect(eventReasonKey("job_run_ended", "non_zero_exit")).toBe(
+      "services.eventsReason.job.non_zero_exit",
+    );
+    expect(eventReasonKey("job_run_ended", "oom_killed", "512Mi")).toBe(
+      "services.eventsReason.job.oom_killed",
+    );
+    expect(eventReasonKey("job_run_ended", "oom_killed", null)).toBe(
+      "services.eventsReason.job.oom_killed_no_limit",
+    );
+    expect(evictionReason("job_run_ended", "evicted", evict)).toBe(evict);
+    expect(eventReasonKey("job_run_ended", "evicted", null, evict)).toBe(
+      "services.eventsReason.job.evicted_reason",
+    );
+    expect(eventReasonKey("job_run_ended", "evicted")).toBe(
+      "services.eventsReason.job.evicted",
+    );
+    expect(eventReasonKey("job_run_ended", "timed_out")).toBe(
+      "services.eventsReason.job.timed_out",
+    );
+    // Cron runs keep their own 12-hour timeout key.
+    expect(eventReasonKey("cron_job_run_ended", "timed_out")).toBe(
+      "services.eventsReason.timed_out",
+    );
+    expect(en["services.eventsReason.job.timed_out"].message).toContain(
+      "30-day",
+    );
+    expect(en["services.eventsReason.job.timed_out"].message).not.toContain(
+      "12-hour",
+    );
+    expect(en["services.eventsReason.timed_out"].message).toContain("12-hour");
+  });
+
+  it("reads no eviction reason for job_run_ended without a reason or non-evicted code", () => {
+    for (const r of [null, undefined, ""]) {
+      expect(evictionReason("job_run_ended", "evicted", r)).toBeNull();
+    }
+    expect(evictionReason("job_run_ended", "oom_killed", evict)).toBeNull();
+  });
+
+  it("has all job_run_ended failure keys in all 8 locales", async () => {
+    const keys = [
+      eventReasonKey("job_run_ended", "non_zero_exit"),
+      eventReasonKey("job_run_ended", "oom_killed", "512Mi"),
+      eventReasonKey("job_run_ended", "oom_killed"),
+      eventReasonKey("job_run_ended", "evicted"),
+      eventReasonKey("job_run_ended", "evicted", null, evict),
+      eventReasonKey("job_run_ended", "timed_out"),
+    ];
+    for (const locale of ["de", "en", "es", "ja", "ko", "pt", "ru", "zh"]) {
+      const catalog = (await import(`@/features/services/locales/${locale}.ts`))
+        .default;
+      for (const key of keys) {
+        expect(catalog, `${locale} ${key}`).toHaveProperty([key]);
+      }
+    }
+  });
+});
