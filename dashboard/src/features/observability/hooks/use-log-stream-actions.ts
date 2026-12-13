@@ -1,13 +1,12 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useMutation } from "@apollo/client/react";
-import { toast } from "sonner";
 import {
   DeleteLogStreamSettingDocument,
   LogStreamSettingsDocument,
   UpdateLogStreamDocument,
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { useToastedWrite } from "@/features/observability/hooks/use-toasted-write";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export interface LogStreamWrite {
@@ -48,27 +47,7 @@ export function useLogStreamActions(): UseLogStreamActionsResult {
     refetchQueries: [LogStreamSettingsDocument],
     awaitRefetchQueries: true,
   });
-  const [busy, setBusy] = useState(false);
-
-  const run = useCallback(
-    async (
-      work: () => Promise<unknown>,
-      success: string,
-      failure: string,
-    ): Promise<string | null> => {
-      setBusy(true);
-      try {
-        await work();
-        toast.success(success);
-        return null;
-      } catch (err) {
-        return mutationErrorMessage(err, failure);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [],
-  );
+  const { run, busy } = useToastedWrite();
 
   const saveDefault = useCallback(
     (write: LogStreamWrite, preview: string) =>
