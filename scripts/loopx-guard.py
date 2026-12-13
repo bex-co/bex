@@ -1461,7 +1461,7 @@ def cmd_outcome(workstream: str, item: str, shas: list[str]) -> None:
                 "leftover_count": len(left or []),
                 "missing_commits": missing,
                 "head": head[:12],
-                "settled": settle_label(label) if ok else False,
+                "mark_cleared": settle_label(label) if ok else False,
             }
         )
     )

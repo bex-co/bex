@@ -78,7 +78,7 @@ It fetches and prints JSON:
 - `where`: where the item sits on `origin/main` (`open`, `done`, `blocked`, or `absent`). `open_here` says whether it is still open in this checkout.
 - `missing_commits`: listed commits that are not on `origin/main`.
 - `pushed`: nothing in this checkout is unpushed. Another loop pushing in the meantime does not make this false.
-- `clean`: nothing is uncommitted that was not already there at `dispatch`. `leftover` lists what is, file by file (the first 50; `leftover_count` is the total).
+- `clean`: nothing is uncommitted that was not already there at `dispatch`. Files a teammate added during the run count too, so `clean: false` is not by itself a worker fault: read `leftover` against what the worker wrote. `leftover` lists what is, file by file (the first 50; `leftover_count` is the total).
 - `ok`: all of the above hold and the item is no longer open, on `origin/main` or here.
 
 The outcome is verified when `ok` is true and `where` matches the claim:
@@ -88,7 +88,7 @@ The outcome is verified when `ok` is true and `where` matches the claim:
 - `dropped` → `where: absent`
 - `promoted` → `where: done` or `absent`, and the next `board` lists the milestone the worker named. It is picked like any other item, by a fresh worker.
 
-A verified outcome clears the in-flight mark (`settled: true`) and remembers the commits for the CI check. If `fetched` is false the network failed: run it again before judging the worker.
+A verified outcome clears the in-flight mark (`mark_cleared: true`; it says only that this call removed the in-flight mark, which it does when `ok` is true, and not that the work is done) and remembers the commits for the CI check. If `fetched` is false the network failed: run it again before judging the worker.
 
 If the check fails, or the result block is missing, send the **same** worker one follow-up (SendMessage in Claude Code) that states exactly what does not match, and verify again. If the only thing still wrong is `leftover` paths that a teammate put there during the run (the worker did not write them), the outcome stands: leave those files where they are, run `python3 scripts/loopx-guard.py settle`, and name them in your next report.
 

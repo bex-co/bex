@@ -714,11 +714,11 @@ class RemoteTest(RemoteFixture):
         self.run_guard("start", "w2", session=A)
         self.run_guard("dispatch", "w2/001.md", session=A)
         other = json.loads(self.run_guard("outcome", "w2", "m9", session=A).stdout)
-        self.assertFalse(other["settled"])  # a different item: the mark stays
+        self.assertFalse(other["mark_cleared"])  # a different item: the mark stays
         self.assertIn("inflight", self.mark(A))
         verified = json.loads(self.run_guard("outcome", "w2", "001", session=A).stdout)
         self.assertTrue(verified["ok"])
-        self.assertTrue(verified["settled"])
+        self.assertTrue(verified["mark_cleared"])
         self.assertNotIn("inflight", self.mark(A))
 
     def test_outcome_rejects_unsafe_ids(self) -> None:
@@ -864,7 +864,7 @@ class SharedTreeTest(RemoteFixture):
         self.ship_007()
         verified = self.outcome("007")
         self.assertEqual((verified["ok"], verified["clean"], verified["leftover"]), (True, True, []))
-        self.assertTrue(verified["settled"])
+        self.assertTrue(verified["mark_cleared"])
         # Checked again after the mark is settled, the same baseline still applies.
         self.assertTrue(self.outcome("007")["ok"])
 
@@ -929,7 +929,7 @@ class SharedTreeTest(RemoteFixture):
         out = self.run_guard("--session", "agy-run-1", "outcome", "w2", "007", session=None)
         self.assertEqual(out.returncode, 0, out.stderr)
         verified = json.loads(out.stdout)
-        self.assertEqual((verified["ok"], verified["clean"], verified["leftover"], verified["settled"]), (True, True, [], True))
+        self.assertEqual((verified["ok"], verified["clean"], verified["leftover"], verified["mark_cleared"]), (True, True, [], True))
         ended = self.run_guard("--session", "agy-run-1", "end", session=None)
         self.assertIn("cleared", ended.stdout)
 
