@@ -143,6 +143,16 @@ func TestAutomationRunEmailNamesTheStreakAndTheSessionFailure(t *testing.T) {
 		!strings.Contains(body, "It has failed 3 runs in a row") || msg.CTA != nil {
 		t.Fatalf("mail = %q\n%s", subject, body)
 	}
+	// The streak paragraph must agree with the mail-due matrix for this
+	// setting: on_failure never mails a success, so it may not promise
+	// "again after it next succeeds"; always does mail the next success.
+	if strings.Contains(body, "again after it next succeeds") {
+		t.Fatalf("on_failure mail promises a success email it will never send:\n%s", body)
+	}
+	always := runNotice(store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunStarted, 3)
+	if _, msg := automationRunEmail(always, resourcemeta.Config{}); !strings.Contains(msg.Text(), "again after it next succeeds") {
+		t.Fatalf("always mail does not promise the success email its setting sends:\n%s", msg.Text())
+	}
 	denied := runNotice(store.AutomationNotifyAlways, store.AutomationRunResultFailed, store.AutomationRunDenied, 1)
 	if _, msg := automationRunEmail(denied, resourcemeta.Config{}); !strings.Contains(msg.Text(), "its creator can no longer start agent sessions") {
 		t.Fatalf("denied mail = %s", msg.Text())

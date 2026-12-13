@@ -216,9 +216,15 @@ func automationRunEmail(n store.AutomationRunNotice, links resourcemeta.Config) 
 	}
 	msg := email.Message{Title: title, Paragraphs: []string{paragraph}}
 	if n.Result == store.AutomationRunResultFailed && a.NotifyFailureStreak > 1 {
+		// Only always mails the next success (automationRunMailDue), so only
+		// it may promise that email; on_failure's count merely resets.
+		tail := "and the count starts over when it next succeeds."
+		if a.NotifyEmail == store.AutomationNotifyAlways {
+			tail = "and again after it next succeeds."
+		}
 		msg.Paragraphs = append(msg.Paragraphs, fmt.Sprintf(
-			"It has failed %d runs in a row. While it keeps failing, bex emails after the 1st, 3rd and 9th failure and so on, and again after it next succeeds.",
-			a.NotifyFailureStreak))
+			"It has failed %d runs in a row. While it keeps failing, bex emails after the 1st, 3rd and 9th failure and so on, %s",
+			a.NotifyFailureStreak, tail))
 	}
 	if url := links.DashboardURL(agentSessionsDashboardRoute, run.SessionID); url != "" {
 		msg.CTA = &email.CTA{Lead: "See what the agent did", Label: "Open the session", URL: url}
