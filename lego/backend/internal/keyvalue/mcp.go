@@ -235,7 +235,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "get_key_value_logs",
 		Title:       "Get Key Value logs",
 		Description: "Return recent log lines from a managed Valkey/Redis key-value store, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live Valkey pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent endpoint.",
-		InputSchema: mcputil.InputSchema[kvLogsArgs](mcputil.NonNullProps("startTime", "endTime")),
+		InputSchema: mcputil.InputSchema[kvLogsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in kvLogsArgs) (*mcp.CallToolResult, kvLogsResult, error) {
 		// Raw filter inputs ride through unresolved so authorization runs
 		// before input validation, like get_postgres_logs.

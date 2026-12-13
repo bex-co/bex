@@ -161,7 +161,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			return nil, suspendSandboxResult{Suspended: err == nil}, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_executions", Title: "List sandbox executions", Description: "List a sandbox's recorded command runs and file transfers, newest first, with each one's command or path, caller, start and stop time, and exit code.",
-		InputSchema: mcputil.InputSchema[listExecutionsArgs](mcputil.NonNullProps("limit"))},
+		InputSchema: mcputil.InputSchema[listExecutionsArgs]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listExecutionsArgs) (*mcp.CallToolResult, listExecutionsResult, error) {
 			limit, err := core.ValidatePageLimitOrDefault(in.Limit)
 			if err != nil {

@@ -83,9 +83,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_environments",
 		Title:       "List environments",
 		Description: "List all environments under a project. bex extension.",
-		InputSchema: mcputil.InputSchema[listEnvironmentsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listEnvironmentsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvironmentsArgs) (*mcp.CallToolResult, environmentsResult, error) {
 		// Authorize-first head, like the deploy, jobs, audit and env-group
 		// lists: the project is authorized before the limit is judged, so an

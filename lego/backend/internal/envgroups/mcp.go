@@ -162,9 +162,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_env_groups",
 		Title:       "List environment groups",
 		Description: "List one workspace's environment groups with cursor paging (names, linked services, and env-var keys / secret-file names — no values; an API key without env_group_values: read gets no keys or names); Render's name, environment, and timestamp filters are REST-only.",
-		InputSchema: mcputil.InputSchema[listEnvGroupsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listEnvGroupsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvGroupsArgs) (*mcp.CallToolResult, listEnvGroupsResult, error) {
 		// Authorize-first head, like the deploy, jobs and audit lists: the
 		// list's workspace is authorized before the limit is judged, so an
@@ -294,6 +292,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "set_env_group_var",
 		Title:       "Set environment group variable",
 		Description: "Add, update, or generate one environment variable without replacing the group's other variables; linked services roll when the group changes, and a value it already holds rolls none.",
+		InputSchema: mcputil.InputSchema[setEnvGroupVarArgs](mcputil.NullableProps("value")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarArgs) (*mcp.CallToolResult, EnvVarView, error) {
 		value := ""
 		if in.Value != nil {

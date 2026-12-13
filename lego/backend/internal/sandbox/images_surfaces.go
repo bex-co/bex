@@ -216,7 +216,7 @@ func (s *Service) registerImageMCP(server *mcp.Server) {
 			return nil, deleteResult{ID: in.ID, Deleted: true}, nil
 		})
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_images", Title: "List sandbox images", Description: "List the images imported into a sandbox group, newest first. Optional name keeps one image's versions; optional status keeps pending, running, succeeded or failed ones.",
-		InputSchema: mcputil.InputSchema[listImagesArgs](mcputil.NonNullProps("limit"))},
+		InputSchema: mcputil.InputSchema[listImagesArgs]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listImagesArgs) (*mcp.CallToolResult, listImagesResult, error) {
 			limit, err := validateSandboxPageLimit(in.Limit)
 			if err != nil {

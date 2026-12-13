@@ -1228,9 +1228,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 		Name:        "list_build_source_builds",
 		Title:       "List build source builds",
 		Description: "List a build source's builds, newest first, with a cursor per build for paging. bex extension over Render's MCP.",
-		InputSchema: mcputil.InputSchema[listBuildsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listBuildsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildsArgs) (*mcp.CallToolResult, listBuildsResult, error) {
 		// The build source authorizes before the limit is judged, like
 		// the REST builds read: an unauthorized caller reads the authz

@@ -121,9 +121,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"env-var and config writes — each with who did it and when. The first page defaults to the LAST 7 DAYS; " +
 			"set startTime to reach older events. Page with cursor. Env-var VALUES never appear in an event. " +
 			"Events cover services only, not Postgres or Key Value instances.",
-		InputSchema: mcputil.InputSchema[listEventsArgs](
-			mcputil.NonNullProps("eventTypes", "startTime", "endTime", "limit"),
-		),
+		InputSchema: mcputil.InputSchema[listEventsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEventsArgs) (*mcp.CallToolResult, any, error) {
 		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
 			// An explicit limit outside 1-100, 0 included, is refused as
@@ -170,9 +168,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Alias of list_events kept for existing callers (bex's name for the tool before " +
 			"Render shipped list_events): same events, but filters with a single `type` string and " +
 			"defaults to the LAST HOUR; pass startTime to look further back. Page with cursor.",
-		InputSchema: mcputil.InputSchema[listServiceEventsArgs](
-			mcputil.NonNullProps("startTime", "endTime", "limit"),
-		),
+		InputSchema: mcputil.InputSchema[listServiceEventsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listServiceEventsArgs) (*mcp.CallToolResult, listServiceEventsResult, error) {
 		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
 			limit, _, err := core.ValidateOptionalPageLimit(in.Limit)

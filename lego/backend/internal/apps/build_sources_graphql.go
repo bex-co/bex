@@ -367,9 +367,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 		Name:        "list_build_sources",
 		Title:       "List build sources",
 		Description: "List the workspace's build sources: one build feeding the services linked to it, as on Render. bex extension over Render's MCP.",
-		InputSchema: mcputil.InputSchema[listBuildSourcesArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listBuildSourcesArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildSourcesArgs) (*mcp.CallToolResult, listBuildSourcesResult, error) {
 		page, err := s.listBuildSourcesPageRaw(ctx, in.OwnerID, in.Name,
 			func(k string) string {

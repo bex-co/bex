@@ -104,6 +104,36 @@ func (a createPostgresArgs) diskSizeGBValue() int32 {
 	return mcputil.PreferPtrOrZero(a.DiskSizeGb, a.DiskSizeGB)
 }
 
+// Render's create_postgres refusals for diskSizeGb, worded as render-oss/
+// render-mcp-server@5a70a99 words them (pkg/validate/params.go
+// PostgresDiskSizeGb; pkg/postgres/tools.go): the step check runs first, then
+// the free plan's, both before any admission (w2/m1037).
+var (
+	errPostgresDiskSizeStep = core.BadRequestSentence("diskSizeGb can be 0 for the free plan, otherwise it must be either 1, or a multiple of 5")
+	errFreePostgresDiskSize = core.BadRequestSentence("Free plan does not support custom disk size")
+)
+
+// checkDiskSize applies Render's two diskSizeGb checks to a size the caller
+// sent. An omitted size, and 0, pass; an omitted plan is the default plan, as
+// on Render's server (free).
+func (a createPostgresArgs) checkDiskSize() error {
+	size := a.diskSizeGBValue()
+	if size == 0 {
+		return nil
+	}
+	if size != 1 && size%5 != 0 {
+		return errPostgresDiskSizeStep
+	}
+	plan := tiers.Postgres.CanonicalID(a.Plan)
+	if plan == "" {
+		plan = tiers.Postgres.Default().ID
+	}
+	if plan == core.FreePlanID && size > 0 {
+		return errFreePostgresDiskSize
+	}
+	return nil
+}
+
 // listPostgresArgs contains only feature arguments; the composition root adds
 // Render's shared optional workspaceId parameter.
 type listPostgresArgs struct{}
@@ -156,7 +186,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("plan", mcpPostgresPlans...),
 			mcputil.PropEnum("region", resourcemeta.RenderRegions...),
 			mcputil.PropTypes("version", "number", "string"),
-			mcputil.NonNullProps("diskSizeGb", "connectionPool"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		var versionPtr *string
@@ -171,6 +200,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				}
 				versionPtr = &version
 			}
+		}
+		if err := in.checkDiskSize(); err != nil {
+			return nil, renderPostgres{}, err
 		}
 		public, allowList := CreateExposure(in.Public, core.ProvidedAllowListOrCIDRs(in.IPAllowListEntries, in.IPAllowList))
 		v, err := s.CreatePostgres(ctx, CreatePostgresRequest{
@@ -252,7 +284,7 @@ func (s *Service) registerLogsMCP(srv *mcp.Server) {
 		Name:        "get_postgres_logs",
 		Title:       "Get Postgres logs",
 		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live CNPG pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent REST endpoint.",
-		InputSchema: mcputil.InputSchema[postgresLogsArgs](mcputil.NonNullProps("startTime", "endTime")),
+		InputSchema: mcputil.InputSchema[postgresLogsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresLogsArgs) (*mcp.CallToolResult, postgresLogsResult, error) {
 		entries, err := s.QueryDatabaseLogs(ctx, in.PostgresID, DatabaseLogQuery{
 			Search:       in.Text,
@@ -466,7 +498,7 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 		// rather than written out, so the number an agent reads cannot drift from
 		// the number the operator enforces (pinned by the adapter-parity test).
 		Description: fmt.Sprintf("Update a managed Postgres database's settings in one call: name, plan, major version, disk size, disk autoscaling, high availability (a standby, on plans with at least 1 CPU), connection pooling, external access, IP allowlist, read replicas, and the switch of future passwords to SCRAM (passwordEncryption). Omitted fields stay unchanged; supplied lists replace the declared set (empty clears it). An empty ipAllowList disables external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Internal access is unchanged. Pass dryRun:true to validate and preview without writes. A plan change is billable, and a version upgrade takes the database offline during pg_upgrade. Free storage is fixed at 1 GB; autoscaling and connection pooling require a paid plan. With enableDiskAutoscaling on, storage grows by 50%% rounded up to 5 GB at 90%% full, capped at %d TB, at most once every 6 hours. readReplicas replaces the named replica set: at most %d, on plans with at least %s CPU and %d GB of storage; a new name is a lowercase DNS label of at most %d characters, and each replica is a billed instance.", tiers.Postgres.DiskAutoscalingCapGB()/1024, tiers.PostgresMaxReadReplicas, tiers.PostgresReadReplicaMinCPU, tiers.PostgresReadReplicaMinStorageGB, readReplicaNameMaxLength),
-		InputSchema: mcputil.InputSchema[updatePostgresArgs](mcputil.NonNullProps("connectionPool", "passwordEncryption")),
+		InputSchema: mcputil.InputSchema[updatePostgresArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updatePostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		patch := PostgresPatch{
 			Name:                   in.Name,

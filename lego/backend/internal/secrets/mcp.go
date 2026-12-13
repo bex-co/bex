@@ -197,9 +197,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_env_vars",
 		Title:       "List environment variables",
 		Description: "List a service's environment variables (key/value), sorted by key.",
-		InputSchema: mcputil.InputSchema[serviceEnvArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[serviceEnvArgs](),
 	}, mcputil.Scoped(s.envScope, func(in serviceEnvArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceEnvArgs) (*mcp.CallToolResult, envVarsResult, error) {
 		// Authorize before judging the limit, like the sibling lists: an
 		// unauthorized caller reads the authz refusal, never the limit's
@@ -269,6 +267,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "update_env_vars",
 		Title:       "Replace environment variables",
 		Description: "Replace a service's whole environment-variable set (Render's replace semantics) and return the new set; the service's pods roll to pick up the change.",
+		InputSchema: mcputil.InputSchema[setEnvVarsArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, mcputil.Scoped(s.envScope, func(in setEnvVarsArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvVarsArgs) (*mcp.CallToolResult, envVarsResult, error) {
 		writes := make([]EnvVarView, 0, len(in.EnvVars))
 		for _, v := range in.EnvVars {
@@ -295,9 +294,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			DestructiveHint: new(true),
 			OpenWorldHint:   new(true),
 		},
-		InputSchema: mcputil.InputSchema[updateEnvironmentVariablesArgs](
-			mcputil.NonNullProps("deploy"),
-		),
+		InputSchema: mcputil.InputSchema[updateEnvironmentVariablesArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentVariablesArgs) (*mcp.CallToolResult, any, error) {
 		saveMode := SaveModeRebuild
 		if in.Deploy != nil && !*in.Deploy {
@@ -349,6 +346,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "set_env_var",
 		Title:       "Set environment variable",
 		Description: "Add or update one environment variable of a service (merged into the existing set, not a replace); the service's pods roll to pick up the change.",
+		InputSchema: mcputil.InputSchema[setEnvVarArgs](mcputil.NullableProps("value")),
 	}, mcputil.Scoped(s.envScope, func(in setEnvVarArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvVarArgs) (*mcp.CallToolResult, EnvVarView, error) {
 		v, err := s.SetEnvVar(ctx, in.ServiceID, in.Key, EnvVarWrite{Value: ptr.Deref(in.Value, ""), ValueSet: in.Value != nil, GenerateValue: in.GenerateValue})
 		return nil, v, err
@@ -367,9 +365,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_secret_files",
 		Title:       "List secret files",
 		Description: "List a service's secret files (names only), sorted by name. Files are mounted read-only at /etc/secrets/<name>.",
-		InputSchema: mcputil.InputSchema[serviceSecretFilesArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[serviceSecretFilesArgs](),
 	}, mcputil.Scoped(s.envScope, func(in serviceSecretFilesArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceSecretFilesArgs) (*mcp.CallToolResult, secretFilesResult, error) {
 		// Authorize before judging the limit, like the sibling lists: an
 		// unauthorized caller reads the authz refusal, never the limit's

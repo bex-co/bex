@@ -159,10 +159,6 @@ func (f logFilters) scope() savedsearch.ScopeRequest {
 
 // RegisterMCP adds the list_logs + list_log_label_values tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
-	mcpLogNonNullProps := mcputil.NonNullProps(
-		"resource", "level", "type", "instance", "host", "statusCode", "method", "path", "text",
-		"startTime", "endTime",
-	)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:  "list_logs",
 		Title: "List logs",
@@ -174,8 +170,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"Use list_log_label_values to discover which filter values exist for a resource.",
 		InputSchema: mcputil.InputSchema[listLogsArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
-			mcpLogNonNullProps,
-			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogsArgs) (*mcp.CallToolResult, renderLogList, error) {
 		if in.namesNoResource() {
@@ -241,7 +235,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listLogLabelValuesArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
 			mcputil.PropEnum("label", DiscoverableLabels...),
-			mcpLogNonNullProps,
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogLabelValuesArgs) (*mcp.CallToolResult, any, error) {
 		if in.namesNoResource() {

@@ -47,7 +47,6 @@ func TestInputSchemaOptions(t *testing.T) {
 	sch := mcputil.InputSchema[sampleSchemaArgs](
 		mcputil.PropEnum("mode", "a", "b"),
 		mcputil.PropEnum("optMode", "x", "y"),
-		mcputil.NonNullProps("optFlag", "optSlice"),
 		mcputil.PropItemEnum("items", "kind", "web", "cron"),
 		mcputil.PropTypes("union", "number", "string"),
 	)
@@ -78,14 +77,14 @@ func TestInputSchemaOptions(t *testing.T) {
 	if !slices.Equal(doc.Properties["optMode"].Enum, []string{"x", "y"}) || doc.Properties["optMode"].Type != "string" {
 		t.Errorf("optMode = %+v, want type=string enum=[x y]", doc.Properties["optMode"])
 	}
-	// NonNullProps narrows optional pointer/slice unions.
+	// Optional pointer and slice properties are narrowed by default.
 	if doc.Properties["optFlag"].Type != "boolean" {
 		t.Errorf("optFlag = %+v, want type=boolean", doc.Properties["optFlag"])
 	}
 	if doc.Properties["optSlice"].Type != "array" {
 		t.Errorf("optSlice = %+v, want type=array", doc.Properties["optSlice"])
 	}
-	// Required slice and pointer properties are narrowed automatically.
+	// Required ones are narrowed too.
 	if doc.Properties["reqSlice"].Type != "array" {
 		t.Errorf("reqSlice = %+v, want type=array", doc.Properties["reqSlice"])
 	}
@@ -117,8 +116,6 @@ func TestInputSchemaPanicsOnBadConfig(t *testing.T) {
 		{"empty enum", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropEnum("mode")) }},
 		{"unknown property types", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropTypes("missing", "string")) }},
 		{"empty types", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropTypes("union")) }},
-		{"unknown non-null property", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.NonNullProps("missing")) }},
-		{"empty non-null list", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.NonNullProps()) }},
 		{"unknown item enum array", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("missing", "kind", "a")) }},
 		{"item enum on non-array", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("mode", "kind", "a")) }},
 		{"unknown item enum field", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("items", "missing", "a")) }},
@@ -196,8 +193,8 @@ func TestAddToolOpensTheTopLevelOfARenderTool(t *testing.T) {
 		t.Error("opening list_services' schema changed the caller's schema")
 	}
 
-	if schema := registered("scale_service", nil).InputSchema; schema != nil {
-		t.Errorf("bex-only scale_service input schema = %#v, want it left for the SDK to infer closed", schema)
+	if schema, ok := registered("scale_service", nil).InputSchema.(*jsonschema.Schema); !ok || schema.AdditionalProperties == nil || schema.AdditionalProperties.Not == nil {
+		t.Errorf("bex-only scale_service input schema = %#v, want it inferred closed", schema)
 	}
 	if schema := registered("scale_service", built).InputSchema; schema != any(built) {
 		t.Errorf("bex-only scale_service input schema was replaced: %#v", schema)
@@ -206,8 +203,9 @@ func TestAddToolOpensTheTopLevelOfARenderTool(t *testing.T) {
 
 // TestAddToolNarrowsRequiredNullableProperties verifies w31/406: both Render
 // and bex-only tools registered with nil InputSchema narrow required slice and
-// pointer fields from ["null", T] to T, keep optional omitempty slice/pointer
-// fields nullable, and reject explicit null before the handler runs.
+// pointer fields from ["null", T] to T, narrow optional omitempty slice/pointer
+// fields too unless the tool declares them nullable (w2/m1037), and reject
+// explicit null before the handler runs.
 func TestAddToolNarrowsRequiredNullableProperties(t *testing.T) {
 	type reqNullableArgs struct {
 		ReqSlice []string `json:"reqSlice"`
@@ -237,11 +235,11 @@ func TestAddToolNarrowsRequiredNullableProperties(t *testing.T) {
 	if sch.Properties["reqObj"].Type != "object" || len(sch.Properties["reqObj"].Types) != 0 {
 		t.Errorf("reqObj = %+v, want type=object", sch.Properties["reqObj"])
 	}
-	if !slices.Contains(sch.Properties["optSlice"].Types, "null") {
-		t.Errorf("optSlice = %+v, want optional slice kept nullable", sch.Properties["optSlice"])
+	if sch.Properties["optSlice"].Type != "array" || len(sch.Properties["optSlice"].Types) != 0 {
+		t.Errorf("optSlice = %+v, want type=array", sch.Properties["optSlice"])
 	}
-	if !slices.Contains(sch.Properties["optPtr"].Types, "null") {
-		t.Errorf("optPtr = %+v, want optional pointer kept nullable", sch.Properties["optPtr"])
+	if sch.Properties["optPtr"].Type != "string" || len(sch.Properties["optPtr"].Types) != 0 {
+		t.Errorf("optPtr = %+v, want type=string", sch.Properties["optPtr"])
 	}
 
 	ctx := context.Background()
@@ -256,8 +254,10 @@ func TestAddToolNarrowsRequiredNullableProperties(t *testing.T) {
 	defer func() { _ = cs.Close() }()
 
 	for name, args := range map[string]map[string]any{
-		"null slice":  {"reqSlice": nil, "reqObj": map[string]any{"name": "ok"}},
-		"null object": {"reqSlice": []string{"a"}, "reqObj": nil},
+		"null slice":            {"reqSlice": nil, "reqObj": map[string]any{"name": "ok"}},
+		"null object":           {"reqSlice": []string{"a"}, "reqObj": nil},
+		"null optional slice":   {"reqSlice": []string{"a"}, "reqObj": map[string]any{"name": "ok"}, "optSlice": nil},
+		"null optional pointer": {"reqSlice": []string{"a"}, "reqObj": map[string]any{"name": "ok"}, "optPtr": nil},
 	} {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "bex_required_nullable_tool", Arguments: args})
 		if err != nil {
@@ -302,5 +302,31 @@ func TestDropUndeclaredEnvVarKeys(t *testing.T) {
 		if got, dropped := mcputil.DropUndeclaredEnvVarKeys(tc.tool, json.RawMessage(tc.args)); dropped != wantDropped || string(got) != want {
 			t.Errorf("%s %s => %s (dropped %v), want %s (dropped %v)", tc.tool, tc.args, got, dropped, want, wantDropped)
 		}
+	}
+}
+
+// TestNullablePropsReadmitsNull is w2/m1037: a property a tool declares
+// nullable advertises ["null", T] and accepts an explicit null, which no other
+// property does.
+func TestNullablePropsReadmitsNull(t *testing.T) {
+	sch := mcputil.InputSchema[sampleSchemaArgs](mcputil.NullableProps("optFlag"))
+	if got := sch.Properties["optFlag"].Types; !slices.Equal(got, []string{"null", "boolean"}) {
+		t.Errorf("optFlag types = %v, want [null boolean]", got)
+	}
+	if sch.Properties["optSlice"].Type != "array" {
+		t.Errorf("undeclared optSlice = %+v, want type=array", sch.Properties["optSlice"])
+	}
+	for name, fn := range map[string]func(){
+		"unknown": func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.NullableProps("missing")) },
+		"empty":   func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.NullableProps()) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: NullableProps did not panic", name)
+				}
+			}()
+			fn()
+		}()
 	}
 }

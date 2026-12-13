@@ -796,7 +796,7 @@ func TestCronRunListLimitValidationAcrossSurfaces(t *testing.T) {
 			}
 		}
 
-		// Explicit JSON null is rejected by the NonNullProps schema.
+		// Explicit JSON null is rejected by the default non-null schema.
 		server := mcp.NewServer(&mcp.Implementation{Name: "cron-null-test", Version: "0"}, nil)
 		svc.RegisterMCP(server)
 		st, ct := mcp.NewInMemoryTransports()

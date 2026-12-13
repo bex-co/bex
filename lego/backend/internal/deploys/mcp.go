@@ -119,9 +119,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_deploys",
 		Title:       "List deploys",
 		Description: "List a service's deploy history, newest first, with Render lifecycle status and created/updated/finished timestamp filters. Returns Render's text: a JSON array of up to `limit` deploys (default 10), then `cursor: <id>` — pass it back as cursor to fetch the next page; an empty page (`[]`, cursor \"\") means the end.",
-		InputSchema: mcputil.InputSchema[listDeploysArgs](
-			mcputil.NonNullProps("limit", "createdBefore", "createdAfter", "updatedBefore", "updatedAfter", "finishedBefore", "finishedAfter"),
-		),
+		InputSchema: mcputil.InputSchema[listDeploysArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
 		// Authorize before judging the filter arguments, like the REST list
 		// and the metrics surface: an unauthorized caller reads forbidden,
@@ -217,7 +215,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Trigger a new deploy for a service. For image-backed services, imageUrl deploys another tag or digest of the configured image (host, repository and image name must match). For repo-backed services, commitId pins the build to a specific git ref (default: Branch HEAD). clearCache: true (Render's MCP boolean, or the REST string clear) rebuilds without importing prior layers when registry build caching is enabled (and still exports a fresh cache); with caching off it is a no-op. Returns the new deploy; poll with get_deploy until status is live. A deploy that waits behind the one in progress answers a sentence instead; find it with list_deploys (status queued).",
 		InputSchema: mcputil.InputSchema[triggerDeployArgs](
 			mcputil.PropTypes("clearCache", "boolean", "string"),
-			mcputil.NonNullProps("deployMode"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		clearCache, err := clearCacheArg(in.ClearCache)

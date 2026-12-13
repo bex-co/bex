@@ -114,9 +114,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_webhook_deliveries",
 		Title:       "List webhook deliveries",
 		Description: "List every immutable send attempt for an endpoint with its request body, bounded response/transport evidence, exact send time, parent retry state, and opaque cursor. bex extension — Render's own MCP server has no webhook tools.",
-		InputSchema: mcputil.InputSchema[listDeliveriesArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listDeliveriesArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeliveriesArgs) (*mcp.CallToolResult, listDeliveriesResult, error) {
 		// The endpoint scopes (and authorizes) before the limit and
 		// window are judged, like the REST deliveries read: an

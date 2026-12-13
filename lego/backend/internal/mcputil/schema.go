@@ -23,6 +23,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -43,26 +44,11 @@ func InputSchema[In any](opts ...SchemaOption) *jsonschema.Schema {
 	if err != nil {
 		panic(fmt.Errorf("mcputil.InputSchema: %w", err))
 	}
-	narrowRequiredNullable(schema)
+	narrowAllNullable(schema)
 	for _, opt := range opts {
 		opt(schema)
 	}
 	return schema
-}
-
-// NonNullProps strips "null" from each named property's inferred 2-element type
-// union (e.g. ["null", "string"] → "string", ["null", "array"] → "array") so an
-// explicit JSON null is refused by schema validation instead of silently
-// decoding as a nil pointer or slice.
-func NonNullProps(names ...string) SchemaOption {
-	return func(s *jsonschema.Schema) {
-		if len(names) == 0 {
-			panic("mcputil.NonNullProps: empty property list")
-		}
-		for _, name := range names {
-			narrowNullable(mustProperty(s, name))
-		}
-	}
 }
 
 // narrowNullable narrows a 2-element ["null", T] (or [T, "null"]) type union
@@ -85,36 +71,37 @@ func narrowNullable(prop *jsonschema.Schema) bool {
 	}
 }
 
-// narrowRequiredNullable strips "null" from every required property's 2-element
-// ["null", T] type union anywhere in schema (root, nested objects, array items,
-// and $defs), returning true when any property was narrowed. google/jsonschema-go
-// infers ["null", "array"] / ["null", "object"] for Go slices and pointers even
-// without omitempty, which otherwise lets explicit JSON null pass validation.
-func narrowRequiredNullable(schema *jsonschema.Schema) bool {
-	return narrowRequiredNullableSeen(schema, map[*jsonschema.Schema]bool{})
+// narrowAllNullable strips "null" from every property's 2-element ["null", T]
+// type union anywhere in schema (root, nested objects, array items, and $defs),
+// returning true when any property was narrowed. google/jsonschema-go infers
+// ["null", "array"] / ["null", "object"] for Go slices and pointers, which
+// otherwise lets an explicit JSON null pass validation and decode as omitted.
+// Render's tools pin types no shared argument nullable, so every property is
+// non-null unless its tool declares it nullable (NullableEnvVarValue,
+// NullableSecretFileContent), which InputSchema applies after this default.
+func narrowAllNullable(schema *jsonschema.Schema) bool {
+	return narrowAllNullableSeen(schema, map[*jsonschema.Schema]bool{})
 }
 
-func narrowRequiredNullableSeen(s *jsonschema.Schema, seen map[*jsonschema.Schema]bool) bool {
+func narrowAllNullableSeen(s *jsonschema.Schema, seen map[*jsonschema.Schema]bool) bool {
 	if s == nil || seen[s] {
 		return false
 	}
 	seen[s] = true
 	changed := false
-	for _, req := range s.Required {
-		if prop := s.Properties[req]; narrowNullable(prop) {
-			changed = true
-		}
-	}
 	for _, prop := range s.Properties {
-		if narrowRequiredNullableSeen(prop, seen) {
+		if narrowNullable(prop) {
+			changed = true
+		}
+		if narrowAllNullableSeen(prop, seen) {
 			changed = true
 		}
 	}
-	if narrowRequiredNullableSeen(s.Items, seen) {
+	if narrowAllNullableSeen(s.Items, seen) {
 		changed = true
 	}
 	for _, def := range s.Defs {
-		if narrowRequiredNullableSeen(def, seen) {
+		if narrowAllNullableSeen(def, seen) {
 			changed = true
 		}
 	}
@@ -178,6 +165,30 @@ func PropTypes(name string, types ...string) SchemaOption {
 	}
 }
 
+// NullableProps re-admits an explicit JSON null on each named property, which
+// InputSchema otherwise refuses on every property (["null", T] is narrowed to
+// T). Declare one only where the tool's reference handler treats null as
+// omitted (render-mcp-server's envVars on the compute create tools, w9/m797),
+// and record the divergence beside the pin's argument type. A name may be a
+// dotted path into nested objects ("agentConfig.githubCli").
+func NullableProps(names ...string) SchemaOption {
+	return func(s *jsonschema.Schema) {
+		if len(names) == 0 {
+			panic("mcputil.NullableProps: empty property list")
+		}
+		for _, name := range names {
+			prop := s
+			for _, part := range strings.Split(name, ".") {
+				prop = mustProperty(prop, part)
+			}
+			if prop.Type == "" || prop.Type == "null" {
+				panic(fmt.Sprintf("mcputil.NullableProps(%q): property has no single type to widen", name))
+			}
+			prop.Type, prop.Types = "", []string{"null", prop.Type}
+		}
+	}
+}
+
 // NullableEnvVarValue lets each item of the env-var list property also send
 // `"value": null`, which the entry decoders read as no value
 // (core.UnmarshalPresence): `{value: null, generateValue: true}` generates and
@@ -237,8 +248,8 @@ func mustProperty(s *jsonschema.Schema, name string) *jsonschema.Schema {
 }
 
 // prepareInputSchema normalizes a tool's input schema at registration time:
-//   - Required slice/pointer properties are narrowed from ["null", T] to T
-//     (w9/m797 / w31/406) so explicit null never bypasses validation.
+//   - Every slice/pointer property is narrowed from ["null", T] to T
+//     (w9/m797 / w31/406, w2/m1037) so explicit null never bypasses validation.
 //   - For tools sharing a name with Render's MCP server (w5/211), the top level
 //     is left open (AdditionalProperties = nil) because Render's server checks
 //     no input schema and ignores unknown top-level keys, while nested objects
@@ -380,7 +391,7 @@ func inferredInput(tool string, rt reflect.Type, open bool) *jsonschema.Schema {
 	if err != nil {
 		panic(fmt.Errorf("mcputil.AddTool %q: input schema: %w", tool, err)) // as mcp.AddTool fails a schema it cannot infer
 	}
-	changed := narrowRequiredNullable(schema)
+	changed := narrowAllNullable(schema)
 	if open {
 		schema.AdditionalProperties = nil
 	} else if !changed {

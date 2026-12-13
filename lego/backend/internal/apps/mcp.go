@@ -54,6 +54,7 @@ var (
 		mcputil.PropEnum("plan", mcpComputePlans...),
 		mcputil.PropEnum("region", resourcemeta.RenderRegions...),
 		mcputil.PropEnum("runtime", mcpCreateRuntimes...),
+		mcputil.NullableProps("envVars"),
 		mcputil.NullableEnvVarValue("envVars"),
 	}
 )
@@ -947,6 +948,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Description: "Create a static site: build a repo and serve its publishPath output from the object-store origin (no running container). Redirects/rewrites (routes) and custom response headers apply at the edge. A name already used in the target workspace is rejected (name already in use) rather than republished — use restart_service to republish an existing one. Tracks Render's MCP tool.",
 		InputSchema: mcputil.InputSchema[createStaticSiteArgs](
 			mcputil.PropEnum("autoDeploy", mcpAutoDeployValues...),
+			mcputil.NullableProps("envVars"),
 			mcputil.NullableEnvVarValue("envVars"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createStaticSiteArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
@@ -979,9 +981,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Name:        "list_cron_job_runs",
 		Title:       "List cron job runs",
 		Description: "bex extension: list a cron job's runs newest first. Returns up to limit runs (default 10) plus a cursor to pass to the next call.",
-		InputSchema: mcputil.InputSchema[listCronJobRunsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listCronJobRunsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCronJobRunsArgs) (*mcp.CallToolResult, listCronJobRunsResult, error) {
 		limit := 10
 		if in.Limit != nil {
@@ -1227,9 +1227,7 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		Name:        "list_custom_domains",
 		Title:       "List custom domains",
 		Description: "List custom domains configured for a service. Each carries its DNS verification status (unverified until its traffic record points at the service), certificate status, and the exact traffic DNS record to create (dnsRecord); an apex also carries edgeAddresses, the IP an A record at @ points to when the DNS provider has no ALIAS, ANAME or CNAME flattening. Optional name (exact names), verificationStatus (unverified|pending|verified; pending is a bex alias), domainType (apex|subdomain) and createdBefore/createdAfter (RFC3339) filters narrow the result; it comes in name order, and cursor/limit page it (default 20 per page).",
-		InputSchema: mcputil.InputSchema[listCustomDomainsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listCustomDomainsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCustomDomainsArgs) (*mcp.CallToolResult, domainListResult, error) {
 		// Authorize before judging the limit, like the sibling lists: an
 		// unauthorized caller reads the authz refusal, never the limit's
@@ -1407,9 +1405,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 			"A cursor does not guarantee another page has results; an empty page ends the list. " +
 			"Blueprint status describes syncing, not service health or approval of the latest plan. Tracks Render's MCP tool.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
-		InputSchema: mcputil.InputSchema[listBlueprintsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listBlueprintsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBlueprintsArgs) (*mcp.CallToolResult, any, error) {
 		page, err := s.listApprovedBlueprints(ctx, in)
 		if err != nil {
@@ -1426,9 +1422,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 		Name:        "list_blueprint_syncs",
 		Title:       "List Blueprint syncs",
 		Description: "List sync run history for a blueprint, newest first. Each run records state (running/success/error), commitId, startedAt, and completedAt. A sync planned but not yet approved (the `created` state) is not listed, as on Render; approve_blueprint applies it, and from then on it is listed under the same id. bex extension (w2/m62).",
-		InputSchema: mcputil.InputSchema[listBlueprintSyncsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listBlueprintSyncsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBlueprintSyncsArgs) (*mcp.CallToolResult, listBlueprintSyncsResult, error) {
 		// Authorize before judging the limit, like the sibling lists: an
 		// unauthorized caller reads the authz refusal, never the limit's

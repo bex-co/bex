@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -140,11 +141,35 @@ func TestLeakedTagDirectivesDetection(t *testing.T) {
 	}
 }
 
-// TestMCPSchemasHaveNoRequiredNullableProperties guards w9/m797 (w31/406):
-// zero required input properties across /mcp and /mcp/cloud-agents may
-// advertise "null" in their JSON Schema type, and approve_blueprint.manualEnvVars
-// must advertise required non-null value and the serviceType enum.
-func TestMCPSchemasHaveNoRequiredNullableProperties(t *testing.T) {
+// declaredNullableSuffixes are the input properties a tool may advertise as
+// ["null", T] by declaring them (mcputil.NullableEnvVarValue,
+// mcputil.NullableSecretFileContent, mcputil.NullableProps): an env-var entry's
+// value and a secret-file entry's content, where null means "no value" beside
+// generateValue, delete or fromName (w33/m803, w2/m1036). Render's tools pin
+// types no shared argument nullable, except where mcpAcceptedTypeDivergences
+// records that Render's handler reads null as omitted.
+var declaredNullableSuffixes = []string{
+	"/properties/envVars/items/properties/value",
+	"/properties/secretFiles/items/properties/content",
+}
+
+// declaredNullableTools are the bex-only tools whose own contract gives a
+// top-level or nested null a meaning of its own: "tool/path".
+var declaredNullableTools = map[string]string{
+	"set_env_var":              "/properties/value",
+	"set_env_group_var":        "/properties/value",
+	"update_agent_environment": "/properties/agentModelMonthlySpendCapUsd /properties/automationsGithubCliEnabled",
+	"update_agent_session":     "/properties/agentConfig/properties/githubCli",
+}
+
+// TestMCPSchemasHaveNoUndeclaredNullableProperties guards w9/m797 (w31/406) and
+// w2/m1037: no input property on /mcp or /mcp/cloud-agents, required or
+// optional, may advertise "null" in its JSON Schema type unless its tool
+// declares it nullable, so an explicit null is a type error and never a silent
+// omission (create_key_value public: null beside an allowlist published a
+// store). approve_blueprint.manualEnvVars must also advertise required non-null
+// value and the serviceType enum.
+func TestMCPSchemasHaveNoUndeclaredNullableProperties(t *testing.T) {
 	srv := fullyWiredServer()
 	cloudAgents, err := toolsetSession(t, srv, ToolsetCloudAgents).ListTools(context.Background(), nil)
 	if err != nil {
@@ -163,8 +188,12 @@ func TestMCPSchemasHaveNoRequiredNullableProperties(t *testing.T) {
 			if err := json.Unmarshal(raw, &tree); err != nil {
 				t.Fatalf("%s %s: unmarshal: %v", endpoint, tool.Name, err)
 			}
-			for _, hit := range requiredNullableProps(tree, "") {
-				t.Errorf("%s %s: required property %s advertises nullable type", endpoint, tool.Name, hit)
+			for _, hit := range nullableProps(tree, "") {
+				_, divergence := mcpAcceptedTypeDivergences[tool.Name+"."+strings.TrimPrefix(hit, "/properties/")]
+				declared := slices.Contains(strings.Fields(declaredNullableTools[tool.Name]), hit)
+				if !divergence && !declared && !slices.ContainsFunc(declaredNullableSuffixes, func(s string) bool { return strings.HasSuffix(hit, s) }) {
+					t.Errorf("%s %s: property %s advertises a nullable type its tool did not declare", endpoint, tool.Name, hit)
+				}
 			}
 			if endpoint == "/mcp" && tool.Name == "approve_blueprint" {
 				assertApproveBlueprintManualEnvVarsSchema(t, raw)
@@ -173,39 +202,30 @@ func TestMCPSchemasHaveNoRequiredNullableProperties(t *testing.T) {
 	}
 }
 
-func requiredNullableProps(node any, path string) []string {
+// nullableProps returns the path of every property in a schema tree (root,
+// nested objects, array items and $defs) whose type union includes "null".
+func nullableProps(node any, path string) []string {
 	m, ok := node.(map[string]any)
 	if !ok {
 		return nil
 	}
 	var found []string
 	props, _ := m["properties"].(map[string]any)
-	if reqs, ok := m["required"].([]any); ok && props != nil {
-		for _, rawReq := range reqs {
-			name, _ := rawReq.(string)
-			prop, _ := props[name].(map[string]any)
-			if prop == nil {
-				continue
-			}
-			if types, ok := prop["type"].([]any); ok {
-				for _, typ := range types {
-					if typ == "null" {
-						found = append(found, path+"/properties/"+name)
-						break
-					}
-				}
+	for name, child := range props {
+		p := path + "/properties/" + name
+		if prop, ok := child.(map[string]any); ok {
+			if types, ok := prop["type"].([]any); ok && slices.Contains(types, any("null")) {
+				found = append(found, p)
 			}
 		}
-	}
-	for name, child := range props {
-		found = append(found, requiredNullableProps(child, path+"/properties/"+name)...)
+		found = append(found, nullableProps(child, p)...)
 	}
 	if items, ok := m["items"]; ok {
-		found = append(found, requiredNullableProps(items, path+"/items")...)
+		found = append(found, nullableProps(items, path+"/items")...)
 	}
 	if defs, ok := m["$defs"].(map[string]any); ok {
 		for name, child := range defs {
-			found = append(found, requiredNullableProps(child, path+"/$defs/"+name)...)
+			found = append(found, nullableProps(child, path+"/$defs/"+name)...)
 		}
 	}
 	return found
@@ -334,4 +354,43 @@ func hasSchemaTypeConstraint(m map[string]any) bool {
 		}
 	}
 	return false
+}
+
+// TestMCPExplicitNullIsATypeError pins w2/m1037 t003: an explicit null on an
+// argument that is not declared nullable is a schema type error and reaches no
+// handler, never an omitted argument. create_key_value public:null beside an
+// ipAllowList used to publish the store; a null limit or resolution on the
+// datastore log and metric tools read as unset.
+func TestMCPExplicitNullIsATypeError(t *testing.T) {
+	cs := mcpSessionAs(t, fullyWiredServer(), "user-1")
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		prop string
+	}{
+		{"create_key_value", map[string]any{"name": "kv", "public": nil, "ipAllowList": []any{map[string]any{"cidrBlock": "10.0.0.0/8"}}}, "public"},
+		{"get_postgres_logs", map[string]any{"postgresId": "dpg-abc", "limit": nil}, "limit"},
+		{"get_key_value_logs", map[string]any{"keyValueId": "red-abc", "limit": nil}, "limit"},
+		{"get_datastore_metrics", map[string]any{"datastoreId": "dpg-abc", "metricType": "cpu", "resolution": nil}, "resolution"},
+		{"get_metrics", map[string]any{"resourceId": "srv-abc", "metricTypes": []any{"cpu_usage"}, "resolutionSeconds": nil}, "resolutionSeconds"},
+	} {
+		t.Run(tc.tool+"."+tc.prop, func(t *testing.T) {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			text := ""
+			if err != nil {
+				text = err.Error()
+			} else if res.IsError {
+				for _, c := range res.Content {
+					if tx, ok := c.(*mcp.TextContent); ok {
+						text += tx.Text
+					}
+				}
+			} else {
+				t.Fatalf("null %s was accepted: %+v", tc.prop, res)
+			}
+			if !strings.Contains(text, tc.prop) || !strings.Contains(text, "type") {
+				t.Errorf("answer = %q, want a type error naming %s", text, tc.prop)
+			}
+		})
+	}
 }

@@ -146,8 +146,13 @@ func TestCreateStorageStepMatchesAcrossSurfaces(t *testing.T) {
 			svc, _ := pgGQLNewService()
 			req := CreatePostgresRequest{Name: fmt.Sprintf("create-%d", tc.diskSizeGB), Plan: "basic-256mb", DiskSizeGB: int32(tc.diskSizeGB)}
 			_, code := admissionCreateCall(t, svc, surface, req)
-			if code != tc.wantCode {
-				t.Fatalf("%s create diskSizeGB=%d: code %q, want %q", surface, tc.diskSizeGB, code, tc.wantCode)
+			want := tc.wantCode
+			if surface == "MCP" && want != "" {
+				// create_postgres words the step as Render's server does (w2/m1037).
+				want = errPostgresDiskSizeStep.Error()
+			}
+			if code != want {
+				t.Fatalf("%s create diskSizeGB=%d: code %q, want %q", surface, tc.diskSizeGB, code, want)
 			}
 		}
 	}

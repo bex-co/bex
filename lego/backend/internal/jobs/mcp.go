@@ -66,9 +66,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_jobs",
 		Title:       "List one-off jobs",
 		Description: "bex extension: list one-off jobs for a service, newest first, optionally filtered by status and created/started/finished timestamps. Returns up to 100 jobs. Pass the returned `cursor` to fetch the next page.",
-		InputSchema: mcputil.InputSchema[listJobsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listJobsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listJobsArgs) (*mcp.CallToolResult, listJobsResult, error) {
 		// Authorize before judging the limit, like the REST list: an
 		// unauthorized caller reads forbidden, never the argument's

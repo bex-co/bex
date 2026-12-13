@@ -89,9 +89,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"A resource with no environmentId is not in any project. This tool returns environment IDs only, not environment names. " +
 			"One call returns at most 32 KB of projects. When more exist, the response ends with a cursor: call list_projects again with that cursor to get the next ones. " +
 			"Each project also lists its serviceIds, databaseIds and keyValueIds, and limit caps how many projects one call returns (both bex additions).",
-		InputSchema: mcputil.InputSchema[listProjectsArgs](
-			mcputil.NonNullProps("limit"),
-		),
+		InputSchema: mcputil.InputSchema[listProjectsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listProjectsArgs) (*mcp.CallToolResult, any, error) {
 		text, err := s.listProjectsText(ctx, in)
 		if err != nil {

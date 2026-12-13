@@ -28,7 +28,7 @@ Total: **8 tasks, ~5h25m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w2` (2026-12-12), item 5, filed by `/pm them to w2`.
-- **Evidence:** w33/m803 fixed env-var writes and missed five secret-file writes ([w34-routine/533](../../w34-routine/done/533.md)) and MCP's nullable content ([529](../../w34-routine/done/529.md)); w9/m797 added `NonNullProps` and w9/m798–m799 brought the class back in the next two commits ([536](../../w34-routine/536.md)); `cacheProfile` landed on REST and GraphQL only while the field-for-field test checked a hard-coded list ([287](../../w34-routine/287.md)). Each was found by hand through `/qa-find-bugs-mcp`.
+- **Evidence:** w33/m803 fixed env-var writes and missed five secret-file writes ([w34-routine/533](../../w34-routine/done/533.md)) and MCP's nullable content ([529](../../w34-routine/done/529.md)); w9/m797 added `NonNullProps` and w9/m798–m799 brought the class back in the next two commits ([536](../../w34-routine/done/536.md)); `cacheProfile` landed on REST and GraphQL only while the field-for-field test checked a hard-coded list ([287](../../w34-routine/287.md)). Each was found by hand through `/qa-find-bugs-mcp`.
 - **ADR018:** [API contract](../../../docs/ADR018/api-contract.md).
 - **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR006](../../../docs/ADR006-bex-api.md), one Core and three adapters. AGENTS.md: conventions are carried by checks, not prose.
 - **Expected outcome:** a new write field or adapter that answers differently fails CI instead of waiting for a QA run.

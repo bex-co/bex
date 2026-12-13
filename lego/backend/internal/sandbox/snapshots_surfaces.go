@@ -247,7 +247,7 @@ func (s *Service) registerSnapshotMCP(server *mcp.Server) {
 			return nil, deleteResult{ID: in.ID, Deleted: true}, nil
 		})
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_snapshots", Title: "List sandbox snapshots", Description: "List the snapshots of a sandbox group, newest first, without deleted and expired ones. Optional name keeps one name's versions; optional status keeps creating, available or failed ones.",
-		InputSchema: mcputil.InputSchema[listSnapshotsArgs](mcputil.NonNullProps("limit"))},
+		InputSchema: mcputil.InputSchema[listSnapshotsArgs]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listSnapshotsArgs) (*mcp.CallToolResult, listSnapshotsResult, error) {
 			limit, err := validateSandboxPageLimit(in.Limit)
 			if err != nil {

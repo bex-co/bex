@@ -255,7 +255,7 @@ func (s *Service) registerWaitMCP(server *mcp.Server) {
 			"ids: 1-20 sessions. until: all (default) returns when every session has left state working, any when the first does. " +
 			"timeoutSeconds: 1-25 (default 25). Returns each session's id, state and outcome, the ids that settled, and timedOut. " +
 			"When timedOut is true the sessions are still working: call again.",
-		InputSchema: mcputil.InputSchema[WaitRequest](mcputil.NonNullProps("timeoutSeconds")),
+		InputSchema: mcputil.InputSchema[WaitRequest](),
 		Annotations: mcputil.ReadOnlyAnnotations(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in WaitRequest) (*mcp.CallToolResult, WaitResult, error) {
 		var progress func(string)

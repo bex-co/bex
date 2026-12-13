@@ -60,7 +60,7 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 		Name:        "list_agent_automations",
 		Title:       "List agent automations",
 		Description: "List a workspace's agent automations, newest first: a schedule plus a session template that starts a cloud agent session on each fire, as the member who created it. mine=true keeps only yours. Page with cursor (the previous nextCursor).",
-		InputSchema: mcputil.InputSchema[listAutomationsArgs](mcputil.NonNullProps("limit")),
+		InputSchema: mcputil.InputSchema[listAutomationsArgs](),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAutomationsArgs) (*mcp.CallToolResult, AgentAutomationList, error) {
 			// Authorize-first head, like the deploy, jobs and audit lists:
@@ -124,7 +124,7 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 		Name:        "list_agent_automation_runs",
 		Title:       "List agent automation runs",
 		Description: "List an agent automation's runs, newest first: fire time, outcome, the session it started and any missed ticks. Page with cursor (the previous nextCursor).",
-		InputSchema: mcputil.InputSchema[listAutomationRunsArgs](mcputil.NonNullProps("limit")),
+		InputSchema: mcputil.InputSchema[listAutomationRunsArgs](),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAutomationRunsArgs) (*mcp.CallToolResult, AgentAutomationRunList, error) {
 			// Authorize-first head, like the deploy, jobs and audit lists:

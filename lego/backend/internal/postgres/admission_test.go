@@ -242,8 +242,14 @@ func TestDatabaseAdmissionCreateAndDryRunAcrossSurfaces(t *testing.T) {
 					req := tc.req
 					req.Name, req.DryRun = "candidate", dryRun
 					id, code := admissionCreateCall(t, svc, surface, req)
-					if code != tc.code {
-						t.Fatalf("error code = %q, want %q", code, tc.code)
+					want := tc.code
+					if surface == "MCP" && want == "POSTGRES_STORAGE_PLAN_UNSUPPORTED" {
+						// create_postgres words a free plan's disk size as Render's
+						// server does, before admission (w2/m1037).
+						want = errFreePostgresDiskSize.Error()
+					}
+					if code != want {
+						t.Fatalf("error code = %q, want %q", code, want)
 					}
 					if tc.code != "" || dryRun {
 						if countDatabases(t, cl) != 0 || len(sink.events) != 0 {

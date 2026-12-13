@@ -357,7 +357,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[getMetricsArgs](
 			mcputil.PropEnum("aggregateHttpRequestCountsBy", "host", "statusCode"),
 			mcputil.PropEnum("cpuUsageAggregationMethod", "AVG", cpuAggregationMax, cpuAggregationMin),
-			mcputil.NonNullProps("resolution", "httpLatencyQuantile", "startTime", "endTime"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
 		// Each value is read trimmed, and a blank one is absent (w9/m801,
@@ -561,7 +560,7 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 		Name:        "get_datastore_metrics",
 		Title:       "Get datastore metrics",
 		Description: "Get disk usage, disk activity and operations, cpu/memory (working set, resident set and page cache) and their limits, active-connections, replication and apply lag with the replica ID in host, database size, transaction ID exhaustion and its limit, logical replication slot activity, lag and retained WAL, database load by wait event, network activity, transaction volume, and lock-delayed queries and the seconds they waited (Postgres), and connections (Key Value) metrics for one managed Postgres (or one of its read replicas, by its id) or Key Value instance — or, with kind=service, the used/capacity bytes of the persistent disk attached to a service (ADR082) — as Render-shaped time-series. bex extension (no Render equivalent).",
-		InputSchema: mcputil.InputSchema[getDatastoreMetricsArgs](mcputil.NonNullProps("startTime", "endTime")),
+		InputSchema: mcputil.InputSchema[getDatastoreMetricsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDatastoreMetricsArgs) (*mcp.CallToolResult, datastoreMetricsResult, error) {
 		if len(in.MetricTypes) == 0 {
 			return nil, datastoreMetricsResult{}, errNoMetricTypes

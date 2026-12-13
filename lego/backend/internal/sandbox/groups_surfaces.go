@@ -240,7 +240,7 @@ type updateGroupArgs struct {
 
 func (s *Service) registerGroupMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_groups", Title: "List sandbox groups", Description: "List the caller's workspace's sandbox groups, newest first, with each group's concurrencyLimit and whether it is the default. A sandbox is created in one group (spawn_sandbox sandboxGroupId, default: the workspace's default group); a group at its concurrencyLimit refuses a create or a resume with SANDBOX_GROUP_CONCURRENCY_LIMIT.",
-		InputSchema: mcputil.InputSchema[listGroupsArgs](mcputil.NonNullProps("limit"))},
+		InputSchema: mcputil.InputSchema[listGroupsArgs]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listGroupsArgs) (*mcp.CallToolResult, listGroupsResult, error) {
 			limit, err := validateSandboxPageLimit(in.Limit)
 			if err != nil {

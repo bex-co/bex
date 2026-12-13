@@ -1,20 +1,20 @@
 # w2 · m1037 — MCP arguments take `null` only where a tool declares it, so `create_key_value(public: null)` cannot publish a store, and `create_postgres` refuses a free plan's disk size as Render's server does
 
-**Worker:** worker2 **Goal:** Every pointer-typed MCP argument is non-null in its JSON Schema unless its tool declares it nullable, so the class w9/m797 fixed by hand cannot come back one argument at a time. `create_key_value` with `public: null` and the datastore log and metric tools with a `null` limit or resolution answer a type error. `create_postgres` refuses `diskSizeGb` on `free`, and a size neither 1 nor a multiple of 5, with Render's sentences. **Status:** todo
+**Worker:** worker2 **Goal:** Every pointer-typed MCP argument is non-null in its JSON Schema unless its tool declares it nullable, so the class w9/m797 fixed by hand cannot come back one argument at a time. `create_key_value` with `public: null` and the datastore log and metric tools with a `null` limit or resolution answer a type error. `create_postgres` refuses `diskSizeGb` on `free`, and a size neither 1 nor a multiple of 5, with Render's sentences. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Re-check w34-routine/536 and 512 against current code | 15m | — |
-| [t002](t002.md) | Pointer arguments are non-null unless the tool declares them nullable | 60m | t001, w2/m1036/t004 |
-| [t003](t003.md) | create_key_value public: null and the datastore log and metric nulls are refused | 25m | t002 |
-| [t004](t004.md) | A schema test over every MCP tool, and shared tools' argument types against the Render pin | 45m | t002 |
-| [t005](t005.md) | create_postgres refuses a free plan's disk size and an off-step size in Render's words | 40m | t001 |
-| [t006](t006.md) | Render parity | 30m | t003, t004, t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t001](done/t001.md) | Re-check w34-routine/536 and 512 against current code — **DONE** | 15m | — |
+| [t002](done/t002.md) | Pointer arguments are non-null unless the tool declares them nullable — **DONE** | 60m | t001, w2/m1036/t004 |
+| [t003](done/t003.md) | create_key_value public: null and the datastore log and metric nulls are refused — **DONE** | 25m | t002 |
+| [t004](done/t004.md) | A schema test over every MCP tool, and shared tools' argument types against the Render pin — **DONE** | 45m | t002 |
+| [t005](done/t005.md) | create_postgres refuses a free plan's disk size and an off-step size in Render's words — **DONE** | 40m | t001 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t003, t004, t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, ~4h35m**.
 
