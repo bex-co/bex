@@ -208,6 +208,11 @@ Develop against `.pm/w9/dev-9/`, this worker's own isolated stack on the shared 
 - [x] **m1017** — [API keys, webhooks and S3 access keys name their creator by `usr-` id on every surface](done/m1017/README.md) (9 tasks, ~4h25m) ← same brainstorm, item 3; absorbs w34-routine/143 and 368, and the `createdBy` half of w34-routine/165 that w37/m947 closed unfixed
 - [x] **m1018** — **DONE 2026-12-12** (live check on production in `bex-canary`, pin `09b9f37289bc`) — [Agent sessions, automations, queued messages and data-use acknowledgements name people by `usr-` id, and `createdBy` filters take it](done/m1018/README.md) (10 tasks, ~5h25m) ← same brainstorm, item 4 (reference product Devin); absorbs w34-routine/144, 108 and what 149 leaves open
 - [x] **m1019** — **DONE 2026-12-12** (live check on production in `bex-canary`, pin `09b9f37289bc`) — [One `core` helper names every person, and a guard fails any surface that emits a raw identity or client UUID, or an `own-` id, where a person goes](done/m1019/README.md) (9 tasks, ~6h25m) ← same brainstorm, item 5; t003 waits for m1015–m1018
+- [ ] **m1032** — [A cold miss streams to its clients while the cache fills, and the fill does not wait for the slowest client](m1032/README.md) (7 tasks, ~4h35m) ← from w9/m851's live check and `/pmx them to w9` 2026-12-12
+- [ ] **m1033** — [Old agent sessions whose creator is recoverable are listed under that creator](m1033/README.md) (6 tasks, ~2h55m) ← from w9/m1018's live check and `/pmx them to w9` 2026-12-12
+- [ ] **159** — [Give the tenant nodes' disk back before eviction pressure reaches a customer pod](159.md) (~60m) ← from w9/m851's live check 2026-12-11
+- [ ] **160** — [A worker never kills another run's processes or removes its files, and a rebase before a push ends in a gate run](160.md) (~45m) ← from `/loopx w9` 2026-12-12
+- [ ] **161** — [The guard's `settled` field says whether the guard settled, not whether the work is done](161.md) (~20m) ← from `/loopx w9` 2026-12-12
 
 ## Approved queue (priority order, 2026-09-08)
 
