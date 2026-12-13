@@ -183,15 +183,30 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]CredentialView, e
 }
 
 // authorizeList is List's head for the REST adapter, which judges the
-// type/time filters before calling the verb: it authorizes the named
-// (or default) workspace's can_view so an unauthorized caller reads the
-// authz refusal, never a 400 naming the filter. The deferred audit keeps
-// an allowed head silent — List records the one row — while a denial is
-// written at once under the verb's own name.
-func (s *Service) authorizeList(ctx context.Context, ownerID string) error {
-	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.List")
-	ctx = core.WithWorkspace(ctx, ownerID)
-	return s.Authorize(ctx, core.RelCanView)
+// type/time filters before calling the verb: it authorizes can_view on
+// every named workspace (failing on the first refusal, as ListForCaller
+// does), or — when no owners are named — mirrors ListForCaller's
+// ListOwnerIDs fan-out (which skips unreadable member workspaces rather
+// than failing the list, only authorizing the single default workspace
+// when the caller has no member list). Reads record no allowed row, and
+// a denial is written at once under the verb's own name.
+func (s *Service) authorizeList(ctx context.Context, owners []string) error {
+	if len(owners) == 0 {
+		members, err := s.Base.ListOwnerIDs(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if len(members) == 0 {
+			return s.AuthorizeAs(core.WithWorkspace(ctx, ""), "registrycreds.List", core.RelCanView)
+		}
+		return nil
+	}
+	for _, owner := range owners {
+		if err := s.AuthorizeAs(core.WithWorkspace(ctx, owner), "registrycreds.List", core.RelCanView); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // scopeCredential resolves the workspace a by-id credential verb acts in: the

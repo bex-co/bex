@@ -130,11 +130,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// list the caller believes is filtered (w5/163). Same helpers and order
 		// as the disks and Key Value lists.
 		// Authorize before judging the filters, like the sibling lists.
-		ownerID := ""
-		if owners := core.QueryList(q, "ownerId"); len(owners) > 0 {
-			ownerID = owners[0]
-		}
-		if err := s.authorizeList(r.Context(), ownerID); err != nil {
+		owners := core.QueryList(q, "ownerId")
+		if err := s.authorizeList(r.Context(), owners); err != nil {
 			return nil, err
 		}
 		types := core.QueryNameList(r.URL, "type")
@@ -153,7 +150,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.List)
+		views, err := core.ListForCaller(r.Context(), s.Base, owners, s.List)
 		if err != nil {
 			return nil, err
 		}

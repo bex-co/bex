@@ -92,8 +92,10 @@ func TestRegistryCredAdaptersAuthorizeBeforeJudgingArguments(t *testing.T) {
 	mustRefuse("REST patch expiresAt", rest(reader, http.MethodPatch, "/v1/registrycredentials/"+id, `{"expiresAt":"bogus"}`), "expiresAt")
 	mustJudge("REST patch expiresAt", rest(admin, http.MethodPatch, "/v1/registrycredentials/"+id, `{"expiresAt":"bogus"}`), "expiresAt")
 
-	// REST list: a nonmember naming a bad type filter.
+	// REST list: a nonmember naming a bad type filter — whether as the sole
+	// ownerId or alongside an allowed one.
 	mustRefuse("REST list type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-foreign&type=NOPE", ""), "must be one of")
+	mustRefuse("REST list second ownerId type", rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-a&ownerId=tea-foreign&type=NOPE", ""), "must be one of")
 	mustJudge("REST list type", rest(admin, http.MethodGet, "/v1/registrycredentials?type=NOPE", ""), "must be one of")
 
 	schema := testSchema(svc)
@@ -162,5 +164,39 @@ func TestRegistryCredAdaptersAuthorizeBeforeJudgingArguments(t *testing.T) {
 	}
 	if body := mcpCall(admin, "update_registry_credential", mcpUpdate); !strings.Contains(body, "expiresAt") {
 		t.Errorf("MCP update expiresAt: authorized caller = %s, want the expiresAt 400 unchanged", body)
+	}
+}
+
+type workspaceOnlyAuthz struct{ allowed string }
+
+func (a workspaceOnlyAuthz) Check(_ context.Context, _, _, object string) (bool, error) {
+	return object == core.WorkspaceObject(a.allowed), nil
+}
+
+// TestRESTListUnfilteredSpansReadableMemberWorkspaces pins ListForCaller's
+// multi-workspace contract: an unfiltered GET /v1/registrycredentials skips a
+// member workspace the caller cannot read (even their default one) instead of
+// failing the whole list in authorizeList.
+func TestRESTListUnfilteredSpansReadableMemberWorkspaces(t *testing.T) {
+	svc, _, _ := newTestService()
+	svc.Workspace = credentialWorkspaces{}
+	svc.Authz = credentialRoles{}
+	admin := core.WithIdentity(context.Background(), core.Identity{Subject: "admin", Method: "session"})
+	rowB, err := svc.Create(admin, CreateRequest{OwnerID: "tea-b", Host: "ghcr.io", Username: "registry-user", Secret: "fixture-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.MemberWorkspaceIDs = func(context.Context, core.Identity) ([]string, error) {
+		return []string{"tea-a", "tea-b"}, nil
+	}
+	// Default workspace tea-a is denied, while member workspace tea-b is readable.
+	svc.Authz = workspaceOnlyAuthz{allowed: "tea-b"}
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/registrycredentials", nil).WithContext(admin))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), rowB.ID) {
+		t.Fatalf("unfiltered list = %d %s, want 200 containing %s", rec.Code, rec.Body.String(), rowB.ID)
 	}
 }
