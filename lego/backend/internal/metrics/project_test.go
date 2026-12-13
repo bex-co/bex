@@ -341,6 +341,9 @@ func TestProjectMetricsRefusals(t *testing.T) {
 	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPU}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("an unreadable project: got %v", err)
 	}
+	// The metric refusal is judged only past authorization, so this cell
+	// needs a readable project to reach it.
+	svc.Projects = fakeProjects{workspace: "tea-a"}
 	if _, err := svc.projectMetrics(ctx, ProjectMetricQuery{Project: "prj-x", Metric: MetricCPULimit}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("a limit is not a view chart: got %v", err)
 	}

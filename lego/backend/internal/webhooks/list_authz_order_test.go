@@ -1,0 +1,62 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package webhooks
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// TestListAuthorizesOwnersBeforeTheOwnerFilterLimit pins the webhook list
+// authz invariant for its owner filter: ListPage authorizes each named
+// workspace before judging how many distinct ownerIds the request named, the
+// way the deliveries reads authorize before judging their arguments. An
+// unauthorized caller naming more distinct owners than the cap reads the
+// authz refusal, never the owner-filter limit's 400; an authorized caller
+// still reads that 400.
+func TestListAuthorizesOwnersBeforeTheOwnerFilterLimit(t *testing.T) {
+	query := make([]string, 0, 101)
+	for i := range 101 {
+		query = append(query, "ownerId="+fmt.Sprintf("tea-owner-%d", i))
+	}
+	target := "/v1/webhooks?" + strings.Join(query, "&")
+
+	denied, _ := newTestService()
+	denied.Base.Authz = denyAllWebhooks{}
+	if rec := webhookREST(t, denied, http.MethodGet, target, ""); rec.Code == http.StatusBadRequest {
+		t.Errorf("denied REST list(101 owners) = 400 %s, want the authz refusal, not the owner-filter limit's", rec.Body)
+	} else if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+		t.Errorf("denied REST list(101 owners) = %d %s, want 403 or 404", rec.Code, rec.Body)
+	}
+
+	open, _ := newTestService()
+	if rec := webhookREST(t, open, http.MethodGet, target, ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("authorized REST list(101 owners) = %d %s, want the owner-filter limit's 400", rec.Code, rec.Body)
+	} else if body := rec.Body.String(); !strings.Contains(body, "ownerId accepts at most 100 distinct values") {
+		t.Errorf("authorized REST list(101 owners) body = %q, want the owner-filter limit refusal", body)
+	}
+	// Control: repeated spellings of the same owner count once, so 101
+	// mentions of one workspace still list.
+	repeated := "/v1/webhooks?" + strings.Join([]string{
+		strings.Repeat("ownerId=tea-only&", 100) + "ownerId=tea-only",
+	}, "&")
+	if rec := webhookREST(t, open, http.MethodGet, repeated, ""); rec.Code != http.StatusOK {
+		t.Errorf("authorized REST list(one owner, 101 mentions) = %d %s, want 200", rec.Code, rec.Body)
+	}
+}
