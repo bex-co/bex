@@ -1448,6 +1448,26 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 
 // --- group contents (secret files) --------------------------------------------
 
+// authorizeSetEnvGroupFile is SetEnvGroupFile's head for the REST and
+// GraphQL adapters, which must judge the content's presence before
+// calling the verb: it runs the verb's own checks in its own order
+// (authorizeGroup's can_create, the protected-environment admin gate,
+// the single-item roll grant) so an unauthorized caller reads the authz
+// refusal, never a 400 naming the missing content. The deferred audit
+// keeps an allowed head silent — the verb records the one row — while a
+// denial is written at once under the verb's own name.
+func (s *Service) authorizeSetEnvGroupFile(ctx context.Context, gid string) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "envgroups.SetEnvGroupFile")
+	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	if err != nil {
+		return err
+	}
+	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return err
+	}
+	return s.requireSingleItemRollGrant(ctx, g)
+}
+
 // SetEnvGroupFile adds or updates one group secret file (merged), re-materializes
 // the group's files Secret, and rolls every linked service when the file
 // changed. Manage scope.

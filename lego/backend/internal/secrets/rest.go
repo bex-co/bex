@@ -206,11 +206,19 @@ func (s *Service) registerEnvRoutes(mux *http.ServeMux, p envRoutes) {
 		if err != nil {
 			return nil, err
 		}
+		// Authorize before judging the content's presence: an unauthorized
+		// caller reads the authz refusal, never the content's 400. The
+		// staged context is the verb's own, so the head's rollout-grant
+		// check judges as the verb would.
+		staged := WithStagedWrite(r.Context())
+		if err := s.authorizeSetSecretFile(staged, p.id(r)); err != nil {
+			return nil, err
+		}
 		content, err := core.SecretFileContent(r.PathValue(p.fileParam), req.Content)
 		if err != nil {
 			return nil, err
 		}
-		return s.SetSecretFile(WithStagedWrite(r.Context()), p.id(r), r.PathValue(p.fileParam), content)
+		return s.SetSecretFile(staged, p.id(r), r.PathValue(p.fileParam), content)
 	})))
 	// Render: delete => 204.
 	mux.HandleFunc("DELETE "+base+"/{"+p.idParam+"}/secret-files/{"+p.fileParam+"}", p.scoped(core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {

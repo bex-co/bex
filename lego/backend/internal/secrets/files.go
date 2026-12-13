@@ -180,6 +180,30 @@ func (s *Service) GetSecretFile(ctx context.Context, service, name string) (Secr
 	return SecretFileView{Name: name, Content: content}, nil
 }
 
+// authorizeSetSecretFile is SetSecretFile's head for the REST and
+// GraphQL adapters, which must judge the content's presence before
+// calling the verb: it runs the verb's own checks in its own order
+// (unstaged-rollout grant, scopeForWrite's can_create authorization,
+// build-source env-write class) in the caller's staged or unstaged
+// context, so an unauthorized caller reads the authz refusal, never a
+// 400 naming the missing content. scopeForWrite's deferred audit keeps
+// an allowed head silent — the verb records the one row — while a
+// denial is written at once under the verb's own name.
+func (s *Service) authorizeSetSecretFile(ctx context.Context, service string) error {
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
+		return err
+	}
+	ctx = core.WithAuditVerb(ctx, core.AuditVerbSetSecretFile)
+	a, ctx, _, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
+	if err != nil {
+		return err
+	}
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+		return err
+	}
+	return core.CheckBuildSourceEnvWrite(a)
+}
+
 // SetSecretFile adds or updates one secret file (Render's PUT
 // .../secret-files/{name}, body {content}), merging into the existing set. Returns
 // the file's name (content echoed). Manage-scope verb; the pods roll to pick up

@@ -477,6 +477,34 @@ func (e EnvironmentInput) aclBearing() bool {
 	return core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(e.IPAllowList))
 }
 
+// authorizeCreateWithEnvironments is CreateWithEnvironments' head for the
+// REST adapter, which must judge name/ownerId presence before calling the
+// verb: it runs the verb's own checks in its own order (workspace
+// can_create, then the ACL-bearing can_manage/fresh/export-class gate) so
+// an unauthorized caller reads the authz refusal, never a 400 naming the
+// missing field. The deferred audit keeps an allowed head silent — the
+// verb records the one row — while a denial is written at once under the
+// verb's own name.
+func (s *Service) authorizeCreateWithEnvironments(ctx context.Context, workspaceID string, environments []EnvironmentInput) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "projects.CreateWithEnvironments")
+	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanCreate, workspaceID)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(environments, EnvironmentInput.aclBearing) {
+		if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+			return err
+		}
+		if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+			return err
+		}
+		if err := s.AuthorizeExportClass(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CreateWithEnvironments creates the project and requested environments in one transaction.
 func (s *Service) CreateWithEnvironments(ctx context.Context, workspaceID, name string, environments []EnvironmentInput) (ProjectView, error) {
 	// One CreateProjectEvent, once the project exists: the per-environment
@@ -645,6 +673,18 @@ func conflictOrMapError(err error, name string) error {
 			fmt.Sprintf("a project named %q already exists in this workspace", name), nil)
 	}
 	return store.MapError(err)
+}
+
+// authorizeRenameProject is Rename's head for the REST adapter, which
+// must judge a blank name before calling the verb: it runs the verb's own
+// authorizedProject check so an unauthorized caller reads the authz
+// refusal, never the blank-name 400. The deferred audit keeps an allowed
+// head silent — the verb records the one row — while a denial is written
+// at once under the verb's own name.
+func (s *Service) authorizeRenameProject(ctx context.Context, id string) error {
+	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "projects.Rename")
+	_, err := s.authorizedProject(ctx, core.RelCanCreate, id)
+	return err
 }
 
 // Rename renames a project.

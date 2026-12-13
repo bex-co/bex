@@ -235,6 +235,11 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
+		// Authorize before judging the content's presence: an unauthorized
+		// caller reads the authz refusal, never the content's 400.
+		if err := s.authorizeSetEnvGroupFile(r.Context(), r.PathValue("id")); err != nil {
+			return nil, err
+		}
 		content, err := core.SecretFileContent(r.PathValue("name"), req.Content)
 		if err != nil {
 			return nil, err
