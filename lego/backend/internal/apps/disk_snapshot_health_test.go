@@ -18,10 +18,14 @@ package apps
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -191,6 +195,173 @@ func TestDiskSnapshotHealthReportsAFailedAttempt(t *testing.T) {
 		svc, id := newHealthService(t, utcAt(1, 9, 0), utcAt(22, 3, 0), nil, failureAt("read", utcAt(22, 2, 47)))
 		if views, err := svc.ListDiskSnapshots(ctx, id); err != nil || len(views) != 0 {
 			t.Fatalf("ListDiskSnapshots = %v, %v; want none", views, err)
+		}
+	})
+}
+
+func TestDiskSnapshotHealthProjectsRestoreLifecycle(t *testing.T) {
+	ctx := context.Background()
+	requestedAt := utcAt(22, 11, 0)
+	completedAt := utcAt(22, 11, 4)
+	snapKey := "tea-snap/web/2026-10-22T02:00:00Z.tar.gz.age"
+	reqKey := appv1alpha1.DiskRestoreRequestKey(snapKey, requestedAt.Format(time.RFC3339Nano))
+
+	mutateApp := func(t *testing.T, svc *Service, fn func(*appv1alpha1.App), cond *metav1.Condition) {
+		t.Helper()
+		var stored appv1alpha1.App
+		if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "web"}, &stored); err != nil {
+			t.Fatalf("get app: %v", err)
+		}
+		if fn != nil {
+			fn(&stored)
+		}
+		if cond != nil {
+			stored.Status.Conditions = []metav1.Condition{*cond}
+		}
+		if err := svc.Client.Update(ctx, &stored); err != nil {
+			t.Fatalf("update app: %v", err)
+		}
+	}
+
+	t.Run("idle when no restore has been requested", func(t *testing.T) {
+		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 0), nil, snapshotAt(utcAt(22, 2, 0)))
+		h, err := svc.DiskSnapshotHealth(ctx, id)
+		if err != nil {
+			t.Fatalf("DiskSnapshotHealth: %v", err)
+		}
+		if h.Restore.State != DiskRestoreStateIdle || h.Restore.RequestedAt != nil || h.Restore.CompletedAt != nil {
+			t.Fatalf("Restore = %+v, want idle", h.Restore)
+		}
+	})
+
+	t.Run("pending right after request and during DiskRestorePending", func(t *testing.T) {
+		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 1), nil, snapshotAt(utcAt(22, 2, 0)))
+		mutateApp(t, svc, func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = snapKey
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, requestedAt.Format(time.RFC3339Nano))
+		}, nil)
+		h, err := svc.DiskSnapshotHealth(ctx, id)
+		if err != nil {
+			t.Fatalf("DiskSnapshotHealth: %v", err)
+		}
+		if h.Restore.State != DiskRestoreStatePending || h.Restore.RequestedAt == nil || !h.Restore.RequestedAt.Equal(requestedAt) {
+			t.Fatalf("Restore = %+v, want pending at %v", h.Restore, requestedAt)
+		}
+
+		mutateApp(t, svc, nil, &metav1.Condition{
+			Type:               appv1alpha1.ConditionDiskReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             appv1alpha1.DiskReasonRestorePending,
+			Message:            "stopping the service before restoring its disk",
+			LastTransitionTime: metav1.NewTime(requestedAt.Add(2 * time.Second)),
+		})
+		h, err = svc.DiskSnapshotHealth(ctx, id)
+		if err != nil || h.Restore.State != DiskRestoreStatePending || h.Restore.Message != "stopping the service before restoring its disk" {
+			t.Fatalf("Restore = %+v, %v; want pending with operator message", h.Restore, err)
+		}
+	})
+
+	t.Run("running while restore Job executes", func(t *testing.T) {
+		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 2), nil, snapshotAt(utcAt(22, 2, 0)))
+		mutateApp(t, svc, func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = snapKey
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, requestedAt.Format(time.RFC3339Nano))
+		}, &metav1.Condition{
+			Type:               appv1alpha1.ConditionDiskReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             appv1alpha1.DiskReasonRestoreRunning,
+			Message:            "restoring the disk from " + snapKey,
+			LastTransitionTime: metav1.NewTime(requestedAt.Add(10 * time.Second)),
+		})
+		h, err := svc.DiskSnapshotHealth(ctx, id)
+		if err != nil || h.Restore.State != DiskRestoreStateRunning || h.Restore.Reason != appv1alpha1.DiskReasonRestoreRunning {
+			t.Fatalf("Restore = %+v, %v; want running", h.Restore, err)
+		}
+	})
+
+	t.Run("failed projects reason, message, and timestamps without marking backup schedule unhealthy", func(t *testing.T) {
+		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 5), nil, snapshotAt(utcAt(22, 2, 0)))
+		mutateApp(t, svc, func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = snapKey
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, requestedAt.Format(time.RFC3339Nano))
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreFailedAnnotation, reqKey)
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreCompletedAtAnnotation, completedAt.Format(time.RFC3339Nano))
+		}, &metav1.Condition{
+			Type:               appv1alpha1.ConditionDiskReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             appv1alpha1.DiskReasonRestoreFailed,
+			Message:            "restoring the disk failed; the service is stopped",
+			LastTransitionTime: metav1.NewTime(completedAt),
+		})
+		h, err := svc.DiskSnapshotHealth(ctx, id)
+		if err != nil {
+			t.Fatalf("DiskSnapshotHealth: %v", err)
+		}
+		if h.State != DiskSnapshotHealthOK {
+			t.Fatalf("health.State = %q, want ok", h.State)
+		}
+		if h.Restore.State != DiskRestoreStateFailed || h.Restore.Reason != appv1alpha1.DiskReasonRestoreFailed ||
+			h.Restore.CompletedAt == nil || !h.Restore.CompletedAt.Equal(completedAt) ||
+			!strings.Contains(h.Restore.Message, "service is stopped") {
+			t.Fatalf("Restore = %+v, want failed at %v", h.Restore, completedAt)
+		}
+	})
+
+	t.Run("SnapshotStoreUnavailable sanitizes operator internals from message", func(t *testing.T) {
+		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 5), nil, snapshotAt(utcAt(22, 2, 0)))
+		mutateApp(t, svc, func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = snapKey
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, requestedAt.Format(time.RFC3339Nano))
+		}, &metav1.Condition{
+			Type:               appv1alpha1.ConditionDiskReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             appv1alpha1.DiskReasonSnapshotStoreUnavailable,
+			Message:            "a snapshot restore was requested but the snapshot store, decrypt key, or operator image is not available",
+			LastTransitionTime: metav1.NewTime(completedAt),
+		})
+		h, err := svc.DiskSnapshotHealth(ctx, id)
+		if err != nil || h.Restore.State != DiskRestoreStateFailed {
+			t.Fatalf("Restore = %+v, %v; want failed", h.Restore, err)
+		}
+		if strings.Contains(h.Restore.Message, "operator image") {
+			t.Fatalf("SnapshotStoreUnavailable leaked internal copy: %q", h.Restore.Message)
+		}
+	})
+
+	t.Run("succeeded survives later DiskReady reset and exposes GraphQL fields", func(t *testing.T) {
+		svc, id := newHealthService(t, utcAt(21, 14, 0), utcAt(22, 11, 6), nil, snapshotAt(utcAt(22, 2, 0)))
+		mutateApp(t, svc, func(a *appv1alpha1.App) {
+			a.Spec.Disk.RestoreSnapshot = snapKey
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, requestedAt.Format(time.RFC3339Nano))
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoredAnnotation, reqKey)
+			metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreCompletedAtAnnotation, completedAt.Format(time.RFC3339Nano))
+		}, &metav1.Condition{
+			Type:               appv1alpha1.ConditionDiskReady,
+			Status:             metav1.ConditionTrue,
+			Reason:             "DiskReady",
+			Message:            "10GB disk mounted at /var/data",
+			LastTransitionTime: metav1.NewTime(completedAt.Add(time.Minute)),
+		})
+		res := graphql.Do(graphql.Params{
+			Schema:  mustSchema(t, svc),
+			Context: ctx,
+			RequestString: fmt.Sprintf(`query {
+				diskSnapshotHealth(id: %q) {
+					state
+					restore { state reason message requestedAt completedAt }
+				}
+			}`, id),
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL errors = %+v", res.Errors)
+		}
+		data := res.Data.(map[string]any)["diskSnapshotHealth"].(map[string]any)
+		restore := data["restore"].(map[string]any)
+		if restore["state"] != DiskRestoreStateSucceeded ||
+			restore["reason"] != appv1alpha1.DiskReasonRestored ||
+			restore["requestedAt"] != requestedAt.Format(time.RFC3339) ||
+			restore["completedAt"] != completedAt.Format(time.RFC3339) {
+			t.Fatalf("GraphQL restore = %+v, want succeeded with timestamps", restore)
 		}
 	})
 }

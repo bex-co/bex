@@ -627,6 +627,7 @@ func (r *AppReconciler) cleanupDisk(ctx context.Context, app *appv1alpha1.App) e
 	if err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
 		delete(meta.Annotations, annotDiskProvisioned)
 		clearDiskSnapshotMarkers(meta)
+		clearDiskRestoreMarkers(meta)
 	}); err != nil {
 		return err
 	}
@@ -639,6 +640,13 @@ func clearDiskSnapshotMarkers(metadata *metav1.ObjectMeta) {
 	delete(metadata.Annotations, annotDiskSnapshots)
 	delete(metadata.Annotations, annotDiskPurgePending)
 	delete(metadata.Annotations, annotDiskPurgeComplete)
+}
+
+func clearDiskRestoreMarkers(metadata *metav1.ObjectMeta) {
+	delete(metadata.Annotations, annotDiskRestored)
+	delete(metadata.Annotations, appv1alpha1.DiskRestoreRequestedAtAnnotation)
+	delete(metadata.Annotations, annotDiskRestoreFailed)
+	delete(metadata.Annotations, annotDiskRestoreCompletedAt)
 }
 
 // markDiskProvisioned stamps the App before its first disk child is created.

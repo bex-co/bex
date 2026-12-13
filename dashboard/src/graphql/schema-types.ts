@@ -2090,6 +2090,16 @@ export type Disk = {
   updatedAt: Maybe<Scalars['String']['output']>;
 };
 
+/** Lifecycle status of the disk's active or latest snapshot restore. */
+export type DiskRestoreStatus = {
+  __typename: 'DiskRestoreStatus';
+  completedAt: Maybe<Scalars['String']['output']>;
+  message: Maybe<Scalars['String']['output']>;
+  reason: Maybe<Scalars['String']['output']>;
+  requestedAt: Maybe<Scalars['String']['output']>;
+  state: Maybe<Scalars['String']['output']>;
+};
+
 export type DiskSnapshot = {
   __typename: 'DiskSnapshot';
   createdAt: Maybe<Scalars['String']['output']>;
@@ -2104,6 +2114,8 @@ export type DiskSnapshotHealth = {
   lastSnapshotAt: Maybe<Scalars['String']['output']>;
   /** unavailable: the operator's DiskReady reason code; failing: the stage the last backup stopped at (read, upload, config); otherwise empty. */
   reason: Maybe<Scalars['String']['output']>;
+  /** Status of the active or latest snapshot restore on this disk. */
+  restore: Maybe<DiskRestoreStatus>;
   state: Maybe<Scalars['String']['output']>;
 };
 
@@ -4143,6 +4155,7 @@ export type MutationRestartServerArgs = {
 
 export type MutationRestoreDiskSnapshotArgs = {
   id: Scalars['String']['input'];
+  instanceId?: InputMaybe<Scalars['String']['input']>;
   snapshotKey: Scalars['String']['input'];
 };
 

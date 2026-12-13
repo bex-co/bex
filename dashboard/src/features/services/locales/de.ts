@@ -5941,6 +5941,40 @@ const deServices: Record<string, TranslationEntry> = {
       "Disk wird wiederhergestellt. Der Service bleibt gestoppt, bis der Vorgang abgeschlossen ist.",
     description: "Toast after a restore is requested",
   },
+  "services.diskRestorePendingTitle": {
+    message: "Snapshot-Wiederherstellung ausstehend",
+    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+  },
+  "services.diskRestoreRunningTitle": {
+    message: "Snapshot-Wiederherstellung läuft",
+    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+  },
+  "services.diskRestoreActiveBody": {
+    message:
+      "Dein Service bleibt gestoppt, während der Snapshot wiederhergestellt wird. Eine weitere Wiederherstellung kann erst nach Abschluss gestartet werden.",
+    description: "Status alert body while a disk snapshot restore is pending or running",
+  },
+  "services.diskRestoreFailedTitle": {
+    message: "Snapshot-Wiederherstellung fehlgeschlagen",
+    description: "Status alert title when a disk snapshot restore failed",
+  },
+  "services.diskRestoreFailedBody": {
+    message:
+      "Dein Service wird auf 0 Replikas gehalten, um die Disk vor unvollständigen Daten zu schützen. Wiederhole die Wiederherstellung unten oder lösche die Disk zur Wiederherstellung.",
+    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+  },
+  "services.diskRestoreSucceededTitle": {
+    message: "Snapshot-Wiederherstellung abgeschlossen",
+    description: "Status alert title after the latest disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBody": {
+    message: "Die letzte Snapshot-Wiederherstellung wurde um {completedAt} abgeschlossen.",
+    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBodyNoTime": {
+    message: "Die letzte Snapshot-Wiederherstellung wurde abgeschlossen.",
+    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+  },
   "services.navShell": {
     message: "Shell",
     description: "Service-detail nav item (running-instance SSH page)",

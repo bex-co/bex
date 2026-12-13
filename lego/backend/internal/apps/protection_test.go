@@ -497,7 +497,7 @@ func TestProtectedMemberDiskVerbsNeedAdmin(t *testing.T) {
 		if updated, err := svc.UpdateDisk(ctxAs("user-a"), disk.ID, nil, nil, &newSize); err != nil || updated.SizeGB != 20 {
 			t.Fatalf("UpdateDisk by non-admin = %+v, %v; want allowed resize to 20GB", updated, err)
 		}
-		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey); !adminOnlyRefusal(err) {
+		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey, ""); !adminOnlyRefusal(err) {
 			t.Fatalf("RestoreDiskSnapshot by non-admin = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
 		}
 		if got := getApp(t, cl, "web"); got.Spec.Disk == nil || got.Spec.Disk.RestoreSnapshot != "" ||
@@ -513,7 +513,7 @@ func TestProtectedMemberDiskVerbsNeedAdmin(t *testing.T) {
 
 		// Admin succeeds restoring and deleting the disk.
 		asAdmin(svc)
-		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey); err != nil {
+		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey, ""); err != nil {
 			t.Fatalf("RestoreDiskSnapshot by admin: %v", err)
 		}
 		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {
@@ -540,7 +540,7 @@ func TestProtectedMemberDiskVerbsNeedAdmin(t *testing.T) {
 		if err != nil || len(views) == 0 {
 			t.Fatalf("ListDiskSnapshots: %v", err)
 		}
-		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey); err != nil {
+		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey, ""); err != nil {
 			t.Fatalf("RestoreDiskSnapshot on unprotected service by non-admin: %v", err)
 		}
 		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {

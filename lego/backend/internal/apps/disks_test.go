@@ -825,7 +825,7 @@ func TestAuthorizeDiskMissingIDAuthorizesBeforeNotFound(t *testing.T) {
 		{
 			name: "RestoreDiskSnapshot", verb: core.AuditVerbRestoreDiskSnapshot, relation: core.RelCanCreate,
 			call: func(ctx context.Context, svc *Service, id string) error {
-				_, err := svc.RestoreDiskSnapshot(ctx, id, "any-key")
+				_, err := svc.RestoreDiskSnapshot(ctx, id, "any-key", "")
 				return err
 			},
 		},

@@ -5937,6 +5937,40 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Диск восстанавливается. Сервис остановлен до завершения.",
     description: "Toast after a restore is requested",
   },
+  "services.diskRestorePendingTitle": {
+    message: "Восстановление снимка ожидает запуска",
+    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+  },
+  "services.diskRestoreRunningTitle": {
+    message: "Идёт восстановление снимка",
+    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+  },
+  "services.diskRestoreActiveBody": {
+    message:
+      "Сервис остановлен на время восстановления снимка. Новое восстановление нельзя запустить до завершения текущего.",
+    description: "Status alert body while a disk snapshot restore is pending or running",
+  },
+  "services.diskRestoreFailedTitle": {
+    message: "Не удалось восстановить снимок",
+    description: "Status alert title when a disk snapshot restore failed",
+  },
+  "services.diskRestoreFailedBody": {
+    message:
+      "Сервис удерживается на 0 репликах, чтобы защитить диск от неполных данных. Повторите восстановление снимка ниже или удалите диск для восстановления.",
+    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+  },
+  "services.diskRestoreSucceededTitle": {
+    message: "Восстановление снимка завершено",
+    description: "Status alert title after the latest disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBody": {
+    message: "Последнее восстановление снимка завершилось {completedAt}.",
+    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBodyNoTime": {
+    message: "Последнее восстановление снимка завершилось.",
+    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+  },
   "services.navShell": {
     message: "Shell",
     description: "Service-detail nav item (running-instance SSH page)",

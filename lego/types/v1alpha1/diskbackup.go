@@ -36,12 +36,51 @@ const (
 	DiskReasonSnapshotCredentialUnavailable = "SnapshotCredentialUnavailable"
 )
 
+// DiskReady reasons for the disk snapshot restore lifecycle (w35/m826).
+// Both operator and bex-api read and write these so restore state projection
+// and concurrent-restore guarding stay in lockstep.
+const (
+	DiskReasonRestorePending           = "DiskRestorePending"
+	DiskReasonRestoreRunning           = "DiskRestoreRunning"
+	DiskReasonRestoreFailed            = "DiskRestoreFailed"
+	DiskReasonRestored                 = "DiskRestored"
+	DiskReasonSnapshotStoreUnavailable = "SnapshotStoreUnavailable"
+)
+
 // DiskRestoreRequestedAtAnnotation stamps each owner restore request (bex-api's
 // RestoreDiskSnapshot). With spec.disk.restoreSnapshot it identifies one
 // request, so the same snapshot can be restored again and a failed restore can
 // be retried by asking again. A CR without it keeps the snapshot alone as the
 // request (w6/089).
 const DiskRestoreRequestedAtAnnotation = "app.bex.co/disk-restore-requested-at"
+
+// DiskRestoredAnnotation records the DiskRestoreRequestKey the last completed
+// restore served.
+const DiskRestoredAnnotation = "app.bex.co/disk-restored"
+
+// DiskRestoreFailedAnnotation records the DiskRestoreRequestKey that last
+// failed, so a retry with a fresh DiskRestoreRequestedAtAnnotation is
+// immediately recognized as pending before the operator clears the old Job.
+const DiskRestoreFailedAnnotation = "app.bex.co/disk-restore-failed"
+
+// DiskRestoreCompletedAtAnnotation records the UTC RFC3339 timestamp when the
+// last restore finished (succeeded or failed), surviving later reconciles that
+// reset the DiskReady condition back to DiskReady.
+const DiskRestoreCompletedAtAnnotation = "app.bex.co/disk-restore-completed-at"
+
+// DiskRestoreRequestKey identifies one owner restore request: the snapshot
+// object plus when it was asked for, or the snapshot alone on a CR from before
+// requests were stamped. Both operator and bex-api compute this key so
+// pending/completed/failed checks stay aligned.
+func DiskRestoreRequestKey(snapshot, requestedAt string) string {
+	if snapshot == "" {
+		return ""
+	}
+	if requestedAt != "" {
+		return snapshot + "@" + requestedAt
+	}
+	return snapshot
+}
 
 // A failed nightly backup leaves <disk prefix>DiskSnapshotFailureRecordPrefix
 // <stage> beside the snapshots, so bex-api can tell the owner why last night's

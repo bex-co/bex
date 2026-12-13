@@ -41,12 +41,38 @@ const (
 	DiskSnapshotHealthFailing = "failing"
 )
 
+// Disk snapshot restore lifecycle states (w35/m826), projected from the App
+// CR's spec.disk.restoreSnapshot, restore annotations, and DiskReady condition.
+const (
+	DiskRestoreStateIdle      = "idle"
+	DiskRestoreStatePending   = "pending"
+	DiskRestoreStateRunning   = "running"
+	DiskRestoreStateFailed    = "failed"
+	DiskRestoreStateSucceeded = "succeeded"
+)
+
+// DiskRestoreStatus describes the active or most recent disk snapshot restore
+// on a disk. Both RestoreDiskSnapshot's concurrent-restore guard and the
+// health/GraphQL/MCP projections read this single classification helper.
+type DiskRestoreStatus struct {
+	State       string     `json:"state"`
+	Reason      string     `json:"reason,omitempty"`
+	Message     string     `json:"message,omitempty"`
+	RequestedAt *time.Time `json:"requestedAt,omitempty"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+}
+
+func (r DiskRestoreStatus) inProgress() bool {
+	return r.State == DiskRestoreStatePending || r.State == DiskRestoreStateRunning
+}
+
 // diskSnapshotDueAfterWindowStart is the latest a nightly snapshot can land
 // after its window opens: the hour-long window, the CronJob's starting
 // deadline, then a full run. Anything later did not happen.
 const diskSnapshotDueAfterWindowStart = time.Hour + appv1alpha1.DiskBackupStartingDeadline + appv1alpha1.DiskBackupActiveDeadline
 
-// DiskSnapshotHealth is whether a disk's nightly snapshots are happening.
+// DiskSnapshotHealth is whether a disk's nightly snapshots are happening, plus
+// the lifecycle status of any active or recent snapshot restore.
 type DiskSnapshotHealth struct {
 	State string
 	// Reason is the operator's DiskReady reason code when State is
@@ -55,7 +81,8 @@ type DiskSnapshotHealth struct {
 	LastSnapshotAt *time.Time
 	// DueBy is when the next snapshot should exist; zero when unavailable and
 	// the store could not be listed.
-	DueBy time.Time
+	DueBy   time.Time
+	Restore DiskRestoreStatus
 }
 
 // DiskSnapshotHealth reports whether a disk's nightly snapshots are being
@@ -67,7 +94,10 @@ func (s *Service) DiskSnapshotHealth(ctx context.Context, diskID string) (DiskSn
 	if err != nil {
 		return DiskSnapshotHealth{}, err
 	}
-	health := DiskSnapshotHealth{State: DiskSnapshotHealthOK}
+	health := DiskSnapshotHealth{
+		State:   DiskSnapshotHealthOK,
+		Restore: projectDiskRestoreStatus(a),
+	}
 	if reason, ok := diskSnapshotUnavailableReason(a); ok {
 		health.State, health.Reason = DiskSnapshotHealthUnavailable, reason
 	}
@@ -147,6 +177,159 @@ func diskSnapshotUnavailableReason(a *appv1alpha1.App) (string, bool) {
 	return "", false
 }
 
+// projectDiskRestoreStatus classifies the active or most recent disk snapshot
+// restore from the App CR's spec, annotations, and DiskReady condition. It is
+// the single source of truth shared between the DISK_RESTORE_IN_PROGRESS guard
+// and GraphQL/MCP status views.
+func projectDiskRestoreStatus(a *appv1alpha1.App) DiskRestoreStatus {
+	if a == nil {
+		return DiskRestoreStatus{State: DiskRestoreStateIdle}
+	}
+	cond := meta.FindStatusCondition(a.Status.Conditions, appv1alpha1.ConditionDiskReady)
+	requestedSnapshot := ""
+	if a.Spec.Disk != nil {
+		requestedSnapshot = a.Spec.Disk.RestoreSnapshot
+	}
+	requestedAtRaw := a.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation]
+	requestedAt := parseOptionalRFC3339(requestedAtRaw)
+	completedAt := parseOptionalRFC3339(a.Annotations[appv1alpha1.DiskRestoreCompletedAtAnnotation])
+	requestKey := appv1alpha1.DiskRestoreRequestKey(requestedSnapshot, requestedAtRaw)
+	restoredKey := a.Annotations[appv1alpha1.DiskRestoredAnnotation]
+	failedKey := a.Annotations[appv1alpha1.DiskRestoreFailedAnnotation]
+
+	status := func(state, reason, rawMsg string, terminal bool) DiskRestoreStatus {
+		out := DiskRestoreStatus{
+			State:       state,
+			Reason:      reason,
+			Message:     diskRestoreMessage(reason, rawMsg),
+			RequestedAt: requestedAt,
+		}
+		if terminal {
+			out.CompletedAt = restoreCompletedAt(completedAt, requestedAt, cond, reason)
+		}
+		return out
+	}
+
+	if requestedSnapshot == "" {
+		if cond != nil {
+			switch {
+			case cond.Status == metav1.ConditionFalse && cond.Reason == appv1alpha1.DiskReasonRestorePending:
+				return status(DiskRestoreStatePending, cond.Reason, cond.Message, false)
+			case cond.Status == metav1.ConditionFalse && cond.Reason == appv1alpha1.DiskReasonRestoreRunning:
+				return status(DiskRestoreStateRunning, cond.Reason, cond.Message, false)
+			case cond.Status == metav1.ConditionFalse && cond.Reason == appv1alpha1.DiskReasonRestoreFailed:
+				return status(DiskRestoreStateFailed, cond.Reason, cond.Message, true)
+			case cond.Status == metav1.ConditionTrue && cond.Reason == appv1alpha1.DiskReasonRestored:
+				return status(DiskRestoreStateSucceeded, cond.Reason, cond.Message, true)
+			}
+		}
+		return DiskRestoreStatus{State: DiskRestoreStateIdle}
+	}
+
+	if restoredKey != "" && restoredKey == requestKey {
+		msg := ""
+		if cond != nil && cond.Reason == appv1alpha1.DiskReasonRestored {
+			msg = cond.Message
+		}
+		return status(DiskRestoreStateSucceeded, appv1alpha1.DiskReasonRestored, msg, true)
+	}
+
+	if failedKey != "" && failedKey == requestKey {
+		reason := appv1alpha1.DiskReasonRestoreFailed
+		msg := ""
+		if cond != nil && cond.Status == metav1.ConditionFalse &&
+			(cond.Reason == appv1alpha1.DiskReasonRestoreFailed || cond.Reason == appv1alpha1.DiskReasonSnapshotStoreUnavailable) {
+			reason = cond.Reason
+			msg = cond.Message
+		}
+		return status(DiskRestoreStateFailed, reason, msg, true)
+	}
+
+	if cond != nil && cond.Status == metav1.ConditionFalse {
+		switch cond.Reason {
+		case appv1alpha1.DiskReasonRestoreFailed, appv1alpha1.DiskReasonSnapshotStoreUnavailable:
+			// If failedKey names an earlier request, or requestedAt is strictly
+			// newer than the failure transition time, a retry is now pending.
+			staleFailure := failedKey != "" ||
+				(requestedAt != nil && !cond.LastTransitionTime.IsZero() && requestedAt.After(cond.LastTransitionTime.Time))
+			if !staleFailure {
+				return status(DiskRestoreStateFailed, cond.Reason, cond.Message, true)
+			}
+		case appv1alpha1.DiskReasonRestoreRunning:
+			return status(DiskRestoreStateRunning, cond.Reason, cond.Message, false)
+		case appv1alpha1.DiskReasonRestorePending:
+			return status(DiskRestoreStatePending, cond.Reason, cond.Message, false)
+		}
+	}
+
+	return status(DiskRestoreStatePending, appv1alpha1.DiskReasonRestorePending, "", false)
+}
+
+func parseOptionalRFC3339(raw string) *time.Time {
+	if raw == "" {
+		return nil
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		t := ts.UTC()
+		return &t
+	}
+	return nil
+}
+
+func restoreCompletedAt(annotated, requestedAt *time.Time, cond *metav1.Condition, matchReason string) *time.Time {
+	if annotated != nil && (requestedAt == nil || !annotated.Before(*requestedAt)) {
+		return annotated
+	}
+	if cond != nil && cond.Reason == matchReason && !cond.LastTransitionTime.IsZero() {
+		t := cond.LastTransitionTime.Time.UTC()
+		if requestedAt == nil || !t.Before(*requestedAt) {
+			return &t
+		}
+	}
+	return nil
+}
+
+func diskRestoreMessage(reason, raw string) string {
+	switch reason {
+	case appv1alpha1.DiskReasonSnapshotStoreUnavailable:
+		return "Snapshot restore is currently unavailable because snapshot storage is not configured."
+	case appv1alpha1.DiskReasonRestorePending:
+		if raw != "" {
+			return raw
+		}
+		return "Waiting to stop the service and start the disk snapshot restore."
+	case appv1alpha1.DiskReasonRestoreRunning:
+		if raw != "" {
+			return raw
+		}
+		return "Restoring the disk from the selected snapshot."
+	case appv1alpha1.DiskReasonRestoreFailed:
+		if raw != "" {
+			return raw
+		}
+		return "The disk snapshot restore failed; the service is held at 0 replicas until you retry or delete the disk."
+	case appv1alpha1.DiskReasonRestored:
+		if raw != "" {
+			return raw
+		}
+		return "The disk snapshot restore completed."
+	default:
+		return raw
+	}
+}
+
+var diskRestoreStatusGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name:        "DiskRestoreStatus",
+	Description: "Lifecycle status of the disk's active or latest snapshot restore.",
+	Fields: graphql.Fields{
+		"state":       gqlutil.StrField(func(v DiskRestoreStatus) any { return v.State }),
+		"reason":      gqlutil.StrField(func(v DiskRestoreStatus) any { return v.Reason }),
+		"message":     gqlutil.StrField(func(v DiskRestoreStatus) any { return v.Message }),
+		"requestedAt": gqlutil.TimeField(func(v DiskRestoreStatus) any { return v.RequestedAt }),
+		"completedAt": gqlutil.TimeField(func(v DiskRestoreStatus) any { return v.CompletedAt }),
+	},
+})
+
 var diskSnapshotHealthGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name:        "DiskSnapshotHealth",
 	Description: "Whether a disk's nightly snapshots are being taken (bex extension).",
@@ -159,5 +342,16 @@ var diskSnapshotHealthGQLType = graphql.NewObject(graphql.ObjectConfig{
 		}(),
 		"lastSnapshotAt": gqlutil.TimeField(func(v DiskSnapshotHealth) any { return v.LastSnapshotAt }),
 		"dueBy":          gqlutil.TimeField(func(v DiskSnapshotHealth) any { return v.DueBy }),
+		"restore": &graphql.Field{
+			Type:        diskRestoreStatusGQLType,
+			Description: "Status of the active or latest snapshot restore on this disk.",
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				h, ok := p.Source.(DiskSnapshotHealth)
+				if !ok {
+					return nil, nil
+				}
+				return h.Restore, nil
+			},
+		},
 	},
 })

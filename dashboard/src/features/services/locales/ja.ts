@@ -5867,6 +5867,40 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "ディスクを復元しています。完了するまでサービスは停止します。",
     description: "Toast after a restore is requested",
   },
+  "services.diskRestorePendingTitle": {
+    message: "スナップショット復元を待機中",
+    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+  },
+  "services.diskRestoreRunningTitle": {
+    message: "スナップショット復元を実行中",
+    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+  },
+  "services.diskRestoreActiveBody": {
+    message:
+      "スナップショットの復元中はサービスが停止します。この復元が完了するまで別の復元は開始できません。",
+    description: "Status alert body while a disk snapshot restore is pending or running",
+  },
+  "services.diskRestoreFailedTitle": {
+    message: "スナップショット復元に失敗しました",
+    description: "Status alert title when a disk snapshot restore failed",
+  },
+  "services.diskRestoreFailedBody": {
+    message:
+      "不完全なデータからディスクを保護するため、サービスはレプリカ数 0 で停止しています。下からスナップショット復元を再試行するか、ディスクを削除して復旧してください。",
+    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+  },
+  "services.diskRestoreSucceededTitle": {
+    message: "スナップショット復元が完了しました",
+    description: "Status alert title after the latest disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBody": {
+    message: "直近のスナップショット復元は {completedAt} に完了しました。",
+    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBodyNoTime": {
+    message: "直近のスナップショット復元が完了しました。",
+    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+  },
   "services.navShell": {
     message: "シェル",
     description: "Service-detail nav item (running-instance SSH page)",

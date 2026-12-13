@@ -1728,6 +1728,14 @@ type Disk {
   updatedAt: String
 }
 
+type DiskRestoreStatus {
+  completedAt: String
+  message: String
+  reason: String
+  requestedAt: String
+  state: String
+}
+
 type DiskSnapshot {
   createdAt: String
   instanceId: String
@@ -1738,6 +1746,7 @@ type DiskSnapshotHealth {
   dueBy: String
   lastSnapshotAt: String
   reason: String
+  restore: DiskRestoreStatus
   state: String
 }
 
@@ -2495,7 +2504,7 @@ type Mutation {
   resendWorkspaceInvite(inviteId: String!, workspaceId: String!): WorkspaceInvite
   restartDatabase(id: String!): Database
   restartServer(serviceId: String!): Deploy
-  restoreDiskSnapshot(id: String!, snapshotKey: String!): Disk
+  restoreDiskSnapshot(id: String!, instanceId: String, snapshotKey: String!): Disk
   restoreSandboxGroupCredential(id: String!, ownerId: String, sandboxGroupId: String!, versionId: Int!): SandboxGroupCredential
   resumeAgentAutomation(id: String!, ownerId: String): AgentAutomation!
   resumeAgentSession(id: String!): AgentSession

@@ -5940,6 +5940,40 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Restaurando o disco. O serviço fica parado até a conclusão.",
     description: "Toast after a restore is requested",
   },
+  "services.diskRestorePendingTitle": {
+    message: "Restauração de snapshot pendente",
+    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+  },
+  "services.diskRestoreRunningTitle": {
+    message: "Restauração de snapshot em andamento",
+    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+  },
+  "services.diskRestoreActiveBody": {
+    message:
+      "Seu serviço permanece parado enquanto o snapshot é restaurado. Outra restauração não pode começar até esta terminar.",
+    description: "Status alert body while a disk snapshot restore is pending or running",
+  },
+  "services.diskRestoreFailedTitle": {
+    message: "Falha ao restaurar snapshot",
+    description: "Status alert title when a disk snapshot restore failed",
+  },
+  "services.diskRestoreFailedBody": {
+    message:
+      "Seu serviço está mantido em 0 réplicas para proteger o disco contra dados parciais. Tente restaurar um snapshot abaixo novamente ou exclua o disco para recuperar.",
+    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+  },
+  "services.diskRestoreSucceededTitle": {
+    message: "Restauração de snapshot concluída",
+    description: "Status alert title after the latest disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBody": {
+    message: "A última restauração de snapshot terminou em {completedAt}.",
+    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBodyNoTime": {
+    message: "A última restauração de snapshot terminou.",
+    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+  },
   "services.navShell": {
     message: "Shell",
     description: "Service-detail nav item (running-instance SSH page)",

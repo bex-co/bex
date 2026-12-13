@@ -560,61 +560,17 @@ func diskSnapshotWriterOwned(app *appv1alpha1.App, obj metav1.Object, parents ma
 func (r *AppReconciler) quiesceDiskSnapshotWriters(ctx context.Context, app *appv1alpha1.App) (bool, error) {
 	// Legacy writers lack App UID labels. Foreground deletion retains their
 	// CronJob/Job owner chain until the dependent Pods are gone.
-	parents := map[types.UID]bool{}
-	var objects []client.Object
-	cron := &batchv1.CronJob{}
-	if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: diskBackupName(app.Name)}, cron); err == nil {
-		if diskSnapshotWriterOwned(app, cron, parents) {
-			parents[cron.UID] = true
-			objects = append(objects, cron)
-		} else if app.Annotations[annotDiskSnapshots] != "" {
-			return false, fmt.Errorf("disk snapshot schedule belongs to a different App lifetime")
-		}
-	} else if !apierrors.IsNotFound(err) {
+	objects, hasBackupWriter, err := r.collectDiskSnapshotWriters(ctx, app)
+	if err != nil {
 		return false, err
-	}
-	selector := client.MatchingLabels{labelApp: app.Name}
-	isWriter := func(obj metav1.Object) bool {
-		return obj.GetLabels()[execution.LabelComponent] == diskBackupComponent || obj.GetLabels()["app.kubernetes.io/name"] == diskBackupComponent
-	}
-	var jobs batchv1.JobList
-	if err := r.List(ctx, &jobs, client.InNamespace(app.Namespace), selector); err != nil {
-		return false, err
-	}
-	for i := range jobs.Items {
-		if !isWriter(&jobs.Items[i]) {
-			continue
-		}
-		if !diskSnapshotWriterOwned(app, &jobs.Items[i], parents) {
-			if app.Annotations[annotDiskSnapshots] != "" {
-				return false, fmt.Errorf("disk snapshot Job %s belongs to an unverified App lifetime", jobs.Items[i].Name)
-			}
-			continue
-		}
-		parents[jobs.Items[i].UID] = true
-		objects = append(objects, &jobs.Items[i])
-	}
-	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(app.Namespace), selector); err != nil {
-		return false, err
-	}
-	for i := range pods.Items {
-		if !isWriter(&pods.Items[i]) {
-			continue
-		}
-		if !diskSnapshotWriterOwned(app, &pods.Items[i], parents) {
-			if app.Annotations[annotDiskSnapshots] != "" {
-				return false, fmt.Errorf("disk snapshot Pod %s belongs to an unverified App lifetime", pods.Items[i].Name)
-			}
-			continue
-		}
-		objects = append(objects, &pods.Items[i])
 	}
 	if len(objects) == 0 {
 		return true, nil
 	}
-	if err := r.markDiskSnapshotCleanup(ctx, app); err != nil {
-		return false, err
+	if hasBackupWriter {
+		if err := r.markDiskSnapshotCleanup(ctx, app); err != nil {
+			return false, err
+		}
 	}
 	for _, obj := range objects {
 		if obj.GetDeletionTimestamp().IsZero() {
@@ -625,6 +581,128 @@ func (r *AppReconciler) quiesceDiskSnapshotWriters(ctx context.Context, app *app
 		}
 	}
 	return false, nil
+}
+
+func (r *AppReconciler) collectDiskSnapshotWriters(ctx context.Context, app *appv1alpha1.App) ([]client.Object, bool, error) {
+	parents := map[types.UID]bool{}
+	seenJobs := map[types.UID]bool{}
+	var restoreJobUID types.UID
+	var objects []client.Object
+	hasBackupWriter := false
+	strict := app.Annotations[annotDiskSnapshots] != ""
+
+	cron := &batchv1.CronJob{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: diskBackupName(app.Name)}, cron); err == nil {
+		if diskSnapshotWriterOwned(app, cron, parents) {
+			parents[cron.UID] = true
+			hasBackupWriter = true
+			objects = append(objects, cron)
+		} else if strict {
+			return nil, false, fmt.Errorf("disk snapshot schedule belongs to a different App lifetime")
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return nil, false, err
+	}
+
+	// Look up the restore Job directly by name too, so a lingering dskrst- Job
+	// is always removed during disk teardown even when annotDiskSnapshots is
+	// absent or the Job lacks backup-component labels (w35/m826). A restore Job
+	// reads snapshots rather than writing them, so finding it alone never sets
+	// hasBackupWriter (which would require an S3 purge).
+	restoreName := diskRestoreName(app.Name)
+	restoreJob := &batchv1.Job{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: restoreName}, restoreJob); err == nil {
+		if diskSnapshotWriterOwned(app, restoreJob, parents) {
+			parents[restoreJob.UID] = true
+			seenJobs[restoreJob.UID] = true
+			restoreJobUID = restoreJob.UID
+			objects = append(objects, restoreJob)
+		} else if strict {
+			return nil, false, fmt.Errorf("disk snapshot Job %s belongs to an unverified App lifetime", restoreJob.Name)
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return nil, false, err
+	}
+
+	jobs, jobHasBackup, jobRestoreUID, err := r.collectDiskWriterJobs(ctx, app, parents, seenJobs, restoreName, strict)
+	if err != nil {
+		return nil, false, err
+	}
+	if jobRestoreUID != "" {
+		restoreJobUID = jobRestoreUID
+	}
+	hasBackupWriter = hasBackupWriter || jobHasBackup
+	objects = append(objects, jobs...)
+
+	pods, podHasBackup, err := r.collectDiskWriterPods(ctx, app, parents, restoreJobUID, strict)
+	if err != nil {
+		return nil, false, err
+	}
+	hasBackupWriter = hasBackupWriter || podHasBackup
+	objects = append(objects, pods...)
+	return objects, hasBackupWriter, nil
+}
+
+func isDiskBackupWriter(obj metav1.Object) bool {
+	return obj.GetLabels()[execution.LabelComponent] == diskBackupComponent || obj.GetLabels()["app.kubernetes.io/name"] == diskBackupComponent
+}
+
+func (r *AppReconciler) collectDiskWriterJobs(ctx context.Context, app *appv1alpha1.App, parents, seenJobs map[types.UID]bool, restoreName string, strict bool) ([]client.Object, bool, types.UID, error) {
+	var jobs batchv1.JobList
+	if err := r.List(ctx, &jobs, client.InNamespace(app.Namespace), client.MatchingLabels{labelApp: app.Name}); err != nil {
+		return nil, false, "", err
+	}
+	var objects []client.Object
+	hasBackupWriter := false
+	var restoreJobUID types.UID
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		if seenJobs[job.UID] || !isDiskBackupWriter(job) {
+			continue
+		}
+		if !diskSnapshotWriterOwned(app, job, parents) {
+			if strict {
+				return nil, false, "", fmt.Errorf("disk snapshot Job %s belongs to an unverified App lifetime", job.Name)
+			}
+			continue
+		}
+		parents[job.UID] = true
+		if job.Name == restoreName {
+			restoreJobUID = job.UID
+		} else {
+			hasBackupWriter = true
+		}
+		objects = append(objects, job)
+	}
+	return objects, hasBackupWriter, restoreJobUID, nil
+}
+
+func (r *AppReconciler) collectDiskWriterPods(ctx context.Context, app *appv1alpha1.App, parents map[types.UID]bool, restoreJobUID types.UID, strict bool) ([]client.Object, bool, error) {
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(app.Namespace), client.MatchingLabels{labelApp: app.Name}); err != nil {
+		return nil, false, err
+	}
+	var objects []client.Object
+	hasBackupWriter := false
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		owner := metav1.GetControllerOf(pod)
+		ownedByRestore := owner != nil && restoreJobUID != "" && owner.UID == restoreJobUID
+		if !ownedByRestore && !isDiskBackupWriter(pod) {
+			continue
+		}
+		if !diskSnapshotWriterOwned(app, pod, parents) {
+			if strict {
+				return nil, false, fmt.Errorf("disk snapshot Pod %s belongs to an unverified App lifetime", pod.Name)
+			}
+			continue
+		}
+		if !ownedByRestore {
+			hasBackupWriter = true
+		}
+		objects = append(objects, pod)
+	}
+	return objects, hasBackupWriter, nil
 }
 
 // snapshotPrefixFor is the object-store prefix a disk's snapshots live under —
@@ -641,7 +719,9 @@ const (
 	// It is what makes the intent edge-triggered: the operator acts when
 	// spec.disk.restoreSnapshot differs from this, so a finished restore does
 	// not loop, and re-requesting the SAME snapshot deliberately runs again.
-	annotDiskRestored = "app.bex.co/disk-restored"
+	annotDiskRestored           = appv1alpha1.DiskRestoredAnnotation
+	annotDiskRestoreFailed      = appv1alpha1.DiskRestoreFailedAnnotation
+	annotDiskRestoreCompletedAt = appv1alpha1.DiskRestoreCompletedAtAnnotation
 	// annotDiskRestoreRequest records, on the restore Job, which request it
 	// serves (diskRestoreRequest).
 	annotDiskRestoreRequest = "app.bex.co/disk-restore-request"
@@ -675,7 +755,7 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		// Never start a restore that cannot finish: the Job wipes the volume
 		// before it extracts, so one that fails to start correctly would
 		// destroy data and restore nothing.
-		setDiskCondition(app, false, "SnapshotStoreUnavailable",
+		setDiskCondition(app, false, appv1alpha1.DiskReasonSnapshotStoreUnavailable,
 			"a snapshot restore was requested but the snapshot store, decrypt key, or operator image is not available")
 		return false, nil
 	}
@@ -693,14 +773,14 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 			return true, err
 		}
 		if ready, err := r.diskDetachedFromService(ctx, app); err != nil || !ready {
-			setDiskCondition(app, false, "DiskRestorePending", "stopping the service before restoring its disk")
+			setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "stopping the service before restoring its disk")
 			return true, err
 		}
 		// An initial deploy hook still running mounts the same volume beside
 		// the service's node. It is left to finish, like an earlier restore:
 		// the restore starts once it has let go (w33/m435).
 		if held, err := r.initialDeployHookHoldsDisk(ctx, app); err != nil || held {
-			setDiskCondition(app, false, "DiskRestorePending", "waiting for the initial deploy hook to finish before restoring the disk")
+			setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "waiting for the initial deploy hook to finish before restoring the disk")
 			return true, err
 		}
 		return true, r.createDiskRestoreJob(ctx, app, requested, request)
@@ -709,14 +789,14 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 	}
 
 	if job.DeletionTimestamp != nil {
-		setDiskCondition(app, false, "DiskRestorePending", "clearing the previous restore before this one")
+		setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "clearing the previous restore before this one")
 		return true, nil
 	}
 	if restoreJobRequest(job) != request {
 		if job.Status.Succeeded == 0 && job.Status.Failed == 0 {
 			// A restore for an earlier request is still writing the volume.
 			// Never interrupt it: the new one starts after it ends.
-			setDiskCondition(app, false, "DiskRestoreRunning", "finishing an earlier restore before this one")
+			setDiskCondition(app, false, appv1alpha1.DiskReasonRestoreRunning, "finishing an earlier restore before this one")
 			return true, nil
 		}
 		// A finished Job for an earlier request (a retry after a failure, or
@@ -726,7 +806,7 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 			!apierrors.IsNotFound(err) {
 			return true, err
 		}
-		setDiskCondition(app, false, "DiskRestorePending", "clearing the previous restore before this one")
+		setDiskCondition(app, false, appv1alpha1.DiskReasonRestorePending, "clearing the previous restore before this one")
 		return true, nil
 	}
 
@@ -736,6 +816,8 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 		// bring the service back on the restored volume.
 		if err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
 			metav1.SetMetaDataAnnotation(meta, annotDiskRestored, request)
+			delete(meta.Annotations, annotDiskRestoreFailed)
+			metav1.SetMetaDataAnnotation(meta, annotDiskRestoreCompletedAt, time.Now().UTC().Format(time.RFC3339))
 		}); err != nil {
 			return true, err
 		}
@@ -743,17 +825,25 @@ func (r *AppReconciler) reconcileDiskRestore(ctx context.Context, app *appv1alph
 			!apierrors.IsNotFound(err) {
 			return true, err
 		}
-		setDiskCondition(app, true, "DiskRestored", fmt.Sprintf("restored the disk from %s", requested))
+		setDiskCondition(app, true, appv1alpha1.DiskReasonRestored, fmt.Sprintf("restored the disk from %s", requested))
 		return false, nil
 	case job.Status.Failed > 0:
 		// Deliberately terminal: the volume may hold a partial extraction, so
 		// the service stays down and the request stays pending until an owner
 		// retries or clears it. Bringing it up here would serve half a disk.
-		setDiskCondition(app, false, "DiskRestoreFailed",
+		if app.Annotations[annotDiskRestoreFailed] != request {
+			if err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
+				metav1.SetMetaDataAnnotation(meta, annotDiskRestoreFailed, request)
+				metav1.SetMetaDataAnnotation(meta, annotDiskRestoreCompletedAt, time.Now().UTC().Format(time.RFC3339))
+			}); err != nil {
+				return true, err
+			}
+		}
+		setDiskCondition(app, false, appv1alpha1.DiskReasonRestoreFailed,
 			fmt.Sprintf("restoring the disk from %s failed; the service is stopped and the request is still pending", requested))
 		return true, nil
 	default:
-		setDiskCondition(app, false, "DiskRestoreRunning", fmt.Sprintf("restoring the disk from %s", requested))
+		setDiskCondition(app, false, appv1alpha1.DiskReasonRestoreRunning, fmt.Sprintf("restoring the disk from %s", requested))
 		return true, nil
 	}
 }
@@ -810,11 +900,10 @@ func diskRestoreOwed(app *appv1alpha1.App) bool {
 // snapshot plus when it was asked for, or the snapshot alone on a CR from
 // before requests were stamped, so no earlier restore is ever re-run.
 func diskRestoreRequest(app *appv1alpha1.App) string {
-	requested := app.Spec.Disk.RestoreSnapshot
-	if at := app.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation]; at != "" {
-		return requested + "@" + at
-	}
-	return requested
+	return appv1alpha1.DiskRestoreRequestKey(
+		app.Spec.Disk.RestoreSnapshot,
+		app.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation],
+	)
 }
 
 // restoreJobRequest is the request a restore Job serves. A Job created before

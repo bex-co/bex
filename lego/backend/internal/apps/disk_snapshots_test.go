@@ -18,15 +18,24 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/snapshotticket"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -117,7 +126,7 @@ func TestRestoreRequestsTheSnapshotOnTheSpec(t *testing.T) {
 
 	sink := &captureAuditSink{}
 	svc.Audit = sink
-	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey); err != nil {
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey, ""); err != nil {
 		t.Fatalf("RestoreDiskSnapshot: %v", err)
 	}
 	// The audit row carries the restored disk: Render's disk_snapshot_restored
@@ -141,13 +150,26 @@ func TestRestoreRequestsTheSnapshotOnTheSpec(t *testing.T) {
 	if first == "" {
 		t.Fatal("restore request carries no requested-at stamp")
 	}
+	// Calling again while the first restore is still pending must be rejected
+	// with 409 DISK_RESTORE_IN_PROGRESS without touching the CR (w35/m826).
 	svc.Base.Clock = func() time.Time { return time.Now().Add(time.Minute) }
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey, ""); !isDiskRestoreInProgress(err) {
+		t.Fatalf("concurrent RestoreDiskSnapshot = %v, want %s", err, DiskRestoreInProgressCode)
+	}
+	// Once the operator records the first restore completed, asking again for
+	// the same snapshot (even with a legacy ticket lacking SnapshotCreatedAt)
+	// is allowed and gets a fresh requested-at stamp.
+	metav1.SetMetaDataAnnotation(&stored.ObjectMeta, appv1alpha1.DiskRestoredAnnotation,
+		appv1alpha1.DiskRestoreRequestKey(stored.Spec.Disk.RestoreSnapshot, first))
+	if err := svc.Client.Update(context.Background(), stored); err != nil {
+		t.Fatalf("mark first restore completed: %v", err)
+	}
 	legacy, err := snapshotticket.Mint(snapshotSecret, diskID, snapshotObject(1).Key, time.Time{}, svc.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, legacy); err != nil {
-		t.Fatalf("second RestoreDiskSnapshot: %v", err)
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, legacy, ""); err != nil {
+		t.Fatalf("second RestoreDiskSnapshot after completion: %v", err)
 	}
 	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, stored); err != nil {
 		t.Fatalf("get app: %v", err)
@@ -183,7 +205,7 @@ func TestRestoreRefusesBadKeysWithoutTouchingTheService(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			svc, _, diskID := newSnapshotService(snapshotObject(1))
 
-			_, err := svc.RestoreDiskSnapshot(context.Background(), diskID, key)
+			_, err := svc.RestoreDiskSnapshot(context.Background(), diskID, key, "")
 			if !errors.Is(err, core.ErrBadRequest) {
 				t.Fatalf("RestoreDiskSnapshot(%s) = %v, want bad request", name, err)
 			}
@@ -211,7 +233,7 @@ func TestSnapshotVerbsReportUnavailableWithoutAStore(t *testing.T) {
 	if _, err := svc.ListDiskSnapshots(context.Background(), view.ID); !errors.Is(err, core.ErrUnavailable) {
 		t.Fatalf("ListDiskSnapshots = %v, want unavailable", err)
 	}
-	if _, err := svc.RestoreDiskSnapshot(context.Background(), view.ID, "any"); !errors.Is(err, core.ErrUnavailable) {
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), view.ID, "any", ""); !errors.Is(err, core.ErrUnavailable) {
 		t.Fatalf("RestoreDiskSnapshot = %v, want unavailable", err)
 	}
 }
@@ -231,7 +253,7 @@ func TestSnapshotVerbsReportNotConfiguredWithAStableCode(t *testing.T) {
 	// svc has no DiskSnapshots store wired — the production default today.
 
 	_, listErr := svc.ListDiskSnapshots(context.Background(), disk.ID)
-	_, restoreErr := svc.RestoreDiskSnapshot(context.Background(), disk.ID, "any-key")
+	_, restoreErr := svc.RestoreDiskSnapshot(context.Background(), disk.ID, "any-key", "")
 
 	for name, err := range map[string]error{"list": listErr, "restore": restoreErr} {
 		if err == nil {
@@ -268,7 +290,7 @@ func TestSnapshotNotConfiguredIsOneAnswerForEverySurface(t *testing.T) {
 		t.Fatalf("AddDisk: %v", err)
 	}
 	_, listErr := svc.ListDiskSnapshots(context.Background(), disk.ID)
-	_, restoreErr := svc.RestoreDiskSnapshot(context.Background(), disk.ID, "any-key")
+	_, restoreErr := svc.RestoreDiskSnapshot(context.Background(), disk.ID, "any-key", "")
 
 	for name, e := range map[string]error{"list": listErr, "restore": restoreErr} {
 		var coded *core.CodedError
@@ -309,7 +331,7 @@ func TestRestoreDiskSnapshotReconstructsNilSpecDisk(t *testing.T) {
 		t.Fatalf("clear spec.disk: %v", err)
 	}
 
-	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey); err != nil {
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey, ""); err != nil {
 		t.Fatalf("RestoreDiskSnapshot with nil spec.disk: %v", err)
 	}
 	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, stored); err != nil {
@@ -335,7 +357,7 @@ func TestUpdateDiskPreservesRestoreSnapshot(t *testing.T) {
 	if err != nil || len(views) == 0 {
 		t.Fatalf("ListDiskSnapshots: %v (%d)", err, len(views))
 	}
-	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey); err != nil {
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey, ""); err != nil {
 		t.Fatalf("RestoreDiskSnapshot: %v", err)
 	}
 
@@ -381,4 +403,320 @@ func TestUpdateDiskPreservesRestoreSnapshot(t *testing.T) {
 			t.Fatalf("after %s: DiskRestoreRequestedAtAnnotation = %q, want %q preserved", tc.label, after.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation], wantStamp)
 		}
 	}
+}
+
+func isDiskRestoreInProgress(err error) bool {
+	var coded *core.CodedError
+	return errors.Is(err, core.ErrConflict) && errors.As(err, &coded) && coded.Code == DiskRestoreInProgressCode
+}
+
+func TestRestoreDiskSnapshotConcurrentGuardAndFailedRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+
+	readApp := func(svc *Service) *appv1alpha1.App {
+		t.Helper()
+		var stored appv1alpha1.App
+		if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "web"}, &stored); err != nil {
+			t.Fatalf("get app: %v", err)
+		}
+		return &stored
+	}
+
+	t.Run("rejects pending and running restores with 409 DISK_RESTORE_IN_PROGRESS without mutating CR", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			reason string
+		}{
+			{"pending intent before operator reconciles", ""},
+			{"operator DiskRestorePending condition", appv1alpha1.DiskReasonRestorePending},
+			{"operator DiskRestoreRunning condition", appv1alpha1.DiskReasonRestoreRunning},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc, _, diskID := newSnapshotService(snapshotObject(1), snapshotObject(2))
+				svc.Base.Clock = func() time.Time { return now }
+				views, err := svc.ListDiskSnapshots(ctx, diskID)
+				if err != nil || len(views) != 2 {
+					t.Fatalf("ListDiskSnapshots: %v (%d)", err, len(views))
+				}
+				if _, err := svc.RestoreDiskSnapshot(ctx, diskID, views[0].SnapshotKey, ""); err != nil {
+					t.Fatalf("first RestoreDiskSnapshot: %v", err)
+				}
+				if tc.reason != "" {
+					stored := readApp(svc)
+					stored.Status.Conditions = []metav1.Condition{{
+						Type:               appv1alpha1.ConditionDiskReady,
+						Status:             metav1.ConditionFalse,
+						Reason:             tc.reason,
+						LastTransitionTime: metav1.NewTime(now.Add(5 * time.Second)),
+					}}
+					if err := svc.Client.Update(ctx, stored); err != nil {
+						t.Fatalf("update status: %v", err)
+					}
+				}
+				before := readApp(svc)
+				svc.Base.Clock = func() time.Time { return now.Add(time.Minute) }
+
+				// Direct service call
+				if _, err := svc.RestoreDiskSnapshot(ctx, diskID, views[1].SnapshotKey, ""); !isDiskRestoreInProgress(err) {
+					t.Fatalf("RestoreDiskSnapshot = %v, want 409 %s", err, DiskRestoreInProgressCode)
+				}
+
+				// REST
+				mux := diskRESTMux(t, svc)
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/v1/disks/"+diskID+"/snapshots/restore",
+					strings.NewReader(fmt.Sprintf(`{"snapshotKey":%q}`, views[1].SnapshotKey)))
+				mux.ServeHTTP(rec, req)
+				if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), DiskRestoreInProgressCode) {
+					t.Fatalf("REST = %d %s, want 409 %s", rec.Code, rec.Body.String(), DiskRestoreInProgressCode)
+				}
+
+				// GraphQL
+				schema := mustSchema(t, svc)
+				res := graphql.Do(graphql.Params{
+					Schema:        schema,
+					Context:       ctx,
+					RequestString: fmt.Sprintf(`mutation { restoreDiskSnapshot(id: %q, snapshotKey: %q) { id } }`, diskID, views[1].SnapshotKey),
+				})
+				if len(res.Errors) == 0 || res.Errors[0].Extensions["code"] != DiskRestoreInProgressCode {
+					t.Fatalf("GraphQL errors = %+v, want code %s", res.Errors, DiskRestoreInProgressCode)
+				}
+
+				// MCP
+				session := connectDiskMCP(t, svc)
+				mcpRes, callErr := session.CallTool(ctx, &mcp.CallToolParams{
+					Name:      "restore_disk_snapshot",
+					Arguments: map[string]any{"diskId": diskID, "snapshotKey": views[1].SnapshotKey},
+				})
+				if callErr != nil || !mcpRes.IsError || !strings.Contains(mcpText(t, mcpRes), DiskRestoreInProgressCode) {
+					t.Fatalf("MCP restore = %+v err=%v, want error containing %s", mcpRes, callErr, DiskRestoreInProgressCode)
+				}
+
+				// Zero CR mutation across all surfaces.
+				after := readApp(svc)
+				if after.Spec.Disk.RestoreSnapshot != before.Spec.Disk.RestoreSnapshot ||
+					after.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation] != before.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation] {
+					t.Fatalf("refused concurrent restore mutated CR: before=%+v/%q after=%+v/%q",
+						before.Spec.Disk, before.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation],
+						after.Spec.Disk, after.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation])
+				}
+			})
+		}
+	})
+
+	t.Run("allows retry after DiskRestoreFailed and then guards the new in-flight retry", func(t *testing.T) {
+		svc, _, diskID := newSnapshotService(snapshotObject(1), snapshotObject(2))
+		svc.Base.Clock = func() time.Time { return now }
+		views, err := svc.ListDiskSnapshots(ctx, diskID)
+		if err != nil {
+			t.Fatalf("ListDiskSnapshots: %v", err)
+		}
+		if _, err := svc.RestoreDiskSnapshot(ctx, diskID, views[0].SnapshotKey, ""); err != nil {
+			t.Fatalf("first restore: %v", err)
+		}
+		stored := readApp(svc)
+		failedReq := appv1alpha1.DiskRestoreRequestKey(stored.Spec.Disk.RestoreSnapshot, stored.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation])
+		metav1.SetMetaDataAnnotation(&stored.ObjectMeta, appv1alpha1.DiskRestoreFailedAnnotation, failedReq)
+		if err := svc.Client.Update(ctx, stored); err != nil {
+			t.Fatalf("update failed annotation: %v", err)
+		}
+		stored.Status.Conditions = []metav1.Condition{{
+			Type:               appv1alpha1.ConditionDiskReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             appv1alpha1.DiskReasonRestoreFailed,
+			Message:            "restore failed",
+			LastTransitionTime: metav1.NewTime(now.Add(30 * time.Second)),
+		}}
+		if err := svc.Client.Update(ctx, stored); err != nil {
+			t.Fatalf("update status: %v", err)
+		}
+
+		// Retry with a different snapshot succeeds.
+		svc.Base.Clock = func() time.Time { return now.Add(2 * time.Minute) }
+		if _, err := svc.RestoreDiskSnapshot(ctx, diskID, views[1].SnapshotKey, ""); err != nil {
+			t.Fatalf("retry after DiskRestoreFailed: %v", err)
+		}
+		retried := readApp(svc)
+		if retried.Spec.Disk.RestoreSnapshot != snapshotObject(1).Key {
+			t.Fatalf("RestoreSnapshot = %q, want %q", retried.Spec.Disk.RestoreSnapshot, snapshotObject(1).Key)
+		}
+
+		// Immediately calling again before operator clears the old condition must now conflict.
+		svc.Base.Clock = func() time.Time { return now.Add(3 * time.Minute) }
+		if _, err := svc.RestoreDiskSnapshot(ctx, diskID, views[0].SnapshotKey, ""); !isDiskRestoreInProgress(err) {
+			t.Fatalf("concurrent call during retry = %v, want 409 %s", err, DiskRestoreInProgressCode)
+		}
+	})
+}
+
+func TestRestoreDiskSnapshotInstanceIDValidationAcrossSurfaces(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+
+	setupWithPod := func(t *testing.T) (*Service, string, string, string, string) {
+		t.Helper()
+		svc, _, diskID := newSnapshotService(snapshotObject(1))
+		svc.Base.Clock = func() time.Time { return now }
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "web-7c9f8b7b4c-abcde",
+				Namespace: "default",
+				Labels:    map[string]string{core.PodLabelApp: "web"},
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+		if err := svc.Client.Create(ctx, pod); err != nil {
+			t.Fatalf("create pod: %v", err)
+		}
+		views, err := svc.ListDiskSnapshots(ctx, diskID)
+		if err != nil || len(views) == 0 {
+			t.Fatalf("ListDiskSnapshots: %v", err)
+		}
+		liveInstanceID := ids.ServiceInstanceID(views[0].InstanceID, pod.Name)
+		return svc, diskID, views[0].SnapshotKey, views[0].InstanceID, liveInstanceID
+	}
+
+	t.Run("accepts omitted, disk.AppID, and live pod instanceId across REST, GraphQL, and MCP", func(t *testing.T) {
+		for _, surface := range []string{"rest", "graphql", "mcp"} {
+			for _, idKind := range []string{"omitted", "appID", "liveInstance"} {
+				t.Run(surface+"/"+idKind, func(t *testing.T) {
+					svc, diskID, snapKey, appInstanceID, liveInstanceID := setupWithPod(t)
+					instanceID := ""
+					switch idKind {
+					case "appID":
+						instanceID = appInstanceID
+					case "liveInstance":
+						instanceID = liveInstanceID
+					}
+
+					switch surface {
+					case "rest":
+						body := fmt.Sprintf(`{"snapshotKey":%q}`, snapKey)
+						if instanceID != "" {
+							body = fmt.Sprintf(`{"snapshotKey":%q,"instanceId":%q}`, snapKey, instanceID)
+						}
+						rec := httptest.NewRecorder()
+						req := httptest.NewRequest(http.MethodPost, "/v1/disks/"+diskID+"/snapshots/restore", strings.NewReader(body))
+						diskRESTMux(t, svc).ServeHTTP(rec, req)
+						if rec.Code != http.StatusOK {
+							t.Fatalf("REST = %d %s, want 200", rec.Code, rec.Body.String())
+						}
+					case "graphql":
+						query := fmt.Sprintf(`mutation { restoreDiskSnapshot(id: %q, snapshotKey: %q) { id } }`, diskID, snapKey)
+						if instanceID != "" {
+							query = fmt.Sprintf(`mutation { restoreDiskSnapshot(id: %q, snapshotKey: %q, instanceId: %q) { id } }`, diskID, snapKey, instanceID)
+						}
+						res := graphql.Do(graphql.Params{Schema: mustSchema(t, svc), Context: ctx, RequestString: query})
+						if len(res.Errors) > 0 {
+							t.Fatalf("GraphQL errors = %+v", res.Errors)
+						}
+					case "mcp":
+						args := map[string]any{"diskId": diskID, "snapshotKey": snapKey}
+						if instanceID != "" {
+							args["instanceId"] = instanceID
+						}
+						mcpRes, err := connectDiskMCP(t, svc).CallTool(ctx, &mcp.CallToolParams{Name: "restore_disk_snapshot", Arguments: args})
+						if err != nil || mcpRes.IsError {
+							t.Fatalf("MCP restore = %+v err=%v", mcpRes, err)
+						}
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("rejects bogus or foreign instanceId with 400 and zero CR mutation across REST, GraphQL, and MCP", func(t *testing.T) {
+		svc, diskID, snapKey, _, _ := setupWithPod(t)
+		for _, badID := range []string{"srv-foreign", "web-zzzzz", "bogus-instance"} {
+			// REST
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/v1/disks/"+diskID+"/snapshots/restore",
+				strings.NewReader(fmt.Sprintf(`{"snapshotKey":%q,"instanceId":%q}`, snapKey, badID)))
+			diskRESTMux(t, svc).ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("REST(%q) = %d %s, want 400", badID, rec.Code, rec.Body.String())
+			}
+
+			// GraphQL
+			res := graphql.Do(graphql.Params{
+				Schema:        mustSchema(t, svc),
+				Context:       ctx,
+				RequestString: fmt.Sprintf(`mutation { restoreDiskSnapshot(id: %q, snapshotKey: %q, instanceId: %q) { id } }`, diskID, snapKey, badID),
+			})
+			if len(res.Errors) == 0 {
+				t.Fatalf("GraphQL(%q) succeeded, want bad_request error", badID)
+			}
+
+			// MCP
+			mcpRes, err := connectDiskMCP(t, svc).CallTool(ctx, &mcp.CallToolParams{
+				Name:      "restore_disk_snapshot",
+				Arguments: map[string]any{"diskId": diskID, "snapshotKey": snapKey, "instanceId": badID},
+			})
+			if err != nil || !mcpRes.IsError || !strings.Contains(mcpText(t, mcpRes), "instanceId") {
+				t.Fatalf("MCP(%q) = %+v err=%v, want instanceId error", badID, mcpRes, err)
+			}
+
+			var stored appv1alpha1.App
+			if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "web"}, &stored); err != nil {
+				t.Fatalf("get app: %v", err)
+			}
+			if stored.Spec.Disk.RestoreSnapshot != "" || stored.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation] != "" {
+				t.Fatalf("bad instanceId %q mutated CR: spec=%+v annotations=%v", badID, stored.Spec.Disk, stored.Annotations)
+			}
+		}
+	})
+}
+
+func TestMCPListDiskSnapshotsIncludesRestoreStatus(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	svc, _, diskID := newSnapshotService(snapshotObject(1))
+	svc.Base.Clock = func() time.Time { return now }
+
+	session := connectDiskMCP(t, svc)
+	call := func() listSnapshotsResult {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_disk_snapshots",
+			Arguments: map[string]any{"diskId": diskID},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("list_disk_snapshots = %+v err=%v", res, err)
+		}
+		var out listSnapshotsResult
+		if err := json.Unmarshal([]byte(mcpText(t, res)), &out); err != nil {
+			t.Fatalf("unmarshal list_disk_snapshots: %v (%s)", err, mcpText(t, res))
+		}
+		return out
+	}
+
+	got := call()
+	if got.Restore == nil || got.Restore.State != DiskRestoreStateIdle {
+		t.Fatalf("idle restore = %+v, want state idle", got.Restore)
+	}
+
+	if _, err := svc.RestoreDiskSnapshot(ctx, diskID, got.Snapshots[0].SnapshotKey, ""); err != nil {
+		t.Fatalf("RestoreDiskSnapshot: %v", err)
+	}
+	got = call()
+	if got.Restore == nil || got.Restore.State != DiskRestoreStatePending || got.Restore.RequestedAt == nil {
+		t.Fatalf("pending restore = %+v, want pending with requestedAt", got.Restore)
+	}
+}
+
+func connectDiskMCP(t *testing.T, svc *Service) *mcp.ClientSession {
+	t.Helper()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "disk-snapshots-test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), serverT, nil); err != nil {
+		t.Fatalf("mcp server connect: %v", err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "disk-snapshots-test", Version: "0"}, nil).Connect(context.Background(), clientT, nil)
+	if err != nil {
+		t.Fatalf("mcp client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
 }

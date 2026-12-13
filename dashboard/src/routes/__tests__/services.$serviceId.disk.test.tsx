@@ -23,6 +23,11 @@ vi.mock("@/features/services/hooks/use-disks", () => ({
     refetch: vi.fn(),
   }),
   useDiskSnapshotWarning: () => null,
+  useDiskSnapshotHealth: () => ({
+    warning: null,
+    restore: null,
+    refetch: vi.fn(),
+  }),
   useDiskMutations: () => ({
     addDisk: vi.fn(),
     growDisk: vi.fn(),

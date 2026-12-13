@@ -5838,6 +5838,40 @@ const koServices: Record<string, TranslationEntry> = {
     message: "디스크를 복원하는 중입니다. 완료될 때까지 서비스가 중지됩니다.",
     description: "Toast after a restore is requested",
   },
+  "services.diskRestorePendingTitle": {
+    message: "스냅샷 복원 대기 중",
+    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+  },
+  "services.diskRestoreRunningTitle": {
+    message: "스냅샷 복원 진행 중",
+    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+  },
+  "services.diskRestoreActiveBody": {
+    message:
+      "스냅샷을 복원하는 동안 서비스가 중지됩니다. 이 복원이 끝날 때까지 다른 복원을 시작할 수 없습니다.",
+    description: "Status alert body while a disk snapshot restore is pending or running",
+  },
+  "services.diskRestoreFailedTitle": {
+    message: "스냅샷 복원 실패",
+    description: "Status alert title when a disk snapshot restore failed",
+  },
+  "services.diskRestoreFailedBody": {
+    message:
+      "불완전한 데이터로부터 디스크를 보호하기 위해 서비스가 복제본 0개로 유지되고 있습니다. 아래에서 스냅샷 복원을 다시 시도하거나 디스크를 삭제하여 복구하세요.",
+    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+  },
+  "services.diskRestoreSucceededTitle": {
+    message: "스냅샷 복원 완료",
+    description: "Status alert title after the latest disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBody": {
+    message: "최근 스냅샷 복원이 {completedAt}에 완료되었습니다.",
+    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBodyNoTime": {
+    message: "최근 스냅샷 복원이 완료되었습니다.",
+    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+  },
   "services.navShell": {
     message: "셸",
     description: "Service-detail nav item (running-instance SSH page)",

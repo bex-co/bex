@@ -23,9 +23,11 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -366,4 +368,287 @@ func TestDiskDeletionRefusesForeignSnapshotScheduleNameCollision(t *testing.T) {
 	if done, err := r.reconcileDiskSnapshotCleanup(t.Context(), app); done || err == nil {
 		t.Fatalf("matching label overrode foreign schedule owner: done=%v error=%v", done, err)
 	}
+}
+
+// w35/m826: detaching a disk must delete a lingering dskrst- Job even when
+// annotDiskSnapshots is empty and snapshots are not configured, without
+// spuriously marking annotDiskSnapshots/annotDiskPurgePending (which would
+// block teardown on an unconfigured S3 purge).
+func TestCleanupDiskDeletesLingeringRestoreJobWithoutAnnotDiskSnapshots(t *testing.T) {
+	ctx := t.Context()
+	app := deletionApp("detach-restore-job")
+	app.DeletionTimestamp = nil
+	app.Finalizers = []string{finalizer}
+	app.Spec.Disk = nil
+	app.Annotations = map[string]string{
+		annotDiskProvisioned:                         diskProvisionedMarker,
+		annotDiskRestored:                            "snap@2026-12-06T00:00:00Z",
+		appv1alpha1.DiskRestoreRequestedAtAnnotation: "2026-12-06T00:00:00Z",
+		annotDiskRestoreFailed:                       "snap@2026-12-06T00:00:00Z",
+		annotDiskRestoreCompletedAt:                  "2026-12-06T00:01:00Z",
+	}
+
+	scheme := deletionScheme(t)
+	restoreJob := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+		Name:      diskRestoreName(app.Name),
+		Namespace: app.Namespace,
+		UID:       "restore-job-uid",
+		Labels:    diskBackupLabels(app),
+	}}
+	if err := controllerutil.SetControllerReference(app, restoreJob, scheme); err != nil {
+		t.Fatal(err)
+	}
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+		Name: diskPVCName(app.Name), Namespace: app.Namespace,
+	}}
+	luks := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: diskLUKSSecretName(app.Name), Namespace: app.Namespace,
+	}}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, restoreJob, pvc, luks).
+		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+	r := &AppReconciler{Client: cl, Scheme: scheme, Mode: ModeKubernetes}
+
+	// Pass 1: quiesceDiskSnapshotWriters deletes the lingering dskrst- Job and
+	// does NOT stamp annotDiskSnapshots / annotDiskPurgePending.
+	if err := r.cleanupDisk(ctx, app); err != nil {
+		t.Fatalf("first cleanupDisk: %v", err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(restoreJob), &batchv1.Job{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("lingering restore Job was not deleted: %v", err)
+	}
+	var current appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.Annotations[annotDiskSnapshots] != "" || current.Annotations[annotDiskPurgePending] != "" {
+		t.Fatalf("restore-only teardown spuriously marked snapshot purge: %v", current.Annotations)
+	}
+
+	// Pass 2: with the restore Job gone, cleanupDisk removes PVC + LUKS Secret
+	// and clears provisioned + restore annotations.
+	if err := r.cleanupDisk(ctx, &current); err != nil {
+		t.Fatalf("second cleanupDisk: %v", err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("PVC still present after cleanupDisk: %v", err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(luks), &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("LUKS Secret still present after cleanupDisk: %v", err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &current); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		annotDiskProvisioned, annotDiskRestored, appv1alpha1.DiskRestoreRequestedAtAnnotation,
+		annotDiskRestoreFailed, annotDiskRestoreCompletedAt,
+	} {
+		if current.Annotations[key] != "" {
+			t.Fatalf("annotation %s leaked after cleanupDisk: %q", key, current.Annotations[key])
+		}
+	}
+}
+
+// w35/m826: detaching a disk while a restore is stuck in DiskRestoreFailed
+// deletes the failed dskrst- Job and unblocks normal reconciliation.
+func TestDetachDiskDuringDiskRestoreFailedRemovesJobAndUnblocksReconcile(t *testing.T) {
+	ctx := t.Context()
+	snap := "tea-a/detach-failed/2026-12-06T02:00:00Z.tar.gz.age"
+	requestedAt := "2026-12-07T01:00:00Z"
+
+	app := deletionApp("detach-failed")
+	app.DeletionTimestamp = nil
+	app.Finalizers = []string{finalizer}
+	app.Spec.Disk = &appv1alpha1.DiskSpec{SizeGB: 1, MountPath: "/data", RestoreSnapshot: snap}
+	app.Annotations = map[string]string{
+		annotDiskProvisioned:                         diskProvisionedMarker,
+		appv1alpha1.DiskRestoreRequestedAtAnnotation: requestedAt,
+	}
+	scheme := deletionScheme(t)
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: diskPVCName(app.Name), Namespace: app.Namespace},
+		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
+	}
+	luks := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: diskLUKSSecretName(app.Name), Namespace: app.Namespace}}
+	s3Secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "disk-s3", Namespace: app.Namespace},
+		Data:       map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("test"), "AWS_SECRET_ACCESS_KEY": []byte("test-secret")},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, pvc, luks, s3Secret).
+		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+	r := &AppReconciler{
+		Client: cl, Scheme: scheme, Mode: ModeKubernetes, BackupHelperImage: "test-operator",
+		DiskSnapshots: DiskSnapshotStore{
+			Endpoint: "https://s3.example.invalid", Bucket: "snapshots",
+			S3Secret: s3Secret.Name, AgePublicKey: "age-pub", AgeSecret: "age-priv",
+		},
+	}
+
+	// Create the restore Job and fail it.
+	if restoring, err := r.reconcileDiskRestore(ctx, app); err != nil || !restoring {
+		t.Fatalf("create restore Job: restoring=%v err=%v", restoring, err)
+	}
+	var job batchv1.Job
+	jobKey := client.ObjectKey{Namespace: app.Namespace, Name: diskRestoreName(app.Name)}
+	if err := cl.Get(ctx, jobKey, &job); err != nil {
+		t.Fatalf("get restore Job: %v", err)
+	}
+	job.Status.Failed = 1
+	if err := cl.Status().Update(ctx, &job); err != nil {
+		t.Fatal(err)
+	}
+	if restoring, err := r.reconcileDiskRestore(ctx, app); err != nil || !restoring {
+		t.Fatalf("failed restore reconcile: restoring=%v err=%v", restoring, err)
+	}
+	cond := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionDiskReady)
+	if cond == nil || cond.Reason != appv1alpha1.DiskReasonRestoreFailed {
+		t.Fatalf("condition = %+v, want DiskRestoreFailed", cond)
+	}
+	wantReq := appv1alpha1.DiskRestoreRequestKey(snap, requestedAt)
+	if app.Annotations[annotDiskRestoreFailed] != wantReq || app.Annotations[annotDiskRestoreCompletedAt] == "" {
+		t.Fatalf("failed restore annotations = %v, want failed=%q + completedAt", app.Annotations, wantReq)
+	}
+
+	// Owner detaches the disk to recover (with snapshots unconfigured so no S3
+	// purge Job is required in this unit fixture).
+	r.DiskSnapshots = DiskSnapshotStore{}
+	var current appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &current); err != nil {
+		t.Fatal(err)
+	}
+	current.Spec.Disk = nil
+	if err := cl.Update(ctx, &current); err != nil {
+		t.Fatal(err)
+	}
+	// Pass 1 deletes the failed dskrst- Job and requeues.
+	if _, halt, err := r.reconcileDiskLifecycle(ctx, &current, true); err != nil || !halt {
+		t.Fatalf("detach pass 1: halt=%v err=%v", halt, err)
+	}
+	if err := cl.Get(ctx, jobKey, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("failed restore Job survived detach: %v", err)
+	}
+	// Pass 2 removes PVC + Secret and unblocks normal reconciliation (halt=false).
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &current); err != nil {
+		t.Fatal(err)
+	}
+	if _, halt, err := r.reconcileDiskLifecycle(ctx, &current, true); err != nil || halt {
+		t.Fatalf("detach pass 2: halt=%v err=%v, want unblocked (halt=false)", halt, err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(pvc), &corev1.PersistentVolumeClaim{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("PVC survived detach: %v", err)
+	}
+}
+
+// w35/m826: restoring a snapshot on a suspended service (spec.suspended=true)
+// must keep Deployment replicas at 0 before, during, and after DiskRestored.
+func TestSuspendedServiceDiskRestoreKeepsZeroReplicasAfterDiskRestored(t *testing.T) {
+	ctx := t.Context()
+	snap := "tea-a/suspended-restore/2026-12-06T02:00:00Z.tar.gz.age"
+	requestedAt := "2026-12-07T02:00:00Z"
+
+	app := deletionApp("suspended-restore")
+	app.DeletionTimestamp = nil
+	app.Finalizers = []string{finalizer}
+	app.Spec.Type = appv1alpha1.TypeWebService
+	app.Spec.Image = "nginx:alpine"
+	app.Spec.Replicas = 1
+	app.Spec.Suspended = true
+	app.Spec.Disk = &appv1alpha1.DiskSpec{
+		Name:            "data",
+		SizeGB:          1,
+		MountPath:       "/data",
+		RestoreSnapshot: snap,
+	}
+	app.Annotations = map[string]string{
+		annotDiskProvisioned:                         diskProvisionedMarker,
+		appv1alpha1.DiskRestoreRequestedAtAnnotation: requestedAt,
+	}
+
+	scheme := deletionScheme(t)
+	zero := int32(0)
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &zero,
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{labelApp: app.Name}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{labelApp: app.Name}},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "nginx:alpine"}}},
+			},
+		},
+		Status: appsv1.DeploymentStatus{Replicas: 0},
+	}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: diskPVCName(app.Name), Namespace: app.Namespace},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: diskQuantity(1)},
+			},
+		},
+		Status: corev1.PersistentVolumeClaimStatus{
+			Phase:    corev1.ClaimBound,
+			Capacity: corev1.ResourceList{corev1.ResourceStorage: diskQuantity(1)},
+		},
+	}
+	s3Secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "disk-s3", Namespace: app.Namespace},
+		Data:       map[string][]byte{"AWS_ACCESS_KEY_ID": []byte("test"), "AWS_SECRET_ACCESS_KEY": []byte("test-secret")},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, dep, pvc, s3Secret).
+		WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}, &appsv1.Deployment{}).Build()
+	r := &AppReconciler{
+		Client: cl, Scheme: scheme, Mode: ModeKubernetes, BackupHelperImage: "test-operator",
+		DiskSnapshots: DiskSnapshotStore{
+			Endpoint: "https://s3.example.invalid", Bucket: "snapshots",
+			S3Secret: s3Secret.Name, AgePublicKey: "age-pub", AgeSecret: "age-priv",
+		},
+	}
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)}
+	assertZeroReplicas := func(stage string) {
+		t.Helper()
+		var curDep appsv1.Deployment
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(dep), &curDep); err != nil {
+			t.Fatalf("%s: get Deployment: %v", stage, err)
+		}
+		if curDep.Spec.Replicas == nil || *curDep.Spec.Replicas != 0 {
+			t.Fatalf("%s: Deployment replicas = %v, want 0 while suspended", stage, curDep.Spec.Replicas)
+		}
+	}
+
+	// Pass 1: creates the restore Job while keeping Deployment at 0 replicas.
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("reconcile pass 1: %v", err)
+	}
+	var job batchv1.Job
+	jobKey := client.ObjectKey{Namespace: app.Namespace, Name: diskRestoreName(app.Name)}
+	if err := cl.Get(ctx, jobKey, &job); err != nil {
+		t.Fatalf("restore Job not created on suspended service: %v", err)
+	}
+	assertZeroReplicas("while restore Job starts")
+
+	// Pass 2: restore Job succeeds -> DiskRestored, Job deleted, Deployment stays at 0 replicas.
+	job.Status.Succeeded = 1
+	if err := cl.Status().Update(ctx, &job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("reconcile pass 2 (after restore succeeded): %v", err)
+	}
+	var curApp appv1alpha1.App
+	if err := cl.Get(ctx, req.NamespacedName, &curApp); err != nil {
+		t.Fatal(err)
+	}
+	wantReq := appv1alpha1.DiskRestoreRequestKey(snap, requestedAt)
+	if curApp.Annotations[annotDiskRestored] != wantReq || curApp.Annotations[annotDiskRestoreCompletedAt] == "" {
+		t.Fatalf("post-restore annotations = %v, want restored=%q + completedAt", curApp.Annotations, wantReq)
+	}
+	if err := cl.Get(ctx, jobKey, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("completed restore Job not deleted: %v", err)
+	}
+	assertZeroReplicas("immediately after DiskRestored")
+
+	// Pass 3: steady-state reconcile still keeps Deployment at 0 replicas.
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("reconcile pass 3: %v", err)
+	}
+	assertZeroReplicas("steady state after DiskRestored")
 }

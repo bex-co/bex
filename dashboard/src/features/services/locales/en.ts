@@ -5852,6 +5852,40 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Restoring the disk. The service stops until it finishes.",
     description: "Toast after a restore is requested",
   },
+  "services.diskRestorePendingTitle": {
+    message: "Snapshot restore pending",
+    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+  },
+  "services.diskRestoreRunningTitle": {
+    message: "Snapshot restore in progress",
+    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+  },
+  "services.diskRestoreActiveBody": {
+    message:
+      "Your service is stopped while the snapshot is restored. Another restore cannot start until this one finishes.",
+    description: "Status alert body while a disk snapshot restore is pending or running",
+  },
+  "services.diskRestoreFailedTitle": {
+    message: "Snapshot restore failed",
+    description: "Status alert title when a disk snapshot restore failed",
+  },
+  "services.diskRestoreFailedBody": {
+    message:
+      "Your service is held at 0 replicas to protect the disk from partial data. Retry restoring a snapshot below or delete the disk to recover.",
+    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+  },
+  "services.diskRestoreSucceededTitle": {
+    message: "Snapshot restore completed",
+    description: "Status alert title after the latest disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBody": {
+    message: "The latest snapshot restore finished at {completedAt}.",
+    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+  },
+  "services.diskRestoreSucceededBodyNoTime": {
+    message: "The latest snapshot restore finished.",
+    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+  },
   "services.navShell": {
     message: "Shell",
     description: "Service-detail nav item (running-instance SSH page)",

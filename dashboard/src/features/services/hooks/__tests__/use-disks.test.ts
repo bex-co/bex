@@ -21,9 +21,14 @@ vi.mock("@/common/hooks/use-translations", () => ({
 import {
   useDisk,
   useDiskMutations,
+  useDiskSnapshotHealth,
   useDiskSnapshotWarning,
   useDiskSnapshots,
 } from "@/features/services/hooks/use-disks";
+import {
+  CONVERGING_POLL_INTERVAL_MS,
+  RESOURCE_POLL_INTERVAL_MS,
+} from "@/common/lib/polling";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -159,6 +164,78 @@ describe("useDiskSnapshotWarning", () => {
   it("does not ask for a diskless service", () => {
     renderHook(() => useDiskSnapshotWarning(null));
     expect(mockUseQuery).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ skip: true }));
+  });
+});
+
+describe("useDiskSnapshotHealth restore lifecycle & polling (w35/m826)", () => {
+  it("projects pending/running/failed/succeeded restore states and ignores idle", () => {
+    const startPolling = vi.fn();
+    const stopPolling = vi.fn();
+    const reply = (restore: unknown) =>
+      mockUseQuery.mockReturnValue({
+        data: { diskSnapshotHealth: { state: "ok", reason: "", dueBy: null, restore } },
+        loading: false,
+        error: undefined,
+        refetch: vi.fn(),
+        startPolling,
+        stopPolling,
+      });
+
+    reply({ state: "idle", reason: "", message: "", requestedAt: null, completedAt: null });
+    expect(renderHook(() => useDiskSnapshotHealth("dsk-1")).result.current.restore).toBeNull();
+    expect(startPolling).toHaveBeenLastCalledWith(RESOURCE_POLL_INTERVAL_MS);
+
+    reply({
+      state: "pending",
+      reason: "DiskRestorePending",
+      message: "stopping service",
+      requestedAt: "2026-12-07T10:00:00Z",
+      completedAt: null,
+    });
+    expect(renderHook(() => useDiskSnapshotHealth("dsk-1")).result.current.restore).toEqual({
+      state: "pending",
+      reason: "DiskRestorePending",
+      message: "stopping service",
+      requestedAt: "2026-12-07T10:00:00Z",
+      completedAt: null,
+    });
+    expect(startPolling).toHaveBeenLastCalledWith(CONVERGING_POLL_INTERVAL_MS);
+
+    reply({
+      state: "running",
+      reason: "DiskRestoreRunning",
+      message: "restoring disk",
+      requestedAt: "2026-12-07T10:00:00Z",
+      completedAt: null,
+    });
+    expect(renderHook(() => useDiskSnapshotHealth("dsk-1")).result.current.restore?.state).toBe("running");
+    expect(startPolling).toHaveBeenLastCalledWith(CONVERGING_POLL_INTERVAL_MS);
+
+    reply({
+      state: "failed",
+      reason: "DiskRestoreFailed",
+      message: "restore failed",
+      requestedAt: "2026-12-07T10:00:00Z",
+      completedAt: "2026-12-07T10:02:00Z",
+    });
+    expect(renderHook(() => useDiskSnapshotHealth("dsk-1")).result.current.restore).toEqual({
+      state: "failed",
+      reason: "DiskRestoreFailed",
+      message: "restore failed",
+      requestedAt: "2026-12-07T10:00:00Z",
+      completedAt: "2026-12-07T10:02:00Z",
+    });
+    expect(startPolling).toHaveBeenLastCalledWith(RESOURCE_POLL_INTERVAL_MS);
+
+    reply({
+      state: "succeeded",
+      reason: "DiskRestored",
+      message: "restored",
+      requestedAt: "2026-12-07T10:00:00Z",
+      completedAt: "2026-12-07T10:03:00Z",
+    });
+    expect(renderHook(() => useDiskSnapshotHealth("dsk-1")).result.current.restore?.state).toBe("succeeded");
+    expect(startPolling).toHaveBeenLastCalledWith(RESOURCE_POLL_INTERVAL_MS);
   });
 });
 

@@ -1,6 +1,13 @@
 import { ServiceTabDescription } from "@/features/services/components/service-tab-description";
 import { Link } from "@tanstack/react-router";
-import { HardDrive, Info, Pencil, TriangleAlert } from "lucide-react";
+import {
+  CheckCircle2,
+  HardDrive,
+  Info,
+  Loader2,
+  Pencil,
+  TriangleAlert,
+} from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 
 import {
@@ -27,10 +34,11 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
+  type DiskRestoreStatus,
   type DiskView,
   useDisk,
   useDiskMutations,
-  useDiskSnapshotWarning,
+  useDiskSnapshotHealth,
   type DiskSnapshotFailureStage,
   useDiskSnapshots,
 } from "@/features/services/hooks/use-disks";
@@ -739,8 +747,15 @@ function SnapshotsCard({
 }) {
   const { t } = useTranslations();
   const { snapshots, loading, error } = useDiskSnapshots(disk.id);
-  // Snapshots that should exist but don't (w6/m152): never read as "not yet".
-  const warning = useDiskSnapshotWarning(disk.id);
+  // Snapshots that should exist but don't (w6/m152) and active/latest restore
+  // lifecycle status (w35/m826).
+  const {
+    warning,
+    restore,
+    refetch: refetchHealth,
+  } = useDiskSnapshotHealth(disk.id);
+  const restoreActive =
+    restore?.state === "pending" || restore?.state === "running";
   const dueBy = useLocalDateTime(
     warning?.state === "overdue" ? warning.dueBy : null,
   );
@@ -788,6 +803,7 @@ function SnapshotsCard({
         <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-muted-foreground">
           {t("services.diskRestoreDatabaseWarning")}
         </p>
+        {restore ? <RestoreStatusAlert restore={restore} /> : null}
         {warning ? (
           <Alert variant="destructive">
             <TriangleAlert />
@@ -892,9 +908,10 @@ function SnapshotsCard({
                       variant="outline"
                       size="sm"
                       onClick={() => {
-                        if (!restoreReason) setPending(snapshot.snapshotKey);
+                        if (!restoreReason && !restoreActive)
+                          setPending(snapshot.snapshotKey);
                       }}
-                      disabled={mutations.busy || !!restoreReason}
+                      disabled={mutations.busy || !!restoreReason || restoreActive}
                     >
                       {t("services.diskRestoreAction")}
                     </Button>
@@ -916,10 +933,56 @@ function SnapshotsCard({
         phrase={diskSudoPhrase("restore", disk)}
         confirmLabel={t("services.diskRestoreConfirm")}
         onConfirm={() => {
-          if (pending) void mutations.restoreSnapshot(disk.id, pending);
+          const target = pending;
           setPending(null);
+          if (!target) return;
+          void mutations.restoreSnapshot(disk.id, target).then((ok) => {
+            if (ok) void refetchHealth();
+          });
         }}
       />
     </Card>
+  );
+}
+
+function RestoreStatusAlert({ restore }: { restore: DiskRestoreStatus }) {
+  const { t } = useTranslations();
+  const completedAt = useLocalDateTime(
+    restore.state === "succeeded" ? restore.completedAt : null,
+  );
+  const icon =
+    restore.state === "failed" ? (
+      <TriangleAlert />
+    ) : restore.state === "succeeded" ? (
+      <CheckCircle2 />
+    ) : (
+      <Loader2 className="animate-spin" />
+    );
+  const title =
+    restore.state === "pending"
+      ? t("services.diskRestorePendingTitle")
+      : restore.state === "running"
+        ? t("services.diskRestoreRunningTitle")
+        : restore.state === "failed"
+          ? t("services.diskRestoreFailedTitle")
+          : t("services.diskRestoreSucceededTitle");
+  const body =
+    restore.state === "pending" || restore.state === "running"
+      ? t("services.diskRestoreActiveBody")
+      : restore.state === "failed"
+        ? t("services.diskRestoreFailedBody")
+        : completedAt
+          ? t("services.diskRestoreSucceededBody", { completedAt })
+          : t("services.diskRestoreSucceededBodyNoTime");
+
+  return (
+    <Alert
+      variant={restore.state === "failed" ? "destructive" : "default"}
+      data-disk-restore-state={restore.state}
+    >
+      {icon}
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription>{body}</AlertDescription>
+    </Alert>
   );
 }

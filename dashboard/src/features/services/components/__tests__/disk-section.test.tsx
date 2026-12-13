@@ -21,6 +21,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 const mockUseDisk = vi.fn();
 const mockUseDiskSnapshots = vi.fn();
 const mockUseDiskSnapshotWarning = vi.fn();
+const mockRestoreStatus = vi.fn();
+const mockRefetchHealth = vi.fn();
 const mockAddDisk = vi.fn();
 const mockGrowDisk = vi.fn();
 const mockDeleteDisk = vi.fn();
@@ -31,6 +33,11 @@ vi.mock("@/features/services/hooks/use-disks", () => ({
   useDiskSnapshots: (...args: unknown[]) => mockUseDiskSnapshots(...args),
   useDiskSnapshotWarning: (...args: unknown[]) =>
     mockUseDiskSnapshotWarning(...args),
+  useDiskSnapshotHealth: (...args: unknown[]) => ({
+    warning: mockUseDiskSnapshotWarning(...args),
+    restore: mockRestoreStatus(...args),
+    refetch: mockRefetchHealth,
+  }),
   useDiskMutations: () => ({
     addDisk: mockAddDisk,
     growDisk: mockGrowDisk,
@@ -141,7 +148,10 @@ beforeEach(() => {
   mockUseDisk.mockReturnValue(noDisk);
   mockUseDiskSnapshots.mockReturnValue(noSnapshots);
   mockUseDiskSnapshotWarning.mockReturnValue(null);
+  mockRestoreStatus.mockReturnValue(null);
+  mockRefetchHealth.mockResolvedValue(undefined);
   mockAddDisk.mockResolvedValue(true);
+  mockRestoreSnapshot.mockResolvedValue(true);
   mockUseDatastoreMetrics.mockReturnValue({
     series: [],
     loading: false,
@@ -1363,6 +1373,83 @@ describe("DiskSection", () => {
       );
 
       expect(screen.getByRole("button", { name: /add disk/i })).toBeEnabled();
+    });
+  });
+
+  // w35/m826: disk snapshot restore lifecycle visibility and concurrent-click
+  // protection in SnapshotsCard.
+  describe("snapshot restore status banners (w35/m826)", () => {
+    const snapshot = {
+      createdAt: "2026-12-06T02:00:00Z",
+      snapshotKey: "key-1",
+      instanceId: "srv-1",
+    };
+
+    it.each([
+      ["pending", /snapshot restore pending/i],
+      ["running", /snapshot restore in progress/i],
+    ] as const)(
+      "shows an in-progress banner and disables Restore buttons while %s",
+      (state, title) => {
+        mockUseDisk.mockReturnValue(attached);
+        mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+        mockRestoreStatus.mockReturnValue({
+          state,
+          reason: state === "pending" ? "DiskRestorePending" : "DiskRestoreRunning",
+          message: "",
+          requestedAt: "2026-12-07T10:00:00Z",
+          completedAt: null,
+        });
+
+        render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+
+        const alert = screen.getByRole("alert");
+        expect(alert).toHaveAttribute("data-disk-restore-state", state);
+        expect(alert).toHaveTextContent(title);
+        expect(alert).toHaveTextContent(/service is stopped while the snapshot is restored/i);
+        expect(screen.getByRole("button", { name: /^restore$/i })).toBeDisabled();
+      },
+    );
+
+    it("shows a destructive 0-replica recovery banner on failed restore and keeps Restore enabled for retry", () => {
+      mockUseDisk.mockReturnValue(attached);
+      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      mockRestoreStatus.mockReturnValue({
+        state: "failed",
+        reason: "DiskRestoreFailed",
+        message: "restore job failed",
+        requestedAt: "2026-12-07T10:00:00Z",
+        completedAt: "2026-12-07T10:02:00Z",
+      });
+
+      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveAttribute("data-disk-restore-state", "failed");
+      expect(alert).toHaveTextContent(/snapshot restore failed/i);
+      expect(alert).toHaveTextContent(/held at 0 replicas/i);
+      expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
+    });
+
+    it("shows a completion banner with timestamp after succeeded restore and keeps Restore enabled", () => {
+      const completedAt = "2026-12-07T10:05:00Z";
+      mockUseDisk.mockReturnValue(attached);
+      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      mockRestoreStatus.mockReturnValue({
+        state: "succeeded",
+        reason: "DiskRestored",
+        message: "",
+        requestedAt: "2026-12-07T10:00:00Z",
+        completedAt,
+      });
+
+      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveAttribute("data-disk-restore-state", "succeeded");
+      expect(alert).toHaveTextContent(/snapshot restore completed/i);
+      expect(alert).toHaveTextContent(formatDateTime(completedAt) ?? "");
+      expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
     });
   });
 });

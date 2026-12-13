@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -33,6 +34,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/s3client"
 	"github.com/bex-co/bex/lego/backend/internal/snapshotticket"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -88,10 +90,24 @@ type DiskSnapshotLister interface {
 // not turned the feature on.
 const DiskSnapshotsNotConfiguredCode = "DISK_SNAPSHOTS_NOT_CONFIGURED"
 
+// DiskRestoreInProgressCode marks the 409 Conflict returned when a caller
+// triggers RestoreDiskSnapshot while another restore is already pending or
+// running on the same disk (w35/m826). Retries after DiskRestoreFailed or
+// after a restore completes remain allowed.
+const DiskRestoreInProgressCode = "DISK_RESTORE_IN_PROGRESS"
+
 func errDiskSnapshotsNotConfigured() error {
 	return core.NewUnavailableError(
 		DiskSnapshotsNotConfiguredCode,
 		"disk snapshots are not configured for this deployment",
+		nil,
+	)
+}
+
+func errDiskRestoreInProgress() error {
+	return core.NewConflictError(
+		DiskRestoreInProgressCode,
+		"a snapshot restore is already in progress for this disk; wait for it to finish before starting another",
 		nil,
 	)
 }
@@ -105,20 +121,25 @@ type DiskSnapshotObject struct {
 // ListDiskSnapshots returns a disk's snapshots, newest first, each with a
 // freshly signed 24-hour key.
 func (s *Service) ListDiskSnapshots(ctx context.Context, diskID string) ([]DiskSnapshotView, error) {
+	views, _, err := s.listDiskSnapshotsWithRestore(ctx, diskID)
+	return views, err
+}
+
+func (s *Service) listDiskSnapshotsWithRestore(ctx context.Context, diskID string) ([]DiskSnapshotView, DiskRestoreStatus, error) {
 	disk, a, err := s.authorizeDiskSnapshots(ctx, diskID)
 	if err != nil {
-		return nil, err
+		return nil, DiskRestoreStatus{}, err
 	}
 	objects, err := s.diskSnapshotObjects(ctx, a)
 	if err != nil {
-		return nil, err
+		return nil, DiskRestoreStatus{}, err
 	}
 	views := make([]DiskSnapshotView, 0, len(objects))
 	for _, obj := range objects {
 		createdAt := snapshotCreatedAt(obj)
 		key, err := snapshotticket.Mint(s.SnapshotSecret, disk.ID, obj.Key, createdAt, s.Now())
 		if err != nil {
-			return nil, err
+			return nil, DiskRestoreStatus{}, err
 		}
 		views = append(views, DiskSnapshotView{
 			CreatedAt:   createdAt,
@@ -128,7 +149,7 @@ func (s *Service) ListDiskSnapshots(ctx context.Context, diskID string) ([]DiskS
 	}
 	// Newest first: the snapshot a caller almost always wants is the last one.
 	sort.Slice(views, func(i, j int) bool { return views[i].CreatedAt.After(views[j].CreatedAt) })
-	return views, nil
+	return views, projectDiskRestoreStatus(a), nil
 }
 
 // authorizeDiskSnapshots is the view gate every snapshot read shares: the disk
@@ -209,7 +230,7 @@ func diskSnapshotPrefix(a *appv1alpha1.App) string {
 // not claim the restore finished — it names what is being restored, which is
 // the only thing a caller can act on — and a Render client's generated code
 // decodes a disk here, so a bodyless 202 leaves it holding nothing.
-func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey string) (DiskView, error) {
+func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey, instanceID string) (DiskView, error) {
 	disk, a, err := s.authorizeDisk(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, diskID)
 	if err != nil {
 		return DiskView{}, err
@@ -235,7 +256,16 @@ func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey s
 		// range-checked in the Job, so a mis-issued key can never cross disks.
 		return DiskView{}, fmt.Errorf("%w: that snapshot belongs to another disk", core.ErrBadRequest)
 	}
-	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	if err := s.validateDiskRestoreInstanceID(ctx, disk, a, instanceID); err != nil {
+		return DiskView{}, err
+	}
+	if err := s.rollouts().PatchLocked(ctx, s.Client, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+		if err := core.NotFoundIfDeleting(a); err != nil {
+			return err
+		}
+		if projectDiskRestoreStatus(a).inProgress() {
+			return errDiskRestoreInProgress()
+		}
 		// Reconstruct spec.disk from the authoritative control-plane row if the
 		// CR has drifted or not yet converged, matching UpdateDisk.
 		if a.Spec.Disk == nil {
@@ -250,8 +280,22 @@ func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey s
 		a.Spec.Disk.RestoreSnapshot = claims.Object
 		// Stamp the request, so asking again (the same snapshot, or a retry
 		// after a failed restore) is a new request to the operator (w6/089).
-		metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, s.Now().UTC().Format(time.RFC3339Nano))
+		now := s.Now().UTC()
+		stamp := now.Format(time.RFC3339Nano)
+		if stamp == a.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation] {
+			stamp = now.Add(time.Nanosecond).Format(time.RFC3339Nano)
+		}
+		metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.DiskRestoreRequestedAtAnnotation, stamp)
+		delete(a.Annotations, appv1alpha1.DiskRestoreCompletedAtAnnotation)
+		resourcemeta.Touch(a, now)
+		return nil
 	}); err != nil {
+		if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrConflict) {
+			return DiskView{}, err
+		}
+		if mapped, ok := core.InvalidFieldsError(err); ok {
+			return DiskView{}, mapped
+		}
 		return DiskView{}, fmt.Errorf("request restore: %w", err)
 	}
 	s.RecordDiskSnapshotRestored(ctx, a, disk.ID, restoredSnapshotCreatedAt(claims))
@@ -273,6 +317,33 @@ func restoredSnapshotCreatedAt(claims snapshotticket.Claims) *time.Time {
 	return nil
 }
 
+// validateDiskRestoreInstanceID verifies an optional instanceId supplied to
+// RestoreDiskSnapshot. Empty/omitted keeps the default single-instance target;
+// non-empty must match the disk's service ID (what ListDiskSnapshots emits) or
+// one of the service's current live instance IDs (what ListInstances emits).
+func (s *Service) validateDiskRestoreInstanceID(ctx context.Context, disk store.Disk, a *appv1alpha1.App, instanceID string) error {
+	instanceID = strings.TrimSpace(instanceID)
+	if instanceID == "" {
+		return nil
+	}
+	serviceID := publicID(a)
+	if instanceID == disk.AppID || instanceID == serviceID {
+		return nil
+	}
+	if !a.Spec.Suspended && a.Status.Phase != appv1alpha1.PhaseHibernated {
+		pods, err := s.OwnAppPods(ctx, a)
+		if err != nil {
+			return fmt.Errorf("list service instances: %w", err)
+		}
+		for _, id := range listedInstanceIDs(serviceID, pods) {
+			if instanceID == id {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%w: instanceId %q does not belong to this disk's service", core.ErrBadRequest, instanceID)
+}
+
 // --- REST ---
 
 func (s *Service) registerDiskSnapshotRoutes(mux *http.ServeMux) {
@@ -292,14 +363,14 @@ func (s *Service) registerDiskSnapshotRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return s.RestoreDiskSnapshot(r.Context(), r.PathValue("diskId"), req.SnapshotKey)
+		return s.RestoreDiskSnapshot(r.Context(), r.PathValue("diskId"), req.SnapshotKey, req.InstanceID)
 	}))
 }
 
 type restoreSnapshotRequest struct {
 	SnapshotKey string `json:"snapshotKey"`
-	// InstanceID is accepted for Render wire-compatibility and ignored: a bex
-	// disk is attached to at most one instance, so there is nothing to select.
+	// InstanceID is optional (Render OpenAPI contract); when provided it is
+	// validated against the disk's service ID or live instance IDs.
 	InstanceID string `json:"instanceId,omitempty"`
 }
 
@@ -336,9 +407,15 @@ func (s *Service) diskSnapshotGQLMutationFields() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"id":          gqlutil.ReqArg(graphql.String),
 				"snapshotKey": gqlutil.ReqArg(graphql.String),
+				"instanceId":  gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.RestoreDiskSnapshot(p.Context, p.Args["id"].(string), p.Args["snapshotKey"].(string))
+				return s.RestoreDiskSnapshot(
+					p.Context,
+					p.Args["id"].(string),
+					p.Args["snapshotKey"].(string),
+					gqlutil.Str(p.Args, "instanceId"),
+				)
 			},
 		},
 	}
@@ -349,10 +426,12 @@ func (s *Service) diskSnapshotGQLMutationFields() graphql.Fields {
 type restoreSnapshotArgs struct {
 	DiskID      string `json:"diskId" jsonschema:"the disk id (dsk-...)"`
 	SnapshotKey string `json:"snapshotKey" jsonschema:"a snapshotKey from list_disk_snapshots; keys expire after 24 hours"`
+	InstanceID  string `json:"instanceId,omitempty" jsonschema:"optional service or instance id owning the disk"`
 }
 
 type listSnapshotsResult struct {
 	Snapshots []DiskSnapshotView `json:"snapshots"`
+	Restore   *DiskRestoreStatus `json:"restore,omitempty"`
 }
 
 type restoreSnapshotResult struct {
@@ -367,14 +446,14 @@ func (s *Service) registerDiskSnapshotTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:  "list_disk_snapshots",
 		Title: "List disk snapshots",
-		Description: "List a persistent disk's daily snapshots, newest first. Each snapshotKey expires " +
-			"after 24 hours; list again to get a fresh one.",
+		Description: "List a persistent disk's daily snapshots, newest first, along with the current " +
+			"or latest snapshot restore status. Each snapshotKey expires after 24 hours; list again to get a fresh one.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in diskIDArgs) (*mcp.CallToolResult, listSnapshotsResult, error) {
-		snapshots, err := s.ListDiskSnapshots(ctx, in.DiskID)
+		snapshots, restore, err := s.listDiskSnapshotsWithRestore(core.WithAuditVerb(ctx, "apps.ListDiskSnapshots"), in.DiskID)
 		if err != nil {
 			return nil, listSnapshotsResult{}, err
 		}
-		return nil, listSnapshotsResult{Snapshots: snapshots}, nil
+		return nil, listSnapshotsResult{Snapshots: snapshots, Restore: &restore}, nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:  "restore_disk_snapshot",
@@ -384,7 +463,7 @@ func (s *Service) registerDiskSnapshotTools(srv *mcp.Server) {
 			"running on the disk — a file-level restore of live database files can produce a corrupted " +
 			"state; use that database's own dump/restore instead.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in restoreSnapshotArgs) (*mcp.CallToolResult, restoreSnapshotResult, error) {
-		disk, err := s.RestoreDiskSnapshot(ctx, in.DiskID, in.SnapshotKey)
+		disk, err := s.RestoreDiskSnapshot(ctx, in.DiskID, in.SnapshotKey, in.InstanceID)
 		if err != nil {
 			return nil, restoreSnapshotResult{}, err
 		}

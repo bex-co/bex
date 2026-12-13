@@ -15,6 +15,7 @@ import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
+  useConvergingPoll,
 } from "@/common/lib/polling";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { DASHBOARD_DISK_NAME } from "@/features/services/lib/disk";
@@ -271,6 +272,93 @@ const KNOWN_FAILURE_STAGES = ["read", "upload", "config"] as const;
 export type DiskSnapshotFailureStage =
   (typeof KNOWN_FAILURE_STAGES)[number] | "other";
 
+/** Active or latest disk snapshot restore lifecycle state (w35/m826). */
+export type DiskRestoreState = "pending" | "running" | "failed" | "succeeded";
+
+const KNOWN_RESTORE_STATES = [
+  "pending",
+  "running",
+  "failed",
+  "succeeded",
+] as const;
+
+export interface DiskRestoreStatus {
+  state: DiskRestoreState;
+  reason: string;
+  message: string;
+  requestedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface UseDiskSnapshotHealthResult {
+  warning: DiskSnapshotWarning | null;
+  restore: DiskRestoreStatus | null;
+  refetch: () => Promise<void>;
+}
+
+const NOOP = () => {};
+
+/**
+ * Reads nightly snapshot health and the active/latest restore lifecycle for a
+ * disk. Polls at the fast converging cadence while a restore is pending or
+ * running, then drops back to the baseline resource interval once settled.
+ */
+export function useDiskSnapshotHealth(
+  diskId: string | null,
+): UseDiskSnapshotHealthResult {
+  const { data, refetch, startPolling, stopPolling } = useQuery(
+    DiskSnapshotHealthDocument,
+    {
+      variables: { id: diskId ?? "" },
+      skip: !diskId,
+      fetchPolicy: "cache-and-network",
+      errorPolicy: "all",
+      skipPollAttempt: skipPollWhenHidden,
+    },
+  );
+  const health = data?.diskSnapshotHealth;
+
+  let warning: DiskSnapshotWarning | null = null;
+  if (health?.state === "unavailable") {
+    warning = { state: "unavailable" };
+  } else if (health?.state === "failing") {
+    const stage = KNOWN_FAILURE_STAGES.find((known) => known === health.reason);
+    warning = { state: "failing", stage: stage ?? "other" };
+  } else if (health?.state === "overdue" && health.dueBy) {
+    warning = { state: "overdue", dueBy: health.dueBy };
+  }
+
+  const rawRestore = health?.restore;
+  const restoreState = KNOWN_RESTORE_STATES.find(
+    (known) => known === rawRestore?.state,
+  );
+  const restore: DiskRestoreStatus | null =
+    rawRestore && restoreState
+      ? {
+          state: restoreState,
+          reason: rawRestore.reason ?? "",
+          message: rawRestore.message ?? "",
+          requestedAt: rawRestore.requestedAt ?? null,
+          completedAt: rawRestore.completedAt ?? null,
+        }
+      : null;
+
+  const restoring =
+    restore?.state === "pending" || restore?.state === "running";
+  useConvergingPoll(
+    startPolling ?? NOOP,
+    stopPolling ?? NOOP,
+    restoring,
+    Boolean(diskId),
+  );
+
+  const refetchHealth = useCallback(async () => {
+    if (refetch) await refetch();
+  }, [refetch]);
+
+  return { warning, restore, refetch: refetchHealth };
+}
+
 /**
  * The disk's snapshot warning, if any. Null when snapshots are on schedule,
  * while loading, on any error, and for a verdict this client cannot render
@@ -280,20 +368,5 @@ export type DiskSnapshotFailureStage =
 export function useDiskSnapshotWarning(
   diskId: string | null,
 ): DiskSnapshotWarning | null {
-  const { data } = useQuery(DiskSnapshotHealthDocument, {
-    variables: { id: diskId ?? "" },
-    skip: !diskId,
-    fetchPolicy: "cache-and-network",
-    errorPolicy: "all",
-  });
-  const health = data?.diskSnapshotHealth;
-  if (health?.state === "unavailable") return { state: "unavailable" };
-  if (health?.state === "failing") {
-    const stage = KNOWN_FAILURE_STAGES.find((known) => known === health.reason);
-    return { state: "failing", stage: stage ?? "other" };
-  }
-  if (health?.state === "overdue" && health.dueBy) {
-    return { state: "overdue", dueBy: health.dueBy };
-  }
-  return null;
+  return useDiskSnapshotHealth(diskId).warning;
 }
