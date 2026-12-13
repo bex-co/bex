@@ -52,9 +52,12 @@ type patchServiceRequest struct {
 		// PreDeployCommand is presence-aware the same way: "" clears it, null
 		// is refused as GraphQL and MCP refuse it (w2/125).
 		PreDeployCommand optionalText `json:"preDeployCommand"`
-		Schedule         *string      `json:"schedule"`
-		PublishPath      *string      `json:"publishPath"`
-		BuildCommand     *string      `json:"buildCommand"`
+		// Schedule, PublishPath, BuildCommand, Runtime and IdleTTLSeconds are
+		// presence-aware the same way: a null is refused as GraphQL and MCP
+		// refuse it, not read as an omission (w2/125).
+		Schedule     optionalText `json:"schedule"`
+		PublishPath  optionalText `json:"publishPath"`
+		BuildCommand optionalText `json:"buildCommand"`
 		// RenderSubdomainPolicy is Render's webServiceDetails/staticSiteDetails
 		// renderSubdomainPolicy (enabled|disabled) at its documented nesting. A
 		// pointer so "absent" (leave unchanged) is distinct from an explicit value;
@@ -67,7 +70,7 @@ type patchServiceRequest struct {
 		// refused by name (unsupportedField).
 		PullRequestPreviewsEnabled json.RawMessage `json:"pullRequestPreviewsEnabled"`
 		// Runtime is Render's runtime change (w5/m152).
-		Runtime *string `json:"runtime"`
+		Runtime optionalText `json:"runtime"`
 		// Cache is Render's edge caching, {profile} (w5/m151).
 		Cache *struct {
 			Profile string `json:"profile"`
@@ -77,7 +80,7 @@ type patchServiceRequest struct {
 		// IdleTTLSeconds is a bex extra (Render has no idle-timeout field) — the
 		// free-tier auto-sleep window. A pointer so "absent" (leave unchanged) is
 		// distinct from an explicit 0 (restore the controller default).
-		IdleTTLSeconds *int32 `json:"idleTTLSeconds"`
+		IdleTTLSeconds optionalIdleTTL `json:"idleTTLSeconds"`
 		// MaxShutdownDelaySeconds is Render's graceful SIGTERM window. The
 		// custom optional integer preserves omission for PATCH and returns a
 		// field-named 400 for strings, fractions, booleans, or null.
@@ -105,7 +108,7 @@ type patchServiceRequest struct {
 	// IdleTTLSeconds mirrors where the REST read returns it (the service's top
 	// level) so a read-modify-write round trip works (w4/455).
 	// serviceDetails.idleTTLSeconds wins when both are sent.
-	IdleTTLSeconds *int32 `json:"idleTTLSeconds"`
+	IdleTTLSeconds optionalIdleTTL `json:"idleTTLSeconds"`
 	// Image is present when the official CLI updates an image-backed service.
 	Image  *imageRef `json:"image"`
 	Branch *string   `json:"branch"`
@@ -145,8 +148,8 @@ type patchServiceRequest struct {
 	// override (w5/m18). Only honored when the target App is a cron_job
 	// (core.ErrBadRequest otherwise). Pointers so "absent" (leave unchanged) is
 	// distinct from an explicit ""; schedule must be a non-empty 5-field crontab.
-	Schedule *string `json:"schedule"`
-	Command  *string `json:"command"`
+	Schedule optionalText `json:"schedule"`
+	Command  *string      `json:"command"`
 	// HealthCheckPath is the HTTP path the ReadinessProbe pings (w1/m23/t001 +
 	// w5/009). A pointer so "absent" is distinct from an explicit "" (reset to "/").
 	HealthCheckPath *string `json:"healthCheckPath"`
@@ -182,6 +185,32 @@ func (v *optionalInt32) UnmarshalJSON(data []byte) error {
 	v.Value = value
 	v.Set = true
 	return nil
+}
+
+// optionalIdleTTL is idleTTLSeconds on PATCH: Set tells an omitted window
+// (leave unchanged) from an explicit one, 0 included, and a null or
+// non-integer is a field-named 400, as GraphQL and MCP refuse it (w2/125).
+type optionalIdleTTL struct {
+	Value int32
+	Set   bool
+}
+
+func (v *optionalIdleTTL) UnmarshalJSON(data []byte) error {
+	var value int32
+	if string(data) == "null" || json.Unmarshal(data, &value) != nil {
+		return &core.JSONFieldError{Message: "idleTTLSeconds must be a whole number of seconds"}
+	}
+	v.Value = value
+	v.Set = true
+	return nil
+}
+
+// ptr is the window as the patch carries it: nil when omitted.
+func (v optionalIdleTTL) ptr() *int32 {
+	if !v.Set {
+		return nil
+	}
+	return &v.Value
 }
 
 // optionalPort is serviceDetails.port on PATCH: Set tells an omitted port
@@ -245,6 +274,14 @@ func (v *optionalText) UnmarshalJSON(data []byte) error {
 	}
 	v.Set = true
 	return nil
+}
+
+// ptr is the text as the patch carries it: nil when omitted.
+func (v optionalText) ptr() *string {
+	if !v.Set {
+		return nil
+	}
+	return &v.Value
 }
 
 // optionalPlan is serviceDetails.plan on PATCH: Set tells an omitted plan
@@ -1242,19 +1279,19 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		dryRun:                core.DryRunRequested(r, req.DryRun),
 		healthCheckPath:       req.HealthCheckPath,
 		preDeployCommand:      req.PreDeployCommand,
-		schedule:              req.Schedule,
+		schedule:              req.Schedule.ptr(),
 		renderSubdomainPolicy: req.RenderSubdomainPolicy.ptr(),
 		displayName:           req.DisplayName,
 		port:                  req.Port,
-		idleTTL:               req.IdleTTLSeconds,
+		idleTTL:               req.IdleTTLSeconds.ptr(),
 	}
 	var nestedRegistryCredentialID json.RawMessage
 	if req.ServiceDetails != nil {
 		if req.ServiceDetails.Plan.Set {
 			f.plan = &req.ServiceDetails.Plan.Value
 		}
-		if req.ServiceDetails.IdleTTLSeconds != nil {
-			f.idleTTL = req.ServiceDetails.IdleTTLSeconds
+		if req.ServiceDetails.IdleTTLSeconds.Set {
+			f.idleTTL = req.ServiceDetails.IdleTTLSeconds.ptr()
 		}
 		f.maxShutdownDelay = req.ServiceDetails.MaxShutdownDelaySeconds
 		if req.ServiceDetails.HealthCheckPath.Set {
@@ -1263,8 +1300,8 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		if req.ServiceDetails.PreDeployCommand.Set {
 			f.preDeployCommand = &req.ServiceDetails.PreDeployCommand.Value
 		}
-		if req.ServiceDetails.Schedule != nil {
-			f.schedule = req.ServiceDetails.Schedule
+		if req.ServiceDetails.Schedule.Set {
+			f.schedule = req.ServiceDetails.Schedule.ptr()
 		}
 		if req.ServiceDetails.RenderSubdomainPolicy.Set {
 			f.renderSubdomainPolicy = req.ServiceDetails.RenderSubdomainPolicy.ptr()
@@ -1275,9 +1312,9 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		if c := req.ServiceDetails.Cache; c != nil {
 			f.cacheProfile = &c.Profile
 		}
-		f.runtime = req.ServiceDetails.Runtime
-		f.publishPath = req.ServiceDetails.PublishPath
-		f.buildCommand = req.ServiceDetails.BuildCommand
+		f.runtime = req.ServiceDetails.Runtime.ptr()
+		f.publishPath = req.ServiceDetails.PublishPath.ptr()
+		f.buildCommand = req.ServiceDetails.BuildCommand.ptr()
 		// An explicit null is refused, as setServiceIpAllowList and
 		// update_service refuse it: [] is how a caller blocks every request.
 		if string(req.ServiceDetails.IPAllowList) == "null" {
