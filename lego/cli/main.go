@@ -74,13 +74,19 @@ func main() {
 		os.Exit(1)
 	}
 	os.Args = append([]string{os.Args[0]}, args...)
+	// releaseTrust removes any temporary Postgres CA created before psql/pgcli
+	// executes. Kept in main scope so both normal exit and a TUI panic clean up.
+	releaseTrust := func() {}
+	defer func() { releaseTrust() }()
 	// Brands the children upstream Execute registers after Apply before any
 	// command, including __complete, runs (w2/043). The BEX_WORKSPACE name
 	// resolves here too, once the complete tree can name the invoked command:
 	// cobra skips initializers for --help/--version, and workspaceUse spares
-	// the commands that never read the active workspace (w8/064). Upstream's
-	// sender exists by now, so the disclosure gate hands the command the
-	// user's own consent environment, and `analytics notice`, also registered
+	// the commands that never read the active workspace (w8/064). Postgres
+	// trust provisioning follows workspace resolution so `psql`/`pgcli` by
+	// database name lists against the resolved workspace ID (w8-routine/466).
+	// Upstream's sender exists by now, so the disclosure gate hands the command
+	// the user's own consent environment, and `analytics notice`, also registered
 	// during Execute, prints Bex's notice.
 	cobra.OnInitialize(func() {
 		gate.Release()
@@ -92,6 +98,15 @@ func main() {
 			os.Exit(1)
 		}
 		bridge.EnsureDashboardURL(opensDashboard(cmd.RootCmd, os.Args[1:]))
+		// Own the Postgres session paths: a bex external connection string pins
+		// sslmode=verify-full against a private CA, which upstream cannot
+		// provision because it has no notion of the bex CA field.
+		release, err := provisionPostgresTrust(os.Args[1:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "bex: %v\n", err)
+			os.Exit(1)
+		}
+		releaseTrust = release
 	})
 
 	// Own the version path: upstream's handler compares against
@@ -104,15 +119,6 @@ func main() {
 		// post-run analytics hook never sees it.
 		telemetry.EmitVersion(cmd.RootCmd.CommandPath(), startedAt, os.Stderr)
 		os.Exit(0)
-	}
-
-	// Own the Postgres session paths the same way: a bex external connection
-	// string pins sslmode=verify-full against a private CA, which upstream
-	// cannot provision because it has no notion of the bex CA field.
-	releaseTrust, err := provisionPostgresTrust(os.Args[1:])
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "bex: %v\n", err)
-		os.Exit(1)
 	}
 
 	// bex's release notice takes the place of upstream's post-command notice,
