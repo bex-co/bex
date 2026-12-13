@@ -18,9 +18,17 @@ package workspaces
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -53,11 +61,13 @@ func (f *billingEmailFake) UpdateTenantPlan(ctx context.Context, id, plan string
 // stripeEmails records the Stripe Customer email writes, failing them while
 // err is set.
 type stripeEmails struct {
-	set []string // "<workspace> <email>"
-	err error
+	calls int
+	set   []string // "<workspace> <email>"
+	err   error
 }
 
 func (s *stripeEmails) SetCustomerEmail(_ context.Context, workspaceID, email string) error {
+	s.calls++
 	if s.err != nil {
 		return s.err
 	}
@@ -142,16 +152,184 @@ func TestAStripeFailureLeavesTheBillingEmailUnchanged(t *testing.T) {
 	}
 }
 
-// An invalid address is refused before anything is written.
+// An invalid address is refused before anything is written, without calling
+// Stripe; empty input reports required while malformed/overlong addresses
+// report invalid (w33/m1050, w34-routine/236).
 func TestAnInvalidBillingEmailIsRefused(t *testing.T) {
 	svc, st, stripe, ws := billingEmailFixture(t, "scale")
-	for _, email := range []string{"", "finance", "a@b@c", "Finance <finance@example.com>"} {
-		if _, err := svc.SetBillingEmail(ctxAs("owner"), ws, email); !errors.Is(err, core.ErrBadRequest) {
-			t.Fatalf("set %q = %v, want a bad request", email, err)
+	// Force a sentinel error so any accidental Stripe call would surface as 503.
+	stripe.err = errors.New("stripe must not be called")
+
+	for _, blank := range []string{"", "   "} {
+		_, err := svc.SetBillingEmail(ctxAs("owner"), ws, blank)
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "billing email is required") {
+			t.Fatalf("set %q = %v, want bad request: billing email is required", blank, err)
 		}
 	}
-	if len(stripe.set) != 0 || st.emails[ws] != "" {
-		t.Fatalf("an invalid write changed stripe %v, stored %q", stripe.set, st.emails[ws])
+
+	over254 := strings.Repeat("a", 64) + "@" + strings.Repeat("b", 60) + "." + strings.Repeat("c", 60) + "." + strings.Repeat("d", 65) + ".com"
+	over64Local := strings.Repeat("a", 65) + "@example.com"
+	over63Label := "a@" + strings.Repeat("b", 64) + ".com"
+	invalid := []string{
+		"finance",
+		"a@b@c",
+		"Finance <finance@example.com>",
+		"a@localhost",
+		"user@internal",
+		"a@.example.com",
+		"a@example.com.",
+		"a@exam..ple.com",
+		"a@-example.com",
+		"a@example-.com",
+		"a@example.-com",
+		"a@example.com-",
+		"a@b.c",
+		"a@127.0.0.1",
+		"a@1.2.3.45",
+		"a@example.123",
+		"a@[127.0.0.1]",
+		"a@sub_domain.example.com",
+		"a@bücher.de",
+		"a@example.xn--",
+		"a@example.xn--1",
+		"a\nb@example.com",
+		"a@example.com\n",
+		"a\x07b@example.com",
+		"a\u2028b@example.com",
+		"a b@example.com",
+		over254,
+		over64Local,
+		over63Label,
+	}
+	for _, email := range invalid {
+		_, err := svc.SetBillingEmail(ctxAs("owner"), ws, email)
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "billing email is invalid") {
+			t.Fatalf("set %q = %v, want bad request: billing email is invalid", email, err)
+		}
+	}
+	if stripe.calls != 0 || len(stripe.set) != 0 || st.emails[ws] != "" {
+		t.Fatalf("an invalid write called stripe %d times (%v), stored %q", stripe.calls, stripe.set, st.emails[ws])
+	}
+
+	// Valid edge-case addresses (punycode labels/TLD, plus tags, max 254 bytes)
+	// still succeed.
+	stripe.err = nil
+	max254 := strings.Repeat("a", 64) + "@" + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 57) + ".com"
+	if len(max254) != 254 {
+		t.Fatalf("len(max254) = %d, want 254", len(max254))
+	}
+	for _, valid := range []string{
+		"finance+billing@sub-1.example.co.uk",
+		"user@xn--bcher-kva.de",
+		"user@example.xn--p1ai",
+		"invoices@elsewhere.example",
+		max254,
+	} {
+		got, err := svc.SetBillingEmail(ctxAs("owner"), ws, valid)
+		if err != nil || got.Email != valid {
+			t.Fatalf("set valid %q = %+v, %v; want accepted", valid, got, err)
+		}
+	}
+}
+
+// A Stripe invalid_request_error on email surfaces as 400 ErrBadRequest rather
+// than 503 ErrBillingUnavailable, leaving the stored billing email unchanged.
+func TestAStripeEmailBadRequestSurfacesAsBadRequest(t *testing.T) {
+	svc, st, stripe, ws := billingEmailFixture(t, "pro")
+	st.emails[ws] = "old@example.com"
+	stripe.err = fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+	_, err := svc.SetBillingEmail(ctxAs("owner"), ws, "new@example.com")
+	if !errors.Is(err, core.ErrBadRequest) || errors.Is(err, core.ErrBillingUnavailable) || !strings.Contains(err.Error(), "billing email is invalid") {
+		t.Fatalf("set with Stripe email 400 = %v, want bad request: billing email is invalid", err)
+	}
+	if st.emails[ws] != "old@example.com" {
+		t.Fatalf("stored = %q, want old@example.com kept", st.emails[ws])
+	}
+}
+
+// w33/m1050: dotless, overlong, and Stripe-refused billing emails answer 400
+// ("billing email is invalid") across REST, GraphQL, and MCP with zero Stripe
+// calls or Postgres writes for upfront refusals, while Stripe 5xx stays 503.
+func TestSetBillingEmailValidationAcrossSurfaces(t *testing.T) {
+	svc, st, stripe, ws := billingEmailFixture(t, "scale")
+	ctx := ctxAs("owner")
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "workspaces-test", Version: "0"}, nil)
+	svc.RegisterMCP(mcpServer)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	mcpCtx := core.WithWorkspace(ctx, ws)
+	if _, err := mcpServer.Connect(mcpCtx, serverTransport, nil); err != nil {
+		t.Fatal(err)
+	}
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "workspaces-client", Version: "0"}, nil).Connect(mcpCtx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	expectRefusal := func(label, email string, wantStatus int, wantMsg string) {
+		t.Helper()
+		// REST
+		body, _ := json.Marshal(map[string]string{"email": email})
+		req := httptest.NewRequest(http.MethodPut, "/v1/workspaces/"+ws+"/billing/email", strings.NewReader(string(body))).WithContext(ctx)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != wantStatus || !strings.Contains(w.Body.String(), wantMsg) {
+			t.Errorf("REST %s: status=%d body=%s, want %d %q", label, w.Code, w.Body.String(), wantStatus, wantMsg)
+		}
+
+		// GraphQL
+		gql := graphql.Do(graphql.Params{
+			Schema:         schema,
+			RequestString:  `mutation($w: String!, $e: String!) { setWorkspaceBillingEmail(workspaceId: $w, email: $e) { email } }`,
+			VariableValues: map[string]any{"w": ws, "e": email},
+			Context:        ctx,
+		})
+		if len(gql.Errors) == 0 || !strings.Contains(gql.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL %s: errs=%v data=%v, want %q", label, gql.Errors, gql.Data, wantMsg)
+		}
+
+		// MCP
+		res, err := client.CallTool(mcpCtx, &mcp.CallToolParams{
+			Name:      "update_billing_email",
+			Arguments: map[string]any{"email": email},
+		})
+		if err != nil {
+			t.Fatalf("MCP %s transport err: %v", label, err)
+		}
+		if !res.IsError {
+			t.Errorf("MCP %s: succeeded unexpectedly: %+v", label, res.StructuredContent)
+		} else if text, ok := res.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, wantMsg) {
+			t.Errorf("MCP %s: content=%+v, want %q", label, res.Content, wantMsg)
+		}
+	}
+
+	over254 := strings.Repeat("a", 243) + "@example.com"
+	for _, bad := range []string{"a@localhost", "user@internal", over254} {
+		expectRefusal("upfront "+bad, bad, http.StatusBadRequest, "billing email is invalid")
+	}
+	if stripe.calls != 0 || st.emails[ws] != "" {
+		t.Fatalf("upfront refusals called stripe %d times, stored %q; want 0 and empty", stripe.calls, st.emails[ws])
+	}
+
+	stripe.err = fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+	expectRefusal("Stripe email 400", "ok@example.com", http.StatusBadRequest, "billing email is invalid")
+
+	stripe.err = errors.New("stripe: 500")
+	expectRefusal("Stripe 500", "ok@example.com", http.StatusServiceUnavailable, "billing integration unavailable")
+	if st.emails[ws] != "" {
+		t.Fatalf("failed Stripe writes stored %q, want empty", st.emails[ws])
 	}
 }
 
@@ -219,6 +397,7 @@ func TestBillingEmailsInEffectAreTheAddressesBillingEmailReads(t *testing.T) {
 		"Hobby: the owner's account email":                   {"hobby", "stale@example.com", true, "owner@example.com"},
 		"Pro with no address of its own: the owner's":        {"pro", "", true, "owner@example.com"},
 		"Pro: its own address":                               {"pro", "finance@example.com", true, "finance@example.com"},
+		"Pro with a dotless stored address: treated as none": {"pro", "a@localhost", true, ""},
 		"Hobby, owner unreadable: the address from creation": {"hobby", "created@example.com", false, "created@example.com"},
 		"Pro, owner unreadable and none stored: none":        {"pro", "", false, ""},
 	} {

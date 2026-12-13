@@ -20,12 +20,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
+	"time"
 
 	stripe "github.com/stripe/stripe-go/v86"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
+
+// taxIDRollbackTimeout bounds the best-effort delete of a newly created Stripe
+// Tax ID when the subsequent Customers.Update fails.
+const taxIDRollbackTimeout = 5 * time.Second
 
 // companyNameMetadataKey marks a Customer whose name is a company name a
 // member set in Billing info (w6/m628): a workspace rename leaves it.
@@ -204,8 +210,10 @@ func (c *StripeClient) CustomerBillingInfo(ctx context.Context, workspaceID stri
 // SetCustomerBillingInfo replaces the billing info on a workspace's Customer:
 // its name (the company name, else the workspace's name), its address, and
 // its one tax ID. A new tax ID is added first, so one Stripe refuses changes
-// nothing; the ones it replaces are removed last. A workspace with no
-// Customer is refused (stateError): its first payment method creates it.
+// nothing; if the Customer update then fails, the newly created tax ID is
+// deleted so the Customer is left unchanged; the ones it replaces are removed
+// last. A workspace with no Customer is refused (stateError): its first
+// payment method creates it.
 func (c *StripeClient) SetCustomerBillingInfo(ctx context.Context, workspaceID string, in BillingInfoInput) (BillingInfo, error) {
 	customer, err := c.billingInfoCustomer(ctx, workspaceID)
 	if err != nil {
@@ -226,6 +234,7 @@ func (c *StripeClient) SetCustomerBillingInfo(ctx context.Context, workspaceID s
 		existing = customer.TaxIDs.Data
 	}
 	keep := ""
+	createdTaxID := ""
 	if in.TaxID != nil {
 		for _, t := range existing {
 			if string(t.Type) == in.TaxID.Type && sameTaxIDValue(t.Value, in.TaxID.Value) {
@@ -241,7 +250,7 @@ func (c *StripeClient) SetCustomerBillingInfo(ctx context.Context, workspaceID s
 			if err != nil {
 				return BillingInfo{}, billingInfoStripeError(err, true)
 			}
-			keep, in.TaxID.Value = created.ID, created.Value
+			keep, createdTaxID, in.TaxID.Value = created.ID, created.ID, created.Value
 		}
 	}
 
@@ -261,6 +270,15 @@ func (c *StripeClient) SetCustomerBillingInfo(ctx context.Context, workspaceID s
 	}
 	update.Context = ctx
 	if _, err := c.sc.Customers.Update(customer.ID, update); err != nil {
+		if createdTaxID != "" {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taxIDRollbackTimeout)
+			defer cancel()
+			del := &stripe.TaxIDParams{Customer: stripe.String(customer.ID)}
+			del.Context = rollbackCtx
+			if _, delErr := c.sc.TaxIDs.Del(createdTaxID, del); delErr != nil && !resourceMissing(delErr) {
+				log.Printf("billing: rollback orphaned tax ID %s of %s after Customer update error: %v", createdTaxID, workspaceID, delErr)
+			}
+		}
 		return BillingInfo{}, billingInfoStripeError(err, false)
 	}
 

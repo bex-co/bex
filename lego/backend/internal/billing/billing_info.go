@@ -99,6 +99,7 @@ const BillingCustomerNotReadyCode = "BILLING_CUSTOMER_NOT_READY"
 const (
 	maxCompanyNameLength  = 256
 	maxAddressFieldLength = 200
+	maxTaxIDTypeLength    = 64
 	maxTaxIDValueLength   = 64
 )
 
@@ -206,7 +207,10 @@ func normalizeBillingInfo(in BillingInfoInput) (BillingInfoInput, error) {
 	}
 	if in.TaxID != nil {
 		t := *in.TaxID
-		t.Type = strings.ToLower(strings.TrimSpace(t.Type))
+		if t.Type, err = billingInfoField("taxId.type", t.Type, maxTaxIDTypeLength); err != nil {
+			return BillingInfoInput{}, err
+		}
+		t.Type = strings.ToLower(t.Type)
 		if t.Value, err = billingInfoField("taxId.value", t.Value, maxTaxIDValueLength); err != nil {
 			return BillingInfoInput{}, err
 		}
@@ -214,7 +218,7 @@ func normalizeBillingInfo(in BillingInfoInput) (BillingInfoInput, error) {
 		case t == BillingTaxID{}:
 			in.TaxID = nil
 		case !stripeTaxIDTypes[t.Type]:
-			return BillingInfoInput{}, &fieldError{"taxId.type", fmt.Sprintf("%q is not a Stripe tax ID type", t.Type)}
+			return BillingInfoInput{}, &fieldError{"taxId.type", "must be a supported Stripe tax ID type"}
 		case t.Value == "":
 			return BillingInfoInput{}, &fieldError{"taxId.value", "is required"}
 		default:

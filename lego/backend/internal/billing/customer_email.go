@@ -18,9 +18,12 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/stripe/stripe-go/v86"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // workspaceBillingEmail is the workspace's billing email in effect (w6/179),
@@ -50,6 +53,10 @@ func (c *StripeClient) SetCustomerEmail(ctx context.Context, workspaceID, email 
 	params := &stripe.CustomerParams{Email: stripe.String(email)}
 	params.Context = ctx
 	if _, err := c.sc.Customers.Update(customerID, params); err != nil && !resourceMissing(err) {
+		var se *stripe.Error
+		if errors.As(err, &se) && se.Type == stripe.ErrorTypeInvalidRequest && (se.Param == "email" || se.Code == stripe.ErrorCodeEmailInvalid) {
+			return fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+		}
 		return fmt.Errorf("stripe: set the email of Customer %s for %s: %w", customerID, workspaceID, err)
 	}
 	return nil

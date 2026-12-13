@@ -239,6 +239,21 @@ func TestBillingEmailOnEverySurfaceE2E(t *testing.T) {
 		t.Fatalf("after the refused writes = %q, Stripe %v; want mcp@example.com and three Stripe writes", email, stripe.of(scale.ID))
 	}
 
+	// Dotless addresses are refused upfront as 400 across REST, GraphQL and
+	// MCP without calling Stripe or changing Postgres (w33/m1050).
+	if rec := rest(session(admin), http.MethodPut, path(scale), `{"email":"a@localhost"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "billing email is invalid") {
+		t.Errorf("dotless REST write = %d %s, want 400 billing email is invalid", rec.Code, rec.Body)
+	}
+	if out := graphqlDo(t, srv, session(admin), fmt.Sprintf(`mutation { setWorkspaceBillingEmail(workspaceId: %q, email: "a@localhost") { email } }`, scale.ID)); !strings.Contains(fmt.Sprint(out["errors"]), "billing email is invalid") {
+		t.Errorf("dotless GraphQL write = %v, want billing email is invalid", out)
+	}
+	if res := mcpCall(t, srv, session(admin), "update_billing_email", map[string]any{"email": "a@localhost"}); !res.IsError || !strings.Contains(mcpText(res), "billing email is invalid") {
+		t.Errorf("dotless MCP write = %s, want billing email is invalid", mcpText(res))
+	}
+	if email, _, _ := read("admin", session(admin), scale); email != "mcp@example.com" || len(stripe.of(scale.ID)) != 3 {
+		t.Fatalf("dotless writes changed email %q or Stripe %v", email, stripe.of(scale.ID))
+	}
+
 	// Hobby: the owner's account email, and every surface refuses the write
 	// with the same coded refusal.
 	owner := session(hobbyAdmin)

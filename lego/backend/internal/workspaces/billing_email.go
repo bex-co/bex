@@ -164,6 +164,9 @@ func (s *Service) SetBillingEmail(ctx context.Context, workspaceID, email string
 	}
 	if s.CustomerEmail != nil {
 		if err := s.CustomerEmail.SetCustomerEmail(ctx, id, normalized); err != nil {
+			if errors.Is(err, core.ErrBadRequest) {
+				return BillingEmailView{}, err
+			}
 			return BillingEmailView{}, core.HideCause(core.ErrBillingUnavailable, fmt.Errorf("billing email of %s: %w", id, err))
 		}
 	}

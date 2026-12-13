@@ -22,9 +22,12 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	stripe "github.com/stripe/stripe-go/v86"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // w6/m627: a workspace's billing email becomes its Stripe Customer's email.
@@ -66,15 +69,43 @@ func TestSetCustomerEmailWithoutACustomerChangesNothing(t *testing.T) {
 }
 
 // A failed update is returned, so the caller leaves bex's record unchanged;
-// a Customer deleted under bex is not an error.
+// a Stripe invalid_request_error on email classifies as core.ErrBadRequest
+// while 5xx/other errors stay non-ErrBadRequest (503 upstream), and a Customer
+// deleted under bex is not an error.
 func TestSetCustomerEmailReportsAFailedUpdate(t *testing.T) {
 	for name, tc := range map[string]struct {
-		status  int
-		body    string
-		wantErr bool
+		status     int
+		body       string
+		wantErr    bool
+		wantBadReq bool
 	}{
-		"stripe down":   {500, `{"error":{"type":"api_error","message":"down"}}`, true},
-		"customer gone": {404, `{"error":{"type":"invalid_request_error","code":"resource_missing","message":"No such customer"}}`, false},
+		"stripe down": {
+			status:  500,
+			body:    `{"error":{"type":"api_error","message":"down"}}`,
+			wantErr: true,
+		},
+		"invalid email by param": {
+			status:     400,
+			body:       `{"error":{"type":"invalid_request_error","param":"email","message":"Invalid email address"}}`,
+			wantErr:    true,
+			wantBadReq: true,
+		},
+		"invalid email by code": {
+			status:     400,
+			body:       `{"error":{"type":"invalid_request_error","code":"email_invalid","message":"Invalid email address"}}`,
+			wantErr:    true,
+			wantBadReq: true,
+		},
+		"unrelated invalid_request_error stays unavailable": {
+			status:  400,
+			body:    `{"error":{"type":"invalid_request_error","param":"metadata","message":"Invalid metadata"}}`,
+			wantErr: true,
+		},
+		"customer gone": {
+			status:  404,
+			body:    `{"error":{"type":"invalid_request_error","code":"resource_missing","message":"No such customer"}}`,
+			wantErr: false,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _ := newStripeTest(t, func(string, string) (int, string) { return tc.status, tc.body })
@@ -82,6 +113,12 @@ func TestSetCustomerEmailReportsAFailedUpdate(t *testing.T) {
 			err := c.SetCustomerEmail(context.Background(), "tea-a", "finance@example.com")
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v, want error %v", err, tc.wantErr)
+			}
+			if errors.Is(err, core.ErrBadRequest) != tc.wantBadReq {
+				t.Fatalf("err = %v, errors.Is(ErrBadRequest) = %v, want %v", err, errors.Is(err, core.ErrBadRequest), tc.wantBadReq)
+			}
+			if tc.wantBadReq && !strings.Contains(err.Error(), "billing email is invalid") {
+				t.Fatalf("err = %v, want billing email is invalid", err)
 			}
 		})
 	}

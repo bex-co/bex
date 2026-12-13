@@ -399,6 +399,187 @@ func TestSetCustomerBillingInfoReportsARefusedTaxIDAsAFieldError(t *testing.T) {
 	}
 }
 
+// w33/m1050 (w34-routine/248): when TaxIDs.New creates a new Tax ID and the
+// subsequent Customers.Update fails (400 or 500), SetCustomerBillingInfo rolls
+// back the newly created Tax ID without touching pre-existing Tax IDs, so
+// subsequent CustomerBillingInfo reads remain unchanged.
+func TestSetCustomerBillingInfoRollsBackNewTaxIDWhenCustomerUpdateFails(t *testing.T) {
+	type taxIDEntry struct {
+		id, typ, value string
+	}
+	for name, tc := range map[string]struct {
+		updateStatus int
+		updateBody   string
+		delStatus    int
+		delBody      string
+		cancelOnPost bool
+		wantField    string // non-empty when a *fieldError is expected
+		wantUnchange bool   // true when CustomerBillingInfo must still read txi_old
+	}{
+		"400 invalid_request_error on address[postal_code]": {
+			updateStatus: 400,
+			updateBody:   `{"error":{"type":"invalid_request_error","param":"address[postal_code]","message":"Invalid postal code."}}`,
+			delStatus:    200,
+			wantField:    "address.postalCode",
+			wantUnchange: true,
+		},
+		"500 api_error on Customer update": {
+			updateStatus: 500,
+			updateBody:   `{"error":{"type":"api_error","message":"down"}}`,
+			delStatus:    200,
+			wantUnchange: true,
+		},
+		"canceled caller context still rolls back with WithoutCancel": {
+			updateStatus: 500,
+			updateBody:   `{"error":{"type":"api_error","message":"down"}}`,
+			delStatus:    200,
+			cancelOnPost: true,
+			wantUnchange: true,
+		},
+		"rollback 404 resource_missing is ignored and original error stands": {
+			updateStatus: 400,
+			updateBody:   `{"error":{"type":"invalid_request_error","param":"address[postal_code]","message":"Invalid postal code."}}`,
+			delStatus:    404,
+			delBody:      `{"error":{"type":"invalid_request_error","code":"resource_missing","message":"No such tax_id"}}`,
+			wantField:    "address.postalCode",
+		},
+		"rollback 500 failure is logged and original error stands": {
+			updateStatus: 400,
+			updateBody:   `{"error":{"type":"invalid_request_error","param":"address[postal_code]","message":"Invalid postal code."}}`,
+			delStatus:    500,
+			delBody:      `{"error":{"type":"api_error","message":"delete down"}}`,
+			wantField:    "address.postalCode",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			taxIDs := []taxIDEntry{{id: "txi_old", typ: "gb_vat", value: "GB123456789"}}
+			var order []string
+			c, _ := newStripeTest(t, func(method, path string) (int, string) {
+				order = append(order, method+" "+path)
+				switch {
+				case method == http.MethodGet && path == "/v1/customers/search":
+					return 200, `{"object":"search_result","data":[{"id":"cus_1","object":"customer"}],"has_more":false,"url":"/v1/customers/search"}`
+				case method == http.MethodGet && path == "/v1/customers/cus_1":
+					entries := make([]string, 0, len(taxIDs))
+					for _, x := range taxIDs {
+						entries = append(entries, fmt.Sprintf(`{"id":%q,"object":"tax_id","type":%q,"value":%q}`, x.id, x.typ, x.value))
+					}
+					return 200, `{"id":"cus_1","object":"customer","name":"Old Co","metadata":{"bex_company_name":"true"},"address":{"country":"GB"},"tax_ids":{"object":"list","data":[` + strings.Join(entries, ",") + `],"has_more":false}}`
+				case method == http.MethodPost && path == "/v1/customers/cus_1/tax_ids":
+					// Stripe prepends the newly created Tax ID at index 0.
+					taxIDs = append([]taxIDEntry{{id: "txi_new", typ: "eu_vat", value: "DE123456789"}}, taxIDs...)
+					return 200, `{"id":"txi_new","object":"tax_id","type":"eu_vat","value":"DE123456789"}`
+				case method == http.MethodPost && path == "/v1/customers/cus_1":
+					if tc.cancelOnPost {
+						cancel()
+					}
+					return tc.updateStatus, tc.updateBody
+				case method == http.MethodDelete && strings.HasPrefix(path, "/v1/customers/cus_1/tax_ids/"):
+					id := strings.TrimPrefix(path, "/v1/customers/cus_1/tax_ids/")
+					if tc.delStatus != 200 {
+						return tc.delStatus, tc.delBody
+					}
+					taxIDs = slices.DeleteFunc(taxIDs, func(x taxIDEntry) bool { return x.id == id })
+					return 200, fmt.Sprintf(`{"id":%q,"object":"tax_id","deleted":true}`, id)
+				}
+				return 500, `{"error":{"type":"api_error","message":"unexpected route ` + method + ` ` + path + `"}}`
+			})
+			c.workspaceLabel = labels(map[string]string{"tea-abc": "Acme Prod"})
+
+			_, err := c.SetCustomerBillingInfo(ctx, "tea-abc", BillingInfoInput{
+				CompanyName: "New Co",
+				Address:     &BillingAddress{Line1: "1 Main", PostalCode: "BAD", Country: "DE"},
+				TaxID:       &BillingTaxID{Type: "eu_vat", Value: "DE123456789"},
+			})
+			if err == nil {
+				t.Fatal("SetCustomerBillingInfo succeeded unexpectedly")
+			}
+			var field *fieldError
+			if tc.wantField != "" {
+				if !errors.As(err, &field) || field.field != tc.wantField {
+					t.Fatalf("err = %v, want *fieldError for %s", err, tc.wantField)
+				}
+			} else if errors.As(err, &field) {
+				t.Fatalf("err = %v, want non-fieldError Stripe error", err)
+			}
+
+			wantOrder := []string{
+				"GET /v1/customers/search",
+				"GET /v1/customers/cus_1",
+				"POST /v1/customers/cus_1/tax_ids",
+				"POST /v1/customers/cus_1",
+				"DELETE /v1/customers/cus_1/tax_ids/txi_new",
+			}
+			if !slices.Equal(order, wantOrder) {
+				t.Fatalf("calls = %v, want %v", order, wantOrder)
+			}
+
+			if tc.wantUnchange {
+				got, err := c.CustomerBillingInfo(context.Background(), "tea-abc")
+				if err != nil {
+					t.Fatalf("CustomerBillingInfo after rollback: %v", err)
+				}
+				want := BillingInfo{
+					WorkspaceID:   "tea-abc",
+					CustomerReady: true,
+					BillTo:        "Old Co",
+					CompanyName:   "Old Co",
+					Address:       &BillingAddress{Country: "GB"},
+					TaxID:         &BillingTaxID{Type: "gb_vat", Value: "GB123456789"},
+				}
+				if !billingInfoEqual(got, want) {
+					t.Fatalf("CustomerBillingInfo after rollback = %+v, want %+v", got, want)
+				}
+			}
+		})
+	}
+}
+
+// Reusing an existing Tax ID must never delete it if Customers.Update fails.
+func TestSetCustomerBillingInfoDoesNotDeleteReusedTaxIDWhenCustomerUpdateFails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+	}{
+		"400 invalid_request_error": {400, `{"error":{"type":"invalid_request_error","param":"address[postal_code]","message":"Invalid postal code."}}`},
+		"500 api_error":             {500, `{"error":{"type":"api_error","message":"down"}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var order []string
+			c, _ := newStripeTest(t, func(method, path string) (int, string) {
+				order = append(order, method+" "+path)
+				switch {
+				case method == http.MethodGet && path == "/v1/customers/search":
+					return 200, `{"object":"search_result","data":[{"id":"cus_1","object":"customer"}],"has_more":false,"url":"/v1/customers/search"}`
+				case method == http.MethodGet && path == "/v1/customers/cus_1":
+					return 200, `{"id":"cus_1","object":"customer","name":"Old Co","metadata":{"bex_company_name":"true"},"tax_ids":{"object":"list","data":[{"id":"txi_old","object":"tax_id","type":"eu_vat","value":"DE123456789"}],"has_more":false}}`
+				case method == http.MethodPost && path == "/v1/customers/cus_1":
+					return tc.status, tc.body
+				}
+				return 500, `{"error":{"type":"api_error","message":"unexpected route ` + method + ` ` + path + `"}}`
+			})
+			c.workspaceLabel = labels(map[string]string{"tea-abc": "Acme Prod"})
+
+			_, err := c.SetCustomerBillingInfo(context.Background(), "tea-abc", BillingInfoInput{
+				CompanyName: "New Co",
+				Address:     &BillingAddress{PostalCode: "BAD", Country: "DE"},
+				TaxID:       &BillingTaxID{Type: "eu_vat", Value: "DE 123 456 789"},
+			})
+			if err == nil {
+				t.Fatal("SetCustomerBillingInfo succeeded unexpectedly")
+			}
+			for _, call := range order {
+				if strings.Contains(call, "/tax_ids") {
+					t.Fatalf("calls = %v, want zero tax_ids mutations when reusing existing Tax ID", order)
+				}
+			}
+		})
+	}
+}
+
 func TestNormalizeBillingInfoNamesTheRefusedField(t *testing.T) {
 	long := strings.Repeat("x", 257)
 	for name, tc := range map[string]struct {
@@ -423,7 +604,12 @@ func TestNormalizeBillingInfoNamesTheRefusedField(t *testing.T) {
 		"valid country US":             {in: BillingInfoInput{Address: &BillingAddress{Country: "US"}}, want: BillingInfoInput{Address: &BillingAddress{Country: "US"}}},
 		"valid country GB":             {in: BillingInfoInput{Address: &BillingAddress{Country: "GB"}}, want: BillingInfoInput{Address: &BillingAddress{Country: "GB"}}},
 		"valid country JP":             {in: BillingInfoInput{Address: &BillingAddress{Country: "JP"}}, want: BillingInfoInput{Address: &BillingAddress{Country: "JP"}}},
+		"valid tax ID type us_ein":     {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "us_ein", Value: "12-3456789"}}, want: BillingInfoInput{TaxID: &BillingTaxID{Type: "us_ein", Value: "12-3456789"}}},
 		"a type Stripe does not know":  {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "xx_vat", Value: "1"}}, wantField: "taxId.type"},
+		"a tax ID type with newline":   {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "bad\ntype", Value: "1"}}, wantField: "taxId.type"},
+		"a tax ID type with BEL":       {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "bad\x07type", Value: "1"}}, wantField: "taxId.type"},
+		"a tax ID type with line sep":  {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "bad\u2028type", Value: "1"}}, wantField: "taxId.type"},
+		"a tax ID type over 64 chars":  {in: BillingInfoInput{TaxID: &BillingTaxID{Type: strings.Repeat("x", 65), Value: "1"}}, wantField: "taxId.type"},
 		"a tax ID needs its value":     {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "eu_vat"}}, wantField: "taxId.value"},
 		"a company name over 256":      {in: BillingInfoInput{CompanyName: long}, wantField: "companyName"},
 		"a line separator in the city": {in: BillingInfoInput{Address: &BillingAddress{City: "a\u2028b", Country: "DE"}}, wantField: "address.city"},
@@ -492,10 +678,17 @@ func (s *billingInfoProviderSpy) SetCustomerBillingInfo(_ context.Context, works
 	}, nil
 }
 
-// w34-routine/092: unassigned two-letter country codes like "XX" must be
-// refused with BILLING_INFO_INVALID (field: address.country) before calling
-// Stripe across REST, GraphQL, and MCP.
-func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
+type billingInfoSurfaceHarness struct {
+	spy    *billingInfoProviderSpy
+	ctx    context.Context
+	mcpCtx context.Context
+	mux    *http.ServeMux
+	schema graphql.Schema
+	client *mcp.ClientSession
+}
+
+func newBillingInfoSurfaceHarness(t *testing.T) *billingInfoSurfaceHarness {
+	t.Helper()
 	spy := &billingInfoProviderSpy{}
 	svc := billingTestService(&billingProviderFake{})
 	svc.Info = spy
@@ -523,14 +716,22 @@ func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	t.Cleanup(func() { _ = client.Close() })
+	return &billingInfoSurfaceHarness{spy: spy, ctx: ctx, mcpCtx: mcpCtx, mux: mux, schema: schema, client: client}
+}
+
+// w34-routine/092: unassigned two-letter country codes like "XX" must be
+// refused with BILLING_INFO_INVALID (field: address.country) before calling
+// Stripe across REST, GraphQL, and MCP.
+func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
+	h := newBillingInfoSurfaceHarness(t)
 
 	for _, bad := range []string{"XX", "xx", "ZZ", "QQ", "00", "USA"} {
 		// REST
 		body := fmt.Sprintf(`{"address":{"country":%q}}`, bad)
-		req := httptest.NewRequest(http.MethodPut, "/v1/workspaces/tea-a/billing/info", strings.NewReader(body)).WithContext(ctx)
+		req := httptest.NewRequest(http.MethodPut, "/v1/workspaces/tea-a/billing/info", strings.NewReader(body)).WithContext(h.ctx)
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
+		h.mux.ServeHTTP(w, req)
 		var refusal struct {
 			Code   string         `json:"code"`
 			Params map[string]any `json:"params"`
@@ -541,9 +742,9 @@ func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
 
 		// GraphQL
 		gql := graphql.Do(graphql.Params{
-			Schema:        schema,
+			Schema:        h.schema,
 			RequestString: fmt.Sprintf(`mutation { setWorkspaceBillingInfo(workspaceId: "tea-a", address: {country: %q}) { address { country } } }`, bad),
-			Context:       ctx,
+			Context:       h.ctx,
 		})
 		if len(gql.Errors) == 0 {
 			t.Errorf("GraphQL country=%q: succeeded unexpectedly: %+v", bad, gql.Data)
@@ -552,7 +753,7 @@ func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
 		}
 
 		// MCP
-		res, err := client.CallTool(mcpCtx, &mcp.CallToolParams{
+		res, err := h.client.CallTool(h.mcpCtx, &mcp.CallToolParams{
 			Name:      "update_billing_info",
 			Arguments: map[string]any{"address": map[string]any{"country": bad}},
 		})
@@ -565,8 +766,8 @@ func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
 			t.Errorf("MCP country=%q: content=%+v", bad, res.Content)
 		}
 	}
-	if len(spy.writes) != 0 {
-		t.Fatalf("invalid countries triggered %d Stripe writes, want 0", len(spy.writes))
+	if len(h.spy.writes) != 0 {
+		t.Fatalf("invalid countries triggered %d Stripe writes, want 0", len(h.spy.writes))
 	}
 
 	// Valid ISO 3166-1 alpha-2 codes succeed on every surface and normalize to uppercase.
@@ -578,16 +779,139 @@ func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
 		{"GB", "GB"},
 		{"JP", "JP"},
 	} {
-		res, err := client.CallTool(mcpCtx, &mcp.CallToolParams{
+		res, err := h.client.CallTool(h.mcpCtx, &mcp.CallToolParams{
 			Name:      "update_billing_info",
 			Arguments: map[string]any{"address": map[string]any{"country": tc.in}},
 		})
 		if err != nil || res.IsError {
 			t.Fatalf("MCP valid country=%q: res=%+v err=%v", tc.in, res, err)
 		}
-		last := spy.writes[len(spy.writes)-1]
+		last := h.spy.writes[len(h.spy.writes)-1]
 		if last.Address == nil || last.Address.Country != tc.want {
 			t.Fatalf("MCP valid country=%q stored %+v, want %q", tc.in, last.Address, tc.want)
+		}
+	}
+}
+
+// w33/m1050 (w34-routine/139): taxId.type goes through billingInfoField
+// (rejecting control characters, line separators, and >64-char strings) and
+// unknown types answer a fixed, value-free BILLING_INFO_INVALID reason without
+// echoing caller input on REST, GraphQL, or MCP.
+func TestSetBillingInfoTaxIDTypeValidationAcrossSurfaces(t *testing.T) {
+	h := newBillingInfoSurfaceHarness(t)
+
+	cases := []struct {
+		name       string
+		taxType    string
+		wantReason string
+		needle     string // untrusted caller fragment that must never appear in any error
+	}{
+		{
+			name:       "control characters",
+			taxType:    "canary_ctrl\n\x07type",
+			wantReason: "must not contain control characters or line separators",
+			needle:     "canary_ctrl",
+		},
+		{
+			name:       "unicode line separator",
+			taxType:    "canary_lsep\u2028type",
+			wantReason: "must not contain control characters or line separators",
+			needle:     "canary_lsep",
+		},
+		{
+			name:       "over 64 characters",
+			taxType:    strings.Repeat("z", 65),
+			wantReason: "must be at most 64 characters",
+			needle:     strings.Repeat("z", 10),
+		},
+		{
+			name:       "unknown type",
+			taxType:    "untrusted_probe_type",
+			wantReason: "must be a supported Stripe tax ID type",
+			needle:     "untrusted_probe_type",
+		},
+	}
+
+	for _, tc := range cases {
+		// REST
+		body, _ := json.Marshal(map[string]any{"taxId": map[string]any{"type": tc.taxType, "value": "123"}})
+		req := httptest.NewRequest(http.MethodPut, "/v1/workspaces/tea-a/billing/info", strings.NewReader(string(body))).WithContext(h.ctx)
+		w := httptest.NewRecorder()
+		h.mux.ServeHTTP(w, req)
+		var refusal struct {
+			Code   string         `json:"code"`
+			Error  string         `json:"error"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &refusal); w.Code != http.StatusBadRequest || err != nil ||
+			refusal.Code != BillingInfoInvalidCode || refusal.Params["field"] != "taxId.type" || refusal.Params["reason"] != tc.wantReason {
+			t.Errorf("REST %s: status=%d body=%s", tc.name, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), tc.needle) {
+			t.Errorf("REST %s echoed caller input %q in %s", tc.name, tc.needle, w.Body.String())
+		}
+
+		// GraphQL
+		gql := graphql.Do(graphql.Params{
+			Schema:        h.schema,
+			RequestString: `mutation($t: BillingTaxIdInput) { setWorkspaceBillingInfo(workspaceId: "tea-a", taxId: $t) { workspaceId } }`,
+			VariableValues: map[string]any{
+				"t": map[string]any{"type": tc.taxType, "value": "123"},
+			},
+			Context: h.ctx,
+		})
+		if len(gql.Errors) == 0 {
+			t.Errorf("GraphQL %s: succeeded unexpectedly: %+v", tc.name, gql.Data)
+		} else {
+			ext := gql.Errors[0].Extensions
+			if ext["code"] != BillingInfoInvalidCode || ext["field"] != "taxId.type" || ext["reason"] != tc.wantReason {
+				t.Errorf("GraphQL %s: err=%v ext=%v, want %s field=taxId.type reason=%q", tc.name, gql.Errors[0], ext, BillingInfoInvalidCode, tc.wantReason)
+			}
+			if strings.Contains(gql.Errors[0].Message, tc.needle) || strings.Contains(fmt.Sprint(ext["reason"]), tc.needle) {
+				t.Errorf("GraphQL %s echoed caller input %q: msg=%q ext=%v", tc.name, tc.needle, gql.Errors[0].Message, ext)
+			}
+		}
+
+		// MCP
+		res, err := h.client.CallTool(h.mcpCtx, &mcp.CallToolParams{
+			Name:      "update_billing_info",
+			Arguments: map[string]any{"taxId": map[string]any{"type": tc.taxType, "value": "123"}},
+		})
+		if err != nil {
+			t.Fatalf("MCP %s transport err: %v", tc.name, err)
+		}
+		if !res.IsError {
+			t.Errorf("MCP %s: succeeded unexpectedly: %+v", tc.name, res.StructuredContent)
+		} else if text, ok := res.Content[0].(*mcp.TextContent); !ok ||
+			!strings.Contains(text.Text, BillingInfoInvalidCode) ||
+			!strings.Contains(text.Text, "taxId.type") ||
+			!strings.Contains(text.Text, tc.wantReason) {
+			t.Errorf("MCP %s: content=%+v", tc.name, res.Content)
+		} else if strings.Contains(text.Text, tc.needle) {
+			t.Errorf("MCP %s echoed caller input %q in %q", tc.name, tc.needle, text.Text)
+		}
+	}
+	if len(h.spy.writes) != 0 {
+		t.Fatalf("invalid taxId.type triggered %d Stripe writes, want 0", len(h.spy.writes))
+	}
+
+	// Valid types continue succeeding across surfaces.
+	for _, tc := range []struct {
+		typ, wantType, value string
+	}{
+		{"eu_vat", "eu_vat", "DE123456789"},
+		{" US_EIN ", "us_ein", "12-3456789"},
+	} {
+		res, err := h.client.CallTool(h.mcpCtx, &mcp.CallToolParams{
+			Name:      "update_billing_info",
+			Arguments: map[string]any{"taxId": map[string]any{"type": tc.typ, "value": tc.value}},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP valid taxId.type=%q: res=%+v err=%v", tc.typ, res, err)
+		}
+		last := h.spy.writes[len(h.spy.writes)-1]
+		if last.TaxID == nil || last.TaxID.Type != tc.wantType || last.TaxID.Value != tc.value {
+			t.Fatalf("MCP valid taxId.type=%q stored %+v, want %s/%s", tc.typ, last.TaxID, tc.wantType, tc.value)
 		}
 	}
 }

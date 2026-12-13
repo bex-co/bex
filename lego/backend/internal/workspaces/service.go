@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/graphql-go/graphql"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -496,14 +497,69 @@ func (s *Service) workspaceCreationPolicy(normalizedPlan string) WorkspaceCreati
 
 func normalizeBillingEmail(value string) (string, error) {
 	email := strings.ToLower(strings.TrimSpace(value))
-	if email == "" || len(email) > 254 {
+	if email == "" {
 		return "", fmt.Errorf("%w: billing email is required", core.ErrBadRequest)
 	}
+	if len(email) > 254 || hasInvalidEmailRune(value, email) {
+		return "", fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+	}
 	parsed, err := mail.ParseAddress(email)
-	if err != nil || parsed.Address != email || !strings.Contains(email, "@") {
+	if err != nil || parsed.Address != email {
+		return "", fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
+	}
+	at := strings.LastIndexByte(email, '@')
+	if at <= 0 || at > 64 || !isValidBillingEmailDomain(email[at+1:]) {
 		return "", fmt.Errorf("%w: billing email is invalid", core.ErrBadRequest)
 	}
 	return email, nil
+}
+
+func hasInvalidEmailRune(raw, trimmed string) bool {
+	for _, r := range raw {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return true
+		}
+	}
+	for _, r := range trimmed {
+		if unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// isValidBillingEmailDomain requires a routable DNS domain with at least two
+// ASCII/punycode labels and a TLD of at least two ASCII letters (or a punycode
+// A-label TLD), matching what Stripe's Customer email check accepts.
+func isValidBillingEmailDomain(domain string) bool {
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	tld := labels[len(labels)-1]
+	if strings.HasPrefix(tld, "xn--") {
+		return len(tld) >= 6
+	}
+	if len(tld) < 2 {
+		return false
+	}
+	for i := 0; i < len(tld); i++ {
+		if tld[i] < 'a' || tld[i] > 'z' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) authorizeWorkspaceCreation(ctx context.Context) (core.Identity, error) {

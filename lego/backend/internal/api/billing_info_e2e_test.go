@@ -390,6 +390,9 @@ func TestBillingInfoOnEverySurfaceE2E(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &refusal); rec.Code != http.StatusBadRequest || err != nil || refusal.Code != billing.BillingInfoInvalidCode || refusal.Params["field"] != field || refusal.Params["reason"] == nil {
 			t.Errorf("REST %s refusal = %d %s, want 400 %s field %s", field, rec.Code, rec.Body, billing.BillingInfoInvalidCode, field)
 		}
+		if field == "taxId.type" && strings.Contains(rec.Body.String(), "xx_vat") {
+			t.Errorf("REST taxId.type echoed caller input: %s", rec.Body.String())
+		}
 		out := graphqlDo(t, srv, billingMember, fmt.Sprintf(`mutation { setWorkspaceBillingInfo(workspaceId: %q, companyName: "Acme SAS", taxId: {type: %q, value: %q}) { billTo } }`, ws.ID, taxID["type"], taxID["value"]))
 		errs, _ := out["errors"].([]any)
 		ext := map[string]any{}
@@ -399,8 +402,13 @@ func TestBillingInfoOnEverySurfaceE2E(t *testing.T) {
 		if graphqlCode(out) != billing.BillingInfoInvalidCode || ext["field"] != field {
 			t.Errorf("GraphQL %s refusal = %v", field, out)
 		}
+		if field == "taxId.type" && strings.Contains(fmt.Sprint(out["errors"]), "xx_vat") {
+			t.Errorf("GraphQL taxId.type echoed caller input: %v", out["errors"])
+		}
 		if res := mcpCall(t, srv, billingMember, "update_billing_info", map[string]any{"companyName": "Acme SAS", "taxId": taxID}); !res.IsError || !strings.HasPrefix(mcpText(res), billing.BillingInfoInvalidCode) || !strings.Contains(mcpText(res), field) {
 			t.Errorf("MCP %s refusal = %s", field, mcpText(res))
+		} else if field == "taxId.type" && strings.Contains(mcpText(res), "xx_vat") {
+			t.Errorf("MCP taxId.type echoed caller input: %s", mcpText(res))
 		}
 	}
 	{
