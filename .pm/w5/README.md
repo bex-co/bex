@@ -13,6 +13,16 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-12 (brainstorm round 20)
+
+Managed Postgres lifecycle parity. The user asked to verify all five proposals against bex and Render parity and `/pmx` the valid ones to `w5`. Independently verified at `origin/main@dcfaac9296` against Render's pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`), Render's Managed Postgres documentation (`postgresql-read-replicas`, `postgresql-credentials`, `postgresql-backups`, `postgresql-upgrades`, `postgresql-high-availability`, `postgresql-connection-pooling`), [ADR018 § Managed Postgres](../../docs/ADR018/managed-postgres.md), and `.pm/DO_NOT_DO.md`. All five items verified valid, with two refinements on item 3 (`m1057`): keep `recovery.go:470-477`'s permission-first `KeyProjectsMove` check intact (`w36/done/m839` t001 / `w34-routine/done/061`) and instead omit unchanged `environmentId` in Dashboard `CustomizeRecovery`; and update existing ready-HA backend fixtures (`ha_test.go`, `billing_enforcement_test.go`) when gating `Failover` on `Status.HighAvailabilityEnabled`. Render parity (`t005`) is included for `m1055`–`m1058`. Implementation choices recorded in each milestone README are proposals under ADR008 Render parity first, not user decisions.
+
+- [ ] **m1055** — [Addressable Postgres read replicas (`includeReplicas`, replica ID endpoints, `primaryPostgresID`) and Dashboard replica connection strings](m1055/README.md) (8 tasks) ← round 20 item 1
+- [ ] **m1056** — [PITR recovery and credential rotation preserve owner table access, retire non-owner logins safely, and refresh Dashboard credentials](m1056/README.md) (8 tasks) ← round 20 item 2
+- [ ] **m1057** — [Postgres major upgrades, pooled recovery, and HA failover transitions stay consistent across operator and API](m1057/README.md) (8 tasks) ← round 20 item 3
+- [ ] **m1058** — [Public TLS SAN expansion, replica cleanup, and billing-enforced add-on shedding stay reliable](m1058/README.md) (8 tasks) ← round 20 item 4
+- [ ] **222** — [Purge logical exports and pre-downgrade backups on Postgres deletion](222.md) (~50m) ← round 20 item 5
+
 ## Approved queue — 2026-12-11 (brainstorm round 18)
 
 One-off jobs after w6/m998. The user asked the team to verify each proposal against bex and Render and run the valid ones with `/pmx`. Checked at `697d153f2f` against [Render’s one-off jobs guide](https://render.com/docs/one-off-jobs). The recovery and scheduling mechanisms below are implementation recommendations under ADR008. Render documents the results a caller can expect.
