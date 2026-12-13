@@ -393,9 +393,7 @@ var renderHandlerRange = map[string]string{
 // censusDrift is every disagreement the census found that is not fixed, keyed
 // "<operation> | <case>", with the inbox note that owns it. A key whose
 // disagreement is gone fails the test, so the list only shrinks.
-var censusDrift = map[string]string{
-
-}
+var censusDrift = map[string]string{}
 
 // censusUnwired is every twin the in-memory server cannot drive end to end,
 // with what is missing and the note that owns wiring it. A twin the census
