@@ -211,7 +211,7 @@ Develop against `.pm/w9/dev-9/`, this worker's own isolated stack on the shared 
 - [ ] **m1032** — [A cold miss streams to its clients while the cache fills, and the fill does not wait for the slowest client](m1032/README.md) (7 tasks, ~4h35m) ← from w9/m851's live check and `/pmx them to w9` 2026-12-12
 - [ ] **m1033** — [Old agent sessions whose creator is recoverable are listed under that creator](m1033/README.md) (6 tasks, ~2h55m) ← from w9/m1018's live check and `/pmx them to w9` 2026-12-12
 - [ ] **159** — **BLOCKED (your action: apply the four tenant `KubeadmConfigTemplate`s and replace the three thin tenant nodes surge-first, then re-read their free disk; the early image-GC setting shipped)** — [Give the tenant nodes' disk back before eviction pressure reaches a customer pod](blocked/159.md) (~60m) ← from w9/m851's live check 2026-12-11
-- [ ] **160** — [A worker never kills another run's processes or removes its files, and a rebase before a push ends in a gate run](160.md) (~45m) ← from `/loopx w9` 2026-12-12
+- [x] **160** — **DONE 2026-12-12** — [A worker never kills another run's processes or removes its files, and a rebase before a push ends in a gate run](done/160.md) (~45m) ← from `/loopx w9` 2026-12-12
 - [ ] **161** — [The guard's `settled` field says whether the guard settled, not whether the work is done](161.md) (~20m) ← from `/loopx w9` 2026-12-12
 
 ## Approved queue (priority order, 2026-09-08)

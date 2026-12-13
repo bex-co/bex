@@ -8,6 +8,8 @@ Your job ends when the item has reached exactly one outcome and that outcome is 
 
 - Do not pick another item. Do not touch other items' board entries except to record your own verdict on this one.
 - Do not run any `scripts/loopx-guard.py` mode other than `outcome` (`start`, `end`, `board`, `wait`, `dispatch`, `settle`, `routine-due`, `routine-done` belong to the orchestrator).
+- **Stop only what you started, remove only what you created.** Other sessions run gates, `go test` and browsers beside you. Record the pid of every process you start and stop it by that pid. Never `pkill`, `killall` or `pkill -f` by name or pattern, which also ends a teammate's `ship-gates.sh` or test run. Delete only files and directories you created in this run; a stray file you did not create (a `.playwright-mcp` leftover, a log, a build output) stays.
+- **A rebase that brought in new commits is followed by the gate.** After `git pull --rebase` (or any rebase) changes `HEAD`, run `bash scripts/ship-gates.sh origin/main` again before the push. Push without it only when the gate cannot run, and then say so in the commit body (`Gate not re-run after rebase: <why>`) and in `notes`.
 - Run your checks in the foreground and wait for them, with a long timeout where they need one (`/land`'s gates can take 30 minutes). Never end your turn while a command of yours is still running in the background: the orchestrator would be woken by a result that is not one.
 - Load `/land` and read the `/pm` skill once each. After that, follow the instructions already in your context instead of loading them again.
 - Never ask the user, and never wait for a confirmation. A question you cannot settle from evidence is a **block**, with exactly what is needed from whom as its gate.
