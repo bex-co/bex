@@ -272,7 +272,10 @@ func (s *Service) groupRunsFetched(boxes []Sandbox, after, before *time.Time) (G
 
 // withDetails fills what Render's drawer reads about each sandbox and bex
 // keeps beside it: who started it and through which surface, when it first
-// ran, and the name of the image it started from.
+// ran, and the name of the image it started from. A scoped API key without
+// View workspace members (core.KeyWorkspaceMembers) — or whose grant cannot
+// be read — receives no creator email (Sandbox.source: null) while keeping
+// trigger, startedAt, and sourceBuildName (w36/010).
 func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) ([]Sandbox, error) {
 	if len(boxes) == 0 {
 		return boxes, nil
@@ -286,6 +289,13 @@ func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) (
 		if err != nil {
 			return nil, err
 		}
+		showEmails := false
+		if slices.ContainsFunc(events, func(e store.SandboxLifecycleEvent) bool {
+			return e.LifecycleType == LifecycleCreated && e.UserEmail != ""
+		}) {
+			granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers)
+			showEmails = err == nil && granted
+		}
 		for _, e := range events {
 			i := slices.IndexFunc(boxes, func(b Sandbox) bool { return b.ID == e.SandboxID })
 			if i < 0 {
@@ -293,7 +303,10 @@ func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) (
 			}
 			switch e.LifecycleType {
 			case LifecycleCreated:
-				boxes[i].details.trigger, boxes[i].details.createdBy = e.Trigger, e.UserEmail
+				boxes[i].details.trigger = e.Trigger
+				if showEmails {
+					boxes[i].details.createdBy = e.UserEmail
+				}
 			case LifecycleReady:
 				if boxes[i].details.startedAt == nil {
 					at := e.At.UTC()

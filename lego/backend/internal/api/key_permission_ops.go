@@ -65,7 +65,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // the operation's: a deploy's triggerDetails.user and canceledBy (w1/m762)
 // under deploy, deploys and the deploy mutations (deploys.withPeople), a cron
 // run's triggeredBy and canceledBy under get_service, cron-run reads and
-// cron-run trigger/cancel (apps.withCronRunActors, w33/m1049), and a registry
+// cron-run trigger/cancel (apps.withCronRunActors, w33/m1049), a sandbox's
+// source email under sandbox and sandboxesForGroup (sandbox.withDetails,
+// w36/010), a sandbox lifecycle event's user, userEmail and apiKeyId under
+// sandboxEvents (sandbox.resolveLifecyclePeople, w1/m874), and a registry
 // credential's createdByEmail under the registry credential operations
 // (registrycreds.withCreatorEmails). The activity feed
 // (events.resolveUsers) and the audit log (audit.resolveActors) degrade the
