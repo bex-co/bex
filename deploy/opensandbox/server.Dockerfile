@@ -43,12 +43,18 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 # - w3-routine/m833: the sandbox main container starts in working_dir="/" so a
 #   file WORKDIR boots, missing WORKDIRs are not created by the runtime, and
 #   removing WORKDIR at runtime never breaks pods/exec.
+# - w22/m1088: the sandbox container's env is exactly the create's: no
+#   OPENSANDBOX_EGRESS_* split without a network policy, and no EXECD of the
+#   server's own after the caller's.
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
 COPY patches/server-main-container-workdir.py /tmp/server-main-container-workdir.py
 RUN python3 /tmp/server-main-container-workdir.py \
     && rm /tmp/server-main-container-workdir.py
+COPY patches/server-caller-env.py /tmp/server-caller-env.py
+RUN python3 /tmp/server-caller-env.py \
+    && rm /tmp/server-caller-env.py
 
 # Run as non-root; the server binds a high port and needs no privileges.
 RUN useradd --create-home --uid 10001 opensandbox
