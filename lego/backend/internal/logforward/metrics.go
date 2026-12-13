@@ -29,6 +29,7 @@ type Metrics struct {
 	sent         prometheus.Counter
 	droppedTotal *prometheus.CounterVec
 	failures     *prometheus.CounterVec
+	refusals     *prometheus.CounterVec
 	pollErrors   *prometheus.CounterVec
 	unrouted     prometheus.Counter
 }
@@ -42,13 +43,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "bex_log_forwarder_lines_dropped_total", Help: "Log lines dropped before delivery, by reason (overflow, write, closed, rejected)."}, []string{"reason"}),
 		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bex_log_forwarder_send_failures_total", Help: "Failed dials and writes, by reason."}, []string{"reason"}),
+		refusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "bex_log_forwarder_https_refusals_total", Help: "Non-2xx answers of an HTTPS intake, by provider and status class (auth, payload, rate_limited, server)."}, []string{"provider", "status_class"}),
 		pollErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "bex_log_forwarder_source_errors_total", Help: "Failed reads of Loki, the settings, the tokens or the resource directory, by source."}, []string{"source"}),
 		unrouted: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "bex_log_forwarder_lines_unrouted_total", Help: "Loki lines whose resource the directory does not know, so no setting applies."}),
 	}
 	if reg != nil {
-		reg.MustRegister(m.sent, m.droppedTotal, m.failures, m.pollErrors, m.unrouted)
+		reg.MustRegister(m.sent, m.droppedTotal, m.failures, m.refusals, m.pollErrors, m.unrouted)
 	}
 	return m
 }
@@ -68,6 +71,12 @@ func (m *Metrics) dropped(reason string) {
 func (m *Metrics) failure(reason string) {
 	if m != nil {
 		m.failures.WithLabelValues(reason).Inc()
+	}
+}
+
+func (m *Metrics) httpRefusal(provider, class string) {
+	if m != nil {
+		m.refusals.WithLabelValues(provider, class).Inc()
 	}
 }
 

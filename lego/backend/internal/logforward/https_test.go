@@ -22,9 +22,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +39,9 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/netutil"
 )
+
+// refusalBody is what a refusing intake says; the forwarder must not log it.
+const refusalBody = "BODY-SECRET invalid api key"
 
 const (
 	ddEndpoint = "https://http-intake.logs.datadoghq.com/api/v2/logs"
@@ -72,6 +78,9 @@ func newIntake(t *testing.T, ca testCA, status ...int) (*intake, *http.Client) {
 			w.Header().Set("Retry-After", "0")
 		}
 		w.WriteHeader(code)
+		if code >= 400 {
+			_, _ = io.WriteString(w, refusalBody)
+		}
 	}))
 	in.srv.TLS = &tls.Config{Certificates: []tls.Certificate{ca.cert}, MinVersion: tls.VersionTLS12}
 	in.srv.StartTLS()
@@ -312,6 +321,78 @@ func TestRetriesServerErrorsAndRateLimitsButNotRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestARefusedBatchIsLoggedAndCountedByClassWithoutTheTokenOrBody(t *testing.T) {
+	ca := newTestCert(t)
+	var buf syncBuffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, tc := range []struct {
+		endpoint string
+		status   int
+		class    string
+	}{
+		{ddEndpoint, 401, "auth"},
+		{llEndpoint, 403, "auth"},
+		{ddEndpoint, 413, "payload"},
+		{llEndpoint, 429, "rate_limited"},
+		{ddEndpoint, 503, "server"},
+	} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			in, client := newIntake(t, ca, tc.status)
+			reg := prometheus.NewRegistry()
+			s := httpsSender(t, tc.endpoint, "TOKEN-SECRET", client, 100, NewMetrics(reg))
+			s.Enqueue(Encode(s.spec, httpsLine))
+			in.wait(t, 1)
+			deadline := time.Now().Add(3 * time.Second)
+			for counter(t, reg, "bex_log_forwarder_https_refusals_total") == 0 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			mfs, _ := reg.Gather()
+			var got string
+			for _, mf := range mfs {
+				if mf.GetName() != "bex_log_forwarder_https_refusals_total" {
+					continue
+				}
+				for _, m := range mf.GetMetric() {
+					for _, l := range m.GetLabel() {
+						if l.GetName() == "status_class" {
+							got = l.GetValue()
+						}
+					}
+				}
+			}
+			if got != tc.class {
+				t.Errorf("status_class = %q, want %q", got, tc.class)
+			}
+			want := "status " + strconv.Itoa(tc.status) + " (" + tc.class + ")"
+			if out := buf.String(); !strings.Contains(out, want) || !strings.Contains(out, "tea-a") {
+				t.Errorf("log lacks %q and the workspace:\n%s", want, out)
+			}
+		})
+	}
+	if out := buf.String(); strings.Contains(out, "TOKEN-SECRET") || strings.Contains(out, "BODY-SECRET") {
+		t.Errorf("the log carries the token or the response body:\n%s", out)
+	}
+}
+
+// syncBuffer is a log sink the sender goroutines and the test share.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestADownIntakeSharesTheBoundedBufferAndDropCounter(t *testing.T) {

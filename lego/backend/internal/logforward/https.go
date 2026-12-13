@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -229,15 +230,42 @@ func (s *Sender) post(ctx context.Context, batch []queued) (ok, retry bool, wait
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	switch code := resp.StatusCode; {
-	case code >= 200 && code < 300:
+	code := resp.StatusCode
+	if code >= 200 && code < 300 {
 		return true, false, 0, ""
+	}
+	s.noteRefusal(code)
+	switch {
 	case code == http.StatusTooManyRequests:
 		return false, true, retryAfter(resp), "http_429"
 	case code >= 500 || code == http.StatusRequestTimeout:
 		return false, true, retryAfter(resp), "http_5xx"
 	}
 	return false, false, 0, "http_4xx"
+}
+
+// statusClass says why an intake refused a batch: a rejected credential
+// (auth), a rejected payload (payload), a limit (rate_limited) or the
+// intake's own fault (server). A 4xx the intake does not explain is payload.
+func statusClass(code int) string {
+	switch {
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		return "auth"
+	case code == http.StatusTooManyRequests:
+		return "rate_limited"
+	case code >= 500 || code == http.StatusRequestTimeout:
+		return "server"
+	}
+	return "payload"
+}
+
+// noteRefusal logs and counts a non-2xx answer by its class. It records the
+// status, the class, the workspace and the provider only: never the token (a
+// Loggly token is in the URL's path), the URL or the response body.
+func (s *Sender) noteRefusal(code int) {
+	class := statusClass(code)
+	s.m.httpRefusal(s.prov.name, class)
+	log.Printf("log-forwarder: %s refused a batch for %s: status %d (%s)", s.prov.name, s.spec.Workspace, code, class)
 }
 
 func retryAfter(resp *http.Response) time.Duration {
