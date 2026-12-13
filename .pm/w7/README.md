@@ -15,6 +15,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
+- [ ] **m1091** — [Kratos's sign-in, sign-up, recovery and verification answer "Too many attempts" after a burst from one client, as Render's do](m1091/README.md) (9 tasks, ~5h30m) ← `/pm-brainstorm one aspect of render parity to w7` (2026-12-12, item 1), filed by `/pmx` 2026-12-13. Traefik's stock RateLimit middleware keyed by `True-Client-IP`, no bex-side limiter (`#AUTH-UPSTREAM`).
 - [x] **m1026** — [The shared mock cluster comes back by itself after a Docker restart that moves its containers' addresses](done/m1026/README.md) (8 tasks, ~4h45m) — Recovered without reprovision, all three Machines Ready and dev-7 green.
 - [x] **m1027** — Verified on production — [A slow request that wakes a free web service is held through the spin-up and served, as on Render](done/m1027/README.md) (8 tasks, ~5h15m) ← promoted from [w8-routine/330](../w8-routine/done/330.md), 2026-12-11: production read access now works from this checkout.
 - [x] **m1028** — Verified on production — [An awake web service with no ready instance answers Render's 502 tagged no-deploy on its direct route too](done/m1028/README.md) (8 tasks, ~4h30m; t001 after m1026 t004) ← promoted from [w8-routine/282](../w8-routine/done/282.md), 2026-12-11.
@@ -182,6 +183,8 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
+- [ ] **105** — [An account email change leaves the Stripe Customer's email on the old address](105.md) (~1h) ← found researching the same brainstorm's item 2, 2026-12-13.
+- [ ] **104** — [ADR018's account rows: fix the stale verification row and record the `#AUTH-UPSTREAM` divergences awaiting sign-off](104.md) (~50m) ← same brainstorm, item 5, widened by `#AUTH-DECLINED`, 2026-12-13.
 - [x] **103** — [Return Render’s Postgres minorVersion and refresh the public OpenAPI pin](done/103.md) — **DONE 2026-12-12** OpenAPI round 13, observed minor on all reads ← w7/m905 drift check, 2026-12-12.
 - [x] **102** — [Read w8-routine/394's operator log and kubelet journal from 2026-11-22 before Loki drops them on 2026-12-22](done/102.md) — **DONE 2026-12-12** log review complete, not reproduced, node gone ← moved from [w8-routine/394](../w8-routine/done/394.md), 2026-12-11.
 - [x] **101** — [Recheck w8-routine/283 on production now that w4/661 holds a deploy behind a restart](done/101.md) — **DONE 2026-12-12** 131/131 HTTP 200, restart live then deactivated at both gaps (w4/661) ← moved from [w8-routine/283](../w8-routine/done/283.md), 2026-12-11.
