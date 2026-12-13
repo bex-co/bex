@@ -1159,6 +1159,36 @@ const ru: Record<string, TranslationEntry> = {
     message: "Исходящие учётные данные",
     description: "What a group delete removes",
   },
+  "sandboxGroupPages.deleteRow": {
+    message: "{label}: {n}",
+    description:
+      "One row of the delete confirmation's list: what goes with the group and how many",
+  },
+  "sandboxGroupPages.deleteCountActiveSuspended": {
+    message: "активных: {active}, приостановленных: {suspended}",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, with suspended ones (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountActive": {
+    message: "активных: {active}",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, none suspended (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountAvailable": {
+    message: "доступно: {n}",
+    description:
+      "Count of a group's available snapshots in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountImages": {
+    message: "образов: {n}",
+    description:
+      "Count of a group's custom images in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountCredentials": {
+    message: "учётных данных: {n}",
+    description:
+      "Count of a group's brokered credentials in the delete confirmation (Render's words)",
+  },
   "sandboxGroupPages.deleteGroup": {
     message: "Удалить группу песочниц",
     description: "Button and section",

@@ -56,6 +56,22 @@ query SandboxGroup($id: String!, $ownerId: String) {
   }
 }
 
+# What the delete confirmation counts as it opens (w6/281), Render's
+# SandboxGroupDeletionSummary: a read of its own, so the group's layout read
+# does not list the group's sandboxes, snapshots and images on every page.
+query SandboxGroupDeletionSummary($id: String!, $ownerId: String) {
+  sandboxGroup(id: $id, ownerId: $ownerId) {
+    id
+    deletionSummary {
+      activeSandboxCount
+      suspendedSandboxCount
+      snapshotCount
+      imageCount
+      credentialCount
+    }
+  }
+}
+
 mutation CreateSandboxGroup(
   $name: String!
   $region: String

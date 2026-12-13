@@ -606,7 +606,7 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 | `sandboxEvents` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658); an execution's View in logs since w1/m757 |
 | `sandboxEventsSubscription` | subscription | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) (bex polls: no GraphQL subscriptions) |
 | `sandboxGroup` | query | matched | ADR018 § Render operation omissions: Render sandbox groups and snapshots (✅); [ADR104](../ADR104-sandbox-render-parity.md) |
-| `SandboxGroupDeletionSummary` | query | gap | Render's delete confirmation counts what goes with a sandbox group (active and suspended sandboxes, snapshots, custom images, brokered credentials); bex's lists the parts without counts. Owned by [w6/281](../../.pm/w6/281.md) |
+| `SandboxGroupDeletionSummary` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard): `SandboxGroup.deletionSummary` returns the five counts and the Settings delete confirmation reads them as Render's rows do (w6/281) |
 | `SandboxGroupRunningCount` | query | matched | [sandbox-groups.md § The dashboard](sandbox-groups.md#the-dashboard) (w1/m658) |
 | `sandboxGroupsForOwner` | query | matched | ADR018 § Render operation omissions: Render sandbox groups and snapshots (✅); [ADR104](../ADR104-sandbox-render-parity.md) |
 | `sandboxGroupShellPermission` | query | flagged | `sandbox_shell`: the Shell tab in a sandbox's details drawer, behind a frontend flag and undocumented; when the gate goes, file the build from `w1/m658`'s findings (README § The shell (not built)) |

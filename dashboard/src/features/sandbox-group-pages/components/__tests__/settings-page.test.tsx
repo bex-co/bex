@@ -6,6 +6,7 @@ import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import {
+  SandboxGroupDeletionSummaryDocument,
   SandboxGroupDocument,
   SandboxGroupsDocument,
   UpdateSandboxGroupNameDocument,
@@ -376,6 +377,76 @@ describe("SandboxGroupSettingsPage: what a delete takes with it (w6/254)", () =>
       "• Snapshots",
       "• Custom images",
       "• Brokered credentials",
+    ]);
+  });
+
+  // w6/281: Render's SandboxGroupDeletionSummary query counts each part, and
+  // the confirmation's rows read its words.
+  function summaryMock(deletionSummary: Record<string, number>) {
+    return {
+      request: {
+        query: SandboxGroupDeletionSummaryDocument,
+        variables: { id: GROUP.id, ownerId: "tea-a" },
+      },
+      result: {
+        data: {
+          sandboxGroup: {
+            __typename: "SandboxGroup",
+            id: GROUP.id,
+            deletionSummary: {
+              __typename: "SandboxGroupDeletionSummary",
+              ...deletionSummary,
+            },
+          },
+        },
+      },
+    };
+  }
+
+  async function rowsWith(deletionSummary: Record<string, number>) {
+    const user = userEvent.setup();
+    setup([summaryMock(deletionSummary)]);
+    await user.click(
+      await screen.findByRole("button", { name: "Delete sandbox group" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    await within(dialog).findByText(/^• Sandboxes: /);
+    return within(dialog)
+      .getAllByText(/^• /)
+      .map((item) => item.textContent);
+  }
+
+  it("counts each part: active and suspended sandboxes, snapshots, images and credentials", async () => {
+    expect(
+      await rowsWith({
+        activeSandboxCount: 3,
+        suspendedSandboxCount: 1,
+        snapshotCount: 2,
+        imageCount: 4,
+        credentialCount: 5,
+      }),
+    ).toEqual([
+      "• Sandboxes: 3 active, 1 suspended",
+      "• Snapshots: 2 available",
+      "• Custom images: 4 image(s)",
+      "• Brokered credentials: 5 credential(s)",
+    ]);
+  });
+
+  it("reads just the active count when none is suspended", async () => {
+    expect(
+      await rowsWith({
+        activeSandboxCount: 0,
+        suspendedSandboxCount: 0,
+        snapshotCount: 0,
+        imageCount: 0,
+        credentialCount: 0,
+      }),
+    ).toEqual([
+      "• Sandboxes: 0 active",
+      "• Snapshots: 0 available",
+      "• Custom images: 0 image(s)",
+      "• Brokered credentials: 0 credential(s)",
     ]);
   });
 });

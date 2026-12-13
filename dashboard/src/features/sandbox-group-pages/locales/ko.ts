@@ -1027,6 +1027,36 @@ const ko: Record<string, TranslationEntry> = {
     message: "브로커 자격 증명",
     description: "What a group delete removes",
   },
+  "sandboxGroupPages.deleteRow": {
+    message: "{label}: {n}",
+    description:
+      "One row of the delete confirmation's list: what goes with the group and how many",
+  },
+  "sandboxGroupPages.deleteCountActiveSuspended": {
+    message: "활성 {active}개, 일시 중지 {suspended}개",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, with suspended ones (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountActive": {
+    message: "활성 {active}개",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, none suspended (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountAvailable": {
+    message: "사용 가능 {n}개",
+    description:
+      "Count of a group's available snapshots in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountImages": {
+    message: "이미지 {n}개",
+    description:
+      "Count of a group's custom images in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountCredentials": {
+    message: "자격 증명 {n}개",
+    description:
+      "Count of a group's brokered credentials in the delete confirmation (Render's words)",
+  },
   "sandboxGroupPages.deleteGroup": {
     message: "샌드박스 그룹 삭제",
     description: "Button and section",

@@ -71,6 +71,9 @@ var sandboxGroupGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// How many brokered credentials the group holds, so the dashboard's
 		// Settings frame draws the panel the credentials read will (w1/230).
 		"credentialCount": credentialCountField,
+		// What deleting the group takes with it, counted as Render's
+		// SandboxGroupDeletionSummary does (w6/281).
+		"deletionSummary": deletionSummaryField,
 	},
 })
 
@@ -115,6 +118,9 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				}
 				g.running = func(ctx context.Context) (int, error) {
 					return s.GroupRunningCount(core.WithWorkspace(ctx, g.OwnerID), id)
+				}
+				g.deletion = func(ctx context.Context) (GroupDeletionSummary, error) {
+					return s.GroupDeletionSummary(core.WithWorkspace(ctx, g.OwnerID), id)
 				}
 				// A deployment that keeps no credentials has no count: its
 				// panel draws their unavailable state, not a list. GetGroup

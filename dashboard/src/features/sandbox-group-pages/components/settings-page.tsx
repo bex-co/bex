@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useMutation } from "@apollo/client/react";
+import { useMutation, useQuery } from "@apollo/client/react";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -15,6 +15,7 @@ import { dataCenterLabel } from "@/common/lib/data-center";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   DeleteSandboxGroupDocument,
+  SandboxGroupDeletionSummaryDocument,
   SandboxGroupsDocument,
   SetDefaultSandboxGroupDocument,
 } from "@/graphql/definitions";
@@ -78,11 +79,50 @@ export function SandboxGroupSettingsPage() {
     void navigate({ to: "/sandbox-groups" });
   };
 
+  // Render's confirmation reads the counts as it opens (w6/281); until they
+  // land, or when the read is refused, each row is its name alone.
+  const { data: summaryData } = useQuery(SandboxGroupDeletionSummaryDocument, {
+    variables: { id: group.id, ownerId: group.ownerId },
+    skip: !confirming,
+    fetchPolicy: "network-only",
+  });
+  const counts = summaryData?.sandboxGroup?.deletionSummary;
+  const row = (label: string, count: string | null | undefined) =>
+    count == null
+      ? label
+      : t("sandboxGroupPages.deleteRow", { label, n: count });
   const goes = [
-    t("sandboxGroupPages.navSandboxes"),
-    t("sandboxGroupPages.navSnapshots"),
-    t("sandboxGroupPages.customImages"),
-    t("sandboxGroupPages.brokeredCredentials"),
+    row(
+      t("sandboxGroupPages.navSandboxes"),
+      counts &&
+        (counts.suspendedSandboxCount > 0
+          ? t("sandboxGroupPages.deleteCountActiveSuspended", {
+              active: counts.activeSandboxCount,
+              suspended: counts.suspendedSandboxCount,
+            })
+          : t("sandboxGroupPages.deleteCountActive", {
+              active: counts.activeSandboxCount,
+            })),
+    ),
+    row(
+      t("sandboxGroupPages.navSnapshots"),
+      counts &&
+        t("sandboxGroupPages.deleteCountAvailable", {
+          n: counts.snapshotCount,
+        }),
+    ),
+    row(
+      t("sandboxGroupPages.customImages"),
+      counts &&
+        t("sandboxGroupPages.deleteCountImages", { n: counts.imageCount }),
+    ),
+    row(
+      t("sandboxGroupPages.brokeredCredentials"),
+      counts &&
+        t("sandboxGroupPages.deleteCountCredentials", {
+          n: counts.credentialCount,
+        }),
+    ),
   ];
 
   return (

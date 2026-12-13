@@ -1016,6 +1016,36 @@ const zh: Record<string, TranslationEntry> = {
     message: "代理凭据",
     description: "What a group delete removes",
   },
+  "sandboxGroupPages.deleteRow": {
+    message: "{label}: {n}",
+    description:
+      "One row of the delete confirmation's list: what goes with the group and how many",
+  },
+  "sandboxGroupPages.deleteCountActiveSuspended": {
+    message: "{active} 个活动，{suspended} 个已挂起",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, with suspended ones (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountActive": {
+    message: "{active} 个活动",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, none suspended (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountAvailable": {
+    message: "{n} 个可用",
+    description:
+      "Count of a group's available snapshots in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountImages": {
+    message: "{n} 个镜像",
+    description:
+      "Count of a group's custom images in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountCredentials": {
+    message: "{n} 个凭据",
+    description:
+      "Count of a group's brokered credentials in the delete confirmation (Render's words)",
+  },
   "sandboxGroupPages.deleteGroup": {
     message: "删除沙箱组",
     description: "Button and section",

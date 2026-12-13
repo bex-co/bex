@@ -1117,6 +1117,36 @@ const pt: Record<string, TranslationEntry> = {
     message: "Credenciais intermediadas",
     description: "What a group delete removes",
   },
+  "sandboxGroupPages.deleteRow": {
+    message: "{label}: {n}",
+    description:
+      "One row of the delete confirmation's list: what goes with the group and how many",
+  },
+  "sandboxGroupPages.deleteCountActiveSuspended": {
+    message: "{active} ativos, {suspended} suspensos",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, with suspended ones (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountActive": {
+    message: "{active} ativos",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, none suspended (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountAvailable": {
+    message: "{n} disponíveis",
+    description:
+      "Count of a group's available snapshots in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountImages": {
+    message: "{n} imagem(ns)",
+    description:
+      "Count of a group's custom images in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountCredentials": {
+    message: "{n} credencial(is)",
+    description:
+      "Count of a group's brokered credentials in the delete confirmation (Render's words)",
+  },
   "sandboxGroupPages.deleteGroup": {
     message: "Excluir grupo de sandbox",
     description: "Button and section",

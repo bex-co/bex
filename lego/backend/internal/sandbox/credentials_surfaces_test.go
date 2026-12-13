@@ -888,6 +888,9 @@ func TestSandboxGroupCredentialCount(t *testing.T) {
 		if out.Code != "" || !strings.Contains(out.RawBody, f.groupID) {
 			t.Fatalf("%s group read: %s", name, out.RawBody)
 		}
+		if strings.Contains(out.RawBody, "deletionSummary") {
+			t.Errorf("%s answers Render's group schema, which has no deletionSummary: %s", name, out.RawBody)
+		}
 		if strings.Contains(out.RawBody, "credentialCount") {
 			t.Errorf("%s answers Render's group schema, which has no credentialCount: %s", name, out.RawBody)
 		}

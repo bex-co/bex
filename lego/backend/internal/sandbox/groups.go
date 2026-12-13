@@ -145,6 +145,9 @@ type Group struct {
 	// credentials counts the group's brokered credentials for GraphQL's
 	// credentialCount (w1/230), only when that field is asked for.
 	credentials func(context.Context) (int, error)
+	// deletion counts what a delete takes with the group, for GraphQL's
+	// deletionSummary (w6/281), only when that field is asked for.
+	deletion func(context.Context) (GroupDeletionSummary, error)
 }
 
 // GroupEnvelope wraps a Group for Render's list surface, a cursor-paginated

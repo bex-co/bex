@@ -3474,6 +3474,7 @@ type SandboxGroup {
   createdAt: String
   credentialCount: Int
   dataCenter: DataCenter!
+  deletionSummary: SandboxGroupDeletionSummary
   environmentId: String
   id: String!
   isDefault: Boolean!
@@ -3512,6 +3513,14 @@ type SandboxGroupCredentialVersion {
   restoredFromVersionId: Int
   updatedAt: String
   updatedBy: String!
+}
+
+type SandboxGroupDeletionSummary {
+  activeSandboxCount: Int!
+  credentialCount: Int!
+  imageCount: Int!
+  snapshotCount: Int!
+  suspendedSandboxCount: Int!
 }
 
 input SandboxGroupPatchInput {

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -204,6 +205,13 @@ func TestSandboxesForGroupListsFiltersPagesAndSummarizes(t *testing.T) {
 	data := f.mustQuery(t, `query($id: String!) { sandboxGroup(id: $id) { runningSandboxCount } }`, map[string]any{"id": g.ID})
 	if n := data["sandboxGroup"].(map[string]any)["runningSandboxCount"]; n != 2 {
 		t.Errorf("runningSandboxCount = %v, want the 2 running sandboxes", n)
+	}
+	// w6/281: the delete confirmation counts the 2 running sandboxes as active
+	// and nothing else; the terminated one goes with no row of its own.
+	data = f.mustQuery(t, `query($id: String!) { sandboxGroup(id: $id) { deletionSummary { activeSandboxCount suspendedSandboxCount snapshotCount imageCount credentialCount } } }`, map[string]any{"id": g.ID})
+	summary := data["sandboxGroup"].(map[string]any)["deletionSummary"].(map[string]any)
+	if want := (map[string]any{"activeSandboxCount": 2, "suspendedSandboxCount": 0, "snapshotCount": 0, "imageCount": 0, "credentialCount": 0}); !maps.Equal(summary, want) {
+		t.Errorf("deletionSummary = %v, want %v", summary, want)
 	}
 	data = f.mustQuery(t, `query($id: String!) { sandboxGroupRuns(sandboxGroupId: $id) { total errored succeeded buckets { succeeded errored } } }`, map[string]any{"id": g.ID})
 	runs := data["sandboxGroupRuns"].(map[string]any)

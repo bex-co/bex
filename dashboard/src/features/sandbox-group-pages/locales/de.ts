@@ -1079,6 +1079,36 @@ const de: Record<string, TranslationEntry> = {
     message: "Vermittelte Zugangsdaten",
     description: "What a group delete removes",
   },
+  "sandboxGroupPages.deleteRow": {
+    message: "{label}: {n}",
+    description:
+      "One row of the delete confirmation's list: what goes with the group and how many",
+  },
+  "sandboxGroupPages.deleteCountActiveSuspended": {
+    message: "{active} aktiv, {suspended} angehalten",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, with suspended ones (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountActive": {
+    message: "{active} aktiv",
+    description:
+      "Count of a group's sandboxes in the delete confirmation, none suspended (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountAvailable": {
+    message: "{n} verfügbar",
+    description:
+      "Count of a group's available snapshots in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountImages": {
+    message: "{n} Image(s)",
+    description:
+      "Count of a group's custom images in the delete confirmation (Render's words)",
+  },
+  "sandboxGroupPages.deleteCountCredentials": {
+    message: "{n} Zugangsdaten",
+    description:
+      "Count of a group's brokered credentials in the delete confirmation (Render's words)",
+  },
   "sandboxGroupPages.deleteGroup": {
     message: "Sandbox-Gruppe löschen",
     description: "Button and section",

@@ -7290,6 +7290,7 @@ export type SandboxGroup = {
   createdAt: Maybe<Scalars['String']['output']>;
   credentialCount: Maybe<Scalars['Int']['output']>;
   dataCenter: DataCenter;
+  deletionSummary: Maybe<SandboxGroupDeletionSummary>;
   environmentId: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   isDefault: Scalars['Boolean']['output'];
@@ -7331,6 +7332,15 @@ export type SandboxGroupCredentialVersion = {
   restoredFromVersionId: Maybe<Scalars['Int']['output']>;
   updatedAt: Maybe<Scalars['String']['output']>;
   updatedBy: Scalars['String']['output'];
+};
+
+export type SandboxGroupDeletionSummary = {
+  __typename: 'SandboxGroupDeletionSummary';
+  activeSandboxCount: Scalars['Int']['output'];
+  credentialCount: Scalars['Int']['output'];
+  imageCount: Scalars['Int']['output'];
+  snapshotCount: Scalars['Int']['output'];
+  suspendedSandboxCount: Scalars['Int']['output'];
 };
 
 export type SandboxGroupPatchInput = {
