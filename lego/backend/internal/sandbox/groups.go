@@ -747,7 +747,8 @@ func (s *Service) purgeGroupCredentials(ctx context.Context, g store.SandboxGrou
 	return s.CredentialVault.DeleteGroupPrefix(ctx, g.WorkspaceID, g.ID, known)
 }
 
-// terminateGroupSandboxes terminates every live sandbox bound to the group.
+// terminateGroupSandboxes terminates every live or in-flight creating sandbox
+// bound to the group.
 func (s *Service) terminateGroupSandboxes(ctx context.Context, g store.SandboxGroup) error {
 	members, err := s.Groups.SandboxGroupMembers(ctx, g.WorkspaceID)
 	if err != nil {
@@ -760,24 +761,68 @@ func (s *Service) terminateGroupSandboxes(ctx context.Context, g store.SandboxGr
 			break
 		}
 	}
-	if !bound || !s.enabled() {
-		return nil
+	var creating []store.SandboxRecord
+	if s.Records != nil {
+		if creating, err = s.Records.CreatingSandboxes(ctx, g.WorkspaceID); err != nil {
+			return err
+		}
+	}
+	creatingInGroup := make(map[string]bool)
+	var errs []error
+	// Mark in-flight creating sandboxes terminated BEFORE listing OpenSandbox,
+	// so any finishCreate racing this delete either sees terminated_at != NULL
+	// in settleCreate (and removes what it made via endCreate without billing)
+	// or has already settled and appears in the Client.List scan below.
+	for _, r := range creating {
+		box, rerr := s.recordView(r)
+		if rerr != nil {
+			errs = append(errs, rerr)
+			continue
+		}
+		m, isMember := members[r.SandboxID]
+		if (!isMember || m.GroupID != g.ID) && box.SandboxGroupID != g.ID {
+			continue
+		}
+		if r.TerminatedAt != nil {
+			creatingInGroup[r.SandboxID] = true
+			continue
+		}
+		if err := s.endCreating(ctx, g.WorkspaceID, box, TriggerSystem); err != nil {
+			creatingInGroup[r.SandboxID] = false
+			errs = append(errs, fmt.Errorf("terminate creating %s: %w", box.ID, err))
+			continue
+		}
+		creatingInGroup[r.SandboxID] = true
+	}
+	if (!bound && len(creatingInGroup) == 0) || !s.enabled() {
+		return errors.Join(errs...)
 	}
 	key, err := s.agentSessionKey(ctx, g.WorkspaceID)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	live, err := s.Client.List(ctx, key)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
-	var errs []error
 	for _, raw := range live {
-		if m, bound := members[canonicalID(raw)]; !bound || m.GroupID != g.ID || mapOpenSandboxStatus(raw.Status.State) == StatusTerminated {
+		id := canonicalID(raw)
+		m, isMember := members[id]
+		ended, wasCreating := creatingInGroup[id]
+		if ((!isMember || m.GroupID != g.ID) && !wasCreating) || mapOpenSandboxStatus(raw.Status.State) == StatusTerminated {
 			continue
 		}
 		if err := s.clientTerminate(ctx, key, raw); err != nil && !errors.Is(err, errOpenSandboxNotFound) {
-			errs = append(errs, fmt.Errorf("terminate %s: %w", canonicalID(raw), err))
+			errs = append(errs, fmt.Errorf("terminate %s: %w", id, err))
+			continue
+		}
+		if ended {
+			// endCreating already stamped terminated_at, released the slot,
+			// dropped holds, and recorded LifecycleTerminated; still observe
+			// terminated on the meter in case finishCreate settled Running
+			// just before our RecordSandbox write.
+			raw.Status.State = string(StatusTerminated)
+			s.Meter.Observe(ctx, raw)
 			continue
 		}
 		s.endTerminated(ctx, g.WorkspaceID, raw)

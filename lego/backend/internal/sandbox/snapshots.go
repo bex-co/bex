@@ -458,7 +458,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	if err != nil {
 		return Snapshot{}, err
 	}
-	sourceBuild, err := s.sourceBuild(ctx, ws, raw.Image.URI)
+	sourceBuild, err := s.sourceBuild(ctx, ws, raw)
 	if err != nil {
 		return Snapshot{}, store.MapError(err)
 	}
@@ -483,16 +483,33 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	return snapshotView(snap), nil
 }
 
-// sourceBuild is the imported image (its build's sbb- id) a sandbox started
-// from image descends from: that build, or the one the snapshot it was
-// restored from descends from; "" for a template image. A snapshot of the
-// sandbox keeps that image from being deleted, as on Render.
-func (s *Service) sourceBuild(ctx context.Context, ws, image string) (string, error) {
-	if m := importedImage.FindStringSubmatch(image); m != nil {
-		return m[1], nil
+// sourceBuild is the imported image (its build's sbb- id) a sandbox descends
+// from: its immutable create-time metadata, its origin image URI, or (for a
+// pre-fix sandbox whose raw.Image.URI was rewritten by suspend/resume before
+// origin labels existed) its durable create-time sandbox_records view; "" for
+// a template image. A snapshot of the sandbox keeps that image from being
+// deleted, as on Render.
+func (s *Service) sourceBuild(ctx context.Context, ws string, raw osSandbox) (string, error) {
+	if id := metadataSourceBuildID(raw); id != "" {
+		return id, nil
 	}
-	if m := restoredImage.FindStringSubmatch(image); m != nil {
-		return s.Snapshots.Store.SandboxSnapshotSourceBuild(ctx, ws, m[1])
+	img := displayImageFor(raw)
+	if needsRecordedOriginImage(raw) && s.Records != nil {
+		recImages, err := s.recordedImages(ctx, ws, []string{canonicalID(raw)})
+		if err != nil {
+			return "", err
+		}
+		img = displayImage(recImages[canonicalID(raw)])
+	}
+	return s.sourceBuildFromDisplayImage(ctx, ws, img)
+}
+
+func (s *Service) sourceBuildFromDisplayImage(ctx context.Context, ws, img string) (string, error) {
+	if ids.Is(ids.SandboxBuild, img) {
+		return img, nil
+	}
+	if ids.Is(ids.SandboxSnapshot, img) {
+		return s.Snapshots.Store.SandboxSnapshotSourceBuild(ctx, ws, img)
 	}
 	return "", nil
 }

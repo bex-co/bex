@@ -81,6 +81,16 @@ const (
 	metadataPublicID     = appv1alpha1.LabelSandboxID
 	metadataSandboxGroup = sessionegress.SandboxGroupLabel
 	metadataAgentSession = agentsession.LabelSession
+	// metadataSourceImage carries the immutable origin identifier when a
+	// sandbox starts from an imported image (`sbb-…`) or a snapshot (`snp-…`),
+	// so suspend/resume commits (`snap-gen<N>`) overwriting raw.Image.URI never
+	// hide its display image or leak internal registry DNS (w33/m1059).
+	metadataSourceImage = "bex.co/source-image"
+	// metadataSourceBuild carries the immutable imported build id (`sbb-…`) a
+	// sandbox descends from — either directly or through a restored snapshot —
+	// so post-resume snapshot capture and delete-sandbox-build 409 image_in_use
+	// preserve lineage across suspend/resume (w33/m1059).
+	metadataSourceBuild = "bex.co/source-build-id"
 )
 
 // KeyProvider mints/looks up a workspace's OpenSandbox tenant key (OSEP-0014):
@@ -896,8 +906,23 @@ func (s *Service) ownedSandbox(ctx context.Context, key, workspace, id string) (
 // every sandbox, and the Render SDK refuses a response without it.
 func (s *Service) sandboxView(raw osSandbox, workspace string) Sandbox {
 	box := sandboxFromOpenSandbox(raw, workspace)
+	if box.Image == "" && isInternalImageURI(raw.Image.URI) {
+		box.Image = s.templateImage(raw)
+	}
 	box.Region = s.region()
 	return box
+}
+
+// templateImage returns the configured public image of the template stamped on
+// raw, or "" if unknown or internal.
+func (s *Service) templateImage(raw osSandbox) string {
+	if s == nil {
+		return ""
+	}
+	if tmpl, ok := s.Templates[raw.Metadata[metadataTemplate]]; ok {
+		return displayImage(tmpl.Image)
+	}
+	return ""
 }
 
 // region is the one region every sandbox and sandbox group reads, so a
@@ -940,7 +965,7 @@ func sandboxFromOpenSandbox(raw osSandbox, workspace string) Sandbox {
 		Owner:              raw.Metadata[metadataOwner],
 		Workspace:          raw.Metadata[metadataWorkspace],
 		CreatedAt:          raw.Created,
-		Image:              displayImage(raw.Image.URI),
+		Image:              displayImageFor(raw),
 		agentSession:       raw.Metadata[metadataAgentSession],
 	}
 }
@@ -1078,12 +1103,12 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err != nil {
 		return Sandbox{}, err
 	}
-	p, err := s.prepareCreate(ctx, req, ws, publicID, group.ID, name, tmpl, plan, timeout, idle, policy, ports)
+	p, err := s.prepareCreate(ctx, req, ws, publicID, group.ID, name, tmpl, plan, timeout, idle, policy, ports, restored)
 	if err != nil {
 		s.releaseSlot(ctx, ws, publicID)
 		return Sandbox{}, err
 	}
-	p.restored, p.started = restored, started
+	p.started = started
 	var box Sandbox
 	if s.Records == nil {
 		box, err = s.createNow(ctx, p)
@@ -1892,6 +1917,7 @@ func (s *Service) list(ctx context.Context, rules bool, gate agentSessionGate) (
 		return nil, err
 	}
 	out := make([]Sandbox, 0, len(raw))
+	kept := make([]osSandbox, 0, len(raw))
 	visible := s.ownerCheck(ctx, ws)
 	for _, r := range raw {
 		if !validOwnedSandbox(r, ws) {
@@ -1905,8 +1931,12 @@ func (s *Service) list(ctx context.Context, rules bool, gate agentSessionGate) (
 		if ok, err := gate.sees(r.Metadata[metadataAgentSession]); err != nil {
 			return nil, err
 		} else if ok {
+			kept = append(kept, r)
 			out = append(out, s.sandboxView(r, ws))
 		}
+	}
+	if err := s.withOriginImages(ctx, ws, kept, out); err != nil {
+		return nil, err
 	}
 	if rules {
 		var err error
@@ -2144,7 +2174,11 @@ func (s *Service) getLiveAs(ctx context.Context, id, verb string) (Sandbox, *osS
 	if err := s.agentSessionGate(ctx)(raw.Metadata[metadataAgentSession], id, core.KeyAgentsView); err != nil {
 		return Sandbox{}, nil, err
 	}
-	box, err := s.withRules(ctx, ws, s.sandboxView(raw, ws))
+	boxes := []Sandbox{s.sandboxView(raw, ws)}
+	if err := s.withOriginImages(ctx, ws, []osSandbox{raw}, boxes); err != nil {
+		return Sandbox{}, nil, err
+	}
+	box, err := s.withRules(ctx, ws, boxes[0])
 	if err != nil {
 		return Sandbox{}, nil, err
 	}

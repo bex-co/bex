@@ -497,3 +497,47 @@ func TestSharedFilesystemsGoWithTheirWorkspacePG(t *testing.T) {
 		t.Fatalf("mounts left after the workspace's delete = %+v (err %v), want none", got, err)
 	}
 }
+
+// w33/m1059: SandboxRecordImages batch-reads create-time view->>'image' scoped
+// to one workspace, omitting missing/empty images, and CreatingSandboxes
+// returns AgentSessionID.
+func TestSandboxRecordImagesAndCreatingAgentSessionPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "rec-img-a").ID
+	other := lifecycleTenant(t, st, "rec-img-b").ID
+	stamp := time.Now().UnixNano()
+	withImg := fmt.Sprintf("sbx-img-%d", stamp)
+	noImg := fmt.Sprintf("sbx-noimg-%d", stamp)
+	missing := fmt.Sprintf("sbx-miss-%d", stamp)
+	until := time.Now().UTC().Add(7 * time.Minute)
+
+	if err := st.RecordSandbox(ctx, SandboxRecord{
+		WorkspaceID: ws, SandboxID: withImg, Owner: "usr-1",
+		View: []byte(`{"id":"` + withImg + `","image":"sbb-00000000000000000000"}`), CreatingUntil: &until, AgentSessionID: "ags-123",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordSandbox(ctx, SandboxRecord{
+		WorkspaceID: ws, SandboxID: noImg, Owner: "usr-1", View: []byte(`{"id":"` + noImg + `"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.SandboxRecordImages(ctx, ws, []string{withImg, noImg, missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[withImg] != "sbb-00000000000000000000" {
+		t.Fatalf("SandboxRecordImages(%s) = %v, want only %s", ws, got, withImg)
+	}
+	if foreign, err := st.SandboxRecordImages(ctx, other, []string{withImg}); err != nil || len(foreign) != 0 {
+		t.Fatalf("SandboxRecordImages(other) = %v (%v), want empty", foreign, err)
+	}
+	if empty, err := st.SandboxRecordImages(ctx, ws, nil); err != nil || len(empty) != 0 {
+		t.Fatalf("SandboxRecordImages(nil) = %v (%v), want empty", empty, err)
+	}
+	creating, err := st.CreatingSandboxes(ctx, ws)
+	if err != nil || len(creating) != 1 || creating[0].SandboxID != withImg || creating[0].AgentSessionID != "ags-123" {
+		t.Fatalf("CreatingSandboxes = %+v (%v), want %s with AgentSessionID ags-123", creating, err, withImg)
+	}
+}

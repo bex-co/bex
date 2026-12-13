@@ -66,8 +66,8 @@ type pendingCreate struct {
 // them, and an allow-list sandbox's own policy, which exists before the Pod
 // does so the Pod is never selected by anything looser than its own rules.
 // Nothing is held when it fails, except the slot, which the caller gives back.
-func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publicID, groupID, template string, tmpl Template, plan Plan, timeout, idle int, policy *NetworkPolicy, ports []int) (*pendingCreate, error) {
-	p := &pendingCreate{ws: ws, id: publicID, groupID: groupID, policy: policy}
+func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publicID, groupID, template string, tmpl Template, plan Plan, timeout, idle int, policy *NetworkPolicy, ports []int, restored *store.SandboxSnapshot) (*pendingCreate, error) {
+	p := &pendingCreate{ws: ws, id: publicID, groupID: groupID, policy: policy, restored: restored}
 	allowList := policy.Default == NetworkPolicyAllowList
 	if allowList && s.SandboxEgress == nil {
 		return nil, fmt.Errorf("%w: sandbox allow-list network policies are not configured", core.ErrSandboxesUnavailable)
@@ -79,6 +79,15 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 	}
 	if groupID != "" {
 		extra[metadataSandboxGroup] = groupID
+	}
+	if restored != nil {
+		extra[metadataSourceImage] = restored.ID
+		if restored.SourceBuildID != nil && *restored.SourceBuildID != "" {
+			extra[metadataSourceBuild] = *restored.SourceBuildID
+		}
+	} else if buildID := importedBuildID(tmpl.Image); buildID != "" {
+		extra[metadataSourceImage] = buildID
+		extra[metadataSourceBuild] = buildID
 	}
 	var env map[string]string
 	tmpl.Entrypoint, env = s.Broker.Inject(ctx, policy, tmpl, req.Env)
@@ -230,6 +239,13 @@ func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbo
 		return
 	}
 	r, err := s.Records.GetSandboxRecord(ctx, ws, id)
+	if errors.Is(err, store.ErrNotFound) {
+		// The record was cascaded away (workspace delete) or expired while the
+		// create was in flight; remove whatever OpenSandbox created so it is
+		// never stranded as an unbilled or orphaned pod (w33/m1059).
+		s.endCreate(ctx, ws, key, s.sandboxView(raw, ws))
+		return
+	}
 	if err != nil {
 		log.Printf("sandbox: read the record of %s after its create: %v", id, err)
 		return
@@ -445,19 +461,30 @@ func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox) (
 	return live, nil
 }
 
+// endCreating marks an in-flight creating sandbox terminated on its record
+// (keeping creating_until so finishCreate or settleCreates removes whatever
+// OpenSandbox creates via endCreate), releases its slot, drops its holds, and
+// records LifecycleTerminated.
+func (s *Service) endCreating(ctx context.Context, ws string, box Sandbox, trigger string) error {
+	at := s.Now().UTC()
+	if err := s.writeRecordErr(ctx, ws, box, &at, nil); err != nil {
+		return err
+	}
+	s.releaseSlot(ctx, ws, box.ID)
+	s.dropHolds(ctx, ws, box)
+	s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, trigger)
+	return nil
+}
+
 // creatingLifecycle is a lifecycle verb on a sandbox whose create answered and
 // that OpenSandbox does not list yet, as on one it lists creating: a
 // terminate ends it, and a suspend or a resume is refused.
 func (s *Service) creatingLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) error {
 	switch phase {
 	case StatusTerminated:
-		at := s.Now().UTC()
-		// The record keeps its create's deadline, so whatever the create makes
-		// is terminated when it returns, or by the sweep (settleCreates).
-		s.writeRecord(ctx, ws, box, &at, nil)
-		s.releaseSlot(ctx, ws, box.ID)
-		s.dropHolds(ctx, ws, box)
-		s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, lifecycleTrigger(ctx))
+		if err := s.endCreating(ctx, ws, box, lifecycleTrigger(ctx)); err != nil {
+			return store.MapError(err)
+		}
 		return nil
 	case StatusSuspended:
 		return core.NewConflictError(CodeSandboxNotRunning,

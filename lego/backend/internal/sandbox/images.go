@@ -869,6 +869,20 @@ func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (imag
 			}
 		}
 	}
+	visible := s.ownerCheck(ctx, ws)
+	addSandbox := func(id, owner string) error {
+		ok, err := visible(owner)
+		if err != nil {
+			return err
+		}
+		if ok {
+			d.sandboxes = append(d.sandboxes, id)
+		} else {
+			d.hidden++
+		}
+		return nil
+	}
+	seen := map[string]bool{}
 	if s.enabled() {
 		key, err := s.workspaceKey(ctx)
 		if err != nil {
@@ -878,22 +892,74 @@ func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (imag
 		if err != nil {
 			return d, err
 		}
-		visible := s.ownerCheck(ctx, ws)
+		// Pre-fix sandboxes suspended and resumed before metadataSourceImage /
+		// metadataSourceBuild existed have raw.Image.URI overwritten to
+		// `snap-gen<N>`; batch-read their create-time image from sandbox_records.
+		var needRecordIDs []string
+		if s.Records != nil {
+			for _, r := range raw {
+				if !validOwnedSandbox(r, ws) || endedLive(r) {
+					continue
+				}
+				if metadataSourceBuildID(r) == "" && needsRecordedOriginImage(r) {
+					needRecordIDs = append(needRecordIDs, canonicalID(r))
+				}
+			}
+		}
+		var recImages map[string]string
+		if len(needRecordIDs) > 0 {
+			recImages, err = s.recordedImages(ctx, ws, needRecordIDs)
+			if err != nil {
+				return d, store.MapError(err)
+			}
+		}
 		for _, r := range raw {
 			if d.count() == maxImageDependents {
 				break
 			}
-			if !validOwnedSandbox(r, ws) || !origins[displayImage(r.Image.URI)] || endedLive(r) {
+			if !validOwnedSandbox(r, ws) {
 				continue
 			}
-			ok, err := visible(r.Metadata[metadataOwner])
+			id := canonicalID(r)
+			seen[id] = true
+			if endedLive(r) {
+				continue
+			}
+			depends := metadataSourceBuildID(r) == buildID || origins[displayImageFor(r)]
+			if !depends && len(recImages) > 0 {
+				depends = origins[displayImage(recImages[id])]
+			}
+			if !depends {
+				continue
+			}
+			if err := addSandbox(id, r.Metadata[metadataOwner]); err != nil {
+				return d, err
+			}
+		}
+	}
+	// Include in-flight async creates (w22/m791) that OpenSandbox does not list
+	// yet so delete-sandbox-build cannot remove the registry image mid-pull.
+	if d.count() < maxImageDependents && s.Records != nil {
+		creating, err := s.Records.CreatingSandboxes(ctx, ws)
+		if err != nil {
+			return d, store.MapError(err)
+		}
+		for _, r := range creating {
+			if d.count() == maxImageDependents {
+				break
+			}
+			if r.TerminatedAt != nil || seen[r.SandboxID] {
+				continue
+			}
+			box, err := s.recordView(r)
 			if err != nil {
 				return d, err
 			}
-			if ok {
-				d.sandboxes = append(d.sandboxes, canonicalID(r))
-			} else {
-				d.hidden++
+			if !origins[box.Image] {
+				continue
+			}
+			if err := addSandbox(r.SandboxID, r.Owner); err != nil {
+				return d, err
 			}
 		}
 	}
@@ -1054,14 +1120,90 @@ func (s *Service) noSucceededBuild(ctx context.Context, workspace, groupID, name
 // internal address.
 var importedImage = regexp.MustCompile(regexp.QuoteMeta(imagesSegment) + `(sbb-[0-9a-v]{20})@sha256:[0-9a-f]{64}$`)
 
-// displayImage is the image a sandbox reports: an import's build id, the id of
-// the snapshot it was restored from, or the template image as it was started.
-func displayImage(uri string) string {
+// suspendSnapshotImage matches the rootfs snapshot tag OpenSandbox's
+// controller commits on suspend/resume (`…:snap-gen<N>`, with an optional
+// digest), replacing raw.Image.URI.
+var suspendSnapshotImage = regexp.MustCompile(`:snap-gen[0-9]{1,18}(?:@sha256:[0-9a-f]{64})?$`)
+
+func importedBuildID(uri string) string {
 	if m := importedImage.FindStringSubmatch(uri); m != nil {
 		return m[1]
 	}
+	return ""
+}
+
+// isInternalImageURI reports whether uri is a platform-internal registry
+// reference (an OpenSandbox suspend/resume `snap-gen<N>` commit or a
+// cluster-internal `.svc` / `.cluster.local` registry address) that must
+// never be returned verbatim as a tenant-facing Sandbox.image.
+func isInternalImageURI(uri string) bool {
+	if uri == "" {
+		return false
+	}
+	if suspendSnapshotImage.MatchString(uri) {
+		return true
+	}
+	host, _, ok := strings.Cut(uri, "/")
+	if !ok {
+		return false
+	}
+	if h, _, hasPort := strings.Cut(host, ":"); hasPort {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.HasSuffix(host, ".svc") || strings.HasSuffix(host, ".cluster.local")
+}
+
+// metadataDisplayImage returns the immutable origin identifier stamped on raw
+// at create (`sbb-…` or `snp-…`), if present and valid.
+func metadataDisplayImage(raw osSandbox) string {
+	src := raw.Metadata[metadataSourceImage]
+	if ids.Is(ids.SandboxBuild, src) || ids.Is(ids.SandboxSnapshot, src) {
+		return src
+	}
+	return ""
+}
+
+// metadataSourceBuildID returns the immutable imported build id (`sbb-…`)
+// stamped on raw at create, if present and valid.
+func metadataSourceBuildID(raw osSandbox) string {
+	id := raw.Metadata[metadataSourceBuild]
+	if ids.Is(ids.SandboxBuild, id) {
+		return id
+	}
+	return ""
+}
+
+// displayImageFor resolves the tenant-facing display image of raw from its
+// immutable create metadata and live image URI, without database lookups.
+func displayImageFor(raw osSandbox) string {
+	if src := metadataDisplayImage(raw); src != "" {
+		return src
+	}
+	return displayImage(raw.Image.URI)
+}
+
+// needsRecordedOriginImage reports whether raw's origin image cannot be read
+// from metadata or raw.Image.URI alone because OpenSandbox overwrote the URI
+// with an internal snapshot commit (`snap-gen<N>`) and no source-image label
+// is stamped.
+func needsRecordedOriginImage(raw osSandbox) bool {
+	return displayImageFor(raw) == "" && isInternalImageURI(raw.Image.URI)
+}
+
+// displayImage is the image a sandbox reports from an image URI: an import's
+// build id, the id of the snapshot it was restored from, empty for an internal
+// suspend/resume or cluster-registry URI that must not be leaked, or the
+// template image as it was started.
+func displayImage(uri string) string {
+	if id := importedBuildID(uri); id != "" {
+		return id
+	}
 	if m := restoredImage.FindStringSubmatch(uri); m != nil {
 		return m[1]
+	}
+	if isInternalImageURI(uri) {
+		return ""
 	}
 	return uri
 }

@@ -257,6 +257,17 @@ func (s *Service) executionsTargetAs(ctx context.Context, sandboxID, relation, v
 	gate := s.agentSessionGate(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, sandboxID)
 	if err != nil {
+		// An async create that answered 201 creating before OpenSandbox lists it
+		// resolves from its record too (w22/m791, w33/m1059).
+		if box, creating, cerr := s.creatingSandbox(ctx, ws, sandboxID, err); cerr != nil || creating {
+			if cerr != nil {
+				return historyTarget{}, cerr
+			}
+			if err := gate(box.agentSession, sandboxID, action); err != nil {
+				return historyTarget{}, err
+			}
+			return historyTarget{workspace: ws, sandboxID: box.ID}, nil
+		}
 		// An ended sandbox's history stays readable with its record (w3/m318).
 		box, err := s.orEnded(ctx, ws, sandboxID, err)
 		if err == nil {

@@ -285,7 +285,7 @@ func (m *Meter) Label(ctx context.Context, raw osSandbox) {
 		return
 	}
 	obs, ok := meterObservation(raw, m.now())
-	label := sandboxChargeLabel(obs.Tier, displayImage(raw.Image.URI))
+	label := sandboxChargeLabel(obs.Tier, displayImageFor(raw))
 	if !ok || label == "" {
 		return
 	}

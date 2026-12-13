@@ -142,20 +142,23 @@ func (s *Service) recordEnded(ctx context.Context, ws string, raw osSandbox) {
 }
 
 func (s *Service) writeRecord(ctx context.Context, ws string, box Sandbox, endedAt, expiresAt *time.Time) {
+	if err := s.writeRecordErr(ctx, ws, box, endedAt, expiresAt); err != nil {
+		log.Printf("sandbox: write record of %s: %v", box.ID, err)
+	}
+}
+
+func (s *Service) writeRecordErr(ctx context.Context, ws string, box Sandbox, endedAt, expiresAt *time.Time) error {
 	if s.Records == nil || box.ID == "" {
-		return
+		return nil
 	}
 	view, err := json.Marshal(box)
 	if err != nil {
-		log.Printf("sandbox: encode record of %s: %v", box.ID, err)
-		return
+		return fmt.Errorf("encode record of %s: %w", box.ID, err)
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWriteTimeout)
 	defer cancel()
 	r := store.SandboxRecord{WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, TerminatedAt: endedAt, ExpiresAt: expiresAt, AgentSessionID: box.agentSession}
-	if err := s.Records.RecordSandbox(writeCtx, r); err != nil {
-		log.Printf("sandbox: write record of %s: %v", box.ID, err)
-	}
+	return s.Records.RecordSandbox(writeCtx, r)
 }
 
 // endedSandbox is ws's ended sandbox id as Render reads it. A sandbox with no
@@ -278,7 +281,78 @@ func (s *Service) recordView(r store.SandboxRecord) (Sandbox, error) {
 	if err := json.Unmarshal(r.View, &box); err != nil {
 		return Sandbox{}, fmt.Errorf("read sandbox record %s: %w", r.SandboxID, err)
 	}
+	if isInternalImageURI(box.Image) {
+		box.Image = displayImage(box.Image)
+	}
 	box.Region = s.region()
 	box.agentSession = r.AgentSessionID
 	return box, nil
+}
+
+// recordImageBatchStore is implemented by *store.PGStore to fetch create-time
+// view->>'image' values in one query for a slice of resumed sandboxes.
+type recordImageBatchStore interface {
+	SandboxRecordImages(ctx context.Context, workspaceID string, sandboxIDs []string) (map[string]string, error)
+}
+
+// recordedImages returns, by sandbox id, the create-time `image` recorded in
+// sandbox_records for sandboxIDs in ws. Missing records are omitted without error.
+func (s *Service) recordedImages(ctx context.Context, ws string, sandboxIDs []string) (map[string]string, error) {
+	if s.Records == nil || len(sandboxIDs) == 0 {
+		return nil, nil
+	}
+	if batch, ok := s.Records.(recordImageBatchStore); ok {
+		return batch.SandboxRecordImages(ctx, ws, sandboxIDs)
+	}
+	out := make(map[string]string, len(sandboxIDs))
+	for _, id := range sandboxIDs {
+		r, err := s.Records.GetSandboxRecord(ctx, ws, id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var box Sandbox
+		if err := json.Unmarshal(r.View, &box); err != nil {
+			continue
+		}
+		if box.Image != "" {
+			out[id] = box.Image
+		}
+	}
+	return out, nil
+}
+
+// withOriginImages recovers the create-time display image from sandbox_records
+// for any live sandbox whose raw.Image.URI was rewritten by OpenSandbox's
+// suspend/resume commit (`snap-gen<N>`) and that carries no immutable
+// metadataSourceImage stamp (template sandboxes and pre-fix build/snapshot
+// sandboxes). Sandboxes whose origin image is already known from metadata or
+// raw.Image.URI cost zero database queries.
+func (s *Service) withOriginImages(ctx context.Context, ws string, raws []osSandbox, boxes []Sandbox) error {
+	if s.Records == nil || len(raws) == 0 {
+		return nil
+	}
+	var ids []string
+	var idxs []int
+	for i, r := range raws {
+		if needsRecordedOriginImage(r) {
+			ids = append(ids, boxes[i].ID)
+			idxs = append(idxs, i)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	recImages, err := s.recordedImages(ctx, ws, ids)
+	if err != nil {
+		return store.MapError(err)
+	}
+	for _, i := range idxs {
+		if img := displayImage(recImages[boxes[i].ID]); img != "" {
+			boxes[i].Image = img
+		}
+	}
+	return nil
 }

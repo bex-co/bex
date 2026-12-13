@@ -31,6 +31,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -334,5 +335,267 @@ func TestBuildFailureCode(t *testing.T) {
 	// A build that failed before codes were recorded reads internal_error.
 	if got := failureCode(store.SandboxBuild{Status: store.SandboxBuildFailed}); got == nil || *got != "internal_error" {
 		t.Errorf("legacy failed build failureCode = %v, want internal_error", got)
+	}
+}
+
+// OpenSandbox suspend/resume overwrites raw.Image.URI with an internal Zot
+// snapshot commit (`zot.bex-registry.svc:5000/snapshots/<ws>-sandbox/<id>-sandbox:snap-gen<N>`).
+// Sandbox.image, GraphQL sourceBuild/sourceSnapshotId, and Meter.Label must
+// never expose internal Zot addresses or snap-gen tags, and must preserve the
+// original template, imported build, or snapshot image across REST, GraphQL,
+// and MCP — including for pre-fix sandboxes without origin metadata labels
+// (w33/m1059 t003).
+func TestDisplayImageHidesInternalSnapGenAndPreservesOriginAcrossSurfaces(t *testing.T) {
+	t.Run("unit displayImage and Meter.Label redact internal URIs", func(t *testing.T) {
+		snapGen := "zot.bex-registry.svc:5000/snapshots/tea-a-sandbox/d086f33c-255a-47f0-a200-1528a883a3f2-sandbox:snap-gen3"
+		snapGenLocal := "zot.bex-registry.svc.cluster.local:5000/snapshots/tea-a-sandbox/os-1-sandbox:snap-gen12@sha256:" + strings.Repeat("a", 64)
+		snapGenLoopback := "127.0.0.1:54321/snapshots/tea-a-sandbox/os-1-sandbox:snap-gen1"
+		pub := "ghcr.io/bex-co/bex-operator:sandbox-base-ddcfca92d9b807614df7f5cf98bb00695b13f71d@sha256:" + strings.Repeat("b", 64)
+
+		for _, internal := range []string{snapGen, snapGenLocal, snapGenLoopback, "zot.bex-registry.svc:5000/snapshots/tea-a-sandbox/images/aeb-00000000000000000000@sha256:" + strings.Repeat("c", 64)} {
+			if !isInternalImageURI(internal) {
+				t.Errorf("isInternalImageURI(%q) = false, want true", internal)
+			}
+			if got := displayImage(internal); got != "" {
+				t.Errorf("displayImage(%q) = %q, want empty", internal, got)
+			}
+		}
+		if isInternalImageURI(pub) || displayImage(pub) != pub {
+			t.Errorf("public image mangled: internal=%v display=%q", isInternalImageURI(pub), displayImage(pub))
+		}
+
+		// Meter.Label prefers stamped origin metadata and never writes a Zot URI.
+		fake := &fakeMeterStore{}
+		m := &Meter{Store: fake, Now: time.Now}
+		buildID := ids.New(ids.SandboxBuild)
+		raw := osSandbox{ID: "os-1", Metadata: map[string]string{
+			metadataWorkspace: "tea-a", metadataPlan: "1c-2g", metadataRegime: metadataSandboxRegime,
+			metadataComputeWeight: "1000", metadataSourceImage: buildID,
+		}}
+		raw.Image.URI = snapGen
+		m.Label(context.Background(), raw)
+		if got := fake.labels["tea-a/os-1"]; got != "1c-2g · "+buildID {
+			t.Fatalf("Meter.Label with stamped build = %q, want 1c-2g · %s", got, buildID)
+		}
+		fake.labels = nil
+		delete(raw.Metadata, metadataSourceImage)
+		m.Label(context.Background(), raw)
+		if len(fake.labels) != 0 {
+			t.Fatalf("Meter.Label leaked internal snap-gen URI: %v", fake.labels)
+		}
+	})
+
+	t.Run("REST GraphQL MCP preserve template, build, snapshot, and pre-fix origins after snap-gen rewrite", func(t *testing.T) {
+		f := newSnapshotFixture(t)
+		f.svc.Records, f.svc.Names = f.st, f.st
+		gql := newGQLDriver(t, f.svc)
+		mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+
+		origTemplateImg := "ghcr.io/bex-co/bex-operator:sandbox-base-1111111111111111111111111111111111111111@sha256:" + strings.Repeat("1", 64)
+		f.svc.Templates["node"] = Template{Image: origTemplateImg, Entrypoint: []string{"sh"}, CPU: "500m", Memory: "512Mi"}
+
+		b := f.seedBuild(t, "py-img", store.SandboxBuildSucceeded)
+		tmplBox := f.sandbox(t, "")
+		buildBox := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+		snap, _ := f.available(t, buildBox.ID, `{"kind":"filesystem"}`)
+		snapBox := f.sandbox(t, fmt.Sprintf(`"snapshotId":%q`, snap.ID))
+		// Pre-fix build sandbox: strip new metadata labels to mimic a sandbox
+		// created before w33/m1059 whose create-time view lives in sandbox_records.
+		preFixBuild := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+		f.os.set(f.os.idOf(preFixBuild.ID), func(bx *fakeBox) {
+			delete(bx.metadata, metadataSourceImage)
+			delete(bx.metadata, metadataSourceBuild)
+		})
+		// Template sandbox with NO sandbox_records row: must fall back to
+		// Templates[template].Image instead of leaking Zot DNS.
+		noRecordTmpl := f.sandbox(t, "")
+		if _, err := f.st.Pool.Exec(context.Background(), `DELETE FROM sandbox_records WHERE workspace_id = $1 AND sandbox_id = $2`, f.ws, noRecordTmpl.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate template rolling to a newer digest after tmplBox was created:
+		// tmplBox must recover its create-time digest from sandbox_records while
+		// noRecordTmpl falls back to the current template image.
+		rolledTemplateImg := "ghcr.io/bex-co/bex-operator:sandbox-base-2222222222222222222222222222222222222222@sha256:" + strings.Repeat("2", 64)
+		f.svc.Templates["node"] = Template{Image: rolledTemplateImg, Entrypoint: []string{"sh"}, CPU: "500m", Memory: "512Mi"}
+
+		// Simulate OpenSandbox suspend/resume overwriting raw.Image.URI on all five sandboxes.
+		for i, sb := range []Sandbox{tmplBox, buildBox, snapBox, preFixBuild, noRecordTmpl} {
+			subID := f.os.idOf(sb.ID)
+			f.os.set(subID, func(bx *fakeBox) {
+				bx.image = fmt.Sprintf("zot.bex-registry.svc:5000/snapshots/%s-sandbox/%s-sandbox:snap-gen%d", f.ws, subID, i+1)
+			})
+		}
+
+		wantImages := map[string]string{
+			tmplBox.ID:      origTemplateImg,
+			buildBox.ID:     b.ID,
+			snapBox.ID:      snap.ID,
+			preFixBuild.ID:  b.ID,
+			noRecordTmpl.ID: rolledTemplateImg,
+		}
+
+		// 1. REST GET /v1/sandboxes/{id} and GET /v1/sandboxes.
+		for id, want := range wantImages {
+			code, got, body := f.getSandbox(t, "id-a", id)
+			if code != http.StatusOK || got.Image != want || strings.Contains(body, "zot.bex-registry.svc") || strings.Contains(body, "snap-gen") {
+				t.Fatalf("REST GET %s = %d image=%q (body=%s), want %q", id, code, got.Image, body, want)
+			}
+		}
+		code, listBody := f.do(t, http.MethodGet, "/v1/sandboxes?ownerId="+f.ws, "")
+		if code != http.StatusOK || strings.Contains(listBody, "zot.bex-registry.svc") || strings.Contains(listBody, "snap-gen") {
+			t.Fatalf("REST list leaked internal URI: %d %s", code, listBody)
+		}
+		var envs []SandboxEnvelope
+		if err := json.Unmarshal([]byte(listBody), &envs); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range envs {
+			if want, ok := wantImages[e.Sandbox.ID]; ok && e.Sandbox.Image != want {
+				t.Errorf("REST list %s image = %q, want %q", e.Sandbox.ID, e.Sandbox.Image, want)
+			}
+		}
+
+		// 2. GraphQL sandboxes and sandbox (including sourceBuild { id name }).
+		gqlList := gql.run("sandboxes", `query { sandboxes { id image sourceBuildId sourceBuild { id name } } }`, nil)
+		if gqlList.Code != "" {
+			t.Fatalf("GraphQL sandboxes = %+v", gqlList)
+		}
+		rawList, _ := json.Marshal(gqlList.Raw)
+		if strings.Contains(string(rawList), "zot.bex-registry.svc") || strings.Contains(string(rawList), "snap-gen") {
+			t.Fatalf("GraphQL sandboxes leaked internal URI: %s", rawList)
+		}
+		for _, id := range []string{buildBox.ID, preFixBuild.ID} {
+			gqlOne := gql.run("sandbox", `query($id: String!) { sandbox(id: $id) { id image sourceBuildId sourceBuild { id name } } }`, map[string]any{"id": id})
+			if gqlOne.Code != "" {
+				t.Fatalf("GraphQL sandbox(%s) = %+v", id, gqlOne)
+			}
+			sbMap, _ := gqlOne.Raw["result"].(map[string]any)
+			srcBuild, _ := sbMap["sourceBuild"].(map[string]any)
+			if sbMap["image"] != b.ID || sbMap["sourceBuildId"] != b.ID || srcBuild["id"] != b.ID || srcBuild["name"] != "py-img" {
+				t.Fatalf("GraphQL sandbox(%s) = %v, want image=%s sourceBuild={id:%s name:py-img}", id, sbMap, b.ID, b.ID)
+			}
+		}
+
+		// 3. MCP list_sandboxes.
+		mcpList := mcpd.call("list_sandboxes", map[string]any{})
+		if mcpList.Code != "" {
+			t.Fatalf("MCP list_sandboxes = %+v", mcpList)
+		}
+		rawMCP, _ := json.Marshal(mcpList.Raw)
+		if strings.Contains(string(rawMCP), "zot.bex-registry.svc") || strings.Contains(string(rawMCP), "snap-gen") {
+			t.Fatalf("MCP list_sandboxes leaked internal URI: %s", rawMCP)
+		}
+		resMap, _ := mcpList.Raw["result"].(map[string]any)
+		items, _ := resMap["sandboxes"].([]any)
+		seenMCP := map[string]string{}
+		for _, item := range items {
+			m, _ := item.(map[string]any)
+			id, _ := m["id"].(string)
+			img, _ := m["image"].(string)
+			seenMCP[id] = img
+		}
+		for id, want := range wantImages {
+			if seenMCP[id] != want {
+				t.Errorf("MCP list_sandboxes[%s].image = %q, want %q", id, seenMCP[id], want)
+			}
+		}
+	})
+}
+
+// Capturing snapshots of suspended-then-resumed sandboxes and checking
+// delete-sandbox-build 409 image_in_use preserve imported-image lineage across
+// snap-gen<N> URI rewrites (including chained build -> resumed S1 -> snp-1 ->
+// resumed S2 -> snp-2 and pre-fix sandboxes without origin labels) across REST,
+// GraphQL, and MCP (w33/m1059 t004).
+func TestSuspendResumePreservesSnapshotSourceBuildAndImageInUse(t *testing.T) {
+	f := newSnapshotFixture(t)
+	f.svc.Records = f.st
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+
+	b := f.seedBuild(t, "resumed-lineage", store.SandboxBuildSucceeded)
+	buildPath := "/v1/sandbox-groups/" + f.group.ID + "/builds/" + b.ID
+
+	refusedFor := func(dependent string) {
+		t.Helper()
+		code, body := f.do(t, http.MethodDelete, buildPath, "")
+		if code != http.StatusConflict || errCode(body) != CodeImageInUse || !strings.Contains(body, dependent) {
+			t.Fatalf("REST delete = %d %s, want 409 %s naming %s", code, body, CodeImageInUse, dependent)
+		}
+		if out := gql.run("deleteSandboxImage", `mutation($g: String!, $id: String!) { deleteSandboxImage(sandboxGroupId: $g, id: $id) }`,
+			map[string]any{"g": f.group.ID, "id": b.ID}); out.Code != CodeImageInUse {
+			t.Fatalf("GraphQL delete = %+v, want %s", out, CodeImageInUse)
+		}
+		if out := mcpd.call("delete_sandbox_image", map[string]any{"sandboxGroupId": f.group.ID, "id": b.ID}); out.Code != CodeImageInUse {
+			t.Fatalf("MCP delete = %+v, want %s", out, CodeImageInUse)
+		}
+	}
+	simulateResume := func(sb Sandbox, gen int) {
+		subID := f.os.idOf(sb.ID)
+		f.os.set(subID, func(bx *fakeBox) {
+			bx.state = "Running"
+			bx.image = fmt.Sprintf("zot.bex-registry.svc:5000/snapshots/%s-sandbox/%s-sandbox:snap-gen%d", f.ws, subID, gen)
+		})
+	}
+
+	// 1. build sbb-A -> S1 -> suspend + resume (snap-gen1) -> 409 image_in_use naming S1.
+	s1 := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+	f.suspend(t, s1)
+	simulateResume(s1, 1)
+	refusedFor(s1.ID)
+
+	// 2. Capture snp-1 from resumed S1 -> source_build_id must equal b.ID.
+	snp1, _ := f.available(t, s1.ID, `{"kind":"filesystem"}`)
+	if got, err := f.st.SandboxSnapshotSourceBuild(context.Background(), f.ws, snp1.ID); err != nil || got != b.ID {
+		t.Fatalf("post-resume snapshot %s source_build_id = %q (%v), want %s", snp1.ID, got, err, b.ID)
+	}
+	f.terminate(t, s1.ID)
+	refusedFor(snp1.ID)
+
+	// 3. Restore S2 from snp-1, delete snp-1, suspend + resume S2 (snap-gen2) -> still holds b.ID.
+	s2 := f.sandbox(t, fmt.Sprintf(`"snapshotId":%q`, snp1.ID))
+	if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+f.group.ID+"/snapshots/"+snp1.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete %s = %d %s", snp1.ID, code, body)
+	}
+	f.suspend(t, s2)
+	simulateResume(s2, 2)
+	refusedFor(s2.ID)
+
+	// 4. Child snapshot snp-2 from resumed S2 also preserves source_build_id = b.ID.
+	snp2, _ := f.available(t, s2.ID, `{"kind":"filesystem"}`)
+	if got, err := f.st.SandboxSnapshotSourceBuild(context.Background(), f.ws, snp2.ID); err != nil || got != b.ID {
+		t.Fatalf("chained post-resume snapshot %s source_build_id = %q (%v), want %s", snp2.ID, got, err, b.ID)
+	}
+	f.terminate(t, s2.ID)
+	refusedFor(snp2.ID)
+
+	// 5. Pre-fix resumed sandbox (no metadataSourceImage/metadataSourceBuild) started
+	// from snp-2 recovers lineage via sandbox_records -> SandboxSnapshotSourceBuild.
+	preFix := f.sandbox(t, fmt.Sprintf(`"snapshotId":%q`, snp2.ID))
+	f.os.set(f.os.idOf(preFix.ID), func(bx *fakeBox) {
+		delete(bx.metadata, metadataSourceImage)
+		delete(bx.metadata, metadataSourceBuild)
+	})
+	if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+f.group.ID+"/snapshots/"+snp2.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete %s = %d %s", snp2.ID, code, body)
+	}
+	f.suspend(t, preFix)
+	simulateResume(preFix, 3)
+	refusedFor(preFix.ID)
+
+	snp3, _ := f.available(t, preFix.ID, `{"kind":"filesystem"}`)
+	if got, err := f.st.SandboxSnapshotSourceBuild(context.Background(), f.ws, snp3.ID); err != nil || got != b.ID {
+		t.Fatalf("pre-fix resumed snapshot %s source_build_id = %q (%v), want %s", snp3.ID, got, err, b.ID)
+	}
+	f.terminate(t, preFix.ID)
+	refusedFor(snp3.ID)
+
+	// Delete the last descendant snapshot -> build delete now succeeds 204.
+	if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+f.group.ID+"/snapshots/"+snp3.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete %s = %d %s", snp3.ID, code, body)
+	}
+	if code, body := f.do(t, http.MethodDelete, buildPath, ""); code != http.StatusNoContent {
+		t.Fatalf("delete after all resumed descendants removed = %d %s, want 204", code, body)
 	}
 }

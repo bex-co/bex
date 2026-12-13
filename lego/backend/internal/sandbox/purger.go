@@ -48,6 +48,10 @@ type PurgeKeyLookup interface {
 type WorkspacePurger struct {
 	Client *Client
 	Keys   PurgeKeyLookup
+	// Records marks in-flight async creates terminated during workspace
+	// teardown so a racing finishCreate removes what it made instead of
+	// stranding an orphan pod (w33/m1059). *store.PGStore satisfies it.
+	Records PurgeCreatingRecords
 	// Images, when it has a reaper, deletes the workspace's imported images
 	// from the registry (w2/m359) while their rows still name them.
 	Images *Images
@@ -79,6 +83,14 @@ type WorkspacePurger struct {
 	SharedFilesystems *SharedFilesystemAgent
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+}
+
+// PurgeCreatingRecords lists and marks a workspace's in-flight creating
+// sandbox records terminated during workspace deletion. *store.PGStore
+// satisfies it structurally.
+type PurgeCreatingRecords interface {
+	CreatingSandboxes(ctx context.Context, workspaceID string) ([]store.SandboxRecord, error)
+	RecordSandbox(ctx context.Context, r store.SandboxRecord) error
 }
 
 // RetainedSandboxImages lists the registry refs of the rootfs images a
@@ -161,6 +173,13 @@ func (p *WorkspacePurger) purgeCredentialSecrets(ctx context.Context, tenantID s
 	return p.CredentialVault.DeleteWorkspacePrefix(ctx, tenantID, known)
 }
 
+func (p *WorkspacePurger) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
 // purgeSnapshots deletes the images of the workspace's sandbox snapshots.
 // Like the suspended sandboxes' images it runs after the sandboxes are ended,
 // so no capture can settle a new image behind the delete.
@@ -168,14 +187,32 @@ func (p *WorkspacePurger) purgeSnapshots(ctx context.Context, tenantID string) e
 	if p.Snapshots == nil || p.Snapshots.Reaper == nil {
 		return nil
 	}
-	now := time.Now
-	if p.Now != nil {
-		now = p.Now
-	}
-	return p.Snapshots.purgeWorkspace(ctx, tenantID, now())
+	return p.Snapshots.purgeWorkspace(ctx, tenantID, p.now())
 }
 
 func (p *WorkspacePurger) terminateSandboxes(ctx context.Context, tenantID string) error {
+	// Mark in-flight creating sandboxes terminated BEFORE listing OpenSandbox
+	// so any racing finishCreate sees terminated_at != NULL (or a cascaded
+	// ErrNotFound) in settleCreate and removes its pod via endCreate instead
+	// of stranding an orphan (w33/m1059).
+	if p.Records != nil {
+		creating, err := p.Records.CreatingSandboxes(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		at := p.now().UTC()
+		for _, r := range creating {
+			if r.TerminatedAt != nil {
+				continue
+			}
+			r.TerminatedAt = &at
+			r.CreatingUntil = nil
+			r.ExpiresAt = nil
+			if err := p.Records.RecordSandbox(ctx, r); err != nil {
+				return err
+			}
+		}
+	}
 	if p.Client == nil || p.Keys == nil {
 		return nil
 	}

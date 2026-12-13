@@ -130,6 +130,33 @@ func (s *PGStore) SandboxSharedFilesystems(ctx context.Context, workspaceID stri
 	return out, rows.Err()
 }
 
+// SandboxRecordImages returns, by sandbox id, the create-time `image` field
+// from each record's View JSON for sandboxIDs in workspaceID, live or ended.
+// A sandbox with no record or an empty image is absent from the map.
+func (s *PGStore) SandboxRecordImages(ctx context.Context, workspaceID string, sandboxIDs []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(sandboxIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT sandbox_id, COALESCE(view->>'image', '') FROM sandbox_records
+		WHERE workspace_id = $1 AND sandbox_id = ANY($2::text[])`, workspaceID, sandboxIDs)
+	if err != nil {
+		return nil, classify("sandbox record images", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, img string
+		if err := rows.Scan(&id, &img); err != nil {
+			return nil, err
+		}
+		if img != "" {
+			out[id] = img
+		}
+	}
+	return out, rows.Err()
+}
+
 // SettleSandboxCreate marks a creating record's create as settled: its sandbox
 // runs. It reports whether this call settled it, so the replica that started
 // the create and every replica's sweep can race and only one of them runs
@@ -183,7 +210,7 @@ func (s *PGStore) EndErroredSandbox(ctx context.Context, workspaceID, sandboxID 
 // those a terminate ended during their create included.
 func (s *PGStore) CreatingSandboxes(ctx context.Context, workspaceID string) ([]SandboxRecord, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT sandbox_id, owner, view, terminated_at, expires_at, creating_until FROM sandbox_records
+		SELECT sandbox_id, owner, view, terminated_at, expires_at, creating_until, agent_session_id FROM sandbox_records
 		WHERE workspace_id = $1 AND creating_until IS NOT NULL
 		ORDER BY sandbox_id`, workspaceID)
 	if err != nil {
@@ -193,7 +220,7 @@ func (s *PGStore) CreatingSandboxes(ctx context.Context, workspaceID string) ([]
 	var out []SandboxRecord
 	for rows.Next() {
 		r := SandboxRecord{WorkspaceID: workspaceID}
-		if err := rows.Scan(&r.SandboxID, &r.Owner, &r.View, &r.TerminatedAt, &r.ExpiresAt, &r.CreatingUntil); err != nil {
+		if err := rows.Scan(&r.SandboxID, &r.Owner, &r.View, &r.TerminatedAt, &r.ExpiresAt, &r.CreatingUntil, &r.AgentSessionID); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -2047,7 +2047,7 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			// purge deletes the images of the workspace's suspended sandboxes with the
 			// meter's reaper (w22/017), listed from rows the cascade is about to drop.
 			deps.WorkspacePreCascadePurgers = append(deps.WorkspacePreCascadePurgers,
-				&sandbox.WorkspacePurger{Client: deps.SandboxClient, Keys: st, Images: deps.SandboxImages, AgentBuilds: st, AgentRetained: st, Reaper: deps.SandboxMeter.Reaper, Storage: st, Snapshots: deps.SandboxSnapshots, Credentials: st, CredentialVault: sandbox.NewCredentialVault(deps.Secrets),
+				&sandbox.WorkspacePurger{Client: deps.SandboxClient, Keys: st, Records: st, Images: deps.SandboxImages, AgentBuilds: st, AgentRetained: st, Reaper: deps.SandboxMeter.Reaper, Storage: st, Snapshots: deps.SandboxSnapshots, Credentials: st, CredentialVault: sandbox.NewCredentialVault(deps.Secrets),
 					SharedFilesystems: deps.SandboxSharedFilesystemAgent})
 		}
 	}

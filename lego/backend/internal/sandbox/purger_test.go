@@ -24,6 +24,9 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // lookupKeys is a fake PurgeKeyLookup: it returns a stored key per workspace and
@@ -148,5 +151,83 @@ func TestPurgeWorkspacePropagatesLookupError(t *testing.T) {
 	p := &WorkspacePurger{Client: NewClient("http://unused"), Keys: lookupKeys{err: errors.New("db down")}}
 	if err := p.PurgeWorkspace(context.Background(), "tea-a"); err == nil {
 		t.Fatal("want the key-lookup error surfaced")
+	}
+}
+
+type fakePurgeCreatingRecords struct {
+	creating  []store.SandboxRecord
+	listErr   error
+	recordErr error
+	recorded  []store.SandboxRecord
+	onRecord  func()
+}
+
+func (f *fakePurgeCreatingRecords) CreatingSandboxes(context.Context, string) ([]store.SandboxRecord, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.creating, nil
+}
+
+func (f *fakePurgeCreatingRecords) RecordSandbox(_ context.Context, r store.SandboxRecord) error {
+	if f.onRecord != nil {
+		f.onRecord()
+	}
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	f.recorded = append(f.recorded, r)
+	return nil
+}
+
+// TestPurgeWorkspaceMarksCreatingSandboxesTerminated proves WorkspacePurger
+// marks in-flight creating sandbox records terminated BEFORE listing
+// OpenSandbox, skips already-terminated creating records, and surfaces record
+// store errors (w33/m1059 t001).
+func TestPurgeWorkspaceMarksCreatingSandboxesTerminated(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	until := now.Add(7 * time.Minute)
+	alreadyEnded := now.Add(-time.Minute)
+	var order []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		order = append(order, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	recs := &fakePurgeCreatingRecords{
+		creating: []store.SandboxRecord{
+			{WorkspaceID: "tea-a", SandboxID: "sbx-creating-1", Owner: "id-a", View: []byte(`{"id":"sbx-creating-1"}`), CreatingUntil: &until},
+			{WorkspaceID: "tea-a", SandboxID: "sbx-already-ended", Owner: "id-a", View: []byte(`{"id":"sbx-already-ended"}`), CreatingUntil: &until, TerminatedAt: &alreadyEnded},
+		},
+		onRecord: func() { order = append(order, "record") },
+	}
+	p := &WorkspacePurger{
+		Client:  NewClient(srv.URL),
+		Keys:    lookupKeys{keys: map[string]string{"tea-a": "osk-a"}},
+		Records: recs,
+		Now:     func() time.Time { return now },
+	}
+	if err := p.PurgeWorkspace(context.Background(), "tea-a"); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	if len(recs.recorded) != 1 || recs.recorded[0].SandboxID != "sbx-creating-1" ||
+		recs.recorded[0].TerminatedAt == nil || !recs.recorded[0].TerminatedAt.Equal(now) {
+		t.Fatalf("recorded = %+v, want only sbx-creating-1 marked terminated at %s", recs.recorded, now)
+	}
+	if len(order) != 2 || order[0] != "record" || order[1] != "GET /sandboxes" {
+		t.Fatalf("call order = %v, want creating records marked terminated before OpenSandbox list", order)
+	}
+
+	// Propagates CreatingSandboxes and RecordSandbox errors.
+	if err := (&WorkspacePurger{Records: &fakePurgeCreatingRecords{listErr: errors.New("db list down")}}).PurgeWorkspace(context.Background(), "tea-a"); err == nil {
+		t.Fatal("want CreatingSandboxes error surfaced")
+	}
+	if err := (&WorkspacePurger{Records: &fakePurgeCreatingRecords{creating: recs.creating[:1], recordErr: errors.New("db write down")}}).PurgeWorkspace(context.Background(), "tea-a"); err == nil {
+		t.Fatal("want RecordSandbox error surfaced")
 	}
 }

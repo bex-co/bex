@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -556,4 +557,335 @@ func TestACaptureDuringTheCreateIsRefusedAsNotRunning(t *testing.T) {
 		}
 	}
 	f.settleCreates()
+}
+
+// Deleting a sandbox group while an async create is still unlisted marks the
+// creating record terminated so late finishCreate settlement removes what
+// OpenSandbox made via endCreate instead of stranding a live billed orphan,
+// across REST, GraphQL, and MCP (w33/m1059 t001).
+func TestDeleteGroupDuringAnUnlistedCreateTerminatesWhatItMakes(t *testing.T) {
+	f := newCreatingFixture(t)
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	f.createGroup(t, "home") // first group is default, cannot be deleted
+	f.svc.MaxGroups = 10
+
+	type surfaceDelete struct {
+		name string
+		del  func(t *testing.T, groupID string)
+	}
+	surfaces := []surfaceDelete{
+		{
+			name: "REST",
+			del: func(t *testing.T, groupID string) {
+				t.Helper()
+				if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+groupID, ""); code != http.StatusNoContent {
+					t.Fatalf("REST delete group = %d %s, want 204", code, body)
+				}
+			},
+		},
+		{
+			name: "GraphQL",
+			del: func(t *testing.T, groupID string) {
+				t.Helper()
+				if out := gql.run("deleteSandboxGroup", `mutation($id: String!) { deleteSandboxGroup(id: $id) }`,
+					map[string]any{"id": groupID}); out.Code != "" {
+					t.Fatalf("GraphQL deleteSandboxGroup = %+v", out)
+				}
+			},
+		},
+		{
+			name: "MCP",
+			del: func(t *testing.T, groupID string) {
+				t.Helper()
+				if out := mcpd.call("delete_sandbox_group", map[string]any{"id": groupID}); out.Code != "" {
+					t.Fatalf("MCP delete_sandbox_group = %+v", out)
+				}
+			},
+		},
+	}
+
+	for _, sc := range surfaces {
+		t.Run(sc.name, func(t *testing.T) {
+			doomed := f.createGroup(t, "doomed-"+strings.ToLower(sc.name))
+			f.hold(t, 0, "")
+			code, sb, body, _ := f.createBody(t, doomed.ID, allowList)
+			if code != http.StatusCreated || sb.Status != StatusCreating {
+				t.Fatalf("create = %d %s, want 201 creating", code, body)
+			}
+			if f.os.idOf(sb.ID) != "" {
+				t.Fatalf("sandbox %s should still be unlisted before group delete", sb.ID)
+			}
+
+			sc.del(t, doomed.ID)
+
+			if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusTerminated || got.TerminatedAt == nil {
+				t.Fatalf("GET after group delete = %d %s, want terminated", code, body)
+			}
+			f.run()
+
+			if f.os.idOf(sb.ID) != "" {
+				t.Fatalf("late finishCreate stranded live sandbox %s after %s group delete", sb.ID, sc.name)
+			}
+			if phases := f.phases(sb.ID); slices.Contains(phases, string(StatusRunning)) {
+				t.Fatalf("meter phases = %v, want no running billing after group delete", phases)
+			}
+			if code, got, body := f.getSandbox(t, "id-a", sb.ID); code != http.StatusOK || got.Status != StatusTerminated {
+				t.Fatalf("GET after late settle = %d %s, want still terminated", code, body)
+			}
+			if r := f.record(t, sb.ID); r.CreatingUntil != nil || r.Errored {
+				t.Fatalf("record after settle = %+v, want create cleared and not errored", r)
+			}
+			if got := f.events(t, sb.ID); !slices.Equal(got, []string{LifecycleCreated, LifecycleTerminated}) {
+				t.Fatalf("events = %v, want [created terminated]", got)
+			}
+		})
+	}
+}
+
+// Workspace deletion racing an in-flight async create cleans up the created pod
+// both when WorkspacePurger marks the creating record terminated pre-cascade
+// and when sandbox_records has already cascaded away before settleCreate runs
+// (w33/m1059 t001).
+func TestWorkspacePurgeDuringAnUnlistedCreateTerminatesWhatItMakes(t *testing.T) {
+	t.Run("pre-cascade purger marks creating record terminated", func(t *testing.T) {
+		f := newCreatingFixture(t)
+		f.hold(t, 0, "")
+		code, sb, body, _ := f.createBody(t, "", "")
+		if code != http.StatusCreated || sb.Status != StatusCreating {
+			t.Fatalf("create = %d %s, want 201 creating", code, body)
+		}
+		purger := &WorkspacePurger{
+			Client:  f.svc.Client,
+			Keys:    lookupKeys{keys: map[string]string{f.ws: "key-a"}},
+			Records: f.st,
+			Now:     func() time.Time { return f.now },
+		}
+		if err := purger.PurgeWorkspace(context.Background(), f.ws); err != nil {
+			t.Fatalf("PurgeWorkspace: %v", err)
+		}
+		if r := f.record(t, sb.ID); r.TerminatedAt == nil {
+			t.Fatalf("creating record was not marked terminated by WorkspacePurger: %+v", r)
+		}
+		f.run()
+		if f.os.idOf(sb.ID) != "" {
+			t.Fatalf("late finishCreate left live orphan %s after WorkspacePurger", sb.ID)
+		}
+		if phases := f.phases(sb.ID); slices.Contains(phases, string(StatusRunning)) {
+			t.Fatalf("meter phases = %v, want no running billing after workspace purge", phases)
+		}
+	})
+
+	t.Run("post-cascade ErrNotFound in settleCreate removes pod", func(t *testing.T) {
+		f := newCreatingFixture(t)
+		f.hold(t, 0, "")
+		code, sb, body, _ := f.createBody(t, "", allowList)
+		if code != http.StatusCreated || sb.Status != StatusCreating {
+			t.Fatalf("create = %d %s, want 201 creating", code, body)
+		}
+		// Simulate ON DELETE CASCADE removing sandbox_records when the tenant row goes.
+		if _, err := f.st.Pool.Exec(context.Background(), `DELETE FROM sandbox_records WHERE workspace_id = $1 AND sandbox_id = $2`, f.ws, sb.ID); err != nil {
+			t.Fatal(err)
+		}
+		f.run()
+		if f.os.idOf(sb.ID) != "" {
+			t.Fatalf("settleCreate left live orphan %s after sandbox_records cascade", sb.ID)
+		}
+		if phases := f.phases(sb.ID); slices.Contains(phases, string(StatusRunning)) {
+			t.Fatalf("meter phases = %v, want no running billing after cascade", phases)
+		}
+		if ops := f.egress.recorded(); len(ops) < 2 || !strings.HasPrefix(ops[len(ops)-1], "delete ") {
+			t.Fatalf("allow-list egress policy was not cleaned up after cascade: %v", ops)
+		}
+	})
+}
+
+// delete-sandbox-build returns Render's 409 image_in_use while an unlisted
+// async create depends on the build (directly or via a snapshot of it), naming
+// the creating sandbox for the owner and hiding it as "1 of other members" for
+// another non-admin member, across REST, GraphQL, and MCP (w33/m1059 t001).
+func TestDeleteImageRefusesWithImageInUseDuringAnUnlistedCreate(t *testing.T) {
+	f := newSnapshotFixture(t)
+	f.svc.Records, f.svc.Names, f.svc.Executions = f.st, f.st, f.st
+	f.svc.Base.Workspace = fakeWorkspace{"id-a": f.ws, "id-b": f.ws}
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+
+	cf := &creatingFixture{groupFixture: f.groupFixture}
+	b := f.seedBuild(t, "creating-held", store.SandboxBuildSucceeded)
+	buildPath := "/v1/sandbox-groups/" + f.group.ID + "/builds/" + b.ID
+
+	src := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+	snap, _ := f.available(t, src.ID, `{"kind":"filesystem"}`)
+	f.terminate(t, src.ID)
+
+	t.Run("direct buildId creating", func(t *testing.T) {
+		cf.hold(t, 0, "")
+		code, sb, body, _ := cf.createBody(t, f.group.ID, fmt.Sprintf(`,"buildId":%q`, b.ID))
+		if code != http.StatusCreated || sb.Status != StatusCreating {
+			t.Fatalf("create = %d %s, want 201 creating", code, body)
+		}
+		if f.os.idOf(sb.ID) != "" {
+			t.Fatalf("sandbox %s should still be unlisted", sb.ID)
+		}
+
+		if code, body := f.do(t, http.MethodDelete, buildPath, ""); code != http.StatusConflict || errCode(body) != CodeImageInUse || !strings.Contains(body, sb.ID) {
+			t.Fatalf("REST delete during unlisted create = %d %s, want 409 %s naming %s", code, body, CodeImageInUse, sb.ID)
+		}
+		if out := gql.run("deleteSandboxImage", `mutation($g: String!, $id: String!) { deleteSandboxImage(sandboxGroupId: $g, id: $id) }`,
+			map[string]any{"g": f.group.ID, "id": b.ID}); out.Code != CodeImageInUse {
+			t.Fatalf("GraphQL delete during unlisted create = %+v, want %s", out, CodeImageInUse)
+		}
+		if out := mcpd.call("delete_sandbox_image", map[string]any{"sandboxGroupId": f.group.ID, "id": b.ID}); out.Code != CodeImageInUse {
+			t.Fatalf("MCP delete during unlisted create = %+v, want %s", out, CodeImageInUse)
+		}
+		// Another non-admin member sees the creating sandbox counted in hidden, not named.
+		if code, body := f.doAs(t, "id-b", http.MethodDelete, buildPath, ""); code != http.StatusConflict || errCode(body) != CodeImageInUse ||
+			strings.Contains(body, sb.ID) || !strings.Contains(body, "1 of other members") {
+			t.Fatalf("other-member delete during unlisted create = %d %s, want 409 %s counting 1 of other members without naming %s", code, body, CodeImageInUse, sb.ID)
+		}
+		// Build remains readable after refused deletes.
+		if code, body := f.do(t, http.MethodGet, buildPath, ""); code != http.StatusOK {
+			t.Fatalf("get build after refused delete = %d %s, want 200", code, body)
+		}
+
+		if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+			t.Fatalf("terminate creating %s = %d %s", sb.ID, code, body)
+		}
+		cf.run()
+	})
+
+	t.Run("snapshot-restored creating holds even after snapshot deleted", func(t *testing.T) {
+		cf.hold(t, 0, "")
+		code, sb, body, _ := cf.createBody(t, f.group.ID, fmt.Sprintf(`,"snapshotId":%q`, snap.ID))
+		if code != http.StatusCreated || sb.Status != StatusCreating {
+			t.Fatalf("restore create = %d %s, want 201 creating", code, body)
+		}
+		if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+f.group.ID+"/snapshots/"+snap.ID, ""); code != http.StatusNoContent {
+			t.Fatalf("delete snapshot = %d %s", code, body)
+		}
+		if code, body := f.do(t, http.MethodDelete, buildPath, ""); code != http.StatusConflict || errCode(body) != CodeImageInUse || !strings.Contains(body, sb.ID) {
+			t.Fatalf("delete during unlisted snapshot restore = %d %s, want 409 %s naming %s", code, body, CodeImageInUse, sb.ID)
+		}
+		if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+			t.Fatalf("terminate creating %s = %d %s", sb.ID, code, body)
+		}
+		cf.run()
+		if code, body := f.do(t, http.MethodDelete, buildPath, ""); code != http.StatusNoContent {
+			t.Fatalf("delete after all creating sandboxes terminated = %d %s, want 204", code, body)
+		}
+	})
+}
+
+// Execution history and stop endpoints resolve an unlisted creating sandbox
+// across REST, GraphQL, and MCP (empty list / SANDBOX_EXECUTION_NOT_FOUND
+// rather than SANDBOX_NOT_FOUND) while enforcing owner visibility and
+// agentSessionGate (w33/m1059 t002).
+func TestExecutionsResolveUnlistedCreatingSandboxAcrossSurfaces(t *testing.T) {
+	f := newCreatingFixture(t)
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+
+	f.hold(t, 0, "")
+	code, sb, body, _ := f.createBody(t, "", "")
+	if code != http.StatusCreated || sb.Status != StatusCreating {
+		t.Fatalf("create = %d %s, want 201 creating", code, body)
+	}
+	const unknownExec = "exe-00000000000000000000"
+
+	checkAll := func(when string) {
+		t.Helper()
+		// ListExecutions -> 200 [] on REST, GraphQL, MCP.
+		if code, body := f.do(t, http.MethodGet, "/v1/sandboxes/"+sb.ID+"/execs?ownerId="+f.ws, ""); code != http.StatusOK || strings.TrimSpace(body) != "[]" {
+			t.Fatalf("REST list execs %s = %d %s, want 200 []", when, code, body)
+		}
+		if out := gql.run("sandboxExecutions", `query($id: String!) { sandboxExecutions(id: $id) { id } }`,
+			map[string]any{"id": sb.ID}); out.Code != "" {
+			t.Fatalf("GraphQL sandboxExecutions %s = %+v, want empty list", when, out)
+		}
+		if out := mcpd.call("list_sandbox_executions", map[string]any{"id": sb.ID}); out.Code != "" {
+			t.Fatalf("MCP list_sandbox_executions %s = %+v, want empty list", when, out)
+		}
+
+		// GetExecution -> 404 SANDBOX_EXECUTION_NOT_FOUND (not SANDBOX_NOT_FOUND).
+		if code, body := f.do(t, http.MethodGet, "/v1/sandboxes/"+sb.ID+"/execs/"+unknownExec+"?ownerId="+f.ws, ""); code != http.StatusNotFound || errCode(body) != "SANDBOX_EXECUTION_NOT_FOUND" {
+			t.Fatalf("REST get exec %s = %d %s, want 404 SANDBOX_EXECUTION_NOT_FOUND", when, code, body)
+		}
+		if out := gql.run("sandboxExecution", `query($id: String!, $e: String!) { sandboxExecution(id: $id, executionId: $e) { id } }`,
+			map[string]any{"id": sb.ID, "e": unknownExec}); out.Code != "SANDBOX_EXECUTION_NOT_FOUND" {
+			t.Fatalf("GraphQL sandboxExecution %s = %+v, want SANDBOX_EXECUTION_NOT_FOUND", when, out)
+		}
+
+		// StopExecution -> 404 SANDBOX_EXECUTION_NOT_FOUND on REST, GraphQL, MCP.
+		if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+sb.ID+"/execs/"+unknownExec+"/stop?ownerId="+f.ws, ""); code != http.StatusNotFound || errCode(body) != "SANDBOX_EXECUTION_NOT_FOUND" {
+			t.Fatalf("REST stop exec %s = %d %s, want 404 SANDBOX_EXECUTION_NOT_FOUND", when, code, body)
+		}
+		if out := gql.run("stopSandboxExecution", `mutation($s: String!, $e: String!) { stopSandboxExecution(sandboxId: $s, executionId: $e) }`,
+			map[string]any{"s": sb.ID, "e": unknownExec}); out.Code != "SANDBOX_EXECUTION_NOT_FOUND" {
+			t.Fatalf("GraphQL stopSandboxExecution %s = %+v, want SANDBOX_EXECUTION_NOT_FOUND", when, out)
+		}
+		if out := mcpd.call("stop_sandbox_execution", map[string]any{"sandboxId": sb.ID, "executionId": unknownExec}); out.Code != "SANDBOX_EXECUTION_NOT_FOUND" {
+			t.Fatalf("MCP stop_sandbox_execution %s = %+v, want SANDBOX_EXECUTION_NOT_FOUND", when, out)
+		}
+
+		// Owner visibility: another non-admin member still receives SANDBOX_NOT_FOUND.
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodGet, "/v1/sandboxes/" + sb.ID + "/execs?ownerId=" + f.ws},
+			{http.MethodGet, "/v1/sandboxes/" + sb.ID + "/execs/" + unknownExec + "?ownerId=" + f.ws},
+			{http.MethodPost, "/v1/sandboxes/" + sb.ID + "/execs/" + unknownExec + "/stop?ownerId=" + f.ws},
+		} {
+			if code, body := f.doAs(t, "id-b", tc.method, tc.path, ""); code != http.StatusNotFound || errCode(body) != "SANDBOX_NOT_FOUND" {
+				t.Fatalf("other member %s %s %s = %d %s, want 404 SANDBOX_NOT_FOUND", tc.method, tc.path, when, code, body)
+			}
+		}
+	}
+
+	checkAll("unlisted")
+	f.list(t, sb.ID)
+	checkAll("listed Pending")
+	f.run()
+
+	// Verify agentSessionGate is enforced on an unlisted creating record bound
+	// to an agent session.
+	sessionBoxID := ids.New(ids.Sandbox)
+	until := f.now.Add(createLease)
+	view, _ := json.Marshal(Sandbox{ID: sessionBoxID, Plan: DefaultPlan, Status: StatusCreating, Owner: "key-1", Workspace: f.ws})
+	if err := f.st.RecordSandbox(context.Background(), store.SandboxRecord{
+		WorkspaceID: f.ws, SandboxID: sessionBoxID, Owner: "key-1", View: view, CreatingUntil: &until, AgentSessionID: "ags-test123",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	roBoxID := ids.New(ids.Sandbox)
+	roView, _ := json.Marshal(Sandbox{ID: roBoxID, Plan: DefaultPlan, Status: StatusCreating, Owner: "key-ro", Workspace: f.ws})
+	if err := f.st.RecordSandbox(context.Background(), store.SandboxRecord{
+		WorkspaceID: f.ws, SandboxID: roBoxID, Owner: "key-ro", View: roView, CreatingUntil: &until, AgentSessionID: "ags-test123",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Base.Workspace = fakeWorkspace{"key-1": f.ws, "key-ro": f.ws}
+	f.svc.Base.KeyGrants = staticAPIKeyGrants{
+		"key-1": {Grants: []core.KeyGrantEntry{
+			{Permission: "sandboxes", Level: core.KeyLevelReadWrite},
+			{Permission: "sandbox_execution", Level: core.KeyLevelExecute},
+		}},
+		"key-ro": {Grants: []core.KeyGrantEntry{
+			{Permission: "sandboxes", Level: core.KeyLevelReadWrite},
+			{Permission: "sandbox_execution", Level: core.KeyLevelExecute},
+			{Permission: "agents", Level: core.KeyLevelRead},
+		}},
+	}
+	// Key without agents:read gets SANDBOX_NOT_FOUND (not execution not found).
+	if _, err := f.svc.ListExecutions(keyCtx("key-1"), sessionBoxID, "", 10); err == nil || !strings.Contains(err.Error(), "sandbox not found") {
+		t.Fatalf("ListExecutions without agents:read = %v, want sandbox not found", err)
+	}
+	// Key with agents:read (but not agents:write) reads empty history and is
+	// refused agents.manage on StopExecution.
+	if execs, err := f.svc.ListExecutions(keyCtx("key-ro"), roBoxID, "", 10); err != nil || len(execs) != 0 {
+		t.Fatalf("ListExecutions with agents:read = %v, %v, want empty slice", execs, err)
+	}
+	if err := f.svc.StopExecution(keyCtx("key-ro"), roBoxID, unknownExec); err == nil {
+		t.Fatal("StopExecution with agents:read only succeeded, want api_key_permission_denied")
+	} else {
+		deniedForAgentsManage(t, err)
+	}
 }
