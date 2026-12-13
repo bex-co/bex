@@ -1154,6 +1154,9 @@ func TestSandboxGroup101SelectionStreamsAndLogRetentionNeverListsMembers(t *test
 		if got.Message != "selected-1-of-101" {
 			t.Errorf("%s streamed %+v, want selected-1-of-101", transport, got)
 		}
+		// Wait for the server handler to observe the client close and release
+		// its single MaxSSEConns slot before opening the next request.
+		waitFor(t, func() bool { return svc.sseConns.Load() == 0 })
 	}
 
 	// 2. Unfiltered 101 in range still gets 400 too_many_resources before
@@ -1321,7 +1324,7 @@ func TestSandboxGroupRetentionFloorAppliesBeforeCountingMembers(t *testing.T) {
 					return nil, fmt.Errorf("expected only in-retention sandbox [%s], got %d sandboxes", liveID, len(q.sandboxes))
 				}
 				return []LogEntry{{
-					Timestamp: now.Format(time.RFC3339Nano),
+					Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 					Message:   "in-retention-line",
 					Labels:    map[string]string{LabelSandbox: liveID, LabelType: LogTypeSandbox, LabelLevel: "info"},
 				}}, nil
