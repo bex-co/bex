@@ -1487,6 +1487,12 @@ func (b *Base) AuthorizeOnAs(ctx context.Context, verb, relation, object string)
 	return b.authorizeAndAudit(ctx, relation, object, "", verb, nil)
 }
 
+// AuthorizeOnTargetAs is AuthorizeOnTarget with the verb named by the
+// caller; see AuthorizeAs.
+func (b *Base) AuthorizeOnTargetAs(ctx context.Context, verb, relation, object, target string) error {
+	return b.authorizeAndAudit(ctx, relation, object, target, verb, nil)
+}
+
 // AuthorizeTargetAs is AuthorizeTarget with the verb named by the caller; see
 // AuthorizeAs.
 func (b *Base) AuthorizeTargetAs(ctx context.Context, verb, relation, target string) error {

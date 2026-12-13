@@ -495,6 +495,28 @@ func (s *Service) RevokeOrganizationInvite(ctx context.Context, orgID, inviteID 
 	return mapStoreErr(orgs.DeleteOrganizationInvite(ctx, orgID, inviteID))
 }
 
+// authorizeChangeOrganizationRole is ChangeOrganizationRole's head for
+// adapters that must judge a raw argument (the GraphQL/MCP userId's
+// presence) before calling it; see authorizeChangeRole. The checks run in
+// the verb's own order after its member resolution, which an empty member
+// passes through unchanged.
+func (s *Service) authorizeChangeOrganizationRole(ctx context.Context, orgID, member string) (context.Context, error) {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return ctx, err
+	}
+	err := s.AuthorizeOnTargetAs(ctx, core.AuditVerbOrgRoleChanged, core.RelCanManage, core.OrganizationObject(orgID), core.MemberTarget(member))
+	return ctx, err
+}
+
+// authorizeRemoveFromOrganization is RemoveFromOrganization's head, for the
+// same adapters and reason; see authorizeChangeRole.
+func (s *Service) authorizeRemoveFromOrganization(ctx context.Context, orgID, member string) (context.Context, error) {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	err := s.AuthorizeOnTargetAs(ctx, core.AuditVerbOrgMemberRemoved, core.RelCanManage, core.OrganizationObject(orgID), core.MemberTarget(member))
+	return ctx, err
+}
+
 // ChangeOrganizationRole sets a person's org role: Owner, Member or Guest.
 // Owner only, never their own (as a workspace role change). The last Owner
 // cannot be demoted, and a Guest belongs to at most one org workspace.

@@ -1006,6 +1006,31 @@ func (s *Service) recordAccepted(ctx context.Context, inv store.Invite, id core.
 		inv.TenantID, inv.ID, inv.Email, inv.Role, id.Subject, id.CallerMethod())
 }
 
+// authorizeChangeRole is ChangeRole's head for adapters that must judge a
+// raw argument (the GraphQL/MCP userId's presence) before calling it: it
+// authorizes before the adapter judges anything, so an unauthorized caller
+// reads the authz refusal, never a 400 naming the missing argument. The
+// deferred audit keeps an allowed head silent (ChangeRole records the one
+// row) while a denial is written at once under ChangeRole's verb. The
+// checks run in ChangeRole's own order after its member resolution, which
+// an empty member passes through unchanged.
+func (s *Service) authorizeChangeRole(ctx context.Context, workspaceID, member string) (context.Context, error) {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ctx, err
+	}
+	_, err := s.AuthorizeWorkspaceTargetAs(ctx, core.AuditVerbMemberRoleChanged, core.RelCanManage, workspaceID, core.MemberTarget(member))
+	return ctx, err
+}
+
+// authorizeRemove is Remove's head, for the same adapters and reason; see
+// authorizeChangeRole.
+func (s *Service) authorizeRemove(ctx context.Context, workspaceID, member string) (context.Context, error) {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	_, err := s.AuthorizeWorkspaceTargetAs(ctx, core.AuditVerbMemberRemoved, core.RelCanManage, workspaceID, core.MemberTarget(member))
+	return ctx, err
+}
+
 // ChangeRole changes an existing member's role. Admin-only. Refuses demoting the
 // last admin (a workspace nobody can administer). No-op when the role is
 // unchanged. Writes the row (source of truth) then reconciles OpenFGA: revokes
