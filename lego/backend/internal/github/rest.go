@@ -51,6 +51,14 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// the OAuth user-authorization round trip. Returns {claimUrl}. Optional
 	// ?installationId= and ?chooser= are ClaimOptions.
 	mux.HandleFunc("POST /v1/git/claim", func(w http.ResponseWriter, r *http.Request) {
+		// Authorize before judging the query arguments, like the sibling
+		// lists: an unauthorized caller reads the authz refusal, never a
+		// 400 naming which argument was wrong.
+		ctx, err := s.authorizeStartClaim(r.Context(), r.URL.Query().Get("ownerId"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		installationID, err := optionalInstallationID(r.URL.Query().Get("installationId"))
 		if err != nil {
 			core.WriteErr(w, err)
@@ -61,7 +69,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		claim, err := s.StartClaim(r.Context(), r.URL.Query().Get("ownerId"), ClaimOptions{InstallationID: installationID, Chooser: chooser})
+		claim, err := s.StartClaim(ctx, r.URL.Query().Get("ownerId"), ClaimOptions{InstallationID: installationID, Chooser: chooser})
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -84,12 +92,20 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// POST /v1/git/claim/selections/{id} — complete the claim by binding one
 	// option the callback already proved. Single-use; can_manage re-checked now.
 	mux.HandleFunc("POST /v1/git/claim/selections/{id}", func(w http.ResponseWriter, r *http.Request) {
+		// Authorize before judging installationId's presence, like the
+		// sibling lists: an unauthorized caller reads the authz refusal,
+		// never the argument's 400.
+		ctx, err := s.authorizeSelectClaim(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		installationID, err := optionalInstallationID(r.URL.Query().Get("installationId"))
 		if err != nil || installationID == 0 {
 			core.WriteErr(w, fmt.Errorf("%w: installationId is required", core.ErrBadRequest))
 			return
 		}
-		conn, err := s.SelectClaim(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"), installationID)
+		conn, err := s.SelectClaim(ctx, r.URL.Query().Get("ownerId"), r.PathValue("id"), installationID)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
