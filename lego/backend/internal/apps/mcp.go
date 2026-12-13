@@ -18,6 +18,8 @@ package apps
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -168,6 +170,10 @@ type updateServiceArgs struct {
 	// PreviewNotificationsEnabled is the rest of Render's per-service
 	// notification override (w9/112), beside notificationsToSend.
 	PreviewNotificationsEnabled *string `json:"previewNotificationsEnabled,omitempty" jsonschema:"whether the service's preview environments notify: default or false. bex has no preview environments, so the value is only kept and read back; true is refused"`
+
+	// CacheProfile is Render's serviceDetails.cache.profile, the one setting
+	// update_service lacked (w2/m1038).
+	CacheProfile *string `json:"cacheProfile,omitempty" jsonschema:"edge caching profile of a paid web service, as Render's serviceDetails.cache.profile: no-cache (off), origin-controlled (cache what the origin marks cacheable) or origin-controlled-all (cache every response the origin allows, static and dynamic). Takes effect without a deploy"`
 }
 
 // autoscalingArg is the autoscaling object update_service accepts. It is the
@@ -363,6 +369,28 @@ func (a createWebServiceArgs) checkRuntime() error {
 	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
 }
 
+// mcpCreateWebServiceTypes are the service types create_web_service creates; a
+// static site and a cron job take fields it has no argument for, so they have
+// their own tools.
+var mcpCreateWebServiceTypes = []string{
+	appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker,
+}
+
+// checkType refuses a type the tool cannot create, for a caller that bypasses
+// the schema's enum (w2/m1038).
+func (a createWebServiceArgs) checkType() error {
+	switch a.Type {
+	case appv1alpha1.TypeStaticSite:
+		return fmt.Errorf("%w: create_web_service cannot create a static_site; use create_static_site", core.ErrBadRequest)
+	case appv1alpha1.TypeCronJob:
+		return fmt.Errorf("%w: create_web_service cannot create a cron_job; use create_cron_job", core.ErrBadRequest)
+	}
+	if a.Type != "" && !slices.Contains(mcpCreateWebServiceTypes, a.Type) {
+		return fmt.Errorf("%w: type must be one of %s", core.ErrBadRequest, strings.Join(mcpCreateWebServiceTypes, "|"))
+	}
+	return nil
+}
+
 func (a createCronJobArgs) checkRuntime() error {
 	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
 }
@@ -372,6 +400,9 @@ func (a createCronJobArgs) checkRuntime() error {
 // resolved allowlist and the checked instance count
 // (TestCreateWireFieldsReachTheRequest drives it).
 func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest, error) {
+	if err := a.checkType(); err != nil {
+		return CreateRequest{}, err
+	}
 	if err := a.checkRuntime(); err != nil {
 		return CreateRequest{}, err
 	}
@@ -920,7 +951,8 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Name:        "create_web_service",
 		Title:       "Create web service",
 		Description: "Create a web service from a repo or a prebuilt image and get back Render's {service, deployId}: poll the service until its url is live, or get_deploy the deploy. A name already used in the target workspace is rejected (name already in use) rather than redeployed — use restart_service to redeploy an existing one. Tracks Render's MCP tool.",
-		InputSchema: mcputil.InputSchema[createWebServiceArgs](mcpComputeCreateSchemaOpts...),
+		InputSchema: mcputil.InputSchema[createWebServiceArgs](append(slices.Clone(mcpComputeCreateSchemaOpts),
+			mcputil.PropEnum("type", mcpCreateWebServiceTypes...))...),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createWebServiceArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
 		req, err := in.createRequest(ctx)
 		if err != nil {
@@ -1120,9 +1152,16 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "update_service",
-		Title:       "Update service",
-		Description: "Update a service's settings in one call. Pass only the settings you want to change: an omitted argument is left exactly as it is, and a present argument is written to exactly the value given — including the empty value, which is how you clear a command, a path, or a list. Covers source (repo, image, branch, registryCredentialId), build (runtime, rootDir, buildCommand, startCommand, dockerfilePath, dockerContext, buildFilter), runtime (startCommand, healthCheckPath, preDeployCommand, maxShutdownDelaySeconds, maintenanceMode, autoscaling), delivery (autoDeploy), naming (displayName), networking (renderSubdomainPolicy, ipAllowList), and notifications (notifyOnFail, notificationsToSend, previewNotificationsEnabled). Changes are saved without deploying, as Render's Update Service, a plan change included: the service reports undeployedChanges until you call trigger_deploy, which applies every saved change together (repo or image switches the source kind; runtime, rootDir and dockerfilePath take effect as a fresh build). Until that deploy the service keeps running, and being billed on, the plan it runs. Static sites also take publishPath here; cron jobs take schedule and command, and a repo-backed native-runtime cron job's command (or startCommand) and any schedule apply from its next run, with no deploy. A plan change is billable — pass dryRun:true to check any update and preview its result without writes. Verbs REST keeps behind their own routes keep their own tools: scale_service (instance count), update_static_routes / update_static_headers (edge rules), disable_autoscaling. This tool replaces the retired set_* setters (w1/m71) plus update_service_plan / update_idle_timeout / update_publish_path / update_cron_job (w1/m74). bex extension over Render's MCP.",
+		Name:  "update_service",
+		Title: "Update service",
+		InputSchema: mcputil.InputSchema[updateServiceArgs](
+			mcputil.PropEnum("notifyOnFail", "default", "notify", "ignore"),
+			mcputil.PropEnum("notificationsToSend", "default", "none", "failure", "all"),
+			mcputil.PropEnum("previewNotificationsEnabled", "default", "false", "true"),
+			mcputil.PropEnum("renderSubdomainPolicy", "enabled", "disabled"),
+			mcputil.PropEnum("cacheProfile", appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileAll),
+		),
+		Description: "Update a service's settings in one call. Pass only the settings you want to change: an omitted argument is left exactly as it is, and a present argument is written to exactly the value given — including the empty value, which is how you clear a command, a path, or a list. Covers source (repo, image, branch, registryCredentialId), build (runtime, rootDir, buildCommand, startCommand, dockerfilePath, dockerContext, buildFilter), runtime (startCommand, healthCheckPath, preDeployCommand, maxShutdownDelaySeconds, maintenanceMode, autoscaling), delivery (autoDeploy), naming (displayName), networking (renderSubdomainPolicy, ipAllowList), edge caching (cacheProfile), and notifications (notifyOnFail, notificationsToSend, previewNotificationsEnabled). Changes are saved without deploying, as Render's Update Service, a plan change included: the service reports undeployedChanges until you call trigger_deploy, which applies every saved change together (repo or image switches the source kind; runtime, rootDir and dockerfilePath take effect as a fresh build). Until that deploy the service keeps running, and being billed on, the plan it runs. Static sites also take publishPath here; cron jobs take schedule and command, and a repo-backed native-runtime cron job's command (or startCommand) and any schedule apply from its next run, with no deploy. A plan change is billable — pass dryRun:true to check any update and preview its result without writes. Verbs REST keeps behind their own routes keep their own tools: scale_service (instance count), update_static_routes / update_static_headers (edge rules), disable_autoscaling. This tool replaces the retired set_* setters (w1/m71) plus update_service_plan / update_idle_timeout / update_publish_path / update_cron_job (w1/m74). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateServiceArgs) (*mcp.CallToolResult, renderService, error) {
 		return s.renderServiceResult(ctx)(s.applyServicePatch(core.WithConfirm(ctx, in.Confirm), in))
 	})
@@ -1136,13 +1175,27 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 // by parallel maintenance. A call with no settable field is a read-only no-op
 // that reflects current state, exactly as the REST handler does.
 func (s *Service) applyServicePatch(ctx context.Context, in updateServiceArgs) (AppView, error) {
-	allowList, err := serviceAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
+	p, err := in.servicePatch()
 	if err != nil {
 		return AppView{}, err
 	}
+	// A dry-run is the same patch stopped before its first write (w5/m116),
+	// exactly as PATCH /v1/services/{id} runs it.
+	if in.DryRun {
+		return s.ApplyServicePatchDryRun(ctx, in.ServiceID, p)
+	}
+	return s.ApplyServicePatch(ctx, in.ServiceID, p)
+}
+
+// servicePatch is update_service's wire-to-ServicePatch fill.
+func (in updateServiceArgs) servicePatch() (ServicePatch, error) {
+	allowList, err := serviceAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
+	if err != nil {
+		return ServicePatch{}, err
+	}
 	autoDeploy, checksPass, err := parseAutoDeployBool(in.AutoDeploy, in.AutoDeployTrigger)
 	if err != nil {
-		return AppView{}, err
+		return ServicePatch{}, err
 	}
 
 	p := ServicePatch{
@@ -1176,6 +1229,7 @@ func (s *Service) applyServicePatch(ctx context.Context, in updateServiceArgs) (
 		DockerContext:                  in.DockerContext,
 		Port:                           in.Port,
 		NotifyOnFail:                   in.NotifyOnFail,
+		CacheProfile:                   in.CacheProfile,
 		// MCP-only (divergence): notificationsToSend and
 		// previewNotificationsEnabled are update_service arguments Render's
 		// PATCH body has no spelling for; REST's toServicePatch leaves them nil.
@@ -1188,12 +1242,7 @@ func (s *Service) applyServicePatch(ctx context.Context, in updateServiceArgs) (
 	// keeps behind its own PUT /v1/services/{id}/autoscaling route, so REST's
 	// toServicePatch leaves it nil.
 	p.Autoscaling = (*SetAutoscalingRequest)(in.Autoscaling)
-	// A dry-run is the same patch stopped before its first write (w5/m116),
-	// exactly as PATCH /v1/services/{id} runs it.
-	if in.DryRun {
-		return s.ApplyServicePatchDryRun(ctx, in.ServiceID, p)
-	}
-	return s.ApplyServicePatch(ctx, in.ServiceID, p)
+	return p, nil
 }
 
 // registerAutoscalingTools tracks Render's PUT/DELETE .../autoscaling contract.

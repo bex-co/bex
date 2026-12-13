@@ -562,7 +562,7 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"NotifyOnFail"},
 		present: func(p ServicePatch) bool { return p.NotifyOnFail != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			normalized, err := normalizeNotifyOnFail(*p.NotifyOnFail)
+			normalized, err := parseNotifyOnFail(*p.NotifyOnFail)
 			probe.Spec.NotifyOnFail, probe.Spec.NotificationsToSend = normalized, ""
 			return err
 		},
@@ -574,7 +574,7 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"NotificationsToSend"},
 		present: func(p ServicePatch) bool { return p.NotificationsToSend != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			normalized, err := normalizeNotificationsToSend(*p.NotificationsToSend)
+			normalized, err := parseNotificationsToSend(*p.NotificationsToSend)
 			probe.Spec.NotificationsToSend = normalized
 			probe.Spec.NotifyOnFail = appv1alpha1.NotifyOnFailForNotificationsToSend(normalized)
 			return err
@@ -587,7 +587,7 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"PreviewNotificationsEnabled"},
 		present: func(p ServicePatch) bool { return p.PreviewNotificationsEnabled != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			normalized, err := normalizePreviewNotificationsEnabled(*p.PreviewNotificationsEnabled)
+			normalized, err := parsePreviewNotificationsEnabled(*p.PreviewNotificationsEnabled)
 			probe.Spec.PreviewNotificationsEnabled = normalized
 			return err
 		},
@@ -599,6 +599,9 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"RenderSubdomainPolicy"},
 		present: func(p ServicePatch) bool { return p.RenderSubdomainPolicy != nil },
 		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
+			if _, err := parseSubdomainPolicy(*p.RenderSubdomainPolicy); err != nil {
+				return err
+			}
 			normalized, err := s.checkSubdomainPolicy(ctx, probe, *p.RenderSubdomainPolicy)
 			probe.Spec.SubdomainPolicy = normalized
 			return err

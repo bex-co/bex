@@ -310,22 +310,8 @@ func TestCreateRefusesExplicitInstanceCountOnNonScalableTypes(t *testing.T) {
 	})
 
 	t.Run("MCP", func(t *testing.T) {
-		for _, tc := range []struct {
-			svcType string
-			args    map[string]any
-		}{
-			{appv1alpha1.TypeCronJob, map[string]any{"name": "job", "type": "cron_job", "image": "nginx:1", "runtime": "image", "plan": "starter", "replicas": 1}},
-			{appv1alpha1.TypeStaticSite, map[string]any{"name": "site", "type": "static_site", "repo": "https://github.com/acme/site", "runtime": "node", "replicas": 2}},
-		} {
-			svc, cl := newService(nil)
-			msg := callAppsMCPError(t, svc, "create_web_service", tc.args)
-			if !strings.Contains(msg, tc.svcType) || !strings.Contains(msg, "cannot be scaled") {
-				t.Errorf("MCP create_web_service %s => %q, want refusal naming %s", tc.svcType, msg, tc.svcType)
-			}
-			if got := countApps(t, cl); got != 0 {
-				t.Errorf("MCP refused create %s wrote %d apps", tc.svcType, got)
-			}
-		}
+		// create_web_service no longer takes a cron_job or static_site type
+		// (w2/m1038); the dedicated tools below have no replicas argument.
 		// Dedicated MCP create tools omit replicas and keep working cleanly.
 		svc, cl := newService(nil)
 		if res := callMCPTool(t, svc, "create_cron_job", map[string]any{"name": "job", "schedule": "0 * * * *", "image": "nginx:1", "runtime": "image", "plan": "starter"}); res.IsError {

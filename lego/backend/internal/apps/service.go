@@ -4902,6 +4902,31 @@ func normalizeNotifyOnFail(v string) (string, error) {
 	}
 }
 
+// errEmptyEnum refuses a setting sent as "" with Render's enum values. An
+// omitted setting keeps its stored value on update and takes its default on
+// create; an explicit "" is neither, and Render's enums have no "" member
+// (w2/m1038).
+func errEmptyEnum(field, values string) error {
+	return fmt.Errorf("%w: %s must be one of %s", core.ErrBadRequest, field, values)
+}
+
+// parseNotifyOnFail is normalizeNotifyOnFail for a value the caller sent: "" is
+// refused instead of read as "default".
+func parseNotifyOnFail(v string) (string, error) {
+	if v == "" {
+		return "", errEmptyEnum("notifyOnFail", "default|notify|ignore")
+	}
+	return normalizeNotifyOnFail(v)
+}
+
+// parseSubdomainPolicy is normalizeSubdomainPolicy for a value the caller sent.
+func parseSubdomainPolicy(v string) (string, error) {
+	if v == "" {
+		return "", errEmptyEnum("renderSubdomainPolicy", "enabled|disabled")
+	}
+	return normalizeSubdomainPolicy(v)
+}
+
 // normalizeType resolves the requested service type, tracking Render's
 // serviceType vocabulary. Empty defaults to web_service; an unrecognized type is
 // rejected.
@@ -7085,11 +7110,17 @@ func (s *Service) recordAutoDeployChange(ctx context.Context, a *appv1alpha1.App
 // notify-on-fail.md). A direct CR patch, not projection-owned (mirrors
 // AutoDeploy/DisplayName). Unrecognized value ⇒ core.ErrBadRequest.
 func (s *Service) SetNotifyOnFail(ctx context.Context, name, value string) (AppView, error) {
-	normalized, err := normalizeNotifyOnFail(value)
+	// Authorize first, so a caller who may not write is told so before any
+	// word about the value; then parseNotifyOnFail refuses "" and the unknown.
+	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.patch(ctx, name, func(a *appv1alpha1.App) {
+	normalized, err := parseNotifyOnFail(value)
+	if err != nil {
+		return AppView{}, err
+	}
+	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		a.Spec.NotifyOnFail = normalized
 		a.Spec.NotificationsToSend = ""
 	})
@@ -7098,11 +7129,17 @@ func (s *Service) SetNotifyOnFail(ctx context.Context, name, value string) (AppV
 // SetNotificationsToSend changes Render's authoritative service notification
 // override. notifyOnFail remains a compatibility projection.
 func (s *Service) SetNotificationsToSend(ctx context.Context, name, value string) (AppView, error) {
-	normalized, err := normalizeNotificationsToSend(value)
+	// Authorize first, so a caller who may not write is told so before any
+	// word about the value; then parseNotificationsToSend refuses "" and the unknown.
+	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.patch(ctx, name, func(a *appv1alpha1.App) {
+	normalized, err := parseNotificationsToSend(value)
+	if err != nil {
+		return AppView{}, err
+	}
+	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		a.Spec.NotificationsToSend = normalized
 		a.Spec.NotifyOnFail = appv1alpha1.NotifyOnFailForNotificationsToSend(normalized)
 	})
@@ -7112,11 +7149,17 @@ func (s *Service) SetNotificationsToSend(ctx context.Context, name, value string
 // notification override (w9/112): default or false. bex has no preview
 // environments, so the value is only kept and read back; true is refused.
 func (s *Service) SetPreviewNotificationsEnabled(ctx context.Context, name, value string) (AppView, error) {
-	normalized, err := normalizePreviewNotificationsEnabled(value)
+	// Authorize first, so a caller who may not write is told so before any
+	// word about the value; then parsePreviewNotificationsEnabled refuses "" and the unknown.
+	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.patch(ctx, name, func(a *appv1alpha1.App) {
+	normalized, err := parsePreviewNotificationsEnabled(value)
+	if err != nil {
+		return AppView{}, err
+	}
+	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		a.Spec.PreviewNotificationsEnabled = normalized
 	})
 }
@@ -7129,11 +7172,17 @@ func (s *Service) SetPreviewNotificationsEnabled(ctx context.Context, name, valu
 func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (AppView, error) {
 	// The enum is validated before authorization — a malformed value is a 400
 	// regardless of who asked. The App-dependent guards below need the App.
-	if _, err := normalizeSubdomainPolicy(policy); err != nil {
-		return AppView{}, err
+	if policy != "" {
+		if _, err := normalizeSubdomainPolicy(policy); err != nil {
+			return AppView{}, err
+		}
 	}
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
+		return AppView{}, err
+	}
+	// An explicit "" is refused once the caller is known to be allowed to write.
+	if _, err := parseSubdomainPolicy(policy); err != nil {
 		return AppView{}, err
 	}
 	var view AppView
@@ -7666,18 +7715,6 @@ func (s *Service) writeThroughStoreFetched(
 				return AppView{}, fmt.Errorf("update source of truth: %w", err)
 			}
 		}
-	}
-	return s.patchFetched(ctx, a, mutate)
-}
-
-// patch authorizes can_create on the App by name (against its own workspace,
-// core.Base.AuthorizeApp), as every service setting needs (w9/m619), then
-// applies mutate. A row-writing verb instead reuses the App it already
-// fetched via writeThroughStoreFetched/patchFetched.
-func (s *Service) patch(ctx context.Context, name string, mutate func(*appv1alpha1.App)) (AppView, error) {
-	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
-	if err != nil {
-		return AppView{}, err
 	}
 	return s.patchFetched(ctx, a, mutate)
 }

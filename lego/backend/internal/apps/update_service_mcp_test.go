@@ -343,7 +343,9 @@ func TestUpdateServiceRejectsInvalidValues(t *testing.T) {
 // PATCH /v1/services/{id} on two identical fixtures and requires the resulting
 // CR spec to be identical — same value, same field, same side effects. A
 // dry-run case requires the same preview and no write on either; a refused
-// case requires the same refusal and no write on either.
+// case requires the same refusal and no write on either. Which settings each
+// surface carries is not listed here: TestServicePatchFieldsReachBothSurfaces
+// derives it from apps.ServicePatch.
 func TestUpdateServiceMatchesRESTPatchFieldForField(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -364,6 +366,7 @@ func TestUpdateServiceMatchesRESTPatchFieldForField(t *testing.T) {
 		{name: "maxShutdownDelaySeconds", mcpArgs: map[string]any{"maxShutdownDelaySeconds": 120}, restBody: `{"serviceDetails":{"maxShutdownDelaySeconds":120}}`},
 		{name: "autoDeploy", mcpArgs: map[string]any{"autoDeploy": false}, restBody: `{"autoDeploy":"no"}`},
 		{name: "notifyOnFail", mcpArgs: map[string]any{"notifyOnFail": "ignore"}, restBody: `{"notifyOnFail":"ignore"}`},
+		{name: "cacheProfile", mcpArgs: map[string]any{"cacheProfile": "origin-controlled"}, restBody: `{"serviceDetails":{"cache":{"profile":"origin-controlled"}}}`},
 		{name: "renderSubdomainPolicy", mcpArgs: map[string]any{"renderSubdomainPolicy": "disabled"}, restBody: `{"renderSubdomainPolicy":"disabled"}`},
 		{name: "ipAllowList", mcpArgs: map[string]any{"ipAllowList": []map[string]any{{"cidrBlock": "198.51.100.0/24", "description": "vpn"}}},
 			restBody: `{"serviceDetails":{"ipAllowList":[{"cidrBlock":"198.51.100.0/24","description":"vpn"}]}}`},

@@ -29,7 +29,7 @@ Eight tasks, 190m (3h10m).
 - **Source:** `/pm-brainstorm one aspect of render parity to w33` (build and start settings follow the runtime), item 2, 2026-12-10, filed by `/pmx them all to w33`. It absorbs:
   - [w34-routine/401](source-401.md);
   - [w34-routine/289](source-289.md);
-  - the `runtime` half of [w34-routine/287](../../../w34-routine/287.md) (`/qa-find-bugs-mcp w31`, 2026-11-29 to 2026-12-02).
+  - the `runtime` half of [w34-routine/287](../../../w34-routine/done/287.md) (`/qa-find-bugs-mcp w31`, 2026-11-29 to 2026-12-02).
 - **Verified on `origin/main` `6c60587d96`** with throwaway tests in an isolated worktree, not committed:
   - REST `PATCH {"serviceDetails":{"runtime":"node",…}}` on a `docker` service answers 200 and keeps `dockerfilePath` and `dockerContext`. The same `PATCH` carrying `"dockerfilePath":""` answers `400 dockerfile path only applies to a Dockerfile-built service`.
   - `applyRuntimeChange` (`lego/backend/internal/apps/runtime_change.go:59-67`) clears native commands only on the way to `docker`.

@@ -43,12 +43,14 @@ import (
 // omitting a field leaves it unchanged.
 type patchServiceRequest struct {
 	ServiceDetails *struct {
-		Plan             string  `json:"plan"`
-		HealthCheckPath  *string `json:"healthCheckPath"`
-		PreDeployCommand *string `json:"preDeployCommand"`
-		Schedule         *string `json:"schedule"`
-		PublishPath      *string `json:"publishPath"`
-		BuildCommand     *string `json:"buildCommand"`
+		// Plan is presence-aware: an explicit "" or null is refused as
+		// update_service and updateServicePlan refuse it, not skipped (w2/m1038).
+		Plan             optionalPlan `json:"plan"`
+		HealthCheckPath  *string      `json:"healthCheckPath"`
+		PreDeployCommand *string      `json:"preDeployCommand"`
+		Schedule         *string      `json:"schedule"`
+		PublishPath      *string      `json:"publishPath"`
+		BuildCommand     *string      `json:"buildCommand"`
 		// RenderSubdomainPolicy is Render's webServiceDetails/staticSiteDetails
 		// renderSubdomainPolicy (enabled|disabled) at its documented nesting. A
 		// pointer so "absent" (leave unchanged) is distinct from an explicit value;
@@ -175,6 +177,25 @@ func (v *optionalInt32) UnmarshalJSON(data []byte) error {
 	}
 	v.Value = value
 	v.Set = true
+	return nil
+}
+
+// optionalPlan is serviceDetails.plan on PATCH: Set tells an omitted plan
+// (leave unchanged) from an explicit one, null included, which reads as "" and
+// reaches checkPlan's refusal. A non-string is a field-named 400.
+type optionalPlan struct {
+	Value string
+	Set   bool
+}
+
+func (v *optionalPlan) UnmarshalJSON(data []byte) error {
+	v.Set = true
+	if string(data) == "null" {
+		return nil
+	}
+	if json.Unmarshal(data, &v.Value) != nil {
+		return &core.JSONFieldError{Message: "serviceDetails.plan must be a string"}
+	}
 	return nil
 }
 
@@ -1125,7 +1146,7 @@ func (s *Service) getService(w http.ResponseWriter, r *http.Request) {
 // single source of truth per field.
 type patchFields struct {
 	dryRun                                                                 bool
-	plan                                                                   string
+	plan                                                                   *string
 	idleTTL                                                                *int32
 	maxShutdownDelay                                                       optionalInt32
 	publishPath, buildCommand, startCommand, dockerfilePath, dockerContext *string
@@ -1162,7 +1183,9 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 	}
 	var nestedRegistryCredentialID json.RawMessage
 	if req.ServiceDetails != nil {
-		f.plan = req.ServiceDetails.Plan
+		if req.ServiceDetails.Plan.Set {
+			f.plan = &req.ServiceDetails.Plan.Value
+		}
 		if req.ServiceDetails.IdleTTLSeconds != nil {
 			f.idleTTL = req.ServiceDetails.IdleTTLSeconds
 		}
@@ -1383,9 +1406,7 @@ func (req patchServiceRequest) toServicePatch(f patchFields, maintenanceMode *Ma
 		// PATCH body has no spelling for them; only update_service fills them
 		// (mcp.go applyServicePatch).
 	}
-	if f.plan != "" {
-		p.Plan = &f.plan
-	}
+	p.Plan = f.plan
 	if f.maxShutdownDelay.Set {
 		p.MaxShutdownDelaySeconds = &f.maxShutdownDelay.Value
 	}

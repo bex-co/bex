@@ -312,7 +312,7 @@ var gqlCreateRules = map[string]wireRule{
 var mcpCreateRules = map[string]wireRule{
 	"name":                     to("Name"),
 	"environmentId":            to("EnvironmentID"),
-	"type":                     to("Type"),
+	"type":                     to("Type", "Plan").given("web_service", "private_service"),
 	"schedule":                 to("Schedule"),
 	"command":                  to("Command"),
 	"repo":                     to("Repo"),

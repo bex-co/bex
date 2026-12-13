@@ -41,6 +41,24 @@ func normalizeNotificationsToSend(value string) (string, error) {
 	}
 }
 
+// parseNotificationsToSend is normalizeNotificationsToSend for a value the
+// caller sent: "" is refused instead of read as "default".
+func parseNotificationsToSend(value string) (string, error) {
+	if value == "" {
+		return "", errEmptyEnum("notificationsToSend", "default|none|failure|all")
+	}
+	return normalizeNotificationsToSend(value)
+}
+
+// parsePreviewNotificationsEnabled is normalizePreviewNotificationsEnabled for
+// a value the caller sent: "" is refused instead of read as "default".
+func parsePreviewNotificationsEnabled(value string) (string, error) {
+	if value == "" {
+		return "", errEmptyEnum("previewNotificationsEnabled", "default|false|true")
+	}
+	return normalizePreviewNotificationsEnabled(value)
+}
+
 // Render's previewNotificationsEnabled override values bex keeps (w9/112).
 // The default is stored as empty.
 const (
