@@ -19,6 +19,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,6 +31,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -160,6 +162,48 @@ func TestEphemeralShellAuthorizationComesFirst(t *testing.T) {
 	if rec := h.do(t, http.MethodPost, "/v1/services/nope/ephemeral-shell", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("ephemeral shell on a missing service = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
 	}
+}
+
+// A scoped API key holds an ephemeral shell only when its grant covers the
+// shell's whole action pair (w33/m974): native SSH admits a key's owner only
+// under the same pair, so a key it would refuse must not leave a billed
+// instance behind. The create refuses before anything is written.
+func TestEphemeralShellCreateRefusesAKeyWithoutEnvView(t *testing.T) {
+	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+	grant := func(entries ...string) core.KeyGrantResolver {
+		g := core.KeyGrantFromEntries(entries)
+		return keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) { return g, nil })
+	}
+
+	h := newJobsHarness(t, allowAllChecker{}, nil)
+	h.svc.KeyGrants = grant("services:read_write")
+	if _, err := h.svc.CreateEphemeralShell(key, jobsServiceID, ""); !isKeyPermissionDenied(err) {
+		t.Fatalf("CreateEphemeralShell = %v, want api_key_permission_denied", err)
+	}
+	if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 || h.batchJobs != 0 {
+		t.Error("a refused ephemeral shell wrote something")
+	}
+
+	full := newJobsHarness(t, allowAllChecker{}, nil)
+	full.svc.KeyGrants = grant("services:read_write", "services_env:read")
+	full.runShells(t)
+	if _, err := full.svc.CreateEphemeralShell(key, jobsServiceID, ""); err != nil {
+		t.Fatalf("a key covering the pair = %v, want an instance", err)
+	}
+	if len(full.appJobs(t)) != 1 {
+		t.Fatalf("AppJobs = %d, want the key's instance", len(full.appJobs(t)))
+	}
+}
+
+type keyGrantsFunc func(ctx context.Context, clientID string) (core.KeyGrant, error)
+
+func (f keyGrantsFunc) APIKeyGrant(ctx context.Context, clientID string) (core.KeyGrant, error) {
+	return f(ctx, clientID)
+}
+
+func isKeyPermissionDenied(err error) bool {
+	var coded *core.CodedError
+	return errors.As(err, &coded) && coded.Code == core.KeyPermissionDeniedCode
 }
 
 func TestEphemeralShellThatNeverRunsIsRemoved(t *testing.T) {
