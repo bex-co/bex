@@ -152,6 +152,7 @@ Mature platforms combine several. API products, where every request has a real c
    | T2 | lifetime paid ≥ $100 and ≥ 1 paid cycle invoice | $50 | plan | plan |
    | T3 | lifetime paid ≥ $500 and ≥ 3 paid cycle invoices | $250 | plan | plan |
    | T4 | lifetime paid ≥ $2,000 and ≥ 6 paid cycle invoices | none (month-end only) | plan | plan |
+
    - **What counts.** Lifetime paid is the sum of `amount_paid` over every paid, non-zero bex invoice for the workspace, compute included, so a customer who has paid compute bills is trusted for model spend. Credits and unpaid usage do not count.
    - **Only failure lowers a tier.** A failed charge or a dispute drops the workspace to T0. Nothing else lowers a tier.
      - _A failed invoice payment_ (`invoice.payment_failed`) holds T0 until **that invoice** is paid, then for 30 days after its `paid_at`. Paying a different invoice never lifts the hold, a payment older than the failure never lifts it, and a failure event for an invoice already recorded as paid is ignored (late redelivery).
