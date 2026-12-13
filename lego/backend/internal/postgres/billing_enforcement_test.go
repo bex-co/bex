@@ -66,8 +66,9 @@ func TestBillingEnforcementBlocksExportFailoverAndPoolerEnable(t *testing.T) {
 				HighAvailability: ha,
 			},
 			Status: appv1alpha1.DatabaseStatus{
-				Phase:          appv1alpha1.DBPhaseReady,
-				BackupsEnabled: true,
+				Phase:                   appv1alpha1.DBPhaseReady,
+				BackupsEnabled:          true,
+				HighAvailabilityEnabled: ha,
 			},
 		}
 	}

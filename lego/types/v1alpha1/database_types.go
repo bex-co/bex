@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -581,6 +582,24 @@ func (d *Database) NextStorageIncrease(now time.Time) time.Time {
 		return next
 	}
 	return time.Time{}
+}
+
+// MajorUpgradePending reports a known desired major ahead of the known
+// observed one: an accepted major-version upgrade whose target is not yet
+// running. An empty desired version (the operator default) or an unobserved
+// cluster is never pending, so first provisioning and unchanged databases keep
+// their meaning.
+func MajorUpgradePending(desired, observed string) bool {
+	want, wantErr := strconv.Atoi(desired)
+	have, haveErr := strconv.Atoi(observed)
+	return wantErr == nil && haveErr == nil && have > 0 && want > have
+}
+
+// IsUpgrading reports whether d is undergoing or waiting to start a PostgreSQL
+// major-version upgrade (observed in DBPhaseUpgrading or accepted in
+// spec.version ahead of status.currentVersion).
+func (d *Database) IsUpgrading() bool {
+	return d != nil && (d.Status.Phase == DBPhaseUpgrading || MajorUpgradePending(d.Spec.Version, d.Status.CurrentVersion))
 }
 
 // LastStorageIncrease is the later of the operator's autoscale stamp and

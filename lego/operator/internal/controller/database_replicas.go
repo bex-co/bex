@@ -108,7 +108,7 @@ func readReplicaSourceOf(db *appv1alpha1.Database, primary *unstructured.Unstruc
 	src := readReplicaSource{spec: spec, major: clusterDataMajor(primary)}
 	src.settled = ready > 0 && src.major != "" && !db.Spec.Suspended &&
 		!(cnpgClusterState{phase: phase}).majorUpgradeRunning() &&
-		!majorUpgradePending(db.Spec.Version, src.major)
+		!appv1alpha1.MajorUpgradePending(db.Spec.Version, src.major)
 	return src
 }
 

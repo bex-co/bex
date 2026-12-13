@@ -298,7 +298,7 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	if err := s.requireUnprotected(ctx, d, verb); err != nil {
 		return CreateUserResult{}, nil, err
 	}
-	if err := refuseRecoveryFailed(d); err != nil {
+	if err := RefuseRecoveryFailed(d); err != nil {
 		return CreateUserResult{}, nil, err
 	}
 	if err := ValidateRoleIdentifier(field, role); err != nil {
@@ -356,7 +356,7 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 		if err := core.NotFoundIfDeleting(cur); err != nil {
 			return false, err
 		}
-		if err := refuseRecoveryFailed(cur); err != nil {
+		if err := RefuseRecoveryFailed(cur); err != nil {
 			return false, err
 		}
 		if err := checkPostgresUserAvailable(cur, role); err != nil {

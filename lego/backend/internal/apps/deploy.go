@@ -5996,16 +5996,22 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		return StackDatabaseView{}, fmt.Errorf("%w: database name %q is already used more than once in this workspace; run the Postgres name migration before applying this Blueprint", core.ErrConflict, db.name)
 	}
 	if existing != nil {
+		refuseIfFailed := func(fallback error) (StackDatabaseView, error) {
+			if err := postgres.RefuseRecoveryFailed(existing); err != nil {
+				return StackDatabaseView{}, err
+			}
+			return StackDatabaseView{}, fallback
+		}
 		if db.spec.DatabaseName != "" && db.spec.DatabaseName != existing.Spec.EffectiveDatabaseName(existing.Name) {
-			return StackDatabaseView{}, fmt.Errorf("%w: database %q databaseName is immutable after creation", core.ErrBadRequest, db.name)
+			return refuseIfFailed(fmt.Errorf("%w: database %q databaseName is immutable after creation", core.ErrBadRequest, db.name))
 		}
 		if db.spec.DatabaseUser != "" && db.spec.DatabaseUser != existing.Spec.EffectiveDatabaseUser(existing.Name) {
-			return StackDatabaseView{}, fmt.Errorf("%w: database %q user is immutable after creation", core.ErrBadRequest, db.name)
+			return refuseIfFailed(fmt.Errorf("%w: database %q user is immutable after creation", core.ErrBadRequest, db.name))
 		}
 		if _, diskSizeDeclared := db.fields["diskSizeGB"]; diskSizeDeclared {
 			allocated := postgres.DatabaseStorageHighWater(existing)
 			if db.spec.StorageGB < allocated {
-				return StackDatabaseView{}, fmt.Errorf("%w: database %q storage is grow-only: requested %d GB is below the allocated %d GB", core.ErrBadRequest, db.name, db.spec.StorageGB, allocated)
+				return refuseIfFailed(fmt.Errorf("%w: database %q storage is grow-only: requested %d GB is below the allocated %d GB", core.ErrBadRequest, db.name, db.spec.StorageGB, allocated))
 			}
 		}
 		// One instant for the whole sync: the storage wait check and the
@@ -6013,12 +6019,15 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		now := s.Now()
 		specChanged, err := blueprintDatabaseSpecChanged(existing, db.spec, db.fields, now)
 		if err != nil {
-			return StackDatabaseView{}, fmt.Errorf("%w: database %q %v", core.ErrBadRequest, db.name, err)
+			return refuseIfFailed(fmt.Errorf("%w: database %q %v", core.ErrBadRequest, db.name, err))
 		}
 		groupingSpecified := db.grouping != "" || db.ungrouped
 		groupingChanged := groupingSpecified && diffPlacement(existing.Labels, assignment).moved()
 		if !specChanged && !groupingChanged {
 			return stackDatabaseView(existing), nil
+		}
+		if err := postgres.RefuseRecoveryFailed(existing); err != nil {
+			return StackDatabaseView{}, err
 		}
 		next := existing.DeepCopy()
 		if specChanged {

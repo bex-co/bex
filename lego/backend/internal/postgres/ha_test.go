@@ -20,9 +20,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -306,6 +310,15 @@ func TestReadReplicaView(t *testing.T) {
 func TestFailoverREST(t *testing.T) {
 	svc, cl := newService()
 	seedDatabaseSpec(t, cl, "fo-db", appv1alpha1.DatabaseSpec{Plan: "1c-2g", HighAvailability: true}, false)
+	// Seed observed ready HA standby (w5/m1057 t003).
+	var readyDB appv1alpha1.Database
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "fo-db"}, &readyDB); err != nil {
+		t.Fatal(err)
+	}
+	readyDB.Status.HighAvailabilityEnabled = true
+	if err := cl.Update(context.Background(), &readyDB); err != nil {
+		t.Fatal(err)
+	}
 
 	// POST /failover => 202, no body — Render's documented contract.
 	w := serveREST(svc, "POST", "/v1/postgres/fo-db/failover", "")
@@ -322,7 +335,173 @@ func TestFailoverREST(t *testing.T) {
 		t.Fatalf("reading CR after failover: %v", err)
 	}
 	if cr.Spec.FailoverAt == "" {
-		t.Error("spec.failoverAt want RFC3339 timestamp after failover, got empty")
+		t.Error("spec.failoverAt want RFC3339Nano timestamp after failover, got empty")
+	}
+}
+
+// TestFailoverRefusesStandbyNotReadyAndUpgradingAcrossSurfaces (w5/m1057 t003):
+// Failover returns 409 Conflict across service, REST, GraphQL, and MCP when
+// the HA standby is not ready yet (!Status.HighAvailabilityEnabled) or when a
+// major-version upgrade is active (DBPhaseUpgrading) or pending observation
+// (Spec.Version > Status.CurrentVersion), without stamping spec.failoverAt.
+func TestFailoverRefusesStandbyNotReadyAndUpgradingAcrossSurfaces(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		id       string
+		status   appv1alpha1.DatabaseStatus
+		specVer  string
+		wantCode string
+	}{
+		{
+			name:     "HA standby not ready yet",
+			id:       "dpg-ha-not-ready",
+			specVer:  "16",
+			status:   appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, CurrentVersion: "16", HighAvailabilityEnabled: false},
+			wantCode: "POSTGRES_HA_STANDBY_NOT_READY",
+		},
+		{
+			name:     "active major upgrade",
+			id:       "dpg-ha-upgrading",
+			specVer:  "17",
+			status:   appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseUpgrading, CurrentVersion: "16", HighAvailabilityEnabled: true},
+			wantCode: "POSTGRES_UPGRADE_IN_PROGRESS",
+		},
+		{
+			name:     "pre-observation pending major upgrade",
+			id:       "dpg-ha-upg-pending",
+			specVer:  "17",
+			status:   appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, CurrentVersion: "16", HighAvailabilityEnabled: true},
+			wantCode: "POSTGRES_UPGRADE_IN_PROGRESS",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &appv1alpha1.Database{
+				ObjectMeta: metav1.ObjectMeta{Name: tc.id, Namespace: "default"},
+				Spec:       appv1alpha1.DatabaseSpec{Name: tc.id, Plan: "1c-2g", Version: tc.specVer, HighAvailability: true},
+				Status:     tc.status,
+			}
+			svc, cl := newService(db)
+
+			// Service
+			if err := svc.Failover(ctx, tc.id); !errors.Is(err, core.ErrConflict) || codedErrorCode(err) != tc.wantCode {
+				t.Fatalf("Failover err = %v (code=%q), want 409 %s", err, codedErrorCode(err), tc.wantCode)
+			}
+
+			// REST
+			rec := serveREST(svc, http.MethodPost, "/v1/postgres/"+tc.id+"/failover", "")
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Fatalf("REST failover => %d %s, want 409 %s", rec.Code, rec.Body.String(), tc.wantCode)
+			}
+
+			// GraphQL
+			schema := newPostgresMutationSchema(t, svc)
+			gqlRes := graphql.Do(graphql.Params{
+				Schema:        schema,
+				RequestString: `mutation { failoverDatabase(id: "` + tc.id + `") }`,
+				Context:       ctx,
+			})
+			if len(gqlRes.Errors) != 1 || gqlRes.Errors[0].Extensions["code"] != tc.wantCode {
+				t.Fatalf("GraphQL failoverDatabase errors = %+v, want single %s", gqlRes.Errors, tc.wantCode)
+			}
+
+			// MCP
+			cs := newPostgresMCPClient(t, svc)
+			mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "failover_postgres",
+				Arguments: map[string]any{"postgresId": tc.id},
+			})
+			if err != nil || mcpRes == nil || !mcpRes.IsError || len(mcpRes.Content) == 0 {
+				t.Fatalf("MCP failover_postgres = %+v err=%v, want error", mcpRes, err)
+			}
+			if text, ok := mcpRes.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, tc.wantCode) {
+				t.Fatalf("MCP failover_postgres text = %+v, want %s", mcpRes.Content, tc.wantCode)
+			}
+
+			// spec.failoverAt must stay empty.
+			var after appv1alpha1.Database
+			if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: tc.id}, &after); err != nil {
+				t.Fatal(err)
+			}
+			if after.Spec.FailoverAt != "" {
+				t.Fatalf("refused failover stamped spec.failoverAt = %q", after.Spec.FailoverAt)
+			}
+		})
+	}
+}
+
+// TestBackToBackRestartAndFailoverProduceDistinctRFC3339NanoTimestamps (w5/m1057 t003):
+// two Restart or Failover calls within the same second (or even on the same
+// nanosecond) stamp strictly increasing RFC3339Nano values so the operator
+// never drops the second trigger.
+func TestBackToBackRestartAndFailoverProduceDistinctRFC3339NanoTimestamps(t *testing.T) {
+	ctx := context.Background()
+	t1 := time.Date(2026, 12, 13, 12, 0, 0, 125_000_000, time.UTC)
+	t2 := time.Date(2026, 12, 13, 12, 0, 0, 750_000_000, time.UTC)
+
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-subsec", Namespace: "default"},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "subsec", Plan: "1c-2g", Version: "16", HighAvailability: true},
+		Status:     appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, CurrentVersion: "16", HighAvailabilityEnabled: true},
+	}
+	svc, cl := newService(db)
+	now := t1
+	svc.Clock = func() time.Time { return now }
+
+	// Failover at t1, then t2 (same second), then t2 again (exact same nanosecond).
+	if err := svc.Failover(ctx, "dpg-subsec"); err != nil {
+		t.Fatal(err)
+	}
+	firstFO := getDatabase(t, cl, "dpg-subsec").Spec.FailoverAt
+	if firstFO != t1.Format(time.RFC3339Nano) {
+		t.Fatalf("first FailoverAt = %q, want %q", firstFO, t1.Format(time.RFC3339Nano))
+	}
+
+	now = t2
+	if err := svc.Failover(ctx, "dpg-subsec"); err != nil {
+		t.Fatal(err)
+	}
+	secondFO := getDatabase(t, cl, "dpg-subsec").Spec.FailoverAt
+	if secondFO != t2.Format(time.RFC3339Nano) || secondFO == firstFO {
+		t.Fatalf("second FailoverAt = %q (first=%q), want distinct %q", secondFO, firstFO, t2.Format(time.RFC3339Nano))
+	}
+
+	// Same nanosecond: monotonic bump advances by 1ns.
+	if err := svc.Failover(ctx, "dpg-subsec"); err != nil {
+		t.Fatal(err)
+	}
+	thirdFO := getDatabase(t, cl, "dpg-subsec").Spec.FailoverAt
+	if thirdFO != t2.Add(time.Nanosecond).Format(time.RFC3339Nano) || thirdFO == secondFO {
+		t.Fatalf("third FailoverAt = %q (second=%q), want +1ns", thirdFO, secondFO)
+	}
+
+	// Restart at t1, then t2 (same second), then t2 again (same nanosecond).
+	now = t1
+	if _, err := svc.Restart(ctx, "dpg-subsec"); err != nil {
+		t.Fatal(err)
+	}
+	firstRS := getDatabase(t, cl, "dpg-subsec").Spec.RestartedAt
+	if firstRS != t1.Format(time.RFC3339Nano) {
+		t.Fatalf("first RestartedAt = %q, want %q", firstRS, t1.Format(time.RFC3339Nano))
+	}
+
+	now = t2
+	if _, err := svc.Restart(ctx, "dpg-subsec"); err != nil {
+		t.Fatal(err)
+	}
+	secondRS := getDatabase(t, cl, "dpg-subsec").Spec.RestartedAt
+	if secondRS != t2.Format(time.RFC3339Nano) || secondRS == firstRS {
+		t.Fatalf("second RestartedAt = %q (first=%q), want distinct %q", secondRS, firstRS, t2.Format(time.RFC3339Nano))
+	}
+
+	if _, err := svc.Restart(ctx, "dpg-subsec"); err != nil {
+		t.Fatal(err)
+	}
+	thirdRS := getDatabase(t, cl, "dpg-subsec").Spec.RestartedAt
+	if thirdRS != t2.Add(time.Nanosecond).Format(time.RFC3339Nano) || thirdRS == secondRS {
+		t.Fatalf("third RestartedAt = %q (second=%q), want +1ns", thirdRS, secondRS)
 	}
 }
 

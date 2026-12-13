@@ -423,3 +423,116 @@ func readyMessage(db appv1alpha1.Database) string {
 	}
 	return ""
 }
+
+// TestPooledRecoveryFailureTransitionsToRecoveryFailedWithoutAppSecret (w5/m1057 t002):
+// when a pooled PITR recovery is missing its <db>-app Secret, reconcilePooler
+// reports poolerRequeue=true, which previously returned early before
+// reconcileDatabaseReadiness and wedged failed recoveries forever in
+// recovery_in_progress. Both failure detection and normal pooled readiness must
+// advance cleanly.
+func TestPooledRecoveryFailureTransitionsToRecoveryFailedWithoutAppSecret(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("failed pooled recovery reaches RecoveryFailed without <db>-app Secret", func(t *testing.T) {
+		now := recoveryStart
+		r, cl, req := recoveringDatabase(t, &now)
+		// Enable Pooler on the recovering Database.
+		var db appv1alpha1.Database
+		if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+			t.Fatal(err)
+		}
+		db.Spec.Pooler = true
+		if err := cl.Update(ctx, &db); err != nil {
+			t.Fatal(err)
+		}
+		// Reconcile once so the Cluster exists, then remove <db>-app to model a
+		// recovery whose credential Secret has not been created by CNPG yet.
+		reconcileDB(t, r, cl, req)
+		appSecret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ApplicationSecretName(db.Name), Namespace: db.Namespace}}
+		if err := cl.Delete(ctx, appSecret); err != nil && !apierrors.IsNotFound(err) {
+			t.Fatal(err)
+		}
+		poolerSecret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: db.CurrentPoolerSecretName(), Namespace: db.Namespace}}
+		if err := cl.Delete(ctx, poolerSecret); err != nil && !apierrors.IsNotFound(err) {
+			t.Fatal(err)
+		}
+
+		// While the restore Job runs with <db>-app absent, status still records Recovering.
+		createAll(t, cl, restoreJob(now), restorePod("dpg-copy-1-full-recovery-a", now, corev1.PodRunning))
+		running := reconcileDB(t, r, cl, req)
+		if running.Status.Phase != appv1alpha1.DBPhaseProvisioning || readyReason(running) != "False/"+appv1alpha1.ReasonRecovering {
+			t.Fatalf("pooled recovery running without -app: phase=%q Ready=%s, want Provisioning False/Recovering",
+				running.Status.Phase, readyReason(running))
+		}
+
+		// Once the restore Job fails while <db>-app is still absent, status must
+		// transition cleanly to Failed / RecoveryFailed instead of wedging.
+		updateJobStatus(t, cl, failedJobCondition)
+		failed := reconcileDB(t, r, cl, req)
+		if failed.Status.Phase != appv1alpha1.DBPhaseFailed || readyReason(failed) != "False/"+appv1alpha1.ReasonRecoveryFailed || failed.Status.Provisioned {
+			t.Fatalf("pooled recovery failed without -app: phase=%q Ready=%s provisioned=%v, want Failed False/RecoveryFailed",
+				failed.Status.Phase, readyReason(failed), failed.Status.Provisioned)
+		}
+	})
+
+	t.Run("healthy pooled recovery waits for <db>-app before Ready then converges", func(t *testing.T) {
+		now := recoveryStart
+		r, cl, req := recoveringDatabase(t, &now)
+		var db appv1alpha1.Database
+		if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+			t.Fatal(err)
+		}
+		db.Spec.Pooler = true
+		if err := cl.Update(ctx, &db); err != nil {
+			t.Fatal(err)
+		}
+		reconcileDB(t, r, cl, req)
+		// Remove -app and -pooler-app so poolerRequeue stays true.
+		_ = cl.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ApplicationSecretName(db.Name), Namespace: db.Namespace}})
+		_ = cl.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: db.CurrentPoolerSecretName(), Namespace: db.Namespace}})
+
+		createAll(t, cl, restoreJob(now))
+		updateJobStatus(t, cl, func(job *batchv1.Job) { job.Status.Succeeded = 1 })
+		setClusterStatus(t, cl, req, "Cluster in healthy state", 1, 18)
+		createAll(t, cl, &discoveryv1.EndpointSlice{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "dpg-copy-rw-slice", Namespace: req.Namespace,
+				Labels: map[string]string{discoveryv1.LabelServiceName: "dpg-copy-rw"},
+			},
+			AddressType: discoveryv1.AddressTypeIPv4,
+			Endpoints: []discoveryv1.Endpoint{{
+				Addresses:  []string{"192.0.2.10"},
+				Conditions: discoveryv1.EndpointConditions{Ready: new(true)},
+			}},
+		})
+
+		// Even with primary healthy + endpoint ready, missing -app holds Ready at Provisioning.
+		res, err := r.Reconcile(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.RequeueAfter != settleRequeue {
+			t.Fatalf("requeue while pooler secret pending = %v, want %v", res.RequeueAfter, settleRequeue)
+		}
+		if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+			t.Fatal(err)
+		}
+		if db.Status.Phase != appv1alpha1.DBPhaseProvisioning || db.Status.Provisioned {
+			t.Fatalf("without -app secret: phase=%q provisioned=%v, want Provisioning/false", db.Status.Phase, db.Status.Provisioned)
+		}
+
+		// Once -app arrives, pooler secret is projected and Database transitions to Ready.
+		createAll(t, cl, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ApplicationSecretName(db.Name), Namespace: db.Namespace},
+			Data:       map[string][]byte{"username": []byte("u"), "password": []byte("p"), "dbname": []byte("d")},
+		})
+		ready := reconcileDB(t, r, cl, req)
+		if ready.Status.Phase != appv1alpha1.DBPhaseReady || !ready.Status.Provisioned {
+			t.Fatalf("after -app secret arrived: phase=%q provisioned=%v, want Ready/true", ready.Status.Phase, ready.Status.Provisioned)
+		}
+		var projected corev1.Secret
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: ready.CurrentPoolerSecretName()}, &projected); err != nil {
+			t.Fatalf("pooler secret not projected: %v", err)
+		}
+	})
+}

@@ -154,16 +154,20 @@ func TestSetVersionValidationAndBackupGuard(t *testing.T) {
 // runs. Each cell pins the code SetVersion answers for the same live state.
 func TestCheckVersionUpgradeTargetMatrix(t *testing.T) {
 	for _, tt := range []struct {
-		name     string
-		current  string
-		spec     string
-		phase    appv1alpha1.DatabasePhase
-		target   string
-		wantCode string
+		name      string
+		current   string
+		spec      string
+		phase     appv1alpha1.DatabasePhase
+		suspended bool
+		target    string
+		wantCode  string
 	}{
 		{name: "upward", current: "16", spec: "16", target: "17"},
 		{name: "unknown", current: "16", spec: "16", target: "20", wantCode: "POSTGRES_VERSION_UNKNOWN"},
+		{name: "suspended blocks upgrade", current: "16", spec: "16", phase: appv1alpha1.DBPhaseReady, suspended: true, target: "17", wantCode: "POSTGRES_SUSPENDED"},
 		{name: "running upgrade blocks a retarget", current: "16", spec: "17", phase: appv1alpha1.DBPhaseUpgrading, target: "18", wantCode: "POSTGRES_UPGRADE_IN_PROGRESS"},
+		{name: "pre-observation pending upgrade blocks a retarget", current: "16", spec: "17", phase: appv1alpha1.DBPhaseReady, target: "18", wantCode: "POSTGRES_UPGRADE_IN_PROGRESS"},
+		{name: "pre-observation pending upgrade blocks same-target retry", current: "16", spec: "17", phase: appv1alpha1.DBPhaseReady, target: "17", wantCode: "POSTGRES_UPGRADE_IN_PROGRESS"},
 		{name: "unobserved", current: "", spec: "16", target: "17", wantCode: "POSTGRES_VERSION_NOT_OBSERVED"},
 		{name: "same", current: "16", spec: "16", target: "16", wantCode: "POSTGRES_VERSION_NOT_NEWER"},
 		{name: "downgrade", current: "16", spec: "16", target: "15", wantCode: "POSTGRES_VERSION_NOT_NEWER"},
@@ -176,8 +180,109 @@ func TestCheckVersionUpgradeTargetMatrix(t *testing.T) {
 			db := versionDatabase("upgrade-db", "free", tt.spec, false)
 			db.Status.CurrentVersion = tt.current
 			db.Status.Phase = tt.phase
+			db.Spec.Suspended = tt.suspended
 			if got := codedErrorCode(checkVersionUpgradeTarget(db, tt.target)); got != tt.wantCode {
 				t.Fatalf("code = %q, want %q", got, tt.wantCode)
+			}
+		})
+	}
+}
+
+// TestVersionUpgradeRefusesSuspendedAndPendingUpgradesAcrossSurfaces (w5/m1057 t002):
+// suspended databases and pre-observation pending upgrades (spec.version > status.currentVersion
+// while status.phase is still Ready) return 409 Conflict across REST, GraphQL, and MCP
+// without mutating spec.version.
+func TestVersionUpgradeRefusesSuspendedAndPendingUpgradesAcrossSurfaces(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name        string
+		id          string
+		setup       func(*appv1alpha1.Database)
+		target      string
+		wantCode    string
+		wantVersion string
+	}{
+		{
+			name:        "suspended database",
+			id:          "dpg-upg-suspended",
+			setup:       func(db *appv1alpha1.Database) { db.Spec.Suspended = true },
+			target:      "17",
+			wantCode:    "POSTGRES_SUSPENDED",
+			wantVersion: "16",
+		},
+		{
+			name: "pre-observation pending upgrade",
+			id:   "dpg-upg-pending",
+			setup: func(db *appv1alpha1.Database) {
+				db.Spec.Version = "17"
+				db.Status.CurrentVersion = "16"
+				db.Status.Phase = appv1alpha1.DBPhaseReady
+			},
+			target:      "18",
+			wantCode:    "POSTGRES_UPGRADE_IN_PROGRESS",
+			wantVersion: "17",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := versionDatabase(tc.id, "free", "16", false)
+			tc.setup(db)
+			svc, cl := newService(db)
+
+			// Service SetVersion + UpdatePostgresDryRun
+			if _, err := svc.SetVersion(ctx, tc.id, tc.target); !errors.Is(err, core.ErrConflict) || codedErrorCode(err) != tc.wantCode {
+				t.Fatalf("SetVersion err = %v (code=%q), want 409 %s", err, codedErrorCode(err), tc.wantCode)
+			}
+			target := tc.target
+			if _, err := svc.UpdatePostgresDryRun(ctx, tc.id, PostgresPatch{Version: &target}); !errors.Is(err, core.ErrConflict) || codedErrorCode(err) != tc.wantCode {
+				t.Fatalf("UpdatePostgresDryRun err = %v (code=%q), want 409 %s", err, codedErrorCode(err), tc.wantCode)
+			}
+
+			// REST PATCH /v1/postgres/{id}
+			rec := serveREST(svc, http.MethodPatch, "/v1/postgres/"+tc.id, fmt.Sprintf(`{"version":%q}`, tc.target))
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Fatalf("REST PATCH => %d %s, want 409 %s", rec.Code, rec.Body.String(), tc.wantCode)
+			}
+
+			// GraphQL updateDatabaseVersion + upgradeDatabase
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{
+				fmt.Sprintf(`mutation { updateDatabaseVersion(id: %q, version: %q) { id } }`, tc.id, tc.target),
+				fmt.Sprintf(`mutation { upgradeDatabase(id: %q, newVersion: %q) { id } }`, tc.id, tc.target),
+			} {
+				res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx})
+				if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != tc.wantCode {
+					t.Fatalf("GraphQL %s errors = %+v, want single %s", q, res.Errors, tc.wantCode)
+				}
+			}
+
+			// MCP update_postgres
+			cs := newPostgresMCPClient(t, svc)
+			mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "update_postgres",
+				Arguments: map[string]any{"postgresId": tc.id, "version": tc.target},
+			})
+			if err != nil || mcpRes == nil || !mcpRes.IsError || len(mcpRes.Content) == 0 {
+				t.Fatalf("MCP update_postgres = %+v err=%v, want tool error", mcpRes, err)
+			}
+			if text, ok := mcpRes.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, tc.wantCode) {
+				t.Fatalf("MCP update_postgres error = %+v, want %s", mcpRes.Content, tc.wantCode)
+			}
+
+			// Spec.Version must remain unchanged across every refusal.
+			var after appv1alpha1.Database
+			if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: tc.id}, &after); err != nil {
+				t.Fatal(err)
+			}
+			if after.Spec.Version != tc.wantVersion {
+				t.Fatalf("spec.version mutated to %q, want %q", after.Spec.Version, tc.wantVersion)
 			}
 		})
 	}

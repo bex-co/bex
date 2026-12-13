@@ -46,12 +46,19 @@ func seedLifecycleDB(t *testing.T, cl client.Client, name string, suspended bool
 
 func seedLifecycleHADB(t *testing.T, cl client.Client, name string, suspended bool) *appv1alpha1.Database {
 	t.Helper()
-	return seedLifecycleDBWithSpec(t, cl, name, appv1alpha1.DatabaseSpec{
+	db := seedLifecycleDBWithSpec(t, cl, name, appv1alpha1.DatabaseSpec{
 		Name:             "orders",
 		Plan:             "1c-2g",
 		HighAvailability: true,
 		Suspended:        suspended,
 	})
+	if !suspended {
+		db.Status.HighAvailabilityEnabled = true
+		if err := cl.Update(context.Background(), db); err != nil {
+			t.Fatalf("seed database %s HA status: %v", name, err)
+		}
+	}
+	return db
 }
 
 func seedLifecycleDBWithSpec(t *testing.T, cl client.Client, name string, spec appv1alpha1.DatabaseSpec) *appv1alpha1.Database {

@@ -18,16 +18,19 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -36,6 +39,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -452,8 +456,8 @@ func TestMajorUpgradePending(t *testing.T) {
 		{"17", "0", false},
 		{"latest", "16", false},
 	} {
-		if got := majorUpgradePending(tc.desired, tc.observed); got != tc.want {
-			t.Errorf("majorUpgradePending(%q, %q) = %v, want %v", tc.desired, tc.observed, got, tc.want)
+		if got := appv1alpha1.MajorUpgradePending(tc.desired, tc.observed); got != tc.want {
+			t.Errorf("MajorUpgradePending(%q, %q) = %v, want %v", tc.desired, tc.observed, got, tc.want)
 		}
 	}
 }
@@ -720,5 +724,191 @@ func TestClusterDataMinorRequiresMatchingObservedVersion(t *testing.T) {
 		if got := clusterDataMinor(cluster, "17"); got != want {
 			t.Errorf("%q: got %q, want %q", image, got, want)
 		}
+	}
+}
+
+// TestPostUpgradeBackupFailureRetriesWithoutRevertingBarmanPrefixOrAdvancingVersion
+// (w5/m1057 t001): if startPostUpgradeBackup fails (even with a non-transient
+// error that persists DBPhaseFailed), Status.CurrentVersion stays at the source
+// major so databaseBackupServerNames keeps the target Barman prefix on the
+// Cluster and the next reconcile retries the post-upgrade base backup instead
+// of skipping it forever.
+func TestPostUpgradeBackupFailureRetriesWithoutRevertingBarmanPrefixOrAdvancingVersion(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	for _, gvk := range []schema.GroupVersionKind{cnpgClusterGVK, cnpgBackupGVK, cnpgScheduledBackupGVK, cnpgPoolerGVK} {
+		scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+	}
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "upgrade-db", Namespace: "default", Finalizers: []string{dbFinalizer}},
+		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-1gb", Version: "17"},
+		Status: appv1alpha1.DatabaseStatus{
+			Phase: appv1alpha1.DBPhaseUpgrading, CurrentVersion: "16", BackupsEnabled: true,
+			BackupServerName: "upgrade-db", Provisioned: true,
+		},
+	}
+	cluster := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "postgresql.cnpg.io/v1",
+		"kind":       "Cluster",
+		"metadata":   map[string]any{"name": "upgrade-db", "namespace": "default"},
+		"spec":       map[string]any{"imageName": "ghcr.io/cloudnative-pg/postgresql:17", "instances": int64(1)},
+		"status": map[string]any{
+			"phase": "Cluster in healthy state", "readyInstances": int64(1),
+			"pgDataImageInfo": map[string]any{"majorVersion": int64(17), "image": "registry:5000/db:17.4-bex@sha256:abc"},
+		},
+	}}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+
+	failBackup := true
+	backupAttempts := 0
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(db, cluster).
+		WithStatusSubresource(&appv1alpha1.Database{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if obj.GetObjectKind().GroupVersionKind() == cnpgBackupGVK {
+					backupAttempts++
+					if failBackup {
+						return errors.New("webhook temporarily rejected backup")
+					}
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		}).Build()
+
+	r := &DatabaseReconciler{Client: cl, Scheme: scheme, Backup: testStore}
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: db.Name, Namespace: db.Namespace}}
+
+	// First pass: post-upgrade backup fails. CurrentVersion must remain "16",
+	// BackupServerName must remain "upgrade-db", and Cluster must keep pg17.
+	if _, err := r.Reconcile(ctx, req); err == nil {
+		t.Fatal("first reconcile succeeded despite Backup create failure, want error")
+	}
+	var afterFail appv1alpha1.Database
+	if err := cl.Get(ctx, req.NamespacedName, &afterFail); err != nil {
+		t.Fatal(err)
+	}
+	if afterFail.Status.CurrentVersion != "16" {
+		t.Fatalf("CurrentVersion after failed post-upgrade backup = %q, want 16", afterFail.Status.CurrentVersion)
+	}
+	if afterFail.Status.BackupServerName != "upgrade-db" {
+		t.Fatalf("BackupServerName after failed post-upgrade backup = %q, want upgrade-db", afterFail.Status.BackupServerName)
+	}
+	if afterFail.Status.Phase != appv1alpha1.DBPhaseFailed {
+		t.Fatalf("Phase after non-transient backup error = %q, want Failed", afterFail.Status.Phase)
+	}
+	var liveCluster unstructured.Unstructured
+	liveCluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := cl.Get(ctx, req.NamespacedName, &liveCluster); err != nil {
+		t.Fatal(err)
+	}
+	plugins, _, _ := unstructured.NestedSlice(liveCluster.Object, "spec", "plugins")
+	if got, _, _ := unstructured.NestedString(plugins[0].(map[string]any), "parameters", "serverName"); got != "upgrade-db-pg17" {
+		t.Fatalf("Cluster Barman serverName after failure = %q, want upgrade-db-pg17", got)
+	}
+
+	// Second pass: Backup creation succeeds -> Backup exists, CurrentVersion
+	// and BackupServerName advance together, and Cluster keeps pg17 prefix.
+	failBackup = false
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("retry reconcile failed: %v", err)
+	}
+	if backupAttempts != 2 {
+		t.Fatalf("backupAttempts = %d, want 2", backupAttempts)
+	}
+	var afterOK appv1alpha1.Database
+	if err := cl.Get(ctx, req.NamespacedName, &afterOK); err != nil {
+		t.Fatal(err)
+	}
+	if afterOK.Status.Phase != appv1alpha1.DBPhaseReady || afterOK.Status.CurrentVersion != "17" ||
+		afterOK.Status.CurrentMinorVersion != "4" || afterOK.Status.BackupServerName != "upgrade-db-pg17" {
+		t.Fatalf("after retry: phase=%q current=%q minor=%q backupServer=%q, want Ready/17/4/upgrade-db-pg17",
+			afterOK.Status.Phase, afterOK.Status.CurrentVersion, afterOK.Status.CurrentMinorVersion, afterOK.Status.BackupServerName)
+	}
+	backup := &unstructured.Unstructured{}
+	backup.SetGroupVersionKind(cnpgBackupGVK)
+	if err := cl.Get(ctx, types.NamespacedName{Name: "upgrade-db-post-upgrade-pg17", Namespace: "default"}, backup); err != nil {
+		t.Fatalf("post-upgrade base backup missing after retry: %v", err)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, &liveCluster); err != nil {
+		t.Fatal(err)
+	}
+	plugins, _, _ = unstructured.NestedSlice(liveCluster.Object, "spec", "plugins")
+	if got, _, _ := unstructured.NestedString(plugins[0].(map[string]any), "parameters", "serverName"); got != "upgrade-db-pg17" {
+		t.Fatalf("Cluster Barman serverName after retry = %q, want upgrade-db-pg17", got)
+	}
+}
+
+// TestMajorUpgradeHoldsCurrentVersionWhilePrimaryIsRestarting (w5/m1057 t001):
+// even once CNPG reports readyInstances >= desiredInstances on the target major,
+// CurrentVersion must not advance while the primary is still restarting (so
+// post-upgrade backup and Barman prefix promotion wait until primaryHealthy).
+func TestMajorUpgradeHoldsCurrentVersionWhilePrimaryIsRestarting(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	restartedAt := now.Format(time.RFC3339Nano)
+	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-1gb"})
+	planned := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(plan.CPU), corev1.ResourceMemory: resource.MustParse(plan.Memory)}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "upgrade-db-1", Namespace: "default",
+			Labels: map[string]string{cnpgClusterLabel: "upgrade-db", cnpgPodRoleLabel: cnpgPodRoleInstance},
+			// Missing restartAnnotation -> restartPending is true.
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{
+			Name:      "postgres",
+			Image:     "postgres",
+			Resources: corev1.ResourceRequirements{Requests: planned, Limits: planned.DeepCopy()},
+		}}},
+		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	}
+	r, cl, req := newMajorUpgradeReconciler(t, "Cluster in healthy state", pod)
+	r.Now = func() time.Time { return now }
+
+	var db appv1alpha1.Database
+	if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.RestartedAt = restartedAt
+	if err := cl.Update(ctx, &db); err != nil {
+		t.Fatal(err)
+	}
+	setClusterStatus(t, cl, req, "Cluster in healthy state", 1, 17)
+
+	// While restarting, CurrentVersion stays 16, Phase stays Upgrading, no backup yet.
+	held := reconcileDB(t, r, cl, req)
+	if held.Status.Phase != appv1alpha1.DBPhaseUpgrading || held.Status.CurrentVersion != "16" || held.Status.BackupServerName != "upgrade-db" {
+		t.Fatalf("while restarting: phase=%q current=%q backupServer=%q, want Upgrading/16/upgrade-db",
+			held.Status.Phase, held.Status.CurrentVersion, held.Status.BackupServerName)
+	}
+	backup := &unstructured.Unstructured{}
+	backup.SetGroupVersionKind(cnpgBackupGVK)
+	if err := cl.Get(ctx, types.NamespacedName{Name: "upgrade-db-post-upgrade-pg17", Namespace: "default"}, backup); err == nil {
+		t.Fatal("post-upgrade backup created before primary finished restarting")
+	}
+
+	// Once the pod carries the restart annotation, primaryHealthy becomes true:
+	// post-upgrade backup is created, CurrentVersion advances to 17, and Phase becomes Ready.
+	var livePod corev1.Pod
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(pod), &livePod); err != nil {
+		t.Fatal(err)
+	}
+	livePod.Annotations = map[string]string{restartAnnotation: restartedAt}
+	if err := cl.Update(ctx, &livePod); err != nil {
+		t.Fatal(err)
+	}
+	done := reconcileDB(t, r, cl, req)
+	if done.Status.Phase != appv1alpha1.DBPhaseReady || done.Status.CurrentVersion != "17" || done.Status.BackupServerName != "upgrade-db-pg17" {
+		t.Fatalf("after restart settled: phase=%q current=%q backupServer=%q, want Ready/17/upgrade-db-pg17",
+			done.Status.Phase, done.Status.CurrentVersion, done.Status.BackupServerName)
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: "upgrade-db-post-upgrade-pg17", Namespace: "default"}, backup); err != nil {
+		t.Fatalf("post-upgrade backup missing after restart settled: %v", err)
 	}
 }

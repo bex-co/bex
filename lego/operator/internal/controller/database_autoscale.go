@@ -214,6 +214,9 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 			return databaseDiskAutoscaleInterval, fmt.Errorf("persist disk autoscale status: %w", err)
 		}
 	}
+	if db.IsUpgrading() {
+		return 0, nil
+	}
 	plan, currentGB := resolvePlan(db.Spec)
 	autoscale := db.Spec.DiskAutoscaling && !db.Spec.Suspended && plan.SupportsDiskAutoscaling()
 	if !autoscale {

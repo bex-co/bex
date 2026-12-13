@@ -1279,6 +1279,7 @@ func TestRenderConformanceCoreWritesAndDatastores(t *testing.T) {
 	db.Spec.HighAvailability = true
 	db.Spec.Version = "16"
 	db.Status.BackupsEnabled = true
+	db.Status.HighAvailabilityEnabled = true
 	db.Labels = map[string]string{core.LabelTenant: core.DefaultTenant}
 
 	kv := conformKeyValue("kv-ops")

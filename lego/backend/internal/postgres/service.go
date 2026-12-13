@@ -1686,7 +1686,7 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 	if err != nil {
 		return PostgresView{}, err
 	}
-	if err := refuseRecoveryFailed(d); err != nil {
+	if err := RefuseRecoveryFailed(d); err != nil {
 		return PostgresView{}, err
 	}
 	plan = tiers.Postgres.CanonicalID(plan)
@@ -2265,7 +2265,7 @@ func (s *Service) checkUpdate(ctx context.Context, d *appv1alpha1.Database, patc
 }
 
 func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database, patch PostgresPatch) error {
-	if err := refuseRecoveryFailed(d); err != nil {
+	if err := RefuseRecoveryFailed(d); err != nil {
 		return err
 	}
 	if err := patch.validate(); err != nil {
@@ -2499,16 +2499,24 @@ func (s *Service) validateVersionUpgrade(ctx context.Context, d *appv1alpha1.Dat
 }
 
 // checkVersionUpgradeTarget is the I/O-free prefix of the version-upgrade
-// gate (checkVersionUpgrade): unknown majors, a retarget while an upgrade is
-// already running, an unobserved current version, a target no newer than the
-// current major, and a target below the in-place floor or above the ceiling.
+// gate (checkVersionUpgrade): unknown majors, suspended databases, a retarget
+// while an upgrade is already running or pending operator observation, an
+// unobserved current version, a target no newer than the current major, and a
+// target below the in-place floor or above the ceiling.
 func checkVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
 	if !postgresVersionKnown(target) {
 		return UnknownVersionError(target)
 	}
-	if db.Status.Phase == appv1alpha1.DBPhaseUpgrading {
+	if db.Spec.Suspended {
 		return core.NewConflictError(
-			"POSTGRES_UPGRADE_IN_PROGRESS",
+			"POSTGRES_SUSPENDED",
+			"database is suspended; resume it before upgrading",
+			map[string]any{"postgresId": db.Name, "targetVersion": target},
+		)
+	}
+	if db.IsUpgrading() {
+		return core.NewConflictError(
+			PostgresUpgradeInProgressCode,
 			"a PostgreSQL major-version upgrade is already in progress",
 			map[string]any{"targetVersion": db.Spec.Version},
 		)
@@ -2551,7 +2559,12 @@ func checkVersionUpgradeTarget(db *appv1alpha1.Database, target string) error {
 // in-place upgrade cannot reach: one below CNPG's floor, or one above the
 // default major. Its details name the bound that refused it
 // (minimumTargetVersion or maximumTargetVersion).
-const PostgresUpgradeTargetUnsupportedCode = "POSTGRES_UPGRADE_TARGET_UNSUPPORTED"
+// PostgresUpgradeInProgressCode refuses operations blocked while a major
+// version upgrade is active or pending operator observation.
+const (
+	PostgresUpgradeTargetUnsupportedCode = "POSTGRES_UPGRADE_TARGET_UNSUPPORTED"
+	PostgresUpgradeInProgressCode        = "POSTGRES_UPGRADE_IN_PROGRESS"
+)
 
 // UpgradeBeyondInPlaceMessage is the one sentence for an in-place upgrade to a
 // major that only new databases get (PostgreSQL 19): REST, GraphQL, MCP and

@@ -1247,13 +1247,18 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	// --- PgBouncer Pooler when requested ---
-	if poolerRequeue, err := r.reconcilePooler(ctx, &db, cluster); err != nil {
+	// Never return early when poolerRequeue is true (<db>-app Secret absent):
+	// recovery failure detection (recoveryRestore), replica reconciliation,
+	// and status persistence must still run so a failed pooled PITR recovery
+	// transitions to recovery_failed instead of wedging in recovery_in_progress
+	// (w5/m1057 t002). Readiness holds off Ready while poolerRequeue is true.
+	poolerRequeue, err := r.reconcilePooler(ctx, &db, cluster)
+	if err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonPoolerFailed, err)
-	} else if poolerRequeue {
-		// CNPG creates source credentials after accepting its bootstrap spec.
-		// Keep retrying until the derived Secret exists; consumers can never
-		// observe a plaintext pooler URL in a Blueprint.
-		return ctrl.Result{RequeueAfter: settleRequeue}, nil
+	}
+	var poolerDelay time.Duration
+	if poolerRequeue {
+		poolerDelay = settleRequeue
 	}
 
 	// --- read replicas: a replica cluster and PgBouncer each ---
@@ -1267,7 +1272,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	applyReadReplicaSyncStatus(&db, replicas.sync)
 
 	if db.Spec.Suspended {
-		return r.settleSuspended(ctx, &db, soonerRequeue(exportRequeue, tlsRequeue, preloadRequeue(preloadHeld), monitoringRequeue))
+		return r.settleSuspended(ctx, &db, soonerRequeue(exportRequeue, tlsRequeue, preloadRequeue(preloadHeld), monitoringRequeue, poolerDelay))
 	}
 
 	// The primary and any HA standby. Read the accepted intent so readiness
@@ -1282,7 +1287,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		// default role: poll as a fallback alongside the Cluster watch.
 		requeue = soonerRequeue(requeue, defaultCredentialRequeue)
 	}
-	return r.reconcileDatabaseReadiness(ctx, &db, cluster, desiredInstances, replicas.ready, backups.enabled, backups.targetServerName, requeue)
+	return r.reconcileDatabaseReadiness(ctx, &db, cluster, desiredInstances, replicas.ready, poolerRequeue, backups, requeue)
 }
 
 // databaseServerAltDNSNames returns every public SNI name of the Database:
@@ -1992,21 +1997,21 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 	cluster *unstructured.Unstructured,
 	desiredInstances int64,
 	replicasReady bool,
-	backupEnabled bool,
-	targetBackupServerName string,
+	poolerSecretPending bool,
+	backups databaseBackupIntent,
 	exportRequeue time.Duration,
 ) (ctrl.Result, error) {
 	previousVersion := db.Status.CurrentVersion
-	clusterState := r.readClusterStatus(ctx, db, cluster, backupEnabled)
-	// A new major is recorded once its cluster is healthy (or its upgrade has
-	// failed, whose revert needs the cluster's own version, w5/110). CNPG
-	// reports the target PGDATA major before its instances are ready; adopting
-	// it then made this pass's version change invisible to the next one, so the
-	// healthy pass took no post-upgrade base backup and pointed archiving back
-	// at the source generation's prefix (w4/m215).
-	if observed := clusterState.currentVersion; observed != "" &&
-		(previousVersion == "" || observed == previousVersion ||
-			clusterState.majorUpgradeFailed() || clusterState.ready >= desiredInstances) {
+	clusterState := r.readClusterStatus(ctx, db, cluster, backups.enabled)
+	observed := clusterState.currentVersion
+	// Record initial observation, unchanged major (to keep CurrentMinorVersion
+	// fresh), or a failed major upgrade (whose revert needs the cluster's own
+	// version, w5/110). A newly observed upgraded major is deferred until the
+	// primary is healthy (!restarting) and startPostUpgradeBackup has succeeded:
+	// advancing status.currentVersion earlier lets databaseBackupServerNames
+	// revert to the pre-upgrade Barman prefix and makes startPostUpgradeBackup
+	// skip forever on retry (w4/m215, w5/m1057).
+	if observed != "" && (previousVersion == "" || observed == previousVersion || clusterState.majorUpgradeFailed()) {
 		db.Status.CurrentVersion = observed
 		db.Status.CurrentMinorVersion = clusterDataMinor(cluster, observed)
 	}
@@ -2017,63 +2022,20 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 	// generation). A failed upgrade is likewise an honest terminal status with
 	// CNPG's phase/condition message retained for operators and API clients.
 	if clusterState.majorUpgradeFailed() {
-		// CNPG leaves the failed target image in desired state and requires an
-		// explicit revert. Return Database.spec.version to the observed source so
-		// the next reconcile deletes the failed job and restarts the original
-		// server instead of retrying forever.
-		//
-		// Patch a copy under the read resourceVersion, as patchAppMeta does:
-		// patching db itself decoded the server's object into it, replacing the
-		// status this pass had set but not yet written, the cluster's
-		// currentVersion among it, so the Failed write below saved stale
-		// values (w5/110).
-		if db.Status.CurrentVersion != "" && db.Spec.Version != db.Status.CurrentVersion {
-			patched := db.DeepCopy()
-			patched.Spec.Version = db.Status.CurrentVersion
-			if err := r.Patch(ctx, patched, client.MergeFromWithOptions(db, client.MergeFromWithOptimisticLock{})); err != nil {
-				return ctrl.Result{}, err
-			}
-			db.ObjectMeta, db.Spec.Version = patched.ObjectMeta, patched.Spec.Version
-		}
-		db.Status.Phase = appv1alpha1.DBPhaseFailed
-		meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
-			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonMajorVersionUpgradeFailed,
-			Message: clusterState.message, ObservedGeneration: db.Generation,
-		})
-		if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+		return r.settleMajorUpgradeFailed(ctx, db, clusterState.message)
 	}
 	if clusterState.majorUpgradeRunning() {
-		db.Status.Phase = appv1alpha1.DBPhaseUpgrading
-		meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
-			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonMajorVersionUpgrade,
-			Message: clusterState.message, ObservedGeneration: db.Generation,
-		})
-		if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		return r.settleMajorUpgradeRunning(ctx, db, clusterState.message)
 	}
 
-	// An accepted major upgrade CNPG has not announced yet (w4/m215): it
-	// patches its upgrade phase only after resolving the new image, and until
-	// then the old major's instances are still healthy. Their readyInstances
-	// must not mark the new generation Ready — that read Available mid-upgrade
-	// and cancelled the dashboard's fast polling. The failed branch above runs
-	// first, so its revert (spec back to the observed major) clears this.
-	if majorUpgradePending(db.Spec.Version, db.Status.CurrentVersion) {
-		db.Status.Phase = appv1alpha1.DBPhaseUpgrading
-		meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
-			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonMajorVersionUpgrade,
-			Message:            fmt.Sprintf("waiting for CloudNativePG to start the upgrade from PostgreSQL %s to %s", db.Status.CurrentVersion, db.Spec.Version),
-			ObservedGeneration: db.Generation,
-		})
-		if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	// An accepted major upgrade stays Upgrading until CNPG reports the target
+	// PGDATA major and the upgraded primary is healthy (!restarting): before
+	// CNPG announces the upgrade the old major's instances are still healthy
+	// (w4/m215), and once pg_upgrade writes the target PGDATA its instances may
+	// still be starting or rolling for a concurrent restart/resource change.
+	upgradePending := appv1alpha1.MajorUpgradePending(db.Spec.Version, db.Status.CurrentVersion)
+	if upgradePending && (observed == "" || appv1alpha1.MajorUpgradePending(db.Spec.Version, observed) || clusterState.ready < desiredInstances) {
+		return r.settleMajorUpgradePending(ctx, db, observed, 5*time.Second)
 	}
 
 	// A recovery is restoring until CloudNativePG's restore Job succeeds,
@@ -2081,29 +2043,52 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 	if restore := r.recoveryRestore(ctx, db, cluster, clusterState); restore.state != restoreSettled {
 		return r.settleRecoveryRestore(ctx, db, restore, exportRequeue)
 	}
+	if clusterState.failoverPending {
+		exportRequeue = soonerRequeue(exportRequeue, settleRequeue)
+	}
 
 	restarting := r.restartPending(ctx, db, cluster, desiredInstances) ||
 		r.resourcesPending(ctx, db, cluster, desiredInstances)
 	primaryHealthy := clusterState.ready >= desiredInstances && !restarting
+	if upgradePending && !primaryHealthy {
+		return r.settleMajorUpgradePending(ctx, db, observed, 3*time.Second)
+	}
 	// Ready also waits for every read replica's instance, but the primary's
-	// one-shot transitions do not: the version adopted above is not offered
+	// one-shot transitions do not: the version adopted below is not offered
 	// again, and an upgrade re-clones the replicas after it.
 	healthy := primaryHealthy && replicasReady
-	// Before any extensions hold, which still records the new version.
-	if primaryHealthy && backupEnabled {
-		if err := r.startPostUpgradeBackup(ctx, db, previousVersion, clusterState.currentVersion, targetBackupServerName); err != nil {
-			return r.dbFail(ctx, db, appv1alpha1.ReasonPostUpgradeBackupFailed, err)
+	// Before advancing CurrentVersion and before any extensions hold: queue the
+	// post-upgrade base backup on the target Barman prefix first so a transient
+	// failure leaves CurrentVersion at previousVersion, keeping the target
+	// prefix on the Cluster and retrying the backup cleanly on the next pass.
+	if primaryHealthy && observed != "" && observed != previousVersion {
+		if backups.enabled {
+			if err := r.startPostUpgradeBackup(ctx, db, previousVersion, observed, backups.targetServerName); err != nil {
+				return r.dbFail(ctx, db, appv1alpha1.ReasonPostUpgradeBackupFailed, err)
+			}
 		}
+		db.Status.CurrentVersion = observed
+		db.Status.CurrentMinorVersion = clusterDataMinor(cluster, observed)
 	}
 	extensionsHeld, extensionsFailure := firstReadyHeldForExtensions(db)
 	if primaryHealthy && extensionsFailure != "" {
 		return r.failFirstReady(ctx, db, extensionsFailure, exportRequeue)
 	}
 	if healthy && !extensionsHeld {
+		if poolerSecretPending {
+			// CNPG creates source credentials after accepting its bootstrap
+			// spec. Hold off Ready until the derived pooler Secret exists;
+			// consumers can never observe a plaintext pooler URL in a Blueprint.
+			return r.settleDatabaseProvisioning(ctx, db, string(appv1alpha1.DBPhaseProvisioning),
+				"waiting for CloudNativePG pooler credentials", soonerRequeue(settleRequeue, exportRequeue))
+		}
 		return r.settleDatabaseReady(ctx, db, exportRequeue)
 	}
 
 	reason, message, requeue := pendingReadiness(restarting, healthy, primaryHealthy)
+	if poolerSecretPending {
+		requeue = soonerRequeue(requeue, settleRequeue)
+	}
 	return r.settleDatabaseProvisioning(ctx, db, reason, message, soonerRequeue(requeue, exportRequeue))
 }
 
@@ -2138,14 +2123,62 @@ const (
 // non-Ready, so a CNPG that never acts on the annotation cannot wedge it.
 const restartRolloutBound = 10 * time.Minute
 
-// majorUpgradePending reports a known desired major ahead of the known
-// observed one: an accepted upgrade whose target is not yet running. An empty
-// desired version (the operator default) or an unobserved cluster is never
-// pending, so first provisioning and unchanged databases keep their meaning.
-func majorUpgradePending(desired, observed string) bool {
-	want, wantErr := strconv.Atoi(desired)
-	have, haveErr := strconv.Atoi(observed)
-	return wantErr == nil && haveErr == nil && have > 0 && want > have
+// settleMajorUpgradeFailed reverts spec.version to the observed source major
+// and records a terminal major-version upgrade failure on Database.status.
+func (r *DatabaseReconciler) settleMajorUpgradeFailed(ctx context.Context, db *appv1alpha1.Database, message string) (ctrl.Result, error) {
+	// CNPG leaves the failed target image in desired state and requires an
+	// explicit revert. Patch a copy under the read resourceVersion so the
+	// server's object does not overwrite the in-memory status (w5/110).
+	if db.Status.CurrentVersion != "" && db.Spec.Version != db.Status.CurrentVersion {
+		patched := db.DeepCopy()
+		patched.Spec.Version = db.Status.CurrentVersion
+		if err := r.Patch(ctx, patched, client.MergeFromWithOptions(db, client.MergeFromWithOptimisticLock{})); err != nil {
+			return ctrl.Result{}, err
+		}
+		db.ObjectMeta, db.Spec.Version = patched.ObjectMeta, patched.Spec.Version
+	}
+	db.Status.Phase = appv1alpha1.DBPhaseFailed
+	meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonMajorVersionUpgradeFailed,
+		Message: message, ObservedGeneration: db.Generation,
+	})
+	if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+}
+
+// settleMajorUpgradeRunning records CNPG's active offline pg_upgrade phase on
+// Database.status and polls closely until it finishes.
+func (r *DatabaseReconciler) settleMajorUpgradeRunning(ctx context.Context, db *appv1alpha1.Database, message string) (ctrl.Result, error) {
+	db.Status.Phase = appv1alpha1.DBPhaseUpgrading
+	meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonMajorVersionUpgrade,
+		Message: message, ObservedGeneration: db.Generation,
+	})
+	if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+}
+
+// settleMajorUpgradePending keeps the Database in DBPhaseUpgrading while an
+// accepted major-version upgrade has not yet brought up healthy target
+// instances.
+func (r *DatabaseReconciler) settleMajorUpgradePending(ctx context.Context, db *appv1alpha1.Database, observed string, requeue time.Duration) (ctrl.Result, error) {
+	db.Status.Phase = appv1alpha1.DBPhaseUpgrading
+	message := fmt.Sprintf("waiting for CloudNativePG to start the upgrade from PostgreSQL %s to %s", db.Status.CurrentVersion, db.Spec.Version)
+	if observed != "" && !appv1alpha1.MajorUpgradePending(db.Spec.Version, observed) {
+		message = fmt.Sprintf("waiting for upgraded PostgreSQL %s instances to become ready", observed)
+	}
+	meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonMajorVersionUpgrade,
+		Message: message, ObservedGeneration: db.Generation,
+	})
+	if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
 // clusterOperand resolves a Cluster's serving image, and whether its
@@ -2190,7 +2223,7 @@ func clusterOperand(p clusterParams) (image string, bexOperand bool, extensionsM
 // spec.version to the source, which is then the projection anyway.
 func pendingUpgradeSource(p clusterParams) (string, bool) {
 	source := cmp.Or(p.dataVersion, p.runningVersion)
-	return source, majorUpgradePending(p.version, source)
+	return source, appv1alpha1.MajorUpgradePending(p.version, source)
 }
 
 // clusterDataMajor is the major CNPG reports a Cluster's data directory
@@ -2229,7 +2262,7 @@ func (r *DatabaseReconciler) restartPending(ctx context.Context, db *appv1alpha1
 	if want == "" || cluster.GetAnnotations()[restartAnnotation] != want {
 		return false
 	}
-	if at, err := time.Parse(time.RFC3339, want); err != nil || r.databaseNow().Sub(at) > restartRolloutBound {
+	if at, err := time.Parse(time.RFC3339Nano, want); err != nil || r.databaseNow().Sub(at) > restartRolloutBound {
 		return false
 	}
 	var pods corev1.PodList
@@ -2374,6 +2407,10 @@ type cnpgClusterState struct {
 	// upgradeJobFailed reports CNPG's major-upgrade Job as Failed while the
 	// cluster phase still reads as a running upgrade (w4/m215).
 	upgradeJobFailed bool
+	// failoverPending is true when spec.failoverAt has not been dispatched yet
+	// (no ready standby, transient status patch error, or upgrade active) so
+	// reconciliation requeues rather than silently dropping the request.
+	failoverPending bool
 }
 
 func (s cnpgClusterState) majorUpgradeRunning() bool {
@@ -2454,15 +2491,29 @@ func (r *DatabaseReconciler) readClusterStatus(
 		}
 	}
 	stampPrimaryStatus(db, cluster)
-	// Trigger a CNPG switchover when spec.failoverAt has advanced and HA is on.
-	// Patches cluster.status.targetPrimary to a non-primary instance so CNPG
-	// promotes it (the planned-switchover path — docs/render-artifacts/postgres-ha.md).
-	if db.Spec.HighAvailability && db.Spec.FailoverAt != "" && db.Spec.FailoverAt != db.Status.LastFailoverAt {
-		r.triggerCNPGSwitchover(ctx, cluster)
-		db.Status.LastFailoverAt = db.Spec.FailoverAt
-	}
 	// HighAvailabilityEnabled: HA is on in spec AND the cluster has ≥2 ready instances.
 	db.Status.HighAvailabilityEnabled = db.Spec.HighAvailability && ready >= 2
+	// Trigger a CNPG switchover when spec.failoverAt has advanced and HA is on.
+	// Patches cluster.status.targetPrimary to a ready non-primary instance so
+	// CNPG promotes it (the planned-switchover path — docs/render-artifacts/postgres-ha.md).
+	// Never dispatch during an active/pending major upgrade, and only stamp
+	// LastFailoverAt once triggerCNPGSwitchover succeeds so transient standby
+	// unavailability or patch failures retry cleanly (w5/m1057 t003).
+	if db.Spec.HighAvailability && db.Spec.FailoverAt != "" && db.Spec.FailoverAt != db.Status.LastFailoverAt {
+		dispatched := false
+		if !state.majorUpgradeRunning() && !state.majorUpgradeFailed() && !db.IsUpgrading() {
+			var err error
+			dispatched, err = r.triggerCNPGSwitchover(ctx, cluster)
+			if err != nil {
+				logf.FromContext(ctx).Info("failover: status patch failed; will retry", "database", db.Name, "err", err)
+			}
+		}
+		if dispatched {
+			db.Status.LastFailoverAt = db.Spec.FailoverAt
+		} else {
+			state.failoverPending = true
+		}
+	}
 	return state
 }
 
@@ -2558,29 +2609,39 @@ func stampWALArchivingCondition(db *appv1alpha1.Database, cluster *unstructured.
 	meta.RemoveStatusCondition(&db.Status.Conditions, appv1alpha1.ConditionWALArchiving)
 }
 
-// triggerCNPGSwitchover patches cluster.status.targetPrimary to a non-primary
-// instance to initiate a CNPG planned switchover. A no-op when no ready
-// standby exists; failures are logged but do not block the reconcile loop.
-func (r *DatabaseReconciler) triggerCNPGSwitchover(ctx context.Context, cluster *unstructured.Unstructured) {
-	log := logf.FromContext(ctx)
+// triggerCNPGSwitchover patches cluster.status.targetPrimary to a ready
+// non-primary instance to initiate a CNPG planned switchover. Returns
+// dispatched=true only when the status patch succeeds; when no ready standby is
+// available yet it returns (false, nil) so the caller leaves LastFailoverAt
+// untouched and requeues.
+func (r *DatabaseReconciler) triggerCNPGSwitchover(ctx context.Context, cluster *unstructured.Unstructured) (bool, error) {
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	if ready < 2 {
+		return false, nil
+	}
 	currentPrimary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+	if currentPrimary == "" {
+		return false, nil
+	}
 	instanceNames, _, _ := unstructured.NestedStringSlice(cluster.Object, "status", "instanceNames")
 	var target string
 	for _, inst := range instanceNames {
-		if inst != currentPrimary {
+		if inst != "" && inst != currentPrimary {
 			target = inst
 			break
 		}
 	}
 	if target == "" {
-		return
+		return false, nil
 	}
 	clusterPatch := cluster.DeepCopy()
-	if setErr := unstructured.SetNestedField(clusterPatch.Object, target, "status", "targetPrimary"); setErr == nil {
-		if patchErr := r.Status().Patch(ctx, clusterPatch, client.MergeFrom(cluster)); patchErr != nil {
-			log.Info("failover: status patch failed (may not have a ready replica yet)", "err", patchErr)
-		}
+	if err := unstructured.SetNestedField(clusterPatch.Object, target, "status", "targetPrimary"); err != nil {
+		return false, err
 	}
+	if err := r.Status().Patch(ctx, clusterPatch, client.MergeFrom(cluster)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // updateExternalAddressStatus publishes status hostnames for the metered Postgres

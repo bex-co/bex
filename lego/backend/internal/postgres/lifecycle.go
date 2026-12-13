@@ -71,10 +71,11 @@ func (s *Service) Resume(ctx context.Context, name string) (PostgresView, error)
 // to mutate a recovery database whose restore terminally failed (w36/m840).
 const PostgresRecoveryFailedCode = "POSTGRES_RECOVERY_FAILED"
 
-// refuseRecoveryFailed refuses lifecycle, config, export, and credential
-// mutations on a recovery whose restore failed (ADR009 § Recovery statuses):
-// only read-only inspection and deletion remain allowed.
-func refuseRecoveryFailed(d *appv1alpha1.Database) error {
+// RefuseRecoveryFailed refuses lifecycle, config, export, recovery-source,
+// Blueprint-mutation, and credential operations on a recovery whose restore
+// failed (ADR009 § Recovery statuses): only read-only inspection and deletion
+// remain allowed.
+func RefuseRecoveryFailed(d *appv1alpha1.Database) error {
 	if dbStatus(d) != core.DatastoreRecoveryFailed {
 		return nil
 	}
@@ -100,7 +101,7 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	if err := s.requireUnprotected(ctx, d, verb); err != nil {
 		return PostgresView{}, err
 	}
-	if err := refuseRecoveryFailed(d); err != nil {
+	if err := RefuseRecoveryFailed(d); err != nil {
 		return PostgresView{}, err
 	}
 	if !suspended {
@@ -129,6 +130,19 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	return view, nil
 }
 
+// monotonicTimestamp formats now in RFC3339Nano UTC, advancing by 1ns past prev
+// whenever back-to-back triggers land on the same instant so the operator
+// always observes a distinct spec.restartedAt / spec.failoverAt value.
+func monotonicTimestamp(now time.Time, prev string) string {
+	ts := now.UTC()
+	if prev != "" {
+		if prevTime, err := time.Parse(time.RFC3339Nano, prev); err == nil && !ts.After(prevTime) {
+			ts = prevTime.UTC().Add(time.Nanosecond)
+		}
+	}
+	return ts.Format(time.RFC3339Nano)
+}
+
 // Restart requests a rolling restart of the primary (spec.restartedAt = now);
 // the operator stamps CNPG's restart annotation and CNPG bounces the instance.
 func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error) {
@@ -137,7 +151,7 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 	if err != nil {
 		return PostgresView{}, err
 	}
-	if err := refuseRecoveryFailed(d); err != nil {
+	if err := RefuseRecoveryFailed(d); err != nil {
 		return PostgresView{}, err
 	}
 	if d.Spec.Suspended {
@@ -147,7 +161,7 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 		return PostgresView{}, err
 	}
 	view, err := s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
-		d.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
+		d.Spec.RestartedAt = monotonicTimestamp(s.Now(), d.Spec.RestartedAt)
 	}, false)
 	if err != nil {
 		return PostgresView{}, err
@@ -158,12 +172,12 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 
 // Failover requests a CNPG planned switchover (spec.failoverAt = now). The
 // operator reads instanceNames from CNPG status and patches targetPrimary to
-// promote a standby. Refuses non-HA databases with 400
-// POSTGRES_HIGH_AVAILABILITY_REQUIRED and suspended databases with 409
-// Conflict without stamping spec.failoverAt; once HA is enabled in spec, the
-// operator consumes spec.failoverAt and is a no-op if no ready standby exists
-// yet. Mirrors Render's POST /v1/postgres/{id}/failover → 202 (fire-and-forget
-// intent write).
+// promote a ready standby. Refuses non-HA databases with 400
+// POSTGRES_HIGH_AVAILABILITY_REQUIRED, and refuses suspended databases,
+// upgrading databases (POSTGRES_UPGRADE_IN_PROGRESS), and HA databases whose
+// standby is not yet ready (POSTGRES_HA_STANDBY_NOT_READY) with 409 Conflict
+// without stamping spec.failoverAt. Mirrors Render's
+// POST /v1/postgres/{id}/failover → 202 (fire-and-forget intent write).
 func (s *Service) Failover(ctx context.Context, name string) error {
 	// A failover promotes a standby and drops the current primary's connections
 	// — an availability interruption on a member the tenant marked protected
@@ -176,7 +190,7 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 	if err := s.requireUnprotected(ctx, d, "fail over"); err != nil {
 		return err
 	}
-	if err := refuseRecoveryFailed(d); err != nil {
+	if err := RefuseRecoveryFailed(d); err != nil {
 		return err
 	}
 	if !d.Spec.HighAvailability {
@@ -189,11 +203,25 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 	if d.Spec.Suspended {
 		return fmt.Errorf("%w: Postgres %q is suspended; resume it before failing over", core.ErrConflict, name)
 	}
+	if d.IsUpgrading() {
+		return core.NewConflictError(
+			PostgresUpgradeInProgressCode,
+			"a PostgreSQL major-version upgrade is in progress; wait for it to finish before failing over",
+			map[string]any{"postgresId": d.Name, "targetVersion": d.Spec.Version},
+		)
+	}
+	if !d.Status.HighAvailabilityEnabled {
+		return core.NewConflictError(
+			"POSTGRES_HA_STANDBY_NOT_READY",
+			"high availability standby is not ready yet; wait for the standby instance to become ready before failing over",
+			map[string]any{"postgresId": d.Name},
+		)
+	}
 	if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
 		return err
 	}
 	if _, err := s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
-		d.Spec.FailoverAt = s.Now().UTC().Format(time.RFC3339)
+		d.Spec.FailoverAt = monotonicTimestamp(s.Now(), d.Spec.FailoverAt)
 	}, false); err != nil {
 		return err
 	}

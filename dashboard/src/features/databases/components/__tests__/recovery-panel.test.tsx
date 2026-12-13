@@ -887,4 +887,98 @@ describe("RecoveryPanel Copy Existing Settings", () => {
     expect(screen.getByRole("radio", { name: /^No/ })).toBeChecked();
     expect(recover).not.toHaveBeenCalled();
   });
+
+  // w5/m1057 t004: keeping the source's own environment omits environmentId so
+  // users without projects.move can still customize the recovery plan within
+  // the same environment, while selecting a different environment sends it.
+  it("omits environmentId when the source's environment is unchanged", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    await user.click(screen.getByRole("radio", { name: /Pro 4GB/ }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "pro-4gb",
+    });
+    const callArg = recover.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect("environmentId" in callArg).toBe(false);
+  });
+
+  it("omits environmentId when switching environments and returning to the source's", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    await user.click(screen.getByRole("option", { name: "Staging" }));
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    await user.click(screen.getByRole("option", { name: "Production" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "basic-1gb",
+    });
+    const callArg = recover.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect("environmentId" in callArg).toBe(false);
+  });
+
+  it("sends environmentId when choosing a different environment in the same project", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    await user.click(screen.getByRole("option", { name: "Staging" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "basic-1gb",
+      environmentId: "evm-staging",
+    });
+  });
+
+  it("sends environmentId when moving an ungrouped source into a project environment", async () => {
+    recover.mockResolvedValue("dpg-recovered-id");
+    customize.source = {
+      id: "dpg-source",
+      plan: "basic-1gb",
+      projectId: null,
+      environmentId: null,
+    };
+    const user = await openRestore();
+    await user.click(screen.getByRole("radio", { name: /^No/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Customize recovery" }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Project" }));
+    await user.click(screen.getByRole("option", { name: "Shop" }));
+    await user.click(screen.getByRole("combobox", { name: "Environment" }));
+    await user.click(screen.getByRole("option", { name: "Production" }));
+    await user.click(screen.getByRole("button", { name: "Start recovery" }));
+
+    expect(recover).toHaveBeenCalledWith({
+      name: "recovered",
+      targetTime: undefined,
+      plan: "basic-1gb",
+      environmentId: "evm-production",
+    });
+  });
 });

@@ -863,12 +863,15 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			return BlueprintPlanAction{}, fmt.Errorf("compiled database is missing")
 		}
 		probe := r.databases[resource.Name].DeepCopy()
+		live := r.databases[resource.Name]
 		now := r.service.Now()
 		changed, err := ApplyBlueprintDatabaseSpec(probe, database.spec, database.fields, now)
 		if err != nil {
+			if rfErr := postgres.RefuseRecoveryFailed(live); rfErr != nil {
+				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourcePostgres, name: resource.Name, err: rfErr}}
+			}
 			return BlueprintPlanAction{}, blueprintDatabaseResourceError(resource.Name, err)
 		}
-		live := r.databases[resource.Name]
 		// A move onto the free plan meets the one-free rule the create meets,
 		// judged on the workspace the whole file leaves: the apply checks it
 		// again before its write, and the API's plan change checks it too.
@@ -887,6 +890,9 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			return BlueprintPlanAction{}, err
 		}
 		if action.Operation == BlueprintPlanUpdate {
+			if err := postgres.RefuseRecoveryFailed(live); err != nil {
+				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourcePostgres, name: resource.Name, err: err}}
+			}
 			return action, nil
 		}
 	case BlueprintResourceKeyValue:

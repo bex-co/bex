@@ -793,14 +793,41 @@ func TestADatabaseThatNeverServedOrIsUpgradingIsNotSuspended(t *testing.T) {
 			db.Status.Provisioned, db.Status.Phase = false, appv1alpha1.DBPhaseProvisioning
 		},
 		"upgrading": func(db *appv1alpha1.Database) { db.Status.Phase = appv1alpha1.DBPhaseUpgrading },
+		"pending major upgrade": func(db *appv1alpha1.Database) {
+			db.Spec.Version = "17"
+			db.Status.CurrentVersion = "16"
+			db.Status.Phase = appv1alpha1.DBPhaseReady
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			db := runningDatabase("free", 1)
+			db := runningDatabase("basic-256mb", 10)
+			db.Spec.DiskAutoscaling = true
 			edit(db)
 			f := newStorageFullFixture(t, db)
-			f.apply(0)
-			if got := f.apply(time.Hour); got.Spec.Suspended {
+			f.usage = fullUsage(10)
+			first := f.apply(0)
+			got := f.apply(time.Hour)
+			if got.Spec.Suspended {
 				t.Fatal("suspended")
+			}
+			if name != "never served" {
+				if first.Spec.StorageGB != 10 || got.Spec.StorageGB != 10 {
+					t.Fatalf("storageGB mutated during %s: first=%d after=%d, want 10", name, first.Spec.StorageGB, got.Spec.StorageGB)
+				}
+				if f.samples != 0 {
+					t.Fatalf("samples = %d during %s, want 0 (applyDiskUsage must short-circuit)", f.samples, name)
+				}
+			}
+			if left := storageFullRecord(got); len(left) != 0 {
+				t.Fatalf("storage-full annotations leaked during %s: %v", name, left)
+			}
+			// Direct confirmStorageFull guard (defense in depth even if called directly).
+			live := f.get()
+			if err := f.r.confirmStorageFull(context.Background(), &live, 10, "full"); err != nil {
+				t.Fatalf("confirmStorageFull: %v", err)
+			}
+			if after := f.get(); len(storageFullRecord(after)) != 0 || after.Spec.Suspended {
+				t.Fatalf("confirmStorageFull mutated database during %s: suspended=%v record=%v", name, after.Spec.Suspended, storageFullRecord(after))
 			}
 		})
 	}

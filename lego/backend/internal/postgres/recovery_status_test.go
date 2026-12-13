@@ -21,15 +21,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -214,6 +217,10 @@ func TestRecoveryFailedRefusesMutationsAndKeepsStatusWhenSuspended(t *testing.T)
 				{"CreateExport", func() error { _, err := svc.CreateExport(ctx, db.Name); return err }},
 				{"CreateUser", func() error { _, err := svc.CreateUser(ctx, db.Name, "qa_role"); return err }},
 				{"CreateCredential", func() error { _, err := svc.CreateCredential(ctx, db.Name, "qa_cred"); return err }},
+				{"Recover", func() error {
+					_, err := svc.Recover(ctx, db.Name, RecoverRequest{Name: "from-dead-rec"})
+					return err
+				}},
 			} {
 				assertRecoveryFailedConflict(t, tc.name, tc.run())
 			}
@@ -261,5 +268,85 @@ func TestRecoveryFailedRefusesMutationsAndKeepsStatusWhenSuspended(t *testing.T)
 				t.Fatalf("DeletePostgres on recovery_failed: %v", err)
 			}
 		})
+	}
+}
+
+// TestRecoverRefusesRecoveryFailedSourceAcrossSurfaces (w5/m1057 t004):
+// attempting to recover from a recovery_failed Postgres source returns 409
+// POSTGRES_RECOVERY_FAILED across REST, GraphQL, and MCP without creating a new
+// Database CR.
+func TestRecoverRefusesRecoveryFailedSourceAcrossSurfaces(t *testing.T) {
+	ctx := ctxAs("user-a")
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-dead-src", Namespace: "default"},
+		Spec: appv1alpha1.DatabaseSpec{
+			Name:     "dead-src",
+			Plan:     "basic-256mb",
+			Recovery: &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-orig"},
+		},
+		Status: appv1alpha1.DatabaseStatus{
+			Phase:          appv1alpha1.DBPhaseFailed,
+			Provisioned:    false,
+			BackupsEnabled: true,
+			Conditions: []metav1.Condition{{
+				Type:   appv1alpha1.ConditionReady,
+				Status: metav1.ConditionFalse,
+				Reason: appv1alpha1.ReasonRecoveryFailed,
+			}},
+		},
+	}
+	svc, cl := newService(db)
+
+	// REST POST /v1/postgres/{id}/recovery
+	rec := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-dead-src/recovery", `{"restoreName":"copy-rest"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), PostgresRecoveryFailedCode) {
+		t.Fatalf("REST recover => %d %s, want 409 %s", rec.Code, rec.Body.String(), PostgresRecoveryFailedCode)
+	}
+
+	// GraphQL recoverDatabase
+	schema := newPostgresMutationSchema(t, svc)
+	gqlRes := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: `mutation { recoverDatabase(id: "dpg-dead-src", name: "copy-gql") { id } }`,
+	})
+	if len(gqlRes.Errors) != 1 || gqlRes.Errors[0].Extensions["code"] != PostgresRecoveryFailedCode {
+		t.Fatalf("GraphQL recoverDatabase errors = %+v, want single %s", gqlRes.Errors, PostgresRecoveryFailedCode)
+	}
+
+	// MCP recover_postgres
+	cs := newPostgresMCPClient(t, svc)
+	mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "recover_postgres",
+		Arguments: map[string]any{"postgresId": "dpg-dead-src", "name": "copy-mcp"},
+	})
+	if err != nil || mcpRes == nil || !mcpRes.IsError || len(mcpRes.Content) == 0 {
+		t.Fatalf("MCP recover_postgres = %+v err=%v, want error", mcpRes, err)
+	}
+	if text, ok := mcpRes.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, PostgresRecoveryFailedCode) {
+		t.Fatalf("MCP recover_postgres error = %+v, want %s", mcpRes.Content, PostgresRecoveryFailedCode)
+	}
+
+	// Zero new Database CRs created.
+	var list appv1alpha1.DatabaseList
+	if err := cl.List(ctx, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || list.Items[0].Name != "dpg-dead-src" {
+		t.Fatalf("unexpected Database CRs after refused recover: %d", len(list.Items))
+	}
+
+	// Permission-first KeyProjectsMove guard (recovery.go:470-477) remains ahead
+	// of source-state checks when an explicit environmentId is supplied.
+	svc.KeyGrants = coretest.KeyGrants{
+		"key-pg-only": core.KeyGrantFromEntries([]string{"postgres:read_write"}),
+	}
+	keyCtx := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "key-pg-only", ClientID: "key-pg-only", Method: core.MethodOAuth2,
+	})
+	_, err = svc.Recover(keyCtx, "dpg-dead-src", RecoverRequest{Name: "copy-move", EnvironmentID: "evm-other"})
+	var coded *core.CodedError
+	if !errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
+		t.Fatalf("Recover with explicit environmentId without projects.move = %v, want 403 %s", err, core.KeyPermissionDeniedCode)
 	}
 }

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,9 +28,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -572,9 +576,150 @@ func TestSwitchoverTargetsTheHAStandby(t *testing.T) {
 	if err := cl.Status().Update(ctx, primary); err != nil {
 		t.Fatal(err)
 	}
-	r.triggerCNPGSwitchover(ctx, primary)
+	dispatched, err := r.triggerCNPGSwitchover(ctx, primary)
+	if err != nil || !dispatched {
+		t.Fatalf("triggerCNPGSwitchover = (%v, %v), want (true, nil)", dispatched, err)
+	}
 	live, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, db.Name)
 	if got, _, _ := unstructured.NestedString(live.Object, "status", "targetPrimary"); got != replicaDB+"-2" {
 		t.Fatalf("switchover targets %q, want the HA standby %s-2", got, replicaDB)
+	}
+}
+
+// TestFailoverSwitchoverPreservesRetryabilityAndSkipsDuringUpgrade (w5/m1057 t003):
+// readClusterStatus never stamps LastFailoverAt when no standby is ready, when
+// a major upgrade is active/pending, or when Cluster Status().Patch fails; it
+// requeues and stamps LastFailoverAt only once switchover dispatch succeeds.
+func TestFailoverSwitchoverPreservesRetryabilityAndSkipsDuringUpgrade(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	for _, gvk := range []schema.GroupVersionKind{cnpgClusterGVK, cnpgBackupGVK, cnpgScheduledBackupGVK, cnpgPoolerGVK} {
+		scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+		scheme.AddKnownTypeWithName(gvk.GroupVersion().WithKind(gvk.Kind+"List"), &unstructured.UnstructuredList{})
+	}
+	withStatus := &unstructured.Unstructured{}
+	withStatus.SetGroupVersionKind(cnpgClusterGVK)
+
+	const failoverAt = "2026-12-13T12:00:00.123456789Z"
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-ha-fo", Namespace: "default", Finalizers: []string{dbFinalizer}},
+		Spec: appv1alpha1.DatabaseSpec{
+			Plan:             "1c-2g",
+			Version:          "16",
+			HighAvailability: true,
+			FailoverAt:       failoverAt,
+		},
+		Status: appv1alpha1.DatabaseStatus{
+			Phase:          appv1alpha1.DBPhaseReady,
+			CurrentVersion: "16",
+			Provisioned:    true,
+		},
+	}
+	cluster := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "postgresql.cnpg.io/v1",
+		"kind":       "Cluster",
+		"metadata":   map[string]any{"name": db.Name, "namespace": db.Namespace},
+		"spec":       map[string]any{"instances": int64(2)},
+		"status": map[string]any{
+			"phase":           "Cluster in healthy state",
+			"readyInstances":  int64(1), // standby exists in instanceNames but is not ready yet
+			"currentPrimary":  "dpg-ha-fo-1",
+			"instanceNames":   []any{"dpg-ha-fo-1", "dpg-ha-fo-2"},
+			"pgDataImageInfo": map[string]any{"majorVersion": int64(16)},
+		},
+	}}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+
+	failClusterPatch := false
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(db, cluster).
+		WithStatusSubresource(&appv1alpha1.Database{}, withStatus).
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourcePatch: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+				if failClusterPatch && subResourceName == "status" && obj.GetObjectKind().GroupVersionKind() == cnpgClusterGVK {
+					return errors.New("transient apiserver error")
+				}
+				return c.SubResource(subResourceName).Patch(ctx, obj, patch, opts...)
+			},
+		}).Build()
+	r := &DatabaseReconciler{Client: cl, Scheme: scheme}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: db.Name, Namespace: db.Namespace}}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	readDB := func() appv1alpha1.Database {
+		t.Helper()
+		var got appv1alpha1.Database
+		must(cl.Get(ctx, req.NamespacedName, &got))
+		return got
+	}
+	updateClusterStatus := func(field string, val any) {
+		t.Helper()
+		live, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, db.Name)
+		must(unstructured.SetNestedField(live.Object, val, "status", field))
+		must(cl.Status().Update(ctx, live))
+	}
+	setSpecVersion := func(ver string) {
+		t.Helper()
+		got := readDB()
+		got.Spec.Version = ver
+		must(cl.Update(ctx, &got))
+	}
+	assertNotDispatched := func(label string, wantRequeue bool) {
+		t.Helper()
+		res, err := r.Reconcile(ctx, req)
+		must(err)
+		if wantRequeue && res.RequeueAfter != settleRequeue {
+			t.Fatalf("%s requeue = %v, want %v", label, res.RequeueAfter, settleRequeue)
+		}
+		if got := readDB(); got.Status.LastFailoverAt != "" {
+			t.Fatalf("%s stamped LastFailoverAt = %q, want empty", label, got.Status.LastFailoverAt)
+		}
+		live, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, db.Name)
+		if tp, _, _ := unstructured.NestedString(live.Object, "status", "targetPrimary"); tp != "" {
+			t.Fatalf("%s patched targetPrimary = %q, want empty", label, tp)
+		}
+	}
+
+	// 1. Standby not ready (readyInstances=1 even with 2 instanceNames):
+	// LastFailoverAt stays empty, targetPrimary untouched, reconcile requeues.
+	assertNotDispatched("no ready standby", true)
+
+	// 2. Standby becomes ready (readyInstances=2), but a pending or active
+	// major upgrade suppresses switchover without stamping LastFailoverAt.
+	updateClusterStatus("readyInstances", int64(2))
+	setSpecVersion("17")
+	assertNotDispatched("pending upgrade", false)
+
+	updateClusterStatus("phase", "Upgrading Postgres major version")
+	assertNotDispatched("active upgrade", false)
+	updateClusterStatus("phase", "Cluster in healthy state")
+
+	// 3. Upgrade cleared, but Cluster Status().Patch fails transiently:
+	// LastFailoverAt stays empty and reconcile requeues to retry.
+	setSpecVersion("16")
+	failClusterPatch = true
+	assertNotDispatched("patch failure", true)
+
+	// 4. Patch succeeds on retry: targetPrimary is patched to dpg-ha-fo-2 and
+	// LastFailoverAt records the exact RFC3339Nano FailoverAt.
+	failClusterPatch = false
+	_, err := r.Reconcile(ctx, req)
+	must(err)
+	if got := readDB(); got.Status.LastFailoverAt != failoverAt {
+		t.Fatalf("after switchover: LastFailoverAt = %q, want %q", got.Status.LastFailoverAt, failoverAt)
+	}
+	live, _ := liveObject(t, cl, cnpgClusterGVK, db.Namespace, db.Name)
+	if tp, _, _ := unstructured.NestedString(live.Object, "status", "targetPrimary"); tp != "dpg-ha-fo-2" {
+		t.Fatalf("targetPrimary = %q, want dpg-ha-fo-2", tp)
 	}
 }

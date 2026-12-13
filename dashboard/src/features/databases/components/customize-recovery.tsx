@@ -155,7 +155,9 @@ export function CustomizeRecovery({
             if (!canStart || plan == null) return;
             onStart({
               plan,
-              environmentId: placement.environmentId ?? undefined,
+              ...(keepsSourcePlacement || placement.environmentId == null
+                ? {}
+                : { environmentId: placement.environmentId }),
             });
           }}
         >

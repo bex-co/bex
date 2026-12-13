@@ -170,6 +170,9 @@ func (r *DatabaseReconciler) applyStorageFullDown(ctx context.Context, db *appv1
 // it, outside a resume's grace window. detail says what was full, for the
 // suspension's Event.
 func (r *DatabaseReconciler) confirmStorageFull(ctx context.Context, db *appv1alpha1.Database, sizeGB int32, detail string) error {
+	if !db.Status.Provisioned || db.IsUpgrading() {
+		return nil
+	}
 	now := r.databaseNow()
 	since, err := time.Parse(time.RFC3339, db.Annotations[appv1alpha1.AnnotationStorageFullSince])
 	if err != nil {
@@ -181,7 +184,7 @@ func (r *DatabaseReconciler) confirmStorageFull(ctx context.Context, db *appv1al
 			d.Annotations[appv1alpha1.AnnotationStorageFullGB] = strconv.FormatInt(int64(sizeGB), 10)
 		})
 	}
-	if now.Sub(since) < storageFullConfirm || !db.Status.Provisioned || db.Status.Phase == appv1alpha1.DBPhaseUpgrading {
+	if now.Sub(since) < storageFullConfirm {
 		return nil
 	}
 	if resumed, err := time.Parse(time.RFC3339, db.Annotations[appv1alpha1.AnnotationStorageFullResumed]); err == nil && now.Sub(resumed) < storageFullResumeGrace {

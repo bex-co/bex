@@ -479,6 +479,9 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	if err != nil {
 		return PostgresView{}, err
 	}
+	if err := RefuseRecoveryFailed(src); err != nil {
+		return PostgresView{}, err
+	}
 	if req.DatadogAPIKey != nil {
 		return PostgresView{}, fmt.Errorf("%w: recovery field datadogApiKey is unsupported", core.ErrBadRequest)
 	}
@@ -937,7 +940,7 @@ func checkExportPreconditions(d *appv1alpha1.Database, name string) (map[string]
 	if err := core.NotFoundIfDeleting(d); err != nil {
 		return nil, err
 	}
-	if err := refuseRecoveryFailed(d); err != nil {
+	if err := RefuseRecoveryFailed(d); err != nil {
 		return nil, err
 	}
 	if !d.Status.BackupsEnabled {
