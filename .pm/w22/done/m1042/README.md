@@ -1,6 +1,6 @@
 # w22 · m1042 — Run O, and every resource, data source, registry example and provider option of Render's Terraform provider graded live
 
-**Worker:** worker22 **Goal:** the Terraform checklist grades the pinned `render-oss/render` provider against what production runs now, and also grades the parts no run has touched: the registry's examples, `render_static_site`, the data sources upstream never tests live, and the two provider options that change how `apply` waits and deploys. **Status:** done (2026-12-13: Run O passes 28 of the 47 recorded tests at production's pin `f671026b8f7f`, one more than Runs K–M, with no regressions. The 11 registry examples pass 8 as written and 10 stripped. The supplementary configurations and both provider options were graded on production. New items: [w22/078](../078.md) and [w22/079](../../blocked/079.md))
+**Worker:** worker22 **Goal:** the Terraform checklist grades the pinned `render-oss/render` provider against what production runs now, and also grades the parts no run has touched: the registry's examples, `render_static_site`, the data sources upstream never tests live, and the two provider options that change how `apply` waits and deploys. **Status:** done (2026-12-13: Run O passes 28 of the 47 recorded tests at production's pin `f671026b8f7f`, one more than Runs K–M, with no regressions. The 11 registry examples pass 8 as written and 10 stripped. The supplementary configurations and both provider options were graded on production. New items: [w22/078](../078.md) and [w22/079](../079.md))
 
 ## Tasks (in order)
 
