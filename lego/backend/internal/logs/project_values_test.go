@@ -252,9 +252,9 @@ func TestProjectValuesRefusals(t *testing.T) {
 		args string
 		want string
 	}{
-		{`project:"prj-observed", label:"pod"`, `unknown log label "pod"`},
+		{`project:"prj-observed", label:"pod"`, "label must be one of instance|host|statusCode|method|level|type"},
 		// One resource's read keeps Render's six labels, as REST and MCP do.
-		{`resource:"web", label:"path"`, `unknown log label "path"`},
+		{`resource:"web", label:"path"`, "label must be one of instance|host|statusCode|method|level|type"},
 		{`project:"prj-observed", resource:"elsewhere", label:"instance"`, "does not belong to the requested scope"},
 		{`label:"instance"`, "logLabelValues requires resource or project"},
 		{`resource:"web", label:"instance", filterDocument:{filters: [], version: 1}`, "filterDocument applies to a project read"},

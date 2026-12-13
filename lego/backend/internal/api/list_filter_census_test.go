@@ -381,14 +381,20 @@ var unreached = regexp.MustCompile(`not configured|not found|NOT_FOUND|unavailab
 // required argument the census did not supply.
 func reaches(a answer) bool { return !a.refused || !unreached.MatchString(a.message) }
 
+// renderHandlerRange is a refusal Render's own MCP handler makes where its REST
+// API does not, so a tool that shares Render's name keeps it (ADR006). Render's
+// `list_logs` tool refuses a limit above 100 with "invalid limit <n>: must be
+// between 1 and 100" (render-oss/render-mcp-server), while REST admits 1000 for
+// the pinned CLI's log viewer and GraphQL `logs` follows REST.
+var renderHandlerRange = map[string]string{
+	"list-logs | limit 101": "MCP list_logs",
+}
+
 // censusDrift is every disagreement the census found that is not fixed, keyed
 // "<operation> | <case>", with the inbox note that owns it. A key whose
 // disagreement is gone fails the test, so the list only shrinks.
 var censusDrift = map[string]string{
-	"list-logs-values | label unknown value": "w2/110",
-	"list-sandboxes | status unknown value":  "w2/110",
-	"list-logs | limit 0":                    "w2/110",
-	"list-logs | limit 101":                  "w2/110",
+
 }
 
 // censusUnwired is every twin the in-memory server cannot drive end to end,
@@ -441,6 +447,9 @@ func TestListFiltersMeanTheSameOnEverySurface(t *testing.T) {
 				}
 			}
 			key := op + " | " + tc.name
+			if surface := renderHandlerRange[key]; surface != "" {
+				delete(answers, surface)
+			}
 			if _, ok := answers["REST"]; !ok {
 				continue
 			}

@@ -442,7 +442,7 @@ func TestListNeverIgnoresAFilter(t *testing.T) {
 			t.Errorf("list%s = %d %v (%s), want [%s]", query, code, got, body, want)
 		}
 	}
-	if code, _, body := listStatuses(t, mux, "?status=sleeping"); code != http.StatusBadRequest || !strings.Contains(body, "SANDBOX_STATUS_INVALID") {
+	if code, _, body := listStatuses(t, mux, "?status=sleeping"); code != http.StatusBadRequest || !strings.Contains(body, "SANDBOX_STATUS_INVALID") || !strings.Contains(body, "status must be one of creating|running") {
 		t.Errorf("unknown status = %d %s, want 400 SANDBOX_STATUS_INVALID", code, body)
 	}
 	// A group filter this deployment cannot apply (no group store) is refused

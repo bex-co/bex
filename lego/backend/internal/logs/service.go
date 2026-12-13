@@ -1713,14 +1713,23 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	return slices.Compact(slices.Sorted(slices.Values(values))), nil
 }
 
-// checkLabel refuses a label outside admitted by name: naming the offending
-// label beats an empty list, which a client would read as "this service has
-// no such values".
+// renderLabelOrder is the order Render's `label` enum lists the labels in, the
+// order REST's gate names them in. A bex-only label (path) is not listed.
+var renderLabelOrder = []string{LabelInstance, LabelHost, LabelStatusCode, LabelMethod, LabelLevel, LabelType}
+
+// checkLabel refuses a label outside admitted by name, in REST's gate sentence
+// (`label must be one of instance|host|...`): naming the offending label beats
+// an empty list, which a client would read as "this service has no such values".
 func checkLabel(label string, admitted []string) error {
-	if !slices.Contains(admitted, label) {
-		return fmt.Errorf("%w: unknown log label %q (want %s)", core.ErrBadRequest, label, strings.Join(admitted, "|"))
+	if slices.Contains(admitted, label) {
+		return nil
 	}
-	return nil
+	listed := slices.DeleteFunc(slices.Clone(renderLabelOrder), func(l string) bool { return !slices.Contains(admitted, l) })
+	if label == "" {
+		return fmt.Errorf("%w: label must be one of %s", core.ErrBadRequest, strings.Join(listed, "|"))
+	}
+	_, err := core.ParseEnum("label", label, listed...)
+	return err
 }
 
 // datastoreLogLabels are the labels a managed datastore's lines carry: an

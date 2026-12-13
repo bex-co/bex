@@ -26,9 +26,8 @@ limitations under the License.
 package sandbox
 
 import (
+	"cmp"
 	"encoding/json"
-	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -327,9 +326,12 @@ var renderListStatuses = []string{
 func parseStatusFilter(values []string) (map[Status]bool, error) {
 	want := make(map[Status]bool, len(values))
 	for _, status := range values {
-		if !slices.Contains(renderListStatuses, status) {
+		// ParseEnum passes an empty value; an empty status is still refused.
+		_, err := core.ParseEnum("status", cmp.Or(status, "-"), renderListStatuses...)
+		if err != nil {
+			// REST's gate sentence, keeping the code a sandbox client keys on.
 			return nil, core.NewBadRequestError("SANDBOX_STATUS_INVALID",
-				fmt.Sprintf("unknown sandbox status %q; use one of %s", status, strings.Join(renderListStatuses, ", ")),
+				strings.TrimPrefix(err.Error(), core.ErrBadRequest.Error()+": "),
 				map[string]any{"field": "status", "supported": renderListStatuses})
 		}
 		want[Status(status)] = true

@@ -210,7 +210,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 					jq.Deploy, _ = p.Args["deployId"].(string)
 					if n, ok := p.Args["limit"].(int); ok {
-						if err := core.CheckLimitRange(int64(n), maxLogLimit); err != nil {
+						if err := core.CheckLimitRange(int64(n), maxRESTLogLimit); err != nil {
 							return nil, err
 						}
 						jq.Limit = int64(n)
@@ -240,7 +240,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				jq.Deploy, _ = p.Args["deployId"].(string)
 				if n, ok := p.Args["limit"].(int); ok {
-					if err := core.CheckLimitRange(int64(n), maxLogLimit); err != nil {
+					if err := core.CheckLimitRange(int64(n), maxRESTLogLimit); err != nil {
 						return nil, err
 					}
 					jq.Limit = int64(n)

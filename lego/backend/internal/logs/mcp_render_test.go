@@ -197,10 +197,10 @@ func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []int{0, -5, 101, 9999} {
+	for _, bad := range []int{0, -5, 1001, 9999} {
 		q := fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:%d) { hasMore } }`, start, end, bad)
 		res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx})
-		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 1000") {
 			t.Errorf("GraphQL logs limit=%d errors = %v, want bad request", bad, res.Errors)
 		}
 	}

@@ -261,15 +261,20 @@ func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
 		}
 	}
 
-	// Unlike REST (which admits 1..1000 for Render CLI paging, w3/m475), GraphQL
-	// and MCP enforce Render's 1..100 ceiling and reject oversize limits
-	// (w9/m799 / w31/012), while limit=100 returns a full page with hasMore.
+	// GraphQL admits REST's 1..1000 (w2/110) and serves the clamped page; MCP
+	// list_logs keeps Render's own handler ceiling of 100 (w9/m799 / w31/012).
+	// limit=100 returns a full page with hasMore.
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ logs(resource:"web", startTime:"` + start + `", endTime:"` + end + `", limit:1000) { hasMore logs { message } } }`, Context: context.Background()}); len(res.Errors) == 0 {
-		t.Fatalf("GraphQL logs limit=1000 succeeded, want bad request")
+	if res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ logs(resource:"web", startTime:"` + start + `", endTime:"` + end + `", limit:1001) { hasMore logs { message } } }`, Context: context.Background()}); len(res.Errors) == 0 {
+		t.Fatalf("GraphQL logs limit=1001 succeeded, want bad request")
+	}
+	var viaGraphQL1000 wirePage
+	raw1000, _ := json.Marshal(runQuery(t, schema, `{ logs(resource:"web", startTime:"`+start+`", endTime:"`+end+`", limit:1000) { hasMore logs { message } } }`)["logs"])
+	if err := json.Unmarshal(raw1000, &viaGraphQL1000); err != nil || len(viaGraphQL1000.Logs) != maxLogLimit || !viaGraphQL1000.HasMore {
+		t.Fatalf("GraphQL logs limit=1000 = %d lines hasMore=%v (%v), want a clamped page of %d and more", len(viaGraphQL1000.Logs), viaGraphQL1000.HasMore, err, maxLogLimit)
 	}
 	if result, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
 		"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": 1000}}); err != nil || !result.IsError {
