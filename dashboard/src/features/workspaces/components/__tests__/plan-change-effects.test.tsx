@@ -46,9 +46,9 @@ describe("PlanChangeEffects", () => {
     expect(
       screen.getByText("To initiate the changes to your plan, including:"),
     ).toBeInTheDocument();
-    const items = within(screen.getByTestId("plan-change-effects")).getAllByRole(
-      "listitem",
-    );
+    const items = within(
+      screen.getByTestId("plan-change-effects"),
+    ).getAllByRole("listitem");
     expect(items.map((el) => el.textContent)).toEqual([
       "Retention period for point-in-time recovery will be reduced from 7 days to 3 days. Affects 1 database (prod-db).",
       "Log and metrics retention will be reduced from 14 days to 7 days. Logs and metrics older than 7 days will no longer be available.",
@@ -69,9 +69,9 @@ describe("PlanChangeEffects", () => {
   it("pins the Scale to Pro downgrade list for an org primary", () => {
     render(<PlanChangeEffects effects={SCALE_TO_PRO_EFFECTS} />);
 
-    const items = within(screen.getByTestId("plan-change-effects")).getAllByRole(
-      "listitem",
-    );
+    const items = within(
+      screen.getByTestId("plan-change-effects"),
+    ).getAllByRole("listitem");
     expect(items.map((el) => el.textContent)).toEqual([
       "The organization will be removed. Its org-level features end, and this workspace continues as a standalone workspace.",
       "Org-level login enforcement will be removed. Team members will be able to use other sign-in methods based on workspace login enforcement settings.",
@@ -133,9 +133,9 @@ describe("PlanChangeEffects", () => {
       />,
     );
 
-    const items = within(screen.getByTestId("plan-change-effects")).getAllByRole(
-      "listitem",
-    );
+    const items = within(
+      screen.getByTestId("plan-change-effects"),
+    ).getAllByRole("listitem");
     expect(items.map((el) => el.textContent)).toEqual([
       "Retention period for point-in-time recovery will be reduced from 7 days to 3 days. Paid Postgres databases will only be recoverable within the past 3 days.",
       "Autoscaling will be unavailable. Going forward you can configure the number of instances manually.",
@@ -207,5 +207,45 @@ describe("PlanChangeEffects", () => {
       within(screen.getByTestId("plan-change-effects")).getByRole("listitem")
         .textContent,
     ).toContain("5 active services (a, b, c, and 2 others).");
+  });
+
+  it("names affected org workspaces when Enterprise to Scale meters custom domains across workspaces", () => {
+    const { rerender } = render(
+      <PlanChangeEffects
+        effects={[
+          {
+            kind: "custom_domains_metered",
+            items: ["beta"],
+            from: 26,
+            to: 25,
+          },
+        ]}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("plan-change-effects")).getByRole("listitem")
+        .textContent,
+    ).toBe(
+      "Custom domains above 25 will be metered. 1 workspace (beta) exceeds the 25 included custom domains; domains beyond 25 per workspace are billed at $0.175/domain per month.",
+    );
+
+    rerender(
+      <PlanChangeEffects
+        effects={[
+          {
+            kind: "custom_domains_metered",
+            items: ["acme", "beta"],
+            from: 56,
+            to: 25,
+          },
+        ]}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("plan-change-effects")).getByRole("listitem")
+        .textContent,
+    ).toBe(
+      "Custom domains above 25 will be metered. 2 workspaces (acme, beta) exceed the 25 included custom domains; domains beyond 25 per workspace are billed at $0.175/domain per month.",
+    );
   });
 });

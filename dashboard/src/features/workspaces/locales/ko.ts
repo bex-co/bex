@@ -1417,6 +1417,12 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_other": {
+    message:
+      "{count}개 워크스페이스({list})가 포함된 사용자 지정 도메인 {to}개를 초과합니다. 워크스페이스당 {to}개를 초과하는 도메인은 월 도메인당 {price}가 청구됩니다.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
   "workspaces.planEffectAgentIdleTimeoutLead": {
     message:
       "사용자 지정 에이전트 세션 유휴 시간 제한을 사용할 수 없게 됩니다.",

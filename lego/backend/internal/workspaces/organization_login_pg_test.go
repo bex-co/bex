@@ -414,3 +414,44 @@ func TestAMemberTheOrgBlocksDoesNotReadItsWorkspacesConfiguration(t *testing.T) 
 		t.Errorf("the primary's own requirement still blocks the Member, yet its rules were read: %v", got[f.primary])
 	}
 }
+
+func TestDissolveOrganizationPG_InvalidatesGateWithoutClockAdvance(t *testing.T) {
+	f := newOrgLoginFixture(t)
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	f.gate = twofactor.New(twofactor.Config{
+		Settings:   f.pg,
+		Enrollment: f.svc.Identities,
+		Google:     googleAccounts{f.owner: true, f.owner2: false, f.member: false, f.wsAdmin: false, f.guest: false},
+		Now:        func() time.Time { return now },
+	})
+	f.svc.Base.TwoFactor = f.gate
+	f.svc.GoogleLogin = f.gate
+	f.svc.TwoFactorChanged = func(id string) { f.changed = append(f.changed, id); f.gate.Invalidate(id) }
+
+	// Remove the secondary so the primary can dissolve the org to Pro.
+	if err := f.pg.DeleteTenant(context.Background(), f.secondary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SetOrganizationRequireTwoFactor(asGoogle(f.owner), f.org.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	f.changed = nil
+
+	unEnrolled := core.Identity{Subject: f.member, Method: core.MethodSession, Human: true, SignIn: core.SignInGoogle}
+	if err := f.gate.Check(context.Background(), f.primary, unEnrolled); !isCoded(err, core.ErrForbidden, core.CodeWorkspaceTwoFactorRequired) {
+		t.Fatalf("pre-dissolution gate.Check = %v, want %s", err, core.CodeWorkspaceTwoFactorRequired)
+	}
+	if err := f.gate.CheckOrganization(context.Background(), f.org.ID, unEnrolled); !isCoded(err, core.ErrForbidden, core.CodeWorkspaceTwoFactorRequired) {
+		t.Fatalf("pre-dissolution gate.CheckOrganization = %v, want %s", err, core.CodeWorkspaceTwoFactorRequired)
+	}
+
+	if _, err := f.svc.ChangePlan(asGoogle(f.owner), f.primary, store.PlanPro); err != nil {
+		t.Fatalf("ChangePlan -> pro: %v", err)
+	}
+	if !slices.Contains(f.changed, core.OrganizationObject(f.org.ID)) || !slices.Contains(f.changed, f.primary) {
+		t.Fatalf("invalidated = %v, want org and primary", f.changed)
+	}
+	if err := f.gate.Check(context.Background(), f.primary, unEnrolled); err != nil {
+		t.Fatalf("post-dissolution gate.Check without clock advance = %v, want nil", err)
+	}
+}

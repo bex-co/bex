@@ -1498,6 +1498,18 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_one": {
+    message:
+      "{count} workspace ({list}) exceeds the {to} included custom domains; domains beyond {to} per workspace are billed at {price}/domain per month.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming 1 affected org workspace",
+  },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_other": {
+    message:
+      "{count} workspaces ({list}) exceed the {to} included custom domains; domains beyond {to} per workspace are billed at {price}/domain per month.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
   "workspaces.planEffectAgentIdleTimeoutLead": {
     message: "Custom agent session idle timeouts will be unavailable.",
     description:

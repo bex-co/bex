@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/graphql-go/graphql"
@@ -107,16 +108,17 @@ func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]Pla
 	if err != nil {
 		return nil, err
 	}
+	var orgs OrganizationStore
 	var org *store.Organization
-	if orgs, ok := s.organizations(); ok && t.OrganizationID != "" {
-		o, err := orgs.GetOrganization(ctx, t.OrganizationID)
+	if orgStore, ok := s.organizations(); ok && t.OrganizationID != "" {
+		o, err := orgStore.GetOrganization(ctx, t.OrganizationID)
 		if err != nil {
 			return nil, mapStoreErr(err)
 		}
 		if t.ID != o.PrimaryWorkspaceID {
 			return nil, core.NewOrganizationPlanOnPrimaryError(o.ID, o.PrimaryWorkspaceID)
 		}
-		org = &o
+		orgs, org = orgStore, &o
 	}
 	effects := []PlanChangeEffect{}
 	if !core.PlanDowngrade(t.Plan, plan) {
@@ -238,13 +240,23 @@ func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]Pla
 		})
 	}
 
-	if included, unlimited := core.IncludedCustomDomains(plan); !unlimited && usage.customDomainCount > included {
-		effects = append(effects, PlanChangeEffect{
-			Kind:  EffectCustomDomainsMetered,
-			Items: []string{},
-			From:  usage.customDomainCount,
-			To:    included,
-		})
+	if included, unlimited := core.IncludedCustomDomains(plan); !unlimited {
+		if org != nil && core.OrganizationPlan(plan) {
+			effect, ok, err := s.orgCustomDomainsMeteredEffect(ctx, orgs, org.ID, t, usage.customDomainCount, included)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				effects = append(effects, effect)
+			}
+		} else if usage.customDomainCount > included {
+			effects = append(effects, PlanChangeEffect{
+				Kind:  EffectCustomDomainsMetered,
+				Items: []string{},
+				From:  usage.customDomainCount,
+				To:    included,
+			})
+		}
 	}
 
 	if core.PlanAllows(t.Plan, core.FeatureAgentIdleTimeout) && !core.PlanAllows(plan, core.FeatureAgentIdleTimeout) {
@@ -284,7 +296,7 @@ func (s *Service) planEffectUsage(ctx context.Context, workspaceID, fromPlan, to
 			if a.Status.ManagedOIDC != nil && len(a.Status.ManagedOIDC.Mounted()) > 0 {
 				u.oidcServices = append(u.oidcServices, name)
 			}
-			u.customDomainCount += len(core.AppCustomDomains(&a))
+			u.customDomainCount += specBillableCustomDomainCount(&a)
 		}
 		slices.Sort(u.autoscaledServices)
 		slices.Sort(u.oidcServices)
@@ -314,14 +326,11 @@ func (s *Service) planEffectUsage(ctx context.Context, workspaceID, fromPlan, to
 	// since its answer is unused otherwise.
 	if st, ok := s.Store.(planEffectDomainStore); ok {
 		if _, unlimited := core.IncludedCustomDomains(toPlan); !unlimited {
-			counted, err := st.CountedCustomDomains(ctx, time.Now(), workspaceID)
+			counted, err := countedCustomDomainTotal(ctx, st, workspaceID)
 			if err != nil {
-				return u, mapStoreErr(err)
+				return u, err
 			}
-			u.customDomainCount = 0
-			for _, ws := range counted {
-				u.customDomainCount += len(ws.VerifiedAt)
-			}
+			u.customDomainCount = counted
 		}
 	}
 
@@ -356,6 +365,120 @@ func nonNilStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// specBillableCustomDomainCount counts the custom domains on a's spec that
+// bill toward the workspace's included allowance (storeless fallback, matching
+// store.CountedCustomDomains's redirect_for_name IS NULL rule): auto-added
+// www/apex redirect siblings in a.Spec.HostRedirects are excluded.
+func specBillableCustomDomainCount(a *appv1alpha1.App) int {
+	hosts := core.AppCustomDomains(a)
+	if len(hosts) == 0 || len(a.Spec.HostRedirects) == 0 {
+		return len(hosts)
+	}
+	redirects := make(map[string]struct{}, len(a.Spec.HostRedirects))
+	for h := range a.Spec.HostRedirects {
+		if norm := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), ".")); norm != "" {
+			redirects[norm] = struct{}{}
+		}
+	}
+	count := 0
+	for _, h := range hosts {
+		if _, isRedirect := redirects[h]; !isRedirect {
+			count++
+		}
+	}
+	return count
+}
+
+func countedCustomDomainTotal(ctx context.Context, st planEffectDomainStore, workspaceID string) (int, error) {
+	counted, err := st.CountedCustomDomains(ctx, time.Now(), workspaceID)
+	if err != nil {
+		return 0, mapStoreErr(err)
+	}
+	total := 0
+	for _, ws := range counted {
+		total += len(ws.VerifiedAt)
+	}
+	return total, nil
+}
+
+func (s *Service) workspaceCustomDomainCount(ctx context.Context, workspaceID string) (int, error) {
+	if st, ok := s.Store.(planEffectDomainStore); ok {
+		return countedCustomDomainTotal(ctx, st, workspaceID)
+	}
+	if s.Client == nil {
+		return 0, nil
+	}
+	var apps appv1alpha1.AppList
+	if err := s.ListByTenant(ctx, &apps, workspaceID); err != nil {
+		return 0, fmt.Errorf("listing services: %w", err)
+	}
+	total := 0
+	for _, a := range core.ServiceApps(apps.Items) {
+		if !a.DeletionTimestamp.IsZero() {
+			continue
+		}
+		total += specBillableCustomDomainCount(&a)
+	}
+	return total, nil
+}
+
+// orgCustomDomainsMeteredEffect evaluates every workspace in orgID against
+// included when an Enterprise -> Scale downgrade keeps the organization and
+// narrows every org workspace from unlimited custom domains to Scale's 25.
+// Items stays empty when only the primary workspace exceeds included so
+// single-workspace callers keep their copy, and carries sorted affected
+// workspace labels whenever any secondary workspace is affected.
+func (s *Service) orgCustomDomainsMeteredEffect(
+	ctx context.Context, orgs OrganizationStore, orgID string,
+	primary store.Tenant, primaryCount, included int,
+) (PlanChangeEffect, bool, error) {
+	orgWorkspaces, err := orgs.ListOrganizationWorkspaces(ctx, orgID)
+	if err != nil {
+		return PlanChangeEffect{}, false, mapStoreErr(err)
+	}
+	var affected []string
+	totalDomains := 0
+	sawPrimary := false
+	onlyPrimary := true
+	for _, w := range orgWorkspaces {
+		var n int
+		if w.ID == primary.ID {
+			sawPrimary = true
+			n = primaryCount
+		} else {
+			n, err = s.workspaceCustomDomainCount(ctx, w.ID)
+			if err != nil {
+				return PlanChangeEffect{}, false, err
+			}
+		}
+		if n > included {
+			affected = append(affected, w.Label())
+			totalDomains += n
+			if w.ID != primary.ID {
+				onlyPrimary = false
+			}
+		}
+	}
+	if !sawPrimary && primaryCount > included {
+		affected = append(affected, primary.Label())
+		totalDomains += primaryCount
+	}
+	if len(affected) == 0 {
+		return PlanChangeEffect{}, false, nil
+	}
+	items := []string{}
+	if !onlyPrimary {
+		slices.Sort(affected)
+		items = affected
+	}
+	return PlanChangeEffect{
+		Kind:  EffectCustomDomainsMetered,
+		Items: items,
+		From:  totalDomains,
+		To:    included,
+	}, true, nil
 }
 
 var planChangeEffectGQLType = graphql.NewObject(graphql.ObjectConfig{

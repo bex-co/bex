@@ -1439,6 +1439,12 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_other": {
+    message:
+      "{count} 件のワークスペース（{list}）が含まれる {to} 件のカスタムドメインを超えています。ワークスペースあたり {to} 件を超えるドメインは月額 {price}/ドメインで課金されます。",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
   "workspaces.planEffectAgentIdleTimeoutLead": {
     message:
       "カスタムのエージェントセッションアイドルタイムアウトは利用できなくなります。",

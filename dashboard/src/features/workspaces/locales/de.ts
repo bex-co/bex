@@ -1526,6 +1526,18 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_one": {
+    message:
+      "{count} Workspace ({list}) überschreitet die {to} enthaltenen benutzerdefinierten Domains; Domains über {to} pro Workspace hinaus kosten {price}/Domain pro Monat.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming 1 affected org workspace",
+  },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_other": {
+    message:
+      "{count} Workspaces ({list}) überschreiten die {to} enthaltenen benutzerdefinierten Domains; Domains über {to} pro Workspace hinaus kosten {price}/Domain pro Monat.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
   "workspaces.planEffectAgentIdleTimeoutLead": {
     message:
       "Benutzerdefinierte Leerlauf-Timeouts für Agent-Sitzungen sind nicht verfügbar.",

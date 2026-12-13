@@ -1665,7 +1665,7 @@ func (s *Service) changePlan(ctx context.Context, t store.Tenant, plan string) (
 	// any authoritative plan write. Downgrades remain available during dunning
 	// so an administrator can recover the workspace; the normal resource and
 	// role-capacity checks below still protect the target plan.
-	if workspacePaidPlan(plan) {
+	if workspacePaidPlan(plan) && !core.PlanDowngrade(t.Plan, plan) {
 		if err := s.RequirePlanBilling(ctx, id, plan); err != nil {
 			return WorkspaceView{}, err
 		}
@@ -1681,6 +1681,9 @@ func (s *Service) changePlan(ctx context.Context, t store.Tenant, plan string) (
 	nt, err := s.Store.UpdateTenantPlan(ctx, id, plan)
 	if err != nil {
 		return WorkspaceView{}, mapStoreErr(err)
+	}
+	if s.TwoFactorChanged != nil && (nt.RequireTwoFactor != t.RequireTwoFactor || nt.RequireGoogleLogin != t.RequireGoogleLogin) {
+		s.TwoFactorChanged(nt.ID)
 	}
 	return view(nt, "admin"), nil
 }

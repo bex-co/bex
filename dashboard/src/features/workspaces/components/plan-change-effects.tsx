@@ -96,7 +96,9 @@ function effectCopy(effect: PlanChangeEffect, t: Translate): EffectCopy | null {
         return count > 0
           ? {
               lead: t("workspaces.planEffectWebhooksExistingLead"),
-              detail: t("workspaces.planEffectWebhooksExistingDetail", { list }),
+              detail: t("workspaces.planEffectWebhooksExistingDetail", {
+                list,
+              }),
             }
           : {
               lead: t("workspaces.planEffectWebhooksUnavailableLead"),
@@ -141,11 +143,19 @@ function effectCopy(effect: PlanChangeEffect, t: Translate): EffectCopy | null {
     case "custom_domains_metered":
       return {
         lead: t("workspaces.planEffectCustomDomainsLead", { to }),
-        detail: t("workspaces.planEffectCustomDomainsDetail", {
-          from,
-          to,
-          price: CUSTOM_DOMAIN_PRICE,
-        }),
+        detail:
+          count > 0
+            ? t("workspaces.planEffectCustomDomainsWorkspacesDetail", {
+                count,
+                list,
+                to,
+                price: CUSTOM_DOMAIN_PRICE,
+              })
+            : t("workspaces.planEffectCustomDomainsDetail", {
+                from,
+                to,
+                price: CUSTOM_DOMAIN_PRICE,
+              }),
       };
     case "agent_idle_timeout":
       return {
@@ -171,7 +181,9 @@ export function PlanChangeEffects({
   const { t } = useTranslations();
   const rows = effects
     .map((effect) => ({ kind: effect.kind, copy: effectCopy(effect, t) }))
-    .filter((row): row is { kind: string; copy: EffectCopy } => row.copy !== null);
+    .filter(
+      (row): row is { kind: string; copy: EffectCopy } => row.copy !== null,
+    );
   if (rows.length === 0) return null;
   return (
     <div className="space-y-2 text-sm" data-testid="plan-change-effects">

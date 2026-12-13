@@ -19,7 +19,9 @@ package workspaces
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -57,6 +59,27 @@ func (f *fakeEffectsStore) GetOrganization(_ context.Context, id string) (store.
 		return store.Organization{}, store.ErrNotFound
 	}
 	return o, nil
+}
+func (f *fakeEffectsStore) ListOrganizationWorkspaces(_ context.Context, orgID string) ([]store.Tenant, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.Tenant
+	for _, t := range f.tenants {
+		if t.OrganizationID == orgID {
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.Tenant) int {
+		switch {
+		case a.ID < b.ID:
+			return -1
+		case a.ID > b.ID:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return out, nil
 }
 func (f *fakeEffectsStore) ListWebhookEndpoints(_ context.Context, tenantIDs []string, _ time.Time, _ string, _ int) ([]store.WebhookEndpoint, error) {
 	var out []store.WebhookEndpoint
@@ -533,4 +556,258 @@ func TestPlanChangeEffectsCustomDomainsBoundaries(t *testing.T) {
 	if !sawAtBoundary || !sawPastBoundary {
 		t.Fatalf("matrix missed a boundary: at=%v past=%v", sawAtBoundary, sawPastBoundary)
 	}
+}
+
+func makeHosts(prefix string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s-%d.acme.test", prefix, i)
+	}
+	return out
+}
+
+func TestPlanChangeEffectsStorelessFallbackExcludesHostRedirects(t *testing.T) {
+	t.Run("two apex domains with auto-added www redirects stay within Hobby allowance", func(t *testing.T) {
+		st := newFakeEffectsStore()
+		svc := allowSvc(st, &fakeGranter{}, nil, nil)
+		w, err := svc.Create(ctxAs("user-a"), "acme", store.PlanPro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).WithRuntimeObjects(&appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "srv-web", Namespace: w.ID,
+				Labels: map[string]string{core.LabelTenant: w.ID},
+			},
+			Spec: appv1alpha1.AppSpec{
+				DisplayName: "web",
+				Type:        appv1alpha1.TypeWebService,
+				Hosts:       []string{"example1.com", "www.example1.com", "example2.com", "www.example2.com"},
+				HostRedirects: map[string]string{
+					"WWW.EXAMPLE1.COM.": "example1.com",
+					"www.example2.com":  "example2.com",
+				},
+			},
+		}).Build()
+
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), w.ID, store.PlanHobby)
+		if err != nil {
+			t.Fatalf("PlanChangeEffects: %v", err)
+		}
+		if e, found := customDomainsEffect(got); found {
+			t.Fatalf("2 apex + 2 redirect siblings should not exceed Hobby's 2 included, got %+v", e)
+		}
+	})
+
+	t.Run("three apex domains with auto-added www redirects report From 3 not 6", func(t *testing.T) {
+		st := newFakeEffectsStore()
+		svc := allowSvc(st, &fakeGranter{}, nil, nil)
+		w, err := svc.Create(ctxAs("user-a"), "acme", store.PlanPro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).WithRuntimeObjects(&appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "srv-web", Namespace: w.ID,
+				Labels: map[string]string{core.LabelTenant: w.ID},
+			},
+			Spec: appv1alpha1.AppSpec{
+				DisplayName: "web",
+				Type:        appv1alpha1.TypeWebService,
+				Hosts: []string{
+					"example1.com", "www.example1.com",
+					"example2.com", "www.example2.com",
+					"example3.com", "www.example3.com",
+				},
+				HostRedirects: map[string]string{
+					"www.example1.com": "example1.com",
+					"www.example2.com": "example2.com",
+					"www.example3.com": "example3.com",
+				},
+			},
+		}).Build()
+
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), w.ID, store.PlanHobby)
+		if err != nil {
+			t.Fatalf("PlanChangeEffects: %v", err)
+		}
+		e, found := customDomainsEffect(got)
+		if !found {
+			t.Fatalf("expected custom_domains_metered, got %+v", got)
+		}
+		want := PlanChangeEffect{Kind: EffectCustomDomainsMetered, Items: []string{}, From: 3, To: 2}
+		if !reflect.DeepEqual(e, want) {
+			t.Fatalf("effect = %+v, want %+v", e, want)
+		}
+	})
+}
+
+func TestPlanChangeEffectsEnterpriseToScaleEvaluatesAllOrgWorkspaces(t *testing.T) {
+	setupOrg := func(t *testing.T, withDomainStore bool) (*Service, *fakeEffectsStore, *domainFakeStore, WorkspaceView, WorkspaceView) {
+		t.Helper()
+		st := newFakeEffectsStore()
+		var dst *domainFakeStore
+		var storeArg WorkspaceStore = st
+		if withDomainStore {
+			dst = &domainFakeStore{fakeEffectsStore: st, domains: map[string][]store.CustomDomainUsage{}}
+			storeArg = dst
+		}
+		svc := allowSvc(storeArg, &fakeGranter{}, nil, nil)
+		primary, err := svc.Create(ctxAs("user-a"), "acme", store.PlanScale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secondary, err := svc.Create(ctxAs("user-a"), "beta", store.PlanScale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{primary.ID, secondary.ID} {
+			ten := st.tenants[id]
+			ten.Plan = store.PlanEnterprise
+			ten.OrganizationID = "org-1"
+			st.tenants[id] = ten
+		}
+		st.orgs["org-1"] = store.Organization{
+			ID:                 "org-1",
+			Name:               "Acme Org",
+			PrimaryWorkspaceID: primary.ID,
+			Plan:               store.PlanEnterprise,
+		}
+		return svc, st, dst, primary, secondary
+	}
+
+	verifiedUsage := func(wsID string, n int) []store.CustomDomainUsage {
+		at := make([]time.Time, n)
+		for i := range at {
+			at[i] = time.Date(2026, time.October, 1, i, 0, 0, 0, time.UTC)
+		}
+		return []store.CustomDomainUsage{{WorkspaceID: wsID, Plan: store.PlanEnterprise, VerifiedAt: at}}
+	}
+
+	t.Run("secondary exceeds 25 via CountedCustomDomains while primary has 0", func(t *testing.T) {
+		svc, _, dst, primary, secondary := setupOrg(t, true)
+		dst.domains[secondary.ID] = verifiedUsage(secondary.ID, 26)
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).Build()
+
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), primary.ID, store.PlanScale)
+		if err != nil {
+			t.Fatalf("PlanChangeEffects: %v", err)
+		}
+		want := []PlanChangeEffect{
+			{Kind: EffectCustomDomainsMetered, Items: []string{"beta"}, From: 26, To: 25},
+			{Kind: EffectAgentIdleTimeout, Items: []string{}},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("effects =\n%+v\nwant:\n%+v", got, want)
+		}
+	})
+
+	t.Run("both primary and secondary exceed 25 names both sorted", func(t *testing.T) {
+		svc, _, dst, primary, secondary := setupOrg(t, true)
+		dst.domains[primary.ID] = verifiedUsage(primary.ID, 30)
+		dst.domains[secondary.ID] = verifiedUsage(secondary.ID, 26)
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).Build()
+
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), primary.ID, store.PlanScale)
+		if err != nil {
+			t.Fatalf("PlanChangeEffects: %v", err)
+		}
+		e, found := customDomainsEffect(got)
+		if !found {
+			t.Fatalf("expected custom_domains_metered, got %+v", got)
+		}
+		want := PlanChangeEffect{Kind: EffectCustomDomainsMetered, Items: []string{"acme", "beta"}, From: 56, To: 25}
+		if !reflect.DeepEqual(e, want) {
+			t.Fatalf("effect = %+v, want %+v", e, want)
+		}
+	})
+
+	t.Run("only primary exceeds 25 keeps single-workspace Items empty", func(t *testing.T) {
+		svc, _, dst, primary, secondary := setupOrg(t, true)
+		dst.domains[primary.ID] = verifiedUsage(primary.ID, 28)
+		dst.domains[secondary.ID] = verifiedUsage(secondary.ID, 25)
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).Build()
+
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), primary.ID, store.PlanScale)
+		if err != nil {
+			t.Fatalf("PlanChangeEffects: %v", err)
+		}
+		e, found := customDomainsEffect(got)
+		if !found {
+			t.Fatalf("expected custom_domains_metered, got %+v", got)
+		}
+		want := PlanChangeEffect{Kind: EffectCustomDomainsMetered, Items: []string{}, From: 28, To: 25}
+		if !reflect.DeepEqual(e, want) {
+			t.Fatalf("effect = %+v, want %+v", e, want)
+		}
+	})
+
+	t.Run("storeless secondary counts non-redirect live domains and skips terminating apps", func(t *testing.T) {
+		svc, _, _, primary, secondary := setupOrg(t, false)
+		now := metav1.Now()
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).WithRuntimeObjects(
+			&appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "srv-sec-live", Namespace: secondary.ID,
+					Labels: map[string]string{core.LabelTenant: secondary.ID},
+				},
+				Spec: appv1alpha1.AppSpec{
+					DisplayName: "sec-live",
+					Type:        appv1alpha1.TypeWebService,
+					Hosts:       append(makeHosts("d", 25), "www.d-0.acme.test", "www.d-1.acme.test"),
+					HostRedirects: map[string]string{
+						"www.d-0.acme.test": "d-0.acme.test",
+						"www.d-1.acme.test": "d-1.acme.test",
+					},
+				},
+			},
+			&appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "srv-sec-deleting", Namespace: secondary.ID,
+					Labels:            map[string]string{core.LabelTenant: secondary.ID},
+					DeletionTimestamp: &now,
+					Finalizers:        []string{"bex.co/test"},
+				},
+				Spec: appv1alpha1.AppSpec{
+					DisplayName: "sec-deleting",
+					Type:        appv1alpha1.TypeWebService,
+					Hosts:       makeHosts("gone", 10),
+				},
+			},
+		).Build()
+
+		got, err := svc.PlanChangeEffects(ctxAs("user-a"), primary.ID, store.PlanScale)
+		if err != nil {
+			t.Fatalf("PlanChangeEffects: %v", err)
+		}
+		if e, found := customDomainsEffect(got); found {
+			t.Fatalf("25 non-redirect + 2 redirect + deleting app must not emit custom_domains_metered, got %+v", e)
+		}
+
+		// Adding one real non-redirect domain on the secondary tips it to 26.
+		svc.Client = fake.NewClientBuilder().WithScheme(effectsScheme(t)).WithRuntimeObjects(&appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "srv-sec-live", Namespace: secondary.ID,
+				Labels: map[string]string{core.LabelTenant: secondary.ID},
+			},
+			Spec: appv1alpha1.AppSpec{
+				DisplayName: "sec-live",
+				Type:        appv1alpha1.TypeWebService,
+				Hosts:       makeHosts("d", 26),
+			},
+		}).Build()
+
+		got, err = svc.PlanChangeEffects(ctxAs("user-a"), primary.ID, store.PlanScale)
+		if err != nil {
+			t.Fatalf("PlanChangeEffects (26): %v", err)
+		}
+		e, found := customDomainsEffect(got)
+		if !found {
+			t.Fatalf("expected custom_domains_metered for 26 secondary domains, got %+v", got)
+		}
+		want := PlanChangeEffect{Kind: EffectCustomDomainsMetered, Items: []string{"beta"}, From: 26, To: 25}
+		if !reflect.DeepEqual(e, want) {
+			t.Fatalf("effect = %+v, want %+v", e, want)
+		}
+	})
 }

@@ -1662,6 +1662,30 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_one": {
+    message:
+      "{count} рабочее пространство ({list}) превышает лимит в {to} включённых пользовательских доменов; домены сверх {to} на рабочее пространство оплачиваются по {price}/домен в месяц.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming 1 affected org workspace",
+  },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_few": {
+    message:
+      "{count} рабочих пространства ({list}) превышают лимит в {to} включённых пользовательских доменов; домены сверх {to} на рабочее пространство оплачиваются по {price}/домен в месяц.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_many": {
+    message:
+      "{count} рабочих пространств ({list}) превышают лимит в {to} включённых пользовательских доменов; домены сверх {to} на рабочее пространство оплачиваются по {price}/домен в месяц.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_other": {
+    message:
+      "{count} рабочих пространств ({list}) превышают лимит в {to} включённых пользовательских доменов; домены сверх {to} на рабочее пространство оплачиваются по {price}/домен в месяц.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
   "workspaces.planEffectAgentIdleTimeoutLead": {
     message:
       "Пользовательский таймаут простоя сессий агентов станет недоступен.",

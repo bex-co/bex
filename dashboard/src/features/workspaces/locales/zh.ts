@@ -1382,6 +1382,12 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_other": {
+    message:
+      "{count} 个工作区（{list}）超出了所含的 {to} 个自定义域名；每个工作区超出 {to} 个的部分将按每个域名每月 {price} 计费。",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
   "workspaces.planEffectAgentIdleTimeoutLead": {
     message: "自定义 Agent 会话空闲超时将不可用。",
     description:

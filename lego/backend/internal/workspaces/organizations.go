@@ -559,8 +559,10 @@ func (s *Service) changeOrganizationPlan(ctx context.Context, orgs OrganizationS
 		return WorkspaceView{}, core.NewOrganizationPlanOnPrimaryError(o.ID, o.PrimaryWorkspaceID)
 	}
 	if core.OrganizationPlan(plan) {
-		if err := s.RequirePlanBilling(ctx, t.ID, plan); err != nil {
-			return WorkspaceView{}, err
+		if !core.PlanDowngrade(t.Plan, plan) {
+			if err := s.RequirePlanBilling(ctx, t.ID, plan); err != nil {
+				return WorkspaceView{}, err
+			}
 		}
 		moved, err := orgs.ChangeOrganizationPlan(ctx, o.ID, plan)
 		if err != nil {
@@ -605,6 +607,15 @@ func (s *Service) changeOrganizationPlan(ctx context.Context, orgs OrganizationS
 			return WorkspaceView{}, core.NewOrganizationDowngradeBlockedError(o.ID, plan, []core.DowngradePrecondition{{Kind: core.PreconditionSecondaryWorkspaces}})
 		}
 		return WorkspaceView{}, mapStoreErr(err)
+	}
+	if s.TwoFactorChanged != nil {
+		s.TwoFactorChanged(core.OrganizationObject(o.ID))
+		s.TwoFactorChanged(nt.ID)
+		for _, w := range workspaces {
+			if w.ID != nt.ID {
+				s.TwoFactorChanged(w.ID)
+			}
+		}
 	}
 	s.purgeOrganizationKeys(ctx, o.ID)
 	return view(nt, "admin"), nil
@@ -738,6 +749,9 @@ func (s *Service) inboundIPRules(ctx context.Context, orgs OrganizationStore, wo
 		return nil, fmt.Errorf("listing services: %w", err)
 	}
 	for _, a := range core.ServiceApps(apps.Items) {
+		if !a.DeletionTimestamp.IsZero() {
+			continue
+		}
 		if serviceRestrictsInbound(a.Spec) {
 			out = append(out, "service:"+core.DisplayedAppName(&a))
 		}
@@ -750,7 +764,7 @@ func (s *Service) inboundIPRules(ctx context.Context, orgs OrganizationStore, wo
 // its own restricting inbound IP rules; an empty list is open (Render's
 // default for a service).
 func serviceRestrictsInbound(spec appv1alpha1.AppSpec) bool {
-	if spec.Type != appv1alpha1.TypeWebService && spec.Type != appv1alpha1.TypeStaticSite {
+	if !spec.PubliclyRoutable() {
 		return false
 	}
 	entries := spec.EffectiveIPAllowListEntries()

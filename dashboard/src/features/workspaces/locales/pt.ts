@@ -1592,6 +1592,24 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_one": {
+    message:
+      "{count} workspace ({list}) excede os {to} domínios personalizados incluídos; domínios além de {to} por workspace custam {price}/domínio por mês.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming 1 affected org workspace",
+  },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_many": {
+    message:
+      "{count} workspaces ({list}) excedem os {to} domínios personalizados incluídos; domínios além de {to} por workspace custam {price}/domínio por mês.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
+  "workspaces.planEffectCustomDomainsWorkspacesDetail_other": {
+    message:
+      "{count} workspaces ({list}) excedem os {to} domínios personalizados incluídos; domínios além de {to} por workspace custam {price}/domínio por mês.",
+    description:
+      "Downgrade confirmation effect (w33/m1048): detail after planEffectCustomDomainsLead naming {count} affected org workspaces",
+  },
   "workspaces.planEffectAgentIdleTimeoutLead": {
     message:
       "Tempos limite de inatividade personalizados para sessões de agente ficarão indisponíveis.",

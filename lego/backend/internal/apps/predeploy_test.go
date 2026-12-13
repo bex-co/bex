@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -548,6 +549,139 @@ func TestBlueprintDeclaringAHookKeepsTheRegularCommand(t *testing.T) {
 		if got := getApp(t, svc.Client, "web").Spec; got.PreDeployCommand != "" || got.InitialDeployHook != "echo setup" {
 			t.Fatalf("after takeover: command %q hook %q, want the slot freed and the hook set",
 				got.PreDeployCommand, got.InitialDeployHook)
+		}
+	})
+}
+
+// Render's protected-environment Admin rule restricts delete, suspend/resume,
+// maintenance mode, shell, env vars, credentials and IP rules — not
+// preDeployCommand or plan changes (w8/187, render.com/docs/projects,
+// TestProtectedMemberSettingsNeedNeitherPhraseNorAdmin). Pin that {plan:"free"}
+// and {plan:"free", preDeployCommand:""} agree for a Developer in a protected
+// environment across REST, GraphQL and MCP, while toggling maintenance mode
+// alongside a Free downgrade still refuses with PROTECTED_ENVIRONMENT_ADMIN_REQUIRED.
+func TestFreeDowngradeInProtectedEnvironmentFollowsRenderAdminRule(t *testing.T) {
+	protectedPaidApp := func(maint bool) *appv1alpha1.App {
+		a := inProtectedEnvironment(managedApp("web", "srv-1"))
+		a.Spec.Replicas = 1
+		a.Spec.Tier = "starter"
+		a.Spec.PreDeployCommand = "npm run migrate"
+		if maint {
+			a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
+		}
+		return a
+	}
+
+	for _, tc := range []struct {
+		name    string
+		surface func(t *testing.T, svc *Service) error
+	}{
+		{
+			name: "rest PATCH plan free",
+			surface: func(t *testing.T, svc *Service) error {
+				mux := http.NewServeMux()
+				svc.RegisterREST(mux)
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest("PATCH", "/v1/services/web", strings.NewReader(`{"serviceDetails":{"plan":"free"}}`)).WithContext(ctxAs("dev-1"))
+				validated(t, mux).ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					return errors.New(rec.Body.String())
+				}
+				return nil
+			},
+		},
+		{
+			name: "rest PATCH plan free with explicit preDeployCommand clear",
+			surface: func(t *testing.T, svc *Service) error {
+				mux := http.NewServeMux()
+				svc.RegisterREST(mux)
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest("PATCH", "/v1/services/web", strings.NewReader(`{"serviceDetails":{"plan":"free","preDeployCommand":""}}`)).WithContext(ctxAs("dev-1"))
+				validated(t, mux).ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					return errors.New(rec.Body.String())
+				}
+				return nil
+			},
+		},
+		{
+			name: "graphql updateServicePlan",
+			surface: func(t *testing.T, svc *Service) error {
+				res := graphql.Do(graphql.Params{
+					Schema:        mustSchema(t, svc),
+					Context:       ctxAs("dev-1"),
+					RequestString: `mutation { updateServicePlan(id: "web", plan: "free") { plan preDeployCommand } }`,
+				})
+				if len(res.Errors) > 0 {
+					return errors.New(res.Errors[0].Message)
+				}
+				return nil
+			},
+		},
+		{
+			name: "mcp update_service plan free",
+			surface: func(t *testing.T, svc *Service) error {
+				srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+				srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+					return func(c context.Context, method string, req mcp.Request) (mcp.Result, error) {
+						return next(ctxAs("dev-1"), method, req)
+					}
+				})
+				svc.RegisterMCP(srv)
+				serverT, clientT := mcp.NewInMemoryTransports()
+				if _, err := srv.Connect(context.Background(), serverT, nil); err != nil {
+					t.Fatalf("server connect: %v", err)
+				}
+				cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), clientT, nil)
+				if err != nil {
+					t.Fatalf("client connect: %v", err)
+				}
+				defer cs.Close()
+				for _, args := range []map[string]any{
+					{"serviceId": "web", "plan": "free", "dryRun": true},
+					{"serviceId": "web", "plan": "free"},
+				} {
+					res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "update_service", Arguments: args})
+					if err != nil {
+						t.Fatalf("update_service: %v", err)
+					}
+					if res.IsError {
+						return errors.New(mcpResultText(res))
+					}
+				}
+				return nil
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recordingStore{protectedStatus: map[string]string{"srv-1": "protected"}}
+			svc, cl := newService(rec, protectedPaidApp(false))
+			asNonAdmin(svc)
+			if err := tc.surface(t, svc); err != nil {
+				t.Fatalf("Developer free downgrade in protected environment: %v", err)
+			}
+			if got := getApp(t, cl, "web").Spec; got.Tier != "free" || got.PreDeployCommand != "" {
+				t.Fatalf("spec = tier:%q preDeploy:%q, want free with cleared preDeployCommand", got.Tier, got.PreDeployCommand)
+			}
+		})
+	}
+
+	t.Run("free downgrade cannot bypass Admin-only maintenance mode toggle", func(t *testing.T) {
+		rec := &recordingStore{protectedStatus: map[string]string{"srv-1": "protected"}}
+		svc, cl := newService(rec, protectedPaidApp(true))
+		asNonAdmin(svc)
+
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		httpRec := httptest.NewRecorder()
+		req := httptest.NewRequest("PATCH", "/v1/services/web",
+			strings.NewReader(`{"serviceDetails":{"plan":"free","maintenanceMode":{"enabled":false,"uri":""}}}`)).WithContext(ctxAs("dev-1"))
+		validated(t, mux).ServeHTTP(httpRec, req)
+		if httpRec.Code != http.StatusForbidden {
+			t.Fatalf("Developer turning maintenance mode off with plan free => %d (%s), want 403", httpRec.Code, httpRec.Body)
+		}
+		if got := getApp(t, cl, "web").Spec; got.Tier != "starter" || got.MaintenanceMode == nil || !got.MaintenanceMode.Enabled {
+			t.Fatalf("refused downgrade mutated spec: tier=%q maint=%+v", got.Tier, got.MaintenanceMode)
 		}
 	})
 }

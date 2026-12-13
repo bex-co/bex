@@ -136,6 +136,12 @@ func (f *fakeStore) UpdateTenantPlan(_ context.Context, id, plan string) (store.
 		return store.Tenant{}, fmt.Errorf("workspace: %w", store.ErrNotFound)
 	}
 	t.Plan = plan
+	if !core.PlanAllows(plan, core.FeatureTwoFactorEnforcement) {
+		t.RequireTwoFactor = false
+	}
+	if !core.PlanAllows(plan, core.FeatureGoogleLoginEnforcement) {
+		t.RequireGoogleLogin = false
+	}
 	f.tenants[id] = t
 	return t, nil
 }
@@ -1224,6 +1230,92 @@ func TestChangePlan_DowngradeRemainsAvailableDuringDunning(t *testing.T) {
 	}
 	if row, _ := st.GetTenant(context.Background(), w.ID); row.Plan != "hobby" {
 		t.Fatalf("downgrade plan = %q, want hobby", row.Plan)
+	}
+}
+
+func TestChangePlan_PaidToLowerPaidDowngradeSkipsBillingAndPaymentGates(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		from string
+		to   string
+	}{
+		{"standalone scale to pro", store.PlanScale, store.PlanPro},
+		{"standalone enterprise to scale", store.PlanEnterprise, store.PlanScale},
+		{"standalone enterprise to pro", store.PlanEnterprise, store.PlanPro},
+	} {
+		for _, gate := range []string{"dunning", "payment"} {
+			t.Run(tc.name+"/"+gate, func(t *testing.T) {
+				st := newFakeStore()
+				svc := allowSvc(st, &fakeGranter{}, nil, nil)
+				createPlan := tc.from
+				if createPlan == store.PlanEnterprise {
+					createPlan = store.PlanScale
+				}
+				w, err := svc.Create(ctxAs("user-a"), "acme", createPlan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.from == store.PlanEnterprise {
+					ten := st.tenants[w.ID]
+					ten.Plan = store.PlanEnterprise
+					st.tenants[w.ID] = ten
+				}
+				if gate == "dunning" {
+					svc.Billing = rejectingBillingGate{}
+				} else {
+					svc.Payment = rejectingPaymentGate{}
+				}
+				got, err := svc.ChangePlan(ctxAs("user-a"), w.ID, tc.to)
+				if err != nil {
+					t.Fatalf("downgrade %s -> %s under %s: %v", tc.from, tc.to, gate, err)
+				}
+				if got.Plan != tc.to {
+					t.Fatalf("plan = %q, want %q", got.Plan, tc.to)
+				}
+				if row, _ := st.GetTenant(context.Background(), w.ID); row.Plan != tc.to {
+					t.Fatalf("stored plan = %q, want %q", row.Plan, tc.to)
+				}
+			})
+		}
+	}
+
+	// Upward paid transitions must still enforce both billing and payment gates before any write.
+	for _, tc := range []struct {
+		name string
+		from string
+		to   string
+	}{
+		{"pro to scale", store.PlanPro, store.PlanScale},
+		{"scale to enterprise", store.PlanScale, store.PlanEnterprise},
+	} {
+		for _, gate := range []struct {
+			name string
+			want error
+		}{
+			{"dunning", core.ErrBillingEnforced},
+			{"payment", core.ErrPaymentRequired},
+		} {
+			t.Run("upward "+tc.name+"/"+gate.name, func(t *testing.T) {
+				st := newFakeStore()
+				svc := allowSvc(st, &fakeGranter{}, nil, nil)
+				svc.EnterpriseEntitlement = &subjectEntitlement{allowedSubjects: map[string]bool{"user-a": true}}
+				w, err := svc.Create(ctxAs("user-a"), "acme", tc.from)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if gate.name == "dunning" {
+					svc.Billing = rejectingBillingGate{}
+				} else {
+					svc.Payment = rejectingPaymentGate{}
+				}
+				if _, err := svc.ChangePlan(ctxAs("user-a"), w.ID, tc.to); !errors.Is(err, gate.want) {
+					t.Fatalf("upgrade %s -> %s under %s: got %v, want %v", tc.from, tc.to, gate.name, err, gate.want)
+				}
+				if row, _ := st.GetTenant(context.Background(), w.ID); row.Plan != tc.from {
+					t.Fatalf("rejected upgrade wrote plan %q, want %q", row.Plan, tc.from)
+				}
+			})
+		}
 	}
 }
 

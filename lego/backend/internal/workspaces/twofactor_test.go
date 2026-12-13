@@ -720,3 +720,63 @@ func TestAnOrgWorkspacesConfigurationAsksTheGateWhenItsOrgMayRequireALogin(t *te
 		}
 	}
 }
+
+func TestChangePlan_DowngradeBelowProInvalidatesTwoFactorGateImmediately(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		enable      func(t *testing.T, f *twoFactorFixture)
+		caller      core.Identity
+		wantRefusal string
+	}{
+		{
+			name: "two-factor enforcement cleared on Pro to Hobby",
+			enable: func(t *testing.T, f *twoFactorFixture) {
+				if _, err := f.svc.SetRequireTwoFactor(ctxAs("admin-1"), f.workspace, true); err != nil {
+					t.Fatalf("enable 2FA: %v", err)
+				}
+			},
+			caller:      core.Identity{Subject: "admin-2", Method: core.MethodSession, Human: true, SignIn: core.SignInGoogle},
+			wantRefusal: core.CodeWorkspaceTwoFactorRequired,
+		},
+		{
+			name: "Google login enforcement cleared on Pro to Hobby",
+			enable: func(t *testing.T, f *twoFactorFixture) {
+				if _, err := f.svc.SetRequireGoogleLogin(asGoogle("admin-1"), f.workspace, true); err != nil {
+					t.Fatalf("enable Google login: %v", err)
+				}
+			},
+			caller:      core.Identity{Subject: "admin-2", Method: core.MethodSession, Human: true, SignIn: core.SignInPassword},
+			wantRefusal: core.CodeWorkspaceGoogleLoginRequired,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTwoFactorFixture(t)
+			// Hobby seats one member: keep only the acting admin so ChangePlan -> hobby passes capacity checks.
+			f.store.members[f.workspace] = []store.TenantMember{{TenantID: f.workspace, Subject: "admin-1", Role: "admin"}}
+			now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+			gate := twofactor.New(twofactor.Config{
+				Settings:   storeSettings{f.store},
+				Enrollment: f.identities,
+				Google:     googleAccounts{"admin-1": true, "admin-2": false},
+				Now:        func() time.Time { return now },
+			})
+			f.svc.Base.TwoFactor = gate
+			f.svc.GoogleLogin = gate
+			f.svc.TwoFactorChanged = gate.Invalidate
+
+			tc.enable(t, f)
+			// Warm the gate's 60s cache with a refusal for the non-compliant caller.
+			if err := gate.Check(context.Background(), f.workspace, tc.caller); !isCoded(err, core.ErrForbidden, tc.wantRefusal) {
+				t.Fatalf("pre-downgrade gate.Check = %v, want %s", err, tc.wantRefusal)
+			}
+
+			if _, err := f.svc.ChangePlan(asGoogle("admin-1"), f.workspace, store.PlanHobby); err != nil {
+				t.Fatalf("ChangePlan -> hobby: %v", err)
+			}
+			// Without advancing the frozen clock, the gate must admit immediately.
+			if err := gate.Check(context.Background(), f.workspace, tc.caller); err != nil {
+				t.Fatalf("post-downgrade gate.Check without clock advance = %v, want nil", err)
+			}
+		})
+	}
+}
