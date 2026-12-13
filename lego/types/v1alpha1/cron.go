@@ -96,6 +96,27 @@ func CronRunStatusTerminal(status string) bool {
 	}
 }
 
+// TracksContainerStart reports whether r's empty ContainerStartedAt is an
+// authoritative observation that the app container has not started (or never
+// started), rather than a historical entry written before w35/m934.
+func (r CronRun) TracksContainerStart() bool {
+	return r.ContainerStartedAt != "" || r.ContainerStartTracked || r.FailureReason == CronRunReasonImagePullFailed
+}
+
+// EffectiveStartedAt is the start timestamp projected onto cronJobRun.startedAt
+// and metered by usage (w35/m934): ContainerStartedAt when tracked (empty while
+// waiting for a node/image pull or when the container never started), falling
+// back to StartedAt (the Job start) only for historical or untracked records.
+func (r CronRun) EffectiveStartedAt() string {
+	if r.ContainerStartedAt != "" {
+		return r.ContainerStartedAt
+	}
+	if r.TracksContainerStart() {
+		return ""
+	}
+	return r.StartedAt
+}
+
 // CronRunCancelToken is the stable name@requestedAt identity persisted in
 // AppStatus.CancelRunRecorded / CancelRunsRecorded for an unmaterialized
 // cancellation so an evicted history entry is never added back.

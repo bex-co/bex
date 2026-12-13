@@ -41,7 +41,7 @@ Render documents a single concurrent cron execution. A manual trigger while one 
 | --- | --- | :-: | --- |
 | `id` | string | yes | deterministic `crr-…` derived from the backing Kubernetes Job name via `internal/id` |
 | `status` | enum | yes | `pending`, `successful`, `unsuccessful`, or `canceled` |
-| `startedAt` | RFC3339 date-time | no | Job `status.startTime` |
+| `startedAt` | RFC3339 date-time | no | app container start (`containerStartedAt`, w35/m934); omitted while waiting for a node/pull or if the container never started; falls back to Job `status.startTime` for historical pre-w35/m934 runs |
 | `finishedAt` | RFC3339 date-time | no | completion/failure transition or accepted cancellation time |
 | `triggeredBy` | string | no | email of the user who triggered the run, recorded by bex-api at the trigger (w4/631); absent on scheduled runs |
 | `canceledBy` | string | no | email of the user who canceled the run (per-run cancel, `DELETE …/runs`, or a manual trigger that replaced it); only on a run that ended canceled |

@@ -1751,8 +1751,11 @@ func isCronApp(app store.App, cr *appv1alpha1.App) bool {
 }
 
 // queryCronRunSeconds is a cron job's instance time in [start, end): the
-// seconds each run spent in the window, from the run's own start and finish,
-// as Render bills a cron job per second of run time (w4/691). cAdvisor
+// seconds each run spent actively running its container inside the window, from
+// ContainerStartedAt (falling back to StartedAt only for historical pre-w35/m934
+// runs) to FinishedAt, as Render bills a cron job per second of active running
+// time (w4/691, w35/m934). Runs still waiting for a node or image pull, or
+// whose container never started (e.g. ImagePullFailed), bill 0. cAdvisor
 // presence cannot measure that: its samples sit up to 45 s apart, so the pod
 // meter credits a terminated pod three 15 s steps past its last sample, which
 // metered every ~50 s run about 95 s. The run facts are the durable record
@@ -1768,17 +1771,21 @@ func (s *Service) queryCronRunSeconds(ctx context.Context, appID string, cr *app
 	type span struct{ began, finished time.Time }
 	runs := make(map[string]span, len(recorded))
 	for _, run := range recorded {
+		if run.StartedAt.IsZero() {
+			continue
+		}
 		runs[run.Name] = span{run.StartedAt, run.FinishedAt}
 	}
 	if cr != nil {
 		for _, run := range cr.Status.Runs {
-			began, err := time.Parse(time.RFC3339, run.StartedAt)
+			began, err := time.Parse(time.RFC3339Nano, run.EffectiveStartedAt())
 			if err != nil {
-				continue // not started: it has run no time
+				delete(runs, run.Name)
+				continue // container has not started (or never started): it has run no time
 			}
 			finished := end
 			if run.FinishedAt != "" {
-				if finished, err = time.Parse(time.RFC3339, run.FinishedAt); err != nil {
+				if finished, err = time.Parse(time.RFC3339Nano, run.FinishedAt); err != nil {
 					continue
 				}
 			}

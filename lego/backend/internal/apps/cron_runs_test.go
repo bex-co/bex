@@ -1471,3 +1471,218 @@ func TestCronRunImagePullFailedReadsUnsuccessfulAcrossSurfaces(t *testing.T) {
 		})
 	}
 }
+
+// w35/m934 t002: REST, GraphQL and MCP project cronJobRun.startedAt from the
+// app container's start: a run waiting for a node stays pending with no
+// startedAt, a waited-then-ran run starts at container start, a pull-failed
+// run has no startedAt, historical runs fall back to Job start, and evicted
+// runs read the same times back from CronRunHistory.
+func TestCronRunContainerStartAcrossSurfaces(t *testing.T) {
+	ctx := context.Background()
+	waiting := appv1alpha1.CronRun{
+		Name:                  "nightly-waiting",
+		StartedAt:             "2026-12-13T10:10:00Z",
+		ContainerStartTracked: true,
+		Status:                appv1alpha1.CronRunRunning,
+	}
+	waitedRan := appv1alpha1.CronRun{
+		Name:                  "nightly-waited-ran",
+		StartedAt:             "2026-12-13T10:00:00Z",
+		ContainerStartedAt:    "2026-12-13T10:03:00Z",
+		ContainerStartTracked: true,
+		FinishedAt:            "2026-12-13T10:04:00Z",
+		Status:                appv1alpha1.CronRunSucceeded,
+	}
+	pullFailed := appv1alpha1.CronRun{
+		Name:                  "nightly-pull-fail",
+		StartedAt:             "2026-12-13T09:50:00Z",
+		ContainerStartTracked: true,
+		FinishedAt:            "2026-12-13T09:51:30Z",
+		Status:                appv1alpha1.CronRunFailed,
+		FailureReason:         appv1alpha1.CronRunReasonImagePullFailed,
+	}
+	historical := appv1alpha1.CronRun{
+		Name:       "nightly-historical",
+		StartedAt:  "2026-12-13T09:00:00Z",
+		FinishedAt: "2026-12-13T09:01:00Z",
+		Status:     appv1alpha1.CronRunSucceeded,
+	}
+	evictedWaited := store.CronRunRecord{
+		ID:         ids.Derive(ids.CronRun, "nightly-evicted-waited"),
+		Name:       "nightly-evicted-waited",
+		StartedAt:  time.Date(2026, 12, 13, 8, 3, 0, 0, time.UTC),
+		FinishedAt: time.Date(2026, 12, 13, 8, 4, 0, 0, time.UTC),
+		Status:     store.EventStatusSucceeded,
+	}
+	evictedNeverStarted := store.CronRunRecord{
+		ID:         ids.Derive(ids.CronRun, "nightly-evicted-pull"),
+		Name:       "nightly-evicted-pull",
+		FinishedAt: time.Date(2026, 12, 13, 7, 1, 30, 0, time.UTC),
+		Status:     store.EventStatusFailed,
+	}
+
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "nightly", Namespace: "default",
+			Labels: map[string]string{store.LabelAppID: "srv-nightly"},
+		},
+		Spec: appv1alpha1.AppSpec{
+			Type: appv1alpha1.TypeCronJob, Image: "busybox:1.37", Schedule: "0 * * * *",
+		},
+		Status: appv1alpha1.AppStatus{
+			Phase:          appv1alpha1.PhaseRunning,
+			ActiveRevision: "rev-1",
+			Image:          "busybox:1.37",
+			Runs:           []appv1alpha1.CronRun{waiting, waitedRan, pullFailed, historical},
+		},
+	}
+	svc, _ := newService(nil, app)
+	svc.CronRunHistory = &fakeCronRunHistory{
+		appID: "srv-nightly",
+		runs:  []store.CronRunRecord{evictedWaited, evictedNeverStarted},
+	}
+
+	type wantRun struct {
+		id, status, startedAt, finishedAt string
+	}
+	want := []wantRun{
+		{ids.Derive(ids.CronRun, waiting.Name), cronRunPending, "", ""},
+		{ids.Derive(ids.CronRun, waitedRan.Name), cronRunSuccessful, "2026-12-13T10:03:00Z", "2026-12-13T10:04:00Z"},
+		{ids.Derive(ids.CronRun, pullFailed.Name), cronRunUnsuccessful, "", "2026-12-13T09:51:30Z"},
+		{ids.Derive(ids.CronRun, historical.Name), cronRunSuccessful, "2026-12-13T09:00:00Z", "2026-12-13T09:01:00Z"},
+		{evictedWaited.ID, cronRunSuccessful, "2026-12-13T08:03:00Z", "2026-12-13T08:04:00Z"},
+		{evictedNeverStarted.ID, cronRunUnsuccessful, "", "2026-12-13T07:01:30Z"},
+	}
+
+	// REST list + point reads (also verify waiting/pull-failed omit startedAt on wire).
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs", nil))
+	var restList []cronJobRunWithCursor
+	if err := json.Unmarshal(rec.Body.Bytes(), &restList); err != nil || rec.Code != http.StatusOK || len(restList) != len(want) {
+		t.Fatalf("REST list = %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	for i, w := range want {
+		got := restList[i].CronJobRun
+		if got.ID != w.id || got.Status != w.status || got.StartedAt != w.startedAt || got.FinishedAt != w.finishedAt {
+			t.Errorf("REST list[%d] = %+v, want %+v", i, got, w)
+		}
+		oneRec := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(oneRec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs/"+w.id, nil))
+		var oneMap map[string]any
+		if err := json.Unmarshal(oneRec.Body.Bytes(), &oneMap); err != nil || oneRec.Code != http.StatusOK {
+			t.Fatalf("REST get(%s) = %d %s (%v)", w.id, oneRec.Code, oneRec.Body, err)
+		}
+		if w.startedAt == "" {
+			if _, present := oneMap["startedAt"]; present {
+				t.Errorf("REST get(%s) included startedAt=%v, want omitted", w.id, oneMap["startedAt"])
+			}
+		} else if oneMap["startedAt"] != w.startedAt {
+			t.Errorf("REST get(%s) startedAt=%v, want %q", w.id, oneMap["startedAt"], w.startedAt)
+		}
+	}
+
+	// GraphQL cronJobRuns + cronJobRun (waiting/pull-failed return null startedAt).
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlList := graphql.Do(graphql.Params{
+		Schema: schema, Context: ctx,
+		RequestString: `{cronJobRuns(serviceId:"nightly"){id status startedAt finishedAt}}`,
+	})
+	if len(gqlList.Errors) > 0 {
+		t.Fatal(gqlList.Errors)
+	}
+	gqlRuns := gqlList.Data.(map[string]any)["cronJobRuns"].([]any)
+	if len(gqlRuns) != len(want) {
+		t.Fatalf("GraphQL cronJobRuns len = %d, want %d", len(gqlRuns), len(want))
+	}
+	for i, w := range want {
+		row := gqlRuns[i].(map[string]any)
+		if row["id"] != w.id || row["status"] != w.status {
+			t.Errorf("GraphQL list[%d] = %v, want %+v", i, row, w)
+		}
+		if w.startedAt == "" {
+			if row["startedAt"] != nil {
+				t.Errorf("GraphQL list[%d] startedAt = %v, want nil", i, row["startedAt"])
+			}
+		} else if row["startedAt"] != w.startedAt {
+			t.Errorf("GraphQL list[%d] startedAt = %v, want %q", i, row["startedAt"], w.startedAt)
+		}
+		gqlOne := graphql.Do(graphql.Params{
+			Schema: schema, Context: ctx,
+			RequestString: fmt.Sprintf(`{cronJobRun(serviceId:"nightly",runId:%q){id status startedAt finishedAt}}`, w.id),
+		})
+		if len(gqlOne.Errors) > 0 {
+			t.Fatalf("GraphQL cronJobRun(%s): %v", w.id, gqlOne.Errors)
+		}
+		one := gqlOne.Data.(map[string]any)["cronJobRun"].(map[string]any)
+		if w.startedAt == "" {
+			if one["startedAt"] != nil {
+				t.Errorf("GraphQL get(%s) startedAt = %v, want nil", w.id, one["startedAt"])
+			}
+		} else if one["startedAt"] != w.startedAt {
+			t.Errorf("GraphQL get(%s) startedAt = %v, want %q", w.id, one["startedAt"], w.startedAt)
+		}
+	}
+
+	// MCP list_cron_job_runs + get_cron_job_run
+	server := mcp.NewServer(&mcp.Implementation{Name: "apps", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "apps", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	listRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_cron_job_runs", Arguments: map[string]any{"serviceId": "nightly"}})
+	if err != nil || listRes.IsError {
+		t.Fatalf("MCP list_cron_job_runs: %v %+v", err, listRes)
+	}
+	var mcpList listCronJobRunsResult
+	rawList, _ := json.Marshal(listRes.StructuredContent)
+	if err := json.Unmarshal(rawList, &mcpList); err != nil || len(mcpList.CronJobRuns) != len(want) {
+		t.Fatalf("MCP list decode = %+v (%v)", mcpList, err)
+	}
+	for i, w := range want {
+		got := mcpList.CronJobRuns[i]
+		if got.ID != w.id || got.Status != w.status || got.StartedAt != w.startedAt || got.FinishedAt != w.finishedAt {
+			t.Errorf("MCP list[%d] = %+v, want %+v", i, got, w)
+		}
+		oneRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_cron_job_run", Arguments: map[string]any{"serviceId": "nightly", "runId": w.id}})
+		if err != nil || oneRes.IsError {
+			t.Fatalf("MCP get_cron_job_run(%s): %v %+v", w.id, err, oneRes)
+		}
+		var mcpOne renderCronJobRun
+		rawOne, _ := json.Marshal(oneRes.StructuredContent)
+		if err := json.Unmarshal(rawOne, &mcpOne); err != nil {
+			t.Fatalf("MCP get decode(%s): %v", w.id, err)
+		}
+		if mcpOne.ID != w.id || mcpOne.Status != w.status || mcpOne.StartedAt != w.startedAt || mcpOne.FinishedAt != w.finishedAt {
+			t.Errorf("MCP get(%s) = %+v, want %+v", w.id, mcpOne, w)
+		}
+	}
+
+	// Service.Get nested Runs (the in-status window) projects the exact same starts.
+	view, err := svc.Get(ctx, "nightly")
+	if err != nil {
+		t.Fatalf("svc.Get: %v", err)
+	}
+	if len(view.Runs) != 4 {
+		t.Fatalf("Service.Runs len = %d, want 4", len(view.Runs))
+	}
+	for i := range 4 {
+		if view.Runs[i].ID != want[i].id || view.Runs[i].Status != want[i].status ||
+			view.Runs[i].StartedAt != want[i].startedAt || view.Runs[i].FinishedAt != want[i].finishedAt {
+			t.Errorf("Service.Runs[%d] = %+v, want %+v", i, view.Runs[i], want[i])
+		}
+	}
+}

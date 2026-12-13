@@ -296,6 +296,43 @@ describe("CronRunsSection rows (w3/m556)", () => {
     expect(within(row).queryByText(/^Run /)).toBeNull();
   });
 
+  // w35/m934: duration counts from the app container's start; a run waiting
+  // for a node stays pending with a dash, a waited-then-ran 1m run shows 1m,
+  // and a run whose container never started (e.g. image pull failure) shows a
+  // dash and no age.
+  it("displays 1m for a run whose container ran 1 minute and a dash when no container started", () => {
+    runs = [
+      {
+        id: "crr-wait",
+        status: "pending",
+        startedAt: null,
+        finishedAt: null,
+      },
+      {
+        id: "crr-1m",
+        status: "successful",
+        startedAt: "2026-12-13T10:03:00Z",
+        finishedAt: "2026-12-13T10:04:00Z",
+      },
+      {
+        id: "crr-pull-fail",
+        status: "unsuccessful",
+        startedAt: null,
+        finishedAt: "2026-12-13T10:01:30Z",
+      },
+    ];
+    render(<CronRunsSection serviceId="nightly" />);
+    const [waitingRow, ranRow, pullFailRow] = rows();
+    expect(within(waitingRow).getAllByText(/—$/)).toHaveLength(2);
+    expect(
+      within(waitingRow).getByRole("button", { name: "Cancel" }),
+    ).toBeEnabled();
+    expect(within(ranRow).getAllByText(/1m$/)).toHaveLength(2);
+    expect(within(pullFailRow).getAllByText(/—$/)).toHaveLength(2);
+    expect(within(pullFailRow).getByText("Run failed")).toBeInTheDocument();
+    expect(within(pullFailRow).queryByText(/ago/)).toBeNull();
+  });
+
   it("cancels a run in progress at once from its row, with no confirm", async () => {
     runs = [
       finished("crr-2", "pending", 0.01, 0, { finishedAt: null }),

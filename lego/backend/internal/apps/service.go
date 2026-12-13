@@ -1852,7 +1852,7 @@ func cronRunView(r appv1alpha1.CronRun) CronRunView {
 	return CronRunView{
 		ID:         ids.Derive(ids.CronRun, r.Name),
 		Name:       r.Name,
-		StartedAt:  r.StartedAt,
+		StartedAt:  r.EffectiveStartedAt(),
 		FinishedAt: r.FinishedAt,
 		Status:     renderCronRunStatus(r.Status),
 	}

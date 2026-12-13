@@ -6561,13 +6561,25 @@ func (r *AppReconciler) cancelRequestedCronRun(ctx context.Context, app *appv1al
 // its backing Job is deleted. No-op once the run is already recorded Canceled,
 // preserving its original FinishedAt timestamp across polling passes (w5/121).
 func (r *AppReconciler) recordCanceledCronJob(ctx context.Context, app *appv1alpha1.App, job *batchv1.Job, finishedAt string) error {
-	if idx := slices.IndexFunc(app.Status.Runs, func(existing appv1alpha1.CronRun) bool { return existing.Name == job.Name }); idx >= 0 && app.Status.Runs[idx].Status == appv1alpha1.CronRunCanceled {
+	priorIdx := slices.IndexFunc(app.Status.Runs, func(existing appv1alpha1.CronRun) bool { return existing.Name == job.Name })
+	if priorIdx >= 0 && app.Status.Runs[priorIdx].Status == appv1alpha1.CronRunCanceled {
 		return nil
 	}
 	run := toCronRun(job)
+	if priorIdx >= 0 {
+		old := app.Status.Runs[priorIdx]
+		if run.StartedAt == "" {
+			run.StartedAt = old.StartedAt
+		}
+		run.ContainerStartedAt = old.ContainerStartedAt
+		run.ContainerStartTracked = old.ContainerStartTracked
+	}
 	run.Status = appv1alpha1.CronRunCanceled
 	run.FinishedAt = finishedAt
 	run.OrderedAt = jobStartKey(job).UTC().Format(time.RFC3339)
+	if pods, err := r.listCronJobPods(ctx, job); err == nil {
+		observeCronRunContainerStartFromPods(&run, pods)
+	}
 	dropStartAfterCancel(&run)
 	return r.patchAppStatus(ctx, app, func(status *appv1alpha1.AppStatus) {
 		if idx := slices.IndexFunc(status.Runs, func(existing appv1alpha1.CronRun) bool { return existing.Name == run.Name }); idx < 0 {
@@ -6916,6 +6928,7 @@ func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.Ap
 	// completed Job whose record had been evicted jumped back to the head.
 	entries := make([]cronRunEntry, 0, len(items)+len(app.Status.Runs))
 	jobByName := make(map[string]*batchv1.Job, len(items))
+	podsByJob := make(map[string][]corev1.Pod, len(items))
 	fallbackImage := cmp.Or(app.Status.Image, app.Spec.Image)
 	var obs cronRunObservation
 	for i := range items {
@@ -6927,47 +6940,13 @@ func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.Ap
 		run := toCronRun(job)
 		key := jobStartKey(job)
 		run.OrderedAt = key.UTC().Format(time.RFC3339)
+		alreadyTerminal := false
 		if old, ok := prior[run.Name]; ok {
-			if run.StartedAt == "" {
-				run.StartedAt = old.StartedAt
-			}
-			if old.Status == appv1alpha1.CronRunCanceled {
-				run.Status, run.FinishedAt = old.Status, old.FinishedAt
-			}
-			if old.Status == appv1alpha1.CronRunFailed {
-				// A run failed for a pull error has its Job foreground-deleted
-				// without a Kubernetes JobFailed condition, and an evicted run
-				// whose process exited 0 on SIGTERM leaves its Job JobComplete,
-				// so carry both recorded failures forward until the Job
-				// disappears (and finish deleting a pull-failed Job if an
-				// earlier pass crashed mid-step).
-				if run.Status == appv1alpha1.CronRunFailed ||
-					old.FailureReason == appv1alpha1.CronRunReasonImagePullFailed ||
-					old.FailureReason == appv1alpha1.CronRunReasonEvicted {
-					run.Status = appv1alpha1.CronRunFailed
-					if run.FinishedAt == "" {
-						run.FinishedAt = old.FinishedAt
-					}
-					run.FailureReason, run.ExitCode, run.MemoryLimit = old.FailureReason, old.ExitCode, old.MemoryLimit
-					run.FailureMessage, run.Image = old.FailureMessage, old.Image
-				}
-			}
+			alreadyTerminal = appv1alpha1.CronRunStatusTerminal(old.Status)
+			mergePriorCronRun(&run, old)
 		}
-		if c, ok := cancelsByName[run.Name]; ok {
-			run.Status = appv1alpha1.CronRunCanceled
-			run.FinishedAt = c.RequestedAt
-			run.FailureReason, run.ExitCode, run.MemoryLimit = "", nil, ""
-			run.FailureMessage, run.Image = "", ""
-		} else if ownedCronRun(app, cron, job) && !jobSettled(job) {
-			requeue, deleting, err := r.reconcileCronJobPullFailure(ctx, app, job, &run, fallbackImage, now)
-			if err != nil {
-				return cronRunObservation{}, err
-			}
-			if deleting {
-				obs.deletingFailed = true
-			} else if requeue > 0 {
-				obs.pullRequeue = soonerRequeue(obs.pullRequeue, requeue)
-			}
+		if err := r.observeActiveCronJob(ctx, app, cron, job, &run, cancelsByName, alreadyTerminal, fallbackImage, now, &obs, podsByJob); err != nil {
+			return cronRunObservation{}, err
 		}
 		// A live Job keeps its prior index too, so a tie with a retained record
 		// keeps the order the status already showed.
@@ -6999,34 +6978,160 @@ func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.Ap
 	if len(entries) > maxCronRuns {
 		entries = entries[:maxCronRuns]
 	}
-	obs.runs = make([]appv1alpha1.CronRun, 0, len(entries))
-	for _, e := range entries {
-		run := e.run
-		dropStartAfterCancel(&run)
-		// Failure causes (and platform disruptions on a JobComplete run whose
-		// process exited 0 on SIGTERM) are observed once, on the pass that first
-		// sees the run terminal, while its Pod still exists.
-		if job, ok := jobByName[run.Name]; ok {
-			if old, ok := prior[run.Name]; !ok || !appv1alpha1.CronRunStatusTerminal(old.Status) {
-				r.observeCronRunFailure(ctx, job, &run)
-			}
-		}
-		obs.runs = append(obs.runs, run)
-	}
+	obs.runs = r.settleCronRunObservations(ctx, entries, jobByName, prior, podsByJob)
 	return obs, nil
 }
 
-// dropStartAfterCancel clears the start of a canceled run whose Job started
-// only after the cancel: the run was canceled before it started, and its
-// record must never read startedAt later than finishedAt (w4/m300 t010).
+// mergePriorCronRun carries observed start times and recorded terminal
+// outcomes from a previous App.status.runs entry onto the freshly projected run.
+func mergePriorCronRun(run *appv1alpha1.CronRun, old appv1alpha1.CronRun) {
+	if run.StartedAt == "" {
+		run.StartedAt = old.StartedAt
+	}
+	if old.ContainerStartedAt != "" {
+		run.ContainerStartedAt = old.ContainerStartedAt
+	}
+	if old.ContainerStartTracked {
+		run.ContainerStartTracked = true
+	}
+	if old.Status == appv1alpha1.CronRunCanceled {
+		run.Status, run.FinishedAt = old.Status, old.FinishedAt
+	}
+	if old.Status == appv1alpha1.CronRunFailed {
+		// A run failed for a pull error has its Job foreground-deleted
+		// without a Kubernetes JobFailed condition, and an evicted run
+		// whose process exited 0 on SIGTERM leaves its Job JobComplete,
+		// so carry both recorded failures forward until the Job
+		// disappears (and finish deleting a pull-failed Job if an
+		// earlier pass crashed mid-step).
+		if run.Status == appv1alpha1.CronRunFailed ||
+			old.FailureReason == appv1alpha1.CronRunReasonImagePullFailed ||
+			old.FailureReason == appv1alpha1.CronRunReasonEvicted {
+			run.Status = appv1alpha1.CronRunFailed
+			if run.FinishedAt == "" {
+				run.FinishedAt = old.FinishedAt
+			}
+			run.FailureReason, run.ExitCode, run.MemoryLimit = old.FailureReason, old.ExitCode, old.MemoryLimit
+			run.FailureMessage, run.Image = old.FailureMessage, old.Image
+		}
+	}
+}
+
+// observeActiveCronJob applies pending cancel intent, captures container start
+// for active Jobs, and reconciles image-pull failures on owned unsettled Jobs.
+func (r *AppReconciler) observeActiveCronJob(
+	ctx context.Context,
+	app *appv1alpha1.App,
+	cron *batchv1.CronJob,
+	job *batchv1.Job,
+	run *appv1alpha1.CronRun,
+	cancelsByName map[string]appv1alpha1.CronRunCancellation,
+	alreadyTerminal bool,
+	fallbackImage string,
+	now time.Time,
+	obs *cronRunObservation,
+	podsByJob map[string][]corev1.Pod,
+) error {
+	if c, ok := cancelsByName[run.Name]; ok {
+		run.Status = appv1alpha1.CronRunCanceled
+		run.FinishedAt = c.RequestedAt
+		run.FailureReason, run.ExitCode, run.MemoryLimit = "", nil, ""
+		run.FailureMessage, run.Image = "", ""
+		return nil
+	}
+	if ownedCronRun(app, cron, job) && !jobSettled(job) {
+		var pods []corev1.Pod
+		if run.Status == appv1alpha1.CronRunRunning && job.DeletionTimestamp.IsZero() {
+			var err error
+			pods, err = r.listCronJobPods(ctx, job)
+			if err != nil {
+				return err
+			}
+			podsByJob[run.Name] = pods
+			observeCronRunContainerStartFromPods(run, pods)
+		}
+		requeue, deleting, err := r.reconcileCronJobPullFailure(ctx, app, job, run, pods, fallbackImage, now)
+		if err != nil {
+			return err
+		}
+		if deleting {
+			obs.deletingFailed = true
+		} else if requeue > 0 {
+			obs.pullRequeue = soonerRequeue(obs.pullRequeue, requeue)
+		}
+		return nil
+	}
+	if !alreadyTerminal && run.Status == appv1alpha1.CronRunRunning {
+		if pods, err := r.listCronJobPods(ctx, job); err == nil {
+			podsByJob[run.Name] = pods
+			observeCronRunContainerStartFromPods(run, pods)
+		}
+	}
+	return nil
+}
+
+// settleCronRunObservations probes newly-terminal Jobs once while their Pods
+// still exist to capture container start times, failure reasons, and platform
+// disruptions, then normalizes canceled starts.
+func (r *AppReconciler) settleCronRunObservations(
+	ctx context.Context,
+	entries []cronRunEntry,
+	jobByName map[string]*batchv1.Job,
+	prior map[string]appv1alpha1.CronRun,
+	podsByJob map[string][]corev1.Pod,
+) []appv1alpha1.CronRun {
+	runs := make([]appv1alpha1.CronRun, 0, len(entries))
+	for _, e := range entries {
+		run := e.run
+		if job, ok := jobByName[run.Name]; ok {
+			if old, ok := prior[run.Name]; !ok || !appv1alpha1.CronRunStatusTerminal(old.Status) {
+				pods, listed := podsByJob[run.Name]
+				if !listed && (run.ContainerStartedAt == "" || run.Status == appv1alpha1.CronRunFailed || run.Status == appv1alpha1.CronRunSucceeded) {
+					if p, err := r.listCronJobPods(ctx, job); err == nil {
+						pods, listed = p, true
+						observeCronRunContainerStartFromPods(&run, pods)
+					}
+				}
+				if listed {
+					observeCronRunFailureForPods(job, &run, pods)
+				} else {
+					r.observeCronRunFailure(ctx, job, &run)
+				}
+			}
+		}
+		dropStartAfterCancel(&run)
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+// dropStartAfterCancel clears the start of a canceled run whose Job or
+// container started only after the cancel: the run was canceled before it
+// started, and its record must never read startedAt later than finishedAt
+// (w4/m300 t010, w35/m934).
 func dropStartAfterCancel(run *appv1alpha1.CronRun) {
-	if run.Status != appv1alpha1.CronRunCanceled || run.StartedAt == "" {
+	if run.Status != appv1alpha1.CronRunCanceled {
 		return
 	}
-	started, err1 := time.Parse(time.RFC3339, run.StartedAt)
-	finished, err2 := time.Parse(time.RFC3339, run.FinishedAt)
-	if err1 == nil && err2 == nil && started.After(finished) {
-		run.StartedAt = ""
+	finished, err := time.Parse(time.RFC3339Nano, run.FinishedAt)
+	if err != nil {
+		return
+	}
+	if run.StartedAt != "" {
+		if started, err := time.Parse(time.RFC3339Nano, run.StartedAt); err == nil && started.After(finished) {
+			run.StartedAt = ""
+			run.ContainerStartedAt = ""
+			run.ContainerStartTracked = false
+			return
+		}
+	}
+	if run.ContainerStartedAt != "" {
+		if started, err := time.Parse(time.RFC3339Nano, run.ContainerStartedAt); err == nil && started.After(finished) {
+			run.ContainerStartedAt = ""
+			if run.StartedAt != "" {
+				run.ContainerStartTracked = true
+			}
+		}
 	}
 }
 

@@ -211,3 +211,161 @@ func recordedRun(appID, name string, at time.Time, status string, started bool) 
 	}
 	return cronRunFacts(appID, run)
 }
+
+// w35/m934: cron run history and usage overlap project ContainerStartedAt when
+// tracked (omitting start and excluding from overlap when the container never
+// started) while historical pre-migration rows fall back to the Job start.
+func TestPGCronRunContainerStartedAtRoundTripAndFallback(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	_, appID := seedDiskApp(t, ctx, s)
+	hour := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	waitedRun := appv1alpha1.CronRun{
+		Name:                  "cron-waited-3m",
+		StartedAt:             hour.Add(10 * time.Minute).Format(time.RFC3339),
+		ContainerStartedAt:    hour.Add(13 * time.Minute).Format(time.RFC3339),
+		ContainerStartTracked: true,
+		FinishedAt:            hour.Add(14 * time.Minute).Format(time.RFC3339),
+		Status:                appv1alpha1.CronRunSucceeded,
+	}
+	pullFailRun := appv1alpha1.CronRun{
+		Name:                  "cron-pull-fail",
+		StartedAt:             hour.Add(20 * time.Minute).Format(time.RFC3339),
+		ContainerStartTracked: true,
+		FinishedAt:            hour.Add(21*time.Minute + 30*time.Second).Format(time.RFC3339),
+		Status:                appv1alpha1.CronRunFailed,
+		FailureReason:         appv1alpha1.CronRunReasonImagePullFailed,
+		FailureMessage:        "manifest unknown",
+		Image:                 "docker.io/acme/job:gone",
+	}
+	cancelWaitRun := appv1alpha1.CronRun{
+		Name:                  "cron-cancel-wait",
+		StartedAt:             hour.Add(25 * time.Minute).Format(time.RFC3339),
+		ContainerStartTracked: true,
+		FinishedAt:            hour.Add(27 * time.Minute).Format(time.RFC3339),
+		Status:                appv1alpha1.CronRunCanceled,
+	}
+	// Job started in the previous hour (09:58), container waited 3m until 10:01
+	// and ran 1m to 10:02: must NOT overlap [09:00, 10:00), MUST overlap [10:00, 11:00).
+	crossHourWaitRun := appv1alpha1.CronRun{
+		Name:                  "cron-cross-hour-wait",
+		StartedAt:             hour.Add(-2 * time.Minute).Format(time.RFC3339),
+		ContainerStartedAt:    hour.Add(1 * time.Minute).Format(time.RFC3339),
+		ContainerStartTracked: true,
+		FinishedAt:            hour.Add(2 * time.Minute).Format(time.RFC3339),
+		Status:                appv1alpha1.CronRunSucceeded,
+	}
+	// Historical pre-m934 row: ContainerStartTracked=false, no ContainerStartedAt.
+	historicalRun := appv1alpha1.CronRun{
+		Name:       "cron-historical",
+		StartedAt:  hour.Add(30 * time.Minute).Format(time.RFC3339),
+		FinishedAt: hour.Add(31 * time.Minute).Format(time.RFC3339),
+		Status:     appv1alpha1.CronRunSucceeded,
+	}
+
+	var facts []ServiceEventFact
+	for _, r := range []appv1alpha1.CronRun{waitedRun, pullFailRun, cancelWaitRun, crossHourWaitRun, historicalRun} {
+		facts = append(facts, cronRunFactsWithImage(appID, r, r.Image)...)
+	}
+	if err := s.InsertServiceEventFacts(ctx, facts); err != nil {
+		t.Fatalf("insert facts: %v", err)
+	}
+
+	// Point reads (CronRunRecord) and list reads (ListCronRunRecords) agree.
+	byName := map[string]CronRunRecord{}
+	list, err := s.ListCronRunRecords(ctx, appID, "", nil, 10)
+	if err != nil {
+		t.Fatalf("ListCronRunRecords: %v", err)
+	}
+	for _, rec := range list {
+		byName[rec.Name] = rec
+		one, ok, err := s.CronRunRecord(ctx, appID, rec.ID)
+		if err != nil || !ok || !one.StartedAt.Equal(rec.StartedAt) || !one.FinishedAt.Equal(rec.FinishedAt) {
+			t.Fatalf("CronRunRecord(%s) = (%+v, %v, %v), want %+v", rec.Name, one, ok, err, rec)
+		}
+	}
+
+	if r := byName[waitedRun.Name]; !r.StartedAt.Equal(hour.Add(13*time.Minute)) || !r.FinishedAt.Equal(hour.Add(14*time.Minute)) {
+		t.Errorf("waited run = %+v, want container start +13m to +14m", r)
+	}
+	if r := byName[pullFailRun.Name]; !r.StartedAt.IsZero() || !r.FinishedAt.Equal(hour.Add(21*time.Minute+30*time.Second)) {
+		t.Errorf("pull-failed run = %+v, want zero StartedAt", r)
+	}
+	if r := byName[cancelWaitRun.Name]; !r.StartedAt.IsZero() || !r.FinishedAt.Equal(hour.Add(27*time.Minute)) {
+		t.Errorf("canceled-waiting run = %+v, want zero StartedAt", r)
+	}
+	if r := byName[historicalRun.Name]; !r.StartedAt.Equal(hour.Add(30*time.Minute)) || !r.FinishedAt.Equal(hour.Add(31*time.Minute)) {
+		t.Errorf("historical run = %+v, want Job start fallback +30m to +31m", r)
+	}
+
+	// Previous hour [09:00, 10:00): crossHourWaitRun waited until 10:01, so 0 overlaps.
+	prevOverlap, err := s.CronRunsOverlapping(ctx, appID, hour.Add(-time.Hour), hour)
+	if err != nil {
+		t.Fatalf("CronRunsOverlapping(prev): %v", err)
+	}
+	if len(prevOverlap) != 0 {
+		t.Errorf("previous hour overlap = %+v, want none (pending wait before 10:00 must not bill)", prevOverlap)
+	}
+
+	// Current hour [10:00, 11:00): only the three runs whose container ran (plus
+	// historical) overlap; pullFailRun and cancelWaitRun are excluded so they bill 0.
+	curOverlap, err := s.CronRunsOverlapping(ctx, appID, hour, hour.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("CronRunsOverlapping(cur): %v", err)
+	}
+	var gotNames []string
+	for _, r := range curOverlap {
+		gotNames = append(gotNames, r.Name)
+	}
+	wantNames := []string{crossHourWaitRun.Name, waitedRun.Name, historicalRun.Name}
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("current hour overlap = %v, want %v", gotNames, wantNames)
+	}
+	if !curOverlap[0].StartedAt.Equal(hour.Add(1*time.Minute)) || !curOverlap[1].StartedAt.Equal(hour.Add(13*time.Minute)) || !curOverlap[2].StartedAt.Equal(hour.Add(30*time.Minute)) {
+		t.Errorf("current hour overlap starts = %+v", curOverlap)
+	}
+}
+
+// TestPGCronRunContainerStartMigrationDownUp verifies 0417's down and up SQL
+// round-trip cleanly on a migrated database inside a rolled-back transaction.
+func TestPGCronRunContainerStartMigrationDownUp(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	down, err := migrationsFS.ReadFile("migrations/0417_cron_run_container_started_at.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := migrationsFS.ReadFile("migrations/0417_cron_run_container_started_at.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, string(down)); err != nil {
+		t.Fatalf("down 0417: %v", err)
+	}
+	countCols := func() int {
+		t.Helper()
+		var n int
+		if err := tx.QueryRow(ctx, `
+			SELECT COUNT(*) FROM information_schema.columns
+			WHERE table_schema = current_schema()
+			  AND table_name = 'service_event_facts'
+			  AND column_name IN ('container_started_at', 'container_start_tracked')`,
+		).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := countCols(); got != 0 {
+		t.Fatalf("columns after down = %d, want 0", got)
+	}
+	if _, err := tx.Exec(ctx, string(up)); err != nil {
+		t.Fatalf("re-up 0417: %v", err)
+	}
+	if got := countCols(); got != 2 {
+		t.Fatalf("columns after down+up = %d, want 2", got)
+	}
+}

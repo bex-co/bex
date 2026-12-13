@@ -1891,9 +1891,26 @@ type CronRun struct {
 	// +required
 	Name string `json:"name"`
 
-	// StartedAt is when the run began (RFC3339); empty if it has not started yet.
+	// StartedAt is when the run's Job began (RFC3339, from Job.status.startTime);
+	// empty if it has not started yet. Includes Pod scheduling and image-pull
+	// waits. Kept separate from ContainerStartedAt so historical entries and
+	// 12-hour Job deadlines keep their origin (w35/m934).
 	// +optional
 	StartedAt string `json:"startedAt,omitempty"`
+
+	// ContainerStartedAt is when the run's app container started executing
+	// (RFC3339, from containerStatuses running.startedAt or terminated.startedAt);
+	// empty while waiting for a node or pulling the image, or if the container
+	// never started (w35/m934).
+	// +optional
+	ContainerStartedAt string `json:"containerStartedAt,omitempty"`
+
+	// ContainerStartTracked records that an operator tracking container starts
+	// observed this run (w35/m934). When true, an empty ContainerStartedAt is an
+	// authoritative "not yet started / never started" state rather than a
+	// historical pre-w35/m934 record, so readers must not fall back to StartedAt.
+	// +optional
+	ContainerStartTracked bool `json:"containerStartTracked,omitempty"`
 
 	// FinishedAt is when the run completed or failed (RFC3339); empty while running.
 	// +optional

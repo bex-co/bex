@@ -58,31 +58,91 @@ type cronPullCheck struct {
 	requeueAfter time.Duration
 }
 
-// checkCronRunPullFailure inspects job's active Pods for a permanent image-pull
-// failure (past predeploy.ImagePullGrace, or immediate for InvalidImageName),
-// an unresolved container configuration (CreateContainerConfigError past
-// predeploy.ImagePullGrace), or a transient pull failure that has exhausted
-// cronRunTransientPullTimeout. Unschedulable Pods waiting for a node pool to
-// scale from zero have no pull/config Waiting state and are never failed here.
-func (r *AppReconciler) checkCronRunPullFailure(ctx context.Context, job *batchv1.Job, fallbackImage string, now time.Time) (cronPullCheck, error) {
+// listCronJobPods lists the Pods belonging to job by its controller-uid label
+// (not the Job name, so a recreated Job can never borrow an earlier run's Pod).
+func (r *AppReconciler) listCronJobPods(ctx context.Context, job *batchv1.Job) ([]corev1.Pod, error) {
+	if job == nil || job.UID == "" {
+		return nil, nil
+	}
 	var pods corev1.PodList
-	// The controller-uid label, not the Job name: a Job recreated under the
-	// same name must never borrow an earlier run's Pod.
 	if err := r.buildPlaneClient().List(ctx, &pods, client.InNamespace(job.Namespace),
 		client.MatchingLabels{batchv1.ControllerUidLabel: string(job.UID)}); err != nil {
-		return cronPullCheck{}, err
+		return nil, err
 	}
+	return pods.Items, nil
+}
+
+// cronPodContainerStartedAt returns the earliest observed start time of the
+// app container across pods (running.startedAt or terminated.startedAt,
+// RFC3339 UTC), or "" when the container has not started (w35/m934).
+func cronPodContainerStartedAt(pods []corev1.Pod) string {
+	var earliest time.Time
+	for i := range pods {
+		for _, cs := range pods[i].Status.ContainerStatuses {
+			if cs.Name != appContainerName {
+				continue
+			}
+			var started time.Time
+			switch {
+			case cs.State.Running != nil && !cs.State.Running.StartedAt.IsZero():
+				started = cs.State.Running.StartedAt.Time
+			case cs.State.Terminated != nil && !cs.State.Terminated.StartedAt.IsZero():
+				started = cs.State.Terminated.StartedAt.Time
+			}
+			if !started.IsZero() && (earliest.IsZero() || started.Before(earliest)) {
+				earliest = started
+			}
+		}
+	}
+	if earliest.IsZero() {
+		return ""
+	}
+	return earliest.UTC().Format(time.RFC3339)
+}
+
+// observeCronRunContainerStartFromPods captures the run's app container start
+// time from pods and marks ContainerStartTracked when this operator has
+// authoritatively observed whether the container started (w35/m934). A
+// newly-settled JobComplete with no Pods remaining (e.g. Pod GC'd before first
+// sight) leaves ContainerStartTracked false so readers fall back to StartedAt.
+func observeCronRunContainerStartFromPods(run *appv1alpha1.CronRun, pods []corev1.Pod) {
+	if run.ContainerStartedAt == "" {
+		run.ContainerStartedAt = cronPodContainerStartedAt(pods)
+	}
+	if run.ContainerStartedAt != "" {
+		run.ContainerStartTracked = true
+		return
+	}
+	if run.StartedAt == "" {
+		return
+	}
+	if run.Status == appv1alpha1.CronRunRunning ||
+		run.Status == appv1alpha1.CronRunCanceled ||
+		run.FailureReason == appv1alpha1.CronRunReasonImagePullFailed ||
+		len(pods) > 0 {
+		run.ContainerStartTracked = true
+	}
+}
+
+// checkCronPodsPullFailure inspects a Job's active Pods for a permanent
+// image-pull failure (past predeploy.ImagePullGrace, or immediate for
+// InvalidImageName), an unresolved container configuration
+// (CreateContainerConfigError past predeploy.ImagePullGrace), or a transient
+// pull failure that has exhausted cronRunTransientPullTimeout. Unschedulable
+// Pods waiting for a node pool to scale from zero have no pull/config Waiting
+// state and are never failed here.
+func (r *AppReconciler) checkCronPodsPullFailure(pods []corev1.Pod, fallbackImage string, now time.Time) cronPullCheck {
 	var wait time.Duration
-	for i := range pods.Items {
-		check := r.cronPodPullFailure(&pods.Items[i], fallbackImage, now)
+	for i := range pods {
+		check := r.cronPodPullFailure(&pods[i], fallbackImage, now)
 		if check.failed {
-			return check, nil
+			return check
 		}
 		if check.requeueAfter > 0 && (wait == 0 || check.requeueAfter < wait) {
 			wait = check.requeueAfter
 		}
 	}
-	return cronPullCheck{requeueAfter: wait}, nil
+	return cronPullCheck{requeueAfter: wait}
 }
 
 // cronPodPullFailure classifies one active cron run Pod's Waiting app container
@@ -147,6 +207,7 @@ func (r *AppReconciler) reconcileCronJobPullFailure(
 	app *appv1alpha1.App,
 	job *batchv1.Job,
 	run *appv1alpha1.CronRun,
+	pods []corev1.Pod,
 	fallbackImage string,
 	now time.Time,
 ) (requeue time.Duration, deleting bool, err error) {
@@ -157,10 +218,7 @@ func (r *AppReconciler) reconcileCronJobPullFailure(
 		}
 		return 0, true, nil
 	case run.Status == appv1alpha1.CronRunRunning && job.DeletionTimestamp.IsZero():
-		check, err := r.checkCronRunPullFailure(ctx, job, fallbackImage, now)
-		if err != nil {
-			return 0, false, err
-		}
+		check := r.checkCronPodsPullFailure(pods, fallbackImage, now)
 		if !check.failed {
 			return check.requeueAfter, false, nil
 		}
@@ -173,6 +231,9 @@ func (r *AppReconciler) reconcileCronJobPullFailure(
 		run.FailureReason = appv1alpha1.CronRunReasonImagePullFailed
 		run.FailureMessage = check.message
 		run.Image = check.image
+		if run.StartedAt != "" {
+			run.ContainerStartTracked = true
+		}
 		if err := r.recordFailedCronJob(ctx, app, *run); err != nil {
 			return 0, false, err
 		}
@@ -293,45 +354,65 @@ func applyCronJobRunPolicy(spec *batchv1.JobSpec) {
 // carries the result forward from status: Kubernetes garbage-collects terminal
 // Jobs and their Pods, so a later probe can only miss.
 func (r *AppReconciler) observeCronRunFailure(ctx context.Context, job *batchv1.Job, run *appv1alpha1.CronRun) {
-	if run.FailureReason != "" {
+	if observeCronRunFailureFromJob(job, run) {
 		return
+	}
+	pods, err := r.listCronJobPods(ctx, job)
+	if err != nil {
+		return
+	}
+	observeCronRunFailureFromPods(run, pods)
+}
+
+// observeCronRunFailureForPods applies Job-level failure reasons first, then
+// inspects the already-listed Pods for disruption or container exit causes.
+func observeCronRunFailureForPods(job *batchv1.Job, run *appv1alpha1.CronRun, pods []corev1.Pod) {
+	if observeCronRunFailureFromJob(job, run) {
+		return
+	}
+	observeCronRunFailureFromPods(run, pods)
+}
+
+// observeCronRunFailureFromJob handles cases resolved without inspecting Pods.
+// Returns true when no Pod inspection is needed.
+func observeCronRunFailureFromJob(job *batchv1.Job, run *appv1alpha1.CronRun) bool {
+	if run.FailureReason != "" {
+		return true
 	}
 	switch run.Status {
 	case appv1alpha1.CronRunFailed:
 		switch execution.JobFailedReason(job) {
 		case batchv1.JobReasonDeadlineExceeded:
 			run.FailureReason = appv1alpha1.CronRunReasonDeadlineExceeded
-			return
+			return true
 		case batchv1.JobReasonPodFailurePolicy:
 			run.FailureReason = appv1alpha1.CronRunReasonEvicted
-			return
+			return true
 		}
+		return false
 	case appv1alpha1.CronRunSucceeded:
 		// A process that caught SIGTERM during an API eviction, preemption, or
 		// taint-manager deletion and exited 0 lets Kubernetes mark the Job
 		// Complete even though its Pod carries DisruptionTarget=True. Probe the
 		// Pod once on settlement so the run reports Failed/Evicted instead of
 		// success and never advances LastSuccessfulRunAt.
+		return false
 	default:
-		return
+		return true
 	}
-	var pods corev1.PodList
-	// The controller-uid label, not the Job name: a Job recreated under the
-	// same name must never borrow an earlier run's Pod.
-	if err := r.buildPlaneClient().List(ctx, &pods, client.InNamespace(job.Namespace),
-		client.MatchingLabels{batchv1.ControllerUidLabel: string(job.UID)}); err != nil {
-		return
-	}
-	for i := range pods.Items {
+}
+
+func observeCronRunFailureFromPods(run *appv1alpha1.CronRun, pods []corev1.Pod) {
+	for i := range pods {
 		if run.Status == appv1alpha1.CronRunSucceeded {
-			if cronPodEvicted(&pods.Items[i]) {
+			if cronPodEvicted(&pods[i]) {
 				run.Status = appv1alpha1.CronRunFailed
 				run.FailureReason, run.ExitCode, run.MemoryLimit = appv1alpha1.CronRunReasonEvicted, nil, ""
 				return
 			}
 			continue
 		}
-		if reason, exit, memoryLimit := cronPodFailure(&pods.Items[i]); reason != "" {
+		if reason, exit, memoryLimit := cronPodFailure(&pods[i]); reason != "" {
 			run.FailureReason, run.ExitCode, run.MemoryLimit = reason, exit, memoryLimit
 			return
 		}

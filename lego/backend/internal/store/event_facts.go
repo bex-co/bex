@@ -332,6 +332,14 @@ type ServiceEventFact struct {
 	TargetCPU     *int32
 	CurrentMemory *int32
 	TargetMemory  *int32
+	// ContainerStartedAt and ContainerStartTracked belong to cron_job_run_ended
+	// (w35/m934): when the run's app container actually started executing
+	// (NULL if it never started or on pre-migration rows) and whether container
+	// start tracking was active for the run (so NULL with tracked=true never
+	// falls back to the Job's start time). Persisted only on
+	// EventFactCronRunEnded; left NULL/FALSE on all other fact types.
+	ContainerStartedAt    *time.Time
+	ContainerStartTracked bool
 }
 
 // DefaultArtifactFetchFailedMessage is the fallback pull-failure message for
@@ -507,12 +515,24 @@ func (f ServiceEventFact) insertArgs() []any {
 		currentCPU, targetCPU = f.CurrentCPU, f.TargetCPU
 		currentMemory, targetMemory = f.CurrentMemory, f.TargetMemory
 	}
+	var containerStartedAt *time.Time
+	var containerStartTracked bool
+	if f.Type == EventFactCronRunEnded {
+		if f.ContainerStartedAt != nil && !f.ContainerStartedAt.IsZero() {
+			t := f.ContainerStartedAt.UTC()
+			containerStartedAt = &t
+			containerStartTracked = true
+		} else {
+			containerStartTracked = f.ContainerStartTracked
+		}
+	}
 	return []any{
 		f.SourceKey, f.AppID, f.Type, f.At, f.DeployID, f.Image,
 		f.ReasonCode, f.InstanceID, f.FromCount, f.ToCount,
 		f.BranchFrom, f.BranchTo, f.CommitID, f.CommitURL, f.Status,
 		f.ExitCode, f.RunID, f.BuildID, f.Message, f.MemoryLimit,
 		currentCPU, targetCPU, currentMemory, targetMemory,
+		containerStartedAt, containerStartTracked,
 	}
 }
 
@@ -521,8 +541,9 @@ INSERT INTO service_event_facts (
     source_key, app_id, fact_type, at, deploy_id, image, reason_code,
     instance_id, from_count, to_count, branch_from, branch_to, commit_id, commit_url, status,
     exit_code, run_id, build_id, message, memory_limit,
-    current_cpu, target_cpu, current_memory, target_memory
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+    current_cpu, target_cpu, current_memory, target_memory,
+    container_started_at, container_start_tracked
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 ON CONFLICT (source_key) DO NOTHING`
 
 // BuiltDeployIDs is the set of an App's deploys that actually ran a build —
@@ -1031,20 +1052,21 @@ const instanceExitExplainsOutageSQL = `SELECT EXISTS (
 	        AND a.at > LEAST(e.at, $4::timestamptz) AND a.at <= GREATEST(e.at, $4::timestamptz)))`
 
 // insertInstanceExitFactSQL is insertServiceEventFactSQL for an exit fact: it
-// inserts nothing when a sampled outage starting between $25 and $26, with no
+// inserts nothing when a sampled outage starting between $27 and $28, with no
 // server_available between it and the exit, already has its server_failed.
 const insertInstanceExitFactSQL = `
 INSERT INTO service_event_facts (
     source_key, app_id, fact_type, at, deploy_id, image, reason_code,
     instance_id, from_count, to_count, branch_from, branch_to, commit_id, commit_url, status,
     exit_code, run_id, build_id, message, memory_limit,
-    current_cpu, target_cpu, current_memory, target_memory
+    current_cpu, target_cpu, current_memory, target_memory,
+    container_started_at, container_start_tracked
 )
-SELECT $1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9::integer, $10::integer, $11, $12, $13, $14, $15, $16::integer, $17, $18, $19, $20, $21::integer, $22::integer, $23::integer, $24::integer
+SELECT $1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9::integer, $10::integer, $11, $12, $13, $14, $15, $16::integer, $17, $18, $19, $20, $21::integer, $22::integer, $23::integer, $24::integer, $25::timestamptz, $26::boolean
 WHERE NOT EXISTS (
     SELECT 1 FROM service_event_facts o
     WHERE o.app_id = $2 AND o.fact_type = 'server_failed' AND o.reason_code = 'readiness_failed'
-      AND o.at >= $25 AND o.at <= $26
+      AND o.at >= $27 AND o.at <= $28
       AND NOT EXISTS (
           SELECT 1 FROM service_event_facts a
           WHERE a.app_id = $2 AND a.fact_type = 'server_available'

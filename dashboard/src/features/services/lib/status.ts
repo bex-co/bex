@@ -366,8 +366,8 @@ function toCronRuns(runs: ServerNode["runs"]): CronRunView[] {
     .filter((r): r is NonNullable<typeof r> => r != null)
     .map((r) => ({
       id: r.id ?? r.name ?? "",
-      startedAt: r.startedAt ?? null,
-      finishedAt: r.finishedAt ?? null,
+      startedAt: r.startedAt || null,
+      finishedAt: r.finishedAt || null,
       status: r.status ?? "",
     }));
 }

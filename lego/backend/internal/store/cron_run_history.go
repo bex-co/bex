@@ -51,13 +51,23 @@ type CronRunHistory interface {
 	CronRunRecord(ctx context.Context, appID, runID string) (CronRunRecord, bool, error)
 }
 
+// cronRunEffectiveStartSQL chooses the run's app container start when tracked
+// (NULL if the container never started), falling back to the started fact's
+// Job start only for historical pre-w35/m934 rows (container_start_tracked = FALSE).
+const cronRunEffectiveStartSQL = `CASE
+  WHEN e.container_started_at IS NOT NULL THEN e.container_started_at
+  WHEN e.container_start_tracked THEN NULL
+  ELSE s.at
+END`
+
 // Every finished run has exactly one ended fact, so a run is one row of
 // those, ordered by (at, source_key): the order service_event_facts_app_at_idx
 // holds and, for a cron job (never concurrent), the order its runs started in.
-// Its start, when it had one, joins by primary key on the sibling source key.
+// Its start, when it had one, uses container_started_at on the ended fact and
+// falls back to the sibling started fact by primary key for pre-w35/m934 rows.
 // No anti-join: the planner turned one into a scan of the whole table.
 const cronRunRecordSQL = `
-SELECT e.run_id, e.source_key, s.at, e.at, e.status
+SELECT e.run_id, e.source_key, ` + cronRunEffectiveStartSQL + `, e.at, e.status
 FROM service_event_facts e
 LEFT JOIN service_event_facts s
   ON s.source_key = left(e.source_key, -length(':` + cronRunEnded + `')) || ':` + cronRunStarted + `'
@@ -80,10 +90,12 @@ LIMIT $5`
 )
 
 // cronRunsOverlappingSQL bounds both ends by the app_at index: a run ended
-// after the window opened and started before it closed.
+// after the window opened and its container (or historical Job start) began
+// before it closed. A run whose container never started evaluates to NULL and
+// is excluded so it bills 0 (w35/m934).
 const cronRunsOverlappingSQL = cronRunRecordSQL + `
   AND e.at > $2
-  AND s.at < $3
+  AND (` + cronRunEffectiveStartSQL + `) < $3
 ORDER BY e.at, e.source_key`
 
 const cronRunRecordByIDSQL = cronRunRecordSQL + `

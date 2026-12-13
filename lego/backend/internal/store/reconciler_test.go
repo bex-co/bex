@@ -659,6 +659,50 @@ func TestCronRunImagePullFailedEmitsEndedAndImagePullFailedFacts(t *testing.T) {
 	}
 }
 
+// w35/m934: cron_job_run_ended facts persist ContainerStartedAt and
+// ContainerStartTracked separately from cron_job_run_started's Job start time.
+func TestCronRunEndedFactPersistsContainerStartAndTracking(t *testing.T) {
+	jobStart := "2026-12-13T10:00:00Z"
+	containerStart := "2026-12-13T10:03:00Z"
+	finished := "2026-12-13T10:04:00Z"
+
+	waited := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+		Name: "nightly-waited", StartedAt: jobStart, ContainerStartedAt: containerStart,
+		ContainerStartTracked: true, FinishedAt: finished, Status: appv1alpha1.CronRunSucceeded,
+	})
+	if len(waited) != 2 || waited[1].Type != EventFactCronRunEnded ||
+		!waited[1].ContainerStartTracked || waited[1].ContainerStartedAt == nil ||
+		waited[1].ContainerStartedAt.UTC().Format(time.RFC3339) != containerStart {
+		t.Fatalf("waited ended fact = %+v, want ContainerStartedAt=%s tracked=true", waited, containerStart)
+	}
+	if waited[0].At.UTC().Format(time.RFC3339) != jobStart {
+		t.Fatalf("started fact At = %s, want Job start %s", waited[0].At, jobStart)
+	}
+
+	pullFailed := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+		Name: "nightly-pull", StartedAt: jobStart, FinishedAt: "2026-12-13T10:01:30Z",
+		Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonImagePullFailed,
+	})
+	if len(pullFailed) != 3 || pullFailed[1].ContainerStartedAt != nil || !pullFailed[1].ContainerStartTracked {
+		t.Fatalf("pull-failed ended fact = %+v, want nil ContainerStartedAt with tracked=true", pullFailed)
+	}
+
+	canceledWaiting := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+		Name: "nightly-cancel-wait", StartedAt: jobStart, ContainerStartTracked: true,
+		FinishedAt: "2026-12-13T10:02:00Z", Status: appv1alpha1.CronRunCanceled,
+	})
+	if len(canceledWaiting) != 2 || canceledWaiting[1].ContainerStartedAt != nil || !canceledWaiting[1].ContainerStartTracked {
+		t.Fatalf("canceled-waiting ended fact = %+v, want nil ContainerStartedAt with tracked=true", canceledWaiting)
+	}
+
+	historical := cronRunFacts("srv-cron", appv1alpha1.CronRun{
+		Name: "nightly-legacy", StartedAt: jobStart, FinishedAt: finished, Status: appv1alpha1.CronRunSucceeded,
+	})
+	if len(historical) != 2 || historical[1].ContainerStartedAt != nil || historical[1].ContainerStartTracked {
+		t.Fatalf("historical ended fact = %+v, want nil ContainerStartedAt and tracked=false", historical)
+	}
+}
+
 func TestObservedServiceStateTreatsConcreteOpenDeployFailureAsInstanceFailure(t *testing.T) {
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Generation: 4},

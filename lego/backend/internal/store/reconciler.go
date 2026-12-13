@@ -880,12 +880,16 @@ func cronRunFactsWithImage(appID string, run appv1alpha1.CronRun, defaultImage s
 		return facts
 	}
 	ended := ServiceEventFact{
-		SourceKey: cronRunSourceKey(appID, run.Name, cronRunEnded),
-		AppID:     appID,
-		Type:      EventFactCronRunEnded,
-		At:        finished,
-		Status:    status,
-		RunID:     runID,
+		SourceKey:             cronRunSourceKey(appID, run.Name, cronRunEnded),
+		AppID:                 appID,
+		Type:                  EventFactCronRunEnded,
+		At:                    finished,
+		Status:                status,
+		RunID:                 runID,
+		ContainerStartTracked: run.TracksContainerStart(),
+	}
+	if containerStarted, ok := parseObservedTime(run.ContainerStartedAt); ok {
+		ended.ContainerStartedAt = &containerStarted
 	}
 	if status == EventStatusFailed {
 		ended.ReasonCode, ended.ExitCode = RunFailureReasonCode(run.FailureReason), run.ExitCode
