@@ -17,8 +17,8 @@ limitations under the License.
 package api
 
 // writeTwinPending is every write operation the write census (w2/m1040) does
-// not drive yet: it has no row in serviceWriteFields and no test named in
-// writeCoveredElsewhere. The list is the census's worklist, owned by w2/116 and
+// not drive yet: it has no row in writeFields and no test named in
+// writeCoveredElsewhere. The list is the census's worklist, owned by w2/118 and
 // the follow-up notes that split it; a write that is in none of the three fails
 // TestEveryWriteOperationHasATwinEntry, and an entry that gains a row or goes
 // away fails it too, so the list only shrinks.
@@ -185,7 +185,6 @@ GQL Mutation.setAgentRepoEnvironment
 GQL Mutation.setAgentSecret
 GQL Mutation.setAgentSessionTags
 GQL Mutation.setAutoDeploy
-GQL Mutation.setAutoDeployTrigger
 GQL Mutation.setAutoscaling
 GQL Mutation.setBranch
 GQL Mutation.setBuildCommand
@@ -194,7 +193,6 @@ GQL Mutation.setDatabaseIpAllowList
 GQL Mutation.setDatabasePublic
 GQL Mutation.setDatabaseReadReplicas
 GQL Mutation.setDefaultSandboxGroup
-GQL Mutation.setDisplayName
 GQL Mutation.setDockerContext
 GQL Mutation.setDockerfilePath
 GQL Mutation.setEnvironmentACL
@@ -202,14 +200,10 @@ GQL Mutation.setEnvironmentDatabases
 GQL Mutation.setEnvironmentEnvGroups
 GQL Mutation.setEnvironmentKeyValues
 GQL Mutation.setEnvironmentServices
-GQL Mutation.setHealthCheckPath
 GQL Mutation.setIdleTimeout
 GQL Mutation.setImage
 GQL Mutation.setKeyValueIpAllowList
-GQL Mutation.setKeyValueMaxmemoryPolicy
-GQL Mutation.setKeyValuePersistenceMode
 GQL Mutation.setKeyValuePublic
-GQL Mutation.setMaintenanceMode
 GQL Mutation.setMaxShutdownDelay
 GQL Mutation.setObjectBucketPublic
 GQL Mutation.setOrganizationRequireGoogleLogin
@@ -226,7 +220,6 @@ GQL Mutation.setRepo
 GQL Mutation.setRootDir
 GQL Mutation.setRuntime
 GQL Mutation.setSandboxGroupEnvironment
-GQL Mutation.setServiceIpAllowList
 GQL Mutation.setStartCommand
 GQL Mutation.setStaticHeaders
 GQL Mutation.setStaticRoutes
@@ -262,17 +255,14 @@ GQL Mutation.updateApiKeyPermissions
 GQL Mutation.updateBlueprint
 GQL Mutation.updateBuildSource
 GQL Mutation.updateCronJob
-GQL Mutation.updateDatabaseConnectionPool
 GQL Mutation.updateDatabaseDiskAutoscaling
 GQL Mutation.updateDatabaseDiskSize
 GQL Mutation.updateDatabaseHighAvailability
 GQL Mutation.updateDatabasePasswordEncryption
-GQL Mutation.updateDatabasePlan
 GQL Mutation.updateDatabaseVersion
 GQL Mutation.updateDisk
 GQL Mutation.updateEnvironment
 GQL Mutation.updateIs2FARequiredForOrg
-GQL Mutation.updateKeyValuePlan
 GQL Mutation.updateLogStream
 GQL Mutation.updateNotificationSettings
 GQL Mutation.updateOrgAllowedLoginMethods
@@ -442,10 +432,8 @@ MCP update_build_source
 MCP update_disk
 MCP update_environment
 MCP update_environment_variables
-MCP update_key_value
 MCP update_notification_settings
 MCP update_owner_notification_settings
-MCP update_postgres
 MCP update_project
 MCP update_registry_credential
 MCP update_sandbox_group
@@ -526,12 +514,10 @@ REST PATCH /v1/disks/{diskId}
 REST PATCH /v1/env-groups/{id}
 REST PATCH /v1/environments/{id}
 REST PATCH /v1/environments/{id}/acl
-REST PATCH /v1/key-value/{id}
 REST PATCH /v1/notification-settings
 REST PATCH /v1/notification-settings/owners/{ownerId}
 REST PATCH /v1/notification-settings/push
 REST PATCH /v1/owners/{ownerId}/members/{userId}
-REST PATCH /v1/postgres/{id}
 REST PATCH /v1/projects/{id}
 REST PATCH /v1/redis/{id}
 REST PATCH /v1/registrycredentials/{id}

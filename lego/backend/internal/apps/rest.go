@@ -45,8 +45,10 @@ type patchServiceRequest struct {
 	ServiceDetails *struct {
 		// Plan is presence-aware: an explicit "" or null is refused as
 		// update_service and updateServicePlan refuse it, not skipped (w2/m1038).
-		Plan             optionalPlan `json:"plan"`
-		HealthCheckPath  *string      `json:"healthCheckPath"`
+		Plan optionalPlan `json:"plan"`
+		// HealthCheckPath is presence-aware: "" clears the path, but null is
+		// refused as update_service and setHealthCheckPath refuse it.
+		HealthCheckPath  optionalText `json:"healthCheckPath"`
 		PreDeployCommand *string      `json:"preDeployCommand"`
 		Schedule         *string      `json:"schedule"`
 		PublishPath      *string      `json:"publishPath"`
@@ -206,6 +208,23 @@ func (v optionalString) ptr() *string {
 		return nil
 	}
 	return &v.Value
+}
+
+// optionalText is a free-text string on PATCH whose empty value is a real
+// setting (healthCheckPath's clears the path): Set tells an omitted field from
+// an explicit one, and a null or non-string is a field-named 400, as GraphQL
+// and MCP refuse it.
+type optionalText struct {
+	Value string
+	Set   bool
+}
+
+func (v *optionalText) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" || json.Unmarshal(data, &v.Value) != nil {
+		return &core.JSONFieldError{Message: "must be a string"}
+	}
+	v.Set = true
+	return nil
 }
 
 // optionalPlan is serviceDetails.plan on PATCH: Set tells an omitted plan
@@ -1218,8 +1237,8 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 			f.idleTTL = req.ServiceDetails.IdleTTLSeconds
 		}
 		f.maxShutdownDelay = req.ServiceDetails.MaxShutdownDelaySeconds
-		if req.ServiceDetails.HealthCheckPath != nil {
-			f.healthCheckPath = req.ServiceDetails.HealthCheckPath
+		if req.ServiceDetails.HealthCheckPath.Set {
+			f.healthCheckPath = &req.ServiceDetails.HealthCheckPath.Value
 		}
 		if req.ServiceDetails.PreDeployCommand != nil {
 			f.preDeployCommand = req.ServiceDetails.PreDeployCommand
@@ -1239,6 +1258,11 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 		f.runtime = req.ServiceDetails.Runtime
 		f.publishPath = req.ServiceDetails.PublishPath
 		f.buildCommand = req.ServiceDetails.BuildCommand
+		// An explicit null is refused, as setServiceIpAllowList and
+		// update_service refuse it: [] is how a caller blocks every request.
+		if string(req.ServiceDetails.IPAllowList) == "null" {
+			return patchFields{}, fmt.Errorf("%w: serviceDetails.ipAllowList must be an array", core.ErrBadRequest)
+		}
 		allowList, provided, err := decodeIPAllowList(r.Context(), req.ServiceDetails.IPAllowList)
 		if err != nil {
 			return patchFields{}, err

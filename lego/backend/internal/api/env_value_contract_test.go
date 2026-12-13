@@ -45,11 +45,14 @@ import (
 // byte-identical.
 
 const (
-	contractKey     = "QA_KEEP"
-	contractValue   = "important-value"
-	contractFile    = "qa.txt"
-	contractContent = "important-file"
-	contractCode    = "ENVIRONMENT_VALUE_INPUT_INVALID"
+	// contractKeyValueID is the Key Value store the harness holds.
+	contractKeyValueID = "red-census"
+	contractPostgresID = "dpg-census"
+	contractKey        = "QA_KEEP"
+	contractValue      = "important-value"
+	contractFile       = "qa.txt"
+	contractContent    = "important-file"
+	contractCode       = "ENVIRONMENT_VALUE_INPUT_INVALID"
 )
 
 // contractEntry is one variable or file entry; a nil field is a JSON null.
@@ -96,7 +99,18 @@ func newContractHarness(t *testing.T) *contractHarness {
 			Labels: map[string]string{store.LabelAppID: bdsID, core.LabelTenant: "tea-cli"}},
 		Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "https://github.com/acme/mono"},
 	}
-	base := &core.Base{Client: fakeClient(web, bds), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+	kv := &appv1alpha1.KeyValue{
+		ObjectMeta: metav1.ObjectMeta{Name: contractKeyValueID, Namespace: "default",
+			Labels: map[string]string{core.LabelTenant: "tea-cli", core.LabelWorkspace: "tea-cli"}},
+		Spec: appv1alpha1.KeyValueSpec{Name: "cache", Plan: "starter"},
+	}
+	pg := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: contractPostgresID, Namespace: "default",
+			Labels: map[string]string{core.LabelTenant: "tea-cli", core.LabelWorkspace: "tea-cli"}},
+		Spec:   appv1alpha1.DatabaseSpec{Name: "orders", Plan: "basic-256mb", Version: "17"},
+		Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady},
+	}
+	base := &core.Base{Client: fakeClient(web, bds, kv, pg), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
 		Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }}
 	st := newMemSecretStore()
 	h, srv := serverWith(t, base, Deps{Secrets: st, EnvGroupsStore: envgroupstest.New()})
