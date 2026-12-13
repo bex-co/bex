@@ -337,6 +337,18 @@ describe("sandboxGroupAliasPath", () => {
       `${base}/images?image=runtime&tab=sandboxes`,
     ],
     [["sbg-x", "builds", "runtime", "builds"], `${base}/images?image=runtime`],
+    // w6/283: Render's Images page is `images`; `builds` only redirects to it.
+    [["sbg-x", "images"], `${base}/images`],
+    [["sbg-x", "images", "runtime"], `${base}/images?image=runtime`],
+    [
+      ["sbg-x", "images", "runtime", "details"],
+      `${base}/images?image=runtime&tab=details`,
+    ],
+    [
+      ["sbg-x", "images", "runtime", "sandboxes"],
+      `${base}/images?image=runtime&tab=sandboxes`,
+    ],
+    [["sbg-x", "images", "runtime", "builds"], `${base}/images?image=runtime`],
     [["sbg-x", "settings"], `${base}/settings`],
     // w6/m865: Render's Credentials page, not Sandboxes.
     [["sbg-x", "credentials"], `${base}/credentials`],
