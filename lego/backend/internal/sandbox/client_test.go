@@ -421,3 +421,30 @@ func TestListByMetadataSendsTheServerFilter(t *testing.T) {
 		t.Fatalf("metadata filter = %q, want the URL-encoded key=value OpenSandbox parses", got)
 	}
 }
+
+// TestATransitionTimeThatIsOnlyTheCreationTimeReadsAsNone: upstream's
+// BatchSandbox provider answers the creation time as every state's
+// lastTransitionAt, and a malformed one must not fail the read.
+func TestATransitionTimeThatIsOnlyTheCreationTimeReadsAsNone(t *testing.T) {
+	stamped := strconv.FormatInt(time.Date(2026, 12, 10, 8, 0, 0, 123000, time.UTC).UnixMicro(), 10)
+	for _, tc := range []struct{ name, body, want string }{
+		{"the creation time", `{"id":"a","createdAt":"2026-12-10T08:00:00Z","status":{"state":"Paused","lastTransitionAt":"2026-12-10T08:00:00Z"}}`, ""},
+		{"the creation time beside bex's own stamp", `{"id":"a","createdAt":"2026-12-10T08:00:00Z","metadata":{"` + metadataCreatedAt + `":"` + stamped + `"},"status":{"state":"Paused","lastTransitionAt":"2026-12-10T08:00:00+00:00"}}`, ""},
+		{"malformed", `{"id":"a","createdAt":"2026-12-10T08:00:00Z","status":{"state":"Paused","lastTransitionAt":"yesterday"}}`, ""},
+		{"a transition", `{"id":"a","createdAt":"2026-12-10T08:00:00Z","status":{"state":"Paused","lastTransitionAt":"2026-12-10T08:05:01Z"}}`, "2026-12-10T08:05:01Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var box osSandbox
+			if err := json.Unmarshal([]byte(tc.body), &box); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			got := ""
+			if at := box.transitionAt(); at != nil {
+				got = at.Format(time.RFC3339)
+			}
+			if got != tc.want {
+				t.Fatalf("transitionAt = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

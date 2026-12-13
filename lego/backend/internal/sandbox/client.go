@@ -163,21 +163,42 @@ type osSandbox struct {
 	Image    osImageSpec       `json:"image,omitempty"`
 	Status   struct {
 		State string `json:"state"`
+		// LastTransitionAt is when the sandbox reached State. Upstream's
+		// BatchSandbox provider answers its creation time whatever the state;
+		// bex's carried server patch (deploy/opensandbox/patches/
+		// server-status-last-transition.py) answers the controller's time.
+		// Kept as text so a malformed one cannot fail the whole read.
+		LastTransitionAt string `json:"lastTransitionAt,omitempty"`
 	} `json:"status"`
 }
 
 // UnmarshalJSON reads a sandbox with one creation time: bex's own stamp where
 // it has one (metadataCreatedAt, w32/020), so every read of it, its views,
-// its record, its lifetime deadline and the idle sweeper agree.
+// its record, its lifetime deadline and the idle sweeper agree. A transition
+// time that is only the server's creation time dates no transition, so it
+// reads as none.
 func (s *osSandbox) UnmarshalJSON(data []byte) error {
 	type plain osSandbox
 	if err := json.Unmarshal(data, (*plain)(s)); err != nil {
 		return err
 	}
+	if at := s.transitionAt(); at == nil || (s.Created != nil && at.Equal(*s.Created)) {
+		s.Status.LastTransitionAt = ""
+	}
 	if at := metadataMicroTime(s.Metadata[metadataCreatedAt]); at != nil {
 		s.Created = at
 	}
 	return nil
+}
+
+// transitionAt is when the provider says the sandbox reached its state, or nil.
+func (s osSandbox) transitionAt() *time.Time {
+	at, err := time.Parse(time.RFC3339Nano, s.Status.LastTransitionAt)
+	if err != nil {
+		return nil
+	}
+	at = at.UTC()
+	return &at
 }
 
 // createRequest is the OpenSandbox server's create body (validated against the

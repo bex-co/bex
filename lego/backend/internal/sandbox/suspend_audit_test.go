@@ -264,6 +264,69 @@ func TestSandboxLifecycleDurationsAcrossPagesAndRepeatedResumes(t *testing.T) {
 	}
 }
 
+// TestLifecycleCompletionIsDatedWhenTheProviderSaysItCompleted: a suspend or
+// a resume is dated by the controller's transition time, which bex's patched
+// OpenSandbox server answers as lastTransitionAt, not by when bex next looked.
+// A time from before the request (or upstream's creation time) is no
+// completion time, and bex falls back to its first observation.
+func TestLifecycleCompletionIsDatedWhenTheProviderSaysItCompleted(t *testing.T) {
+	f := newIdleFixture(t)
+	f.svc.Lifecycle = &spyLifecycleStore{}
+	const id = "os-1"
+	f.os.add(id, "Running", f.now.Add(-time.Hour), "0", nil)
+	ctx := callerCtx()
+	durationOf := func(kind string) float64 {
+		t.Helper()
+		page, err := f.svc.ListEvents(ctx, id, nil, "", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range page.Events {
+			if e.LifecycleType == kind && e.DurationSeconds != nil {
+				return *e.DurationSeconds
+			}
+		}
+		t.Fatalf("no %s event with a duration in %+v", kind, page.Events)
+		return 0
+	}
+
+	suspended := f.now
+	if err := f.svc.Suspend(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	paused := suspended.Add(2 * time.Second)
+	f.os.set(id, func(b *fakeBox) { b.transitioned = &paused })
+	f.now = suspended.Add(IdleSweepInterval + 10*time.Second)
+	if got := durationOf(LifecycleSuspended); got != 2 {
+		t.Fatalf("suspension took %vs, want the controller's 2s", got)
+	}
+
+	resumed := f.now
+	if err := f.svc.Resume(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	ready := resumed.Add(5 * time.Second)
+	f.os.set(id, func(b *fakeBox) { b.transitioned = &ready })
+	f.now = resumed.Add(IdleSweepInterval)
+	if got := durationOf(LifecycleReady); got != 5 {
+		t.Fatalf("resume took %vs, want the controller's 5s", got)
+	}
+
+	f.now = f.now.Add(time.Minute)
+	again := f.now
+	if err := f.svc.Suspend(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	stale := again.Add(-time.Minute)
+	f.os.set(id, func(b *fakeBox) { b.transitioned = &stale })
+	f.now = again.Add(7 * time.Second)
+	page, err := f.svc.ListEvents(ctx, id, nil, "", 1)
+	if err != nil || len(page.Events) != 1 || page.Events[0].LifecycleType != LifecycleSuspended ||
+		page.Events[0].DurationSeconds == nil || *page.Events[0].DurationSeconds != 7 {
+		t.Fatalf("latest = %+v, %v; want a suspension first seen 7s after its request", page.Events, err)
+	}
+}
+
 type lifecycleEventEmails map[string]string
 
 func (l lifecycleEventEmails) LookupEmails(context.Context, []string) (map[string]string, error) {

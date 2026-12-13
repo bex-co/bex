@@ -46,6 +46,9 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 # - w22/m1088: the sandbox container's env is exactly the create's: no
 #   OPENSANDBOX_EGRESS_* split without a network policy, and no EXECD of the
 #   server's own after the caller's.
+# - status.lastTransitionAt is the BatchSandbox phase condition's
+#   lastTransitionTime, not the creation time, so a suspend or resume event is
+#   dated when it completed.
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
@@ -55,6 +58,9 @@ RUN python3 /tmp/server-main-container-workdir.py \
 COPY patches/server-caller-env.py /tmp/server-caller-env.py
 RUN python3 /tmp/server-caller-env.py \
     && rm /tmp/server-caller-env.py
+COPY patches/server-status-last-transition.py /tmp/server-status-last-transition.py
+RUN python3 /tmp/server-status-last-transition.py \
+    && rm /tmp/server-status-last-transition.py
 
 # Run as non-root; the server binds a high port and needs no privileges.
 RUN useradd --create-home --uid 10001 opensandbox

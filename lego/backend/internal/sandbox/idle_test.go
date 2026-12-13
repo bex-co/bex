@@ -55,6 +55,10 @@ type fakeBox struct {
 	env         map[string]string
 	entrypoint  []string
 	volumes     []osVolume // the create's storage mounts (w6/m888)
+	// transitioned is when the box reached its state, as bex's patched server
+	// reads it off the BatchSandbox's condition; nil answers the creation
+	// time, as upstream's server does for every state.
+	transitioned *time.Time
 }
 
 // fakeOpenSandbox is a stateful OpenSandbox lifecycle server for the idle
@@ -195,6 +199,10 @@ func (f *fakeOpenSandbox) view(id string, b *fakeBox) osSandbox {
 	// image_in_use check reads it from the list).
 	out.Image.URI = b.image
 	out.Status.State = b.state
+	out.Status.LastTransitionAt = created.Format(time.RFC3339Nano)
+	if b.transitioned != nil {
+		out.Status.LastTransitionAt = b.transitioned.Format(time.RFC3339Nano)
+	}
 	return out
 }
 

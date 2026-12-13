@@ -197,9 +197,11 @@ func completionPhase(raw osSandbox) (requested, completed string, mark *time.Tim
 	}
 }
 
-// settleLifecycle records the first observation across API replicas. The
-// pinned BatchSandbox provider returns creation time as lastTransitionAt,
-// so the event records when bex first saw completion.
+// settleLifecycle records a transition's completion once across API replicas,
+// dated when the provider says the sandbox reached its state. Without such a
+// time (an unpatched server answers its creation time, which UnmarshalJSON
+// drops), or with one from before the request, it is dated when bex first
+// saw completion, which the idle sweep's interval can delay.
 func (s *Service) settleLifecycle(ctx context.Context, raw osSandbox, stored []store.SandboxLifecycleEvent) bool {
 	requested, completed, mark := completionPhase(raw)
 	if mark == nil || len(stored) == 0 || mark.Unix() < stored[0].At.Unix() {
@@ -224,6 +226,11 @@ func (s *Service) settleLifecycle(ctx context.Context, raw osSandbox, stored []s
 	event.TransitionStartedAt = &start.At
 	event.Resumed = requested == LifecycleResuming
 	event.At = s.Now()
+	// Kubernetes dates conditions to the second, so a transition that
+	// completed within its request's second can read just before it.
+	if at := raw.transitionAt(); at != nil && at.Unix() >= start.At.Unix() && at.Before(event.At) {
+		event.At = *at
+	}
 	if event.At.Before(start.At) {
 		event.At = start.At
 	}
