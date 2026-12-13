@@ -42,6 +42,12 @@ matches their path after re-homings. Repairing that history is churn, and the
      open or blocked milestone or inbox note: a closed owner leaves its known
      failure excused by nobody (w22/m987).
 
+  6. A change to a workstream README `.pm/wN/README.md` deletes at most
+     MAX_README_DELETIONS lines of the base's copy, unless it also adds a
+     `wN/done/closed-K.md`, which is how scripts/pm-roll-closed.py leaves its
+     roll. The README is shared by every session: a script that rewrote it
+     whole once emptied a teammate's uncommitted lines (w6/274).
+
   python3 scripts/pm-board-validate.py [--root DIR] [--base REV] [--head REV]
 
 --base is the branch the change is measured against (default origin/main; CI
@@ -87,6 +93,10 @@ SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 OPEN_ITEM = re.compile(rf"^\.pm/({WORKSTREAM_RE})/(?:blocked/)?(?:(m\d+)/README|(\d{{3}}))\.md$")
 # Known-failure lists whose every `<…> | <…> | <owner>` line an open item owns.
 OWNED_LISTS = ["scripts/render-sdk-compat/models_known.txt"]
+
+# A hand edit (a checkbox, a status line, a few lines dropped) stays under this.
+MAX_README_DELETIONS = 10
+CLOSED_ARCHIVE = re.compile(rf"^\.pm/({WORKSTREAM_RE})/done/closed-\d+\.md$")
 
 Milestone = tuple[str, str, str]  # (number, workstream, directory)
 
@@ -397,6 +407,38 @@ def check_owned_lists(root: str, tree: list[str], head: str | None = None) -> li
     return problems
 
 
+def check_readme_rewrites(
+    root: str, base: str, tree: list[str], head: str | None = None
+) -> tuple[list[str], list[str]]:
+    """Problems, and a note when the check could not run."""
+    if not resolves(root, base):
+        return [], [f"base {base!r} does not resolve; the README rewrite check is skipped"]
+    head_ref = head or "HEAD"
+    try:
+        merge_base = git(root, "merge-base", base, head_ref).strip()
+    except RuntimeError:
+        return [], [f"{base!r} shares no history with {head_ref}; the README rewrite check is skipped"]
+    before = set(tree_files(root, merge_base))
+    rolled = {m.group(1) for path in tree if (m := CLOSED_ARCHIVE.match(path)) and path not in before}
+    # With --head the committed change; without it the working tree against the merge base.
+    diff_args = ["diff", "--numstat", merge_base] + ([head] if head else [])
+    out = git(root, *diff_args, "--", ".pm")
+    problems = []
+    for line in out.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3 or not WORKSTREAM_README.match(parts[2]) or not parts[1].isdigit():
+            continue
+        workstream = parts[2].split("/")[1]
+        deleted = int(parts[1])
+        if deleted > MAX_README_DELETIONS and workstream not in rolled:
+            problems.append(
+                f"{parts[2]} loses {deleted} lines of origin's copy (limit {MAX_README_DELETIONS}) without "
+                f"a new {workstream}/done/closed-K.md from scripts/pm-roll-closed.py: it looks rewritten as a whole file; "
+                f"restore it from `git show {base}:{parts[2]}` and redo the edit with the Edit tool, line by line"
+            )
+    return problems, []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -427,11 +469,12 @@ def main() -> int:
         gate_problems = check_gates(root, tree, head=args.head)
         link_problems = check_open_milestone_links(root, tree, head=args.head)
         owner_problems = check_owned_lists(root, tree, head=args.head)
+        rewrite_problems, rewrite_notes = check_readme_rewrites(root, args.base, tree, head=args.head)
     except RuntimeError as err:
         print(f"pm-board-validate: {err}", file=sys.stderr)
         return 2
-    problems = duplicates + task_problems + gate_problems + link_problems + owner_problems
-    for note in notes:
+    problems = duplicates + task_problems + gate_problems + link_problems + owner_problems + rewrite_problems
+    for note in notes + rewrite_notes:
         print(f"note: {note}", file=sys.stderr)
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)

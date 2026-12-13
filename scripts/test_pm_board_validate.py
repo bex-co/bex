@@ -344,6 +344,45 @@ class BoardValidateTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn(f"{known}:2: its owner w1/m3", out)
 
+    def test_a_workstream_readme_rewritten_as_a_whole_fails_but_line_edits_and_a_roll_pass(self):
+        readme = "# w1\n" + "".join(f"- [ ] item {n}\n" for n in range(40))
+        board = self.board({".pm/w1/README.md": readme})
+        path = ".pm/w1/README.md"
+        board.write({path: readme.replace("- [ ] item 3\n", "- [x] item 3\n")})  # one checkbox
+        self.assertGreen(board)
+        board.write({path: readme + "- [ ] a new line\n"})
+        self.assertGreen(board)
+        board.write({path: "# w1\n- [ ] item 0\n"})  # most lines gone
+        self.assertRed(board, f"{path} loses 39 lines of origin's copy")
+        self.assertRed(board, f"git show origin/main:{path}")
+        board.write({path: ""})  # emptied
+        self.assertRed(board, f"{path} loses 41 lines")
+        board.git("add", "-A")
+        board.git("commit", "-q", "-m", "rewrite")
+        code, out = board.run(head="HEAD")  # the committed change too
+        self.assertEqual(code, 1, out)
+        self.assertIn("loses 41 lines", out)
+        # Another workstream's roll does not excuse it.
+        board.write({".pm/w2/done/closed-1.md": "# closed\n"})
+        self.assertRed(board, "loses 41 lines")
+
+    def test_a_pm_roll_closed_roll_passes(self):
+        closed = "".join(f"- [x] done {n}\n" for n in range(30))
+        board = self.board({".pm/w1/README.md": "# w1\n\n## Items\n\n- [ ] open\n" + closed})
+        roll = subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("pm-roll-closed.py")), "w1", "--root", str(board.root)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(roll.returncode, 0, roll.stderr)
+        self.assertTrue((board.root / ".pm/w1/done/closed-1.md").exists())
+        self.assertGreater(int(board.git("diff", "--numstat", "origin/main", "--", ".pm/w1/README.md").split()[1]), 10)
+        self.assertGreen(board)
+        board.git("add", "-A")
+        board.git("commit", "-q", "-m", "roll")
+        code, out = board.run(head="HEAD")
+        self.assertEqual(code, 0, out)
+
     def test_the_repositorys_own_board_passes(self):
         done = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(REPO), "--head", "HEAD"],

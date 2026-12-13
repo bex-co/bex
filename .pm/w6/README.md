@@ -782,7 +782,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [x] **113** — [ADR018 rows 222 and 225 carry stale or unsigned claims](done/113.md) — done 2026-11-08: row 225 is updated by m290 t006; row 222 is now an open gap owned by 114
 - [ ] **114** — **BLOCKED (Hetzner/account owner: node capacity, the same gate as `w2/blocked/m250`; the user declined raising the dedicated-vCPU limit for now on 2026-11-16; plus Render's prices for the sizes)** — [Accept Render's larger compute plan IDs once bex can run them](blocked/114.md) ← from 113
 - [x] **273** — [The log forwarder records why an HTTPS destination refused a batch](done/273.md) (~1h) ← found while running /loopx w6 (2026-12-12)
-- [ ] **274** — [A check refuses a change that rewrites a workstream README as a whole file](274.md) (~1h) ← found while running /loopx w6 (2026-12-12)
+- [x] **274** — [A check refuses a change that rewrites a workstream README as a whole file](done/274.md) (~1h) ← found while running /loopx w6 (2026-12-12)
 - [ ] **275** — [main's dashboard-operations ledger test passes again](275.md) (~1h) ← found while running /loopx w6 (2026-12-12)
 - [ ] **276** — [A finished job of a deleted service stops being listed](276.md) (~1h) ← found while running /loopx w6 (2026-12-12)
 - [x] **107** — [Ship gates run the native custody tests when a custody-pinned file changes](done/107.md) — done 2026-11-07 ← `/pm-brainstorm w6` 2026-11-07
