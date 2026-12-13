@@ -338,8 +338,28 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-10.
 4. **[m1005](done/m1005/README.md)** — log streams to Datadog and Loggly go over HTTPS as JSON (8 tasks, ~5h). Starts after m1002 t002 and t003.
 5. **[m1006](done/m1006/README.md)** — Postgres and Key Value series join the metrics stream (7 tasks, ~5h15m). Starts after m1003 t002.
 
+## Approved queue (priority order, 2026-12-12, Slack notifications)
+
+Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-12 and filed by the user's `/pm them to w6` against `origin/main` at `dcee9987d9` (researched at `81c6faf3bd`). The topic is Render's Slack Notification Destination ([render.com/docs/notifications](https://render.com/docs/notifications)) and the one unsigned difference in what bex emails. These are scheduled items for worker6, not a workstream specialty.
+
+- **User decision:** filing reopens `.pm/DO_NOT_DO.md`'s "Slack deploy-notification delivery" entry, as the proposal said it would. The entry was amended at filing, and m1034 t001 amends ADR052, ADR018 and the ledgers.
+- **Why it holds:**
+  - The entry's reason ("the same external-integration class as the already-rejected log/metric drains") fell on 2026-12-10.
+  - Its fallback, a webhook pointed at a Slack bridge, is closed to Hobby: webhooks are Pro and higher (ADR030 §9).
+  - Render reports a one-off job's failure to Slack only, so since w6/m998 bex reports it nowhere.
+- **Not filed:**
+  - Preview Notifications: PR previews are a non-goal.
+  - Member email toggles against Render's workspace-wide settings: Render's docs are silent, and checking needs a Render account.
+  - A Render Slack message capture: the same gate as [w6/228](blocked/228.md). m1035 reuses the email wording until then.
+
+1. **[m1034](m1034/README.md)** — a workspace Admin connects Slack with **Connect Slack**, and REST, GraphQL and MCP read `slackEnabled: true` (10 tasks, ~9h). t006 needs the user: bex's Slack app created from the checked-in manifest, its client ID and secret in `.env`, and a test Slack workspace.
+2. **[m1035](m1035/README.md)** — every event Render sends to Slack posts to the channel at the workspace's level, including a one-off job's failure. A revoked destination asks for a reconnect (10 tasks, ~8h30m). Starts after m1034 t003. Its production walk needs m1034 t006.
+3. **[277](277.md)** — a deploy start sends no email, as on Render, and the records stop calling bex's email plain-text (~1h). Independent of the other two.
+
 ## Milestones
 
+- [ ] **m1034** — [A workspace connects Slack as its notification destination, as on Render](m1034/README.md) (10 tasks, ~9h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-12, item 1; t006 needs the user (bex's Slack app, its client ID and secret, a test Slack workspace)
+- [ ] **m1035** — [Every event Render sends to Slack posts to the workspace's channel at its notification level](m1035/README.md) (10 tasks, ~8h30m) ← same proposal, item 2; t001 depends on w6/m1034/t003, t006 on w6/m1034/t006
 - [ ] **m1002** — **BLOCKED (needs the user: a TLS syslog receiver on a public DNS name bex controls with a publicly trusted certificate, and leave to send a disposable workspace's lines to it, plus a Scale workspace for the `send` override; the pin and OpenBao role gates cleared 2026-12-12 and production's private-endpoint, plan-gate and `drop` checks passed, see t006's unblock record; then t006 walks the rest (RFC 5424 lines for a web service and a Postgres, the token never returned, `send`, the static site silent, no other workspace's lines), the ledger rows ADR018 § Logs to ✅, and t010)** — [A workspace's logs stream to its own provider over TLS syslog, as Render's Log Streams do](blocked/m1002/README.md) (10 tasks, ~10h10m; t001–t005 and t007–t009 done in `12136bfc4c`) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-10, verified and filed by the user, item 1
 - [ ] **m1003** — **BLOCKED (production's pin must carry `02a529c47e`, the fix that stores and reads a service's network series; the 2026-12-12 walk found everything else holding, so t004 repeats only the network check with a disposable Pro fixture and a quick-tunnel receiver, needing nothing from the user, then t008 closes the milestone; t001–t003 and t005–t007 are done)** — [A Pro workspace's service metrics stream to its OpenTelemetry provider, as Render's Metrics Stream does](blocked/m1003/README.md) (8 tasks, ~8h30m) ← same proposal, item 2; t001 depends on w6/m1002/t001, t002 on w6/m1002/t004
 - [ ] **m1004** — **BLOCKED (pin must carry `6caa150e0c`, the commit that puts the Metrics Stream section on the page; then t005 walks the page on production and t006–t009 close the milestone)** — [The workspace's Integrations › Observability page sets log streams and the metrics stream, as Render's dashboard does](blocked/m1004/README.md) (9 tasks, ~7h; t001–t004 done: the page, the default stream, the overrides and the Metrics Stream section) ← same proposal, item 3
@@ -619,6 +639,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 ## Inbox
 
 - [x] **263** — [GraphQL `jobs` and MCP `list_jobs` take REST's status and time filters](done/263.md) (~45m) ← found by [w6/m998](done/m998/README.md) t007 2026-12-11: REST's job list takes Render's seven filters, GraphQL and MCP take none
+- [ ] **277** — [A deploy start sends no email, as on Render, and the records stop calling bex's email plain-text](277.md) (~1h) ← same proposal, item 3
 - [x] **264** — [A canceled one-off job's events, and a project's log view of job lines, match Render's](done/264.md) (~1h) ← found by [w6/m998](done/m998/README.md) t007 2026-12-11: bex records `job_run_ended` only for a succeeded or failed job, and a project's log view reads no job lines; Render's docs settle neither
 - [x] **265** — [The One-Off Jobs page shows a failed job's reason and the 7-day logs notice, as Render's does](done/265.md) (~1h30m) ← found by [w6/m999](done/m999/README.md) t006 2026-12-12: the page draws no Error notice for a failed job and no retention notice for an old job
 - [x] **267** — [A service's Settings page has Render's Log Stream section](done/267.md) (~2h) ← found by [w6/m1004](blocked/m1004/README.md) 2026-12-12: the override editor sat on the Observability page, so a user following Render's steps from a service found nothing
