@@ -569,6 +569,44 @@ func TestGraphQLPartialUpdateArgsAreSchemaArguments(t *testing.T) {
 	}
 }
 
+// TestGraphQLPartialUpdateInputFieldsAreSchemaFields holds
+// graphqlPartialUpdateInputFields to the schema: each entry is a nullable
+// field of an input-object argument of a mutation that exists.
+func TestGraphQLPartialUpdateInputFieldsAreSchemaFields(t *testing.T) {
+	schema, err := matrixServer(t).newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := schema.MutationType().Fields()
+	for mutation, args := range graphqlPartialUpdateInputFields {
+		def, ok := fields[mutation]
+		if !ok {
+			t.Errorf("%s is not a mutation", mutation)
+			continue
+		}
+		for argName, names := range args {
+			var input *graphql.InputObject
+			for _, a := range def.Args {
+				if a.Name() == argName {
+					input, _ = graphql.GetNamed(a.Type).(*graphql.InputObject)
+				}
+			}
+			if input == nil {
+				t.Errorf("%s has no input-object argument %s", mutation, argName)
+				continue
+			}
+			for _, name := range names {
+				field, ok := input.Fields()[name]
+				if !ok {
+					t.Errorf("%s(%s) has no field %s", mutation, argName, name)
+				} else if _, nonNull := field.Type.(*graphql.NonNull); nonNull {
+					t.Errorf("%s(%s.%s) is required, so null is already refused: drop it", mutation, argName, name)
+				}
+			}
+		}
+	}
+}
+
 // TestGraphQLRefusesNullForAPartialUpdateArgument is w2/122: a variable bound
 // to null for a listed argument is refused, through an alias or a fragment;
 // an omitted variable, a value, and a null for an unlisted argument pass.
@@ -584,6 +622,11 @@ func TestGraphQLRefusesNullForAPartialUpdateArgument(t *testing.T) {
 		{"inline fragment", `mutation($v: String) { ... { updateWebhookEndpoint(id: "w", url: $v) { id } } }`, map[string]any{"v": nil}, true},
 		{"omitted", `mutation($v: String) { updateDisk(id: "d", name: $v) { id } }`, map[string]any{}, false},
 		{"value", `mutation($v: String) { updateDisk(id: "d", name: $v) { id } }`, map[string]any{"v": "x"}, false},
+		{"input field null", `mutation($v: Boolean) { updateOwnerNotificationSettings(input: {emailEnabled: $v}) { __typename } }`, map[string]any{"v": nil}, true},
+		{"input field value", `mutation($v: Boolean) { updateOwnerNotificationSettings(input: {emailEnabled: $v}) { __typename } }`, map[string]any{"v": true}, false},
+		{"input variable null member", `mutation($i: OwnerNotificationSettingsInput!) { updateOwnerNotificationSettings(input: $i) { __typename } }`, map[string]any{"i": map[string]any{"notificationsToSend": nil}}, true},
+		{"input variable value", `mutation($i: OwnerNotificationSettingsInput!) { updateOwnerNotificationSettings(input: $i) { __typename } }`, map[string]any{"i": map[string]any{"notificationsToSend": "all"}}, false},
+		{"registry credential null", `mutation($v: String) { updateRegistryCredential(id: "r", authToken: $v) { id } }`, map[string]any{"v": nil}, true},
 		{"unlisted argument", `mutation($v: String) { updateWebhookEndpoint(id: "w", ownerId: $v) { id } }`, map[string]any{"v": nil}, false},
 		{"other mutation", `mutation($v: String) { deleteDisk(id: $v) }`, map[string]any{"v": nil}, false},
 	}

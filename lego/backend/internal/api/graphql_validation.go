@@ -91,6 +91,17 @@ func operationDefinitions(doc *ast.Document) []*ast.OperationDefinition {
 var graphqlPartialUpdateArgs = map[string][]string{
 	"updateDisk":            {"name", "mountPath", "sizeGB"},
 	"updateWebhookEndpoint": {"name", "url", "enabled"},
+	// updateRegistryCredential's four fields are all optional; the dashboard
+	// leaves a blank one out (w2/123).
+	"updateRegistryCredential": {"name", "username", "authToken", "expiresAt"},
+}
+
+// graphqlPartialUpdateInputFields is graphqlPartialUpdateArgs for a partial
+// update whose settings are fields of one input-object argument:
+// mutation -> argument -> the fields whose null REST and MCP refuse (w2/123).
+var graphqlPartialUpdateInputFields = map[string]map[string][]string{
+	"updateOwnerNotificationSettings": {"input": {"emailEnabled", "notificationsToSend", "previewNotificationsEnabled"}},
+	"updateSandboxGroupCredential":    {"input": {"domain", "enabled", "value"}},
 }
 
 // nullPartialUpdateErrors refuses a variable bound to null for a listed
@@ -120,13 +131,18 @@ func nullPartialUpdateErrors(doc *ast.Document, op *ast.OperationDefinition, var
 					continue
 				}
 				for _, arg := range sel.Arguments {
-					v, ok := arg.Value.(*ast.Variable)
-					if arg.Name == nil || !ok || v.Name == nil || !slices.Contains(graphqlPartialUpdateArgs[sel.Name.Value], arg.Name.Value) {
+					if arg.Name == nil {
 						continue
 					}
-					if value, given := vars[v.Name.Value]; given && value == nil {
+					if v, ok := arg.Value.(*ast.Variable); ok && v.Name != nil && slices.Contains(graphqlPartialUpdateArgs[sel.Name.Value], arg.Name.Value) {
+						if value, given := vars[v.Name.Value]; given && value == nil {
+							errs = append(errs, gqlerrors.FormatError(validationError(
+								fmt.Sprintf(`Argument "%s" of "%s" cannot be null; omit it to leave it unchanged.`, arg.Name.Value, sel.Name.Value), arg)))
+						}
+					}
+					for _, field := range nullInputFields(arg, graphqlPartialUpdateInputFields[sel.Name.Value][arg.Name.Value], vars) {
 						errs = append(errs, gqlerrors.FormatError(validationError(
-							fmt.Sprintf(`Argument "%s" of "%s" cannot be null; omit it to leave it unchanged.`, arg.Name.Value, sel.Name.Value), arg)))
+							fmt.Sprintf(`Field "%s" of argument "%s" of "%s" cannot be null; omit it to leave it unchanged.`, field, arg.Name.Value, sel.Name.Value), arg)))
 					}
 				}
 			case *ast.InlineFragment:
@@ -143,6 +159,34 @@ func nullPartialUpdateErrors(doc *ast.Document, op *ast.OperationDefinition, var
 	}
 	walk(op.SelectionSet)
 	return errs
+}
+
+// nullInputFields names the listed fields of an input-object argument that
+// reach the resolver as null: a field bound to a null variable, or a null
+// member of a variable that carries the whole object.
+func nullInputFields(arg *ast.Argument, fields []string, vars map[string]any) []string {
+	var out []string
+	switch v := arg.Value.(type) {
+	case *ast.ObjectValue:
+		for _, f := range v.Fields {
+			if bound, ok := f.Value.(*ast.Variable); ok && f.Name != nil && bound.Name != nil && slices.Contains(fields, f.Name.Value) {
+				if value, given := vars[bound.Name.Value]; given && value == nil {
+					out = append(out, f.Name.Value)
+				}
+			}
+		}
+	case *ast.Variable:
+		if v.Name == nil {
+			return nil
+		}
+		whole, _ := vars[v.Name.Value].(map[string]any)
+		for _, name := range fields {
+			if value, given := whole[name]; given && value == nil {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // booleanVariableErrors refuses a variable that reaches a Boolean with a value

@@ -32,6 +32,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -92,6 +93,43 @@ type contractHarness struct {
 	// fixtureIDs are the ids of the project, environment, webhook endpoint and
 	// disk the harness seeds in tea-cli, by resource kind.
 	fixtureIDs map[resourceKind]string
+	// sandboxes is the sandbox store behind the harness's sandbox groups.
+	sandboxes *conformSandboxStore
+}
+
+// fixtureID is the id of the harness's fixture resource of a kind, created on
+// first use for the kinds the other tests do not need.
+func (c *contractHarness) fixtureID(k resourceKind) string {
+	c.t.Helper()
+	if id, ok := c.fixtureIDs[k]; ok {
+		return id
+	}
+	switch k {
+	case kindRegistryCredential:
+		rec := do(c.t, c.h, "POST", "/v1/registrycredentials", testToken,
+			`{"name":"ghcr","registry":"GITHUB","username":"octo","authToken":"tok","ownerId":"tea-cli"}`)
+		var made struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || rec.Code != http.StatusOK {
+			c.t.Fatalf("create registry credential = %d %s", rec.Code, rec.Body)
+		}
+		c.fixtureIDs[k] = made.ID
+	case kindSandboxGroup:
+		for id := range c.sandboxes.groups {
+			c.fixtureIDs[k] = id
+		}
+	case kindSandboxCredential:
+		rec := do(c.t, c.h, "POST", "/v1/sandbox-groups/"+c.fixtureID(kindSandboxGroup)+"/credentials", testToken,
+			`{"id":"`+sandboxCredentialID+`","domain":"api.example.com","value":"s3cr3t","injection":{"type":"header","name":"Authorization","template":"Bearer ${SECRET}"}}`)
+		if rec.Code != http.StatusCreated {
+			c.t.Fatalf("create sandbox group credential = %d %s", rec.Code, rec.Body)
+		}
+		c.fixtureIDs[k] = sandboxCredentialID
+	default:
+		c.t.Fatalf("no fixture of kind %d", k)
+	}
+	return c.fixtureIDs[k]
 }
 
 func newContractHarness(t *testing.T) *contractHarness {
@@ -131,7 +169,15 @@ func newContractHarness(t *testing.T) *contractHarness {
 	base := &core.Base{Client: fakeClient(web, bds, kv, pg), Namespace: "default", Authz: &fakeChecker{allow: true}, Workspace: fakeWorkspace{"client-1": "tea-cli"},
 		Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }}
 	st := newMemSecretStore()
-	h, srv := serverWith(t, base, Deps{Secrets: st, EnvGroupsStore: envgroupstest.New(), ProjectsStore: pes, EnvironmentsStore: pes, WebhookStore: whs, Store: dks})
+	sbs := newConformSandboxStore("tea-cli")
+	var defaultGroup string
+	for id := range sbs.groups {
+		defaultGroup = id
+	}
+	h, srv := serverWith(t, base, Deps{Secrets: st, EnvGroupsStore: envgroupstest.New(), ProjectsStore: pes, EnvironmentsStore: pes, WebhookStore: whs, Store: dks,
+		RegistryCredsStore: newFakeRCStore(), NotificationsStore: &ownerPolicyStore{rows: map[string]store.NotificationOwnerPolicy{}},
+		SandboxClient: sandbox.NewClient("http://127.0.0.1:1"), SandboxGroups: sbs, SandboxImages: &sandbox.Images{Store: sbs},
+		SandboxSnapshots: &sandbox.Snapshots{Store: sbs}, SandboxExecutions: sbs, SandboxRecords: sbs, SandboxCredentials: newConformSandboxCredStore("tea-cli", defaultGroup)})
 	// The harness caller reads a webhook's signing secret omitted, where the
 	// pinned schema requires it (webhooks/service.go toView): only /v1/webhooks
 	// goes to a handler that records its violations, and the test fails on any
@@ -157,7 +203,7 @@ func newContractHarness(t *testing.T) *contractHarness {
 		}
 		validated.ServeHTTP(w, r)
 	})
-	return &contractHarness{t: t, h: h, mcp: mcpSessionAs(t, srv, "client-1"), store: st, bdsID: bdsID, fixtureIDs: fixtureIDs}
+	return &contractHarness{t: t, h: h, mcp: mcpSessionAs(t, srv, "client-1"), store: st, bdsID: bdsID, fixtureIDs: fixtureIDs, sandboxes: sbs}
 }
 
 func (c *contractHarness) rest(method, path string, body any) contractOutcome {

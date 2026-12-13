@@ -30,7 +30,7 @@ export interface UseUpdateRegistryCredentialResult {
 /**
  * Wires the edit dialog to bex-api's `updateRegistryCredential` (w5/m60): rename,
  * change the username, rotate the token, or update the expiry. A blank token
- * sends `null`, which the server reads as "keep the existing secret" — the token
+ * is left out, which the server reads as "keep the existing secret" — the token
  * is never rendered, so this never round-trips a stored value.
  */
 export function useUpdateRegistryCredential(): UseUpdateRegistryCredentialResult {
@@ -47,11 +47,11 @@ export function useUpdateRegistryCredential(): UseUpdateRegistryCredentialResult
           variables: {
             ownerId: currentWorkspaceId,
             id: input.id,
-            name: input.name?.trim() || null,
-            username: input.username?.trim() || null,
+            name: input.name?.trim() || undefined,
+            username: input.username?.trim() || undefined,
             // Blank => omit the secret so the stored token is preserved.
-            authToken: input.authToken?.trim() || null,
-            expiresAt: input.expiresAt?.trim() || null,
+            authToken: input.authToken?.trim() || undefined,
+            expiresAt: input.expiresAt?.trim() || undefined,
           },
         });
         toast.success(t("registryCredentials.updateSuccess"));

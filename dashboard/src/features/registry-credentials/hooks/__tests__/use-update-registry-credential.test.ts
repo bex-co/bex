@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 describe("useUpdateRegistryCredential", () => {
-  it("keeps the stored token when authToken is blank — sends null, never a value", async () => {
+  it("keeps the stored token when authToken is blank — leaves it out, never sends a value or null", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockReturnValue([mutate]);
 
@@ -47,8 +47,8 @@ describe("useUpdateRegistryCredential", () => {
         id: "rgc-1",
         name: "New",
         username: "bob",
-        authToken: null,
-        expiresAt: null,
+        authToken: undefined,
+        expiresAt: undefined,
       },
     });
     expect(toastSuccess).toHaveBeenCalled();
@@ -67,10 +67,10 @@ describe("useUpdateRegistryCredential", () => {
       variables: {
         ownerId: null,
         id: "rgc-1",
-        name: null,
-        username: null,
+        name: undefined,
+        username: undefined,
         authToken: "ghp_new",
-        expiresAt: null,
+        expiresAt: undefined,
       },
     });
   });
