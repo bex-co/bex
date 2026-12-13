@@ -63,11 +63,19 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listAutomationsArgs](mcputil.NonNullProps("limit")),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAutomationsArgs) (*mcp.CallToolResult, AgentAutomationList, error) {
+			// Authorize-first head, like the deploy, jobs and audit lists:
+			// the list's workspace is authorized before the limit is judged,
+			// so an unauthorized caller reads the authz refusal, never the
+			// limit's 400.
+			workspaceID, err := s.authorizeAutomationsList(ctx, in.OwnerID)
+			if err != nil {
+				return nil, AgentAutomationList{}, err
+			}
 			limit, err := positiveMCPLimit(in.Limit)
 			if err != nil {
 				return nil, AgentAutomationList{}, err
 			}
-			out, err := s.AgentAutomations(ctx, in.OwnerID, in.Mine, in.Cursor, limit)
+			out, err := s.agentAutomationsFetched(ctx, workspaceID, in.Mine, in.Cursor, limit)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_automation", Title: "Get agent automation", Description: "Read one agent automation by aut- id or name: its triggers, template, next and last fire, and pause reason."},
@@ -119,11 +127,19 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listAutomationRunsArgs](mcputil.NonNullProps("limit")),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAutomationRunsArgs) (*mcp.CallToolResult, AgentAutomationRunList, error) {
+			// Authorize-first head, like the deploy, jobs and audit lists:
+			// the runs read is authorized before the limit is judged, so an
+			// unauthorized caller reads the authz refusal, never the limit's
+			// 400.
+			row, err := s.authorizeAutomationRuns(ctx, in.OwnerID, in.Automation)
+			if err != nil {
+				return nil, AgentAutomationRunList{}, err
+			}
 			limit, err := positiveMCPLimit(in.Limit)
 			if err != nil {
 				return nil, AgentAutomationRunList{}, err
 			}
-			out, err := s.AgentAutomationRuns(ctx, in.OwnerID, in.Automation, in.Cursor, limit)
+			out, err := s.automationRunsFetched(ctx, row, in.Cursor, limit)
 			return nil, out, err
 		})
 }

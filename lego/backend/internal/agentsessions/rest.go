@@ -46,6 +46,15 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// response stays a bare View array — pagination adds params, not an envelope.
 	mux.HandleFunc("GET /v1/agent-sessions", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		// Authorize-first head, like the deploy, jobs and audit lists: the
+		// list's workspace is authorized before the time window, limit and
+		// mine are judged, so an unauthorized caller reads the authz refusal,
+		// never a 400 naming which argument was wrong.
+		ctx, err := s.authorizeList(r.Context(), q.Get("ownerId"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		window, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
 		if err != nil {
 			core.WriteErr(w, err)
@@ -64,7 +73,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 				return
 			}
 		}
-		views, err := s.List(r.Context(), ListRequest{
+		views, err := s.listFetched(ctx, ListRequest{
 			OwnerID:         q.Get("ownerId"),
 			Archived:        q.Get("archived"),
 			Phases:          core.QueryList(q, "phase"),

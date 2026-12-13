@@ -270,6 +270,14 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listArgs](mcputil.NonNullProps("limit")),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listArgs) (*mcp.CallToolResult, listResult, error) {
+			// Authorize-first head, like the deploy, jobs and audit lists:
+			// the list's workspace is authorized before the time bounds and
+			// limit are judged, so an unauthorized caller reads the authz
+			// refusal, never a 400 naming which argument was wrong.
+			bound, err := s.authorizeList(ctx, in.OwnerID)
+			if err != nil {
+				return nil, listResult{}, err
+			}
 			before, err := core.ParseTime("createdBefore", in.CreatedBefore)
 			if err != nil {
 				return nil, listResult{}, err
@@ -282,7 +290,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listResult{}, err
 			}
-			out, err := s.List(ctx, ListRequest{
+			out, err := s.listFetched(bound, ListRequest{
 				OwnerID: in.OwnerID, Archived: in.Archived, Phases: in.Phases, States: in.States, Tag: in.Tag,
 				Repo: in.Repo, AutomationID: in.AutomationID, ParentSessionID: in.ParentSessionID, Mine: in.Mine, CreatedBy: in.CreatedBy, PRStates: in.PRStates,
 				CreatedBefore: before, CreatedAfter: after,

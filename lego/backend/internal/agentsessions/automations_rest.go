@@ -52,9 +52,16 @@ func (s *Service) registerAutomationREST(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /v1/agent-automations", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
+		// Authorize-first head, like the deploy, jobs and audit lists: the
+		// list's workspace is authorized before mine and the limit are
+		// judged, so an unauthorized caller reads the authz refusal, never
+		// a 400 naming which argument was wrong.
+		workspaceID, err := s.authorizeAutomationsList(r.Context(), owner(r))
+		if err != nil {
+			return nil, err
+		}
 		mine := false
 		if raw := q.Get("mine"); raw != "" {
-			var err error
 			if mine, err = strconv.ParseBool(raw); err != nil {
 				return nil, automationInvalid("mine", "mine must be true or false")
 			}
@@ -63,7 +70,7 @@ func (s *Service) registerAutomationREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return s.AgentAutomations(r.Context(), owner(r), mine, q.Get("cursor"), limit)
+		return s.agentAutomationsFetched(r.Context(), workspaceID, mine, q.Get("cursor"), limit)
 	}))
 	mux.HandleFunc("POST /v1/agent-automations", core.HandleJSON(http.StatusCreated, func(r *http.Request) (any, error) {
 		in, err := input(r)
@@ -103,10 +110,18 @@ func (s *Service) registerAutomationREST(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /v1/agent-automations/{id}/runs", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
+		// Authorize-first head, like the deploy, jobs and audit lists: the
+		// automation's runs read is authorized before the limit is judged,
+		// so an unauthorized caller reads the authz refusal, never the
+		// limit's 400.
+		row, err := s.authorizeAutomationRuns(r.Context(), owner(r), r.PathValue("id"))
+		if err != nil {
+			return nil, err
+		}
 		limit, err := core.QueryLimit(q)
 		if err != nil {
 			return nil, err
 		}
-		return s.AgentAutomationRuns(r.Context(), owner(r), r.PathValue("id"), q.Get("cursor"), limit)
+		return s.automationRunsFetched(r.Context(), row, q.Get("cursor"), limit)
 	}))
 }

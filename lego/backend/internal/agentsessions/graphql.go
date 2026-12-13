@@ -868,6 +868,15 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":           gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the deploy, jobs and audit
+				// lists: the list's workspace is authorized before the time
+				// bounds and limit are judged, so an unauthorized caller
+				// reads the authz refusal, never a 400 naming which argument
+				// was wrong.
+				ctx, err := s.authorizeList(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
 				before, err := core.ParseTime("createdBefore", gqlutil.Str(p.Args, "createdBefore"))
 				if err != nil {
 					return nil, err
@@ -880,7 +889,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.List(p.Context, ListRequest{
+				return s.listFetched(ctx, ListRequest{
 					OwnerID:         gqlutil.Str(p.Args, "ownerId"),
 					Archived:        gqlutil.Str(p.Args, "archived"),
 					Phases:          gqlutil.StringList(p.Args["phases"]),
