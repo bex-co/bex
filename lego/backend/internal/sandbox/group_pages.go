@@ -58,6 +58,9 @@ func (s *Service) SearchSnapshots(ctx context.Context, groupID string, q Snapsho
 	if err != nil {
 		return SnapshotPage{}, err
 	}
+	if err := validatePtrWindow(q.CreatedAfter, q.CreatedBefore); err != nil {
+		return SnapshotPage{}, err
+	}
 	if err := validateSnapshotStatuses(q.Statuses); err != nil {
 		return SnapshotPage{}, err
 	}

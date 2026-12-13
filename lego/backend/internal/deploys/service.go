@@ -596,6 +596,14 @@ func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, upd
 	if f.FinishedAfter, err = core.ParseTimeArg("finishedAfter", finishedAfter); err != nil {
 		return ListFilter{}, err
 	}
+	for _, w := range []struct {
+		name          string
+		before, after time.Time
+	}{{"created", f.CreatedBefore, f.CreatedAfter}, {"updated", f.UpdatedBefore, f.UpdatedAfter}, {"finished", f.FinishedBefore, f.FinishedAfter}} {
+		if err := (core.TimeWindow{Before: w.before, After: w.after}).Validate(w.name+"Before", w.name+"After"); err != nil {
+			return ListFilter{}, err
+		}
+	}
 	return f, nil
 }
 

@@ -1344,6 +1344,9 @@ func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
 	if created.After, err = core.ParseTime("createdAfter", f.CreatedAfter); err != nil {
 		return nil, err
 	}
+	if err := created.Validate("createdBefore", "createdAfter"); err != nil {
+		return nil, err
+	}
 	return core.Filter(domains, func(d DomainView) bool {
 		return (status == "" || d.VerificationStatus == status) &&
 			(dtype == "" || d.DomainType == dtype) &&

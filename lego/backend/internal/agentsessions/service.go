@@ -1281,6 +1281,9 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 		CreatedAfter:    req.CreatedAfter,
 		Cursor:          strings.TrimSpace(req.Cursor),
 	}
+	if err := core.ValidateBoundOrder("createdAfter", req.CreatedAfter, "createdBefore", req.CreatedBefore); err != nil {
+		return store.AgentSessionListQuery{}, err
+	}
 	switch req.Archived {
 	case "", ArchivedFalse:
 		q.Archived = store.ArchivedExclude

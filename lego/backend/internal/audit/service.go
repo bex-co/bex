@@ -451,6 +451,9 @@ func FilterOf(startTime, endTime, direction, cursor string, limit int) (Filter, 
 	if f.Until, err = core.ParseTime("endTime", endTime); err != nil {
 		return Filter{}, err
 	}
+	if err := core.ValidateInclusiveQueryRange(f.Since, f.Until); err != nil {
+		return Filter{}, err
+	}
 	return f, nil
 }
 

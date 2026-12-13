@@ -117,6 +117,9 @@ func (s *Service) ListGroupSandboxes(ctx context.Context, q GroupSandboxQuery) (
 	if err != nil {
 		return GroupSandboxPage{}, err
 	}
+	if err := validatePtrWindow(q.CreatedAfter, q.CreatedBefore); err != nil {
+		return GroupSandboxPage{}, err
+	}
 	search := strings.ToLower(strings.TrimSpace(q.Search))
 	boxes = core.Filter(boxes, func(b Sandbox) bool {
 		return (len(want) == 0 || want[b.Status]) &&
@@ -135,6 +138,15 @@ func (s *Service) ListGroupSandboxes(ctx context.Context, q GroupSandboxQuery) (
 	}
 	out.Sandboxes, err = s.withDetails(ctx, ws, out.Sandboxes)
 	return out, err
+}
+
+// validatePtrWindow refuses a createdAfter later than createdBefore, as every
+// list's window does (core.ValidateBoundOrder).
+func validatePtrWindow(after, before *time.Time) error {
+	if after == nil || before == nil {
+		return nil
+	}
+	return core.ValidateBoundOrder("createdAfter", *after, "createdBefore", *before)
 }
 
 // createdWithin reports whether b was created in [after, before).
@@ -183,6 +195,9 @@ const runBuckets = 30
 func (s *Service) GroupRuns(ctx context.Context, groupID string, after, before *time.Time) (GroupRunSummary, error) {
 	_, boxes, err := s.groupSandboxes(ctx, groupID)
 	if err != nil {
+		return GroupRunSummary{}, err
+	}
+	if err := validatePtrWindow(after, before); err != nil {
 		return GroupRunSummary{}, err
 	}
 	// With no end the range runs to now, a run that ended this instant in it.

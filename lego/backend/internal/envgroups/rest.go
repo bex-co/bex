@@ -30,19 +30,16 @@ func envGroupListFilter(u *url.URL) (EnvGroupListFilter, error) {
 		Names: core.QueryNameList(u, "name"), OwnerIDs: core.QueryList(q, "ownerId"),
 		EnvironmentIDs: core.QueryList(q, "environmentId"),
 	}
-	var err error
-	if filter.CreatedBefore, err = core.QueryTime(q, "createdBefore"); err != nil {
+	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+	if err != nil {
 		return EnvGroupListFilter{}, err
 	}
-	if filter.CreatedAfter, err = core.QueryTime(q, "createdAfter"); err != nil {
+	updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+	if err != nil {
 		return EnvGroupListFilter{}, err
 	}
-	if filter.UpdatedBefore, err = core.QueryTime(q, "updatedBefore"); err != nil {
-		return EnvGroupListFilter{}, err
-	}
-	if filter.UpdatedAfter, err = core.QueryTime(q, "updatedAfter"); err != nil {
-		return EnvGroupListFilter{}, err
-	}
+	filter.CreatedBefore, filter.CreatedAfter = created.Before, created.After
+	filter.UpdatedBefore, filter.UpdatedAfter = updated.Before, updated.After
 	return filter, nil
 }
 

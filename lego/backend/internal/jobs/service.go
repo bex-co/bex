@@ -721,6 +721,14 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 			return ListFilter{}, err
 		}
 	}
+	for _, w := range []struct {
+		name          string
+		before, after time.Time
+	}{{"created", f.CreatedBefore, f.CreatedAfter}, {"started", f.StartedBefore, f.StartedAfter}, {"finished", f.FinishedBefore, f.FinishedAfter}} {
+		if err := (core.TimeWindow{Before: w.before, After: w.after}).Validate(w.name+"Before", w.name+"After"); err != nil {
+			return ListFilter{}, err
+		}
+	}
 	for _, s := range statuses {
 		// The vocabulary is the rows' own lowercase statuses: match the
 		// validator's case-insensitive read, or an admitted "Running"

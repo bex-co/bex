@@ -298,10 +298,25 @@ func CapQueryStart(maxHours int, now, start, end time.Time) time.Time {
 // before" and a single-instant window [t, t] names exactly the lines stamped
 // t (w8/043). Only an inverted range is refused.
 func ValidateInclusiveQueryRange(start, end time.Time) error {
-	if !start.IsZero() && !end.IsZero() && start.After(end) {
-		return fmt.Errorf("%w: startTime must be before or equal to endTime", ErrBadRequest)
+	return ValidateBoundOrder("startTime", start, "endTime", end)
+}
+
+// ValidateBoundOrder is the one refusal for a window whose lower bound lies
+// after its upper bound: a 400 naming both parameters, "<lowerKey> must be
+// before or equal to <upperKey>". A pair that is equal, or has an open (zero)
+// end, is valid. Every list that takes a bound pair answers through it
+// (w2/m1008, w2/m1011).
+func ValidateBoundOrder(lowerKey string, lower time.Time, upperKey string, upper time.Time) error {
+	if !lower.IsZero() && !upper.IsZero() && lower.After(upper) {
+		return fmt.Errorf("%w: %s must be before or equal to %s", ErrBadRequest, lowerKey, upperKey)
 	}
 	return nil
+}
+
+// Validate refuses a window whose After lies after its Before, naming the
+// two parameters beforeKey and afterKey it was read from.
+func (w TimeWindow) Validate(beforeKey, afterKey string) error {
+	return ValidateBoundOrder(afterKey, w.After, beforeKey, w.Before)
 }
 
 // TimeWindow is one Render `<field>Before`/`<field>After` list-filter range.
@@ -309,7 +324,7 @@ func ValidateInclusiveQueryRange(start, end time.Time) error {
 type TimeWindow struct{ Before, After time.Time }
 
 // QueryTimeWindow parses one before/after RFC3339 pair — Render's
-// createdBefore/createdAfter shape — with QueryTime's named bad request.
+// createdBefore/createdAfter shape — with QueryTime's named bad request, and refuses After later than Before.
 func QueryTimeWindow(q url.Values, beforeKey, afterKey string) (TimeWindow, error) {
 	before, err := QueryTime(q, beforeKey)
 	if err != nil {
@@ -319,7 +334,8 @@ func QueryTimeWindow(q url.Values, beforeKey, afterKey string) (TimeWindow, erro
 	if err != nil {
 		return TimeWindow{}, err
 	}
-	return TimeWindow{Before: before, After: after}, nil
+	w := TimeWindow{Before: before, After: after}
+	return w, w.Validate(beforeKey, afterKey)
 }
 
 // Contains reports whether an RFC3339 timestamp falls inside the window

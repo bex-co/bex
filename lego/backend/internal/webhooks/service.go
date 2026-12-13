@@ -972,6 +972,9 @@ func (s *Service) listDeliveriesFetched(ctx context.Context, endpointID string, 
 	if err != nil {
 		return nil, err
 	}
+	if err := core.ValidateBoundOrder("sentAfter", filter.SentAfter, "sentBefore", filter.SentBefore); err != nil {
+		return nil, err
+	}
 	if filter.Status != "" && filter.Status != DeliveryDelivered && filter.Status != DeliveryFailed {
 		return nil, core.NewBadRequestError("WEBHOOK_DELIVERY_STATUS_INVALID",
 			"status must be delivered or failed", map[string]any{"field": "status"})

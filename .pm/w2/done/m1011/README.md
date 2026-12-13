@@ -1,19 +1,19 @@
 # w2 · m1011 — Every list refuses an inverted time window, as logs, metrics and events do
 
-**Worker:** worker2 **Goal:** `createdAfter` later than `createdBefore`, and every other `*After`/`*Before` pair, is a 400 naming both parameters on every bex list that takes such a pair, on REST, GraphQL and MCP, through one Core check with one wording, instead of `200 []`. **Status:** todo
+**Worker:** worker2 **Goal:** `createdAfter` later than `createdBefore`, and every other `*After`/`*Before` pair, is a 400 naming both parameters on every bex list that takes such a pair, on REST, GraphQL and MCP, through one Core check with one wording, instead of `200 []`. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Re-check w34-routine/170, 159 and 167's sandbox half against current code | 20m | — |
-| [t002](t002.md) | `core.QueryTimeWindow` and the env-group list filter refuse `After > Before` | 35m | t001 |
-| [t003](t003.md) | Audit logs, webhook deliveries, deploys, jobs, agent sessions and sandbox group pages use the same check | 50m | t002, w2/m1008/t004 |
-| [t004](t004.md) | ADR006 and ADR018 state the rule, and that Render's side is unverified | 15m | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 40m | t005 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t001](done/t001.md) | Re-check w34-routine/170, 159 and 167's sandbox half against current code — **DONE** | 20m | — |
+| [t002](done/t002.md) | `core.QueryTimeWindow` and the env-group list filter refuse `After > Before` — **DONE** | 35m | t001 |
+| [t003](done/t003.md) | Audit logs, webhook deliveries, deploys, jobs, agent sessions and sandbox group pages use the same check — **DONE** | 50m | t002, w2/m1008/t004 |
+| [t004](done/t004.md) | ADR006 and ADR018 state the rule, and that Render's side is unverified — **DONE** | 15m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~3h40m**.
 
