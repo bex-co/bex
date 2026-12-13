@@ -542,3 +542,17 @@ func TestQueryLimit64NeverEchoesCallerInput(t *testing.T) {
 		t.Fatalf("ParseLimitRange64(42) = (%d, %v), want (42, nil)", got, err)
 	}
 }
+
+// w2/m1039: a limit sent empty is present and refused; an omitted one is not.
+func TestQueryLimitRange64RefusesAnEmptyLimit(t *testing.T) {
+	if n, err := QueryLimitRange64(url.Values{}, "limit", 100); n != 0 || err != nil {
+		t.Errorf("omitted limit = %d, %v; want 0, nil", n, err)
+	}
+	if n, err := QueryLimitRange64(url.Values{"limit": {"7"}}, "limit", 100); n != 7 || err != nil {
+		t.Errorf("limit=7 = %d, %v", n, err)
+	}
+	_, err := QueryLimitRange64(url.Values{"limit": {""}}, "limit", 100)
+	if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "limit must be an integer between 1 and 100") {
+		t.Errorf("limit= = %v; want the range 400", err)
+	}
+}

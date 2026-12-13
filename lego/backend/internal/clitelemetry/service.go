@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
@@ -194,6 +195,22 @@ func (s *Service) Record(ctx context.Context, in EventInput) (string, error) {
 	if s.Store == nil {
 		return "", core.ErrCLITelemetryUnavailable
 	}
+	// Ingest truncates and never rejects a long value, but a string no store can
+	// hold is refused as it is on every surface (w4/519), whatever route fed it.
+	for name, v := range map[string]string{
+		"command": in.Command, "completionKind": in.CompletionKind, "cliVersion": in.CLIVersion,
+		"os": in.OS, "arch": in.Arch, "outputFormat": in.OutputFormat, "installationId": in.InstallationID,
+		"bexVersion": in.BexVersion, "reportedWorkspaceId": in.ReportedWorkspaceID,
+	} {
+		if !core.ValidText(v) {
+			return "", core.NewInvalidTextError("field", name)
+		}
+	}
+	for _, signals := range [][]string{in.AgentSignals, in.CISignals} {
+		if slices.ContainsFunc(signals, func(v string) bool { return !core.ValidText(v) }) {
+			return "", core.NewInvalidTextError("field", "signals")
+		}
+	}
 	command := strings.TrimSpace(in.Command)
 	if command == "" {
 		return "", fmt.Errorf("%w: command: must not be blank", core.ErrBadRequest)
@@ -279,6 +296,11 @@ func sanitizeVersion(v string) string {
 func truncate(v string, max int) string {
 	if len(v) <= max {
 		return v
+	}
+	// Cut on a rune boundary: a split rune is invalid UTF-8, which Postgres
+	// refuses at bind time (SQLSTATE 22021) as a 500 (w2/m1039).
+	for max > 0 && !utf8.RuneStart(v[max]) {
+		max--
 	}
 	return v[:max]
 }

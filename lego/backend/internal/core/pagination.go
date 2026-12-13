@@ -655,7 +655,12 @@ func ValidatePageLimitOrDefault(limit *int) (int, error) {
 }
 
 // QueryLimitRange64 parses an optional `limit` query param and, when present,
-// enforces 1 <= limit <= max.
+// enforces 1 <= limit <= max. A parameter sent empty (`?limit=`) is present: it
+// is refused as Render's OpenAPI gate refuses it, where an omitted one keeps the
+// downstream default.
 func QueryLimitRange64(q url.Values, key string, max int64) (int64, error) {
+	if q.Has(key) && q.Get(key) == "" {
+		return 0, CheckLimitRange(0, max)
+	}
 	return ParseLimitRange64(key, q.Get(key), max)
 }

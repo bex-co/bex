@@ -59,7 +59,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc(IngestRoute, func(w http.ResponseWriter, r *http.Request) {
 		var req telemetryEventRequest
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		eventID, err := s.Record(r.Context(), EventInput{

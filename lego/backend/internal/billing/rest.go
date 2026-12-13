@@ -37,7 +37,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/workspaces/{workspaceId}/billing/checkout-session", func(w http.ResponseWriter, r *http.Request) {
 		var req CheckoutRequest
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		session, err := s.Checkout(r.Context(), r.PathValue("workspaceId"), req)
@@ -73,7 +73,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/workspaces/{workspaceId}/billing/portal-session", func(w http.ResponseWriter, r *http.Request) {
 		var req PortalRequest
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		session, err := s.Portal(r.Context(), r.PathValue("workspaceId"), req)

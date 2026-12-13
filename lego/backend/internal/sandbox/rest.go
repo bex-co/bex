@@ -171,7 +171,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			OwnerID string `json:"ownerId"`
 			Command string `json:"command"`
 		}
-		_ = core.DecodeJSON(r, &body)
+		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+			core.WriteBadRequestBody(w, err)
+			return
+		}
 		owner := r.URL.Query().Get("ownerId")
 		if owner == "" {
 			owner = body.OwnerID

@@ -302,7 +302,7 @@ func TestDatabaseLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	}
 
 	// REST GET /v1/postgres/{id}/logs
-	for _, bad := range []string{"0", "-5", "101"} {
+	for _, bad := range []string{"", "0", "-5", "101"} { // "" is `?limit=`: present, refused (w2/m1039)
 		rec := serveREST(svc, http.MethodGet, "/v1/postgres/my-pg/logs?limit="+bad, "")
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("REST postgres logs limit=%s = %d %s, want 400", bad, rec.Code, rec.Body)

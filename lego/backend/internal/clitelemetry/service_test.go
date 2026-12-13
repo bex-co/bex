@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/id"
@@ -327,5 +328,35 @@ func TestVersionAxesAreDeliberatelyAsymmetric(t *testing.T) {
 	}
 	if got := st.rows[0].CLIVersion; got != "2.27.0 not a version" {
 		t.Errorf("CLIVersion = %q, want it kept verbatim under m92's liberal-ingest rule", got)
+	}
+}
+
+// w2/m1039: a value cut at its byte cap must not end mid-rune (invalid UTF-8 is
+// a Postgres 22021 and a 500), and a string no store can hold is a 400.
+func TestRecordKeepsStoredTextValid(t *testing.T) {
+	s, st := newTestService()
+	in := sampleInput()
+	in.Command = strings.Repeat("x", maxTelemetryCommandBytes-1) + "€" // the rune straddles the cap
+	if _, err := s.Record(context.Background(), in); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	if got := st.rows[0].Command; !utf8.ValidString(got) || len(got) > maxTelemetryCommandBytes {
+		t.Errorf("command = %d bytes, valid=%v; want a rune-aligned cut within %d", len(got), utf8.ValidString(got), maxTelemetryCommandBytes)
+	}
+
+	for name, mutate := range map[string]func(*EventInput){
+		"command":        func(in *EventInput) { in.Command = "a\x00b" },
+		"os":             func(in *EventInput) { in.OS = "\xff" },
+		"installationId": func(in *EventInput) { in.InstallationID = "\x00" },
+		"signals":        func(in *EventInput) { in.CISignals = []string{"OK", "A\x00"} },
+	} {
+		in := sampleInput()
+		mutate(&in)
+		before := len(st.rows)
+		_, err := s.Record(context.Background(), in)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.InvalidTextCode || len(st.rows) != before {
+			t.Errorf("%s: err = %v, rows %d -> %d; want INVALID_TEXT and nothing stored", name, err, before, len(st.rows))
+		}
 	}
 }

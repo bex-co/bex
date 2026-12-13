@@ -298,7 +298,7 @@ func TestKeyValueLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 	}
 
 	// REST GET /v1/key-value/{id}/logs
-	for _, bad := range []string{"0", "-5", "101"} {
+	for _, bad := range []string{"", "0", "-5", "101"} { // "" is `?limit=`: present, refused (w2/m1039)
 		rec := serveREST(svc, http.MethodGet, "/v1/key-value/my-kv/logs?limit="+bad, "")
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("REST key-value logs limit=%s = %d %s, want 400", bad, rec.Code, rec.Body)

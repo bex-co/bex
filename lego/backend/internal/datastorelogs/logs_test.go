@@ -472,3 +472,25 @@ func TestCollectKeepsPostUpgradeExtensionLines(t *testing.T) {
 		}
 	}
 }
+
+// w2/m1039: `?limit=` sent empty is present and refused, as Render's OpenAPI
+// gate refuses it on its covered routes; an omitted limit keeps the default.
+func TestResolveRefusesAnEmptyLimit(t *testing.T) {
+	empty, five, bad := "", "5", "x"
+	for name, tc := range map[string]struct {
+		raw     *string
+		want    int64
+		refused bool
+	}{
+		"omitted": {nil, 0, false},
+		"valid":   {&five, 5, false},
+		"empty":   {&empty, 0, true},
+		"text":    {&bad, 0, true},
+	} {
+		q := Query{LimitRaw: tc.raw}
+		err := q.Resolve()
+		if (err != nil) != tc.refused || (err != nil && !errors.Is(err, core.ErrBadRequest)) || q.Limit != tc.want {
+			t.Errorf("%s: limit %d, err %v; want %d, refused=%v", name, q.Limit, err, tc.want, tc.refused)
+		}
+	}
+}

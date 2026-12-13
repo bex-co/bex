@@ -409,7 +409,7 @@ func (s *Service) handleKeyValueLogs(w http.ResponseWriter, r *http.Request) {
 		Search:       q.Get("text"),
 		StartTimeRaw: core.QueryArg(q, "startTime"),
 		EndTimeRaw:   core.QueryArg(q, "endTime"),
-		LimitRaw:     q.Get("limit"),
+		LimitRaw:     core.QueryArg(q, "limit"),
 		Direction:    q.Get("direction"),
 		Instance:     q["instance"],
 	})

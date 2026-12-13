@@ -2163,7 +2163,7 @@ func (s *Server) composedMuxes() (serverMuxes, error) {
 	// Render's codes (w8/411). The request budget sits in front of the gate on
 	// all three surfaces, so the gate's own dependency calls end inside the
 	// write timeout too (w3/176).
-	mux.Handle(restMountPattern, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(withValidQueryText(restBodyLimit(s.MaxBodyBytes)(s.withScopeClassREST(restMux, s.withCLIWorkspace(recordRoutePattern(restMux, rest))))))))))
+	mux.Handle(restMountPattern, withRenderErrorCodes(restMux, rest.contract, s.withRequestBudget(auth(restRL(withValidQueryText(restBodyLimit(s.MaxBodyBytes)(s.withScopeClassREST(restMux, withRESTJSONBody(s.withCLIWorkspace(recordRoutePattern(restMux, rest)))))))))))
 	// GraphQL is body-bearing JSON and supports POST only. A method-qualified
 	// pattern makes ServeMux return 405 before auth/body decoding for GET (whose
 	// generic body limiter intentionally skips bodies). Both carry the

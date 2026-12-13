@@ -38,14 +38,16 @@ import (
 type strictJSONDecodingKey struct{}
 
 // WithStrictJSONDecoding marks a request whose JSON body must reject unknown
-// fields and trailing values. The Render OpenAPI gate sets it only for the
-// bex∩Render route intersection; bex-native extension routes retain their
-// existing decoding behavior unless they opt in separately.
+// fields and trailing values. The REST mount marks every authenticated /v1
+// request (api.withRESTJSONBody, w2/m1039), so a misspelled field is a 400
+// rather than an empty value that wipes what was stored; the signed public
+// hooks are mounted outside it and decode as their senders send.
 func WithStrictJSONDecoding(ctx context.Context) context.Context {
 	return context.WithValue(ctx, strictJSONDecodingKey{}, true)
 }
 
-func strictJSONDecoding(ctx context.Context) bool {
+// StrictJSONDecoding reports whether ctx carries WithStrictJSONDecoding.
+func StrictJSONDecoding(ctx context.Context) bool {
 	strict, _ := ctx.Value(strictJSONDecodingKey{}).(bool)
 	return strict
 }
@@ -60,7 +62,7 @@ func DecodeJSON(r *http.Request, dst any) error {
 }
 
 func decodeJSON(ctx context.Context, reader io.Reader, dst any) error {
-	if !strictJSONDecoding(ctx) {
+	if !StrictJSONDecoding(ctx) {
 		return json.NewDecoder(reader).Decode(dst)
 	}
 	data, err := io.ReadAll(reader)
@@ -210,7 +212,7 @@ func buildJSONFieldTypes(target reflect.Type) jsonFields {
 // caller wrapping the error for the client never leaks encoding/json's raw
 // Go-typed message (w4/369).
 func UnmarshalJSON(ctx context.Context, data []byte, dst any) error {
-	if !strictJSONDecoding(ctx) {
+	if !StrictJSONDecoding(ctx) {
 		if err := json.Unmarshal(data, dst); err != nil {
 			return SafeJSONDecodeError(err)
 		}
@@ -509,6 +511,13 @@ func HandleMapped[T, V any](status int, fn func(*http.Request) (T, error), view 
 		}
 		return view(v), nil
 	})
+}
+
+// WriteBadRequestBody answers a body that did not decode with the 400 that
+// names why (an unknown field, malformed JSON), so a caller can tell a typo
+// from a missing value.
+func WriteBadRequestBody(w http.ResponseWriter, err error) {
+	WriteErr(w, fmt.Errorf("%w: %s", ErrBadRequest, err))
 }
 
 // DecodeBody decodes the JSON request body into T. Decode failures wrap

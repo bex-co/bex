@@ -37,7 +37,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			PublicKey string `json:"publicKey"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		key, err := s.Create(r.Context(), req.Name, req.PublicKey)

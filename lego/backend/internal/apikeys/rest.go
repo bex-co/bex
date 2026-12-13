@@ -37,7 +37,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Permissions *core.KeyGrant `json:"permissions"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		key, err := s.CreateAPIKey(r.Context(), req.OwnerID, req.Name, req.Permissions)
@@ -92,7 +92,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Permissions *core.KeyGrant `json:"permissions"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, fmt.Errorf("%w: permissions: required", core.ErrBadRequest))
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		// Authorize before judging the body's permissions presence, like

@@ -332,8 +332,11 @@ func TestDatastorePlacementAcrossComposedSurfaces(t *testing.T) {
 				} else if refused {
 					switch surface {
 					case "REST":
-						for _, path := range []string{"database-links", "keyvalue-links"} {
-							body := request(http.MethodPut, "/v1/projects/"+target+"/"+path, `{"databaseIds":["`+db.Name+`"],"keyValueIds":["`+kv.Name+`"]}`, http.StatusConflict)
+						for path, links := range map[string]string{
+							"database-links": `{"databaseIds":["` + db.Name + `"]}`,
+							"keyvalue-links": `{"keyValueIds":["` + kv.Name + `"]}`,
+						} {
+							body := request(http.MethodPut, "/v1/projects/"+target+"/"+path, links, http.StatusConflict)
 							if !strings.Contains(string(body), `"PROJECT_MEMBER_NEEDS_ENVIRONMENT"`) {
 								t.Errorf("PUT %s refusal = %s, want PROJECT_MEMBER_NEEDS_ENVIRONMENT", path, body)
 							}

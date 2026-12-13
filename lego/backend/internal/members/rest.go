@@ -33,7 +33,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Token string `json:"token"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		preview, err := s.PreviewInvite(r.Context(), req.Token)
@@ -59,7 +59,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Role  string `json:"role"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		inv, err := s.Invite(r.Context(), r.PathValue("workspaceId"), req.Email, req.Role)
@@ -74,7 +74,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Role string `json:"role"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		m, err := s.ChangeRole(r.Context(), r.PathValue("workspaceId"), r.PathValue("userId"), req.Role)
@@ -159,7 +159,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Token string `json:"token"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		acc, err := s.AcceptInvite(r.Context(), req.Token)

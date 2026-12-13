@@ -571,7 +571,8 @@ func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Durati
 	if end, err = core.QueryTime(v, "endTime"); err != nil {
 		return time.Time{}, time.Time{}, 0, err
 	}
-	if rs := v.Get("resolutionSeconds"); rs != "" {
+	// A present but empty resolutionSeconds is refused, not read as omitted.
+	if rs := v.Get("resolutionSeconds"); v.Has("resolutionSeconds") {
 		f, parseErr := strconv.ParseFloat(rs, 64)
 		if parseErr != nil {
 			f = math.NaN()

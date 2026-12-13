@@ -73,7 +73,7 @@ type Query struct {
 	// input validation runs (w36/m843 t005, w34-routine/224).
 	StartTimeRaw *string
 	EndTimeRaw   *string
-	LimitRaw     string
+	LimitRaw     *string // nil when omitted; "" (`?limit=`) is refused
 	LimitPtr     *int
 }
 
@@ -82,13 +82,16 @@ type Query struct {
 // authorizing the target datastore so unauthorized callers receive 403/404
 // before parameter validation.
 func (q *Query) Resolve() error {
-	if q.LimitRaw != "" {
-		n, err := core.ParseLimitRange64("limit", q.LimitRaw, MaxLimit)
+	if q.LimitRaw != nil {
+		n, err := core.ParseLimitRange64("limit", *q.LimitRaw, MaxLimit)
+		if err == nil && *q.LimitRaw == "" {
+			err = core.CheckLimitRange(0, MaxLimit)
+		}
 		if err != nil {
 			return err
 		}
 		q.Limit = n
-		q.LimitRaw = ""
+		q.LimitRaw = nil
 	}
 	if q.LimitPtr != nil {
 		if err := core.CheckLimitRange(int64(*q.LimitPtr), MaxLimit); err != nil {

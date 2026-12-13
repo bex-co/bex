@@ -40,7 +40,6 @@ import (
 // step, rounded to whole seconds; anything else is a named 400.
 func TestParseTimeWindowResolutionIsRendersNumber(t *testing.T) {
 	for raw, want := range map[string]time.Duration{
-		"":     0, // omitted: the service's default applies later
 		"60":   time.Minute,
 		"60.0": time.Minute,
 		"1e2":  100 * time.Second,
@@ -53,7 +52,12 @@ func TestParseTimeWindowResolutionIsRendersNumber(t *testing.T) {
 			t.Errorf("resolutionSeconds=%q = %v, %v; want %v", raw, got, err, want)
 		}
 	}
-	for _, raw := range []string{"abc", "29", "29.9", "0", "-60", "NaN", "Inf", "-Inf", "1e400", "60s"} {
+	// Omitted keeps the service's default; sent empty (`?resolutionSeconds=`) is
+	// refused as Render's OpenAPI gate refuses it (w2/m1039).
+	if _, _, got, err := parseTimeWindow(url.Values{}); err != nil || got != 0 {
+		t.Errorf("omitted resolutionSeconds = %v, %v; want the default (0)", got, err)
+	}
+	for _, raw := range []string{"", "abc", "29", "29.9", "0", "-60", "NaN", "Inf", "-Inf", "1e400", "60s"} {
 		_, _, _, err := parseTimeWindow(url.Values{"resolutionSeconds": {raw}})
 		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "resolutionSeconds must be a number of at least 30") {
 			t.Errorf("resolutionSeconds=%q = %v; want the named 400", raw, err)

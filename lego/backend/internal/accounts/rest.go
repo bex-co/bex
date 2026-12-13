@@ -36,7 +36,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Confirmation string `json:"confirmation"`
 		}
 		if err := core.DecodeJSON(r, &request); err != nil {
-			core.WriteErr(w, core.ErrBadRequest)
+			core.WriteBadRequestBody(w, err)
 			return
 		}
 		result, err := s.Request(r.Context(), request.Confirmation)

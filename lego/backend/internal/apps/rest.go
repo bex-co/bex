@@ -1965,7 +1965,10 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 			Path     string `json:"path"`
 			CommitID string `json:"commitId"`
 		}
-		_ = core.DecodeJSON(r, &body)
+		// An empty body syncs the blueprint as stored; a malformed one is a 400.
+		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%w: %s", core.ErrBadRequest, err)
+		}
 		reviewed := optionalReviewedBlueprintSource(body.Repo, body.Path, body.CommitID)
 		return s.SyncBlueprint(r.Context(), r.PathValue("id"), body.OwnerID, body.BexYAML, body.Confirm, reviewed)
 	}))
