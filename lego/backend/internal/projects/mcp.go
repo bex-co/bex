@@ -149,12 +149,20 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 // from. A workspace with no projects, and a cursor with none after it, each
 // answer Render's sentence instead of an empty array.
 func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (string, error) {
+	// Authorize before judging the limit, like the sibling lists: an
+	// unauthorized caller reads the authz refusal, never the limit's 400.
+	// The As seam in the head keeps the projects.List audit verb the s.List
+	// call recorded.
+	workspaceID, err := s.authorizeProjectsList(ctx, core.NamedWorkspace(ctx))
+	if err != nil {
+		return "", err
+	}
 	limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
 	if err != nil {
 		return "", err
 	}
 	more := false
-	ps, err := s.List(ctx, core.NamedWorkspace(ctx), func(all []ProjectView) []ProjectView {
+	ps, err := s.listProjectsFetched(ctx, workspaceID, func(all []ProjectView) []ProjectView {
 		rest := core.StablePage(all, in.Cursor, len(all), true, func(p ProjectView) string { return p.ID })
 		if limitSet && len(rest) > limit {
 			rest, more = rest[:limit], true

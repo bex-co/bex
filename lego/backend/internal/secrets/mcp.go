@@ -201,16 +201,28 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, mcputil.Scoped(s.envScope, func(in serviceEnvArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceEnvArgs) (*mcp.CallToolResult, envVarsResult, error) {
+		// Authorize before judging the limit, like the sibling lists: an
+		// unauthorized caller reads the authz refusal, never the limit's
+		// 400. The As seam in the head keeps the verb the service call
+		// recorded.
+		sctx, a, storeName, err := s.authorizeEnvPage(ctx, AuditVerbListEnvVarsPage, in.ServiceID)
+		if err != nil {
+			return nil, envVarsResult{}, err
+		}
 		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, envVarsResult{}, err
 		}
-		vars, err := s.ListEnvVarsPage(ctx, in.ServiceID, in.Cursor, limit)
+		vars, a, err := s.listEnvVarsPageFetched(sctx, a, storeName, in.Cursor, limit, true)
+		if err != nil {
+			return nil, envVarsResult{}, err
+		}
+		s.recordValuesViewed(sctx, a)
 		result := envVarsResult{EnvVars: vars}
 		if (limitSet || in.Cursor != "") && len(vars) > 0 {
 			result.Cursor = vars[len(vars)-1].Key
 		}
-		return nil, result, err
+		return nil, result, nil
 	}))
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -359,16 +371,27 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, mcputil.Scoped(s.envScope, func(in serviceSecretFilesArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceSecretFilesArgs) (*mcp.CallToolResult, secretFilesResult, error) {
+		// Authorize before judging the limit, like the sibling lists: an
+		// unauthorized caller reads the authz refusal, never the limit's
+		// 400. The As seam in the head keeps the verb the service call
+		// recorded.
+		sctx, _, storeName, err := s.authorizeEnvPage(ctx, AuditVerbListSecretFilesPage, in.ServiceID)
+		if err != nil {
+			return nil, secretFilesResult{}, err
+		}
 		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, secretFilesResult{}, err
 		}
-		files, err := s.ListSecretFilesPage(ctx, in.ServiceID, in.Cursor, limit)
+		files, err := s.listSecretFilesPageFetched(sctx, storeName, in.Cursor, limit)
+		if err != nil {
+			return nil, secretFilesResult{}, err
+		}
 		result := secretFilesResult{SecretFiles: files}
 		if (limitSet || in.Cursor != "") && len(files) > 0 {
 			result.Cursor = files[len(files)-1].Name
 		}
-		return nil, result, err
+		return nil, result, nil
 	}))
 
 	mcputil.AddTool(srv, &mcp.Tool{

@@ -1611,10 +1611,18 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"createdAfter":       gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the limit, like the sibling
+				// lists: an unauthorized caller reads the authz refusal,
+				// never the limit's 400. The As seam in the head keeps
+				// the verb the ListDomains call recorded.
+				app, err := s.authorizeDomainsList(p.Context, p.Args["id"].(string))
+				if err != nil {
+					return nil, err
+				}
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
-				out, err := s.ListDomains(p.Context, p.Args["id"].(string))
+				out, err := s.listDomainsFetched(p.Context, app)
 				if err != nil {
 					return nil, err
 				}
@@ -1755,12 +1763,19 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the limit, like the sibling
+				// lists: an unauthorized caller reads the authz refusal,
+				// never the limit's 400. The As seam in the head keeps
+				// the verb the service call recorded.
+				ctx, bpID, err := s.authorizeBlueprintSyncsList(p.Context, p.Args["id"].(string), gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
 				limit, err := gqlutil.PageLimitOrDefault(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				return s.dashboardBlueprintSyncs(p.Context, p.Args["id"].(string),
-					gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "cursor"), limit)
+				return s.listBlueprintSyncsFetched(ctx, bpID, gqlutil.Str(p.Args, "cursor"), limit, true)
 			},
 		},
 	}

@@ -131,6 +131,8 @@ func TestMCPListDeploysAuthorizesBeforeJudgingFilter(t *testing.T) {
 	ctx := context.Background()
 
 	for _, args := range []map[string]any{
+		{"serviceId": "web", "limit": -1},
+		{"serviceId": "web", "limit": 500},
 		{"serviceId": "web", "createdBefore": "yesterday"},
 		{"serviceId": "web", "finishedAfter": "1699999999"},
 	} {

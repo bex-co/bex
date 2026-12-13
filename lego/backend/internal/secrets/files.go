@@ -99,17 +99,38 @@ func (s *Service) ListSecretFiles(ctx context.Context, service string) ([]Secret
 	return names, nil
 }
 
+// AuditVerbListSecretFilesPage is the audit verb of a paged secret-file names
+// list on every surface: the names read records "secrets.ListSecretFiles",
+// the verb ListSecretFiles derives, so the paged list cannot drift from it.
+const AuditVerbListSecretFilesPage = "secrets.ListSecretFiles"
+
 // ListSecretFilesPage returns a stable keyset page of a service's secret-file
 // names, the env-vars pattern (ListEnvVarsPage) applied to the sibling route.
 // after is the prior page's item cursor (the file name), stable across
 // interleaved writes because ListSecretFiles returns a name-sorted slice.
 // Paging policy: see applyPageLimits.
 func (s *Service) ListSecretFilesPage(ctx context.Context, service, after string, limit int) ([]SecretFileName, error) {
-	files, err := s.ListSecretFiles(ctx, service)
+	sctx, _, storeName, err := s.authorizeEnvPage(ctx, AuditVerbListSecretFilesPage, service)
 	if err != nil {
 		return nil, err
 	}
-	return applyPageLimits(files, after, limit, func(f SecretFileName) string { return f.Name })
+	return s.listSecretFilesPageFetched(sctx, storeName, after, limit)
+}
+
+// listSecretFilesPageFetched is ListSecretFilesPage for a caller the adapter
+// already authorized (authorizeEnvPage): it reads the names without another
+// audit row, exactly as ListSecretFiles would past its own check.
+func (s *Service) listSecretFilesPageFetched(ctx context.Context, storeName, after string, limit int) ([]SecretFileName, error) {
+	files, err := s.readMap(ctx, filesPath(storeName))
+	if err != nil {
+		return nil, err
+	}
+	names := make([]SecretFileName, 0, len(files))
+	for name := range files {
+		names = append(names, SecretFileName{Name: name})
+	}
+	sort.Slice(names, func(i, j int) bool { return names[i].Name < names[j].Name })
+	return applyPageLimits(names, after, limit, func(f SecretFileName) string { return f.Name })
 }
 
 // ListSecretFilesWithContentPage is Render's GET .../secret-files page: its

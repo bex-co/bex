@@ -158,10 +158,27 @@ func (s *Service) customDomainUsage(ctx context.Context, workspace string) (*Cus
 // usage.customDomains.used. A service whose App is not found (mid-create or
 // mid-delete) cannot be named and is left out.
 func (s *Service) CustomDomainCountsByService(ctx context.Context, ownerID string, limit int) ([]CustomDomainServiceCount, error) {
-	workspace, err := s.AuthorizeWorkspace(ctx, core.RelCanView, ownerID)
+	workspace, err := s.authorizeDomainCountsList(ctx, ownerID)
 	if err != nil {
 		return nil, err
 	}
+	return s.listDomainCountsFetched(ctx, workspace, limit)
+}
+
+// authorizeDomainCountsList is the per-service domain-counts head: it
+// authorizes can_view on the workspace before the limit is judged, returning
+// the resolved workspace the fetched tail reads. The adapter runs it before
+// judging the limit so an unauthorized caller reads the authz refusal, never
+// the limit's 400. The verb is explicit so the path audits as the
+// CustomDomainCountsByService call recorded.
+func (s *Service) authorizeDomainCountsList(ctx context.Context, ownerID string) (string, error) {
+	return s.AuthorizeWorkspaceAs(ctx, "apps.CustomDomainCountsByService", core.RelCanView, ownerID)
+}
+
+// listDomainCountsFetched counts the custom domains of an already-authorized
+// workspace: CustomDomainCountsByService for a caller the adapter already
+// authorized (authorizeDomainCountsList).
+func (s *Service) listDomainCountsFetched(ctx context.Context, workspace string, limit int) ([]CustomDomainServiceCount, error) {
 	out := []CustomDomainServiceCount{}
 	counter, ok := s.Store.(customDomainServiceCounter)
 	if !ok {
@@ -303,11 +320,19 @@ func (s *Service) customDomainEligibilityQueries() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the limit, like the sibling
+				// lists: an unauthorized caller reads the authz refusal,
+				// never the limit's 400. The As seam in the head keeps
+				// the verb the service call recorded.
+				workspace, err := s.authorizeDomainCountsList(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				if err != nil {
+					return nil, err
+				}
 				limit, _, err := gqlutil.PageLimitRange(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				return s.CustomDomainCountsByService(p.Context, gqlutil.Str(p.Args, "ownerId"), limit)
+				return s.listDomainCountsFetched(p.Context, workspace, limit)
 			},
 		},
 	}
