@@ -338,7 +338,11 @@ describe("cron saves survive a late pre-save Server read (w4/276)", () => {
     );
 
     // Command-only save must carry the accepted schedule, not day 15.
-    await saveRow("Edit command", "Command", "sh -c 'printf \"new\\n\"'");
+    await saveRow(
+      "Edit Docker Command",
+      "Docker Command",
+      "sh -c 'printf \"new\\n\"'",
+    );
     await waitFor(() => expect(server.mutations).toHaveLength(2));
     expect(server.mutations[1]).toEqual({
       schedule: "0 0 16 * *",
@@ -356,13 +360,17 @@ describe("cron saves survive a late pre-save Server read (w4/276)", () => {
     page.setWatchers(1);
     await waitFor(() => expect(server.held).toHaveLength(1));
 
-    await saveRow("Edit command", "Command", "sh -c 'printf \"new\\n\"'");
+    await saveRow(
+      "Edit Docker Command",
+      "Docker Command",
+      "sh -c 'printf \"new\\n\"'",
+    );
     await waitFor(() => expect(server.mutations).toHaveLength(1));
     await act(async () => releaseHeld());
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     await settle();
-    expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Docker Command" })).toHaveValue(
       "sh -c 'printf \"new\\n\"'",
     );
 
@@ -391,7 +399,7 @@ describe("cron saves survive a late pre-save Server read (w4/276)", () => {
       screen.queryByRole("button", { name: "Edit schedule" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Edit command" }),
+      screen.queryByRole("button", { name: "Edit Docker Command" }),
     ).not.toBeInTheDocument();
 
     const options = vi.mocked(toast.warning).mock.calls[0]?.[1] as {
@@ -457,7 +465,11 @@ describe("cron saves survive a late pre-save Server read (w4/276)", () => {
 
     await saveRow("Edit schedule", "Schedule", "0 0 16 * *");
     await waitFor(() => expect(server.mutations).toHaveLength(1));
-    await saveRow("Edit command", "Command", "sh -c 'printf \"new\\n\"'");
+    await saveRow(
+      "Edit Docker Command",
+      "Docker Command",
+      "sh -c 'printf \"new\\n\"'",
+    );
     await waitFor(() => expect(server.mutations).toHaveLength(2));
 
     expect(server.mutations[1]).toEqual({

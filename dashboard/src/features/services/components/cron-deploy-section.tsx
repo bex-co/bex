@@ -7,15 +7,18 @@ import {
   CardContent,
 } from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { CronScheduleHelp } from "@/features/services/components/cron-schedule-help";
 import { EditableFieldRow } from "@/features/services/components/editable-field-row";
 import { useCronJob } from "@/features/services/hooks/use-cron-job";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { commandText } from "@/features/services/lib/command-text";
-import { isCronCommandOperational } from "@/features/services/lib/runtime";
+import { commandPromptPrefix } from "@/features/services/lib/format";
 import {
-  cronScheduleProblem,
-  describeCron,
-} from "@/features/services/lib/cron";
+  isCronCommandOperational,
+  isNativeCronCommand,
+} from "@/features/services/lib/runtime";
+import { cronScheduleProblem } from "@/features/services/lib/cron";
+import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
 
 export interface CronDeploySectionProps {
   serviceId: string;
@@ -29,6 +32,8 @@ export interface CronDeploySectionProps {
   builder: string | null;
   /** spec.repo; only a repo-backed cron reads its saved command per run. */
   repo: string | null;
+  /** spec.rootDir; a native cron's Command carries its `<rootDir>/ $` prompt. */
+  rootDir?: string | null;
   /** spec.startCommand: what a native cron runs when it has no override. */
   startCommand: string | null;
   /** Auto-Deploy row for a Build-Source-linked cron job (which has no Build card). */
@@ -58,14 +63,16 @@ export function CronDeploySection({
   runtime,
   builder,
   repo,
+  rootDir = null,
   startCommand,
   autoDeploy,
 }: CronDeploySectionProps) {
-  const { t } = useTranslations();
+  const { t, i18n } = useTranslations();
   const { updateCronJob, setStartCommand, busy, staleId } = useCronJob();
   // The save path the server enforces (CronCommandOperational): a linked
   // cron's native-looking runtime must not take the no-deploy path.
-  const native = isCronCommandOperational(runtime, builder, repo);
+  const operational = isCronCommandOperational(runtime, builder, repo);
+  const nativeRuntime = isNativeCronCommand(runtime, builder);
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const loading = schedule === null;
@@ -80,7 +87,7 @@ export function CronDeploySection({
   const hasCommand = (command ?? "").trim() !== "";
   // What the job runs; the Schedule row keys on the override alone.
   const runCommand =
-    native && !hasCommand ? (startCommand ?? "") : (command ?? "");
+    operational && !hasCommand ? (startCommand ?? "") : (command ?? "");
 
   return (
     <Card>
@@ -91,7 +98,7 @@ export function CronDeploySection({
       <CardContent className="space-y-6">
         <EditableFieldRow
           label={t("services.deployScheduleLabel")}
-          hint={t("services.deployScheduleHint")}
+          hint={<CronScheduleHelp />}
           value={schedule ?? ""}
           placeholder={t("services.deploySchedulePlaceholder")}
           editLabel={t("services.deployScheduleEdit")}
@@ -108,12 +115,7 @@ export function CronDeploySection({
             if (problem === "format") return t("services.deployScheduleError");
             return null;
           }}
-          describe={(value) => {
-            const description = describeCron(value, t);
-            return description
-              ? t("services.deploySchedulePreview", { description })
-              : null;
-          }}
+          describe={(value) => describeCronRun(value, i18n.language)}
           // Schedule save replays the stored command when there is one, and
           // sends null when there is not — null means "keep", so a commandless
           // reschedule never becomes an explicit command write (w4/137).
@@ -131,16 +133,27 @@ export function CronDeploySection({
           }
         />
         <EditableFieldRow
-          label={t("services.deployCommandLabel")}
+          label={t(
+            nativeRuntime
+              ? "services.deployCommandLabel"
+              : "services.dockerCommandLabel",
+          )}
           hint={t(
-            native
+            nativeRuntime
               ? "services.deployCommandNativeHint"
               : "services.deployCommandHint",
           )}
           value={runCommand}
-          placeholder={t("services.deployCommandPlaceholder")}
-          editLabel={t("services.deployCommandEdit")}
-          optional={!native}
+          valuePrefix={nativeRuntime ? commandPromptPrefix(rootDir) : undefined}
+          placeholder={
+            nativeRuntime ? t("services.deployCommandPlaceholder") : undefined
+          }
+          editLabel={t(
+            nativeRuntime
+              ? "services.deployCommandEdit"
+              : "services.dockerCommandEdit",
+          )}
+          optional={!operational}
           mono
           busy={busy}
           disabled={loading || refreshStale || createDenied}
@@ -149,7 +162,7 @@ export function CronDeploySection({
           // a container cron's override, and a native cron refuses it.
           normalize={commandText}
           validate={
-            native
+            operational
               ? (draft) =>
                   draft.trim() === ""
                     ? t("services.deployCommandRequired")
@@ -157,7 +170,7 @@ export function CronDeploySection({
               : undefined
           }
           onSave={(value) =>
-            native
+            operational
               ? setStartCommand(serviceId, value)
               : updateCronJob(
                   serviceId,

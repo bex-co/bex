@@ -48,7 +48,7 @@ export interface NewServiceForm {
   selectedRepo: RepoView | null;
   gitUrl: string;
   image: string;
-  /** Docker Command override for an Existing Image source (not cron). */
+  /** Docker Command override for an Existing Image source. */
   imageCommand: string;
   /** Selected Build Source id (`bds-…`) when `tab === "build-source"`. */
   buildSourceId?: string;
@@ -56,7 +56,7 @@ export interface NewServiceForm {
   selectedBuildSource?: BuildSourceOption | null;
   /** Start command for a native-runtime Build Source (non-cron). */
   buildSourceStartCommand?: string;
-  /** Optional Docker command override for a Docker/image Build Source (non-cron). */
+  /** Optional Docker command override for a Docker/image Build Source. */
   buildSourceDockerCommand?: string;
   registryCredentialId: string;
   branch: string;
@@ -113,16 +113,12 @@ export interface BuildShape {
   isCronType: boolean;
   isStaticType: boolean;
   isImageSource: boolean;
-  /** An Existing Image long-running service: its Docker Command override. */
-  showImageCommand: boolean;
   /** Linking to an existing workspace Build Source (`tab === "build-source"`). */
   isBuildSource: boolean;
   /** Selected Build Source uses a native runtime (requires start/cron command). */
   isNativeBuildSource: boolean;
   /** Selected Build Source uses Docker or a prebuilt image (optional dockerCommand). */
   isContainerBuildSource: boolean;
-  /** Docker/image Build Source long-running service: optional Docker Command override. */
-  showBuildSourceDockerCommand: boolean;
   isGitSource: boolean;
   isBuildableGit: boolean;
   isDockerBuild: boolean;
@@ -214,11 +210,9 @@ export function buildShape(form: NewServiceForm): BuildShape {
     isCronType,
     isStaticType,
     isImageSource,
-    showImageCommand: isImageSource && !isCronType,
     isBuildSource,
     isNativeBuildSource,
     isContainerBuildSource,
-    showBuildSourceDockerCommand: isContainerBuildSource && !isCronType,
     isGitSource,
     isBuildableGit,
     isDockerBuild,
@@ -497,20 +491,27 @@ export function buildCreateServiceInput(
       : shape.isNativeBuild
         ? commandText(form.buildCommand)
         : undefined,
-    startCommand: shape.isBuildableGit
+    startCommand: shape.isNativeBuild
       ? shape.isCronType
         ? commandText(form.command)
         : optionalCommand(form.startCommand)
-      : shape.showImageCommand
-        ? optionalCommand(form.imageCommand)
-        : shape.isNativeBuildSource && !shape.isCronType
-          ? commandText(form.buildSourceStartCommand ?? "")
-          : undefined,
-    dockerCommand: shape.showBuildSourceDockerCommand
+      : shape.isDockerBuild && !shape.isCronType
+        ? optionalCommand(form.startCommand)
+        : shape.isImageSource && !shape.isCronType
+          ? optionalCommand(form.imageCommand)
+          : shape.isNativeBuildSource && !shape.isCronType
+            ? commandText(form.buildSourceStartCommand ?? "")
+            : undefined,
+    // Docker, Existing Image, and container Build Source cron jobs take their
+    // optional override from Advanced -> Docker Command and submit it as
+    // dockerCommand (which GraphQL createService resolves onto spec.command).
+    dockerCommand: shape.isContainerBuildSource
       ? optionalCommand(form.buildSourceDockerCommand ?? "")
-      : shape.isContainerBuildSource && shape.isCronType
-        ? optionalCommand(form.command)
-        : undefined,
+      : shape.isCronType && shape.isDockerBuild
+        ? optionalCommand(form.startCommand)
+        : shape.isCronType && shape.isImageSource
+          ? optionalCommand(form.imageCommand)
+          : undefined,
     dockerfilePath: shape.isDockerBuild ? set(form.dockerfilePath) : undefined,
     dockerContext: shape.isDockerBuild ? set(form.dockerContext) : undefined,
     buildFilter:
@@ -521,14 +522,13 @@ export function buildCreateServiceInput(
     autoDeploy:
       shape.isGitSource || shape.isBuildSource ? form.autoDeploy : undefined,
     schedule: shape.isCronType ? set(form.schedule) : undefined,
-    // A Docker/image Build Source cron sends its optional command override as
-    // dockerCommand (Render's command rule refuses startCommand/command on
-    // container Build Sources). A native repo-backed cron bakes its command
-    // into its image's Bash CMD via startCommand, so omitting command matches
-    // REST POST /v1/services (rest.go:715-718) and keeps Settings → Deploy
-    // clean instead of marking a redundant legacy override dirty (w22/m849).
+    // A native repo-backed cron bakes its command into its image's Bash CMD
+    // via startCommand, so omitting command matches REST POST /v1/services
+    // (rest.go:715-718) and keeps Settings → Deploy clean instead of marking a
+    // redundant legacy override dirty (w22/m849). A native Build Source cron
+    // keeps `command`; container crons use `dockerCommand` above.
     command:
-      shape.isCronType && !shape.isContainerBuildSource && !shape.isNativeBuild
+      shape.isCronType && shape.isNativeBuildSource
         ? optionalCommand(form.command)
         : undefined,
     publishPath: shape.isStaticType ? set(form.publishPath) : undefined,

@@ -26,7 +26,6 @@ import { LogTruncationNotice } from "@/features/logs/components/log-truncation-n
 import { LogSearchBox } from "@/features/logs/components/log-search-box";
 import { useLogLineSearch } from "@/features/logs/hooks/use-log-line-search";
 import { searchFields } from "@/features/logs/lib/log-search-operators";
-import type { StructuredFilterKey } from "@/features/logs/types";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useDeployLogs } from "../hooks/use-deploy-logs";
 import {
@@ -50,16 +49,6 @@ const LOG_TYPE_KEYS: Record<LogTypeChoice, string> = {
   all: "deploys.logTypeAll",
   app: "deploys.logTypeApp",
   build: "deploys.logTypeBuild",
-};
-
-// Render's deploy explorer names each line's instance
-// (`shouldDisplayInstanceId: true`), so its search box's Add a filter offers
-// `level:` and `instance:` under All and Application logs and `level:` alone
-// under Build logs (`DeployContainer-*.js`, `log-filters-*.js`, w4/825).
-const SEARCH_FIELDS: Record<LogTypeChoice, readonly StructuredFilterKey[]> = {
-  all: searchFields(false),
-  app: searchFields(false),
-  build: searchFields(false, { instances: false }),
 };
 
 export interface DeployLogPanelProps {
@@ -105,6 +94,10 @@ export interface DeployLogPanelProps {
    *  type alone and draws no type selector, as Render's does (w4/826).
    *  Omitted => both. */
   logTypes?: readonly DeployLogType[];
+  /** False for a cron job's deploy pane (Render's `CronJobDeployContainer`
+   *  passes `shouldDisplayInstanceId: false`, w35/m935): no `[instance]` tag
+   *  on lines and `level:` alone in search. */
+  displayInstanceId?: boolean;
 }
 
 /**
@@ -147,6 +140,7 @@ export function DeployLogPanel({
   limitedWindow,
   download: downloadTarget,
   logTypes = deployLogTypes(null),
+  displayInstanceId = true,
 }: DeployLogPanelProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
@@ -189,7 +183,18 @@ export function DeployLogPanel({
         : lines.filter((l) => inLogBucket(l, typeChoice)),
     [lines, inLogBucket, typeChoice],
   );
-  const search = useLogLineSearch(shown, SEARCH_FIELDS[typeChoice]);
+  // Render's deploy explorer offers `level:` and `instance:` under All and
+  // Application logs and `level:` alone under Build logs (`DeployContainer`,
+  // w4/825); a cron job's deploy pane (`CronJobDeployContainer`,
+  // `shouldDisplayInstanceId: false`, w35/m935) offers `level:` alone.
+  const fields = useMemo(
+    () =>
+      searchFields(false, {
+        instances: displayInstanceId && typeChoice !== "build",
+      }),
+    [displayInstanceId, typeChoice],
+  );
+  const search = useLogLineSearch(shown, fields);
   const { filtered } = search;
 
   // Only a type the user picked narrows the log; a one-type deploy's is
@@ -226,6 +231,7 @@ export function DeployLogPanel({
     body = (
       <LogLineList
         lines={filtered}
+        displayInstanceId={displayInstanceId}
         onInstanceFilter={search.setInstance}
         wrap={wrap}
         showTimestamps={showTimestamps}

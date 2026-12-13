@@ -82,6 +82,7 @@ function renderBar(
     lineFilters?: LogLineFilters;
     liveTailDisabled?: boolean;
     servesRequests?: boolean;
+    displayInstanceId?: boolean;
     requestLogsLocked?: boolean;
   } = {},
 ) {
@@ -99,6 +100,7 @@ function renderBar(
         liveTailDisabled={over.liveTailDisabled}
         liveTailReasonId={over.liveTailDisabled ? "why" : undefined}
         servesRequests={over.servesRequests}
+        displayInstanceId={over.displayInstanceId}
         requestLogsLocked={over.requestLogsLocked}
       />
       <p id="why">the reason</p>
@@ -718,5 +720,27 @@ describe("LogFilterBar Request host hint (w3-routine/201, w4/817)", () => {
     renderBar({ servesRequests: false });
     expect(discovered).not.toHaveBeenCalledWith("host", expect.anything());
     expect(verifiedDomainsAsked).toHaveBeenCalledWith("web", { skip: true });
+  });
+});
+
+// w35/m935: a cron job passes displayInstanceId={false} (Render's
+// `shouldDisplayInstanceId: false`), hiding the instance filter from both the
+// search menu and the Filters popover.
+describe("LogFilterBar without instance filter (w35/m935)", () => {
+  it("offers level: alone and hides the Instance picker when displayInstanceId is false", async () => {
+    const user = userEvent.setup();
+    renderBar({ servesRequests: false, displayInstanceId: false });
+
+    await user.click(screen.getByPlaceholderText("Search logs"));
+    expect(screen.getByRole("option", { name: /^level:/ })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /^instance:/ }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByRole("combobox", { name: "Level" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Instance" }),
+    ).not.toBeInTheDocument();
   });
 });

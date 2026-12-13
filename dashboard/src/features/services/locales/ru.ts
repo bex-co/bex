@@ -3285,18 +3285,18 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Расписание",
     description: "Cron job Settings tab: Deploy section schedule field label",
   },
-  "services.deployScheduleHint": {
-    message:
-      "Запускает эту команду по этому расписанию (crontab из 5 полей, в UTC).",
-    description: "Cron job Settings tab: Deploy section schedule help text",
-  },
-  "services.deploySchedulePreview": {
-    message: "{description} · запуск в UTC",
+  "services.cronScheduleHelp": {
+    message: "Расписание запуска команды в формате {link}",
     description:
-      "Cron job Settings tab: live human-readable description of the schedule",
+      "Cron schedule field help text with a link to Wikipedia's cron expression section",
+  },
+  "services.cronScheduleHelpLink": {
+    message: "cron-выражения.",
+    description:
+      "Link text inside services.cronScheduleHelp pointing to Wikipedia's cron expression section",
   },
   "services.deploySchedulePlaceholder": {
-    message: "0 * * * *",
+    message: "*/5 * * * *",
     description: "Cron job Deploy section: schedule input placeholder",
   },
   "services.deployScheduleEdit": {
@@ -3331,12 +3331,11 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.deployCommandHint": {
     message:
-      "Переопределяет точку входа образа по умолчанию. Оставьте пустым, чтобы запускать собственную команду образа.",
+      "Необязательно: переопределите инструкции CMD и ENTRYPOINT в Dockerfile другой командой запуска сервиса.",
     description: "Cron job Deploy section: command field help text",
   },
   "services.deployCommandNativeHint": {
-    message:
-      "Команда, которую задание запускает по каждому расписанию, — команда запуска его среды выполнения.",
+    message: "Команда для периодического запуска.",
     description:
       "Cron job Deploy section: command field help text for a native-runtime cron, whose command is its start command (w8/m69)",
   },
@@ -5378,18 +5377,8 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Label for the cron schedule field in the create wizard",
   },
   "services.createFieldSchedulePlaceholder": {
-    message: "0 0 * * *",
+    message: "*/5 * * * *",
     description: "Placeholder for the cron schedule field",
-  },
-  "services.createFieldScheduleHint": {
-    message:
-      "Выражение crontab из 5 полей (минута, час, день, месяц, день недели). Выполняется в UTC.",
-    description: "Hint text under the schedule field",
-  },
-  "services.createFieldSchedulePreview": {
-    message: "{description} · выполняется в UTC",
-    description:
-      "Live human-readable description of a valid schedule, shown under the field",
   },
   "services.createFieldScheduleError": {
     message: "Введите корректное cron-выражение из 5 полей, напр. 0 0 * * *.",
@@ -5404,7 +5393,7 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Placeholder for the command field",
   },
   "services.createFieldCommandHint": {
-    message: "Команда, которая выполняется при каждом запуске по расписанию.",
+    message: "Команда для периодического запуска.",
     description: "Hint text under the command field",
   },
   "services.createFieldPublishPath": {
@@ -5923,16 +5912,19 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestorePendingTitle": {
     message: "Восстановление снимка ожидает запуска",
-    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+    description:
+      "Status alert title while a disk snapshot restore is queued or stopping the service",
   },
   "services.diskRestoreRunningTitle": {
     message: "Идёт восстановление снимка",
-    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+    description:
+      "Status alert title while a disk snapshot restore Job is actively writing the volume",
   },
   "services.diskRestoreActiveBody": {
     message:
       "Сервис остановлен на время восстановления снимка. Новое восстановление нельзя запустить до завершения текущего.",
-    description: "Status alert body while a disk snapshot restore is pending or running",
+    description:
+      "Status alert body while a disk snapshot restore is pending or running",
   },
   "services.diskRestoreFailedTitle": {
     message: "Не удалось восстановить снимок",
@@ -5941,19 +5933,23 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.diskRestoreFailedBody": {
     message:
       "Сервис удерживается на 0 репликах, чтобы защитить диск от неполных данных. Повторите восстановление снимка ниже или удалите диск для восстановления.",
-    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+    description:
+      "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
   },
   "services.diskRestoreSucceededTitle": {
     message: "Восстановление снимка завершено",
-    description: "Status alert title after the latest disk snapshot restore succeeded",
+    description:
+      "Status alert title after the latest disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBody": {
     message: "Последнее восстановление снимка завершилось {completedAt}.",
-    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body with completion timestamp after a disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBodyNoTime": {
     message: "Последнее восстановление снимка завершилось.",
-    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body without timestamp after a disk snapshot restore succeeded",
   },
   "services.navShell": {
     message: "Shell",
@@ -6661,7 +6657,7 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.eventsReason.job.evicted_reason": {
     message: "Задача была вытеснена с узла до завершения. {result}",
     description:
-      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+      "One-off job failure reason: the job's pod was evicted, naming why (w38/m1052); {result} is Render's English evictionReason (\"Size of ephemeral filesystem exceeded the limit of 1GB.\"), shown verbatim in every language as Render shows it",
   },
   "services.eventsReason.job.timed_out": {
     message: "Задача достигла 30-дневного лимита и была остановлена.",
@@ -7853,79 +7849,6 @@ const ruServices: Record<string, TranslationEntry> = {
       "В рабочем пространстве пока нет групп окружения. Создайте группу из переменных и секретных файлов этого сервиса.",
     description: "Service group create-first empty state",
   },
-  "services.cronEveryMinute": {
-    message: "Каждую минуту",
-    description: "Cron schedule preview phrase (w4/m188): fires every minute",
-  },
-  "services.cronEveryNMinutes": {
-    message: "Каждые {n} мин.",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform minute step; n is the step",
-  },
-  "services.cronEveryHour": {
-    message: "Каждый час",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires at minute 0 of every hour",
-  },
-  "services.cronEveryNHours": {
-    message: "Каждые {n} ч",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform hour step; n is the step",
-  },
-  "services.cronHourlyAtMinute": {
-    message: "Каждый час, минута {minute}",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires once an hour at the given minute",
-  },
-  "services.cronDailyAt": {
-    message: "Каждый день в {time}",
-    description: "Cron schedule preview phrase (w4/m188): daily at HH:MM (UTC)",
-  },
-  "services.cronWeeklyAt": {
-    message: "Еженедельно: {day}, {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekly; day is a services.cronDay* weekday name, time is HH:MM (UTC)",
-  },
-  "services.cronMonthlyAt": {
-    message: "Ежемесячно, {day}-го числа в {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): monthly on a day of the month at HH:MM (UTC)",
-  },
-  "services.cronDaySunday": {
-    message: "воскресенье",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayMonday": {
-    message: "понедельник",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayTuesday": {
-    message: "вторник",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayWednesday": {
-    message: "среда",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayThursday": {
-    message: "четверг",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayFriday": {
-    message: "пятница",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDaySaturday": {
-    message: "суббота",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
   "services.environmentEditingTitle": {
     message: "Редактирование окружения",
     description:
@@ -8007,7 +7930,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.createFieldDockerCommandDescription": {
     message:
-      "Необязательно: заменить CMD и ENTRYPOINT образа другой командой запуска сервиса.",
+      "Необязательно: переопределите инструкции CMD и ENTRYPOINT в Dockerfile другой командой запуска сервиса.",
     description: "Create-wizard Docker Command row description (Advanced)",
   },
   "services.createFieldPlanDescription": {

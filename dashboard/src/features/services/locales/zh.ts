@@ -3157,17 +3157,18 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "计划",
     description: "Cron job Settings tab: Deploy section schedule field label",
   },
-  "services.deployScheduleHint": {
-    message: "按此计划（5 段 crontab 表达式，使用 UTC）运行该命令。",
-    description: "Cron job Settings tab: Deploy section schedule help text",
-  },
-  "services.deploySchedulePreview": {
-    message: "{description} · 使用 UTC",
+  "services.cronScheduleHelp": {
+    message: "以{link}形式指定命令的运行计划。",
     description:
-      "Cron job Settings tab: live human-readable description of the schedule",
+      "Cron schedule field help text with a link to Wikipedia's cron expression section",
+  },
+  "services.cronScheduleHelpLink": {
+    message: "cron 表达式",
+    description:
+      "Link text inside services.cronScheduleHelp pointing to Wikipedia's cron expression section",
   },
   "services.deploySchedulePlaceholder": {
-    message: "0 * * * *",
+    message: "*/5 * * * *",
     description: "Cron job Deploy section: schedule input placeholder",
   },
   "services.deployScheduleEdit": {
@@ -3201,11 +3202,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Cron job Deploy section: command input placeholder",
   },
   "services.deployCommandHint": {
-    message: "覆盖镜像的默认入口命令。留空则使用镜像自身的命令。",
+    message:
+      "可选：用其他命令覆盖 Dockerfile 中的 CMD 和 ENTRYPOINT 指令来启动服务。",
     description: "Cron job Deploy section: command field help text",
   },
   "services.deployCommandNativeHint": {
-    message: "作业每次按计划运行的命令，作为运行时的启动命令执行。",
+    message: "定期运行的命令。",
     description:
       "Cron job Deploy section: command field help text for a native-runtime cron, whose command is its start command (w8/m69)",
   },
@@ -5162,17 +5164,8 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Label for the cron schedule field in the create wizard",
   },
   "services.createFieldSchedulePlaceholder": {
-    message: "0 0 * * *",
+    message: "*/5 * * * *",
     description: "Placeholder for the cron schedule field",
-  },
-  "services.createFieldScheduleHint": {
-    message: "5 字段 crontab 表达式（分 时 日 月 周），使用 UTC。",
-    description: "Hint text under the schedule field",
-  },
-  "services.createFieldSchedulePreview": {
-    message: "{description} · 使用 UTC",
-    description:
-      "Live human-readable description of a valid schedule, shown under the field",
   },
   "services.createFieldScheduleError": {
     message: "请输入有效的 5 字段 cron 表达式，例如 0 0 * * *。",
@@ -5187,7 +5180,7 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Placeholder for the command field",
   },
   "services.createFieldCommandHint": {
-    message: "每次计划调用时运行的命令。",
+    message: "定期运行的命令。",
     description: "Hint text under the command field",
   },
   "services.createFieldPublishPath": {
@@ -5351,17 +5344,20 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Shown instead of the add button on a free service",
   },
   "services.diskPendingPaidDeploy": {
-    message: "此服务当前仍运行在免费套餐上。请先部署已保存的计算套餐再添加磁盘。",
+    message:
+      "此服务当前仍运行在免费套餐上。请先部署已保存的计算套餐再添加磁盘。",
     description:
       "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
   },
   "services.diskPendingFreeDeploy": {
-    message: "已保存降级到免费套餐（将在下次部署时生效）。磁盘需要付费计算套餐。",
+    message:
+      "已保存降级到免费套餐（将在下次部署时生效）。磁盘需要付费计算套餐。",
     description:
       "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
   },
   "services.diskSingleInstanceOnly": {
-    message: "挂载持久磁盘的服务只能运行单个实例。请先缩容至 1 个实例再添加磁盘。",
+    message:
+      "挂载持久磁盘的服务只能运行单个实例。请先缩容至 1 个实例再添加磁盘。",
     description:
       "Disk tab explanation when a service has more than one instance configured (w35/m825)",
   },
@@ -5690,15 +5686,18 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestorePendingTitle": {
     message: "快照恢复等待中",
-    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+    description:
+      "Status alert title while a disk snapshot restore is queued or stopping the service",
   },
   "services.diskRestoreRunningTitle": {
     message: "正在恢复快照",
-    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+    description:
+      "Status alert title while a disk snapshot restore Job is actively writing the volume",
   },
   "services.diskRestoreActiveBody": {
     message: "快照恢复期间服务保持停止，当前恢复完成前无法启动新的恢复。",
-    description: "Status alert body while a disk snapshot restore is pending or running",
+    description:
+      "Status alert body while a disk snapshot restore is pending or running",
   },
   "services.diskRestoreFailedTitle": {
     message: "快照恢复失败",
@@ -5707,19 +5706,23 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.diskRestoreFailedBody": {
     message:
       "为避免使用不完整的磁盘数据，服务已保持在 0 副本。请在下方重试恢复快照，或删除该磁盘以恢复服务。",
-    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+    description:
+      "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
   },
   "services.diskRestoreSucceededTitle": {
     message: "快照恢复已完成",
-    description: "Status alert title after the latest disk snapshot restore succeeded",
+    description:
+      "Status alert title after the latest disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBody": {
     message: "最近一次快照恢复已于 {completedAt} 完成。",
-    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body with completion timestamp after a disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBodyNoTime": {
     message: "最近一次快照恢复已完成。",
-    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body without timestamp after a disk snapshot restore succeeded",
   },
   "services.navShell": {
     message: "Shell",
@@ -6381,7 +6384,7 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.eventsReason.job.evicted_reason": {
     message: "任务在完成前被从节点驱逐。{result}",
     description:
-      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+      "One-off job failure reason: the job's pod was evicted, naming why (w38/m1052); {result} is Render's English evictionReason (\"Size of ephemeral filesystem exceeded the limit of 1GB.\"), shown verbatim in every language as Render shows it",
   },
   "services.eventsReason.job.timed_out": {
     message: "任务达到 30 天上限，已被终止。",
@@ -7514,79 +7517,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "工作区中还没有环境组。可以用此服务的变量和机密文件创建一个。",
     description: "Service group create-first empty state",
   },
-  "services.cronEveryMinute": {
-    message: "每分钟",
-    description: "Cron schedule preview phrase (w4/m188): fires every minute",
-  },
-  "services.cronEveryNMinutes": {
-    message: "每 {n} 分钟",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform minute step; n is the step",
-  },
-  "services.cronEveryHour": {
-    message: "每小时",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires at minute 0 of every hour",
-  },
-  "services.cronEveryNHours": {
-    message: "每 {n} 小时",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform hour step; n is the step",
-  },
-  "services.cronHourlyAtMinute": {
-    message: "每小时第 {minute} 分钟",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires once an hour at the given minute",
-  },
-  "services.cronDailyAt": {
-    message: "每天 {time}",
-    description: "Cron schedule preview phrase (w4/m188): daily at HH:MM (UTC)",
-  },
-  "services.cronWeeklyAt": {
-    message: "每{day} {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekly; day is a services.cronDay* weekday name, time is HH:MM (UTC)",
-  },
-  "services.cronMonthlyAt": {
-    message: "每月 {day} 日 {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): monthly on a day of the month at HH:MM (UTC)",
-  },
-  "services.cronDaySunday": {
-    message: "周日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayMonday": {
-    message: "周一",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayTuesday": {
-    message: "周二",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayWednesday": {
-    message: "周三",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayThursday": {
-    message: "周四",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayFriday": {
-    message: "周五",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDaySaturday": {
-    message: "周六",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
   "services.environmentEditingTitle": {
     message: "正在编辑环境",
     description:
@@ -7666,7 +7596,8 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Create-wizard Start Command row description",
   },
   "services.createFieldDockerCommandDescription": {
-    message: "可选：用其他命令覆盖镜像的 CMD 和 ENTRYPOINT 来启动服务。",
+    message:
+      "可选：用其他命令覆盖 Dockerfile 中的 CMD 和 ENTRYPOINT 指令来启动服务。",
     description: "Create-wizard Docker Command row description (Advanced)",
   },
   "services.createFieldPlanDescription": {

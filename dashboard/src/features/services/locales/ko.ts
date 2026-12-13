@@ -3222,18 +3222,18 @@ const koServices: Record<string, TranslationEntry> = {
     message: "스케줄",
     description: "Cron job Settings tab: Deploy section schedule field label",
   },
-  "services.deployScheduleHint": {
-    message:
-      "이 스케줄에 따라 이 명령을 실행합니다(5개 필드 crontab, UTC 기준).",
-    description: "Cron job Settings tab: Deploy section schedule help text",
-  },
-  "services.deploySchedulePreview": {
-    message: "{description} · UTC 기준 실행",
+  "services.cronScheduleHelp": {
+    message: "{link}으로 지정하는 명령 실행 일정입니다.",
     description:
-      "Cron job Settings tab: live human-readable description of the schedule",
+      "Cron schedule field help text with a link to Wikipedia's cron expression section",
+  },
+  "services.cronScheduleHelpLink": {
+    message: "cron 표현식",
+    description:
+      "Link text inside services.cronScheduleHelp pointing to Wikipedia's cron expression section",
   },
   "services.deploySchedulePlaceholder": {
-    message: "0 * * * *",
+    message: "*/5 * * * *",
     description: "Cron job Deploy section: schedule input placeholder",
   },
   "services.deployScheduleEdit": {
@@ -3268,12 +3268,11 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.deployCommandHint": {
     message:
-      "이미지의 기본 진입점을 재정의합니다. 비워 두면 이미지 자체의 명령을 실행합니다.",
+      "선택 사항: Dockerfile의 CMD 및 ENTRYPOINT 명령을 다른 명령으로 덮어써 서비스를 시작합니다.",
     description: "Cron job Deploy section: command field help text",
   },
   "services.deployCommandNativeHint": {
-    message:
-      "각 스케줄마다 작업이 실행하는 명령이며, 해당 런타임의 시작 명령으로 사용됩니다.",
+    message: "주기적으로 실행할 명령입니다.",
     description:
       "Cron job Deploy section: command field help text for a native-runtime cron, whose command is its start command (w8/m69)",
   },
@@ -5282,18 +5281,8 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Label for the cron schedule field in the create wizard",
   },
   "services.createFieldSchedulePlaceholder": {
-    message: "0 0 * * *",
+    message: "*/5 * * * *",
     description: "Placeholder for the cron schedule field",
-  },
-  "services.createFieldScheduleHint": {
-    message:
-      "5개 필드로 이루어진 crontab 표현식(분 시 일 월 요일)입니다. UTC 기준으로 실행됩니다.",
-    description: "Hint text under the schedule field",
-  },
-  "services.createFieldSchedulePreview": {
-    message: "{description} · UTC 기준 실행",
-    description:
-      "Live human-readable description of a valid schedule, shown under the field",
   },
   "services.createFieldScheduleError": {
     message: "올바른 5개 필드 cron 표현식을 입력하세요. 예: 0 0 * * *",
@@ -5308,7 +5297,7 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Placeholder for the command field",
   },
   "services.createFieldCommandHint": {
-    message: "예약된 실행마다 수행할 명령입니다.",
+    message: "주기적으로 실행할 명령입니다.",
     description: "Hint text under the command field",
   },
   "services.createFieldPublishPath": {
@@ -5824,16 +5813,19 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestorePendingTitle": {
     message: "스냅샷 복원 대기 중",
-    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+    description:
+      "Status alert title while a disk snapshot restore is queued or stopping the service",
   },
   "services.diskRestoreRunningTitle": {
     message: "스냅샷 복원 진행 중",
-    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+    description:
+      "Status alert title while a disk snapshot restore Job is actively writing the volume",
   },
   "services.diskRestoreActiveBody": {
     message:
       "스냅샷을 복원하는 동안 서비스가 중지됩니다. 이 복원이 끝날 때까지 다른 복원을 시작할 수 없습니다.",
-    description: "Status alert body while a disk snapshot restore is pending or running",
+    description:
+      "Status alert body while a disk snapshot restore is pending or running",
   },
   "services.diskRestoreFailedTitle": {
     message: "스냅샷 복원 실패",
@@ -5842,19 +5834,23 @@ const koServices: Record<string, TranslationEntry> = {
   "services.diskRestoreFailedBody": {
     message:
       "불완전한 데이터로부터 디스크를 보호하기 위해 서비스가 복제본 0개로 유지되고 있습니다. 아래에서 스냅샷 복원을 다시 시도하거나 디스크를 삭제하여 복구하세요.",
-    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+    description:
+      "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
   },
   "services.diskRestoreSucceededTitle": {
     message: "스냅샷 복원 완료",
-    description: "Status alert title after the latest disk snapshot restore succeeded",
+    description:
+      "Status alert title after the latest disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBody": {
     message: "최근 스냅샷 복원이 {completedAt}에 완료되었습니다.",
-    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body with completion timestamp after a disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBodyNoTime": {
     message: "최근 스냅샷 복원이 완료되었습니다.",
-    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body without timestamp after a disk snapshot restore succeeded",
   },
   "services.navShell": {
     message: "셸",
@@ -6525,7 +6521,7 @@ const koServices: Record<string, TranslationEntry> = {
   "services.eventsReason.job.evicted_reason": {
     message: "작업이 완료되기 전에 노드에서 축출되었습니다. {result}",
     description:
-      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+      "One-off job failure reason: the job's pod was evicted, naming why (w38/m1052); {result} is Render's English evictionReason (\"Size of ephemeral filesystem exceeded the limit of 1GB.\"), shown verbatim in every language as Render shows it",
   },
   "services.eventsReason.job.timed_out": {
     message: "작업이 30일 제한에 도달하여 중지되었습니다.",
@@ -7670,79 +7666,6 @@ const koServices: Record<string, TranslationEntry> = {
       "워크스페이스에 환경 그룹이 아직 없습니다. 이 서비스의 변수와 시크릿 파일로 그룹을 만드세요.",
     description: "Service group create-first empty state",
   },
-  "services.cronEveryMinute": {
-    message: "매분",
-    description: "Cron schedule preview phrase (w4/m188): fires every minute",
-  },
-  "services.cronEveryNMinutes": {
-    message: "{n}분마다",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform minute step; n is the step",
-  },
-  "services.cronEveryHour": {
-    message: "매시간",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires at minute 0 of every hour",
-  },
-  "services.cronEveryNHours": {
-    message: "{n}시간마다",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform hour step; n is the step",
-  },
-  "services.cronHourlyAtMinute": {
-    message: "매시간 {minute}분",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires once an hour at the given minute",
-  },
-  "services.cronDailyAt": {
-    message: "매일 {time}",
-    description: "Cron schedule preview phrase (w4/m188): daily at HH:MM (UTC)",
-  },
-  "services.cronWeeklyAt": {
-    message: "매주 {day} {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekly; day is a services.cronDay* weekday name, time is HH:MM (UTC)",
-  },
-  "services.cronMonthlyAt": {
-    message: "매월 {day}일 {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): monthly on a day of the month at HH:MM (UTC)",
-  },
-  "services.cronDaySunday": {
-    message: "일요일",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayMonday": {
-    message: "월요일",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayTuesday": {
-    message: "화요일",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayWednesday": {
-    message: "수요일",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayThursday": {
-    message: "목요일",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayFriday": {
-    message: "금요일",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDaySaturday": {
-    message: "토요일",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
   "services.environmentEditingTitle": {
     message: "환경 편집 중",
     description:
@@ -7823,7 +7746,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.createFieldDockerCommandDescription": {
     message:
-      "선택 사항: 이미지의 CMD와 ENTRYPOINT를 다른 명령으로 덮어써 서비스를 시작합니다.",
+      "선택 사항: Dockerfile의 CMD 및 ENTRYPOINT 명령을 다른 명령으로 덮어써 서비스를 시작합니다.",
     description: "Create-wizard Docker Command row description (Advanced)",
   },
   "services.createFieldPlanDescription": {

@@ -3283,18 +3283,18 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Agendamento",
     description: "Cron job Settings tab: Deploy section schedule field label",
   },
-  "services.deployScheduleHint": {
-    message:
-      "Executa este comando neste agendamento (crontab de 5 campos, em UTC).",
-    description: "Cron job Settings tab: Deploy section schedule help text",
-  },
-  "services.deploySchedulePreview": {
-    message: "{description} · executa em UTC",
+  "services.cronScheduleHelp": {
+    message: "O agendamento do comando como {link}",
     description:
-      "Cron job Settings tab: live human-readable description of the schedule",
+      "Cron schedule field help text with a link to Wikipedia's cron expression section",
+  },
+  "services.cronScheduleHelpLink": {
+    message: "expressão cron.",
+    description:
+      "Link text inside services.cronScheduleHelp pointing to Wikipedia's cron expression section",
   },
   "services.deploySchedulePlaceholder": {
-    message: "0 * * * *",
+    message: "*/5 * * * *",
     description: "Cron job Deploy section: schedule input placeholder",
   },
   "services.deployScheduleEdit": {
@@ -3329,12 +3329,11 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.deployCommandHint": {
     message:
-      "Substitui o ponto de entrada padrão da imagem. Deixe em branco para executar o comando da própria imagem.",
+      "Opcional: substitua as instruções CMD e ENTRYPOINT do seu Dockerfile por outro comando para iniciar o serviço.",
     description: "Cron job Deploy section: command field help text",
   },
   "services.deployCommandNativeHint": {
-    message:
-      "O comando que o job executa a cada agendamento, como o comando de início do runtime dele.",
+    message: "O comando a ser executado periodicamente.",
     description:
       "Cron job Deploy section: command field help text for a native-runtime cron, whose command is its start command (w8/m69)",
   },
@@ -5380,18 +5379,8 @@ const ptServices: Record<string, TranslationEntry> = {
     description: "Label for the cron schedule field in the create wizard",
   },
   "services.createFieldSchedulePlaceholder": {
-    message: "0 0 * * *",
+    message: "*/5 * * * *",
     description: "Placeholder for the cron schedule field",
-  },
-  "services.createFieldScheduleHint": {
-    message:
-      "Uma expressão crontab de 5 campos (minuto hora dia mês dia da semana). Executa em UTC.",
-    description: "Hint text under the schedule field",
-  },
-  "services.createFieldSchedulePreview": {
-    message: "{description} · executa em UTC",
-    description:
-      "Live human-readable description of a valid schedule, shown under the field",
   },
   "services.createFieldScheduleError": {
     message: "Informe uma expressão cron válida de 5 campos, ex.: 0 0 * * *.",
@@ -5406,7 +5395,7 @@ const ptServices: Record<string, TranslationEntry> = {
     description: "Placeholder for the command field",
   },
   "services.createFieldCommandHint": {
-    message: "O comando a executar em cada invocação agendada.",
+    message: "O comando a ser executado periodicamente.",
     description: "Hint text under the command field",
   },
   "services.createFieldPublishPath": {
@@ -5926,16 +5915,19 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestorePendingTitle": {
     message: "Restauração de snapshot pendente",
-    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+    description:
+      "Status alert title while a disk snapshot restore is queued or stopping the service",
   },
   "services.diskRestoreRunningTitle": {
     message: "Restauração de snapshot em andamento",
-    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+    description:
+      "Status alert title while a disk snapshot restore Job is actively writing the volume",
   },
   "services.diskRestoreActiveBody": {
     message:
       "Seu serviço permanece parado enquanto o snapshot é restaurado. Outra restauração não pode começar até esta terminar.",
-    description: "Status alert body while a disk snapshot restore is pending or running",
+    description:
+      "Status alert body while a disk snapshot restore is pending or running",
   },
   "services.diskRestoreFailedTitle": {
     message: "Falha ao restaurar snapshot",
@@ -5944,19 +5936,23 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.diskRestoreFailedBody": {
     message:
       "Seu serviço está mantido em 0 réplicas para proteger o disco contra dados parciais. Tente restaurar um snapshot abaixo novamente ou exclua o disco para recuperar.",
-    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+    description:
+      "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
   },
   "services.diskRestoreSucceededTitle": {
     message: "Restauração de snapshot concluída",
-    description: "Status alert title after the latest disk snapshot restore succeeded",
+    description:
+      "Status alert title after the latest disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBody": {
     message: "A última restauração de snapshot terminou em {completedAt}.",
-    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body with completion timestamp after a disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBodyNoTime": {
     message: "A última restauração de snapshot terminou.",
-    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body without timestamp after a disk snapshot restore succeeded",
   },
   "services.navShell": {
     message: "Shell",
@@ -6654,7 +6650,7 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.eventsReason.job.evicted_reason": {
     message: "O job foi removido do nó antes de terminar. {result}",
     description:
-      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+      "One-off job failure reason: the job's pod was evicted, naming why (w38/m1052); {result} is Render's English evictionReason (\"Size of ephemeral filesystem exceeded the limit of 1GB.\"), shown verbatim in every language as Render shows it",
   },
   "services.eventsReason.job.timed_out": {
     message: "O job atingiu o limite de 30 dias e foi interrompido.",
@@ -7834,79 +7830,6 @@ const ptServices: Record<string, TranslationEntry> = {
       "Ainda não há grupos de ambiente no workspace. Crie um a partir das variáveis e dos arquivos secretos deste serviço.",
     description: "Service group create-first empty state",
   },
-  "services.cronEveryMinute": {
-    message: "A cada minuto",
-    description: "Cron schedule preview phrase (w4/m188): fires every minute",
-  },
-  "services.cronEveryNMinutes": {
-    message: "A cada {n} minutos",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform minute step; n is the step",
-  },
-  "services.cronEveryHour": {
-    message: "A cada hora",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires at minute 0 of every hour",
-  },
-  "services.cronEveryNHours": {
-    message: "A cada {n} horas",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform hour step; n is the step",
-  },
-  "services.cronHourlyAtMinute": {
-    message: "A cada hora, no minuto {minute}",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires once an hour at the given minute",
-  },
-  "services.cronDailyAt": {
-    message: "Todos os dias às {time}",
-    description: "Cron schedule preview phrase (w4/m188): daily at HH:MM (UTC)",
-  },
-  "services.cronWeeklyAt": {
-    message: "Semanalmente, {day} às {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekly; day is a services.cronDay* weekday name, time is HH:MM (UTC)",
-  },
-  "services.cronMonthlyAt": {
-    message: "No dia {day} de todo mês às {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): monthly on a day of the month at HH:MM (UTC)",
-  },
-  "services.cronDaySunday": {
-    message: "domingo",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayMonday": {
-    message: "segunda-feira",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayTuesday": {
-    message: "terça-feira",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayWednesday": {
-    message: "quarta-feira",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayThursday": {
-    message: "quinta-feira",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayFriday": {
-    message: "sexta-feira",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDaySaturday": {
-    message: "sábado",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
   "services.environmentEditingTitle": {
     message: "Editando o ambiente",
     description:
@@ -7988,7 +7911,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.createFieldDockerCommandDescription": {
     message:
-      "Opcional: substitua o CMD e o ENTRYPOINT da imagem por outro comando para iniciar o serviço.",
+      "Opcional: substitua as instruções CMD e ENTRYPOINT do seu Dockerfile por outro comando para iniciar o serviço.",
     description: "Create-wizard Docker Command row description (Advanced)",
   },
   "services.createFieldPlanDescription": {

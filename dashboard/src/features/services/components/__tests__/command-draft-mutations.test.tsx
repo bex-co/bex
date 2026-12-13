@@ -212,9 +212,9 @@ const ROWS = [
     clearTitle: "Change the Docker Command to the default command?",
   },
   {
-    name: "cron Command",
-    edit: "Edit command",
-    field: "Command",
+    name: "cron Docker Command",
+    edit: "Edit Docker Command",
+    field: "Docker Command",
     document: UpdateCronJobDocument,
     renderRow: (command: string | null) => renderCron({ command }),
     // The Command row carries the persisted schedule.

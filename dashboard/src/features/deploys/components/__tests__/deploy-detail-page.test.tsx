@@ -192,6 +192,7 @@ vi.mock("../deploy-log-panel", async () => {
       hasPreDeploy,
       download,
       logTypes,
+      displayInstanceId,
     }: {
       followBuild: boolean;
       endTime: string | undefined;
@@ -199,6 +200,7 @@ vi.mock("../deploy-log-panel", async () => {
       hasPreDeploy: boolean;
       download?: { fileName: string; start: string; end: string | null };
       logTypes?: readonly string[];
+      displayInstanceId?: boolean;
     }) => {
       const [mount] = useState(() => ++panelMounts);
       return (
@@ -209,6 +211,7 @@ vi.mock("../deploy-log-panel", async () => {
           data-started-at={startedAt ?? "none"}
           data-has-pre-deploy={String(hasPreDeploy)}
           data-log-types={logTypes?.join(" ") ?? "default"}
+          data-display-instance-id={String(displayInstanceId ?? true)}
           data-mount={mount}
           data-download={
             download
@@ -600,5 +603,23 @@ describe("DeployDetailPage", () => {
     expect(header).toHaveAttribute("data-build-source-id", "bds-mono001");
     expect(header).toHaveAttribute("data-build-source-name", "Monorepo");
     expect(header).toHaveAttribute("data-repo", "https://github.com/acme/mono");
+  });
+
+  it("passes displayInstanceId=false to DeployLogPanel for a cron job and true for a web service (w35/m935)", () => {
+    serverState.service = { id: "srv-cron", type: "cron_job" };
+    const { rerender } = render(
+      <DeployDetailPage serviceId="srv-cron" deployId="dep-1" />,
+    );
+    expect(screen.getByTestId("build-log")).toHaveAttribute(
+      "data-display-instance-id",
+      "false",
+    );
+
+    serverState.service = { id: "srv-web", type: "web_service" };
+    rerender(<DeployDetailPage serviceId="srv-web" deployId="dep-1" />);
+    expect(screen.getByTestId("build-log")).toHaveAttribute(
+      "data-display-instance-id",
+      "true",
+    );
   });
 });

@@ -126,7 +126,11 @@ describe("buildCreateServiceInput", () => {
         image: "docker.io/library/busybox:1.37",
         runtime: "image",
       });
-      if (serviceType !== "cron_job") {
+      if (serviceType === "cron_job") {
+        expect(wire.dockerCommand).toBe("httpd -f");
+        expect(wire.startCommand).toBeUndefined();
+        expect(wire.command).toBeUndefined();
+      } else {
         expect(wire.startCommand).toBe("httpd -f");
       }
     },
@@ -191,19 +195,21 @@ describe("buildCreateServiceInput", () => {
         form({ tab: "image", image: "nginx:1", imageCommand: "   " }),
       ).startCommand,
     ).toBeUndefined();
-    // A cron image sets its command through `command`, not startCommand.
+    // A cron image sets its Docker Command under Advanced (imageCommand),
+    // submitted as dockerCommand rather than startCommand or native command.
     const cron = buildCreateServiceInput(
       form({
         tab: "image",
         image: "alpine:3.20",
         serviceType: "cron_job",
-        imageCommand: "ignored",
-        command: "echo tick",
+        imageCommand: "echo tick",
+        command: "ignored native draft",
         schedule: "*/5 * * * *",
       }),
     );
     expect(cron.startCommand).toBeUndefined();
-    expect(cron.command).toBe("echo tick");
+    expect(cron.command).toBeUndefined();
+    expect(cron.dockerCommand).toBe("echo tick");
   });
 
   it("never emits an image source for a static site", () => {
@@ -636,16 +642,17 @@ describe("command drafts on create (w8/m68)", () => {
         schedule: SCHEDULE,
         dockerfilePath: "docker/Dockerfile.cron",
         dockerContext: "services/cron",
-        command: "./run.sh",
+        startCommand: "./run.sh",
+        command: "ignored native draft",
       }),
     );
     expect(dockerRepo).toMatchObject({
       type: "cron_job",
       runtime: "docker",
       buildCommand: undefined,
-      startCommand: "./run.sh",
-      command: "./run.sh",
-      dockerCommand: undefined,
+      startCommand: undefined,
+      command: undefined,
+      dockerCommand: "./run.sh",
       dockerfilePath: "docker/Dockerfile.cron",
       dockerContext: "services/cron",
     });
@@ -656,15 +663,16 @@ describe("command drafts on create (w8/m68)", () => {
         tab: "image",
         image: "alpine:3.20",
         schedule: SCHEDULE,
-        command: "echo tick",
+        imageCommand: "echo tick",
+        command: "ignored native draft",
       }),
     );
     expect(imageCron).toMatchObject({
       type: "cron_job",
       runtime: "image",
       startCommand: undefined,
-      command: "echo tick",
-      dockerCommand: undefined,
+      command: undefined,
+      dockerCommand: "echo tick",
     });
 
     const nativeBsCron = buildCreateServiceInput(
@@ -704,7 +712,8 @@ describe("command drafts on create (w8/m68)", () => {
           source: "https://github.com/acme/mono",
           nativeRuntime: null,
         },
-        command: "/bin/run",
+        buildSourceDockerCommand: "/bin/run",
+        command: "ignored native draft",
       }),
     );
     expect(containerBsCron).toMatchObject({
@@ -716,18 +725,43 @@ describe("command drafts on create (w8/m68)", () => {
     });
   });
 
-  it("keeps an image cron job's Command", () => {
+  it("keeps an image cron job's Docker Command", () => {
     const input = buildCreateServiceInput(
       form({
         serviceType: "cron_job",
         tab: "image",
         image: "alpine:3.20",
         schedule: SCHEDULE,
-        command: cmd,
+        imageCommand: cmd,
       }),
     );
-    expect(input.command).toBe(cmd);
+    expect(input.dockerCommand).toBe(cmd);
+    expect(input.command).toBeUndefined();
     expect(input.startCommand).toBeUndefined();
+  });
+
+  it("exposes Advanced Docker Command in buildShape for Docker, image, and container Build Source crons (w35/m935)", () => {
+    expect(
+      buildShape(
+        form({ serviceType: "cron_job", tab: "image", image: "alpine:3.20" }),
+      ).isImageSource,
+    ).toBe(true);
+    expect(
+      buildShape(
+        form({
+          serviceType: "cron_job",
+          tab: "build-source",
+          buildSourceId: "bds-docker",
+          selectedBuildSource: {
+            id: "bds-docker",
+            name: "Docker",
+            kind: "git",
+            source: "https://github.com/acme/mono",
+            nativeRuntime: null,
+          },
+        }),
+      ).isContainerBuildSource,
+    ).toBe(true);
   });
 
   it("omits a whitespace-only optional command exactly as an empty one", () => {
@@ -750,15 +784,27 @@ describe("command drafts on create (w8/m68)", () => {
           form({ serviceType: "static_site", staticBuildCommand: draft }),
         ).buildCommand,
       ).toBeUndefined();
+      const dockerCron = buildCreateServiceInput(
+        form({
+          serviceType: "cron_job",
+          runtime: "docker",
+          schedule: SCHEDULE,
+          startCommand: draft,
+        }),
+      );
+      expect(dockerCron.dockerCommand).toBeUndefined();
+      expect(dockerCron.startCommand).toBeUndefined();
+      expect(dockerCron.command).toBeUndefined();
       const imageCron = buildCreateServiceInput(
         form({
           serviceType: "cron_job",
           tab: "image",
           image: "alpine:3.20",
           schedule: SCHEDULE,
-          command: draft,
+          imageCommand: draft,
         }),
       );
+      expect(imageCron.dockerCommand).toBeUndefined();
       expect(imageCron.command).toBeUndefined();
     }
   });
@@ -1072,10 +1118,12 @@ describe("Build Source service creation (w2/m612 t003)", () => {
       schedule: "0 * * * *",
       buildSourceId: imageSource.id,
       selectedBuildSource: imageSource,
-      command: "date",
+      buildSourceDockerCommand: "date",
     });
     expect(isSubmittable(imgCron)).toBe(true);
-    expect(isSubmittable({ ...imgCron, command: "" })).toBe(true);
+    expect(isSubmittable({ ...imgCron, buildSourceDockerCommand: "" })).toBe(
+      true,
+    );
     expect(buildCreateServiceInput(imgCron)).toMatchObject({
       buildSourceId: "bds-image",
       dockerCommand: "date",

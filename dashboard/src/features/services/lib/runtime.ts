@@ -1,11 +1,6 @@
 /** Render's native runtimes — everything the platform can build without a Dockerfile. */
 export type NativeRuntime =
-  | "elixir"
-  | "go"
-  | "node"
-  | "python"
-  | "ruby"
-  | "rust";
+  "elixir" | "go" | "node" | "python" | "ruby" | "rust";
 
 /** A repo-backed service's build strategy: a native runtime, or a Dockerfile. */
 export type GitRuntime = NativeRuntime | "docker";
@@ -15,6 +10,18 @@ export function isNativeRuntime(
   runtime: string | null | undefined,
 ): runtime is NativeRuntime {
   return runtime != null && Object.hasOwn(RUNTIME_COMMANDS, runtime);
+}
+
+/**
+ * True when a cron job builds with a native runtime rather than a Dockerfile or
+ * prebuilt image. Determines Render's Settings → Deploy label/help ("Command"
+ * vs "Docker Command"), including for native Build-Source-linked crons.
+ */
+export function isNativeCronCommand(
+  runtime: string | null | undefined,
+  builder: string | null | undefined,
+): boolean {
+  return isNativeRuntime(runtime) || (builder ?? "") === "native";
 }
 
 /**
@@ -36,10 +43,7 @@ export function isCronCommandOperational(
   builder: string | null | undefined,
   repo: string | null | undefined,
 ): boolean {
-  return (
-    (repo ?? "") !== "" &&
-    (isNativeRuntime(runtime) || (builder ?? "") === "native")
-  );
+  return (repo ?? "") !== "" && isNativeCronCommand(runtime, builder);
 }
 
 /** The default build/start commands each native runtime is seeded with. */

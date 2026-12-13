@@ -3237,18 +3237,18 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "スケジュール",
     description: "Cron job Settings tab: Deploy section schedule field label",
   },
-  "services.deployScheduleHint": {
-    message:
-      "このスケジュールでこのコマンドを実行します（5 フィールドの crontab、UTC）。",
-    description: "Cron job Settings tab: Deploy section schedule help text",
-  },
-  "services.deploySchedulePreview": {
-    message: "{description} · UTC で実行",
+  "services.cronScheduleHelp": {
+    message: "{link}で指定するコマンドのスケジュール。",
     description:
-      "Cron job Settings tab: live human-readable description of the schedule",
+      "Cron schedule field help text with a link to Wikipedia's cron expression section",
+  },
+  "services.cronScheduleHelpLink": {
+    message: "cron 式",
+    description:
+      "Link text inside services.cronScheduleHelp pointing to Wikipedia's cron expression section",
   },
   "services.deploySchedulePlaceholder": {
-    message: "0 * * * *",
+    message: "*/5 * * * *",
     description: "Cron job Deploy section: schedule input placeholder",
   },
   "services.deployScheduleEdit": {
@@ -3283,12 +3283,11 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.deployCommandHint": {
     message:
-      "イメージのデフォルトのエントリーポイントを上書きします。空欄にすると、イメージ自身のコマンドを実行します。",
+      "任意：Dockerfile の CMD および ENTRYPOINT 命令を別のコマンドで上書きしてサービスを起動します。",
     description: "Cron job Deploy section: command field help text",
   },
   "services.deployCommandNativeHint": {
-    message:
-      "スケジュールごとにジョブが実行するコマンドで、ランタイムの開始コマンドとして使われます。",
+    message: "定期的に実行するコマンド。",
     description:
       "Cron job Deploy section: command field help text for a native-runtime cron, whose command is its start command (w8/m69)",
   },
@@ -5309,18 +5308,8 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Label for the cron schedule field in the create wizard",
   },
   "services.createFieldSchedulePlaceholder": {
-    message: "0 0 * * *",
+    message: "*/5 * * * *",
     description: "Placeholder for the cron schedule field",
-  },
-  "services.createFieldScheduleHint": {
-    message:
-      "5 フィールドの crontab 式（分 時 日 月 曜日）です。UTC で実行されます。",
-    description: "Hint text under the schedule field",
-  },
-  "services.createFieldSchedulePreview": {
-    message: "{description} · UTC で実行",
-    description:
-      "Live human-readable description of a valid schedule, shown under the field",
   },
   "services.createFieldScheduleError": {
     message: "有効な 5 フィールドの cron 式を入力してください。例: 0 0 * * *",
@@ -5335,7 +5324,7 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Placeholder for the command field",
   },
   "services.createFieldCommandHint": {
-    message: "スケジュールされた実行のたびに実行するコマンドです。",
+    message: "定期的に実行するコマンド。",
     description: "Hint text under the command field",
   },
   "services.createFieldPublishPath": {
@@ -5853,16 +5842,19 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestorePendingTitle": {
     message: "スナップショット復元を待機中",
-    description: "Status alert title while a disk snapshot restore is queued or stopping the service",
+    description:
+      "Status alert title while a disk snapshot restore is queued or stopping the service",
   },
   "services.diskRestoreRunningTitle": {
     message: "スナップショット復元を実行中",
-    description: "Status alert title while a disk snapshot restore Job is actively writing the volume",
+    description:
+      "Status alert title while a disk snapshot restore Job is actively writing the volume",
   },
   "services.diskRestoreActiveBody": {
     message:
       "スナップショットの復元中はサービスが停止します。この復元が完了するまで別の復元は開始できません。",
-    description: "Status alert body while a disk snapshot restore is pending or running",
+    description:
+      "Status alert body while a disk snapshot restore is pending or running",
   },
   "services.diskRestoreFailedTitle": {
     message: "スナップショット復元に失敗しました",
@@ -5871,19 +5863,23 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.diskRestoreFailedBody": {
     message:
       "不完全なデータからディスクを保護するため、サービスはレプリカ数 0 で停止しています。下からスナップショット復元を再試行するか、ディスクを削除して復旧してください。",
-    description: "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
+    description:
+      "Status alert body explaining 0-replica hold and recovery actions after a failed disk restore",
   },
   "services.diskRestoreSucceededTitle": {
     message: "スナップショット復元が完了しました",
-    description: "Status alert title after the latest disk snapshot restore succeeded",
+    description:
+      "Status alert title after the latest disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBody": {
     message: "直近のスナップショット復元は {completedAt} に完了しました。",
-    description: "Status alert body with completion timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body with completion timestamp after a disk snapshot restore succeeded",
   },
   "services.diskRestoreSucceededBodyNoTime": {
     message: "直近のスナップショット復元が完了しました。",
-    description: "Status alert body without timestamp after a disk snapshot restore succeeded",
+    description:
+      "Status alert body without timestamp after a disk snapshot restore succeeded",
   },
   "services.navShell": {
     message: "シェル",
@@ -6561,7 +6557,7 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.eventsReason.job.evicted_reason": {
     message: "ジョブが完了する前に、ノードから退避されました。{result}",
     description:
-      'One-off job failure reason: the job\'s pod was evicted, naming why (w38/m1052); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
+      "One-off job failure reason: the job's pod was evicted, naming why (w38/m1052); {result} is Render's English evictionReason (\"Size of ephemeral filesystem exceeded the limit of 1GB.\"), shown verbatim in every language as Render shows it",
   },
   "services.eventsReason.job.timed_out": {
     message: "ジョブが 30 日間の上限に達したため、停止されました。",
@@ -7708,79 +7704,6 @@ const jaServices: Record<string, TranslationEntry> = {
       "ワークスペースの環境グループはまだありません。このサービスの変数とシークレットファイルから作成できます。",
     description: "Service group create-first empty state",
   },
-  "services.cronEveryMinute": {
-    message: "毎分",
-    description: "Cron schedule preview phrase (w4/m188): fires every minute",
-  },
-  "services.cronEveryNMinutes": {
-    message: "{n} 分ごと",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform minute step; n is the step",
-  },
-  "services.cronEveryHour": {
-    message: "毎時",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires at minute 0 of every hour",
-  },
-  "services.cronEveryNHours": {
-    message: "{n} 時間ごと",
-    description:
-      "Cron schedule preview phrase (w4/m188): uniform hour step; n is the step",
-  },
-  "services.cronHourlyAtMinute": {
-    message: "毎時 {minute} 分",
-    description:
-      "Cron schedule preview phrase (w4/m188): fires once an hour at the given minute",
-  },
-  "services.cronDailyAt": {
-    message: "毎日 {time}",
-    description: "Cron schedule preview phrase (w4/m188): daily at HH:MM (UTC)",
-  },
-  "services.cronWeeklyAt": {
-    message: "毎週{day} {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekly; day is a services.cronDay* weekday name, time is HH:MM (UTC)",
-  },
-  "services.cronMonthlyAt": {
-    message: "毎月 {day} 日 {time}",
-    description:
-      "Cron schedule preview phrase (w4/m188): monthly on a day of the month at HH:MM (UTC)",
-  },
-  "services.cronDaySunday": {
-    message: "日曜日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayMonday": {
-    message: "月曜日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayTuesday": {
-    message: "火曜日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayWednesday": {
-    message: "水曜日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayThursday": {
-    message: "木曜日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDayFriday": {
-    message: "金曜日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
-  "services.cronDaySaturday": {
-    message: "土曜日",
-    description:
-      "Cron schedule preview phrase (w4/m188): weekday name inserted into services.cronWeeklyAt",
-  },
   "services.environmentEditingTitle": {
     message: "環境を編集中",
     description:
@@ -7861,7 +7784,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.createFieldDockerCommandDescription": {
     message:
-      "任意：イメージの CMD と ENTRYPOINT を別のコマンドで上書きしてサービスを起動します。",
+      "任意：Dockerfile の CMD および ENTRYPOINT 命令を別のコマンドで上書きしてサービスを起動します。",
     description: "Create-wizard Docker Command row description (Advanced)",
   },
   "services.createFieldPlanDescription": {

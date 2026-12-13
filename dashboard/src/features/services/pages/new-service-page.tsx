@@ -40,10 +40,10 @@ import {
   ComputePlanList,
 } from "@/common/components/compute-plan-list";
 import { useCreateService } from "@/features/services/hooks/use-create-service";
-import {
-  cronScheduleProblem,
-  describeCron,
-} from "@/features/services/lib/cron";
+import { cronScheduleProblem } from "@/features/services/lib/cron";
+import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
+import { commandPromptPrefix } from "@/features/services/lib/format";
+import { CronScheduleHelp } from "@/features/services/components/cron-schedule-help";
 import { CreateDataCenterField } from "@/common/components/create-data-center-field";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
@@ -113,7 +113,7 @@ export function NewServicePage({
   /** The Project/Environment context a contextual link passes. */
   search: NewServiceSearch;
 }) {
-  const { t } = useTranslations();
+  const { t, i18n } = useTranslations();
   const navigate = useNavigate();
   const {
     create,
@@ -189,7 +189,7 @@ export function NewServicePage({
       ? cronScheduleProblem(form.schedule)
       : null;
   const scheduleDescription = shape.isCronType
-    ? describeCron(form.schedule, t)
+    ? describeCronRun(form.schedule, i18n.language)
     : null;
   // Only a port-binding type reads the field, so a stale draft under a worker
   // never shows an error (or blocks Submit) for a value nothing will send.
@@ -612,13 +612,8 @@ export function NewServicePage({
                     value={form.schedule}
                     onChange={(schedule) => set({ schedule })}
                     placeholder={t("services.createFieldSchedulePlaceholder")}
-                    hint={
-                      scheduleDescription
-                        ? t("services.createFieldSchedulePreview", {
-                            description: scheduleDescription,
-                          })
-                        : t("services.createFieldScheduleHint")
-                    }
+                    description={<CronScheduleHelp />}
+                    hint={scheduleDescription ?? undefined}
                     error={
                       scheduleProblem === "never_fires"
                         ? t("services.cronScheduleNeverFires")
@@ -627,24 +622,20 @@ export function NewServicePage({
                           : undefined
                     }
                   />
-                  <CreateTextField
-                    id="svc-command"
-                    label={t("services.createFieldStartCommand")}
-                    // A native build (git or native Build Source) needs it; an
-                    // image or Dockerfile has its own default command.
-                    optional={
-                      !(shape.isNativeBuild || shape.isNativeBuildSource)
-                    }
-                    mono
-                    value={form.command}
-                    onChange={(command) => set({ command })}
-                    placeholder={t("services.createFieldCommandPlaceholder")}
-                    description={t(
-                      shape.isNativeBuildSource
-                        ? "services.sourceBuildSourceStartHint"
-                        : "services.createFieldCommandHint",
-                    )}
-                  />
+                  {shape.isNativeBuild || shape.isNativeBuildSource ? (
+                    <CreateTextField
+                      id="svc-command"
+                      label={t("services.createFieldCommand")}
+                      mono
+                      valuePrefix={commandPromptPrefix(
+                        shape.isGitSource ? form.rootDir : null,
+                      )}
+                      value={form.command}
+                      onChange={(command) => set({ command })}
+                      placeholder={t("services.createFieldCommandPlaceholder")}
+                      description={t("services.createFieldCommandHint")}
+                    />
+                  ) : null}
                 </>
               ) : null}
 
@@ -870,26 +861,23 @@ export function NewServicePage({
                           : undefined
                       }
                     />
-                    {!shape.isCronType ? (
-                      <CreateTextField
-                        id="svc-docker-command"
-                        label={t("services.createFieldDockerCommand")}
-                        mono
-                        value={form.startCommand}
-                        onChange={build.setStartCommand}
-                        placeholder={t(
-                          "services.createFieldDockerCommandPlaceholder",
-                        )}
-                        description={t(
-                          "services.createFieldDockerCommandDescription",
-                        )}
-                      />
-                    ) : null}
+                    <CreateTextField
+                      id="svc-docker-command"
+                      label={t("services.createFieldDockerCommand")}
+                      mono
+                      value={form.startCommand}
+                      onChange={build.setStartCommand}
+                      placeholder={t(
+                        "services.createFieldDockerCommandPlaceholder",
+                      )}
+                      description={t(
+                        "services.createFieldDockerCommandDescription",
+                      )}
+                    />
                   </>
                 ) : null}
 
-                {/* Cron jobs set theirs through Command above. */}
-                {shape.showImageCommand ? (
+                {shape.isImageSource ? (
                   <CreateTextField
                     id="svc-image-docker-command"
                     label={t("services.createFieldDockerCommand")}
@@ -903,7 +891,7 @@ export function NewServicePage({
                   />
                 ) : null}
 
-                {shape.showBuildSourceDockerCommand ? (
+                {shape.isContainerBuildSource ? (
                   <CreateTextField
                     id="svc-build-source-docker-command"
                     label={t("services.createFieldDockerCommand")}

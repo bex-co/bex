@@ -20,7 +20,10 @@ import type { LogFilters, LogLine } from "@/features/logs/types";
 import { useServer } from "@/features/services/hooks/use-server";
 import { useCachedServiceType } from "@/features/services/hooks/use-cached-service-type";
 import { useServiceInstances } from "@/features/services/hooks/use-service-instances";
-import { servesRequestLogs } from "@/features/services/lib/service-type";
+import {
+  displaysLogInstanceId,
+  servesRequestLogs,
+} from "@/features/services/lib/service-type";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import {
   ServiceLogsBodySkeleton,
@@ -226,6 +229,7 @@ function ServiceLogs({
       urlFilters={urlFilters}
       onFiltersChange={onFiltersChange}
       servesRequests={service == null || servesRequestLogs(service.type)}
+      displayInstanceId={service == null || displaysLogInstanceId(service.type)}
       metricsPath={`${base}/${serviceId}/metrics`}
       contextLine={contextLine}
       contextHref={contextHref}

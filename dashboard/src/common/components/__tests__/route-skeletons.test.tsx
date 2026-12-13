@@ -2235,12 +2235,20 @@ describe("service settings structural card skeletons (w3/175)", () => {
       { type: "cron_job", ...nativeSource, schedule: "0 * * * *" },
       "deploy",
     );
-    expect(nativeCron?.textContent).toContain("Every hour · runs in UTC");
+    expect(nativeCron?.textContent).toContain("every hour");
+    expect(nativeCron?.textContent).toContain("Command");
+    expect(nativeCron?.textContent).toContain(
+      "The command to run periodically.",
+    );
     expect(nativeCron?.querySelectorAll('[data-slot="badge"]')).toHaveLength(0);
 
     const dockerCron = settingsCard(
       { type: "cron_job", ...dockerSource, schedule: "0 * * * *" },
       "deploy",
+    );
+    expect(dockerCron?.textContent).toContain("Docker Command");
+    expect(dockerCron?.textContent).toContain(
+      "Optionally override your Dockerfile's CMD and ENTRYPOINT instructions with a different command to start your service.",
     );
     expect(dockerCron?.querySelectorAll('[data-slot="badge"]')).toHaveLength(1);
   });

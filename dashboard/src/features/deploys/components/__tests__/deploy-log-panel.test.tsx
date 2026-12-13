@@ -1096,3 +1096,53 @@ describe("DeployLogPanel Download logs (w4/m885)", () => {
     ).toBeNull();
   });
 });
+
+// w35/m935: Render's CronJobDeployContainer passes
+// `shouldDisplayInstanceId: false`, so cron deploy log panes show no
+// `[instance]` tags and offer `level:` alone under every log type.
+describe("DeployLogPanel without instance IDs (w35/m935)", () => {
+  it("hides [instance] tags, offers level: alone, and keeps typed instance: as text when displayInstanceId is false", async () => {
+    const user = userEvent.setup();
+    logState.lines = [
+      {
+        ...line("cron tick", "app"),
+        instance: "srv-cron-bv612",
+      },
+      {
+        ...line("instance:bv612 in output", "app"),
+        instance: "srv-cron-r9x2p",
+      },
+    ];
+    render(
+      <DeployLogPanel
+        resource="cron"
+        deployId="dep-1"
+        startTime="2026-07-14T00:00:00Z"
+        endTime="2026-07-14T00:05:00Z"
+        hasPreDeploy={false}
+        followBuild={false}
+        displayInstanceId={false}
+      />,
+    );
+
+    expect(screen.getByText("cron tick")).toBeInTheDocument();
+    expect(screen.queryByText("[bv612]")).not.toBeInTheDocument();
+    expect(screen.queryByText("[r9x2p]")).not.toBeInTheDocument();
+
+    const search = screen.getByPlaceholderText("Search logs");
+    await user.click(search);
+    expect(screen.getByRole("option", { name: /^level:/ })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /^instance:/ }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "instance:bv612" } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(search).toHaveValue("instance:bv612");
+    expect(
+      screen.queryByRole("button", { name: /^instance:/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("instance:bv612 in output")).toBeInTheDocument();
+    expect(screen.queryByText("cron tick")).not.toBeInTheDocument();
+  });
+});

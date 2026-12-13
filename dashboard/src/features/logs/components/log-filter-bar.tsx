@@ -162,6 +162,12 @@ interface LogFilterBarProps {
    */
   servesRequests?: boolean;
   /**
+   * False for a cron job whose Logs explorer renders no `[instance]` tag and
+   * offers no `instance:` filter (Render's `shouldDisplayInstanceId: false`,
+   * w35/m935).
+   */
+  displayInstanceId?: boolean;
+  /**
    * True on a plan without HTTP request logs (Hobby): Request logs is listed
    * disabled, behind Render's upgrade tooltip (w3/122).
    */
@@ -184,6 +190,7 @@ export function LogFilterBar({
   onRangeChange = () => undefined,
   metricsPath,
   servesRequests = true,
+  displayInstanceId = true,
   requestLogsLocked = false,
   searchRef,
   actions,
@@ -214,7 +221,10 @@ export function LogFilterBar({
   );
   const instances = mergeOptions(
     [],
-    useLogLabelDiscovery(resource, LOG_LABEL_INSTANCE, { lineFilters }),
+    useLogLabelDiscovery(resource, LOG_LABEL_INSTANCE, {
+      skip: !displayInstanceId,
+      lineFilters,
+    }),
   );
   const hosts = useLogLabelValues(resource, LOG_LABEL_HOST, {
     skip: !servesRequests,
@@ -295,13 +305,15 @@ export function LogFilterBar({
           />
         </>
       )}
-      <SelectFilterRow
-        label={t("logs.instanceLabel")}
-        allLabel={t("logs.instanceAll")}
-        value={filters.instance}
-        options={instances}
-        onValueChange={(instance) => onChange({ instance })}
-      />
+      {displayInstanceId && (
+        <SelectFilterRow
+          label={t("logs.instanceLabel")}
+          allLabel={t("logs.instanceAll")}
+          value={filters.instance}
+          options={instances}
+          onValueChange={(instance) => onChange({ instance })}
+        />
+      )}
       {servesRequests && (
         <>
           <FilterRow label={t("logs.pathLabel")}>
@@ -373,6 +385,7 @@ export function LogFilterBar({
           servesRequests &&
             (filters.type === LOG_TYPE_REQUEST ||
               (filters.type === LOG_TYPE_ALL && !requestLogsLocked)),
+          { instances: displayInstanceId },
         )}
         values={{
           level: levels,

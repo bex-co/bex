@@ -18,6 +18,7 @@ import {
 } from "@/common/lib/resource-read-state";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import { useServiceBase } from "@/features/services/lib/service-base";
+import { displaysLogInstanceId } from "@/features/services/lib/service-type";
 import { useBuildSource } from "@/features/services/hooks/use-build-sources";
 import { useServer } from "@/features/services/hooks/use-server";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
@@ -284,6 +285,9 @@ function DeployDetail({
           deployId={deployId}
           deploy={deploy}
           logTypes={deployLogTypes(service)}
+          displayInstanceId={
+            service == null || displaysLogInstanceId(service.type)
+          }
           range={range}
           onRangeChange={onRangeChange}
         />
@@ -301,6 +305,7 @@ interface DeployBodyProps {
   /** The deploy's log types: a static site's Build logs alone, a prebuilt
    *  image's Application logs alone (w4/826). */
   logTypes: readonly DeployLogType[];
+  displayInstanceId: boolean;
   range?: LogRange;
   onRangeChange?: (range: LogRange | undefined) => void;
 }
@@ -313,6 +318,7 @@ function DeployBody({
   deployId,
   deploy,
   logTypes,
+  displayInstanceId,
   range,
   onRangeChange,
 }: DeployBodyProps) {
@@ -399,6 +405,7 @@ function DeployBody({
           limitedWindow={limitedWindow}
           download={download}
           logTypes={logTypes}
+          displayInstanceId={displayInstanceId}
         />
       </LogsGate>
       <DeployTimeline serviceId={serviceId} deploy={deploy} />

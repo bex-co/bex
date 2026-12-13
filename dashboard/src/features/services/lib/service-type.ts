@@ -175,6 +175,16 @@ export function servesRequestLogs(type: string): boolean {
   return publiclyRoutable(type) && !isStaticSiteType(type);
 }
 
+/**
+ * True when the service's Logs and deploy log panes show `[instance]` tags and
+ * offer the `instance:` filter. Render's `CronJobLogs` and
+ * `CronJobDeployContainer` pass `shouldDisplayInstanceId: false`, so a cron
+ * job's log views show no instance tag and offer `level:` alone (w35/m935).
+ */
+export function displaysLogInstanceId(type: string): boolean {
+  return !isCronType(type);
+}
+
 /** True when the service owns a long-running pod with a SIGTERM grace window. */
 export function supportsMaxShutdownDelay(
   s: Pick<ServiceView, "type">,

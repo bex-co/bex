@@ -43,15 +43,30 @@ describe("CronDeploySection", () => {
   it("shows the current schedule and command in disabled inputs", () => {
     renderCron({ schedule: "0 6 * * *", command: "node daily.js" });
     const sched = screen.getByRole("textbox", { name: "Schedule" });
-    const cmd = screen.getByRole("textbox", { name: "Command" });
+    const cmd = screen.getByRole("textbox", { name: "Docker Command" });
     expect(sched).toHaveValue("0 6 * * *");
     expect(sched).toBeDisabled();
+    expect(sched).toHaveAttribute("placeholder", "*/5 * * * *");
     expect(cmd).toHaveValue("node daily.js");
+  });
+
+  it("shows Render's Schedule help with Wikipedia's cron-expression link (w35/m935)", () => {
+    renderCron({ schedule: "0 6 * * *", command: null });
+    expect(
+      screen.getByText(/The schedule for the command as a/i),
+    ).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "cron expression." });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://en.wikipedia.org/wiki/Cron#Cron_expression",
+    );
   });
 
   it("shows an empty command input when command is not set", () => {
     renderCron({ schedule: "0 6 * * *", command: null });
-    expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Docker Command" })).toHaveValue(
+      "",
+    );
   });
 
   it("edits the schedule and saves both fields via updateCronJob", async () => {
@@ -76,8 +91,10 @@ describe("CronDeploySection", () => {
     const user = userEvent.setup();
     renderCron({ schedule: "0 6 * * *", command: "node old.js" });
 
-    await user.click(screen.getByRole("button", { name: "Edit command" }));
-    const cmdInput = screen.getByRole("textbox", { name: "Command" });
+    await user.click(
+      screen.getByRole("button", { name: "Edit Docker Command" }),
+    );
+    const cmdInput = screen.getByRole("textbox", { name: "Docker Command" });
     await user.clear(cmdInput);
     await user.type(cmdInput, "node new.js");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -155,16 +172,27 @@ describe("CronDeploySection", () => {
     expect(screen.getByText(/valid.*5-field/i)).toBeInTheDocument();
   });
 
-  it("shows a human-readable preview of the current schedule", () => {
+  it("shows a human-readable preview of the current schedule in the header's words (w35/m935)", async () => {
+    const user = userEvent.setup();
     renderCron({ schedule: "0 6 * * *", command: null });
+    expect(screen.getByText("at 06:00 AM UTC")).toBeInTheDocument();
+
+    // Schedules the old describeCron helper left blank now preview via describeCronRun.
+    await user.click(screen.getByRole("button", { name: "Edit schedule" }));
+    const schedInput = screen.getByRole("textbox", { name: "Schedule" });
+    await user.clear(schedInput);
+    await user.type(schedInput, "0 0 * * 1-5");
     expect(
-      screen.getByText(/Every day at 06:00 · runs in UTC/i),
+      screen.getByText("at 12:00 AM UTC, Monday through Friday"),
     ).toBeInTheDocument();
+
+    await user.clear(schedInput);
+    await user.type(schedInput, "*/40 * * * *");
+    expect(screen.getByText("every 40 minutes")).toBeInTheDocument();
   });
 
-  // w4/m188: the preview interpolated an English phrase into the translated
-  // "{description} · 使用 UTC" wrapper; the draft preview now follows the
-  // active language and typing it never saves.
+  // w4/m188 + w35/m935: schedule previews follow the active language using
+  // cronstrue (`describeCronRun`), matching the service detail header.
   it("localizes the persisted and draft schedule previews", async () => {
     const user = userEvent.setup();
     renderCron({ schedule: "0 0 1 1 *", command: null });
@@ -174,14 +202,15 @@ describe("CronDeploySection", () => {
       await act(() => i18n.changeLanguage("zh"));
       await user.clear(schedInput);
       await user.type(schedInput, "*/5 * * * *");
-      expect(screen.getByText("每 5 分钟 · 使用 UTC")).toBeInTheDocument();
+      expect(screen.getByText("每隔 5 分钟")).toBeInTheDocument();
       await user.clear(schedInput);
       await user.type(schedInput, "0 0 * * MON");
-      expect(screen.getByText("每周一 00:00 · 使用 UTC")).toBeInTheDocument();
-      // Non-uniform step: no preview at all, and still saveable.
+      expect(
+        screen.getByText("在 UTC 上午 12:00, 仅星期一"),
+      ).toBeInTheDocument();
       await user.clear(schedInput);
       await user.type(schedInput, "*/40 * * * *");
-      expect(screen.queryByText(/· 使用 UTC/)).not.toBeInTheDocument();
+      expect(screen.getByText("每隔 40 分钟")).toBeInTheDocument();
       expect(updateCronJob).not.toHaveBeenCalled();
     } finally {
       await act(() => i18n.changeLanguage("en"));
@@ -244,8 +273,10 @@ describe("CronDeploySection command clearing (w4/137)", () => {
     const user = userEvent.setup();
     renderCron({ schedule: "0 6 * * *", command: "sh -c 'echo qa'" });
 
-    await user.click(screen.getByRole("button", { name: "Edit command" }));
-    await user.clear(screen.getByRole("textbox", { name: "Command" }));
+    await user.click(
+      screen.getByRole("button", { name: "Edit Docker Command" }),
+    );
+    await user.clear(screen.getByRole("textbox", { name: "Docker Command" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(updateCronJob).toHaveBeenCalledWith(
@@ -260,8 +291,10 @@ describe("CronDeploySection command clearing (w4/137)", () => {
     const user = userEvent.setup();
     renderCron({ schedule: "0 6 * * *", command: "sh -c 'echo qa'" });
 
-    await user.click(screen.getByRole("button", { name: "Edit command" }));
-    const input = screen.getByRole("textbox", { name: "Command" });
+    await user.click(
+      screen.getByRole("button", { name: "Edit Docker Command" }),
+    );
+    const input = screen.getByRole("textbox", { name: "Docker Command" });
     await user.clear(input);
     await user.type(input, "   ");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -318,12 +351,16 @@ describe("CronDeploySection command clearing (w4/137)", () => {
     const user = userEvent.setup();
     renderCron({ schedule: "0 6 * * *", command: "sh -c 'echo qa'" });
 
-    await user.click(screen.getByRole("button", { name: "Edit command" }));
-    await user.clear(screen.getByRole("textbox", { name: "Command" }));
+    await user.click(
+      screen.getByRole("button", { name: "Edit Docker Command" }),
+    );
+    await user.clear(screen.getByRole("textbox", { name: "Docker Command" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     // Still editing, still blank: the clear intent survives for a retry.
-    expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Docker Command" })).toHaveValue(
+      "",
+    );
     expect(
       screen.getByRole("button", { name: "Save changes" }),
     ).toBeInTheDocument();
@@ -333,21 +370,21 @@ describe("CronDeploySection command clearing (w4/137)", () => {
 describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
   const BASH = "[[ 1 = 1 ]] && printf ok";
 
-  it("shows the start command when no override is set", () => {
+  it("shows the start command with Render's Command label, help, and $ prompt", () => {
     renderCron({
       schedule: "0 6 * * *",
       command: null,
       runtime: "node",
       repo: "https://github.com/acme/jobs",
+      rootDir: "workers/nightly",
       startCommand: BASH,
     });
     expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue(BASH);
     expect(screen.queryByText("Optional")).not.toBeInTheDocument();
     expect(
-      screen.getByText(
-        "The command the job runs on each schedule, as its runtime's start command.",
-      ),
+      screen.getByText("The command to run periodically."),
     ).toBeInTheDocument();
+    expect(screen.getByText("workers/nightly/ $")).toBeInTheDocument();
   });
 
   it("shows the override when one is set, since it runs instead", () => {
@@ -490,9 +527,9 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
   });
 });
 
-describe("CronDeploySection on a container cron (w8/m69)", () => {
+describe("CronDeploySection on a container cron (w8/m69, w35/m935)", () => {
   it.each(["docker", "image", null])(
-    "runtime %s shows and saves the command, not the start command",
+    "runtime %s shows Docker Command with Render's help and saves command, not startCommand",
     async (runtime) => {
       const user = userEvent.setup();
       renderCron({
@@ -503,11 +540,19 @@ describe("CronDeploySection on a container cron (w8/m69)", () => {
         startCommand: "bin/server",
       });
 
-      const input = screen.getByRole("textbox", { name: "Command" });
+      const input = screen.getByRole("textbox", { name: "Docker Command" });
       expect(input).toHaveValue("");
       expect(screen.getByText("Optional")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Optionally override your Dockerfile's CMD and ENTRYPOINT instructions with a different command to start your service.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("$")).not.toBeInTheDocument();
 
-      await user.click(screen.getByRole("button", { name: "Edit command" }));
+      await user.click(
+        screen.getByRole("button", { name: "Edit Docker Command" }),
+      );
       await user.paste("node job.js");
       await user.click(screen.getByRole("button", { name: "Save changes" }));
 
@@ -542,7 +587,7 @@ describe("CronDeploySection role gating (w9/m619)", () => {
       screen.queryByRole("button", { name: "Edit schedule" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Edit command" }),
+      screen.queryByRole("button", { name: "Edit Docker Command" }),
     ).not.toBeInTheDocument();
     // Schedule and Command each say why.
     expect(screen.getAllByText(CREATE_REASON)).toHaveLength(2);
@@ -593,9 +638,7 @@ describe("CronDeploySection command routing follows the server", () => {
 
     expect(screen.getByText("Optional")).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Overrides the image's default entry point. Leave blank to run the image's own command.",
-      ),
+      screen.getByText("The command to run periodically."),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Edit command" }));

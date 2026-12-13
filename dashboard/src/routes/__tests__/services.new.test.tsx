@@ -1954,13 +1954,97 @@ describe("NewServicePage", () => {
   });
 
   describe("per-type conditional fields", () => {
-    it("shows schedule and command fields for cron job", async () => {
+    it("shows schedule and Render's Command field with help and $ prefix for a native cron job", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
       await pickRepo(user);
       await chooseType(router, "cron_job");
-      expect(screen.getByLabelText("Schedule")).toBeInTheDocument();
-      expect(screen.getByLabelText("Start Command")).toBeInTheDocument();
+      const schedule = screen.getByLabelText("Schedule");
+      expect(schedule).toBeInTheDocument();
+      expect(schedule).toHaveAttribute("placeholder", "*/5 * * * *");
+      expect(
+        screen.getByRole("link", { name: "cron expression." }),
+      ).toHaveAttribute(
+        "href",
+        "https://en.wikipedia.org/wiki/Cron#Cron_expression",
+      );
+      expect(screen.getByLabelText("Command")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Start Command")).not.toBeInTheDocument();
+      expect(
+        screen.getByText("The command to run periodically."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("$")).toBeInTheDocument();
+
+      await user.type(screen.getByLabelText("Root Directory"), "apps/cron");
+      expect(screen.getByText("apps/cron/ $")).toBeInTheDocument();
+    });
+
+    it("hides main Command and shows Docker Command only under Advanced for Docker and Existing Image crons (w35/m935)", async () => {
+      const user = userEvent.setup();
+      renderPage("/?type=cron_job");
+      await pickRepo(user);
+      // Native cron shows main Command and no Docker Command under Advanced.
+      expect(screen.getByLabelText("Command")).toBeInTheDocument();
+      await user.type(screen.getByLabelText("Command"), "node native-draft.js");
+
+      // Switch to Docker runtime: main Command disappears, Advanced gains Docker Command.
+      await user.click(screen.getByRole("combobox", { name: /Runtime/i }));
+      await user.click(screen.getByRole("option", { name: "Docker" }));
+      expect(screen.queryByLabelText("Command")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Docker Command")).not.toBeInTheDocument();
+
+      await openAdvanced(user);
+      const dockerCmd = screen.getByLabelText("Docker Command");
+      expect(dockerCmd).toHaveValue("");
+      await user.type(dockerCmd, "./cron-docker.sh");
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "cron_job",
+          runtime: "docker",
+          dockerCommand: "./cron-docker.sh",
+        }),
+      );
+      const dockerPayload = create.mock.calls.at(-1)?.[0] as Record<
+        string,
+        unknown
+      >;
+      expect(dockerPayload.command).toBeUndefined();
+      expect(dockerPayload.startCommand).toBeUndefined();
+    });
+
+    it("shows Docker Command only under Advanced for an Existing Image cron and submits dockerCommand (w35/m935)", async () => {
+      const user = userEvent.setup();
+      renderPage("/?type=cron_job");
+      await user.click(
+        await screen.findByRole("tab", { name: /Existing Image/i }),
+      );
+      await user.type(
+        screen.getByPlaceholderText("docker.io/library/nginx:latest"),
+        "docker.io/library/busybox:1.37",
+      );
+      expect(screen.queryByLabelText("Command")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Docker Command")).not.toBeInTheDocument();
+
+      await openAdvanced(user);
+      const imageCmd = screen.getByLabelText("Docker Command");
+      expect(imageCmd).toHaveValue("");
+      await user.type(imageCmd, "echo tick");
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "cron_job",
+          runtime: "image",
+          image: "docker.io/library/busybox:1.37",
+          dockerCommand: "echo tick",
+        }),
+      );
+      const imagePayload = create.mock.calls.at(-1)?.[0] as Record<
+        string,
+        unknown
+      >;
+      expect(imagePayload.command).toBeUndefined();
+      expect(imagePayload.startCommand).toBeUndefined();
     });
 
     it("shows publish directory for static site and hides plan picker", async () => {
@@ -2018,7 +2102,7 @@ describe("NewServicePage", () => {
       expect(deploy).toHaveAccessibleDescription(
         "Enter the build and start commands to continue.",
       );
-      await user.type(screen.getByLabelText("Start Command"), "npm run job");
+      await user.type(screen.getByLabelText("Command"), "npm run job");
       await user.clear(screen.getByLabelText("Schedule"));
       expect(deploy).toHaveAccessibleDescription(
         "Enter a valid schedule to continue.",
@@ -2049,7 +2133,7 @@ describe("NewServicePage", () => {
         const { router } = renderPage();
         await pickRepo(user);
         await chooseType(router, "cron_job");
-        await user.type(screen.getByLabelText("Start Command"), "npm run job");
+        await user.type(screen.getByLabelText("Command"), "npm run job");
         await user.type(screen.getByLabelText("Schedule"), schedule);
         expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
         expect(
@@ -2075,19 +2159,29 @@ describe("NewServicePage", () => {
       ).toBeInTheDocument();
     });
 
-    it("shows a human-readable preview for a valid schedule", async () => {
+    it("shows a human-readable preview in the header's words for every valid schedule (w35/m935)", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
       await pickRepo(user);
       await chooseType(router, "cron_job");
-      await user.type(screen.getByLabelText("Schedule"), "0 0 * * *");
+      const schedule = screen.getByLabelText("Schedule");
+      await user.type(schedule, "0 0 * * *");
+      expect(screen.getByText("at 12:00 AM UTC")).toBeInTheDocument();
+
+      // Schedules the old describeCron helper left blank now preview via describeCronRun.
+      await user.clear(schedule);
+      await user.type(schedule, "0 0 * * 1-5");
       expect(
-        screen.getByText(/Every day at 00:00 · runs in UTC/i),
+        screen.getByText("at 12:00 AM UTC, Monday through Friday"),
       ).toBeInTheDocument();
+
+      await user.clear(schedule);
+      await user.type(schedule, "*/40 * * * *");
+      expect(screen.getByText("every 40 minutes")).toBeInTheDocument();
     });
 
-    // w4/m188: the phrase inside the translated "{description} · 使用 UTC"
-    // wrapper was an English sentence; it now follows the active language.
+    // w4/m188 + w35/m935: schedule previews follow the active language using
+    // cronstrue (`describeCronRun`), matching the service detail header.
     it("localizes the schedule preview with the active language", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
@@ -2095,36 +2189,30 @@ describe("NewServicePage", () => {
       await chooseType(router, "cron_job");
       const schedule = screen.getByLabelText("Schedule");
       await user.type(schedule, "*/5 * * * *");
-      expect(
-        screen.getByText("Every 5 minutes · runs in UTC"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("every 5 minutes")).toBeInTheDocument();
       try {
         await act(() => i18n.changeLanguage("zh"));
-        expect(screen.getByText("每 5 分钟 · 使用 UTC")).toBeInTheDocument();
+        expect(screen.getByText("每隔 5 分钟")).toBeInTheDocument();
         await user.clear(schedule);
         await user.type(schedule, "0 0 * * MON");
-        expect(screen.getByText("每周一 00:00 · 使用 UTC")).toBeInTheDocument();
-        // A non-uniform step keeps the generic hint, never an interval claim.
+        expect(
+          screen.getByText("在 UTC 上午 12:00, 仅星期一"),
+        ).toBeInTheDocument();
         await user.clear(schedule);
         await user.type(schedule, "*/40 * * * *");
-        expect(
-          screen.getByText(
-            "5 字段 crontab 表达式（分 时 日 月 周），使用 UTC。",
-          ),
-        ).toBeInTheDocument();
-        expect(screen.queryByText(/每 40 分钟/)).not.toBeInTheDocument();
+        expect(screen.getByText("每隔 40 分钟")).toBeInTheDocument();
       } finally {
         await act(() => i18n.changeLanguage("en"));
       }
     });
 
-    it("enables Deploy when schedule and start command are valid", async () => {
+    it("enables Deploy when schedule and command are valid", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
       await pickRepo(user);
       await chooseType(router, "cron_job");
       await user.type(screen.getByLabelText("Schedule"), "0 0 * * *");
-      await user.type(screen.getByLabelText("Start Command"), "npm run job");
+      await user.type(screen.getByLabelText("Command"), "npm run job");
       expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
     });
 
@@ -2134,7 +2222,7 @@ describe("NewServicePage", () => {
       await pickRepo(user);
       await chooseType(router, "cron_job");
       await user.type(screen.getByLabelText("Schedule"), "0 0 * * *");
-      await user.type(screen.getByLabelText("Start Command"), "python job.py");
+      await user.type(screen.getByLabelText("Command"), "python job.py");
       await user.click(screen.getByRole("button", { name: /^Deploy / }));
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -2715,6 +2803,44 @@ describe("NewServicePage Build Source tab (w2/m612 t003)", () => {
     );
     expect(create.mock.calls[0]?.[0]).not.toHaveProperty("region");
   });
+
+  it("shows Command for a native Build Source cron and Docker Command under Advanced for an image Build Source cron (w35/m935)", async () => {
+    create.mockResolvedValue({ id: "srv-bds-cron", deployId: "dep-bds-cron" });
+    const user = userEvent.setup();
+    renderPage("/?type=cron_job");
+
+    await user.click(await screen.findByRole("tab", { name: "Build source" }));
+    await user.click(screen.getByRole("combobox", { name: "Build source" }));
+    await user.click(await screen.findByRole("option", { name: /Mono Node/ }));
+    expect(screen.getByLabelText("Command")).toHaveValue("npm start");
+    expect(
+      screen.getByText("The command to run periodically."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("$")).toBeInTheDocument();
+
+    // Switch to container Build Source: main Command disappears, Advanced offers Docker Command.
+    await user.click(screen.getByRole("combobox", { name: "Build source" }));
+    await user.click(
+      await screen.findByRole("option", { name: /Prebuilt Nginx/ }),
+    );
+    expect(screen.queryByLabelText("Command")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Docker Command/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    await user.type(screen.getByLabelText(/^Docker Command/), "date");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "cron_job",
+          buildSourceId: "bds-image",
+          dockerCommand: "date",
+          command: undefined,
+          startCommand: undefined,
+        }),
+      ),
+    );
+  });
 });
 
 // w4/m651: Render's Advanced card sets a Health Check Path and a Pre-Deploy
@@ -2938,7 +3064,7 @@ describe("NewServicePage Advanced: Docker Build Context Directory and Build Filt
       renderPage(`/?type=${type}`);
       await pickRepo(user);
       if (type === "cron_job") {
-        await user.type(screen.getByLabelText("Start Command"), "node job.js");
+        await user.type(screen.getByLabelText("Command"), "node job.js");
       }
       await openAdvanced(user);
       await user.click(

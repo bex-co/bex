@@ -46,8 +46,10 @@ import {
   settingsPort,
 } from "@/features/services/lib/port";
 import { formatRepoLabel } from "@/features/services/lib/repo";
+import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
 import {
   isCronCommandOperational,
+  isNativeCronCommand,
   RUNTIME_DEFS,
 } from "@/features/services/lib/runtime";
 import {
@@ -577,13 +579,16 @@ function CronDeployCardSkeleton({
 }: {
   service: SettingsSkeletonService;
 }) {
-  const { t } = useTranslations();
-  const native = isCronCommandOperational(
+  const { t, i18n } = useTranslations();
+  const operational = isCronCommandOperational(
     service.runtime,
     service.builder,
     service.repo,
   );
-  const hasSchedule = Boolean(service.schedule?.trim());
+  const nativeRuntime = isNativeCronCommand(service.runtime, service.builder);
+  const schedulePreview = service.schedule?.trim()
+    ? (describeCronRun(service.schedule, i18n.language) ?? undefined)
+    : undefined;
   return (
     <Card>
       <CardHeadingSkeleton
@@ -593,23 +598,26 @@ function CronDeployCardSkeleton({
       <CardContent className="space-y-6">
         <EditableFieldRowSkeleton
           label={t("services.deployScheduleLabel")}
-          hint={t("services.deployScheduleHint")}
-          underRowText={
-            hasSchedule
-              ? t("services.deploySchedulePreview", {
-                  description: "Every hour",
-                })
-              : undefined
-          }
+          hint={t("services.cronScheduleHelp", {
+            link: t("services.cronScheduleHelpLink"),
+          })}
+          underRowText={schedulePreview}
         />
         <EditableFieldRowSkeleton
-          label={t("services.deployCommandLabel")}
+          label={t(
+            nativeRuntime
+              ? "services.deployCommandLabel"
+              : "services.dockerCommandLabel",
+          )}
           hint={t(
-            native
+            nativeRuntime
               ? "services.deployCommandNativeHint"
               : "services.deployCommandHint",
           )}
-          optional={!native}
+          valuePrefix={
+            nativeRuntime ? commandPromptPrefix(service.rootDir) : undefined
+          }
+          optional={!operational}
         />
         {service.buildSourceId ? (
           <AutoDeployRowSkeleton service={service} />

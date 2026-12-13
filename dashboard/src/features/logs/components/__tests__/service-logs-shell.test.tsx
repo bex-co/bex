@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ServiceLogsPage } from "@/routes/services.$serviceId.logs";
 import type { LogLine } from "../../types";
@@ -73,6 +73,7 @@ setupVirtualGeometry();
 
 beforeEach(() => {
   instancesSpy.mockReset();
+  server.service = { id: "srv-web", type: "web_service", sshAddress: "" };
 });
 
 async function sshItem(index: number) {
@@ -100,5 +101,64 @@ describe("ServiceLogsPage SSH into instance (w3/m528)", () => {
     render(<ServiceLogsPage serviceId="srv-web" />);
     expect(instancesSpy).toHaveBeenLastCalledWith("srv-web", { skip: true });
     expect(await sshItem(0)).toBeNull();
+  });
+});
+
+// w35/m935: Render's CronJobLogs passes `shouldDisplayInstanceId: false`, so a
+// cron job's Logs page shows no `[instance]` tag and offers `level:` alone (no
+// `instance:` filter), while a web service keeps both.
+describe("ServiceLogsPage cron instance visibility (w35/m935)", () => {
+  it("hides [instance] tags and the instance: filter on a cron job, and keeps instance: as search text", async () => {
+    const user = userEvent.setup();
+    server.service = { id: "srv-cron", type: "cron_job", sshAddress: "" };
+    render(<ServiceLogsPage serviceId="srv-cron" />);
+
+    // Lines still render, with no [srv-web-up] or [srv-web-gone] instance tags.
+    expect(screen.getByText("from srv-web-up")).toBeInTheDocument();
+    expect(screen.queryByText("[srv-web-up]")).not.toBeInTheDocument();
+    expect(screen.queryByText("[srv-web-gone]")).not.toBeInTheDocument();
+
+    // Add a filter offers level: only, never instance:.
+    const search = screen.getByPlaceholderText("Search logs");
+    await user.click(search);
+    expect(screen.getByRole("option", { name: /^level:/ })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /^instance:/ }),
+    ).not.toBeInTheDocument();
+
+    // Typing instance:abc stays plain search text instead of turning into a chip.
+    fireEvent.change(search, { target: { value: "instance:up" } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(search).toHaveValue("instance:up");
+    expect(
+      screen.queryByRole("button", { name: /^instance:/ }),
+    ).not.toBeInTheDocument();
+
+    // Filters popover omits the Instance dropdown too.
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    expect(screen.getByRole("combobox", { name: "Level" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Instance" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps [instance] tags and the instance: filter on a web service", async () => {
+    const user = userEvent.setup();
+    server.service = { id: "srv-web", type: "web_service", sshAddress: "" };
+    render(<ServiceLogsPage serviceId="srv-web" />);
+
+    expect(screen.getByText("[srv-web-up]")).toBeInTheDocument();
+    expect(screen.getByText("[srv-web-gone]")).toBeInTheDocument();
+
+    const search = screen.getByPlaceholderText("Search logs");
+    await user.click(search);
+    expect(
+      screen.getByRole("option", { name: /^instance:/ }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    expect(
+      screen.getByRole("combobox", { name: "Instance" }),
+    ).toBeInTheDocument();
   });
 });

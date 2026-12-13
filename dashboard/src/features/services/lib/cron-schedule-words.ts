@@ -1,9 +1,9 @@
-// What a cron job's header says after "Runs <command>": its schedule in
-// Render's words (w3/m643). Render's header (`AuthContext-*.js` `z`) gates the
-// schedule, then words it with cronstrue's defaults, lowers the first letter
-// and writes " UTC" after each AM or PM. Its own module, apart from cron.ts,
-// so cronstrue and its locales load with the service header's chunk only, not
-// with the create form's and Settings' (which import cron.ts).
+// A cron job's schedule in Render's words, shared by the header (w3/m643) and
+// the Schedule field on create and Settings (w35/m935). Render (`AuthContext`
+// `z` / `I`, used by both the header and the schedule field's subtext) gates
+// the schedule, words it with cronstrue's defaults, lowers the first letter
+// and writes " UTC" after each AM or PM. Kept in its own module apart from
+// cron.ts so validators that only need isValidCron do not bundle cronstrue.
 
 // cronstrue's build with every locale inside it, so the server and the browser
 // word a schedule alike. Not `cronstrue` plus a side-effect import per locale:

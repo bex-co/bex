@@ -124,6 +124,7 @@ export function CreateTextField({
   required,
   mono = false,
   disabled = false,
+  valuePrefix,
 }: {
   id: string;
   label: string;
@@ -138,6 +139,8 @@ export function CreateTextField({
   /** Commands and paths read in the monospace face, as on Render. */
   mono?: boolean;
   disabled?: boolean;
+  /** Display-only prompt prefix before the input (e.g. "$" or "app/ $"). */
+  valuePrefix?: string;
 }) {
   const descriptionId = useId();
   const noteId = useId();
@@ -145,6 +148,23 @@ export function CreateTextField({
     [description ? descriptionId : null, error || hint ? noteId : null]
       .filter(Boolean)
       .join(" ") || undefined;
+  const input = (
+    <Input
+      id={id}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      disabled={disabled}
+      autoComplete="off"
+      aria-invalid={Boolean(error)}
+      aria-describedby={describedBy}
+      className={cn(
+        CREATE_INPUT_CLASS,
+        mono && "font-mono",
+        valuePrefix && "flex-1",
+      )}
+    />
+  );
   return (
     <CreateField
       label={label}
@@ -154,17 +174,16 @@ export function CreateTextField({
       description={description}
       descriptionId={descriptionId}
     >
-      <Input
-        id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        disabled={disabled}
-        autoComplete="off"
-        aria-invalid={Boolean(error)}
-        aria-describedby={describedBy}
-        className={cn(CREATE_INPUT_CLASS, mono && "font-mono")}
-      />
+      {valuePrefix ? (
+        <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+          <code className="text-muted-foreground shrink-0 font-mono text-sm break-all sm:break-normal">
+            {valuePrefix}
+          </code>
+          {input}
+        </div>
+      ) : (
+        input
+      )}
       {error ? (
         <p id={noteId} className="text-destructive text-sm" role="alert">
           {error}

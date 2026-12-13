@@ -43,9 +43,8 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } = await import(
-    "@/test/mocks/resource-actions"
-  );
+  const { mockAllowedResourceActions } =
+    await import("@/test/mocks/resource-actions");
   return mockAllowedResourceActions("app");
 });
 
@@ -1559,7 +1558,7 @@ describe("ServiceSettingsPage", () => {
     expect(screen.getByRole("textbox", { name: "Schedule" })).toHaveValue(
       "*/15 * * * *",
     );
-    expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Docker Command" })).toHaveValue(
       "npm run send-nightly-report",
     );
     expect(
@@ -1624,12 +1623,27 @@ describe("ServiceSettingsPage", () => {
     expect(
       await within(sourceRow).findByText(/acme \/ reports/),
     ).toBeInTheDocument();
-    // Docker repo-backed cron exposes Dockerfile Path + Docker Build Context Directory,
-    // while keeping Pre-Deploy, Start/Docker Command, and Build Command hidden.
-    expect(screen.queryByText("Docker Command")).not.toBeInTheDocument();
-    expect(screen.queryByText("Start Command")).not.toBeInTheDocument();
-    expect(screen.queryByText("Pre-Deploy Command")).not.toBeInTheDocument();
-    expect(screen.queryByText("Build Command")).not.toBeInTheDocument();
+    // Docker repo-backed cron exposes Dockerfile Path + Docker Build Context
+    // Directory in Build (keeping Pre-Deploy, Start/Docker Command, and Build
+    // Command out of Build), while Deploy shows Docker Command (w22/m849, w35/m935).
+    const buildSection = document.getElementById("build")!;
+    expect(
+      within(buildSection).queryByText("Docker Command"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(buildSection).queryByText("Start Command"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(buildSection).queryByText("Pre-Deploy Command"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(buildSection).queryByText("Build Command"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(document.getElementById("deploy")!).getByRole("textbox", {
+        name: "Docker Command",
+      }),
+    ).toHaveValue("npm run send-nightly-report");
     expect(
       screen.getByRole("textbox", { name: "Dockerfile Path" }),
     ).toHaveValue("docker/Dockerfile.cron");

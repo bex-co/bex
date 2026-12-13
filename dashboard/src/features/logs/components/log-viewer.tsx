@@ -1,4 +1,7 @@
-import { parseSearchOperators } from "@/features/logs/lib/log-search-operators";
+import {
+  parseSearchOperators,
+  searchFields,
+} from "@/features/logs/lib/log-search-operators";
 import {
   useCallback,
   useEffect,
@@ -46,6 +49,7 @@ import {
   liveTailUnsupported,
   type LogFilters,
   type LogLine,
+  type StructuredFilterKey,
   withOpeningLogType,
   withoutRequestFilters,
 } from "../types";
@@ -103,6 +107,12 @@ interface LogViewerProps {
    * on Application logs (w3/101).
    */
   servesRequests?: boolean;
+  /**
+   * False for a cron job: lines draw no `[instance]` tag and the search/filter
+   * bar offers no `instance:` filter (Render's `shouldDisplayInstanceId:
+   * false`, w35/m935).
+   */
+  displayInstanceId?: boolean;
   /** The service's Metrics page, which Open in metrics opens (w4/m884):
    *  `/services/<id>/metrics` unless the page names another, as a static
    *  site's under `/static` does (w4/828). */
@@ -131,6 +141,7 @@ export function LogViewer({
   urlFilters = EMPTY_LOG_FILTERS,
   onFiltersChange,
   servesRequests = true,
+  displayInstanceId = true,
   metricsPath = `/services/${resource}/metrics`,
   contextLine,
   contextHref,
@@ -176,14 +187,21 @@ export function LogViewer({
     host: committedHost,
   } = committed;
   const { text: draftText, path: draftPath, host: draftHost } = filters;
+  const operatorFields = useMemo(
+    () => searchFields(servesRequests, { instances: displayInstanceId }),
+    [servesRequests, displayInstanceId],
+  );
   useEffect(() => {
     if (draftText === committedText) return;
     const id = setTimeout(
-      () => setState((previous) => commitDraft(previous, "text", draftText)),
+      () =>
+        setState((previous) =>
+          commitDraft(previous, "text", draftText, operatorFields),
+        ),
       COMMIT_DELAY_MS,
     );
     return () => clearTimeout(id);
-  }, [draftText, committedText]);
+  }, [draftText, committedText, operatorFields]);
   useEffect(() => {
     if (draftPath === committedPath) return;
     const id = setTimeout(
@@ -478,6 +496,7 @@ export function LogViewer({
             fillViewport
             fill={explorer.maximized}
             lines={cleared.lines}
+            displayInstanceId={displayInstanceId}
             onInstanceFilter={onInstanceFilter}
             hasMore={history.hasMore}
             loadingOlder={history.loadingOlder}
@@ -522,6 +541,7 @@ export function LogViewer({
         onRangeChange={onRangeChange}
         metricsPath={metricsPath}
         servesRequests={servesRequests}
+        displayInstanceId={displayInstanceId}
         requestLogsLocked={requestLogsLocked}
         searchRef={attachSearch}
         actions={
@@ -591,12 +611,13 @@ function commitDraft(
   state: LogViewState,
   field: "text" | "path" | "host",
   value: string,
+  operatorFields?: readonly StructuredFilterKey[],
 ): LogViewState {
   if (field === "text") {
     // Render's `status_code:/4../`-style operators become the matching
     // structured filters (chips) and only the remaining words search text
     // (w4/538).
-    const parsed = parseSearchOperators(value);
+    const parsed = parseSearchOperators(value, operatorFields);
     if (Object.keys(parsed.filters).length > 0) {
       const filters = {
         ...state.filters,
