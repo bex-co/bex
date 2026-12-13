@@ -316,4 +316,27 @@ describe("useDeploy", () => {
       triggerUserAgent: null,
     });
   });
+
+  // w3-routine/251: GraphQL answers "" for an unset Deploy time; the view
+  // carries null so no caller sends "" on as a strict time bound.
+  it("maps an empty startedAt, finishedAt and commitCreatedAt to null", () => {
+    mockUseQuery.mockReturnValue({
+      data: {
+        deploy: deploy({ startedAt: "", finishedAt: "", commitCreatedAt: "" }),
+      },
+      loading: false,
+      error: undefined,
+      previousData: undefined,
+      startPolling,
+      stopPolling,
+    });
+
+    const { result } = renderHook(() => useDeploy("web", "dep-1"));
+
+    expect(result.current.deploy).toMatchObject({
+      startedAt: null,
+      finishedAt: null,
+      commitCreatedAt: null,
+    });
+  });
 });

@@ -44,8 +44,8 @@ export function DeployTimeline({ serviceId, deploy }: DeployTimelineProps) {
   const { events, error } = useDeployTimeline(
     serviceId,
     deploy?.id ?? "",
-    deploy?.createdAt ?? undefined,
-    deploy?.finishedAt ?? undefined,
+    deploy?.createdAt || undefined,
+    deploy?.finishedAt || undefined,
     !deploy,
   );
 

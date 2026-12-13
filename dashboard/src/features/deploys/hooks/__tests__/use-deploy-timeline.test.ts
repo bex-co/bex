@@ -80,4 +80,29 @@ describe("useDeployTimeline", () => {
       expect.objectContaining({ pollInterval: 3000 }),
     );
   });
+
+  // w3-routine/251: an open deploy's finishedAt can arrive as "", which
+  // serviceEvents refuses as an endTime. The hook sends no bound and polls.
+  it("sends no empty bound and keeps polling an open deploy", () => {
+    mockUseQuery.mockReturnValue({
+      data: { serviceEvents: [] },
+      loading: false,
+      error: undefined,
+    });
+
+    renderHook(() => useDeployTimeline("web", "dep-1", "", ""));
+
+    expect(mockUseQuery).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        variables: {
+          serviceId: "web",
+          startTime: undefined,
+          endTime: undefined,
+          limit: 100,
+        },
+        pollInterval: 3000,
+      }),
+    );
+  });
 });

@@ -39,11 +39,17 @@ export function useDeployTimeline(
   endTime: string | undefined,
   skip = false,
 ): UseDeployTimelineResult {
+  // An open deploy's GraphQL finishedAt can arrive as "" rather than null, and
+  // serviceEvents refuses an explicit empty bound (w2/m1008). An unset bound is
+  // sent as no bound at all, so the read uses its default window and the poll
+  // keeps running until the deploy closes (w3-routine/251).
+  const start = startTime || undefined;
+  const end = endTime || undefined;
   const { data, loading, error } = useQuery(DeployTimelineEventsDocument, {
     variables: {
       serviceId,
-      startTime,
-      endTime,
+      startTime: start,
+      endTime: end,
       limit: TIMELINE_LIMIT,
     },
     // Skip until the deploy's window is known — the page mounts this in parallel
@@ -52,7 +58,7 @@ export function useDeployTimeline(
     skip,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
-    pollInterval: endTime ? 0 : POLL_INTERVAL_MS,
+    pollInterval: end ? 0 : POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
   });
 
