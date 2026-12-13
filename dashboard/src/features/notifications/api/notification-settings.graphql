@@ -7,23 +7,17 @@
 
 query NotificationSettings($ownerId: String) {
   notificationSettings(ownerId: $ownerId) {
-    deployStarted
     deployFailed
   }
 }
 
-mutation UpdateNotificationSettings(
-  $deployStarted: Boolean!
-  $deployFailed: Boolean!
-  $ownerId: String
-) {
+mutation UpdateNotificationSettings($deployFailed: Boolean!, $ownerId: String) {
   updateNotificationSettings(
-    deployStarted: $deployStarted
+    deployStarted: false
     deploySucceeded: false
     deployFailed: $deployFailed
     ownerId: $ownerId
   ) {
-    deployStarted
     deployFailed
   }
 }

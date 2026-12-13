@@ -1708,8 +1708,6 @@ func NewServer(base *core.Base, d Deps) *Server {
 	// Request-time deploy-start notifications use the same feature service as
 	// the reconciler's close-time success/failure fan-out, but are wired at the
 	// two seams that actually initiate deploys.
-	srv.Apps.StartedNotifier = notificationsSvc
-	srv.Deploys.StartedNotifier = notificationsSvc
 	// Manual triggers + deploy hooks refresh the private-repo clone credential
 	// through the same bridge the control-plane reconciler uses — installation
 	// tokens live an hour, so every deploy-initiating seam must remint, never

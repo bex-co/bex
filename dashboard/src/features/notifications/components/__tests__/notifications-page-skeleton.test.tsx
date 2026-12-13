@@ -23,7 +23,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("@/features/notifications/hooks/use-notification-settings", () => ({
   useNotificationSettings: () => ({
     settings: {
-      deployStarted: true,
       deployFailed: true,
     },
     loading: false,

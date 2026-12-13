@@ -2627,7 +2627,7 @@ type Mutation {
   updateIs2FARequiredForOrg(enable: Boolean!, orgId: String!): Organization
   updateKeyValuePlan(confirm: String, dryRun: Boolean, id: String!, plan: String!): KeyValue
   updateLogStream(endpoint: String, ownerId: String, preview: String, resourceId: String, setting: String, token: String): LogStreamSettings
-  updateNotificationSettings(deployFailed: Boolean!, deployStarted: Boolean!, deploySucceeded: Boolean, ownerId: String): NotificationSettings
+  updateNotificationSettings(deployFailed: Boolean!, deployStarted: Boolean, deploySucceeded: Boolean, ownerId: String): NotificationSettings
   updateOrgAllowedLoginMethods(loginMethods: [String!], orgId: String!): Organization
   updateOtelIntegration(ownerId: String, provider: String, token: String, url: String): OtelIntegration
   updateOwnerNotificationSettings(input: OwnerNotificationSettingsInput!, ownerId: String): OwnerNotificationSettings!

@@ -445,7 +445,6 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 	if err != nil {
 		return false, err
 	}
-	s.notifyDeployStarted(ctx, a, core.AppPublicName(a))
 	return true, s.finishCheckedDispatch(ctx, a)
 }
 

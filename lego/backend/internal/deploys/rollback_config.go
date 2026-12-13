@@ -331,9 +331,6 @@ func (s *Service) openServing(ctx context.Context, service string, a *appv1alpha
 	if err != nil {
 		return nil, err
 	}
-	if store.IsOpenDeployStatus(d.Status) {
-		s.notifyDeployStarted(ctx, a)
-	}
 	result := view(a, d)
 	return &result, nil
 }

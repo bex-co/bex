@@ -354,7 +354,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-12 
 
 1. **[m1034](blocked/m1034/README.md)** — a workspace Admin connects Slack with **Connect Slack**, and REST, GraphQL and MCP read `slackEnabled: true` (10 tasks, ~9h). t006 needs the user: bex's Slack app created from the checked-in manifest, its client ID and secret in `.env`, and a test Slack workspace.
 2. **[m1035](m1035/README.md)** — every event Render sends to Slack posts to the channel at the workspace's level, including a one-off job's failure. A revoked destination asks for a reconnect (10 tasks, ~8h30m). Starts after m1034 t003. Its production walk needs m1034 t006.
-3. **[277](277.md)** — a deploy start sends no email, as on Render, and the records stop calling bex's email plain-text (~1h). Independent of the other two.
+3. **[277](done/277.md)** — **done 2026-12-12** — a deploy start sends no email, as on Render, and the records stop calling bex's email plain-text (~1h). Independent of the other two.
 
 ## Milestones
 
@@ -639,7 +639,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 ## Inbox
 
 - [x] **263** — [GraphQL `jobs` and MCP `list_jobs` take REST's status and time filters](done/263.md) (~45m) ← found by [w6/m998](done/m998/README.md) t007 2026-12-11: REST's job list takes Render's seven filters, GraphQL and MCP take none
-- [ ] **277** — [A deploy start sends no email, as on Render, and the records stop calling bex's email plain-text](277.md) (~1h) ← same proposal, item 3
+- [x] **277** — [A deploy start sends no email, as on Render, and the records stop calling bex's email plain-text](done/277.md) (~1h) ← same proposal, item 3 — **done 2026-12-12:** no email is sent for a deploy start at any level (the `StartedNotifier` seam, `deployMailStarted` and the member toggle are gone); `deployStarted` reads always `false` on REST/GraphQL/MCP, is optional on the GraphQL and MCP updates, and `true` is refused with `400 NOTIFICATION_DEPLOY_STARTED_UNSUPPORTED`; a stored `deploy_started=true` reads `false` and sends nothing (no migration); push `deploy_started` and the webhook event stay; the dashboard's "Deploy started" switch is gone in all 8 locales; ADR018, ADR052, ADR097 and `notify-on-fail.md` say deploy starts are not emailed and the email is HTML
 - [ ] **278** — [The Metrics Stream provider dropdown follows Render's order](blocked/278.md) (~30m) **BLOCKED (the user opens Render's Add destination dropdown and says whether Pydantic Logfire is listed before or after New Relic; public docs and the capture do not settle it)** ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [x] **279** — [render-dashboard-ops reports six rows missing and five gone](done/279.md) (~1h) — done 2026-12-12 ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [x] **280** — [The Observability Overrides list adds an "Add override" button and a Hobby line Render's page lacks](done/280.md) (~30m) — done 2026-12-12 ← found by [w6/m1004](done/m1004/README.md) 2026-12-12

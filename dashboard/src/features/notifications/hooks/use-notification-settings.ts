@@ -4,12 +4,10 @@ import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export interface NotificationSettingsView {
-  deployStarted: boolean;
   deployFailed: boolean;
 }
 
 const defaults: NotificationSettingsView = {
-  deployStarted: false,
   deployFailed: true,
 };
 
@@ -42,7 +40,6 @@ export function useNotificationSettings(): UseNotificationSettingsResult {
   const raw = data?.notificationSettings;
   const settings: NotificationSettingsView = raw
     ? {
-        deployStarted: raw.deployStarted ?? defaults.deployStarted,
         deployFailed: raw.deployFailed ?? defaults.deployFailed,
       }
     : defaults;

@@ -67,9 +67,6 @@ func (s *Service) deployStoredBuild(ctx context.Context, a *appv1alpha1.App, tri
 	if err != nil {
 		return DeployView{}, err
 	}
-	if store.IsOpenDeployStatus(d.Status) {
-		s.notifyDeployStarted(ctx, a)
-	}
 	return view(a, d), nil
 }
 

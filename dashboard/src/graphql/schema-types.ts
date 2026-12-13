@@ -5014,7 +5014,7 @@ export type MutationUpdateLogStreamArgs = {
 
 export type MutationUpdateNotificationSettingsArgs = {
   deployFailed: Scalars['Boolean']['input'];
-  deployStarted: Scalars['Boolean']['input'];
+  deployStarted?: InputMaybe<Scalars['Boolean']['input']>;
   deploySucceeded?: InputMaybe<Scalars['Boolean']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
 };

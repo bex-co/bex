@@ -194,26 +194,18 @@ type memberToggle int
 
 const (
 	toggleFailed memberToggle = iota
-	toggleStarted
 	// toggleNone: no member preference speaks about the event (a disk back
 	// below its threshold), so the level alone decides.
 	toggleNone
 )
 
 // memberPrefs is one member's email preferences in a workspace.
-type memberPrefs struct{ started, failed bool }
-
-// customized reports preferences other than the failure-only default. A member
-// on the default follows the workspace level for every event; a member who
-// changed them receives only what they turned on.
-func (m memberPrefs) customized() bool { return m.started || !m.failed }
+type memberPrefs struct{ failed bool }
 
 func (m memberPrefs) wants(t memberToggle) bool {
 	switch t {
 	case toggleFailed:
 		return m.failed
-	case toggleStarted:
-		return m.started || !m.customized()
 	}
 	return true
 }

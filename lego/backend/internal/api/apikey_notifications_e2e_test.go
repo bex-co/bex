@@ -134,9 +134,9 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 	legacyKey := core.Identity{Subject: legacyID, ClientID: legacyID, Method: core.MethodOAuth2}
 
 	// 1. Human member sets non-default preferences in acme.
-	initial := notifications.SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: false}
+	initial := notifications.SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: false}
 	rec := restCall(alice, http.MethodPatch, "/v1/notification-settings?ownerId="+acme.ID,
-		`{"deployStarted":true,"deploySucceeded":false,"deployFailed":false}`)
+		`{"deployStarted":false,"deploySucceeded":false,"deployFailed":false}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("human PATCH = %d %s", rec.Code, rec.Body)
 	}
@@ -169,13 +169,13 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 	partial := restCall(scopedKey, http.MethodPatch, "/v1/notification-settings?ownerId="+acme.ID, `{"deployFailed":true}`)
 	var gotPartial notifications.SettingsView
 	if partial.Code != http.StatusOK || json.Unmarshal(partial.Body.Bytes(), &gotPartial) != nil ||
-		gotPartial != (notifications.SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: true}) {
-		t.Fatalf("scopedKey partial PATCH = %d %s, want deployStarted+deployFailed true", partial.Code, partial.Body)
+		gotPartial != (notifications.SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: true}) {
+		t.Fatalf("scopedKey partial PATCH = %d %s, want deployFailed true", partial.Code, partial.Body)
 	}
 
 	_ = e.ok(scopedKey, fmt.Sprintf(`mutation { updateNotificationSettings(ownerId: %q, deployStarted: false, deploySucceeded: false, deployFailed: false) { deployStarted deploySucceeded deployFailed } }`, acme.ID))
 
-	wantFinal := notifications.SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: false}
+	wantFinal := notifications.SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: false}
 	mcpUpdate := mcpCall(t, e.srv, scopedKey, "update_notification_settings", map[string]any{
 		"workspaceId": acme.ID, "deployStarted": wantFinal.DeployStarted, "deploySucceeded": wantFinal.DeploySucceeded, "deployFailed": wantFinal.DeployFailed,
 	})

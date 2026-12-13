@@ -18,7 +18,6 @@ describe("useNotificationSettings", () => {
       data: {
         notificationSettings: {
           __typename: "NotificationSettings",
-          deployStarted: true,
           deployFailed: true,
         },
       },
@@ -29,7 +28,6 @@ describe("useNotificationSettings", () => {
 
     const { result } = renderHook(() => useNotificationSettings());
     expect(result.current.settings).toEqual({
-      deployStarted: true,
       deployFailed: true,
     });
   });
@@ -44,7 +42,6 @@ describe("useNotificationSettings", () => {
 
     const { result } = renderHook(() => useNotificationSettings());
     expect(result.current.settings).toEqual({
-      deployStarted: false,
       deployFailed: true,
     });
   });
@@ -59,7 +56,6 @@ describe("useNotificationSettings", () => {
 
     const { result } = renderHook(() => useNotificationSettings());
     expect(result.current.settings).toEqual({
-      deployStarted: false,
       deployFailed: true,
     });
   });

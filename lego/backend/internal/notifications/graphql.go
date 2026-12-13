@@ -369,15 +369,16 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"updateNotificationSettings": &graphql.Field{
 			Type: notificationSettingsGQLType,
 			Args: graphql.FieldConfigArgument{
-				"deployStarted":   gqlutil.ReqArg(graphql.Boolean),
+				"deployStarted":   &graphql.ArgumentConfig{Type: graphql.Boolean, Description: "Only false is accepted: a deploy starting is not emailed, as on Render."},
 				"deploySucceeded": &graphql.ArgumentConfig{Type: graphql.Boolean, Description: "Only false is accepted: live deploys are not emailed, as on Render."},
 				"deployFailed":    gqlutil.ReqArg(graphql.Boolean),
 				"ownerId":         gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				deployStarted, _ := p.Args["deployStarted"].(bool)
 				deploySucceeded, _ := p.Args["deploySucceeded"].(bool)
 				return s.UpdateSettings(p.Context, gqlutil.Str(p.Args, "ownerId"),
-					p.Args["deployStarted"].(bool), deploySucceeded, p.Args["deployFailed"].(bool))
+					deployStarted, deploySucceeded, p.Args["deployFailed"].(bool))
 			},
 		},
 		"updateOwnerNotificationSettings": &graphql.Field{

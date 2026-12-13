@@ -33,7 +33,7 @@ const configErrorReason = `container configuration cannot be resolved: secret "d
 	`a referenced Secret or ConfigMap must exist in this service's own namespace and carry the referenced key.`
 
 func TestFailureEmailNamesTheCause(t *testing.T) {
-	_, msg := deployEmail("forum", deployMailFailed, deployDetails{
+	_, msg := deployEmail("forum", deployDetails{
 		deployID:      "dep-1",
 		failureReason: configErrorReason,
 	}, "https://dashboard.bex.co/services/srv-1/deploys/dep-1")
@@ -49,22 +49,11 @@ func TestFailureEmailNamesTheCause(t *testing.T) {
 	}
 }
 
-// TestStartedEmailCarriesNoReason pins that the reason is failure-only.
-// A "deploy started" mail explaining a failure would be incoherent.
-func TestStartedEmailCarriesNoReason(t *testing.T) {
-	_, msg := deployEmail("forum", deployMailStarted, deployDetails{
-		deployID: "dep-1", failureReason: configErrorReason,
-	}, "")
-	if strings.Contains(msg.Text(), "dpg-d9x-app") {
-		t.Errorf("a started email carried a failure reason:\n%s", msg.Text())
-	}
-}
-
 // TestFailureEmailWithoutADiagnosisIsUnchanged pins the byte-identical path for
 // a failure the operator could not explain: no empty paragraph, no placeholder.
 func TestFailureEmailWithoutADiagnosisIsUnchanged(t *testing.T) {
-	_, with := deployEmail("forum", deployMailFailed, deployDetails{deployID: "dep-1"}, "")
-	_, without := deployEmail("forum", deployMailFailed, deployDetails{
+	_, with := deployEmail("forum", deployDetails{deployID: "dep-1"}, "")
+	_, without := deployEmail("forum", deployDetails{
 		deployID: "dep-1", failureReason: "   ",
 	}, "")
 

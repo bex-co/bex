@@ -110,14 +110,6 @@ type PullSecretPreparer interface {
 	EnsureCredentialPullSecret(ctx context.Context, app *appv1alpha1.App, credentialID string) (string, error)
 }
 
-// DeployStartedNotifier is the request-time notification seam. The
-// notifications service satisfies it structurally; keeping the interface here
-// avoids a feature-package dependency while letting Trigger fire only after
-// the deploy row was opened successfully.
-type DeployStartedNotifier interface {
-	NotifyDeployStarted(ctx context.Context, tenantID, appName, notificationsToSend string)
-}
-
 // DeployView is the neutral projection of a store.Deploy the adapters render
 // in Render's deploy shape. CommitID/CommitMessage (w9/001) are the resolved
 // commit a build-from-git deploy ran, "" when unresolved — the adapters omit
@@ -347,9 +339,6 @@ type Service struct {
 	// the deploy in flight (w4/667): secrets.Service.DeployServedBuild. nil
 	// closes such a deploy unrun.
 	DeployServedBuild func(ctx context.Context, a *appv1alpha1.App) error
-	// StartedNotifier is invoked asynchronously after a trigger opens its deploy
-	// row. nil keeps notifications disabled without changing trigger behavior.
-	StartedNotifier DeployStartedNotifier
 	// Commits resolves the triggering ref to the exact commit a
 	// build-from-git deploy runs (w9/001) — github.Service's
 	// DeployCommitSource. nil ⇒ deploy rows open with no commit metadata.
@@ -1402,9 +1391,6 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		// The billing suspender the deploy lifted (w5/m776).
 		store.RecordPlatformSuspenders(ctx, s.Store, appID, []string{core.SuspenderBilling}, core.AppSuspenders(a), s.Now())
 	}
-	if store.IsOpenDeployStatus(d.Status) {
-		s.notifyDeployStarted(ctx, a)
-	}
 	return view(a, d), nil
 }
 
@@ -1428,23 +1414,6 @@ func stampClearCacheRelease(a *appv1alpha1.App, generation int64, clearCache str
 		return
 	}
 	delete(a.Annotations, appv1alpha1.AnnotationClearCacheReleaseGeneration)
-}
-
-// notifyDeployStarted detaches delivery from the request hot path, matching the
-// close-time notifier's best-effort pattern. The App's owner label is
-// authoritative: using the caller's default workspace here would misroute a
-// notification when they operate a service in another workspace they joined.
-// The email names the service as the push and deferred-restart paths and the
-// close-time email do, whichever form of its name the request used (w8/380).
-func (s *Service) notifyDeployStarted(ctx context.Context, a *appv1alpha1.App) {
-	if s.StartedNotifier == nil {
-		return
-	}
-	tenantID := a.Labels[core.LabelTenant]
-	if tenantID == "" {
-		return
-	}
-	go s.StartedNotifier.NotifyDeployStarted(context.WithoutCancel(ctx), tenantID, core.AppPublicName(a), a.Spec.NotificationsToSend)
 }
 
 // lookupCommit resolves the ref a trigger will build — the explicit

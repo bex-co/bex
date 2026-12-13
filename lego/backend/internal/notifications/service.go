@@ -15,12 +15,12 @@ limitations under the License.
 */
 
 // Package notifications is the deploy-notification feature (w3/m9, w3/005):
-// email a workspace's members when one of its services' deploys starts,
-// succeeds, or fails,
-// matching Render's /notification-settings surface. It has three seams: the
+// email a workspace's members when one of its services' deploys fails (a
+// deploy starting or going live is never emailed, as on Render),
+// matching Render's /notification-settings surface. It has two seams: the
 // caller-facing GetSettings/UpdateSettings verbs (REST/GraphQL/MCP, this
-// package's own Service methods, each authorized like any other verb),
-// NotifyDeployStarted for the request-time trigger paths, and NotifyDeploy,
+// package's own Service methods, each authorized like any other verb), and
+// NotifyDeploy,
 // which the control-plane reconciler calls directly (not a caller verb — see
 // internal/store.DeployNotifier) the instant it closes a deploy row. Delivery
 // reuses the w4/m12 invite-email pattern: best-effort, logged not returned,
@@ -422,8 +422,9 @@ func billingEmail(n store.BillingNotification, livemode bool, dashboardBaseURL s
 }
 
 // SettingsView is the JSON/GraphQL/MCP projection of a member's deploy-email
-// preferences. DeploySucceeded is retained on the wire for compatibility and
-// always reads false: live deploys are not emailed, as on Render (w6/238).
+// preferences. DeployStarted and DeploySucceeded are retained on the wire for
+// compatibility and always read false: a deploy starting or going live is not
+// emailed, as on Render (w6/238, w6/277).
 type SettingsView struct {
 	DeployStarted   bool `json:"deployStarted"`
 	DeploySucceeded bool `json:"deploySucceeded"`
@@ -431,12 +432,12 @@ type SettingsView struct {
 }
 
 // defaultSettings is what a member who never customized their preferences
-// gets: failures are actionable; routine start messages are quiet.
+// gets: failures are actionable; nothing else is emailed.
 // The store resolves the same values for members with no explicit row.
 var defaultSettings = SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: true}
 
 func toView(n store.NotificationSettings) SettingsView {
-	return SettingsView{DeployStarted: n.DeployStarted, DeploySucceeded: false, DeployFailed: n.DeployFailed}
+	return SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: n.DeployFailed}
 }
 
 var (
@@ -563,6 +564,13 @@ func (s *Service) UpdateSettings(ctx context.Context, ownerID string, deployStar
 	if !hasSubject {
 		return SettingsView{}, core.ErrForbidden
 	}
+	if deployStarted {
+		return SettingsView{}, core.NewBadRequestError(
+			"NOTIFICATION_DEPLOY_STARTED_UNSUPPORTED",
+			"deployStarted cannot be true: a deploy starting is not emailed, as on Render",
+			map[string]any{"field": "deployStarted"},
+		)
+	}
 	if deploySucceeded {
 		return SettingsView{}, core.NewBadRequestError(
 			"NOTIFICATION_DEPLOY_SUCCEEDED_UNSUPPORTED",
@@ -570,7 +578,7 @@ func (s *Service) UpdateSettings(ctx context.Context, ownerID string, deployStar
 			map[string]any{"field": "deploySucceeded"},
 		)
 	}
-	row, err := s.Store.UpsertNotificationSettings(ctx, tenantID, subject, deployStarted, false, deployFailed)
+	row, err := s.Store.UpsertNotificationSettings(ctx, tenantID, subject, false, false, deployFailed)
 	if err != nil {
 		return SettingsView{}, err
 	}
@@ -958,27 +966,6 @@ func badPushPolicy(format string, args ...any) error {
 	return fmt.Errorf("%w: push notification settings: %s", core.ErrBadRequest, fmt.Sprintf(format, args...))
 }
 
-// deployMailKind selects the recipient preference and email copy for one
-// lifecycle event. It stays internal so the public notifier seams remain named
-// after their distinct write paths (request-time start vs reconcile-time end).
-type deployMailKind int
-
-const (
-	deployMailStarted deployMailKind = iota
-	deployMailFailed
-)
-
-// NotifyDeployStarted is the request-time seam used immediately after an API,
-// deploy-hook, or git-push trigger successfully starts a deploy. It is not the
-// reconciler's close-time DeployNotifier: callers invoke it off their hot path,
-// and this method applies each member's deployStarted preference.
-func (s *Service) NotifyDeployStarted(ctx context.Context, tenantID, appName, notificationsToSend string) {
-	// The request-time start path has no deploy row in hand (it fires off the
-	// App-CR trigger), so the started email carries the framing but omits the
-	// commit + View Logs link — the honest-omit "when available" contract.
-	s.notifyDeploy(ctx, tenantID, appName, deployMailStarted, notificationsToSend, deployDetails{})
-}
-
 // NotifyDeploy is store.DeployNotifier: called by the reconciler the instant
 // it closes a deploy as succeeded or failed, in the same reconcile pass as
 // the status write (the milestone's DoD). NOT a caller verb — no Authorize;
@@ -993,7 +980,7 @@ func (s *Service) NotifyDeploy(ctx context.Context, n store.DeployNotification) 
 		return
 	}
 	policy := appv1alpha1.EffectiveNotificationsToSendFor(n.NotificationsToSend, n.NotifyOnFail)
-	s.notifyDeploy(ctx, n.TenantID, n.AppName, deployMailFailed, policy, deployDetails{
+	s.notifyDeploy(ctx, n.TenantID, n.AppName, policy, deployDetails{
 		deployID:      n.DeployID,
 		commitMessage: n.CommitMessage,
 		commitSHA:     n.CommitSHA,
@@ -1018,7 +1005,7 @@ type deployDetails struct {
 
 // notifyDeploy performs the common preference lookup and bounded email fan-out
 // for both the request-time and reconcile-time notifier seams.
-func (s *Service) notifyDeploy(ctx context.Context, tenantID, appName string, kind deployMailKind, notificationsToSend string, details deployDetails) {
+func (s *Service) notifyDeploy(ctx context.Context, tenantID, appName string, notificationsToSend string, details deployDetails) {
 	if s.Store == nil || s.Mailer == nil {
 		return
 	}
@@ -1039,19 +1026,15 @@ func (s *Service) notifyDeploy(ctx context.Context, tenantID, appName string, ki
 	// fan-out, rather than rebuilding the same URL + body inside each goroutine
 	// (w7/m44 simplify). Render both bodies here too, not per-recipient.
 	logsURL := s.deployLogsURL(appName, details.deployID)
-	emailSubject, msg := deployEmail(appName, kind, details, logsURL)
+	emailSubject, msg := deployEmail(appName, details, logsURL)
 	text, html := msg.Text(), msg.HTML()
 	// The service's level (its override, else the workspace policy) decides
 	// which deploy mail is sent; under the workspace policy each member's own
 	// preference then narrows it (w3/m271).
 	policy := emailPolicy{owner: owner, service: notificationsToSend}
-	level, toggle := levelFailure, toggleFailed
-	if kind == deployMailStarted {
-		level, toggle = levelAll, toggleStarted
-	}
 	var to []string
 	for _, r := range recipients {
-		if policy.wants(level, toggle, memberPrefs{started: r.DeployStarted, failed: r.DeployFailed}) {
+		if policy.wants(levelFailure, toggleFailed, memberPrefs{failed: r.DeployFailed}) {
 			to = append(to, r.Subject)
 		}
 	}
@@ -1080,7 +1063,7 @@ func (s *Service) notifyDeploy(ctx context.Context, tenantID, appName string, ki
 			defer wg.Done()
 			defer func() { <-sem }()
 			if err := s.Mailer.Send(ctx, addr, emailSubject, text, html); err != nil {
-				log.Printf("notifications: sending deploy %s email for %s to %s: %v", kind, appName, addr, err)
+				log.Printf("notifications: sending deploy failure email for %s to %s: %v", appName, addr, err)
 			}
 		}()
 	}
@@ -1111,22 +1094,15 @@ func (s *Service) deployLogsURL(appName, deployID string) string {
 // its data is available (an image-backed deploy carries no commit; the logs link
 // needs the dashboard URL; the commit link needs the repo URL + resolved SHA).
 // Message.HTML() renders it branded; Message.Text() carries the same content.
-func deployEmail(appName string, kind deployMailKind, details deployDetails, logsURL string) (subject string, msg email.Message) {
-	var lead string
-	switch kind {
-	case deployMailStarted:
-		subject = fmt.Sprintf("Deploy started: %s", appName)
-		lead = fmt.Sprintf("A deploy of %q has started.", appName)
-	default:
-		subject = fmt.Sprintf("Deploy failed: %s", appName)
-		lead = fmt.Sprintf("We encountered an error during the deploy process for %q. "+
-			"This means your deploy didn't complete successfully and your latest changes may not be live.", appName)
-	}
+func deployEmail(appName string, details deployDetails, logsURL string) (subject string, msg email.Message) {
+	subject = fmt.Sprintf("Deploy failed: %s", appName)
+	lead := fmt.Sprintf("We encountered an error during the deploy process for %q. "+
+		"This means your deploy didn't complete successfully and your latest changes may not be live.", appName)
 	msg = email.Message{Title: subject, Paragraphs: []string{lead}}
 	// Say what went wrong before naming the commit. The reason is the one thing
 	// the reader needs and the one thing this email used to omit, even though
 	// the platform had already diagnosed it (w7/m79).
-	if fr := strings.TrimSpace(details.failureReason); fr != "" && kind == deployMailFailed {
+	if fr := strings.TrimSpace(details.failureReason); fr != "" {
 		msg.Paragraphs = append(msg.Paragraphs, fr)
 	}
 	// The commit renders as one "Commit <sha>" block: a linked short SHA (when
@@ -1165,13 +1141,4 @@ func shortSHA(sha string) string {
 		return sha[:7]
 	}
 	return sha
-}
-
-func (k deployMailKind) String() string {
-	switch k {
-	case deployMailStarted:
-		return "started"
-	default:
-		return "failed"
-	}
 }

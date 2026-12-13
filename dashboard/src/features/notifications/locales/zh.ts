@@ -21,16 +21,8 @@ const zhNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "当你的某个服务开始部署或部署失败，以及运行时出现故障时通过邮件通知你。这些是你的个人偏好设置——工作区内每位成员都可独立设置自己的通知偏好。",
+      "当你的某个服务部署失败，以及运行时出现故障时通过邮件通知你。这些是你的个人偏好设置——工作区内每位成员都可独立设置自己的通知偏好。",
     description: "Settings Notifications section card description",
-  },
-  "notifications.deployStarted": {
-    message: "部署开始",
-    description: "Toggle label",
-  },
-  "notifications.deployStartedHint": {
-    message: "部署开始时通过邮件通知我。仅对发送全部通知的服务生效。",
-    description: "Toggle hint",
   },
   "notifications.deployFailed": {
     message: "故障",

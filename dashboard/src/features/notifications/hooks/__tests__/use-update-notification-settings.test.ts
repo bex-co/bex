@@ -46,7 +46,6 @@ describe("useUpdateNotificationSettings", () => {
         data: {
           updateNotificationSettings: {
             __typename: "NotificationSettings",
-            deployStarted: true,
             deployFailed: true,
           },
         },
@@ -62,7 +61,6 @@ describe("useUpdateNotificationSettings", () => {
       data: {
         notificationSettings: {
           __typename: "NotificationSettings",
-          deployStarted: true,
           deployFailed: true,
         },
       },
@@ -82,7 +80,7 @@ describe("useUpdateNotificationSettings", () => {
 
     expect(writeQuery).not.toHaveBeenCalled();
   });
-  it("sends both preference fields plus the current workspace, and resolves true", async () => {
+  it("sends the preference field plus the current workspace, and resolves true", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockReturnValue([mutate]);
 
@@ -90,7 +88,6 @@ describe("useUpdateNotificationSettings", () => {
     let ok;
     await act(async () => {
       ok = await result.current.update({
-        deployStarted: false,
         deployFailed: true,
       });
     });
@@ -98,7 +95,6 @@ describe("useUpdateNotificationSettings", () => {
     expect(ok).toBe(true);
     expect(mutate).toHaveBeenCalledWith({
       variables: {
-        deployStarted: false,
         deployFailed: true,
         ownerId: "tea-canary",
       },
@@ -114,7 +110,6 @@ describe("useUpdateNotificationSettings", () => {
     let ok;
     await act(async () => {
       ok = await result.current.update({
-        deployStarted: true,
         deployFailed: true,
       });
     });

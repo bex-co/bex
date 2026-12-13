@@ -156,13 +156,11 @@ func TestOwnerSettingsRefusals(t *testing.T) {
 
 // TestEmailPolicyLayering is the decision table ADR052 D2 states: email off
 // sends nothing; an explicit service level mails every member; a service on
-// default follows the workspace level, narrowed by each member's preferences —
-// a member on the failure-only default follows the workspace for every event.
+// default follows the workspace level, narrowed by each member's failure
+// preference. Nothing is emailed for a deploy start (w6/277).
 func TestEmailPolicyLayering(t *testing.T) {
 	onDefault := memberPrefs{failed: true}
 	optedOutOfFailures := memberPrefs{failed: false}
-	onlyStarted := memberPrefs{started: true, failed: false}
-	startedAndFailed := memberPrefs{started: true, failed: true}
 	ws := func(level string) OwnerPolicy { return OwnerPolicy{EmailEnabled: true, NotificationsToSend: level} }
 	for _, tc := range []struct {
 		name    string
@@ -175,16 +173,11 @@ func TestEmailPolicyLayering(t *testing.T) {
 	}{
 		{"default ws, failure, default member", defaultOwnerPolicy, "default", levelFailure, toggleFailed, onDefault, true},
 		{"default ws, failure, opted-out member", defaultOwnerPolicy, "default", levelFailure, toggleFailed, optedOutOfFailures, false},
-		{"default ws, started not sent", defaultOwnerPolicy, "default", levelAll, toggleStarted, startedAndFailed, false},
-		{"ws all, started to default member", ws("all"), "default", levelAll, toggleStarted, onDefault, true},
-		{"ws all, started not to member who opted out", ws("all"), "default", levelAll, toggleStarted, optedOutOfFailures, false},
-		{"ws all, started to member who chose it", ws("all"), "default", levelAll, toggleStarted, onlyStarted, true},
-		{"ws all, failure not to member who chose only started", ws("all"), "default", levelFailure, toggleFailed, onlyStarted, false},
 		{"ws all, no-toggle event to everyone", ws("all"), "", levelAll, toggleNone, optedOutOfFailures, true},
 		{"ws none suppresses failure", ws("none"), "default", levelFailure, toggleFailed, onDefault, false},
 		{"service failure overrides ws none", ws("none"), "failure", levelFailure, toggleFailed, optedOutOfFailures, true},
 		{"service none overrides ws all", ws("all"), "none", levelFailure, toggleFailed, onDefault, false},
-		{"service all overrides ws failure", ws("failure"), "all", levelAll, toggleStarted, optedOutOfFailures, true},
+		{"service all overrides ws failure", ws("failure"), "all", levelAll, toggleNone, optedOutOfFailures, true},
 		{"email off silences an explicit override", OwnerPolicy{EmailEnabled: false, NotificationsToSend: "all"}, "all", levelFailure, toggleFailed, onDefault, false},
 	} {
 		if got := (emailPolicy{owner: tc.owner, service: tc.service}).wants(tc.level, tc.toggle, tc.member); got != tc.want {
@@ -195,16 +188,15 @@ func TestEmailPolicyLayering(t *testing.T) {
 
 // TestDeployMailFollowsTheWorkspacePolicy drives the deploy fan-out end to
 // end: live deploys never email at any level (w6/238), "none" suppresses a
-// failure, an explicit override still wins, email off sends nothing, and "all"
-// mails deploy-started to a default-following service's members.
+// failure, an explicit override still wins, and email off sends nothing.
 func TestDeployMailFollowsTheWorkspacePolicy(t *testing.T) {
 	identities := fakeIdentities{"alice": "alice@example.com", "bob": "bob@example.com"}
 	run := func(t *testing.T, owner *store.NotificationOwnerPolicy, status, toSend string) []string {
 		t.Helper()
 		st := newFakeStore()
 		st.recipients["tea-a"] = []store.NotifyRecipient{
-			{Subject: "alice", DeployFailed: true},                     // on the default
-			{Subject: "bob", DeployStarted: true, DeployFailed: false}, // customized: started only
+			{Subject: "alice", DeployFailed: true}, // on the default
+			{Subject: "bob", DeployFailed: false},  // opted out of failures
 		}
 		if owner != nil {
 			st.owners = map[string]store.NotificationOwnerPolicy{"tea-a": *owner}
@@ -241,19 +233,12 @@ func TestDeployMailFollowsTheWorkspacePolicy(t *testing.T) {
 		t.Errorf("email off mailed %v", got)
 	}
 
-	// The request-time started mail follows the same policy.
 	st := newFakeStore()
 	st.recipients["tea-a"] = []store.NotifyRecipient{{Subject: "alice", DeployFailed: true}}
 	st.owners = map[string]store.NotificationOwnerPolicy{"tea-a": *all}
-	mailer := &fakeMailer{}
-	newTestService(st, nil, mailer, identities).NotifyDeployStarted(context.Background(), "tea-a", "web", "default")
-	if len(mailer.sent) != 1 || mailer.sent[0].subject != "Deploy started: web" {
-		t.Errorf("workspace all, started: sent %+v, want alice's started mail", mailer.sent)
-	}
-
 	// A policy that cannot be read sends nothing rather than a guess.
 	st.ownerErr = errors.New("db down")
-	mailer = &fakeMailer{}
+	mailer := &fakeMailer{}
 	newTestService(st, nil, mailer, identities).NotifyDeploy(context.Background(), store.DeployNotification{TenantID: "tea-a", AppName: "web", Status: store.DeployUpdateFailed})
 	if len(mailer.sent) != 0 {
 		t.Errorf("unreadable policy: sent %+v", mailer.sent)

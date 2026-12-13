@@ -21,17 +21,8 @@ const jaNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "サービスのデプロイが開始・失敗したときや、実行時に問題が発生したときにメールで通知を受け取ります。これは個人の設定で、ワークスペースの各メンバーがそれぞれ独立して設定します。",
+      "サービスのデプロイが失敗したときや、実行時に問題が発生したときにメールで通知を受け取ります。これは個人の設定で、ワークスペースの各メンバーがそれぞれ独立して設定します。",
     description: "Settings Notifications section card description",
-  },
-  "notifications.deployStarted": {
-    message: "デプロイ開始",
-    description: "Toggle label",
-  },
-  "notifications.deployStartedHint": {
-    message:
-      "デプロイが開始されたらメールで通知します。すべての通知を送信する設定のサービスにのみ送信されます。",
-    description: "Toggle hint",
   },
   "notifications.deployFailed": {
     message: "失敗",

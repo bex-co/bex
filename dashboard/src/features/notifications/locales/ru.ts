@@ -21,17 +21,8 @@ const ruNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "Получайте письма, когда деплой одного из ваших сервисов начинается или завершается ошибкой, а также когда что-то ломается во время работы. Это ваши личные настройки — каждый участник рабочего пространства задаёт их независимо.",
+      "Получайте письма, когда деплой одного из ваших сервисов завершается ошибкой, а также когда что-то ломается во время работы. Это ваши личные настройки — каждый участник рабочего пространства задаёт их независимо.",
     description: "Settings Notifications section card description",
-  },
-  "notifications.deployStarted": {
-    message: "Деплой начался",
-    description: "Toggle label",
-  },
-  "notifications.deployStartedHint": {
-    message:
-      "Присылать письмо, когда начинается деплой. Отправляется только для сервисов, которые отправляют все уведомления.",
-    description: "Toggle hint",
   },
   "notifications.deployFailed": {
     message: "Сбои",

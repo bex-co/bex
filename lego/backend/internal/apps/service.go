@@ -229,9 +229,6 @@ type Service struct {
 	// Checks reads a commit's GitHub check runs for autoDeployTrigger
 	// checksPass (w1/m181). nil => checksPass is refused and never deploys.
 	Checks ChecksSource
-	// StartedNotifier is invoked asynchronously after a signed git push has
-	// successfully started the redeploy. nil leaves push-to-deploy unchanged.
-	StartedNotifier DeployStartedNotifier
 	// RegistryCreds, when set (registrycreds.Service is wired), materializes a
 	// dockerconfigjson pull Secret for an image-backed App whose image's
 	// registry host matches a workspace-stored credential (w2/m14). nil =>
@@ -5394,22 +5391,7 @@ func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commi
 			}
 		}
 	}
-	s.notifyDeployStarted(ctx, a, core.AppPublicName(a))
 	return v, nil
-}
-
-// notifyDeployStarted keeps identity-provider and SMTP I/O off the signed
-// webhook request path. The App's owner label is authoritative because a git
-// callback has no caller identity from which to resolve a workspace.
-func (s *Service) notifyDeployStarted(ctx context.Context, a *appv1alpha1.App, name string) {
-	if s.StartedNotifier == nil || core.IsBuildSource(a) {
-		return
-	}
-	tenantID := a.Labels[core.LabelTenant]
-	if tenantID == "" {
-		return
-	}
-	go s.StartedNotifier.NotifyDeployStarted(context.WithoutCancel(ctx), tenantID, name, a.Spec.NotificationsToSend)
 }
 
 // Restart restarts a service on the release it is running — Render's "the exact

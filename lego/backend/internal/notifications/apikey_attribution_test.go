@@ -100,7 +100,7 @@ func TestAPIKeyDeployNotificationSettingsAttributionAcrossSurfaces(t *testing.T)
 	keyCtx := apiKeyCtx("key-alice")
 
 	// Human member sets non-default deploy-notification preferences.
-	initial := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: false}
+	initial := SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: false}
 	if got, err := svc.UpdateSettings(aliceCtx, "", initial.DeployStarted, initial.DeploySucceeded, initial.DeployFailed); err != nil || got != initial {
 		t.Fatalf("human UpdateSettings = %+v, %v; want %+v", got, err, initial)
 	}
@@ -167,7 +167,7 @@ func TestAPIKeyDeployNotificationSettingsAttributionAcrossSurfaces(t *testing.T)
 	// Partial REST PATCH via attributed API key preserves creator's existing fields instead of overwriting with defaults.
 	patchRec := httptest.NewRecorder()
 	mux.ServeHTTP(patchRec, httptest.NewRequest(http.MethodPatch, "/v1/notification-settings", strings.NewReader(`{"deployFailed":true}`)).WithContext(keyCtx))
-	wantAfterPatch := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: true}
+	wantAfterPatch := SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: true}
 	var restPatched SettingsView
 	if patchRec.Code != http.StatusOK || json.Unmarshal(patchRec.Body.Bytes(), &restPatched) != nil || restPatched != wantAfterPatch {
 		t.Fatalf("API key REST PATCH = %d %s, want %+v", patchRec.Code, patchRec.Body, wantAfterPatch)
@@ -184,7 +184,7 @@ func TestAPIKeyDeployNotificationSettingsAttributionAcrossSurfaces(t *testing.T)
 	}
 
 	// MCP update_notification_settings via attributed API key updates creator's row.
-	wantFinal := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: true}
+	wantFinal := SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: true}
 	mcpUpdate, err := cs.CallTool(keyCtx, &mcp.CallToolParams{
 		Name: "update_notification_settings",
 		Arguments: map[string]any{

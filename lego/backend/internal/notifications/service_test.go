@@ -426,30 +426,6 @@ func sendAllNotifications(st *fakeStore) {
 	st.owners = map[string]store.NotificationOwnerPolicy{"tea-a": {WorkspaceID: "tea-a", EmailEnabled: true, NotificationsToSend: "all"}}
 }
 
-func TestNotifyDeployStartedRespectsStartedPreference(t *testing.T) {
-	st := newFakeStore()
-	sendAllNotifications(st)
-	st.recipients["tea-a"] = []store.NotifyRecipient{
-		{Subject: "alice", DeployStarted: true},
-		{Subject: "bob", DeployStarted: false},
-	}
-	mailer := &fakeMailer{}
-	svc := newTestService(st, nil, mailer, fakeIdentities{
-		"alice": "alice@example.com",
-		"bob":   "bob@example.com",
-	})
-
-	svc.NotifyDeployStarted(context.Background(), "tea-a", "web", "default")
-
-	if len(mailer.sent) != 1 || mailer.sent[0].to != "alice@example.com" {
-		t.Fatalf("sent = %+v, want exactly one deploy-start mail to opted-in alice", mailer.sent)
-	}
-	if mailer.sent[0].subject != "Deploy started: web" ||
-		mailer.sent[0].body != "A deploy of \"web\" has started.\n" {
-		t.Errorf("deploy-start mail = %+v", mailer.sent[0])
-	}
-}
-
 func TestNotifyDeploySendsOnlyToRecipientsWhoWantIt(t *testing.T) {
 	st := newFakeStore()
 	st.recipients["tea-a"] = []store.NotifyRecipient{
@@ -468,9 +444,10 @@ func TestNotifyDeploySendsOnlyToRecipientsWhoWantIt(t *testing.T) {
 	}
 }
 
-// TestGetSettingsForcesLegacyDeploySucceededFalse pins w6/238: even a legacy
-// stored row with deploy_succeeded=true reads back deploySucceeded=false.
-func TestGetSettingsForcesLegacyDeploySucceededFalse(t *testing.T) {
+// TestGetSettingsForcesLegacyDeployStartedAndSucceededFalse pins w6/238 and
+// w6/277: a legacy stored row with deploy_succeeded=true or deploy_started=true
+// reads back false for both, the rest of the row untouched.
+func TestGetSettingsForcesLegacyDeployStartedAndSucceededFalse(t *testing.T) {
 	st := newFakeStore()
 	st.rows[[2]string{"tea-a", "alice"}] = store.NotificationSettings{
 		TenantID: "tea-a", Subject: "alice", DeployStarted: true, DeploySucceeded: true, DeployFailed: true,
@@ -482,7 +459,7 @@ func TestGetSettingsForcesLegacyDeploySucceededFalse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings: %v", err)
 	}
-	want := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: true}
+	want := SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: true}
 	if got != want {
 		t.Fatalf("GetSettings = %+v, want %+v", got, want)
 	}
@@ -691,7 +668,7 @@ func TestDeployEmailContent(t *testing.T) {
 	const logsURL = "https://dashboard.bex.co/services/web/deploys/dep-123"
 
 	t.Run("failure carries framing, commit, and logs link — exact text parity", func(t *testing.T) {
-		subject, msg := deployEmail("web", deployMailFailed, deployDetails{commitMessage: commit}, logsURL)
+		subject, msg := deployEmail("web", deployDetails{commitMessage: commit}, logsURL)
 		if subject != "Deploy failed: web" {
 			t.Errorf("subject = %q", subject)
 		}
@@ -710,7 +687,7 @@ func TestDeployEmailContent(t *testing.T) {
 	})
 
 	t.Run("image-backed deploy (no commit) omits the commit block", func(t *testing.T) {
-		_, msg := deployEmail("web", deployMailFailed, deployDetails{}, logsURL)
+		_, msg := deployEmail("web", deployDetails{}, logsURL)
 		body := msg.Text()
 		if strings.Contains(body, "Commit:") {
 			t.Errorf("body should omit the empty commit block:\n%s", body)
@@ -721,7 +698,7 @@ func TestDeployEmailContent(t *testing.T) {
 	})
 
 	t.Run("no dashboard URL omits the View Logs line and CTA button", func(t *testing.T) {
-		_, msg := deployEmail("web", deployMailFailed, deployDetails{commitMessage: commit}, "")
+		_, msg := deployEmail("web", deployDetails{commitMessage: commit}, "")
 		if body := msg.Text(); strings.Contains(body, "View logs") {
 			t.Errorf("body should omit the logs line when no URL is available:\n%s", body)
 		}
@@ -730,15 +707,8 @@ func TestDeployEmailContent(t *testing.T) {
 		}
 	})
 
-	t.Run("started frames its own outcome — exact text parity", func(t *testing.T) {
-		_, started := deployEmail("web", deployMailStarted, deployDetails{}, "")
-		if got, want := started.Text(), "A deploy of \"web\" has started.\n"; got != want {
-			t.Errorf("started text = %q, want %q", got, want)
-		}
-	})
-
 	t.Run("commit SHA + repo URL render the commit as one linked block (no duplicate)", func(t *testing.T) {
-		_, msg := deployEmail("web", deployMailFailed, deployDetails{
+		_, msg := deployEmail("web", deployDetails{
 			commitMessage: commit,
 			commitSHA:     "abc1234def5678",
 			repoURL:       "https://github.com/acme/web",
@@ -764,7 +734,7 @@ func TestDeployEmailContent(t *testing.T) {
 	})
 
 	t.Run("self-hosted forge hostname is visible in the trusted email label", func(t *testing.T) {
-		_, msg := deployEmail("web", deployMailFailed, deployDetails{
+		_, msg := deployEmail("web", deployDetails{
 			commitMessage: commit,
 			commitSHA:     "abc1234def5678",
 			repoURL:       "https://attacker.example/acme/web",
@@ -776,7 +746,7 @@ func TestDeployEmailContent(t *testing.T) {
 	})
 
 	t.Run("no repo (image-backed) keeps the plain commit paragraph", func(t *testing.T) {
-		_, msg := deployEmail("web", deployMailFailed, deployDetails{commitMessage: commit, repoURL: ""}, logsURL)
+		_, msg := deployEmail("web", deployDetails{commitMessage: commit, repoURL: ""}, logsURL)
 		body := msg.Text()
 		if !strings.Contains(body, "Commit:\n"+commit) {
 			t.Errorf("no repo URL should keep the plain commit paragraph:\n%s", body)

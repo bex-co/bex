@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"sync/atomic"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,14 +76,6 @@ func imageBuildSourceCarrier(id, tenant, image string) *appv1alpha1.App {
 	}
 }
 
-type countingStartedNotifier struct {
-	calls atomic.Int32
-}
-
-func (n *countingStartedNotifier) NotifyDeployStarted(context.Context, string, string, string) {
-	n.calls.Add(1)
-}
-
 type stubBillingGuard struct {
 	err error
 }
@@ -133,8 +124,6 @@ func TestWebhookBuildSourceGitPushMatchingAndFilters(t *testing.T) {
 
 		st := &recordingStore{}
 		svc, cl := newService(st, carrier, imgCarrier)
-		notifier := &countingStartedNotifier{}
-		svc.StartedNotifier = notifier
 		facts := &recordingFactWriter{}
 		svc.EventFacts = facts
 		h := &GitWebhook{Svc: svc, Secret: secret}
@@ -163,9 +152,6 @@ func TestWebhookBuildSourceGitPushMatchingAndFilters(t *testing.T) {
 		}
 		if len(facts.facts) != 0 {
 			t.Fatalf("unexpected service event facts: %+v", facts.facts)
-		}
-		if notifier.calls.Load() != 0 {
-			t.Fatalf("carrier push must not fire service deploy-started notification; got %d", notifier.calls.Load())
 		}
 	})
 
