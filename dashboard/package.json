@@ -66,6 +66,8 @@
     "@tiptap/react": "^3.31.3",
     "@tiptap/suggestion": "^3.31.3",
     "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-unicode11": "0.8.0",
+    "@xterm/addon-webgl": "0.18.0",
     "@xterm/xterm": "^5.5.0",
     "ai": "6.0.241",
     "class-variance-authority": "^0.7.1",

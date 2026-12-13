@@ -16,6 +16,7 @@ const h = vi.hoisted(() => {
   let dataCb: (d: string) => void = () => {};
   const term = {
     loadAddon: () => {},
+    unicode: { activeVersion: "6" },
     open: () => {},
     onData: (cb: (d: string) => void) => {
       dataCb = cb;
@@ -42,6 +43,16 @@ const h = vi.hoisted(() => {
 vi.mock("@xterm/xterm", () => ({
   Terminal: function Terminal() {
     return h.term;
+  },
+}));
+vi.mock("@xterm/addon-unicode11", () => ({
+  Unicode11Addon: function Unicode11Addon() {
+    return {};
+  },
+}));
+vi.mock("@xterm/addon-webgl", () => ({
+  WebglAddon: function WebglAddon() {
+    return { onContextLoss: () => {}, dispose: () => {} };
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({

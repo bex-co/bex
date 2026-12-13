@@ -37,11 +37,20 @@ import {
   type ShellClose,
   START_FAILED,
 } from "@/common/lib/shell-reconnect";
+import {
+  enableUnicode11,
+  enableWebglRenderer,
+} from "@/common/lib/xterm-addons";
 import { restartStartingClock } from "@/common/lib/shell-starting-clock";
 import { cn } from "@/common/lib/utils/utils.ts";
 
 type Status =
-  "connecting" | "starting" | "connected" | "closed" | "ended" | "error";
+  | "connecting"
+  | "starting"
+  | "connected"
+  | "closed"
+  | "ended"
+  | "error";
 
 type CopyKey = Parameters<Translate>[0];
 
@@ -103,12 +112,17 @@ function parseControl(raw: string): ControlFrame | null {
 async function loadTerminal(): Promise<
   (container: HTMLElement) => { term: XTerminal; fit: FitAddon }
 > {
-  const [{ Terminal }, { FitAddon }] = await Promise.all([
-    import("@xterm/xterm"),
-    import("@xterm/addon-fit"),
-  ]);
+  const [{ Terminal }, { FitAddon }, { Unicode11Addon }, { WebglAddon }] =
+    await Promise.all([
+      import("@xterm/xterm"),
+      import("@xterm/addon-fit"),
+      import("@xterm/addon-unicode11"),
+      import("@xterm/addon-webgl"),
+    ]);
   return (container) => {
     const term = new Terminal({
+      // The Unicode 11 addon's `activeVersion` is a proposed API.
+      allowProposedApi: true,
       cursorBlink: true,
       fontSize: 13,
       fontFamily:
@@ -117,7 +131,9 @@ async function loadTerminal(): Promise<
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    enableUnicode11(term, Unicode11Addon);
     term.open(container);
+    enableWebglRenderer(term, WebglAddon);
     fit.fit();
     return { term, fit };
   };

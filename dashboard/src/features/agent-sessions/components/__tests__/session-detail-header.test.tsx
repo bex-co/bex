@@ -171,11 +171,22 @@ vi.mock("@xterm/xterm", () => ({
   Terminal: function Terminal() {
     return {
       loadAddon: () => {},
+      unicode: { activeVersion: "6" },
       open: () => {},
       onData: () => {},
       write: () => {},
       dispose: () => {},
     };
+  },
+}));
+vi.mock("@xterm/addon-unicode11", () => ({
+  Unicode11Addon: function Unicode11Addon() {
+    return {};
+  },
+}));
+vi.mock("@xterm/addon-webgl", () => ({
+  WebglAddon: function WebglAddon() {
+    return { onContextLoss: () => {}, dispose: () => {} };
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({
