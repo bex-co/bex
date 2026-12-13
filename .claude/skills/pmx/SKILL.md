@@ -19,6 +19,7 @@ Parse from `$ARGUMENTS`:
 
 ## 1. Find the proposal
 
+- A `/recap-fix-by-the-way` list has the same Summary: file its items as inbox notes (`/pm add`), and a milestone-sized one through `/pm-brainstorm <title>` first.
 - Use the most recent `/pm-brainstorm` proposal in this conversation: its detail sections (task tables, definition of done, source, goal linkage, expected outcome, why now, Render-parity flag), its Summary and its `/pm` hand-off commands.
 - If the conversation has none, run `/pm-brainstorm for <wN>` first and use what it proposes.
 - `<wN>` from the arguments wins over the workstream the proposal named.

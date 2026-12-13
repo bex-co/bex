@@ -1,0 +1,6 @@
+interface:
+  display_name: "Recap Fix By The Way"
+  short_description: "List the high-value fixes this session surfaced in passing"
+  default_prompt: "Use $recap-fix-by-the-way to list the high-value fixes this session surfaced in passing."
+policy:
+  allow_implicit_invocation: false
