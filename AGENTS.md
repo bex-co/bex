@@ -10,6 +10,7 @@ bex is the open-source, AI-native Render alternative: Go in `lego/` (workspace m
   - Allowlists and canaries are temporary: each needs a dated widen-to-every-workspace task in the same milestone.
   - Never park parity work on an optional decision: ship the parity-sufficient choice and file variants as follow-ups.
 - **Commit or push only when the user runs `/land` (`$land` in Codex), `/loopx`, `/pmx` or `/qa-find-bugs`, or asks for an `rt-*` routine.** Claude Code's built-in `/ship` and `/steward` authorize nothing here. Honor audit-only or no-ship limits.
+- **Work in this checkout, on `main`; avoid `git worktree`.** Read another revision with `git show origin/main:<path>`, and edit only once `main` is up to date. Parallel loops run in separate clones (`/loopx`); the only worktree is the detached one `scripts/ship-gates.sh` makes for itself.
 - **A red main never blocks you.** Fix it first in a lone `fix(ci): …` commit if you can; otherwise ship anyway and report it.
 - **The repository is public.** Never print `.env` or a kubeconfig, and never put another tenant's ids, names or emails in commits, tests, docs or the board.
 - **Local dev environments are pre-approved:** `scripts/dev-env.sh <N> …` and `scripts/mock-cluster.sh`, destructive recovery included. Stay inside your own `dev-N`.
