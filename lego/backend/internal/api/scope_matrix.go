@@ -130,9 +130,37 @@ var keyGrantPseudoOps = map[string][]core.KeyAction{
 	graphQLBuildSourceSensitiveNestedOp: {core.KeyBuildSourcesEnv},
 }
 
+// keyGrantCheck is one operation's grant check: a key passes when it holds
+// every action of need, or every action of one of the alternatives.
 type keyGrantCheck struct {
 	op   string
 	need []core.KeyAction
+	alt  [][]core.KeyAction
+}
+
+// allows reports whether grant satisfies need or any alternative set.
+func (c keyGrantCheck) allows(grant core.KeyGrant) bool {
+	if grant.Allows(c.need...) {
+		return true
+	}
+	return slices.ContainsFunc(c.alt, func(set []core.KeyAction) bool { return grant.Allows(set...) })
+}
+
+// required is what a refusal names: need, then every alternative's actions.
+func (c keyGrantCheck) required() []core.KeyAction {
+	out := slices.Clone(c.need)
+	for _, set := range c.alt {
+		for _, a := range set {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+func newKeyGrantCheck(op string, buildSource bool) keyGrantCheck {
+	return keyGrantCheck{op: op, need: keyGrantActionsForOp(op, buildSource), alt: keyPermissionAlternatives[op]}
 }
 
 func keyGrantActionsForOp(op string, buildSource bool) []core.KeyAction {
@@ -163,7 +191,7 @@ func isBuildSourceTargetID(raw string) bool {
 func (s *Server) requireKeyGrant(ctx context.Context, ops ...string) error {
 	checks := make([]keyGrantCheck, len(ops))
 	for i, op := range ops {
-		checks[i] = keyGrantCheck{op: op, need: keyGrantActionsForOp(op, false)}
+		checks[i] = newKeyGrantCheck(op, false)
 	}
 	return s.requireKeyGrantChecks(ctx, checks)
 }
@@ -180,12 +208,12 @@ func (s *Server) requireKeyGrantChecks(ctx context.Context, checks []keyGrantChe
 		if grant.Organization != "" && organizationKeyOps[c.op] {
 			continue
 		}
-		if !grant.Allows(c.need...) {
+		if !c.allows(grant) {
 			s.recordScopeClassDenial(ctx, c.op, keyGrantDenialClass)
 			if grant.Organization != "" {
-				return organizationKeyRefusal(c.need)
+				return organizationKeyRefusal(c.required())
 			}
-			return core.NewKeyPermissionDeniedError(c.need)
+			return core.NewKeyPermissionDeniedError(c.required())
 		}
 	}
 	return nil
@@ -505,7 +533,7 @@ func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops
 					targetBDS = true
 				}
 			}
-			checks = append(checks, keyGrantCheck{op: opName, need: keyGrantActionsForOp(opName, targetBDS)})
+			checks = append(checks, newKeyGrantCheck(opName, targetBDS))
 			// envVars/secretFiles return {envVar}/{secretFile} envelope wrappers
 			// whose root op already enforces the target-kind env-view grant;
 			// skip nested escalation so a bds- target is not also charged services.env.view.
@@ -519,10 +547,10 @@ func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops
 		}
 	}
 	if needsServiceNested {
-		checks = append(checks, keyGrantCheck{op: graphQLSensitiveNestedOp, need: keyGrantActionsForOp(graphQLSensitiveNestedOp, false)})
+		checks = append(checks, newKeyGrantCheck(graphQLSensitiveNestedOp, false))
 	}
 	if needsBuildSourceNested {
-		checks = append(checks, keyGrantCheck{op: graphQLBuildSourceSensitiveNestedOp, need: keyGrantActionsForOp(graphQLBuildSourceSensitiveNestedOp, false)})
+		checks = append(checks, newKeyGrantCheck(graphQLBuildSourceSensitiveNestedOp, false))
 	}
 	return checks
 }

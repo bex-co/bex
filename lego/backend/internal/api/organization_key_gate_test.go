@@ -181,12 +181,11 @@ func TestWorkspaceKeyRefusalNamesWhatTheOperationNeeds(t *testing.T) {
 		if err == nil {
 			continue
 		}
-		need, mapped := keyPermissionOps[op]
-		if !mapped {
+		if _, mapped := keyPermissionOps[op]; !mapped {
 			t.Errorf("%s is not in keyPermissionOps", op)
 			continue
 		}
-		if want := core.NewKeyPermissionDeniedError(need).Error(); err.Error() != want {
+		if want := core.NewKeyPermissionDeniedError(newKeyGrantCheck(op, false).required()).Error(); err.Error() != want {
 			t.Errorf("%s refused a Clear all workspace key with %q, want %q", op, err.Error(), want)
 		}
 	}

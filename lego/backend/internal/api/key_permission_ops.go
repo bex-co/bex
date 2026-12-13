@@ -48,6 +48,9 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //     Render's docs place it in (custom domains and disks are a service's
 //     configuration, registry credentials and plan settings the workspace's),
 //     or one of bex's own areas (Cloud agents, Git);
+//   - a read Render's table lists under two areas takes either: the entry
+//     names one and keyPermissionAlternatives the other (the stream settings
+//     reads: Workspaces Read or Monitoring Read, w2/m1063);
 //   - core.KeyAnyGrant: any key may call it, since it names the caller, its
 //     workspace or the platform's catalogs;
 //   - core.KeyNoGrant: no catalog permission covers it (API, SSH, and
@@ -245,6 +248,22 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // BUILD_AND_DEPLOY) ahead of mutating the App CR or group links whenever the
 // resolved deploy mode rolls or rebuilds.
 //
+// keyPermissionAlternatives are the other action sets that also suffice for an
+// operation, beside its keyPermissionOps entry: a key holding every action of
+// the entry, or every action of any one alternative, passes. Render's table
+// lists "View log forwarding and metrics stream settings" at Monitoring Read
+// and "View log and metric stream settings" at Workspaces Read; either
+// permission reads the settings and only Workspaces Read & write updates them.
+var keyPermissionAlternatives = map[string][][]core.KeyAction{
+	"GQL Query.logStreamSettings":                     {{core.KeyMonitoringStreams}},
+	"GQL Query.otelIntegrationForOwner":               {{core.KeyMonitoringStreams}},
+	"GQL Query.ownerLogStreamEligability":             {{core.KeyMonitoringStreams}},
+	"REST GET /v1/logs/streams/owner/{ownerId}":       {{core.KeyMonitoringStreams}},
+	"REST GET /v1/logs/streams/resource":              {{core.KeyMonitoringStreams}},
+	"REST GET /v1/logs/streams/resource/{resourceId}": {{core.KeyMonitoringStreams}},
+	"REST GET /v1/metrics-stream/{ownerId}":           {{core.KeyMonitoringStreams}},
+}
+
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{

@@ -1,19 +1,19 @@
 # w2 · m1063 — A key with Monitoring Read reads log and metric stream settings, as Render's API-key table lists, and every catalog action is required by an operation
 
-**Worker:** worker2 **Goal:** a scoped API key whose grant holds Monitoring Read, and not Workspaces Read, reads the workspace's and its resources' log-stream and metric-stream settings on REST and GraphQL, as Render's table grants "View log forwarding and metrics stream settings" at Monitoring Read; and a test fails on any catalog action no operation requires. **Status:** todo
+**Worker:** worker2 **Goal:** a scoped API key whose grant holds Monitoring Read, and not Workspaces Read, reads the workspace's and its resources' log-stream and metric-stream settings on REST and GraphQL, as Render's table grants "View log forwarding and metrics stream settings" at Monitoring Read; and a test fails on any catalog action no operation requires. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | An operation's key entry can name alternatives, any one of which suffices | 60m | — |
-| [t002](t002.md) | The stream-settings reads accept Monitoring Read or Workspaces Read | 30m | t001 |
-| [t003](t003.md) | A census fails on a catalog action no operation requires | 20m | t002 |
-| [t004](t004.md) | Three keys read and write stream settings on REST and GraphQL | 45m | t002 |
-| [t005](t005.md) | Render parity | 25m | t003, t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 25m | t005 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t001](done/t001.md) | An operation's key entry can name alternatives, any one of which suffices — **DONE** | 60m | — |
+| [t002](done/t002.md) | The stream-settings reads accept Monitoring Read or Workspaces Read — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | A census fails on a catalog action no operation requires — **DONE** | 20m | t002 |
+| [t004](done/t004.md) | Three keys read and write stream settings on REST and GraphQL — **DONE** | 45m | t002 |
+| [t005](done/t005.md) | Render parity — **DONE** | 25m | t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 25m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~3h50m**.
 
@@ -35,3 +35,7 @@ Total: **8 tasks, ~3h50m**.
 - **Why now:** log and metric streams shipped in w6/m1003–m1006, so their settings are live, and a Monitoring-scoped key is refused today. The census closes the class beside w36/m1044, which guards the catalog's roles against its verbs; this guards the catalog's actions against the operations.
 - **Collision:** w36/m1044 edits the catalog's relations in `core/keygrant.go`. This milestone changes how operations name actions (`api/`), not the catalog; rebase on m1044 if both are open at once.
 - **Render parity task:** included (t005). REST and GraphQL key refusals change. MCP has no stream tools, on bex or in Render's MCP server; t005 rechecks upstream. The dashboard key picker already lists the action and is unchanged.
+
+## Outcome (2026-12-13)
+
+Shipped: `keyPermissionAlternatives` (`api/key_permission_ops.go`) and `keyGrantCheck.allows`/`required` (`api/scope_matrix.go`); the seven stream-settings reads accept Monitoring Read or Workspaces Read, writes unchanged; `key_stream_alternatives_test.go` holds the three-key REST and GraphQL proof and `TestEveryCatalogActionIsRequiredByAnOperation`. MCP has no stream tools; Render's MCP server was not re-read offline.
