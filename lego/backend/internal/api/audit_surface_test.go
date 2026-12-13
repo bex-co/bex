@@ -404,8 +404,8 @@ func TestAuditDirectionSurface(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(out.Errors) == 0 || !strings.Contains(out.Errors[0].Message, "sideways") {
-		t.Errorf("GraphQL direction=sideways: errors = %+v, want a named error", out.Errors)
+	if len(out.Errors) == 0 || !strings.Contains(out.Errors[0].Message, "direction must be one of forward|backward") {
+		t.Errorf("GraphQL direction=sideways: errors = %+v, want REST's direction sentence", out.Errors)
 	}
 }
 

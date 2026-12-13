@@ -237,8 +237,8 @@ func TestListRejectsUnknownDirection(t *testing.T) {
 	if !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("List(direction=sideways): err = %v, want ErrBadRequest", err)
 	}
-	if !strings.Contains(err.Error(), "sideways") {
-		t.Errorf("error %q should name the offending value", err)
+	if !strings.Contains(err.Error(), "direction must be one of forward|backward") {
+		t.Errorf("error %q should be REST's direction sentence", err)
 	}
 	if fs.gotWorkspace != "" {
 		t.Errorf("store consulted despite invalid direction")

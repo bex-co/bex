@@ -256,7 +256,7 @@ func TestParseEnum(t *testing.T) {
 	if !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("unknown value = %v, want ErrBadRequest", err)
 	}
-	for _, want := range []string{"verificationStatus", `"maybe"`, "pending|verified"} {
+	for _, want := range []string{"verificationStatus", "must be one of", "pending|verified"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q missing %q", err, want)
 		}
@@ -298,8 +298,8 @@ func TestParseDirection(t *testing.T) {
 	for _, c := range cases {
 		oldestFirst, err := ParseDirection(c.direction)
 		if c.wantBadReqest {
-			if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), c.direction) {
-				t.Errorf("ParseDirection(%q) = %v, want a bad request naming the value", c.direction, err)
+			if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "direction must be one of forward|backward") {
+				t.Errorf("ParseDirection(%q) = %v, want REST's direction sentence", c.direction, err)
 			}
 			continue
 		}

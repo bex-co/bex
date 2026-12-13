@@ -364,12 +364,14 @@ func (w TimeWindow) ContainsTime(value time.Time) bool {
 // ParseEnum validates one optional list-filter enum, returning it unchanged
 // when empty (absent ⇒ unfiltered) or allowed, and a named bad request
 // otherwise. Adapters with typed arguments (GraphQL/MCP) share it with REST so
-// one vocabulary and one 400 message serve every surface.
+// one vocabulary and one 400 message serve every surface: the sentence is the
+// one REST's request gate answers, "<key> must be one of a|b" (w2/m1012), so
+// list the values in Render's order.
 func ParseEnum(key, value string, allowed ...string) (string, error) {
 	if value == "" || slices.Contains(allowed, value) {
 		return value, nil
 	}
-	return "", fmt.Errorf("%w: unknown %s %q (want %s)", ErrBadRequest, key, value, strings.Join(allowed, "|"))
+	return "", fmt.Errorf("%w: %s must be one of %s", ErrBadRequest, key, strings.Join(allowed, "|"))
 }
 
 // Filter returns the items satisfying keep, in order. It allocates a new slice
@@ -399,8 +401,8 @@ const (
 // DirectionForward oldest-first; anything else is a named ErrBadRequest.
 func ParseDirection(direction string) (oldestFirst bool, err error) {
 	if direction != "" && direction != DirectionBackward && direction != DirectionForward {
-		return false, fmt.Errorf("%w: unknown direction %q (want %s|%s)",
-			ErrBadRequest, direction, DirectionBackward, DirectionForward)
+		return false, fmt.Errorf("%w: direction must be one of %s|%s",
+			ErrBadRequest, DirectionForward, DirectionBackward)
 	}
 	return direction == DirectionForward, nil
 }

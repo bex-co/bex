@@ -79,7 +79,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if cursor, ok := p.Args["cursor"].(string); ok {
 					p.Args["cursor"] = ids.EnvironmentPublicID(cursor)
 				}
-				return gqlutil.Page(p, out, func(e EnvironmentView) string { return e.ID }), nil
+				return gqlutil.Page(p, out, func(e EnvironmentView) string { return e.ID })
 			},
 		},
 		"workspaceEnvironments": &graphql.Field{
@@ -106,7 +106,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if cursor, ok := p.Args["cursor"].(string); ok {
 					p.Args["cursor"] = ids.EnvironmentPublicID(cursor)
 				}
-				return gqlutil.Page(p, out, func(e EnvironmentView) string { return e.ID }), nil
+				return gqlutil.Page(p, out, func(e EnvironmentView) string { return e.ID })
 			},
 		},
 		"environment": &graphql.Field{

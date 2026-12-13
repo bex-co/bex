@@ -1329,7 +1329,7 @@ func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
 	if verificationStatus == "pending" {
 		verificationStatus = "unverified"
 	}
-	status, err := core.ParseEnum("verificationStatus", verificationStatus, "unverified", "verified")
+	status, err := core.ParseEnum("verificationStatus", verificationStatus, "verified", "unverified")
 	if err != nil {
 		return nil, err
 	}

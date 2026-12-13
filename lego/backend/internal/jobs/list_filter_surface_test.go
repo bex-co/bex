@@ -97,7 +97,7 @@ func TestListFiltersReachTheStoreOnEverySurface(t *testing.T) {
 // An unknown status or a malformed bound is refused with the message REST
 // gives, and never reaches the store.
 func TestListFiltersRefuseBadInputOnEverySurface(t *testing.T) {
-	const badStatus = "unknown status"
+	const badStatus = "status must be one of pending|running|succeeded|failed|canceled"
 	for _, tc := range []struct {
 		name    string
 		rest    string

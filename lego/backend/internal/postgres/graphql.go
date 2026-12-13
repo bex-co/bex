@@ -596,7 +596,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return gqlutil.Page(p, out, func(pg PostgresView) string { return pg.ID }), nil
+				return gqlutil.Page(p, out, func(pg PostgresView) string { return pg.ID })
 			},
 		},
 		"database": gqlutil.IDVerb(postgresGQLType, s.GetPostgres), // Render's dashboard query name

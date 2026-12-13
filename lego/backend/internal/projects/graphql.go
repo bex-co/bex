@@ -99,7 +99,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				return s.listProjectsFetched(p.Context, workspaceID, func(ps []ProjectView) []ProjectView {
-					return gqlutil.Page(p, ps, func(project ProjectView) string { return project.ID })
+					// The limit was judged above, so Page cannot refuse it.
+					page, _ := gqlutil.Page(p, ps, func(project ProjectView) string { return project.ID })
+					return page
 				})
 			},
 		},

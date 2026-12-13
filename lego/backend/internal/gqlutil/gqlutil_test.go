@@ -97,7 +97,7 @@ func pageSchema(t *testing.T, count int) graphql.Schema {
 					Type: graphql.NewList(itemType),
 					Args: PageArgs(nil),
 					Resolve: func(p graphql.ResolveParams) (any, error) {
-						return Page(p, items, func(i pageItem) string { return i.ID }), nil
+						return Page(p, items, func(i pageItem) string { return i.ID })
 					},
 				},
 			},
@@ -158,7 +158,10 @@ func TestPageAppliesTheDefaultLimitOnceEitherArgumentIsNamed(t *testing.T) {
 	}
 }
 
-func TestPageClampsTheLimitToRendersBounds(t *testing.T) {
+// TestPageRefusesALimitOutsideRendersBounds is w2/m1012: a limit outside
+// [1, 100] is REST's 400 on every list that pages through Page, where it
+// used to clamp and answer a page the caller did not ask for.
+func TestPageRefusesALimitOutsideRendersBounds(t *testing.T) {
 	schema := pageSchema(t, 200)
 	for _, tc := range []struct {
 		name  string
@@ -166,19 +169,19 @@ func TestPageClampsTheLimitToRendersBounds(t *testing.T) {
 		want  int
 	}{
 		{name: "in range", query: `{ items(limit: 5) { id } }`, want: 5},
-		{name: "above max clamps down", query: `{ items(limit: 500) { id } }`, want: core.MaxPageLimit},
 		{name: "at max", query: `{ items(limit: 100) { id } }`, want: core.MaxPageLimit},
-		// limit:0 is a degenerate input. core.PageLimit floors it at 1 rather
-		// than treating it as "unset", so an explicit zero yields one item, not
-		// the default page. Pinned because internal/envgroups' own paging
-		// helper once disagreed here (it keyed on limit == 0 and returned the
-		// default 20 instead); the env-group list now goes through Page.
-		{name: "explicit zero floors at one", query: `{ items(limit: 0) { id } }`, want: 1},
-		{name: "negative floors at one", query: `{ items(limit: -7) { id } }`, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := queryIDs(t, schema, tc.query); len(got) != tc.want {
 				t.Fatalf("%s returned %d items, want %d", tc.query, len(got), tc.want)
+			}
+		})
+	}
+	for _, limit := range []string{"0", "-7", "101", "500"} {
+		t.Run("refuses "+limit, func(t *testing.T) {
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items(limit: ` + limit + `) { id } }`})
+			if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "limit must be an integer between 1 and 100") {
+				t.Fatalf("limit %s = %v, want REST's limit refusal", limit, result.Errors)
 			}
 		})
 	}

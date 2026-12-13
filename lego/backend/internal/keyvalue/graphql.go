@@ -143,7 +143,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return gqlutil.Page(p, out, func(kv KeyValueView) string { return kv.ID }), nil
+				return gqlutil.Page(p, out, func(kv KeyValueView) string { return kv.ID })
 			},
 		},
 		"keyValue": gqlutil.IDVerb(keyValueGQLType, s.GetKeyValue),

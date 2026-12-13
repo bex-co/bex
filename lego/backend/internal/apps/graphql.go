@@ -1513,7 +1513,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.gqlServices(p.Context, gqlutil.Page(p, out, func(a AppView) string { return a.ID })), nil
+				page, err := gqlutil.Page(p, out, func(a AppView) string { return a.ID })
+				if err != nil {
+					return nil, err
+				}
+				return s.gqlServices(p.Context, page), nil
 			},
 		},
 		"server":  gqlutil.IDVerb(serviceGQLType, s.Get), // Render's dashboard query name
@@ -1634,7 +1638,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return gqlutil.Page(p, out, func(d DomainView) string { return d.Name }), nil
+				return gqlutil.Page(p, out, func(d DomainView) string { return d.Name })
 			},
 		},
 		"customDomain": gqlutil.ArgMutation(customDomainGQLType, "name", s.GetDomain),

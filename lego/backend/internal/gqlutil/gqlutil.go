@@ -493,8 +493,9 @@ func IntPtr(args map[string]any, key string) *int {
 
 // Page applies Render's cursor-pagination contract to a list resolver's result:
 // it reads the shared `cursor`/`limit` arguments, defaults an absent limit to
-// core.DefaultPageLimit, clamps a supplied one through core.PageLimit, and hands
-// the window to core.StablePage. cursorOf yields each item's opaque cursor.
+// core.DefaultPageLimit, refuses a supplied one outside [1, core.MaxPageLimit]
+// as REST's limit gate does (w2/m1012), and hands the window to
+// core.StablePage. cursorOf yields each item's opaque cursor.
 //
 // The `requested` flag StablePage takes is deliberately `cursorSet || limitSet`
 // rather than a constant: a caller that named NEITHER argument gets the whole
@@ -506,15 +507,16 @@ func IntPtr(args map[string]any, key string) *int {
 // apps (services, customDomains), environments, projects, postgres, and
 // keyvalue fragments — enough that the defaulting rule could drift per feature
 // without anything failing.
-func Page[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) []T {
+func Page[T any](p graphql.ResolveParams, items []T, cursorOf func(T) string) ([]T, error) {
 	cursor, cursorSet := p.Args["cursor"].(string)
-	limit, limitSet := p.Args["limit"].(int)
+	limit, limitSet, err := PageLimitRange(p.Args)
+	if err != nil {
+		return nil, err
+	}
 	if !limitSet {
 		limit = core.DefaultPageLimit
-	} else {
-		limit = core.PageLimit(limit)
 	}
-	return core.StablePage(items, cursor, limit, cursorSet || limitSet, cursorOf)
+	return core.StablePage(items, cursor, limit, cursorSet || limitSet, cursorOf), nil
 }
 
 // OwnerScoped selects the requested workspace from a resolver's optional

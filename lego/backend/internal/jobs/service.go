@@ -680,13 +680,13 @@ func (s *Service) recordJobRunEnded(ctx context.Context, appID string, j store.J
 	}
 }
 
+// statusVocabulary is Render's job status enum in its order, the sentence a
+// list refuses an unknown status with on every surface.
+var statusVocabulary = []string{store.JobPending, store.JobRunning, store.JobSucceeded, store.JobFailed, store.JobCanceled}
+
 // StatusValid reports whether s is one of the Render job status values.
 func StatusValid(s string) bool {
-	switch s {
-	case store.JobPending, store.JobRunning, store.JobSucceeded, store.JobFailed, store.JobCanceled:
-		return true
-	}
-	return false
+	return slices.Contains(statusVocabulary, s)
 }
 
 // FilterFromStrings builds a ListFilter from string-typed values coming from
@@ -736,7 +736,7 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 		if lowered := strings.ToLower(s); StatusValid(lowered) {
 			f.Statuses = append(f.Statuses, lowered)
 		} else {
-			return ListFilter{}, fmt.Errorf("%w: unknown status %q", core.ErrBadRequest, s)
+			return ListFilter{}, fmt.Errorf("%w: status must be one of %s", core.ErrBadRequest, strings.Join(statusVocabulary, "|"))
 		}
 	}
 	return f, nil
