@@ -55,20 +55,6 @@ const enObservability: Record<string, TranslationEntry> = {
     message: "These services have log stream overrides configured.",
     description: "Help under the Overrides label",
   },
-  "observability.overridesEmpty": {
-    message: "No service overrides the default.",
-    description: "Shown when no service overrides the default",
-  },
-  "observability.overridesNeedPro": {
-    message:
-      "Overriding a service's log stream needs a Pro or higher workspace.",
-    description:
-      "Shown to a Hobby workspace in place of the Add override button",
-  },
-  "observability.addOverride": {
-    message: "Add override",
-    description: "Button that adds a per-service log stream override",
-  },
   "observability.searchOverrides": {
     message: "Search overrides",
     description: "Placeholder and label of the overrides search field",
@@ -81,22 +67,9 @@ const enObservability: Record<string, TranslationEntry> = {
     message: "Log Endpoint",
     description: "Overrides table column header and default card label",
   },
-  "observability.colActions": {
-    message: "Actions",
-    description: "Screen-reader header of the overrides table's actions column",
-  },
   "observability.excluded": {
     message: "Excluded",
     description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.rowActions": {
-    message: "Actions for {name}",
-    description:
-      "aria-label of an override row's overflow menu; {name} is the service",
-  },
-  "observability.editOverride": {
-    message: "Edit override",
-    description: "Overflow menu item that edits an override",
   },
   "observability.resetToDefault": {
     message: "Reset to default",

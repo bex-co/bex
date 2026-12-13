@@ -55,20 +55,6 @@ const ptObservability: Record<string, TranslationEntry> = {
     message: "Estes serviços têm substituições de fluxo de logs configuradas.",
     description: "Help under the Overrides label",
   },
-  "observability.overridesEmpty": {
-    message: "Nenhum serviço substitui o padrão.",
-    description: "Shown when no service overrides the default",
-  },
-  "observability.overridesNeedPro": {
-    message:
-      "Substituir o fluxo de logs de um serviço exige um workspace Pro ou superior.",
-    description:
-      "Shown to a Hobby workspace in place of the Add override button",
-  },
-  "observability.addOverride": {
-    message: "Adicionar substituição",
-    description: "Button that adds a per-service log stream override",
-  },
   "observability.searchOverrides": {
     message: "Pesquisar substituições",
     description: "Placeholder and label of the overrides search field",
@@ -81,22 +67,9 @@ const ptObservability: Record<string, TranslationEntry> = {
     message: "Endpoint de logs",
     description: "Overrides table column header and default card label",
   },
-  "observability.colActions": {
-    message: "Ações",
-    description: "Screen-reader header of the overrides table's actions column",
-  },
   "observability.excluded": {
     message: "Excluído",
     description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.rowActions": {
-    message: "Ações para {name}",
-    description:
-      "aria-label of an override row's overflow menu; {name} is the service",
-  },
-  "observability.editOverride": {
-    message: "Editar substituição",
-    description: "Overflow menu item that edits an override",
   },
   "observability.resetToDefault": {
     message: "Redefinir para o padrão",

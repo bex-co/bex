@@ -55,20 +55,6 @@ const ruObservability: Record<string, TranslationEntry> = {
     message: "Для этих сервисов настроены переопределения потока логов.",
     description: "Help under the Overrides label",
   },
-  "observability.overridesEmpty": {
-    message: "Ни один сервис не переопределяет значение по умолчанию.",
-    description: "Shown when no service overrides the default",
-  },
-  "observability.overridesNeedPro": {
-    message:
-      "Для переопределения потока логов сервиса нужно рабочее пространство Pro или выше.",
-    description:
-      "Shown to a Hobby workspace in place of the Add override button",
-  },
-  "observability.addOverride": {
-    message: "Добавить переопределение",
-    description: "Button that adds a per-service log stream override",
-  },
   "observability.searchOverrides": {
     message: "Поиск переопределений",
     description: "Placeholder and label of the overrides search field",
@@ -81,22 +67,9 @@ const ruObservability: Record<string, TranslationEntry> = {
     message: "Конечная точка логов",
     description: "Overrides table column header and default card label",
   },
-  "observability.colActions": {
-    message: "Действия",
-    description: "Screen-reader header of the overrides table's actions column",
-  },
   "observability.excluded": {
     message: "Исключён",
     description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.rowActions": {
-    message: "Действия для {name}",
-    description:
-      "aria-label of an override row's overflow menu; {name} is the service",
-  },
-  "observability.editOverride": {
-    message: "Изменить переопределение",
-    description: "Overflow menu item that edits an override",
   },
   "observability.resetToDefault": {
     message: "Сбросить к значению по умолчанию",

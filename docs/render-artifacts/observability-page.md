@@ -35,7 +35,7 @@ Shown only when the workspace has overrides. Row label "Overrides", help "These 
 
 - **Service cell:** the resource's icon and name, linking to the service's `settings#service-log-stream`. The workspace's own row (a resource of type owner) is the name only.
 - **Log Endpoint cell:** the badge "Excluded" for `setting: drop`, else the endpoint.
-- The page edits no override. Each one is edited on the service's own Settings page, below.
+- The page edits no override. Each one is edited on the service's own Settings page, below. bex matches this (w6/280): no "Add override" button, no row menu, no plan line on Hobby, and the section is absent when the workspace has no overrides.
 
 ### The service's own Log Stream section (service Settings, `#service-log-stream`)
 

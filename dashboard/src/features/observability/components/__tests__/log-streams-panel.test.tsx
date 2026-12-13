@@ -51,14 +51,10 @@ vi.mock("@tanstack/react-router", () => ({
 
 const saveDefault = vi.fn();
 const removeDefault = vi.fn();
-const saveOverride = vi.fn();
-const resetOverride = vi.fn();
 vi.mock("@/features/observability/hooks/use-log-stream-actions", () => ({
   useLogStreamActions: () => ({
     saveDefault,
     removeDefault,
-    saveOverride,
-    resetOverride,
     busy: false,
   }),
 }));
@@ -86,8 +82,6 @@ beforeEach(() => {
   canManage = true;
   saveDefault.mockReset().mockResolvedValue(null);
   removeDefault.mockReset().mockResolvedValue(null);
-  saveOverride.mockReset().mockResolvedValue(null);
-  resetOverride.mockReset().mockResolvedValue(null);
 });
 
 describe("the default destination", () => {
@@ -225,10 +219,6 @@ describe("who may change it", () => {
     ];
     render(<LogStreamsPanel />);
     expect(screen.getByRole("button", { name: /Set default/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Add override/ })).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Actions for api" }),
-    ).toBeDisabled();
   });
 });
 
@@ -259,98 +249,21 @@ describe("overrides", () => {
     expect(within(rows[2]).getByText("other.example.com:9")).toBeVisible();
   });
 
-  it("adds an override that forwards nothing, naming a service without one", async () => {
-    state.overrides = [state.overrides[1]];
-    const user = userEvent.setup();
-    render(<LogStreamsPanel />);
-    await user.click(screen.getByRole("button", { name: /Add override/ }));
-    const dialog = screen.getByRole("dialog", {
-      name: "Override default log stream",
-    });
-    await user.click(within(dialog).getByRole("combobox"));
-    // The worker has an override already and a static site streams nothing.
-    expect(screen.getByRole("option", { name: "api" })).toBeVisible();
-    expect(screen.queryByRole("option", { name: "worker" })).toBeNull();
-    expect(screen.queryByRole("option", { name: "docs" })).toBeNull();
-    await user.click(screen.getByRole("option", { name: "api" }));
-    await user.click(
-      within(dialog).getByRole("radio", {
-        name: "Don't forward this service's logs",
-      }),
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Save override" }),
-    );
-    expect(saveOverride).toHaveBeenCalledWith("srv-api", { setting: "drop" });
-  });
-
-  it("redirects to another endpoint on Scale", async () => {
-    const user = userEvent.setup();
-    render(<LogStreamsPanel />);
-    await user.click(
-      screen.getByRole("button", { name: "Actions for worker" }),
-    );
-    await user.click(screen.getByRole("menuitem", { name: "Edit override" }));
-    const dialog = screen.getByRole("dialog", {
-      name: "Override default log stream",
-    });
-    const endpoint = within(dialog).getByLabelText("Log Endpoint");
-    expect(endpoint).toHaveValue("other.example.com:9");
-    await user.clear(endpoint);
-    await user.type(endpoint, "third.example.com:3");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Save override" }),
-    );
-    expect(saveOverride).toHaveBeenCalledWith("srv-worker", {
-      setting: "send",
-      endpoint: "third.example.com:3",
-      token: "",
-    });
-  });
-
-  it("offers only Don't forward on Pro, with the Scale badge on the other choice", async () => {
-    state.eligibility = { canDrop: true, canRedirect: false };
-    const user = userEvent.setup();
-    render(<LogStreamsPanel />);
-    await user.click(screen.getByRole("button", { name: /Add override/ }));
-    const dialog = screen.getByRole("dialog", {
-      name: "Override default log stream",
-    });
-    const send = within(dialog).getByRole("radio", {
-      name: "Forward to a different destination",
-    });
-    expect(send).toBeDisabled();
-    expect(within(dialog).getByText("Scale")).toBeVisible();
-    expect(
-      within(dialog).getByRole("radio", {
-        name: "Don't forward this service's logs",
-      }),
-    ).toBeChecked();
-  });
-
-  it("offers no override on Hobby, and says what the plan needs", () => {
+  it("edits no override: no button, no row menu, and no plan line on Hobby", () => {
     state.eligibility = { canDrop: false, canRedirect: false };
     render(<LogStreamsPanel />);
     expect(screen.queryByRole("button", { name: /Add override/ })).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "needs a Pro or higher workspace",
-    );
+    expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/needs a Pro/)).toBeNull();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
   });
 
-  it("resets one override to the default after a confirmation", async () => {
-    const user = userEvent.setup();
+  it("shows no Overrides section when the workspace has none", () => {
+    state.overrides = [];
     render(<LogStreamsPanel />);
-    await user.click(screen.getByRole("button", { name: "Actions for api" }));
-    await user.click(
-      screen.getByRole("menuitem", { name: "Reset to default" }),
-    );
-    const dialog = screen.getByRole("alertdialog");
-    expect(dialog).toHaveTextContent("logs.example.com:6514");
-    expect(resetOverride).not.toHaveBeenCalled();
-    await user.click(
-      within(dialog).getByRole("button", { name: "Confirm and reset" }),
-    );
-    expect(resetOverride).toHaveBeenCalledWith("srv-api");
+    expect(screen.queryByText("Overrides")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
   });
 });
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, MoreHorizontal, Plus, ShieldAlert } from "lucide-react";
 import {
@@ -39,13 +39,8 @@ import {
   DefaultDestinationDialog,
   LOG_STREAMS_DOCS,
 } from "@/features/observability/components/default-destination-dialog";
-import {
-  OverrideDialog,
-  type OverrideTarget,
-} from "@/features/observability/components/override-dialog";
 import { useLogStreamActions } from "@/features/observability/hooks/use-log-stream-actions";
 import { useLogStreams } from "@/features/observability/hooks/use-log-streams";
-import type { LogStreamOverrideView } from "@/features/observability/types";
 
 /** The delete prompt's phrase, as Render's Delete Log Stream asks for it. */
 const DELETE_PHRASE = "sudo delete log stream";
@@ -56,11 +51,7 @@ const SEARCH_FROM_ROWS = 5;
 /** Render's Overrides pager: five rows a page, or 10 or 25, shown from ten rows. */
 const OVERRIDE_PAGING = { sizes: [5, 10, 25], barFromRows: 10 } as const;
 
-type Dialog =
-  | { kind: "default" }
-  | { kind: "delete" }
-  | { kind: "override"; override?: LogStreamOverrideView }
-  | { kind: "reset"; override: LogStreamOverrideView };
+type Dialog = { kind: "default" } | { kind: "delete" };
 
 /**
  * Integrations › Observability › Log Streams (w6/m1004; Render's page,
@@ -71,21 +62,13 @@ type Dialog =
  */
 export function LogStreamsPanel() {
   const { t } = useTranslations();
-  const { defaultStream, overrides, eligibility, loading, error } =
-    useLogStreams();
+  const { defaultStream, overrides, loading, error } = useLogStreams();
   const actions = useLogStreamActions();
   const { canManage, loaded } = useCapabilities();
   const { services } = useServices({ poll: false });
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [filter, setFilter] = useState("");
 
-  const targets: OverrideTarget[] = useMemo(
-    () =>
-      services
-        .filter((s) => s.type !== "static_site")
-        .map((s) => ({ id: s.id, name: s.name })),
-    [services],
-  );
   const nameOf = (id: string) => services.find((s) => s.id === id)?.name ?? id;
   const rows = overrides.filter((o) => {
     const q = filter.trim().toLowerCase();
@@ -105,7 +88,6 @@ export function LogStreamsPanel() {
     loaded && !canManage ? t("observability.adminOnly") : undefined;
   const writable = loaded && canManage;
   const hasDefault = defaultStream.endpoint !== "";
-  const overridable = eligibility.canDrop || eligibility.canRedirect;
   const forbidden = isForbiddenError(error);
   const failed = error && !hasDefault && overrides.length === 0;
 
@@ -206,63 +188,38 @@ export function LogStreamsPanel() {
               </div>
             </section>
 
-            <section
-              aria-labelledby="log-overrides-label"
-              className="grid gap-3 border-t pt-8 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
-            >
-              <div>
-                <h3 id="log-overrides-label" className="text-sm font-medium">
-                  {t("observability.overridesLabel")}
-                </h3>
-                <p className="text-muted-foreground text-sm">
-                  {t("observability.overridesHelp")}
-                </p>
-              </div>
-              <div className="space-y-4">
-                {loaded && !overridable && !loading ? (
-                  <p className="text-muted-foreground text-sm" role="status">
-                    {t("observability.overridesNeedPro")}
-                  </p>
-                ) : (
-                  <PermissionTooltip reason={adminReason}>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!writable || !overridable}
-                      onClick={() => setDialog({ kind: "override" })}
-                    >
-                      <Plus /> {t("observability.addOverride")}
-                    </Button>
-                  </PermissionTooltip>
-                )}
-                {overrides.length >= SEARCH_FROM_ROWS ? (
-                  <Input
-                    type="search"
-                    value={filter}
-                    onChange={(e) => {
-                      setFilter(e.target.value);
-                      resetPageIndex();
-                    }}
-                    placeholder={t("observability.searchOverrides")}
-                    aria-label={t("observability.searchOverrides")}
-                    className="max-w-64"
-                  />
-                ) : null}
-                {overrides.length === 0 ? (
+            {overrides.length > 0 ? (
+              <section
+                aria-labelledby="log-overrides-label"
+                className="grid gap-3 border-t pt-8 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
+              >
+                <div>
+                  <h3 id="log-overrides-label" className="text-sm font-medium">
+                    {t("observability.overridesLabel")}
+                  </h3>
                   <p className="text-muted-foreground text-sm">
-                    {t("observability.overridesEmpty")}
+                    {t("observability.overridesHelp")}
                   </p>
-                ) : (
+                </div>
+                <div className="space-y-4">
+                  {overrides.length >= SEARCH_FROM_ROWS ? (
+                    <Input
+                      type="search"
+                      value={filter}
+                      onChange={(e) => {
+                        setFilter(e.target.value);
+                        resetPageIndex();
+                      }}
+                      placeholder={t("observability.searchOverrides")}
+                      aria-label={t("observability.searchOverrides")}
+                      className="max-w-64"
+                    />
+                  ) : null}
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead>{t("observability.colService")}</TableHead>
                         <TableHead>{t("observability.colEndpoint")}</TableHead>
-                        <TableHead className="w-12">
-                          <span className="sr-only">
-                            {t("observability.colActions")}
-                          </span>
-                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -289,51 +246,14 @@ export function LogStreamsPanel() {
                               </span>
                             )}
                           </TableCell>
-                          <TableCell className="text-right">
-                            <PermissionTooltip reason={adminReason}>
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    disabled={!writable}
-                                    aria-label={t("observability.rowActions", {
-                                      name: nameOf(o.resourceId),
-                                    })}
-                                  >
-                                    <MoreHorizontal />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      setDialog({
-                                        kind: "override",
-                                        override: o,
-                                      })
-                                    }
-                                  >
-                                    {t("observability.editOverride")}
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      setDialog({ kind: "reset", override: o })
-                                    }
-                                  >
-                                    {t("observability.resetToDefault")}
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </PermissionTooltip>
-                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
-                )}
-                {bar ? <PaginationBar {...bar} /> : null}
-              </div>
-            </section>
+                  {bar ? <PaginationBar {...bar} /> : null}
+                </div>
+              </section>
+            ) : null}
           </>
         )}
       </CardContent>
@@ -358,48 +278,6 @@ export function LogStreamsPanel() {
           confirmLabel={t("observability.deleteConfirm")}
           pending={actions.busy}
           onConfirm={() => void actions.removeDefault()}
-        />
-      ) : null}
-      {dialog?.kind === "override" ? (
-        <OverrideDialog
-          existing={dialog.override}
-          target={
-            dialog.override
-              ? {
-                  id: dialog.override.resourceId,
-                  name: nameOf(dialog.override.resourceId),
-                }
-              : undefined
-          }
-          targets={targets.filter(
-            (s) => !overrides.some((o) => o.resourceId === s.id),
-          )}
-          eligibility={eligibility}
-          busy={actions.busy}
-          onSave={actions.saveOverride}
-          onClose={() => setDialog(null)}
-        />
-      ) : null}
-      {dialog?.kind === "reset" ? (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => !open && setDialog(null)}
-          title={t("observability.resetTitle")}
-          description={t(
-            hasDefault
-              ? "observability.resetBody"
-              : "observability.resetBodyNoDefault",
-            {
-              name: nameOf(dialog.override.resourceId),
-              endpoint: defaultStream.endpoint,
-            },
-          )}
-          confirmLabel={t("observability.resetConfirm")}
-          destructive={false}
-          pending={actions.busy}
-          onConfirm={() =>
-            void actions.resetOverride(dialog.override.resourceId)
-          }
         />
       ) : null}
     </Card>

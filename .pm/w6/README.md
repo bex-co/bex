@@ -642,7 +642,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 - [ ] **277** — [A deploy start sends no email, as on Render, and the records stop calling bex's email plain-text](277.md) (~1h) ← same proposal, item 3
 - [ ] **278** — [The Metrics Stream provider dropdown follows Render's order](blocked/278.md) (~30m) **BLOCKED (the user opens Render's Add destination dropdown and says whether Pydantic Logfire is listed before or after New Relic; public docs and the capture do not settle it)** ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [x] **279** — [render-dashboard-ops reports six rows missing and five gone](done/279.md) (~1h) — done 2026-12-12 ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
-- [ ] **280** — [The Observability Overrides list adds an "Add override" button and a Hobby line Render's page lacks](280.md) (~30m) ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
+- [x] **280** — [The Observability Overrides list adds an "Add override" button and a Hobby line Render's page lacks](done/280.md) (~30m) — done 2026-12-12 ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [x] **281** — [A sandbox group's delete confirmation counts what goes with it, as Render's does](done/281.md) (~1h30m) — done 2026-12-12 ← found by [w6/279](done/279.md) 2026-12-12
 - [x] **282** — [`/resource/bds-<id>` opens the Build Source, as Render's redirector does](done/282.md) (~1h) — done 2026-12-12 ← found by [w6/279](done/279.md) 2026-12-12
 - [x] **283** — [`/sandbox-group/<id>/images` opens the Images page, as Render's does](done/283.md) (~45m) — done 2026-12-12 ← found by [w6/279](done/279.md) 2026-12-12

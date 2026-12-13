@@ -55,20 +55,6 @@ const jaObservability: Record<string, TranslationEntry> = {
     message: "これらのサービスにはログストリームの上書きが設定されています。",
     description: "Help under the Overrides label",
   },
-  "observability.overridesEmpty": {
-    message: "デフォルトを上書きしているサービスはありません。",
-    description: "Shown when no service overrides the default",
-  },
-  "observability.overridesNeedPro": {
-    message:
-      "サービスのログストリームを上書きするには、Pro 以上のワークスペースが必要です。",
-    description:
-      "Shown to a Hobby workspace in place of the Add override button",
-  },
-  "observability.addOverride": {
-    message: "上書きを追加",
-    description: "Button that adds a per-service log stream override",
-  },
   "observability.searchOverrides": {
     message: "上書きを検索",
     description: "Placeholder and label of the overrides search field",
@@ -81,22 +67,9 @@ const jaObservability: Record<string, TranslationEntry> = {
     message: "ログエンドポイント",
     description: "Overrides table column header and default card label",
   },
-  "observability.colActions": {
-    message: "アクション",
-    description: "Screen-reader header of the overrides table's actions column",
-  },
   "observability.excluded": {
     message: "除外",
     description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.rowActions": {
-    message: "{name} のアクション",
-    description:
-      "aria-label of an override row's overflow menu; {name} is the service",
-  },
-  "observability.editOverride": {
-    message: "上書きを編集",
-    description: "Overflow menu item that edits an override",
   },
   "observability.resetToDefault": {
     message: "デフォルトに戻す",

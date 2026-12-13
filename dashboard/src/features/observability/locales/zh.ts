@@ -54,19 +54,6 @@ const zhObservability: Record<string, TranslationEntry> = {
     message: "这些服务已配置日志流覆盖。",
     description: "Help under the Overrides label",
   },
-  "observability.overridesEmpty": {
-    message: "没有服务覆盖默认设置。",
-    description: "Shown when no service overrides the default",
-  },
-  "observability.overridesNeedPro": {
-    message: "覆盖服务的日志流需要 Pro 或更高级别的工作区。",
-    description:
-      "Shown to a Hobby workspace in place of the Add override button",
-  },
-  "observability.addOverride": {
-    message: "添加覆盖",
-    description: "Button that adds a per-service log stream override",
-  },
   "observability.searchOverrides": {
     message: "搜索覆盖",
     description: "Placeholder and label of the overrides search field",
@@ -79,22 +66,9 @@ const zhObservability: Record<string, TranslationEntry> = {
     message: "日志端点",
     description: "Overrides table column header and default card label",
   },
-  "observability.colActions": {
-    message: "操作",
-    description: "Screen-reader header of the overrides table's actions column",
-  },
   "observability.excluded": {
     message: "已排除",
     description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.rowActions": {
-    message: "{name} 的操作",
-    description:
-      "aria-label of an override row's overflow menu; {name} is the service",
-  },
-  "observability.editOverride": {
-    message: "编辑覆盖",
-    description: "Overflow menu item that edits an override",
   },
   "observability.resetToDefault": {
     message: "重置为默认",

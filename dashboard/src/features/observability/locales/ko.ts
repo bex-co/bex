@@ -55,20 +55,6 @@ const koObservability: Record<string, TranslationEntry> = {
     message: "이 서비스에는 로그 스트림 재정의가 구성되어 있습니다.",
     description: "Help under the Overrides label",
   },
-  "observability.overridesEmpty": {
-    message: "기본값을 재정의한 서비스가 없습니다.",
-    description: "Shown when no service overrides the default",
-  },
-  "observability.overridesNeedPro": {
-    message:
-      "서비스의 로그 스트림을 재정의하려면 Pro 이상의 워크스페이스가 필요합니다.",
-    description:
-      "Shown to a Hobby workspace in place of the Add override button",
-  },
-  "observability.addOverride": {
-    message: "재정의 추가",
-    description: "Button that adds a per-service log stream override",
-  },
   "observability.searchOverrides": {
     message: "재정의 검색",
     description: "Placeholder and label of the overrides search field",
@@ -81,22 +67,9 @@ const koObservability: Record<string, TranslationEntry> = {
     message: "로그 엔드포인트",
     description: "Overrides table column header and default card label",
   },
-  "observability.colActions": {
-    message: "작업",
-    description: "Screen-reader header of the overrides table's actions column",
-  },
   "observability.excluded": {
     message: "제외됨",
     description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.rowActions": {
-    message: "{name} 작업",
-    description:
-      "aria-label of an override row's overflow menu; {name} is the service",
-  },
-  "observability.editOverride": {
-    message: "재정의 편집",
-    description: "Overflow menu item that edits an override",
   },
   "observability.resetToDefault": {
     message: "기본값으로 재설정",

@@ -56,20 +56,6 @@ const esObservability: Record<string, TranslationEntry> = {
       "Estos servicios tienen anulaciones de flujo de registros configuradas.",
     description: "Help under the Overrides label",
   },
-  "observability.overridesEmpty": {
-    message: "Ningún servicio anula el destino predeterminado.",
-    description: "Shown when no service overrides the default",
-  },
-  "observability.overridesNeedPro": {
-    message:
-      "Anular el flujo de registros de un servicio requiere un espacio de trabajo Pro o superior.",
-    description:
-      "Shown to a Hobby workspace in place of the Add override button",
-  },
-  "observability.addOverride": {
-    message: "Añadir anulación",
-    description: "Button that adds a per-service log stream override",
-  },
   "observability.searchOverrides": {
     message: "Buscar anulaciones",
     description: "Placeholder and label of the overrides search field",
@@ -82,22 +68,9 @@ const esObservability: Record<string, TranslationEntry> = {
     message: "Punto de conexión de registros",
     description: "Overrides table column header and default card label",
   },
-  "observability.colActions": {
-    message: "Acciones",
-    description: "Screen-reader header of the overrides table's actions column",
-  },
   "observability.excluded": {
     message: "Excluido",
     description: "Badge on an override that forwards none of a service's logs",
-  },
-  "observability.rowActions": {
-    message: "Acciones para {name}",
-    description:
-      "aria-label of an override row's overflow menu; {name} is the service",
-  },
-  "observability.editOverride": {
-    message: "Editar anulación",
-    description: "Overflow menu item that edits an override",
   },
   "observability.resetToDefault": {
     message: "Restablecer al valor predeterminado",
