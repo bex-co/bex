@@ -223,11 +223,24 @@ func (s *Service) stopExecutionAt(ctx context.Context, workspace, executionID st
 // command, and in an agent session's sandbox needs agents.manage, as the
 // command's exec did.
 func (s *Service) executionsTarget(ctx context.Context, sandboxID, relation string) (historyTarget, error) {
+	return s.executionsTargetAs(ctx, sandboxID, relation, "")
+}
+
+// executionsTargetAs is executionsTarget with the audit verb named by the
+// caller, for a list adapter that authorizes before judging its arguments:
+// the verb the ListExecutions call recorded (sandbox.ListExecutions), not
+// the closure's frame.
+func (s *Service) executionsTargetAs(ctx context.Context, sandboxID, relation, verb string) (historyTarget, error) {
 	ctx, err := s.scopeSandbox(ctx, "", sandboxID)
 	if err != nil {
 		return historyTarget{}, err
 	}
-	if err := s.Authorize(ctx, relation); err != nil {
+	if verb != "" {
+		err = s.AuthorizeAs(ctx, verb, relation)
+	} else {
+		err = s.Authorize(ctx, relation)
+	}
+	if err != nil {
 		return historyTarget{}, err
 	}
 	if !s.enabled() || s.Executions == nil {
@@ -268,7 +281,19 @@ type historyTarget struct {
 // ListExecutions is Render's `GET /sandboxes/{id}/execs`: newest first,
 // resuming after the execution id `after`, each item carrying its cursor.
 func (s *Service) ListExecutions(ctx context.Context, sandboxID, after string, limit int) ([]ExecutionEnvelope, error) {
-	views, err := s.listExecutionViews(ctx, sandboxID, after, limit)
+	h, err := s.executionsTarget(ctx, sandboxID, core.RelCanView)
+	if err != nil {
+		return nil, err
+	}
+	return s.listExecutionsFetched(ctx, h, after, limit)
+}
+
+// listExecutionsFetched is ListExecutions past its sandbox resolution: the
+// GraphQL and MCP adapters resolve the sandbox first (naming the
+// sandbox.ListExecutions verb) so a denied caller reads the refusal, never
+// the limit's 400.
+func (s *Service) listExecutionsFetched(ctx context.Context, h historyTarget, after string, limit int) ([]ExecutionEnvelope, error) {
+	views, err := s.listExecutionViewsFetched(ctx, h, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -279,11 +304,7 @@ func (s *Service) ListExecutions(ctx context.Context, sandboxID, after string, l
 	return out, nil
 }
 
-func (s *Service) listExecutionViews(ctx context.Context, sandboxID, after string, limit int) ([]Execution, error) {
-	h, err := s.executionsTarget(ctx, sandboxID, core.RelCanView)
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) listExecutionViewsFetched(ctx context.Context, h historyTarget, after string, limit int) ([]Execution, error) {
 	s.closeStaleExecutions(ctx, h)
 	rows, err := s.Executions.SandboxExecutions(ctx, h.workspace, h.sandboxID, after, limit)
 	if err != nil {

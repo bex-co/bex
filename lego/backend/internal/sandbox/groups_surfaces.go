@@ -96,11 +96,19 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the limit, like the sibling
+				// lists: a denied caller reads the refusal, never the
+				// limit's 400. The As seam keeps the sandbox.ListGroups
+				// audit verb the ListGroups call recorded.
+				ctx := gqlutil.OwnerScoped(p)
+				if err := s.AuthorizeAs(ctx, "sandbox.ListGroups", core.RelCanView); err != nil {
+					return nil, err
+				}
 				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
 				if err != nil {
 					return nil, err
 				}
-				groups, _, err := s.ListGroups(gqlutil.OwnerScoped(p), gqlutil.Str(p.Args, "cursor"), limit)
+				groups, _, err := s.listGroupsFetched(ctx, gqlutil.Str(p.Args, "cursor"), limit)
 				return groups, err
 			},
 		},
@@ -242,11 +250,15 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_groups", Title: "List sandbox groups", Description: "List the caller's workspace's sandbox groups, newest first, with each group's concurrencyLimit and whether it is the default. A sandbox is created in one group (spawn_sandbox sandboxGroupId, default: the workspace's default group); a group at its concurrencyLimit refuses a create or a resume with SANDBOX_GROUP_CONCURRENCY_LIMIT.",
 		InputSchema: mcputil.InputSchema[listGroupsArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listGroupsArgs) (*mcp.CallToolResult, listGroupsResult, error) {
+			// Authorize before judging the limit, like the sibling lists.
+			if err := s.AuthorizeAs(ctx, "sandbox.ListGroups", core.RelCanView); err != nil {
+				return nil, listGroupsResult{}, err
+			}
 			limit, err := validateSandboxPageLimit(in.Limit)
 			if err != nil {
 				return nil, listGroupsResult{}, err
 			}
-			out, next, err := s.ListGroups(ctx, in.Cursor, limit)
+			out, next, err := s.listGroupsFetched(ctx, in.Cursor, limit)
 			return nil, listGroupsResult{SandboxGroups: out, Cursor: next}, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "get_sandbox_group", Title: "Get sandbox group", Description: "Get one sandbox group by id."},

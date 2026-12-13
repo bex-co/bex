@@ -579,11 +579,23 @@ func (s *Service) snapshotOwner(id string) core.ResourceOwner {
 
 // snapshotGroup scopes a group verb, authorizes rel there and loads the group.
 func (s *Service) snapshotGroup(ctx context.Context, groupID, rel string) (context.Context, store.SandboxGroup, error) {
+	return s.snapshotGroupAs(ctx, groupID, rel, "")
+}
+
+// snapshotGroupAs is snapshotGroup with the audit verb named by the caller,
+// for a list adapter that authorizes before judging its arguments: the verb
+// the ListSnapshots call recorded (sandbox.ListSnapshots), not the closure.
+func (s *Service) snapshotGroupAs(ctx context.Context, groupID, rel, verb string) (context.Context, store.SandboxGroup, error) {
 	ctx, err := s.scopeGroup(ctx, groupID)
 	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
-	if err := s.Authorize(ctx, rel); err != nil {
+	if verb != "" {
+		err = s.AuthorizeAs(ctx, verb, rel)
+	} else {
+		err = s.Authorize(ctx, rel)
+	}
+	if err != nil {
 		return ctx, store.SandboxGroup{}, err
 	}
 	if err := s.requireSnapshots(); err != nil {
@@ -621,6 +633,14 @@ func (s *Service) ListSnapshots(ctx context.Context, groupID, snapshotName strin
 	if err != nil {
 		return nil, "", err
 	}
+	return s.listSnapshotsFetched(ctx, group, snapshotName, statuses, after, limit)
+}
+
+// listSnapshotsFetched is ListSnapshots past its group resolution: the
+// GraphQL and MCP adapters resolve the group first (naming the
+// sandbox.ListSnapshots verb) so a denied caller reads the refusal, never
+// the limit's 400.
+func (s *Service) listSnapshotsFetched(ctx context.Context, group store.SandboxGroup, snapshotName string, statuses []string, after string, limit int) ([]Snapshot, string, error) {
 	if err := checkListCursor(after, ids.SandboxSnapshot); err != nil {
 		return nil, "", err
 	}

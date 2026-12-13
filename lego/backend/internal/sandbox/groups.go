@@ -399,6 +399,13 @@ func (s *Service) ListGroups(ctx context.Context, after string, limit int) ([]Gr
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return nil, "", err
 	}
+	return s.listGroupsFetched(ctx, after, limit)
+}
+
+// listGroupsFetched is ListGroups past its authorization: the GraphQL and
+// MCP adapters authorize first (naming the sandbox.ListGroups verb with the
+// As seam) so a denied caller reads the refusal, never the limit's 400.
+func (s *Service) listGroupsFetched(ctx context.Context, after string, limit int) ([]Group, string, error) {
 	if err := s.requireGroups(); err != nil {
 		return nil, "", err
 	}

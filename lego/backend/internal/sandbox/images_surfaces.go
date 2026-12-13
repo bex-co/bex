@@ -113,11 +113,19 @@ func (s *Service) imageQueryFields() graphql.Fields {
 				"limit":          gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Resolve (and authorize) the group before judging the
+				// limit, like the sibling lists: a denied caller reads
+				// the refusal, never the limit's 400. The As seam keeps
+				// the sandbox.ListImages audit verb.
+				ctx, group, err := s.imageGroupAs(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), core.RelCanView, "sandbox.ListImages")
+				if err != nil {
+					return nil, err
+				}
 				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
 				if err != nil {
 					return nil, err
 				}
-				builds, _, err := s.ListImages(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
+				builds, _, err := s.listImagesFetched(ctx, group, gqlutil.Str(p.Args, "name"),
 					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), limit)
 				return builds, err
 			},
@@ -218,11 +226,16 @@ func (s *Service) registerImageMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_images", Title: "List sandbox images", Description: "List the images imported into a sandbox group, newest first. Optional name keeps one image's versions; optional status keeps pending, running, succeeded or failed ones.",
 		InputSchema: mcputil.InputSchema[listImagesArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listImagesArgs) (*mcp.CallToolResult, listImagesResult, error) {
+			// Resolve (and authorize) the group before judging the limit.
+			ctx, group, err := s.imageGroupAs(ctx, in.SandboxGroupID, core.RelCanView, "sandbox.ListImages")
+			if err != nil {
+				return nil, listImagesResult{}, err
+			}
 			limit, err := validateSandboxPageLimit(in.Limit)
 			if err != nil {
 				return nil, listImagesResult{}, err
 			}
-			out, next, err := s.ListImages(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
+			out, next, err := s.listImagesFetched(ctx, group, in.Name, in.Status, in.Cursor, limit)
 			return nil, listImagesResult{SandboxImages: out, Cursor: next}, err
 		})
 }

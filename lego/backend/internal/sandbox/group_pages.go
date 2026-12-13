@@ -58,6 +58,12 @@ func (s *Service) SearchSnapshots(ctx context.Context, groupID string, q Snapsho
 	if err != nil {
 		return SnapshotPage{}, err
 	}
+	return s.searchSnapshotsFetched(ctx, group, q)
+}
+
+// searchSnapshotsFetched is SearchSnapshots past its group resolution: the
+// window and statuses are judged here, after authorization.
+func (s *Service) searchSnapshotsFetched(ctx context.Context, group store.SandboxGroup, q SnapshotQuery) (SnapshotPage, error) {
 	if err := validatePtrWindow(q.CreatedAfter, q.CreatedBefore); err != nil {
 		return SnapshotPage{}, err
 	}
