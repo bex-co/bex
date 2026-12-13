@@ -640,7 +640,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 
 - [x] **263** — [GraphQL `jobs` and MCP `list_jobs` take REST's status and time filters](done/263.md) (~45m) ← found by [w6/m998](done/m998/README.md) t007 2026-12-11: REST's job list takes Render's seven filters, GraphQL and MCP take none
 - [ ] **277** — [A deploy start sends no email, as on Render, and the records stop calling bex's email plain-text](277.md) (~1h) ← same proposal, item 3
-- [ ] **278** — [The Metrics Stream provider dropdown follows Render's order](278.md) (~30m) ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
+- [ ] **278** — [The Metrics Stream provider dropdown follows Render's order](blocked/278.md) (~30m) **BLOCKED (the user opens Render's Add destination dropdown and says whether Pydantic Logfire is listed before or after New Relic; public docs and the capture do not settle it)** ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [ ] **279** — [render-dashboard-ops reports six rows missing and five gone](279.md) (~1h) ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [ ] **280** — [The Observability Overrides list adds an "Add override" button and a Hobby line Render's page lacks](280.md) (~30m) ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [x] **264** — [A canceled one-off job's events, and a project's log view of job lines, match Render's](done/264.md) (~1h) ← found by [w6/m998](done/m998/README.md) t007 2026-12-11: bex records `job_run_ended` only for a succeeded or failed job, and a project's log view reads no job lines; Render's docs settle neither
