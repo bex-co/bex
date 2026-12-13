@@ -91,11 +91,23 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		var req struct {
 			Permissions *core.KeyGrant `json:"permissions"`
 		}
-		if err := core.DecodeJSON(r, &req); err != nil || req.Permissions == nil {
+		if err := core.DecodeJSON(r, &req); err != nil {
 			core.WriteErr(w, fmt.Errorf("%w: permissions: required", core.ErrBadRequest))
 			return
 		}
-		key, err := s.UpdateAPIKeyPermissions(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"), *req.Permissions)
+		// Authorize before judging the body's permissions presence, like
+		// the list's allMembers flag above: an unauthorized caller reads
+		// the authz refusal, never the field's 400.
+		ctx, err := s.authorizeUpdateAPIKeyPermissions(r.Context(), r.URL.Query().Get("ownerId"), r.PathValue("id"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		if req.Permissions == nil {
+			core.WriteErr(w, fmt.Errorf("%w: permissions: required", core.ErrBadRequest))
+			return
+		}
+		key, err := s.UpdateAPIKeyPermissions(ctx, r.URL.Query().Get("ownerId"), r.PathValue("id"), *req.Permissions)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
