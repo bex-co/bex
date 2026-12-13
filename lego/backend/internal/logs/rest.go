@@ -105,28 +105,40 @@ func (s *Service) renderWindow(q *LogQuery) error {
 // values one label takes among the logs the same filter set selects. Render
 // returns a bare JSON string array, and so does bex.
 func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
-	scopeReq, q, err := parseLogParams(r)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	if err := s.renderWindow(&q); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
 	v := r.URL.Query()
-	label := v.Get("label")
-	if label == "" {
-		core.WriteErr(w, fmt.Errorf("%w: label is required", core.ErrBadRequest))
-		return
-	}
-
+	// The scope resolves (and authorizes) before the filters are judged, so
+	// an unauthorized caller reads the scope's refusal instead of an
+	// argument's 400; an authorized caller's 400s come from the same parse
+	// below, unchanged.
+	scopeReq := scopeRequestFromValues(v)
+	q := scopeQueryFromValues(v)
 	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbLogLabelValues), v.Get("ownerId")))
 	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
+	if err := refuseUnsupportedLogFilters(v); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if judged, err := parseLogQuery(v); err != nil {
+		core.WriteErr(w, err)
+		return
+	} else {
+		judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
+		q = judged
+	}
+	if err := s.renderWindow(&q); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	label := v.Get("label")
+	if label == "" {
+		core.WriteErr(w, fmt.Errorf("%w: label is required", core.ErrBadRequest))
+		return
+	}
+
 	if err := checkSandboxResources(resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -178,26 +190,40 @@ func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
 // Postgres, Key Value, or a whole project/environment, matching Render's
 // resource/project/environment/region contract.
 func (s *Service) logsQuery(w http.ResponseWriter, r *http.Request) {
-	scopeReq, q, err := parseLogParams(r)
+	v := r.URL.Query()
+	// The scope resolves (and authorizes) before the filters are judged, so
+	// an unauthorized caller reads the scope's refusal instead of an
+	// argument's 400; an authorized caller's 400s come from the same parse
+	// below, unchanged.
+	scopeReq := scopeRequestFromValues(v)
+	q := scopeQueryFromValues(v)
+
+	// Render's `resource` / `project` resolve to a bounded set of resource ids;
+	// queryLogPage merges each resource's lines, then sorts and caps. QueryLogs
+	// gets the query as parsed: normalizing here first would coerce an invalid
+	// `direction` to the default before the verb could refuse it.
+	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbQueryLogs), v.Get("ownerId")))
+	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
+	}
+	if err := refuseUnsupportedLogFilters(v); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if judged, err := parseLogQuery(v); err != nil {
+		core.WriteErr(w, err)
+		return
+	} else {
+		judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
+		q = judged
 	}
 	if err := s.renderWindow(&q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
 
-	// Render's `resource` / `project` resolve to a bounded set of resource ids;
-	// queryLogPage merges each resource's lines, then sorts and caps. QueryLogs
-	// gets the query as parsed: normalizing here first would coerce an invalid
-	// `direction` to the default before the verb could refuse it.
-	ctx := core.WithRequestMemo(core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbQueryLogs), r.URL.Query().Get("ownerId")))
-	resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
 	if err := checkSandboxResources(resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -1032,17 +1058,49 @@ func parseLogParams(r *http.Request) (savedsearch.ScopeRequest, LogQuery, error)
 	if err := refuseUnsupportedLogFilters(v); err != nil {
 		return savedsearch.ScopeRequest{}, LogQuery{}, err
 	}
-	scopeReq := savedsearch.ScopeRequest{
+	q, err := parseLogQuery(v)
+	if err != nil {
+		return savedsearch.ScopeRequest{}, LogQuery{}, err
+	}
+	return scopeRequestFromValues(v), q, nil
+}
+
+// scopeRequestFromValues is parseLogParams' scope shape alone: project,
+// environment, region and resources carry no vocabulary to judge, so the
+// historical reads resolve (and authorize) the scope before judging any
+// filter — an unauthorized caller reads the scope's refusal instead of an
+// argument's 400.
+func scopeRequestFromValues(v url.Values) savedsearch.ScopeRequest {
+	return savedsearch.ScopeRequest{
 		Project:     v.Get("project"),
 		Environment: v.Get("environment"),
 		Region:      v.Get("region"),
 		Resources:   v["resource"],
 	}.Trimmed()
-	q, err := parseLogQuery(v)
-	if err != nil {
-		return savedsearch.ScopeRequest{}, LogQuery{}, err
+}
+
+// scopeQueryFromValues is parseLogQuery's filters without its judgments, for
+// the same pre-authorization resolve: every filter slice rides along raw (its
+// patterns are vetted by LogQuery.validate, after the resolve), and types use
+// the alias/"all" mapping with an unrecognized value narrowing nothing (the
+// strict judgment runs after the scope authorizes). The window and limit stay
+// unset — parseLogQuery judges them after the resolve. Keep the filter copies
+// in sync with parseLogQuery.
+func scopeQueryFromValues(v url.Values) LogQuery {
+	return LogQuery{
+		Search:     v["text"],
+		TextMode:   v.Get("textMode"), // vetted by LogQuery.validate
+		Level:      v["level"],
+		Instance:   v["instance"],
+		Host:       v["host"],
+		StatusCode: v["statusCode"],
+		Method:     v["method"],
+		Path:       v["path"],
+		Build:      v["build"],
+		Sandbox:    v["sandbox"],
+		Direction:  v.Get("direction"), // vetted by LogQuery.validate
+		Types:      scopeQueryTypes(v["type"]),
 	}
-	return scopeReq, q, nil
 }
 
 func refuseUnsupportedLogFilters(v url.Values) error {
@@ -1056,20 +1114,13 @@ func refuseUnsupportedLogFilters(v url.Values) error {
 
 // parseLogQuery is parseLogParams without the resources: every filter, the
 // window, direction and limit. The caller refuses the unsupported filters
-// first (refuseUnsupportedLogFilters).
+// first (refuseUnsupportedLogFilters). The historical reads call it after the
+// scope resolves (and authorizes); the live tails call it first, as before.
 func parseLogQuery(v url.Values) (LogQuery, error) {
-	q := LogQuery{
-		Search:     v["text"],
-		TextMode:   v.Get("textMode"), // Bex extension (w4/m189); vetted by LogQuery.validate
-		Level:      v["level"],
-		Instance:   v["instance"],
-		Host:       v["host"],
-		StatusCode: v["statusCode"],
-		Method:     v["method"],
-		Path:       v["path"],
-		Build:      v["build"],
-		Sandbox:    v["sandbox"],
-	}
+	// `direction` values are vetted by the verb (LogQuery.validate), so the
+	// three surfaces refuse identically; NormalizeTypes only maps the `app`
+	// alias and the "all" widening, which is adapter-shaped work.
+	q := scopeQueryFromValues(v)
 
 	types, err := NormalizeTypes(v["type"])
 	if err != nil {
@@ -1077,10 +1128,6 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 	}
 	q.Types = types
 
-	// `direction` and `type` values are vetted by the verb (LogQuery.validate), so
-	// the three surfaces refuse identically; NormalizeTypes only maps the `app`
-	// alias and the "all" widening, which is adapter-shaped work.
-	q.Direction = v.Get("direction")
 	q.Since, q.End, err = core.ParseTimeWindow(v.Get("startTime"), v.Get("endTime"))
 	if err != nil {
 		return LogQuery{}, err

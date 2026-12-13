@@ -194,26 +194,31 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Type: logListGQLType,
 			Args: logsArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				q, err := logQueryFromArgs(p.Args)
-				if err != nil {
-					return nil, err
-				}
+				q := scopeQueryFromArgs(p.Args)
 				q.Deploy, _ = p.Args["deployId"].(string)
-				if n, ok := p.Args["limit"].(int); ok {
-					if err := core.CheckLimitRange(int64(n), maxLogLimit); err != nil {
-						return nil, err
-					}
-					q.Limit = int64(n)
-				}
 				scopeReq, useView, err := logScopeFromGQL(p, q.App)
 				if err != nil {
 					return nil, err
 				}
-				if err := s.renderWindow(&q); err != nil {
-					return nil, err
-				}
 				if useView {
-					page, resources, err := s.queryProjectLogPage(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], q)
+					// Project views keep their builder order: judging the
+					// view's document needs the builder split the metrics
+					// sweep deferred too.
+					jq, err := logQueryFromArgs(p.Args)
+					if err != nil {
+						return nil, err
+					}
+					jq.Deploy, _ = p.Args["deployId"].(string)
+					if n, ok := p.Args["limit"].(int); ok {
+						if err := core.CheckLimitRange(int64(n), maxLogLimit); err != nil {
+							return nil, err
+						}
+						jq.Limit = int64(n)
+					}
+					if err := s.renderWindow(&jq); err != nil {
+						return nil, err
+					}
+					page, resources, err := s.queryProjectLogPage(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], jq)
 					if err != nil {
 						return nil, err
 					}
@@ -221,12 +226,31 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					out["resources"] = resources
 					return out, nil
 				}
-				if scopeReq.Project != "" {
-					ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbQueryLogs))
-					resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
-					if err != nil {
+				// The scope resolves (and authorizes) before the filters are
+				// judged, so an unauthorized caller reads the scope's refusal
+				// instead of an argument's 400.
+				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbQueryLogs))
+				resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
+				if err != nil {
+					return nil, err
+				}
+				jq, err := logQueryFromArgs(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				jq.Deploy, _ = p.Args["deployId"].(string)
+				if n, ok := p.Args["limit"].(int); ok {
+					if err := core.CheckLimitRange(int64(n), maxLogLimit); err != nil {
 						return nil, err
 					}
+					jq.Limit = int64(n)
+				}
+				jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
+				q = jq
+				if err := s.renderWindow(&q); err != nil {
+					return nil, err
+				}
+				if scopeReq.Project != "" {
 					if err := checkSandboxResources(resolved.IDs, q); err != nil {
 						return nil, err
 					}
@@ -270,28 +294,42 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Type: graphql.NewList(graphql.NewNonNull(graphql.String)),
 			Args: valuesArgs,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				q, err := logQueryFromArgs(p.Args)
-				if err != nil {
-					return nil, err
-				}
+				q := scopeQueryFromArgs(p.Args)
 				scopeReq, useView, err := logScopeFromGQL(p, q.App)
 				if err != nil {
 					return nil, err
 				}
+				label := gqlutil.Str(p.Args, "label")
+				if useView {
+					// Project views keep their builder order, as in logs().
+					jq, err := logQueryFromArgs(p.Args)
+					if err != nil {
+						return nil, err
+					}
+					if err := s.renderWindow(&jq); err != nil {
+						return nil, err
+					}
+					return s.queryProjectLabelValues(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, jq)
+				}
+				// The scope resolves (and authorizes) before the filters are
+				// judged, so an unauthorized caller reads the scope's refusal
+				// instead of an argument's 400.
+				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbLogLabelValues))
+				resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
+				if err != nil {
+					return nil, err
+				}
+				jq, err := logQueryFromArgs(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				jq.mixedResources, jq.projectScope = q.mixedResources, q.projectScope
+				q = jq
 				if err := s.renderWindow(&q); err != nil {
 					return nil, err
 				}
-				label := gqlutil.Str(p.Args, "label")
-				if useView {
-					return s.queryProjectLabelValues(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, q)
-				}
 				if scopeReq.Project != "" {
-					ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbLogLabelValues))
 					if err := checkLabel(label, projectDiscoverableLabels); err != nil {
-						return nil, err
-					}
-					resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
-					if err != nil {
 						return nil, err
 					}
 					if err := checkSandboxResources(resolved.IDs, q); err != nil {
@@ -376,19 +414,20 @@ func logListResult(page logPage) map[string]any {
 	}
 }
 
-// logQueryFromArgs maps the GraphQL filter args onto a LogQuery. An unknown type
-// or direction errors (naming the value) rather than widening the query silently —
-// the same contract the REST adapter enforces.
-func logQueryFromArgs(args map[string]any) (LogQuery, error) {
+// scopeQueryFromArgs maps the GraphQL filter args resolveLogScope's Keep and
+// sandbox checks read, without judging them: types use the alias/"all"
+// mapping with an unrecognized value narrowing nothing (the strict judgment
+// runs after the scope authorizes), and the window stays unset. Keep the
+// filter copies in sync with logQueryFromArgs.
+func scopeQueryFromArgs(args map[string]any) LogQuery {
 	resource, _ := args["resource"].(string)
 	q := LogQuery{App: strings.TrimSpace(resource)} // trimmed, as REST and MCP read it (w37/m923)
 	if t, ok := args["type"].(string); ok {
-		types, err := NormalizeTypes([]string{t})
-		if err != nil {
-			return LogQuery{}, err
-		}
-		q.Types = types
+		q.Types = scopeQueryTypes([]string{t})
 	}
+	// Deploy rides alongside only where the caller sets it (the logs
+	// resolver, before its resolve — Keep reads it); the values resolver
+	// never sets it, as before.
 	if s, ok := args["text"].(string); ok {
 		q.Search = []string{s}
 	}
@@ -404,6 +443,23 @@ func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	q.Path = gqlutil.StringList(args["path"])
 	q.Build = gqlutil.StringList(args["build"])
 	q.Sandbox = gqlutil.StringList(args["sandbox"])
+	return q
+}
+
+// logQueryFromArgs maps the GraphQL filter args onto a LogQuery. An unknown type
+// or direction errors (naming the value) rather than widening the query silently —
+// the same contract the REST adapter enforces. The historical resolvers call it
+// after the scope resolves (and authorizes); the project-view branch calls it
+// first, as before.
+func logQueryFromArgs(args map[string]any) (LogQuery, error) {
+	q := scopeQueryFromArgs(args)
+	if t, ok := args["type"].(string); ok {
+		types, err := NormalizeTypes([]string{t})
+		if err != nil {
+			return LogQuery{}, err
+		}
+		q.Types = types
+	}
 	startTime, _ := args["startTime"].(string)
 	endTime, _ := args["endTime"].(string)
 	since, end, err := core.ParseTimeWindow(startTime, endTime)
