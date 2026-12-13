@@ -959,7 +959,13 @@ func (s *Service) ListPostgres(ctx context.Context, ownerID string) ([]PostgresV
 		}
 		out = append(out, s.view(&items[i]))
 	}
-	return out, nil
+	// Id order is this list's contract on every surface: REST pages in it
+	// (StablePage), so the unpaged GraphQL and MCP lists must answer in it
+	// too. The cluster-wide label list orders by namespace then name, which
+	// disagrees with id order whenever a workspace's databases span the
+	// shared namespace and its own (mid-cutover) — sorting here, in the one
+	// verb every surface shares, keeps all of them in agreement (w2/121).
+	return core.SortedByCursor(out, func(p PostgresView) string { return p.ID }), nil
 }
 
 // GetPostgres returns one managed Postgres, or core.ErrNotFound.
