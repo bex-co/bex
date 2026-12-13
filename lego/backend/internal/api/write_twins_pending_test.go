@@ -18,7 +18,7 @@ package api
 
 // writeTwinPending is every write operation the write census (w2/m1040) does
 // not drive yet: it has no row in serviceWriteFields and no test named in
-// writeCoveredElsewhere. The list is the census's worklist, owned by w2/114 and
+// writeCoveredElsewhere. The list is the census's worklist, owned by w2/116 and
 // the follow-up notes that split it; a write that is in none of the three fails
 // TestEveryWriteOperationHasATwinEntry, and an entry that gains a row or goes
 // away fails it too, so the list only shrinks.
@@ -190,7 +190,6 @@ GQL Mutation.setAutoscaling
 GQL Mutation.setBranch
 GQL Mutation.setBuildCommand
 GQL Mutation.setBuildFilter
-GQL Mutation.setCacheProfile
 GQL Mutation.setDatabaseIpAllowList
 GQL Mutation.setDatabasePublic
 GQL Mutation.setDatabaseReadReplicas
@@ -212,14 +211,12 @@ GQL Mutation.setKeyValuePersistenceMode
 GQL Mutation.setKeyValuePublic
 GQL Mutation.setMaintenanceMode
 GQL Mutation.setMaxShutdownDelay
-GQL Mutation.setNotificationsToSend
 GQL Mutation.setObjectBucketPublic
 GQL Mutation.setOrganizationRequireGoogleLogin
 GQL Mutation.setOrganizationRequireTwoFactor
 GQL Mutation.setPipelineSpendLimit
 GQL Mutation.setPort
 GQL Mutation.setPreDeployCommand
-GQL Mutation.setPreviewNotificationsEnabled
 GQL Mutation.setProjectDatabases
 GQL Mutation.setProjectKeyValues
 GQL Mutation.setProjectServices
@@ -531,7 +528,6 @@ REST PATCH /v1/environments/{id}
 REST PATCH /v1/environments/{id}/acl
 REST PATCH /v1/key-value/{id}
 REST PATCH /v1/notification-settings
-REST PATCH /v1/notification-settings/overrides/services/{id}
 REST PATCH /v1/notification-settings/owners/{ownerId}
 REST PATCH /v1/notification-settings/push
 REST PATCH /v1/owners/{ownerId}/members/{userId}

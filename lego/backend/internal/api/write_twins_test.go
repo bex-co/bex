@@ -165,6 +165,22 @@ func restPatch(path ...string) func(c *contractHarness, in writeInput, valid str
 	}
 }
 
+// restOverride patches a top-level field of the per-service notification
+// override route, which takes no other setting; an omitted field is an empty
+// body, and the route then reads the override back.
+func restOverride(field string) func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+	return func(c *contractHarness, in writeInput, valid string) (contractOutcome, bool) {
+		body := map[string]any{}
+		if in.set {
+			body[field] = pick(in, valid)
+		}
+		if in.sibling {
+			body["bogusField"] = "x"
+		}
+		return c.rest("PATCH", "/v1/notification-settings/overrides/services/web", body), true
+	}
+}
+
 var serviceWriteFields = []writeField{
 	{name: "plan", valid: "standard", other: "pro", unknown: "bogus_plan",
 		read: func(d map[string]any) string { return nested(d, "serviceDetails", "plan") },
@@ -186,6 +202,33 @@ var serviceWriteFields = []writeField{
 			{name: "REST PATCH /v1/services/{id}", ops: []string{"REST PATCH /v1/services/{id}"}, send: restPatch("renderSubdomainPolicy")},
 			{name: "GraphQL setSubdomainPolicy", ops: []string{"GQL Mutation.setSubdomainPolicy"}, send: gqlMutation("setSubdomainPolicy", "policy", "String!")},
 			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: mcpUpdateService("renderSubdomainPolicy")},
+		}},
+	{name: "notificationsToSend", valid: "all", other: "none", unknown: "bogus_policy",
+		read: func(d map[string]any) string { return nested(d, "notificationsToSend") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/notification-settings/overrides/services/{id}", ops: []string{"REST PATCH /v1/notification-settings/overrides/services/{id}"}, send: restOverride("notificationsToSend")},
+			{name: "GraphQL setNotificationsToSend", ops: []string{"GQL Mutation.setNotificationsToSend"}, send: gqlMutation("setNotificationsToSend", "value", "String!")},
+			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: mcpUpdateService("notificationsToSend")},
+		}},
+	{name: "previewNotificationsEnabled", valid: "false", other: "default", unknown: "bogus_policy",
+		// The service object leaves the field out while it is "default".
+		read: func(d map[string]any) string {
+			if v := nested(d, "previewNotificationsEnabled"); v != "" {
+				return v
+			}
+			return "default"
+		},
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/notification-settings/overrides/services/{id}", ops: []string{"REST PATCH /v1/notification-settings/overrides/services/{id}"}, send: restOverride("previewNotificationsEnabled")},
+			{name: "GraphQL setPreviewNotificationsEnabled", ops: []string{"GQL Mutation.setPreviewNotificationsEnabled"}, send: gqlMutation("setPreviewNotificationsEnabled", "value", "String!")},
+			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: mcpUpdateService("previewNotificationsEnabled")},
+		}},
+	{name: "cacheProfile", valid: "origin-controlled", other: "origin-controlled-all", unknown: "bogus_profile",
+		read: func(d map[string]any) string { return nested(d, "serviceDetails", "cache", "profile") },
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/services/{id}", ops: []string{"REST PATCH /v1/services/{id}"}, send: restPatch("serviceDetails", "cache", "profile")},
+			{name: "GraphQL setCacheProfile", ops: []string{"GQL Mutation.setCacheProfile"}, send: gqlMutation("setCacheProfile", "profile", "String!")},
+			{name: "MCP update_service", ops: []string{"MCP update_service"}, send: mcpUpdateService("cacheProfile")},
 		}},
 }
 
