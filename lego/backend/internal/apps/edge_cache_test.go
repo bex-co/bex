@@ -24,8 +24,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/graphql-go/graphql"
 )
@@ -33,6 +35,15 @@ import (
 func cacheApp(name, tier, typ string) *appv1alpha1.App {
 	a := sampleApp(name)
 	a.Spec.Tier, a.Spec.Type = tier, typ
+	switch typ {
+	case appv1alpha1.TypeStaticSite:
+		a.Spec.Image = ""
+		a.Spec.Repo = "https://github.com/bex-co/example"
+		a.Spec.PublishPath = "dist"
+	case appv1alpha1.TypeCronJob:
+		a.Spec.Schedule = "*/5 * * * *"
+		a.Spec.Command = "echo ok"
+	}
 	return a
 }
 
@@ -69,23 +80,86 @@ func TestRESTCacheProfileRoundTripsOnAPaidWebService(t *testing.T) {
 }
 
 func TestRESTCacheProfileRefusesWhatRenderRefuses(t *testing.T) {
+	initialUpdatedAt := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, tier, typ, profile, want string
+		mcpSchemaEnumRefusal           bool
 	}{
-		{"a free web service", "free", "", "origin-controlled", "not available for free web services"},
-		{"a background worker", "standard", appv1alpha1.TypeBackgroundWorker, "origin-controlled", "only for web services"},
-		{"an unknown profile", "standard", "", "aggressive", "cache.profile must be one of"},
+		{"a free web service", "free", "", appv1alpha1.CacheProfileStatic, "not available for free web services", false},
+		{"a background worker (origin-controlled)", "standard", appv1alpha1.TypeBackgroundWorker, appv1alpha1.CacheProfileStatic, "only for web services", false},
+		{"a static site (no-cache)", "free", appv1alpha1.TypeStaticSite, appv1alpha1.CacheProfileNone, "only for web services", false},
+		{"a private service (no-cache)", "standard", appv1alpha1.TypePrivateService, appv1alpha1.CacheProfileNone, "only for web services", false},
+		{"a background worker (no-cache)", "standard", appv1alpha1.TypeBackgroundWorker, appv1alpha1.CacheProfileNone, "only for web services", false},
+		{"a cron job (no-cache)", "standard", appv1alpha1.TypeCronJob, appv1alpha1.CacheProfileNone, "only for web services", false},
+		{"an unknown profile", "standard", "", "aggressive", "cache.profile must be one of", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, cl := newService(nil, cacheApp("web", tc.tier, tc.typ))
+			app := cacheApp("web", tc.tier, tc.typ)
+			resourcemeta.Touch(app, initialUpdatedAt)
+			svc, cl := newService(nil, app)
+			sink := &captureAuditSink{}
+			svc.Audit = sink
+			before := getApp(t, cl, "web")
+			beforeUpdatedAt := resourcemeta.UpdatedAt(before)
+			beforeRV := before.ResourceVersion
+
+			assertUntouched := func(surface string) {
+				t.Helper()
+				got := getApp(t, cl, "web")
+				if got.Spec.CacheProfile != "" {
+					t.Fatalf("%s: a refused write changed spec.cacheProfile to %q", surface, got.Spec.CacheProfile)
+				}
+				if resourcemeta.UpdatedAt(got) != beforeUpdatedAt || got.ResourceVersion != beforeRV {
+					t.Fatalf("%s: a refused write mutated updatedAt (%q -> %q) or rv (%q -> %q)",
+						surface, beforeUpdatedAt, resourcemeta.UpdatedAt(got), beforeRV, got.ResourceVersion)
+				}
+				if n := sink.countVerb(core.AuditVerbSetCacheProfile); n != 0 {
+					t.Fatalf("%s: a refused write recorded %d %s audit rows, want 0", surface, n, core.AuditVerbSetCacheProfile)
+				}
+			}
+
 			mux := http.NewServeMux()
 			svc.RegisterREST(mux)
-			rec := restDo(t, mux, http.MethodPatch, "/v1/services/web", `{"serviceDetails":{"cache":{"profile":"`+tc.profile+`"}}}`)
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
-				t.Fatalf("PATCH => %d %s, want a 400 saying %q", rec.Code, rec.Body, tc.want)
+			body := `{"serviceDetails":{"cache":{"profile":"` + tc.profile + `"}}}`
+			for _, path := range []string{"/v1/services/web", "/v1/services/web?dryRun=true"} {
+				rec := restDo(t, mux, http.MethodPatch, path, body)
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
+					t.Fatalf("PATCH %s => %d %s, want a 400 saying %q", path, rec.Code, rec.Body, tc.want)
+				}
+				assertUntouched("REST " + path)
 			}
-			if getApp(t, cl, "web").Spec.CacheProfile != "" {
-				t.Fatal("a refused PATCH must not change the profile")
+
+			if _, err := svc.SetCacheProfile(context.Background(), "web", tc.profile); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("SetCacheProfile => %v, want 400 saying %q", err, tc.want)
+			}
+			assertUntouched("SetCacheProfile")
+
+			res := graphql.Do(graphql.Params{
+				Schema:  mustSchema(t, svc),
+				Context: context.Background(),
+				RequestString: `mutation($profile: String!) {
+					setCacheProfile(id: "web", profile: $profile) { id updatedAt }
+				}`,
+				VariableValues: map[string]any{"profile": tc.profile},
+			})
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, tc.want) {
+				t.Fatalf("GraphQL setCacheProfile => %+v, want error saying %q", res.Errors, tc.want)
+			}
+			assertUntouched("GraphQL setCacheProfile")
+
+			for _, dryRun := range []bool{false, true} {
+				msg, _ := updateServiceAnswer(t, svc, map[string]any{
+					"serviceId":    "web",
+					"cacheProfile": tc.profile,
+					"dryRun":       dryRun,
+				})
+				if msg == "" {
+					t.Fatalf("MCP update_service(dryRun=%v) accepted refused cacheProfile %q", dryRun, tc.profile)
+				}
+				if !tc.mcpSchemaEnumRefusal && !strings.Contains(msg, tc.want) {
+					t.Fatalf("MCP update_service(dryRun=%v) => %q, want %q", dryRun, msg, tc.want)
+				}
+				assertUntouched("MCP update_service")
 			}
 		})
 	}
@@ -136,16 +210,25 @@ func saveCacheProfile(t *testing.T, svc *Service, sink *captureAuditSink, profil
 	return cacheToggle(sink.events[0].EdgeCacheEnabledTo)
 }
 
-// w9/m345: each profile save records which way it turned the edge cache, the
-// fact Render's edge_cache_enabled / edge_cache_disabled name. A save that keeps
-// caching on, or off, records no toggle (Render has no event for it), and a
-// purge records its own verb.
+// w9/m345: each profile change records which way it turned the edge cache, the
+// fact Render's edge_cache_enabled / edge_cache_disabled name. A change that
+// keeps caching on (static <-> all) records no toggle (Render has no event for
+// it), an unchanged no-op writes no CR patch or audit row (w34-routine/123),
+// and a purge records its own verb.
 func TestCacheProfileSavesRecordWhetherCachingTurnedOnOrOff(t *testing.T) {
 	svc, _ := newService(nil, cacheApp("web", "standard", ""))
 	sink := &captureAuditSink{}
 	svc.Audit = sink
+
+	// No-op save (already off -> no-cache) records zero rows.
+	if _, err := svc.SetCacheProfile(context.Background(), "web", appv1alpha1.CacheProfileNone); err != nil {
+		t.Fatalf("no-op SetCacheProfile(no-cache): %v", err)
+	}
+	if n := sink.countVerb(core.AuditVerbSetCacheProfile); n != 0 {
+		t.Fatalf("no-op SetCacheProfile(no-cache) recorded %d rows, want 0", n)
+	}
+
 	for _, step := range []struct{ profile, want string }{
-		{appv1alpha1.CacheProfileNone, "kept"}, // off -> off
 		{appv1alpha1.CacheProfileStatic, "on"}, // off -> on
 		{appv1alpha1.CacheProfileAll, "kept"},  // on -> on
 		{appv1alpha1.CacheProfileNone, "off"},  // on -> off
@@ -163,6 +246,156 @@ func TestCacheProfileSavesRecordWhetherCachingTurnedOnOrOff(t *testing.T) {
 	if n := sink.countVerb(core.AuditVerbPurgeCache); n != 1 {
 		t.Fatalf("purge recorded %d rows, want 1", n)
 	}
+}
+
+// w34-routine/123: saving an unchanged cache profile on a web service (whether
+// echoing the default "no-cache" on a free or paid web service, or echoing an
+// active caching profile) is a true no-op across REST, GraphQL, and MCP: it
+// must not patch the CR, bump updatedAt, or emit an apps.SetCacheProfile audit
+// row. Clearing a retained paid profile on a free web service still patches
+// once and then becomes a no-op.
+func TestCacheProfileNoOpDoesNotMutateUpdatedAtOrAudit(t *testing.T) {
+	initialUpdatedAt := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		tier        string
+		specProfile string
+		sendProfile string
+		wantRead    string
+	}{
+		{"free web service already at no-cache", "free", "", appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileNone},
+		{"paid web service already at no-cache", "standard", "", appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileNone},
+		{"paid web service already at origin-controlled", "standard", appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileStatic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := cacheApp("web", tc.tier, appv1alpha1.TypeWebService)
+			app.Spec.CacheProfile = tc.specProfile
+			resourcemeta.Touch(app, initialUpdatedAt)
+			svc, cl := newService(nil, app)
+			sink := &captureAuditSink{}
+			svc.Audit = sink
+			before := getApp(t, cl, "web")
+			beforeUpdatedAt := resourcemeta.UpdatedAt(before)
+			beforeRV := before.ResourceVersion
+
+			assertNoOp := func(surface, gotUpdatedAt string) {
+				t.Helper()
+				got := getApp(t, cl, "web")
+				if got.Spec.CacheProfile != tc.specProfile {
+					t.Fatalf("%s: spec.cacheProfile = %q, want %q", surface, got.Spec.CacheProfile, tc.specProfile)
+				}
+				if resourcemeta.UpdatedAt(got) != beforeUpdatedAt || got.ResourceVersion != beforeRV {
+					t.Fatalf("%s: no-op mutated updatedAt (%q -> %q) or rv (%q -> %q)",
+						surface, beforeUpdatedAt, resourcemeta.UpdatedAt(got), beforeRV, got.ResourceVersion)
+				}
+				if gotUpdatedAt != "" && gotUpdatedAt != beforeUpdatedAt {
+					t.Fatalf("%s: response updatedAt = %q, want %q", surface, gotUpdatedAt, beforeUpdatedAt)
+				}
+				if n := sink.countVerb(core.AuditVerbSetCacheProfile); n != 0 {
+					t.Fatalf("%s: no-op recorded %d %s audit rows, want 0", surface, n, core.AuditVerbSetCacheProfile)
+				}
+			}
+
+			// REST PATCH
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := restDo(t, mux, http.MethodPatch, "/v1/services/web",
+				`{"serviceDetails":{"cache":{"profile":"`+tc.sendProfile+`"}}}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("REST PATCH => %d %s, want 200", rec.Code, rec.Body)
+			}
+			var restResp struct {
+				UpdatedAt      string `json:"updatedAt"`
+				ServiceDetails struct {
+					Cache struct{ Profile string } `json:"cache"`
+				} `json:"serviceDetails"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &restResp); err != nil {
+				t.Fatal(err)
+			}
+			if restResp.ServiceDetails.Cache.Profile != tc.wantRead {
+				t.Fatalf("REST cache.profile = %q, want %q", restResp.ServiceDetails.Cache.Profile, tc.wantRead)
+			}
+			assertNoOp("REST PATCH", restResp.UpdatedAt)
+
+			// GraphQL setCacheProfile
+			res := graphql.Do(graphql.Params{
+				Schema:  mustSchema(t, svc),
+				Context: context.Background(),
+				RequestString: `mutation($profile: String!) {
+					setCacheProfile(id: "web", profile: $profile) { cacheProfile updatedAt }
+				}`,
+				VariableValues: map[string]any{"profile": tc.sendProfile},
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL setCacheProfile errors: %v", res.Errors)
+			}
+			raw, err := json.Marshal(res.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gqlResp struct {
+				SetCacheProfile struct {
+					CacheProfile string `json:"cacheProfile"`
+					UpdatedAt    string `json:"updatedAt"`
+				} `json:"setCacheProfile"`
+			}
+			if err := json.Unmarshal(raw, &gqlResp); err != nil {
+				t.Fatal(err)
+			}
+			if gqlResp.SetCacheProfile.CacheProfile != tc.wantRead {
+				t.Fatalf("GraphQL cacheProfile = %q, want %q", gqlResp.SetCacheProfile.CacheProfile, tc.wantRead)
+			}
+			assertNoOp("GraphQL setCacheProfile", gqlResp.SetCacheProfile.UpdatedAt)
+
+			// MCP update_service
+			msg, _ := updateServiceAnswer(t, svc, map[string]any{
+				"serviceId":    "web",
+				"cacheProfile": tc.sendProfile,
+			})
+			if msg != "" {
+				t.Fatalf("MCP update_service refused valid no-op %q: %s", tc.sendProfile, msg)
+			}
+			assertNoOp("MCP update_service", "")
+		})
+	}
+
+	// Clearing a retained paid profile on a Free web service is a real spec
+	// change once, and a no-op thereafter.
+	t.Run("free web service clearing retained spec profile", func(t *testing.T) {
+		app := cacheApp("web", "free", appv1alpha1.TypeWebService)
+		app.Spec.CacheProfile = appv1alpha1.CacheProfileStatic
+		resourcemeta.Touch(app, initialUpdatedAt)
+		svc, cl := newService(nil, app)
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+
+		if got := saveCacheProfile(t, svc, sink, appv1alpha1.CacheProfileNone); got != "kept" {
+			t.Fatalf("clearing retained profile on free web service recorded caching %s, want kept", got)
+		}
+		cleared := getApp(t, cl, "web")
+		if cleared.Spec.CacheProfile != "" {
+			t.Fatalf("spec.cacheProfile = %q, want cleared", cleared.Spec.CacheProfile)
+		}
+		clearedUpdatedAt := resourcemeta.UpdatedAt(cleared)
+		clearedRV := cleared.ResourceVersion
+		if clearedUpdatedAt == initialUpdatedAt.Format(time.RFC3339Nano) {
+			t.Fatal("clearing retained profile should advance updatedAt")
+		}
+
+		sink.events = nil
+		if _, err := svc.SetCacheProfile(context.Background(), "web", appv1alpha1.CacheProfileNone); err != nil {
+			t.Fatalf("second no-cache save: %v", err)
+		}
+		again := getApp(t, cl, "web")
+		if resourcemeta.UpdatedAt(again) != clearedUpdatedAt || again.ResourceVersion != clearedRV {
+			t.Fatalf("second no-cache save mutated updatedAt (%q -> %q) or rv (%q -> %q)",
+				clearedUpdatedAt, resourcemeta.UpdatedAt(again), clearedRV, again.ResourceVersion)
+		}
+		if n := sink.countVerb(core.AuditVerbSetCacheProfile); n != 0 {
+			t.Fatalf("second no-cache save recorded %d audit rows, want 0", n)
+		}
+	})
 }
 
 // A web service on its image's port gets the operator's edge-cache sidecar

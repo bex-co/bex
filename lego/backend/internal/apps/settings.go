@@ -334,8 +334,11 @@ var servicePatchTable = []servicePatchOp{
 		present: func(p ServicePatch) bool { return p.CacheProfile != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			profile, err := checkCacheProfile(probe, *p.CacheProfile)
+			if err != nil {
+				return err
+			}
 			probe.Spec.CacheProfile = profile
-			return err
+			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetCacheProfile(ctx, id, *p.CacheProfile)

@@ -73,11 +73,11 @@ func checkCacheProfile(a *appv1alpha1.App, profile string) (string, error) {
 		return "", fmt.Errorf("%w: cache.profile must be one of %s, %s, %s", core.ErrBadRequest,
 			appv1alpha1.CacheProfileNone, appv1alpha1.CacheProfileStatic, appv1alpha1.CacheProfileAll)
 	}
-	if profile == appv1alpha1.CacheProfileNone {
-		return "", nil
-	}
 	if t := a.Spec.Type; t != "" && t != appv1alpha1.TypeWebService {
 		return "", fmt.Errorf("%w: edge caching is available only for web services", core.ErrBadRequest)
+	}
+	if profile == appv1alpha1.CacheProfileNone {
+		return "", nil
 	}
 	if freeTier(a.Spec.Tier) {
 		return "", fmt.Errorf("%w: edge caching is not available for free web services; choose a paid plan first", core.ErrBadRequest)
@@ -99,6 +99,9 @@ func (s *Service) SetCacheProfile(ctx context.Context, name, profile string) (Ap
 	profile, err = checkCacheProfile(a, profile)
 	if err != nil {
 		return AppView{}, err
+	}
+	if profile == a.Spec.CacheProfile {
+		return s.view(a), nil
 	}
 	// On the plan the instances run (App.RunsEdgeCache): a plan saved for the
 	// next deploy moves the cache only with that deploy (w6/m609).
