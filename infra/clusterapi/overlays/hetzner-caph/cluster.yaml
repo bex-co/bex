@@ -146,6 +146,13 @@ spec:
             cloud-provider: external
             event-qps: "5"
             feature-gates: UserNamespacesSupport=true,ImageVolume=true
+            # w9/159: collect unused image layers at 70% disk use, down to 55%.
+            # The kubelet default (85%/80%) starts collecting at the same 15%-free
+            # point where imagefs.available eviction starts, so old per-deploy App
+            # images piled up until a node sat 3.6 GiB above eviction (headroom
+            # w9/m851 t001 sized: 5.9 GiB).
+            image-gc-high-threshold: "70"
+            image-gc-low-threshold: "55"
             kubeconfig: /etc/kubernetes/kubelet.conf
             max-pods: "220"
             # Tenant Apps and every tenant-controlled execution Job are pinned
@@ -384,6 +391,13 @@ spec:
             cloud-provider: external
             event-qps: "5"
             feature-gates: UserNamespacesSupport=true,ImageVolume=true
+            # w9/159: collect unused image layers at 70% disk use, down to 55%.
+            # The kubelet default (85%/80%) starts collecting at the same 15%-free
+            # point where imagefs.available eviction starts, so old per-deploy App
+            # images piled up until a node sat 3.6 GiB above eviction (headroom
+            # w9/m851 t001 sized: 5.9 GiB).
+            image-gc-high-threshold: "70"
+            image-gc-low-threshold: "55"
             kubeconfig: /etc/kubernetes/kubelet.conf
             max-pods: "220"
             # Tenant Apps and every tenant-controlled execution Job are pinned
@@ -622,6 +636,13 @@ spec:
             cloud-provider: external
             event-qps: "5"
             feature-gates: UserNamespacesSupport=true,ImageVolume=true
+            # w9/159: collect unused image layers at 70% disk use, down to 55%.
+            # The kubelet default (85%/80%) starts collecting at the same 15%-free
+            # point where imagefs.available eviction starts, so old per-deploy App
+            # images piled up until a node sat 3.6 GiB above eviction (headroom
+            # w9/m851 t001 sized: 5.9 GiB).
+            image-gc-high-threshold: "70"
+            image-gc-low-threshold: "55"
             kubeconfig: /etc/kubernetes/kubelet.conf
             max-pods: "220"
             # Tenant Apps and every tenant-controlled execution Job are pinned
@@ -861,6 +882,13 @@ spec:
             cloud-provider: external
             event-qps: "5"
             feature-gates: UserNamespacesSupport=true,ImageVolume=true
+            # w9/159: collect unused image layers at 70% disk use, down to 55%.
+            # The kubelet default (85%/80%) starts collecting at the same 15%-free
+            # point where imagefs.available eviction starts, so old per-deploy App
+            # images piled up until a node sat 3.6 GiB above eviction (headroom
+            # w9/m851 t001 sized: 5.9 GiB).
+            image-gc-high-threshold: "70"
+            image-gc-low-threshold: "55"
             kubeconfig: /etc/kubernetes/kubelet.conf
             max-pods: "220"
             # Tenant Apps and every tenant-controlled execution Job are pinned

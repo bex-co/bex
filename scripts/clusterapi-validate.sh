@@ -1170,6 +1170,16 @@ for tenant_kct in bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl; do
     fail=1
   fi
 done
+# w9/159: tenant nodes collect unused image layers well before the kubelet's
+# 15%-free imagefs eviction point (the default 85% GC trigger is that same point).
+echo "==> $OVERLAY tenant pools collect unused images at 70% disk use"
+for tenant_kct in bex-tenant-0 bex-tenant-build bex-tenant-xl bex-tenant-xxl; do
+  gc_args="$(yq -N "select(.kind==\"KubeadmConfigTemplate\" and .metadata.name==\"$tenant_kct\") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs | .image-gc-high-threshold + \"/\" + .image-gc-low-threshold" "$OVERLAY")"
+  if [ "$gc_args" != "70/55" ]; then
+    echo "FAIL: KubeadmConfigTemplate/$tenant_kct image-gc-high/low-threshold is '$gc_args', want 70/55 (w9/159)" >&2
+    fail=1
+  fi
+done
 for non_tenant in \
   "KubeadmConfigTemplate bex-platform $OVERLAY" \
   "KubeadmControlPlane bex-control-plane $OVERLAY" \

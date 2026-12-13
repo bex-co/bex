@@ -185,6 +185,11 @@ yq -i '(select(.kind == "MachineDeployment")
   "$d/cluster.yaml"
 assert "no MachineDeployment registers the build taint" 1 "$d" "the dedicated build pool"
 
+# ── RED (w9/159): a tenant pool back on the kubelet's default image GC ───────
+d="$(fixture image-gc-default)"
+yq -i 'del(select(.kind == "KubeadmConfigTemplate" and .metadata.name == "bex-tenant-xl") | .spec.template.spec.joinConfiguration.nodeRegistration.kubeletExtraArgs.image-gc-high-threshold)' "$d/cluster.yaml"
+assert "xl pool without the early image GC" 1 "$d" "bex-tenant-xl image-gc-high/low-threshold"
+
 # ── RED (w2/m250): the dedicated serving pools ──────────────────────────────
 # Each failure mode is silent in production: an untainted pool fills with small
 # tiers and never returns to zero, a warm floor bills forever, and a tier that
