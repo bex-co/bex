@@ -1,4 +1,5 @@
 import type { en } from "@/i18n";
+import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 
 /**
  * The persistent-disk rules the Disk tab and the create form share
@@ -49,6 +50,75 @@ export function diskEligibleType(serviceType: string): boolean {
  */
 export function diskAllowed(serviceType: string, plan: string): boolean {
   return diskEligibleType(serviceType) && plan !== "" && plan !== "free";
+}
+
+/**
+ * Whether the Disk tab opens the Free-plan upgrade dialog: a disk-eligible
+ * service whose saved and running plans are both Free. A paid-running service
+ * with a saved Free downgrade keeps the disk card to explain the pending
+ * downgrade instead of asking to upgrade a running paid plan.
+ */
+export function opensDiskUpgradeDialog(
+  service:
+    | {
+        type?: string | null;
+        plan?: string | null;
+        runningPlan?: string | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  return (
+    opensUpgradeDialog(service) &&
+    (service?.runningPlan ?? service?.plan) === "free"
+  );
+}
+
+export interface DiskAttachEligibilityInput {
+  serviceType: string | null;
+  plan: string | null;
+  runningPlan?: string | null;
+  numInstances?: number | null;
+  autoscalingEnabled?: boolean;
+}
+
+/**
+ * Why a persistent disk cannot be attached to this service, or null when Add
+ * Disk is allowed. Mirrors bex-api's `validateDisk`
+ * (`lego/backend/internal/apps/disks.go`): long-running service type, paid
+ * running and saved compute plans (`App.RunningTier`), single instance, and
+ * autoscaling disabled.
+ */
+export function diskAttachIneligibleReason({
+  serviceType,
+  plan,
+  runningPlan,
+  numInstances,
+  autoscalingEnabled = false,
+}: DiskAttachEligibilityInput): Reason | null {
+  if (serviceType !== null && !diskEligibleType(serviceType)) {
+    return "services.diskUnsupportedType";
+  }
+  if (plan === null) {
+    return "services.diskPaidOnly";
+  }
+  const effectiveRunningPlan = runningPlan ?? plan;
+  if (plan !== "free" && effectiveRunningPlan === "free") {
+    return "services.diskPendingPaidDeploy";
+  }
+  if (plan === "free" && effectiveRunningPlan !== "free") {
+    return "services.diskPendingFreeDeploy";
+  }
+  if (plan === "free") {
+    return "services.diskPaidOnly";
+  }
+  if (autoscalingEnabled) {
+    return "services.diskAutoscalingUnsupported";
+  }
+  if ((numInstances ?? 1) > 1) {
+    return "services.diskSingleInstanceOnly";
+  }
+  return null;
 }
 
 /** Paths the platform populates; a disk may mount a subdirectory of each. */

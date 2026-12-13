@@ -5474,6 +5474,30 @@ const koServices: Record<string, TranslationEntry> = {
       "디스크를 사용하려면 유료 컴퓨팅 플랜이 필요합니다. 디스크를 연결하려면 이 서비스의 요금제를 업그레이드하세요.",
     description: "Shown instead of the add button on a free service",
   },
+  "services.diskPendingPaidDeploy": {
+    message:
+      "이 서비스는 아직 Free 요금제로 실행 중입니다. 디스크를 추가하기 전에 저장된 컴퓨팅 요금제를 배포하세요.",
+    description:
+      "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskPendingFreeDeploy": {
+    message:
+      "다음 배포에서 Free 요금제로 다운그레이드되도록 저장되었습니다. 디스크를 사용하려면 유료 컴퓨팅 플랜이 필요합니다.",
+    description:
+      "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskSingleInstanceOnly": {
+    message:
+      "영구 디스크가 연결된 서비스는 단일 인스턴스만 실행할 수 있습니다. 디스크를 추가하기 전에 인스턴스를 1개로 줄이세요.",
+    description:
+      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
+  },
+  "services.diskAutoscalingUnsupported": {
+    message:
+      "영구 디스크가 연결된 서비스에서는 자동 확장을 사용할 수 없습니다. 디스크를 추가하기 전에 자동 확장을 비활성화하세요.",
+    description:
+      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
+  },
   "services.diskAddAction": {
     message: "디스크 추가",
     description: "Button that opens and submits the add-disk form",

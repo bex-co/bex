@@ -5570,6 +5570,30 @@ const deServices: Record<string, TranslationEntry> = {
       "Disks erfordern einen kostenpflichtigen Compute-Plan. Upgrade den Tarif dieses Services, um eine Disk anzubinden.",
     description: "Shown instead of the add button on a free service",
   },
+  "services.diskPendingPaidDeploy": {
+    message:
+      "Dieser Dienst läuft noch im Free-Tarif. Stelle den gespeicherten Compute-Tarif bereit, bevor du eine Disk hinzufügst.",
+    description:
+      "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskPendingFreeDeploy": {
+    message:
+      "Ein Downgrade auf den Free-Tarif ist für das nächste Deployment gespeichert. Disks erfordern einen kostenpflichtigen Compute-Plan.",
+    description:
+      "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskSingleInstanceOnly": {
+    message:
+      "Dienste mit einer persistenten Disk können nur eine einzelne Instanz ausführen. Skaliere auf 1 Instanz herunter, bevor du eine Disk hinzufügst.",
+    description:
+      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
+  },
+  "services.diskAutoscalingUnsupported": {
+    message:
+      "Dienste mit einer persistenten Disk können kein Autoscaling verwenden. Deaktiviere Autoscaling, bevor du eine Disk hinzufügst.",
+    description:
+      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
+  },
   "services.diskAddAction": {
     message: "Disk hinzufügen",
     description: "Button that opens and submits the add-disk form",

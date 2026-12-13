@@ -5487,6 +5487,30 @@ const enServices: Record<string, TranslationEntry> = {
       "Disks require a paid compute plan. Upgrade this service's plan to attach one.",
     description: "Shown instead of the add button on a free service",
   },
+  "services.diskPendingPaidDeploy": {
+    message:
+      "This service is still running on the Free plan. Deploy the saved compute plan before adding a disk.",
+    description:
+      "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskPendingFreeDeploy": {
+    message:
+      "A downgrade to the Free plan is saved for the next deploy. Disks require a paid compute plan.",
+    description:
+      "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskSingleInstanceOnly": {
+    message:
+      "Services with a persistent disk can only run a single instance. Scale down to 1 instance before adding a disk.",
+    description:
+      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
+  },
+  "services.diskAutoscalingUnsupported": {
+    message:
+      "Services with a persistent disk cannot use autoscaling. Disable autoscaling before adding a disk.",
+    description:
+      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
+  },
   "services.diskAddAction": {
     message: "Add Disk",
     description: "Button that opens and submits the add-disk form",

@@ -5350,6 +5350,26 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "磁盘需要付费计算套餐。升级此服务的套餐即可挂载。",
     description: "Shown instead of the add button on a free service",
   },
+  "services.diskPendingPaidDeploy": {
+    message: "此服务当前仍运行在免费套餐上。请先部署已保存的计算套餐再添加磁盘。",
+    description:
+      "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskPendingFreeDeploy": {
+    message: "已保存降级到免费套餐（将在下次部署时生效）。磁盘需要付费计算套餐。",
+    description:
+      "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskSingleInstanceOnly": {
+    message: "挂载持久磁盘的服务只能运行单个实例。请先缩容至 1 个实例再添加磁盘。",
+    description:
+      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
+  },
+  "services.diskAutoscalingUnsupported": {
+    message: "挂载持久磁盘的服务不支持自动伸缩。请先关闭自动伸缩再添加磁盘。",
+    description:
+      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
+  },
   "services.diskAddAction": {
     message: "添加磁盘",
     description: "Button that opens and submits the add-disk form",

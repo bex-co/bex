@@ -1269,4 +1269,100 @@ describe("DiskSection", () => {
       ).toBeInTheDocument();
     });
   });
+
+  // w35/m825 t004: Add Disk gating for save-only compute plans (runningPlan),
+  // multiple instances (numInstances > 1), and autoscaling.enabled.
+  describe("creation eligibility gating (w35/m825)", () => {
+    it("disables Add Disk and asks to deploy first when runningPlan is free with a saved paid plan", () => {
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          runningPlan="free"
+          serviceType="web_service"
+        />,
+      );
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(
+        screen.getByText(
+          /still running on the Free plan.*Deploy the saved compute plan before adding a disk/i,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
+    });
+
+    it("disables Add Disk with pending-downgrade copy when plan is free and runningPlan is paid", () => {
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="free"
+          runningPlan="starter"
+          serviceType="web_service"
+        />,
+      );
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(
+        screen.getByText(
+          /downgrade to the Free plan is saved.*Disks require a paid compute plan/i,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
+    });
+
+    it("disables Add Disk when numInstances > 1 and explains single-instance requirement", () => {
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          runningPlan="starter"
+          serviceType="web_service"
+          numInstances={2}
+        />,
+      );
+
+      expect(
+        screen.getByText(
+          /only run a single instance.*Scale down to 1 instance before adding a disk/i,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
+    });
+
+    it("disables Add Disk when autoscaling is enabled and explains disabling autoscaling", () => {
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          runningPlan="starter"
+          serviceType="web_service"
+          numInstances={1}
+          autoscalingEnabled
+        />,
+      );
+
+      expect(
+        screen.getByText(
+          /cannot use autoscaling.*Disable autoscaling before adding a disk/i,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /add disk/i })).toBeDisabled();
+    });
+
+    it("keeps Add Disk enabled for a single-instance, non-autoscaling paid service", () => {
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="pro"
+          runningPlan="starter"
+          serviceType="web_service"
+          numInstances={1}
+          autoscalingEnabled={false}
+        />,
+      );
+
+      expect(screen.getByRole("button", { name: /add disk/i })).toBeEnabled();
+    });
+  });
 });

@@ -5572,6 +5572,30 @@ const ptServices: Record<string, TranslationEntry> = {
       "Discos exigem um plano de computação pago. Faça upgrade do plano deste serviço para anexar um.",
     description: "Shown instead of the add button on a free service",
   },
+  "services.diskPendingPaidDeploy": {
+    message:
+      "Este serviço ainda está em execução no plano Free. Faça o deploy do plano de computação salvo antes de adicionar um disco.",
+    description:
+      "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskPendingFreeDeploy": {
+    message:
+      "Um downgrade para o plano Free está salvo para o próximo deploy. Discos exigem um plano de computação pago.",
+    description:
+      "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskSingleInstanceOnly": {
+    message:
+      "Serviços com disco persistente podem executar apenas uma única instância. Reduza para 1 instância antes de adicionar um disco.",
+    description:
+      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
+  },
+  "services.diskAutoscalingUnsupported": {
+    message:
+      "Serviços com disco persistente não podem usar escalonamento automático. Desative o escalonamento automático antes de adicionar um disco.",
+    description:
+      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
+  },
   "services.diskAddAction": {
     message: "Adicionar disco",
     description: "Button that opens and submits the add-disk form",

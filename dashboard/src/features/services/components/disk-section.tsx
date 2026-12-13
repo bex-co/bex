@@ -54,16 +54,16 @@ import {
   DISK_DEFAULT_SIZE_GB,
   DISK_MAX_SIZE_GB,
   DISK_MIN_SIZE_GB,
-  diskEligibleType,
+  diskAttachIneligibleReason,
   diskMountPathError,
   diskSizeError,
+  opensDiskUpgradeDialog,
 } from "@/features/services/lib/disk";
 import {
   DiskSizeControl,
   DiskWarnings,
 } from "@/features/services/components/disk-fields";
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
-import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 
 /** Copy for each stage a failed nightly backup stops at (w6/m154). */
 const DISK_SNAPSHOT_FAILURE_BODY = {
@@ -103,13 +103,19 @@ function diskSudoPhrase(verb: "restore" | "delete", disk: DiskView): string {
 export function DiskSection({
   serviceId,
   plan,
+  runningPlan = null,
   serviceType,
+  numInstances = 1,
+  autoscalingEnabled = false,
   range,
   onRangeChange,
 }: {
   serviceId: string;
   plan: string | null;
+  runningPlan?: string | null;
   serviceType: string | null;
+  numInstances?: number | null;
+  autoscalingEnabled?: boolean;
   /** The disk chart's URL-persisted range, threaded from the route (w4/703). */
   range?: RangeSelection;
   onRangeChange?: (range: RangeSelection) => void;
@@ -117,22 +123,30 @@ export function DiskSection({
   const { t } = useTranslations();
   // Render's Disk tab on Free is its upgrade dialog alone (w1/m693), before
   // any disk is read.
-  const upgrade = opensUpgradeDialog({ type: serviceType, plan });
+  const upgrade = opensDiskUpgradeDialog({
+    type: serviceType,
+    plan,
+    runningPlan,
+  });
   const { disk, loading, error, refetch } = useDisk(serviceId, {
     skip: upgrade,
   });
   const mutations = useDiskMutations(serviceId, refetch);
   const capabilities = useCapabilities();
   const { canCreate } = capabilities;
-  // Two independent refusals the API makes, both surfaced up front rather than
-  // as a failed submit: a disk needs a long-running instance to mount on (so
-  // no cron job or static site) and a paid instance type. Type is checked
-  // first because it is the one the tenant cannot fix by upgrading.
-  const wrongType = serviceType !== null && !diskEligibleType(serviceType);
-  const eligible = !wrongType && plan !== null && plan !== "free";
-  const ineligibleReason = wrongType
-    ? t("services.diskUnsupportedType")
-    : t("services.diskPaidOnly");
+  // Eligibility mirrors bex-api's validateDisk up front: long-running type,
+  // paid running and saved compute plans (App.RunningTier), single instance,
+  // and autoscaling off.
+  const ineligibleKey = diskAttachIneligibleReason({
+    serviceType,
+    plan,
+    runningPlan,
+    numInstances,
+    autoscalingEnabled,
+  });
+  const wrongType = ineligibleKey === "services.diskUnsupportedType";
+  const eligible = ineligibleKey === null;
+  const ineligibleReason = ineligibleKey ? t(ineligibleKey) : "";
   // Persistent disk actions follow the service's serverActions projection
   // (w35/m823): in a protected environment a Developer sees Add Disk, Delete
   // Disk, and Restore disabled with Render's "This action is limited to
@@ -323,7 +337,7 @@ function AddDiskForm({
   // sends the user to support before anything is sent.
   const sizeProblem = diskSizeError(sizeGB);
 
-  if (!open) {
+  if (!open || !eligible) {
     return (
       // The action sits in the empty state itself, a step under its copy,
       // not after the state's own bottom padding where it read as a

@@ -5570,6 +5570,30 @@ const ruServices: Record<string, TranslationEntry> = {
       "Для дисков нужен платный тариф вычислений. Перейдите на другой тариф сервиса, чтобы подключить диск.",
     description: "Shown instead of the add button on a free service",
   },
+  "services.diskPendingPaidDeploy": {
+    message:
+      "Этот сервис всё ещё работает на тарифе Free. Выполните деплой сохранённого вычислительного тарифа перед добавлением диска.",
+    description:
+      "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskPendingFreeDeploy": {
+    message:
+      "Понижение до тарифа Free сохранено для следующего деплоя. Для дисков нужен платный тариф вычислений.",
+    description:
+      "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskSingleInstanceOnly": {
+    message:
+      "Сервисы с постоянным диском могут работать только в одном экземпляре. Уменьшите количество экземпляров до 1 перед добавлением диска.",
+    description:
+      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
+  },
+  "services.diskAutoscalingUnsupported": {
+    message:
+      "Сервисы с постоянным диском не поддерживают автомасштабирование. Отключите автомасштабирование перед добавлением диска.",
+    description:
+      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
+  },
   "services.diskAddAction": {
     message: "Добавить диск",
     description: "Button that opens and submits the add-disk form",

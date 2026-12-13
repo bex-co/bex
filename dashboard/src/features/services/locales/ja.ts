@@ -5500,6 +5500,30 @@ const jaServices: Record<string, TranslationEntry> = {
       "ディスクには有料のコンピュートプランが必要です。ディスクをアタッチするには、このサービスのプランをアップグレードしてください。",
     description: "Shown instead of the add button on a free service",
   },
+  "services.diskPendingPaidDeploy": {
+    message:
+      "このサービスは現在 Free プランで稼働しています。ディスクを追加する前に、保存済みのコンピュートプランをデプロイしてください。",
+    description:
+      "Disk tab explanation when a Free-running service has a saved paid upgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskPendingFreeDeploy": {
+    message:
+      "次回のデプロイで Free プランへダウングレードされる予定です。ディスクには有料のコンピュートプランが必要です。",
+    description:
+      "Disk tab explanation when a paid-running service has a saved Free downgrade awaiting deploy (w35/m825)",
+  },
+  "services.diskSingleInstanceOnly": {
+    message:
+      "永続ディスクを使用するサービスは 1 インスタンスでのみ実行できます。ディスクを追加する前に 1 インスタンスへスケールダウンしてください。",
+    description:
+      "Disk tab explanation when a service has more than one instance configured (w35/m825)",
+  },
+  "services.diskAutoscalingUnsupported": {
+    message:
+      "永続ディスクを使用するサービスではオートスケーリングを利用できません。ディスクを追加する前にオートスケーリングを無効にしてください。",
+    description:
+      "Disk tab explanation when a service has autoscaling enabled (w35/m825)",
+  },
   "services.diskAddAction": {
     message: "ディスクを追加",
     description: "Button that opens and submits the add-disk form",

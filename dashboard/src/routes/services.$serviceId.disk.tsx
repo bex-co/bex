@@ -5,7 +5,7 @@ import { DiskSection } from "@/features/services/components/disk-section";
 import { NonStaticRoute } from "@/features/services/components/non-static-route";
 import { useServer } from "@/features/services/hooks/use-server";
 import { ServiceDiskSkeleton } from "@/common/components/route-skeletons";
-import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
+import { opensDiskUpgradeDialog } from "@/features/services/lib/disk";
 import {
   RECENT_METRICS_RANGE_PRESET,
   parseRangeSearch,
@@ -31,7 +31,9 @@ function ServiceDiskPending() {
   const parent = getRouteApi("/services/$serviceId").useLoaderData();
   return (
     <ServiceDiskSkeleton
-      upgrade={parent?.state === "ready" && opensUpgradeDialog(parent.resource)}
+      upgrade={
+        parent?.state === "ready" && opensDiskUpgradeDialog(parent.resource)
+      }
     />
   );
 }
@@ -69,14 +71,17 @@ export function ServiceDiskTab({
   search: RangeSearch;
   navigate: (next: RangeSearch) => void;
 }) {
-  const { service } = useServer(serviceId);
+  const { service, autoscaling } = useServer(serviceId);
   return (
     // No padding of its own: the detail layout's tab column already pads,
     // and a second inset made Disk the one tab narrower than its siblings.
     <DiskSection
       serviceId={serviceId}
       plan={service?.plan ?? null}
+      runningPlan={service?.runningPlan ?? null}
       serviceType={service?.type ?? null}
+      numInstances={service?.replicas ?? 1}
+      autoscalingEnabled={autoscaling?.enabled ?? false}
       range={rangeFromSearch(search, RECENT_METRICS_RANGE_PRESET)}
       onRangeChange={(range) => navigate(rangeToSearch(range))}
     />
