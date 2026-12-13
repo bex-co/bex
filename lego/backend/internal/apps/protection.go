@@ -111,10 +111,10 @@ func (s *Service) appProtected(ctx context.Context, a *appv1alpha1.App) (bool, e
 	return protectedStatus == core.ProtectedStatusProtected, nil
 }
 
-// ProtectionGuard lends this predicate to the secrets feature (w8/193), which
-// restricts a protected service's environment variables and secret files to
-// Admins. A value, not Service methods, so the verb sweeps do not take it for
-// an authorized verb.
+// ProtectionGuard lends this predicate to sibling features (secrets, w8/193;
+// jobs, w38/m1051) that restrict verbs on a protected service to Admins. A
+// value, not Service methods, so the verb sweeps do not take it for an
+// authorized verb.
 func (s *Service) ProtectionGuard() protectionGuard { return protectionGuard{s} }
 
 type protectionGuard struct{ s *Service }
@@ -130,17 +130,9 @@ func (g protectionGuard) AppProtected(ctx context.Context, a *appv1alpha1.App) (
 // datastore's is (core.ProtectedAdminError; w4/728). Every other verb passes,
 // and none asks for a typed phrase.
 func (s *Service) requireUnprotected(ctx context.Context, a *appv1alpha1.App, verb string) error {
-	if !core.ProtectedVerbRestricted(verb) {
-		return nil
-	}
-	protected, err := s.appProtected(ctx, a)
-	if err != nil {
-		return err
-	}
-	if !protected {
-		return nil
-	}
-	return core.ProtectedAdminError(a.Labels[core.LabelEnvironment], verb, s.AuthorizeAppFresh(ctx, core.RelCanManage, a))
+	return core.RequireAppAdmin(ctx, s.ProtectionGuard(), a, verb, func() error {
+		return s.AuthorizeAppFresh(ctx, core.RelCanManage, a)
+	})
 }
 
 func (s *Service) environmentProtectionStore() core.EnvironmentProtectionStore {

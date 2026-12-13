@@ -122,34 +122,44 @@ func shellPlan(a *appv1alpha1.App, plan string, cron bool) (jobPlan, error) {
 
 // CreateEphemeralShell is Render's ephemeral shell create: it starts an
 // instance of the service's latest successful build on plan (the service's own
-// when empty), waits for it to run, and answers its id. It is gated like a
-// one-off job's create (can_create), since a shell runs the caller's commands
-// in the service's image; the connection's own StartShellEvent is the audit
-// row, so the create records none.
+// when empty), waits for it to run, and answers its id. Like CreateShellSession
+// and ResolveSSHSession, it gates on uncached can_view_sensitive and Admin-only
+// Protected Environment checks, plus apps.ShellKeyActions for scoped keys,
+// before creating any job row or AppJob. The connection's own StartShellEvent
+// is the audit row, so the create records none.
 func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan string) (string, error) {
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, serviceID)
+	a, err := s.AuthorizeApp(ctx, core.RelCanViewSensitive, serviceID)
 	if err != nil {
 		return "", err
+	}
+	if err := s.authorizeEphemeralShell(ctx, a); err != nil {
+		return "", err
+	}
+	return s.createEphemeralShellFetched(ctx, a, serviceID, plan)
+}
+
+// authorizeEphemeralShell runs the post-lookup shell boundaries shared by
+// CreateEphemeralShell and the REST handler (which authorizes before decoding
+// the optional JSON body): uncached can_view_sensitive re-assertion, Admin-only
+// Protected Environment enforcement, and the scoped API key action pair.
+func (s *Service) authorizeEphemeralShell(ctx context.Context, a *appv1alpha1.App) error {
+	if err := s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a); err != nil {
+		return err
+	}
+	if err := core.RequireAppAdmin(ctx, s.Protection, a, "shell", func() error {
+		return s.AuthorizeAppFresh(ctx, core.RelCanManage, a)
+	}); err != nil {
+		return err
 	}
 	// A bex API key starts an ephemeral instance only when its grant covers
 	// the pair the connection needs (apps.ShellKeyActions, w33/m974): native
 	// SSH admits a key's owner only under the same pair, so a key it would
 	// refuse must not leave a billed instance behind.
-	if err := s.RequireMissingKeyGrants(ctx, apps.ShellKeyActions...); err != nil {
-		return "", err
-	}
-	if s.Store == nil {
-		return "", ErrJobsUnavailable
-	}
-	p, err := shellPlan(a, plan, false)
-	if err != nil {
-		return "", err
-	}
-	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
-	if !ok {
-		return "", errShellNoDeploy
-	}
-	j, err := s.startShell(ctx, a, serviceID, p, generation)
+	return s.RequireMissingKeyGrants(ctx, apps.ShellKeyActions...)
+}
+
+func (s *Service) createEphemeralShellFetched(ctx context.Context, a *appv1alpha1.App, serviceID, plan string) (string, error) {
+	j, err := s.prepareAndStartShell(ctx, a, serviceID, plan, false)
 	if err != nil {
 		return "", err
 	}
@@ -159,6 +169,28 @@ func (s *Service) CreateEphemeralShell(ctx context.Context, serviceID, plan stri
 		return "", err
 	}
 	return j.ID, nil
+}
+
+// prepareAndStartShell runs the pre-write checks shared by ephemeral and cron
+// shells — store availability, plan/type/suspension validation, billing and
+// payment-method enforcement, and an active release — before writing any job
+// row or AppJob.
+func (s *Service) prepareAndStartShell(ctx context.Context, a *appv1alpha1.App, serviceID, plan string, cron bool) (store.Job, error) {
+	if s.Store == nil {
+		return store.Job{}, ErrJobsUnavailable
+	}
+	p, err := shellPlan(a, plan, cron)
+	if err != nil {
+		return store.Job{}, err
+	}
+	if err := s.RequirePlanBilling(ctx, tenantOf(a), p.tier); err != nil {
+		return store.Job{}, err
+	}
+	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
+	if !ok {
+		return store.Job{}, errShellNoDeploy
+	}
+	return s.startShell(ctx, a, serviceID, p, generation)
 }
 
 // startShell records a shell and writes the AppJob the operator runs it as.
@@ -187,18 +219,7 @@ func (s *Service) startShell(ctx context.Context, a *appv1alpha1.App, serviceID 
 // shell's id without waiting: the gateway holds the browser's terminal until
 // the instance runs, and deletes it when the terminal closes.
 func (s *Service) startCronShell(ctx context.Context, a *appv1alpha1.App) (string, error) {
-	if s.Store == nil {
-		return "", ErrJobsUnavailable
-	}
-	p, err := shellPlan(a, "", true)
-	if err != nil {
-		return "", err
-	}
-	generation, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision)
-	if !ok {
-		return "", errShellNoDeploy
-	}
-	j, err := s.startShell(ctx, a, a.Name, p, generation)
+	j, err := s.prepareAndStartShell(ctx, a, a.Name, "", true)
 	if err != nil {
 		return "", err
 	}

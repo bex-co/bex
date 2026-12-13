@@ -734,3 +734,97 @@ type denyAllChecker struct{}
 func (denyAllChecker) Check(context.Context, string, string, string) (bool, error) {
 	return false, nil
 }
+
+// TestCreateBillingAndPaymentGatesAcrossSurfaces (w38/m1051): jobs.Create
+// refuses billing-enforced (409 BILLING_ENFORCED) and card-less (402
+// PAYMENT_REQUIRED) workspaces across REST, GraphQL, and MCP with zero
+// store.Job or AppJob writes, while invalid/Free inputs still fail 400 first.
+func TestCreateBillingAndPaymentGatesAcrossSurfaces(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		wire       func(*Service)
+		restStatus int
+		wantCode   string
+	}{
+		{
+			name:       "billing enforced",
+			wire:       func(s *Service) { s.Billing = &recordingBillingGate{err: core.ErrBillingEnforced} },
+			restStatus: http.StatusConflict,
+			wantCode:   core.BillingErrorEnforced,
+		},
+		{
+			name:       "payment required",
+			wire:       func(s *Service) { s.Payment = &recordingPaymentGate{err: core.NewPaymentRequiredError()} },
+			restStatus: http.StatusPaymentRequired,
+			wantCode:   core.PaymentRequiredCode,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newJobsHarness(t, nil, nil)
+			tc.wire(h.svc)
+
+			// REST
+			rec := h.do(t, http.MethodPost, jobsPath, `{"startCommand":"echo hi"}`)
+			if rec.Code != tc.restStatus || !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Fatalf("REST = %d %s, want %d with %s", rec.Code, rec.Body.String(), tc.restStatus, tc.wantCode)
+			}
+
+			// GraphQL
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: h.svc.GraphQLQuery()}),
+				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: h.svc.GraphQLMutation()}),
+			})
+			if err != nil {
+				t.Fatalf("schema: %v", err)
+			}
+			res := graphql.Do(graphql.Params{
+				Schema:        schema,
+				RequestString: `mutation { createJob(serviceId: "` + jobsServiceID + `", startCommand: "echo hi") { id } }`,
+				Context:       context.Background(),
+			})
+			if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != tc.wantCode {
+				t.Fatalf("GraphQL = %v, want extensions.code %s", res.Errors, tc.wantCode)
+			}
+
+			// MCP
+			out, err := mcpSession(t, h.svc).CallTool(context.Background(), &mcp.CallToolParams{
+				Name:      "create_job",
+				Arguments: map[string]any{"serviceId": jobsServiceID, "startCommand": "echo hi"},
+			})
+			if err != nil || !out.IsError || !strings.HasPrefix(mcpText(out), tc.wantCode+": ") {
+				t.Fatalf("MCP = %q (%v), want prefix %s: ", mcpText(out), err, tc.wantCode)
+			}
+
+			if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 || h.batchJobs != 0 {
+				t.Fatalf("refused create wrote jobs=%d appJobs=%d batchJobs=%d", len(h.store.jobs), len(h.appJobs(t)), h.batchJobs)
+			}
+		})
+	}
+
+	t.Run("invalid and free inputs refuse 400 before billing checks", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			change func(*appv1alpha1.App)
+			body   string
+		}{
+			"empty command": {body: `{"startCommand":"  "}`},
+			"free service":  {change: func(a *appv1alpha1.App) { a.Spec.Tier = "free" }, body: `{"startCommand":"echo hi"}`},
+			"unknown plan":  {body: `{"startCommand":"echo hi","planId":"plan-srv-999"}`},
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newJobsHarness(t, allowAllChecker{}, tc.change)
+				bill := &recordingBillingGate{err: core.ErrBillingEnforced}
+				pay := &recordingPaymentGate{err: core.NewPaymentRequiredError()}
+				h.svc.Billing = bill
+				h.svc.Payment = pay
+
+				rec := h.do(t, http.MethodPost, jobsPath, tc.body)
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d body = %s, want 400", rec.Code, rec.Body.String())
+				}
+				if len(bill.calls) != 0 || len(pay.calls) != 0 {
+					t.Fatalf("billing/payment ran before validation: bill=%v pay=%v", bill.calls, pay.calls)
+				}
+			})
+		}
+	})
+}

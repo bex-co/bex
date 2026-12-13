@@ -21,6 +21,7 @@ import (
 	"errors"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 type confirmationKey struct{}
@@ -45,6 +46,12 @@ func ConfirmFrom(ctx context.Context) string {
 // App row in the control-plane database.
 type EnvironmentProtectionStore interface {
 	GetEnvironmentProtectedStatus(ctx context.Context, environmentID string) (string, error)
+}
+
+// AppProtectionReader answers whether a store-managed App belongs to a
+// protected environment.
+type AppProtectionReader interface {
+	AppProtected(ctx context.Context, a *appv1alpha1.App) (bool, error)
 }
 
 // EnvironmentProtected is the predicate half of RequireEnvironmentAdmin —
@@ -163,6 +170,25 @@ func RequireEnvironmentAdmin(ctx context.Context, store EnvironmentProtectionSto
 		return nil
 	}
 	return ProtectedAdminError(environmentID, verb, admin())
+}
+
+// RequireAppAdmin is RequireEnvironmentAdmin for a store-managed App whose
+// environment membership lives on its control-plane row: it refuses verb unless
+// admin (a fresh workspace-manage check) passes, answering a plain role refusal
+// as ProtectedAdminRefusal. A nil reader is a no-op (DB-less mode has no
+// environments).
+func RequireAppAdmin(ctx context.Context, reader AppProtectionReader, a *appv1alpha1.App, verb string, admin func() error) error {
+	if reader == nil || !ProtectedVerbRestricted(verb) {
+		return nil
+	}
+	protected, err := reader.AppProtected(ctx, a)
+	if err != nil {
+		return err
+	}
+	if !protected {
+		return nil
+	}
+	return ProtectedAdminError(a.Labels[LabelEnvironment], verb, admin())
 }
 
 // ProtectedAdminRefusal is the ProtectedPlacementCode refusal of verb, a

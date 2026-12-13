@@ -20,7 +20,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -423,4 +425,346 @@ func TestCronJobShellRefusalsStartNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+type stubAppProtection struct {
+	protected bool
+	err       error
+}
+
+func (p stubAppProtection) AppProtected(context.Context, *appv1alpha1.App) (bool, error) {
+	return p.protected, p.err
+}
+
+type relationFreshChecker struct {
+	cached         map[string]bool
+	fresh          map[string]bool
+	freshRelations []string
+}
+
+func (c *relationFreshChecker) Check(_ context.Context, _, relation, _ string) (bool, error) {
+	return c.cached[relation], nil
+}
+
+func (c *relationFreshChecker) CheckFresh(_ context.Context, _, relation, _ string) (bool, error) {
+	c.freshRelations = append(c.freshRelations, relation)
+	if c.fresh != nil {
+		return c.fresh[relation], nil
+	}
+	return c.cached[relation], nil
+}
+
+type recordingBillingGate struct {
+	err   error
+	calls []string
+}
+
+func (g *recordingBillingGate) CheckBillingMutationAllowed(_ context.Context, workspaceID string) error {
+	g.calls = append(g.calls, workspaceID)
+	return g.err
+}
+
+type recordingPaymentGate struct {
+	err   error
+	calls []string
+}
+
+func (g *recordingPaymentGate) RequirePaymentMethod(_ context.Context, workspaceID string) error {
+	g.calls = append(g.calls, workspaceID)
+	return g.err
+}
+
+// TestEphemeralShellProtectedEnvironmentRequiresAdmin (w38/m1051): a Developer
+// in a Protected Environment receives 403 PROTECTED_ENVIRONMENT_ADMIN_REQUIRED
+// with zero jobs or AppJobs created; an Admin succeeds; a protection read
+// failure fails closed.
+func TestEphemeralShellProtectedEnvironmentRequiresAdmin(t *testing.T) {
+	withProtectedEnv := func(a *appv1alpha1.App) {
+		a.Labels[core.LabelEnvironment] = "env-prod00000000000000"
+	}
+	devChecker := &relationFreshChecker{
+		cached: map[string]bool{core.RelCanViewSensitive: true},
+		fresh:  map[string]bool{core.RelCanViewSensitive: true, core.RelCanManage: false},
+	}
+	adminChecker := &relationFreshChecker{
+		cached: map[string]bool{core.RelCanViewSensitive: true, core.RelCanManage: true},
+		fresh:  map[string]bool{core.RelCanViewSensitive: true, core.RelCanManage: true},
+	}
+
+	t.Run("developer refused with zero writes", func(t *testing.T) {
+		h := newJobsHarness(t, devChecker, withProtectedEnv)
+		h.svc.Protection = stubAppProtection{protected: true}
+		h.runShells(t)
+		rec := h.do(t, http.MethodPost, shellPath, "")
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d body = %s, want 403", rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body["code"] != core.ProtectedPlacementCode {
+			t.Fatalf("code = %v, want %s (body: %s)", body["code"], core.ProtectedPlacementCode, rec.Body.String())
+		}
+		if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 || h.batchJobs != 0 {
+			t.Fatalf("protected refusal wrote jobs=%d appJobs=%d batchJobs=%d", len(h.store.jobs), len(h.appJobs(t)), h.batchJobs)
+		}
+	})
+
+	t.Run("admin succeeds in protected environment", func(t *testing.T) {
+		h := newJobsHarness(t, adminChecker, withProtectedEnv)
+		h.svc.Protection = stubAppProtection{protected: true}
+		h.runShells(t)
+		rec := h.do(t, http.MethodPost, shellPath, "")
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d body = %s, want 201", rec.Code, rec.Body.String())
+		}
+		if len(h.store.jobs) != 1 || len(h.appJobs(t)) != 1 {
+			t.Fatalf("admin create wrote jobs=%d appJobs=%d, want 1/1", len(h.store.jobs), len(h.appJobs(t)))
+		}
+	})
+
+	t.Run("developer succeeds in unprotected environment", func(t *testing.T) {
+		h := newJobsHarness(t, devChecker, withProtectedEnv)
+		h.svc.Protection = stubAppProtection{protected: false}
+		h.runShells(t)
+		rec := h.do(t, http.MethodPost, shellPath, "")
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d body = %s, want 201", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("protection lookup failure fails closed", func(t *testing.T) {
+		h := newJobsHarness(t, adminChecker, withProtectedEnv)
+		h.svc.Protection = stubAppProtection{err: errors.New("db down")}
+		h.runShells(t)
+		rec := h.do(t, http.MethodPost, shellPath, "")
+		if rec.Code < 500 {
+			t.Fatalf("status = %d body = %s, want 5xx", rec.Code, rec.Body.String())
+		}
+		if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+			t.Fatal("failed protection read wrote something")
+		}
+	})
+}
+
+// TestEphemeralShellRefusesDemotedCallerUncached (w38/m1051): a cached positive
+// for can_view_sensitive must not allow opening an ephemeral shell once the
+// uncached check denies.
+func TestEphemeralShellRefusesDemotedCallerUncached(t *testing.T) {
+	// Warm cache holds Developer relations (can_create + can_view_sensitive);
+	// the uncached check reflects demotion and denies every relation.
+	stale := &relationFreshChecker{
+		cached: map[string]bool{core.RelCanCreate: true, core.RelCanViewSensitive: true},
+		fresh:  map[string]bool{},
+	}
+	h := newJobsHarness(t, stale, nil)
+	h.runShells(t)
+
+	rec := h.do(t, http.MethodPost, shellPath, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("REST status = %d body = %s, want 403", rec.Code, rec.Body.String())
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
+	if _, err := h.svc.CreateEphemeralShell(ctx, jobsServiceID, ""); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("CreateEphemeralShell = %v, want ErrForbidden", err)
+	}
+	if len(stale.freshRelations) != 2 || stale.freshRelations[0] != core.RelCanViewSensitive || stale.freshRelations[1] != core.RelCanViewSensitive {
+		t.Fatalf("CheckFresh relations = %v, want [%s %s]", stale.freshRelations, core.RelCanViewSensitive, core.RelCanViewSensitive)
+	}
+	if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+		t.Fatal("demoted caller created an ephemeral shell off cached positive")
+	}
+}
+
+// TestEphemeralShellFramingAndAuthzBeforeDecode (w38/m1051): chunked/HTTP2
+// empty bodies (ContentLength == -1) succeed with 201; malformed or unknown
+// JSON fields return 400 for authorized callers; unauthorized, demoted, or
+// missing-service requests with malformed JSON return 403/404 before decode.
+func TestEphemeralShellFramingAndAuthzBeforeDecode(t *testing.T) {
+	doChunked := func(t *testing.T, h *jobsHarness, path string, body io.ReadCloser) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Body = body
+		req.ContentLength = -1
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
+		h.mux.ServeHTTP(rec, req.WithContext(ctx))
+		return rec
+	}
+
+	t.Run("chunked empty body ContentLength -1 returns 201", func(t *testing.T) {
+		h := newJobsHarness(t, allowAllChecker{}, nil)
+		h.runShells(t)
+		rec := doChunked(t, h, shellPath, io.NopCloser(strings.NewReader("")))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d body = %s, want 201", rec.Code, rec.Body.String())
+		}
+		if len(h.appJobs(t)) != 1 || h.appJobs(t)[0].Spec.Tier != "starter" {
+			t.Fatalf("AppJobs = %+v, want one starter shell", h.appJobs(t))
+		}
+	})
+
+	t.Run("nil body with ContentLength -1 returns 201", func(t *testing.T) {
+		h := newJobsHarness(t, allowAllChecker{}, nil)
+		h.runShells(t)
+		rec := doChunked(t, h, shellPath, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d body = %s, want 201", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("authorized malformed and unknown-field JSON return 400", func(t *testing.T) {
+		for name, raw := range map[string]string{
+			"malformed":     `{not json`,
+			"unknown field": `{"plan":"standard","extra":"nope"}`,
+			"trailing json": `{"plan":"standard"} {}`,
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newJobsHarness(t, allowAllChecker{}, nil)
+				h.runShells(t)
+				rec := h.do(t, http.MethodPost, shellPath, raw)
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d body = %s, want 400", rec.Code, rec.Body.String())
+				}
+				if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+					t.Fatal("bad JSON wrote something")
+				}
+			})
+		}
+	})
+
+	t.Run("unauthorized with malformed JSON returns 403 before decode", func(t *testing.T) {
+		denied := newJobsHarness(t, denyAllChecker{}, nil)
+		rec := denied.do(t, http.MethodPost, shellPath, `{not json`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d body = %s, want 403", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("demoted with malformed JSON returns 403 before decode", func(t *testing.T) {
+		stale := &relationFreshChecker{
+			cached: map[string]bool{core.RelCanCreate: true, core.RelCanViewSensitive: true},
+			fresh:  map[string]bool{},
+		}
+		h := newJobsHarness(t, stale, nil)
+		rec := h.do(t, http.MethodPost, shellPath, `{not json`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d body = %s, want 403", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("missing service with malformed JSON returns 404 before decode", func(t *testing.T) {
+		h := newJobsHarness(t, allowAllChecker{}, nil)
+		rec := h.do(t, http.MethodPost, "/v1/services/nope/ephemeral-shell", `{not json`)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d body = %s, want 404", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// TestEphemeralAndCronShellBillingGates (w38/m1051): billing enforcement (409
+// BILLING_ENFORCED) and missing payment method (402 PAYMENT_REQUIRED) refuse
+// before writing any store.Job or AppJob, while Free/suspended/bad-plan inputs
+// still return their 400/409 refusals before billing checks run.
+func TestEphemeralAndCronShellBillingGates(t *testing.T) {
+	t.Run("ephemeral shell billing enforced", func(t *testing.T) {
+		h := newJobsHarness(t, allowAllChecker{}, nil)
+		bill := &recordingBillingGate{err: core.ErrBillingEnforced}
+		h.svc.Billing = bill
+		h.runShells(t)
+
+		rec := h.do(t, http.MethodPost, shellPath, "")
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), core.BillingErrorEnforced) {
+			t.Fatalf("status = %d body = %s, want 409 %s", rec.Code, rec.Body.String(), core.BillingErrorEnforced)
+		}
+		if len(bill.calls) != 1 || bill.calls[0] != jobsWorkspace {
+			t.Fatalf("billing calls = %v, want [%s]", bill.calls, jobsWorkspace)
+		}
+		if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+			t.Fatal("billing-enforced ephemeral shell wrote something")
+		}
+	})
+
+	t.Run("ephemeral shell payment required", func(t *testing.T) {
+		h := newJobsHarness(t, allowAllChecker{}, nil)
+		pay := &recordingPaymentGate{err: core.NewPaymentRequiredError()}
+		h.svc.Payment = pay
+		h.runShells(t)
+
+		rec := h.do(t, http.MethodPost, shellPath, `{"plan":"standard"}`)
+		if rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), core.PaymentRequiredCode) {
+			t.Fatalf("status = %d body = %s, want 402 %s", rec.Code, rec.Body.String(), core.PaymentRequiredCode)
+		}
+		if len(pay.calls) != 1 || pay.calls[0] != jobsWorkspace {
+			t.Fatalf("payment calls = %v, want [%s]", pay.calls, jobsWorkspace)
+		}
+		if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+			t.Fatal("payment-refused ephemeral shell wrote something")
+		}
+	})
+
+	t.Run("ephemeral shell validation precedes billing checks", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			change func(*appv1alpha1.App)
+			body   string
+			status int
+		}{
+			"free":         {change: func(a *appv1alpha1.App) { a.Spec.Tier = "free" }, status: http.StatusBadRequest},
+			"suspended":    {change: func(a *appv1alpha1.App) { a.Spec.Suspended = true }, status: http.StatusConflict},
+			"unknown plan": {body: `{"plan":"nonsense"}`, status: http.StatusBadRequest},
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newJobsHarness(t, allowAllChecker{}, tc.change)
+				bill := &recordingBillingGate{err: core.ErrBillingEnforced}
+				pay := &recordingPaymentGate{err: core.NewPaymentRequiredError()}
+				h.svc.Billing = bill
+				h.svc.Payment = pay
+
+				rec := h.do(t, http.MethodPost, shellPath, tc.body)
+				if rec.Code != tc.status {
+					t.Fatalf("status = %d body = %s, want %d", rec.Code, rec.Body.String(), tc.status)
+				}
+				if len(bill.calls) != 0 || len(pay.calls) != 0 {
+					t.Fatalf("billing/payment ran before validation: bill=%v pay=%v", bill.calls, pay.calls)
+				}
+			})
+		}
+	})
+
+	t.Run("cron shell billing enforced", func(t *testing.T) {
+		h := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob })
+		bill := &recordingBillingGate{err: core.ErrBillingEnforced}
+		h.svc.Billing = bill
+
+		_, err := h.svc.startCronShell(context.Background(), h.app(t))
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrBillingEnforced) || !errors.As(err, &coded) || coded.Code != core.BillingErrorEnforced {
+			t.Fatalf("startCronShell = %v, want %s", err, core.BillingErrorEnforced)
+		}
+		if len(bill.calls) != 1 || bill.calls[0] != jobsWorkspace {
+			t.Fatalf("billing calls = %v, want [%s]", bill.calls, jobsWorkspace)
+		}
+		if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+			t.Fatal("billing-enforced cron shell wrote something")
+		}
+	})
+
+	t.Run("cron shell payment required", func(t *testing.T) {
+		h := newJobsHarness(t, allowAllChecker{}, func(a *appv1alpha1.App) { a.Spec.Type = appv1alpha1.TypeCronJob })
+		pay := &recordingPaymentGate{err: core.NewPaymentRequiredError()}
+		h.svc.Payment = pay
+
+		_, err := h.svc.startCronShell(context.Background(), h.app(t))
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrPaymentRequired) || !errors.As(err, &coded) || coded.Code != core.PaymentRequiredCode {
+			t.Fatalf("startCronShell = %v, want %s", err, core.PaymentRequiredCode)
+		}
+		if len(pay.calls) != 1 || pay.calls[0] != jobsWorkspace {
+			t.Fatalf("payment calls = %v, want [%s]", pay.calls, jobsWorkspace)
+		}
+		if len(h.store.jobs) != 0 || len(h.appJobs(t)) != 0 {
+			t.Fatal("payment-refused cron shell wrote something")
+		}
+	})
 }

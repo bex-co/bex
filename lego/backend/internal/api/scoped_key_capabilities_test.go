@@ -296,6 +296,12 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 			core.ActionUpdateDisk: true, core.ActionDeleteDisk: true, core.ActionRestoreDiskSnapshot: true,
 			core.ActionToggleMaintenanceMode: true, core.ActionUpdateIPAllowList: true,
 		}
+		manageOnlyWeb := map[string]bool{
+			core.ActionRestart: true, core.ActionSuspend: true, core.ActionResume: true,
+			core.ActionDelete: true, core.ActionShell: false, core.ActionAddDisk: true,
+			core.ActionUpdateDisk: true, core.ActionDeleteDisk: true, core.ActionRestoreDiskSnapshot: true,
+			core.ActionToggleMaintenanceMode: true, core.ActionUpdateIPAllowList: true,
+		}
 		noneWeb := map[string]bool{
 			core.ActionRestart: false, core.ActionSuspend: false, core.ActionResume: false,
 			core.ActionDelete: false, core.ActionShell: false, core.ActionAddDisk: false,
@@ -303,7 +309,8 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 			core.ActionToggleMaintenanceMode: false, core.ActionUpdateIPAllowList: false,
 		}
 		assertOutcomes(t, "services:read", queryActions(t, newScopedKey("k-svc-ro", "services:read"), "serverActions", "id", webID), noneWeb)
-		assertOutcomes(t, "services:read_write", queryActions(t, newScopedKey("k-svc-rw", "services:read_write"), "serverActions", "id", webID), allWeb)
+		assertOutcomes(t, "services:read_write", queryActions(t, newScopedKey("k-svc-rw", "services:read_write"), "serverActions", "id", webID), manageOnlyWeb)
+		assertOutcomes(t, "services:read_write+env:read", queryActions(t, newScopedKey("k-svc-rw-env", "services:read_write", "services_env:read"), "serverActions", "id", webID), allWeb)
 		assertOutcomes(t, "All key", queryActions(t, allKey, "serverActions", "id", webID), allWeb)
 		assertOutcomes(t, "human", queryActions(t, human, "serverActions", "id", webID), allWeb)
 	})
@@ -313,12 +320,17 @@ func TestScopedAPIKeyActionCapabilitiesProjections(t *testing.T) {
 			core.ActionSuspend: true, core.ActionResume: true, core.ActionDelete: true,
 			core.ActionCronRunNow: true, core.ActionCronCancelRun: true, core.ActionShell: true,
 		}
+		manageOnlyCron := map[string]bool{
+			core.ActionSuspend: true, core.ActionResume: true, core.ActionDelete: true,
+			core.ActionCronRunNow: true, core.ActionCronCancelRun: true, core.ActionShell: false,
+		}
 		noneCron := map[string]bool{
 			core.ActionSuspend: false, core.ActionResume: false, core.ActionDelete: false,
 			core.ActionCronRunNow: false, core.ActionCronCancelRun: false, core.ActionShell: false,
 		}
 		assertOutcomes(t, "services:read", queryActions(t, newScopedKey("k-cron-ro", "services:read"), "serverActions", "id", cronID), noneCron)
-		assertOutcomes(t, "services:read_write", queryActions(t, newScopedKey("k-cron-rw", "services:read_write"), "serverActions", "id", cronID), allCron)
+		assertOutcomes(t, "services:read_write", queryActions(t, newScopedKey("k-cron-rw", "services:read_write"), "serverActions", "id", cronID), manageOnlyCron)
+		assertOutcomes(t, "services:read_write+env:read", queryActions(t, newScopedKey("k-cron-rw-env", "services:read_write", "services_env:read"), "serverActions", "id", cronID), allCron)
 	})
 
 	t.Run("deployActions", func(t *testing.T) {

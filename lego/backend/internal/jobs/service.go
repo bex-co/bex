@@ -82,6 +82,9 @@ type Service struct {
 	// ⇒ no fact (store-off / feature-off, byte-identical). Idempotent by
 	// source_key, so re-observing a finished job never double-records.
 	EventFacts store.EventFactWriter
+	// Protection is apps' protected-environment predicate (w38/m1051); nil
+	// means no environments (DB-less), so no service is protected.
+	Protection core.AppProtectionReader
 	// ShellReadyTimeout bounds how long an ephemeral shell's create waits for
 	// its instance to run; 0 is defaultShellReadyTimeout.
 	ShellReadyTimeout time.Duration
@@ -304,6 +307,9 @@ func (s *Service) Create(ctx context.Context, serviceID, startCommand, planID st
 	}
 	plan, err := resolvePlan(a, planID)
 	if err != nil {
+		return JobView{}, err
+	}
+	if err := s.RequirePlanBilling(ctx, tenantOf(a), plan.tier); err != nil {
 		return JobView{}, err
 	}
 	// The base service's most recent successful build: the release serving now.

@@ -169,9 +169,10 @@ var scopeClassOverrides = map[string]string{
 	"MCP preview_blueprint":             core.OpClassSensitive,
 	"MCP generate_blueprint":            core.OpClassSensitive,
 
-	// Browser Web Shell ticket: can_view_sensitive, short-lived, not mint.
-	"REST POST /v1/services/{id}/shell-ticket": core.OpClassSensitive,
-	"GQL Mutation.createShellSession":          core.OpClassSensitive,
+	// Browser Web Shell ticket and ephemeral shell: can_view_sensitive, short-lived, not mint.
+	"REST POST /v1/services/{id}/ephemeral-shell": core.OpClassSensitive,
+	"REST POST /v1/services/{id}/shell-ticket":    core.OpClassSensitive,
+	"GQL Mutation.createShellSession":             core.OpClassSensitive,
 	// An agent session's Terminal ticket (w10/m615): the same shell, into its
 	// sandbox. Its mint may start the sandbox, which Resume's own can_operate
 	// check holds to the write capability.

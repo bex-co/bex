@@ -17,6 +17,9 @@ limitations under the License.
 package jobs
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -150,20 +153,32 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("POST "+base+"/{id}/ephemeral-shell", func(w http.ResponseWriter, r *http.Request) {
+		serviceID := r.PathValue("id")
+		// Authorize before decoding the optional JSON body so an unauthorized
+		// caller or missing service gets 403/404 instead of 400. The As seam
+		// keeps the audit verb jobs.CreateEphemeralShell.
+		a, err := s.AuthorizeAppAs(r.Context(), "jobs.CreateEphemeralShell", core.RelCanViewSensitive, serviceID)
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		if err := s.authorizeEphemeralShell(r.Context(), a); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		var body struct {
 			Plan string `json:"plan"`
 		}
-		// The CLI sends a body only with --plan.
-		if r.ContentLength != 0 {
-			var err error
-			if body, err = core.DecodeBody[struct {
-				Plan string `json:"plan"`
-			}](r); err != nil {
-				core.WriteErr(w, err)
+		// The CLI sends a body only with --plan; chunked/HTTP2 requests with an
+		// empty body arrive with ContentLength == -1 and decode as io.EOF.
+		if r.Body != nil && r.Body != http.NoBody {
+			req := r.WithContext(core.WithStrictJSONDecoding(r.Context()))
+			if err := core.DecodeJSON(req, &body); err != nil && !errors.Is(err, io.EOF) {
+				core.WriteErr(w, fmt.Errorf("%w: %s", core.ErrBadRequest, err.Error()))
 				return
 			}
 		}
-		id, err := s.CreateEphemeralShell(r.Context(), r.PathValue("id"), body.Plan)
+		id, err := s.createEphemeralShellFetched(r.Context(), a, serviceID, body.Plan)
 		if err != nil {
 			core.WriteErr(w, err)
 			return

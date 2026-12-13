@@ -496,9 +496,8 @@ var representativeVerbRelations = map[string]string{
 	// round-5 F2: a pre-deploy command and a one-off job command are both
 	// attacker-chosen code run in the service's image with its secret
 	// projections, reaching the identical sink as SetCommands above.
-	"*apps.Service.SetPreDeployCommand":  core.RelCanCreate,
-	"*jobs.Service.Create":               core.RelCanCreate,
-	"*jobs.Service.CreateEphemeralShell": core.RelCanCreate,
+	"*apps.Service.SetPreDeployCommand": core.RelCanCreate,
+	"*jobs.Service.Create":              core.RelCanCreate,
 	// Build-root selection, reclassified from can_operate by codex round-9 #8
 	// (the m68 "in-repo content" carve-out ignored that an API role is
 	// independent of git access — see m68_executable_selection_test.go): the
@@ -520,8 +519,9 @@ var representativeVerbRelations = map[string]string{
 	// BOTH transports to that pods/exec sink are pinned — the browser shell and
 	// native SSH — because pinning only one is exactly how #8 survived round 3:
 	// the relation belongs to the sink, not the transport.
-	"*apps.Service.CreateShellSession": core.RelCanViewSensitive,
-	"*apps.Service.ResolveSSHSession":  core.RelCanViewSensitive,
+	"*apps.Service.CreateShellSession":   core.RelCanViewSensitive,
+	"*apps.Service.ResolveSSHSession":    core.RelCanViewSensitive,
+	"*jobs.Service.CreateEphemeralShell": core.RelCanViewSensitive,
 	// The same sink in an agent session's sandbox (ADR054 D2): its Terminal
 	// ticket (w10/m615) is pinned beside the SSH resolver's relation.
 	"*agentsessions.Service.CreateShellSession": core.RelCanViewSensitive,

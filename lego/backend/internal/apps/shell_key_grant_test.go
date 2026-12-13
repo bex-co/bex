@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // A scoped API key holds a service shell only when its grant covers the
@@ -30,8 +31,7 @@ import (
 // admits a key's owner only under the same pair. The mint must refuse a key
 // the connection would refuse, before anything is written: no ticket (or
 // started cron instance) that can never open. The serverActions shell preview
-// row stays on services.jobs alone, per
-// TestScopedAPIKeyActionCapabilitiesProjections.
+// row requires the same pair (w38/m1051).
 
 func shellKeyCtx() context.Context {
 	return core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
@@ -74,6 +74,42 @@ func TestShellMintRefusesAKeyWithoutEnvView(t *testing.T) {
 		svc.KeyGrants = shellKeyGrants("services:read_write", "services_env:read")
 		if _, err := svc.CreateShellSession(key, sshServiceID, ""); err != nil {
 			t.Fatalf("a key covering the pair = %v, want a ticket", err)
+		}
+	})
+
+	t.Run("ActionShell projection requires services.env.view", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			app  func() *appv1alpha1.App
+		}{
+			{"web service", sshApp},
+			{"cron job", cronShellApp},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a := tc.app()
+				svc, _ := newService(&recordingStore{}, a)
+				svc.Workspace = fakeWorkspace{"key-1": a.Labels[core.LabelTenant]}
+				svc.KeyGrants = jobsOnly
+
+				acts, err := svc.ActionCapabilities(key, sshServiceID)
+				if err != nil {
+					t.Fatalf("ActionCapabilities (jobsOnly): %v", err)
+				}
+				got := actionByID(t, acts, core.ActionShell)
+				if got.Outcome != core.DecisionDenied || got.Reason != core.ReasonInsufficientPermission || got.Precondition != "" {
+					t.Fatalf("ActionShell without env view = %+v, want denied/insufficient_permission", got)
+				}
+
+				svc.KeyGrants = shellKeyGrants("services:read_write", "services_env:read")
+				acts, err = svc.ActionCapabilities(key, sshServiceID)
+				if err != nil {
+					t.Fatalf("ActionCapabilities (pair): %v", err)
+				}
+				got = actionByID(t, acts, core.ActionShell)
+				if got.Outcome != core.DecisionAllowed || got.Precondition != "" {
+					t.Fatalf("ActionShell with pair = %+v, want allowed/ready", got)
+				}
+			})
 		}
 	})
 }

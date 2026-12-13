@@ -250,8 +250,8 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 		strings.Contains(op, "cloneEnvGroup") || strings.Contains(op, "clone_env_group") ||
 		op == "REST POST /v1/env-groups/{id}/clone":
 		return core.OpClassSensitive, true
-	case strings.Contains(op, "shell-ticket") || strings.Contains(op, "ShellSession") ||
-		strings.Contains(op, "create_shell_session"):
+	case strings.Contains(op, "shell-ticket") || strings.Contains(op, "ephemeral-shell") ||
+		strings.Contains(op, "ShellSession") || strings.Contains(op, "create_shell_session"):
 		return core.OpClassSensitive, true
 	// Environment ACL mutations arm/disarm protected-environment Admin guards,
 	// network isolation, and inbound IP rules (w31/276).

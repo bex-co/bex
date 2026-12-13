@@ -234,13 +234,19 @@ func TestKeyPermissionSensitiveReadsNeedASecretView(t *testing.T) {
 	}
 }
 
-// The guard has teeth: a shell ticket mapped back to Services Read & write
-// alone, the mapping w33/m974 replaced, is reported on both surfaces.
+// The guard has teeth: a shell endpoint mapped back to Services Read & write
+// alone, the mapping w33/m974 and w38/m1051 replaced, is reported on every
+// surface.
 func TestKeyPermissionSensitiveGuardReportsTheShellOnAWriteAlone(t *testing.T) {
 	table := maps.Clone(keyPermissionOps)
+	table["REST POST /v1/services/{id}/ephemeral-shell"] = []core.KeyAction{core.KeyServicesJobs}
 	table["REST POST /v1/services/{id}/shell-ticket"] = []core.KeyAction{core.KeyServicesJobs}
 	table["GQL Mutation.createShellSession"] = []core.KeyAction{core.KeyServicesJobs}
-	want := []string{"GQL Mutation.createShellSession", "REST POST /v1/services/{id}/shell-ticket"}
+	want := []string{
+		"GQL Mutation.createShellSession",
+		"REST POST /v1/services/{id}/ephemeral-shell",
+		"REST POST /v1/services/{id}/shell-ticket",
+	}
 	if got := sensitiveLackingASecretView(classifiedOps, table); !slices.Equal(got, want) {
 		t.Fatalf("reported = %v, want %v", got, want)
 	}

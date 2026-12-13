@@ -1443,7 +1443,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/services/{id}/deploy-hook/regenerate":                               {core.KeyNoGrant},
 	"REST POST /v1/services/{id}/deploys":                                              {core.KeyDeploysRun},
 	"REST POST /v1/services/{id}/deploys/{deployId}/cancel":                            {core.KeyDeploysRun},
-	"REST POST /v1/services/{id}/ephemeral-shell":                                      {core.KeyServicesJobs},
+	"REST POST /v1/services/{id}/ephemeral-shell":                                      {core.KeyServicesJobs, core.KeyServicesEnv},
 	"REST POST /v1/services/{id}/headers":                                              {core.KeyServicesManage},
 	"REST POST /v1/services/{id}/jobs":                                                 {core.KeyServicesJobs},
 	"REST POST /v1/services/{id}/jobs/{jobId}/cancel":                                  {core.KeyServicesJobs},

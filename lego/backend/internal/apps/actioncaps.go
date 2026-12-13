@@ -192,16 +192,18 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	// A cron job's Shell opens a temporary instance (w6/m1001), so its row
 	// follows the same gates; it has no disk.
 	if sshTypeHasInstances(typ) || typ == appv1alpha1.TypeCronJob {
-		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyServicesJobs)
+		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), ShellKeyActions...)
 		shell, _ := core.RestrictedDecision("shell", shellBase, protected, admin)
 		// The runtime gates CreateShellSession and ResolveSSHSession enforce
 		// on top of sshEligible (sshSessionReady), in the same order: a
-		// suspended service, a Free or unknown plan, and a service whose
-		// release never went live each name their blocker, so the shell reads
-		// disabled with the reason instead of opening a terminal whose ticket
-		// mint then fails. sshAddress keeps advertising the dial string
-		// before the first release is live (it names where to connect, not
-		// whether one can yet), so the no-release cell is this row's to name.
+		// suspended service, a Free or unknown plan, for a cron job the
+		// billing gate its temporary instance runs (startCronShell,
+		// w38/m1051), and a service whose release never went live each name
+		// their blocker, so the shell reads disabled with the reason instead
+		// of opening a terminal whose ticket mint then fails. sshAddress keeps
+		// advertising the dial string before the first release is live (it
+		// names where to connect, not whether one can yet), so the no-release
+		// cell is this row's to name.
 		shellPre := ""
 		if shell.Allowed() {
 			switch {
@@ -209,8 +211,13 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 				shellPre = core.PrecondSuspended
 			case !sshPaidPlan(renderPlanName(a.Spec.Tier)):
 				shellPre = core.PrecondPaidPlanRequired
-			case a.Status.ActiveRevision == "" || store.PublicImageRef(a.Status.Image) == "":
-				shellPre = core.PrecondNoRunningInstance
+			default:
+				if typ == appv1alpha1.TypeCronJob {
+					shellPre = billing()
+				}
+				if shellPre == "" && (a.Status.ActiveRevision == "" || store.PublicImageRef(a.Status.Image) == "") {
+					shellPre = core.PrecondNoRunningInstance
+				}
 			}
 		}
 		out = append(out, core.DecideAction(core.ActionShell, shell, shellPre))

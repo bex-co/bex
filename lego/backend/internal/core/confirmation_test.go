@@ -21,6 +21,10 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // fakeProtection answers every environment's protection with one status.
@@ -157,5 +161,43 @@ func TestRequireEnvironmentAdminCodesTheRoleRefusal(t *testing.T) {
 		if err := RequireEnvironmentAdmin(t.Context(), store, "env-1", "suspend", func() error { return own }); err != own {
 			t.Errorf("RequireEnvironmentAdmin with admin %v = %v, want it unchanged", own, err)
 		}
+	}
+}
+
+type fakeAppProtection struct {
+	protected bool
+	err       error
+}
+
+func (f fakeAppProtection) AppProtected(context.Context, *appv1alpha1.App) (bool, error) {
+	return f.protected, f.err
+}
+
+func TestRequireAppAdmin(t *testing.T) {
+	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{LabelEnvironment: "env-d00000000000000000a0"}}}
+	deny := func() error { return ErrForbidden }
+	allow := func() error { return nil }
+
+	if err := RequireAppAdmin(t.Context(), nil, app, "shell", deny); err != nil {
+		t.Fatalf("nil reader = %v, want nil", err)
+	}
+	if err := RequireAppAdmin(t.Context(), fakeAppProtection{protected: true}, app, "restart", deny); err != nil {
+		t.Fatalf("unrestricted verb = %v, want nil", err)
+	}
+	if err := RequireAppAdmin(t.Context(), fakeAppProtection{protected: false}, app, "shell", deny); err != nil {
+		t.Fatalf("unprotected app = %v, want nil", err)
+	}
+	if err := RequireAppAdmin(t.Context(), fakeAppProtection{protected: true}, app, "shell", allow); err != nil {
+		t.Fatalf("admin on protected app = %v, want nil", err)
+	}
+	err := RequireAppAdmin(t.Context(), fakeAppProtection{protected: true}, app, "shell", deny)
+	var coded *CodedError
+	if !errors.As(err, &coded) || coded.Code != ProtectedPlacementCode || !errors.Is(err, ErrForbidden) ||
+		coded.Params["environmentId"] != "evm-d00000000000000000a0" {
+		t.Fatalf("non-admin on protected app = %#v, want coded %s", err, ProtectedPlacementCode)
+	}
+	readErr := errors.New("db down")
+	if err := RequireAppAdmin(t.Context(), fakeAppProtection{err: readErr}, app, "shell", allow); !errors.Is(err, readErr) {
+		t.Fatalf("reader error = %v, want %v", err, readErr)
 	}
 }

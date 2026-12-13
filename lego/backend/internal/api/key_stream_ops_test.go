@@ -50,6 +50,7 @@ func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 		}
 	}
 	for op, held := range map[string][]core.KeyAction{
+		"REST POST /v1/services/{id}/ephemeral-shell":    apps.ShellKeyActions,
 		"REST POST /v1/services/{id}/shell-ticket":       apps.ShellKeyActions,
 		"GQL Mutation.createShellSession":                apps.ShellKeyActions,
 		"REST POST /v1/agent-sessions/{id}/shell-ticket": agentsessions.ShellKeyActions,

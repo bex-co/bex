@@ -127,3 +127,73 @@ func TestActionCapabilities_ShellNamesItsRuntimeBlockers(t *testing.T) {
 		})
 	}
 }
+
+// TestActionCapabilities_CronShellReportsBillingPrecondition (w38/m1051): a
+// cron job's shell opens a new temporary compute instance (startCronShell), so
+// ActionShell reports billing_blocked (or unavailable) under billing
+// enforcement — after suspended and paid-plan checks and before
+// no_running_instance — while web/private/worker shells attach to an existing
+// pod and stay unaffected.
+func TestActionCapabilities_CronShellReportsBillingPrecondition(t *testing.T) {
+	ctx := ctxAs("developer-1")
+	makeSvc := func(typ string, mutate func(*appv1alpha1.App)) *Service {
+		a := managedApp("svc", "srv-d5t5d4v8g3c73f5m9peg")
+		a.Labels[core.LabelTenant] = "tea-billing"
+		a.Spec.Type = typ
+		a.Spec.Tier = "starter"
+		a.Status.ActiveRevision = "rev-2"
+		a.Status.Image = "example/svc:v2"
+		if mutate != nil {
+			mutate(a)
+		}
+		svc, _ := newService(&recordingStore{}, a)
+		svc.Workspace = fakeWorkspace{"developer-1": "tea-billing"}
+		asNonAdmin(svc)
+		return svc
+	}
+
+	t.Run("cron job reports billing_blocked ahead of no_running_instance", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			mutate  func(*appv1alpha1.App)
+			billErr error
+			wantPre string
+		}{
+			{"deployed cron billing enforced", nil, core.ErrBillingEnforced, core.PrecondBillingBlocked},
+			{"unserved cron billing beats no_running_instance", func(a *appv1alpha1.App) { a.Status.ActiveRevision = "" }, core.ErrBillingEnforced, core.PrecondBillingBlocked},
+			{"deployed cron billing unavailable", nil, errors.New("billing down"), core.PrecondUnavailable},
+			{"suspended cron beats billing", func(a *appv1alpha1.App) { a.Spec.Suspended = true }, core.ErrBillingEnforced, core.PrecondSuspended},
+			{"free cron beats billing", func(a *appv1alpha1.App) { a.Spec.Tier = "free" }, core.ErrBillingEnforced, core.PrecondPaidPlanRequired},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc := makeSvc(appv1alpha1.TypeCronJob, tc.mutate)
+				svc.Billing = &cronBillingGate{err: tc.billErr}
+				acts, err := svc.ActionCapabilities(ctx, "svc")
+				if err != nil {
+					t.Fatalf("ActionCapabilities: %v", err)
+				}
+				got := actionByID(t, acts, core.ActionShell)
+				if got.Outcome != core.DecisionAllowed || got.Precondition != tc.wantPre {
+					t.Fatalf("cron ActionShell = %+v, want allowed/%s", got, tc.wantPre)
+				}
+			})
+		}
+	})
+
+	t.Run("web, private, and worker shells stay unaffected by billing enforcement", func(t *testing.T) {
+		for _, typ := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker} {
+			t.Run(typ, func(t *testing.T) {
+				svc := makeSvc(typ, nil)
+				svc.Billing = &cronBillingGate{err: core.ErrBillingEnforced}
+				acts, err := svc.ActionCapabilities(ctx, "svc")
+				if err != nil {
+					t.Fatalf("ActionCapabilities: %v", err)
+				}
+				got := actionByID(t, acts, core.ActionShell)
+				if got.Outcome != core.DecisionAllowed || got.Precondition != "" {
+					t.Fatalf("%s ActionShell = %+v, want allowed/ready", typ, got)
+				}
+			})
+		}
+	})
+}
