@@ -244,18 +244,55 @@ func (s *PGStore) SandboxGroupWorkspace(ctx context.Context, id string) (string,
 	return workspace, nil
 }
 
+// UpdateSandboxGroup atomically updates a live group's name, concurrency limit,
+// or both under a FOR UPDATE row lock. When neither requested field differs
+// from the stored row, it writes nothing, preserves updated_at, and reports
+// changed == false. A name another live group of workspaceID holds returns
+// ErrSandboxGroupNameTaken and rolls back the whole update. A missing or
+// deleting group returns ErrNotFound.
+func (s *PGStore) UpdateSandboxGroup(ctx context.Context, workspaceID, id string, name *string, limit *int) (SandboxGroup, bool, error) {
+	var out SandboxGroup
+	var changed bool
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		g, err := scanSandboxGroup(tx.QueryRow(ctx, `SELECT `+sandboxGroupColumns+` FROM sandbox_groups
+			WHERE workspace_id = $1 AND id = $2 AND deleting_at IS NULL FOR UPDATE`, workspaceID, id))
+		if err != nil {
+			return err
+		}
+		newName := g.Name
+		if name != nil {
+			newName = *name
+		}
+		newLimit := g.ConcurrencyLimit
+		if limit != nil {
+			newLimit = *limit
+		}
+		if newName == g.Name && newLimit == g.ConcurrencyLimit {
+			out = g
+			return nil
+		}
+		out, err = scanSandboxGroup(tx.QueryRow(ctx, `
+			UPDATE sandbox_groups SET name = $2, concurrency_limit = $3, updated_at = now()
+			WHERE id = $1 RETURNING `+sandboxGroupColumns, id, newName, newLimit))
+		if err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return SandboxGroup{}, false, classifySandboxGroupWrite(err)
+	}
+	return out, changed, nil
+}
+
 // SetSandboxGroupLimit changes a group's configured concurrency limit and
 // returns the group. It never touches a sandbox: lowering the limit below the
 // active count stops nothing (Render, pinned OpenAPI update-sandbox-group).
+// A limit equal to the stored value writes nothing and preserves updated_at.
 func (s *PGStore) SetSandboxGroupLimit(ctx context.Context, workspaceID, id string, limit int) (SandboxGroup, error) {
-	g, err := scanSandboxGroup(s.Pool.QueryRow(ctx, `
-		UPDATE sandbox_groups SET concurrency_limit = $3, updated_at = now()
-		WHERE workspace_id = $1 AND id = $2 AND deleting_at IS NULL
-		RETURNING `+sandboxGroupColumns, workspaceID, id, limit))
-	if err != nil {
-		return SandboxGroup{}, classify("sandbox group", err)
-	}
-	return g, nil
+	g, _, err := s.UpdateSandboxGroup(ctx, workspaceID, id, nil, &limit)
+	return g, err
 }
 
 // SetSandboxGroupName renames a live group of workspaceID and returns it
@@ -266,22 +303,8 @@ func (s *PGStore) SetSandboxGroupLimit(ctx context.Context, workspaceID, id stri
 // writes nothing and returns the group as it is. A group that does not exist,
 // or is being deleted, is ErrNotFound.
 func (s *PGStore) SetSandboxGroupName(ctx context.Context, workspaceID, id, name string) (SandboxGroup, error) {
-	var out SandboxGroup
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		g, err := scanSandboxGroup(tx.QueryRow(ctx, `SELECT `+sandboxGroupColumns+` FROM sandbox_groups
-			WHERE workspace_id = $1 AND id = $2 AND deleting_at IS NULL FOR UPDATE`, workspaceID, id))
-		if err != nil || g.Name == name {
-			out = g
-			return err
-		}
-		out, err = scanSandboxGroup(tx.QueryRow(ctx, `UPDATE sandbox_groups SET name = $2, updated_at = now()
-			WHERE id = $1 RETURNING `+sandboxGroupColumns, id, name))
-		return err
-	})
-	if err != nil {
-		return SandboxGroup{}, classifySandboxGroupWrite(err)
-	}
-	return out, nil
+	g, _, err := s.UpdateSandboxGroup(ctx, workspaceID, id, &name, nil)
+	return g, err
 }
 
 // SetSandboxGroupEnvironment moves a group of workspaceID that is still in
@@ -323,10 +346,12 @@ func lockedSandboxGroup(ctx context.Context, tx pgx.Tx, workspaceID, id string) 
 }
 
 // SetDefaultSandboxGroup makes a group the workspace's default and returns it
-// (Render's `sandbox-groups default set`). The previous default stops being
-// one in the same transaction, so a workspace always has exactly one.
-func (s *PGStore) SetDefaultSandboxGroup(ctx context.Context, workspaceID, id string) (SandboxGroup, error) {
+// along with whether the default changed (Render's `sandbox-groups default set`).
+// The previous default stops being one in the same transaction, so a workspace
+// always has exactly one. Setting the current default is a no-op with changed == false.
+func (s *PGStore) SetDefaultSandboxGroup(ctx context.Context, workspaceID, id string) (SandboxGroup, bool, error) {
 	var out SandboxGroup
+	var changed bool
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		target, err := lockedSandboxGroup(ctx, tx, workspaceID, id)
 		if err != nil {
@@ -342,12 +367,16 @@ func (s *PGStore) SetDefaultSandboxGroup(ctx context.Context, workspaceID, id st
 		}
 		out, err = scanSandboxGroup(tx.QueryRow(ctx, `UPDATE sandbox_groups SET is_default = true, updated_at = now()
 			WHERE id = $1 RETURNING `+sandboxGroupColumns, id))
-		return err
+		if err != nil {
+			return err
+		}
+		changed = true
+		return nil
 	})
 	if err != nil {
-		return SandboxGroup{}, classify("sandbox group", err)
+		return SandboxGroup{}, false, classify("sandbox group", err)
 	}
-	return out, nil
+	return out, changed, nil
 }
 
 // MarkSandboxGroupDeleting starts a group's delete: from now on no read sees

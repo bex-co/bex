@@ -188,9 +188,9 @@ func ExtraDestinations(entries []string) ([]string, error) {
 			return nil, invalidAllowlist("not_a_hostname", raw, "use an exact hostname without a scheme, port, path, query, or wildcard")
 		case slices.Contains(modelProviderDomains, host):
 			return nil, invalidAllowlist("already_baseline", raw, "model-provider APIs are reachable only through the credential proxy")
-		case net.ParseIP(host) != nil:
+		case IsIPLiteral(host):
 			return nil, invalidAllowlist("ip_literal", raw, "IP literals are not supported")
-		case len(validation.IsDNS1123Subdomain(host)) != 0 || !strings.Contains(host, "."):
+		case len(validation.IsDNS1123Subdomain(host)) != 0 || !HasPublicDNSTLD(host):
 			return nil, invalidAllowlist("not_a_hostname", raw, "destination must be a valid multi-label DNS hostname")
 		case PrivateOrClusterHost(host):
 			return nil, invalidAllowlist("private_name", raw, "private and cluster-local destinations cannot be allowlisted")
@@ -283,11 +283,94 @@ func ModelEndpointHost(raw string) (string, error) {
 		return "", core.NewBadRequestError("AGENT_SESSION_MODEL_ENDPOINT_INVALID", "modelEndpoint must use HTTPS port 443", nil)
 	}
 	modelHost := strings.ToLower(u.Hostname())
-	if net.ParseIP(modelHost) != nil || len(validation.IsDNS1123Subdomain(modelHost)) != 0 ||
-		!strings.Contains(modelHost, ".") || PrivateOrClusterHost(modelHost) {
+	if IsIPLiteral(modelHost) || len(validation.IsDNS1123Subdomain(modelHost)) != 0 ||
+		!HasPublicDNSTLD(modelHost) || PrivateOrClusterHost(modelHost) {
 		return "", core.NewBadRequestError("AGENT_SESSION_MODEL_ENDPOINT_INVALID", "modelEndpoint must use a DNS hostname", nil)
 	}
 	return modelHost, nil
+}
+
+// IsIPLiteral reports whether host is a canonical IPv4/IPv6 literal or a
+// legacy non-canonical inet_aton / WHATWG-URL IPv4 form (shorthand 1–3 part
+// dotted forms like "127.1", single-integer forms like "0x7f000001" or
+// "2130706433", or hex/octal octets like "127.0.0.0x1", "169.254.169.0xfe",
+// "0177.0.0.0x1").
+func IsIPLiteral(host string) bool {
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	return isLegacyIPv4Literal(host)
+}
+
+func isLegacyIPv4Literal(host string) bool {
+	if host == "" {
+		return false
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return false
+	}
+	for _, p := range parts {
+		if !isIPv4NumericPart(p) {
+			return false
+		}
+	}
+	return true
+}
+
+func isIPv4NumericPart(part string) bool {
+	if part == "" {
+		return false
+	}
+	if len(part) > 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X') {
+		for i := 2; i < len(part); i++ {
+			c := part[i]
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+		return true
+	}
+	for i := range len(part) {
+		if part[i] < '0' || part[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// HasPublicDNSTLD reports whether a lowercased multi-label DNS hostname ends
+// with a valid public DNS top-level domain per ICANN / RFC 3696 §2: either
+// purely ASCII alphabetic (length >= 2) or a Punycode IDN A-label ("xn--"
+// followed by at least two lowercase ASCII alphanumeric/hyphen characters,
+// neither starting nor ending with a hyphen).
+func HasPublicDNSTLD(host string) bool {
+	idx := strings.LastIndexByte(host, '.')
+	if idx <= 0 || idx == len(host)-1 {
+		return false
+	}
+	tld := host[idx+1:]
+	if strings.HasPrefix(tld, "xn--") {
+		if len(tld) < 6 || len(tld) > 63 || tld[4] == '-' || tld[len(tld)-1] == '-' {
+			return false
+		}
+		for i := 4; i < len(tld); i++ {
+			c := tld[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+		return true
+	}
+	if len(tld) < 2 || len(tld) > 63 {
+		return false
+	}
+	for i := range len(tld) {
+		if tld[i] < 'a' || tld[i] > 'z' {
+			return false
+		}
+	}
+	return true
 }
 
 // PrivateOrClusterHost reports whether host is a loopback or cluster-local name

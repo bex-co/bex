@@ -901,3 +901,102 @@ func TestSandboxGroupCredentialCount(t *testing.T) {
 		t.Errorf("a deployment that keeps no credentials reads credentialCount %v, want null", n)
 	}
 }
+
+// w33/m1060 t004/t006: REST, GraphQL, and MCP agree on template canonical
+// no-ops, non-canonical IPv4 rejection, Punycode TLD acceptance, and
+// 404-before-400 on missing credentials.
+func TestSandboxGroupCredentialsParityTemplateNoOpIPv4AndExistenceFirst(t *testing.T) {
+	type surfaceRun struct {
+		name string
+		f    *credSurfaceFixture
+		drv  credSurfaceDriver
+	}
+	makeRuns := func() []surfaceRun {
+		restF, gqlF, mcpF := newCredSurfaceFixture(), newCredSurfaceFixture(), newCredSurfaceFixture()
+		return []surfaceRun{
+			{"REST", restF, newCredRESTDriver(t, restF.svc)},
+			{"GraphQL", gqlF, newCredGQLDriver(t, gqlF.svc)},
+			{"MCP", mcpF, newCredMCPDriver(t, mcpF.svc)},
+		}
+	}
+	assertAllAgree := func(label string, runs []surfaceRun, call func(r surfaceRun) credSurfaceOutcome) []credSurfaceOutcome {
+		t.Helper()
+		outs := make([]credSurfaceOutcome, len(runs))
+		for i, r := range runs {
+			outs[i] = call(r)
+		}
+		for i := 1; i < len(outs); i++ {
+			if outs[i].Code != outs[0].Code {
+				t.Fatalf("%s: %s code=%q (%s) != %s code=%q (%s)", label, runs[i].name, outs[i].Code, outs[i].RawBody, runs[0].name, outs[0].Code, outs[0].RawBody)
+			}
+			if outs[0].Code == "" && !reflect.DeepEqual(outs[i].Fields, outs[0].Fields) {
+				t.Fatalf("%s: %s payload %#v != %s payload %#v", label, runs[i].name, outs[i].Fields, runs[0].name, outs[0].Fields)
+			}
+		}
+		return outs
+	}
+
+	runs := makeRuns()
+
+	// 1. Non-canonical IPv4 literals rejected identically with 400 SANDBOX_CREDENTIAL_INVALID.
+	for _, badDomain := range []string{"127.0.0.0x1", "169.254.169.0xfe", "0177.0.0.0x1", "127.1", "0x7f000001"} {
+		outs := assertAllAgree("create-bad-domain-"+badDomain, runs, func(r surfaceRun) credSurfaceOutcome {
+			return r.drv.create("admin-1", r.f.groupID, CreateGroupCredentialRequest{
+				ID:        "bad-ip",
+				Domain:    badDomain,
+				Value:     "secret-1",
+				Injection: &GroupCredentialInjection{Type: "header", Name: "X-Key"},
+			})
+		})
+		if outs[0].Code != CodeSandboxCredentialInvalid {
+			t.Fatalf("create %s code = %q, want %q", badDomain, outs[0].Code, CodeSandboxCredentialInvalid)
+		}
+	}
+
+	// 2. Punycode TLD accepted identically; omitted template <-> "${SECRET}" is a no-op.
+	outs := assertAllAgree("create-idn-omitted-tpl", runs, func(r surfaceRun) credSurfaceOutcome {
+		return r.drv.create("admin-1", r.f.groupID, CreateGroupCredentialRequest{
+			ID:        "idn-cred",
+			Domain:    "example.xn--p1ai",
+			Value:     "secret-1",
+			Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key"},
+		})
+	})
+	if outs[0].Code != "" {
+		t.Fatalf("create idn-cred failed: %s %s", outs[0].Code, outs[0].RawBody)
+	}
+	outs = assertAllAgree("update-template-default-noop", runs, func(r surfaceRun) credSurfaceOutcome {
+		return r.drv.update("dev-1", r.f.groupID, "idn-cred", UpdateGroupCredentialRequest{
+			Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key", Template: "${SECRET}"},
+		})
+	})
+	if outs[0].Code != "" {
+		t.Fatalf("update template noop failed: %s %s", outs[0].Code, outs[0].RawBody)
+	}
+	if ver := outs[0].Fields.(map[string]any)["version"].(map[string]any)["id"]; ver != float64(1) {
+		t.Fatalf("template noop minted version %v, want 1", ver)
+	}
+	// Explicit value still creates v2 per Render OpenAPI.
+	sameSecret := "secret-1"
+	outs = assertAllAgree("update-explicit-value-mints-v2", runs, func(r surfaceRun) credSurfaceOutcome {
+		return r.drv.update("admin-1", r.f.groupID, "idn-cred", UpdateGroupCredentialRequest{Value: &sameSecret})
+	})
+	if outs[0].Code != "" || outs[0].Fields.(map[string]any)["version"].(map[string]any)["id"] != float64(2) {
+		t.Fatalf("explicit value update = %+v, want v2", outs[0])
+	}
+
+	// 3. Existence-before-validation: missing cred with invalid payload returns 404 SANDBOX_CREDENTIAL_NOT_FOUND.
+	badDomain := "http://bad"
+	outs = assertAllAgree("update-missing-cred-invalid-domain", runs, func(r surfaceRun) credSurfaceOutcome {
+		return r.drv.update("admin-1", r.f.groupID, "missing-cred", UpdateGroupCredentialRequest{Domain: &badDomain})
+	})
+	if outs[0].Code != CodeSandboxCredentialNotFound {
+		t.Fatalf("update missing cred code = %q, want %q", outs[0].Code, CodeSandboxCredentialNotFound)
+	}
+	outs = assertAllAgree("restore-missing-cred-version-zero", runs, func(r surfaceRun) credSurfaceOutcome {
+		return r.drv.restore("admin-1", r.f.groupID, "missing-cred", 0)
+	})
+	if outs[0].Code != CodeSandboxCredentialNotFound {
+		t.Fatalf("restore missing cred version 0 code = %q, want %q", outs[0].Code, CodeSandboxCredentialNotFound)
+	}
+}

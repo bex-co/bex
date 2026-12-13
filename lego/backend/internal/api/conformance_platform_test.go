@@ -384,29 +384,36 @@ func (s *conformSandboxStore) SandboxGroupWorkspace(_ context.Context, id string
 	return g.WorkspaceID, nil
 }
 
-func (s *conformSandboxStore) SetSandboxGroupLimit(_ context.Context, ws, id string, limit int) (store.SandboxGroup, error) {
+func (s *conformSandboxStore) UpdateSandboxGroup(_ context.Context, ws, id string, name *string, limit *int) (store.SandboxGroup, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g, ok := s.groups[id]
 	if !ok || g.WorkspaceID != ws {
-		return store.SandboxGroup{}, store.ErrNotFound
+		return store.SandboxGroup{}, false, store.ErrNotFound
 	}
-	g.ConcurrencyLimit = limit
+	newName := g.Name
+	if name != nil {
+		newName = *name
+	}
+	newLimit := g.ConcurrencyLimit
+	if limit != nil {
+		newLimit = *limit
+	}
+	if newName == g.Name && newLimit == g.ConcurrencyLimit {
+		return g, false, nil
+	}
+	if newName != g.Name {
+		for otherID, other := range s.groups {
+			if otherID != id && other.WorkspaceID == ws && other.Name == newName {
+				return store.SandboxGroup{}, false, store.ErrSandboxGroupNameTaken
+			}
+		}
+	}
+	g.Name = newName
+	g.ConcurrencyLimit = newLimit
 	g.UpdatedAt = conformEpoch.Add(time.Minute)
 	s.groups[id] = g
-	return g, nil
-}
-
-func (s *conformSandboxStore) SetSandboxGroupName(_ context.Context, ws, id, name string) (store.SandboxGroup, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, ok := s.groups[id]
-	if !ok || g.WorkspaceID != ws {
-		return store.SandboxGroup{}, store.ErrNotFound
-	}
-	g.Name = name
-	s.groups[id] = g
-	return g, nil
+	return g, true, nil
 }
 
 func (s *conformSandboxStore) SandboxGroupMembers(context.Context, string) (map[string]store.SandboxGroupMember, error) {

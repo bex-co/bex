@@ -266,7 +266,9 @@ func credentialConfigsEqual(a, b store.SandboxCredentialConfig) bool {
 		ca.Enabled == cb.Enabled &&
 		slices.Equal(ca.Methods, cb.Methods) &&
 		slices.Equal(ca.Paths, cb.Paths) &&
-		ca.Injection == cb.Injection
+		ca.Injection.Type == cb.Injection.Type &&
+		ca.Injection.Name == cb.Injection.Name &&
+		store.CanonicalSandboxCredentialTemplate(ca.Injection.Template) == store.CanonicalSandboxCredentialTemplate(cb.Injection.Template)
 }
 
 // ListGroupCredentials lists all credentials of a sandbox group, sorted
@@ -402,33 +404,6 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 	if err := ValidateCredentialID(credID); err != nil {
 		return GroupCredential{}, err
 	}
-
-	var newDomain string
-	if req.Domain != nil {
-		newDomain, err = NormalizeCredentialDomain(*req.Domain)
-		if err != nil {
-			return GroupCredential{}, err
-		}
-	}
-	if req.Value != nil {
-		if err := ValidateCredentialValue(*req.Value); err != nil {
-			return GroupCredential{}, err
-		}
-	}
-	var newMethods []string
-	if req.Methods != nil {
-		newMethods, err = NormalizeCredentialMethods(*req.Methods)
-		if err != nil {
-			return GroupCredential{}, err
-		}
-	}
-	var newPaths []string
-	if req.Paths != nil {
-		newPaths, err = NormalizeCredentialPaths(*req.Paths)
-		if err != nil {
-			return GroupCredential{}, err
-		}
-	}
 	actor, err := s.credentialActorSubject(ctx)
 	if err != nil {
 		return GroupCredential{}, err
@@ -439,30 +414,44 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 		func(txCtx context.Context, salt []byte, cur store.SandboxCredential) (store.SandboxCredentialPreparedWrite, error) {
 			merged := cur.Config
 			if req.Domain != nil {
+				newDomain, err := NormalizeCredentialDomain(*req.Domain)
+				if err != nil {
+					return store.SandboxCredentialPreparedWrite{}, err
+				}
 				if moveSecret != nil && newDomain != cur.Config.Domain {
 					return store.SandboxCredentialPreparedWrite{}, moveSecret
 				}
 				merged.Domain = newDomain
 			}
+			if req.Value != nil {
+				if err := ValidateCredentialValue(*req.Value); err != nil {
+					return store.SandboxCredentialPreparedWrite{}, err
+				}
+			}
 			if req.Enabled != nil {
 				merged.Enabled = *req.Enabled
 			}
 			if req.Methods != nil {
+				newMethods, err := NormalizeCredentialMethods(*req.Methods)
+				if err != nil {
+					return store.SandboxCredentialPreparedWrite{}, err
+				}
 				merged.Methods = newMethods
 			}
 			if req.Paths != nil {
+				newPaths, err := NormalizeCredentialPaths(*req.Paths)
+				if err != nil {
+					return store.SandboxCredentialPreparedWrite{}, err
+				}
 				merged.Paths = newPaths
 			}
-			var injInput *GroupCredentialInjection
 			if req.Injection != nil {
 				// Render PATCH semantics: providing injection replaces the
 				// entire object; template defaults to ${SECRET} when omitted.
-				injInput = req.Injection
-			} else {
-				injInput = &GroupCredentialInjection{
-					Type:     cur.Config.Injection.Type,
-					Name:     cur.Config.Injection.Name,
-					Template: cur.Config.Injection.Template,
+				merged.Injection = store.SandboxCredentialInjection{
+					Type:     req.Injection.Type,
+					Name:     req.Injection.Name,
+					Template: req.Injection.Template,
 				}
 			}
 
@@ -470,9 +459,9 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 			if req.Value != nil {
 				secretVal = *req.Value
 			} else {
-				// No-op check before hitting OpenBao when nothing changed (still
-				// validate injection below if the caller supplied a new one).
-				if req.Injection == nil && credentialConfigsEqual(merged, cur.Config) {
+				// Short-circuit before hitting OpenBao when nothing changed
+				// (including toggling omitted template "" <-> "${SECRET}").
+				if credentialConfigsEqual(merged, cur.Config) {
 					unchangedCurrent = cur
 					return store.SandboxCredentialPreparedWrite{}, errCredentialNoOp
 				}
@@ -486,16 +475,19 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 				secretVal = val
 			}
 
+			injInput := req.Injection
+			if injInput == nil {
+				injInput = &GroupCredentialInjection{
+					Type:     cur.Config.Injection.Type,
+					Name:     cur.Config.Injection.Name,
+					Template: cur.Config.Injection.Template,
+				}
+			}
 			validatedInj, valErr := ValidateCredentialInjection(injInput, secretVal)
 			if valErr != nil {
 				return store.SandboxCredentialPreparedWrite{}, valErr
 			}
 			merged.Injection = validatedInj
-
-			if req.Value == nil && credentialConfigsEqual(merged, cur.Config) {
-				unchangedCurrent = cur
-				return store.SandboxCredentialPreparedWrite{}, errCredentialNoOp
-			}
 
 			fp := store.SandboxCredentialFingerprint(salt, merged, secretVal)
 			secretRef := store.SandboxCredentialSecretRef(salt, secretVal)
@@ -588,6 +580,9 @@ func (s *Service) RestoreGroupCredential(ctx context.Context, groupID, credID st
 		return GroupCredential{}, err
 	}
 	if versionID < 1 {
+		if _, err := s.Credentials.GetSandboxGroupCredential(ctx, group.WorkspaceID, group.ID, credID); err != nil {
+			return GroupCredential{}, mapCredentialStoreErr(err, credID, versionID)
+		}
 		return GroupCredential{}, credBadRequest("versionId", "versionId must be at least 1")
 	}
 	actor, err := s.credentialActorSubject(ctx)

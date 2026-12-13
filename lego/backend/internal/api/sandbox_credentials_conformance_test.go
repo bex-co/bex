@@ -80,14 +80,11 @@ func (m *conformSandboxCredStore) SandboxGroupWorkspace(_ context.Context, id st
 	}
 	return "", store.ErrNotFound
 }
-func (m *conformSandboxCredStore) SetSandboxGroupLimit(context.Context, string, string, int) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, errors.New("unused")
+func (m *conformSandboxCredStore) UpdateSandboxGroup(context.Context, string, string, *string, *int) (store.SandboxGroup, bool, error) {
+	return store.SandboxGroup{}, false, errors.New("unused")
 }
-func (m *conformSandboxCredStore) SetSandboxGroupName(context.Context, string, string, string) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, errors.New("unused")
-}
-func (m *conformSandboxCredStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, errors.New("unused")
+func (m *conformSandboxCredStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, bool, error) {
+	return store.SandboxGroup{}, false, errors.New("unused")
 }
 func (m *conformSandboxCredStore) MarkSandboxGroupDeleting(context.Context, string, string) (store.SandboxGroup, error) {
 	return store.SandboxGroup{}, errors.New("unused")

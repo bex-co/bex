@@ -230,7 +230,7 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetDefaultSandboxGroup(ctx, mine.ID, plain["id"].(string)); err != nil {
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, mine.ID, plain["id"].(string)); err != nil {
 		t.Fatal(err)
 	}
 	siblingGroup := decodeObject(t, do(t, handler, http.MethodPost, "/v1/sandbox-groups", testToken,

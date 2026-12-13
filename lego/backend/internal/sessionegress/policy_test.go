@@ -770,3 +770,54 @@ func TestBuildPostureHasNoModelTarget(t *testing.T) {
 		t.Fatal("a session policy rendered without a model endpoint")
 	}
 }
+
+func TestNonCanonicalIPv4AndPublicTLDHostValidation(t *testing.T) {
+	ipLiterals := []string{
+		"127.0.0.0x1",
+		"169.254.169.0xfe",
+		"0177.0.0.0x1",
+		"127.1",
+		"127.0.1",
+		"0x7f000001",
+		"0177.0.0.1",
+		"0x7f.0.0.1",
+		"0x7f.0x0.0x0.0x1",
+		"2130706433",
+	}
+	for _, host := range ipLiterals {
+		_, err := ExtraDestinations([]string{host})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID" || coded.Params["reason"] != "ip_literal" {
+			t.Errorf("ExtraDestinations(%q) = %#v, want AGENT_SESSION_EGRESS_ALLOWLIST_INVALID reason ip_literal", host, err)
+		}
+		if _, err := ModelEndpointHost("https://" + host + "/v1"); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("ModelEndpointHost(https://%s/v1) = %v, want 400", host, err)
+		}
+	}
+
+	nonPublicTLDs := []string{"a.0x1", "a.1234", "example.xn--", "example.xn--1", "example.xn---a", "example.x"}
+	for _, host := range nonPublicTLDs {
+		_, err := ExtraDestinations([]string{host})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != "AGENT_SESSION_EGRESS_ALLOWLIST_INVALID" || coded.Params["reason"] != "not_a_hostname" {
+			t.Errorf("ExtraDestinations(%q) = %#v, want AGENT_SESSION_EGRESS_ALLOWLIST_INVALID reason not_a_hostname", host, err)
+		}
+		if _, err := ModelEndpointHost("https://" + host + "/v1"); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("ModelEndpointHost(https://%s/v1) = %v, want 400", host, err)
+		}
+	}
+
+	valid := []string{"api.example.com", "123.example.com", "0x1.example.com", "example.xn--p1ai", "sub.xn--p1ai"}
+	got, err := ExtraDestinations(valid)
+	if err != nil {
+		t.Fatalf("ExtraDestinations(valid) = %v, want nil", err)
+	}
+	if len(got) != len(valid) {
+		t.Fatalf("ExtraDestinations(valid) = %v, want %d entries", got, len(valid))
+	}
+	for _, host := range valid {
+		if gotHost, err := ModelEndpointHost("https://" + host + "/v1"); err != nil || gotHost != host {
+			t.Errorf("ModelEndpointHost(https://%s/v1) = (%q, %v), want (%q, nil)", host, gotHost, err, host)
+		}
+	}
+}

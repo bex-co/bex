@@ -565,14 +565,11 @@ func (f *fakeGroupStore) SandboxGroupWorkspace(_ context.Context, id string) (st
 	}
 	return g.WorkspaceID, nil
 }
-func (f *fakeGroupStore) SetSandboxGroupLimit(context.Context, string, string, int) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, nil
+func (f *fakeGroupStore) UpdateSandboxGroup(context.Context, string, string, *string, *int) (store.SandboxGroup, bool, error) {
+	return store.SandboxGroup{}, false, nil
 }
-func (f *fakeGroupStore) SetSandboxGroupName(context.Context, string, string, string) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, nil
-}
-func (f *fakeGroupStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, nil
+func (f *fakeGroupStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, bool, error) {
+	return store.SandboxGroup{}, false, nil
 }
 func (f *fakeGroupStore) MarkSandboxGroupDeleting(context.Context, string, string) (store.SandboxGroup, error) {
 	return store.SandboxGroup{}, nil

@@ -586,7 +586,7 @@ func TestSandboxGroupDefaultSwapAndDeletePG(t *testing.T) {
 			if i%2 == 1 {
 				target = b.ID
 			}
-			if _, err := st.SetDefaultSandboxGroup(ctx, ws, target); err != nil {
+			if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, target); err != nil {
 				t.Errorf("set default %s: %v", target, err)
 			}
 		}()
@@ -606,7 +606,7 @@ func TestSandboxGroupDefaultSwapAndDeletePG(t *testing.T) {
 		t.Fatalf("%d defaults after racing swaps, want 1", defaults)
 	}
 
-	if _, err := st.SetDefaultSandboxGroup(ctx, ws, a.ID); err != nil {
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, a.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.MarkSandboxGroupDeleting(ctx, ws, a.ID); !errors.Is(err, ErrSandboxGroupIsDefault) {
@@ -624,7 +624,7 @@ func TestSandboxGroupDefaultSwapAndDeletePG(t *testing.T) {
 	if _, err := st.MarkSandboxGroupDeleting(ctx, ws, b.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a second delete = %v, want ErrNotFound", err)
 	}
-	if _, err := st.SetDefaultSandboxGroup(ctx, ws, b.ID); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, b.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("make a group being deleted the default = %v, want ErrNotFound", err)
 	}
 	// No sandbox is admitted to a group whose delete started.
@@ -712,7 +712,10 @@ func TestSandboxGroupEnvironmentPG(t *testing.T) {
 		"get by id":     func() (SandboxGroup, error) { return st.SandboxGroup(ctx, ws, placed.ID) },
 		"default group": func() (SandboxGroup, error) { return st.EnsureDefaultSandboxGroup(ctx, ws, 1000) },
 		"set limit":     func() (SandboxGroup, error) { return st.SetSandboxGroupLimit(ctx, ws, placed.ID, 4) },
-		"set default":   func() (SandboxGroup, error) { return st.SetDefaultSandboxGroup(ctx, ws, placed.ID) },
+		"set default": func() (SandboxGroup, error) {
+			g, _, err := st.SetDefaultSandboxGroup(ctx, ws, placed.ID)
+			return g, err
+		},
 	} {
 		if got, err := read(); err != nil || got.EnvironmentID != env.ID {
 			t.Errorf("%s returned environment %q (%v), want %s", name, got.EnvironmentID, err, env.ID)
@@ -829,7 +832,7 @@ func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 			d = g.ID
 		}
 	}
-	if _, err := st.SetDefaultSandboxGroup(ctx, ws, d); err != nil {
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, d); err != nil {
 		t.Fatal(err)
 	}
 	inDoomed[0].IsDefault = false
@@ -862,13 +865,13 @@ func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 			c = g.ID
 		}
 	}
-	if _, err := st.SetDefaultSandboxGroup(ctx, ws, c); err != nil {
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, c); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DeleteProject(ctx, other.ProjectID); !errors.Is(err, ErrContainsDefaultSandboxGroup) {
 		t.Fatalf("deleting the project that holds the default group = %v, want ErrContainsDefaultSandboxGroup", err)
 	}
-	if _, err := st.SetDefaultSandboxGroup(ctx, ws, d); err != nil {
+	if _, _, err := st.SetDefaultSandboxGroup(ctx, ws, d); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DeleteProject(ctx, other.ProjectID); err != nil {
@@ -1104,5 +1107,69 @@ func TestMarkSandboxGroupDeletingGuarded(t *testing.T) {
 	}
 	if _, err := st.SandboxGroup(ctx, ws, g.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("group still visible after passing guard: %v", err)
+	}
+}
+
+// w33/m1060 t003/t006: UpdateSandboxGroup and SetSandboxGroupLimit preserve
+// updated_at on no-ops, combined rename + limit executes atomically (a name
+// collision rolls back concurrency_limit too), and SetDefaultSandboxGroup
+// reports changed=false when the group is already default.
+func TestUpdateSandboxGroupAtomicAndNoOpPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-group-atomic-update").ID
+
+	alpha, err := st.CreateSandboxGroup(ctx, ws, "alpha", SandboxGroupRegion, "", 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta, err := st.CreateSandboxGroup(ctx, ws, "beta", SandboxGroupRegion, "", 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. SetSandboxGroupLimit and UpdateSandboxGroup with unchanged values leave updated_at untouched.
+	sameLimit := 10
+	sameName := "alpha"
+	g, changed, err := st.UpdateSandboxGroup(ctx, ws, alpha.ID, nil, &sameLimit)
+	if err != nil || changed || !g.UpdatedAt.Equal(alpha.UpdatedAt) {
+		t.Fatalf("no-op limit UpdateSandboxGroup = (changed=%v, updatedAt=%v, err=%v), want (false, %v, nil)", changed, g.UpdatedAt, err, alpha.UpdatedAt)
+	}
+	g, changed, err = st.UpdateSandboxGroup(ctx, ws, alpha.ID, &sameName, &sameLimit)
+	if err != nil || changed || !g.UpdatedAt.Equal(alpha.UpdatedAt) {
+		t.Fatalf("no-op combined UpdateSandboxGroup = (changed=%v, updatedAt=%v, err=%v), want (false, %v, nil)", changed, g.UpdatedAt, err, alpha.UpdatedAt)
+	}
+	g2, err := st.SetSandboxGroupLimit(ctx, ws, alpha.ID, 10)
+	if err != nil || !g2.UpdatedAt.Equal(alpha.UpdatedAt) {
+		t.Fatalf("no-op SetSandboxGroupLimit = (updatedAt=%v, err=%v), want (%v, nil)", g2.UpdatedAt, err, alpha.UpdatedAt)
+	}
+
+	// 2. Combined rename + limit updates both columns atomically and advances updated_at.
+	newName := "gamma"
+	newLimit := 4
+	updated, changed, err := st.UpdateSandboxGroup(ctx, ws, alpha.ID, &newName, &newLimit)
+	if err != nil || !changed || updated.Name != "gamma" || updated.ConcurrencyLimit != 4 || !updated.UpdatedAt.After(alpha.UpdatedAt) {
+		t.Fatalf("combined update = (%+v, changed=%v, err=%v), want gamma/4/changed=true with later updatedAt", updated, changed, err)
+	}
+
+	// 3. Combined rename to a taken name + new limit rolls back BOTH columns atomically.
+	takenName := "beta"
+	collidingLimit := 9
+	if _, changed, err := st.UpdateSandboxGroup(ctx, ws, alpha.ID, &takenName, &collidingLimit); !errors.Is(err, ErrSandboxGroupNameTaken) || changed {
+		t.Fatalf("colliding combined update = (changed=%v, err=%v), want (false, ErrSandboxGroupNameTaken)", changed, err)
+	}
+	reloaded, err := st.SandboxGroup(ctx, ws, alpha.ID)
+	if err != nil || reloaded.Name != "gamma" || reloaded.ConcurrencyLimit != 4 || !reloaded.UpdatedAt.Equal(updated.UpdatedAt) {
+		t.Fatalf("after colliding combined update, group = %+v (%v), want unchanged gamma/4 at %v", reloaded, err, updated.UpdatedAt)
+	}
+
+	// 4. SetDefaultSandboxGroup reports changed=false on current default, changed=true on swap.
+	defNoOp, changed, err := st.SetDefaultSandboxGroup(ctx, ws, alpha.ID)
+	if err != nil || changed || !defNoOp.IsDefault || !defNoOp.UpdatedAt.Equal(updated.UpdatedAt) {
+		t.Fatalf("no-op SetDefaultSandboxGroup = (%+v, changed=%v, err=%v), want unchanged", defNoOp, changed, err)
+	}
+	defSwap, changed, err := st.SetDefaultSandboxGroup(ctx, ws, beta.ID)
+	if err != nil || !changed || !defSwap.IsDefault {
+		t.Fatalf("real SetDefaultSandboxGroup = (%+v, changed=%v, err=%v), want changed=true", defSwap, changed, err)
 	}
 }

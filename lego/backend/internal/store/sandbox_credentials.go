@@ -173,16 +173,27 @@ func CanonicalSandboxCredentialConfig(cfg SandboxCredentialConfig) SandboxCreden
 	return out
 }
 
+// DefaultSandboxCredentialTemplate is the effective injection template when
+// Injection.Template is omitted ("").
+const DefaultSandboxCredentialTemplate = "${SECRET}"
+
+// CanonicalSandboxCredentialTemplate normalizes an omitted injection template
+// ("") to DefaultSandboxCredentialTemplate so config comparisons and
+// fingerprinting treat them identically.
+func CanonicalSandboxCredentialTemplate(tpl string) string {
+	if tpl == "" {
+		return DefaultSandboxCredentialTemplate
+	}
+	return tpl
+}
+
 // SandboxCredentialFingerprint computes the 64-hex group-salted HMAC-SHA256
 // fingerprint over routing settings, injection settings, enabled state, and
 // secret value (ADR122 D2). Omitting template and passing "${SECRET}" produce
 // identical fingerprints.
 func SandboxCredentialFingerprint(salt []byte, cfg SandboxCredentialConfig, secretValue string) string {
 	norm := CanonicalSandboxCredentialConfig(cfg)
-	tpl := norm.Injection.Template
-	if tpl == "" {
-		tpl = "${SECRET}"
-	}
+	tpl := CanonicalSandboxCredentialTemplate(norm.Injection.Template)
 	payload := struct {
 		Domain  string   `json:"domain"`
 		Enabled bool     `json:"enabled"`

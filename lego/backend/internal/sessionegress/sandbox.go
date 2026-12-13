@@ -22,7 +22,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"regexp"
 	"slices"
 	"strings"
@@ -98,9 +97,9 @@ func SandboxAllowList(domains []string) ([]string, error) {
 			return nil, invalidSandboxRule("not_a_hostname", domain, "use a hostname without a scheme, port, or path")
 		case domain != strings.ToLower(domain):
 			return nil, invalidSandboxRule("not_lowercase", domain, "rule domain must be lowercase")
-		case net.ParseIP(bare) != nil:
+		case IsIPLiteral(bare):
 			return nil, invalidSandboxRule("ip_literal", domain, "IP addresses are not supported; name a hostname")
-		case !sandboxDomain.MatchString(domain) || len(validation.IsDNS1123Subdomain(bare)) != 0:
+		case !sandboxDomain.MatchString(domain) || len(validation.IsDNS1123Subdomain(bare)) != 0 || !HasPublicDNSTLD(bare):
 			return nil, invalidSandboxRule("not_a_hostname", domain, "rule domain must be a multi-label hostname; a wildcard is only allowed as the leftmost label (*.example.com)")
 		case PrivateOrClusterHost(bare):
 			return nil, invalidSandboxRule("private_name", domain, "private and cluster-local names cannot be allowed")

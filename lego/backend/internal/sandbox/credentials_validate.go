@@ -18,7 +18,6 @@ package sandbox
 
 import (
 	"fmt"
-	"net"
 	"regexp"
 	"slices"
 	"strings"
@@ -51,7 +50,7 @@ const (
 	// MaxSandboxCredentialValueBytes is Render's 5 KiB (5120 UTF-8 bytes) secret limit.
 	MaxSandboxCredentialValueBytes = 5120
 
-	credentialTemplatePlaceholder = "${SECRET}"
+	credentialTemplatePlaceholder = store.DefaultSandboxCredentialTemplate
 	maxCredentialTemplateCount    = 5
 )
 
@@ -123,10 +122,10 @@ func NormalizeCredentialDomain(domain string) (string, error) {
 	if len(d) > 253 {
 		return "", credBadRequest("domain", "domain must be at most 253 characters")
 	}
-	if net.ParseIP(d) != nil {
+	if sessionegress.IsIPLiteral(d) {
 		return "", credBadRequest("domain", "IP addresses are not supported; provide a public DNS hostname")
 	}
-	if !credentialDomainPattern.MatchString(d) || len(validation.IsDNS1123Subdomain(d)) != 0 {
+	if !credentialDomainPattern.MatchString(d) || len(validation.IsDNS1123Subdomain(d)) != 0 || !sessionegress.HasPublicDNSTLD(d) {
 		return "", credBadRequest("domain", "domain must be a valid public DNS hostname")
 	}
 	if isPrivateOrNonPublicCredentialHost(d) {
@@ -141,20 +140,6 @@ func isPrivateOrNonPublicCredentialHost(host string) bool {
 	}
 	for _, suffix := range []string{".svc", ".home.arpa", ".arpa", ".localdomain", ".lan", ".corp", ".home"} {
 		if strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	// Reject all-numeric TLDs (catches non-standard numeric IPv4 forms).
-	if idx := strings.LastIndexByte(host, '.'); idx >= 0 {
-		tld := host[idx+1:]
-		allDigits := len(tld) > 0
-		for i := range len(tld) {
-			if tld[i] < '0' || tld[i] > '9' {
-				allDigits = false
-				break
-			}
-		}
-		if allDigits {
 			return true
 		}
 	}

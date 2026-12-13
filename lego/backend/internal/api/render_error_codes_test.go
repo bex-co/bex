@@ -154,8 +154,8 @@ func (s *stubSandboxGroupStore) MarkSandboxGroupDeleting(_ context.Context, _, i
 	return store.SandboxGroup{}, store.ErrNotFound
 }
 
-func (s *stubSandboxGroupStore) SetDefaultSandboxGroup(_ context.Context, _, _ string) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, store.ErrNotFound
+func (s *stubSandboxGroupStore) SetDefaultSandboxGroup(_ context.Context, _, _ string) (store.SandboxGroup, bool, error) {
+	return store.SandboxGroup{}, false, store.ErrNotFound
 }
 
 // TestRenderCLIOperationsOutsideSpecErrorCodes pins w32/100: Render CLI REST

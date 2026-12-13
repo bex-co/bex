@@ -234,3 +234,159 @@ func TestGroupRenameStaysOffRESTAndMCP(t *testing.T) {
 		t.Fatalf("MCP update with a name stored %q", name.Name)
 	}
 }
+
+// w33/m1060 t001/t003/t006: UpdateGroup checks target existence before payload
+// validation, preserves updatedAt and emits zero audit rows on no-op (and
+// ceiling-clamped no-op) updates across REST, GraphQL, and MCP, executes
+// combined rename + limit atomically, and suppresses no-op audit rows on
+// SetDefaultGroup and SetGroupEnvironment.
+func TestUpdateGroupExistenceFirstNoOpAuditAndAtomicityPG(t *testing.T) {
+	f := newGroupPagesFixture(t)
+	audit := &credAuditSpy{}
+	f.svc.Base.Audit = audit
+	ctx := dashboardCtx("id-a", "")
+
+	allowedVerbs := func() []string {
+		var out []string
+		for _, ev := range audit.events {
+			if ev.Outcome == core.AuditAllowed {
+				out = append(out, ev.Verb)
+			}
+		}
+		return out
+	}
+	resetAudit := func() { audit.events = nil }
+
+	alpha := f.createGroup(t, "alpha")
+	beta := f.createGroup(t, "beta")
+	resetAudit()
+
+	// 1. Existence-before-validation: nonexistent sbg- with invalid body returns 404 SANDBOX_GROUP_NOT_FOUND.
+	missing := ids.New(ids.SandboxGroup)
+	for label, doc := range map[string]string{
+		"zero limit":   `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 0) { id } }`,
+		"empty update": `mutation($id: String!) { updateSandboxGroup(id: $id) { id } }`,
+		"invalid name": `mutation($id: String!) { updateSandboxGroup(id: $id, patch: { name: "" }) { id } }`,
+	} {
+		if _, code := f.query(t, ctx, doc, map[string]any{"id": missing}); code != CodeSandboxGroupNotFound {
+			t.Errorf("GraphQL missing group (%s) = %s, want %s", label, code, CodeSandboxGroupNotFound)
+		}
+	}
+	mcpDrv := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	if out := mcpDrv.call("update_sandbox_group", map[string]any{"id": missing, "concurrencyLimit": 0}); out.Code != CodeSandboxGroupNotFound {
+		t.Errorf("MCP missing group (limit 0) = %s, want %s", out.Code, CodeSandboxGroupNotFound)
+	}
+	if code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+missing, `{"concurrencyLimit":0}`); code != http.StatusNotFound || errCode(body) != CodeSandboxGroupNotFound {
+		t.Errorf("REST bare-mux missing group (limit 0) = %d %s, want 404 %s", code, body, CodeSandboxGroupNotFound)
+	}
+	if got := allowedVerbs(); len(got) != 0 {
+		t.Fatalf("refused missing-group updates emitted allowed audit rows: %v", got)
+	}
+
+	// 2. No-op rename, no-op limit (1000 -> 1000), and ceiling-clamped no-op limit (99999 -> 1000)
+	//    preserve updatedAt and emit zero sandbox.UpdateGroup audit rows across GraphQL, MCP, and REST.
+	beforeRow, err := f.st.SandboxGroup(context.Background(), f.ws, alpha.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, code := f.query(t, ctx, renderRenameGroup, map[string]any{"id": alpha.ID, "name": "alpha"}); code != "" {
+		t.Fatalf("GraphQL no-op rename = %s", code)
+	}
+	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 1000) { id } }`, map[string]any{"id": alpha.ID}); code != "" {
+		t.Fatalf("GraphQL no-op limit = %s", code)
+	}
+	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 99999) { id } }`, map[string]any{"id": alpha.ID}); code != "" {
+		t.Fatalf("GraphQL clamped no-op limit = %s", code)
+	}
+	if out := mcpDrv.call("update_sandbox_group", map[string]any{"id": alpha.ID, "concurrencyLimit": 1000}); out.Code != "" {
+		t.Fatalf("MCP no-op limit = %s", out.Code)
+	}
+	if out := mcpDrv.call("update_sandbox_group", map[string]any{"id": alpha.ID, "concurrencyLimit": 99999}); out.Code != "" {
+		t.Fatalf("MCP clamped no-op limit = %s", out.Code)
+	}
+	if code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+alpha.ID, `{"concurrencyLimit":1000}`); code != http.StatusOK {
+		t.Fatalf("REST no-op limit = %d %s", code, body)
+	}
+	if code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+alpha.ID, `{"concurrencyLimit":99999}`); code != http.StatusOK {
+		t.Fatalf("REST clamped no-op limit = %d %s", code, body)
+	}
+	afterNoOpRow, err := f.st.SandboxGroup(context.Background(), f.ws, alpha.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterNoOpRow.UpdatedAt.Equal(beforeRow.UpdatedAt) {
+		t.Fatalf("no-op updates moved updatedAt from %v to %v", beforeRow.UpdatedAt, afterNoOpRow.UpdatedAt)
+	}
+	if got := allowedVerbs(); len(got) != 0 {
+		t.Fatalf("no-op UpdateGroup calls emitted allowed audit rows: %v", got)
+	}
+
+	// 3. Combined GraphQL rename + limit collision rolls back atomically with zero audit rows.
+	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 7, patch: { name: "beta" }) { id } }`, map[string]any{"id": alpha.ID}); code != CodeSandboxGroupNameTaken {
+		t.Fatalf("colliding combined update = %s, want %s", code, CodeSandboxGroupNameTaken)
+	}
+	afterCollisionRow, err := f.st.SandboxGroup(context.Background(), f.ws, alpha.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterCollisionRow.Name != "alpha" || afterCollisionRow.ConcurrencyLimit != beforeRow.ConcurrencyLimit || !afterCollisionRow.UpdatedAt.Equal(beforeRow.UpdatedAt) {
+		t.Fatalf("colliding combined update mutated group to %+v, want unchanged alpha/%d at %v", afterCollisionRow, beforeRow.ConcurrencyLimit, beforeRow.UpdatedAt)
+	}
+	if got := allowedVerbs(); len(got) != 0 {
+		t.Fatalf("colliding combined update emitted allowed audit rows: %v", got)
+	}
+
+	// 4. Genuine UpdateGroup emits exactly one sandbox.UpdateGroup audit row.
+	if _, code := f.query(t, ctx, `mutation($id: String!) { updateSandboxGroup(id: $id, concurrencyLimit: 7, patch: { name: "gamma" }) { id } }`, map[string]any{"id": alpha.ID}); code != "" {
+		t.Fatalf("real combined update = %s", code)
+	}
+	if got := allowedVerbs(); !reflect.DeepEqual(got, []string{"sandbox.UpdateGroup"}) {
+		t.Fatalf("real combined update audit verbs = %v, want [sandbox.UpdateGroup]", got)
+	}
+	resetAudit()
+
+	// 5. No-op SetDefaultGroup emits zero allowed audit rows; real swap emits one.
+	if _, err := f.svc.SetDefaultGroup(ctx, alpha.ID); err != nil {
+		t.Fatalf("no-op SetDefaultGroup: %v", err)
+	}
+	if got := allowedVerbs(); len(got) != 0 {
+		t.Fatalf("no-op SetDefaultGroup emitted allowed audit rows: %v", got)
+	}
+	if _, err := f.svc.SetDefaultGroup(ctx, beta.ID); err != nil {
+		t.Fatalf("real SetDefaultGroup: %v", err)
+	}
+	if got := allowedVerbs(); !reflect.DeepEqual(got, []string{"sandbox.SetDefaultGroup"}) {
+		t.Fatalf("real SetDefaultGroup audit verbs = %v, want [sandbox.SetDefaultGroup]", got)
+	}
+	resetAudit()
+
+	// 6. No-op SetGroupEnvironment (already ungrouped AND assigning to current environment) emits zero audit rows.
+	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, ""); err != nil {
+		t.Fatalf("no-op ungrouped SetGroupEnvironment: %v", err)
+	}
+	if got := allowedVerbs(); len(got) != 0 {
+		t.Fatalf("no-op ungrouped SetGroupEnvironment emitted allowed audit rows: %v", got)
+	}
+	proj, err := f.st.CreateProject(context.Background(), f.ws, "p-noop-env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := f.st.CreateEnvironment(context.Background(), proj.ID, f.ws, "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubEnvID := ids.EnvironmentPublicID(env.ID)
+	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, pubEnvID); err != nil {
+		t.Fatalf("real SetGroupEnvironment: %v", err)
+	}
+	if got := allowedVerbs(); len(got) == 0 {
+		t.Fatalf("real SetGroupEnvironment recorded zero allowed audit rows")
+	}
+	resetAudit()
+	if _, err := f.svc.SetGroupEnvironment(ctx, alpha.ID, pubEnvID); err != nil {
+		t.Fatalf("same-env no-op SetGroupEnvironment: %v", err)
+	}
+	if got := allowedVerbs(); len(got) != 0 {
+		t.Fatalf("same-env no-op SetGroupEnvironment emitted allowed audit rows: %v", got)
+	}
+}

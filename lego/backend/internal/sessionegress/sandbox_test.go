@@ -186,3 +186,40 @@ func TestSandboxManagerWithoutClientFailsClosed(t *testing.T) {
 		t.Fatal("nil manager applied a policy")
 	}
 }
+
+func TestSandboxAllowListRejectsNonCanonicalIPv4AndAllowsPublicTLDs(t *testing.T) {
+	for _, bad := range []string{
+		"127.0.0.0x1",
+		"169.254.169.0xfe",
+		"0177.0.0.0x1",
+		"127.1",
+		"127.0.1",
+		"0x7f000001",
+		"0177.0.0.1",
+		"0x7f.0.0.1",
+		"0x7f.0x0.0x0.0x1",
+		"*.127.1",
+		"*.127.0.0.0x1",
+	} {
+		_, err := SandboxAllowList([]string{bad})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != CodeSandboxPolicyInvalid || coded.Params["reason"] != "ip_literal" {
+			t.Errorf("SandboxAllowList(%q) = %#v, want %s reason ip_literal", bad, err, CodeSandboxPolicyInvalid)
+		}
+	}
+	for _, bad := range []string{"a.0x1", "a.1234", "example.xn--", "example.xn--1", "example.xn---a", "example.x", "*.a.0x1"} {
+		_, err := SandboxAllowList([]string{bad})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != CodeSandboxPolicyInvalid || coded.Params["reason"] != "not_a_hostname" {
+			t.Errorf("SandboxAllowList(%q) = %#v, want %s reason not_a_hostname", bad, err, CodeSandboxPolicyInvalid)
+		}
+	}
+	valid := []string{"api.openai.com", "api.github.com", "123.example.com", "example.xn--p1ai", "*.example.xn--p1ai"}
+	got, err := SandboxAllowList(valid)
+	if err != nil {
+		t.Fatalf("SandboxAllowList(valid) = %v, want nil", err)
+	}
+	if len(got) != len(valid) {
+		t.Fatalf("SandboxAllowList(valid) = %v, want %d entries", got, len(valid))
+	}
+}

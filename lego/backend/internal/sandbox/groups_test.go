@@ -1002,3 +1002,199 @@ func TestASandboxAndItsGroupReadTheSameRegion(t *testing.T) {
 		t.Fatalf("sandbox reads %q and its group %q, want both frankfurt", sb.Region, g.Region)
 	}
 }
+
+type unitGroupStore struct {
+	GroupStore
+	mu     sync.Mutex
+	groups map[string]store.SandboxGroup
+}
+
+func (u *unitGroupStore) SandboxGroup(_ context.Context, ws, id string) (store.SandboxGroup, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	g, ok := u.groups[id]
+	if !ok || g.WorkspaceID != ws {
+		return store.SandboxGroup{}, store.ErrNotFound
+	}
+	return g, nil
+}
+
+func (u *unitGroupStore) SandboxGroupWorkspace(_ context.Context, id string) (string, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	g, ok := u.groups[id]
+	if !ok {
+		return "", store.ErrNotFound
+	}
+	return g.WorkspaceID, nil
+}
+
+func (u *unitGroupStore) UpdateSandboxGroup(_ context.Context, ws, id string, name *string, limit *int) (store.SandboxGroup, bool, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	g, ok := u.groups[id]
+	if !ok || g.WorkspaceID != ws {
+		return store.SandboxGroup{}, false, store.ErrNotFound
+	}
+	newName := g.Name
+	if name != nil {
+		newName = *name
+	}
+	newLimit := g.ConcurrencyLimit
+	if limit != nil {
+		newLimit = *limit
+	}
+	if newName == g.Name && newLimit == g.ConcurrencyLimit {
+		return g, false, nil
+	}
+	for otherID, other := range u.groups {
+		if otherID != id && other.WorkspaceID == ws && other.Name == newName {
+			return store.SandboxGroup{}, false, store.ErrSandboxGroupNameTaken
+		}
+	}
+	g.Name = newName
+	g.ConcurrencyLimit = newLimit
+	g.UpdatedAt = g.UpdatedAt.Add(time.Second)
+	u.groups[id] = g
+	return g, true, nil
+}
+
+func (u *unitGroupStore) SetDefaultSandboxGroup(_ context.Context, ws, id string) (store.SandboxGroup, bool, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	g, ok := u.groups[id]
+	if !ok || g.WorkspaceID != ws {
+		return store.SandboxGroup{}, false, store.ErrNotFound
+	}
+	if g.IsDefault {
+		return g, false, nil
+	}
+	for k, other := range u.groups {
+		if other.WorkspaceID == ws && other.IsDefault {
+			other.IsDefault = false
+			u.groups[k] = other
+		}
+	}
+	g.IsDefault = true
+	g.UpdatedAt = g.UpdatedAt.Add(time.Second)
+	u.groups[id] = g
+	return g, true, nil
+}
+
+// Non-PG unit coverage for w33/m1060 t001/t003: existence-before-validation on
+// UpdateGroup, no-op / clamped-no-op audit suppression, and SetDefaultGroup /
+// SetGroupEnvironment no-op audit suppression.
+func TestGroupMutationsExistenceFirstAndNoOpAudit(t *testing.T) {
+	const ws = "tea-a"
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	alphaID := "sbg-" + strings.Repeat("a", 20)
+	betaID := "sbg-" + strings.Repeat("b", 20)
+	missingID := "sbg-" + strings.Repeat("c", 20)
+	st := &unitGroupStore{groups: map[string]store.SandboxGroup{
+		alphaID: {ID: alphaID, WorkspaceID: ws, Name: "alpha", Region: "oregon", ConcurrencyLimit: 1000, IsDefault: true, CreatedAt: now, UpdatedAt: now},
+		betaID:  {ID: betaID, WorkspaceID: ws, Name: "beta", Region: "oregon", ConcurrencyLimit: 1000, CreatedAt: now, UpdatedAt: now},
+	}}
+	audit := &credAuditSpy{}
+	svc := &Service{
+		Base: &core.Base{
+			Authz:     roleAuthzChecker{roles: map[string]string{"u1": "admin"}},
+			Workspace: fakeWorkspace{"u1": ws},
+			Audit:     audit,
+		},
+		Groups:              st,
+		MaxGroupConcurrency: RenderMaxGroupConcurrency,
+		PlaceGroup: func(_ context.Context, envID, groupID string, add bool) error {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			g := st.groups[groupID]
+			if add {
+				g.EnvironmentID = envID
+			} else {
+				g.EnvironmentID = ""
+			}
+			st.groups[groupID] = g
+			return nil
+		},
+	}
+	ctx := identityCtx("u1")
+	allowed := func() []string {
+		var out []string
+		for _, ev := range audit.events {
+			if ev.Outcome == core.AuditAllowed {
+				out = append(out, ev.Verb)
+			}
+		}
+		return out
+	}
+
+	// Existence before validation on missing group.
+	zero := 0
+	badName := ""
+	for label, upd := range map[string]GroupUpdate{
+		"empty":    {},
+		"zero":     {ConcurrencyLimit: &zero},
+		"bad name": {Name: &badName},
+		"both bad": {Name: &badName, ConcurrencyLimit: &zero},
+	} {
+		if _, err := svc.UpdateGroup(ctx, missingID, upd); !errors.Is(err, core.ErrNotFound) || !hasCode(err, CodeSandboxGroupNotFound) {
+			t.Errorf("UpdateGroup(missing, %s) = %v, want 404 %s", label, err, CodeSandboxGroupNotFound)
+		}
+	}
+	if got := allowed(); len(got) != 0 {
+		t.Fatalf("missing group updates emitted allowed rows: %v", got)
+	}
+
+	// No-op rename, no-op limit, clamped no-op limit, no-op SetDefaultGroup, no-op SetGroupEnvironment.
+	sameName := "alpha"
+	sameLimit, overLimit := 1000, 99999
+	if g, err := svc.UpdateGroup(ctx, alphaID, GroupUpdate{Name: &sameName}); err != nil || !g.UpdatedAt.Equal(now) {
+		t.Fatalf("no-op rename = (%+v, %v)", g, err)
+	}
+	if g, err := svc.UpdateGroup(ctx, alphaID, GroupUpdate{ConcurrencyLimit: &sameLimit}); err != nil || !g.UpdatedAt.Equal(now) {
+		t.Fatalf("no-op limit = (%+v, %v)", g, err)
+	}
+	if g, err := svc.UpdateGroup(ctx, alphaID, GroupUpdate{ConcurrencyLimit: &overLimit}); err != nil || !g.UpdatedAt.Equal(now) {
+		t.Fatalf("clamped no-op limit = (%+v, %v)", g, err)
+	}
+	if _, err := svc.SetDefaultGroup(ctx, alphaID); err != nil {
+		t.Fatalf("no-op SetDefaultGroup: %v", err)
+	}
+	if _, err := svc.SetGroupEnvironment(ctx, alphaID, ""); err != nil {
+		t.Fatalf("no-op ungrouped SetGroupEnvironment: %v", err)
+	}
+	if got := allowed(); len(got) != 0 {
+		t.Fatalf("no-op group mutations emitted allowed rows: %v", got)
+	}
+
+	// Colliding combined update rolls back limit and emits zero audit rows.
+	takenName := "beta"
+	newLim := 5
+	if _, err := svc.UpdateGroup(ctx, alphaID, GroupUpdate{Name: &takenName, ConcurrencyLimit: &newLim}); !errors.Is(err, core.ErrConflict) || !hasCode(err, CodeSandboxGroupNameTaken) {
+		t.Fatalf("colliding combined update = %v, want 409 %s", err, CodeSandboxGroupNameTaken)
+	}
+	if st.groups[alphaID].ConcurrencyLimit != 1000 || !st.groups[alphaID].UpdatedAt.Equal(now) {
+		t.Fatalf("colliding update mutated alpha: %+v", st.groups[alphaID])
+	}
+	if got := allowed(); len(got) != 0 {
+		t.Fatalf("colliding update emitted allowed rows: %v", got)
+	}
+
+	// Real mutations emit their canonical single audit row each; same-env repeat emits none.
+	newName := "gamma"
+	if _, err := svc.UpdateGroup(ctx, alphaID, GroupUpdate{Name: &newName, ConcurrencyLimit: &newLim}); err != nil {
+		t.Fatalf("real UpdateGroup: %v", err)
+	}
+	if _, err := svc.SetDefaultGroup(ctx, betaID); err != nil {
+		t.Fatalf("real SetDefaultGroup: %v", err)
+	}
+	if _, err := svc.SetGroupEnvironment(ctx, alphaID, "env-1"); err != nil {
+		t.Fatalf("real SetGroupEnvironment: %v", err)
+	}
+	if _, err := svc.SetGroupEnvironment(ctx, alphaID, "env-1"); err != nil {
+		t.Fatalf("same-env no-op SetGroupEnvironment: %v", err)
+	}
+	want := []string{"sandbox.UpdateGroup", "sandbox.SetDefaultGroup", "sandbox.SetGroupEnvironment"}
+	if got := allowed(); !slices.Equal(got, want) {
+		t.Fatalf("allowed rows = %v, want %v", got, want)
+	}
+}

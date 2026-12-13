@@ -111,9 +111,8 @@ type GroupStore interface {
 	SandboxGroups(ctx context.Context, workspaceID string) ([]store.SandboxGroup, error)
 	SandboxGroup(ctx context.Context, workspaceID, id string) (store.SandboxGroup, error)
 	SandboxGroupWorkspace(ctx context.Context, id string) (string, error)
-	SetSandboxGroupLimit(ctx context.Context, workspaceID, id string, limit int) (store.SandboxGroup, error)
-	SetSandboxGroupName(ctx context.Context, workspaceID, id, name string) (store.SandboxGroup, error)
-	SetDefaultSandboxGroup(ctx context.Context, workspaceID, id string) (store.SandboxGroup, error)
+	UpdateSandboxGroup(ctx context.Context, workspaceID, id string, name *string, limit *int) (store.SandboxGroup, bool, error)
+	SetDefaultSandboxGroup(ctx context.Context, workspaceID, id string) (store.SandboxGroup, bool, error)
 	MarkSandboxGroupDeleting(ctx context.Context, workspaceID, id string) (store.SandboxGroup, error)
 	ClaimStaleSandboxGroupDeletes(ctx context.Context, olderThan time.Duration) ([]store.SandboxGroup, error)
 	DeleteSandboxGroup(ctx context.Context, workspaceID, id string) error
@@ -463,39 +462,49 @@ type GroupUpdate struct {
 // until its active count falls below the limit. Both are checked before
 // either is written, and an update that names neither is refused.
 func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate) (Group, error) {
-	ctx, err := s.writableGroup(ctx, id)
+	ctx, origDefer, err := s.writableGroup(ctx, id)
 	if err != nil {
 		return Group{}, err
 	}
-	if update.Name == nil && update.ConcurrencyLimit == nil {
-		return Group{}, core.NewBadRequestError(CodeSandboxGroupUpdateEmpty,
+	var clampedLimit *int
+	var valErr error
+	switch {
+	case update.Name == nil && update.ConcurrencyLimit == nil:
+		valErr = core.NewBadRequestError(CodeSandboxGroupUpdateEmpty,
 			"give the group a new name, a concurrencyLimit, or both", nil)
+	default:
+		if update.Name != nil {
+			valErr = validateGroupName(*update.Name)
+		}
+		if valErr == nil && update.ConcurrencyLimit != nil {
+			if *update.ConcurrencyLimit < 1 {
+				valErr = core.NewBadRequestError(CodeSandboxGroupLimitInvalid,
+					"concurrencyLimit is required and must be at least 1", map[string]any{"field": "concurrencyLimit", "minimum": 1})
+			} else {
+				clamped := s.clampLimit(*update.ConcurrencyLimit)
+				clampedLimit = &clamped
+			}
+		}
 	}
-	if update.Name != nil {
-		if err := validateGroupName(*update.Name); err != nil {
+	if valErr != nil {
+		// Verify existence before reporting payload validation errors so missing
+		// groups consistently return 404 without adding a round-trip to valid updates.
+		if _, err := s.storedGroup(ctx, id); err != nil {
 			return Group{}, err
 		}
+		return Group{}, valErr
 	}
-	if update.ConcurrencyLimit != nil && *update.ConcurrencyLimit < 1 {
-		return Group{}, core.NewBadRequestError(CodeSandboxGroupLimitInvalid,
-			"concurrencyLimit is required and must be at least 1", map[string]any{"field": "concurrencyLimit", "minimum": 1})
-	}
-	workspace := s.WorkspaceOrDefault(ctx)
-	var g store.SandboxGroup
-	if update.Name != nil {
-		g, err = s.Groups.SetSandboxGroupName(ctx, workspace, id, *update.Name)
-		if errors.Is(err, store.ErrSandboxGroupNameTaken) {
-			return Group{}, groupNameTaken(*update.Name)
-		}
-	}
-	if err == nil && update.ConcurrencyLimit != nil {
-		g, err = s.Groups.SetSandboxGroupLimit(ctx, workspace, id, s.clampLimit(*update.ConcurrencyLimit))
-	}
-	if errors.Is(err, store.ErrNotFound) {
+	g, changed, err := s.Groups.UpdateSandboxGroup(ctx, s.WorkspaceOrDefault(ctx), id, update.Name, clampedLimit)
+	switch {
+	case errors.Is(err, store.ErrSandboxGroupNameTaken):
+		return Group{}, groupNameTaken(*update.Name)
+	case errors.Is(err, store.ErrNotFound):
 		return Group{}, core.SandboxGroupNotFound(id)
-	}
-	if err != nil {
+	case err != nil:
 		return Group{}, store.MapError(err)
+	}
+	if !origDefer && changed {
+		s.RecordAllowedWrite(ctx, "sandbox.UpdateGroup", core.RelCanCreate, g.WorkspaceID, "", g.Name)
 	}
 	return s.viewGroup(ctx, g)
 }
@@ -509,7 +518,7 @@ func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate
 // Taking a group in no environment out changes nothing. It returns the group
 // as it now reads.
 func (s *Service) SetGroupEnvironment(ctx context.Context, id, environmentID string) (Group, error) {
-	ctx, err := s.writableGroup(ctx, id)
+	ctx, origDefer, err := s.writableGroup(ctx, id)
 	if err != nil {
 		return Group{}, err
 	}
@@ -520,6 +529,7 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, id, environmentID str
 	if err != nil {
 		return Group{}, err
 	}
+	prevEnv := g.EnvironmentID
 	switch {
 	case environmentID != "":
 		err = s.PlaceGroup(ctx, environmentID, id, true)
@@ -534,39 +544,48 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, id, environmentID str
 	if g, err = s.storedGroup(ctx, id); err != nil {
 		return Group{}, err
 	}
+	if !origDefer && g.EnvironmentID != prevEnv {
+		s.RecordAllowedWrite(ctx, "sandbox.SetGroupEnvironment", core.RelCanCreate, g.WorkspaceID, "", g.Name)
+	}
 	return s.viewGroup(ctx, g)
 }
 
 // writableGroup is the preamble of a verb that changes a group: scope it,
-// authorize the change there, and check the id.
-func (s *Service) writableGroup(ctx context.Context, id string) (context.Context, error) {
+// authorize the change there with deferred allowed-write auditing (so refusals
+// and no-ops emit no allowed row), and check the id.
+func (s *Service) writableGroup(ctx context.Context, id string) (context.Context, bool, error) {
+	origDefer := core.DefersAllowedWriteAudit(ctx)
 	ctx, err := s.scopeGroup(ctx, id)
 	if err != nil {
-		return ctx, err
+		return ctx, origDefer, err
 	}
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
-		return ctx, err
+		return ctx, origDefer, err
 	}
 	if err := s.requireGroups(); err != nil {
-		return ctx, err
+		return ctx, origDefer, err
 	}
-	return ctx, validateGroupID(id)
+	return ctx, origDefer, validateGroupID(id)
 }
 
 // SetDefaultGroup makes a group its workspace's default (Render's
 // `sandbox-groups default set`); a create or an import that names no group
 // then uses it.
 func (s *Service) SetDefaultGroup(ctx context.Context, id string) (Group, error) {
-	ctx, err := s.writableGroup(ctx, id)
+	ctx, origDefer, err := s.writableGroup(ctx, id)
 	if err != nil {
 		return Group{}, err
 	}
-	g, err := s.Groups.SetDefaultSandboxGroup(ctx, s.WorkspaceOrDefault(ctx), id)
+	g, changed, err := s.Groups.SetDefaultSandboxGroup(ctx, s.WorkspaceOrDefault(ctx), id)
 	if errors.Is(err, store.ErrNotFound) {
 		return Group{}, core.SandboxGroupNotFound(id)
 	}
 	if err != nil {
 		return Group{}, store.MapError(err)
+	}
+	if !origDefer && changed {
+		s.RecordAllowedWrite(ctx, "sandbox.SetDefaultGroup", core.RelCanCreate, g.WorkspaceID, "", g.Name)
 	}
 	return s.viewGroup(ctx, g)
 }
@@ -622,8 +641,7 @@ func (s *Service) requireDeleteGroupCredentialsAuth(ctx context.Context) error {
 // enforces DeleteGroupCredential's Admin role and sandboxes.credentials API-key
 // permission ahead of MarkSandboxGroupDeleting (w34-routine/082).
 func (s *Service) DeleteGroup(ctx context.Context, id string) error {
-	origDefer := core.DefersAllowedWriteAudit(ctx)
-	ctx, err := s.writableGroup(core.WithDeferredAllowedWriteAudit(ctx), id)
+	ctx, origDefer, err := s.writableGroup(ctx, id)
 	if err != nil {
 		return err
 	}

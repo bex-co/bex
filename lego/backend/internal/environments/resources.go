@@ -377,7 +377,8 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 		k memberKind
 	}
 	var done []applied
-	for _, w := range writes {
+	changedWrite := make([]bool, len(writes))
+	for wi, w := range writes {
 		for _, k := range w.kinds {
 			if len(k.requested) == 0 {
 				continue
@@ -386,6 +387,9 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 			var err error
 			k.changed, failed, err = s.changeKind(w.ctx, k, w.id, k.requested, w.add)
 			done = append(done, applied{w, k})
+			if !k.services && len(k.changed) > 0 {
+				changedWrite[wi] = true
+			}
 			if err != nil {
 				var kept []string
 				for _, d := range slices.Backward(done) {
@@ -395,8 +399,8 @@ func (s *Service) applyMembership(ctx context.Context, writes ...membershipWrite
 			}
 		}
 	}
-	for _, w := range writes {
-		if w.audited {
+	for wi, w := range writes {
+		if w.audited && changedWrite[wi] {
 			s.RecordAllowedWrite(ctx, "environments.ChangeResources", core.RelCanCreate, w.e.TenantID, environmentTarget(w.e), w.e.Name)
 		}
 	}

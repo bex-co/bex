@@ -259,14 +259,11 @@ func (m *memCredStore) SandboxGroupWorkspace(_ context.Context, id string) (stri
 	}
 	return g.WorkspaceID, nil
 }
-func (m *memCredStore) SetSandboxGroupLimit(context.Context, string, string, int) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, errors.New("unused")
+func (m *memCredStore) UpdateSandboxGroup(context.Context, string, string, *string, *int) (store.SandboxGroup, bool, error) {
+	return store.SandboxGroup{}, false, errors.New("unused")
 }
-func (m *memCredStore) SetSandboxGroupName(context.Context, string, string, string) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, errors.New("unused")
-}
-func (m *memCredStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, error) {
-	return store.SandboxGroup{}, errors.New("unused")
+func (m *memCredStore) SetDefaultSandboxGroup(context.Context, string, string) (store.SandboxGroup, bool, error) {
+	return store.SandboxGroup{}, false, errors.New("unused")
 }
 func (m *memCredStore) MarkSandboxGroupDeleting(_ context.Context, workspaceID, id string) (store.SandboxGroup, error) {
 	m.mu.Lock()
@@ -1372,5 +1369,184 @@ func TestGroupCredentialsLegacyKeyUUIDResolutionOnRead(t *testing.T) {
 				t.Errorf("version %d leaked raw UUID %q", v.ID, leaked)
 			}
 		}
+	}
+}
+
+func TestNormalizeCredentialDomainRejectsNonCanonicalIPv4AndAllowsPublicTLDs(t *testing.T) {
+	for _, bad := range []string{
+		"127.0.0.0x1",
+		"169.254.169.0xfe",
+		"0177.0.0.0x1",
+		"127.1",
+		"127.0.1",
+		"0x7f000001",
+		"0177.0.0.1",
+		"0x7f.0.0.1",
+		"0x7f.0x0.0x0.0x1",
+		"2130706433",
+		"a.0x1",
+		"a.1234",
+		"example.xn--",
+		"example.xn--1",
+		"example.xn---a",
+		"example.x",
+	} {
+		if got, err := NormalizeCredentialDomain(bad); err == nil {
+			t.Errorf("NormalizeCredentialDomain(%q) = %q, want 400", bad, got)
+		}
+	}
+	for _, good := range []string{
+		"api.openai.com",
+		"api.github.com",
+		"123.example.com",
+		"0x1.example.com",
+		"example.xn--p1ai",
+		"sub.xn--p1ai",
+	} {
+		if got, err := NormalizeCredentialDomain(good); err != nil || got != good {
+			t.Errorf("NormalizeCredentialDomain(%q) = (%q, %v), want (%q, nil)", good, got, err, good)
+		}
+	}
+}
+
+func TestUpdateGroupCredentialTemplateCanonicalNoOp(t *testing.T) {
+	ws := ids.New(ids.Workspace)
+	groupID := ids.New(ids.SandboxGroup)
+	st := newMemCredStore(ws, groupID)
+	kv := newMemCredentialKV()
+	svc := &Service{
+		Base: &core.Base{
+			Authz:     roleAuthzChecker{roles: map[string]string{"admin-1": "admin", "dev-1": "developer"}},
+			Workspace: credWorkspaceResolver{members: map[string][]string{"admin-1": {ws}, "dev-1": {ws}}},
+		},
+		Groups:          st,
+		Credentials:     st,
+		CredentialVault: NewCredentialVault(kv),
+	}
+	adminCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "admin-1", Method: core.MethodSession, Human: true})
+	devCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "dev-1", Method: core.MethodSession, Human: true})
+
+	// 1. Created with omitted template (""); updating with template="${SECRET}" is a no-op.
+	c1, err := svc.CreateGroupCredential(adminCtx, groupID, CreateGroupCredentialRequest{
+		ID:        "omitted-tpl",
+		Domain:    "api.example.com",
+		Value:     "secret-alpha",
+		Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key"},
+	})
+	if err != nil {
+		t.Fatalf("create omitted-tpl: %v", err)
+	}
+	noop1, err := svc.UpdateGroupCredential(devCtx, groupID, "omitted-tpl", UpdateGroupCredentialRequest{
+		Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key", Template: "${SECRET}"},
+	})
+	if err != nil {
+		t.Fatalf("update omitted -> ${SECRET}: %v", err)
+	}
+	if noop1.Version.ID != 1 || !noop1.Version.UpdatedAt.Equal(c1.Version.UpdatedAt) || noop1.Injection.Template != "" {
+		t.Fatalf("omitted -> ${SECRET} = %+v, want unchanged v1 with omitted template", noop1)
+	}
+	if vers, err := svc.ListGroupCredentialVersions(adminCtx, groupID, "omitted-tpl"); err != nil || len(vers) != 1 {
+		t.Fatalf("versions after omitted -> ${SECRET} = (%d, %v), want 1", len(vers), err)
+	}
+
+	// 2. Reverse: created with template="${SECRET}"; updating with omitted template ("") is a no-op.
+	c2, err := svc.CreateGroupCredential(adminCtx, groupID, CreateGroupCredentialRequest{
+		ID:        "explicit-tpl",
+		Domain:    "api.example.com",
+		Value:     "secret-beta",
+		Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key", Template: "${SECRET}"},
+	})
+	if err != nil {
+		t.Fatalf("create explicit-tpl: %v", err)
+	}
+	noop2, err := svc.UpdateGroupCredential(devCtx, groupID, "explicit-tpl", UpdateGroupCredentialRequest{
+		Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key"},
+	})
+	if err != nil {
+		t.Fatalf("update ${SECRET} -> omitted: %v", err)
+	}
+	if noop2.Version.ID != 1 || !noop2.Version.UpdatedAt.Equal(c2.Version.UpdatedAt) || noop2.Injection.Template != "${SECRET}" {
+		t.Fatalf("${SECRET} -> omitted = %+v, want unchanged v1 with ${SECRET}", noop2)
+	}
+
+	// 3. Control: changing template to "Bearer ${SECRET}" mints v2 with a distinct fingerprint.
+	v2, err := svc.UpdateGroupCredential(devCtx, groupID, "omitted-tpl", UpdateGroupCredentialRequest{
+		Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key", Template: "Bearer ${SECRET}"},
+	})
+	if err != nil || v2.Version.ID != 2 || v2.Version.Fingerprint == c1.Version.Fingerprint {
+		t.Fatalf("update to Bearer template = (%+v, %v), want v2 with new fingerprint", v2, err)
+	}
+
+	// 4. Render OpenAPI rule: explicit req.Value != nil STILL creates a new version even with same value & equivalent template.
+	sameVal := "secret-beta"
+	v2Explicit, err := svc.UpdateGroupCredential(adminCtx, groupID, "explicit-tpl", UpdateGroupCredentialRequest{
+		Value:     &sameVal,
+		Injection: &GroupCredentialInjection{Type: "header", Name: "X-Api-Key"},
+	})
+	if err != nil || v2Explicit.Version.ID != 2 {
+		t.Fatalf("update with explicit value = (%+v, %v), want v2 per Render OpenAPI", v2Explicit, err)
+	}
+}
+
+func TestCredentialMutationsCheckExistenceBeforeValidation(t *testing.T) {
+	ws := ids.New(ids.Workspace)
+	groupID := ids.New(ids.SandboxGroup)
+	st := newMemCredStore(ws, groupID)
+	svc := &Service{
+		Base: &core.Base{
+			Authz:     roleAuthzChecker{roles: map[string]string{"admin-1": "admin", "dev-1": "developer"}},
+			Workspace: credWorkspaceResolver{members: map[string][]string{"admin-1": {ws}, "dev-1": {ws}}},
+		},
+		Groups:          st,
+		Credentials:     st,
+		CredentialVault: NewCredentialVault(newMemCredentialKV()),
+	}
+	adminCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "admin-1", Method: core.MethodSession, Human: true})
+	devCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "dev-1", Method: core.MethodSession, Human: true})
+
+	badDomain := "http://bad"
+	badValue := "bad\x00nul"
+	badMethods := []string{"BOGUS"}
+	badPaths := []string{"relative/path"}
+	for name, req := range map[string]UpdateGroupCredentialRequest{
+		"bad domain":    {Domain: &badDomain},
+		"bad value":     {Value: &badValue},
+		"bad methods":   {Methods: &badMethods},
+		"bad paths":     {Paths: &badPaths},
+		"bad injection": {Injection: &GroupCredentialInjection{Type: "basic", Name: "Forbidden"}},
+	} {
+		_, err := svc.UpdateGroupCredential(adminCtx, groupID, "missing-cred", req)
+		if !errors.Is(err, core.ErrNotFound) || !hasCode(err, CodeSandboxCredentialNotFound) {
+			t.Errorf("UpdateGroupCredential(missing, %s) = %v, want 404 %s", name, err, CodeSandboxCredentialNotFound)
+		}
+	}
+
+	// Split RBAC still runs before existence: Developer setting domain/value on missing cred -> 403.
+	if _, err := svc.UpdateGroupCredential(devCtx, groupID, "missing-cred", UpdateGroupCredentialRequest{Domain: &badDomain}); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("Developer UpdateGroupCredential(missing, bad domain) = %v, want 403", err)
+	}
+	if _, err := svc.UpdateGroupCredential(devCtx, groupID, "missing-cred", UpdateGroupCredentialRequest{Value: &badValue}); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("Developer UpdateGroupCredential(missing, bad value) = %v, want 403", err)
+	}
+
+	// RestoreGroupCredential checks cred existence before versionId < 1, keeping RBAC first.
+	for _, vid := range []int64{0, -3} {
+		if _, err := svc.RestoreGroupCredential(adminCtx, groupID, "missing-cred", vid); !errors.Is(err, core.ErrNotFound) || !hasCode(err, CodeSandboxCredentialNotFound) {
+			t.Errorf("RestoreGroupCredential(missing, %d) = %v, want 404 %s", vid, err, CodeSandboxCredentialNotFound)
+		}
+	}
+	if _, err := svc.RestoreGroupCredential(devCtx, groupID, "missing-cred", 0); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("Developer RestoreGroupCredential(missing, 0) = %v, want 403", err)
+	}
+
+	// Existing credential with versionId < 1 still answers 400 SANDBOX_CREDENTIAL_INVALID.
+	if _, err := svc.CreateGroupCredential(adminCtx, groupID, CreateGroupCredentialRequest{
+		ID: "real-cred", Domain: "api.example.com", Value: "secret-1",
+		Injection: &GroupCredentialInjection{Type: "header", Name: "X-Key"},
+	}); err != nil {
+		t.Fatalf("create real-cred: %v", err)
+	}
+	if _, err := svc.RestoreGroupCredential(adminCtx, groupID, "real-cred", 0); !errors.Is(err, core.ErrBadRequest) || !hasCode(err, CodeSandboxCredentialInvalid) {
+		t.Errorf("RestoreGroupCredential(real-cred, 0) = %v, want 400 %s", err, CodeSandboxCredentialInvalid)
 	}
 }
