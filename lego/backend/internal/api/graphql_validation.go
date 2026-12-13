@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -49,6 +50,8 @@ func (s *Server) runGraphQL(ctx context.Context, body graphqlRequestBody, doc *a
 		result = &graphql.Result{Errors: gqlerrors.FormatErrors(parseErr)}
 	} else if v := graphql.ValidateDocument(&s.schema, doc, rules); !v.IsValid {
 		result = &graphql.Result{Errors: v.Errors}
+	} else if errs := booleanVariableErrors(s.schema, selectGraphQLOperation(operationDefinitions(doc), body.OperationName), body.Variables); len(errs) > 0 {
+		result = &graphql.Result{Errors: errs}
 	} else {
 		result = graphql.Execute(graphql.ExecuteParams{
 			Schema:        s.schema,
@@ -62,6 +65,110 @@ func (s *Server) runGraphQL(ctx context.Context, body graphqlRequestBody, doc *a
 	}
 	locateGraphQLErrors(body.Query, result.Errors)
 	return result
+}
+
+// operationDefinitions is the document's operations, in order.
+func operationDefinitions(doc *ast.Document) []*ast.OperationDefinition {
+	var ops []*ast.OperationDefinition
+	for _, def := range doc.Definitions {
+		if op, ok := def.(*ast.OperationDefinition); ok {
+			ops = append(ops, op)
+		}
+	}
+	return ops
+}
+
+// booleanVariableErrors refuses a variable that reaches a Boolean with a value
+// that is not a JSON boolean or null. graphql-go's Boolean reads a variable
+// with its coerceBool, which takes any string but "", "0" and "false" (and any
+// number but 0) as true, so {enabled: "bogus"} enabled maintenance mode where
+// REST and MCP refuse it (w2/118). A Boolean literal in the document is
+// already strict; this makes variables the same, for every Boolean argument
+// and input field, through lists and input objects, without changing the
+// schema.
+func booleanVariableErrors(schema graphql.Schema, op *ast.OperationDefinition, vars map[string]any) []gqlerrors.FormattedError {
+	if op == nil {
+		return nil
+	}
+	var errs []gqlerrors.FormattedError
+	for _, def := range op.VariableDefinitions {
+		if def == nil || def.Variable == nil || def.Variable.Name == nil {
+			continue
+		}
+		name := def.Variable.Name.Value
+		value, given := vars[name]
+		if !given {
+			continue
+		}
+		if bad, found := nonBooleanIn(schema, def.Type, value); found {
+			shown, _ := json.Marshal(bad)
+			errs = append(errs, gqlerrors.FormatError(validationError(
+				fmt.Sprintf(`Variable "$%s" got invalid value %s; Expected type Boolean.`, name, shown), def)))
+		}
+	}
+	return errs
+}
+
+// nonBooleanIn finds a value of value, read as the variable type t, that a
+// Boolean position would take and is neither a boolean nor null.
+func nonBooleanIn(schema graphql.Schema, t ast.Type, value any) (any, bool) {
+	switch t := t.(type) {
+	case *ast.NonNull:
+		return nonBooleanIn(schema, t.Type, value)
+	case *ast.List:
+		if items, ok := value.([]any); ok {
+			for _, item := range items {
+				if bad, found := nonBooleanIn(schema, t.Type, item); found {
+					return bad, true
+				}
+			}
+			return nil, false
+		}
+		return nonBooleanIn(schema, t.Type, value)
+	case *ast.Named:
+		if t.Name != nil {
+			if typ := schema.Type(t.Name.Value); typ != nil {
+				return nonBooleanInType(schema, typ, value)
+			}
+		}
+	}
+	return nil, false
+}
+
+// nonBooleanInType is nonBooleanIn for a type already resolved.
+func nonBooleanInType(schema graphql.Schema, t graphql.Type, value any) (any, bool) {
+	switch t := t.(type) {
+	case *graphql.NonNull:
+		return nonBooleanInType(schema, t.OfType, value)
+	case *graphql.List:
+		if items, ok := value.([]any); ok {
+			for _, item := range items {
+				if bad, found := nonBooleanInType(schema, t.OfType, item); found {
+					return bad, true
+				}
+			}
+			return nil, false
+		}
+		return nonBooleanInType(schema, t.OfType, value)
+	case *graphql.Scalar:
+		if _, ok := value.(bool); ok || value == nil || t != graphql.Boolean {
+			return nil, false
+		}
+		return value, true
+	case *graphql.InputObject:
+		fields, ok := value.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		for fieldName, field := range t.Fields() {
+			if fv, given := fields[fieldName]; given {
+				if bad, found := nonBooleanInType(schema, field.Type, fv); found {
+					return bad, true
+				}
+			}
+		}
+	}
+	return nil, false
 }
 
 // graphqlValidationRules is graphql-go's specified rule set with its two

@@ -214,6 +214,18 @@ func ProvidedAllowListOrCIDRs(entries []IPAllowListEntry, cidrs []string) []IPAl
 	return ProvidedAllowList(AllowListOrCIDRs(entries, cidrs))
 }
 
+// RequiredAllowListOrCIDRs is ProvidedAllowListOrCIDRs for a write whose one
+// job is to replace the list (setKeyValueIpAllowList, setDatabaseIpAllowList):
+// neither form given, or both null, is a bad request instead of the empty list,
+// which would remove every rule and close external access. An explicit [] is
+// how a caller asks for that (w2/118).
+func RequiredAllowListOrCIDRs(entries []IPAllowListEntry, cidrs []string) ([]IPAllowListEntry, error) {
+	if entries == nil && cidrs == nil {
+		return nil, fmt.Errorf("%w: pass entries or cidrs; an empty list removes every rule", ErrBadRequest)
+	}
+	return ProvidedAllowList(AllowListOrCIDRs(entries, cidrs)), nil
+}
+
 // ResolveAllowListInputs resolves adapters that expose both the structured
 // and legacy flat forms. One provided form is used directly; equivalent dual
 // inputs are accepted; conflicting dual inputs are a bad request rather than

@@ -916,7 +916,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"entries": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(gqlutil.IPAllowEntryInputType))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				entries := core.AllowListOrCIDRs(gqlutil.AllowList(p.Args["entries"]), gqlutil.StringList(p.Args["cidrs"]))
+				entries, err := core.RequiredAllowListOrCIDRs(gqlutil.AllowList(p.Args["entries"]), gqlutil.StringList(p.Args["cidrs"]))
+				if err != nil {
+					return nil, err
+				}
 				return s.SetIPAllowList(p.Context, p.Args["id"].(string), entries)
 			},
 		},

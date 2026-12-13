@@ -998,3 +998,24 @@ func ErrorReply(err error) (status int, message, code string) {
 	}
 	return status, message, code
 }
+
+// BoolField is an optional JSON boolean that, unlike *bool, tells an explicit
+// null from an omitted key: a null is refused, as GraphQL and MCP refuse it,
+// instead of reading as "leave it alone" (w2/118). Use it for a field no
+// pinned Render schema declares, whose null nothing else refuses.
+type BoolField struct {
+	value *bool
+}
+
+// UnmarshalJSON takes a boolean and refuses null and every other type.
+func (b *BoolField) UnmarshalJSON(data []byte) error {
+	var v bool
+	if string(bytes.TrimSpace(data)) == "null" || json.Unmarshal(data, &v) != nil {
+		return errors.New("must be a boolean")
+	}
+	b.value = &v
+	return nil
+}
+
+// Ptr is the value, nil when the key was omitted.
+func (b BoolField) Ptr() *bool { return b.value }

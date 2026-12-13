@@ -18,7 +18,7 @@ package api
 
 // writeTwinPending is every write operation the write census (w2/m1040) does
 // not drive yet: it has no row in writeFields and no test named in
-// writeCoveredElsewhere. The list is the census's worklist, owned by w2/118 and
+// writeCoveredElsewhere. The list is the census's worklist, owned by w2/120 and
 // the follow-up notes that split it; a write that is in none of the three fails
 // TestEveryWriteOperationHasATwinEntry, and an entry that gains a row or goes
 // away fails it too, so the list only shrinks.
@@ -202,8 +202,6 @@ GQL Mutation.setEnvironmentKeyValues
 GQL Mutation.setEnvironmentServices
 GQL Mutation.setIdleTimeout
 GQL Mutation.setImage
-GQL Mutation.setKeyValueIpAllowList
-GQL Mutation.setKeyValuePublic
 GQL Mutation.setMaxShutdownDelay
 GQL Mutation.setObjectBucketPublic
 GQL Mutation.setOrganizationRequireGoogleLogin

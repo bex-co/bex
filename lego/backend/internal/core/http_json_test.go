@@ -18,6 +18,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"math"
 	"net/http"
@@ -153,5 +154,36 @@ func TestWriteJSONUnencodableBodyIs500(t *testing.T) {
 	WriteJSON(rec, http.StatusOK, []float64{math.Inf(1)})
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "internal error") {
 		t.Fatalf("got %d %q, want 500 with an error body", rec.Code, rec.Body)
+	}
+}
+
+// TestBoolFieldTellsOmittedFromNull is w2/118: an omitted key is nil, a
+// boolean is itself, and null or any other type is refused rather than read
+// as "leave it alone" or as false.
+func TestBoolFieldTellsOmittedFromNull(t *testing.T) {
+	type body struct {
+		Public BoolField `json:"public"`
+	}
+	for _, c := range []struct {
+		in      string
+		want    *bool
+		refused bool
+	}{
+		{in: `{}`},
+		{in: `{"public":true}`, want: new(true)},
+		{in: `{"public":false}`, want: new(false)},
+		{in: `{"public":null}`, refused: true},
+		{in: `{"public":"true"}`, refused: true},
+		{in: `{"public":1}`, refused: true},
+		{in: `{"public":""}`, refused: true},
+	} {
+		var b body
+		err := json.Unmarshal([]byte(c.in), &b)
+		if (err != nil) != c.refused {
+			t.Errorf("%s: err = %v, refused want %v", c.in, err, c.refused)
+		}
+		if !c.refused && (b.Public.Ptr() == nil) != (c.want == nil) || (c.want != nil && b.Public.Ptr() != nil && *b.Public.Ptr() != *c.want) {
+			t.Errorf("%s: got %v, want %v", c.in, b.Public.Ptr(), c.want)
+		}
 	}
 }

@@ -445,3 +445,99 @@ func spreadFragments(sel *ast.SelectionSet, fragments map[string]*ast.FragmentDe
 	sort.Strings(names)
 	return names
 }
+
+// bogusAtBooleans is a value of t with a string at every Boolean position it
+// reaches (through lists and input objects), or false when it reaches none.
+func bogusAtBooleans(t graphql.Type) (any, bool) {
+	switch t := t.(type) {
+	case *graphql.NonNull:
+		return bogusAtBooleans(t.OfType)
+	case *graphql.List:
+		v, ok := bogusAtBooleans(t.OfType)
+		return []any{v}, ok
+	case *graphql.Scalar:
+		return "bogus", t == graphql.Boolean
+	case *graphql.InputObject:
+		out, any := map[string]any{}, false
+		for name, f := range t.Fields() {
+			if v, ok := bogusAtBooleans(f.Type); ok {
+				out[name], any = v, true
+			}
+		}
+		return out, any
+	}
+	return nil, false
+}
+
+// TestGraphQLRefusesANonBooleanForEveryBooleanVariable is w2/118: graphql-go
+// reads a string variable for a Boolean as true, so setMaintenanceMode took
+// {enabled: "bogus"} as "on". Every argument of every query and mutation that
+// reaches a Boolean refuses a string, a number and an object, and takes true,
+// false and null.
+func TestGraphQLRefusesANonBooleanForEveryBooleanVariable(t *testing.T) {
+	srv, _ := scopedKeyServer(t)
+	checked := 0
+	for _, root := range []*graphql.Object{srv.schema.QueryType(), srv.schema.MutationType()} {
+		if root == nil {
+			continue
+		}
+		for field, def := range root.Fields() {
+			for _, arg := range def.Args {
+				bogus, reaches := bogusAtBooleans(arg.Type)
+				if !reaches {
+					continue
+				}
+				checked++
+				doc := fmt.Sprintf("query($v: %s) { __typename }", arg.Type)
+				parsed, err := parseGraphQL(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				op := selectGraphQLOperation(operationDefinitions(parsed), "")
+				if errs := booleanVariableErrors(srv.schema, op, map[string]any{"v": bogus}); len(errs) == 0 {
+					t.Errorf("%s(%s: %s) took %v", field, arg.Name(), arg.Type, bogus)
+				}
+				if errs := booleanVariableErrors(srv.schema, op, map[string]any{"v": nil}); len(errs) != 0 {
+					t.Errorf("%s(%s) refused null: %v", field, arg.Name(), errs)
+				}
+			}
+		}
+	}
+	if checked < 5 {
+		t.Fatalf("only %d Boolean arguments found: the walk checked nothing", checked)
+	}
+	for _, v := range []any{"false", float64(1), map[string]any{}, "0"} {
+		op := selectGraphQLOperation(operationDefinitions(mustParseGraphQL(t, "query($v: [Boolean!]) { __typename }")), "")
+		if len(booleanVariableErrors(srv.schema, op, map[string]any{"v": []any{true, v}})) == 0 {
+			t.Errorf("a list holding %v was taken", v)
+		}
+	}
+	op := selectGraphQLOperation(operationDefinitions(mustParseGraphQL(t, "query($v: Boolean!) { __typename }")), "")
+	for _, v := range []any{true, false} {
+		if errs := booleanVariableErrors(srv.schema, op, map[string]any{"v": v}); len(errs) != 0 {
+			t.Errorf("%v refused: %v", v, errs)
+		}
+	}
+}
+
+func mustParseGraphQL(t *testing.T, doc string) *ast.Document {
+	t.Helper()
+	parsed, err := parseGraphQL(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed
+}
+
+// TestSetMaintenanceModeRefusesAStringEnabled runs the request that enabled
+// maintenance mode, over the wire.
+func TestSetMaintenanceModeRefusesAStringEnabled(t *testing.T) {
+	srv, _ := scopedKeyServer(t)
+	doc := `mutation($v: MaintenanceModeInput!) { setMaintenanceMode(id:"web", maintenanceMode:$v) { id } }`
+	parsed := mustParseGraphQL(t, doc)
+	got := srv.runGraphQL(context.Background(), graphqlRequestBody{Query: doc,
+		Variables: map[string]any{"v": map[string]any{"enabled": "bogus"}}}, parsed, nil)
+	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0].Message, `Variable "$v" got invalid value "bogus"; Expected type Boolean`) {
+		t.Errorf("errors = %+v", got.Errors)
+	}
+}

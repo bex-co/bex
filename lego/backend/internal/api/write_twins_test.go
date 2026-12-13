@@ -274,6 +274,18 @@ func maintenanceValue(v string) any {
 	return map[string]any{"enabled": v, "uri": "https://example.com/maintenance"}
 }
 
+// boolValue encodes "enabled" and "disabled" as a JSON boolean and any other
+// word as that word, a wrong-typed boolean.
+func boolValue(v string) any {
+	switch v {
+	case "enabled":
+		return true
+	case "disabled":
+		return false
+	}
+	return v
+}
+
 // allowListValue encodes a CIDR as a one-entry allowlist.
 func allowListValue(v string) any {
 	return []any{map[string]any{"cidrBlock": v, "description": "census"}}
@@ -364,6 +376,33 @@ var writeFields = []writeField{
 			{name: "REST PATCH /v1/key-value/{id}", ops: []string{"REST PATCH /v1/key-value/{id}"}, send: kvSpec.patch("maxmemoryPolicy")},
 			{name: "GraphQL setKeyValueMaxmemoryPolicy", ops: []string{"GQL Mutation.setKeyValueMaxmemoryPolicy"}, send: kvSpec.gql("setKeyValueMaxmemoryPolicy", "maxmemoryPolicy", "String!")},
 			{name: "MCP update_key_value", ops: []string{"MCP update_key_value"}, send: kvSpec.mcp("maxmemoryPolicy")},
+		}},
+	{name: "keyValue public", kind: kindKeyValue, valid: "enabled", other: "disabled", unknown: "bogus_flag",
+		read: func(d map[string]any) string {
+			if on, _ := d["public"].(bool); on {
+				return "enabled"
+			}
+			return "disabled"
+		},
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/key-value/{id}", ops: []string{"REST PATCH /v1/key-value/{id}"}, send: objectValued("bogus_flag", boolValue, kvSpec.patch("public"))},
+			{name: "GraphQL setKeyValuePublic", ops: []string{"GQL Mutation.setKeyValuePublic"}, send: objectValued("bogus_flag", boolValue, kvSpec.gql("setKeyValuePublic", "public", "Boolean!"))},
+			{name: "MCP update_key_value", ops: []string{"MCP update_key_value"}, send: objectValued("bogus_flag", boolValue, kvSpec.mcp("public"))},
+		}},
+	{name: "keyValue ipAllowList", kind: kindKeyValue, valid: "10.0.0.0/8", other: "192.168.0.0/16", unknown: "not-a-cidr",
+		read: func(d map[string]any) string {
+			l, _ := d["ipAllowList"].([]any)
+			if len(l) == 0 {
+				return ""
+			}
+			e, _ := l[0].(map[string]any)
+			s, _ := e["cidrBlock"].(string)
+			return s
+		},
+		surfaces: []writeSurface{
+			{name: "REST PATCH /v1/key-value/{id}", ops: []string{"REST PATCH /v1/key-value/{id}"}, send: objectValued("not-a-cidr", allowListValue, kvSpec.patch("ipAllowList"))},
+			{name: "GraphQL setKeyValueIpAllowList", ops: []string{"GQL Mutation.setKeyValueIpAllowList"}, send: objectValued("not-a-cidr", allowListValue, kvSpec.gql("setKeyValueIpAllowList", "entries", "[IPAllowListEntryInput!]"))},
+			{name: "MCP update_key_value", ops: []string{"MCP update_key_value"}, send: objectValued("not-a-cidr", allowListValue, kvSpec.mcp("ipAllowList"))},
 		}},
 	{name: "postgres plan", kind: kindPostgres, valid: "basic_1gb", other: "pro_4gb", unknown: "bogus_plan",
 		read: func(d map[string]any) string { return nested(d, "plan") },
@@ -502,11 +541,7 @@ func (c *contractHarness) resource(k resourceKind) (string, map[string]any) {
 // writeCensusPending is every case the surfaces still answer differently,
 // keyed "<field> | <surface> | <input>", with the inbox note that owns it. A
 // key whose case now agrees fails the test, so the list only shrinks.
-var writeCensusPending = map[string]string{
-	// graphql-go reads a string variable for a Boolean as true (any text but
-	// "", "0" and "false"), so setMaintenanceMode takes {enabled: "bogus"}.
-	"maintenanceMode | GraphQL setMaintenanceMode | unknown value": "w2/118",
-}
+var writeCensusPending = map[string]string{}
 
 func TestWriteFieldsMeanTheSameOnEverySurface(t *testing.T) {
 	seen := map[string]bool{}
