@@ -507,6 +507,7 @@ func TestProjectPushEventVocabulary(t *testing.T) {
 		{"service suspended", store.WebhookEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactServiceSuspended)}, "", "service_suspended", true},
 		{"service resumed", store.WebhookEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactServiceResumed)}, "", "service_resumed", true},
 		{"failed cron run", store.WebhookEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactCronRunEnded)}, store.EventStatusFailed, "cron_failed", true},
+		{"evicted cron run", store.WebhookEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactCronRunEnded), ReasonCode: store.EventReasonEvicted}, store.EventStatusFailed, "cron_failed", true},
 		{"successful cron run ignored", store.WebhookEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactCronRunEnded)}, store.EventStatusSucceeded, "", false},
 		// One-off jobs are retired; their failure is not a cron failure (w2/m252).
 		{"failed one-off job ignored", store.WebhookEventRow{Source: store.EventSourceFact, FactType: string(store.EventFactJobRunEnded)}, store.EventStatusFailed, "", false},
@@ -518,6 +519,9 @@ func TestProjectPushEventVocabulary(t *testing.T) {
 			got, ok := projectPushEvent(row, "srv-c185th5c2rvvnhbfiltg", test.factStatus)
 			if ok != test.ok || got.event != test.want {
 				t.Fatalf("projectPushEvent() = (%+v,%v), want event=%q ok=%v", got, ok, test.want, test.ok)
+			}
+			if row.ReasonCode == store.EventReasonEvicted && got.body != "api cron run was evicted." {
+				t.Fatalf("evicted cron push body = %q, want %q", got.body, "api cron run was evicted.")
 			}
 		})
 	}

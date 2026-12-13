@@ -1333,110 +1333,141 @@ func TestRapidChainedTriggersSuspendLegacyAndPruningBounds(t *testing.T) {
 	})
 }
 
-// w35/m932: a cron run that failed its image pull reads status "unsuccessful"
-// across REST GET /v1/cron-jobs/{id}/runs and /runs/{runId}, GraphQL
-// cronJobRuns/cronJobRun, and MCP list_cron_job_runs/get_cron_job_run.
+// w35/m932, w35/m933: a cron run that failed its image pull or was ended by a
+// platform disruption reads status "unsuccessful" across REST
+// GET /v1/cron-jobs/{id}/runs and /runs/{runId}, GraphQL
+// cronJobRuns/cronJobRun, and MCP list_cron_job_runs/get_cron_job_run, and
+// never populates lastSuccessfulRunAt.
 func TestCronRunImagePullFailedReadsUnsuccessfulAcrossSurfaces(t *testing.T) {
-	ctx := context.Background()
-	app := &appv1alpha1.App{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "nightly", Namespace: "default",
-			Labels: map[string]string{store.LabelAppID: "srv-nightly"},
-		},
-		Spec: appv1alpha1.AppSpec{
-			Type: appv1alpha1.TypeCronJob, Image: "docker.io/acme/job:gone", Schedule: "0 * * * *",
-		},
-		Status: appv1alpha1.AppStatus{
-			Phase:          appv1alpha1.PhaseRunning,
-			ActiveRevision: "rev-1",
-			Image:          "docker.io/acme/job:gone",
-			Runs: []appv1alpha1.CronRun{
-				{
-					Name:           "nightly-pull-1",
-					StartedAt:      "2026-12-13T01:00:00Z",
-					FinishedAt:     "2026-12-13T01:01:30Z",
-					Status:         appv1alpha1.CronRunFailed,
-					FailureReason:  appv1alpha1.CronRunReasonImagePullFailed,
-					FailureMessage: "the image docker.io/acme/job:gone was not found in its registry",
-					Image:          "docker.io/acme/job:gone",
-				},
+	for _, tc := range []struct {
+		name string
+		run  appv1alpha1.CronRun
+	}{
+		{
+			name: "image pull failed",
+			run: appv1alpha1.CronRun{
+				Name:           "nightly-pull-1",
+				StartedAt:      "2026-12-13T01:00:00Z",
+				FinishedAt:     "2026-12-13T01:01:30Z",
+				Status:         appv1alpha1.CronRunFailed,
+				FailureReason:  appv1alpha1.CronRunReasonImagePullFailed,
+				FailureMessage: "the image docker.io/acme/job:gone was not found in its registry",
+				Image:          "docker.io/acme/job:gone",
 			},
 		},
-	}
-	svc, _ := newService(nil, app)
-	runID := ids.Derive(ids.CronRun, "nightly-pull-1")
-
-	// REST list + get
-	mux := http.NewServeMux()
-	svc.RegisterREST(mux)
-	rec := httptest.NewRecorder()
-	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs", nil))
-	var restList []cronJobRunWithCursor
-	if err := json.Unmarshal(rec.Body.Bytes(), &restList); err != nil || rec.Code != http.StatusOK ||
-		len(restList) != 1 || restList[0].CronJobRun.ID != runID || restList[0].CronJobRun.Status != cronRunUnsuccessful {
-		t.Fatalf("REST list = %d %s (%v)", rec.Code, rec.Body, err)
-	}
-	rec = httptest.NewRecorder()
-	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs/"+runID, nil))
-	var restOne renderCronJobRun
-	if err := json.Unmarshal(rec.Body.Bytes(), &restOne); err != nil || rec.Code != http.StatusOK ||
-		restOne.ID != runID || restOne.Status != cronRunUnsuccessful {
-		t.Fatalf("REST get = %d %s (%v)", rec.Code, rec.Body, err)
-	}
-
-	// GraphQL cronJobRuns + cronJobRun
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gqlList := graphql.Do(graphql.Params{
-		Schema: schema, Context: ctx,
-		RequestString: `{cronJobRuns(serviceId:"nightly"){id status startedAt finishedAt}}`,
-	})
-	if len(gqlList.Errors) > 0 {
-		t.Fatal(gqlList.Errors)
-	}
-	gqlRuns := gqlList.Data.(map[string]any)["cronJobRuns"].([]any)
-	if len(gqlRuns) != 1 || gqlRuns[0].(map[string]any)["status"] != cronRunUnsuccessful {
-		t.Fatalf("GraphQL cronJobRuns = %v", gqlRuns)
-	}
-	gqlOne := graphql.Do(graphql.Params{
-		Schema: schema, Context: ctx,
-		RequestString: fmt.Sprintf(`{cronJobRun(serviceId:"nightly",runId:%q){id status}}`, runID),
-	})
-	if len(gqlOne.Errors) > 0 || gqlOne.Data.(map[string]any)["cronJobRun"].(map[string]any)["status"] != cronRunUnsuccessful {
-		t.Fatalf("GraphQL cronJobRun = %v %v", gqlOne.Data, gqlOne.Errors)
-	}
-
-	// MCP list_cron_job_runs + get_cron_job_run
-	server := mcp.NewServer(&mcp.Implementation{Name: "apps", Version: "0"}, nil)
-	svc.RegisterMCP(server)
-	a, b := mcp.NewInMemoryTransports()
-	if _, err := server.Connect(ctx, a, nil); err != nil {
-		t.Fatal(err)
-	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "apps", Version: "0"}, nil).Connect(ctx, b, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-
-	for _, call := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{"list_cron_job_runs", map[string]any{"serviceId": "nightly"}},
-		{"get_cron_job_run", map[string]any{"serviceId": "nightly", "runId": runID}},
+		{
+			name: "platform eviction",
+			run: appv1alpha1.CronRun{
+				Name:          "nightly-evicted-1",
+				StartedAt:     "2026-12-13T02:00:00Z",
+				FinishedAt:    "2026-12-13T02:04:00Z",
+				Status:        appv1alpha1.CronRunFailed,
+				FailureReason: appv1alpha1.CronRunReasonEvicted,
+			},
+		},
 	} {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: call.tool, Arguments: call.args})
-		if err != nil || res.IsError {
-			t.Fatalf("MCP %s: %v %+v", call.tool, err, res)
-		}
-		raw, _ := json.Marshal(res.StructuredContent)
-		if !strings.Contains(string(raw), `"status":"unsuccessful"`) || !strings.Contains(string(raw), runID) {
-			t.Fatalf("MCP %s = %s, want %s unsuccessful", call.tool, raw, runID)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "nightly", Namespace: "default",
+					Labels: map[string]string{store.LabelAppID: "srv-nightly"},
+				},
+				Spec: appv1alpha1.AppSpec{
+					Type: appv1alpha1.TypeCronJob, Image: "docker.io/acme/job:gone", Schedule: "0 * * * *",
+				},
+				Status: appv1alpha1.AppStatus{
+					Phase:          appv1alpha1.PhaseRunning,
+					ActiveRevision: "rev-1",
+					Image:          "docker.io/acme/job:gone",
+					Runs:           []appv1alpha1.CronRun{tc.run},
+				},
+			}
+			svc, _ := newService(nil, app)
+			runID := ids.Derive(ids.CronRun, tc.run.Name)
+
+			// REST list + get
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs", nil))
+			var restList []cronJobRunWithCursor
+			if err := json.Unmarshal(rec.Body.Bytes(), &restList); err != nil || rec.Code != http.StatusOK ||
+				len(restList) != 1 || restList[0].CronJobRun.ID != runID || restList[0].CronJobRun.Status != cronRunUnsuccessful {
+				t.Fatalf("REST list = %d %s (%v)", rec.Code, rec.Body, err)
+			}
+			rec = httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs/"+runID, nil))
+			var restOne renderCronJobRun
+			if err := json.Unmarshal(rec.Body.Bytes(), &restOne); err != nil || rec.Code != http.StatusOK ||
+				restOne.ID != runID || restOne.Status != cronRunUnsuccessful {
+				t.Fatalf("REST get = %d %s (%v)", rec.Code, rec.Body, err)
+			}
+
+			// GraphQL cronJobRuns + cronJobRun
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gqlList := graphql.Do(graphql.Params{
+				Schema: schema, Context: ctx,
+				RequestString: `{cronJobRuns(serviceId:"nightly"){id status startedAt finishedAt}}`,
+			})
+			if len(gqlList.Errors) > 0 {
+				t.Fatal(gqlList.Errors)
+			}
+			gqlRuns := gqlList.Data.(map[string]any)["cronJobRuns"].([]any)
+			if len(gqlRuns) != 1 || gqlRuns[0].(map[string]any)["status"] != cronRunUnsuccessful {
+				t.Fatalf("GraphQL cronJobRuns = %v", gqlRuns)
+			}
+			gqlOne := graphql.Do(graphql.Params{
+				Schema: schema, Context: ctx,
+				RequestString: fmt.Sprintf(`{cronJobRun(serviceId:"nightly",runId:%q){id status}}`, runID),
+			})
+			if len(gqlOne.Errors) > 0 || gqlOne.Data.(map[string]any)["cronJobRun"].(map[string]any)["status"] != cronRunUnsuccessful {
+				t.Fatalf("GraphQL cronJobRun = %v %v", gqlOne.Data, gqlOne.Errors)
+			}
+
+			// MCP list_cron_job_runs + get_cron_job_run
+			server := mcp.NewServer(&mcp.Implementation{Name: "apps", Version: "0"}, nil)
+			svc.RegisterMCP(server)
+			a, b := mcp.NewInMemoryTransports()
+			if _, err := server.Connect(ctx, a, nil); err != nil {
+				t.Fatal(err)
+			}
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "apps", Version: "0"}, nil).Connect(ctx, b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+
+			for _, call := range []struct {
+				tool string
+				args map[string]any
+			}{
+				{"list_cron_job_runs", map[string]any{"serviceId": "nightly"}},
+				{"get_cron_job_run", map[string]any{"serviceId": "nightly", "runId": runID}},
+			} {
+				res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: call.tool, Arguments: call.args})
+				if err != nil || res.IsError {
+					t.Fatalf("MCP %s: %v %+v", call.tool, err, res)
+				}
+				raw, _ := json.Marshal(res.StructuredContent)
+				if !strings.Contains(string(raw), `"status":"unsuccessful"`) || !strings.Contains(string(raw), runID) {
+					t.Fatalf("MCP %s = %s, want %s unsuccessful", call.tool, raw, runID)
+				}
+			}
+
+			// Service view must not advance lastSuccessfulRunAt for a failed run.
+			view, err := svc.Get(ctx, "nightly")
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			if view.LastSuccessfulRunAt != "" {
+				t.Fatalf("LastSuccessfulRunAt = %q, want empty", view.LastSuccessfulRunAt)
+			}
+		})
 	}
 }

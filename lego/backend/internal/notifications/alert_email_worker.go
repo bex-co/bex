@@ -310,7 +310,11 @@ func classifyAlertEmail(row store.WebhookEventRow) (event, detail string, ok boo
 		// AlertEmailImagePullFailed with the w4/m669 cause and remedy; suppress
 		// the generic cron-failure mail so each failed run sends one email.
 		if row.Status == store.EventStatusFailed && row.ReasonCode != store.EventReasonImagePullBackoff {
-			return store.AlertEmailCronFailed, "", true
+			detail := ""
+			if row.ReasonCode == store.EventReasonEvicted {
+				detail = "The run was evicted from its node before it finished."
+			}
+			return store.AlertEmailCronFailed, detail, true
 		}
 	}
 	return "", "", false

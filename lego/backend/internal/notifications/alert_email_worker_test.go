@@ -622,3 +622,75 @@ func TestCronRunImagePullFailedEmailsOnceWithCauseAndHonorsPolicy(t *testing.T) 
 		}
 	}
 }
+
+// w35/m933: a cron run ended by a platform disruption (reason_code = evicted)
+// sends AlertEmailCronFailed stating the run was evicted from its node instead
+// of a generic failure without cause, honors notificationsToSend, and leaves
+// non-evicted cron failure emails unchanged.
+func TestCronRunEvictedEmailsWithEvictionDetailAndHonorsPolicy(t *testing.T) {
+	evictedKey := "fact:cron:srv-cron:nightly-200:ended"
+	exitKey := "fact:cron:srv-cron:nightly-201:ended"
+	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {
+		{TenantID: "tea-a", Subject: "alice", DeployFailed: true},
+		{TenantID: "tea-a", Subject: "bob", DeployFailed: false},
+	}}
+	rows := []store.WebhookEventRow{
+		{
+			TenantID: "tea-a", ServiceID: "tea-a-nightly", AppID: "srv-cron", ServiceName: "nightly",
+			Key: evictedKey, Source: store.EventSourceFact,
+			FactType: string(store.EventFactCronRunEnded), Status: store.EventStatusFailed,
+			ReasonCode: store.EventReasonEvicted,
+		},
+		{
+			TenantID: "tea-a", ServiceID: "tea-a-nightly", AppID: "srv-cron", ServiceName: "nightly",
+			Key: exitKey, Source: store.EventSourceFact,
+			FactType: string(store.EventFactCronRunEnded), Status: store.EventStatusFailed,
+			ReasonCode: store.EventReasonNonZeroExit,
+		},
+	}
+
+	const wantEvictedDetail = "The run was evicted from its node before it finished."
+	for _, tc := range []struct {
+		level string
+		want  []string
+	}{
+		{appv1alpha1.NotificationsToSendDefault, []string{"alice:" + evictedKey, "alice:" + exitKey}},
+		{appv1alpha1.NotificationsToSendFailure, []string{"alice:" + evictedKey, "bob:" + evictedKey, "alice:" + exitKey, "bob:" + exitKey}},
+		{appv1alpha1.NotificationsToSendNone, nil},
+	} {
+		level := tc.level
+		w := &AlertEmailWorker{
+			Store:  &fakeAlertStore{},
+			Policy: func(context.Context, string, string) (string, error) { return level, nil },
+		}
+		items, err := w.projectFeed(t.Context(), rows, byTenant)
+		if err != nil {
+			t.Fatalf("level %s: %v", level, err)
+		}
+		var got []string
+		for _, item := range items {
+			got = append(got, item.Subject+":"+item.SourceKey)
+			if item.Event != store.AlertEmailCronFailed {
+				t.Errorf("level %s: event = %q, want %q", level, item.Event, store.AlertEmailCronFailed)
+			}
+			if item.SourceKey == evictedKey && item.Detail != wantEvictedDetail {
+				t.Errorf("level %s: evicted detail = %q, want %q", level, item.Detail, wantEvictedDetail)
+			}
+			if item.SourceKey == exitKey && item.Detail != "" {
+				t.Errorf("level %s: non-zero-exit detail = %q, want empty", level, item.Detail)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("level %s: deliveries = %v, want %v (items: %+v)", level, got, tc.want, items)
+		}
+	}
+
+	at := time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)
+	subject, msg := alertEmail(store.AlertEmailStream{
+		Event: store.AlertEmailCronFailed, ResourceID: "srv-cron", ResourceName: "nightly",
+		Detail: wantEvictedDetail, Occurrences: []time.Time{at}, PendingCount: 1,
+	}, "https://dashboard.example/services/srv-cron/runs")
+	if subject != "Cron job failed: nightly" || !strings.Contains(msg.Text(), wantEvictedDetail) || !strings.Contains(msg.HTML(), wantEvictedDetail) {
+		t.Fatalf("evicted cron email = %q / %q", subject, msg.Text())
+	}
+}

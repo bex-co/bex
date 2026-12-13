@@ -880,6 +880,9 @@ func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (
 			if factStatus != store.EventStatusFailed {
 				return projectedPush{}, false
 			}
+			if row.ReasonCode == store.EventReasonEvicted {
+				return newProjectedPush(DeliveryEventCronFailed, "Cron job failed", serviceName+" cron run was evicted."), true
+			}
 			return newProjectedPush(DeliveryEventCronFailed, "Cron job failed", serviceName+" cron job failed."), true
 
 		// The successful backup/restore/upgrade facts and

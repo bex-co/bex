@@ -645,3 +645,165 @@ func TestCronRunImagePullFailedAcrossSurfaces(t *testing.T) {
 		t.Errorf("MCP get_service_event = %s (%v)", payload, err)
 	}
 }
+
+// TestCronRunEvictedAcrossSurfaces is w35/m933: a cron run ended by a platform
+// disruption (API eviction, preemption, taint-manager deletion, or kubelet
+// eviction) reads status unsuccessful and reason {"evicted":true} (never
+// nonZeroExit or successful) across REST list, GET /v1/events/{eventId}
+// (webhook hydration), GraphQL (serviceEvents, serviceEvent), and MCP
+// (list_service_events, list_events, get_service_event).
+func TestCronRunEvictedAcrossSurfaces(t *testing.T) {
+	app := sampleApp("nightly", "srv-cron", "tea-a")
+	app.Spec.Type = appv1alpha1.TypeCronJob
+	runID := ids.Derive(ids.CronRun, "nightly-evicted-1")
+	row := store.ServiceEventRow{
+		Key:        "fact:cron:srv-cron:nightly-evicted-1:ended",
+		At:         now,
+		Source:     store.EventSourceFact,
+		FactType:   TypeCronJobRunEnded,
+		FactStatus: store.EventStatusFailed,
+		ReasonCode: store.EventReasonEvicted,
+		FactRunID:  runID,
+	}
+	eventID := ids.Derive(ids.Event, row.Key)
+	newSvc := func() *Service {
+		st := &hydrationStore{fakeStore: &fakeStore{
+			rows:   []store.ServiceEventRow{row},
+			lookup: store.ServiceEventLookup{Event: row, ServiceID: "srv-cron"},
+		}}
+		svc := newService(st, app)
+		svc.Workspace = hydrationWorkspaces{}
+		return svc
+	}
+	ctx := core.WithIdentity(t.Context(), core.Identity{Subject: "user", Method: "session"})
+	type wireEvent struct {
+		ID      string `json:"id"`
+		Type    string `json:"type"`
+		Details struct {
+			CronJobRunID string          `json:"cronJobRunId"`
+			Status       string          `json:"status"`
+			Reason       json.RawMessage `json:"reason"`
+		} `json:"details"`
+	}
+	const wantReason = `{"evicted":true}`
+	checkOne := func(surface string, got wireEvent) {
+		t.Helper()
+		if got.Type != TypeCronJobRunEnded || got.Details.CronJobRunID != runID ||
+			got.Details.Status != "unsuccessful" || string(got.Details.Reason) != wantReason {
+			t.Errorf("%s = %+v (reason=%s), want cron_job_run_ended %s unsuccessful %s", surface, got, got.Details.Reason, runID, wantReason)
+		}
+	}
+
+	// 1. REST list + GET /v1/events/{eventId} (webhook hydration)
+	mux := http.NewServeMux()
+	newSvc().RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/srv-cron/events", nil).WithContext(ctx))
+	var restList []struct {
+		Event wireEvent `json:"event"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &restList); err != nil || rec.Code != http.StatusOK || len(restList) != 1 {
+		t.Fatalf("REST list status %d: %s (%v)", rec.Code, rec.Body, err)
+	}
+	checkOne("REST list", restList[0].Event)
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events/"+eventID, nil).WithContext(ctx))
+	var restOne wireEvent
+	if err := json.Unmarshal(rec.Body.Bytes(), &restOne); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("REST get status %d: %s (%v)", rec.Code, rec.Body, err)
+	}
+	checkOne("REST get", restOne)
+
+	// 2. GraphQL serviceEvents + serviceEvent
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: newSvc().GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGQL := func(surface string, details map[string]any) {
+		t.Helper()
+		if details["cronJobRunId"] != runID || details["status"] != store.EventStatusFailed ||
+			details["reasonCode"] != store.EventReasonEvicted || details["exitCode"] != nil {
+			t.Errorf("%s details = %v, want %s failed evicted nil exitCode", surface, details, runID)
+		}
+	}
+	listRes := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: `{serviceEvents(serviceId:"srv-cron"){details{cronJobRunId status reasonCode exitCode}}}`,
+	})
+	if len(listRes.Errors) > 0 {
+		t.Fatal(listRes.Errors)
+	}
+	checkGQL("GraphQL serviceEvents", listRes.Data.(map[string]any)["serviceEvents"].([]any)[0].(map[string]any)["details"].(map[string]any))
+
+	oneRes := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: fmt.Sprintf(`{serviceEvent(id:%q){details{cronJobRunId status reasonCode exitCode}}}`, eventID),
+	})
+	if len(oneRes.Errors) > 0 {
+		t.Fatal(oneRes.Errors)
+	}
+	checkGQL("GraphQL serviceEvent", oneRes.Data.(map[string]any)["serviceEvent"].(map[string]any)["details"].(map[string]any))
+
+	// 3. MCP list_service_events, list_events, get_service_event
+	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
+	newSvc().RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "events", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	called, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "list_service_events", Arguments: map[string]any{"serviceId": "srv-cron"},
+	})
+	if err != nil || called.IsError {
+		t.Fatalf("MCP list_service_events: %v %+v", err, called)
+	}
+	payload, _ := json.Marshal(called.StructuredContent)
+	var mcpLegacy struct {
+		Events []struct {
+			Event wireEvent `json:"event"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(payload, &mcpLegacy); err != nil || len(mcpLegacy.Events) != 1 {
+		t.Fatalf("MCP list_service_events = %s (%v)", payload, err)
+	}
+	checkOne("MCP list_service_events", mcpLegacy.Events[0].Event)
+
+	called, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "list_events", Arguments: map[string]any{"serviceId": "srv-cron"},
+	})
+	if err != nil || called.IsError {
+		t.Fatalf("MCP list_events: %v %+v", err, called)
+	}
+	text := called.Content[0].(*mcp.TextContent)
+	var mcpEvents []wireEvent
+	if err := json.NewDecoder(strings.NewReader(text.Text)).Decode(&mcpEvents); err != nil || len(mcpEvents) != 1 {
+		t.Fatalf("MCP list_events = %s (%v)", text.Text, err)
+	}
+	checkOne("MCP list_events", mcpEvents[0])
+
+	called, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_service_event", Arguments: map[string]any{"id": eventID},
+	})
+	if err != nil || called.IsError {
+		t.Fatalf("MCP get_service_event: %v %+v", err, called)
+	}
+	payload, _ = json.Marshal(called.StructuredContent)
+	var mcpOne struct {
+		Event wireEvent `json:"event"`
+	}
+	if err := json.Unmarshal(payload, &mcpOne); err != nil {
+		t.Fatalf("MCP get_service_event = %s (%v)", payload, err)
+	}
+	checkOne("MCP get_service_event", mcpOne.Event)
+}

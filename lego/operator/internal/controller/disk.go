@@ -52,11 +52,12 @@ import (
 const (
 	// diskVolumeName is the pod-template volume name for the attached disk.
 	diskVolumeName = "disk"
-	// diskSafeToEvictAnnotation keeps the cluster-autoscaler from bin-packing a
-	// disk-bearing pod's node away. Same annotation, same reason as the managed
-	// KeyValue StatefulSet: for a single-instance stateful pod an eviction is
-	// downtime. Manual and CAPI drains (node upgrades) still evict it.
-	diskSafeToEvictAnnotation = "cluster-autoscaler.kubernetes.io/safe-to-evict"
+	// safeToEvictAnnotation keeps the cluster-autoscaler from bin-packing a
+	// node away under a pod whose eviction causes downtime or cuts a non-retryable
+	// run short (disk-bearing pods, KeyValue StatefulSets, and active cron runs;
+	// w35/m933). Manual and CAPI drains (node upgrades) still evict it.
+	safeToEvictAnnotation     = "cluster-autoscaler.kubernetes.io/safe-to-evict"
+	diskSafeToEvictAnnotation = safeToEvictAnnotation
 	// annotDiskProvisioned marks an App whose disk children exist, so a detach
 	// knows there is something to delete without reading the cluster.
 	//

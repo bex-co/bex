@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/predeploy"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -93,11 +97,50 @@ func runNamed(t *testing.T, app *appv1alpha1.App, name string) appv1alpha1.CronR
 	return appv1alpha1.CronRun{}
 }
 
+func disruptedPod(disruptionReason, termReason string, exit int32, memoryLimits ...string) *corev1.Pod {
+	pod := terminatedPod(termReason, exit, memoryLimits...)
+	pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{
+		Type:   corev1.DisruptionTarget,
+		Status: corev1.ConditionTrue,
+		Reason: disruptionReason,
+	})
+	return pod
+}
+
+func completedCronJob(t *testing.T, r *AppReconciler, app *appv1alpha1.App, name string, pod *corev1.Pod) {
+	t.Helper()
+	start := metav1.NewTime(time.Date(2026, time.October, 5, 5, 51, 0, 0, time.UTC))
+	done := metav1.NewTime(start.Add(25 * time.Second))
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace, UID: types.UID(name + "-uid"), Labels: map[string]string{labelApp: app.Name}},
+		Spec:       batchv1.JobSpec{BackoffLimit: new(int32(0))},
+		Status: batchv1.JobStatus{StartTime: &start, CompletionTime: &done, Succeeded: 1, Conditions: []batchv1.JobCondition{{
+			Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: done,
+		}}},
+	}
+	if err := r.Create(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if pod != nil {
+		pod.Name, pod.Namespace = name+"-pod", app.Namespace
+		pod.Labels = map[string]string{batchv1.ControllerUidLabel: name + "-uid"}
+		if err := r.Create(t.Context(), pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // w4/m114 live closeout 2026-10-05: 19 failing runs (`exit 3`) reached
 // `unsuccessful` within seconds, but no surface said why. A failed run now
 // records its cause from the Job and its Pod — and on OOMKilled, the killed
-// app container's actual memory limit (w22/m848).
+// app container's actual memory limit (w22/m848). w35/m933 reads
+// DisruptionTarget first so API evictions, preemptions and taint-manager
+// deletions read Evicted even when the container exited 0 or 143/137.
 func TestFailedCronRunRecordsWhyItFailed(t *testing.T) {
+	disruptedFalse := terminatedPod("Error", 3, "512Mi")
+	disruptedFalse.Status.Conditions = []corev1.PodCondition{{
+		Type: corev1.DisruptionTarget, Status: corev1.ConditionFalse, Reason: "EvictionByEvictionAPI",
+	}}
 	cases := []struct {
 		name            string
 		jobReason       string
@@ -108,19 +151,37 @@ func TestFailedCronRunRecordsWhyItFailed(t *testing.T) {
 	}{
 		{name: "non-zero exit", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: terminatedPod("Error", 3, "512Mi"),
 			wantReason: appv1alpha1.CronRunReasonNonZeroExit, wantExit: new(int32(3))},
+		{name: "genuine SIGTERM exit 143 without disruption", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: terminatedPod("Error", 143, "512Mi"),
+			wantReason: appv1alpha1.CronRunReasonNonZeroExit, wantExit: new(int32(143))},
+		{name: "DisruptionTarget false still reports non-zero exit", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: disruptedFalse,
+			wantReason: appv1alpha1.CronRunReasonNonZeroExit, wantExit: new(int32(3))},
 		{name: "out of memory 512Mi", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: terminatedPod("OOMKilled", 137, "512Mi"),
 			wantReason: appv1alpha1.CronRunReasonOOMKilled, wantExit: new(int32(137)), wantMemoryLimit: "512Mi"},
 		{name: "out of memory 2Gi", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: terminatedPod("OOMKilled", 137, "2Gi"),
 			wantReason: appv1alpha1.CronRunReasonOOMKilled, wantExit: new(int32(137)), wantMemoryLimit: "2Gi"},
 		{name: "out of memory without limit", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: terminatedPod("OOMKilled", 137),
 			wantReason: appv1alpha1.CronRunReasonOOMKilled, wantExit: new(int32(137))},
-		{name: "evicted", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: &corev1.Pod{
+		{name: "evicted by kubelet", jobReason: batchv1.JobReasonBackoffLimitExceeded, pod: &corev1.Pod{
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{
 				Name:      appContainerName,
 				Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")}},
 			}}},
 			Status: corev1.PodStatus{Reason: "Evicted"},
 		},
+			wantReason: appv1alpha1.CronRunReasonEvicted},
+		{name: "API eviction with SIGTERM exit 143", jobReason: batchv1.JobReasonBackoffLimitExceeded,
+			pod:        disruptedPod("EvictionByEvictionAPI", "Error", 143, "512Mi"),
+			wantReason: appv1alpha1.CronRunReasonEvicted},
+		{name: "scheduler preemption with SIGKILL exit 137", jobReason: batchv1.JobReasonBackoffLimitExceeded,
+			pod:        disruptedPod("PreemptionByScheduler", "Error", 137, "512Mi"),
+			wantReason: appv1alpha1.CronRunReasonEvicted},
+		{name: "taint-manager deletion with exit 0", jobReason: batchv1.JobReasonBackoffLimitExceeded,
+			pod:        disruptedPod("DeletionByTaintManager", "Completed", 0, "512Mi"),
+			wantReason: appv1alpha1.CronRunReasonEvicted},
+		{name: "DisruptionTarget takes precedence over OOMKilled", jobReason: batchv1.JobReasonBackoffLimitExceeded,
+			pod:        disruptedPod("EvictionByEvictionAPI", "OOMKilled", 137, "512Mi"),
+			wantReason: appv1alpha1.CronRunReasonEvicted},
+		{name: "PodFailurePolicy disruption survives pod GC", jobReason: batchv1.JobReasonPodFailurePolicy,
 			wantReason: appv1alpha1.CronRunReasonEvicted},
 		{name: "twelve-hour deadline", jobReason: batchv1.JobReasonDeadlineExceeded,
 			wantReason: appv1alpha1.CronRunReasonDeadlineExceeded},
@@ -193,6 +254,72 @@ func TestOnlyFailedCronRunsCarryAReason(t *testing.T) {
 	if run.FailureReason != "" || run.ExitCode != nil || run.MemoryLimit != "" {
 		t.Fatalf("canceled run = %+v, want no failure reason", run)
 	}
+}
+
+// w35/m933: a disrupted run whose container caught SIGTERM and exited 0 leaves
+// its Kubernetes Job JobComplete, yet its Pod carries DisruptionTarget=True.
+// The operator must reclassify it as Failed/Evicted, refuse to advance
+// LastSuccessfulRunAt, and keep that verdict after Kubernetes deletes the Pod
+// while the Job still exists.
+func TestDisruptedExitZeroCronRunEndsEvictedAndStaysEvictedAfterPodGC(t *testing.T) {
+	t.Run("disrupted exit 0 ends Failed/Evicted and survives pod GC", func(t *testing.T) {
+		r, app, template := manualIntentFixture(t)
+		name := app.Name + "-29313840"
+		completedCronJob(t, r, app, name, disruptedPod("EvictionByEvictionAPI", "Completed", 0, "512Mi"))
+		reconcileManualIntent(t, r, app, template)
+
+		run := runNamed(t, app, name)
+		if run.Status != appv1alpha1.CronRunFailed || run.FailureReason != appv1alpha1.CronRunReasonEvicted || run.ExitCode != nil {
+			t.Fatalf("disrupted exit-0 run = %+v, want Failed/Evicted with nil exitCode", run)
+		}
+		if app.Status.LastSuccessfulRunAt != "" {
+			t.Fatalf("LastSuccessfulRunAt = %q, want empty for evicted exit-0 run", app.Status.LastSuccessfulRunAt)
+		}
+
+		// After the Pod is garbage-collected while the JobComplete Job still sits
+		// in the cluster, the next pass must keep Failed/Evicted and never flip
+		// back to Succeeded.
+		if err := r.Delete(t.Context(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name + "-pod", Namespace: app.Namespace}}); err != nil {
+			t.Fatal(err)
+		}
+		reconcileManualIntent(t, r, app, template)
+		after := runNamed(t, app, name)
+		if after.Status != appv1alpha1.CronRunFailed || after.FailureReason != appv1alpha1.CronRunReasonEvicted || after.ExitCode != nil {
+			t.Fatalf("after pod GC: run = %+v, want Failed/Evicted", after)
+		}
+		if app.Status.LastSuccessfulRunAt != "" {
+			t.Fatalf("after pod GC: LastSuccessfulRunAt = %q, want empty", app.Status.LastSuccessfulRunAt)
+		}
+	})
+
+	t.Run("undisrupted exit 0 still succeeds and advances LastSuccessfulRunAt", func(t *testing.T) {
+		r, app, template := manualIntentFixture(t)
+		name := app.Name + "-29313841"
+		completedCronJob(t, r, app, name, terminatedPod("Completed", 0, "512Mi"))
+		reconcileManualIntent(t, r, app, template)
+
+		run := runNamed(t, app, name)
+		if run.Status != appv1alpha1.CronRunSucceeded || run.FailureReason != "" || run.ExitCode != nil {
+			t.Fatalf("normal exit-0 run = %+v, want Succeeded with no failure reason", run)
+		}
+		if app.Status.LastSuccessfulRunAt == "" {
+			t.Fatal("LastSuccessfulRunAt empty after genuine success")
+		}
+	})
+
+	t.Run("canceled run stays Canceled even if its Pod was disrupted", func(t *testing.T) {
+		r, app, template := manualIntentFixture(t)
+		name := app.Name + "-29313842"
+		completedCronJob(t, r, app, name, disruptedPod("EvictionByEvictionAPI", "Completed", 0, "512Mi"))
+		app.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: name, RequestedAt: "2026-10-05T05:51:20Z"}
+		persistManualIntent(t, r, app)
+		reconcileManualIntent(t, r, app, template)
+
+		run := runNamed(t, app, name)
+		if run.Status != appv1alpha1.CronRunCanceled || run.FailureReason != "" {
+			t.Fatalf("canceled run = %+v, want Canceled with no failure reason", run)
+		}
+	})
 }
 
 func waitingCronPod(image, reason, msg string, created time.Time, pullSecret string) *corev1.Pod {
@@ -399,4 +526,199 @@ func TestCronRunPullFailureDeletesOwnedJobAndKeepsReason(t *testing.T) {
 	if after != run {
 		t.Fatalf("after Job GC: run = %+v, want %+v", after, run)
 	}
+}
+
+// w35/m933: scheduled, manual, restored-over-cancel, and held-pending-build
+// cron run pod templates all carry safe-to-evict=false, and upgrading a
+// pre-m933 Running or Hibernated cron job updates its CronJob template in place
+// without changing the release fingerprint or opening a deploy.
+func TestCronRunSafeToEvictAndPreUpgradePaths(t *testing.T) {
+	t.Run("scheduled and manual templates carry safe-to-evict=false", func(t *testing.T) {
+		scheme := wakeScheme()
+		app := activeApp("tea-cron-pin")
+		app.UID = "cron-pin-uid"
+		app.Spec.Type = appv1alpha1.TypeCronJob
+		app.Spec.Tier = ""
+		app.Spec.Expose = false
+		app.Spec.Schedule = "*/5 * * * *"
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).
+			WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+		r := wakeReconciler(cl, scheme)
+		nn := types.NamespacedName{Name: app.Name, Namespace: app.Namespace}
+		reconcileTwice(t, r, nn)
+
+		var cron batchv1.CronJob
+		if err := cl.Get(t.Context(), nn, &cron); err != nil {
+			t.Fatalf("CronJob: %v", err)
+		}
+		if got := cron.Spec.JobTemplate.Spec.Template.Annotations[safeToEvictAnnotation]; got != "false" {
+			t.Fatalf("scheduled template safe-to-evict = %q, want \"false\"", got)
+		}
+
+		var live appv1alpha1.App
+		if err := cl.Get(t.Context(), nn, &live); err != nil {
+			t.Fatal(err)
+		}
+		live.Spec.RunAt = "2026-12-13T01:00:00Z"
+		if err := cl.Update(t.Context(), &live); err != nil {
+			t.Fatal(err)
+		}
+		reconcileTwice(t, r, nn)
+		var manual batchv1.Job
+		if err := cl.Get(t.Context(), types.NamespacedName{Namespace: nn.Namespace, Name: appv1alpha1.ManualCronRunJobName(app.Name, live.Spec.RunAt)}, &manual); err != nil {
+			t.Fatalf("manual Job: %v", err)
+		}
+		if got := manual.Spec.Template.Annotations[safeToEvictAnnotation]; got != "false" {
+			t.Fatalf("manual template safe-to-evict = %q, want \"false\"", got)
+		}
+	})
+
+	t.Run("pre-m933 upgrade opens no deploy for Running or Hibernated cron jobs", func(t *testing.T) {
+		for _, suspended := range []bool{false, true} {
+			phase := appv1alpha1.PhaseRunning
+			if suspended {
+				phase = appv1alpha1.PhaseHibernated
+			}
+			scheme := wakeScheme()
+			app := activeApp("tea-cron-upg")
+			app.UID = "cron-upg-uid"
+			app.Generation = 1
+			app.Finalizers = []string{finalizer}
+			app.Spec.Type = appv1alpha1.TypeCronJob
+			app.Spec.Tier = ""
+			app.Spec.Expose = false
+			app.Spec.Schedule = "*/5 * * * *"
+			app.Spec.Suspended = suspended
+			id := desiredAppReleaseIdentity(app.Spec)
+			app.Status = appv1alpha1.AppStatus{
+				Phase:                      phase,
+				ObservedGeneration:         1,
+				ReleaseGeneration:          1,
+				ActiveRevision:             "rev-1",
+				Image:                      app.Spec.Image,
+				ArtifactImage:              app.Spec.Image,
+				ArtifactFingerprint:        id.artifact,
+				ReleaseArtifactFingerprint: id.artifact,
+				ReleaseFingerprint:         id.release,
+				ReleaseSettingsFingerprint: releaseSettingsFingerprint(app.Spec),
+			}
+			r := &AppReconciler{Scheme: scheme, Mode: ModeKubernetes}
+			legacyTmpl := r.cronPodSpec(app, app.Spec.Image, 0, map[string]string{labelApp: app.Name}, launchUnknown, "")
+			delete(legacyTmpl.Annotations, safeToEvictAnnotation)
+			legacyTmpl.Annotations = nil
+			cj := &batchv1.CronJob{
+				ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace},
+				Spec: batchv1.CronJobSpec{
+					Schedule: app.Spec.Schedule,
+					Suspend:  new(suspended),
+					JobTemplate: batchv1.JobTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{Labels: legacyTmpl.Labels},
+						Spec:       batchv1.JobSpec{Template: legacyTmpl},
+					},
+				},
+			}
+			_ = controllerutil.SetControllerReference(app, cj, scheme)
+			rawTmpl, _ := json.Marshal(legacyTmpl)
+			rawSpec, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{Version: 1, SettingsFingerprint: releaseSettingsFingerprint(app.Spec)})
+			rec := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ReleaseRecordName(app.Name, 1), Namespace: app.Namespace},
+				Data: map[string][]byte{
+					appv1alpha1.ReleaseRecordPodTemplateKey: rawTmpl,
+					appv1alpha1.ReleaseRecordSpecKey:        rawSpec,
+				},
+			}
+			_ = controllerutil.SetControllerReference(app, rec, scheme)
+
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, cj, rec).
+				WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+			r = wakeReconciler(cl, scheme)
+			nn := types.NamespacedName{Name: app.Name, Namespace: app.Namespace}
+
+			if _, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: nn}); err != nil {
+				t.Fatalf("suspended=%v Reconcile: %v", suspended, err)
+			}
+			if _, err := r.reconcileSavedConfigurationStatus(t.Context(), reconcile.Request{NamespacedName: nn}); err != nil {
+				t.Fatalf("suspended=%v saved config: %v", suspended, err)
+			}
+			var got appv1alpha1.App
+			if err := cl.Get(t.Context(), nn, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Status.Phase != phase || got.Status.ReleaseGeneration != 1 || got.Status.ActiveRevision != "rev-1" ||
+				got.Status.ReleaseFingerprint != id.release || got.Status.UndeployedChanges {
+				t.Fatalf("suspended=%v upgrade mutated release state: %+v", suspended, got.Status)
+			}
+			var upgraded batchv1.CronJob
+			if err := cl.Get(t.Context(), nn, &upgraded); err != nil {
+				t.Fatal(err)
+			}
+			if v := upgraded.Spec.JobTemplate.Spec.Template.Annotations[safeToEvictAnnotation]; v != "false" {
+				t.Fatalf("suspended=%v upgraded CronJob safe-to-evict = %q, want \"false\"", suspended, v)
+			}
+		}
+	})
+
+	t.Run("restored pre-m933 template and held pending-build template both carry safe-to-evict=false", func(t *testing.T) {
+		scheme := wakeScheme()
+		app := activeApp("tea-cron-restore")
+		app.UID = "cron-restore-uid"
+		app.Generation = 2
+		app.Annotations = map[string]string{
+			appv1alpha1.AnnotationReleaseGeneration:         "2",
+			appv1alpha1.AnnotationCanceledReleaseGeneration: "2",
+		}
+		app.Spec.Type = appv1alpha1.TypeCronJob
+		app.Spec.Tier = ""
+		app.Spec.Expose = false
+		app.Spec.Schedule = "*/5 * * * *"
+		app.Status = appv1alpha1.AppStatus{
+			Phase:             appv1alpha1.PhaseRunning,
+			ReleaseGeneration: 1,
+			ActiveRevision:    "rev-1",
+			Image:             app.Spec.Image,
+		}
+		r := &AppReconciler{Scheme: scheme, Mode: ModeKubernetes}
+		legacyTmpl := r.cronPodSpec(app, app.Spec.Image, 0, map[string]string{labelApp: app.Name}, launchUnknown, "")
+		delete(legacyTmpl.Annotations, safeToEvictAnnotation)
+		legacyTmpl.Annotations = nil
+		rawTmpl, _ := json.Marshal(legacyTmpl)
+		rawSpec, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{Version: 1})
+		rec := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.ReleaseRecordName(app.Name, 1), Namespace: app.Namespace},
+			Data: map[string][]byte{
+				appv1alpha1.ReleaseRecordPodTemplateKey: rawTmpl,
+				appv1alpha1.ReleaseRecordSpecKey:        rawSpec,
+			},
+		}
+		_ = controllerutil.SetControllerReference(app, rec, scheme)
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, rec).
+			WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+		r = wakeReconciler(cl, scheme)
+		if _, err := r.reconcileCronJob(t.Context(), app, app.Spec.Image, 0); err != nil {
+			t.Fatalf("reconcileCronJob restore: %v", err)
+		}
+		var cj batchv1.CronJob
+		if err := cl.Get(t.Context(), types.NamespacedName{Name: app.Name, Namespace: app.Namespace}, &cj); err != nil {
+			t.Fatal(err)
+		}
+		if got := cj.Spec.JobTemplate.Spec.Template.Annotations[safeToEvictAnnotation]; got != "false" {
+			t.Fatalf("restored CronJob safe-to-evict = %q, want \"false\"", got)
+		}
+
+		// Strip the annotation to simulate a pre-m933 CronJob held during a newer build.
+		delete(cj.Spec.JobTemplate.Spec.Template.Annotations, safeToEvictAnnotation)
+		if err := cl.Update(t.Context(), &cj); err != nil {
+			t.Fatal(err)
+		}
+		held, _, err := r.holdPendingCronArtifact(t.Context(), app, reconcile.Result{}, true)
+		if err != nil || !held {
+			t.Fatalf("holdPendingCronArtifact = (%v, %v), want (true, nil)", held, err)
+		}
+		if err := cl.Get(t.Context(), types.NamespacedName{Name: app.Name, Namespace: app.Namespace}, &cj); err != nil {
+			t.Fatal(err)
+		}
+		if got := cj.Spec.JobTemplate.Spec.Template.Annotations[safeToEvictAnnotation]; got != "false" {
+			t.Fatalf("held CronJob safe-to-evict = %q, want \"false\"", got)
+		}
+	})
 }

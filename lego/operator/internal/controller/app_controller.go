@@ -6259,6 +6259,7 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 		syncRestoredPolicyLabels(&tmpl, app)
 		syncTemplateLabel(&tmpl, labelWorkspace, labels[labelWorkspace])
 		syncTemplateLabel(&tmpl, labelRegion, labels[labelRegion])
+		pinCronPodAgainstScaleDown(&tmpl)
 		recordManagedOIDCOf(app, tmpl)
 	} else {
 		renderAPIURL, err := r.renderAPIURLDefault(ctx, effectiveApp)
@@ -6419,12 +6420,7 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 		cj.Spec.Suspend = &scheduleSuspended
 		cj.Spec.JobTemplate.Labels = template.Labels // so the Jobs it creates carry labelApp
 		cj.Spec.JobTemplate.Spec.Template = template
-		// One run is one execution (w8/028). Kubernetes' default backoffLimit
-		// of 6 re-ran a failing command up to 7 times over ~11 minutes —
-		// repeating the tenant's side effects — while ForbidConcurrent skipped
-		// every tick in between.
-		cj.Spec.JobTemplate.Spec.BackoffLimit = new(int32(cronRunBackoffLimit))
-		cj.Spec.JobTemplate.Spec.ActiveDeadlineSeconds = new(cronRunActiveDeadlineSeconds)
+		applyCronJobRunPolicy(&cj.Spec.JobTemplate.Spec)
 		return controllerutil.SetControllerReference(app, cj, r.Scheme)
 	}); err != nil {
 		return ctrl.Result{}, &stepFailure{reason: "CronJobFailed", err: err}
@@ -6847,8 +6843,7 @@ func (r *AppReconciler) ensureManualRun(ctx context.Context, app *appv1alpha1.Ap
 	job.Labels = template.Labels
 	job.Annotations = map[string]string{annotationManualRunAt: app.Spec.RunAt}
 	job.Spec.Template = template
-	job.Spec.BackoffLimit = new(int32(cronRunBackoffLimit)) // one execution, like a scheduled run (w8/028)
-	job.Spec.ActiveDeadlineSeconds = new(cronRunActiveDeadlineSeconds)
+	applyCronJobRunPolicy(&job.Spec)
 	if err := controllerutil.SetControllerReference(app, job, r.Scheme); err != nil {
 		return 0, err
 	}
@@ -6941,10 +6936,14 @@ func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.Ap
 			}
 			if old.Status == appv1alpha1.CronRunFailed {
 				// A run failed for a pull error has its Job foreground-deleted
-				// without a Kubernetes JobFailed condition, so carry the
-				// recorded failure forward until the Job disappears (and
-				// finish deleting it if an earlier pass crashed mid-step).
-				if run.Status == appv1alpha1.CronRunFailed || old.FailureReason == appv1alpha1.CronRunReasonImagePullFailed {
+				// without a Kubernetes JobFailed condition, and an evicted run
+				// whose process exited 0 on SIGTERM leaves its Job JobComplete,
+				// so carry both recorded failures forward until the Job
+				// disappears (and finish deleting a pull-failed Job if an
+				// earlier pass crashed mid-step).
+				if run.Status == appv1alpha1.CronRunFailed ||
+					old.FailureReason == appv1alpha1.CronRunReasonImagePullFailed ||
+					old.FailureReason == appv1alpha1.CronRunReasonEvicted {
 					run.Status = appv1alpha1.CronRunFailed
 					if run.FinishedAt == "" {
 						run.FinishedAt = old.FinishedAt
@@ -7004,10 +7003,11 @@ func (r *AppReconciler) observeCronRuns(ctx context.Context, app *appv1alpha1.Ap
 	for _, e := range entries {
 		run := e.run
 		dropStartAfterCancel(&run)
-		// Failure causes are observed only for retained runs: an evicted Job's
-		// Pods are not worth a List on every reconcile.
+		// Failure causes (and platform disruptions on a JobComplete run whose
+		// process exited 0 on SIGTERM) are observed once, on the pass that first
+		// sees the run terminal, while its Pod still exists.
 		if job, ok := jobByName[run.Name]; ok {
-			if old, ok := prior[run.Name]; !ok || old.Status != appv1alpha1.CronRunFailed {
+			if old, ok := prior[run.Name]; !ok || !appv1alpha1.CronRunStatusTerminal(old.Status) {
 				r.observeCronRunFailure(ctx, job, &run)
 			}
 		}
@@ -7184,10 +7184,20 @@ func (r *AppReconciler) cronPodSpec(app *appv1alpha1.App, image string, port int
 	// Last, always — this PodSpec is built from nothing every pass. See
 	// server_defaults.go.
 	applyPodSpecServerDefaults(&spec)
-	return corev1.PodTemplateSpec{
+	tmpl := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: appPolicyLabels(app, labels)},
 		Spec:       spec,
 	}
+	pinCronPodAgainstScaleDown(&tmpl)
+	return tmpl
+}
+
+// pinCronPodAgainstScaleDown marks a cron run pod template un-evictable by the
+// cluster autoscaler so node scale-down never kills an active run (w35/m933).
+// Cluster Autoscaler ignores terminated (Succeeded/Failed) pods, so a node is
+// still reclaimed once the run finishes.
+func pinCronPodAgainstScaleDown(tpl *corev1.PodTemplateSpec) {
+	metav1.SetMetaDataAnnotation(&tpl.ObjectMeta, safeToEvictAnnotation, "false")
 }
 
 // isManualRunJob reports whether jobName is the manual run for runAt, under its
@@ -9198,6 +9208,7 @@ func (r *AppReconciler) holdPendingCronArtifact(ctx context.Context, app *appv1a
 		return true, buildHalt, client.IgnoreNotFound(err)
 	}
 	tmpl := prior.Spec.JobTemplate.Spec.Template
+	pinCronPodAgainstScaleDown(&tmpl)
 	if err := r.carrySavedCronCommand(ctx, app, &tmpl); err != nil {
 		return true, ctrl.Result{}, err
 	}

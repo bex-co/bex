@@ -267,16 +267,52 @@ func truncateCronFailureMessage(msg string) string {
 	return msg[:cut]
 }
 
-// observeCronRunFailure records why a Failed run failed (w4/m114). cronRuns
-// calls it once, on the pass that first sees the run Failed, while the Job's
-// Pod still exists, and carries the result forward from status: Kubernetes
-// garbage-collects terminal Jobs and their Pods, so a later probe can only miss.
+// applyCronJobRunPolicy sets the shared Job execution policy for both
+// scheduled and manual cron runs: one execution only (backoffLimit=0, w8/028),
+// Render's 12-hour limit (w5/m109), and a DisruptionTarget PodFailurePolicy
+// (w35/m933) whose sole FailJob rule makes JobReasonPodFailurePolicy survive
+// immediate Pod deletion after API eviction, preemption, or taint deletion.
+func applyCronJobRunPolicy(spec *batchv1.JobSpec) {
+	spec.BackoffLimit = new(int32(cronRunBackoffLimit))
+	spec.ActiveDeadlineSeconds = new(cronRunActiveDeadlineSeconds)
+	spec.PodFailurePolicy = &batchv1.PodFailurePolicy{
+		Rules: []batchv1.PodFailurePolicyRule{{
+			Action: batchv1.PodFailurePolicyActionFailJob,
+			OnPodConditions: []batchv1.PodFailurePolicyOnPodConditionsPattern{{
+				Type:   corev1.DisruptionTarget,
+				Status: corev1.ConditionTrue,
+			}},
+		}},
+	}
+}
+
+// observeCronRunFailure records why a terminal run failed — or reclassifies a
+// JobComplete run whose Pod was disrupted and exited 0 on SIGTERM as
+// Failed/Evicted (w4/m114, w35/m933). observeCronRuns calls it once, on the
+// pass that first sees the run terminal, while the Job's Pod still exists, and
+// carries the result forward from status: Kubernetes garbage-collects terminal
+// Jobs and their Pods, so a later probe can only miss.
 func (r *AppReconciler) observeCronRunFailure(ctx context.Context, job *batchv1.Job, run *appv1alpha1.CronRun) {
-	if run.Status != appv1alpha1.CronRunFailed || run.FailureReason != "" {
+	if run.FailureReason != "" {
 		return
 	}
-	if execution.JobFailedReason(job) == batchv1.JobReasonDeadlineExceeded {
-		run.FailureReason = appv1alpha1.CronRunReasonDeadlineExceeded
+	switch run.Status {
+	case appv1alpha1.CronRunFailed:
+		switch execution.JobFailedReason(job) {
+		case batchv1.JobReasonDeadlineExceeded:
+			run.FailureReason = appv1alpha1.CronRunReasonDeadlineExceeded
+			return
+		case batchv1.JobReasonPodFailurePolicy:
+			run.FailureReason = appv1alpha1.CronRunReasonEvicted
+			return
+		}
+	case appv1alpha1.CronRunSucceeded:
+		// A process that caught SIGTERM during an API eviction, preemption, or
+		// taint-manager deletion and exited 0 lets Kubernetes mark the Job
+		// Complete even though its Pod carries DisruptionTarget=True. Probe the
+		// Pod once on settlement so the run reports Failed/Evicted instead of
+		// success and never advances LastSuccessfulRunAt.
+	default:
 		return
 	}
 	var pods corev1.PodList
@@ -287,6 +323,14 @@ func (r *AppReconciler) observeCronRunFailure(ctx context.Context, job *batchv1.
 		return
 	}
 	for i := range pods.Items {
+		if run.Status == appv1alpha1.CronRunSucceeded {
+			if cronPodEvicted(&pods.Items[i]) {
+				run.Status = appv1alpha1.CronRunFailed
+				run.FailureReason, run.ExitCode, run.MemoryLimit = appv1alpha1.CronRunReasonEvicted, nil, ""
+				return
+			}
+			continue
+		}
 		if reason, exit, memoryLimit := cronPodFailure(&pods.Items[i]); reason != "" {
 			run.FailureReason, run.ExitCode, run.MemoryLimit = reason, exit, memoryLimit
 			return
@@ -294,13 +338,32 @@ func (r *AppReconciler) observeCronRunFailure(ctx context.Context, job *batchv1.
 	}
 }
 
+// podDisrupted reports whether Kubernetes marked pod as a disruption target
+// (Eviction API, scheduler preemption, taint-manager deletion, or kubelet
+// node-pressure eviction).
+func podDisrupted(pod *corev1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	return false
+}
+
+// cronPodEvicted reports whether a run Pod was disrupted or evicted by kubelet.
+func cronPodEvicted(pod *corev1.Pod) bool {
+	return podDisrupted(pod) || pod.Status.Reason == podReasonEvicted
+}
+
 // cronPodFailure maps one run Pod onto the failure vocabulary, or "" when the
-// Pod says nothing about a failure (still running, or exited 0). For an
-// OOM-killed app container it also captures that container's memory limit
-// ("512Mi", "2Gi") so later plan changes never rewrite historical OOM events
-// (w22/m848).
+// Pod says nothing about a failure (still running, or exited 0 without a
+// platform disruption). DisruptionTarget is read first so an API eviction,
+// preemption, or taint-manager deletion reports Evicted even when the command
+// exited 0 or 143/137 on SIGTERM (w35/m933). For an OOM-killed app container
+// it also captures that container's memory limit ("512Mi", "2Gi") so later
+// plan changes never rewrite historical OOM events (w22/m848).
 func cronPodFailure(pod *corev1.Pod) (string, *int32, string) {
-	if pod.Status.Reason == podReasonEvicted {
+	if cronPodEvicted(pod) {
 		return appv1alpha1.CronRunReasonEvicted, nil, ""
 	}
 	for _, cs := range pod.Status.ContainerStatuses {
