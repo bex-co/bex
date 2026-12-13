@@ -156,10 +156,11 @@ var declaredNullableSuffixes = []string{
 // declaredNullableTools are the bex-only tools whose own contract gives a
 // top-level or nested null a meaning of its own: "tool/path".
 var declaredNullableTools = map[string]string{
-	"set_env_var":              "/properties/value",
-	"set_env_group_var":        "/properties/value",
-	"update_agent_environment": "/properties/agentModelMonthlySpendCapUsd /properties/automationsGithubCliEnabled",
-	"update_agent_session":     "/properties/agentConfig/properties/githubCli",
+	"set_env_var":                   "/properties/value",
+	"set_env_group_var":             "/properties/value",
+	"update_agent_environment":      "/properties/agentModelMonthlySpendCapUsd /properties/automationsGithubCliEnabled",
+	"update_agent_session":          "/properties/agentConfig/properties/githubCli",
+	"set_sandbox_group_environment": "/properties/environmentId",
 }
 
 // TestMCPSchemasHaveNoUndeclaredNullableProperties guards w9/m797 (w31/406) and
@@ -368,7 +369,7 @@ func TestMCPExplicitNullIsATypeError(t *testing.T) {
 		args map[string]any
 		prop string
 	}{
-		{"create_key_value", map[string]any{"name": "kv", "public": nil, "ipAllowList": []any{map[string]any{"cidrBlock": "10.0.0.0/8"}}}, "public"},
+		{"create_key_value", map[string]any{"name": "kv", "public": nil, "ipAllowList": []any{"10.0.0.0/8"}}, "public"},
 		{"get_postgres_logs", map[string]any{"postgresId": "dpg-abc", "limit": nil}, "limit"},
 		{"get_key_value_logs", map[string]any{"keyValueId": "red-abc", "limit": nil}, "limit"},
 		{"get_datastore_metrics", map[string]any{"datastoreId": "dpg-abc", "metricType": "cpu", "resolution": nil}, "resolution"},

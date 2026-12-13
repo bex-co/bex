@@ -271,7 +271,7 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 			}
 			return nil, deleteResult{ID: in.ID, Deleted: true}, nil
 		})
-	addTool(s, server, &mcp.Tool{Name: "set_sandbox_group_environment", Title: "Set sandbox group environment", Description: "Put a sandbox group in one of the workspace's project environments (list_environments), move it to another one, or, with no environmentId, take it out of the environment it is in, as Render's SDK setGroupEnvironment and CLI `sandbox-groups environment set|remove` do. A group is in at most one environment. Moving a group into or out of a protected environment needs a workspace Admin (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED). Placement is membership only: who can see or use the group does not change. Returns the group with its environmentId."},
+	addTool(s, server, &mcp.Tool{Name: "set_sandbox_group_environment", Title: "Set sandbox group environment", Description: "Put a sandbox group in one of the workspace's project environments (list_environments), move it to another one, or, with no environmentId, take it out of the environment it is in, as Render's SDK setGroupEnvironment and CLI `sandbox-groups environment set|remove` do. A group is in at most one environment. Moving a group into or out of a protected environment needs a workspace Admin (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED). Placement is membership only: who can see or use the group does not change. Returns the group with its environmentId.", InputSchema: mcputil.InputSchema[setGroupEnvironmentArgs](mcputil.NullableProps("environmentId"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in setGroupEnvironmentArgs) (*mcp.CallToolResult, Group, error) {
 			envID := ""
 			if in.EnvironmentID != nil {
