@@ -534,6 +534,16 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
+				// The window is judged only past authorization, like
+				// projectMetrics: an unauthorized caller reads the
+				// scope's refusal, never the window's 400.
+				if input, ok := p.Args["query"].(map[string]any); ok {
+					start, end, _, err := windowFromInput(input)
+					if err != nil {
+						return nil, err
+					}
+					q.Start, q.End = start, end
+				}
 				q.Resources = resolved.IDs
 				if resolved.Scoped && len(scopeReq.Resources) == 0 {
 					if q.Resources, err = s.readableMetricResourceIDs(p.Context, resolved.Resources); err != nil {
@@ -1125,16 +1135,13 @@ func metricsFiltersQueryFromArgs(raw any) (savedsearch.ScopeRequest, MetricsFilt
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricsFiltersQuery{}, false, err
 	}
-	start, end, _, err := windowFromInput(input)
-	if err != nil {
-		return savedsearch.ScopeRequest{}, MetricsFiltersQuery{}, false, err
-	}
+	// The window is not judged here: the resolver parses it only after
+	// the scope resolves and authorizes, so an unauthorized caller reads
+	// the scope's refusal instead of the window's 400.
 	outFilters := gqlutil.StringList(input["outputFilters"])
 	httpOnly := strings.EqualFold(gqlutil.Str(input, "type"), "HTTP")
 	return scopeReq, MetricsFiltersQuery{
 		Resources:     scopeReq.Resources,
-		Start:         start,
-		End:           end,
 		Hosts:         nonEmptyValues(filters[filterFieldHost]),
 		StatusCodes:   nonEmptyValues(filters[filterFieldStatusCode]),
 		OutputFilters: outFilters,
