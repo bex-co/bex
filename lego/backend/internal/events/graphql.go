@@ -402,11 +402,14 @@ func (s *Service) databaseEventsField() *graphql.Field {
 			if err != nil {
 				return nil, err
 			}
-			after, err := core.ParseTime("after", gqlutil.Str(p.Args, "after"))
+			// A present bound, "" included, must be RFC3339, as serviceEvents'
+			// startTime/endTime are: an explicit "" is refused, never read as
+			// the omitted bound's default window (w2/m1008, w2/m1010).
+			after, err := core.ParseTimeArg("after", gqlutil.StrPtr(p.Args, "after"))
 			if err != nil {
 				return nil, err
 			}
-			before, err := core.ParseTime("before", gqlutil.Str(p.Args, "before"))
+			before, err := core.ParseTimeArg("before", gqlutil.StrPtr(p.Args, "before"))
 			if err != nil {
 				return nil, err
 			}

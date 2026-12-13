@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -301,6 +302,19 @@ func TestDatabaseEventsArguments(t *testing.T) {
 	}
 	if r := do(`, after: "yesterday"`); len(r.Errors) == 0 {
 		t.Error("a malformed after was accepted")
+	}
+	// An explicit empty bound is refused like a malformed one, as
+	// serviceEvents refuses an empty startTime (w2/m1008, w2/m1010): it
+	// must not read as the omitted bound's default window.
+	for field, args := range map[string]string{"after": `, after: ""`, "before": `, before: ""`} {
+		r := do(args)
+		if len(r.Errors) == 0 {
+			t.Errorf("databaseEvents(%s: \"\") was accepted, want the bound's 400", field)
+			continue
+		}
+		if !strings.Contains(r.Errors[0].Message, field) {
+			t.Errorf("databaseEvents(%s: \"\") error = %q, want it to name %s", field, r.Errors[0].Message, field)
+		}
 	}
 }
 
