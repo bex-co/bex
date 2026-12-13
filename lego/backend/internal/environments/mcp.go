@@ -105,7 +105,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return nil, environmentsResult{}, err
 		}
 		requested := in.Cursor != "" || limitSet
-		paged := core.StablePage(es, ids.EnvironmentPublicID(in.Cursor), limit, requested, func(e EnvironmentView) string { return e.ID })
+		// A requested page walks the list's own (creation) order, like
+		// REST; StablePage would re-sort it by id.
+		paged := es
+		if requested {
+			paged = core.Page(es, ids.EnvironmentPublicID(in.Cursor), limit, func(e EnvironmentView) string { return e.ID })
+		}
 		result := environmentsResult{Environments: paged}
 		if requested && len(paged) > 0 {
 			result.Cursor = paged[len(paged)-1].ID

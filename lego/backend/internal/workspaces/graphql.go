@@ -342,7 +342,9 @@ func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 						return !slices.ContainsFunc(owners, func(o OwnerView) bool { return o.ID == w.ID })
 					})
 				}
-				views, err = gqlutil.Page(p, views, func(w WorkspaceView) string { return w.ID })
+				// PageInOrder, like REST's owners list: a requested page
+				// walks the store's creation order instead of id order.
+				views, err = gqlutil.PageInOrder(p, views, func(w WorkspaceView) string { return w.ID })
 				if err != nil {
 					return nil, err
 				}

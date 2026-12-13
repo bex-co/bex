@@ -1571,7 +1571,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				out = core.Filter(out, keep)
-				page, err := gqlutil.Page(p, out, func(a AppView) string { return a.ID })
+				// PageInOrder, like REST's single-workspace list: a requested
+				// page walks the list's own order instead of id order, so both
+				// surfaces name the same first service.
+				page, err := gqlutil.PageInOrder(p, out, func(a AppView) string { return a.ID })
 				if err != nil {
 					return nil, err
 				}
@@ -1711,7 +1714,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return gqlutil.Page(p, views, func(b BlueprintView) string { return b.ID })
+				// PageByID: REST and MCP answer id order (the store's is
+				// newest-first), so an unpaged list sorts by id too (w2/121).
+				return gqlutil.PageByID(p, views, func(b BlueprintView) string { return b.ID })
 			},
 		},
 		// blueprint: fetch a single blueprint by id (w7/m27 — dashboard detail page).

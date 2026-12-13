@@ -110,7 +110,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if cursor, ok := p.Args["cursor"].(string); ok {
 					p.Args["cursor"] = ids.EnvironmentPublicID(cursor)
 				}
-				return gqlutil.Page(p, out, func(e EnvironmentView) string { return e.ID })
+				// PageInOrder, like REST: a requested page walks the store's
+				// creation order instead of id order.
+				return gqlutil.PageInOrder(p, out, func(e EnvironmentView) string { return e.ID })
 			},
 		},
 		"workspaceEnvironments": &graphql.Field{
@@ -142,7 +144,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if cursor, ok := p.Args["cursor"].(string); ok {
 					p.Args["cursor"] = ids.EnvironmentPublicID(cursor)
 				}
-				return gqlutil.Page(p, out, func(e EnvironmentView) string { return e.ID })
+				// PageInOrder, like the environments query above.
+				return gqlutil.PageInOrder(p, out, func(e EnvironmentView) string { return e.ID })
 			},
 		},
 		"environment": &graphql.Field{

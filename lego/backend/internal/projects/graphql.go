@@ -105,8 +105,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				return s.listProjectsFetched(p.Context, workspaceID, func(ps []ProjectView) []ProjectView {
 					ps = core.Filter(ps, func(p ProjectView) bool { return keep.Keep(p.Name, p.CreatedAt, p.UpdatedAt) })
-					// The limit was judged above, so Page cannot refuse it.
-					page, _ := gqlutil.Page(p, ps, func(project ProjectView) string { return project.ID })
+					// The limit was judged above, so PageByID cannot refuse
+					// it. PageByID, like REST: an unpaged list is id order,
+					// not the store's creation order (w2/121).
+					page, _ := gqlutil.PageByID(p, ps, func(project ProjectView) string { return project.ID })
 					return page
 				})
 			},
