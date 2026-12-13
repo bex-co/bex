@@ -381,7 +381,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					}
 					return nil
 				}
-				return s.PatchSettings(p.Context, gqlutil.Str(p.Args, "ownerId"),
+				return s.patchSettings(p.Context, gqlutil.Str(p.Args, "ownerId"),
 					flag("deployStarted"), flag("deploySucceeded"), flag("deployFailed"))
 			},
 		},

@@ -83,7 +83,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return nil, err
 		}
 		ownerID := r.URL.Query().Get("ownerId")
-		return s.PatchSettings(r.Context(), ownerID, req.DeployStarted.Ptr(), req.DeploySucceeded.Ptr(), req.DeployFailed.Ptr())
+		return s.patchSettings(r.Context(), ownerID, req.DeployStarted.Ptr(), req.DeploySucceeded.Ptr(), req.DeployFailed.Ptr())
 	}))
 	mux.HandleFunc("GET /v1/notification-settings/push", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		return s.GetPushSettings(r.Context())
