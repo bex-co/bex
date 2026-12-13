@@ -195,6 +195,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 state = {"services": {f"srv-old{i:03d}": f"old-{i}" for i in range(120)}, "postgres": {}, "projects": {}, "registrycredentials": {}}
 kinds = {"services": "service", "postgres": "postgres", "projects": "project"}
 stuck, deletes, forbidden = set(), [], set()
+# API keys minted and revoked through the session (w22/m1043); a scoped key
+# lists nothing here, so a snapshot or sweep run with one fails.
+keys = {"minted": [], "revoked": [], "refuse": False}
+SESSION = "ory_kratos_session=sess-test"
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -212,6 +216,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, deletes)
         if u.path == "/control/state":
             return self.send(200, state)
+        if u.path == "/control/keys":
+            return self.send(200, keys)
         if self.headers.get("Authorization") != "Bearer test-key":
             return self.send(401, {"message": "unauthorized"})
         # As production's edge does (Cloudflare error 1010).
@@ -244,8 +250,26 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/control/forbid":
             (forbidden.discard if q.get("off") else forbidden.add)(q["collection"])
             return self.send(200, {})
+        if u.path == "/control/refuse-mint":
+            keys["refuse"] = not q.get("off")
+            return self.send(200, {})
+        if u.path == "/v1/api-keys":
+            if self.headers.get("Cookie") != SESSION:
+                return self.send(401, {"message": "unauthorized"})
+            if keys["refuse"]:
+                return self.send(403, {"message": "a grant above the creator's role"})
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            n = len(keys["minted"]) + 1
+            keys["minted"].append(body)
+            return self.send(201, {"id": f"key-{n}", "name": body["name"], "key": f"bex_key{n}_scopedsecret{n}"})
         self.send(404)
     def do_DELETE(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path.startswith("/v1/api-keys/"):
+            if self.headers.get("Cookie") != SESSION:
+                return self.send(401, {"message": "unauthorized"})
+            keys["revoked"].append(u.path.removeprefix("/v1/api-keys/") + "?" + u.query)
+            return self.send(204)
         coll, _, rid = self.path.removeprefix("/v1/").partition("/")
         deletes.append(f"{coll}/{rid}")
         if rid not in stuck:
@@ -503,5 +527,100 @@ for dir in "$repo_root"/scripts/terraform-provider-verify/supplementary/*/; do
   [ "$n" -gt 0 ] || fail "$dir/import.sh imports nothing"
 done
 ok "supplementary: every import names a resource its configuration declares"
+
+# --- a key with chosen grants (w22/m1043) -------------------------------------
+
+# A package run end to end against the fake API, with a work directory that
+# already holds the pinned Terraform and provider clone, and `git` and `go`
+# shims: `go test` logs the key it was given, may leave a service behind for
+# the sweep, and passes or fails as FAKE_GO_FAIL says.
+provider_commit="$(sed -n 's/^provider_commit=\([0-9a-f]*\).*/\1/p' "$verify")"
+work="$tmp/scoped-work"
+mkdir -p "$work/terraform" "$work/terraform-provider-render/.git" "$work/terraform-provider-render/internal/provider/project/resource" "$tmp/bin"
+cat >"$work/terraform-provider-render/internal/provider/project/resource/resource_test.go" <<'GO'
+package resource_test
+
+func TestProject(t *testing.T) {
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: th.SetupRecordingProvider(t, "project_cassette")})
+}
+GO
+printf '#!/usr/bin/env bash\necho "Terraform v%s"\n' "$(sed -n 's/^terraform_version=//p' "$verify")" >"$work/terraform/terraform"
+cat >"$tmp/bin/git" <<SH
+#!/usr/bin/env bash
+case " \$* " in *" rev-parse HEAD "*) echo $provider_commit ;; esac
+exit 0
+SH
+cat >"$tmp/bin/go" <<'SH'
+#!/usr/bin/env bash
+test="$(sed -n 's/.*-run ^\(Test[A-Za-z]*\)\$.*/\1/p' <<<"$*")"
+echo "$test $RENDER_API_KEY" >>"$FAKE_GO_KEYS"
+[ -z "${FAKE_GO_LEAVE:-}" ] || curl -sf -X POST "$FAKE_API/control/add?collection=services&id=$FAKE_GO_LEAVE&name=left-by-$test" >/dev/null
+pkg=terraform-provider-render/internal/provider/project/resource
+echo "{\"Action\":\"run\",\"Package\":\"$pkg\",\"Test\":\"$test\"}"
+action=pass
+[ -z "${FAKE_GO_FAIL:-}" ] || action=fail
+echo "{\"Action\":\"$action\",\"Package\":\"$pkg\",\"Test\":\"$test\",\"Elapsed\":1}"
+SH
+chmod +x "$work/terraform/terraform" "$tmp/bin/git" "$tmp/bin/go"
+printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tory_kratos_session\tsess-test\n' >"$tmp/session.jar"
+chmod 600 "$tmp/session.jar"
+export FAKE_API="$api" FAKE_GO_KEYS="$tmp/go-keys.log"
+grants='{"grants":[{"permission":"projects","level":"read_write"}]}'
+
+run_scoped() {
+  : >"$FAKE_GO_KEYS"
+  set +e
+  out="$(PATH="$tmp/bin:$PATH" TF_VERIFY_WORKDIR="$work" TF_VERIFY_SESSION_JAR="$tmp/session.jar" "$@" bash "$verify" project 2>&1)"
+  code=$?
+  set -e
+  keys="$(curl -sf "$api/control/keys")"
+}
+
+run_scoped env TF_VERIFY_KEY_GRANTS="$grants" FAKE_GO_LEAVE=srv-left1
+[ "$code" = 0 ] || fail "a passing scoped run should exit 0 (got $code: $out)"
+jq -e --argjson g "$grants" '(.minted | length) == 1 and .minted[0].ownerId == "tea-test" and .minted[0].permissions == $g and (.minted[0].name | startswith("tf-verify-"))' <<<"$keys" >/dev/null ||
+  fail "one key should be minted through the session, in the workspace, with exactly the grants given: $keys"
+grep -qx 'TestProject bex_key1_scopedsecret1' "$FAKE_GO_KEYS" || fail "go test should run with the minted key: $(cat "$FAKE_GO_KEYS")"
+grep -qxF '| project/resource | TestProject | bex | PASS | 1 | - |' <<<"$out" || fail "the test's row should be printed: $out"
+curl -sf "$api/control/deletes" | jq -e 'index("services/srv-left1")' >/dev/null ||
+  fail "the sweep, run with RENDER_API_KEY, should delete what the test left: $out"
+[ "$(jq -c '.revoked' <<<"$keys")" = '["key-1?ownerId=tea-test"]' ] || fail "the key should be revoked when the run ends: $keys"
+[ -z "$(find "$work/state" -name 'tf-verify-*.json')" ] || fail "the revoked key's file should be gone"
+! grep -q scopedsecret <<<"$out" || fail "the key must never be printed: $out"
+grep -q "ok id=key-1 name=tf-verify-" <<<"$out" || fail "the key's id and name should be printed: $out"
+ok "scoped key: minted with the grants, used by go test only, swept with RENDER_API_KEY, revoked, never printed"
+
+run_scoped env TF_VERIFY_KEY_GRANTS="$grants" FAKE_GO_FAIL=1
+[ "$code" = 1 ] && [ "$(jq -c '.revoked' <<<"$keys")" = '["key-1?ownerId=tea-test","key-2?ownerId=tea-test"]' ] ||
+  fail "a failing test should fail the run and still revoke its key (got $code: $keys $out)"
+curl -sf -X POST "$api/control/forbid?collection=services" >/dev/null
+run_scoped env TF_VERIFY_KEY_GRANTS="$grants"
+curl -sf -X POST "$api/control/forbid?collection=services&off=1" >/dev/null
+[ "$code" != 0 ] && grep -q "GET /services answered 403" "$work/logs/project.sweep" && [ ! -s "$FAKE_GO_KEYS" ] &&
+  [ "$(jq '.revoked | length' <<<"$keys")" = 3 ] || fail "a run stopped by an error should still revoke its key (got $code: $keys $out)"
+ok "scoped key: revoked after a failing test and after a run an error stopped"
+
+curl -sf -X POST "$api/control/refuse-mint" >/dev/null
+run_scoped env TF_VERIFY_KEY_GRANTS="$grants"
+curl -sf -X POST "$api/control/refuse-mint?off=1" >/dev/null
+[ "$code" != 0 ] && grep -q "the key was not minted (403)" <<<"$out" && [ ! -s "$FAKE_GO_KEYS" ] && [ "$(jq '.revoked | length' <<<"$keys")" = 3 ] ||
+  fail "a refused mint should stop the run before any test, with nothing to revoke (got $code: $out)"
+ok "scoped key: a refused mint stops the run before any test"
+
+run_scoped env -u TF_VERIFY_KEY_GRANTS
+[ "$code" = 0 ] && grep -qx 'TestProject test-key' "$FAKE_GO_KEYS" && [ "$(jq '.minted | length' <<<"$keys")" = 3 ] ||
+  fail "without TF_VERIFY_KEY_GRANTS go test should take RENDER_API_KEY and nothing is minted (got $code: $(cat "$FAKE_GO_KEYS"))"
+ok "without TF_VERIFY_KEY_GRANTS: RENDER_API_KEY as before, no key minted"
+
+set +e
+out="$(TF_VERIFY_KEY_GRANTS="$grants" TF_VERIFY_SESSION_JAR="$tmp/session.jar" bash "$verify" examples render_project 2>&1)"
+code=$?
+out2="$(TF_VERIFY_KEY_GRANTS="$grants" bash "$verify" project 2>&1)"
+code2=$?
+set -e
+[ "$code" = 2 ] && grep -q "TF_VERIFY_KEY_GRANTS applies to provider package runs only" <<<"$out" ||
+  fail "TF_VERIFY_KEY_GRANTS should be refused for examples (got $code: $out)"
+[ "$code2" != 0 ] && grep -q "TF_VERIFY_SESSION_JAR" <<<"$out2" || fail "a scoped run needs the session jar (got $code2: $out2)"
+ok "scoped key: refused outside package runs and without a session jar"
 
 echo "terraform-provider-verify: $pass checks passed"

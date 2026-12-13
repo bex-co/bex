@@ -17,12 +17,82 @@ Legend: `[x]` passes against bex · `[~]` passes in part · `[ ]` fails, with th
   - **Registry examples** (`examples [<example>...]`, w22/m1042). The configurations a user copies, `examples/resources/<resource>/resource.tf` and `import.sh` at the pinned commit, applied with the registry's release of that commit (`render-oss/render` 1.9.2). Each runs twice: as written, and with the attributes bex refuses by a recorded omission or non-goal removed (`previews.generation` other than `off`, preview notifications `"true"`, `parameter_overrides`). Each pass grades `apply`, a second `plan -detailed-exitcode` that must be empty, `import.sh`'s import of the applied id into a fresh state (naming any attribute it reads back differently), `destroy`, and the sweep. The one placeholder no API can accept, `render_background_worker`'s `https://github.com/example/git-repo`, is replaced with `render-examples/express-hello-world`, and every change is printed. `render_dedicated_ip` is refused as a non-goal.
   - **Supplementary configurations** (`supplementary [<configuration>...]`). bex's own configurations under `scripts/terraform-provider-verify/supplementary/`, for what no upstream test runs against a real API, graded the same way once, with each data source compared with the resource it reads on every attribute both carry.
   - **Provider options.** `scripts/terraform-provider-verify/provider-options/main.tf`, one image web service applied with `-var` for `wait_for_deploy_completion` and `skip_deploy_after_service_update`; its header lists the four applies.
+  - **A key with chosen grants** (`TF_VERIFY_KEY_GRANTS`, w22/m1043). Package runs only. Set it to Render's permission names and levels as `POST /v1/api-keys` takes them, such as `{"grants":[{"permission":"projects","level":"read_write"}]}`, and set `TF_VERIFY_SESSION_JAR` to the cookie jar `bash scripts/qa-login.sh` names on its logout line.
+    - **Mint.** Before the first test, the harness mints a key with exactly those grants in `RENDER_OWNER_ID`, through that session with `scripts/qa-mcp.py mint-key`, and prints only its id and name.
+    - **Use.** Only `go test` gets the minted key. The snapshot and the sweep keep `RENDER_API_KEY`, since a scoped key may not list what a test leaves behind.
+    - **Revoke.** An exit trap revokes the key however the run ends: a failing test, an error that stops the run, or an interrupt.
+  - **An environment group without its values** (`scripts/terraform-provider-verify/scoped-env-group/main.tf`). Its header lists the applies, plans, refreshes and the import that grade a key without `env_group_values: read`.
 - **Workspace:** the tests assume Render's test workspace, which is on a plan with webhooks, autoscaling, network isolation and inbound IP rules, so the graded workspace was upgraded to Scale (`changeWorkspacePlan`).
 - **Tests:** `scripts/terraform-provider-verify.test.sh`, run in `scripts.yml`. All of them are offline:
   - argument and work-directory refusals, and the result table;
   - the sweep against a fake API, which refuses urllib's default User-Agent as production's edge does; a list it refuses stops the run instead of reading as empty;
   - the examples' substitution and stripping;
   - the examples mode against a fake Terraform. A second plan with changes fails, the import takes the applied id at the example's own address, and a difference is named by its attribute path.
+  - a package run with `TF_VERIFY_KEY_GRANTS` against a fake API, with `git` and `go` shims. The key is minted through the session with exactly the grants, in the workspace, and `go test` alone receives it. The sweep runs with `RENDER_API_KEY` and deletes what the test left. The key is revoked after a passing run, a failing test and a run an error stopped, and it is never printed. A refused mint stops the run before any test. Without the variable nothing is minted. Removing the exit trap, or sweeping with the scoped key, fails a check.
+
+## Least keys
+
+**What each package needs (w22/m1043).** Each package's least key is read from two sources:
+
+- the calls its tests make, in the cassettes at the pinned commit and in bex's re-recordings;
+- the permission each call needs by Render's [api-keys](https://render.com/docs/api-keys) table (re-read 2026-12-13), and on bex by `keyPermissionOps` (`lego/backend/internal/api/key_permission_ops.go`).
+
+Grants are written as `POST /v1/api-keys` takes them: `permission: level`.
+
+**Where it ran.** On production (pin `f671026b8f7f`, `bex-canary`) from 06:22Z to 06:40Z on 2026-12-13. Each package ran with `TF_VERIFY_KEY_GRANTS` set to the grants in the third column, and `TF_VERIFY_RUN` set to the tests that pass with an Admin's key in Run O. Production stood in for dev-10, since the shared Docker VM had 1.7 GiB free. The All key the snapshot and sweep used was minted for the run.
+
+**Result.** All 28 of those tests pass with their package's least key, and the run met no rate limit (19 service creates). Each grant traces to a call in bex's re-recordings, as listed under the table.
+
+| Package | Least key by Render's table, all its tests | Grants the run used | Result |
+| --- | --- | --- | --- |
+| backgroundworker | `services: read_write`, `services_env: read_write`, `deploys_run: run`, `projects: read_write`, `workspaces: read_write` | `services: read_write`, `services_env: read_write`, `deploys_run: run`, `workspaces: read` | 5/5 (disk, Docker, Git config, scaling, env vars) |
+| cronjob | as backgroundworker | as backgroundworker | 4/4 (native runtime, trigger, Docker, env vars) |
+| dedicatedip | none: Render's table names no dedicated-IP permission, and bex serves no dedicated IPs (an omission) | not run | - |
+| envgroup | `env_groups: read_write`, `env_group_values: read_write` | the same | 2/2 (resource, import) |
+| keyvalue | `key_value: read_write`, `key_value_connection: read`, `projects: read_write`, `workspaces: read_write` | `key_value: read_write`, `key_value_connection: read`, `workspaces: read` | 1/1 (data source) |
+| logstreams | `workspaces: read_write` | not run: no test passes with an Admin's key ([w22/m1041](../.pm/w22/blocked/m1041/README.md)) | - |
+| metricstream | `workspaces: read_write` | the same | 1/1 |
+| notifications | `workspaces: read_write` (the data source alone: `workspaces: read`) | `workspaces: read` | 1/1 (data source) |
+| postgres | `postgres: read_write`, `postgres_credentials: read`, `projects: read_write`, `workspaces: read_write` | `postgres: read_write`, `postgres_credentials: read`, `workspaces: read` | 1/1 (IP allow list) |
+| privateservice | as backgroundworker | as backgroundworker | 6/6 (disk, Docker, both Git config, scaling, env vars) |
+| project | `projects: read_write` | the same | 1/1 |
+| redis | as keyvalue | as keyvalue | 1/1 (data source); with `monitoring: read` for `workspaces: read`, 0/1 ([w22/080](../.pm/w22/080.md)) |
+| registrycredential | `workspaces: read_write`: Render's table has no registry-credential row, and bex places them in Workspaces | not run: no upstream test | - |
+| staticsite | `services: read_write`, `services_env: read_write`, `deploys_run: run`, `projects: read_write`, and `monitoring: read` or `workspaces: read` | not run: no test passes with an Admin's key | - |
+| webhook | `workspaces: read_write` | the same | 1/1 |
+| webservice | `services: read_write`, `services_env: read_write`, `deploys_run: run`, `workspaces: read_write` | `services: read_write`, `services_env: read_write`, `deploys_run: run`, `workspaces: read` | 4/4 (image, env vars, autoscaling, runtime update) |
+
+**Why each grant.**
+
+- **A service** (`services: read_write`). Create, update and delete, with its disks, scaling, autoscaling, custom domains, routes and headers. Its notification override too: bex places that with the service, as Render's docs place it on the service's Settings page.
+- **Its variables** (`services_env: read_write`). Every read lists the variables and secret files, and a create or update sets them.
+- **A deploy** (`deploys_run: run`). Every update starts one: `POST /services/{id}/deploys`.
+- **A project** (`projects: read_write`). The everything-enabled tests and the datastore resource tests create one, and move the resource into its environment.
+- **Stream settings, read.** Every refresh of a service, Postgres or Key Value reads `GET /logs/streams/resource/{id}`, and the provider stops on any answer but 200 or 404.
+  - Render's table grants this read at Monitoring Read ("View log forwarding and metrics stream settings") and at Workspaces Read ("View log and metric stream settings").
+  - bex accepts only Workspaces Read. `monitoring: read` gets 403 `View log and metric stream settings`. That is [w22/080](../.pm/w22/080.md), so the run used `workspaces: read`.
+- **Stream settings, write** (`workspaces: read_write`). A test that sets `log_stream_override`, a log stream or the metrics stream needs it: Render grants "Update log and metric stream settings" only there.
+- **Connection details.** `key_value_connection: read` and `postgres_credentials: read` cover `GET …/connection-info`, which every datastore read makes.
+
+**One mismatch with Render's table.** Monitoring Read does not grant the stream-settings reads on bex. On production, a key with `services: read` and `monitoring: read` got 403 on the owner stream, a service's override and the metrics stream. With `workspaces: read` instead, the same reads answered 200 or 404. `TestAccRedisDataSource` with `monitoring: read` failed at step 1: `GET /v1/logs/streams/resource/red-…` 403 `this API key is not granted the permission this request needs: View log and metric stream settings`, right after its create. The test's destroy deleted the store. Filed as [w22/080](../.pm/w22/080.md).
+
+Every other call the tests make needs, on bex, the grant Render's table names for it. A call the table does not list (disks, custom domains, a service's notification override, registry credentials) takes the area Render's docs place it in.
+
+**An environment group without its values.** `scripts/terraform-provider-verify/scoped-env-group/main.tf` ran on production at 06:41Z with the registry's `render-oss/render` 1.9.2. bex omits a group's values for a key without `env_group_values: read`, as Render's pinned `envGroup` does (w36/m921). Provider PR #120 (`internal/provider/envgroup/models.go`) then keeps the values state already holds.
+
+- **Created with an All key:** a stored value, a 44-character generated value and a secret file.
+- **Read with `env_groups: read` only.**
+  - `GET /v1/env-groups/{id}` answered 200 with `createdAt`, `id`, `name`, `ownerId`, `serviceLinks` and `updatedAt`: no `envVars` or `secretFiles`.
+  - `terraform plan -detailed-exitcode` exited 0.
+  - `terraform apply -refresh-only` and `terraform refresh` left the resource's state byte-identical, the generated value included (sha256 of its values the same before and after).
+- **Written with `env_groups: read_write` and `env_group_values: write`, in a new directory.**
+  - A group with the stored value and the secret file applied, and its second plan exited 0.
+  - Adding a generated variable failed with the provider's documented error: _Unable to read generated environment variable: The API omitted environment variable values, so Terraform cannot determine the generated value for "GENERATED". Grant permission to read environment group secrets to retrieve it._ A create with one failed the same way and left the group in state, tainted.
+- **Imported or read with `env_groups: read` only.**
+  - `terraform import` succeeded, with `env_vars` and `secret_files` null, and the next plan would write both again. The provider passes the imported state as the values to keep.
+  - A `data "render_env_group"` read failed with _Unable to read environment group secrets_, the provider's error when it has no values to keep. Render answers such a key the same way, so both are the provider's behavior.
+
+**Cleanup.** The sweep deleted nothing: every test's own destroy removed what it created. The three env groups were destroyed and answered 404. Every run key was revoked when its run ended, and so were the probe keys and the All key. The QA session was logged out. `bex-canary` held what it held before: 2 services, 1 Key Value and nothing else.
 
 ## Runs
 
@@ -195,6 +265,8 @@ Totals against bex, Run O: 28 of the 47 tests that use the recording provider pa
 - 1 stops at the Postgres password's length, class 14.
 
 The 11 registry examples apply, plan clean, import and destroy as written (8) and stripped (10). The other written three are refused at their omission attributes. The stripped Postgres example could not be placed on production ([w6/143](../.pm/w6/blocked/143.md)), and in one run the stripped Redis example met class 15.
+
+With least keys (w22/m1043, [§ Least keys](#least-keys)), all 28 pass on production, each with only the grants its package's calls need.
 
 `render_static_site`, `render_env_group_link`, and the data sources of the worker, cron job, private service, webhook, env group and env-group link pass live on production. The project and static-site data sources fail inside the provider at the pin, against any API. Both provider options behave against bex as their names say.
 

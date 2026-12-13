@@ -35,6 +35,21 @@ set -euo pipefail
 #   TF_VERIFY_WORKDIR  clone, Terraform, logs and recordings (default: a new
 #                      mktemp -d); must be outside this repository
 #   TF_VERIFY_TIMEOUT  go test -timeout per test (default 60m)
+#   TF_VERIFY_KEY_GRANTS
+#                      run the provider's tests with a key holding only these
+#                      grants (w22/m1043), Render's permission names and
+#                      levels as POST /v1/api-keys takes them:
+#                      {"grants":[{"permission":"services","level":"read"}]}.
+#                      The key is minted for the run in RENDER_OWNER_ID and
+#                      revoked when the script exits, failures included; only
+#                      `go test` sees it. RENDER_API_KEY still takes the
+#                      snapshot and the sweep, since a scoped key may not list
+#                      everything a test leaves behind. Package runs only.
+#   TF_VERIFY_SESSION_JAR
+#                      with TF_VERIFY_KEY_GRANTS: the cookie jar of the Kratos
+#                      session that mints and revokes the key (the jar
+#                      `bash scripts/qa-login.sh` names on its logout line).
+#                      Its member's role caps what the key may be granted.
 #
 # The tests create real services, datastores, env groups, projects and
 # webhooks. Terraform destroys them at the end of each test; after it, every
@@ -117,6 +132,10 @@ done
 : "${BEX_API_URL:?set BEX_API_URL to the bex-api origin}"
 : "${RENDER_API_KEY:?set RENDER_API_KEY to a bex API key}"
 : "${RENDER_OWNER_ID:?set RENDER_OWNER_ID to the workspace tea- id}"
+if [ -n "${TF_VERIFY_KEY_GRANTS:-}" ]; then
+  [ "$mode" = packages ] || { echo "error: TF_VERIFY_KEY_GRANTS applies to provider package runs only" >&2; exit 2; }
+  : "${TF_VERIFY_SESSION_JAR:?set TF_VERIFY_SESSION_JAR to the session cookie jar that mints the scoped key}"
+fi
 api_origin="${BEX_API_URL%/}"
 api_origin="${api_origin%/v1}"
 export BEX_API_URL="$api_origin"
@@ -192,6 +211,31 @@ if [ "$mode" != packages ]; then
   exit "$status"
 fi
 
+# The key `go test` runs with: RENDER_API_KEY, or one minted with exactly
+# TF_VERIFY_KEY_GRANTS and revoked on exit, however the script ends. Only its
+# id and name are printed.
+test_key="$RENDER_API_KEY"
+key_file=""
+qa_mcp=(python3 -I "$repo_root/scripts/qa-mcp.py" --url "$api_origin/mcp")
+revoke_key() {
+  local code=$?
+  if [ -n "$key_file" ] && [ -e "$key_file" ]; then
+    "${qa_mcp[@]}" revoke-key --jar "$TF_VERIFY_SESSION_JAR" --key-file "$key_file" ||
+      { echo "error: the scoped key in $key_file was not revoked; revoke it by hand" >&2; code=1; }
+  fi
+  exit "$code"
+}
+if [ -n "${TF_VERIFY_KEY_GRANTS:-}" ]; then
+  key_name="tf-verify-$(date -u +%Y%m%d)-$$"
+  key_file="$work/state/$key_name.json"
+  trap revoke_key EXIT
+  trap 'exit 130' INT TERM
+  echo "==> minting a key with $TF_VERIFY_KEY_GRANTS"
+  "${qa_mcp[@]}" mint-key --jar "$TF_VERIFY_SESSION_JAR" --out "$key_file" \
+    --owner-id "$RENDER_OWNER_ID" --name "$key_name" --permissions "$TF_VERIFY_KEY_GRANTS"
+  test_key="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["key"])' "$key_file")"
+fi
+
 echo
 echo "| package | test | target | result | seconds | first error |"
 echo "| --- | --- | --- | --- | --- | --- |"
@@ -209,7 +253,7 @@ for pkg in "${selected[@]}"; do
     [ "$target" = offline ] || python3 -I "$helper" snapshot "$work/state/before.json" 2>>"$work/logs/$pkg.sweep"
     GOWORK=off GOFLAGS=-mod=readonly CHECKPOINT_DISABLE=1 TF_IN_AUTOMATION=1 \
       TF_ACC=1 UPDATE_RECORDINGS=true TF_ACC_TERRAFORM_PATH="$terraform" \
-      RENDER_HOST="$api_origin/v1" RENDER_API_KEY="$RENDER_API_KEY" RENDER_OWNER_ID="$RENDER_OWNER_ID" \
+      RENDER_HOST="$api_origin/v1" RENDER_API_KEY="$test_key" RENDER_OWNER_ID="$RENDER_OWNER_ID" \
       go -C "$src" test -count=1 -json -timeout "${TF_VERIFY_TIMEOUT:-60m}" -run "^$test\$" \
       "./internal/provider/$pkg/$dir" >>"$work/logs/$pkg.json" 2>>"$work/logs/$pkg.stderr" || true
     [ "$target" != offline ] || continue
