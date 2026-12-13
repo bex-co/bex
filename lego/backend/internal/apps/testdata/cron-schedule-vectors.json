@@ -74,5 +74,9 @@
   { "schedule": "0 0 31 2 1", "code": null, "why": "a restricted day-of-week ORs with day-of-month, so Mondays in February still fire" },
   { "schedule": "0 0 31 2 */2", "code": null },
   { "schedule": "0 0 31 2 */1", "code": "SCHEDULE_NEVER_FIRES" },
-  { "schedule": "0 0 31 2 ?", "code": "SCHEDULE_NEVER_FIRES" }
+  { "schedule": "0 0 31 2 ?", "code": "SCHEDULE_NEVER_FIRES" },
+  { "schedule": "0 0 , * 1", "code": null, "why": "an emptied day-of-month contributes no days under the OR neither-star selects, so Mondays still fire" },
+  { "schedule": "0 0 1 * ,", "code": null, "why": "an emptied day-of-week likewise contributes no days under the OR, so the 1st still fires" },
+  { "schedule": "0 0 , * *", "code": "SCHEDULE_NEVER_FIRES", "why": "a star day-of-week ANDs with day-of-month, and an emptied day-of-month matches nothing" },
+  { "schedule": "0 0 * * ,", "code": "SCHEDULE_NEVER_FIRES", "why": "a star day-of-month ANDs with day-of-week, and an emptied day-of-week matches nothing" }
 ]

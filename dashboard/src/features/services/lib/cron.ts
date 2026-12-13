@@ -144,18 +144,30 @@ const MONTH_MAX_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 // otherwise; every month holds every weekday, so only a star day-of-week can
 // leave nothing to match — when no listed day exists in any listed month.
 function neverFires(fields: string[]): boolean {
-  // A list of only empty items (", * * * *") parses to a field with no values.
+  const expanded = fields.map((field, i) => expandField(field, FIELDS[i]));
+  // Minute, hour and month match on every firing date: a list of only empty
+  // items (", * * * *") parses to no values, which leaves robfig's bitset
+  // empty, so nothing ever matches.
   if (
-    fields.some((field, i) => expandField(field, FIELDS[i]).values.size === 0)
+    expanded[0].values.size === 0 ||
+    expanded[1].values.size === 0 ||
+    expanded[3].values.size === 0
   )
     return true;
-  const dow = expandField(fields[4], FIELDS[4]);
-  if (!dow.star) return false;
-  const dom = expandField(fields[2], FIELDS[2]);
-  const months = expandField(fields[3], FIELDS[3]);
-  return ![...months.values].some((month) =>
+  const dom = expanded[2];
+  const months = expanded[3];
+  const dow = expanded[4];
+  const domHasDay = [...months.values].some((month) =>
     [...dom.values].some((day) => day <= MONTH_MAX_DAYS[month - 1]),
   );
+  // Neither day field is a star: robfig ORs them, so an emptied one (",")
+  // contributes no days and the other's days still fire — bex-api accepts
+  // "0 0 , * 1" (the shared vector table). Only when neither side can match
+  // does the schedule never fire. Under the AND either star selects, an
+  // emptied day field leaves nothing to match.
+  if (!dom.star && !dow.star) return !domHasDay && dow.values.size === 0;
+  if (dom.values.size === 0 || dow.values.size === 0) return true;
+  return !domHasDay;
 }
 
 /**
