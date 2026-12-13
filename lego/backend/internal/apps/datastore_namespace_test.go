@@ -284,3 +284,99 @@ services:
 		t.Fatalf("DeployStack during the cutover window: %v — the stale shared-namespace twin must not read as a name conflict", err)
 	}
 }
+
+// TestBlueprintApplyResolvesTheLiveDatastoreBesideADeletingNamesake pins the
+// other window in which two datastore CRs share a Spec.Name: since w22/079 a
+// store or database whose deletion was accepted holds no name, so a new one
+// can take it while the old one's finalizer still runs. A Blueprint sync
+// resolves datastores by name; it must neither refuse the pair as ambiguous
+// nor adopt, patch or link the departing one.
+func TestBlueprintApplyResolvesTheLiveDatastoreBesideADeletingNamesake(t *testing.T) {
+	const tenantID = "tea-namesake"
+	labels := func() map[string]string {
+		return map[string]string{core.LabelTenant: tenantID, core.LabelWorkspace: tenantID}
+	}
+	gone := metav1.Now()
+	deleting := func(meta metav1.ObjectMeta) metav1.ObjectMeta {
+		meta.DeletionTimestamp = &gone
+		meta.Finalizers = []string{"app.bex.co/finalizer"}
+		return meta
+	}
+	oldKV := &appv1alpha1.KeyValue{
+		ObjectMeta: deleting(metav1.ObjectMeta{Name: "red-old", Namespace: tenantID, Labels: labels()}),
+		Spec:       appv1alpha1.KeyValueSpec{Name: "forumkv", Plan: "starter"},
+	}
+	newKV := &appv1alpha1.KeyValue{
+		ObjectMeta: metav1.ObjectMeta{Name: "red-new", Namespace: tenantID, Labels: labels()},
+		Spec:       appv1alpha1.KeyValueSpec{Name: "forumkv", Plan: "starter"},
+	}
+	oldDB := &appv1alpha1.Database{
+		ObjectMeta: deleting(metav1.ObjectMeta{Name: "dpg-old", Namespace: tenantID, Labels: labels()}),
+		Spec:       appv1alpha1.DatabaseSpec{Name: "forumdb", Plan: "basic-256mb"},
+	}
+	newDB := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-new", Namespace: tenantID, Labels: labels()},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "forumdb", Plan: "basic-256mb"},
+	}
+	cl := fakeClient(oldKV, newKV, oldDB, newDB)
+	versionOf := func(obj client.Object) string {
+		t.Helper()
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(obj), obj); err != nil {
+			t.Fatal(err)
+		}
+		return obj.GetResourceVersion()
+	}
+	oldKVVersion, oldDBVersion := versionOf(oldKV), versionOf(oldDB)
+	svc := &Service{Base: &core.Base{
+		Client:    cl,
+		Namespace: "default",
+		Workspace: fakeWorkspace{"id-a": tenantID},
+	}}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
+
+	const manifest = `
+services:
+  - name: forumkv
+    type: keyvalue
+    ipAllowList: []
+    plan: starter
+  - name: forum
+    type: web
+    runtime: image
+    image: {url: forum:1}
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: {name: forumdb, property: connectionString}
+      - key: REDIS_URL
+        fromService: {name: forumkv, type: keyvalue, property: connectionString}
+databases:
+  - name: forumdb
+    plan: basic-256mb
+`
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+		t.Fatalf("DeployStack beside a deleting namesake: %v", err)
+	}
+	links := map[string]string{}
+	for _, e := range oneApp(t, cl).Spec.Env {
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+			links[e.Name] = e.ValueFrom.SecretKeyRef.Name
+		}
+	}
+	if links["DATABASE_URL"] != "dpg-new-app" || links["REDIS_URL"] != "red-new" {
+		t.Errorf("the service links %v, want DATABASE_URL to dpg-new-app and REDIS_URL to red-new, the live namesakes", links)
+	}
+	var kvs appv1alpha1.KeyValueList
+	var dbs appv1alpha1.DatabaseList
+	if err := cl.List(context.Background(), &kvs); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.List(context.Background(), &dbs); err != nil {
+		t.Fatal(err)
+	}
+	if len(kvs.Items) != 2 || len(dbs.Items) != 2 {
+		t.Errorf("got %d KeyValues and %d Databases, want 2 each: the sync updates the live namesake and creates none", len(kvs.Items), len(dbs.Items))
+	}
+	if versionOf(oldKV) != oldKVVersion || versionOf(oldDB) != oldDBVersion {
+		t.Error("the sync wrote to a deleting datastore")
+	}
+}

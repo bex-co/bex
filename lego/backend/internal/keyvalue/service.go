@@ -598,7 +598,10 @@ func (s *Service) ListKeyValues(ctx context.Context, ownerID string) ([]KeyValue
 // uniqueness without coupling identity to that name (mirrors postgres's
 // ensureDatabaseNameAvailable). excludeID is the stable metadata.name of an
 // object being renamed. Unlabelled dev objects form their own scope when
-// the control-plane tenant resolver is disabled.
+// the control-plane tenant resolver is disabled. A store whose deletion was
+// accepted holds no name, as it is absent from every list and read (w22/079):
+// Terraform's destroy-then-create under one name succeeds at once, as on
+// Render, and nothing resolves a store by name past the live ones.
 func (s *Service) ensureKeyValueNameAvailable(ctx context.Context, tenantID, name, excludeID string) error {
 	var list appv1alpha1.KeyValueList
 	if err := s.Client.List(ctx, &list, s.DatastoreListOptions(tenantID)...); err != nil {
@@ -606,7 +609,7 @@ func (s *Service) ensureKeyValueNameAvailable(ctx context.Context, tenantID, nam
 	}
 	for i := range list.Items {
 		kv := &list.Items[i]
-		if kv.Name == excludeID || kv.Labels[core.LabelTenant] != tenantID {
+		if kv.Name == excludeID || kv.Labels[core.LabelTenant] != tenantID || !kv.DeletionTimestamp.IsZero() {
 			continue
 		}
 		if kv.Spec.Name == name {

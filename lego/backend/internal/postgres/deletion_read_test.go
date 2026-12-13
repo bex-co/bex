@@ -28,6 +28,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -203,5 +204,77 @@ func TestDeletingPostgresIsAbsentToEveryWrite(t *testing.T) {
 	}
 	if after := getDatabase(t, cl, "gone").ResourceVersion; after != before {
 		t.Errorf("a verb patched the deleting Database (resourceVersion %s → %s)", before, after)
+	}
+}
+
+// holdAndDeleteDatabase deletes the database id through DeletePostgres while
+// a finalizer holds its CR, as the operator's does while CloudNativePG and the
+// backups are torn down, so the name check lists it deleting.
+func holdAndDeleteDatabase(t *testing.T, svc *Service, cl client.Client, ctx context.Context, id string) {
+	t.Helper()
+	var list appv1alpha1.DatabaseList
+	if err := cl.List(context.Background(), &list); err != nil {
+		t.Fatal(err)
+	}
+	for i := range list.Items {
+		d := &list.Items[i]
+		if d.Name != id {
+			continue
+		}
+		d.Finalizers = append(d.Finalizers, "app.bex.co/database-finalizer")
+		if err := cl.Update(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.DeletePostgres(ctx, id); err != nil {
+			t.Fatalf("DeletePostgres(%s): %v", id, err)
+		}
+		var held appv1alpha1.Database
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(d), &held); err != nil || held.DeletionTimestamp.IsZero() {
+			t.Fatalf("the deleted Database %s is not held deleting: %v", id, err)
+		}
+		return
+	}
+	t.Fatalf("no Database %s", id)
+}
+
+// w22/079: a database whose deletion was accepted holds no name. Its DELETE
+// answers 204 and every read 404 at once, so a create or a rename under its
+// name succeeds at once too, as on Render, where Terraform's destroy then
+// apply (and a change to region, database_name, database_user or version,
+// each RequiresReplace) re-creates a database under its name, however long
+// the old one's teardown takes. A live database's name is still refused.
+func TestADeletingDatabasesNameIsFreeAtOnce(t *testing.T) {
+	svc, cl := newService()
+	svc.Authz = &fakeChecker{allow: true}
+	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
+	ctx := ctxAs("user-a")
+
+	first, err := svc.CreatePostgres(ctx, CreatePostgresRequest{Name: "example-postgres-instance", Plan: "basic-256mb"})
+	if err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	holdAndDeleteDatabase(t, svc, cl, ctx, first.ID)
+
+	again, err := svc.CreatePostgres(ctx, CreatePostgresRequest{Name: "example-postgres-instance", Plan: "basic-256mb"})
+	if err != nil {
+		t.Fatalf("create under a deleting database's name = %v, want it created", err)
+	}
+	if again.ID == first.ID || again.Name != "example-postgres-instance" {
+		t.Fatalf("re-created database = %+v, want a new id named example-postgres-instance", again)
+	}
+
+	other, err := svc.CreatePostgres(ctx, CreatePostgresRequest{Name: "other", Plan: "basic-256mb"})
+	if err != nil {
+		t.Fatalf("create other: %v", err)
+	}
+	holdAndDeleteDatabase(t, svc, cl, ctx, again.ID)
+	renamed := "example-postgres-instance"
+	if got, err := svc.UpdatePostgres(ctx, other.ID, PostgresPatch{Name: &renamed}); err != nil || got.Name != renamed {
+		t.Fatalf("rename onto a deleting database's name = %+v, %v; want it renamed", got, err)
+	}
+
+	_, err = svc.CreatePostgres(ctx, CreatePostgresRequest{Name: "example-postgres-instance", Plan: "basic-256mb"})
+	if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), `"example-postgres-instance"`) {
+		t.Fatalf("create under a live database's name = %v, want the named 409", err)
 	}
 }

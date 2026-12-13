@@ -979,7 +979,11 @@ func (s *Service) GetPostgres(ctx context.Context, name string) (PostgresView, e
 // ensureDatabaseNameAvailable enforces Render's workspace-scoped display-name
 // uniqueness without coupling identity to that name. excludeID is the stable
 // metadata.name of an object being renamed. Unlabelled dev objects form
-// their own scope when the control-plane tenant resolver is disabled.
+// their own scope when the control-plane tenant resolver is disabled. A
+// database whose deletion was accepted holds no name, as it is absent from
+// every list and read (w22/079): Terraform's destroy-then-create under one
+// name succeeds at once, as on Render, however long CloudNativePG's teardown
+// takes.
 func (s *Service) ensureDatabaseNameAvailable(ctx context.Context, tenantID, name, excludeID string) error {
 	var list appv1alpha1.DatabaseList
 	if err := s.Client.List(ctx, &list, s.DatastoreListOptions(tenantID)...); err != nil {
@@ -987,7 +991,7 @@ func (s *Service) ensureDatabaseNameAvailable(ctx context.Context, tenantID, nam
 	}
 	for i := range list.Items {
 		d := &list.Items[i]
-		if d.Name == excludeID || d.Labels[core.LabelTenant] != tenantID {
+		if d.Name == excludeID || d.Labels[core.LabelTenant] != tenantID || !d.DeletionTimestamp.IsZero() {
 			continue
 		}
 		if d.Spec.Name == name {

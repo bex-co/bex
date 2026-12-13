@@ -28,6 +28,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -181,5 +182,76 @@ func TestDeletingKeyValueIsAbsentToEveryWrite(t *testing.T) {
 	}
 	if after := getKeyValueCR(t, cl, "gone").ResourceVersion; after != before {
 		t.Errorf("a verb patched the deleting KeyValue (resourceVersion %s → %s)", before, after)
+	}
+}
+
+// holdAndDelete deletes the Key Value id through DeleteKeyValue while a
+// finalizer holds its CR, as the operator's does while it purges the store,
+// so the name check lists it deleting.
+func holdAndDelete(t *testing.T, svc *Service, cl client.Client, ctx context.Context, id string) {
+	t.Helper()
+	var list appv1alpha1.KeyValueList
+	if err := cl.List(context.Background(), &list); err != nil {
+		t.Fatal(err)
+	}
+	for i := range list.Items {
+		kv := &list.Items[i]
+		if kv.Name != id {
+			continue
+		}
+		kv.Finalizers = append(kv.Finalizers, "app.bex.co/kv-finalizer")
+		if err := cl.Update(context.Background(), kv); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.DeleteKeyValue(ctx, id); err != nil {
+			t.Fatalf("DeleteKeyValue(%s): %v", id, err)
+		}
+		var held appv1alpha1.KeyValue
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(kv), &held); err != nil || held.DeletionTimestamp.IsZero() {
+			t.Fatalf("the deleted KeyValue %s is not held deleting: %v", id, err)
+		}
+		return
+	}
+	t.Fatalf("no KeyValue %s", id)
+}
+
+// w22/079: a store whose deletion was accepted holds no name. Its DELETE
+// answers 204 and every read 404 at once, so a create or a rename under its
+// name succeeds at once too, as on Render, where Terraform's destroy then
+// apply (and every RequiresReplace change) re-creates a store under its name.
+// A live store's name is still refused.
+func TestADeletingKeyValuesNameIsFreeAtOnce(t *testing.T) {
+	svc, cl := newService()
+	svc.Authz = &fakeChecker{allow: true}
+	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
+	ctx := ctxAs("user-a")
+
+	first, err := svc.CreateKeyValue(ctx, CreateKeyValueRequest{Name: "my-redis-instance", Plan: "starter"})
+	if err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	holdAndDelete(t, svc, cl, ctx, first.ID)
+
+	again, err := svc.CreateKeyValue(ctx, CreateKeyValueRequest{Name: "my-redis-instance", Plan: "starter"})
+	if err != nil {
+		t.Fatalf("create under a deleting store's name = %v, want it created", err)
+	}
+	if again.ID == first.ID || again.Name != "my-redis-instance" {
+		t.Fatalf("re-created store = %+v, want a new id named my-redis-instance", again)
+	}
+
+	other, err := svc.CreateKeyValue(ctx, CreateKeyValueRequest{Name: "other", Plan: "starter"})
+	if err != nil {
+		t.Fatalf("create other: %v", err)
+	}
+	holdAndDelete(t, svc, cl, ctx, again.ID)
+	renamed := "my-redis-instance"
+	if got, err := svc.UpdateKeyValue(ctx, other.ID, KeyValuePatch{Name: &renamed}); err != nil || got.Name != renamed {
+		t.Fatalf("rename onto a deleting store's name = %+v, %v; want it renamed", got, err)
+	}
+
+	_, err = svc.CreateKeyValue(ctx, CreateKeyValueRequest{Name: "my-redis-instance", Plan: "starter"})
+	if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), `"my-redis-instance"`) {
+		t.Fatalf("create under a live store's name = %v, want the named 409", err)
 	}
 }
