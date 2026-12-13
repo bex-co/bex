@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -300,9 +301,36 @@ type WebhookEndpointPatch struct {
 	disableReason *string
 }
 
+// IsEmpty reports whether patch sets no field.
+func (p WebhookEndpointPatch) IsEmpty() bool {
+	return p.Name == nil && p.URL == nil && p.EventTypes == nil && p.Enabled == nil && p.disableReason == nil
+}
+
+// Changes reports whether applying patch to cur modifies any persisted column.
+func (p WebhookEndpointPatch) Changes(cur WebhookEndpoint) bool {
+	if p.Name != nil && *p.Name != cur.Name {
+		return true
+	}
+	if p.URL != nil && *p.URL != cur.URL {
+		return true
+	}
+	if p.EventTypes != nil && !slices.Equal(*p.EventTypes, cur.EventTypes) {
+		return true
+	}
+	if p.Enabled != nil && *p.Enabled != cur.Enabled {
+		return true
+	}
+	if p.disableReason != nil && *p.disableReason != cur.DisabledReason {
+		return true
+	}
+	return false
+}
+
 // UpdateWebhookEndpoint merges into the row PostgreSQL locks, including any
 // changes committed while this request was in flight. Without permission to
 // repoint, a supplied URL must still match that row or the whole patch misses.
+// Empty and no-op patches return the current row without executing an UPDATE
+// or advancing updated_at.
 func (s *PGStore) UpdateWebhookEndpoint(ctx context.Context, tenantID, id string, patch WebhookEndpointPatch) (WebhookEndpoint, error) {
 	if !textBindable(id) {
 		return WebhookEndpoint{}, fmt.Errorf("webhook endpoint: %w", ErrNotFound)
@@ -310,24 +338,58 @@ func (s *PGStore) UpdateWebhookEndpoint(ctx context.Context, tenantID, id string
 	if patch.URL != nil && len(*patch.URL) > MaxWebhookURLBytes {
 		return WebhookEndpoint{}, fmt.Errorf("%w: webhook url exceeds %d bytes", ErrInvalid, MaxWebhookURLBytes)
 	}
-	e, err := scanWebhookEndpointWithLatest(s.Pool.QueryRow(ctx,
-		`WITH updated AS (
-		   UPDATE webhook_endpoints
-		   SET name = COALESCE($3, name), url = COALESCE($4, url),
-		       event_types = COALESCE($5, event_types), enabled = COALESCE($6, enabled),
-		       disabled_reason = CASE WHEN $6 AND NOT enabled THEN '' ELSE COALESCE($8, disabled_reason) END,
-		       notified_at = CASE WHEN $6 AND NOT enabled THEN NULL ELSE notified_at END,
-		       updated_at = now()
-		   WHERE id = $1 AND tenant_id = $2 AND ($4::text IS NULL OR $7 OR url = $4)
-		   RETURNING `+webhookEndpointColumns+`
-		 )
-		 SELECT `+webhookEndpointColumnsQualified+`, `+webhookEndpointLatestColumns+`
-		 FROM updated e`+webhookEndpointLatestJoin,
-		id, tenantID, patch.Name, patch.URL, patch.EventTypes, patch.Enabled, patch.CanRepoint, patch.disableReason))
-	if err != nil {
-		return WebhookEndpoint{}, classify("webhook endpoint", err)
+	if patch.IsEmpty() {
+		return s.GetWebhookEndpoint(ctx, tenantID, id)
 	}
-	return e, nil
+	var out WebhookEndpoint
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		var cur WebhookEndpoint
+		if err := tx.QueryRow(ctx,
+			`SELECT `+webhookEndpointColumns+`
+			 FROM webhook_endpoints
+			 WHERE id = $1 AND tenant_id = $2
+			 FOR NO KEY UPDATE`, id, tenantID,
+		).Scan(webhookEndpointScanTargets(&cur)...); err != nil {
+			return classify("webhook endpoint", err)
+		}
+		if patch.URL != nil && !patch.CanRepoint && cur.URL != *patch.URL {
+			return fmt.Errorf("webhook endpoint: %w", ErrNotFound)
+		}
+		if !patch.Changes(cur) {
+			e, err := scanWebhookEndpointWithLatest(tx.QueryRow(ctx,
+				`SELECT `+webhookEndpointColumnsQualified+`, `+webhookEndpointLatestColumns+`
+				 FROM webhook_endpoints e`+webhookEndpointLatestJoin+`
+				 WHERE e.id = $1 AND e.tenant_id = $2`, id, tenantID))
+			if err != nil {
+				return classify("webhook endpoint", err)
+			}
+			out = e
+			return nil
+		}
+		e, err := scanWebhookEndpointWithLatest(tx.QueryRow(ctx,
+			`WITH updated AS (
+			   UPDATE webhook_endpoints
+			   SET name = COALESCE($3, name), url = COALESCE($4, url),
+			       event_types = COALESCE($5, event_types), enabled = COALESCE($6, enabled),
+			       disabled_reason = CASE WHEN $6 AND NOT enabled THEN '' ELSE COALESCE($7, disabled_reason) END,
+			       notified_at = CASE WHEN $6 AND NOT enabled THEN NULL ELSE notified_at END,
+			       updated_at = now()
+			   WHERE id = $1 AND tenant_id = $2
+			   RETURNING `+webhookEndpointColumns+`
+			 )
+			 SELECT `+webhookEndpointColumnsQualified+`, `+webhookEndpointLatestColumns+`
+			 FROM updated e`+webhookEndpointLatestJoin,
+			id, tenantID, patch.Name, patch.URL, patch.EventTypes, patch.Enabled, patch.disableReason))
+		if err != nil {
+			return classify("webhook endpoint", err)
+		}
+		out = e
+		return nil
+	})
+	if err != nil {
+		return WebhookEndpoint{}, err
+	}
+	return out, nil
 }
 
 // WebhookEligibility is one stretch an endpoint was enabled (w4/m212):

@@ -1117,16 +1117,24 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, req UpdateRequ
 		patch.EventTypes = &types
 	}
 	workspaceID := s.WorkspaceOrDefault(ctx)
-	e, err := s.Store.UpdateWebhookEndpoint(ctx, workspaceID, id, patch)
-	if err != nil {
-		if repointErr != nil && errors.Is(err, store.ErrNotFound) {
-			// Distinguish a failed URL condition from a missing or foreign row.
-			if _, err := s.Store.GetWebhookEndpoint(ctx, workspaceID, id); err != nil {
-				return EndpointView{}, mapStoreErr(err)
-			}
-			return EndpointView{}, repointErr
+	var e store.WebhookEndpoint
+	if patch.IsEmpty() {
+		e, err = s.Store.GetWebhookEndpoint(ctx, workspaceID, id)
+		if err != nil {
+			return EndpointView{}, mapStoreErr(err)
 		}
-		return EndpointView{}, mapEndpointWriteErr(err)
+	} else {
+		e, err = s.Store.UpdateWebhookEndpoint(ctx, workspaceID, id, patch)
+		if err != nil {
+			if repointErr != nil && errors.Is(err, store.ErrNotFound) {
+				// Distinguish a failed URL condition from a missing or foreign row.
+				if _, err := s.Store.GetWebhookEndpoint(ctx, workspaceID, id); err != nil {
+					return EndpointView{}, mapStoreErr(err)
+				}
+				return EndpointView{}, repointErr
+			}
+			return EndpointView{}, mapEndpointWriteErr(err)
+		}
 	}
 	// The echo agrees with Get/List: only a caller passing the reveal
 	// predicate sees the exact destination and the signing secret, so a

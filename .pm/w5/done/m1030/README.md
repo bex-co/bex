@@ -26,7 +26,7 @@
 - **Expected outcome:** A dashboard user and an automation can edit separate settings without undoing each other’s work.
 - **Why now:** The dashboard sends only changed fields. A routine rename can restart traffic to a destination the team just retired.
 - **Render parity included.** [Render’s PATCH operation](https://api-docs.render.com/reference/update-webhook) makes name, URL, enabled state and event filter independently optional. It specifies an empty list for all events. Preserving disjoint writes concurrently is a bex consistency requirement. Render does not describe its locking strategy.
-- **Scope boundary:** [w34-routine/106](../../../w34-routine/106.md) owns timestamps on empty or identical updates. This work concerns competing writes to different fields. Leave registry credentials and policy changes out.
+- **Scope boundary:** [w34-routine/106](../../../w34-routine/done/106.md) owns timestamps on empty or identical updates. This work concerns competing writes to different fields. Leave registry credentials and policy changes out.
 
 ## Verification on 2026-12-12
 

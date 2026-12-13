@@ -382,6 +382,9 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 	if req.ExpiresAtSet {
 		expiresAt = req.ExpiresAt
 	}
+	if req.Secret == nil && name == existing.Name && username == existing.Username && timePtrEqual(expiresAt, existing.ExpiresAt) {
+		return toView(existing, s.Now()), nil
+	}
 	// The token is written inside the metadata update, before it commits: a
 	// failed OpenBao write rolls the row back, so the error never hides a
 	// saved username or expiry paired with the old token.
@@ -399,6 +402,13 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 		return CredentialView{}, mapStoreErr(err)
 	}
 	return toView(updated, s.Now()), nil
+}
+
+func timePtrEqual(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // Delete removes a credential's OpenBao secret before its Postgres row. Secret

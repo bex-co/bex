@@ -129,6 +129,9 @@ func (f *fakeEndpointStore) SetWebhookEndpointEnabled(_ context.Context, tenantI
 	if enabled {
 		reason = ""
 	}
+	if e.Enabled == enabled && (enabled || e.DisabledReason == reason) {
+		return e, nil
+	}
 	e.Enabled = enabled
 	e.DisabledReason = reason
 	e.UpdatedAt = time.Now().UTC()
@@ -140,6 +143,9 @@ func (f *fakeEndpointStore) UpdateWebhookEndpoint(_ context.Context, tenantID, i
 	e, ok := f.rows[id]
 	if !ok || e.TenantID != tenantID || (patch.URL != nil && !patch.CanRepoint && *patch.URL != e.URL) {
 		return store.WebhookEndpoint{}, store.ErrNotFound
+	}
+	if !patch.Changes(e) {
+		return e, nil
 	}
 	name := ptr.Deref(patch.Name, e.Name)
 	for otherID, existing := range f.rows {

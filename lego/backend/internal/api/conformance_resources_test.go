@@ -419,6 +419,9 @@ func (s *conformWebhookStore) UpdateWebhookEndpoint(_ context.Context, tenantID,
 	if !ok || ep.TenantID != tenantID || (patch.URL != nil && !patch.CanRepoint && *patch.URL != ep.URL) {
 		return store.WebhookEndpoint{}, store.ErrNotFound
 	}
+	if !patch.Changes(ep) {
+		return ep, nil
+	}
 	ep.Name = ptr.Deref(patch.Name, ep.Name)
 	ep.URL = ptr.Deref(patch.URL, ep.URL)
 	ep.EventTypes = slices.Clone(ptr.Deref(patch.EventTypes, ep.EventTypes))
