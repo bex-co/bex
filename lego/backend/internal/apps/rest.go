@@ -1512,7 +1512,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		domains, err = filterDomains(domains, domainFilter{
 			Names:              core.QueryNameList(r.URL, "name"),
 			VerificationStatus: q.Get("verificationStatus"), DomainType: q.Get("domainType"),
-			CreatedBefore: q.Get("createdBefore"), CreatedAfter: q.Get("createdAfter"),
+			CreatedBefore: core.QueryArg(q, "createdBefore"), CreatedAfter: core.QueryArg(q, "createdAfter"),
 		})
 		if err != nil {
 			return nil, err

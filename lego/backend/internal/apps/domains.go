@@ -1311,8 +1311,10 @@ func (s *Service) listDomainsFetched(ctx context.Context, app *appv1alpha1.App) 
 // domainFilter is Render's list-custom-domains filter set, each field by its
 // Render name. Every field is optional (empty ⇒ unfiltered).
 type domainFilter struct {
-	Names                                                       []string
-	VerificationStatus, DomainType, CreatedBefore, CreatedAfter string
+	Names                          []string
+	VerificationStatus, DomainType string
+	// CreatedBefore and CreatedAfter are nil when omitted; "" is a refusal.
+	CreatedBefore, CreatedAfter *string
 }
 
 // filterDomains applies Render's custom-domain list filters: exact names (any
@@ -1338,10 +1340,10 @@ func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
 		return nil, err
 	}
 	var created core.TimeWindow
-	if created.Before, err = core.ParseTime("createdBefore", f.CreatedBefore); err != nil {
+	if created.Before, err = core.ParseTimeArg("createdBefore", f.CreatedBefore); err != nil {
 		return nil, err
 	}
-	if created.After, err = core.ParseTime("createdAfter", f.CreatedAfter); err != nil {
+	if created.After, err = core.ParseTimeArg("createdAfter", f.CreatedAfter); err != nil {
 		return nil, err
 	}
 	if err := created.Validate("createdBefore", "createdAfter"); err != nil {

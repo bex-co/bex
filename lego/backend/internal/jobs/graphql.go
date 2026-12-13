@@ -88,9 +88,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				cursor := gqlutil.Str(p.Args, "cursor")
 				filter, err := FilterFromStrings(
 					gqlutil.StringList(p.Args["status"]),
-					gqlutil.Str(p.Args, "createdBefore"), gqlutil.Str(p.Args, "createdAfter"),
-					gqlutil.Str(p.Args, "startedBefore"), gqlutil.Str(p.Args, "startedAfter"),
-					gqlutil.Str(p.Args, "finishedBefore"), gqlutil.Str(p.Args, "finishedAfter"),
+					gqlutil.StrPtr(p.Args, "createdBefore"), gqlutil.StrPtr(p.Args, "createdAfter"),
+					gqlutil.StrPtr(p.Args, "startedBefore"), gqlutil.StrPtr(p.Args, "startedAfter"),
+					gqlutil.StrPtr(p.Args, "finishedBefore"), gqlutil.StrPtr(p.Args, "finishedAfter"),
 					cursor, limit,
 				)
 				if err != nil {

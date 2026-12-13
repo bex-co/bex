@@ -690,7 +690,8 @@ func StatusValid(s string) bool {
 }
 
 // FilterFromStrings builds a ListFilter from string-typed values coming from
-// REST query params or GraphQL/MCP args. All time fields accept RFC3339;
+// REST query params or GraphQL/MCP args. All time fields accept RFC3339 and
+// are nil when omitted (a bound sent empty is refused);
 // statuses is a list of JobStatus strings. Cursor flows through unchanged.
 //
 // A NEGATIVE limit is rejected here, not in each adapter, so every surface is
@@ -698,7 +699,7 @@ func StatusValid(s string) bool {
 // Zero stays legal: it is how an omitted limit arrives, and only an adapter
 // that can still see presence may reject an explicit one. See
 // core.ErrLimitNotPositive for why these lists reject rather than clamp.
-func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBefore, startedAfter, finishedBefore, finishedAfter, cursor string, limit int) (ListFilter, error) {
+func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBefore, startedAfter, finishedBefore, finishedAfter *string, cursor string, limit int) (ListFilter, error) {
 	if limit < 0 {
 		return ListFilter{}, core.ErrLimitNotPositive
 	}
@@ -706,7 +707,7 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 	var err error
 	pairs := []struct {
 		name string
-		val  string
+		val  *string
 		dst  *time.Time
 	}{
 		{"createdBefore", createdBefore, &f.CreatedBefore},
@@ -717,7 +718,7 @@ func FilterFromStrings(statuses []string, createdBefore, createdAfter, startedBe
 		{"finishedAfter", finishedAfter, &f.FinishedAfter},
 	}
 	for _, p := range pairs {
-		if *p.dst, err = core.ParseTime(p.name, p.val); err != nil {
+		if *p.dst, err = core.ParseTimeArg(p.name, p.val); err != nil {
 			return ListFilter{}, err
 		}
 	}

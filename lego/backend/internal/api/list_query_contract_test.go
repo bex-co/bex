@@ -628,7 +628,7 @@ func collectQueryVars(fn *ast.FuncDecl) (queryVars, getterVars map[string]bool) 
 				}
 			}
 		case *ast.FuncType:
-			// Match `get func(string) string` (e.g. parseBuildSourceFilter).
+			// Match `get func(string) string` or `func(string) *string` (e.g. parseBuildSourceFilter).
 			if isStringGetterFunc(t) {
 				for _, name := range field.Names {
 					getterVars[name.Name] = true
@@ -644,7 +644,11 @@ func isStringGetterFunc(ft *ast.FuncType) bool {
 		return false
 	}
 	pType, okP := ft.Params.List[0].Type.(*ast.Ident)
-	rType, okR := ft.Results.List[0].Type.(*ast.Ident)
+	result := ft.Results.List[0].Type
+	if star, ok := result.(*ast.StarExpr); ok { // a getter that keeps "sent empty" apart from omitted
+		result = star.X
+	}
+	rType, okR := result.(*ast.Ident)
 	return okP && okR && pType.Name == "string" && rType.Name == "string"
 }
 

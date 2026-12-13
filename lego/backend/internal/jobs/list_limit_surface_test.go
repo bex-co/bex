@@ -265,7 +265,7 @@ func TestPositiveLimitReachesTheStoreOnEverySurface(t *testing.T) {
 // would return unfiltered history looking like a filtered page).
 // (REST's arm is already tabled in TestListJobsFilterEdgeCases.)
 func TestListFilterRejectsMalformedTimeOnEverySurface(t *testing.T) {
-	_, err := FilterFromStrings(nil, "not-a-time", "", "", "", "", "", "", 0)
+	_, err := FilterFromStrings(nil, bound("not-a-time"), nil, nil, nil, nil, nil, "", 0)
 	if !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("err = %v, want a core.ErrBadRequest", err)
 	}

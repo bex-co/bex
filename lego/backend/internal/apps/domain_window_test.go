@@ -25,11 +25,11 @@ import (
 
 func TestFilterDomainsRefusesAnInvertedWindow(t *testing.T) {
 	early, late := "2026-07-01T00:00:00Z", "2026-07-01T01:00:00Z"
-	_, err := filterDomains(nil, domainFilter{CreatedBefore: early, CreatedAfter: late})
+	_, err := filterDomains(nil, domainFilter{CreatedBefore: &early, CreatedAfter: &late})
 	if !errors.Is(err, core.ErrBadRequest) || err.Error() != "bad request: createdAfter must be before or equal to createdBefore" {
 		t.Fatalf("inverted = %v", err)
 	}
-	if _, err := filterDomains(nil, domainFilter{CreatedBefore: early, CreatedAfter: early}); err != nil {
+	if _, err := filterDomains(nil, domainFilter{CreatedBefore: &early, CreatedAfter: &early}); err != nil {
 		t.Fatalf("equal pair = %v, want valid", err)
 	}
 }

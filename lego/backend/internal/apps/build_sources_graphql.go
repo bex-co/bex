@@ -185,7 +185,7 @@ func (s *Service) buildSourceGQLQueryFields() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.listBuildSourcesPageRaw(p.Context, gqlutil.Str(p.Args, "ownerId"),
 					gqlutil.StringList(p.Args["name"]),
-					func(k string) string { return gqlutil.Str(p.Args, k) },
+					func(k string) *string { return gqlutil.StrPtr(p.Args, k) },
 					gqlutil.Str(p.Args, "cursor"),
 					func() (int, error) { return gqlutil.PageLimitOrDefault(p.Args) })
 			},
@@ -328,10 +328,10 @@ type listBuildSourcesArgs struct {
 	OwnerID       string   `json:"ownerId,omitempty" jsonschema:"the workspace id; defaults to your workspace"`
 	Name          []string `json:"name,omitempty" jsonschema:"only build sources with these names"`
 	ProjectID     string   `json:"projectId,omitempty" jsonschema:"only build sources scoped to this project"`
-	CreatedBefore string   `json:"createdBefore,omitempty" jsonschema:"RFC3339; only build sources created before this time"`
-	CreatedAfter  string   `json:"createdAfter,omitempty" jsonschema:"RFC3339; only build sources created after this time"`
-	UpdatedBefore string   `json:"updatedBefore,omitempty" jsonschema:"RFC3339; only build sources updated before this time"`
-	UpdatedAfter  string   `json:"updatedAfter,omitempty" jsonschema:"RFC3339; only build sources updated after this time"`
+	CreatedBefore *string  `json:"createdBefore,omitempty" jsonschema:"RFC3339; only build sources created before this time"`
+	CreatedAfter  *string  `json:"createdAfter,omitempty" jsonschema:"RFC3339; only build sources created after this time"`
+	UpdatedBefore *string  `json:"updatedBefore,omitempty" jsonschema:"RFC3339; only build sources updated before this time"`
+	UpdatedAfter  *string  `json:"updatedAfter,omitempty" jsonschema:"RFC3339; only build sources updated after this time"`
 	Cursor        string   `json:"cursor,omitempty" jsonschema:"the cursor of the previous page's last build source"`
 	Limit         *int     `json:"limit,omitempty" jsonschema:"page size, default 20, at most 100"`
 }
@@ -370,8 +370,8 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listBuildSourcesArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildSourcesArgs) (*mcp.CallToolResult, listBuildSourcesResult, error) {
 		page, err := s.listBuildSourcesPageRaw(ctx, in.OwnerID, in.Name,
-			func(k string) string {
-				return map[string]string{"projectId": in.ProjectID, "createdBefore": in.CreatedBefore, "createdAfter": in.CreatedAfter,
+			func(k string) *string {
+				return map[string]*string{"projectId": &in.ProjectID, "createdBefore": in.CreatedBefore, "createdAfter": in.CreatedAfter,
 					"updatedBefore": in.UpdatedBefore, "updatedAfter": in.UpdatedAfter}[k]
 			},
 			in.Cursor,

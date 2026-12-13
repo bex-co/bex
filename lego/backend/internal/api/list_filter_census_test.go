@@ -385,22 +385,10 @@ func reaches(a answer) bool { return !a.refused || !unreached.MatchString(a.mess
 // "<operation> | <case>", with the inbox note that owns it. A key whose
 // disagreement is gone fails the test, so the list only shrinks.
 var censusDrift = map[string]string{
-	"list-build-sources | createdAfter empty":   "w2/109",
-	"list-build-sources | createdBefore empty":  "w2/109",
-	"list-build-sources | updatedAfter empty":   "w2/109",
-	"list-build-sources | updatedBefore empty":  "w2/109",
-	"list-custom-domains | createdAfter empty":  "w2/109",
-	"list-custom-domains | createdBefore empty": "w2/109",
-	"list-job | createdAfter empty":             "w2/109",
-	"list-job | createdBefore empty":            "w2/109",
-	"list-job | startedAfter empty":             "w2/109",
-	"list-job | startedBefore empty":            "w2/109",
-	"list-job | finishedAfter empty":            "w2/109",
-	"list-job | finishedBefore empty":           "w2/109",
-	"list-logs-values | label unknown value":    "w2/110",
-	"list-sandboxes | status unknown value":     "w2/110",
-	"list-logs | limit 0":                       "w2/110",
-	"list-logs | limit 101":                     "w2/110",
+	"list-logs-values | label unknown value": "w2/110",
+	"list-sandboxes | status unknown value":  "w2/110",
+	"list-logs | limit 0":                    "w2/110",
+	"list-logs | limit 101":                  "w2/110",
 }
 
 // censusUnwired is every twin the in-memory server cannot drive end to end,

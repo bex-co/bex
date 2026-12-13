@@ -592,14 +592,18 @@ func validateBuildSourceFilter(f BuildSourceFilter) error {
 }
 
 // parseBuildSourceFilter reads Render's list-build-sources filters, get
-// returning each by its Render name (projectId, createdBefore, …).
-func parseBuildSourceFilter(names []string, get func(string) string) (BuildSourceFilter, error) {
-	f := BuildSourceFilter{Names: names, ProjectID: get("projectId")}
+// returning each by its Render name (projectId, createdBefore, …) as nil when
+// omitted, so a bound sent empty is refused like any other malformed one.
+func parseBuildSourceFilter(names []string, get func(string) *string) (BuildSourceFilter, error) {
+	f := BuildSourceFilter{Names: names}
+	if p := get("projectId"); p != nil {
+		f.ProjectID = *p
+	}
 	for field, dst := range map[string]*time.Time{
 		"createdBefore": &f.CreatedBefore, "createdAfter": &f.CreatedAfter,
 		"updatedBefore": &f.UpdatedBefore, "updatedAfter": &f.UpdatedAfter,
 	} {
-		t, err := core.ParseTime(field, get(field))
+		t, err := core.ParseTimeArg(field, get(field))
 		if err != nil {
 			return BuildSourceFilter{}, err
 		}
@@ -613,7 +617,7 @@ func parseBuildSourceFilter(names []string, get func(string) string) (BuildSourc
 
 // listBuildSourcesRaw authorizes the workspace first, then parses and validates
 // the caller's query filters so unauthorized callers receive 403 before 400.
-func (s *Service) listBuildSourcesRaw(ctx context.Context, ownerID string, names []string, get func(string) string) ([]BuildSourceView, error) {
+func (s *Service) listBuildSourcesRaw(ctx context.Context, ownerID string, names []string, get func(string) *string) ([]BuildSourceView, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.AuthorizeAs(ctx, "apps.ListBuildSources", core.RelCanView); err != nil {
 		return nil, err
@@ -627,7 +631,7 @@ func (s *Service) listBuildSourcesRaw(ctx context.Context, ownerID string, names
 
 // listBuildSourcesPageRaw is one page of listBuildSourcesRaw, authorizing the
 // workspace before validating limit or filter parameters.
-func (s *Service) listBuildSourcesPageRaw(ctx context.Context, ownerID string, names []string, get func(string) string, after string, parseLimit func() (int, error)) ([]BuildSourceView, error) {
+func (s *Service) listBuildSourcesPageRaw(ctx context.Context, ownerID string, names []string, get func(string) *string, after string, parseLimit func() (int, error)) ([]BuildSourceView, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.AuthorizeAs(ctx, "apps.ListBuildSources", core.RelCanView); err != nil {
 		return nil, err
@@ -1216,7 +1220,7 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 		q := r.URL.Query()
 		names := core.QueryNameList(r.URL, "name")
 		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), func(ctx context.Context, owner string) ([]BuildSourceView, error) {
-			return s.listBuildSourcesRaw(ctx, owner, names, q.Get)
+			return s.listBuildSourcesRaw(ctx, owner, names, func(k string) *string { return core.QueryArg(q, k) })
 		})
 		if err != nil {
 			return nil, err

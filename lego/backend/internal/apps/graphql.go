@@ -1633,7 +1633,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				out, err = filterDomains(out, domainFilter{
 					Names:              gqlutil.StringList(p.Args["name"]),
 					VerificationStatus: gqlutil.Str(p.Args, "verificationStatus"), DomainType: gqlutil.Str(p.Args, "domainType"),
-					CreatedBefore: gqlutil.Str(p.Args, "createdBefore"), CreatedAfter: gqlutil.Str(p.Args, "createdAfter"),
+					CreatedBefore: gqlutil.StrPtr(p.Args, "createdBefore"), CreatedAfter: gqlutil.StrPtr(p.Args, "createdAfter"),
 				})
 				if err != nil {
 					return nil, err

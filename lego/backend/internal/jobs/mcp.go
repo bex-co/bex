@@ -34,12 +34,12 @@ import (
 type listJobsArgs struct {
 	ServiceID      string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
 	Statuses       []string `json:"status,omitempty" jsonschema:"include jobs in any of these statuses (pending, running, succeeded, failed, canceled)"`
-	CreatedBefore  string   `json:"createdBefore,omitempty" jsonschema:"include jobs created before this RFC3339 timestamp"`
-	CreatedAfter   string   `json:"createdAfter,omitempty" jsonschema:"include jobs created after this RFC3339 timestamp"`
-	StartedBefore  string   `json:"startedBefore,omitempty" jsonschema:"include jobs started before this RFC3339 timestamp"`
-	StartedAfter   string   `json:"startedAfter,omitempty" jsonschema:"include jobs started after this RFC3339 timestamp"`
-	FinishedBefore string   `json:"finishedBefore,omitempty" jsonschema:"include jobs finished before this RFC3339 timestamp"`
-	FinishedAfter  string   `json:"finishedAfter,omitempty" jsonschema:"include jobs finished after this RFC3339 timestamp"`
+	CreatedBefore  *string  `json:"createdBefore,omitempty" jsonschema:"include jobs created before this RFC3339 timestamp"`
+	CreatedAfter   *string  `json:"createdAfter,omitempty" jsonschema:"include jobs created after this RFC3339 timestamp"`
+	StartedBefore  *string  `json:"startedBefore,omitempty" jsonschema:"include jobs started before this RFC3339 timestamp"`
+	StartedAfter   *string  `json:"startedAfter,omitempty" jsonschema:"include jobs started after this RFC3339 timestamp"`
+	FinishedBefore *string  `json:"finishedBefore,omitempty" jsonschema:"include jobs finished before this RFC3339 timestamp"`
+	FinishedAfter  *string  `json:"finishedAfter,omitempty" jsonschema:"include jobs finished after this RFC3339 timestamp"`
 	Limit          *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default: 100)"`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"keyset cursor from the previous list_jobs call; omit for the first page"`
 }
