@@ -61,11 +61,21 @@
 
 - [ ] **m1050** — [Workspace billing email and billing-info writes validate addresses before Stripe, reject malformed `taxId.type`, and roll back orphaned Stripe Tax IDs atomically across REST, GraphQL and MCP](m1050/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 3; verified against Render billing artifacts and `origin/main` `7fe1164001`; transfers w34-routine/236, 248, 139).
 
+- [ ] **m1059** — [Preserve sandbox image lineage, group cleanup, and execution routing across async creates and suspend/resume](m1059/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, Render Sandboxes, item 1; double-checked against `origin/main` `4e80ab24e5` and Render Sandboxes docs; transfers w34-routine/522, 140, 491, and the remaining `executionsTarget` half of 523).
+
+- [ ] **m1060** — [Enforce Render's brokered-credential template/domain validation, existence-before-validation, and atomic no-op-safe sandbox-group updates](m1060/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, Render Sandboxes, item 2; double-checked against `origin/main` `4e80ab24e5`, Render OpenAPI, and ADR122; transfers w34-routine/387, 112, 475, and the group/credential slices of 238; w34-routine/111 dropped as contradicting Render's OpenAPI).
+
+- [ ] **m1061** — [Align sandbox execution, file-transfer, snapshot, stop, and cost authorization with Render's sensitive-access and billing gates](m1061/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, Render Sandboxes, item 3; double-checked against `origin/main` `4e80ab24e5` and Render API-keys/roles docs; transfers w34-routine/222, 341, 455, 461, and the `CreateSnapshot` slice of 238).
+
+- [ ] **m1062** — [Prevent orphaned failed sandbox images and bound OCI layer inspection inside `bex-api`](m1062/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, Render Sandboxes, item 4; double-checked against `origin/main` `4e80ab24e5` and Render `sandboxes-limits` docs; transfers w34-routine/502 and the remaining tar-entry/`fileTree`/sub-timeout half of 509).
+
 ## Inbox
 
 - [ ] **030** — [Organization and workspace role mutations return the full member shape (`workspaceRoles`, `isSelf`, `isOwner`) across GraphQL, MCP and REST](030.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 4; verified on `origin/main` `7fe1164001`; transfers w34-routine/331 and the remaining `IsOwner` gap of w34-routine/268)
 
 - [ ] **031** — [`SetWorkspacePrivacy` rejects blank/whitespace `privacy`, and MCP `set_workspace_privacy` / `create_organization_workspace` return `organizationId` and `privacy`](031.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 5; verified on `origin/main` `7fe1164001`; transfers w34-routine/336, 337)
+
+- [ ] **032** — [Hydrate GraphQL `Sandbox` details and `SandboxGroup` counters on every resolver, and write Render's sandbox `RateLimit-*` headers on MCP and GraphQL](032.md) (~1h) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, Render Sandboxes, item 5; double-checked on `origin/main` `4e80ab24e5`; transfers w34-routine/462, 463, 231)
 
 - [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.
 
