@@ -1908,29 +1908,43 @@ describe("AgentEnvironmentCard", () => {
     });
   });
 
-  // w7/m392: admins choose the available agents; Muse Code (whose provider
-  // may train on session data, ADR108) turns on only through an
-  // acknowledgement.
+  // w7/m392: admins choose the available agents; an agent listed in
+  // agentDataUse (whose provider may train on session data) turns on only
+  // through an acknowledgement.
   describe("available agents", () => {
     const toggle = (name: string) => screen.getByRole("switch", { name });
+    const withDataUse = agentEnvironment({
+      enabledAgents: ["claude", "codex", "gemini"],
+      agentDataUse: [
+        {
+          __typename: "AgentDataUse",
+          agent: "muse",
+          acknowledgedAt: null,
+          acknowledgedBy: null,
+        },
+      ],
+    });
 
     it("turns an agent off by replacing the enabled list", async () => {
       const { update, user } = setup();
       expect(toggle("Codex")).toBeChecked();
-      expect(toggle("Muse Code")).not.toBeChecked();
+      expect(toggle("Muse Code")).toBeChecked();
       await user.click(toggle("Codex"));
       expect(update).toHaveBeenCalledWith({
-        enabledAgents: ["claude", "gemini"],
+        enabledAgents: ["claude", "deepseek", "gemini", "muse"],
       });
     });
 
-    it("asks for the data-use acknowledgement before turning Muse Code on", async () => {
-      const { update, user } = setup();
+    it("asks for the data-use acknowledgement before turning a gated agent on", async () => {
+      const { update, user } = setup(withDataUse);
+      expect(toggle("Muse Code")).not.toBeChecked();
       await user.click(toggle("Muse Code"));
       expect(update).not.toHaveBeenCalled();
       const dialog = await screen.findByRole("alertdialog");
       expect(
-        within(dialog).getByText(/Meta may use the prompts, code, files/),
+        within(dialog).getByText(
+          /model provider may use the prompts, code, files/,
+        ),
       ).toBeInTheDocument();
       await user.click(
         within(dialog).getByRole("button", { name: "Acknowledge and turn on" }),

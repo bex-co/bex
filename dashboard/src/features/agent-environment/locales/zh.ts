@@ -1272,17 +1272,18 @@ const zhAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.agentsDataUseNote": {
     message: "其模型提供方可能使用会话发送的内容训练模型。",
     description:
-      "Settings \u2192 Agents: note under an agent whose provider trains on session data (Muse Code)",
+      "Settings \u2192 Agents: note under an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseTitle": {
     message: "开启 {agent}？",
     description:
       "Confirm title before turning on an agent whose provider trains on session data",
   },
-  "agentEnvironment.agentsDataUseBody.muse": {
+  "agentEnvironment.agentsDataUseBody": {
     message:
-      "该智能体运行在 Meta 的贡献者层级上。Meta 可能使用其会话发送的提示词、代码、文件和上下文以及返回的回复来训练其模型。开启它即表示你作为管理员代表工作区确认这一点。",
-    description: "Confirm body: Muse Code's data-use acknowledgement (ADR108)",
+      "该智能体的模型提供方可能使用其会话发送的提示词、代码、文件和上下文以及返回的回复来训练其模型。开启它即表示你作为管理员代表工作区确认这一点。",
+    description:
+      "Confirm body: data-use acknowledgement for an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseConfirm": {
     message: "确认并开启",

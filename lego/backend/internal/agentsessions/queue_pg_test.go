@@ -672,7 +672,6 @@ func TestAMessageWaitsOutARefusalAPersonCanFix(t *testing.T) {
 			e.svc.Base.TwoFactor = gate
 			if tc.agent != "" {
 				enableMetaRoute(t)
-				enableMuse(e.svc, e.ws)
 				in := e.input("")
 				in.AgentConfig = AgentConfig{Agent: tc.agent, Task: "fix the tests"}
 				view, err := e.svc.Create(caller("alice"), in)

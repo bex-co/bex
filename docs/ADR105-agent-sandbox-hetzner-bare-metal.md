@@ -303,7 +303,7 @@ Since 09:30 UTC, three machines in other pools (two `cx33`, one `cx43`) have fai
 
 **Since 2026-11-15 22:41 UTC: another agent and a twice-daily schedule.** The automations were changed on production, outside this repository:
 
-- The agent is now `muse`, with model `muse-spark-1.3-contributor`.
+- The agent is now `muse`, with model `muse-spark-1.3-contributor` (updated to `muse-ember-1.1` on 2026-12-12, [ADR108](ADR108-muse-code-agent.md) D4; the automations omit `model` so they pick up the profile's model automatically).
 - Each routine runs every 12 hours, and the starts are 90 minutes apart.
 - `rt-fix-prod-crashes` was disabled at 01:57 UTC on 2026-11-16.
 - All eight still name `agent-4c-8g`.

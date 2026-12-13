@@ -25,6 +25,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 //go:embed agent-profiles.json
@@ -64,7 +65,8 @@ type AgentProfile struct {
 	PlatformOnly bool `json:"platformOnly,omitempty"`
 	// RequiresDataUseAcknowledgement marks a profile whose model provider may
 	// train on what its sessions send: it stays off in a workspace until an
-	// admin acknowledges that (w7/m392; ADR108, Meta's contributor tier).
+	// admin acknowledges that (w7/m392; originally set for muse on Meta's
+	// contributor tier, removed when muse moved to Standard-mode muse-ember-1.1).
 	RequiresDataUseAcknowledgement bool `json:"requiresDataUseAcknowledgement,omitempty"`
 	// SessionConfig is the ACP session config the driver sets after
 	// session/new and session/load (ADR108 D3).
@@ -99,6 +101,7 @@ type ModelProxyRoute struct {
 
 var (
 	agentProfilesManifest    AgentProfileManifest
+	agentProfilesMu          sync.RWMutex
 	agentProfilesByID        map[string]AgentProfile
 	profileIDPattern         = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	profileExecutablePattern = regexp.MustCompile(`^/usr/local/bin/[a-zA-Z0-9_-]+$`)
@@ -230,6 +233,8 @@ func validateOptionalProfileFields(profile AgentProfile) error {
 
 // AgentProfileIDs returns the supported public profile identifiers in stable order.
 func AgentProfileIDs() []string {
+	agentProfilesMu.RLock()
+	defer agentProfilesMu.RUnlock()
 	ids := make([]string, 0, len(agentProfilesByID))
 	for id := range agentProfilesByID {
 		ids = append(ids, id)
@@ -240,7 +245,9 @@ func AgentProfileIDs() []string {
 
 // LookupAgentProfile resolves a public profile id to the release-locked manifest row.
 func LookupAgentProfile(agent string) (AgentProfile, bool) {
+	agentProfilesMu.RLock()
 	profile, ok := agentProfilesByID[strings.ToLower(strings.TrimSpace(agent))]
+	agentProfilesMu.RUnlock()
 	profile.Args = slices.Clone(profile.Args)
 	profile.Env = maps.Clone(profile.Env)
 	profile.SessionState = slices.Clone(profile.SessionState)
@@ -255,6 +262,30 @@ func LookupAgentProfile(agent string) (AgentProfile, bool) {
 		profile.ModelProxy.BaseURLSuffix = &value
 	}
 	return profile, ok
+}
+
+// SetProfileRequiresDataUseForTest overrides RequiresDataUseAcknowledgement on
+// an existing manifest profile for a test and returns a restore function. It
+// lets tests exercise the data-use acknowledgement gate even when no shipped
+// profile currently requires one.
+func SetProfileRequiresDataUseForTest(agent string, required bool) func() {
+	id := strings.ToLower(strings.TrimSpace(agent))
+	agentProfilesMu.Lock()
+	prev, ok := agentProfilesByID[id]
+	if ok {
+		updated := prev
+		updated.RequiresDataUseAcknowledgement = required
+		agentProfilesByID[id] = updated
+	}
+	agentProfilesMu.Unlock()
+	return func() {
+		if !ok {
+			return
+		}
+		agentProfilesMu.Lock()
+		agentProfilesByID[id] = prev
+		agentProfilesMu.Unlock()
+	}
 }
 
 // AgentProfileCommand returns the operator-owned executable for a profile id.

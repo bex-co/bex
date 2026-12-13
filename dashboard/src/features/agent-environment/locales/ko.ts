@@ -1301,17 +1301,18 @@ const koAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "모델 제공업체가 세션에서 전송된 내용을 학습에 사용할 수 있습니다.",
     description:
-      "Settings → Agents: note under an agent whose provider trains on session data (Muse Code)",
+      "Settings → Agents: note under an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseTitle": {
     message: "{agent} 에이전트를 켜시겠습니까?",
     description:
       "Confirm title before turning on an agent whose provider trains on session data",
   },
-  "agentEnvironment.agentsDataUseBody.muse": {
+  "agentEnvironment.agentsDataUseBody": {
     message:
-      "이 에이전트는 Meta의 기여자 티어에서 실행됩니다. Meta는 세션이 전송하는 프롬프트, 코드, 파일, 컨텍스트와 그에 대한 응답을 모델 학습에 사용할 수 있습니다. 켜면 관리자인 회원님이 워크스페이스를 대신하여 이를 인정한다는 사실이 기록됩니다.",
-    description: "Confirm body: Muse Code's data-use acknowledgement (ADR108)",
+      "이 에이전트의 모델 제공업체는 세션이 전송하는 프롬프트, 코드, 파일, 컨텍스트와 그에 대한 응답을 모델 학습에 사용할 수 있습니다. 켜면 관리자인 회원님이 워크스페이스를 대신하여 이를 인정한다는 사실이 기록됩니다.",
+    description:
+      "Confirm body: data-use acknowledgement for an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseConfirm": {
     message: "확인하고 켜기",

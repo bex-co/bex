@@ -84,9 +84,8 @@
           }
         }
       },
-      "model": "muse-spark-1.3-contributor",
+      "model": "muse-ember-1.1",
       "platformOnly": true,
-      "requiresDataUseAcknowledgement": true,
       "sessionConfig": {
         "sandbox": "disabled",
         "nativeApprovalPolicy": "allowAll",

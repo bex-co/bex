@@ -243,15 +243,26 @@ func (s *Service) decideAutomationRun(ctx context.Context, verb string, c store.
 	return "", "", "", err
 }
 
-// retiredTemplateModel lets a run whose template names a model the platform
-// catalog no longer offers (w10/m516), or one the workspace's admins turned
-// off (w10/m527), run the workspace's model instead of failing every fire
+// retiredTemplateModel lets a run whose template names a model the profile no
+// longer runs (a fixed-model profile moved to a newer release), a model the
+// platform catalog no longer offers (w10/m516), or one the workspace's admins
+// turned off (w10/m527) run the current model instead of failing every fire
 // until someone edits it: it clears req's model and returns the note the run
 // records, or "" when the model still stands. A manual create, or saving the
 // template again, still refuses that model.
 func (s *Service) retiredTemplateModel(ctx context.Context, req *CreateRequest) string {
 	model := req.AgentConfig.Model
-	if model == "" || !agentsession.PinnedAgent(req.AgentConfig.Agent) {
+	if model == "" {
+		return ""
+	}
+	if profile, _ := agentsession.LookupAgentProfile(req.AgentConfig.Agent); profile.Model != "" {
+		if model == profile.Model {
+			return ""
+		}
+		req.AgentConfig.Model = ""
+		return fmt.Sprintf("the template's model %s is no longer offered; this run used %s", model, profile.Model)
+	}
+	if !agentsession.PinnedAgent(req.AgentConfig.Agent) {
 		return ""
 	}
 	env, err := s.workspaceEnvironment(ctx, req.OwnerID)

@@ -1302,17 +1302,18 @@ const enAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.agentsDataUseNote": {
     message: "Its model provider may train on what its sessions send.",
     description:
-      "Settings \u2192 Agents: note under an agent whose provider trains on session data (Muse Code)",
+      "Settings \u2192 Agents: note under an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseTitle": {
     message: "Turn on {agent}?",
     description:
       "Confirm title before turning on an agent whose provider trains on session data",
   },
-  "agentEnvironment.agentsDataUseBody.muse": {
+  "agentEnvironment.agentsDataUseBody": {
     message:
-      "This agent runs on Meta's contributor tier. Meta may use the prompts, code, files and context its sessions send, and the responses they get back, to train its models. Turning it on records that you, as an admin, acknowledge this for the workspace.",
-    description: "Confirm body: Muse Code's data-use acknowledgement (ADR108)",
+      "This agent's model provider may use the prompts, code, files and context its sessions send, and the responses they get back, to train its models. Turning it on records that you, as an admin, acknowledge this for the workspace.",
+    description:
+      "Confirm body: data-use acknowledgement for an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseConfirm": {
     message: "Acknowledge and turn on",

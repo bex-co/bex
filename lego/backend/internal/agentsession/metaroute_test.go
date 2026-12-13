@@ -42,7 +42,7 @@ func mintMuse(t *testing.T, workspace string, keys *recordingKV, spend *spendLed
 }
 
 // The muse profile (ADR108) runs on the bex-owned Meta key in a
-// workspace, pinned to its contributor model, even where the workspace set a
+// workspace, pinned to its Muse Ember model, even where the workspace set a
 // key of its own (which is never read for it).
 func TestMetaRouteMintsTheMetaKeyPinnedToTheProfileModel(t *testing.T) {
 	enableMetaRoute(t)
@@ -52,7 +52,7 @@ func TestMetaRouteMintsTheMetaKeyPinnedToTheProfileModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Credential != testMetaKey || got.EndpointHost != MetaModelHost || got.Scheme != AuthSchemeBearer ||
-		got.PathPrefix != "" || got.PinnedModel != "muse-spark-1.3-contributor" {
+		got.PathPrefix != "" || got.PinnedModel != "muse-ember-1.1" {
 		t.Fatalf("mint = host %q scheme %q prefix %q pin %q metaKey=%v", got.EndpointHost, got.Scheme, got.PathPrefix, got.PinnedModel, got.Credential == testMetaKey)
 	}
 	if len(keys.reads) != 0 {

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -163,6 +164,7 @@ func TestAutomationCreatorReadsUsrID(t *testing.T) {
 // A data-use acknowledgement made with a key records the key's creator, and
 // reads as that member's usr- id; an acknowledger that names no one reads empty.
 func TestDataUseAcknowledgementReadsUsrID(t *testing.T) {
+	t.Cleanup(agentsession.SetProfileRequiresDataUseForTest("muse", true))
 	envs := newFakeEnvironments()
 	svc := environmentService("tea-a", envs)
 	svc.Authz = roleChecker{workspace: "tea-a", roles: map[string]string{"alice": "admin", "key-alice": "admin"}}

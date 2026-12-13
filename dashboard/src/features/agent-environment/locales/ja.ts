@@ -1317,17 +1317,18 @@ const jaAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "モデルプロバイダーは、セッションが送信する内容を学習に使用する場合があります。",
     description:
-      "Settings → Agents: note under an agent whose provider trains on session data (Muse Code)",
+      "Settings → Agents: note under an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseTitle": {
     message: "{agent} をオンにしますか？",
     description:
       "Confirm title before turning on an agent whose provider trains on session data",
   },
-  "agentEnvironment.agentsDataUseBody.muse": {
+  "agentEnvironment.agentsDataUseBody": {
     message:
-      "このエージェントは Meta のコントリビューターティアで動作します。Meta は、セッションが送信するプロンプト、コード、ファイル、コンテキストと、それに対する応答を、モデルの学習に使用する場合があります。オンにすると、管理者であるあなたがワークスペースを代表してこれを承諾したことが記録されます。",
-    description: "Confirm body: Muse Code's data-use acknowledgement (ADR108)",
+      "このエージェントのモデルプロバイダーは、セッションが送信するプロンプト、コード、ファイル、コンテキストと、それに対する応答を、モデルの学習に使用する場合があります。オンにすると、管理者であるあなたがワークスペースを代表してこれを承諾したことが記録されます。",
+    description:
+      "Confirm body: data-use acknowledgement for an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseConfirm": {
     message: "承諾してオンにする",

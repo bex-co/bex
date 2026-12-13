@@ -1330,17 +1330,18 @@ const deAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "Sein Modellanbieter darf mit dem trainieren, was seine Sitzungen senden.",
     description:
-      "Settings → Agents: note under an agent whose provider trains on session data (Muse Code)",
+      "Settings → Agents: note under an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseTitle": {
     message: "{agent} einschalten?",
     description:
       "Confirm title before turning on an agent whose provider trains on session data",
   },
-  "agentEnvironment.agentsDataUseBody.muse": {
+  "agentEnvironment.agentsDataUseBody": {
     message:
-      "Dieser Agent läuft auf der Contributor-Stufe von Meta. Meta darf die Prompts, den Code, die Dateien und den Kontext, die seine Sitzungen senden, sowie die erhaltenen Antworten zum Training seiner Modelle verwenden. Beim Einschalten wird festgehalten, dass du als Admin dies für den Workspace zur Kenntnis nimmst.",
-    description: "Confirm body: Muse Code's data-use acknowledgement (ADR108)",
+      "Der Modellanbieter dieses Agents darf die Prompts, den Code, die Dateien und den Kontext, die seine Sitzungen senden, sowie die erhaltenen Antworten zum Training seiner Modelle verwenden. Beim Einschalten wird festgehalten, dass du als Admin dies für den Workspace zur Kenntnis nimmst.",
+    description:
+      "Confirm body: data-use acknowledgement for an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseConfirm": {
     message: "Zur Kenntnis nehmen und einschalten",

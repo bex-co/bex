@@ -51,24 +51,18 @@ test("writeMuseSettings pins the model, turns workflows off and keeps the rest",
       run: { workflow_trigger_mode: "auto", parallel_tool_calls: true },
     }),
   );
-  await writeMuseSettings(
-    { XDG_CONFIG_HOME: configHome },
-    "muse-spark-1.3-contributor",
-  );
+  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, "muse-ember-1.1");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
     schema_version: 1,
-    model: "muse-spark-1.3-contributor",
+    model: "muse-ember-1.1",
     theme: "x",
     run: { workflow_trigger_mode: "off", parallel_tool_calls: true },
   });
   await writeFile(file, "{not json");
-  await writeMuseSettings(
-    { XDG_CONFIG_HOME: configHome },
-    "muse-spark-1.3-contributor",
-  );
+  await writeMuseSettings({ XDG_CONFIG_HOME: configHome }, "muse-ember-1.1");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
     schema_version: 1,
-    model: "muse-spark-1.3-contributor",
+    model: "muse-ember-1.1",
     run: { workflow_trigger_mode: "off" },
   });
   // A profile without a model keeps Muse's own model and still runs without
@@ -84,7 +78,7 @@ test("writeMuseSettings pins the model, turns workflows off and keeps the rest",
 test("a muse session gets its model, no workflows and its session config before the first prompt", async () => {
   const config = await tempConfig({
     profile: "muse",
-    model: "muse-spark-1.3-contributor",
+    model: "muse-ember-1.1",
     sessionConfig: museConfig,
   });
   const callLog = path.join(config.root, "calls.log");
@@ -102,7 +96,7 @@ test("a muse session gets its model, no workflows and its session config before 
   // The settings the adapter found when it started, which is when Muse's
   // host reads them.
   const settings = JSON.parse(await readFile(settingsLog, "utf8"));
-  assert.equal(settings.model, "muse-spark-1.3-contributor");
+  assert.equal(settings.model, "muse-ember-1.1");
   assert.equal(settings.run.workflow_trigger_mode, "off");
   const calls = (await readFile(callLog, "utf8")).trim().split("\n");
   const firstConfig = calls.indexOf("session/set_config_option");
@@ -170,7 +164,7 @@ test("the muse release profile loads with its model and session config", () => {
     BEX_AGENT_MODEL_API_KEY: "bex-model-proxy-placeholder-ags-test",
   });
   assert.equal(config.command, "/usr/local/bin/muse-code-acp");
-  assert.equal(config.model, "muse-spark-1.3-contributor");
+  assert.equal(config.model, "muse-ember-1.1");
   assert.deepEqual(config.sessionConfig, museConfig);
   assert.equal(config.modelBaseUrlEnvName, "MUSE_CODE_ACP_GATEWAY_URL");
   assert.equal(config.modelBaseUrl, "http://gateway/model/ns/ags/v1");

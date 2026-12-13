@@ -255,4 +255,16 @@ func TestAutomationTemplateModelAndARetiredOne(t *testing.T) {
 	if req.AgentConfig.Model != "" || note != "the template's model anthropic/claude-sonnet-4.5 is no longer offered; this run used "+agentsession.DefaultDevModel {
 		t.Fatalf("retired model: model %q note %q", req.AgentConfig.Model, note)
 	}
+
+	// A fixed-model profile whose release model changed also falls back
+	// instead of failing every scheduled fire with AGENT_SESSION_MODEL_PINNED.
+	museReq := CreateRequest{OwnerID: "tea-a", AgentConfig: AgentConfig{Agent: "muse", Model: "muse-ember-1.1"}}
+	if note := svc.retiredTemplateModel(caller("alice"), &museReq); note != "" || museReq.AgentConfig.Model != "muse-ember-1.1" {
+		t.Fatalf("current fixed model was retired: %q %q", note, museReq.AgentConfig.Model)
+	}
+	museReq.AgentConfig.Model = "muse-spark-1.3-contributor"
+	note = svc.retiredTemplateModel(caller("alice"), &museReq)
+	if museReq.AgentConfig.Model != "" || note != "the template's model muse-spark-1.3-contributor is no longer offered; this run used muse-ember-1.1" {
+		t.Fatalf("retired fixed model: model %q note %q", museReq.AgentConfig.Model, note)
+	}
 }

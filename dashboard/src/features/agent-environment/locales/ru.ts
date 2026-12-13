@@ -1328,17 +1328,18 @@ const ruAgentEnvironment: Record<string, TranslationEntry> = {
     message:
       "Его поставщик модели может обучаться на данных, которые отправляют сессии.",
     description:
-      "Settings → Agents: note under an agent whose provider trains on session data (Muse Code)",
+      "Settings → Agents: note under an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseTitle": {
     message: "Включить {agent}?",
     description:
       "Confirm title before turning on an agent whose provider trains on session data",
   },
-  "agentEnvironment.agentsDataUseBody.muse": {
+  "agentEnvironment.agentsDataUseBody": {
     message:
-      "Этот агент работает на уровне для контрибьюторов Meta. Meta может использовать запросы, код, файлы и контекст, которые отправляют его сессии, а также полученные ответы для обучения своих моделей. Включение фиксирует, что вы как администратор подтверждаете это для рабочего пространства.",
-    description: "Confirm body: Muse Code's data-use acknowledgement (ADR108)",
+      "Поставщик модели этого агента может использовать запросы, код, файлы и контекст, которые отправляют его сессии, а также полученные ответы для обучения своих моделей. Включение фиксирует, что вы как администратор подтверждаете это для рабочего пространства.",
+    description:
+      "Confirm body: data-use acknowledgement for an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseConfirm": {
     message: "Принять и включить",

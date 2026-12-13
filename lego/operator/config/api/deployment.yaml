@@ -696,7 +696,7 @@ spec:
                   key: openrouter-api-key
                   optional: true
             # ADR108: the platform-only muse profile runs on Meta's official
-            # API with this bex-owned key (muse-spark-1.3-contributor only),
+            # API with this bex-owned key (muse-ember-1.1 only),
             # in every workspace. Optional like the key above:
             # absent, muse is offered nowhere.
             - name: BEX_AGENT_PLATFORM_META_KEY

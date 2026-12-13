@@ -26,7 +26,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
-	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 const platformKey = "sk-or-v1-PLATFORM-SECRET"
@@ -282,7 +281,6 @@ func TestCapabilitiesModelReadinessIsTheSameOnEverySurface(t *testing.T) {
 func TestPlatformOnlyAgentIsHiddenAndRefusedUntilARouteServesIt(t *testing.T) {
 	svc, st, _, lifecycle := fixture()
 	svc.ModelKeys = fixtureModelKeys("tea-a")
-	enableMuse(svc, "tea-a")
 	caps, err := svc.Capabilities(caller("alice"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -306,17 +304,6 @@ func TestPlatformOnlyAgentIsHiddenAndRefusedUntilARouteServesIt(t *testing.T) {
 	}
 }
 
-// enableMuse records the admin acknowledgement muse needs (w7/m392), so the
-// tests below exercise the route rather than the workspace's choice.
-func enableMuse(svc *Service, workspaces ...string) {
-	envs := newFakeEnvironments()
-	for _, ws := range workspaces {
-		envs.rows[ws] = store.AgentEnvironment{WorkspaceID: ws, NetworkTier: NetworkTierRegistries,
-			DataUseAcks: map[string]store.AgentDataUseAck{"muse": {By: "admin"}}}
-	}
-	svc.Environments = envs
-}
-
 func enableMetaRoute(t *testing.T) {
 	t.Helper()
 	agentsession.EnablePlatformMetaRoute("meta-PLATFORM-SECRET")
@@ -330,13 +317,13 @@ func museInput() CreateRequest {
 }
 
 // Where the Meta route serves it (ADR108), muse is offered and ready even
-// without a workspace key, runs only its contributor model, never receives
-// the Meta key in the sandbox, and is metered (maxSpendUSD is accepted).
+// without a workspace key or data-use acknowledgement, runs only its pinned
+// Muse Ember model, never receives the Meta key in the sandbox, and is metered
+// (maxSpendUSD is accepted).
 func TestMuseRunsOnTheMetaRouteWithItsPinnedModel(t *testing.T) {
 	enableMetaRoute(t)
 	svc, _, _, lifecycle := fixture()
 	svc.ModelKeys = &fakeModelKeys{data: map[string]map[string]string{}}
-	enableMuse(svc, "tea-a")
 	caps, err := svc.Capabilities(caller("alice"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -351,10 +338,12 @@ func TestMuseRunsOnTheMetaRouteWithItsPinnedModel(t *testing.T) {
 		t.Fatalf("capabilities muse = %+v, want offered and ready", muse)
 	}
 
-	explicit := museInput()
-	explicit.AgentConfig.Model = "muse-spark-1.3"
-	if _, err := svc.Create(caller("alice"), explicit); !isCode(err, "AGENT_SESSION_MODEL_PINNED") {
-		t.Fatalf("create muse on the standard-tier model = %v, want AGENT_SESSION_MODEL_PINNED", err)
+	for _, wrong := range []string{"muse-spark-1.3-contributor", "muse-ember-1.0"} {
+		explicit := museInput()
+		explicit.AgentConfig.Model = wrong
+		if _, err := svc.Create(caller("alice"), explicit); !isCode(err, "AGENT_SESSION_MODEL_PINNED") {
+			t.Fatalf("create muse on %q = %v, want AGENT_SESSION_MODEL_PINNED", wrong, err)
+		}
 	}
 	limit := 5.0
 	input := museInput()
@@ -363,8 +352,8 @@ func TestMuseRunsOnTheMetaRouteWithItsPinnedModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create muse: %v", err)
 	}
-	if view.AgentConfig.Model != "muse-spark-1.3-contributor" {
-		t.Fatalf("muse model = %q, want the contributor model", view.AgentConfig.Model)
+	if view.AgentConfig.Model != "muse-ember-1.1" {
+		t.Fatalf("muse model = %q, want muse-ember-1.1", view.AgentConfig.Model)
 	}
 	for name, value := range lifecycle.driverEnv {
 		if strings.Contains(value, "meta-PLATFORM-SECRET") {
@@ -381,7 +370,6 @@ func TestMuseRunsOnTheMetaRouteWithItsPinnedModel(t *testing.T) {
 func TestMuseSessionsAreCappedAcrossWorkspaces(t *testing.T) {
 	enableMetaRoute(t)
 	svc, _, _, _ := fixture()
-	enableMuse(svc, "tea-a", "tea-b")
 	svc.MetaRouteMaxSessions = 2
 	first, err := svc.Create(caller("alice"), museInput())
 	if err != nil {

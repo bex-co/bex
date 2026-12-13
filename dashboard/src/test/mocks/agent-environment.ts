@@ -47,15 +47,8 @@ export function agentEnvironment(
     // test puts the workspace on Enterprise.
     idleTimeoutMinutes: 5,
     idleTimeoutConfigurable: false,
-    enabledAgents: ["claude", "codex", "gemini"],
-    agentDataUse: [
-      {
-        __typename: "AgentDataUse",
-        agent: "muse",
-        acknowledgedAt: null,
-        acknowledgedBy: null,
-      },
-    ],
+    enabledAgents: ["claude", "codex", "deepseek", "gemini", "muse"],
+    agentDataUse: [],
     updatedAt: null,
     agentModelMonthlySpendCapUsd: null,
     agentModelPlanSpendCapUsd: null,

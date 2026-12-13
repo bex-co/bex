@@ -1327,17 +1327,18 @@ const ptAgentEnvironment: Record<string, TranslationEntry> = {
   "agentEnvironment.agentsDataUseNote": {
     message: "O provedor do modelo pode treinar com o que as sessões enviam.",
     description:
-      "Settings → Agents: note under an agent whose provider trains on session data (Muse Code)",
+      "Settings → Agents: note under an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseTitle": {
     message: "Ativar {agent}?",
     description:
       "Confirm title before turning on an agent whose provider trains on session data",
   },
-  "agentEnvironment.agentsDataUseBody.muse": {
+  "agentEnvironment.agentsDataUseBody": {
     message:
-      "Este agente é executado no nível de contribuidor da Meta. A Meta pode usar os prompts, o código, os arquivos e o contexto que as sessões enviam, e as respostas que recebem, para treinar seus modelos. Ao ativá-lo, fica registrado que você, como administrador, reconhece isso em nome do workspace.",
-    description: "Confirm body: Muse Code's data-use acknowledgement (ADR108)",
+      "O provedor do modelo deste agente pode usar os prompts, o código, os arquivos e o contexto que as sessões enviam, e as respostas que recebem, para treinar seus modelos. Ao ativá-lo, fica registrado que você, como administrador, reconhece isso em nome do workspace.",
+    description:
+      "Confirm body: data-use acknowledgement for an agent whose provider trains on session data",
   },
   "agentEnvironment.agentsDataUseConfirm": {
     message: "Reconhecer e ativar",

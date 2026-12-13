@@ -1,6 +1,6 @@
 # ADR108 — Muse Code as a Cloud Agent profile (`muse`)
 
-**Status:** accepted (2026-11-13, w7/m390). The model route and billing are w7/m391; admin enablement is w7/m392. D8 (workflows off) added 2026-11-16 by w6/129.
+**Status:** accepted (2026-11-13, w7/m390). The model route and billing are w7/m391; admin enablement is w7/m392. D8 (workflows off) added 2026-11-16 by w6/129. D4, D5 and Consequences amended 2026-12-12: `muse` moved from `muse-spark-1.3-contributor` to `muse-ember-1.1` (Standard mode only), and `muse-spark-1.3-contributor` was removed.
 
 ## Context
 
@@ -41,7 +41,11 @@ The agent already runs inside bex's gVisor sandbox with session egress policy, a
 
 ### D4 — Model
 
-The profile declares `model: muse-spark-1.3-contributor`, the only model Muse sessions use. The driver writes it to `~/.config/muse/settings.json` before the adapter starts. w7/m391 pins the same id at the gateway.
+_Amended 2026-12-12 (user decision):_ The profile now declares `model: muse-ember-1.1`, the only model Muse sessions use, and `muse-spark-1.3-contributor` is removed from the profile manifest and `pricing.yaml`. On Meta's [pricing and rate-limits page](https://dev.meta.ai/docs/pricing-rate-limits) (read 2026-12-12), `muse-ember-1.1` runs in **Standard mode only** (Meta does not train on Standard-mode content; Contributor mode is not available for Muse Ember), at $0.07 input, $0.002 cached input and $0.35 output per million tokens with no long-context surcharge across its 1M context window (introductory $0 promotional window Dec 8–15, 2026; regular rates apply after and are held in `pricing.yaml`), and 150 requests / 3,000,000 tokens per minute per team. Because Standard mode does not train on customer data, `requiresDataUseAcknowledgement` is removed from the `muse` profile.
+
+The driver writes `model` to `~/.config/muse/settings.json` before the adapter starts, and the gateway pins the same id (`muse-ember-1.1`) and refuses every other model with 403. A 2026-12-12 probe of the pinned binary (`1.4.14-R7309.1`, `muse-aarch64-linux`) under `@bex-co/muse-code-acp@0.11.0` against a loopback stub Responses server confirmed that all six `POST /v1/responses` calls in a bash-tool turn carried `model: "muse-ember-1.1"` with `Authorization: Bearer <placeholder>`, executed the shell tool call, and omitted `muse.workflow`.
+
+Previously (2026-11-13 to 2026-12-12), the profile declared `muse-spark-1.3-contributor`.
 
 ### D5 — Platform route only
 
@@ -49,7 +53,7 @@ _Amended 2026-11-15 by [ADR114](ADR114-deepseek-harness-agent.md) D4: a platform
 
 The profile is `platformOnly`: it never runs on a workspace's own model key. Until a bex-owned route serves it in a workspace, `muse` is absent from that workspace's capabilities and a create is refused with `AGENT_SESSION_AGENT_UNAVAILABLE`, and the model credential mint refuses it rather than reading the workspace key.
 
-The route (w7/m391) is bex-api's `BEX_AGENT_PLATFORM_META_KEY`, a bex-owned Meta Model API key from Secret `bex-agent-platform-model`/`meta-api-key`, serving every workspace (the `BEX_AGENT_PLATFORM_MODEL_WORKSPACES` allowlist was removed on 2026-11-16). The mint hands the gateway that key for `api.meta.ai`, Bearer, pinned to `muse-spark-1.3-contributor`; the gateway refuses any other model, sends no OpenRouter provider object, and meters the Responses usage. Muse sessions are priced, capped, charged and counted toward the trust tier like the OpenRouter route ([ADR091](ADR091-agent-model-pricing.md) D8a), whether or not the workspace set a key of its own. `BEX_AGENT_META_ROUTE_MAX_SESSIONS` (default 6, from the opening burst measured on production on 2026-11-15: 23 requests and 414k tokens in a session's first minute) caps live Muse sessions across all workspaces on the one key; past it create, steer and resume answer `409 AGENT_SESSION_AGENT_AT_CAPACITY`.
+The route (w7/m391) is bex-api's `BEX_AGENT_PLATFORM_META_KEY`, a bex-owned Meta Model API key from Secret `bex-agent-platform-model`/`meta-api-key`, serving every workspace (the `BEX_AGENT_PLATFORM_MODEL_WORKSPACES` allowlist was removed on 2026-11-16). The mint hands the gateway that key for `api.meta.ai`, Bearer, pinned to the profile's model (`muse-ember-1.1` since 2026-12-12; previously `muse-spark-1.3-contributor`); the gateway refuses any other model, sends no OpenRouter provider object, and meters the Responses usage. Muse sessions are priced, capped, charged and counted toward the trust tier like the OpenRouter route ([ADR091](ADR091-agent-model-pricing.md) D8a), whether or not the workspace set a key of its own. `BEX_AGENT_META_ROUTE_MAX_SESSIONS` (default 6, from the opening burst measured on production on 2026-11-15: 23 requests and 414k tokens in a session's first minute) caps live Muse sessions across all workspaces on the one key within Meta's 150 RPM / 3M TPM limit; past it create, steer and resume answer `409 AGENT_SESSION_AGENT_AT_CAPACITY`.
 
 ### D6 — Egress
 
@@ -77,6 +81,6 @@ Workflows can come back once the adapter holds the prompt until background work,
 
 ## Consequences
 
-- Meta trains on everything a Muse session sends. w7/m391 amends [ADR091](ADR091-agent-model-pricing.md) D8 and the terms page; w7/m392 keeps Muse off until a workspace admin acknowledges it.
-- One bex key carries every workspace's Muse traffic within 150 requests per minute; w7/m391 caps concurrent Muse sessions.
-- **Open:** Meta's terms for running Muse Code on behalf of other people's code in a hosted service were not found. This needs a check before Muse is enabled outside first-party workspaces.
+- _Amended 2026-12-12:_ On `muse-ember-1.1` (Standard mode only), Meta does not train on session data, so `requiresDataUseAcknowledgement` is removed from the `muse` profile (the underlying workspace acknowledgement mechanism stays for any future contributor-tier profile). Previously (2026-11-13 to 2026-12-12 on `muse-spark-1.3-contributor`), Meta trained on session data, w7/m391 amended [ADR091](ADR091-agent-model-pricing.md) D8 and the privacy policy, and w7/m392 kept Muse off until an admin acknowledged it.
+- One bex key carries every workspace's Muse traffic within 150 requests and 3M tokens per minute; w7/m391 caps concurrent Muse sessions.
+- **Open:** Meta's terms for running Muse Code on behalf of other people's code in a hosted service were not found. This needs a check before Muse is enabled outside first-party workspaces. Also update the Muse Code sentence in `bex-co/eden-cms-v2` `pages/privacy-policy.md` Section 5 once `muse-ember-1.1` is deployed.

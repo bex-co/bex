@@ -175,8 +175,9 @@ func TestClaudeRuntimeEnvPreservesNativeTranscriptBeforeExit(t *testing.T) {
 }
 
 // The muse profile (ADR108) is the release contract its decisions rest on:
-// a pinned native binary for both image architectures, the contributor model,
-// platform-only, and Muse's own sandbox off under bex's.
+// a pinned native binary for both image architectures, the pinned Muse Ember
+// model (Standard mode, no data-use acknowledgement), platform-only, and
+// Muse's own sandbox off under bex's.
 func TestMuseProfileContract(t *testing.T) {
 	profile, ok := LookupAgentProfile("muse")
 	if !ok {
@@ -195,8 +196,8 @@ func TestMuseProfileContract(t *testing.T) {
 			t.Fatalf("muse %s artifact = %+v, version %q", arch, artifact, native.Version)
 		}
 	}
-	if profile.Model != "muse-spark-1.3-contributor" || !profile.PlatformOnly {
-		t.Fatalf("muse model = %q, platformOnly = %v", profile.Model, profile.PlatformOnly)
+	if profile.Model != "muse-ember-1.1" || !profile.PlatformOnly || profile.RequiresDataUseAcknowledgement {
+		t.Fatalf("muse model = %q, platformOnly = %v, requiresDataUseAcknowledgement = %v", profile.Model, profile.PlatformOnly, profile.RequiresDataUseAcknowledgement)
 	}
 	if profile.SessionConfig["sandbox"] != "disabled" || profile.Env["MUSE_CODE_ACP_ALLOW_YOLO"] != "1" {
 		t.Fatalf("muse sandbox config = %v, env = %v", profile.SessionConfig, profile.Env)

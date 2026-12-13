@@ -405,7 +405,7 @@ func TestByoRouteIsNotMetered(t *testing.T) {
 // A muse exchange on the Meta route (ADR108) goes to api.meta.ai with the
 // bex-owned key as Bearer, keeps its body free of OpenRouter's provider
 // object, is refused for any other model, and its Responses usage is
-// recorded and priced from pricing.yaml (contributor rates × 1.3).
+// recorded and priced from pricing.yaml (Standard mode list rates × 1.3).
 func TestMetaRouteMetersAMuseResponsesExchange(t *testing.T) {
 	stream := `data: {"type":"response.created","response":{"id":"r"}}` + "\n\n" +
 		`data: {"type":"response.completed","response":{"id":"r","usage":{"input_tokens":1000000,"output_tokens":1000000,"input_tokens_details":{"cached_tokens":0}}}}` + "\n\n"
@@ -432,10 +432,13 @@ func TestMetaRouteMetersAMuseResponsesExchange(t *testing.T) {
 		}
 		return resp
 	}
-	if resp := post(`{"model":"muse-spark-1.3","input":"hi","stream":true}`); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("standard-tier model status = %d, want 403", resp.StatusCode)
+	if resp := post(`{"model":"muse-spark-1.3-contributor","input":"hi","stream":true}`); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("retired model status = %d, want 403", resp.StatusCode)
 	}
-	resp := post(`{"model":"muse-spark-1.3-contributor","input":"hi","stream":true}`)
+	if resp := post(`{"model":"muse-ember-1.0","input":"hi","stream":true}`); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-pinned model status = %d, want 403", resp.StatusCode)
+	}
+	resp := post(`{"model":"muse-ember-1.1","input":"hi","stream":true}`)
 	relayed, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || string(relayed) != stream {
@@ -452,9 +455,9 @@ func TestMetaRouteMetersAMuseResponsesExchange(t *testing.T) {
 	}
 	eventually(t, func() bool { got, _ := st.snapshot(); return len(got) == 1 })
 	got, _ := st.snapshot()
-	// 1M input × $0.10 + 1M output × $0.20 = $0.30 → × 1.3 = $0.39.
-	if u := got[0]; u.Model != "muse-spark-1.3-contributor" || u.InputTokens != 1_000_000 || u.OutputTokens != 1_000_000 ||
-		u.CostSource != store.AgentModelCostComputed || u.UpstreamCostMicroUSD != 300_000 || u.PriceMicroUSD != 390_000 {
+	// 1M input × $0.07 + 1M output × $0.35 = $0.42 → × 1.3 = $0.546.
+	if u := got[0]; u.Model != "muse-ember-1.1" || u.InputTokens != 1_000_000 || u.OutputTokens != 1_000_000 ||
+		u.CostSource != store.AgentModelCostComputed || u.UpstreamCostMicroUSD != 420_000 || u.PriceMicroUSD != 546_000 {
 		t.Fatalf("recorded usage = %+v", u)
 	}
 }

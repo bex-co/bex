@@ -207,7 +207,7 @@ func exerciseEnvironmentRoundTrip(t *testing.T, svc *Service, ws string) {
 	}
 	want := Environment{OwnerID: ws, NetworkTier: NetworkTierRegistries, CustomHosts: []string{}, Models: []string{}, AllowAllModels: true, EnabledModels: []string{}, NewModels: []string{}, Providers: []string{}, ModelSource: ModelSourceNone, RegistryHosts: sessionegress.DefaultRegistryDomains(),
 		TemplateOffer: offerOf("agent"),
-		EnabledAgents: []string{"claude", "codex", "deepseek", "gemini"}, AgentDataUse: []AgentDataUse{{Agent: "muse"}},
+		EnabledAgents: []string{"claude", "codex", "deepseek", "gemini", "muse"}, AgentDataUse: []AgentDataUse{},
 		GitHubCLIEnabled: true, IdleTimeoutMinutes: 5, IdleTimeoutConfigurable: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
@@ -930,66 +930,88 @@ func TestDispatchTellsTheDriverWhenGitHubCLIIsOff(t *testing.T) {
 	}
 }
 
-// w7/m392: admins choose the available agents. Muse Code (whose provider may
-// train on session data, ADR108) starts off and turns on only with an
-// acknowledgement, which the first admin's record keeps; unknown ids and
-// stray acknowledgements are refused; members cannot change the list.
+// w7/m392: admins choose the available agents. With Muse Code on Standard-mode
+// muse-ember-1.1 (ADR108), every shipped profile starts on and needs no
+// data-use acknowledgement; a profile flagged requiresDataUseAcknowledgement
+// starts off and turns on only with an acknowledgement, which the first
+// admin's record keeps; unknown ids and stray acknowledgements are refused;
+// members cannot change the list.
 func TestEnvironmentAgentAvailability(t *testing.T) {
-	envs := newFakeEnvironments()
-	svc := environmentService("tea-a", envs)
+	t.Run("shipped profiles start enabled with no data-use gate", func(t *testing.T) {
+		envs := newFakeEnvironments()
+		svc := environmentService("tea-a", envs)
 
-	_, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude", "muse"}})
-	if !isCode(err, DataUseUnacknowledgedCode) {
-		t.Fatalf("enable muse without acknowledgement = %v, want %s", err, DataUseUnacknowledgedCode)
-	}
-	for _, input := range []EnvironmentInput{
-		{EnabledAgents: &[]string{"claude", "copilot"}},
-		{AcknowledgeAgentDataUse: []string{"codex"}},
-	} {
-		if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", input); !isCode(err, AgentListInvalidCode) {
-			t.Fatalf("update %+v = %v, want %s", input, err, AgentListInvalidCode)
+		got, err := svc.Environment(caller("admin"), "tea-a")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if _, err := svc.UpdateEnvironment(caller("dev"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude"}}); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("member update = %v, want forbidden", err)
-	}
-	if len(envs.rows) != 0 {
-		t.Fatalf("a refused update wrote %+v", envs.rows)
-	}
-
-	// An acknowledgement alone records it but turns nothing on.
-	got, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{AcknowledgeAgentDataUse: []string{"muse"}})
-	if err != nil || !slices.Equal(got.EnabledAgents, []string{"claude", "codex", "deepseek", "gemini"}) || got.AgentDataUse[0].AcknowledgedAt == nil {
-		t.Fatalf("acknowledgement alone = %+v / %+v, %v", got.EnabledAgents, got.AgentDataUse, err)
-	}
-	got, err = svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{
-		EnabledAgents: &[]string{"claude", "muse"}, AcknowledgeAgentDataUse: []string{"muse"},
+		if !slices.Equal(got.EnabledAgents, []string{"claude", "codex", "deepseek", "gemini", "muse"}) || len(got.AgentDataUse) != 0 {
+			t.Fatalf("default availability = %+v / %+v", got.EnabledAgents, got.AgentDataUse)
+		}
+		if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{AcknowledgeAgentDataUse: []string{"muse"}}); !isCode(err, AgentListInvalidCode) {
+			t.Fatalf("acknowledge muse on Standard mode = %v, want %s", err, AgentListInvalidCode)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got.EnabledAgents, []string{"claude", "muse"}) || len(got.AgentDataUse) != 1 ||
-		got.AgentDataUse[0].AcknowledgedAt == nil || *got.AgentDataUse[0].AcknowledgedBy != "admin" {
-		t.Fatalf("after enabling muse = %+v / %+v", got.EnabledAgents, got.AgentDataUse)
-	}
-	if row := envs.rows["tea-a"]; !slices.Equal(row.DisabledAgents, []string{"codex", "deepseek", "gemini"}) {
-		t.Fatalf("stored disabled agents = %v, want codex, deepseek and gemini", row.DisabledAgents)
-	}
-	// Turning muse off and on again needs no new acknowledgement, and the
-	// first one is kept.
-	if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude"}}); err != nil {
-		t.Fatal(err)
-	}
-	got, err = svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude", "muse", "codex"}})
-	if err != nil || !slices.Equal(got.EnabledAgents, []string{"claude", "codex", "muse"}) {
-		t.Fatalf("re-enable = %+v, %v", got.EnabledAgents, err)
-	}
+
+	t.Run("profile requiring data-use acknowledgement", func(t *testing.T) {
+		t.Cleanup(agentsession.SetProfileRequiresDataUseForTest("muse", true))
+		envs := newFakeEnvironments()
+		svc := environmentService("tea-a", envs)
+
+		_, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude", "muse"}})
+		if !isCode(err, DataUseUnacknowledgedCode) {
+			t.Fatalf("enable muse without acknowledgement = %v, want %s", err, DataUseUnacknowledgedCode)
+		}
+		for _, input := range []EnvironmentInput{
+			{EnabledAgents: &[]string{"claude", "copilot"}},
+			{AcknowledgeAgentDataUse: []string{"codex"}},
+		} {
+			if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", input); !isCode(err, AgentListInvalidCode) {
+				t.Fatalf("update %+v = %v, want %s", input, err, AgentListInvalidCode)
+			}
+		}
+		if _, err := svc.UpdateEnvironment(caller("dev"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude"}}); !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("member update = %v, want forbidden", err)
+		}
+		if len(envs.rows) != 0 {
+			t.Fatalf("a refused update wrote %+v", envs.rows)
+		}
+
+		// An acknowledgement alone records it but turns nothing on.
+		got, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{AcknowledgeAgentDataUse: []string{"muse"}})
+		if err != nil || !slices.Equal(got.EnabledAgents, []string{"claude", "codex", "deepseek", "gemini"}) || got.AgentDataUse[0].AcknowledgedAt == nil {
+			t.Fatalf("acknowledgement alone = %+v / %+v, %v", got.EnabledAgents, got.AgentDataUse, err)
+		}
+		got, err = svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{
+			EnabledAgents: &[]string{"claude", "muse"}, AcknowledgeAgentDataUse: []string{"muse"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.EnabledAgents, []string{"claude", "muse"}) || len(got.AgentDataUse) != 1 ||
+			got.AgentDataUse[0].AcknowledgedAt == nil || *got.AgentDataUse[0].AcknowledgedBy != "admin" {
+			t.Fatalf("after enabling muse = %+v / %+v", got.EnabledAgents, got.AgentDataUse)
+		}
+		if row := envs.rows["tea-a"]; !slices.Equal(row.DisabledAgents, []string{"codex", "deepseek", "gemini"}) {
+			t.Fatalf("stored disabled agents = %v, want codex, deepseek and gemini", row.DisabledAgents)
+		}
+		// Turning muse off and on again needs no new acknowledgement, and the
+		// first one is kept.
+		if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude"}}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{EnabledAgents: &[]string{"claude", "muse", "codex"}})
+		if err != nil || !slices.Equal(got.EnabledAgents, []string{"claude", "codex", "muse"}) {
+			t.Fatalf("re-enable = %+v, %v", got.EnabledAgents, err)
+		}
+	})
 }
 
 // A turned-off agent disappears from capabilities and cannot start a
 // session on any path (they all run resolveCreateModel); a session that is
 // already running can still be steered.
 func TestDisabledAgentIsRefusedAtCreateButKeepsSteering(t *testing.T) {
+	t.Cleanup(agentsession.SetProfileRequiresDataUseForTest("muse", true))
 	svc, _, _, _ := fixture()
 	running, err := svc.Create(caller("alice"), createInput())
 	if err != nil {

@@ -27,9 +27,9 @@ interface AvailableAgentsSectionProps {
 /**
  * Settings → Agents' availability (w7/m392, Devin: "admins control which
  * agents are available"): one switch per agent profile. A profile whose model
- * provider may train on what its sessions send (agentDataUse, ADR108: Muse
- * Code) turns on only through a confirm that records the admin's
- * acknowledgement. Members see the switches disabled.
+ * provider may train on what its sessions send (agentDataUse) turns on only
+ * through a confirm that records the admin's acknowledgement. Members see the
+ * switches disabled.
  */
 export function AvailableAgentsSection({
   saved,
@@ -118,9 +118,7 @@ export function AvailableAgentsSection({
         })}
         description={
           <PricingWithTerms
-            pricing={
-              confirm ? t(`agentEnvironment.agentsDataUseBody.${confirm}`) : ""
-            }
+            pricing={confirm ? t("agentEnvironment.agentsDataUseBody") : ""}
           />
         }
         confirmLabel={t("agentEnvironment.agentsDataUseConfirm")}
