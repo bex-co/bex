@@ -83,6 +83,8 @@ func TestPushSettingsRoundTripPreservesEmailAndNormalizes(t *testing.T) {
 		MaxDeferralSeconds: 3600,
 		ServiceOverrides: []PushServiceOverrideView{{
 			ServiceID: testPushServiceID, Enabled: &disabled, Events: &events,
+		}, {
+			ServiceID: "crn-d0ibji4funbc73fd4h30", Enabled: &disabled,
 		}},
 	}
 	got, err := svc.UpdatePushSettings(pushContext("alice"), requested)
@@ -95,8 +97,11 @@ func TestPushSettingsRoundTripPreservesEmailAndNormalizes(t *testing.T) {
 	if !reflect.DeepEqual(got.WorkingHours[0].Weekdays, []string{"monday", "friday"}) || got.WorkingHours[0].Start != "09:00" {
 		t.Fatalf("normalized range = %#v", got.WorkingHours[0])
 	}
-	if got.ServiceOverrides[0].Events == nil || !reflect.DeepEqual(*got.ServiceOverrides[0].Events, []DeliveryEvent{DeliveryEventDeployFailed}) {
-		t.Fatalf("normalized override = %#v", got.ServiceOverrides[0])
+	// Overrides are sorted by serviceId: crn- sorts before srv-.
+	if len(got.ServiceOverrides) != 2 || got.ServiceOverrides[0].ServiceID != "crn-d0ibji4funbc73fd4h30" ||
+		got.ServiceOverrides[1].ServiceID != testPushServiceID || got.ServiceOverrides[1].Events == nil ||
+		!reflect.DeepEqual(*got.ServiceOverrides[1].Events, []DeliveryEvent{DeliveryEventDeployFailed}) {
+		t.Fatalf("normalized overrides = %#v", got.ServiceOverrides)
 	}
 	row := st.rows[[2]string{"tea-a", "alice"}]
 	if !row.DeployStarted || !row.DeploySucceeded || row.DeployFailed {

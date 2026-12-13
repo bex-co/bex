@@ -254,6 +254,50 @@ describe("WebhookDeliveriesCard", () => {
     expect(screen.getByText("srv-worker")).toBeInTheDocument();
   });
 
+  it("links live crn- cron jobs and marks deleted crn- cron jobs deleted", () => {
+    const liveCron = {
+      id: "crn-d0ibji4funbc73fd4h30",
+      name: "nightly",
+      type: "cron_job",
+    } as unknown as ServiceView;
+    liveServices = [liveService, liveCron];
+    useWebhookDeliveries.mockReturnValue({
+      deliveries: [
+        {
+          ...deliveries[0],
+          id: "whd-cron-live",
+          eventType: "cron_job_run_ended",
+          serviceId: "crn-d0ibji4funbc73fd4h30",
+          serviceName: "nightly",
+        },
+        {
+          ...deliveries[1],
+          id: "whd-cron-deleted",
+          eventType: "cron_job_run_ended",
+          serviceId: "crn-d0ibji4funbc73fd4h31",
+          serviceName: "retired-cron",
+        },
+      ],
+      loading: false,
+      loadingMore: false,
+      error: undefined,
+      hasMore: false,
+      loadMore,
+      refresh,
+    });
+    render(<WebhookDeliveriesCard endpointId="whk-1" endpointEnabled={true} />);
+
+    expect(screen.getByRole("link", { name: "nightly" })).toHaveAttribute(
+      "href",
+      "/services/crn-d0ibji4funbc73fd4h30",
+    );
+    expect(screen.getByText("retired-cron")).toBeInTheDocument();
+    expect(screen.getByText("(deleted)")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /retired-cron/ }),
+    ).not.toBeInTheDocument();
+  });
+
   // Fail-open: "absent from a list we have not loaded" is not a deletion.
   it("does not call a service deleted while the service list is still loading", () => {
     servicesLoading = true;

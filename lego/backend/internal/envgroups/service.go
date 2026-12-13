@@ -1898,7 +1898,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 // the not-found answer, since it may be a live service's the caller cannot
 // see.
 func (s *Service) dropDeletedLink(ctx context.Context, gid, service string, notFound error) error {
-	if !isServiceID(service) {
+	if !id.IsServiceID(service) {
 		return notFound
 	}
 	g, err := s.fetchGroup(ctx, core.RelCanCreate, gid)

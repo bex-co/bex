@@ -76,7 +76,7 @@ type Subject struct {
 }
 
 // String is Render's sub claim:
-// workspace:<tea>:environment:<evm-…|default>:service:<srv-…>.
+// workspace:<tea>:environment:<evm-…|default>:service:<srv-…|crn-…>.
 func (s Subject) String() string {
 	return "workspace:" + s.Workspace + ":environment:" + s.environment() + ":service:" + s.Service
 }
@@ -97,7 +97,7 @@ func (s Subject) Validate() error {
 	if env := s.environment(); env != DefaultEnvironment && !id.Is(id.Environment, env) {
 		return fmt.Errorf("oidc subject: environment %q is not an environment id", s.Environment)
 	}
-	if !id.Is(id.Service, s.Service) {
+	if !id.Is(id.Service, s.Service) && !id.Is(id.CronJob, s.Service) {
 		return fmt.Errorf("oidc subject: service %q is not a service id", s.Service)
 	}
 	return nil

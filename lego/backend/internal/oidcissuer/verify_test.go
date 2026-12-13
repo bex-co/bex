@@ -71,12 +71,27 @@ func TestATokenVerifiesThroughItsWorkspacesDiscoveryOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idt, err := verifier(t, base+"/"+wsA, "sts.amazonaws.com", nil).Verify(context.Background(), tok.Raw)
+	wsAVerifier := verifier(t, base+"/"+wsA, "sts.amazonaws.com", nil)
+	idt, err := wsAVerifier.Verify(context.Background(), tok.Raw)
 	if err != nil {
 		t.Fatalf("verify at its own issuer: %v", err)
 	}
 	if idt.Subject != sub.String() || idt.Issuer != base+"/"+wsA || idt.Expiry.Sub(idt.IssuedAt) != time.Hour {
 		t.Errorf("verified token = sub %q iss %q lifetime %v", idt.Subject, idt.Issuer, idt.Expiry.Sub(idt.IssuedAt))
+	}
+
+	// Cron jobs carry crn- ids (w35/m936) and mint verifiable OIDC tokens too.
+	cronSub := oidcissuer.Subject{Workspace: wsA, Service: "crn-d0ibji4funbc73fd4h30"}
+	cronTok, err := f.issuer.Mint(cronSub, "sts.amazonaws.com")
+	if err != nil {
+		t.Fatalf("Mint for crn- cron job: %v", err)
+	}
+	cronIDT, err := wsAVerifier.Verify(context.Background(), cronTok.Raw)
+	if err != nil || cronIDT.Subject != cronSub.String() {
+		t.Fatalf("verify crn- token = %v (sub %v), want %s", err, cronIDT, cronSub.String())
+	}
+	if err := (oidcissuer.Subject{Workspace: wsA, Service: "crn-d0000000000000000001"}).Validate(); err == nil {
+		t.Error("Validate accepted undecodable crn- id")
 	}
 
 	// Another workspace's issuer is another identity provider: its verifier

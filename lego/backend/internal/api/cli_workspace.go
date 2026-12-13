@@ -34,9 +34,17 @@ const cliWorkspaceHeader = "X-Bex-Workspace"
 func (s *Server) withCLIWorkspace(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		selected := strings.TrimSpace(r.Header.Get(cliWorkspaceHeader))
-		target, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/services/"), "/")
-		kind, _ := ids.KindOf(target)
-		if selected == "" || !strings.HasPrefix(r.URL.Path, "/v1/services/") || target == "" || kind == ids.Service {
+		if selected == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rest, ok := strings.CutPrefix(r.URL.Path, "/v1/services/")
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		target, _, _ := strings.Cut(rest, "/")
+		if target == "" || ids.IsServiceID(target) {
 			next.ServeHTTP(w, r)
 			return
 		}

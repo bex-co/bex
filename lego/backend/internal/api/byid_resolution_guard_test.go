@@ -235,6 +235,7 @@ func TestPackageCallsIgnoresMentions(t *testing.T) {
 var idKindRouting = map[string]struct{ family, why string }{
 	ids.Workspace.Prefix():                {"workspaces", "the id is the workspace"},
 	ids.Service.Prefix():                  {"services", ""},
+	ids.CronJob.Prefix():                  {"services", ""},
 	ids.Postgres.Prefix():                 {"postgres", ""},
 	ids.KeyValue.Prefix():                 {"key-value", ""},
 	ids.Domain.Prefix():                   {"services", "addressed under its service"},

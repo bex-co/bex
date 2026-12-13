@@ -77,8 +77,11 @@ func TestPlatformEnvMatchesRendersDocumentedSet(t *testing.T) {
 			t.Errorf("a prebuilt worker must not get %s", k)
 		}
 	}
-	cron := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "nightly"}, Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob}}
-	if got := envMap(platformEnv(cron, platformEnvInputs{})); got["RENDER_SERVICE_TYPE"] != "cron" || got["RENDER_DISCOVERY_SERVICE"] != "" {
+	cron := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "nightly", Labels: map[string]string{labelAppID: "crn-d0ibji4funbc73fd4h30"}},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob},
+	}
+	if got := envMap(platformEnv(cron, platformEnvInputs{})); got["RENDER_SERVICE_ID"] != "crn-d0ibji4funbc73fd4h30" || got["RENDER_SERVICE_TYPE"] != "cron" || got["RENDER_DISCOVERY_SERVICE"] != "" {
 		t.Errorf("cron env = %v", got)
 	}
 	private := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "api"}, Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypePrivateService}}

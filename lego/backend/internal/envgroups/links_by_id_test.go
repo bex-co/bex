@@ -98,8 +98,30 @@ func TestEnvGroup_LinkingStoresTheServiceID(t *testing.T) {
 	if got, _ := svc.GetEnvGroup(ctx, g.ID); !slices.Equal(got.ServiceLinks, []string{webID}) {
 		t.Fatalf("links = %v, want web's id once", got.ServiceLinks)
 	}
-	// Unlinking by name removes the id entry.
+
+	// Cron jobs with Render's crn- prefix (w35/m936) link and resolve by id like srv- services.
+	cronID := id.New(id.CronJob)
+	cronApp := apiApp("nightly", cronID)
+	cronApp.Spec.Type = appv1alpha1.TypeCronJob
+	if err := svc.Client.Create(ctx, cronApp); err != nil {
+		t.Fatal(err)
+	}
+	if !id.IsServiceID(cronID) || id.IsServiceID("crn-short") || id.IsServiceID(id.New(id.Postgres)) {
+		t.Fatalf("id.IsServiceID must accept %s and reject malformed/non-service ids", cronID)
+	}
+	for _, ref := range []string{"nightly", cronID} {
+		if _, err := svc.LinkService(ctx, g.ID, ref, ""); err != nil {
+			t.Fatalf("LinkService(%s): %v", ref, err)
+		}
+	}
+	if got, _ := svc.GetEnvGroup(ctx, g.ID); !slices.Equal(got.ServiceLinks, []string{webID, cronID}) {
+		t.Fatalf("links after cron link = %v, want [%s %s]", got.ServiceLinks, webID, cronID)
+	}
+	// Unlinking by name removes the id entry for both srv- and crn-.
 	if _, err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UnlinkService(ctx, g.ID, "nightly", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := svc.GetEnvGroup(ctx, g.ID); len(got.ServiceLinks) != 0 {

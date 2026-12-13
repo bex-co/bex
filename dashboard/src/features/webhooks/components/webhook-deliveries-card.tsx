@@ -299,9 +299,9 @@ function statusVariant(
  * from a live lookup — that is what keeps a renamed service's older attempts
  * honest about what the receiver was actually told, and what leaves a deleted
  * service with a name at all. The live service list is consulted only to
- * decide whether the row can still be linked, and only a `srv-` subject can
- * be: a datastore subject (`dpg-…`, …) is never in that list, so it renders
- * plainly rather than being mislabeled deleted.
+ * decide whether the row can still be linked, and only a `srv-` or `crn-`
+ * subject can be: a datastore subject (`dpg-…`, …) is never in that list, so it
+ * renders plainly rather than being mislabeled deleted.
  */
 function DeliveryServiceCell({
   delivery,
@@ -318,7 +318,8 @@ function DeliveryServiceCell({
   const deleted =
     serviceIndex.ready &&
     service === undefined &&
-    delivery.serviceId.startsWith("srv-");
+    (delivery.serviceId.startsWith("srv-") ||
+      delivery.serviceId.startsWith("crn-"));
 
   if (!name && !delivery.serviceId) return <>—</>;
 

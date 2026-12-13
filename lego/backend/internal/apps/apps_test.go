@@ -908,7 +908,7 @@ func (r *recordingStore) CreateApp(_ context.Context, a store.App) (store.App, e
 	if r.err != nil {
 		return store.App{}, r.err
 	}
-	a.ID = "srv-test"
+	a.ID = store.ServiceIDKind(a.Type).Prefix() + "-test"
 	a.FirstDeployID = "dep-test"
 	if a.Slug == "" {
 		a.Slug = a.Name // store.CreateApp's first choice

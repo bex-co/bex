@@ -543,6 +543,7 @@ func TestRESTDatastorePathsInferTheKindFromTheID(t *testing.T) {
 		"dpg-c185th5c2rvvnhbfiltg": DatastoreDatabase,
 		"red-c185th5c2rvvnhbfiltg": DatastoreKeyValue,
 		"srv-c185th5c2rvvnhbfiltg": DatastoreService,
+		"crn-d0ibji4funbc73fd4h30": DatastoreService,
 		"legacy-db-name":           DatastoreDatabase,
 	} {
 		if got := datastoreKindFor(resource); got != want {
@@ -551,11 +552,13 @@ func TestRESTDatastorePathsInferTheKindFromTheID(t *testing.T) {
 	}
 
 	// The kind refusal is judged after authorization, so it names an existing
-	// service; an unknown id 404s instead (authz before validation).
-	svc := newService(nil, nil, sampleApp("srv-c185th5c2rvvnhbfiltg"))
-	rec := serveREST(svc, "/v1/metrics/active-connections?resource=srv-c185th5c2rvvnhbfiltg")
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Postgres (dpg-) or Key Value (red-)") {
-		t.Errorf("active-connections on a service = %d %s, want a coded 400", rec.Code, rec.Body)
+	// service (both srv- and crn-); an unknown id 404s instead (authz before validation).
+	for _, serviceID := range []string{"srv-c185th5c2rvvnhbfiltg", "crn-d0ibji4funbc73fd4h30"} {
+		svc := newService(nil, nil, sampleApp(serviceID))
+		rec := serveREST(svc, "/v1/metrics/active-connections?resource="+serviceID)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Postgres (dpg-) or Key Value (red-)") {
+			t.Errorf("active-connections on %s = %d %s, want a coded 400", serviceID, rec.Code, rec.Body)
+		}
 	}
 }
 

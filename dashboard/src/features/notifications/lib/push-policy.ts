@@ -82,7 +82,7 @@ export const pushWeekdays = [
 ] as const;
 
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const servicePattern = /^srv-[0-9a-v]{20}$/;
+const servicePattern = /^(?:srv|crn)-[0-9a-v]{20}$/;
 const knownEvents = new Set<string>(pushEvents);
 
 function hasValidEvents(events: PushNotificationEvent[]): boolean {

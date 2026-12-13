@@ -320,7 +320,7 @@ type createBuildSourceArgs struct {
 	Image       *BuildSourceImage `json:"image,omitempty" jsonschema:"an image-backed source; exactly one of git or image"`
 	EnvVars     []envVarInput     `json:"envVars,omitempty" jsonschema:"initial build-time env vars (git sources only)"`
 	SecretFiles []secretFileInput `json:"secretFiles,omitempty" jsonschema:"initial build-time secret files (git sources only)"`
-	ServiceIDs  []string          `json:"serviceIds,omitempty" jsonschema:"service ids (srv-…) to link to the new build source; each is checked as a PATCH buildSourceId is, and none deploys until the deploy API is called"`
+	ServiceIDs  []string          `json:"serviceIds,omitempty" jsonschema:"service ids (srv-… or crn-…) to link to the new build source; each is checked as a PATCH buildSourceId is, and none deploys until the deploy API is called"`
 	EnvGroupIDs []string          `json:"envGroupIds,omitempty" jsonschema:"environment group ids (evg-…) to link into the build-time environment; git sources only, and not groups scoped to an environment"`
 }
 

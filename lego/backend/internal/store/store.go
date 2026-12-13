@@ -1532,6 +1532,17 @@ func claimSlug(ctx context.Context, tx pgx.Tx, serviceID, name, slug string) (st
 	return "", fmt.Errorf("app: no free slug for %q: %w", name, ErrConflict)
 }
 
+// ServiceIDKind returns the id kind minted for a newly created service of
+// serviceType: CronJob (crn-) for cron jobs and Service (srv-) for every other
+// service type (docs/ADR020-identifiers.md, w35/m936). Existing cron jobs keep
+// their stored srv- ids.
+func ServiceIDKind(serviceType string) ids.Kind {
+	if serviceType == appv1alpha1.TypeCronJob {
+		return ids.CronJob
+	}
+	return ids.Service
+}
+
 // CreateApp inserts the app row and opens its first deploy row (trigger
 // "create") in one transaction — every store-managed app has exactly one
 // deploy the instant it exists, so ListDeploys is never truthfully empty for
@@ -1552,14 +1563,15 @@ func claimSlug(ctx context.Context, tx pgx.Tx, serviceID, name, slug string) (st
 // A build source carrier must arrive with its bds- id already minted (the CR
 // and the API name it before the row exists, ADR097) and its display name,
 // both written here so the create is one transaction; every other row gets a
-// new srv- id and no display name, whatever the caller passed.
+// new crn- (cron_job) or srv- id and no display name, whatever the caller
+// passed.
 func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 	if a.Type == TypeBuildSource {
 		if k, ok := ids.KindOf(a.ID); !ok || k != ids.BuildSource {
 			return App{}, fmt.Errorf("app: a build source carrier needs its minted bds- id, got %q", a.ID)
 		}
 	} else {
-		a.ID, a.DisplayName = ids.New(ids.Service), ""
+		a.ID, a.DisplayName = ids.New(ServiceIDKind(a.Type)), ""
 	}
 	a.Slug = a.Name
 	// A re-created service's new subdomain sits beside its predecessor's App,

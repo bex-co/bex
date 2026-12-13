@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -575,29 +576,29 @@ func (s *PGStore) ReleasePushDelivery(ctx context.Context, delivery DuePushDeliv
 }
 
 // pushEventRule is the per-event-type resource contract: which ResourceKind the
-// notification must name, which id kind its ResourceID must be, and the deep
+// notification must name, which id kinds its ResourceID may be, and the deep
 // link prefix it must carry. Holding the three together means the producer's
 // vocabulary and this validator cannot drift apart field by field.
 type pushEventRule struct {
 	resourceKind   string
-	idKind         ids.Kind
+	idKinds        []ids.Kind
 	deepLinkPrefix string
 }
 
 var (
-	serviceEventRule = pushEventRule{resourceKind: "service", idKind: ids.Service, deepLinkPrefix: "/services/"}
+	serviceEventRule = pushEventRule{resourceKind: "service", idKinds: []ids.Kind{ids.Service, ids.CronJob}, deepLinkPrefix: "/services/"}
 	// Agent-session terminal pushes (w11/m6 t005) are a bex extension keyed on
 	// the workspace, not an App — so the resource is the agent_session id and the
 	// deep link opens the session, never a service.
-	agentEventRule = pushEventRule{resourceKind: "agentSession", idKind: ids.AgentSession, deepLinkPrefix: "/sessions/"}
+	agentEventRule = pushEventRule{resourceKind: "agentSession", idKinds: []ids.Kind{ids.AgentSession}, deepLinkPrefix: "/sessions/"}
 	// An automation the platform paused (w9/m343, ADR101 D7) opens the
 	// automation, whose page carries the reason and the Resume button.
-	automationEventRule = pushEventRule{resourceKind: "agentAutomation", idKind: ids.AgentAutomation, deepLinkPrefix: "/automations/"}
+	automationEventRule = pushEventRule{resourceKind: "agentAutomation", idKinds: []ids.Kind{ids.AgentAutomation}, deepLinkPrefix: "/automations/"}
 	// Managed datastores (w3/m82 t005) are two families, not one: a Postgres
 	// and a Key Value have different id kinds and different destinations, and
 	// pairing kind/id/link is exactly what these rules exist to do.
-	databaseEventRule = pushEventRule{resourceKind: "database", idKind: ids.Postgres, deepLinkPrefix: "/databases/"}
-	keyValueEventRule = pushEventRule{resourceKind: "keyValue", idKind: ids.KeyValue, deepLinkPrefix: "/key-values/"}
+	databaseEventRule = pushEventRule{resourceKind: "database", idKinds: []ids.Kind{ids.Postgres}, deepLinkPrefix: "/databases/"}
+	keyValueEventRule = pushEventRule{resourceKind: "keyValue", idKinds: []ids.Kind{ids.KeyValue}, deepLinkPrefix: "/key-values/"}
 )
 
 // pushEventRules is the whole DB-enqueueable push vocabulary; its key set must
@@ -644,7 +645,7 @@ func ValidatePushNotification(notification PushNotification) error {
 		len(notification.Body) >= 1 && len(notification.Body) <= 1024 && !strings.ContainsRune(notification.Body, '\x00') &&
 		pushUrgencies[notification.Urgency] && resourceOK &&
 		!notification.OccurredAt.IsZero() && !notification.DeliverAt.IsZero() &&
-		notification.ResourceKind == rule.resourceKind && resourceKind == rule.idKind &&
+		notification.ResourceKind == rule.resourceKind && slices.Contains(rule.idKinds, resourceKind) &&
 		notification.DeepLink == rule.deepLinkPrefix+notification.ResourceID
 	if !valid {
 		return fmt.Errorf("push notification: %w", ErrInvalid)

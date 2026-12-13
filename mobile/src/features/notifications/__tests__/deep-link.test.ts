@@ -20,6 +20,13 @@ describe("parseNotificationEnvelope", () => {
       "/services/srv-abc123",
     );
     expect(
+      parseNotificationEnvelope({
+        ...valid,
+        event: "cron_failed",
+        route: "/services/crn-d0ibji4funbc73fd4h30",
+      })?.route,
+    ).toBe("/services/crn-d0ibji4funbc73fd4h30");
+    expect(
       parseNotificationEnvelope({ ...valid, route: "/databases/dpg-a1" })
         ?.route,
     ).toBe("/databases/dpg-a1");

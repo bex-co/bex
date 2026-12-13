@@ -56,6 +56,7 @@ func renderResourceWorkspace(owner, named string) string {
 const (
 	firstServiceID     = "srv-d4f1rst0000000000000"
 	secondServiceID    = "srv-d4s3cond00000000000"
+	secondCronID       = "crn-d0ibji4funbc73fd4h30"
 	secondPostgresID   = "dpg-d4s3cond00000000000"
 	secondKeyValueID   = "red-d4s3cond00000000000"
 	secondBlueprintKey = "blp-d4s3cond00000000000"
@@ -90,9 +91,14 @@ func resourceWorkspaceServer(t *testing.T) (srv *Server, cl client.Client, first
 	st.addMember(first.ID, "key-1", "developer")
 	st.addMember(first.ID, "blind", "admin")
 	st.addMember(second.ID, "blind", "viewer")
+	secondCron := appWithID("second-cron", second.ID, secondCronID)
+	secondCron.Spec.Type = appv1alpha1.TypeCronJob
+	secondCron.Spec.Schedule = "0 * * * *"
+	secondCron.Spec.Command = "echo ok"
 	cl = fakeClient(
 		appWithID("first-web", first.ID, firstServiceID),
 		appWithID("second-web", second.ID, secondServiceID),
+		secondCron,
 		ownedDB(secondPostgresID, second.ID),
 		ownedKV(secondKeyValueID, second.ID),
 	)
@@ -132,6 +138,8 @@ func TestMCPResourceInAnotherWorkspaceAnswersRendersSentence(t *testing.T) {
 			args map[string]any
 		}{
 			{"get_service", map[string]any{"serviceId": secondServiceID}},
+			{"get_service", map[string]any{"serviceId": secondCronID}},
+			{"run_cron_job", map[string]any{"serviceId": secondCronID}},
 			{"get_service", map[string]any{"serviceId": " " + secondServiceID + " "}}, // trimmed, as Render's
 			{"list_deploys", map[string]any{"serviceId": secondServiceID}},
 			{"update_environment_variables", map[string]any{"serviceId": secondServiceID, "envVars": []any{map[string]any{"key": "A", "value": "1"}}}},
@@ -141,6 +149,7 @@ func TestMCPResourceInAnotherWorkspaceAnswersRendersSentence(t *testing.T) {
 			{"get_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}},
 			{"get_blueprint", map[string]any{"blueprintId": secondBlueprintKey}},
 			{"get_metrics", map[string]any{"resourceId": secondServiceID, "metricTypes": []any{"cpu_usage"}}},
+			{"get_metrics", map[string]any{"resourceId": secondCronID, "metricTypes": []any{"cpu_usage"}}},
 			{"get_metrics", map[string]any{"resourceId": secondPostgresID, "metricTypes": []any{"cpu_usage"}}},
 			{"get_metrics", map[string]any{"resourceId": secondKeyValueID, "metricTypes": []any{"cpu_usage"}}},
 		} {

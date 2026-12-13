@@ -53,20 +53,29 @@ type removalFixture struct {
 	dbs                 *fakeDatabaseIndex
 	kvs                 *fakeKeyValueIndex
 	staging, production EnvironmentView
-	web, db, kv         string
+	web, cron, db, kv   string
 }
 
 func newRemovalFixture(t *testing.T) removalFixture {
 	t.Helper()
 	ctx := ctxAs("user-a")
-	f := removalFixture{st: newFakeStore(), web: ids.New(ids.Service), db: ids.New(ids.Postgres), kv: ids.New(ids.KeyValue)}
+	f := removalFixture{
+		st:   newFakeStore(),
+		web:  ids.New(ids.Service),
+		cron: "crn-d0ibji4funbc73fd4h30", // Render's Terraform cron cassette id (w35/m936)
+		db:   ids.New(ids.Postgres),
+		kv:   ids.New(ids.KeyValue),
+	}
 	f.st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
 	f.dbs, f.kvs = newDatabaseIndex(), newKeyValueIndex()
 	f.dbs.add(postgres.PostgresView{ID: f.db, OwnerID: "tea-a"})
 	f.kvs.add(keyvalue.KeyValueView{ID: f.kv, OwnerID: "tea-a"})
 	app := sampleApp(f.web)
 	app.Labels = map[string]string{core.LabelAppID: f.web, core.LabelTenant: "tea-a"}
-	f.svc, _ = newServiceWithClient(f.st, app)
+	cronApp := sampleApp(f.cron)
+	cronApp.Spec.Type = appv1alpha1.TypeCronJob
+	cronApp.Labels = map[string]string{core.LabelAppID: f.cron, core.LabelTenant: "tea-a"}
+	f.svc, _ = newServiceWithClient(f.st, app, cronApp)
 	f.svc.Workspace = coretest.Workspaces{"tea-a"}
 	f.svc.Databases, f.svc.KeyValues = f.dbs, f.kvs
 	f.mux = http.NewServeMux()
@@ -78,7 +87,7 @@ func newRemovalFixture(t *testing.T) removalFixture {
 	if f.production, err = f.svc.Create(ctx, "prj-1", "production"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.ChangeResources(ctx, f.staging.ID, []string{f.web, f.db, f.kv}, true); err != nil {
+	if _, err := f.svc.ChangeResources(ctx, f.staging.ID, []string{f.web, f.cron, f.db, f.kv}, true); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -121,7 +130,7 @@ func removalPath(id string, resourceIDs ...string) string {
 
 func TestRemovalNamedByTheResourceMovesItAsTerraformDoes(t *testing.T) {
 	f := newRemovalFixture(t)
-	for _, rid := range []string{f.web, f.db, f.kv} {
+	for _, rid := range []string{f.web, f.cron, f.db, f.kv} {
 		if rec := doREST(t, f.mux, http.MethodDelete, removalPath(rid, rid), ""); rec.Code != http.StatusNoContent {
 			t.Fatalf("DELETE naming %s itself = %d %s, want 204", rid, rec.Code, rec.Body)
 		}

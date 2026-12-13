@@ -647,7 +647,7 @@ func (s *Service) syncJob(ctx context.Context, j store.Job, job *appv1alpha1.App
 		return
 	}
 	appID := ""
-	if kind, ok := ids.KindOf(j.ServiceName); ok && kind == ids.Service {
+	if ids.IsServiceID(j.ServiceName) {
 		appID = j.ServiceName
 	}
 	_, _ = s.reconcile(ctx, appID, j, job, now, false)

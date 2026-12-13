@@ -81,7 +81,7 @@ func classifyResources(resourceIDs []string) (resourceKinds, error) {
 		switch {
 		case !ok:
 			return out, notAResource(id)
-		case kind == ids.Service:
+		case ids.IsServiceKind(kind):
 			out.services = append(out.services, id)
 		case kind == ids.Postgres:
 			out.databases = append(out.databases, id)
@@ -265,12 +265,12 @@ func (s *Service) placementsOf(ctx context.Context, id string, resourceIDs []str
 // finds by id: a service, Postgres or Key Value. Other kinds have none.
 func (s *Service) memberOwner(kind ids.Kind, id string) core.ResourceOwner {
 	var workspaceOf func(context.Context, string) (string, error)
-	switch kind {
-	case ids.Service:
+	switch {
+	case ids.IsServiceKind(kind):
 		workspaceOf = s.ServiceWorkspace
-	case ids.Postgres:
+	case kind == ids.Postgres:
 		workspaceOf = s.DatabaseWorkspace
-	case ids.KeyValue:
+	case kind == ids.KeyValue:
 		workspaceOf = s.KeyValueWorkspace
 	default:
 		return nil

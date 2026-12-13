@@ -24,6 +24,7 @@ export type NotificationEvent = (typeof notificationEvents)[number];
 type DashboardRoute = `/automations/aut-${string}`;
 export type NotificationRoute =
   | `/services/srv-${string}`
+  | `/services/crn-${string}`
   | `/databases/dpg-${string}`
   | `/key-values/red-${string}`
   | `/sessions/ags-${string}`
@@ -43,7 +44,7 @@ const eventSet = new Set<string>(notificationEvents);
 const notificationId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const bindingID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 const routes = [
-  /^\/services\/srv-[a-z0-9]{1,64}$/,
+  /^\/services\/(?:srv|crn)-[a-z0-9]{1,64}$/,
   /^\/databases\/dpg-[a-z0-9]{1,64}$/,
   /^\/key-values\/red-[a-z0-9]{1,64}$/,
   /^\/sessions\/ags-[a-z0-9]{1,64}$/,

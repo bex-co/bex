@@ -50,12 +50,21 @@ func TestValidatePushNotificationFailsClosed(t *testing.T) {
 	if err := ValidatePushNotification(valid); err != nil {
 		t.Fatalf("valid notification: %v", err)
 	}
+	// Cron jobs with Render's crn- prefix (w35/m936) pass service push rules too.
+	cronNotif := validPushNotificationForTest(
+		"tea-c185th5c2rvvnhbfiltg", "alice", "crn-d0ibji4funbc73fd4h30", now,
+	)
+	cronNotif.EventType = "cron_failed"
+	if err := ValidatePushNotification(cronNotif); err != nil {
+		t.Fatalf("valid crn- cron_failed notification: %v", err)
+	}
 	tests := []struct {
 		name   string
 		mutate func(*PushNotification)
 	}{
 		{"unknown event", func(n *PushNotification) { n.EventType = "workspace_deleted" }},
 		{"non opaque resource", func(n *PushNotification) { n.ResourceID = "acme-api" }},
+		{"short crn resource", func(n *PushNotification) { n.ResourceID = "crn-short"; n.DeepLink = "/services/crn-short" }},
 		{"external route", func(n *PushNotification) { n.DeepLink = "https://example.com" }},
 		{"wrong route target", func(n *PushNotification) { n.DeepLink = "/services/srv-other" }},
 		{"empty body", func(n *PushNotification) { n.Body = "" }},

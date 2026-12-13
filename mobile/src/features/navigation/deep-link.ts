@@ -1,4 +1,4 @@
-const serviceId = /^srv-[a-z0-9]+$/;
+const serviceId = /^(?:srv|crn)-[a-z0-9]+$/;
 const databaseId = /^dpg-[a-z0-9]+$/;
 const keyValueId = /^red-[a-z0-9]+$/;
 const agentSessionId = /^ags-[a-z0-9]+$/;

@@ -39,7 +39,7 @@ func TestParseAcceptsRenderShapedDocuments(t *testing.T) {
 		{TypeApplicationLogs, `{"filters": [
 			{"field": "ENVIRONMENT", "operator": "IS", "values": ["` + env + `"]},
 			{"field": "RESOURCE_TYPE", "operator": "IS_NOT", "values": ["POSTGRES", "KEY_VALUE"]},
-			{"field": "RESOURCE", "operator": "IS", "values": ["srv-c185th5c2rvvnhbfiltg", "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"]},
+			{"field": "RESOURCE", "operator": "IS", "values": ["srv-c185th5c2rvvnhbfiltg", "crn-d0ibji4funbc73fd4h30", "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"]},
 			{"field": "LEVEL", "operator": "IS", "values": ["error", "warning"]},
 			{"field": "INSTANCE", "operator": "IS", "values": ["srv-c185th5c2rvvnhbfiltg-abcde"]},
 			{"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": ["timeout"]}],

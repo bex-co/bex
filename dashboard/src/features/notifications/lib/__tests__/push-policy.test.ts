@@ -158,8 +158,19 @@ describe("validatePushSettings", () => {
     expect(validatePushSettings(settings)).toBeNull();
   });
 
+  it("accepts a crn- cron job id alongside srv- service ids", () => {
+    const settings = validSettings();
+    settings.serviceOverrides = [
+      { serviceId: "srv-c185th5c2rvvnhbfiltg", enabled: true },
+      { serviceId: "crn-d0ibji4funbc73fd4h30", enabled: false },
+    ];
+    expect(validatePushSettings(settings)).toBeNull();
+  });
+
   it.each([
     ["invalid id", { serviceId: "not-a-service", enabled: false }],
+    ["non-service id", { serviceId: "dpg-c185th5c2rvvnhbfiltg", enabled: false }],
+    ["short crn id", { serviceId: "crn-short", enabled: false }],
     ["duplicate id", { serviceId: "srv-c185th5c2rvvnhbfiltg", events: [] }],
   ])("rejects an override with an %s", (_label, override) => {
     const settings = validSettings();

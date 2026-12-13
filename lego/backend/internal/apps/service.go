@@ -1543,7 +1543,7 @@ func (s *Service) view(a *appv1alpha1.App) AppView {
 	v.DataCenter = resourcemeta.ResourceDataCenter(a)
 	host := strings.ToLower(strings.TrimSpace(s.SSHHost))
 	if strings.Contains(host, ".") && len(validation.IsDNS1123Subdomain(host)) == 0 && sshEligible(v) {
-		if kind, ok := ids.KindOf(v.ID); ok && kind == ids.Service {
+		if ids.IsServiceID(v.ID) {
 			v.SSHAddress = v.ID + "@" + host
 		}
 	}
@@ -2597,7 +2597,7 @@ func parseSSHUsername(username string) (serviceID, instanceID string, err error)
 		return "", "", core.ErrBadRequest
 	}
 	serviceID = strings.Join(parts[:2], "-")
-	if kind, ok := ids.KindOf(serviceID); !ok || kind != ids.Service {
+	if !ids.IsServiceID(serviceID) {
 		return "", "", core.ErrBadRequest
 	}
 	if len(parts) > 2 {
@@ -3409,7 +3409,7 @@ func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alp
 	// The App as the create writes it, with a stand-in for the store row's id,
 	// which does not exist yet.
 	probe := a.DeepCopy()
-	stampAppIdentity(probe, tenantID, ids.New(ids.Service), managed)
+	stampAppIdentity(probe, tenantID, ids.New(store.ServiceIDKind(a.Spec.Type)), managed)
 	core.StampReleaseGeneration(probe, store.FirstDeployGeneration)
 	resourcemeta.Touch(probe, s.Now())
 	if req.buildSource != nil {
@@ -3782,7 +3782,7 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 	// API create has no row, so persist an equally Render-shaped service id on
 	// the CR; all later reads and lifecycle verbs can resolve it by label.
 	if a.Labels[core.LabelAppID] == "" {
-		stampAppIdentity(a, tenantID, cmp.Or(req.buildSource.rowID(), ids.New(ids.Service)), false)
+		stampAppIdentity(a, tenantID, cmp.Or(req.buildSource.rowID(), ids.New(store.ServiceIDKind(a.Spec.Type))), false)
 	}
 	return createdRowID, firstDeployID, nil
 }

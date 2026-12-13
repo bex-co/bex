@@ -71,12 +71,17 @@ describe("redirectRenderAlias", () => {
   });
 
   // Render's cron Builds and Runs pages (changelog 2026-09-03) land on bex's
-  // (w2/m360).
+  // (w2/m360), for both new crn- ids (w35/m936) and legacy srv- ids.
   it("lands a cron job's Builds and Runs deep links on bex's pages", () => {
-    for (const page of ["builds", "runs"]) {
-      expect(
-        hrefOf("cron", `srv-abc/${page}`, locationOf(`/cron/srv-abc/${page}`)),
-      ).toBe(`/services/srv-abc/${page}`);
+    for (const id of ["crn-d0ibji4funbc73fd4h30", "srv-abc"]) {
+      expect(hrefOf("cron", id, locationOf(`/cron/${id}`))).toBe(
+        `/services/${id}`,
+      );
+      for (const page of ["builds", "runs", "settings", "plan"]) {
+        expect(
+          hrefOf("cron", `${id}/${page}`, locationOf(`/cron/${id}/${page}`)),
+        ).toBe(`/services/${id}/${page}`);
+      }
     }
   });
 

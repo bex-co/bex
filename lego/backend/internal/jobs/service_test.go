@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -202,5 +204,32 @@ func TestRecordJobRunEndedNoOpWithoutWriterOrApp(t *testing.T) {
 	svc2.recordJobRunEnded(context.Background(), "", store.Job{ID: "job-1", Status: store.JobSucceeded}, nil)
 	if len(writer.facts) != 0 {
 		t.Fatalf("empty appID recorded %d facts, want 0", len(writer.facts))
+	}
+}
+
+// TestSyncJobRecordsCompletionForCronJobID pins w35/m936: a one-off job on a
+// crn- cron job stores the crn- id in ServiceName; syncJob must recognize it
+// as a service id so job_run_ended is recorded.
+func TestSyncJobRecordsCompletionForCronJobID(t *testing.T) {
+	const crnID = "crn-d0ibji4funbc73fd4h30"
+	now := time.Date(2026, time.December, 13, 12, 0, 0, 0, time.UTC)
+	j := store.Job{
+		ID:           "job-c185th5c2rvvnhbfiltg",
+		ServiceName:  crnID,
+		TenantID:     "tea-a",
+		StartCommand: "echo hi",
+		Status:       store.JobRunning,
+		CreatedAt:    now.Add(-time.Minute),
+	}
+	st := newMemJobStore(j)
+	writer := &recordingFactWriter{}
+	svc := &Service{Base: &core.Base{}, Store: st, EventFacts: writer}
+	appJob := &appv1alpha1.AppJob{
+		ObjectMeta: metav1.ObjectMeta{Name: j.ID, Namespace: "tea-a", Labels: map[string]string{core.LabelWorkspace: "tea-a"}},
+		Status:     appv1alpha1.AppJobStatus{Phase: appv1alpha1.AppJobSucceeded, FinishedAt: new(metav1.NewTime(now))},
+	}
+	svc.syncJob(context.Background(), j, appJob, now)
+	if len(writer.facts) != 1 || writer.facts[0].AppID != crnID || writer.facts[0].Type != store.EventFactJobRunEnded {
+		t.Fatalf("recorded facts = %+v, want one job_run_ended for %s", writer.facts, crnID)
 	}
 }

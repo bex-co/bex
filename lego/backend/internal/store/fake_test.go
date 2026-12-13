@@ -292,7 +292,7 @@ func (m *memStore) CreateApp(ctx context.Context, a App) (App, error) {
 			return App{}, fmt.Errorf("app: %w", ErrConflict)
 		}
 	}
-	a.ID = ids.New(ids.Service)
+	a.ID = ids.New(ServiceIDKind(a.Type))
 	a.Slug = a.Name
 	if a.ObjectName != "" {
 		a.Slug = suffixedSlug(a.Name)

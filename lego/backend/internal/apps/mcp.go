@@ -273,19 +273,19 @@ type createWebServiceArgs struct {
 }
 
 type listCronJobRunsArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the cron job service id, as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the cron job service id (starts with crn-), as returned by list_services"`
 	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor; omit for the first page"`
 }
 
 type cronJobRunArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the cron job service id, as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the cron job service id (starts with crn-), as returned by list_services"`
 	RunID     string `json:"runId" jsonschema:"the crr- run id, as returned by list_cron_job_runs"`
 }
 
 // runCronJobArgs is Render's run_cron_job input (render-mcp-server #268).
 type runCronJobArgs struct {
-	ServiceID       string `json:"serviceId" jsonschema:"the cron job service id, as returned by list_services"`
+	ServiceID       string `json:"serviceId" jsonschema:"the cron job service id (starts with crn-), as returned by list_services"`
 	CancelActiveRun bool   `json:"cancelActiveRun,omitempty" jsonschema:"whether to cancel a run already in progress so the new run can start. Defaults to false, which refuses and names the run in progress. Set it to true only after the user agrees to cancel that run; canceling can leave the job's work half done"`
 }
 
@@ -309,7 +309,7 @@ type activeCronJobRun struct {
 // cancelCronJobRunArgs is Render's cancel_cron_job_run input, plus bex's
 // optional runId.
 type cancelCronJobRunArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the cron job service id, as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the cron job service id (starts with crn-), as returned by list_services"`
 	RunID     string `json:"runId,omitempty" jsonschema:"bex extension: the crr- id of one pending run to cancel, as returned by list_cron_job_runs. Omit it to cancel the run in progress, as on Render"`
 }
 
@@ -712,7 +712,7 @@ type previewBlueprintArgs struct {
 
 // generateBlueprintArgs is generate_blueprint's input (w8/m22 + w4/040).
 type generateBlueprintArgs struct {
-	ServiceIDs  []string `json:"serviceIds,omitempty" jsonschema:"service ids (srv-…) to export"`
+	ServiceIDs  []string `json:"serviceIds,omitempty" jsonschema:"service ids (srv-… or crn-…) to export"`
 	PostgresIDs []string `json:"postgresIds,omitempty" jsonschema:"Postgres ids (dpg-…) to export"`
 	KeyValueIDs []string `json:"keyValueIds,omitempty" jsonschema:"Key Value ids (red-…) to export"`
 	EnvGroupIDs []string `json:"envGroupIds,omitempty" jsonschema:"Environment group ids (evg-…) to export as root envVarGroups + fromGroup links"`
@@ -935,7 +935,7 @@ type deletedResult struct {
 // ignored (harmless) when the service isn't a member of a protected
 // Environment.
 type serviceConfirmArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…), as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-… or crn-…), as returned by list_services"`
 	Confirm   string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
 }
 
@@ -1034,7 +1034,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_cron_job",
 		Title:       "Create cron job",
-		Description: "Create a cron job that runs a repo/image's command on a schedule, and get back Render's {service, deployId}. A name already used in the target workspace is rejected (name already in use) rather than redeployed — use restart_service to redeploy an existing one. Tracks Render's MCP tool.",
+		Description: "Create a cron job that runs a repo/image's command on a schedule, and get back Render's {service, deployId} (its id starts with crn-). A name already used in the target workspace is rejected (name already in use) rather than redeployed — use trigger_deploy to redeploy an existing one. Tracks Render's MCP tool.",
 		InputSchema: mcputil.InputSchema[createCronJobArgs](mcpComputeCreateSchemaOpts...),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createCronJobArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
 		headCtx, err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx), appv1alpha1.TypeCronJob, createKeyGrantNeeds{

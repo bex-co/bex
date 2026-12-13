@@ -119,3 +119,20 @@ func TestAPIBaseURLAndOverridableContract(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticCronJobCarriesCronServiceID(t *testing.T) {
+	const crnID = "crn-d0ibji4funbc73fd4h30"
+	cron := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "tea-a-nightly", Labels: map[string]string{LabelAppID: crnID}},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob, Subdomain: "nightly", Tier: "starter"},
+	}
+	if got, ok := Value(cron, ServiceID, "onbex.co"); !ok || got != crnID {
+		t.Fatalf("RENDER_SERVICE_ID = %q, %v; want %q", got, ok, crnID)
+	}
+	if got, ok := Value(cron, ServiceType, "onbex.co"); !ok || got != "cron" {
+		t.Fatalf("RENDER_SERVICE_TYPE = %q, %v; want cron", got, ok)
+	}
+	if inst := PublicInstanceID(crnID, "tea-a-nightly-28901234-abcde"); !strings.HasPrefix(inst, crnID+"-") || len(inst) != len(crnID)+1+instanceSuffixLen {
+		t.Fatalf("PublicInstanceID(%q, ...) = %q, want %s-<5 chars>", crnID, inst, crnID)
+	}
+}

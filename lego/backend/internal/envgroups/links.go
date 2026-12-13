@@ -28,16 +28,10 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// A group's link set names each linked service by its public srv- id
+// A group's link set names each linked service by its public srv- or crn- id
 // (core.AppPublicID). Ids are never reused, so a link cannot pass to another
 // service the way a name passes to the next service created with it. A
 // hand-applied App has no id and is keyed by its object name.
-
-// isServiceID reports whether a link entry is a service id.
-func isServiceID(entry string) bool {
-	kind, ok := id.KindOf(entry)
-	return ok && kind == id.Service
-}
 
 // mountsGroup reports whether a's spec references group gid's Secrets: the
 // refs a link adds and an unlink removes. Only a service that mounts a group

@@ -1,3 +1,4 @@
+import { validServiceDeepLink } from "../navigation/deep-link";
 import type {
   DeployActionError,
   DeployActionRequest,
@@ -16,7 +17,6 @@ const cancelableStatuses = new Set([
 ]);
 
 const rollbackableStatuses = new Set(["live", "deactivated"]);
-const serviceIDPattern = /^srv-[a-z0-9]+$/;
 const deployIDPattern = /^dep-[a-z0-9-]+$/;
 const requestIDPattern = /^[A-Za-z0-9._~-]{1,128}$/;
 
@@ -37,7 +37,7 @@ export function deployActionEligibility(
   if (!requestIDPattern.test(request.requestId)) {
     return denied("The deploy confirmation identifier is invalid.");
   }
-  if (!serviceIDPattern.test(request.serviceId)) {
+  if (!validServiceDeepLink(request.serviceId)) {
     return denied("The service identifier is invalid.");
   }
   if (

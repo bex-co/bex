@@ -18,7 +18,7 @@
 - [x] **m933** — [bex's own node scale-down and drains no longer kill cron runs or blame the customer](done/m933/README.md) (6 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
 - [x] **m934** — [Cron run duration and billing start when the command starts](done/m934/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
 - [x] **m935** — [Cron dashboard: Render's Command, Docker Command and Schedule fields, and Render's cron Logs](done/m935/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
-- [ ] **m936** — [Cron job ids use Render's `crn-` prefix](m936/README.md) (9 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
+- [x] **m936** — [Cron job ids use Render's `crn-` prefix](done/m936/README.md) (9 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
 - [ ] **m1087** — [`deployMode: deploy_only` redeploys the last successful build on any service, as Render's API does](m1087/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (deploys & rollbacks)
 - [ ] **m1080** — [A rollback runs on the current native runtime, as Render's does](m1080/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (deploys & rollbacks)
 - [ ] **m1081** — [Changing Root Directory opens Render's Verify Settings dialog and saves its fields together](m1081/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (deploys & rollbacks)

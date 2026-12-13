@@ -356,7 +356,7 @@ func (f Filter) validateValue(v string) error {
 		ok = known && kind == ids.Environment
 	case FieldResource:
 		kind, known := ids.KindOf(v)
-		ok = known && (kind == ids.Service || kind == ids.Postgres || kind == ids.KeyValue)
+		ok = known && (ids.IsServiceKind(kind) || kind == ids.Postgres || kind == ids.KeyValue)
 	case FieldResourceType:
 		_, ok = CanonicalResourceType(v)
 	}

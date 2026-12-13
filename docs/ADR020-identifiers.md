@@ -17,6 +17,7 @@ Registered prefixes (the `id.Kind` registry — Render's public-API spellings, s
 | ------ | ---------------------------------- | ------ |
 | `tea-` | workspace (tenant)                 | teams  |
 | `srv-` | service (app)                      | srv    |
+| `crn-` | cron job service (new cron jobs)   | crn    |
 | `dpg-` | managed Postgres database          | dpg    |
 | `red-` | managed key-value store            | red    |
 | `cdm-` | custom domain                      | cdm    |
@@ -84,6 +85,12 @@ Every client-read surface shows a Blueprint sync as `exe-<xid>`, Render's spelli
 `id.BlueprintSyncPublicID` projects the id in `BlueprintSyncView` (REST `list-blueprint-syncs` rows and their `cursor`, GraphQL `blueprintSyncs`, MCP `list_blueprint_syncs`) and in `sync.id` on the Render-shaped create and plan results (REST, GraphQL and MCP) and MCP `update_blueprint`. It also projects the planned sync GraphQL `blueprintPlannedSync` returns, the approved sync's `id`, and the `syncId` detail and message of an approval refusal. `id.BlueprintSyncStorageID` normalizes the one sync-id input clients send, the history `cursor` on all three transports, before the store pages past it. Approval names the Blueprint, never a sync, so no other input carries a sync id.
 
 The mapping is the same bijection as the other aliases: exact `bsr-`/`exe-` plus 20 base32-hex characters; names, malformed ids and other kinds are unchanged. Unlike `exs-`, `exe-` is a registered kind: Render spells its sandbox execution ids `exe-` too, and so does `id.SandboxExecution`. The two cannot be confused, because only sync-id inputs are respelled, and a sandbox execution's xid names no sync. The dashboard reads and keys Sync History by the id the API returns and builds no sync links, so it needs no link upgrade.
+
+## Cron job ids (2026-12-13, w35/m936)
+
+Render mints cron jobs under the `crn-` prefix (`^crn-[a-z0-9]{20}$`: Terraform provider cassettes answer `"id": "crn-d0ibji4funbc73fd4h30"` with `dashboardUrl …/cron/crn-…`, `render-oss/cli` classifies them with `validate.IsCronJobID` and refuses `restart` client-side on `crn-`, and `render-mcp-server` describes cron ids as starting with `crn-`). Before w35/m936, bex minted every service type with `id.Service` (`srv-`), so IaC clients and agents that route by prefix misclassified bex cron jobs.
+
+`id.CronJob` (`crn`) is now registered beside `id.Service` (`srv`), and `store.ServiceIDKind` selects `id.CronJob` for `cron_job` on every create path (REST `POST /v1/services`, GraphQL `createService`, MCP `create_cron_job`, Blueprint apply, Terraform) and `id.Service` for every other service type. Existing cron jobs keep their stored `srv-` ids — ids are immutable and Terraform state, links, and webhook filters store them — so every service-id boundary accepts `{id.Service, id.CronJob}` (`id.IsServiceKind`) across routing (`withCLIWorkspace`, `mcpWorkspaceGate`), environment/env-group membership, one-off job completion facts, datastore metric kind inference, push notification rules and SQL constraints (migration `0418_cron_job_service_ids`), audit event indexing, managed OIDC subjects, saved search resource filters, SSH/ephemeral-shell usernames, dashboard push overrides and webhook deliveries, and mobile deep links. Inside a cron run, `RENDER_SERVICE_ID` reads `bex.co/app-id`, so new cron runs carry `crn-…` and existing ones keep `srv-…`.
 
 ## Why this shape
 

@@ -814,9 +814,8 @@ func normalizePushSettings(view PushSettingsView) (PushSettingsView, error) {
 	for index := range view.ServiceOverrides {
 		override := &view.ServiceOverrides[index]
 		override.ServiceID = strings.TrimSpace(override.ServiceID)
-		kind, ok := ids.KindOf(override.ServiceID)
-		if !ok || kind != ids.Service {
-			return PushSettingsView{}, badPushPolicy("serviceOverrides[%d].serviceId must be an opaque srv- id", index)
+		if !ids.IsServiceID(override.ServiceID) {
+			return PushSettingsView{}, badPushPolicy("serviceOverrides[%d].serviceId must be an opaque srv- or crn- id", index)
 		}
 		if seenServices[override.ServiceID] {
 			return PushSettingsView{}, badPushPolicy("serviceOverrides repeats serviceId %q", override.ServiceID)

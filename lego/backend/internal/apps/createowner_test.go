@@ -348,8 +348,12 @@ func TestMCPCreatesReturnServiceAndDeploy(t *testing.T) {
 			}
 			var out serviceAndDeploy
 			rendertest.DecodeMCPText(t, res, &out)
-			if out.DeployID != "dep-test" || out.Service.ID != "srv-test" {
-				t.Errorf("%s = {service.id %q, deployId %q}, want srv-test and its first deploy dep-test", tool, out.Service.ID, out.DeployID)
+			wantID := "srv-test"
+			if tool == "create_cron_job" {
+				wantID = "crn-test"
+			}
+			if out.DeployID != "dep-test" || out.Service.ID != wantID {
+				t.Errorf("%s = {service.id %q, deployId %q}, want %s and its first deploy dep-test", tool, out.Service.ID, out.DeployID, wantID)
 			}
 			rendertest.AssertRenderMCPResult(t, tool, res)
 

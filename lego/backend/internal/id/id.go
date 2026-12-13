@@ -61,6 +61,7 @@ func (k Kind) Desc() string   { return k.desc }
 var (
 	Workspace    = Kind{prefix: "tea", desc: "workspace (tenant/team)"}   // Render: teams are tea-
 	Service      = Kind{prefix: "srv", desc: "service (app)"}             // Render: services are srv-
+	CronJob      = Kind{prefix: "crn", desc: "cron job service"}          // Render: cron jobs are crn-
 	Postgres     = Kind{prefix: "dpg", desc: "managed Postgres database"} // Render: Postgres databases are dpg-
 	KeyValue     = Kind{prefix: "red", desc: "managed key-value store"}   // Render: Key Value (Redis-compatible) stores are red-
 	Domain       = Kind{prefix: "cdm", desc: "custom domain"}             // Render: custom domains are cdm-
@@ -214,7 +215,7 @@ var (
 // kinds lists every registered Kind; Kinds returns a copy. KindOf, New's
 // membership guard, and the guard test enumerate it, so it must include every
 // Kind declared above.
-var kinds = []Kind{Workspace, Service, Postgres, KeyValue, Domain, EnvGroup, Deploy, Invite, Export, Audit, Owner, Event, CronRun, Notification, Project, RegistryCredential, Blueprint, Environment, Webhook, WebhookDelivery, WebhookReplayLease, GitWebhookDelivery, Job, Shell, SSHKey, SSHSession, BlueprintSync, BlueprintAutoSyncIntent, AgentSession, Disk, WorkspaceCreationAttempt, CLITelemetryEvent, SandboxExecution, GitClaimSelection, Sandbox, StaticRoute, StaticHeader, AgentModelRequest, AgentAttachment, ObjectBucket, ObjectAccessKey, ObjectMultipartUpload, BuildSource, Build, AgentSkill, AgentAutomation, SandboxGroup, SandboxBuild, SandboxSnapshot, SharedFilesystem, AgentQueuedMessage, AgentRepoEnvironmentBuild, AgentRetainedImage, Organization, SavedSearch, PostgresUpgradeRun, EgressAttackWindow}
+var kinds = []Kind{Workspace, Service, CronJob, Postgres, KeyValue, Domain, EnvGroup, Deploy, Invite, Export, Audit, Owner, Event, CronRun, Notification, Project, RegistryCredential, Blueprint, Environment, Webhook, WebhookDelivery, WebhookReplayLease, GitWebhookDelivery, Job, Shell, SSHKey, SSHSession, BlueprintSync, BlueprintAutoSyncIntent, AgentSession, Disk, WorkspaceCreationAttempt, CLITelemetryEvent, SandboxExecution, GitClaimSelection, Sandbox, StaticRoute, StaticHeader, AgentModelRequest, AgentAttachment, ObjectBucket, ObjectAccessKey, ObjectMultipartUpload, BuildSource, Build, AgentSkill, AgentAutomation, SandboxGroup, SandboxBuild, SandboxSnapshot, SharedFilesystem, AgentQueuedMessage, AgentRepoEnvironmentBuild, AgentRetainedImage, Organization, SavedSearch, PostgresUpgradeRun, EgressAttackWindow}
 
 // Kinds returns the registered id kinds (a copy — callers must not mutate it).
 func Kinds() []Kind { return append([]Kind(nil), kinds...) }
@@ -314,6 +315,19 @@ var derivedEncoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").Wit
 // input validation for API boundaries (a malformed id is a 400, not a lookup).
 func WellFormed(s string) bool { return wellFormed.MatchString(s) }
 
+// IsServiceKind reports whether k is one of the two service id kinds:
+// Service (srv-, used for web/private/worker/static services and pre-m936 cron
+// jobs) or CronJob (crn-, minted for new cron jobs to match Render).
+func IsServiceKind(k Kind) bool {
+	return k == Service || k == CronJob
+}
+
+// IsServiceID reports whether s is a well-formed service id (srv- or crn-).
+func IsServiceID(s string) bool {
+	kind, ok := KindOf(s)
+	return ok && IsServiceKind(kind)
+}
+
 // KindOf returns the registered Kind an id belongs to (ok=false if the shape is
 // wrong or the prefix isn't a registered kind). Lets an adapter route or reject
 // an id by type without string-slicing prefixes itself.
@@ -331,6 +345,9 @@ func KindOf(s string) (Kind, bool) {
 // answers exactly the workspace ids this accepts (docs/ADR116-managed-oidc.md
 // D1).
 func Is(k Kind, s string) bool {
+	if k.prefix == "" || len(s) != len(k.prefix)+1+xidLen || s[len(k.prefix)] != '-' || !strings.HasPrefix(s, k.prefix) {
+		return false
+	}
 	if got, ok := KindOf(s); !ok || got != k {
 		return false
 	}

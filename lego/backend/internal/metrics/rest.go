@@ -129,13 +129,14 @@ func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 
 // datastoreKindFor infers a datastore metric's kind from the resource id's
 // prefix, for Render's datastore paths, whose query has no `kind`: red- is a
-// Key Value, srv- a service's attached disk, anything else (dpg-, or a bare CR
-// name) the Postgres default the bex paths always had.
+// Key Value, srv- or crn- a service's attached disk, anything else (dpg-, or a
+// bare CR name) the Postgres default the bex paths always had.
 func datastoreKindFor(resource string) string {
-	switch kind, _ := ids.KindOf(resource); kind {
-	case ids.KeyValue:
+	kind, _ := ids.KindOf(resource)
+	switch {
+	case kind == ids.KeyValue:
 		return DatastoreKeyValue
-	case ids.Service:
+	case ids.IsServiceKind(kind):
 		return DatastoreService
 	default:
 		return DatastoreDatabase

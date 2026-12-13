@@ -204,6 +204,29 @@ func TestIsDecodesTheXid(t *testing.T) {
 	if !Is(Service, New(Service)) || Is(Service, "srv-d0000000000000000001") {
 		t.Error("Is(Service, …) must accept a minted srv- id and refuse an undecodable one")
 	}
+	// Render's Terraform cron cassette id (w35/m936).
+	if !Is(CronJob, New(CronJob)) || !Is(CronJob, "crn-d0ibji4funbc73fd4h30") || Is(CronJob, "crn-d0000000000000000001") || Is(CronJob, New(Service)) {
+		t.Error("Is(CronJob, …) must accept minted and Render crn- ids and refuse undecodable or srv- ids")
+	}
+}
+
+func TestIsServiceKind(t *testing.T) {
+	if !IsServiceKind(Service) || !IsServiceKind(CronJob) {
+		t.Fatal("IsServiceKind must accept both Service (srv-) and CronJob (crn-)")
+	}
+	for _, other := range []Kind{{}, Workspace, Postgres, KeyValue, CronRun, BuildSource, EnvGroup, Job} {
+		if IsServiceKind(other) {
+			t.Errorf("IsServiceKind(%q) = true, want false", other.Prefix())
+		}
+	}
+	if !IsServiceID(New(Service)) || !IsServiceID(New(CronJob)) || !IsServiceID("crn-d0ibji4funbc73fd4h30") {
+		t.Fatal("IsServiceID must accept well-formed srv- and crn- ids")
+	}
+	for _, bad := range []string{"", "crn-short", "srv-short", New(Postgres), New(CronRun), "nightly"} {
+		if IsServiceID(bad) {
+			t.Errorf("IsServiceID(%q) = true, want false", bad)
+		}
+	}
 }
 
 func TestRekindKeepsTheXidAndRoundTrips(t *testing.T) {

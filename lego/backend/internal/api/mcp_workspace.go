@@ -521,7 +521,7 @@ func (o mcpWorkspaceGate) requireCallResource(ctx context.Context, tool string, 
 
 // mcpSelectionReadsByID reports whether a call that runs in the session's
 // selection reads its resource by id wherever the caller can view it, as
-// Render's get_metrics reads a srv-, dpg- or red- resourceId with the
+// Render's get_metrics reads a srv-, crn-, dpg- or red- resourceId with the
 // caller's credential once a workspace is selected (w37/m990). The call then
 // runs with no workspace bound, so the id resolves in any of the caller's
 // workspaces, as a workspace-free tool's does; a name, a legacy resource
@@ -534,7 +534,11 @@ func mcpSelectionReadsByID(tool string, arguments json.RawMessage) bool {
 	var args struct {
 		ResourceID string `json:"resourceId"`
 	}
-	return json.Unmarshal(arguments, &args) == nil && hasMetricsResourcePrefix(strings.TrimSpace(args.ResourceID))
+	if json.Unmarshal(arguments, &args) != nil {
+		return false
+	}
+	_, ok := metricsResourcePrefixKind(strings.TrimSpace(args.ResourceID))
+	return ok
 }
 
 // canAccessCallWorkspace keeps a call from running in a workspace the caller
@@ -610,12 +614,12 @@ func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments js
 // Resolve runs on get_metrics' resourceId when the call names its workspace.
 // Where a 404 lets the other arguments through, a resourceId nothing the
 // caller can view holds answers "resource <id> was not found" and the tool
-// does not run: a srv-, dpg- or red- id no live resource has, one held where
-// the caller cannot view (a non-member of the named workspace included), and
-// a bex id of any other kind, which Render's discovery looks up as a service,
-// a Postgres and a Key Value and finds as none. A read replica's id is its
-// Postgres's. Any other value is a name the named workspace resolves, a bex
-// extension that discovery has no counterpart for, and keeps the tool's
+// does not run: a srv-, crn-, dpg- or red- id no live resource has, one held
+// where the caller cannot view (a non-member of the named workspace included),
+// and a bex id of any other kind, which Render's discovery looks up as a
+// service, a Postgres and a Key Value and finds as none. A read replica's id
+// is its Postgres's. Any other value is a name the named workspace resolves, a
+// bex extension that discovery has no counterpart for, and keeps the tool's
 // answer, as do a blank value and a lookup that cannot be decided.
 func (o mcpWorkspaceGate) requireMetricsResource(ctx context.Context, resourceID, named string) error {
 	id := strings.TrimSpace(resourceID)
@@ -624,8 +628,9 @@ func (o mcpWorkspaceGate) requireMetricsResource(ctx context.Context, resourceID
 	}
 	owner, err := o.workspaceOf(ctx, "resourceId", id)
 	_, isID := ids.KindOf(id)
+	_, isMetricsPrefix := metricsResourcePrefixKind(id)
 	switch {
-	case err != nil, owner == "" && !isID && !hasMetricsResourcePrefix(id):
+	case err != nil, owner == "" && !isID && !isMetricsPrefix:
 		return nil
 	case owner == "":
 		return errResourceNotFound(resourceID)
@@ -647,12 +652,18 @@ func (o mcpWorkspaceGate) requireMetricsResource(ctx context.Context, resourceID
 	return errResourceInAnotherWorkspace(owner, named)
 }
 
-// hasMetricsResourcePrefix reports whether id has a prefix Render's
-// validateMetricsResourceWorkspace and prefixOwnerLookup read as typed: a
-// service's (srv- or crn-), a Postgres's (dpg-) or a Key Value's (red-).
-func hasMetricsResourcePrefix(id string) bool {
-	return strings.HasPrefix(id, "srv-") || strings.HasPrefix(id, "crn-") ||
-		strings.HasPrefix(id, "dpg-") || strings.HasPrefix(id, "red-")
+var metricsResourceKinds = [...]ids.Kind{ids.Service, ids.CronJob, ids.Postgres, ids.KeyValue}
+
+// metricsResourcePrefixKind reports the typed resource kind Render's
+// validateMetricsResourceWorkspace and prefixOwnerLookup recognize by prefix
+// (srv-, crn-, dpg-, red-).
+func metricsResourcePrefixKind(id string) (ids.Kind, bool) {
+	for _, k := range metricsResourceKinds {
+		if p := k.Prefix(); len(id) > len(p) && id[len(p)] == '-' && strings.HasPrefix(id, p) {
+			return k, true
+		}
+	}
+	return ids.Kind{}, false
 }
 
 // isServiceLookupID is Render's check (render-mcp-server pkg/workspace/tools.go
@@ -835,12 +846,16 @@ func decodeMCPStringArrayParam(raw json.RawMessage, param string) ([]string, err
 }
 
 func (o mcpWorkspaceGate) prefixOwnerLookup(resourceID string) (string, mcpOwnerLookup) {
+	kind, ok := metricsResourcePrefixKind(resourceID)
+	if !ok {
+		return "", nil
+	}
 	switch {
-	case strings.HasPrefix(resourceID, "srv-"), strings.HasPrefix(resourceID, "crn-"):
+	case ids.IsServiceKind(kind):
 		return "service", o.service
-	case strings.HasPrefix(resourceID, "dpg-"):
+	case kind == ids.Postgres:
 		return "postgres", o.postgres
-	case strings.HasPrefix(resourceID, "red-"):
+	case kind == ids.KeyValue:
 		return "key value store", o.base.KeyValueWorkspace
 	}
 	return "", nil

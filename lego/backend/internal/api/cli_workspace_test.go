@@ -27,6 +27,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // Exercise the actual auth/router stack: the active CLI workspace selects a
@@ -67,6 +68,17 @@ func TestCLIWorkspaceServicePaths(t *testing.T) {
 	if err := base.Client.Create(context.Background(), unique); err != nil {
 		t.Fatal(err)
 	}
+	cronID := ids.New(ids.CronJob)
+	cronApp := sampleApp(core.CRName(workspaces[1], "nightly"))
+	cronApp.Namespace = workspaces[1]
+	cronApp.Spec.Type = appv1alpha1.TypeCronJob
+	cronApp.Spec.Schedule = "0 * * * *"
+	cronApp.Spec.Command = "echo ok"
+	cronApp.Labels = map[string]string{core.LabelTenant: workspaces[1], core.LabelServiceName: "nightly", core.LabelAppID: cronID}
+	rendertest.Stamped(cronApp)
+	if err := base.Client.Create(context.Background(), cronApp); err != nil {
+		t.Fatal(err)
+	}
 	h, _ := serverWith(t, base, Deps{WorkspaceStore: st, DeployStore: &conformDeployStore{}})
 	for _, tc := range []struct {
 		name, selected, target string
@@ -84,6 +96,8 @@ func TestCLIWorkspaceServicePaths(t *testing.T) {
 		{"typed id ignores selection", workspaces[0], services[1], 200, services[1]},
 		{"typed id ignores stale selection", "missing", services[1], 200, services[1]},
 		{"typed id still authorizes", workspaces[0], services[2], 403, ""},
+		{"crn id ignores selection", workspaces[0], cronID, 200, cronID},
+		{"crn id ignores stale selection", "missing", cronID, 200, cronID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/v1/services/"+tc.target, nil)

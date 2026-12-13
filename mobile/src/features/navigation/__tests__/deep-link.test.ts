@@ -8,7 +8,9 @@ import {
 describe("native deep links", () => {
   it("accepts only canonical opaque service IDs", () => {
     expect(validServiceDeepLink("srv-abc123")).toBe(true);
+    expect(validServiceDeepLink("crn-d0ibji4funbc73fd4h30")).toBe(true);
     expect(validServiceDeepLink("srv-../other")).toBe(false);
+    expect(validServiceDeepLink("crn-../other")).toBe(false);
     expect(validServiceDeepLink(["srv-one", "srv-two"])).toBe(false);
   });
 

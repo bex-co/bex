@@ -62,6 +62,14 @@ describe("deploy action eligibility", () => {
         server: ready,
       }).allowed,
     ).toBe(true);
+    expect(
+      deployActionEligibility({
+        requestId: "confirm-trigger-cron",
+        action: "trigger",
+        serviceId: "crn-d0ibji4funbc73fd4h30",
+        server: ready,
+      }).allowed,
+    ).toBe(true);
   });
 
   it("fails closed on denied, blocked, and missing decisions", () => {
