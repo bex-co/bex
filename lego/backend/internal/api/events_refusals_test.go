@@ -159,7 +159,8 @@ func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
 // TestServiceEventListsClampALongWindow is w2/m1008 DoD 2: a start 60 days
 // back with no end answers 200 on REST, GraphQL and both MCP tools, reading
 // the latest BEX_MAX_QUERY_HOURS as GET /v1/logs does, where all four used to
-// answer `query range exceeds 720 hours`.
+// answer `query range exceeds 720 hours`. REST's read asks for bex's types
+// too, as the other surfaces list them (w22/m984): the fixture holds one.
 func TestServiceEventListsClampALongWindow(t *testing.T) {
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	fake := eventFixture(at)
@@ -181,7 +182,7 @@ func TestServiceEventListsClampALongWindow(t *testing.T) {
 		}
 	}
 	read(t, "REST", func() {
-		if rec := do(t, h, http.MethodGet, "/v1/services/web/events?startTime="+start, testToken, ""); rec.Code != http.StatusOK {
+		if rec := do(t, h, http.MethodGet, "/v1/services/web/events?includeBexEvents=true&startTime="+start, testToken, ""); rec.Code != http.StatusOK {
 			t.Fatalf("REST = %d %s, want 200", rec.Code, rec.Body)
 		}
 	})

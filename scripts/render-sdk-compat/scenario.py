@@ -20,7 +20,9 @@ hosts do not resolve; its certificate is then not checked). The audit-log
 steps page
 both audit-log lists over the run's window (w22/m903); the organization's
 needs SDK_COMPAT_ORG_ID and SDK_COMPAT_ORG_API_KEY, one of that
-organization's audit-log keys, and is skipped without them.
+organization's audit-log keys, and is skipped without them. The service-events
+step pages list_events for every service in the workspace over the last 29
+days (w22/m984).
 """
 
 import asyncio
@@ -74,6 +76,7 @@ from render.public_api.api.sandboxes import (
     stop_sandbox_execution,
     update_sandbox_group_credential,
 )
+from render.public_api.api.services import list_events
 from render.public_api.models import (
     ProjectPOSTEnvironmentInput,
     ProjectPOSTInput,
@@ -82,6 +85,7 @@ from render.public_api.models import (
     SandboxCredentialInjectionType,
     SandboxCredentialRestore,
     SandboxCredentialUpdate,
+    ServiceEventType,
 )
 
 failures = 0
@@ -1067,6 +1071,72 @@ def delete_group():
     return f"{len(gone)} group sandboxes terminated"
 
 
+# --- service events (w22/m984) -------------------------------------------
+
+# Inside BEX_MAX_QUERY_HOURS (720 by default), past which bex-api reads only
+# the window's latest hours (w2/m1008).
+EVENTS_WINDOW = datetime.timedelta(days=29)
+render_event_types = {t.value for t in ServiceEventType}
+
+
+def workspace_services():
+    """The workspace's service ids. Read over the SDK's own HTTP client rather
+    than the generated list_services, whose strict models reject some bex
+    shapes (w22/m986), which is not this step's subject."""
+    http = sandboxes.client.get_httpx_client()
+    ids, cursor = [], None
+    for _ in range(50):
+        params = {"ownerId": owner, "limit": 100} | ({"cursor": cursor} if cursor else {})
+        resp = http.get("/services", params=params)
+        assert resp.status_code == 200, (resp.status_code, resp.text[:200])
+        page = resp.json()
+        ids += [item["service"]["id"] for item in page]
+        if len(page) < 100:
+            return ids
+        cursor = page[-1]["cursor"]
+    raise AssertionError("more than 50 pages of services")
+
+
+def bex_event_types(service_id, since):
+    """The types of one service's events that Render's vocabulary lacks, read
+    with includeBexEvents=true over the raw client (the SDK cannot parse them)."""
+    http = sandboxes.client.get_httpx_client()
+    found, cursor = set(), None
+    for _ in range(500):
+        params = {"startTime": since.isoformat(), "limit": 100, "includeBexEvents": "true"} | ({"cursor": cursor} if cursor else {})
+        resp = http.get(f"/services/{service_id}/events", params=params)
+        assert resp.status_code == 200, (resp.status_code, resp.text[:200])
+        page = resp.json()
+        found |= {item["event"]["type"] for item in page} - render_event_types
+        if len(page) < 100:
+            return found
+        cursor = page[-1]["cursor"]
+    raise AssertionError(f"more than 500 pages of {service_id}'s events")
+
+
+def service_events():
+    """list_events pages every service's events at limit=2 to the end. The SDK
+    parses each row's type as its closed ServiceEventType enum, so one bex type
+    on a page raises ValueError and fails the page; bex lists Render's types
+    unless includeBexEvents=true, which the raw read uses to show what the
+    default left out."""
+    since = datetime.datetime.now(datetime.timezone.utc) - EVENTS_WINDOW
+    services, rows, hidden = workspace_services(), 0, set()
+    for service_id in services:
+        cursor = None
+        for _ in range(5000):
+            resp = list_events.sync_detailed(service_id, client=sandboxes.client, start_time=since, cursor=cursor, limit=2)
+            assert resp.status_code == 200, (service_id, resp.status_code, resp.content[:200])
+            rows += len(resp.parsed)
+            if len(resp.parsed) < 2:
+                break
+            cursor = resp.parsed[-1].cursor
+        else:
+            raise AssertionError(f"more than 5000 pages of {service_id}'s events")
+        hidden |= bex_event_types(service_id, since)
+    return f"{len(services)} services, {rows} events; left out by default: {', '.join(sorted(hidden)) or 'none'}"
+
+
 # --- shared filesystems (w6/m888, alpha on Render) ------------------------
 
 
@@ -1208,6 +1278,7 @@ step("shared_filesystems.create twice / list", shared_filesystem_create_list)
 if "sfs" in state:
     step("create(shared_filesystems) / two sandboxes share a file", shared_filesystem_mounts)
 step("list_owner_audit_logs over the run", audit_owner)
+step("list_events for every service, paged to the end", service_events)
 if os.environ.get("SDK_COMPAT_ORG_ID") and os.environ.get("SDK_COMPAT_ORG_API_KEY"):
     step("list_organization_audit_logs over the run", audit_organization)
 else:

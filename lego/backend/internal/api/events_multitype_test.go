@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,10 @@ func assertMultiTypePushDown(t *testing.T, surface string, got store.ServiceEven
 func TestEventsMultiTypeFilterAgreesAcrossSurfaces(t *testing.T) {
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	fake := eventFixture(at)
+	// The fake answers every row whatever the filter, and REST lists only
+	// Render's types (w22/m984): drop the fixture's env_vars_changed, which
+	// the real store would not return for this filter.
+	fake.rows = slices.DeleteFunc(fake.rows, func(r store.ServiceEventRow) bool { return r.Verb == "secrets.SetEnvVar" })
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: fake})
 	const list = "deploy_ended,server_failed,suspender_added"
@@ -117,6 +122,43 @@ func TestEventsMultiTypeRESTStillValidatesEveryType(t *testing.T) {
 		if fake.gotFil.Limit != 0 {
 			t.Errorf("?type=%s reached the store: %+v", bad, fake.gotFil)
 		}
+	}
+}
+
+// TestEventsRESTTypeAdmitsBexTypesOnlyWhenAsked is w22/m984's request gate:
+// includeBexEvents=true lets `type` name bex's own types, which the feed then
+// filters by, while a type the feed does not know (a datastore type, a
+// retired spelling, a typo) still answers Render's enum refusal, flagged or
+// not, and a flag that is neither true nor false is a 400 naming it.
+func TestEventsRESTTypeAdmitsBexTypesOnlyWhenAsked(t *testing.T) {
+	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	fake := eventFixture(at)
+	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, _ := serverWith(t, base, Deps{EventStore: fake})
+	get := func(query string) *httptest.ResponseRecorder {
+		t.Helper()
+		fake.gotFil = store.ServiceEventFilter{}
+		return do(t, h, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z&"+query, testToken, "")
+	}
+
+	for _, types := range []string{events.TypeEnvVarsChanged, "deploy_ended," + events.TypeServiceWoken, events.TypeEdgeCacheEnabled} {
+		if res := get("type=" + types); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "type must be one of") {
+			t.Errorf("?type=%s = %d %s, want Render's enum refusal", types, res.Code, res.Body.String())
+		}
+		res := get("includeBexEvents=true&type=" + types)
+		if res.Code != http.StatusOK || fake.gotFil.Limit == 0 {
+			t.Errorf("?includeBexEvents=true&type=%s = %d %s, want it filtered by the feed", types, res.Code, res.Body.String())
+		}
+	}
+	for _, unknown := range []string{events.TypePostgresCreated, "disk_restored", events.TypeEnvVarsChanged + ",deploy_endd"} {
+		for _, flag := range []string{"", "includeBexEvents=true&"} {
+			if res := get(flag + "type=" + unknown); res.Code != http.StatusBadRequest || fake.gotFil.Limit != 0 {
+				t.Errorf("?%stype=%s = %d %s, want 400 before the store", flag, unknown, res.Code, res.Body.String())
+			}
+		}
+	}
+	if res := get("includeBexEvents=yes"); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "includeBexEvents must be true or false") {
+		t.Errorf("?includeBexEvents=yes = %d %s, want a 400 naming the parameter", res.Code, res.Body.String())
 	}
 }
 

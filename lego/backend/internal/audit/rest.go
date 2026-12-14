@@ -19,7 +19,6 @@ package audit
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -414,13 +413,11 @@ func filterFromQuery(q url.Values) (Filter, error) {
 	if err != nil {
 		return Filter{}, err
 	}
-	switch q.Get("includeBexEvents") {
-	case "", "false":
-		f.RenderEventsOnly = true
-	case "true":
-	default:
-		return Filter{}, fmt.Errorf("%w: includeBexEvents must be true or false", core.ErrBadRequest)
+	includeBex, err := core.IncludeBexEvents(q)
+	if err != nil {
+		return Filter{}, err
 	}
+	f.RenderEventsOnly = !includeBex
 	return f, nil
 }
 

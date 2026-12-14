@@ -525,7 +525,7 @@ func Wrap(t testing.TB, next http.Handler, match Matcher, unconfigured ...Source
 			status = http.StatusOK
 		}
 		opID := route.Operation.OperationID
-		if errs := Unallowed(opID, Validate(route, status, tee.Header(), tee.body.Bytes()), unconfigured...); len(errs) > 0 {
+		if errs := unallowedFor(opID, r.URL.Query(), Validate(route, status, tee.Header(), tee.body.Bytes()), unconfigured...); len(errs) > 0 {
 			t.Errorf("Render response conformance: %s %s => %d (operationId=%s)\n"+
 				"Fix the response to match the pinned Render schema (rendertest.Allowlist only shrinks).\n  %s",
 				r.Method, r.URL.Path, status, opID, strings.Join(errs, "\n  "))

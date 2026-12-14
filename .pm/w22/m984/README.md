@@ -1,19 +1,19 @@
 # w22 · m984 — Render's Python SDK reads a bex service's events: REST lists only Render's event vocabulary unless `includeBexEvents=true`
 
-**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages any bex service's `list_events` to the end without raising, and bex's own event types stay one opt-in parameter away, as w22/m903 did for the audit log. **Status:** blocked (6 GiB free on the shared colima Docker VM for t002's `lego/backend` ship, from the user; t001 done, t002–t005 in the stash `loopx/w22/m984`)
+**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages any bex service's `list_events` to the end without raising, and bex's own event types stay one opt-in parameter away, as w22/m903 did for the audit log. **Status:** todo (t001–t003 and t005–t008 done; t004's production walk and t009 left)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Settle the 35 bex event types the SDK's `ServiceEventType` lacks: which have a Render name, which are bex-only — **DONE** | 45m | — |
-| [t002](t002.md) | REST list-events answers only Render's vocabulary by default; `includeBexEvents=true` adds bex's types and admits them in `type` | 1h30m | t001 |
-| [t003](t003.md) | Retire the "bex-named configuration events" rendertest entry; the default list is held to Render's enum | 1h | t002 |
+| [t002](done/t002.md) | REST list-events answers only Render's vocabulary by default; `includeBexEvents=true` adds bex's types and admits them in `type` — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Retire the "bex-named configuration events" rendertest entry; the default list is held to Render's enum — **DONE** | 1h | t002 |
 | [t004](t004.md) | `render-sdk-compat.sh` pages `list_events` for a service holding bex-only events, on production in `bex-canary` | 1h | t002 |
-| [t005](t005.md) | ADR018, the API contract note and the CLI checklist describe the default and the opt-in | 30m | t002 |
-| [t006](t006.md) | Render parity | 30m | t003, t004, t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t005](done/t005.md) | ADR018, the API contract note and the CLI checklist describe the default and the opt-in — **DONE** | 30m | t002 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t003, t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, ~6h30m**.
@@ -78,9 +78,9 @@ Total: **9 tasks, ~6h30m**.
   - **Offline reproduction (`render-sdk==1.14.0`, Python 3.12):** `ServiceEventWithCursor.from_dict` raises `ValueError: 'env_vars_changed' is not a valid ServiceEventType`. It raises the same for `commands_changed` and `custom_domain_added`. `list_events` parses each row in turn, so one such row fails the whole page.
   - **The count:** bex has 76 event types (`lego/backend/internal/events/service.go:305-347` and the Render-named block above it). 35 are not in the SDK's 44-value `ServiceEventType`: `auto_deploy_changed`, `branch_changed`, `build_filter_changed`, `commands_changed`, `custom_domain_added`, `custom_domain_removed`, `custom_domain_verified`, `deploy_hook_regenerated`, `display_name_changed`, `docker_context_changed`, `dockerfile_path_changed`, `edge_cache_disabled`, `edge_cache_enabled`, `edge_cache_purged`, `env_group_linked`, `env_group_unlinked`, `env_vars_changed`, `headers_changed`, `idle_timeout_changed`, `ip_allow_list_changed`, `job_canceled`, `job_started`, `max_shutdown_delay_changed`, `notify_on_fail_changed`, `port_changed`, `pre_deploy_command_changed`, `publish_path_changed`, `root_directory_changed`, `routes_changed`, `service_environment_changed`, `service_hibernated`, `service_moved`, `service_woken`, `source_changed`, `subdomain_policy_changed`.
   - **Reach:** `service_hibernated` and `service_woken` are recorded whenever a free web service sleeps or wakes, and `env_vars_changed` whenever a service's variables change, so most services hold at least one.
-  - **Today's REST:** `GET /v1/services/{id}/events` (`lego/backend/internal/events/rest.go:619`) has no filter for them. The rendertest allowlist keeps "bex-named types keep their enum violation" (`lego/backend/internal/rendertest/allowlist.go:101`; [ADR018 § API contract](../../../../docs/ADR018/api-contract.md)).
-  - **Precedent:** [w22/m903](../../done/m903/README.md) answered the same failure in the audit log with `includeBexEvents` (`lego/backend/internal/audit/rest.go:360-379`).
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). The SDK is part of the contract ([ADR104 D9](../../../../docs/ADR104-sandbox-render-parity.md)), and the unmodified SDK is a client to verify, as the CLI is ([`DO_NOT_DO.md`](../../../DO_NOT_DO.md)).
+  - **Today's REST:** `GET /v1/services/{id}/events` (`lego/backend/internal/events/rest.go:619`) has no filter for them. The rendertest allowlist keeps "bex-named types keep their enum violation" (`lego/backend/internal/rendertest/allowlist.go:101`; [ADR018 § API contract](../../../docs/ADR018/api-contract.md)).
+  - **Precedent:** [w22/m903](../done/m903/README.md) answered the same failure in the audit log with `includeBexEvents` (`lego/backend/internal/audit/rest.go:360-379`).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). The SDK is part of the contract ([ADR104 D9](../../../docs/ADR104-sandbox-render-parity.md)), and the unmodified SDK is a client to verify, as the CLI is ([`DO_NOT_DO.md`](../../DO_NOT_DO.md)).
 - **Expected outcome:** a script that reads service events with Render's SDK runs against bex unchanged.
 - **Why now:** w22/m903 just showed that the SDK's closed enums turn a bex extension into a client crash. This is the same failure on a read most services reach. w22/m986 and w22/m987 expect it as a known failure until this lands.
 - **Decision state:** answering only Render's vocabulary by default, with an additive `includeBexEvents=true`, is the proposal's recommendation under ADR008. It is not a user decision. Keeping bex's types in the default breaks Render's SDK and would be a divergence that needs the user's sign-off in `docs/ADR018/`.
@@ -103,3 +103,18 @@ Total: **9 tasks, ~6h30m**.
 - **Parity (t006, checked, not yet recorded):** the pinned Render CLI never calls list-events, the dashboard reads GraphQL, and GraphQL and MCP list every row (the real-DB test reads them). The other scripts that read the list (`render-examples-live.sh`, `webhooks-verify.sh`) read Render's types only.
 - **Gate:** t002 changes `lego/backend`, so its ship runs `/land`'s real-DB backend suite. `ship-gates.sh` starts it with `backend-test-deps.sh up --check-space`, which needs at least 6 GiB free on the shared colima Docker VM's `/var/lib/docker` (2.5 GiB on 2026-12-11). The user frees other worktrees' images or volumes, or grows the VM disk; no worker prunes another worktree's images.
 - **Next:** `git stash pop` the named stash, rebase, land it, then t004's production walk of `scripts/render-sdk-compat.sh` in `bex-canary` (fill the CLI-checklist row's date and pin and grade it), record t006 and close t007–t009.
+
+## Unblocked 2026-12-14 (`/loopx w22`)
+
+- **Affected:** t002–t005 (and t006–t009 after them).
+- **Source:** verified evidence. `colima ssh -- df -m /var/lib/docker` showed 28514 MiB free on 2026-12-14, above the 6144 MiB `scripts/backend-test-deps.sh up --check-space` requires for `/land`'s real-DB backend suite, so t002's `lego/backend` ship can run its gate.
+- **Decisions kept:** the REST default (Render's 44 list-events types) with the additive `includeBexEvents=true` stays the proposal's recommendation under ADR008, not a user decision.
+- **Remaining gates:** none for t002–t005. t004's production walk needs the commit in production's pin.
+- **Next:** apply the stash `loopx/w22/m984`, resolve its conflicts with what main gained since 2026-12-11, land t002–t005, then t004's production walk in `bex-canary` and t006–t009. Acceptance: this README's definition of done.
+
+## Landed 2026-12-14 (`/loopx w22`)
+
+- **The stash applied over main's w2/m1008 and the list-filter census.** `FilterOf` now refuses what REST's gate refuses and the list authorizes before judging its arguments, so REST's `filterFromQuery` reads the flag and then goes through `FilterOf` inside `listWith`. The stash's hand-written 44-type list and `IsFeedType` gave way to main's `renderListEventTypes()` (the pinned enum, still 44 values) and `KnownEventType`. ADR018's events row keeps both milestones' text.
+- **Two of main's new tests read bex rows unflagged:** `TestServiceEventListsClampALongWindow` now flags its REST read, and `TestListFiltersReturnTheSameRowsOnEverySurface` gives its service Render-typed rows only, because GraphQL and MCP take no flag.
+- **Done:** t002, t003, t005, t006 (from the code and the real-DB test; t004 re-reads REST on production), t007 and t008 (three mutations, each caught). Evidence in each task's `## Done`.
+- **Left:** t004's production walk once production's pin carries this milestone's commit, then t009.

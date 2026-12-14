@@ -599,6 +599,24 @@ var (
 	}
 )
 
+// renderTypesIn narrows a type filter to Render's list-events vocabulary: no
+// types is all of Render's, and a bex-named type drops out. A filter that
+// named only bex's types narrows to none, which List answers as an empty feed
+// rather than letting pushDown read it as "every type".
+func renderTypesIn(types []string) []string {
+	render := renderListEventTypes()
+	if len(types) == 0 {
+		return render
+	}
+	var out []string
+	for _, t := range types {
+		if slices.Contains(render, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // pushDown translates a caller's event-TYPE filter into the sets the store
 // query takes: the audit verbs that produce those types, the deploy phases that
 // do, the fact types, and (for the auto-deploy and edge-cache types) the
@@ -1189,6 +1207,11 @@ type Filter struct {
 	// OpenStart suppresses the legacy one-hour default for a cursor continuation.
 	// MaxQueryHours still bounds the effective query when configured.
 	OpenStart bool
+	// RenderTypesOnly lists only Render's list-events vocabulary
+	// (renderListEventTypes), narrowed in the store query so a page stays full and
+	// its cursor exact. REST sets it unless includeBexEvents=true (w22/m984);
+	// GraphQL and MCP leave it false and list every type.
+	RenderTypesOnly bool
 }
 
 // FilterOf builds a Filter from the five params Render's endpoint takes, as
@@ -1201,7 +1224,7 @@ type Filter struct {
 //
 // It refuses what REST's request gate refuses, because GraphQL and MCP do not
 // pass that gate and used to answer an empty list or the default window
-// instead (w2/m1008): a type outside the vocabulary (knownEventType), a
+// instead (w2/m1008): a type outside the vocabulary (KnownEventType), a
 // bound that is present but not RFC3339 (nil is omitted, "" is not), a limit
 // outside Render's 1-100 (0 is omitted, the default page) and a startTime
 // after endTime.
@@ -1229,7 +1252,7 @@ func filterOf(eventTypes []string, since, until time.Time, cursor string, limit 
 	for _, t := range eventTypes {
 		f.Types = appendMissing(f.Types, splitTypes(t)...)
 	}
-	if slices.ContainsFunc(f.Types, func(t string) bool { return !knownEventType(t) }) {
+	if slices.ContainsFunc(f.Types, func(t string) bool { return !KnownEventType(t) }) {
 		return Filter{}, errUnknownEventType()
 	}
 	if err := core.ValidateInclusiveQueryRange(since, until); err != nil {
@@ -1265,12 +1288,14 @@ var renderListEventTypes = sync.OnceValue(func() []string {
 	return anyOf[0].Enum
 })
 
-// knownEventType reports whether a type filter names a type REST's gate
+// KnownEventType reports whether a type filter names a type REST's gate
 // admits or one this feed serves. bex's own types (edge_cache_enabled, which
 // the dashboard's edge-cache panel filters on over GraphQL; env_vars_changed)
-// stay filterable on GraphQL and MCP although REST's gate refuses them, and a
-// Render type bex does not emit answers an honest empty page.
-func knownEventType(t string) bool {
+// stay filterable on GraphQL and MCP, and on REST once includeBexEvents=true
+// opts into them (the gate's admitBexEventTypes, w22/m984), although REST's
+// gate refuses them otherwise; a Render type bex does not emit answers an
+// honest empty page.
+func KnownEventType(t string) bool {
 	if slices.Contains(renderListEventTypes(), t) {
 		return true
 	}
@@ -1386,7 +1411,13 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, service s
 	if appID == "" {
 		return []Event{}, nil
 	}
-	f := pushDown(filter.Types)
+	types := filter.Types
+	if filter.RenderTypesOnly {
+		if types = renderTypesIn(types); len(types) == 0 {
+			return []Event{}, nil
+		}
+	}
+	f := pushDown(types)
 	f.Since, f.Until, f.AfterAt, f.AfterKey, f.Limit = since, until, after.At, after.Key, filter.Limit
 	rows, err := s.Store.ListServiceEvents(ctx, appID, a.Labels[core.LabelTenant], f)
 	if err != nil {

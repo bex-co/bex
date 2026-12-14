@@ -18,6 +18,7 @@ package rendertest
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +38,11 @@ type Divergence struct {
 	// Suite is the test package whose full run reproduces the divergence:
 	// SuiteAPI (the composed server) or SuiteApps (the bare service mux).
 	Suite string
+	// Query, when set, is the name=value pair a request opts out of Render's
+	// contract with, such as includeBexEvents=true (w22/m984): the entry
+	// excuses a violation only in the response to a request that carries it.
+	// Unallowed sees no request, so it never applies such an entry.
+	Query string
 }
 
 // The suites that report Unexercised entries from their TestMain.
@@ -98,11 +104,13 @@ var Allowlist = map[string][]Divergence{
 	// Render's deprecated /redis spelling of the same Key Value (w3/m274).
 	"create-redis": dryRun(),
 
-	// Events: bex-named types keep their enum violation; every other event's
-	// details are checked against the member its type names (w3/m302), and
-	// these are the Render-required fields bex does not record.
+	// Events: the list answers only Render's types unless includeBexEvents=true
+	// asks for bex's as well (w22/m984), so a bex-named type is excused only
+	// in the response to that request; each event's details are checked
+	// against the member its type names (w3/m302), and these are the
+	// Render-required fields bex does not record.
 	"list-events": join(
-		[]Divergence{{Contains: `event/type: "`, ADR018: RowEvents, Suite: SuiteAPI}},
+		[]Divergence{{Contains: `event/type: "`, ADR018: RowEvents, Suite: SuiteAPI, Query: IncludeBexEvents}},
 		eventDetails(SuiteAPI, "deploy_ended", "status"),
 		eventDetails(SuiteAPI, "build_ended", "status"),
 		eventDetails(SuiteAPI, "pre_deploy_ended", "status"),
@@ -181,10 +189,21 @@ var (
 	hits   = map[string]bool{} // operationId + "\x00" + Contains
 )
 
-// Allowed reports whether violation is a recorded divergence of operationID,
-// and records the entry as exercised.
-func Allowed(operationID, violation string) bool {
+// IncludeBexEvents is the opt-in a list-events request adds bex's own event
+// types with (w22/m984), the Query of the entry that excuses them.
+const IncludeBexEvents = "includeBexEvents=true"
+
+// allowedFor reports whether violation, in the response to a request with
+// query, is a recorded divergence of operationID, and records the entry as
+// exercised. An entry scoped to a Query applies only when query carries it.
+func allowedFor(operationID, violation string, query url.Values) bool {
 	for _, d := range Allowlist[operationID] {
+		if d.Query != "" {
+			name, value, _ := strings.Cut(d.Query, "=")
+			if !slices.Contains(query[name], value) {
+				continue
+			}
+		}
 		if strings.Contains(violation, d.Contains) {
 			hitsMu.Lock()
 			hits[operationID+"\x00"+d.Contains] = true
@@ -198,9 +217,14 @@ func Allowed(operationID, violation string) bool {
 // Unallowed returns the violations no Allowlist entry excuses, after dropping
 // the omissions the server's unconfigured metadata sources explain.
 func Unallowed(operationID string, violations []string, unconfigured ...Source) []string {
+	return unallowedFor(operationID, nil, violations, unconfigured...)
+}
+
+// unallowedFor is Unallowed for a response to a request with query (Wrap).
+func unallowedFor(operationID string, query url.Values, violations []string, unconfigured ...Source) []string {
 	var out []string
 	for _, v := range withoutUnconfigured(violations, unconfigured) {
-		if !Allowed(operationID, v) {
+		if !allowedFor(operationID, v, query) {
 			out = append(out, v)
 		}
 	}

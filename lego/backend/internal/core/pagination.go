@@ -41,6 +41,22 @@ func QueryList(q url.Values, key string) []string {
 	return out
 }
 
+// IncludeBexEvents reads bex's includeBexEvents query flag on a Render list
+// whose `type` or `event` is a closed enum Render's SDKs parse: the audit-log
+// lists (w22/m903) and the service-events list (w22/m984). Absent or false
+// answers only Render's vocabulary; true adds bex's own events; any other
+// value is a named 400.
+func IncludeBexEvents(q url.Values) (bool, error) {
+	switch q.Get("includeBexEvents") {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%w: includeBexEvents must be true or false", ErrBadRequest)
+	}
+}
+
 // AppendListValue is the list filters' shared normalization: trimmed, non-empty,
 // first occurrence wins.
 func AppendListValue(out []string, value string) []string {

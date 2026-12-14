@@ -295,16 +295,28 @@ echo "  ok: cpu and memory both carry samples (after ${waited}s)"
 # set -e as exit 5, which the workflow labels a metrics failure. The body lands
 # through a scratch file, so a half-written or non-list answer never replaces
 # the last good one.
+#
+# The read sends includeBexEvents=true: service_woken is bex's own type, which
+# the list leaves out without it (w22/m984). A bex-api from before then refuses
+# the parameter by name and lists every type anyway, so that answer drops the
+# flag and reads again.
+events_flag=includeBexEvents=true
 fetch_events() {
   local snippet
   rm -f -- "$TMP_DIR/events.part"
+  # shellcheck disable=SC2086 # the flag is one word, or none once dropped
   if acurl -o "$TMP_DIR/events.part" --get "$API/v1/services/$SERVICE_ID/events" \
     --data-urlencode "startTime=$EVENTS_START" \
-    --data-urlencode "limit=20" 2>"$TMP_DIR/events.err"; then
+    --data-urlencode "limit=20" ${events_flag:+--data-urlencode $events_flag} 2>"$TMP_DIR/events.err"; then
     if jq -e 'type == "array"' "$TMP_DIR/events.part" >/dev/null 2>&1; then
       mv -f "$TMP_DIR/events.part" "$TMP_DIR/events.json"
       events_read=1
       return 0
+    fi
+    if [ -n "$events_flag" ] && grep -q includeBexEvents "$TMP_DIR/events.part"; then
+      events_flag=""
+      fetch_events
+      return
     fi
     snippet="$(head -c 200 "$TMP_DIR/events.part" 2>/dev/null | tr -s '\r\n\t' ' ' || true)"
     echo "the answer is not an events list: ${snippet:-(an empty answer)}" >"$TMP_DIR/events.err"

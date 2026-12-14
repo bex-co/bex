@@ -8,7 +8,9 @@
 #      (create → deploy, suspend, resume, scale, env-var write, trigger deploy),
 #      then read GET /v1/services/{id}/events and assert each action appears
 #      EXACTLY ONCE, under the right Render event type, with the caller's identity
-#      as the actor.
+#      as the actor. Every read sends includeBexEvents=true: the feed lists only
+#      Render's vocabulary without it (w22/m984), and branch_changed and
+#      env_vars_changed are bex's.
 #   2. ORDERING: the whole feed is newest-first across all three sources, and
 #      lifecycle actions appear in the
 #      reverse of the order they were performed.
@@ -197,7 +199,7 @@ SINCE="$(date -u -v-1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '1 hour ago
 wait_event_count() {
   local event_type="$1" want="$2"
   for _ in $(seq 1 60); do
-    request GET "/v1/services/$SVC/events?startTime=$SINCE&limit=100" ''
+    request GET "/v1/services/$SVC/events?startTime=$SINCE&limit=100&includeBexEvents=true" ''
     [ "$LAST_CODE" = "200" ] || { sleep 2; continue; }
     local count
     count="$(echo "$LAST_BODY" | jq --arg type "$event_type" '[.[] | select(.event.type==$type)] | length')"
@@ -296,7 +298,7 @@ wait_event_count autoscaling_ended 1
 
 # --- 1+2. correspondence and ordering ----------------------------------------
 echo "==> reading the feed"
-request GET "/v1/services/$SVC/events?startTime=$SINCE&limit=100" ''
+request GET "/v1/services/$SVC/events?startTime=$SINCE&limit=100&includeBexEvents=true" ''
 expect 200 "GET events"
 FEED="$LAST_BODY"
 types() { echo "$FEED" | jq -r '.[].event.type'; }
@@ -343,7 +345,7 @@ total="$(echo "$FEED" | jq 'length')"
 walked=""
 cursor=""
 for _ in $(seq 1 20); do
-  q="/v1/services/$SVC/events?startTime=$SINCE&limit=2"
+  q="/v1/services/$SVC/events?startTime=$SINCE&limit=2&includeBexEvents=true"
   [ -n "$cursor" ] && q="$q&cursor=$cursor"
   request GET "$q" ''
   expect 200 "GET events (paged)"

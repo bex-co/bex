@@ -64,7 +64,10 @@ import (
 // pre_deploy_ended on list-events and deploy_ended/pre_deploy_ended on
 // retrieve-event in internal/api hits the same already-recorded omission of
 // Render's deprecated integer status field that list-events already carries
-// for deploy_ended and build_ended (w3/m302).
+// for deploy_ended and build_ended (w3/m302). w22/m984 kept it at 26: the list
+// answers only Render's event types unless includeBexEvents=true, and the
+// entry that excused every bex-named type now excuses one only in the
+// response to that request.
 const allowlistSize = 26
 
 func TestAllowlistOnlyShrinks(t *testing.T) {
@@ -404,11 +407,42 @@ func TestWrap(t *testing.T) {
 		}
 	})
 	t.Run("an allowlisted divergence does not fail", func(t *testing.T) {
-		// An event type outside Render's enum is a recorded bex extension.
-		body := `[{"event":{"id":"evt-1","serviceId":"srv-x","timestamp":"2026-01-02T00:00:00Z","type":"env_vars_changed","details":{}},"cursor":"c"}]`
+		// deploy_ended's deprecated integer status is a recorded omission.
+		body := `[{"event":{"id":"evt-00000000000000000001","serviceId":"srv-x","timestamp":"2026-01-02T00:00:00Z","type":"deploy_ended","details":{"deployId":"dep-1","deployStatus":"succeeded","reason":{}}},"cursor":"c"}]`
+		missing := MissingEventDetail("deploy_ended", "status")
+		if v := Validate(c.Operation("list-events"), http.StatusOK, jsonHeader, []byte(body)); !slices.ContainsFunc(v, func(e string) bool { return strings.Contains(e, missing) }) {
+			t.Fatalf("Validate = %q, want the omission %q to excuse", v, missing)
+		}
 		rec, _ := run(serve(200, body), "/v1/services/srv-x/events")
-		if slices.ContainsFunc(rec.errors, func(e string) bool { return strings.Contains(e, "event/type") }) {
-			t.Fatalf("errors = %q, want the allowlisted event type excused", rec.errors)
+		if len(rec.errors) != 0 {
+			t.Fatalf("errors = %q, want the allowlisted omission excused", rec.errors)
+		}
+	})
+	// The list answers only Render's types unless includeBexEvents=true asks
+	// for bex's as well (w22/m984): a bex-named type is excused in the
+	// response to that request and to no other.
+	bexType := `[{"event":{"id":"evt-00000000000000000001","serviceId":"srv-x","timestamp":"2026-01-02T00:00:00Z","type":"env_vars_changed","details":{}},"cursor":"c"}]`
+	refused := func(errors []string) bool {
+		return slices.ContainsFunc(errors, func(e string) bool {
+			return strings.Contains(e, `/0/event/type: "env_vars_changed" is not in the documented enum`)
+		})
+	}
+	for _, path := range []string{"/v1/services/srv-x/events", "/v1/services/srv-x/events?includeBexEvents=false", "/v1/services/srv-x/events?includeBexEvents=1"} {
+		t.Run("a bex event type fails "+path, func(t *testing.T) {
+			if rec, _ := run(serve(200, bexType), path); !refused(rec.errors) {
+				t.Fatalf("errors = %q, want env_vars_changed refused", rec.errors)
+			}
+		})
+	}
+	t.Run("a bex event type passes with includeBexEvents=true", func(t *testing.T) {
+		if rec, _ := run(serve(200, bexType), "/v1/services/srv-x/events?includeBexEvents=true"); len(rec.errors) != 0 {
+			t.Fatalf("errors = %q, want env_vars_changed excused", rec.errors)
+		}
+	})
+	t.Run("Unallowed applies no request-scoped entry", func(t *testing.T) {
+		v := Validate(c.Operation("list-events"), http.StatusOK, jsonHeader, []byte(bexType))
+		if got := Unallowed("list-events", v); !refused(got) {
+			t.Fatalf("Unallowed = %q, want env_vars_changed refused", got)
 		}
 	})
 }

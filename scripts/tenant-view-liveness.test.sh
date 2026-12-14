@@ -19,13 +19,17 @@ cat >"$tmp/bin/curl" <<'STUB'
 # STUB_EVENTS_EMPTY calls, then one STUB_EVENT_TYPE event stamped now; the
 # first STUB_EVENTS_FAIL of those calls fail as a curl transport error, or,
 # with STUB_EVENTS_FAIL_BODY set, answer that body instead (curl -sS without
-# -f completes a 502 page like any other answer).
-out="" url="" wfmt=""
+# -f completes a 502 page like any other answer). As bex-api does since
+# w22/m984, a service_woken event is listed only for includeBexEvents=true;
+# with STUB_OLD_API=1 it refuses that parameter as a bex-api from before then
+# does, and lists every type without it.
+out="" url="" wfmt="" data=" "
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift ;;
     -w) wfmt="$2"; shift ;;
-    -K | --connect-timeout | --max-time | --data-urlencode | -X | -H | --data) shift ;;
+    --data-urlencode) data+="$2 "; shift ;;
+    -K | --connect-timeout | --max-time | -X | -H | --data) shift ;;
     http*) url="$1" ;;
   esac
   shift
@@ -58,6 +62,10 @@ case "$url" in
       echo "curl: (28) Operation timed out after 60001 milliseconds with 0 bytes received" >&2
       exit 28
     elif [ "$n" -le "${STUB_EVENTS_EMPTY:-0}" ]; then
+      body='[]'
+    elif [ -n "${STUB_OLD_API:-}" ] && [[ $data == *" includeBexEvents="* ]]; then
+      body='{"message":"unsupported query parameter \"includeBexEvents\" for list-events"}'
+    elif [ -z "${STUB_OLD_API:-}" ] && [ "$STUB_EVENT_TYPE" = service_woken ] && [[ $data != *" includeBexEvents=true "* ]]; then
       body='[]'
     else
       body='[{"event":{"type":"'"$STUB_EVENT_TYPE"'","timestamp":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}}]'
@@ -155,6 +163,12 @@ run "fast 200, an HTML error page on every read exits 8 naming it" 8 \
 run "fast 200, a JSON error body then a stalled feed is still 6" 6 "no event in the last" \
   STUB_HOLD=0 BEX_CANARY_WAKE_THRESHOLD=5 STUB_EVENTS_FAIL=1 STUB_EVENTS_FAIL_BODY='{"message":"internal error"}' \
   STUB_EVENTS_EMPTY=99 STUB_EVENT_TYPE=x BEX_CANARY_WOKEN_BUDGET=2
+
+# w22/m984: the read asks for bex's service_woken with includeBexEvents=true,
+# and a bex-api from before then, which refuses the parameter by name, is read
+# again without it rather than failing every read of the budget.
+run "held 200, an API that refuses includeBexEvents is read without it" 0 "ok: service_woken" \
+  STUB_HOLD=1 STUB_OLD_API=1 STUB_EVENT_TYPE=service_woken BEX_CANARY_WOKEN_BUDGET=10
 
 [ "$fails" -eq 0 ] || exit 1
 echo "PASS: tenant-view-liveness stage 4"

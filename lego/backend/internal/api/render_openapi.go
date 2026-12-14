@@ -36,6 +36,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
+	"github.com/bex-co/bex/lego/backend/internal/events"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -328,6 +329,33 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	// them (w22/m903); the dashboard's CSV exports send it.
 	"list-owner-audit-logs":        {"includeBexEvents": {}},
 	"list-organization-audit-logs": {"includeBexEvents": {}},
+	// The service-events list does the same for its `type` (w22/m984), and
+	// with the flag its `type` filter may name bex's types too
+	// (admitBexEventTypes).
+	"list-events": {"includeBexEvents": {}},
+}
+
+// admitBexEventTypes lets list-events' `type` name bex's own event types when
+// includeBexEvents=true opts into them (w22/m984): it drops `type` from the
+// validation clone when every value is one the service feed can filter by
+// (events.KnownEventType), so Render's enum check does not refuse them. A value
+// the feed does not know, or any bex type without the flag, still meets that
+// check and its 400. The handler reads the original request.
+func admitBexEventTypes(operationID string, validationRequest *http.Request) {
+	if operationID != "list-events" || validationRequest.URL.RawQuery == "" {
+		return
+	}
+	query := validationRequest.URL.Query()
+	if includeBex, err := core.IncludeBexEvents(query); err != nil || !includeBex {
+		return
+	}
+	for _, eventType := range core.QueryList(query, "type") {
+		if !events.KnownEventType(eventType) {
+			return
+		}
+	}
+	query.Del("type")
+	validationRequest.URL.RawQuery = query.Encode()
 }
 
 // These are deliberate bex body extensions on Render-shaped operations. The
@@ -1024,6 +1052,7 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	operationID := compatOperationID(route.Operation.OperationID)
 	v.contract.joinExplodeFalseQuery(route, validationRequest)
+	admitBexEventTypes(operationID, validationRequest)
 
 	if check := sandboxListQueryChecks[operationID]; check != nil {
 		if err := check(r.URL.Query()); err != nil {

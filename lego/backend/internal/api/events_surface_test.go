@@ -134,7 +134,7 @@ func TestEventSurfaceParity(t *testing.T) {
 	h, srv := serverWith(t, base, Deps{EventStore: fixture})
 
 	// --- REST: Render's bare array of {event, cursor} -------------------------
-	res := do(t, h, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z", testToken, "")
+	res := do(t, h, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z&includeBexEvents=true", testToken, "")
 	if res.Code != 200 {
 		t.Fatalf("REST events: %d %s", res.Code, res.Body.String())
 	}
@@ -168,7 +168,7 @@ func TestEventSurfaceParity(t *testing.T) {
 	}
 	// Ids are DERIVED, not minted: the same source row yields the same id on a
 	// second read (a client pages and dedupes on it).
-	again := do(t, h, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z", testToken, "")
+	again := do(t, h, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z&includeBexEvents=true", testToken, "")
 	var rest2 []restEvent
 	if err := json.Unmarshal(again.Body.Bytes(), &rest2); err != nil {
 		t.Fatal(err)
@@ -496,7 +496,7 @@ func TestEventsNeverCarryValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rest := do(t, unvalidated, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z", testToken, "").Body.String()
+	rest := do(t, unvalidated, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z&includeBexEvents=true", testToken, "").Body.String()
 	if strings.Contains(rest, plantedSecret) {
 		t.Errorf("REST events leaked a value:\n%s", rest)
 	}
@@ -614,7 +614,7 @@ func TestEventsWindowAndPaging(t *testing.T) {
 	h, _ := serverWith(t, base, Deps{EventStore: fake})
 
 	// No startTime ⇒ Render's default: the last hour, not all of history.
-	do(t, h, "GET", "/v1/services/web/events", testToken, "")
+	do(t, h, "GET", "/v1/services/web/events?includeBexEvents=true", testToken, "")
 	if want := at.Add(-events.DefaultWindow); !fake.gotFil.Since.Equal(want) {
 		t.Errorf("default window Since = %s, want %s (Render's now-1h)", fake.gotFil.Since, want)
 	}
@@ -636,12 +636,12 @@ func TestEventsWindowAndPaging(t *testing.T) {
 	}
 
 	// A page's last cursor round-trips into the next page's resume position.
-	res := do(t, h, "GET", "/v1/services/web/events?limit=2&startTime=2026-07-01T00:00:00Z", testToken, "")
+	res := do(t, h, "GET", "/v1/services/web/events?limit=2&startTime=2026-07-01T00:00:00Z&includeBexEvents=true", testToken, "")
 	var page []restEvent
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || len(page) != 2 {
 		t.Fatalf("page = %+v (err %v), want 2", page, err)
 	}
-	do(t, h, "GET", "/v1/services/web/events?limit=2&startTime=2026-07-01T00:00:00Z&cursor="+page[1].Cursor, testToken, "")
+	do(t, h, "GET", "/v1/services/web/events?limit=2&startTime=2026-07-01T00:00:00Z&includeBexEvents=true&cursor="+page[1].Cursor, testToken, "")
 	if fake.gotFil.AfterKey != "aud-2:" || !fake.gotFil.AfterAt.Equal(at.Add(-time.Minute)) {
 		t.Errorf("cursor resumed at key=%q at=%s, want the keyset of the last item of page 1", fake.gotFil.AfterKey, fake.gotFil.AfterAt)
 	}
@@ -694,7 +694,7 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 		events.TypeDiskSnapshotRestored,
 	}
 
-	res := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z", testToken, "")
+	res := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z&includeBexEvents=true", testToken, "")
 	if res.Code != 200 {
 		t.Fatalf("REST events: %d %s", res.Code, res.Body.String())
 	}
@@ -792,7 +792,7 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 	// response body shape (real-Postgres coverage lives in store tests).
 	for _, diskType := range []string{events.TypeDiskCreated, events.TypeDiskDeleted, events.TypeDiskUpdated, events.TypeDiskSnapshotRestored} {
 		fake.gotFil = store.ServiceEventFilter{}
-		filtered := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z&type="+diskType, testToken, "")
+		filtered := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z&includeBexEvents=true&type="+diskType, testToken, "")
 		if filtered.Code != 200 {
 			t.Fatalf("REST events?type=%s: %d %s", diskType, filtered.Code, filtered.Body.String())
 		}
@@ -801,21 +801,34 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 		}
 	}
 
-	// bex-named types stay unfilterable via the Render enum. The legacy bex
-	// spellings must also stay refused so a regression to disk_attached or
-	// disk_restored cannot silently return.
+	// bex-named types stay unfilterable via the Render enum unless
+	// includeBexEvents=true opts into them (w22/m984), and then they push
+	// their verbs down as Render's do. The legacy bex spellings stay refused
+	// either way, so a regression to disk_attached or disk_restored cannot
+	// silently return.
 	for _, bexNamed := range []string{
-		"disk_restored",
 		events.TypeCustomDomainVerified,
 		events.TypeCustomDomainAdded,
 		events.TypeEnvVarsChanged,
 		events.TypeServiceMoved,
-		"disk_attached",
-		"disk_detached",
 	} {
 		refused := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z&type="+bexNamed, testToken, "")
 		if refused.Code != http.StatusBadRequest {
 			t.Errorf("REST events?type=%s = %d, want 400 from the pinned Render enum", bexNamed, refused.Code)
+		}
+		fake.gotFil = store.ServiceEventFilter{}
+		flagged := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z&includeBexEvents=true&type="+bexNamed, testToken, "")
+		if flagged.Code != http.StatusOK || len(fake.gotFil.Verbs) == 0 {
+			t.Errorf("REST events?includeBexEvents=true&type=%s = %d %s with verbs %v, want 200 and its verbs pushed down",
+				bexNamed, flagged.Code, flagged.Body.String(), fake.gotFil.Verbs)
+		}
+	}
+	for _, legacy := range []string{"disk_restored", "disk_attached", "disk_detached"} {
+		for _, flag := range []string{"", "&includeBexEvents=true"} {
+			refused := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z&type="+legacy+flag, testToken, "")
+			if refused.Code != http.StatusBadRequest {
+				t.Errorf("REST events?type=%s%s = %d, want 400", legacy, flag, refused.Code)
+			}
 		}
 	}
 }
@@ -840,7 +853,7 @@ func TestServiceMovedEventCarriesPlacementDetails(t *testing.T) {
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: fake})
 
-	res := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z", testToken, "")
+	res := do(t, h, "GET", "/v1/services/web/events?startTime=2026-08-01T00:00:00Z&includeBexEvents=true", testToken, "")
 	if res.Code != 200 {
 		t.Fatalf("REST events: %d %s", res.Code, res.Body.String())
 	}

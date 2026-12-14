@@ -134,10 +134,12 @@ func (f regroupPG) serviceID(t *testing.T) string {
 
 // moves are the service_moved events of the service's REST feed, oldest
 // first, each as its details' project/environment before and after.
+// service_moved is bex's own type, which the feed lists only for
+// includeBexEvents=true (w22/m984).
 func (f regroupPG) moves(t *testing.T, serviceID string) []string {
 	t.Helper()
 	start := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
-	rec := do(t, f.handler, http.MethodGet, "/v1/services/"+serviceID+"/events?startTime="+start, testToken, "")
+	rec := do(t, f.handler, http.MethodGet, "/v1/services/"+serviceID+"/events?includeBexEvents=true&startTime="+start, testToken, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("events = %d %s", rec.Code, rec.Body.String())
 	}

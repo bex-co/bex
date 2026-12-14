@@ -569,6 +569,8 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 						summary.reads["cursor"], summary.reads["limit"] = true, true
 					case "QueryLimit":
 						summary.reads["limit"] = true
+					case "IncludeBexEvents":
+						summary.reads["includeBexEvents"] = true
 					case "QueryList":
 						for _, arg := range call.Args[1:] {
 							addLiteral(summary.reads, arg)

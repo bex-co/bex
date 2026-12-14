@@ -653,12 +653,25 @@ func toEventList(events []Event) []eventWithCursor {
 // pinned enum (renderCommaListQueryCompatibility in internal/api), and its
 // limit and bounds, which FilterOf checks again for a handler served without
 // the gate.
+//
+// includeBexEvents is bex's one addition (w22/m984), as on the audit log: the
+// list answers only Render's vocabulary, the closed enum its SDKs parse,
+// unless it is true, and then the gate also admits bex's types in `type`.
 func filterFromQuery(q url.Values) (Filter, error) {
+	includeBex, err := core.IncludeBexEvents(q)
+	if err != nil {
+		return Filter{}, err
+	}
 	limit, err := core.QueryLimitRange64(q, "limit", core.MaxPageLimit)
 	if err != nil {
 		return Filter{}, err
 	}
-	return FilterOf(core.QueryList(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), int(limit))
+	f, err := FilterOf(core.QueryList(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), int(limit))
+	if err != nil {
+		return Filter{}, err
+	}
+	f.RenderTypesOnly = !includeBex
+	return f, nil
 }
 
 // RegisterREST mounts Render's service-scoped list and global retrieve routes.

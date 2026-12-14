@@ -284,7 +284,13 @@ func newCensusEnv(t *testing.T) *censusEnv {
 	secretStore := newMemSecretStore()
 	secretStore.m["tea-a/"+envKey("web")] = map[string]string{"ALPHA": "1", "BETA": "2", "GAMMA": "3"}
 	secretStore.m["tea-a/services/web/files"] = map[string]string{"a.pem": "one", "b.pem": "two"}
-	h, srv := serverWith(t, base, Deps{EventStore: eventFixture(at), JobStore: &listQueryJobStore{},
+	// The service's events are Render's types only: REST lists bex's own
+	// (the fixture's env_vars_changed) only for includeBexEvents=true, which
+	// GraphQL and MCP do not take, so such a row is a deliberate difference
+	// between the surfaces, not a filter's (w22/m984).
+	serviceEvents := eventFixture(at)
+	serviceEvents.rows = slices.DeleteFunc(serviceEvents.rows, func(r store.ServiceEventRow) bool { return r.Verb == "secrets.SetEnvVar" })
+	h, srv := serverWith(t, base, Deps{EventStore: serviceEvents, JobStore: &listQueryJobStore{},
 		Secrets: secretStore, BlueprintsStore: censusBlueprintStore{bps}, WebhookStore: whs, ProjectsStore: pes, EnvironmentsStore: pes, EnvGroupsStore: evgs,
 		Store: dks, RegistryCredsStore: rcs, WorkspaceStore: wss,
 		SandboxClient: sandbox.NewClient(sandboxUpstream.URL), SandboxGroups: sbs, SandboxImages: &sandbox.Images{Store: sbs},
