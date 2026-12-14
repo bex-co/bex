@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -1014,8 +1015,8 @@ func TestDeploysPermissionCatalogAndMintAcrossSurfaces(t *testing.T) {
 		if status != http.StatusBadRequest {
 			t.Fatalf("POST /v1/api-keys with deploys:run = %d %v, want 400", status, body)
 		}
-		if msg, _ := body["message"].(string); !strings.Contains(msg, `offers read, not "run"`) {
-			t.Errorf("REST 400 message = %q, want offers read, not \"run\"", msg)
+		if msg, _ := body["message"].(string); !strings.Contains(msg, `"deploys" offers read`) || strings.Contains(msg, `"run"`) {
+			t.Errorf("REST 400 message = %q, want '\"deploys\" offers read' without echoing \"run\"", msg)
 		}
 	})
 
@@ -1040,8 +1041,8 @@ func TestDeploysPermissionCatalogAndMintAcrossSurfaces(t *testing.T) {
 			t.Fatalf("GraphQL createApiKey with deploys:run succeeded: %v", mintOut)
 		}
 		msg, _ := errs[0].(map[string]any)["message"].(string)
-		if !strings.Contains(msg, `offers read, not "run"`) {
-			t.Errorf("GraphQL createApiKey error = %q, want offers read, not \"run\"", msg)
+		if !strings.Contains(msg, `"deploys" offers read`) || strings.Contains(msg, `"run"`) {
+			t.Errorf("GraphQL createApiKey error = %q, want '\"deploys\" offers read' without echoing \"run\"", msg)
 		}
 	})
 
@@ -1065,10 +1066,108 @@ func TestDeploysPermissionCatalogAndMintAcrossSurfaces(t *testing.T) {
 				"grants": []map[string]any{{"permission": "deploys", "level": "run"}},
 			},
 		})
-		if !mintRes.IsError || !strings.Contains(mcpText(mintRes), `offers read, not "run"`) {
-			t.Fatalf("MCP create_api_key with deploys:run = isError=%v text=%q, want error containing offers read, not \"run\"", mintRes.IsError, mcpText(mintRes))
+		if !mintRes.IsError || !strings.Contains(mcpText(mintRes), `"deploys" offers read`) || strings.Contains(mcpText(mintRes), `"run"`) {
+			t.Fatalf("MCP create_api_key with deploys:run = isError=%v text=%q, want error containing '\"deploys\" offers read' without echoing \"run\"", mintRes.IsError, mcpText(mintRes))
 		}
 	})
+}
+
+// w36/011: ValidateKeyGrant refuses unknown permission and unknown level across
+// REST (POST /v1/api-keys, PATCH /v1/api-keys/{id}), GraphQL (createApiKey,
+// updateApiKeyPermissions), and MCP (create_api_key, update_api_key_permissions)
+// without echoing caller-supplied values.
+func TestKeyGrantErrorsNeverEchoCallerValuesAcrossSurfaces(t *testing.T) {
+	const sentinel = "SUPER_SECRET_CANARY_98765"
+	base := &core.Base{
+		Client:    fakeClient(sampleApp("web")),
+		Namespace: "default",
+		Workspace: coretest.Workspaces{"tea-a"},
+	}
+	srv := NewServer(base, Deps{APIKeys: newFakeKeyStore(), KeyBinder: newMemKeyBinder()})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	person := core.Identity{Subject: "person-1", Method: core.MethodSession}
+
+	created, err := srv.APIKeys.CreateAPIKey(core.WithIdentity(context.Background(), person), "tea-a", "existing", nil)
+	if err != nil {
+		t.Fatalf("seed CreateAPIKey: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		permission string
+		level      string
+		wantSub    string
+	}{
+		{"unknown permission", sentinel, "read", "unknown permission"},
+		{"unknown level", "services", sentinel, `"services" offers read, read_write`},
+	}
+
+	for _, tc := range cases {
+		t.Run("REST/"+tc.name, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"name":"k","permissions":{"all":false,"grants":[{"permission":%q,"level":%q}]}}`, tc.permission, tc.level)
+			status, body := restAs(t, srv, person, http.MethodPost, "/v1/api-keys", payload)
+			msg, _ := body["message"].(string)
+			if status != http.StatusBadRequest || !strings.Contains(msg, tc.wantSub) || strings.Contains(msg, sentinel) {
+				t.Errorf("POST /v1/api-keys = %d %q, want 400 containing %q and not %q", status, msg, tc.wantSub, sentinel)
+			}
+
+			patchPayload := fmt.Sprintf(`{"permissions":{"all":false,"grants":[{"permission":%q,"level":%q}]}}`, tc.permission, tc.level)
+			status, body = restAs(t, srv, person, http.MethodPatch, "/v1/api-keys/"+created.ID, patchPayload)
+			msg, _ = body["message"].(string)
+			if status != http.StatusBadRequest || !strings.Contains(msg, tc.wantSub) || strings.Contains(msg, sentinel) {
+				t.Errorf("PATCH /v1/api-keys/{id} = %d %q, want 400 containing %q and not %q", status, msg, tc.wantSub, sentinel)
+			}
+		})
+
+		t.Run("GraphQL/"+tc.name, func(t *testing.T) {
+			createQuery := fmt.Sprintf(`mutation { createApiKey(name: "k", permissions: {all: false, grants: [{permission: %q, level: %q}]}) { id } }`, tc.permission, tc.level)
+			out := graphqlDo(t, srv, person, createQuery)
+			errs, _ := out["errors"].([]any)
+			if len(errs) == 0 {
+				t.Fatalf("createApiKey succeeded: %v", out)
+			}
+			msg, _ := errs[0].(map[string]any)["message"].(string)
+			if !strings.Contains(msg, tc.wantSub) || strings.Contains(msg, sentinel) {
+				t.Errorf("createApiKey error = %q, want containing %q and not %q", msg, tc.wantSub, sentinel)
+			}
+
+			updateQuery := fmt.Sprintf(`mutation { updateApiKeyPermissions(id: %q, permissions: {all: false, grants: [{permission: %q, level: %q}]}) { id } }`, created.ID, tc.permission, tc.level)
+			out = graphqlDo(t, srv, person, updateQuery)
+			errs, _ = out["errors"].([]any)
+			if len(errs) == 0 {
+				t.Fatalf("updateApiKeyPermissions succeeded: %v", out)
+			}
+			msg, _ = errs[0].(map[string]any)["message"].(string)
+			if !strings.Contains(msg, tc.wantSub) || strings.Contains(msg, sentinel) {
+				t.Errorf("updateApiKeyPermissions error = %q, want containing %q and not %q", msg, tc.wantSub, sentinel)
+			}
+		})
+
+		t.Run("MCP/"+tc.name, func(t *testing.T) {
+			grants := []map[string]any{{"permission": tc.permission, "level": tc.level}}
+			res := mcpCall(t, srv, person, "create_api_key", map[string]any{
+				"name":        "k",
+				"permissions": map[string]any{"all": false, "grants": grants},
+			})
+			text := mcpText(res)
+			if !res.IsError || !strings.Contains(text, tc.wantSub) || strings.Contains(text, sentinel) {
+				t.Errorf("create_api_key = isError=%v text=%q, want error containing %q and not %q", res.IsError, text, tc.wantSub, sentinel)
+			}
+
+			res = mcpCall(t, srv, person, "update_api_key_permissions", map[string]any{
+				"keyId":       created.ID,
+				"permissions": map[string]any{"all": false, "grants": grants},
+			})
+			text = mcpText(res)
+			if !res.IsError || !strings.Contains(text, tc.wantSub) || strings.Contains(text, sentinel) {
+				t.Errorf("update_api_key_permissions = isError=%v text=%q, want error containing %q and not %q", res.IsError, text, tc.wantSub, sentinel)
+			}
+		})
+	}
 }
 
 type memKeyBinder struct {

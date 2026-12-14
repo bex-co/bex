@@ -311,20 +311,27 @@ func TestValidateKeyGrant(t *testing.T) {
 	if g, err := ValidateKeyGrant(KeyGrant{All: true}); err != nil || !g.All {
 		t.Fatalf("All = %+v, %v", g, err)
 	}
+	const sentinel = "SUPER_SECRET_CANARY_98765"
 	for _, tc := range []struct {
-		grant   KeyGrant
-		wantSub string
+		grant     KeyGrant
+		wantSub   string
+		forbidSub string
 	}{
-		{KeyGrant{All: true, Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRead}}}, "exclusive"},
-		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "workflows", Level: KeyLevelRead}}}, "unknown permission"},
-		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRun}}}, "offers read, read_write"},
-		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: ""}}}, "offers read, read_write"},
-		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "deploys", Level: KeyLevelRun}}}, `offers read, not "run"`},
-		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRead}, {Permission: "services", Level: KeyLevelReadWrite}}}, "is named twice"},
+		{KeyGrant{All: true, Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRead}}}, "exclusive", ""},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "workflows", Level: KeyLevelRead}}}, "unknown permission", "workflows"},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: sentinel, Level: KeyLevelRead}}}, "unknown permission", sentinel},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRun}}}, `"services" offers read, read_write`, `"run"`},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: ""}}}, `"services" offers read, read_write`, `not ""`},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevel(sentinel)}}}, `"services" offers read, read_write`, sentinel},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "deploys", Level: KeyLevelRun}}}, `"deploys" offers read`, `"run"`},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRead}, {Permission: "services", Level: KeyLevelReadWrite}}}, "is named twice", ""},
 	} {
 		_, err := ValidateKeyGrant(tc.grant)
 		if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), tc.wantSub) {
 			t.Errorf("%+v = %v, want 400 containing %q", tc.grant, err, tc.wantSub)
+		}
+		if tc.forbidSub != "" && strings.Contains(err.Error(), tc.forbidSub) {
+			t.Errorf("%+v = %q, must not echo %q", tc.grant, err.Error(), tc.forbidSub)
 		}
 	}
 }
@@ -507,6 +514,22 @@ func TestRequireGrantableKeyGrant(t *testing.T) {
 	}
 	if err := b.RequireGrantableKeyGrant(ctx, "nobody", "tea-a", AllKeyGrant()); err != nil {
 		t.Fatalf("All is whatever the role allows: %v", err)
+	}
+	const sentinel = "SUPER_SECRET_CANARY_98765"
+	for _, tc := range []struct {
+		name  string
+		grant KeyGrant
+	}{
+		{"unknown permission", KeyGrant{Grants: []KeyGrantEntry{{Permission: sentinel, Level: KeyLevelRead}}}},
+		{"unknown level", KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevel(sentinel)}}}},
+	} {
+		err := b.RequireGrantableKeyGrant(ctx, "admin", "tea-a", tc.grant)
+		if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "unknown permission") {
+			t.Errorf("%s: RequireGrantableKeyGrant = %v, want 400 containing unknown permission", tc.name, err)
+		}
+		if strings.Contains(err.Error(), sentinel) {
+			t.Errorf("%s: RequireGrantableKeyGrant error %q must not echo %q", tc.name, err.Error(), sentinel)
+		}
 	}
 }
 

@@ -695,14 +695,14 @@ func ValidateKeyGrant(g KeyGrant) (KeyGrant, error) {
 	for _, e := range g.Grants {
 		p, ok := keyPermissions[e.Permission]
 		if !ok {
-			return KeyGrant{}, fmt.Errorf("%w: permissions: unknown permission %q", ErrBadRequest, e.Permission)
+			return KeyGrant{}, fmt.Errorf("%w: permissions: unknown permission", ErrBadRequest)
 		}
 		if _, ok := LookupKeyPermissionLevel(e.Permission, e.Level); !ok {
 			offered := make([]string, 0, len(p.Levels))
 			for _, l := range p.Levels {
 				offered = append(offered, string(l.Level))
 			}
-			return KeyGrant{}, fmt.Errorf("%w: permissions: %q offers %s, not %q", ErrBadRequest, e.Permission, strings.Join(offered, ", "), e.Level)
+			return KeyGrant{}, fmt.Errorf("%w: permissions: %q offers %s", ErrBadRequest, e.Permission, strings.Join(offered, ", "))
 		}
 		if seen[e.Permission] {
 			return KeyGrant{}, fmt.Errorf("%w: permissions: %q is named twice", ErrBadRequest, e.Permission)
@@ -896,7 +896,7 @@ func (b *Base) RequireGrantableKeyGrant(ctx context.Context, subject, workspaceI
 	for _, e := range g.Grants {
 		level, ok := LookupKeyPermissionLevel(e.Permission, e.Level)
 		if !ok {
-			return fmt.Errorf("%w: permissions: unknown permission %q", ErrBadRequest, e.Permission)
+			return fmt.Errorf("%w: permissions: unknown permission", ErrBadRequest)
 		}
 		grantable, err := caps.Grantable(ctx, level)
 		if err != nil {
