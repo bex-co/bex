@@ -108,7 +108,7 @@ describe("BlueprintSecretInput", () => {
     await user.click(generateBtn);
 
     const first = input.value;
-    expect(first.length).toBeGreaterThanOrEqual(32);
+    expect(first).toMatch(/^[0-9a-f]{32}$/);
     expect(
       screen.queryByRole("button", { name: /generate/i }),
     ).not.toBeInTheDocument();
@@ -127,7 +127,7 @@ describe("BlueprintSecretInput", () => {
       name: "Generate value for SECRET_KEY",
     });
     await user.click(regenerateBtn);
-    expect(input.value.length).toBeGreaterThanOrEqual(32);
+    expect(input.value).toMatch(/^[0-9a-f]{32}$/);
     expect(input.value).not.toBe(first);
     expect(input).toHaveAttribute("type", "password");
   });

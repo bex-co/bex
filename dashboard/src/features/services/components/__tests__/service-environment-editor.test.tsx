@@ -836,7 +836,7 @@ describe("ServiceEnvironmentEditor", () => {
           name: "Value for NEW_SECRET",
         }) as HTMLInputElement
       ).value,
-    ).toHaveLength(44);
+    ).toMatch(/^[0-9a-f]{32}$/);
 
     const upload = container.querySelector<HTMLInputElement>(
       'input[type="file"][multiple]',
@@ -1870,7 +1870,7 @@ describe("ServiceEnvironmentEditor generated secret names (w4/286)", () => {
     const { envVars } = save.mock.calls[0][1];
     expect(envVars).toHaveLength(1);
     expect(envVars[0].key).toBe("NEW_SECRET_2");
-    expect(envVars[0].value).toHaveLength(44);
+    expect(envVars[0].value).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("walks past padded suffixes in order", async () => {
@@ -3806,7 +3806,7 @@ describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
     await user.click(control("Generate SECRET")!);
 
     const generated = (value("SECRET") as HTMLTextAreaElement).value;
-    expect(atob(generated)).toHaveLength(32);
+    expect(generated).toMatch(/^[0-9a-f]{32}$/);
     expect(value("SECRET")).not.toHaveAttribute("readonly");
     expect(control("Hide SECRET")).toBeEnabled();
     expect(control("Copy SECRET")).toBeEnabled();

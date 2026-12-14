@@ -241,6 +241,24 @@ describe("CreateEnvVarEditor as Render's card", () => {
     ).toEqual(["Required"]);
   });
 
+  it("generates Render's 32-character lowercase hex value into the row", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Harness initial={[{ key: "SECRET_KEY", value: "" }]} onRows={onRows} />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Generate value for variable 1" }),
+    );
+    const value = (
+      screen.getByRole("textbox", {
+        name: "Variable 1 value",
+      }) as HTMLTextAreaElement
+    ).value;
+    expect(value).toMatch(/^[0-9a-f]{32}$/);
+    expect(onRows).toHaveBeenLastCalledWith([{ key: "SECRET_KEY", value }]);
+  });
+
   it("refuses a secret file named 1.txt with Render's message", () => {
     render(
       <CreateSecretFileEditor

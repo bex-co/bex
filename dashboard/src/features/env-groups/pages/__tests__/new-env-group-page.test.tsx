@@ -101,7 +101,7 @@ describe("NewEnvGroupPage (w1/m684)", () => {
 
     expect(createGroup).toHaveBeenCalledWith({
       name: "shared",
-      envVars: [{ key: "TOKEN", value: "abc", generateValue: undefined }],
+      envVars: [{ key: "TOKEN", value: "abc" }],
       secretFiles: [{ name: "cert.pem", content: "" }],
       serviceIds: [],
       environmentId: "evm-staging",
@@ -184,12 +184,8 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     expect(createGroup).toHaveBeenCalledWith({
       name: "from-service",
       envVars: [
-        {
-          key: "DATABASE_URL",
-          value: "postgres://db",
-          generateValue: undefined,
-        },
-        { key: "WIN_PATH", value: "C:\\Users\\me", generateValue: undefined },
+        { key: "DATABASE_URL", value: "postgres://db" },
+        { key: "WIN_PATH", value: "C:\\Users\\me" },
       ],
       secretFiles: [],
       serviceIds: [],
@@ -241,9 +237,9 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     expect(createGroup).toHaveBeenCalledWith(
       expect.objectContaining({
         envVars: [
-          { key: "A", value: "1", generateValue: undefined },
-          { key: "B", value: "2", generateValue: undefined },
-          { key: "C", value: "3", generateValue: undefined },
+          { key: "A", value: "1" },
+          { key: "B", value: "2" },
+          { key: "C", value: "3" },
         ],
       }),
     );
@@ -323,7 +319,7 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     await user.click(submit());
     expect(createGroup).toHaveBeenCalledWith(
       expect.objectContaining({
-        envVars: [{ key: "TOKEN", value: "", generateValue: undefined }],
+        envVars: [{ key: "TOKEN", value: "" }],
       }),
     );
   });
@@ -391,7 +387,7 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     await user.click(submit());
     expect(createGroup).toHaveBeenCalledWith(
       expect.objectContaining({
-        envVars: [{ key: "A", value: "2", generateValue: undefined }],
+        envVars: [{ key: "A", value: "2" }],
       }),
     );
   });
@@ -441,6 +437,31 @@ describe("NewEnvGroupPage (w1/m684)", () => {
     expect(
       screen.getByRole("textbox", { name: "File name for secret file 2" }),
     ).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("generates Render's 32-character lowercase hex value in the browser and sends it as value", async () => {
+    const user = userEvent.setup();
+    render(<NewEnvGroupPage />);
+    await user.type(screen.getByLabelText("Group name"), "generated");
+    await user.type(screen.getByRole("textbox", { name: /key/i }), "SECRET");
+    await user.click(
+      screen.getByRole("button", { name: "Generate value for variable 1" }),
+    );
+    const field = screen.getByLabelText(/value/i, {
+      selector: "textarea",
+    }) as HTMLTextAreaElement;
+    expect(field).toBeEnabled();
+    expect(field.value).toMatch(/^[0-9a-f]{32}$/);
+    const generated = field.value;
+
+    await user.click(submit());
+    expect(createGroup).toHaveBeenCalledWith({
+      name: "generated",
+      envVars: [{ key: "SECRET", value: generated }],
+      secretFiles: [],
+      serviceIds: [],
+      environmentId: null,
+    });
   });
 
   // w3-routine/227: section headings sit directly under the h1 page header,

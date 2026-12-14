@@ -14,7 +14,6 @@ interface EnvVarRow {
   id: number;
   key: string;
   value: string;
-  generateValue: boolean;
 }
 
 interface SecretFileRow {
@@ -26,7 +25,7 @@ interface SecretFileRow {
 /** A row nothing was typed into, which a create leaves out: Render's page
  *  opens with one, and it must not block the create (w1/m684). */
 export function blankEnvVar(row: EnvVarRow): boolean {
-  return row.key.trim() === "" && row.value === "" && !row.generateValue;
+  return row.key.trim() === "" && row.value === "";
 }
 
 /** A blank row beside other rows, whose key Render's create form says is
@@ -72,10 +71,9 @@ export function useEnvGroupContentsDraft({
           id,
           key,
           value,
-          generateValue: false,
         }))
       : blankRow
-        ? [{ id: 0, key: "", value: "", generateValue: false }]
+        ? [{ id: 0, key: "", value: "" }]
         : [],
   );
   const [secretFiles, setSecretFiles] = useState<SecretFileRow[]>(() =>
@@ -99,8 +97,7 @@ export function useEnvGroupContentsDraft({
     filledVars.every(
       (variable) =>
         isValidEnvVarKey(variable.key) &&
-        (variable.generateValue ||
-          envValueError(variable.key.trim(), variable.value) === null),
+        envValueError(variable.key.trim(), variable.value) === null,
     ) &&
     filledFiles.every((file) => isValidSecretFileName(file.name)) &&
     !envVars.some((variable) => blankEnvVarRefused(variable, envVars)) &&
@@ -109,7 +106,7 @@ export function useEnvGroupContentsDraft({
   function addEnvVar() {
     setEnvVars((current) => [
       ...current,
-      { id: nextRowId.current++, key: "", value: "", generateValue: false },
+      { id: nextRowId.current++, key: "", value: "" },
     ]);
   }
 
@@ -127,7 +124,6 @@ export function useEnvGroupContentsDraft({
       id: nextRowId.current++,
       key,
       value,
-      generateValue: false,
     }));
   }
 
@@ -135,8 +131,7 @@ export function useEnvGroupContentsDraft({
   function importEnvVars(entries: DotenvEntry[]) {
     setEnvVars((current) => [
       ...current.filter(
-        (row) =>
-          row.key.trim() !== "" || row.value.trim() !== "" || row.generateValue,
+        (row) => row.key.trim() !== "" || row.value.trim() !== "",
       ),
       ...envVarRows(entries),
     ]);
@@ -175,8 +170,7 @@ export function useEnvGroupContentsDraft({
       name: name.trim(),
       envVars: filledVars.map((variable) => ({
         key: variable.key.trim(),
-        value: variable.generateValue ? undefined : variable.value,
-        generateValue: variable.generateValue || undefined,
+        value: variable.value,
       })),
       secretFiles: filledFiles.map((file) => ({
         name: file.name.trim(),

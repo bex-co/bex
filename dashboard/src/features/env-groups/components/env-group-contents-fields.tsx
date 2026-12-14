@@ -20,6 +20,7 @@ import {
   ENV_VALUE_MESSAGES,
   SECRET_FILE_NAME_MESSAGES,
 } from "@/features/services/lib/environment-rule-messages";
+import { generateEnvValue } from "@/features/services/lib/generate-env-value";
 import {
   blankEnvVar,
   blankEnvVarRefused,
@@ -115,9 +116,7 @@ export function EnvGroupContentsFields({
                   ? t("services.environmentDuplicateKey", { key })
                   : null;
           const valueRule =
-            key === "" || variable.generateValue
-              ? null
-              : envValueError(key, variable.value);
+            key === "" ? null : envValueError(key, variable.value);
           const keyErrorId = `env-group-var-key-${variable.id}-error`;
           const valueErrorId = `env-group-var-value-${variable.id}-error`;
           return (
@@ -175,7 +174,6 @@ export function EnvGroupContentsFields({
                   id={`env-group-var-value-${variable.id}`}
                   masked
                   value={variable.value}
-                  disabled={variable.generateValue}
                   onChange={(event) => {
                     const value = event.target.value;
                     setEnvVars((current) =>
@@ -203,21 +201,21 @@ export function EnvGroupContentsFields({
               </div>
               <Button
                 type="button"
-                variant={variable.generateValue ? "secondary" : "outline"}
+                variant="outline"
                 className="self-end"
-                aria-pressed={variable.generateValue}
                 aria-label={t("services.envRowGenerate", {
                   n: String(index + 1),
                 })}
-                onClick={() =>
+                onClick={() => {
                   setEnvVars((current) =>
                     current.map((row) =>
                       row.id === variable.id
-                        ? { ...row, generateValue: !row.generateValue }
+                        ? { ...row, value: generateEnvValue() }
                         : row,
                     ),
-                  )
-                }
+                  );
+                  setInvalid(false);
+                }}
               >
                 <WandSparkles />
                 {t("envGroups.generateValue")}

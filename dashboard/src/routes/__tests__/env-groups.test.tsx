@@ -561,7 +561,7 @@ describe("EnvGroupDetailPage", () => {
     const generated = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Value for NEW_SECRET",
     }).value;
-    expect(atob(generated)).toHaveLength(32);
+    expect(generated).toMatch(/^[0-9a-f]{32}$/);
     expect(savePatch).not.toHaveBeenCalled();
     await user.click(
       screen.getByRole("button", { name: "Environment save options" }),
