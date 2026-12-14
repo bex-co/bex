@@ -642,10 +642,13 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	// standbys keep CNPG's default so a reader survives a drain. A lone
 	// instance also gets a readiness check load cannot time out
 	// (singleInstanceReadiness). Omitting the keys restores CNPG's defaults when
-	// a Cluster grows from one instance.
+	// a Cluster grows from one instance. A Cluster with a standby waits before
+	// an unplanned failover, as Render's does (haFailoverDelaySeconds).
 	if instances == 1 {
 		spec["enablePDB"] = false
 		spec["probes"] = map[string]any{"readiness": singleInstanceReadiness()}
+	} else {
+		spec["failoverDelay"] = haFailoverDelaySeconds
 	}
 	// Pod anti-affinity: primary and standbys MUST land on distinct nodes so a
 	// single node failure never takes out every instance. CNPG's default type is
@@ -804,7 +807,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	if p.plan.Backup && p.store != nil {
 		spec["plugins"] = []any{barmanCloudPlugin(p.backupServerName, true)}
 	}
-	managed := map[string]any{"services": readWriteServices(appv1alpha1.DatabasePrivateHost(p.name))}
+	managed := map[string]any{"services": primaryServices(appv1alpha1.DatabasePrivateHost(p.name))}
 	if roles := managedRoles(p.owner, p.users, p.deletedUsers); roles != nil {
 		if lr := p.logicalReplication; lr != nil {
 			markPublisherRole(roles, lr.PublisherRole)

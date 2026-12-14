@@ -1,0 +1,127 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+func failoverClusterParams(t *testing.T, highAvailability bool) clusterParams {
+	t.Helper()
+	plan, gb := resolvePlan(appv1alpha1.DatabaseSpec{Plan: "basic-4gb"})
+	return clusterParams{name: "dpg-x", plan: plan, storageGB: gb, dbname: "d", owner: "d_user", highAvailability: highAvailability}
+}
+
+// TestOnlyAStandbyWaitsBeforeFailover (w6/m1094): Render fails over once the
+// primary has been unavailable for 30 seconds, so a Cluster with a standby
+// carries CNPG's failoverDelay. A lone instance has nothing to promote and
+// keeps CNPG's default.
+func TestOnlyAStandbyWaitsBeforeFailover(t *testing.T) {
+	if spec := cnpgClusterSpec(failoverClusterParams(t, false)); spec["failoverDelay"] != nil {
+		t.Fatalf("single instance: failoverDelay = %v, want CNPG's default (key absent)", spec["failoverDelay"])
+	}
+	spec := cnpgClusterSpec(failoverClusterParams(t, true))
+	if spec["instances"] != int64(2) || spec["failoverDelay"] != haFailoverDelaySeconds {
+		t.Fatalf("HA: instances = %v, failoverDelay = %v, want 2 and %d", spec["instances"], spec["failoverDelay"], haFailoverDelaySeconds)
+	}
+}
+
+// TestPrimaryClusterServesNoReadService (w6/m1094): no Service reaches an HA
+// standby, as on Render. The primary Cluster keeps its private host and
+// disables CNPG's `-ro` (the standby) and `-r` (any instance), whether or not
+// it has a standby.
+func TestPrimaryClusterServesNoReadService(t *testing.T) {
+	for _, ha := range []bool{false, true} {
+		spec := cnpgClusterSpec(failoverClusterParams(t, ha))
+		services, _, _ := unstructured.NestedMap(spec, "managed", "services")
+		if got := services["disabledDefaultServices"]; !reflect.DeepEqual(got, []any{"ro", "r"}) {
+			t.Fatalf("HA %v: disabledDefaultServices = %v, want [ro r]", ha, got)
+		}
+		additional, _ := services["additional"].([]any)
+		if len(additional) != 1 {
+			t.Fatalf("HA %v: additional = %v, want only the private host", ha, additional)
+		}
+		name, _, _ := unstructured.NestedString(additional[0].(map[string]any), "serviceTemplate", "metadata", "name")
+		if name != appv1alpha1.DatabasePrivateHost("dpg-x") {
+			t.Fatalf("HA %v: additional Service = %q, want the private host", ha, name)
+		}
+	}
+}
+
+// TestExistingHAClusterAdoptsFailoverDelayInPlace (w6/m1094): an HA Cluster
+// projected before the delay, holding CNPG's defaulted failoverDelay 0 and
+// its default read Services, takes the delay and drops the Services on the
+// next pass without a Pod roll. A second pass writes nothing, and turning HA
+// off withdraws the delay so CNPG's default applies again.
+func TestExistingHAClusterAdoptsFailoverDelayInPlace(t *testing.T) {
+	ha := cnpgClusterSpec(failoverClusterParams(t, true))
+	before := runtime.DeepCopyJSONValue(ha).(map[string]any)
+	delete(before, "failoverDelay")
+	unstructured.RemoveNestedField(before, "managed", "services", "disabledDefaultServices")
+
+	cluster := &unstructured.Unstructured{Object: map[string]any{}}
+	cluster.SetResourceVersion("1")
+	if err := projectUnstructuredSpec(cluster, before); err != nil {
+		t.Fatal(err)
+	}
+	// CNPG's webhook records its defaults on the live object.
+	if err := unstructured.SetNestedField(cluster.Object, int64(0), "spec", "failoverDelay"); err != nil {
+		t.Fatal(err)
+	}
+	if clusterPodsRoll(cluster, ha, false, "") {
+		t.Fatal("the delay and the disabled Services were treated as a Pod roll")
+	}
+
+	if err := projectUnstructuredSpec(cluster, ha); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "failoverDelay"); got != haFailoverDelaySeconds {
+		t.Fatalf("live failoverDelay = %d, want %d", got, haFailoverDelaySeconds)
+	}
+	if got, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", "managed", "services", "disabledDefaultServices"); !reflect.DeepEqual(got, []string{"ro", "r"}) {
+		t.Fatalf("live disabledDefaultServices = %v, want [ro r]", got)
+	}
+
+	first, err := json.Marshal(cluster.Object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := projectUnstructuredSpec(cluster, ha); err != nil {
+		t.Fatal(err)
+	}
+	second, err := json.Marshal(cluster.Object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(second) {
+		t.Fatalf("a second projection changed the Cluster:\nfirst  %s\nsecond %s", first, second)
+	}
+
+	if err := projectUnstructuredSpec(cluster, cnpgClusterSpec(failoverClusterParams(t, false))); err != nil {
+		t.Fatal(err)
+	}
+	if v, found, _ := unstructured.NestedFieldNoCopy(cluster.Object, "spec", "failoverDelay"); found {
+		t.Fatalf("turning HA off left failoverDelay = %v, want it withdrawn", v)
+	}
+}

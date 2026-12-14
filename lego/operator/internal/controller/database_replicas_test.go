@@ -562,6 +562,12 @@ func TestSwitchoverTargetsTheHAStandby(t *testing.T) {
 	if got := primary.Object["spec"].(map[string]any)["instances"]; got != int64(2) {
 		t.Fatalf("primary Cluster instances = %v, want the primary and its HA standby", got)
 	}
+	// The Cluster waits before an unplanned failover (w6/m1094), and the
+	// planned one below still names its target on this pass: CNPG's delay
+	// holds back only its own election of a new primary.
+	if got := primary.Object["spec"].(map[string]any)["failoverDelay"]; got != haFailoverDelaySeconds {
+		t.Fatalf("primary Cluster failoverDelay = %v, want %d", got, haFailoverDelaySeconds)
+	}
 	if err := unstructured.SetNestedField(primary.Object, replicaDB+"-1", "status", "currentPrimary"); err != nil {
 		t.Fatal(err)
 	}

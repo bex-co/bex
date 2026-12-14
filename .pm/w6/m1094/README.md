@@ -1,15 +1,15 @@
 # w6 · m1094 — An HA Postgres fails over after about 30 seconds of primary unavailability, and its standby takes no connections, as on Render
 
-**Worker:** worker6 **Goal:** an HA database's standby is promoted only once the primary has been unavailable for about 30 seconds, as Render promises. A manual Trigger failover stays fast. No Service name reaches the standby. **Status:** todo
+**Worker:** worker6 **Goal:** an HA database's standby is promoted only once the primary has been unavailable for about 30 seconds, as Render promises. A manual Trigger failover stays fast. No Service name reaches the standby. **Status:** todo (t001, t003, t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [CNPG waits before promoting an HA standby](t001.md) | 45m | — |
+| t001 | [CNPG waits before promoting an HA standby](done/t001.md) — **DONE** | 45m | — |
 | t002 | [Measure automatic failover on dev-6 and tune it to Render's 30 seconds](t002.md) | 1h15m | t001 |
-| t003 | [CNPG's default `-ro` and `-r` Services are off, so no Service reaches the standby](t003.md) | 45m | — |
-| t004 | [A manual Trigger failover stays fast](t004.md) | 30m | t001 |
+| t003 | [CNPG's default `-ro` and `-r` Services are off, so no Service reaches the standby](done/t003.md) — **DONE** | 45m | — |
+| t004 | [A manual Trigger failover stays fast](done/t004.md) — **DONE** | 30m | t001 |
 | t005 | [Check failover timing and the Services on production](t005.md) | 45m | t002, t003, t004 |
 | t006 | [Render parity](t006.md) | 20m | t005 |
 | t007 | [Simplify](t007.md) | 15m | t006 |

@@ -849,6 +849,32 @@ Shipped 2026-07-12. All three Render fields verified against the live API ([rend
 - API surfaces: REST `POST /v1/postgres/{id}/failover → 202` (no body, matching Render exactly); GraphQL `failoverDatabase(id) → Boolean`; MCP `failover_postgres`. All three write `spec.failoverAt` through `Failover()` in `lifecycle.go`.
 - Requires `// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters/status,verbs=patch`.
 
+#### Automatic failover waits 25 seconds, and no Service reaches the standby (w6/m1094)
+
+Render "automatically triggers a failover to your database's standby instance whenever your primary instance becomes unavailable for 30 seconds", and "you can't connect to a HA database's standby instance" ([postgresql-high-availability](https://render.com/docs/postgresql-high-availability), read 2026-12-13).
+
+- **The delay.** A Cluster with a standby carries CNPG's `failoverDelay: 25` (`haFailoverDelaySeconds`, `database_instances.go`). CNPG 1.30 starts that clock (`status.currentPrimaryFailingSinceTimestamp`) at the first reconcile that finds the primary's Pod not Ready and its instance manager not answering, and promotes the standby only once the 25 s have run out. A primary that comes back sooner keeps its role and its last asynchronous writes. Detection and promotion take the rest of Render's 30 s. A single-instance Cluster keeps CNPG's 0. The field is operator configuration, not Pod spec, so adopting it rolled no Pod.
+- **A manual failover does not wait.** `spec.failoverAt` sets `status.targetPrimary` itself, and the instance managers carry out the switchover. The delay holds back only CNPG's own election of a new primary.
+- **No Service reaches the standby.** The primary Cluster disables CNPG's default `<id>-ro`, which since w6/m467 selected only the HA standby, and `<id>-r`, which selected any instance: `managed.services.disabledDefaultServices: [ro, r]` (`primaryServices`). CNPG cannot disable `<id>-rw`. Nothing in bex used either Service, and no REST, GraphQL or MCP field ever named them. A workspace Pod can still reach the standby by its Pod IP through its namespace's `allow-same-namespace` policy: [w6/287](../.pm/w6/287.md).
+
+**dev-6 measurements (2026-12-14; CNPG 1.30.1, PostgreSQL 18.7, Kubernetes 1.36.1).** Two set-ups: a two-instance Cluster with bex's HA spec (required anti-affinity, CNPG's default probes) on two tenant nodes kept for the test, so a node could be stopped without touching anyone else's Pods; and the operator's own `1c-2g` HA Database with a pooler and read replica `a`, which a client Pod wrote to through `<id>-a` once a second. Seconds from the fault to the standby's promotion (`status.currentPrimary` changing); each figure is one run:
+
+| cause | fault | delay 0 | delay 25 |
+| --- | --- | --- | --- |
+| PostgreSQL crashes and stays down | the postmaster killed every second for 75 s | 4.0 | 30.2, 29.8, 34.0 |
+| PostgreSQL crashes once, and the kubelet restarts it at once | one `kill -9` of the postmaster | no failover | no failover |
+| PostgreSQL crashes once, and the kubelet's back-off holds the restart 12 s or 23 s | the same, on a container that had restarted before | not run | no failover, twice |
+| PostgreSQL crashes once, and the back-off holds the restart past 25 s | the same, on a container in CrashLoopBackOff | not run | 31.7, 31.3, 28.8 |
+| the primary's Pod is deleted | `kubectl delete pod` | about 14 on production (above) | 27.3, 26.2, 26.2 |
+| the node loses its network | `docker network disconnect` of the primary's node | 92.8 | 93.1, 120.7, 121.1 |
+| the node stops responding | `docker pause` of the primary's node | 95.0 | 116.9, 116.5, 119.9 |
+| manual failover | `spec.failoverAt`, as `POST /v1/postgres/{id}/failover` writes it | — | 3.0, 3.9, 3.0 |
+
+- **Writes.** Through `<id>-a`, writes failed for about 6 s around each manual failover and for 24 to 27 s after each Pod deletion, then went on, on the new primary.
+- **Services.** After the operator projected the change onto the Database's existing Cluster, `kubectl get svc` listed no `<id>-ro` or `<id>-r`, and neither name resolved from the client Pod. `<id>-a` and the pooler's port 6432 reached the primary, `<id>-ro-a` and `<id>-rp-a` reached replica `a`'s instance, and every Pod of the Database kept its UID.
+
+**A node that hangs or loses its network fails over after about 2 minutes, not 30 s.** CNPG 1.30 defers any failover while the primary's Pod is Ready ("Primary pod is Ready but /pg/status is failing", so that an operator-to-Pod network fault does not cost a failover). A Pod on a node that hangs or is cut off stays Ready until the node lifecycle controller finds the node's heartbeats 50 s old (`node-monitor-grace-period`, at its default in both cluster overlays) and marks its Pods not Ready. CNPG's 10 s status timeout and its requeues brought the start of the clock to 50–80 s, and the standby then took about 17 s to promote while it waited for its WAL receiver to stop. With no delay that was already 93–95 s; the 25 s brought it to 93–121 s. Reaching Render's 30 s here needs the primary's node to be found unresponsive within a few seconds: a lower `node-monitor-grace-period` on the control plane, which marks every Pod on a briefly silent node not Ready sooner and moves the node fence's clock ([ADR004 § A node that fails outright](ADR004-app-deployment.md#a-node-that-fails-outright-w10m779)), or a check of bex's own. That choice is the user's (w6/m1094's gate).
+
 ### Named read replicas
 
 - `spec.readReplicas: [{name}]` (Render's `readReplicas` create field) declares named read replicas. Each is its own one-instance CNPG replica cluster (`appv1alpha1.ReadReplicaClusterName`) streaming from the primary, with its own Service `<id>-ro-<name>` on its instance: the internal host, and under `<BEX_DB_DOMAIN>` the external one, which the proxy routes to that Service (w6/m467, [§ Per-replica readers and pools](#per-replica-readers-and-pools-one-replica-cluster-per-name-w6m467-decided-2026-11-18)). No replica URL reaches the primary or the HA standby.

@@ -59,6 +59,18 @@ func readWriteServices(name string) map[string]any {
 	}}}
 }
 
+// primaryServices is the primary Cluster's spec.managed.services: its private
+// host, and none of CNPG's default read Services. On Render a client "can't
+// connect to a HA database's standby instance" (w6/m1094), and since w6/m467
+// readers have clusters of their own, so the primary's `<id>-ro` selected only
+// the HA standby and `<id>-r` any instance. CNPG cannot disable `<id>-rw`, and
+// it deletes the two from a Cluster that had them without restarting a Pod.
+func primaryServices(name string) map[string]any {
+	services := readWriteServices(name)
+	services["disabledDefaultServices"] = []any{"ro", "r"}
+	return services
+}
+
 // clusterServiceHost is the -rw Service's namespaced host: the private
 // address until CNPG has made the bare one.
 func clusterServiceHost(db *appv1alpha1.Database) string {

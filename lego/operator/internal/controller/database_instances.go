@@ -22,6 +22,17 @@ import (
 	"github.com/bex-co/bex/lego/types/tiers"
 )
 
+// haFailoverDelaySeconds is CNPG's spec.failoverDelay on a Cluster with a
+// standby: how long CNPG waits, from the moment it finds the primary
+// unhealthy, before it promotes the standby. Render fails over "whenever your
+// primary instance becomes unavailable for 30 seconds", so a primary that
+// comes back sooner keeps its role and its last asynchronous writes
+// (w6/m1094). CNPG's default, 0, promoted within seconds of a primary that
+// crashed twice in a row. A planned switchover
+// (spec.failoverAt) names its target itself and does not wait. Measured on
+// dev-6: ADR009 § Failover.
+const haFailoverDelaySeconds int64 = 25
+
 // databaseInstanceCount is the primary Cluster's instances: the plan's, and a
 // standby with HA. Read replicas are clusters of their own
 // (database_replicas.go), so the HA standby is the only standby CNPG can
