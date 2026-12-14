@@ -222,6 +222,13 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/git/connections/{installationId}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("installationId"), 10, 64)
 		if err != nil || id <= 0 {
+			// Authorize before surfacing the id's refusal, like
+			// Disconnect: an unauthorized caller reads the authz
+			// refusal, never that 400.
+			if _, authErr := s.authorizeDisconnect(r.Context(), r.URL.Query().Get("ownerId"), 0); authErr != nil {
+				core.WriteErr(w, authErr)
+				return
+			}
 			core.WriteErr(w, core.ErrBadRequest)
 			return
 		}
