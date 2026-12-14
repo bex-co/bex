@@ -230,7 +230,7 @@ type updateAgentSkillArgs struct {
 type uploadAttachmentArgs struct {
 	OwnerID       string `json:"ownerId,omitempty"`
 	Name          string `json:"name" jsonschema:"the file name the user and the agent see"`
-	ContentBase64 string `json:"contentBase64" jsonschema:"the file's bytes, standard base64, at most 4 MiB decoded"`
+	ContentBase64 string `json:"contentBase64" jsonschema:"the file's bytes, standard base64, at most 1 MiB decoded"`
 }
 
 type listAttachmentsArgs struct {
@@ -602,8 +602,7 @@ func (s *Service) registerAttachmentMCP(server *mcp.Server) {
 	})
 }
 
-// decodeMCPUpload decodes an inline upload, refusing an oversized one before
-// decoding it.
+// decodeMCPUpload decodes an inline upload, refusing an oversized or empty one.
 func decodeMCPUpload(encoded string) ([]byte, error) {
 	tooLarge := core.NewTooLargeError("AGENT_ATTACHMENT_TOO_LARGE",
 		fmt.Sprintf("an MCP upload is limited to %d MiB; use REST POST /v1/agent-attachments for up to %d MiB", maxMCPUploadBytes>>20, maxAttachmentBytes>>20),
@@ -614,6 +613,9 @@ func decodeMCPUpload(encoded string) ([]byte, error) {
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, core.NewBadRequestError("AGENT_ATTACHMENT_INVALID", "contentBase64 must be standard base64", map[string]any{"field": "contentBase64"})
+	}
+	if len(data) == 0 {
+		return nil, core.NewBadRequestError("AGENT_ATTACHMENT_INVALID", "contentBase64 must not be empty", map[string]any{"field": "contentBase64"})
 	}
 	if len(data) > maxMCPUploadBytes {
 		return nil, tooLarge

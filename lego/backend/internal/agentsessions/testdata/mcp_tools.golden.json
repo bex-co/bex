@@ -16710,7 +16710,7 @@
       "additionalProperties": false,
       "properties": {
         "contentBase64": {
-          "description": "the file's bytes, standard base64, at most 4 MiB decoded",
+          "description": "the file's bytes, standard base64, at most 1 MiB decoded",
           "type": "string"
         },
         "name": {

@@ -20,9 +20,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -105,23 +108,75 @@ func TestMCPUploadRefusals(t *testing.T) {
 	client := newMCPClient(t, caller("alice"), svc)
 	cases := map[string]struct {
 		content string
-		code    string
+		want    string
 	}{
-		"over the MCP cap": {base64.StdEncoding.EncodeToString(make([]byte, maxMCPUploadBytes+1)), "AGENT_ATTACHMENT_TOO_LARGE"},
-		"not base64":       {"%%%not-base64%%%", "AGENT_ATTACHMENT_INVALID"},
-		"empty":            {"", "AGENT_ATTACHMENT_INVALID"},
+		"over the MCP cap": {
+			base64.StdEncoding.EncodeToString(make([]byte, maxMCPUploadBytes+1)),
+			fmt.Sprintf("AGENT_ATTACHMENT_TOO_LARGE: an MCP upload is limited to %d MiB; use REST POST /v1/agent-attachments for up to %d MiB", maxMCPUploadBytes>>20, maxAttachmentBytes>>20),
+		},
+		"not base64":    {"%%%not-base64%%%", "AGENT_ATTACHMENT_INVALID: contentBase64 must be standard base64"},
+		"empty":         {"", "AGENT_ATTACHMENT_INVALID: contentBase64 must not be empty"},
+		"newlines only": {"\r\n", "AGENT_ATTACHMENT_INVALID: contentBase64 must not be empty"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			res := callTool(t, client, "alice", "upload_agent_attachment", map[string]any{"ownerId": "tea-a", "name": "f.bin", "contentBase64": tc.content})
-			if !res.IsError || !strings.HasPrefix(toolText(res, 0), tc.code) {
-				t.Fatalf("upload = %q, want %s", toolText(res, 0), tc.code)
+			got := toolText(res, 0)
+			if !res.IsError || got != tc.want {
+				t.Fatalf("upload = %q (isError=%v), want %q", got, res.IsError, tc.want)
+			}
+			if strings.Contains(got, "Content-Length") {
+				t.Fatalf("MCP upload error leaked REST Content-Length jargon: %q", got)
 			}
 		})
+	}
+	// Empty decodeMCPUpload carries field metadata matching invalid base64.
+	_, err := decodeMCPUpload("")
+	var coded *core.CodedError
+	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != "AGENT_ATTACHMENT_INVALID" || coded.Params["field"] != "contentBase64" {
+		t.Fatalf("decodeMCPUpload(\"\") = %v, want bad-request AGENT_ATTACHMENT_INVALID with field=contentBase64", err)
+	}
+	// REST / UploadAttachment still keeps its Content-Length message for empty bodies.
+	_, err = svc.UploadAttachment(caller("alice"), UploadAttachmentRequest{OwnerID: "tea-a", Name: "empty.bin", Size: 0, Body: strings.NewReader("")})
+	if !errors.Is(err, core.ErrBadRequest) || codeOf(err) != "AGENT_ATTACHMENT_INVALID" || !strings.Contains(err.Error(), "Content-Length") {
+		t.Fatalf("UploadAttachment empty err = %v, want REST Content-Length refusal", err)
 	}
 	// Exactly the cap is accepted.
 	if a := mcpUpload(t, client, "alice", "edge.bin", make([]byte, maxMCPUploadBytes)); a.Size != maxMCPUploadBytes {
 		t.Fatalf("upload at the cap = %d bytes", a.Size)
+	}
+}
+
+func TestMCPUploadSchemaMatchesCap(t *testing.T) {
+	wantCap := fmt.Sprintf("at most %d MiB decoded", maxMCPUploadBytes>>20)
+	var tool *mcp.Tool
+	for _, candidate := range listAgentTools(t) {
+		if candidate.Name == "upload_agent_attachment" {
+			tool = candidate
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("upload_agent_attachment tool not registered")
+	}
+	if !strings.Contains(tool.Description, wantCap) {
+		t.Errorf("upload_agent_attachment description = %q, want %q", tool.Description, wantCap)
+	}
+	raw, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatalf("marshal inputSchema: %v", err)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("unmarshal inputSchema: %v", err)
+	}
+	propDesc := schema.Properties["contentBase64"].Description
+	if !strings.Contains(propDesc, wantCap) {
+		t.Errorf("upload_agent_attachment.inputSchema.properties.contentBase64.description = %q, want %q", propDesc, wantCap)
 	}
 }
 
