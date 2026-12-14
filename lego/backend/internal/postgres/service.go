@@ -2283,9 +2283,20 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 	// A plan change is paid intent (ADR046): the gate SetPlan runs, so a
 	// free-plan change meets the all-plans payment rule here too. The other
 	// billed dimensions are mutations of a plan already chosen, which the
-	// dunning gate alone holds.
+	// dunning gate alone holds. Each gate fires on the transition it holds,
+	// judged exactly as apply judges it (canonical plan, storage above the
+	// post-patch baseline, replica names): a PATCH naming the values
+	// already in effect changes nothing, so it answers the current view
+	// under enforcement like the pooler-enable and resume no-ops do.
+	planChanged := patch.Plan != nil && tiers.Postgres.CanonicalID(*patch.Plan) != d.Spec.Plan
+	billedChange := (patch.Version != nil && *patch.Version != d.Spec.Version) ||
+		(patch.DiskSizeGB != nil && *patch.DiskSizeGB > DatabaseStorageBaseline(d, patchPlanID(d, patch))) ||
+		(patch.EnableDiskAutoscaling != nil && *patch.EnableDiskAutoscaling != d.Spec.DiskAutoscaling) ||
+		(patch.EnableHighAvailability != nil && *patch.EnableHighAvailability != d.Spec.HighAvailability) ||
+		(patch.ReadReplicas != nil && !sameReplicaNames(d.Spec.ReadReplicas, *patch.ReadReplicas)) ||
+		(patch.Pooler != nil && *patch.Pooler && !d.Spec.Pooler)
 	switch {
-	case patch.Plan != nil:
+	case planChanged:
 		if err := s.RequirePlanBilling(ctx, d.Labels[core.LabelTenant], tiers.Postgres.CanonicalID(*patch.Plan)); err != nil {
 			return err
 		}
@@ -2294,7 +2305,7 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 				return err
 			}
 		}
-	case patch.Version != nil || patch.DiskSizeGB != nil || patch.EnableDiskAutoscaling != nil || patch.EnableHighAvailability != nil || patch.ReadReplicas != nil || (patch.Pooler != nil && *patch.Pooler && !d.Spec.Pooler):
+	case billedChange:
 		if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
 			return err
 		}

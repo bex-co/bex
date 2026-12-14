@@ -46,7 +46,12 @@ func TestSetVersionRunsTheUpdateChecks(t *testing.T) {
 // rule, even a change to the free plan needs a payment method on file. Before,
 // the PATCH checked a payment method only for a paid plan.
 func TestUpdatePostgresTakesThePlanGate(t *testing.T) {
-	svc, _ := newService(databaseForProtection("dpg-ledger", "ledger", false))
+	ledger := databaseForProtection("dpg-ledger", "ledger", false)
+	// The fixture defaults to the free plan; a paid rung makes the move
+	// to free below the plan change this test pins (a same-plan PATCH is
+	// a no-op and meets no gate — see the billing-enforcement no-op cells).
+	ledger.Spec.Plan = "basic-256mb"
+	svc, _ := newService(ledger)
 	gate := &rejectingPaymentGate{}
 	svc.Payment = gate
 	svc.PaymentAllPlans = true

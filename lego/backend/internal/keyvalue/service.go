@@ -1647,9 +1647,12 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 	patch.apply(candidate)
 	// A plan change is paid intent (ADR046) and takes setPlan's gate; the
 	// settings dunning enforcement holds meet that gate alone, as postgres'
-	// checkUpdateFields holds its billed dimensions (w36/m982).
+	// checkUpdateFields holds its billed dimensions (w36/m982). The plan
+	// gate fires on the change, judged on the candidate: a PATCH naming
+	// the plan already in effect changes nothing and answers the current
+	// view under enforcement, like the candidate-diff settings check.
 	switch {
-	case patch.Plan != nil:
+	case patch.Plan != nil && candidate.Spec.Plan != kv.Spec.Plan:
 		if err := s.RequirePlanBilling(ctx, kv.Labels[core.LabelTenant], tiers.Valkey.CanonicalID(*patch.Plan)); err != nil {
 			return KeyValueView{}, err
 		}
@@ -1658,7 +1661,7 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 			return KeyValueView{}, err
 		}
 	}
-	if patch.Plan != nil && tiers.Valkey.CanonicalID(*patch.Plan) == core.FreePlanID {
+	if patch.Plan != nil && candidate.Spec.Plan == core.FreePlanID && candidate.Spec.Plan != kv.Spec.Plan {
 		if err := s.refuseSecondFreeKeyValue(ctx, kv.Labels[core.LabelTenant], kv.Name); err != nil {
 			return KeyValueView{}, err
 		}

@@ -327,6 +327,24 @@ func TestKeyValueChangesThatShedStayOpenUnderBillingEnforcement(t *testing.T) {
 		}
 	})
 
+	// A PATCH naming the plan already in effect changes nothing: it
+	// answers the current view without the plan gate, like the
+	// candidate-diff settings check below it and Postgres' update.
+	t.Run("a same-plan patch is a no-op under enforcement", func(t *testing.T) {
+		svc, cl := billingService(billedKeyValue(delinquentWorkspace))
+		for name, plan := range map[string]string{"same plan": "starter", "same plan by alias": "256mb"} {
+			v, err := svc.UpdateKeyValue(ctxAs("user-a"), "red-cache", KeyValuePatch{Plan: &plan})
+			if err != nil {
+				t.Errorf("%s: UpdateKeyValue under enforcement = %v, want the current view", name, err)
+			} else if v.Plan != "starter" {
+				t.Errorf("%s: view plan = %q, want starter", name, v.Plan)
+			}
+		}
+		if got := storedKeyValue(t, cl).Spec.Plan; got != "starter" {
+			t.Fatalf("plan = %q after same-plan patches", got)
+		}
+	})
+
 	// A plan change keeps the plan gate it had, which dunning holds too.
 	t.Run("a plan change is still held", func(t *testing.T) {
 		svc, cl := billingService(billedKeyValue(delinquentWorkspace))
