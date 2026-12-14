@@ -30,11 +30,11 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// TestCreateAppMintsCronJobPrefixAndMigration0418PG pins w35/m936 against real
+// TestCreateAppMintsCronJobPrefixAndMigration0419PG pins w35/m936 against real
 // Postgres: CreateApp mints crn- for cron_job and srv- for other types,
 // push_notifications accepts crn- service rows (and rejects malformed ones),
 // and the audit-event index trigger indexes service:crn-... targets cleanly.
-func TestCreateAppMintsCronJobPrefixAndMigration0418PG(t *testing.T) {
+func TestCreateAppMintsCronJobPrefixAndMigration0419PG(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -86,7 +86,7 @@ func TestCreateAppMintsCronJobPrefixAndMigration0418PG(t *testing.T) {
 		t.Fatalf("web.ID = %q, want valid srv-<xid>", web.ID)
 	}
 
-	// Migration 0418: push_notifications accepts crn- under resource_kind='service'.
+	// Migration 0419: push_notifications accepts crn- under resource_kind='service'.
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	notif := validPushNotificationForTest(ws.ID, "crn-id-owner", cron.ID, now)
 	notif.EventType = "cron_failed"
@@ -97,7 +97,7 @@ func TestCreateAppMintsCronJobPrefixAndMigration0418PG(t *testing.T) {
 		t.Fatalf("EnqueuePushNotifications(crn-): %v", err)
 	}
 
-	// Migration 0418: audit event with target "service:<crn-id>" indexes cleanly
+	// Migration 0419: audit event with target "service:<crn-id>" indexes cleanly
 	// into service_event_index once via immutable_match, and is excluded from
 	// legacy_match so a crn- target can never spuriously match another app whose
 	// name equals that crn- id.
@@ -149,10 +149,10 @@ func TestCreateAppMintsCronJobPrefixAndMigration0418PG(t *testing.T) {
 	}
 }
 
-// TestMigration0418CronJobServiceIDsUpDown exercises 0418 up and down inside an
+// TestMigration0419CronJobServiceIDsUpDown exercises 0419 up and down inside an
 // isolated schema transaction so push_notifications accepts crn- after up,
 // still refuses malformed/wrong-kind ids, and rolls back cleanly.
-func TestMigration0418CronJobServiceIDsUpDown(t *testing.T) {
+func TestMigration0419CronJobServiceIDsUpDown(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
 		testenv.Skip(t, "BEX_TEST_DB_URI not set")
@@ -164,11 +164,11 @@ func TestMigration0418CronJobServiceIDsUpDown(t *testing.T) {
 	}
 	defer pool.Close()
 
-	up, err := migrationsFS.ReadFile("migrations/0418_cron_job_service_ids.up.sql")
+	up, err := migrationsFS.ReadFile("migrations/0419_cron_job_service_ids.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	down, err := migrationsFS.ReadFile("migrations/0418_cron_job_service_ids.down.sql")
+	down, err := migrationsFS.ReadFile("migrations/0419_cron_job_service_ids.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +180,8 @@ func TestMigration0418CronJobServiceIDsUpDown(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
-		CREATE SCHEMA migration_0418_cron_ids;
-		SET LOCAL search_path TO migration_0418_cron_ids;
+		CREATE SCHEMA migration_0419_cron_ids;
+		SET LOCAL search_path TO migration_0419_cron_ids;
 		CREATE TABLE push_notifications (
 			event_type    text NOT NULL,
 			resource_kind text NOT NULL,
@@ -226,24 +226,24 @@ func TestMigration0418CronJobServiceIDsUpDown(t *testing.T) {
 	const insertSrv = `INSERT INTO push_notifications VALUES ('deploy_failed', 'service', 'srv-c185th5c2rvvnhbfiltg', '/services/srv-c185th5c2rvvnhbfiltg')`
 	const insertBadCron = `INSERT INTO push_notifications VALUES ('cron_failed', 'service', 'crn-short', '/services/crn-short')`
 
-	rejects("crn before 0418", insertCron)
+	rejects("crn before 0419", insertCron)
 
 	if _, err := tx.Exec(ctx, string(up)); err != nil {
-		t.Fatalf("apply 0418 up: %v", err)
+		t.Fatalf("apply 0419 up: %v", err)
 	}
 	if _, err := tx.Exec(ctx, insertCron); err != nil {
-		t.Fatalf("crn rejected after 0418 up: %v", err)
+		t.Fatalf("crn rejected after 0419 up: %v", err)
 	}
 	if _, err := tx.Exec(ctx, insertSrv); err != nil {
-		t.Fatalf("srv rejected after 0418 up: %v", err)
+		t.Fatalf("srv rejected after 0419 up: %v", err)
 	}
-	rejects("short crn after 0418 up", insertBadCron)
+	rejects("short crn after 0419 up", insertBadCron)
 
 	if _, err := tx.Exec(ctx, string(down)); err != nil {
-		t.Fatalf("apply 0418 down: %v", err)
+		t.Fatalf("apply 0419 down: %v", err)
 	}
-	rejects("crn after 0418 down", insertCron)
+	rejects("crn after 0419 down", insertCron)
 	if _, err := tx.Exec(ctx, insertSrv); err != nil {
-		t.Fatalf("srv rejected after 0418 down: %v", err)
+		t.Fatalf("srv rejected after 0419 down: %v", err)
 	}
 }
