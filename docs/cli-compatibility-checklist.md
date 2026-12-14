@@ -686,3 +686,29 @@ Both SDKs carry an experimental object storage client over Contract A's four rou
 | `get` | [x] | sha256 and size match for all three sizes, and the `Content-Type` the put sent (`text/plain`, `application/octet-stream`) comes back |
 | `delete` | [x] | each key, then each region's list holds none of the run's |
 | `get` of a deleted key | [x] | 404: Python raises `ClientError` with `status_code` 404 ("object not found", id `not_found`), TypeScript `ClientError` with `statusCode` 404 |
+
+## Render SDK (Key Value)
+
+Both SDKs carry an experimental Key Value provider, and each SDK's README documents it: Python's `render.experimental.key_value` (`render-sdk==1.14.0` with `redis`) and TypeScript's `render.experimental.keyValue` (`@renderinc/sdk@1.15.0`, which depends on node-redis). `SDK_COMPAT_SUITE=keyvalue bash scripts/render-sdk-compat.sh` runs each SDK's provider from outside bex (`scripts/render-sdk-compat/keyvalue.py` and `keyvalue.mjs`), and `SDK_COMPAT_KV_INSIDE=1` adds the Python provider inside a bex service (`keyvalue-inside.sh`, which deploys `keyvalue_service.py`). The suite is opt-in: each public store orders its own Let's Encrypt certificate from the 50 a week `bex.co` gets ([w4/m357](../.pm/w4/blocked/m357/README.md)).
+
+- **What it does:** from outside, it provisions `sdk-compat-kv-<py|ts>-<run>` on the free plan by name, open to `0.0.0.0/0`, and waits for `available`; finds it by name again; changes its `maxmemoryPolicy` through the provider's sync and waits for `available` again; parses its connection info; SETs and GETs a key over the external `rediss://` URL with the certificate and host name verified; asks for a missing name with `autoProvision: false`; and deletes the store. Inside, a free web service from `python:3.13-slim` runs the Python provider with `RENDER=true` against a free store, and answers what it read and the value it set. The service and the store are deleted however the run ends.
+- **One free store at a time:** a workspace holds one free Key Value, and a deleted one holds the slot until its teardown finishes though it already reads 404 ([w6/m129](../.pm/w6/done/m129/README.md)). So each leg first waits, for up to 5 minutes, until a dry-run free create (`POST /v1/key-value?dryRun=true`, which creates nothing) is admitted.
+- **The password:** `@renderinc/sdk` 1.15.0 parses a connection string with `/rediss?:\/\/(([\w.~_-]+):([\w.~_]+)@)?([\w.~_-]+):([0-9]+)/` (`dist/experimental/keyValue/provider.js:7`), whose password class has no `-`. bex minted 32 base64url characters until `fd6e9f6a80` ([w22/078](../.pm/w22/done/078.md)), and about two stores in five held a `-`, so `connectionInfo` threw on them. A store created since mints 32 letters and digits, as Render's are. On 2026-12-14, **3 of the 4** production stores created before that commit still hold a `-` (a count from their auth Secrets); whether to rotate them is [w22/093](../.pm/w22/093.md).
+
+**Production walk (w22/m985 t004, 2026-12-14 02:31:30–02:39:55 UTC, verified):**
+
+- **Setup:** `SDK_COMPAT_SUITE=keyvalue SDK_COMPAT_KV_INSIDE=1 bash scripts/render-sdk-compat.sh` against `https://api.bex.co` at production pin `97f461a0ab26` (it carries `fd6e9f6a80`), in `bex-canary` (`tea-daif693dqjvc73e7as3g`), with a temporary API key minted through the QA user's session (`scripts/qa-mcp.py mint-key`) and revoked afterwards, and the Kratos session logged out. Python 3.13.
+- **Result:** Python passed **7 of 7** steps, the service walk **5 of 5** and TypeScript **7 of 7**, exit 0. Each store served SET/GET over `rediss://` as soon as the provider's first call returned it `available`. `bex-canary` was left with its one earlier store and no `sdk-compat-` store or service.
+- **An earlier run the same morning (02:27–02:30 UTC)** passed Python's 7 steps, and then the service walk and TypeScript's create were refused with `FREE_INSTANCE_LIMIT` ("still being deleted"): the harness had no wait for the free slot yet.
+- **2026-12-11 (pin `74e0dd66cd07`):** every step but the external SET/GET passed in both SDKs. Each store's certificate was refused by Let's Encrypt's `bex.co` limit, so its external endpoint refused every connection (w4/m357).
+
+| Step (Python / TypeScript) | Python | TypeScript | Notes |
+| --- | --- | --- | --- |
+| `new_client` / `newClient` with `auto_provision` / `autoProvision` | [x] | [x] | `POST /v1/key-value` with plan `free`, `allkeys-lru` and the `0.0.0.0/0` allow list; waits for `available`, then SET/GET over `rediss` |
+| a second call finds it by name | [x] | [x] | `GET /v1/key-value` and `…/connection-info` only: no create or update |
+| a changed `maxmemoryPolicy` syncs | [x] | [x] | `PATCH /v1/key-value/{id}` to `noeviction`, `available` again, SET/GET |
+| `connection_info` / `connectionInfo` | [x] | [x] | `red-…@frankfurt-keyvalue.kv.bex.co:6379`, a password of 32 letters and digits |
+| SET/GET over `rediss://`, TLS verified | [x] | [x] | redis-py 8.2.0 with `ssl_cert_reqs=required` and host-name checks; node-redis with Node's TLS defaults |
+| `auto_provision=False` / `autoProvision: false` on a missing name | [x] | [x] | raises `RenderError`: "Unable to locate Key Value named …"; nothing is created |
+| delete | [x] | [x] | `204`, and no store of that name is listed |
+| inside a service, `RENDER=true` (Python) | [x] | n/a | the provider read `redis://red-…:6379` with no password and set and read back a value; the service and the store were deleted (404) |

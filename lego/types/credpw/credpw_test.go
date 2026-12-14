@@ -51,3 +51,43 @@ func TestGenerateIsRendersShapeAndFresh(t *testing.T) {
 		}
 	}
 }
+
+// renderTypeScriptKeyValueURL is @renderinc/sdk 1.15.0's Key Value
+// connection-string pattern, verbatim (dist/experimental/keyValue/provider.js:7).
+// JavaScript's \w is Go's [0-9A-Za-z_]. Its password class has no `-`, so the
+// base64url passwords minted before w22/078 broke about two stores in five
+// there (w22/m985).
+var renderTypeScriptKeyValueURL = regexp.MustCompile(`rediss?:\/\/(([\w.~_-]+):([\w.~_]+)@)?([\w.~_-]+):([0-9]+)`)
+
+// parseLikeRenderTypeScriptSDK reads username, password, host and port from
+// groups 2 to 5 of an unanchored match, as the SDK does, so a password it
+// cannot hold either fails the match or yields wrong fields.
+func parseLikeRenderTypeScriptSDK(url string) (username, password, host, port string, ok bool) {
+	m := renderTypeScriptKeyValueURL.FindStringSubmatch(url)
+	if m == nil {
+		return "", "", "", "", false
+	}
+	return m[2], m[3], m[4], m[5], true
+}
+
+func TestGenerateMintsPasswordsRendersTypeScriptSDKParses(t *testing.T) {
+	for range 10000 {
+		pw, err := Generate()
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		url := "rediss://red-d4abc0123456789abcde:" + pw + "@oregon-keyvalue.onbex.co:6379"
+		user, got, host, port, ok := parseLikeRenderTypeScriptSDK(url)
+		if !ok || user != "red-d4abc0123456789abcde" || got != pw || host != "oregon-keyvalue.onbex.co" || port != "6379" {
+			t.Fatalf("Render's TypeScript SDK parses %q as user %q password %q host %q port %q (matched %v)", url, user, got, host, port, ok)
+		}
+	}
+}
+
+// The pattern the test above holds passwords to does refuse a password with
+// `-`, so passing it means something.
+func TestRendersTypeScriptSDKRefusesAPasswordWithADash(t *testing.T) {
+	if _, _, _, _, ok := parseLikeRenderTypeScriptSDK("rediss://red-d4abc:Q9x-Zk3pLm8@frankfurt-keyvalue.onbex.co:6379"); ok {
+		t.Fatal("the SDK's pattern matched a password holding `-`; the alphabet constraint is moot")
+	}
+}
