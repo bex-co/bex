@@ -75,26 +75,29 @@ type TurnModelCost struct {
 // are attributed to the turn that was the session's latest when they started
 // (turns run one at a time). Usage events are kept 13 months.
 func (s *Service) ModelCost(ctx context.Context, sessionID string) (ModelCost, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID)
+	if err != nil {
 		return ModelCost{}, err
 	}
 	if !s.enabled() {
 		return ModelCost{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return ModelCost{}, err
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return ModelCost{}, err
+		}
 	}
 	var read store.AgentSessionModelCost
 	if s.ModelCosts != nil {
-		var err error
 		if read, err = s.ModelCosts.AgentSessionModelUsage(ctx, sessionID); err != nil {
 			return ModelCost{}, mapStoreError(sessionID, err)
 		}
 	} else {
 		// No usage store: the session still has to exist, and reads zero.
-		record, err := s.Store.GetAgentSession(ctx, sessionID)
-		if err != nil {
-			return ModelCost{}, mapStoreError(sessionID, err)
+		if !loaded {
+			if record, err = s.Store.GetAgentSession(ctx, sessionID); err != nil {
+				return ModelCost{}, mapStoreError(sessionID, err)
+			}
 		}
 		read.AgentConfig = record.AgentConfig
 	}

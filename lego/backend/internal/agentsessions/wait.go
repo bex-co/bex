@@ -201,12 +201,15 @@ func (s *Service) waitSnapshot(ctx context.Context, ids []string) (map[string]st
 	}
 	rows := make(map[string]store.AgentSession, len(ids))
 	for _, id := range ids {
-		if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(id)); err != nil {
+		row, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, id)
+		if err != nil {
 			return nil, err
 		}
-		row, err := s.Store.GetAgentSession(ctx, id)
-		if err != nil {
-			return nil, mapStoreError(id, err)
+		if !loaded {
+			row, err = s.Store.GetAgentSession(ctx, id)
+			if err != nil {
+				return nil, mapStoreError(id, err)
+			}
 		}
 		rows[id] = row
 	}

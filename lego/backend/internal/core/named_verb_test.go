@@ -89,6 +89,10 @@ func TestAsEntryPointsRecordTheVerbTheyAreGiven(t *testing.T) {
 		{"AuthorizeOnAs", func(b *Base, ctx context.Context) error {
 			return b.AuthorizeOnAs(ctx, verb, RelCanOperate, WorkspaceObject("tea-a"))
 		}},
+		{"AuthorizeOnScopedAs", func(b *Base, ctx context.Context) error {
+			return b.AuthorizeOnScopedAs(ctx, verb, RelCanOperate, AgentSessionObjectPrefix+"ags-1",
+				func(context.Context) (string, error) { return "tea-a", nil }, nil)
+		}},
 		{"AuthorizeWorkspaceAs", func(b *Base, ctx context.Context) error {
 			_, err := b.AuthorizeWorkspaceAs(ctx, verb, RelCanOperate, "tea-a")
 			return err

@@ -85,7 +85,8 @@ func (s *Service) terminalEnabled() bool {
 // signs: the gateway re-authorizes as the ticket's subject before every
 // shell and on every revalidation tick, and alone holds pods/exec.
 func (s *Service) CreateShellSession(ctx context.Context, sessionID string) (ShellSessionView, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanViewSensitive, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanViewSensitive, sessionID)
+	if err != nil {
 		return ShellSessionView{}, err
 	}
 	if !s.terminalEnabled() {
@@ -94,16 +95,20 @@ func (s *Service) CreateShellSession(ctx context.Context, sessionID string) (She
 	if !s.enabled() {
 		return ShellSessionView{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return ShellSessionView{}, err
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return ShellSessionView{}, err
+		}
 	}
 	identity, _ := core.IdentityFrom(ctx)
 	if identity.Subject == "" {
 		return ShellSessionView{}, core.ErrForbidden
 	}
-	record, err := s.Store.GetAgentSession(ctx, sessionID)
-	if err != nil {
-		return ShellSessionView{}, mapStoreError(sessionID, err)
+	if !loaded {
+		record, err = s.Store.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return ShellSessionView{}, mapStoreError(sessionID, err)
+		}
 	}
 	sandbox, err := s.terminalSandbox(ctx, record)
 	if err != nil {

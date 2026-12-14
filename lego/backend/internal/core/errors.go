@@ -549,6 +549,15 @@ func NewNotFoundError(code, msg string, params map[string]any) *CodedError {
 	return &CodedError{Code: code, Params: params, sentinel: ErrNotFound, msg: msg}
 }
 
+// NewNotInNamedWorkspaceError returns a machine-readable 404 for a resource
+// that exists in another workspace than the one the request explicitly named
+// (ADR072's by-id matrix, w5/086). It wraps ErrNotInNamedWorkspace (which
+// wraps ErrNotFound), so callers keep the feature's code and message while
+// errors.Is matches both ErrNotInNamedWorkspace and ErrNotFound.
+func NewNotInNamedWorkspaceError(code, msg string, params map[string]any) *CodedError {
+	return &CodedError{Code: code, Params: params, sentinel: ErrNotInNamedWorkspace, msg: msg}
+}
+
 // NotFoundCode is a missing resource's code: ErrNotFound's, and NotFound's.
 // A feature-specific not-found keeps its own (NewNotFoundError).
 const NotFoundCode = "NOT_FOUND"

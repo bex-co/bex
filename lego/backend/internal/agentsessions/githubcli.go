@@ -170,22 +170,27 @@ func (s *Service) UpdateSession(ctx context.Context, sessionID string, in Sessio
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyAgentsManage, core.KeyWorkspaceSettingsManage); err != nil {
 		return View{}, err
 	}
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID)
+	if err != nil {
 		return View{}, err
 	}
 	if !s.enabled() {
 		return View{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return View{}, err
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return View{}, err
+		}
 	}
 	named, binding, err := in.gitHubCLI()
 	if err != nil {
 		return View{}, err
 	}
-	record, err := s.Store.GetAgentSession(ctx, sessionID)
-	if err != nil {
-		return View{}, mapStoreError(sessionID, err)
+	if !loaded {
+		record, err = s.Store.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return View{}, mapStoreError(sessionID, err)
+		}
 	}
 	if record.ArchivedAt != nil {
 		return View{}, errArchived(record.Phase)

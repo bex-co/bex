@@ -360,18 +360,21 @@ type Tree struct {
 // It is authorized as Get is: the caller must be able to operate the named
 // session, and the tree is confined to that session's workspace.
 func (s *Service) Tree(ctx context.Context, sessionID string) (Tree, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID)
+	if err != nil {
 		return Tree{}, err
 	}
 	if !s.enabled() {
 		return Tree{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return Tree{}, err
-	}
-	record, err := s.Store.GetAgentSession(ctx, sessionID)
-	if err != nil {
-		return Tree{}, mapStoreError(sessionID, err)
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return Tree{}, err
+		}
+		record, err = s.Store.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return Tree{}, mapStoreError(sessionID, err)
+		}
 	}
 	rootID := record.RootSessionID
 	if rootID == "" {

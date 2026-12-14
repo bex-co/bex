@@ -52,18 +52,21 @@ const (
 // background and reads resuming until it is up; a message sent meanwhile
 // waits in the queue. Resume never runs a turn.
 func (s *Service) Resume(ctx context.Context, sessionID string) (View, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID)
+	if err != nil {
 		return View{}, err
 	}
 	if !s.enabled() || !s.modelProxyEnabled() || !s.ticketEnabled() {
 		return View{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return View{}, err
-	}
-	record, err := s.Store.GetAgentSession(ctx, sessionID)
-	if err != nil {
-		return View{}, mapStoreError(sessionID, err)
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return View{}, err
+		}
+		record, err = s.Store.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return View{}, mapStoreError(sessionID, err)
+		}
 	}
 	// Resume provisions broker-eligible compute. A contributor may operate a
 	// live session, but cannot use that lifecycle permission to revive it

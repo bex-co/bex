@@ -1025,6 +1025,84 @@ func (b *Base) AuthorizeOnOwnerAs(ctx context.Context, verb, relation, owner, ki
 	return b.authorizeAndAudit(ctx, relation, WorkspaceObject(owner), "", verb, nil)
 }
 
+// AuthorizeOnScoped is AuthorizeOn for an object (e.g. agent_session:<id>)
+// whose owning workspace must match any explicitly named workspace in ctx
+// (core.WithWorkspace, ADR072's by-id matrix). When ctx names no workspace, it
+// authorizes relation on object directly, identically to AuthorizeOn.
+//
+// When ctx names workspace W:
+//   - OAuth capability and membership of W are checked first (refusals are
+//     audited against workspace:W before owner is called).
+//   - owner returns the object's owning workspace ("" when missing or invalid,
+//     or a store error). When owner is nil, relation is checked on object.
+//   - If owner returns W, relation is authorized on object directly (one FGA
+//     check and one audit row, identical to an unnamed call).
+//   - Otherwise, relation (fresh for write relations) and 2FA are checked on
+//     workspace:W first so a caller unauthorized in W gets that refusal
+//     (audited against workspace:W) instead of distinguishing missing, invalid,
+//     and foreign IDs. Once authorized in W:
+//   - a store error from owner is returned as-is;
+//   - a foreign workspace (actualOwner != "") returns notInNamedWorkspace
+//     (defaulting to ErrNotInNamedWorkspace), audited as a denial against
+//     workspace:W with no allowed write row;
+//   - an empty owner ("") returns nil with no allowed write row so the verb
+//     returns its own validation or not-found error.
+func (b *Base) AuthorizeOnScoped(ctx context.Context, relation, object string, owner func(context.Context) (string, error), notInNamedWorkspace error) error {
+	return b.authorizeOnScoped(ctx, callerVerb(ctx, verbFrameSkip), relation, object, owner, notInNamedWorkspace)
+}
+
+// AuthorizeOnScopedAs is AuthorizeOnScoped with the verb named by the caller;
+// see AuthorizeAs.
+func (b *Base) AuthorizeOnScopedAs(ctx context.Context, verb, relation, object string, owner func(context.Context) (string, error), notInNamedWorkspace error) error {
+	return b.authorizeOnScoped(ctx, verb, relation, object, owner, notInNamedWorkspace)
+}
+
+func (b *Base) authorizeOnScoped(ctx context.Context, verb, relation, object string, owner func(context.Context) (string, error), notInNamedWorkspace error) error {
+	named, explicit := WorkspaceFrom(ctx)
+	if !explicit {
+		return b.authorizeAndAudit(ctx, relation, object, "", verb, nil)
+	}
+	namedObj := WorkspaceObject(named)
+	if err := checkCapability(ctx, relation); err != nil {
+		if auditsDenial(relation) {
+			b.emit(ctx, verb, relation, namedObj, "", err)
+		}
+		return err
+	}
+	if _, err := b.resolveWorkspace(ctx); err != nil {
+		return b.authorizeAndAudit(ctx, relation, namedObj, "", verb, err)
+	}
+	if owner == nil {
+		return b.authorizeAndAudit(ctx, relation, object, "", verb, nil)
+	}
+	actualOwner, ownerErr := owner(ctx)
+	if ownerErr == nil && actualOwner == named {
+		return b.authorizeAndAudit(ctx, relation, object, "", verb, nil)
+	}
+	var authzErr error
+	if writeRelations[relation] {
+		authzErr = b.checkAuthzFresh(ctx, relation, namedObj)
+	} else {
+		authzErr = b.checkAuthz(ctx, relation, namedObj)
+	}
+	if authzErr == nil {
+		authzErr = b.requireTwoFactor(ctx, namedObj)
+	}
+	if authzErr != nil {
+		return b.authorizeAndAudit(ctx, relation, namedObj, "", verb, authzErr)
+	}
+	if ownerErr != nil {
+		return ownerErr
+	}
+	if actualOwner != "" {
+		if notInNamedWorkspace == nil {
+			notInNamedWorkspace = ErrNotInNamedWorkspace
+		}
+		return b.authorizeAndAudit(ctx, relation, namedObj, "", verb, notInNamedWorkspace)
+	}
+	return nil
+}
+
 // AuthorizeOnTarget is AuthorizeOn for a verb that acts on ONE named
 // sub-resource of the named workspace — AuthorizeTarget's explicit-object
 // sibling (the members verbs act on a member/invite OF a workspace the caller

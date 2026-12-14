@@ -666,6 +666,7 @@ func (s *Service) resolveCreateModel(ctx context.Context, workspaceID string, re
 // the submit. No attach ticket is minted here — there is no sandbox to bind one
 // to yet; the client mints lazily via AttachTicket once a sandbox exists.
 func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
+	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if req.ResumeSessionID != "" {
 		return s.Resume(ctx, req.ResumeSessionID)
 	}
@@ -674,7 +675,6 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 			return View{}, err
 		}
 	}
-	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	// SECURITY: a new session provisions a sandbox that runs attacker-chosen tasks
 	// against repo content and may use the workspace's provider credential through
 	// the operation-scoped proxy, so creation is can_create (developer and up), not
@@ -1455,7 +1455,7 @@ func (s *Service) Unarchive(ctx context.Context, sessionID string) (View, error)
 }
 
 func (s *Service) setArchived(ctx context.Context, sessionID string, archived bool) (View, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	if _, _, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID); err != nil {
 		return View{}, err
 	}
 	if !s.enabled() {
@@ -1481,7 +1481,7 @@ func (s *Service) setArchived(ctx context.Context, sessionID string, archived bo
 // and [] clears them. Like every other mutation verb it is refused on an
 // archived session (ADR065 D1).
 func (s *Service) ReplaceTags(ctx context.Context, sessionID string, tags []string) (View, error) {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	if _, _, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID); err != nil {
 		return View{}, err
 	}
 	if !s.enabled() {
@@ -1526,18 +1526,21 @@ func finishedPhase(phase string) bool {
 // accepted orphan: ids are never re-minted, and every verb 404s at the store
 // fetch, so the dangling tuple grants access to nothing.
 func (s *Service) Delete(ctx context.Context, sessionID string) error {
-	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanOperate, sessionID)
+	if err != nil {
 		return err
 	}
 	if !s.enabled() {
 		return core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return err
-	}
-	record, err := s.Store.GetAgentSession(ctx, sessionID)
-	if err != nil {
-		return mapStoreError(sessionID, err)
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return err
+		}
+		record, err = s.Store.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return mapStoreError(sessionID, err)
+		}
 	}
 	if !finishedPhase(record.Phase) {
 		return core.NewConflictError("AGENT_SESSION_NOT_DELETABLE",
@@ -1597,7 +1600,8 @@ func (s *Service) Transcript(ctx context.Context, sessionID string, afterSeq int
 // As seam keeps the agentsessions.Transcript audit verb the s.Transcript
 // call recorded instead of the closure's frame.
 func (s *Service) authorizeTranscript(ctx context.Context, sessionID string) error {
-	return s.AuthorizeOnAs(ctx, "agentsessions.Transcript", core.RelCanOperate, sessionObject(sessionID))
+	_, _, err := s.authorizeSessionAs(ctx, "agentsessions.Transcript", core.RelCanOperate, sessionID)
+	return err
 }
 
 // transcriptFetched is Transcript for a session the caller already
@@ -1692,7 +1696,8 @@ func (s *Service) ToolOutput(ctx context.Context, sessionID string, turn int, to
 // reads the authz refusal, never the turn's 400. The As seam keeps the
 // agentsessions.ToolOutput audit verb the s.ToolOutput call recorded.
 func (s *Service) authorizeToolOutput(ctx context.Context, sessionID string) error {
-	return s.AuthorizeOnAs(ctx, "agentsessions.ToolOutput", core.RelCanOperate, sessionObject(sessionID))
+	_, _, err := s.authorizeSessionAs(ctx, "agentsessions.ToolOutput", core.RelCanOperate, sessionID)
+	return err
 }
 
 // toolOutputFetched is ToolOutput for a session the caller already
@@ -1724,24 +1729,75 @@ func (s *Service) toolOutputFetched(ctx context.Context, sessionID string, turn 
 	return ToolOutput{SessionID: sessionID, Turn: turn, ToolCallID: toolCallID, Outputs: outputs}, nil
 }
 
+func sessionNotInNamedWorkspace(id string) error {
+	return core.NewNotInNamedWorkspaceError("AGENT_SESSION_NOT_FOUND", "agent session not found", map[string]any{"id": id})
+}
+
+// sessionOwnerLookup returns the owning-workspace lookup AuthorizeOnScoped runs
+// when ctx explicitly names a workspace, along with the loaded session row
+// (when found). Invalid session IDs skip the store query so authorization
+// always runs before input validation.
+func (s *Service) sessionOwnerLookup(sessionID string) (func(context.Context) (string, error), *store.AgentSession, *bool) {
+	var record store.AgentSession
+	var loaded bool
+	if s.Store == nil {
+		return nil, &record, &loaded
+	}
+	return func(ctx context.Context) (string, error) {
+		if validateSessionID(sessionID) != nil {
+			return "", nil
+		}
+		row, err := s.Store.GetAgentSession(ctx, sessionID)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", nil
+		}
+		if err != nil {
+			return "", mapStoreError(sessionID, err)
+		}
+		record, loaded = row, true
+		return row.WorkspaceID, nil
+	}, &record, &loaded
+}
+
+// authorizeSession authorizes relation on sessionID, honoring any workspace
+// explicitly named in ctx (ADR072's by-id matrix, w34-routine/162). When ctx
+// named a workspace and the session was loaded to verify ownership, loaded is
+// true so callers can reuse record without a second store read.
+func (s *Service) authorizeSession(ctx context.Context, relation, sessionID string) (store.AgentSession, bool, error) {
+	owner, record, loaded := s.sessionOwnerLookup(sessionID)
+	err := s.AuthorizeOnScoped(ctx, relation, sessionObject(sessionID), owner, sessionNotInNamedWorkspace(sessionID))
+	return *record, *loaded, err
+}
+
+// authorizeSessionAs is authorizeSession with an explicit audit verb for
+// authorize-first adapter heads.
+func (s *Service) authorizeSessionAs(ctx context.Context, verb, relation, sessionID string) (store.AgentSession, bool, error) {
+	owner, record, loaded := s.sessionOwnerLookup(sessionID)
+	err := s.AuthorizeOnScopedAs(ctx, verb, relation, sessionObject(sessionID), owner, sessionNotInNamedWorkspace(sessionID))
+	return *record, *loaded, err
+}
+
 // operableRecord authorizes relation on the session and loads it: the prefix
 // of every verb that reads or changes a session on the caller's own authority.
 // The named object is authorized before it is validated or fetched, so
 // unauthorized and cross-workspace probes are a tuple denial, never a DB
 // existence oracle.
 func (s *Service) operableRecord(ctx context.Context, relation, sessionID string) (store.AgentSession, error) {
-	if err := s.AuthorizeOn(ctx, relation, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, relation, sessionID)
+	if err != nil {
 		return store.AgentSession{}, err
 	}
 	if !s.enabled() {
 		return store.AgentSession{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return store.AgentSession{}, err
-	}
-	record, err := s.Store.GetAgentSession(ctx, sessionID)
-	if err != nil {
-		return store.AgentSession{}, mapStoreError(sessionID, err)
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return store.AgentSession{}, err
+		}
+		record, err = s.Store.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return store.AgentSession{}, mapStoreError(sessionID, err)
+		}
 	}
 	return record, nil
 }
@@ -2157,14 +2213,17 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	// SECURITY: steering dispatches a fresh attacker-directed task with provider
 	// access through the credential proxy and caller-supplied egress. Gate on the
 	// same can_create relation as Create, against the session's own parent tuple.
-	if err := s.AuthorizeOn(ctx, core.RelCanCreate, sessionObject(req.SessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, core.RelCanCreate, req.SessionID)
+	if err != nil {
 		return View{}, err
 	}
 	if !s.enabled() || !s.modelProxyEnabled() || !s.ticketEnabled() {
 		return View{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(req.SessionID); err != nil {
-		return View{}, err
+	if !loaded {
+		if err := validateSessionID(req.SessionID); err != nil {
+			return View{}, err
+		}
 	}
 	prompt, err := validatePrompt(req.Prompt)
 	if err != nil {
@@ -2186,9 +2245,11 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	record, err := s.Store.GetAgentSession(ctx, req.SessionID)
-	if err != nil {
-		return View{}, mapStoreError(req.SessionID, err)
+	if !loaded {
+		record, err = s.Store.GetAgentSession(ctx, req.SessionID)
+		if err != nil {
+			return View{}, mapStoreError(req.SessionID, err)
+		}
 	}
 	if record.ArchivedAt != nil {
 		return View{}, errArchived(record.Phase) // ADR065 D1: unarchive first
@@ -2427,14 +2488,17 @@ func (s *Service) AttachTicket(ctx context.Context, sessionID, action string) (V
 		relation = core.RelCanOperate // Contributors can read transcripts
 	}
 
-	if err := s.AuthorizeOn(ctx, relation, sessionObject(sessionID)); err != nil {
+	record, loaded, err := s.authorizeSession(ctx, relation, sessionID)
+	if err != nil {
 		return View{}, err
 	}
 	if !s.enabled() || !s.ticketEnabled() {
 		return View{}, core.ErrAgentSessionsUnavailable
 	}
-	if err := validateSessionID(sessionID); err != nil {
-		return View{}, err
+	if !loaded {
+		if err := validateSessionID(sessionID); err != nil {
+			return View{}, err
+		}
 	}
 	if action != "" && action != agentsessionticket.ActionRead && action != agentsessionticket.ActionTurn {
 		return View{}, fmt.Errorf("invalid action: must be 'read' or 'turn'")
@@ -2443,9 +2507,11 @@ func (s *Service) AttachTicket(ctx context.Context, sessionID, action string) (V
 	if action == "" {
 		action = agentsessionticket.ActionRead
 	}
-	record, err := s.Store.GetAgentSession(ctx, sessionID)
-	if err != nil {
-		return View{}, mapStoreError(sessionID, err)
+	if !loaded {
+		record, err = s.Store.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return View{}, mapStoreError(sessionID, err)
+		}
 	}
 	if record.SandboxID == "" {
 		// ADR065 D2: a reaped terminal session (its sandbox gone)

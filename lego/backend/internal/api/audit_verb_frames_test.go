@@ -33,7 +33,7 @@ import (
 // first frame above them that is not an unexported method. Their ...As twins
 // take the verb and are never a problem.
 var derivedVerbEntries = map[string]bool{
-	"Authorize": true, "AuthorizeTarget": true, "AuthorizeOn": true, "AuthorizeOnOwner": true,
+	"Authorize": true, "AuthorizeTarget": true, "AuthorizeOn": true, "AuthorizeOnOwner": true, "AuthorizeOnScoped": true,
 	"AuthorizeOnTarget": true, "AuthorizeWorkspace": true, "AuthorizeWorkspaceOrRecorded": true, "AuthorizeWorkspaceTarget": true,
 	"AuthorizeApp": true, "AuthorizeDatabase": true, "AuthorizeKeyValue": true,
 }
