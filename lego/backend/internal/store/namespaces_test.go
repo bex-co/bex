@@ -543,6 +543,50 @@ func TestReconcileAlwaysProvisionsSandboxNamespace(t *testing.T) {
 	}
 }
 
+// w9/m1116 (ADR104 D6): BEX_SANDBOX_POD_SECURITY picks the level only the
+// sandbox namespace enforces, and a change relabels namespaces that already
+// exist in both directions. Warn and audit stay restricted, and the hosting
+// namespace stays baseline, which bex-api-tenant-namespaces requires of it.
+func TestSandboxNamespacePodSecurityFollowsTheSetting(t *testing.T) {
+	ctx := context.Background()
+	r, store, cl := newTestNamespaceReconciler(t)
+	tn, _ := store.CreateTenant(ctx, "acme", "free")
+	levels := func() (hosting, sandbox map[string]string) {
+		t.Helper()
+		var h, s corev1.Namespace
+		if err := cl.Get(ctx, client.ObjectKey{Name: WorkspaceNamespace(tn.ID)}, &h); err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Get(ctx, client.ObjectKey{Name: SandboxNamespace(tn.ID)}, &s); err != nil {
+			t.Fatal(err)
+		}
+		return h.Labels, s.Labels
+	}
+	for _, step := range []struct{ setting, want string }{
+		{"", "baseline"},
+		{"privileged", "privileged"},
+		{"baseline", "baseline"},
+	} {
+		r.SandboxPodSecurity = step.setting
+		if err := r.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		hosting, sandbox := levels()
+		if got := sandbox["pod-security.kubernetes.io/enforce"]; got != step.want {
+			t.Errorf("setting %q: sandbox namespace enforces %q, want %q", step.setting, got, step.want)
+		}
+		if got := hosting["pod-security.kubernetes.io/enforce"]; got != "baseline" {
+			t.Errorf("setting %q: hosting namespace enforces %q, want baseline", step.setting, got)
+		}
+		for _, labels := range []map[string]string{hosting, sandbox} {
+			if labels["pod-security.kubernetes.io/warn"] != "restricted" || labels["pod-security.kubernetes.io/audit"] != "restricted" ||
+				labels["pod-security.kubernetes.io/enforce-version"] != "latest" {
+				t.Errorf("setting %q: Pod Security labels %v, want warn and audit restricted at latest", step.setting, labels)
+			}
+		}
+	}
+}
+
 func TestReconcileIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	r, store, cl := newTestNamespaceReconciler(t)

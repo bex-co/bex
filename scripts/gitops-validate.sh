@@ -3108,6 +3108,8 @@ for required_guard in \
   "matches('^tea-[0-9a-v]{20}$')" \
   "variables.target.metadata.name == variables.workspace + '-sandbox'" \
   "metadata.?labels['pod-security.kubernetes.io/enforce'].orValue('') == 'baseline'" \
+  "(variables.regime == 'sandbox' &&" \
+  "metadata.?labels['pod-security.kubernetes.io/enforce'].orValue('') == 'privileged'))" \
   "request.resource.resource != 'networkpolicies'" \
   "variables.target.metadata.name == 'default-deny'" \
   "variables.target.metadata.name in ['allow-same-namespace', 'allow-dns-egress', 'allow-opensandbox-server-execd']" \
@@ -3170,9 +3172,22 @@ sandbox_pod_admission_rule="$(yq -N \
   - <<<"$sandbox_pod_admission_render" | tr -d '\n')"
 [ "$sandbox_pod_admission_rule" = "pods:CREATE,UPDATE:sandbox" ] \
   || { echo "FAIL: sandbox Pod admission match is '$sandbox_pod_admission_rule'" >&2; fail=1; }
+# w9/m1116: bex-sandbox-pods is a sandbox namespace's Pod Security floor, so it
+# also checks the containers an ephemeral-containers update adds.
+sandbox_pod_admission_resources="$(yq -N \
+  'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-pods") |
+    .spec.matchConstraints.resourceRules[0].resources | join(",")' \
+  - <<<"$sandbox_pod_admission_render" | tr -d '\n')"
+[ "$sandbox_pod_admission_resources" = "pods,pods/ephemeralcontainers" ] \
+  || { echo "FAIL: sandbox Pod admission must match pods and pods/ephemeralcontainers (got '$sandbox_pod_admission_resources')" >&2; fail=1; }
 for required_guard in \
   "object.metadata.?labels['app.bex.co/regime'].orValue('') == 'sandbox'" \
-  "object.spec.runtimeClassName == 'gvisor'" \
+  "object.spec.runtimeClassName in ['gvisor', variables.dockerRuntimeClass]" \
+  "(variables.docker && c.name == 'sandbox' && cap in variables.dockerCapabilities)" \
+  "variables.securityContexts.all(s," \
+  "!object.spec.?hostNetwork.orValue(false)" \
+  "object.spec.?securityContext.?sysctls.orValue([]).all(s, s.name in variables.safeSysctls)" \
+  "c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0)" \
   "object.spec.automountServiceAccountToken == false" \
   "object.spec.nodeSelector['bex.co/pool'] == 'sandbox'" \
   "request.operation != 'CREATE' || !has(object.spec.nodeName)" \

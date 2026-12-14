@@ -68,6 +68,10 @@ const (
 
 	defaultNamespaceResync = 60 * time.Second
 
+	// The Pod Security levels a tenant namespace enforces (SandboxPodSecurity).
+	PodSecurityBaseline   = "baseline"
+	PodSecurityPrivileged = "privileged"
+
 	// AppsQuotaCountKey is the per-namespace ResourceQuota count key that
 	// enforces the per-workspace service cap (ADR043 D3), replacing the
 	// retired BEX_MAX_SERVICES app-code check. Exported so the create path
@@ -107,6 +111,14 @@ type NamespaceReconciler struct {
 	// deletion the database recorded, holds a bulk delete, and pauses on
 	// BEX_CP_PRUNE_PAUSED (w10/m778).
 	Prune PruneGuard
+	// SandboxPodSecurity is the Pod Security level every `<ws>-sandbox`
+	// namespace enforces (BEX_SANDBOX_POD_SECURITY): PodSecurityBaseline, also
+	// for "", or PodSecurityPrivileged. Under privileged, the bex-sandbox-pods
+	// admission policy is the namespace's floor: it re-asserts baseline and
+	// admits Docker's SYS_ADMIN and NET_ADMIN only on the Docker sandbox
+	// RuntimeClass (w9/m1116, ADR104 D6). Hosting namespaces always enforce
+	// baseline.
+	SandboxPodSecurity string
 
 	kick chan struct{}
 }
@@ -692,13 +704,18 @@ func (r *NamespaceReconciler) managedLabels(workspaceID string) map[string]strin
 
 // workspaceNamespaceObject builds the Namespace for a workspace regime, with the
 // identity labels plus the Pod Security Admission baseline the shared tenant
-// namespace already enforces (deploy/gitops/base/tenant-namespace.yaml).
+// namespace already enforces (deploy/gitops/base/tenant-namespace.yaml), or in
+// the sandbox regime the level SandboxPodSecurity names.
 func (r *NamespaceReconciler) workspaceNamespaceObject(name string, t Tenant, regime string) *corev1.Namespace {
 	labels := r.managedLabels(t.ID)
 	labels[RegimeLabel] = regime
 	// PSS baseline enforced; restricted warned/audited (matches the shared
 	// tenant namespace — tenant images may legitimately run as root).
-	labels["pod-security.kubernetes.io/enforce"] = "baseline"
+	enforce := PodSecurityBaseline
+	if regime == RegimeSandbox && r.SandboxPodSecurity == PodSecurityPrivileged {
+		enforce = PodSecurityPrivileged
+	}
+	labels["pod-security.kubernetes.io/enforce"] = enforce
 	labels["pod-security.kubernetes.io/enforce-version"] = "latest"
 	labels["pod-security.kubernetes.io/warn"] = "restricted"
 	labels["pod-security.kubernetes.io/warn-version"] = "latest"

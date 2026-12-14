@@ -51,6 +51,13 @@ sandbox_create_timeout_seconds = 300
 snapshot_create_timeout_seconds = 900
 batchsandbox_template_file = "/etc/opensandbox/batchsandbox-template.yaml"
 
+# As in the hosted config: Docker's capabilities and data volume, off
+# (w9/m1116). Set them here to try Docker in a local sandbox; nothing admits
+# SYS_ADMIN or NET_ADMIN in a sandbox namespace whose Pod Security is baseline
+# (bex-api's BEX_SANDBOX_POD_SECURITY).
+[kubernetes.sandbox_docker]
+capabilities_add = []
+
 [ingress]
 mode = "direct"
 

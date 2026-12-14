@@ -843,6 +843,27 @@ func TestLoadConfigPrunePaused(t *testing.T) {
 	}
 }
 
+// BEX_SANDBOX_POD_SECURITY (w9/m1116) names the level sandbox namespaces
+// enforce; any other value refuses startup rather than relabel every sandbox
+// namespace with a level the namespace admission policy refuses.
+func TestLoadConfigSandboxPodSecurity(t *testing.T) {
+	for _, value := range []string{"", "baseline", "privileged"} {
+		cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_SANDBOX_POD_SECURITY": value}))
+		if err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+		if cfg.SandboxPodSecurity != value {
+			t.Errorf("BEX_SANDBOX_POD_SECURITY=%q: SandboxPodSecurity=%q", value, cfg.SandboxPodSecurity)
+		}
+	}
+	for _, bad := range []string{"restricted", "Privileged", "privileged "} {
+		if _, _, err := loadFor(t, cpEnv(map[string]string{"BEX_SANDBOX_POD_SECURITY": bad})); err == nil ||
+			!strings.Contains(err.Error(), "BEX_SANDBOX_POD_SECURITY") {
+			t.Errorf("BEX_SANDBOX_POD_SECURITY=%q = %v, want a startup error naming it", bad, err)
+		}
+	}
+}
+
 // TestLoadConfigDevModelRouteOnDevControlPlane: a dev-N identity admits the
 // route, defaulting the model to the pinned DeepSeek flash id.
 func TestLoadConfigDevModelRouteOnDevControlPlane(t *testing.T) {

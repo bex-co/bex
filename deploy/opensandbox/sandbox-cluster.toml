@@ -94,6 +94,17 @@ batchsandbox_template_file = "/etc/opensandbox/batchsandbox-template.yaml"
 limits = { cpu = "500m" }
 requests = { cpu = "100m" }
 
+# Docker in a sandbox (w9/m1116, ADR104 D6): off. The server's
+# patches/server-sandbox-docker.py adds capabilities_add to every sandbox's
+# `sandbox` container and, when data_volume is set, an emptyDir at
+# /var/lib/docker ({} on node disk, { medium = "Memory" } as a tmpfs). Empty,
+# every sandbox pod is the one the server rendered before that patch. w9/m1116
+# t004 sets them for the route t003 picks, together with the Docker
+# RuntimeClass in [secure_runtime] k8s_runtime_class: bex-sandbox-pods admits
+# SYS_ADMIN and NET_ADMIN only on that class.
+[kubernetes.sandbox_docker]
+capabilities_add = []
+
 [ingress]
 mode = "direct"
 

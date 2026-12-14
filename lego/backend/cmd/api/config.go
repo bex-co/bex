@@ -251,6 +251,7 @@ type Config struct {
 	CPAddr                           string // BEX_CP_ADDR, default ":8091"
 	CPIdentity                       string // validated as a Kubernetes label value (ADR043 D9)
 	CPPrunePaused                    bool   // BEX_CP_PRUNE_PAUSED: both prunes delete nothing (w10/m778)
+	SandboxPodSecurity               string // BEX_SANDBOX_POD_SECURITY: "", baseline or privileged (w9/m1116)
 	BuildNamespace                   string
 	UsageRetention                   int // BEX_USAGE_RETENTION_MONTHS; valid only when UsageRetentionSet
 	UsageRetentionSet                bool
@@ -668,6 +669,14 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		// (docs/runbooks/control-plane-restore.md). A malformed value refuses
 		// startup: a typo must never leave the prunes running mid-restore.
 		cfg.CPPrunePaused = p.trueFalse("BEX_CP_PRUNE_PAUSED")
+		// w9/m1116: a typo refuses startup rather than relabel every sandbox
+		// namespace with a level the namespace admission policy refuses.
+		switch v := getenv("BEX_SANDBOX_POD_SECURITY"); v {
+		case "", store.PodSecurityBaseline, store.PodSecurityPrivileged:
+			cfg.SandboxPodSecurity = v
+		default:
+			p.errorf("BEX_SANDBOX_POD_SECURITY %q must be %s or %s", v, store.PodSecurityBaseline, store.PodSecurityPrivileged)
+		}
 		cfg.UsageRetention, cfg.UsageRetentionSet = p.positiveInt("BEX_USAGE_RETENTION_MONTHS", usage.DefaultRetentionMonths)
 		cfg.AuditRetention, cfg.AuditRetentionSet = p.positiveInt("BEX_AUDIT_RETENTION_DAYS", audit.DefaultRetentionDays)
 

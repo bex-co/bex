@@ -2235,6 +2235,7 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 		cpIdentity := cfg.CPIdentity
 		nsRec := store.NewNamespaceReconciler(cl, st)
 		nsRec.Identity = cpIdentity
+		nsRec.SandboxPodSecurity = cfg.SandboxPodSecurity
 		rec.Identity = cpIdentity
 		// w10/m778: both prunes delete only what the database recorded as
 		// deleted, count what they keep, and pause on BEX_CP_PRUNE_PAUSED.

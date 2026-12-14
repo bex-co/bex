@@ -214,7 +214,7 @@ Develop against `.pm/w9/dev-9/`, this worker's own isolated stack on the shared 
 - [x] **160** — **DONE 2026-12-12** — [A worker never kills another run's processes or removes its files, and a rebase before a push ends in a gate run](done/160.md) (~45m) ← from `/loopx w9` 2026-12-12
 - [x] **161** — [The guard's `settled` field says whether the guard settled, not whether the work is done](done/161.md) (~20m) ← from `/loopx w9` 2026-12-12
 - [ ] **162** — [Node's `fetch` in a sandbox gets brokered credentials: set `NODE_USE_ENV_PROXY=1` beside `HTTPS_PROXY`](162.md) (~30m) ← from `/pm-brainstorm one aspect of render parity to w9` (2026-12-14; aspect: Render Sandboxes), item 3, verified against `origin/main@bce6d926d5` and filed by `/pmx 3,5 to w9`
-- [ ] **m1116** — [Docker and Docker Compose run in a sandbox and an agent session, as on Render and Devin](m1116/README.md) (9 tasks, ~12h25m) ← same brainstorm, item 5; t001 and t002 can start now, t003 waits on [w6/m331](../w6/blocked/m331/README.md) t009
+- [ ] **m1116** — **BLOCKED (t003 picks the route from [w6/m331](../w6/blocked/m331/README.md) t009's go or no-go, which waits on the user's two decisions parked there: how packets over 1,400 bytes from Cloud nodes to the AX42-1's vSwitch are handled, and whether the measured 1.97× replay continues the Kata trial; t001 and t002 done and off: the OpenSandbox server can add Docker's capabilities and `/var/lib/docker`, and a sandbox namespace may enforce Pod Security `privileged` under the `bex-sandbox-pods` baseline floor)** — [Docker and Docker Compose run in a sandbox and an agent session, as on Render and Devin](blocked/m1116/README.md) (9 tasks, ~12h25m) ← same brainstorm, item 5
 
 ## Approved queue (priority order, 2026-09-08)
 

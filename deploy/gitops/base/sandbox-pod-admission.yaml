@@ -5,6 +5,18 @@
 # boundary: a compromised component could otherwise create an ordinary runc Pod
 # and bypass gVisor. This policy applies to every Pod creator, including the
 # Kubernetes Job controller, based on the trusted namespace regime label.
+#
+# w9/m1116 (ADR104 D6): it is also the sandbox namespace's Pod Security floor.
+# It re-asserts every check of Pod Security's `baseline` level as of v1.34
+# (k8s.io/pod-security-admission policy/check_*.go) with one exception: on the
+# Docker RuntimeClass below, the `sandbox` container may also add SYS_ADMIN and
+# NET_ADMIN, which a nested dockerd needs. That class, like gvisor, is a
+# sandboxed runtime, so the two capabilities exist only inside the sandbox's own
+# kernel (gVisor's Sentry or a Kata guest), never on the node. A sandbox
+# namespace may therefore enforce Pod Security `privileged` instead of
+# `baseline` (bex-api's BEX_SANDBOX_POD_SECURITY) without losing a check.
+# Until then both controls hold, and this one changes nothing a baseline
+# namespace admits.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -21,17 +33,102 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["pods"]
+        # Pod Security checks the containers an ephemeral-containers update
+        # adds; so does this floor.
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    # The RuntimeClass a Docker-capable sandbox runs on (w9/m1116). No sandbox
+    # uses it yet, and production has no RuntimeClass by this name, so the API
+    # server refuses any pod naming it; w9/m1116 t003 picks the route (a runsc
+    # handler with --net-raw, or w6/m331's Kata `sandbox` class) and renames it
+    # here when it differs.
+    - name: dockerRuntimeClass
+      expression: "'gvisor-docker'"
+    - name: docker
+      expression: object.spec.?runtimeClassName.orValue('') == variables.dockerRuntimeClass
+    # Pod Security baseline's allowed additions (check_capabilities_baseline.go).
+    - name: baselineCapabilities
+      expression: >-
+        ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD',
+         'NET_BIND_SERVICE', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT']
+    - name: dockerCapabilities
+      expression: "['SYS_ADMIN', 'NET_ADMIN']"
+    # check_seLinuxOptions.go (1.31) and check_sysctls.go (1.32).
+    - name: seLinuxTypes
+      expression: "['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']"
+    - name: safeSysctls
+      expression: >-
+        ['kernel.shm_rmid_forced', 'net.ipv4.ip_local_port_range', 'net.ipv4.tcp_syncookies',
+         'net.ipv4.ping_group_range', 'net.ipv4.ip_unprivileged_port_start', 'net.ipv4.ip_local_reserved_ports',
+         'net.ipv4.tcp_keepalive_time', 'net.ipv4.tcp_fin_timeout', 'net.ipv4.tcp_keepalive_intvl',
+         'net.ipv4.tcp_keepalive_probes', 'net.ipv4.tcp_rmem', 'net.ipv4.tcp_wmem']
+    # Every container's security context: containers, init and ephemeral.
+    - name: securityContexts
+      expression: >-
+        object.spec.containers.filter(c, has(c.securityContext)).map(c, c.securityContext) +
+        object.spec.?initContainers.orValue([]).filter(c, has(c.securityContext)).map(c, c.securityContext) +
+        object.spec.?ephemeralContainers.orValue([]).filter(c, has(c.securityContext)).map(c, c.securityContext)
   validations:
     - expression: >-
         object.metadata.?labels['app.bex.co/regime'].orValue('') == 'sandbox' &&
-        has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'gvisor' &&
+        has(object.spec.runtimeClassName) && object.spec.runtimeClassName in ['gvisor', variables.dockerRuntimeClass] &&
         has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false &&
         has(object.spec.nodeSelector) &&
         'bex.co/pool' in object.spec.nodeSelector && object.spec.nodeSelector['bex.co/pool'] == 'sandbox' &&
         (request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == '')
       reason: Forbidden
-      message: sandbox Pods must retain the gVisor runtime, scheduler-enforced sandbox placement, regime identity, and disabled ServiceAccount token
+      message: sandbox Pods must retain the gVisor (or Docker sandbox) runtime, scheduler-enforced sandbox placement, regime identity, and disabled ServiceAccount token
+    # The baseline floor (w9/m1116). Host volumes are refused by the volume
+    # rule below; everything else baseline checks is here.
+    - expression: >-
+        !object.spec.?hostNetwork.orValue(false) &&
+        !object.spec.?hostPID.orValue(false) &&
+        !object.spec.?hostIPC.orValue(false)
+      reason: Forbidden
+      message: sandbox Pods may not join the node's network, PID or IPC namespace
+    - expression: >-
+        object.spec.containers.all(c, c.?securityContext.?capabilities.?add.orValue([]).all(cap,
+          cap in variables.baselineCapabilities ||
+          (variables.docker && c.name == 'sandbox' && cap in variables.dockerCapabilities))) &&
+        object.spec.?initContainers.orValue([]).all(c, c.?securityContext.?capabilities.?add.orValue([]).all(cap,
+          cap in variables.baselineCapabilities)) &&
+        object.spec.?ephemeralContainers.orValue([]).all(c, c.?securityContext.?capabilities.?add.orValue([]).all(cap,
+          cap in variables.baselineCapabilities))
+      reason: Forbidden
+      message: sandbox containers may add only Pod Security baseline's capabilities; SYS_ADMIN and NET_ADMIN only on the sandbox container of a Pod on the Docker sandbox RuntimeClass
+    - expression: >-
+        variables.securityContexts.all(s,
+          !s.?privileged.orValue(false) &&
+          !s.?windowsOptions.?hostProcess.orValue(false) &&
+          s.?procMount.orValue('Default') == 'Default' &&
+          s.?seccompProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost'] &&
+          s.?appArmorProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost'] &&
+          s.?seLinuxOptions.?type.orValue('') in variables.seLinuxTypes &&
+          s.?seLinuxOptions.?user.orValue('') == '' &&
+          s.?seLinuxOptions.?role.orValue('') == '') &&
+        !object.spec.?securityContext.?windowsOptions.?hostProcess.orValue(false) &&
+        object.spec.?securityContext.?seccompProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost'] &&
+        object.spec.?securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') in ['RuntimeDefault', 'Localhost'] &&
+        object.spec.?securityContext.?seLinuxOptions.?type.orValue('') in variables.seLinuxTypes &&
+        object.spec.?securityContext.?seLinuxOptions.?user.orValue('') == '' &&
+        object.spec.?securityContext.?seLinuxOptions.?role.orValue('') == '' &&
+        object.spec.?securityContext.?sysctls.orValue([]).all(s, s.name in variables.safeSysctls) &&
+        object.metadata.?annotations.orValue({}).all(k,
+          !k.startsWith('container.apparmor.security.beta.kubernetes.io/') ||
+          object.metadata.annotations[k] in ['', 'runtime/default'] ||
+          object.metadata.annotations[k].startsWith('localhost/'))
+      reason: Forbidden
+      message: sandbox Pods may not run privileged, as a Windows host process, with an unmasked /proc, Unconfined seccomp or AppArmor, a custom SELinux user, role or type, or an unsafe sysctl
+    - expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
+          c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0) &&
+          c.?livenessProbe.?httpGet.?host.orValue('') == '' && c.?livenessProbe.?tcpSocket.?host.orValue('') == '' &&
+          c.?readinessProbe.?httpGet.?host.orValue('') == '' && c.?readinessProbe.?tcpSocket.?host.orValue('') == '' &&
+          c.?startupProbe.?httpGet.?host.orValue('') == '' && c.?startupProbe.?tcpSocket.?host.orValue('') == '' &&
+          c.?lifecycle.?postStart.?httpGet.?host.orValue('') == '' && c.?lifecycle.?postStart.?tcpSocket.?host.orValue('') == '' &&
+          c.?lifecycle.?preStop.?httpGet.?host.orValue('') == '' && c.?lifecycle.?preStop.?tcpSocket.?host.orValue('') == '')
+      reason: Forbidden
+      message: sandbox containers may not publish a host port or point a probe or lifecycle hook at another host
     - expression: >-
         (object.metadata.?labels['bex.co/sandbox-group'].orValue('') == '' ||
          (object.metadata.?labels['bex.co/sandbox-group'].orValue('').matches('^sbg-[0-9a-v]{20}$') &&

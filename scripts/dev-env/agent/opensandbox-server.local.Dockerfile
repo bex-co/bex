@@ -36,8 +36,10 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
 # bex's carried server patches, as server.Dockerfile runs them (each checks
 # itself and fails the build when it stops applying): the execd installer
 # also copies bex's exec helper (w22/m790), the sandbox container starts in
-# "/" (w3-routine/m833), its env is exactly the create's (w22/m1088), and
-# status.lastTransitionAt dates the state's BatchSandbox condition.
+# "/" (w3-routine/m833), its env is exactly the create's (w22/m1088),
+# status.lastTransitionAt dates the state's BatchSandbox condition, and
+# [kubernetes.sandbox_docker] can add Docker's capabilities and data volume
+# (w9/m1116).
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
@@ -50,6 +52,9 @@ RUN python3 /tmp/server-caller-env.py \
 COPY patches/server-status-last-transition.py /tmp/server-status-last-transition.py
 RUN python3 /tmp/server-status-last-transition.py \
     && rm /tmp/server-status-last-transition.py
+COPY patches/server-sandbox-docker.py /tmp/server-sandbox-docker.py
+RUN python3 /tmp/server-sandbox-docker.py \
+    && rm /tmp/server-sandbox-docker.py
 
 RUN useradd --create-home --uid 10001 opensandbox
 USER 10001
