@@ -3430,13 +3430,8 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.buildDeployRootDirHint": {
     message:
-      "Если задан, сборки выполняются из этого подкаталога, а не из корня репозитория. Изменения кода вне его не запускают автодеплой, если они не соответствуют включаемому пути фильтров сборки. Чаще всего используется с монорепозиторием.",
+      "Если задан, команды выполняются из этого каталога, а не из корня репозитория. Изменения кода вне его не запускают автодеплой, если они не соответствуют включаемому пути фильтров сборки. Чаще всего используется с монорепозиторием.",
     description: "Build & Deploy: root-directory field help text",
-  },
-  "services.buildDeployConfirmRoot": {
-    message: "корень репозитория",
-    description:
-      "Build & Deploy: mid-sentence phrase for the confirm dialog title when clearing rootDir to empty (a dedicated key, not a lowercased buildDeployRootDirEmpty, since that transform doesn't hold in every language)",
   },
   "services.buildDeployRootDirPlaceholder": {
     message: "напр. backend",
@@ -3450,32 +3445,21 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Отменить",
     description: "Build & Deploy: root-directory inline-edit cancel button",
   },
-  "services.buildDeployConfirmTitle": {
-    message: "Сменить корневой каталог на {value}?",
-    description: "Build & Deploy: root-directory change confirm dialog title",
-  },
-  "services.buildDeployConfirmBody": {
-    message:
-      "Сервис будет пересобран и развёрнут заново для нового каталога — текущие запросы завершатся до замены старых инстансов.",
-    description: "Build & Deploy: root-directory change confirm dialog body",
-  },
-  "services.buildDeployConfirmBodyStatic": {
-    message:
-      "Это запустит пересборку из нового каталога. Ваш сайт продолжит отдавать текущую опубликованную версию, пока новая сборка не будет успешно опубликована.",
+  "services.verifyRootDirTitle": {
+    message: "Проверка настроек",
     description:
-      "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
+      "Verify Settings dialog title opened when changing Root Directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyCron": {
+  "services.verifyRootDirDescription": {
     message:
-      "Это запустит пересборку из нового каталога. Последующие запуски по расписанию будут использовать новую сборку после её успешного завершения.",
+      "Настройки ниже заданы относительно корневого каталога. Проверьте и при необходимости обновите их.",
     description:
-      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+      "Verify Settings dialog description explaining fields run relative to the root directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyNeverLive": {
-    message:
-      "Сервис будет собран и развёрнут из нового каталога. Пока ничего не обслуживается — он запустится, когда деплой завершится успешно.",
+  "services.verifyRootDirSubmit": {
+    message: "Обновить поля",
     description:
-      "Build & Deploy: root-directory change confirm body for a service that has never gone live, so no current version keeps serving (w4/548)",
+      "Primary submit button label in the Root Directory Verify Settings dialog (Render parity, w35/m1081)",
   },
   "services.buildDeploySuccess": {
     message: "Корневой каталог обновлён.",

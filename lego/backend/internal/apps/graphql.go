@@ -2140,11 +2140,63 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				return s.SetIdleTTL(p.Context, p.Args["id"].(string), int32(p.Args["idleTTLSeconds"].(int)))
 			},
 		},
-		// setRootDir: the Settings → Build & Deploy save flow (w5/m13) writes
-		// Render's Root Directory setting (spec.rootDir) on an existing App
-		// (create-time rootDir is handled by createService above). Rejected for
-		// an image-backed App (core.ErrBadRequest — nothing to build).
-		"setRootDir": gqlutil.ArgMutation(serviceGQLType, "rootDir", s.SetRootDir),
+		// setRootDir writes Render's Root Directory setting (spec.rootDir) on
+		// an existing App and optionally the root-relative fields Render's
+		// Verify Settings dialog reviews alongside it (buildCommand,
+		// startCommand / command / dockerCommand, publishPath, dockerfilePath,
+		// dockerContext; w35/m1081). Validated together through
+		// preflightServicePatch so an invalid field writes nothing, and applied
+		// in one patch opening at most one settings_change deploy.
+		"setRootDir": &graphql.Field{
+			Type: serviceGQLType,
+			Args: graphql.FieldConfigArgument{
+				"id":             gqlutil.ReqArg(graphql.String),
+				"rootDir":        gqlutil.ReqArg(graphql.String),
+				"buildCommand":   gqlutil.Arg(graphql.String),
+				"startCommand":   gqlutil.Arg(graphql.String),
+				"command":        gqlutil.Arg(graphql.String),
+				"dockerCommand":  gqlutil.Arg(graphql.String),
+				"publishPath":    gqlutil.Arg(graphql.String),
+				"dockerfilePath": gqlutil.Arg(graphql.String),
+				"dockerContext":  gqlutil.Arg(graphql.String),
+				"confirm":        gqlutil.Arg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				id, rootDir := p.Args["id"].(string), p.Args["rootDir"].(string)
+				buildCommand := gqlutil.StrPtr(p.Args, "buildCommand")
+				startCommand := gqlutil.StrPtr(p.Args, "startCommand")
+				command := gqlutil.StrPtr(p.Args, "command")
+				dockerCommand := gqlutil.StrPtr(p.Args, "dockerCommand")
+				publishPath := gqlutil.StrPtr(p.Args, "publishPath")
+				dockerfilePath := gqlutil.StrPtr(p.Args, "dockerfilePath")
+				dockerContext := gqlutil.StrPtr(p.Args, "dockerContext")
+				ctx := core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm"))
+				if buildCommand == nil && startCommand == nil && command == nil && dockerCommand == nil &&
+					publishPath == nil && dockerfilePath == nil && dockerContext == nil {
+					return s.SetRootDir(ctx, id, rootDir)
+				}
+				commandsSet := 0
+				for _, cmd := range []*string{startCommand, command, dockerCommand} {
+					if cmd != nil {
+						commandsSet++
+					}
+				}
+				patch := ServicePatch{
+					RootDir:        &rootDir,
+					BuildCommand:   buildCommand,
+					StartCommand:   startCommand,
+					Command:        command,
+					PublishPath:    publishPath,
+					DockerfilePath: dockerfilePath,
+					DockerContext:  dockerContext,
+				}
+				if dockerCommand != nil {
+					patch.StartCommand = dockerCommand
+					patch.StartCommandKey = startCommandKeyDocker
+				}
+				return s.setRootDirWithSettings(ctx, id, patch, commandsSet > 1)
+			},
+		},
 		// setBranch changes the Git branch a repo-backed service builds and
 		// deploys from (Render's editable Branch field, w5/m48/t005). Delegates
 		// to the shared source verb — the same path Render's REST PATCH `branch`

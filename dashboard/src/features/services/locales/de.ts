@@ -3428,13 +3428,8 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.buildDeployRootDirHint": {
     message:
-      "Wenn festgelegt, laufen Builds aus diesem Unterverzeichnis statt aus dem Repository-Stamm. Codeänderungen außerhalb davon lösen kein Auto-Deployment aus, außer sie passen zu einem eingeschlossenen Pfad der Build-Filter. Wird meist bei einem Monorepo verwendet.",
+      "Wenn festgelegt, werden Befehle aus diesem Verzeichnis statt aus dem Repository-Stammverzeichnis ausgeführt. Codeänderungen außerhalb davon lösen keinen automatischen Deploy aus, sofern sie keinem eingeschlossenen Build-Filterpfad entsprechen. Wird am häufigsten bei einem Monorepo verwendet.",
     description: "Build & Deploy: root-directory field help text",
-  },
-  "services.buildDeployConfirmRoot": {
-    message: "den Repository-Stamm",
-    description:
-      "Build & Deploy: mid-sentence phrase for the confirm dialog title when clearing rootDir to empty (a dedicated key, not a lowercased buildDeployRootDirEmpty, since that transform doesn't hold in every language)",
   },
   "services.buildDeployRootDirPlaceholder": {
     message: "z. B. backend",
@@ -3448,32 +3443,21 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Abbrechen",
     description: "Build & Deploy: root-directory inline-edit cancel button",
   },
-  "services.buildDeployConfirmTitle": {
-    message: "Stammverzeichnis auf {value} ändern?",
-    description: "Build & Deploy: root-directory change confirm dialog title",
-  },
-  "services.buildDeployConfirmBody": {
-    message:
-      "Der Service wird neu gebaut und neu deployt, auf das neue Verzeichnis beschränkt — laufende Anfragen werden beendet, bevor alte Instanzen ersetzt werden.",
-    description: "Build & Deploy: root-directory change confirm dialog body",
-  },
-  "services.buildDeployConfirmBodyStatic": {
-    message:
-      "Dadurch startet ein Neu-Build aus dem neuen Verzeichnis. Deine Site liefert weiterhin ihre aktuell veröffentlichte Version aus, bis der neue Build erfolgreich veröffentlicht wurde.",
+  "services.verifyRootDirTitle": {
+    message: "Einstellungen überprüfen",
     description:
-      "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
+      "Verify Settings dialog title opened when changing Root Directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyCron": {
+  "services.verifyRootDirDescription": {
     message:
-      "Dadurch startet ein Neu-Build aus dem neuen Verzeichnis. Künftige geplante Läufe verwenden den neuen Build, sobald er erfolgreich ist.",
+      "Die folgenden Einstellungen beziehen sich auf das Stammverzeichnis. Bitte überprüfen und aktualisieren Sie sie bei Bedarf.",
     description:
-      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+      "Verify Settings dialog description explaining fields run relative to the root directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyNeverLive": {
-    message:
-      "Der Service wird aus dem neuen Verzeichnis gebaut und deployt. Noch wird nichts ausgeliefert — er geht live, sobald ein Deployment erfolgreich ist.",
+  "services.verifyRootDirSubmit": {
+    message: "Felder aktualisieren",
     description:
-      "Build & Deploy: root-directory change confirm body for a service that has never gone live, so no current version keeps serving (w4/548)",
+      "Primary submit button label in the Root Directory Verify Settings dialog (Render parity, w35/m1081)",
   },
   "services.buildDeploySuccess": {
     message: "Stammverzeichnis aktualisiert.",

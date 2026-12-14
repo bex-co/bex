@@ -98,4 +98,27 @@ describe("useRootDir", () => {
     });
     expect(result.current.busy).toBe(false);
   });
+
+  it("sends companion root-relative fields in the same setRootDir mutation (w35/m1081)", async () => {
+    const mutate = vi.fn().mockResolvedValue({});
+    mockUseMutation.mockReturnValue([mutate]);
+
+    const { result } = renderHook(() => useRootDir());
+    await act(async () => {
+      await result.current.setRootDir("app", "backend", {
+        buildCommand: "npm ci",
+        startCommand: "node server.js",
+      });
+    });
+
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate).toHaveBeenCalledWith({
+      variables: {
+        id: "app",
+        rootDir: "backend",
+        buildCommand: "npm ci",
+        startCommand: "node server.js",
+      },
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import {
@@ -1179,6 +1179,12 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     await user.clear(screen.getByLabelText("Build Command"));
     await user.clear(screen.getByLabelText("Root Directory"));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
 
     expect(updateMock).toHaveBeenCalledTimes(1);
     const vars = updateMock.mock.calls[0][0];
@@ -1231,6 +1237,12 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     await user.clear(screen.getByLabelText("Docker Build Context Directory"));
     await user.clear(screen.getByLabelText("Root Directory"));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
 
     expect(updateMock).toHaveBeenCalledTimes(1);
     const vars = updateMock.mock.calls[0][0];
@@ -1288,6 +1300,12 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     await user.clear(screen.getByLabelText("Branch"));
     await user.clear(screen.getByLabelText("Root Directory"));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dockerDialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    await user.click(
+      within(dockerDialog).getByRole("button", { name: "Update Fields" }),
+    );
 
     expect(updateMock).toHaveBeenCalledTimes(1);
     const toDockerGit = updateMock.mock.calls[0][0].git;
@@ -1336,6 +1354,12 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     await user.clear(screen.getByLabelText("Branch"));
     await user.clear(screen.getByLabelText("Root Directory"));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const nodeDialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    await user.click(
+      within(nodeDialog).getByRole("button", { name: "Update Fields" }),
+    );
 
     expect(updateMock).toHaveBeenCalledTimes(1);
     const toNodeGit = updateMock.mock.calls[0][0].git;
@@ -1362,5 +1386,144 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
         .map((heading) => heading.textContent),
     ).toEqual(["Identity & Scope", "Build Configuration", "Danger Zone"]);
     expect(screen.queryAllByRole("heading", { level: 3 })).toEqual([]);
+  });
+
+  // w35/m1081: changing Root Directory on a git build source opens Render's
+  // Verify Settings dialog and saves root-relative fields in one write.
+  it("opens Verify Settings for a native build source and saves rootDir + buildCommand together", async () => {
+    const user = userEvent.setup();
+    updateMock.mockResolvedValue({
+      ...GIT_SOURCE,
+      git: {
+        ...GIT_SOURCE.git!,
+        rootDir: "packages/api",
+        buildCommand: "pnpm build",
+      },
+    });
+    renderTab(<BuildSourceSettingsTab />);
+
+    const rootInput = await screen.findByLabelText("Root Directory");
+    await user.type(rootInput, "packages/api");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMock).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(
+      within(dialog).getByTestId("artifactSourceRootDir-modal-content"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "The settings below are relative to the root directory. Please review and update your settings as required.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Root Directory")).toHaveValue(
+      "packages/api",
+    );
+    expect(within(dialog).getByLabelText("Build Command")).toHaveValue(
+      "npm run build",
+    );
+    expect(within(dialog).getByText("packages/api/ $")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Dockerfile Path"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Start Command"),
+    ).not.toBeInTheDocument();
+
+    const modalBuild = within(dialog).getByLabelText("Build Command");
+    await user.clear(modalBuild);
+    await user.type(modalBuild, "pnpm build");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
+
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0].git).toMatchObject({
+      rootDir: "packages/api",
+      buildCommand: "pnpm build",
+    });
+  });
+
+  it("opens Verify Settings for a Docker build source and saves nothing when canceled", async () => {
+    const user = userEvent.setup();
+    const dockerSource: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: {
+        ...GIT_SOURCE.git!,
+        runtime: "docker",
+        buildCommand: null,
+        rootDir: null,
+        dockerfilePath: "Dockerfile",
+        dockerContext: ".",
+      },
+    };
+    updateMock.mockResolvedValue({
+      ...dockerSource,
+      git: {
+        ...dockerSource.git!,
+        rootDir: "services/api",
+        dockerfilePath: "Dockerfile.prod",
+        dockerContext: "ctx",
+      },
+    });
+    renderTab(<BuildSourceSettingsTab />, dockerSource);
+
+    await user.type(
+      await screen.findByLabelText("Root Directory"),
+      "services/api",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(dialog).getByLabelText("Dockerfile Path")).toHaveValue(
+      "Dockerfile",
+    );
+    expect(
+      within(dialog).getByLabelText("Docker Build Context Directory"),
+    ).toHaveValue(".");
+    expect(
+      within(dialog).queryByLabelText("Build Command"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Docker Command"),
+    ).not.toBeInTheDocument();
+
+    // Closing via Cancel saves nothing.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(updateMock).not.toHaveBeenCalled();
+
+    // Reopen, edit both Docker fields, and confirm with Update Fields.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const reopened = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    const dfInput = within(reopened).getByLabelText("Dockerfile Path");
+    await user.clear(dfInput);
+    await user.type(dfInput, "../bad");
+    expect(
+      within(reopened).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+
+    await user.clear(dfInput);
+    await user.type(dfInput, "Dockerfile.prod");
+    const ctxInput = within(reopened).getByLabelText(
+      "Docker Build Context Directory",
+    );
+    await user.clear(ctxInput);
+    await user.type(ctxInput, "ctx");
+    await user.click(
+      within(reopened).getByRole("button", { name: "Update Fields" }),
+    );
+
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0].git).toMatchObject({
+      rootDir: "services/api",
+      dockerfilePath: "Dockerfile.prod",
+      dockerContext: "ctx",
+    });
   });
 });

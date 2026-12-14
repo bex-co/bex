@@ -3366,13 +3366,8 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.buildDeployRootDirHint": {
     message:
-      "설정하면 저장소 루트 대신 이 하위 디렉터리에서 빌드가 실행됩니다. 이 디렉터리 밖의 코드 변경은 빌드 필터의 포함 경로와 일치하지 않는 한 자동 배포를 트리거하지 않습니다. 모노레포에서 가장 많이 사용합니다.",
+      "설정하면 저장소 루트 대신 이 디렉터리에서 명령이 실행됩니다. 이 디렉터리 밖의 코드 변경은 빌드 필터의 포함 경로와 일치하지 않는 한 자동 배포를 트리거하지 않습니다. 모노레포에서 가장 많이 사용합니다.",
     description: "Build & Deploy: root-directory field help text",
-  },
-  "services.buildDeployConfirmRoot": {
-    message: "저장소 루트",
-    description:
-      "Build & Deploy: mid-sentence phrase for the confirm dialog title when clearing rootDir to empty (a dedicated key, not a lowercased buildDeployRootDirEmpty, since that transform doesn't hold in every language)",
   },
   "services.buildDeployRootDirPlaceholder": {
     message: "예: backend",
@@ -3386,32 +3381,21 @@ const koServices: Record<string, TranslationEntry> = {
     message: "취소",
     description: "Build & Deploy: root-directory inline-edit cancel button",
   },
-  "services.buildDeployConfirmTitle": {
-    message: "루트 디렉터리를 변경하시겠습니까? 새 디렉터리: {value}",
-    description: "Build & Deploy: root-directory change confirm dialog title",
-  },
-  "services.buildDeployConfirmBody": {
-    message:
-      "서비스가 새 디렉터리 기준으로 다시 빌드되고 재배포됩니다. 진행 중인 요청은 이전 인스턴스가 교체되기 전에 완료됩니다.",
-    description: "Build & Deploy: root-directory change confirm dialog body",
-  },
-  "services.buildDeployConfirmBodyStatic": {
-    message:
-      "새 디렉터리에서 다시 빌드가 시작됩니다. 새 빌드가 성공적으로 게시될 때까지 사이트는 현재 게시된 버전을 계속 제공합니다.",
+  "services.verifyRootDirTitle": {
+    message: "설정 확인",
     description:
-      "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
+      "Verify Settings dialog title opened when changing Root Directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyCron": {
+  "services.verifyRootDirDescription": {
     message:
-      "새 디렉터리에서 다시 빌드가 시작됩니다. 새 빌드가 성공하면 이후 예약 실행에 새 빌드가 사용됩니다.",
+      "아래 설정은 루트 디렉터리를 기준으로 적용됩니다. 필요에 따라 설정을 검토하고 업데이트하세요.",
     description:
-      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+      "Verify Settings dialog description explaining fields run relative to the root directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyNeverLive": {
-    message:
-      "서비스가 새 디렉터리에서 빌드되고 배포됩니다. 아직 서비스 중인 것이 없으며, 배포가 성공하면 라이브가 됩니다.",
+  "services.verifyRootDirSubmit": {
+    message: "필드 업데이트",
     description:
-      "Build & Deploy: root-directory change confirm body for a service that has never gone live, so no current version keeps serving (w4/548)",
+      "Primary submit button label in the Root Directory Verify Settings dialog (Render parity, w35/m1081)",
   },
   "services.buildDeploySuccess": {
     message: "루트 디렉터리를 업데이트했습니다.",

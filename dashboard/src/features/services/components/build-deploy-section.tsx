@@ -1,4 +1,11 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import type { en } from "@/i18n";
 import {
@@ -23,7 +30,15 @@ import {
   relativePathError,
   rootDirError,
 } from "@/features/services/lib/build-settings-validation";
-import { useRootDir } from "@/features/services/hooks/use-root-dir";
+import {
+  useRootDir,
+  type RootDirSettingsInput,
+} from "@/features/services/hooks/use-root-dir";
+import {
+  VerifyRootDirDialog,
+  type VerifyRootDirKind,
+  type VerifyRootDirValues,
+} from "@/features/services/components/verify-root-dir-dialog";
 import { useBuildCommand } from "@/features/services/hooks/use-build-command";
 import { useDockerfilePath } from "@/features/services/hooks/use-dockerfile-path";
 import { useDockerContext } from "@/features/services/hooks/use-docker-context";
@@ -54,6 +69,10 @@ export interface BuildDeploySectionProps {
   builder?: string | null;
   /** spec.startCommand; presented as Docker Command for the docker runtime. */
   startCommand?: string | null;
+  /** spec.command for a cron_job (overrides spec.startCommand when non-empty). */
+  command?: string | null;
+  /** spec.publishPath for a static_site, reviewed in Verify Settings on rootDir change. */
+  publishPath?: string | null;
   /** spec.dockerfilePath, relative to rootDir; empty means Dockerfile. */
   dockerfilePath?: string | null;
   /**
@@ -230,6 +249,8 @@ export function BuildDeploySection({
   runtime = null,
   builder = null,
   startCommand = null,
+  command = null,
+  publishPath = null,
   dockerfilePath = null,
   dockerContext = null,
   buildFilter,
@@ -285,6 +306,87 @@ export function BuildDeploySection({
   const dockerCommand = isDockerBuild({ runtime, builder });
   const dockerfileBuild = showDockerfilePath && dockerCommand;
 
+  // Render's Verify Settings dialog (w35/m1081): changing Root Directory opens
+  // the dialog prefilled with the fields this service kind runs relative to
+  // rootDir, and Update Fields saves them together in one setRootDir mutation.
+  const [verifyDraftRootDir, setVerifyDraftRootDir] = useState<string | null>(
+    null,
+  );
+  const pendingRootDirSave = useRef<((ok: boolean) => void) | null>(null);
+  useEffect(
+    () => () => {
+      pendingRootDirSave.current?.(false);
+      pendingRootDirSave.current = null;
+    },
+    [],
+  );
+
+  const verifyKind: VerifyRootDirKind = staticSite
+    ? "static-site"
+    : dockerfileBuild
+      ? "docker-service"
+      : showBuildCommand
+        ? cron
+          ? "native-cron"
+          : "native-service"
+        : "buildpack-service";
+  const cronRunCommand =
+    (command ?? "").trim() !== "" ? (command ?? "") : (startCommand ?? "");
+  const showBuildpackCommand = showStartCommand || cron;
+
+  function openVerifyRootDir(nextRootDir: string): Promise<boolean> {
+    pendingRootDirSave.current?.(false);
+    setVerifyDraftRootDir(nextRootDir);
+    return new Promise<boolean>((resolve) => {
+      pendingRootDirSave.current = resolve;
+    });
+  }
+
+  function closeVerifyRootDir() {
+    setVerifyDraftRootDir(null);
+    pendingRootDirSave.current?.(false);
+    pendingRootDirSave.current = null;
+  }
+
+  async function submitVerifyRootDir(values: VerifyRootDirValues) {
+    let fields: RootDirSettingsInput | undefined;
+    switch (verifyKind) {
+      case "native-service":
+      case "native-cron":
+        fields = {
+          buildCommand: values.buildCommand,
+          startCommand: values.startCommand,
+        };
+        break;
+      case "static-site":
+        fields = {
+          buildCommand: values.buildCommand,
+          publishPath: values.publishPath,
+        };
+        break;
+      case "docker-service":
+        fields = {
+          dockerfilePath: values.dockerfilePath,
+          dockerContext: values.dockerContext,
+          dockerCommand: values.dockerCommand,
+        };
+        break;
+      case "buildpack-service":
+        if (showBuildpackCommand) {
+          fields = { startCommand: values.startCommand };
+        }
+        break;
+    }
+    const ok = await (fields
+      ? setRootDir(serviceId, values.rootDir, fields)
+      : setRootDir(serviceId, values.rootDir));
+    if (ok) {
+      setVerifyDraftRootDir(null);
+      pendingRootDirSave.current?.(true);
+      pendingRootDirSave.current = null;
+    }
+  }
+
   // Auto-Deploy select (Render's disabled-select-with-pencil, w5/m53) — lives in
   // the Deploy card (web/static) or, for a cron_job with no Deploy card, folds
   // into the bottom of the Build card.
@@ -316,20 +418,31 @@ export function BuildDeploySection({
             mono
             busy={busy}
             validate={pathValidate(rootDirError)}
-            confirm={{
-              title: (value) =>
-                t("services.buildDeployConfirmTitle", { value }),
-              body: rebuildBody({
-                live: "services.buildDeployConfirmBody",
-                liveStatic: "services.buildDeployConfirmBodyStatic",
-                cron: "services.buildDeployConfirmBodyCron",
-                neverLive: "services.buildDeployConfirmBodyNeverLive",
-              }),
-              emptyValue: t("services.buildDeployConfirmRoot"),
-            }}
             disabled={createDisabled}
             disabledReason={createReason}
-            onSave={(value) => setRootDir(serviceId, value)}
+            onSave={openVerifyRootDir}
+          />
+
+          <VerifyRootDirDialog
+            open={verifyDraftRootDir !== null}
+            onOpenChange={(open) => {
+              if (!open) closeVerifyRootDir();
+            }}
+            kind={verifyKind}
+            showBuildpackCommand={showBuildpackCommand}
+            cron={cron}
+            busy={busy}
+            contentTestId="rootDir-modal-content"
+            initial={{
+              rootDir: verifyDraftRootDir ?? rootDir ?? "",
+              buildCommand: buildCommand ?? "",
+              startCommand: cron ? cronRunCommand : (startCommand ?? ""),
+              publishPath: publishPath ?? "",
+              dockerfilePath: dockerfilePath ?? "",
+              dockerContext: dockerContext ?? "",
+              dockerCommand: cron ? cronRunCommand : (startCommand ?? ""),
+            }}
+            onSubmit={submitVerifyRootDir}
           />
 
           {showBuildCommand && (

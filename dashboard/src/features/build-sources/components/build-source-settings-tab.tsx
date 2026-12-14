@@ -48,6 +48,10 @@ import { useProjects } from "@/features/projects/hooks/use-projects";
 import { PathList } from "@/features/services/components/build-deploy-section";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
 import {
+  VerifyRootDirDialog,
+  type VerifyRootDirValues,
+} from "@/features/services/components/verify-root-dir-dialog";
+import {
   buildFilterPatternError,
   relativePathError,
   rootDirError,
@@ -114,6 +118,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
   const [draft, setDraft] = useState(() => initialDraft(source));
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
+  const [verifyBranch, setVerifyBranch] = useState<string | null>(null);
 
   const isGit = source.kind === "git";
   const isDocker = isGit && draft.runtime === "docker";
@@ -147,7 +152,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       : null;
   const dockerContextErr =
     isDocker && draft.dockerContext.trim()
-      ? relativePathError(draft.dockerContext)
+      ? rootDirError(draft.dockerContext)
       : null;
   const buildFilterInvalid =
     isGit &&
@@ -214,43 +219,43 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
     return reason ? t(reason) : null;
   };
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
-    if (!canSave) return;
-
+  function buildVariables(
+    branch: string,
+    verified?: VerifyRootDirValues,
+  ): UpdateBuildSourceMutationVariables {
     const variables: UpdateBuildSourceMutationVariables = {
       id: source.id,
-      ...(draft.name.trim() !== source.name
-        ? { name: draft.name.trim() }
-        : {}),
+      ...(draft.name.trim() !== source.name ? { name: draft.name.trim() } : {}),
     };
 
     if (isGit) {
-      let branch = draft.branch.trim();
-      if (branchTarget) {
-        const checked = await branchCheck.check();
-        if (checked === null) return;
-        // The repository's own spelling is the one saved, as on Render.
-        branch = checked;
-        if (checked !== branchTarget.branch) patch({ branch: checked });
-      }
       const paths = draft.buildFilterPaths.map((p) => p.trim()).filter(Boolean);
       const ignoredPaths = draft.buildFilterIgnored
         .map((p) => p.trim())
         .filter(Boolean);
+      const rootDir = verified ? verified.rootDir : draft.rootDir.trim();
+      const buildCommand = verified
+        ? verified.buildCommand
+        : draft.buildCommand.trim();
+      const dockerfilePath = verified
+        ? verified.dockerfilePath
+        : draft.dockerfilePath.trim();
+      const dockerContext = verified
+        ? verified.dockerContext
+        : draft.dockerContext.trim();
       variables.git = {
         repoUrl: draft.repoUrl.trim(),
         branch,
         runtime: draft.runtime,
-        rootDir: draft.rootDir.trim(),
+        rootDir,
         ...(isDocker
           ? {
-              dockerfilePath: draft.dockerfilePath.trim(),
-              dockerContext: draft.dockerContext.trim(),
+              dockerfilePath,
+              dockerContext,
               registryCredentialId: draft.gitRegistryCredentialId.trim(),
             }
           : {
-              buildCommand: draft.buildCommand.trim(),
+              buildCommand,
             }),
         buildFilter: { paths, ignoredPaths },
       };
@@ -261,9 +266,47 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       };
     }
 
+    return variables;
+  }
+
+  async function persist(variables: UpdateBuildSourceMutationVariables) {
     const updated = await update(variables);
     if (updated) {
       setDraft(initialDraft(updated));
+    }
+    return Boolean(updated);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canSave) return;
+
+    let branch = draft.branch.trim();
+    if (isGit) {
+      if (branchTarget) {
+        const checked = await branchCheck.check();
+        if (checked === null) return;
+        // The repository's own spelling is the one saved, as on Render.
+        branch = checked;
+        if (checked !== branchTarget.branch) patch({ branch: checked });
+      }
+      const rootDirChanged =
+        draft.rootDir.trim() !== (source.git?.rootDir ?? "").trim();
+      if (rootDirChanged) {
+        setVerifyBranch(branch);
+        return;
+      }
+    }
+
+    await persist(buildVariables(branch));
+  }
+
+  async function handleVerifyRootDirSubmit(values: VerifyRootDirValues) {
+    const ok = await persist(
+      buildVariables(verifyBranch ?? draft.branch.trim(), values),
+    );
+    if (ok) {
+      setVerifyBranch(null);
     }
   }
 
@@ -670,7 +713,10 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
               <PermissionTooltip reason={createReason}>
                 <Button type="submit" size="sm" disabled={!canSave}>
                   {saving || branchCheck.checking ? (
-                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                    <Loader2
+                      className="size-4 animate-spin"
+                      aria-hidden="true"
+                    />
                   ) : (
                     <Save className="size-4" aria-hidden="true" />
                   )}
@@ -683,6 +729,25 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
           </CardFooter>
         </Card>
       </form>
+
+      {isGit ? (
+        <VerifyRootDirDialog
+          open={verifyBranch !== null}
+          onOpenChange={(next) => {
+            if (!next) setVerifyBranch(null);
+          }}
+          kind={isDocker ? "build-source-docker" : "build-source-native"}
+          busy={saving}
+          contentTestId="artifactSourceRootDir-modal-content"
+          initial={{
+            rootDir: draft.rootDir.trim(),
+            buildCommand: draft.buildCommand,
+            dockerfilePath: draft.dockerfilePath,
+            dockerContext: draft.dockerContext,
+          }}
+          onSubmit={handleVerifyRootDirSubmit}
+        />
+      ) : null}
 
       {/* Danger Zone — Delete Build Source */}
       <Card className="border-destructive/50" data-region="build-danger-zone">

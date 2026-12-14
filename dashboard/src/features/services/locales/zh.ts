@@ -3301,13 +3301,8 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.buildDeployRootDirHint": {
     message:
-      "如果设置，构建将从此子目录而非仓库根目录运行。此目录之外的代码更改不会触发自动部署，除非匹配构建过滤器的包含路径。常用于 monorepo。",
+      "如果设置，命令将从此目录而非仓库根目录运行。此目录之外的代码更改不会触发自动部署，除非匹配构建过滤器的包含路径。常用于 monorepo。",
     description: "Build & Deploy: root-directory field help text",
-  },
-  "services.buildDeployConfirmRoot": {
-    message: "仓库根目录",
-    description:
-      "Build & Deploy: mid-sentence phrase for the confirm dialog title when clearing rootDir to empty (a dedicated key, not a lowercased buildDeployRootDirEmpty, since that transform doesn't hold in every language)",
   },
   "services.buildDeployRootDirPlaceholder": {
     message: "例如 backend",
@@ -3321,31 +3316,20 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "取消",
     description: "Build & Deploy: root-directory inline-edit cancel button",
   },
-  "services.buildDeployConfirmTitle": {
-    message: "将根目录更改为 {value}？",
-    description: "Build & Deploy: root-directory change confirm dialog title",
-  },
-  "services.buildDeployConfirmBody": {
-    message:
-      "服务将重新构建并部署，范围限定为新目录——现有请求会先完成，旧实例才会被替换。",
-    description: "Build & Deploy: root-directory change confirm dialog body",
-  },
-  "services.buildDeployConfirmBodyStatic": {
-    message:
-      "这将从新目录重新构建。在新版本成功发布之前，站点会继续提供当前已发布的版本。",
+  "services.verifyRootDirTitle": {
+    message: "验证设置",
     description:
-      "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
+      "Verify Settings dialog title opened when changing Root Directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyCron": {
-    message: "这将从新目录重新构建。新构建成功后，后续定时运行将使用该构建。",
+  "services.verifyRootDirDescription": {
+    message: "以下设置均相对于根目录运行。请根据需要检查并更新这些设置。",
     description:
-      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+      "Verify Settings dialog description explaining fields run relative to the root directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyNeverLive": {
-    message:
-      "服务会从新目录构建并部署。目前还没有任何版本在运行——部署成功后才会上线。",
+  "services.verifyRootDirSubmit": {
+    message: "更新字段",
     description:
-      "Build & Deploy: root-directory change confirm body for a service that has never gone live, so no current version keeps serving (w4/548)",
+      "Primary submit button label in the Root Directory Verify Settings dialog (Render parity, w35/m1081)",
   },
   "services.buildDeploySuccess": {
     message: "根目录已更新。",

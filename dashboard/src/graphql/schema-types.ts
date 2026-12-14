@@ -4636,9 +4636,16 @@ export type MutationSetRepoArgs = {
 
 
 export type MutationSetRootDirArgs = {
+  buildCommand?: InputMaybe<Scalars['String']['input']>;
+  command?: InputMaybe<Scalars['String']['input']>;
   confirm?: InputMaybe<Scalars['String']['input']>;
+  dockerCommand?: InputMaybe<Scalars['String']['input']>;
+  dockerContext?: InputMaybe<Scalars['String']['input']>;
+  dockerfilePath?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
+  publishPath?: InputMaybe<Scalars['String']['input']>;
   rootDir: Scalars['String']['input'];
+  startCommand?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -5022,7 +5029,7 @@ export type MutationUpdateLogStreamArgs = {
 
 
 export type MutationUpdateNotificationSettingsArgs = {
-  deployFailed: Scalars['Boolean']['input'];
+  deployFailed?: InputMaybe<Scalars['Boolean']['input']>;
   deployStarted?: InputMaybe<Scalars['Boolean']['input']>;
   deploySucceeded?: InputMaybe<Scalars['Boolean']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
@@ -6033,6 +6040,8 @@ export type QueryBlueprintSyncsArgs = {
 
 
 export type QueryBlueprintsArgs = {
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -6205,9 +6214,17 @@ export type QueryDatabaseUsersArgs = {
 
 
 export type QueryDatabasesArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
+  environmentId?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
+  region?: InputMaybe<Array<Scalars['String']['input']>>;
+  suspended?: InputMaybe<Array<Scalars['String']['input']>>;
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -6263,7 +6280,15 @@ export type QueryDiskSnapshotsArgs = {
 
 
 export type QueryDisksArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  diskId?: InputMaybe<Array<Scalars['String']['input']>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   serviceId?: InputMaybe<Scalars['String']['input']>;
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -6299,9 +6324,15 @@ export type QueryEnvGroupVarArgs = {
 
 
 export type QueryEnvGroupsArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
+  environmentId?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -6318,9 +6349,15 @@ export type QueryEnvironmentArgs = {
 
 
 export type QueryEnvironmentsArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
+  environmentId?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   projectId: Scalars['String']['input'];
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -6413,9 +6450,17 @@ export type QueryKeyValueLogsArgs = {
 
 
 export type QueryKeyValuesArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
+  environmentId?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
+  region?: InputMaybe<Array<Scalars['String']['input']>>;
+  suspended?: InputMaybe<Array<Scalars['String']['input']>>;
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -6429,6 +6474,7 @@ export type QueryLogLabelValuesArgs = {
   instance?: InputMaybe<Array<Scalars['String']['input']>>;
   label: Scalars['String']['input'];
   level?: InputMaybe<Array<Scalars['String']['input']>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
   method?: InputMaybe<Array<Scalars['String']['input']>>;
   path?: InputMaybe<Array<Scalars['String']['input']>>;
   project?: InputMaybe<Scalars['String']['input']>;
@@ -6614,9 +6660,14 @@ export type QueryProjectMetricsArgs = {
 
 
 export type QueryProjectsArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId: Scalars['String']['input'];
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -6632,7 +6683,16 @@ export type QueryRegistryCredentialArgs = {
 
 
 export type QueryRegistryCredentialsArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
+  type?: InputMaybe<Array<Scalars['String']['input']>>;
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
+  username?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 
@@ -6794,6 +6854,8 @@ export type QuerySandboxSnapshotsForGroupArgs = {
 
 
 export type QuerySandboxesArgs = {
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
   sandboxGroupId?: InputMaybe<Scalars['String']['input']>;
@@ -6867,9 +6929,19 @@ export type QueryServiceNameAvailableArgs = {
 
 
 export type QueryServicesArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
+  env?: InputMaybe<Array<Scalars['String']['input']>>;
+  environmentId?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
+  region?: InputMaybe<Array<Scalars['String']['input']>>;
+  suspended?: InputMaybe<Array<Scalars['String']['input']>>;
+  type?: InputMaybe<Array<Scalars['String']['input']>>;
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -6937,6 +7009,8 @@ export type QueryWebhookEndpointArgs = {
 
 
 export type QueryWebhookEndpointsArgs = {
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -6972,9 +7046,15 @@ export type QueryWorkspaceCreationPolicyArgs = {
 
 
 export type QueryWorkspaceEnvironmentsArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
+  environmentId?: InputMaybe<Array<Scalars['String']['input']>>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   ownerId: Scalars['String']['input'];
+  updatedAfter?: InputMaybe<Scalars['String']['input']>;
+  updatedBefore?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -7024,6 +7104,14 @@ export type QueryWorkspacePlanChangeEffectsArgs = {
 
 export type QueryWorkspaceSeatUsageArgs = {
   workspaceId: Scalars['String']['input'];
+};
+
+
+export type QueryWorkspacesArgs = {
+  cursor?: InputMaybe<Scalars['String']['input']>;
+  email?: InputMaybe<Array<Scalars['String']['input']>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 export type ReadReplicaConnectionInfo = {

@@ -325,6 +325,8 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             builder={service.builder}
             buildCommand={service.buildCommand}
             startCommand={service.startCommand}
+            command={service.command}
+            publishPath={service.publishPath}
             dockerfilePath={service.dockerfilePath}
             dockerContext={service.dockerContext}
             buildFilter={service.buildFilter}

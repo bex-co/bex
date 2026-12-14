@@ -3429,13 +3429,8 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.buildDeployRootDirHint": {
     message:
-      "Se definido, os builds são executados a partir deste subdiretório em vez da raiz do repositório. Alterações de código fora dele não disparam um deploy automático, a menos que correspondam a um caminho incluído dos filtros de build. Muito usado com monorepos.",
+      "Se definido, os comandos são executados a partir deste diretório em vez da raiz do repositório. Alterações de código fora dele não acionam um deploy automático, a menos que correspondam a um caminho incluído nos filtros de build. Mais usado com um monorepo.",
     description: "Build & Deploy: root-directory field help text",
-  },
-  "services.buildDeployConfirmRoot": {
-    message: "a raiz do repositório",
-    description:
-      "Build & Deploy: mid-sentence phrase for the confirm dialog title when clearing rootDir to empty (a dedicated key, not a lowercased buildDeployRootDirEmpty, since that transform doesn't hold in every language)",
   },
   "services.buildDeployRootDirPlaceholder": {
     message: "ex.: backend",
@@ -3449,32 +3444,21 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Cancelar",
     description: "Build & Deploy: root-directory inline-edit cancel button",
   },
-  "services.buildDeployConfirmTitle": {
-    message: "Mudar o diretório raiz para {value}?",
-    description: "Build & Deploy: root-directory change confirm dialog title",
-  },
-  "services.buildDeployConfirmBody": {
-    message:
-      "O serviço refaz o build e o deploy, restritos ao novo diretório — as requisições em andamento terminam antes de as instâncias antigas serem substituídas.",
-    description: "Build & Deploy: root-directory change confirm dialog body",
-  },
-  "services.buildDeployConfirmBodyStatic": {
-    message:
-      "Isso inicia um novo build a partir do novo diretório. Seu site continua servindo a versão publicada atual até o novo build ser publicado com sucesso.",
+  "services.verifyRootDirTitle": {
+    message: "Verificar configurações",
     description:
-      "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
+      "Verify Settings dialog title opened when changing Root Directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyCron": {
+  "services.verifyRootDirDescription": {
     message:
-      "Isso inicia um novo build a partir do novo diretório. As próximas execuções agendadas usarão o novo build assim que ele for concluído com sucesso.",
+      "As configurações abaixo são relativas ao diretório raiz. Revise e atualize-as conforme necessário.",
     description:
-      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+      "Verify Settings dialog description explaining fields run relative to the root directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyNeverLive": {
-    message:
-      "O serviço faz o build e o deploy a partir do novo diretório. Nada está sendo servido ainda — ele entra no ar quando um deploy for bem-sucedido.",
+  "services.verifyRootDirSubmit": {
+    message: "Atualizar campos",
     description:
-      "Build & Deploy: root-directory change confirm body for a service that has never gone live, so no current version keeps serving (w4/548)",
+      "Primary submit button label in the Root Directory Verify Settings dialog (Render parity, w35/m1081)",
   },
   "services.buildDeploySuccess": {
     message: "Diretório raiz atualizado.",

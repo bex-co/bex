@@ -3382,13 +3382,8 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.buildDeployRootDirHint": {
     message:
-      "設定すると、リポジトリのルートではなくこのサブディレクトリからビルドを実行します。その外側のコードの変更では、ビルドフィルターの含めるパスに一致しない限り自動デプロイは開始されません。モノレポで最もよく使われます。",
+      "設定すると、リポジトリのルートではなくこのディレクトリからコマンドを実行します。その外側のコードの変更では、ビルドフィルターの含めるパスに一致しない限り自動デプロイは開始されません。モノレポで最もよく使われます。",
     description: "Build & Deploy: root-directory field help text",
-  },
-  "services.buildDeployConfirmRoot": {
-    message: "リポジトリのルート",
-    description:
-      "Build & Deploy: mid-sentence phrase for the confirm dialog title when clearing rootDir to empty (a dedicated key, not a lowercased buildDeployRootDirEmpty, since that transform doesn't hold in every language)",
   },
   "services.buildDeployRootDirPlaceholder": {
     message: "例: backend",
@@ -3402,32 +3397,21 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "キャンセル",
     description: "Build & Deploy: root-directory inline-edit cancel button",
   },
-  "services.buildDeployConfirmTitle": {
-    message: "ルートディレクトリを {value} に変更しますか？",
-    description: "Build & Deploy: root-directory change confirm dialog title",
-  },
-  "services.buildDeployConfirmBody": {
-    message:
-      "サービスは新しいディレクトリを対象に再ビルドされ、再デプロイされます。処理中のリクエストは、古いインスタンスが置き換えられる前に完了します。",
-    description: "Build & Deploy: root-directory change confirm dialog body",
-  },
-  "services.buildDeployConfirmBodyStatic": {
-    message:
-      "新しいディレクトリから再ビルドを開始します。新しいビルドが正常に公開されるまで、サイトは現在公開中のバージョンを配信し続けます。",
+  "services.verifyRootDirTitle": {
+    message: "設定の確認",
     description:
-      "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
+      "Verify Settings dialog title opened when changing Root Directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyCron": {
+  "services.verifyRootDirDescription": {
     message:
-      "新しいディレクトリから再ビルドを開始します。新しいビルドが成功すると、以降のスケジュール実行でそのビルドが使用されます。",
+      "以下の設定はルートディレクトリを基準に適用されます。必要に応じて確認・更新してください。",
     description:
-      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+      "Verify Settings dialog description explaining fields run relative to the root directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyNeverLive": {
-    message:
-      "サービスは新しいディレクトリからビルドされ、デプロイされます。まだ何も配信されておらず、デプロイが成功すると公開されます。",
+  "services.verifyRootDirSubmit": {
+    message: "フィールドを更新",
     description:
-      "Build & Deploy: root-directory change confirm body for a service that has never gone live, so no current version keeps serving (w4/548)",
+      "Primary submit button label in the Root Directory Verify Settings dialog (Render parity, w35/m1081)",
   },
   "services.buildDeploySuccess": {
     message: "ルートディレクトリを更新しました。",

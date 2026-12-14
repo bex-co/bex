@@ -1,13 +1,41 @@
-# setRootDir is Render's Root Directory setting (w1/m18): the subdirectory of a
-# build-from-git App's repo to build from. Triggers a fresh build scoped to it —
-# backs the Settings tab's Build & Deploy section save flow (w5/m13,
-# backend/internal/apps/graphql.go).
-mutation SetRootDir($id: String!, $rootDir: String!, $confirm: String) {
-  setRootDir(id: $id, rootDir: $rootDir, confirm: $confirm) {
+# setRootDir is Render's Root Directory setting (w1/m18, w35/m1081): writes
+# spec.rootDir together with the root-relative settings reviewed in the Verify
+# Settings dialog (build/start/docker/cron command, publishPath, dockerfilePath,
+# dockerContext) in one validated write that opens at most one deploy.
+mutation SetRootDir(
+  $id: String!
+  $rootDir: String!
+  $buildCommand: String
+  $startCommand: String
+  $command: String
+  $dockerCommand: String
+  $publishPath: String
+  $dockerfilePath: String
+  $dockerContext: String
+  $confirm: String
+) {
+  setRootDir(
+    id: $id
+    rootDir: $rootDir
+    buildCommand: $buildCommand
+    startCommand: $startCommand
+    command: $command
+    dockerCommand: $dockerCommand
+    publishPath: $publishPath
+    dockerfilePath: $dockerfilePath
+    dockerContext: $dockerContext
+    confirm: $confirm
+  ) {
     id
     repo
     branch
     rootDir
+    buildCommand
+    startCommand
+    command
+    publishPath
+    dockerfilePath
+    dockerContext
     phase
   }
 }

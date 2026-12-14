@@ -3383,13 +3383,8 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.buildDeployRootDirHint": {
     message:
-      "If set, builds run from this subdirectory instead of the repository root. Code changes outside of it don't trigger an auto-deploy unless they match an included build filter path. Most commonly used with a monorepo.",
+      "If set, commands run from this directory instead of the repository root. Code changes outside of it don't trigger an auto-deploy unless they match an included build filter path. Most commonly used with a monorepo.",
     description: "Build & Deploy: root-directory field help text",
-  },
-  "services.buildDeployConfirmRoot": {
-    message: "the repository root",
-    description:
-      "Build & Deploy: mid-sentence phrase for the confirm dialog title when clearing rootDir to empty (a dedicated key, not a lowercased buildDeployRootDirEmpty, since that transform doesn't hold in every language)",
   },
   "services.buildDeployRootDirPlaceholder": {
     message: "e.g. backend",
@@ -3403,32 +3398,21 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Cancel",
     description: "Build & Deploy: root-directory inline-edit cancel button",
   },
-  "services.buildDeployConfirmTitle": {
-    message: "Change Root Directory to {value}?",
-    description: "Build & Deploy: root-directory change confirm dialog title",
-  },
-  "services.buildDeployConfirmBody": {
-    message:
-      "The service rebuilds and redeploys, scoped to the new directory — in-flight requests finish before old instances are replaced.",
-    description: "Build & Deploy: root-directory change confirm dialog body",
-  },
-  "services.buildDeployConfirmBodyStatic": {
-    message:
-      "This starts a rebuild from the new directory. Your site keeps serving its current published version until the new build publishes successfully.",
+  "services.verifyRootDirTitle": {
+    message: "Verify Settings",
     description:
-      "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
+      "Verify Settings dialog title opened when changing Root Directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyCron": {
+  "services.verifyRootDirDescription": {
     message:
-      "This starts a rebuild from the new directory. Future scheduled runs will use the new build once it succeeds.",
+      "The settings below are relative to the root directory. Please review and update your settings as required.",
     description:
-      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+      "Verify Settings dialog description explaining fields run relative to the root directory (Render parity, w35/m1081)",
   },
-  "services.buildDeployConfirmBodyNeverLive": {
-    message:
-      "The service builds and deploys from the new directory. Nothing is serving yet — it goes live when a deploy succeeds.",
+  "services.verifyRootDirSubmit": {
+    message: "Update Fields",
     description:
-      "Build & Deploy: root-directory change confirm body for a service that has never gone live, so no current version keeps serving (w4/548)",
+      "Primary submit button label in the Root Directory Verify Settings dialog (Render parity, w35/m1081)",
   },
   "services.buildDeploySuccess": {
     message: "Root Directory updated.",

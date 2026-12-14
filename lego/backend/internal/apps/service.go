@@ -6300,6 +6300,53 @@ func (s *Service) SetRootDir(ctx context.Context, name, rootDir string) (AppView
 	})
 }
 
+// setRootDirWithSettings judges a root-directory change together with the
+// root-relative fields Render's Verify Settings dialog edits (buildCommand,
+// startCommand/command/dockerCommand, publishPath, dockerfilePath,
+// dockerContext) exactly as REST PATCH judges them: servicePatchTable's rows
+// against one probe (RootDir ahead of DockerContext), then the finished
+// service whole and through admission. Any refused field writes nothing; the
+// accepted change lands in one patch with at most one settings_change deploy,
+// recording only the settings that changed.
+func (s *Service) setRootDirWithSettings(ctx context.Context, name string, p ServicePatch, conflictingCommands bool) (AppView, error) {
+	ctx = core.WithAuditVerb(core.WithRequestMemo(ctx), core.AuditVerbSetRootDir)
+	if conflictingCommands {
+		if _, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name); err != nil {
+			return AppView{}, err
+		}
+		return AppView{}, fmt.Errorf("%w: cannot combine startCommand, command, and dockerCommand", core.ErrBadRequest)
+	}
+	ctx, a, probe, err := s.preflightServicePatch(ctx, name, p, false)
+	if err != nil {
+		return AppView{}, err
+	}
+	if reflect.DeepEqual(a.Spec, probe.Spec) {
+		return s.view(a), nil
+	}
+	before := a.Spec.DeepCopy()
+	restarts := probe.Spec.RootDir != before.RootDir ||
+		probe.Spec.PublishPath != before.PublishPath ||
+		probe.Spec.DockerfilePath != before.DockerfilePath ||
+		probe.Spec.DockerContext != before.DockerContext
+	view, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+		probe.Spec.DeepCopyInto(&a.Spec)
+		if restarts {
+			a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
+		}
+	})
+	if err != nil {
+		return AppView{}, err
+	}
+	var verbs []string
+	for _, setting := range stackConfigSettings {
+		if setting.changed(before, &probe.Spec) {
+			verbs = append(verbs, setting.verb)
+		}
+	}
+	s.RecordAppConfigChanges(ctx, a, verbs...)
+	return view, nil
+}
+
 // SetDockerfilePath changes the Dockerfile used by a repo-backed Docker build.
 // The path is relative to spec.rootDir (or the repository root when rootDir is
 // empty), matching Render's Dockerfile Path setting. Empty restores the default

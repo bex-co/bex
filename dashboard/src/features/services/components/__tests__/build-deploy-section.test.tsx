@@ -99,7 +99,6 @@ describe("BuildDeploySection", () => {
   // serving only when a release is live; with nothing live yet it says the
   // change goes live with the next successful deploy or build.
   const LIVE_COPY = {
-    root: "in-flight requests finish before old instances are replaced",
     build:
       "Existing requests will be drained before old instances are replaced.",
     staticBuild: "Your site keeps serving its current published version",
@@ -110,15 +109,6 @@ describe("BuildDeploySection", () => {
   const NEVER_PUBLISHED =
     "Your site isn't published yet — it goes live when this build succeeds.";
   it.each([
-    ["Root Directory", false, false, LIVE_COPY.root],
-    ["Root Directory", false, true, NEVER_LIVE],
-    [
-      "Root Directory",
-      true,
-      false,
-      "Your site keeps serving its current published version",
-    ],
-    ["Root Directory", true, true, NEVER_PUBLISHED],
     ["Build Command", false, false, LIVE_COPY.build],
     ["Build Command", false, true, NEVER_LIVE],
     ["Build Command", true, false, LIVE_COPY.staticBuild],
@@ -151,7 +141,6 @@ describe("BuildDeploySection", () => {
       );
       const input = screen.getByDisplayValue(
         {
-          "Root Directory": "web",
           "Build Command": "make",
           "Start Command": "./serve",
         }[field],
@@ -163,47 +152,33 @@ describe("BuildDeploySection", () => {
     },
   );
 
-  it.each([
-    [
-      "Root Directory",
-      "web",
-      "This starts a rebuild from the new directory. Future scheduled runs will use the new build once it succeeds.",
-    ],
-    [
-      "Build Command",
-      "make",
+  it("confirms a cron job's Build Command change without instance-drain wording (w22/m849)", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="cron-1"
+        rootDir="web"
+        buildCommand="make"
+        autoDeploy={true}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showDeployCard={false}
+        showBuildCommand
+        cron
+        live
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: /^Edit Build Command$/i }),
+    );
+    await user.type(screen.getByDisplayValue("make"), "2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
       "This starts a rebuild with the new build command. Future scheduled runs will use the new build once it succeeds.",
-    ],
-  ] as const)(
-    "confirms a cron job's %s change without instance-drain wording (w22/m849)",
-    async (field, initial, want) => {
-      const user = userEvent.setup();
-      render(
-        <BuildDeploySection
-          serviceId="cron-1"
-          rootDir="web"
-          buildCommand="make"
-          autoDeploy={true}
-          preDeployCommand={null}
-          showPreDeployCommand={false}
-          showDeployCard={false}
-          showBuildCommand
-          cron
-          live
-        />,
-      );
-      await user.click(
-        screen.getByRole("button", {
-          name: new RegExp(`^Edit ${field}$`, "i"),
-        }),
-      );
-      await user.type(screen.getByDisplayValue(initial), "2");
-      await user.click(screen.getByRole("button", { name: "Save changes" }));
-      const dialog = await screen.findByRole("alertdialog");
-      expect(dialog).toHaveTextContent(want);
-      expect(dialog).not.toHaveTextContent("old instances are replaced");
-    },
-  );
+    );
+    expect(dialog).not.toHaveTextContent("old instances are replaced");
+  });
 
   it("renders AutoDeployFieldRow as On/Off with the Build-Source hint when buildSourceBacked (w22/m849)", async () => {
     const user = userEvent.setup();
@@ -347,7 +322,7 @@ describe("BuildDeploySection", () => {
     );
   });
 
-  it("edit -> confirm -> setRootDir with the new value", async () => {
+  it("edit -> Verify Settings -> Update Fields saves Root Directory", async () => {
     const user = userEvent.setup();
     render(
       <BuildDeploySection
@@ -365,26 +340,36 @@ describe("BuildDeploySection", () => {
     await user.type(screen.getByPlaceholderText("e.g. backend"), "backend");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    const dialog = await screen.findByRole("alertdialog");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
     expect(
-      within(dialog).getByText("Change Root Directory to backend?"),
+      within(dialog).getByTestId("rootDir-modal-content"),
     ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Root Directory")).toHaveValue(
+      "backend",
+    );
     await user.click(
-      within(dialog).getByRole("button", { name: "Save changes" }),
+      within(dialog).getByRole("button", { name: "Update Fields" }),
     );
 
     expect(setRootDir).toHaveBeenCalledWith("app", "backend");
   });
 
-  it("confirm dialog names 'repository root' when clearing to empty", async () => {
+  it("Verify Settings prefills empty Root Directory when clearing to repository root", async () => {
     const user = userEvent.setup();
     render(
       <BuildDeploySection
         serviceId="app"
         rootDir="backend"
+        runtime="node"
+        buildCommand="npm ci"
+        startCommand="node server.js"
         autoDeploy={false}
         preDeployCommand={null}
         showPreDeployCommand={false}
+        showBuildCommand
+        showStartCommand
       />,
     );
 
@@ -394,10 +379,18 @@ describe("BuildDeploySection", () => {
     await user.clear(screen.getByDisplayValue("backend"));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    const dialog = await screen.findByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Change Root Directory to the repository root?"),
-    ).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(dialog).getByLabelText("Root Directory")).toHaveValue("");
+    expect(within(dialog).getAllByText("$")).toHaveLength(2);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
+    expect(setRootDir).toHaveBeenCalledWith("app", "", {
+      buildCommand: "npm ci",
+      startCommand: "node server.js",
+    });
   });
 
   it("Save is disabled until the draft differs from the current value", async () => {
@@ -1560,8 +1553,18 @@ describe("build setting row validation (w21/045)", () => {
       expect(
         screen.getByRole("textbox", { name: "Root Directory" }),
       ).not.toHaveAttribute("aria-invalid");
-      await confirmSave(user);
-      expect(setRootDir).toHaveBeenCalledWith("app", value);
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Verify Settings",
+      });
+      await user.click(
+        within(dialog).getByRole("button", { name: "Update Fields" }),
+      );
+      expect(setRootDir).toHaveBeenCalledWith("app", value, {
+        dockerfilePath: "Dockerfile",
+        dockerContext: ".",
+        dockerCommand: "",
+      });
     },
   );
 
@@ -1601,5 +1604,422 @@ describe("build setting row validation (w21/045)", () => {
       screen.getByRole("button", { name: "Save Build Filters" }),
     );
     expect(setBuildFilter).toHaveBeenCalledWith("app", ["src/**"], []);
+  });
+});
+
+// w35/m1081: Render's Verify Settings dialog on Root Directory change.
+describe("Verify Settings dialog on Root Directory change (w35/m1081)", () => {
+  it("opens for a native service with Build Command and Start Command, updates prefixes live, and saves in one write", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="svc-native"
+        rootDir={null}
+        runtime="node"
+        buildCommand="npm install"
+        startCommand="node index.js"
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showBuildCommand
+        showStartCommand
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "backend",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(
+      within(dialog).getByText(
+        "The settings below are relative to the root directory. Please review and update your settings as required.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByTestId("rootDir-modal-content"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Root Directory")).toHaveValue(
+      "backend",
+    );
+    expect(within(dialog).getByLabelText("Build Command")).toHaveValue(
+      "npm install",
+    );
+    expect(within(dialog).getByLabelText("Start Command")).toHaveValue(
+      "node index.js",
+    );
+    expect(within(dialog).getAllByText("backend/ $")).toHaveLength(2);
+    expect(
+      within(dialog).queryByLabelText("Publish directory"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Dockerfile Path"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Docker Build Context Directory"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Docker Command"),
+    ).not.toBeInTheDocument();
+
+    // Updating Root Directory inside the dialog updates the command prompts live.
+    const modalRoot = within(dialog).getByLabelText("Root Directory");
+    await user.clear(modalRoot);
+    await user.type(modalRoot, "services/api");
+    expect(within(dialog).getAllByText("services/api/ $")).toHaveLength(2);
+
+    // Blank Build Command or Start Command disables Update Fields.
+    const modalBuild = within(dialog).getByLabelText("Build Command");
+    await user.clear(modalBuild);
+    expect(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+    await user.type(modalBuild, "npm ci");
+
+    const modalStart = within(dialog).getByLabelText("Start Command");
+    await user.clear(modalStart);
+    expect(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+    await user.type(modalStart, "node server.js");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
+    expect(setRootDir).toHaveBeenCalledTimes(1);
+    expect(setRootDir).toHaveBeenCalledWith("svc-native", "services/api", {
+      buildCommand: "npm ci",
+      startCommand: "node server.js",
+    });
+  });
+
+  it("opens for a static site with optional Build Command and required Publish Directory", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="svc-static"
+        rootDir={null}
+        buildCommand="npm run build"
+        publishPath="dist"
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showBuildCommand
+        showDockerfilePath={false}
+        staticSite
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "apps/docs",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(dialog).getByLabelText("Build Command")).toHaveValue(
+      "npm run build",
+    );
+    expect(within(dialog).getByLabelText("Publish directory")).toHaveValue(
+      "dist",
+    );
+    expect(within(dialog).getByText("apps/docs/ $")).toBeInTheDocument();
+    expect(within(dialog).getByText("apps/docs/")).toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Start Command"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Dockerfile Path"),
+    ).not.toBeInTheDocument();
+
+    // Blank Build Command stays allowed on a static site; blank Publish Directory does not.
+    await user.clear(within(dialog).getByLabelText("Build Command"));
+    const publishInput = within(dialog).getByLabelText("Publish directory");
+    await user.clear(publishInput);
+    expect(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+    await user.type(publishInput, "public");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
+    expect(setRootDir).toHaveBeenCalledTimes(1);
+    expect(setRootDir).toHaveBeenCalledWith("svc-static", "apps/docs", {
+      buildCommand: "",
+      publishPath: "public",
+    });
+  });
+
+  it("opens for a Docker service with Dockerfile Path, Docker Build Context Directory, and Docker Command", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="svc-docker"
+        rootDir={null}
+        runtime="docker"
+        dockerfilePath="Dockerfile"
+        dockerContext="."
+        startCommand="./serve"
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showStartCommand
+        showDockerfilePath
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "services/worker",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(dialog).getByLabelText("Dockerfile Path")).toHaveValue(
+      "Dockerfile",
+    );
+    expect(
+      within(dialog).getByLabelText("Docker Build Context Directory"),
+    ).toHaveValue(".");
+    expect(within(dialog).getByLabelText("Docker Command")).toHaveValue(
+      "./serve",
+    );
+    expect(
+      within(dialog).queryByLabelText("Build Command"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText("Start Command"),
+    ).not.toBeInTheDocument();
+
+    const dfInput = within(dialog).getByLabelText("Dockerfile Path");
+    await user.clear(dfInput);
+    await user.type(dfInput, "../bad");
+    expect(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    ).toBeDisabled();
+
+    await user.clear(dfInput);
+    await user.type(dfInput, "Dockerfile.prod");
+    const ctxInput = within(dialog).getByLabelText(
+      "Docker Build Context Directory",
+    );
+    await user.clear(ctxInput);
+    await user.type(ctxInput, "ctx");
+    const cmdInput = within(dialog).getByLabelText("Docker Command");
+    await user.clear(cmdInput);
+    await user.type(cmdInput, "./worker --fast");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
+    expect(setRootDir).toHaveBeenCalledTimes(1);
+    expect(setRootDir).toHaveBeenCalledWith("svc-docker", "services/worker", {
+      dockerfilePath: "Dockerfile.prod",
+      dockerContext: "ctx",
+      dockerCommand: "./worker --fast",
+    });
+  });
+
+  it("opens for native and Docker cron jobs with their Command / Docker Command", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <BuildDeploySection
+        serviceId="crn-native"
+        rootDir={null}
+        runtime="node"
+        buildCommand="npm ci"
+        startCommand="node job.js"
+        command="node override.js"
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showDeployCard={false}
+        showBuildCommand
+        cron
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "jobs",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const nativeDialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(nativeDialog).getByLabelText("Build Command")).toHaveValue(
+      "npm ci",
+    );
+    expect(within(nativeDialog).getByLabelText("Command")).toHaveValue(
+      "node override.js",
+    );
+    await user.click(
+      within(nativeDialog).getByRole("button", { name: "Update Fields" }),
+    );
+    expect(setRootDir).toHaveBeenCalledWith("crn-native", "jobs", {
+      buildCommand: "npm ci",
+      startCommand: "node override.js",
+    });
+    unmount();
+
+    setRootDir.mockClear();
+    render(
+      <BuildDeploySection
+        serviceId="crn-docker"
+        rootDir={null}
+        runtime="docker"
+        dockerfilePath="Dockerfile.cron"
+        dockerContext="."
+        command="./run-cron"
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showDeployCard={false}
+        showDockerfilePath
+        cron
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "cron",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dockerDialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(dockerDialog).getByLabelText("Dockerfile Path")).toHaveValue(
+      "Dockerfile.cron",
+    );
+    expect(within(dockerDialog).getByLabelText("Docker Command")).toHaveValue(
+      "./run-cron",
+    );
+    await user.click(
+      within(dockerDialog).getByRole("button", { name: "Update Fields" }),
+    );
+    expect(setRootDir).toHaveBeenCalledWith("crn-docker", "cron", {
+      dockerfilePath: "Dockerfile.cron",
+      dockerContext: ".",
+      dockerCommand: "./run-cron",
+    });
+  });
+
+  it("closing Verify Settings via Cancel or Escape saves nothing and discards modal edits", async () => {
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="app"
+        rootDir={null}
+        runtime="node"
+        buildCommand="npm ci"
+        startCommand="node index.js"
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showBuildCommand
+        showStartCommand
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "backend",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    const modalBuild = within(dialog).getByLabelText("Build Command");
+    await user.clear(modalBuild);
+    await user.type(modalBuild, "discarded-cmd");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(
+      screen.queryByRole("dialog", { name: "Verify Settings" }),
+    ).not.toBeInTheDocument();
+    expect(setRootDir).not.toHaveBeenCalled();
+
+    // Reopening starts fresh from the persisted Build Command, not the discarded draft.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const reopened = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    expect(within(reopened).getByLabelText("Build Command")).toHaveValue(
+      "npm ci",
+    );
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("dialog", { name: "Verify Settings" }),
+    ).not.toBeInTheDocument();
+    expect(setRootDir).not.toHaveBeenCalled();
+  });
+
+  it("keeps Verify Settings open when setRootDir fails so the user can retry or cancel", async () => {
+    setRootDir.mockResolvedValueOnce(false);
+    const user = userEvent.setup();
+    render(
+      <BuildDeploySection
+        serviceId="app"
+        rootDir={null}
+        runtime="node"
+        buildCommand="npm ci"
+        startCommand="node index.js"
+        autoDeploy={false}
+        preDeployCommand={null}
+        showPreDeployCommand={false}
+        showBuildCommand
+        showStartCommand
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Root Directory" }),
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Root Directory" }),
+      "backend",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Verify Settings",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Update Fields" }),
+    );
+    expect(setRootDir).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("dialog", { name: "Verify Settings" }),
+    ).toBeInTheDocument();
   });
 });
