@@ -383,6 +383,11 @@ const koTeam: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
   },
+  "team.invitePaymentInfo": {
+    message: "멤버를 초대하기 전에 이 팀의 결제 정보를 추가해 주세요.",
+    description:
+      "Invite dialog: bex-api refused the invite because the workspace needs payment info, a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED) (Render's words, w10/071)",
+  },
   "team.youSuffix": {
     message: "(나)",
     description:

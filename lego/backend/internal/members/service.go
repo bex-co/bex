@@ -779,14 +779,14 @@ func (s *Service) InviteMany(ctx context.Context, workspaceID string, emails []s
 }
 
 // inviteAddresses runs one workspace invite request. Admin-only (can_manage).
-// The gates, the role, the plan's roles and its member cap answer for the
-// whole request, before anything is written: accepted members plus
-// outstanding invites plus every address about to be invited must fit (Hobby
-// is single-member). Each address is then refused on its own (an invalid
-// one, a member, an org's third Billing person, a Guest's second workspace,
-// an outstanding invite) or invited. The invitee joins by accepting it signed
-// in with that email, from the emailed link or their pending invites
-// (AcceptInvite, w10/m1104).
+// The gates, the role, the plan's roles, its member cap and the workspace's
+// billing answer for the whole request, before anything is written: accepted
+// members plus outstanding invites plus every address about to be invited
+// must fit (Hobby is single-member). Each address is then refused on its own
+// (an invalid one, a member, an org's third Billing person, a Guest's second
+// workspace, an outstanding invite) or invited. The invitee joins by
+// accepting it signed in with that email, from the emailed link or their
+// pending invites (AcceptInvite, w10/m1104).
 func (s *Service) inviteAddresses(ctx context.Context, workspaceID string, emails []string, role string) ([]inviteOutcome[InviteView], error) {
 	// The allowed-write audit row is deferred to after the invite row exists —
 	// its target (the invite id) is minted by the store, so recording at
@@ -881,6 +881,15 @@ func (s *Service) inviteAddresses(ctx context.Context, workspaceID string, email
 			fmt.Sprintf("the %s plan is limited to %d workspace member(s); upgrade to invite more", tenant.Plan, lim.MaxMembers),
 			tenant.Plan, lim.MaxMembers,
 		)
+	}
+	// Render refuses an invite while the team needs payment info ("cannot
+	// invite to a team that needs payment info", w10/071): its billingStatus
+	// PAYMENT_METHOD_REQUIRED is a paid plan with no payment method here
+	// (PAYMENT_REQUIRED, 402), and SUSPENDED is dunning enforcement holding
+	// the workspace (BILLING_ENFORCED, 409). These are the gates every paid
+	// create runs, so the same workspaces that cannot create cannot invite.
+	if err := s.RequireBillingFor(ctx, workspaceID, tenant.Plan != store.PlanHobby); err != nil {
+		return nil, err
 	}
 
 	inviter, _ := core.IdentityFrom(ctx)

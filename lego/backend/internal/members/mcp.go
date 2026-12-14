@@ -107,7 +107,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_workspace_member",
 		Title:       "Invite workspace member",
-		Description: "Invite a teammate to a workspace by email at a role; they join when they accept it signed in with that email. bex extension over Render's MCP.",
+		Description: "Invite a teammate to a workspace by email at a role; they join when they accept it signed in with that email. Refused while the workspace needs payment info, as Render refuses it: a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in inviteMemberArgs) (*mcp.CallToolResult, InviteView, error) {
 		inv, err := s.Invite(ctx, core.NamedWorkspace(ctx), in.Email, in.Role)
 		return nil, inv, err
@@ -116,7 +116,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_workspace_members",
 		Title:       "Invite workspace members",
-		Description: "Invite several teammates to a workspace by email at once, at one role. Answers the addresses invited (success, invites) and each one that was not with its code (errors): INVALID_EMAIL, MEMBER_ALREADY_EXISTS, INVITE_ALREADY_PENDING, or an organization's Billing or Guest rule. A request the plan's seats cannot take whole invites nobody (PLAN_LIMIT). bex extension over Render's MCP.",
+		Description: "Invite several teammates to a workspace by email at once, at one role. Answers the addresses invited (success, invites) and each one that was not with its code (errors): INVALID_EMAIL, MEMBER_ALREADY_EXISTS, INVITE_ALREADY_PENDING, or an organization's Billing or Guest rule. A request the plan's seats cannot take whole invites nobody (PLAN_LIMIT), and so does one while the workspace needs payment info, as on Render: a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in inviteMembersArgs) (*mcp.CallToolResult, InviteBatchView, error) {
 		res, err := s.InviteMany(ctx, core.NamedWorkspace(ctx), in.Emails, in.Role)
 		return nil, res, err

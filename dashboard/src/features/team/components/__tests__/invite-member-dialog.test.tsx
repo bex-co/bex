@@ -264,6 +264,33 @@ describe("InviteMemberDialog", () => {
       "Emails: an invite request takes at most 100 email addresses",
     );
   });
+
+  // w10/071: Render refuses an invite to a team that needs payment info and
+  // says so under the addresses; bex-api answers a paid plan with no payment
+  // method (payment_info_required) or billing enforcement (BILLING_ENFORCED).
+  it.each(["payment_info_required", "BILLING_ENFORCED"])(
+    "asks for payment info when the workspace needs it (%s), inviting no one",
+    async (code) => {
+      mutate.mockRejectedValue(
+        codedGraphQLError(code, {}, "workspace billing enforcement is active"),
+      );
+      const { user, field } = await openDialog();
+      await user.type(field, "carol@example.com,");
+      await user.click(send());
+
+      const sentence =
+        "Please add payment info for this team before inviting members.";
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      expect(field).toHaveAccessibleDescription(sentence);
+      expect(screen.queryByText("An error occurred.")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/billing enforcement is active/i),
+      ).not.toBeInTheDocument();
+      expect(onInvited).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    },
+  );
 });
 
 describe("InviteMemberDialog seats", () => {

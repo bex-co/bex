@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { InviteWorkspaceMembersDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
+  hasGraphQLErrorCode,
+  isPaymentRequiredError,
   mutationErrorMessage,
   planLimitExtensions,
 } from "@/common/lib/graphql-error";
@@ -24,6 +26,14 @@ export interface UseInviteMemberResult {
   clearProblem: () => void;
 }
 
+/** Render's "needs payment info": no payment method on a paid plan, or
+ *  billing enforcement holding the workspace. */
+function needsPaymentInfo(err: unknown): boolean {
+  return (
+    isPaymentRequiredError(err) || hasGraphQLErrorCode(err, "BILLING_ENFORCED")
+  );
+}
+
 /**
  * Wires the invite dialog to bex-api's `inviteWorkspaceMembers` (w10/m1105),
  * Render's inviteUsersToTeam, and reads its answer by Render's rule
@@ -34,7 +44,9 @@ export interface UseInviteMemberResult {
  * A request-wide refusal is a GraphQL error. Its PLAN_LIMIT code (never its
  * English) picks the plan wall's sentence: the seat cap (limit > 0) in
  * Render's words, a role the plan does not offer (limit 0) with the plan's
- * name. Another refusal shows its own reason inline.
+ * name. A workspace that needs payment info (no payment method on a paid plan,
+ * or billing enforcement) gets Render's sentence under the addresses, where
+ * Render puts it (w10/071). Another refusal shows its own reason inline.
  */
 export function useInviteMember(workspaceId: string): UseInviteMemberResult {
   const { t } = useTranslations();
@@ -70,7 +82,9 @@ export function useInviteMember(workspaceId: string): UseInviteMemberResult {
                     ? t("team.inviteSeatLimit")
                     : t("team.inviteErrorPlanLimitRole", { plan: params.plan }),
               }
-            : { at: "alert", lines: [mutationErrorMessage(err, failed)] },
+            : needsPaymentInfo(err)
+              ? { at: "field", message: t("team.invitePaymentInfo") }
+              : { at: "alert", lines: [mutationErrorMessage(err, failed)] },
         );
         return "failed";
       }

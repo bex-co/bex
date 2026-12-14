@@ -395,6 +395,12 @@ const esTeam: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
   },
+  "team.invitePaymentInfo": {
+    message:
+      "Agrega la información de pago de este equipo antes de invitar a miembros.",
+    description:
+      "Invite dialog: bex-api refused the invite because the workspace needs payment info, a paid plan with no payment method (PAYMENT_REQUIRED) or billing enforcement (BILLING_ENFORCED) (Render's words, w10/071)",
+  },
   "team.youSuffix": {
     message: "(tú)",
     description:
