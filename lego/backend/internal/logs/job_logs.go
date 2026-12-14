@@ -97,16 +97,28 @@ func (s *Service) jobTarget(ctx context.Context, q *LogQuery) (app *appv1alpha1.
 	if app, err = s.authorizeJobOwner(ctx, jobID); err != nil {
 		return nil, false, err
 	}
-	if err := q.validate(); err != nil {
+	if err := q.refuseSandboxFilters(); err != nil {
 		return nil, false, err
+	}
+	ok, err = s.jobTargetRest(ctx, q, app, jobID)
+	return app, ok, err
+}
+
+// jobTargetRest is jobTarget past authorization and the sandbox-filter
+// refusal: it validates and scopes q for an already-authorized job read.
+// jobLogLabelValues enters here after its own authorization, so it can
+// judge the label between the two steps without authorizing twice.
+func (s *Service) jobTargetRest(ctx context.Context, q *LogQuery, app *appv1alpha1.App, jobID string) (bool, error) {
+	if err := q.validate(); err != nil {
+		return false, err
 	}
 	if !q.scopeToJob(app, jobID) {
-		return app, false, nil
+		return false, nil
 	}
 	if err := s.applyWorkspacePlan(ctx, app, q, true); err != nil {
-		return nil, false, err
+		return false, err
 	}
-	return app, true, nil
+	return true, nil
 }
 
 func (s *Service) queryJobLogs(ctx context.Context, q LogQuery) ([]LogEntry, error) {
@@ -123,10 +135,18 @@ func (s *Service) queryJobLogs(ctx context.Context, q LogQuery) ([]LogEntry, err
 }
 
 func (s *Service) jobLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
+	jobID := q.App
+	app, err := s.authorizeJobOwner(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
+		return nil, err
+	}
 	if err := checkLabel(label, admitted); err != nil {
 		return nil, err
 	}
-	app, ok, err := s.jobTarget(ctx, &q)
+	ok, err := s.jobTargetRest(ctx, &q, app, jobID)
 	if err != nil || !ok {
 		return []string{}, err
 	}

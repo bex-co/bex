@@ -390,7 +390,7 @@ func (q LogQuery) forResource(id string) LogQuery {
 // list_log_label_values so sandbox partitioning, datastore skipping, and
 // scope-error handling stay identical on both surfaces.
 func (s *Service) queryLogLabelValues(ctx context.Context, resolved savedsearch.ResolvedScope, label string, q LogQuery) ([]string, error) {
-	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
+	if err := s.checkSandboxShape(ctx, resolved.IDs, q); err != nil {
 		return nil, err
 	}
 	if resolved.Scoped {

@@ -1257,9 +1257,6 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 	if isSandboxGroupResource(q.App) {
 		return s.querySandboxLogs(ctx, q)
 	}
-	if err := q.refuseSandboxFilters(); err != nil {
-		return nil, err
-	}
 	if isJobResource(q.App) {
 		return s.queryJobLogs(ctx, q)
 	}
@@ -1269,6 +1266,9 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 	requested := q.App
 	app, err := s.AuthorizeApp(logResourceCtx(ctx, requested), core.RelCanViewLogs, requested)
 	if err != nil {
+		return nil, err
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
 		return nil, err
 	}
 	resource := appLogResource(app.Labels, requested)
@@ -1530,6 +1530,9 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 		}
 	}
 	target.resource = requested
+	if err := q.refuseSandboxFilters(); err != nil {
+		return tailTarget{}, err
+	}
 	// CNPG and Valkey pods change rarely, and a slower re-list only delays
 	// re-attaching to a restarted container; each is an uncached pod LIST.
 	target.relist = 5 * s.tailRelistInterval()
@@ -1645,9 +1648,6 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	if isSandboxGroupResource(q.App) {
 		return s.sandboxLogLabelValues(ctx, label, q)
 	}
-	if err := q.refuseSandboxFilters(); err != nil {
-		return nil, err
-	}
 	if isJobResource(q.App) {
 		return s.jobLogLabelValues(ctx, label, q, admitted)
 	}
@@ -1657,6 +1657,9 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	requested := q.App
 	app, err := s.AuthorizeApp(logResourceCtx(ctx, requested), core.RelCanViewLogs, requested)
 	if err != nil {
+		return nil, err
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
 		return nil, err
 	}
 	resource := appLogResource(app.Labels, requested)
@@ -1841,9 +1844,6 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	if isSandboxGroupResource(q.App) {
 		return s.followSandboxLogs(ctx, q, emit, heartbeat)
 	}
-	if err := q.refuseSandboxFilters(); err != nil {
-		return err
-	}
 	if isJobResource(q.App) {
 		return s.followJobLogs(ctx, q, emit, heartbeat)
 	}
@@ -1853,6 +1853,9 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	requested := q.App
 	app, err := s.AuthorizeApp(logResourceCtx(ctx, requested), core.RelCanViewLogs, requested)
 	if err != nil {
+		return err
+	}
+	if err := q.refuseSandboxFilters(); err != nil {
 		return err
 	}
 	resource := appLogResource(app.Labels, requested)

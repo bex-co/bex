@@ -114,7 +114,9 @@ func (q LogQuery) sandboxFilters() error {
 
 // refuseSandboxFilters refuses, on any other resource, what only a sandbox
 // group carries: the `sandbox` filter and the sandbox type. Either would
-// otherwise select nothing, or widen an app read to its app lines.
+// otherwise select nothing, or widen an app read to its app lines. Callers
+// run it after authorizing the named resource, so a caller who may not read
+// it reads the authz refusal, never this argument's 400.
 func (q LogQuery) refuseSandboxFilters() error {
 	if len(q.Sandbox) > 0 {
 		return fmt.Errorf("%w: the sandbox filter applies to a sandbox group resource (sbg-)", core.ErrBadRequest)
@@ -145,6 +147,23 @@ func (s *Service) checkSandboxResources(ctx context.Context, resources []string,
 	}
 	if groups < len(resources) {
 		return fmt.Errorf("%w: a sandbox group's logs are read on their own, without services, Postgres or Key Value", core.ErrBadRequest)
+	}
+	return nil
+}
+
+// checkSandboxShape is the adapters' upfront sandbox check: a read naming a
+// sandbox group gets checkSandboxResources' grant and mixing refusals before
+// any read; a read naming none needs neither here, because each resource's
+// verb refuses the sandbox filters after authorizing that resource — so an
+// unauthorized caller reads the authz refusal, never the argument's 400. An
+// empty (scoped) read has no verb to refuse them, so it refuses here, after
+// the scope already resolved it.
+func (s *Service) checkSandboxShape(ctx context.Context, resources []string, q LogQuery) error {
+	if slices.ContainsFunc(resources, isSandboxGroupResource) {
+		return s.checkSandboxResources(ctx, resources, q)
+	}
+	if len(resources) == 0 {
+		return q.refuseSandboxFilters()
 	}
 	return nil
 }
