@@ -1,6 +1,6 @@
 # w22 · m987 — CI: every REST response bex's Go suites produce parses with Render's Python SDK models
 
-**Worker:** worker22 **Goal:** a REST response that Render's pinned Python SDK cannot parse fails CI unless it is listed with the board item that owns it, so a new client-fatal divergence cannot ship unnoticed. **Status:** blocked (t001–t003 and t005–t007 done in `3a4b092f02`; t004's acceptance, a green `backend-test.yml` run on `main` that ran the step, and t008 wait for production's pin to carry it)
+**Worker:** worker22 **Goal:** a REST response that Render's pinned Python SDK cannot parse fails CI unless it is listed with the board item that owns it, so a new client-fatal divergence cannot ship unnoticed. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | `rendertest.Wrap` writes each checked `/v1` response to `$BEX_RENDERTEST_CORPUS` when it is set — **DONE** | 45m | — |
 | [t002](done/t002.md) | `scripts/render-sdk-models-check.py` parses each recorded response with the pinned SDK's parser for its operation — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | A known-failure list, each line with its owner; anything else fails — **DONE** | 1h | t002 |
-| [t004](t004.md) | `backend-test.yml` runs the API and apps suites with the corpus, then the check, at the SDK version the compat harness pins | 1h | t003 |
+| [t004](done/t004.md) | `backend-test.yml` runs the API and apps suites with the corpus, then the check, at the SDK version the compat harness pins — **DONE** | 1h | t003 |
 | [t005](done/t005.md) | First run: file each new failure and note the check in ADR018 § API contract — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~5h40m**.
 
@@ -95,3 +95,20 @@ Total: **8 tasks, ~5h40m**.
 - **DoD 3, 4, 5:** each known line names an open or blocked item (`pm-board-validate.py` check 5 passes); the step reads `python_sdk_version` from `scripts/render-sdk-compat.sh`, as `scripts.yml` does; ADR018 § API contract says that an allowlisted divergence the SDK cannot read needs an owner in the list.
 - **Left:** DoD 1, a green `backend-test.yml` run on `main` that ran the step (t004's acceptance), then t008. `deploy.yml` calls `backend-test.yml`, so a production pin that carries this ship's commit proves it.
 
+
+## Unblocked 2026-12-14, pin (`/loopx w22`)
+
+- **Affected:** t004, then t008.
+- **Source:** verified evidence. Production's newest pin is `a856d3934a` (`chore(deploy): pin platform images to c6b53722a450`), and `git merge-base --is-ancestor 3a4b092f02 c6b53722a450` holds. The `deploy.yml` run that wrote it, 49228574307 on `c6b53722a450`, calls `backend-test.yml`: its job `test-backend / backend` (151446911042) ran the step "Render's Python SDK parses every recorded response" after `go test ./... (backend)`, and the step passed.
+- **Remaining gates:** none.
+- **Next:** record the run in t004, then t008. Acceptance: this README's definition of done.
+
+## Closed 2026-12-14 (`/loopx w22`)
+
+Every item of the definition of done holds. Production pin `c6b53722a450` carries `3a4b092f02`.
+
+1. **CI runs the check on `main`, and it passes.** In `deploy.yml` run 49228574307 on `c6b53722a450`, which wrote that pin, the reusable `backend-test.yml` job `test-backend / backend` (151446911042) ran "Render's Python SDK parses every recorded response" after `go test ./... (backend)`. It parsed 4,356 responses of 231 operations and found 14 distinct failures, all known, none lapsed, then passed. The push runs 49228574109 (same commit) and 49221157990 (`3d3beacf98`, the first on `main` to carry the step) passed it as well (t004).
+2. **A mutation turns it red.** With `ServiceType` lacking `web_service`, the check over the first full corpus exits 1. It names `retrieve-service` and three other service operations with the SDK model, the exception, the JSON path and the first test (§ First run and outcome; t007).
+3. **Every known line has an open owner.** The 14 lines of `scripts/render-sdk-compat/models_known.txt` name w10/m373, w22/095 and w22/096, all parked. w22/094 closed, and its three lines went with its fix. `python3 scripts/pm-board-validate.py` passes, and its check 5 fails a line whose owner has closed.
+4. **One SDK version.** The step reads `python_sdk_version` from `scripts/render-sdk-compat.sh`, as `scripts.yml` does. Run 49228574307's log shows the `sed` over that file.
+5. **ADR018.** [ADR018 § API contract](../../../../docs/ADR018/api-contract.md) says that the allowlist excuses a schema divergence, not a client crash. A divergence the SDK cannot read needs an owner in `models_known.txt`.
