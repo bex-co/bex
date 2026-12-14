@@ -320,20 +320,27 @@ func (l *RateLimits) RequestBuckets(r *http.Request) []core.RateLimitBucket {
 
 // charge spends one operation of class for a GraphQL field or an MCP tool,
 // from the same bucket a REST route spends. With refund the request's
-// general tokens are given back, so the operation is counted once; a refusal
-// carries the surface's rate-limit code and, where the request still has a
-// response header, the general limiter's Retry-After and RateLimit headers.
+// general tokens are given back, so the operation is counted once; on
+// admission the response's RateLimit headers are refreshed from the sandbox
+// class bucket, and a refusal carries the surface's rate-limit code and,
+// where the request still has a response header, the general limiter's
+// Retry-After and RateLimit headers.
 func (l *RateLimits) charge(ctx context.Context, class RateClass, code string, refund bool) error {
 	if l == nil {
 		return nil
 	}
 	scope := core.RateLimitScopeFrom(ctx)
 	now := l.now()
+	refunded := false
 	if refund {
-		scope.Refund(ctx, now)
+		refunded = scope.Refund(ctx, now)
 	}
-	_, err := core.ChargeRateLimit(ctx, scope.Header(), now, code, l.bucket(ctx, class))
-	return err
+	states, err := core.ChargeRateLimit(ctx, scope.Header(), now, code, l.bucket(ctx, class))
+	if err != nil {
+		return err
+	}
+	scope.SetHeaders(refunded, states...)
+	return nil
 }
 
 // handle mounts a REST sandbox route. The general limiter charges the route's

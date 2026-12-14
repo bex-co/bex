@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -180,6 +181,15 @@ func envFromArgs(raw any) (map[string]string, error) {
 	return env, nil
 }
 
+// selectsSandboxDetails reports whether the GraphQL selection requests any
+// field populated by Service.withDetails (lifecycle start/trigger/source or
+// imported-image name).
+func selectsSandboxDetails(p graphql.ResolveParams) bool {
+	return slices.ContainsFunc([]string{"startedAt", "trigger", "source", "sourceBuild"}, func(field string) bool {
+		return gqlutil.Selects(p, field)
+	})
+}
+
 func (s *Service) GraphQLQuery() graphql.Fields {
 	fields := graphql.Fields{
 		"sandboxes": &graphql.Field{
@@ -194,12 +204,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"sandboxGroupId": gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				out, err := s.listFiltered(gqlutil.OwnerScoped(p), gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "name"), gqlutil.Str(p.Args, "sandboxGroupId"))
+				ctx := gqlutil.OwnerScoped(p)
+				out, err := s.listFiltered(ctx, gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "name"), gqlutil.Str(p.Args, "sandboxGroupId"))
 				if err != nil {
 					return nil, err
 				}
 				// REST's order: newest first, which a page keeps.
-				return gqlutil.PageInOrder(p, out, func(b Sandbox) string { return b.ID })
+				page, err := gqlutil.PageInOrder(p, out, func(b Sandbox) string { return b.ID })
+				if err != nil {
+					return nil, err
+				}
+				if selectsSandboxDetails(p) {
+					return s.withDetails(ctx, s.WorkspaceOrDefault(ctx), page)
+				}
+				return page, nil
 			},
 		},
 		// Render's execution history, newest first (w32/m298).
@@ -258,9 +276,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// (a link) asks for none of them, and only the drawer's read
 				// asks what the sandbox cost (w1/m759).
 				cost := gqlutil.Selects(p, "cost")
-				if cost || slices.ContainsFunc([]string{"startedAt", "trigger", "source", "sourceBuild"}, func(field string) bool {
-					return gqlutil.Selects(p, field)
-				}) {
+				if cost || selectsSandboxDetails(p) {
 					return s.GetDetailed(gqlutil.OwnerScoped(p), p.Args["id"].(string), cost)
 				}
 				return s.Get(gqlutil.OwnerScoped(p), p.Args["id"].(string))
@@ -315,7 +331,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				if raw, ok := p.Args["networkPolicy"].(map[string]any); ok {
 					policy = networkPolicyFromArgs(raw)
 				}
-				return s.Create(p.Context, CreateRequest{
+				box, err := s.Create(p.Context, CreateRequest{
 					OwnerID:            gqlutil.Str(p.Args, "ownerId"),
 					Template:           gqlutil.Str(p.Args, "template"),
 					Plan:               Plan(gqlutil.Str(p.Args, "plan")),
@@ -332,6 +348,18 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					SnapshotName:       gqlutil.Str(p.Args, "snapshotName"),
 					ExposedPorts:       portsFromArgs(p.Args["exposedPorts"]),
 				})
+				if err != nil {
+					return nil, err
+				}
+				if selectsSandboxDetails(p) {
+					ws := cmp.Or(box.Workspace, s.WorkspaceOrDefault(gqlutil.OwnerScoped(p)))
+					enriched, err := s.withDetails(core.WithWorkspace(p.Context, ws), ws, []Sandbox{box})
+					if err != nil {
+						return nil, err
+					}
+					return enriched[0], nil
+				}
+				return box, nil
 			},
 		},
 		"suspendSandbox": &graphql.Field{

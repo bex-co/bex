@@ -413,6 +413,76 @@ func TestGraphQLAndMCPSandboxRequestsLeaveTheGeneralBudget(t *testing.T) {
 	}
 }
 
+// w33/032 (w34-routine/231): MCP and GraphQL sandbox calls emit Render's
+// per-class RateLimit-Limit / RateLimit-Remaining / RateLimit-Reset headers
+// (matching REST) instead of the refunded general bucket's stale 500.
+func TestSandboxMCPAndGraphQLReportRenderClassRateLimitHeaders(t *testing.T) {
+	_, h, _ := rateLimitedSandboxServer(t, 500)
+
+	postMCP := func(tool string, args map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": tool, "arguments": args},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(string(payload)))
+		r.Header.Set("Authorization", "Bearer token-a")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	assertRL := func(label string, rec *httptest.ResponseRecorder, wantLimit, wantRem, wantReset string) {
+		t.Helper()
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("%s unexpectedly rate limited: %s", label, rec.Body.String())
+		}
+		if rec.Header().Get("RateLimit-Limit") != wantLimit ||
+			rec.Header().Get("RateLimit-Remaining") != wantRem ||
+			rec.Header().Get("RateLimit-Reset") != wantReset {
+			t.Errorf("%s RateLimit headers = Limit:%q Remaining:%q Reset:%q, want %s/%s/%s",
+				label,
+				rec.Header().Get("RateLimit-Limit"),
+				rec.Header().Get("RateLimit-Remaining"),
+				rec.Header().Get("RateLimit-Reset"),
+				wantLimit, wantRem, wantReset)
+		}
+	}
+
+	// REST control (read: 400).
+	assertRL("REST GET /v1/sandboxes", do(t, h, http.MethodGet, "/v1/sandboxes?ownerId=tea-a", "token-a", ""), "400", "399", "1")
+
+	// MCP sandbox operations across four Render classes (400 / 100 / 10 / 1000).
+	assertRL("MCP list_sandboxes", postMCP("list_sandboxes", map[string]any{"workspaceId": "tea-a"}), "400", "398", "1")
+	assertRL("MCP list_sandbox_groups", postMCP("list_sandbox_groups", map[string]any{"workspaceId": "tea-a"}), "400", "397", "1")
+	assertRL("MCP create_sandbox_group", postMCP("create_sandbox_group", map[string]any{"workspaceId": "tea-a", "name": "ci"}), "100", "99", "1")
+	assertRL("MCP create_sandbox_snapshot", postMCP("create_sandbox_snapshot", map[string]any{"workspaceId": "tea-a", "sandboxId": "sbx-1", "kind": "filesystem"}), "10", "9", "6")
+	assertRL("MCP sandbox_exec", postMCP("sandbox_exec", map[string]any{"workspaceId": "tea-a", "id": "sbx-1", "command": "true"}), "1000", "999", "1")
+
+	// GraphQL sandbox operations across read (400), create (100), group write (100),
+	// and terminate (1000), plus multi-field reads.
+	assertRL("GQL Query.sandboxes", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } }`)), "400", "396", "1")
+	assertRL("GQL Query.sandboxGroups", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxGroups(ownerId:"tea-a") { id } }`)), "400", "395", "1")
+	assertRL("GQL multi-field reads", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ a: sandboxes(ownerId:"tea-a") { id } b: sandboxGroups(ownerId:"tea-a") { id } }`)), "400", "393", "2")
+	assertRL("GQL Mutation.createSandbox", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { createSandbox(ownerId:"tea-a") { id } }`)), "100", "99", "1")
+	assertRL("GQL Mutation.createSandboxGroup", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { createSandboxGroup(ownerId:"tea-a", name:"g") { id } }`)), "100", "98", "2")
+	assertRL("GQL Mutation.terminateSandbox", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`mutation { terminateSandbox(id:"sbx-1", ownerId:"tea-a") }`)), "1000", "999", "1")
+
+	// Mixed GraphQL document keeps the tighter of general vs sandbox class.
+	assertRL("GQL mixed (general=500, read=400)", do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } services { id } }`)), "400", "392", "2")
+
+	_, hLow, _ := rateLimitedSandboxServer(t, 3)
+	assertRL("GQL mixed (general=3, read=400)", do(t, hLow, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } services { id } }`)), "3", "2", "20")
+	assertRL("GQL pure-sandbox overrides general=3", do(t, hLow, http.MethodPost, "/graphql", "token-a", gqlBody(`{ sandboxes(ownerId:"tea-a") { id } }`)), "400", "398", "1")
+}
+
 // Each member of a GraphQL batch pays a general token of its own (ADR006) and
 // is judged alone: a sandbox-only member gives its token back, and a mixed
 // member beside it keeps paying.

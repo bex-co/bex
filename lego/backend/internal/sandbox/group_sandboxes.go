@@ -72,6 +72,16 @@ func (s *Service) groupSandboxes(ctx context.Context, groupID string) (context.C
 	return s.groupSandboxesAs(ctx, groupID, core.CurrentVerb(ctx))
 }
 
+// workspaceSandboxes returns every live and ended sandbox of ws that the
+// caller may see (newest first), memoized per request when RequestMemo is
+// armed so multiple groups or group-page queries in one GraphQL document share
+// a single OpenSandbox listing.
+func (s *Service) workspaceSandboxes(ctx context.Context, ws string) ([]Sandbox, error) {
+	return core.Memoized(ctx, "sandbox.workspaceSandboxes:"+ws, func() ([]Sandbox, error) {
+		return s.listFilteredRules(ctx, renderListStatuses, "", "", false)
+	})
+}
+
 // groupSandboxesAs is groupSandboxes with the audit verb named by the
 // caller, for a GraphQL adapter that authorizes before judging its time
 // arguments: the verb the calling verb recorded, not the closure's frame.
@@ -87,12 +97,19 @@ func (s *Service) groupSandboxesAs(ctx context.Context, groupID, verb string) (c
 	if err := validateGroupID(groupID); err != nil {
 		return ctx, nil, err
 	}
-	key := "sandbox.groupSandboxes:" + s.WorkspaceOrDefault(ctx) + ":" + groupID
-	boxes, err := core.Memoized(ctx, key, func() ([]Sandbox, error) {
-		return s.listFilteredRules(ctx, renderListStatuses, "", groupID, false)
-	})
-	// A copy: the memo's slice is shared by every reader of the document.
-	return ctx, slices.Clone(boxes), err
+	if err := s.requireGroups(); err != nil {
+		return ctx, nil, err
+	}
+	all, err := s.workspaceSandboxes(ctx, s.WorkspaceOrDefault(ctx))
+	if err != nil {
+		return ctx, nil, err
+	}
+	if _, err := s.storedGroup(ctx, groupID); err != nil {
+		return ctx, nil, err
+	}
+	// core.Filter returns a fresh slice so callers never alias the memoized
+	// workspace slice.
+	return ctx, core.Filter(all, func(b Sandbox) bool { return b.SandboxGroupID == groupID }), nil
 }
 
 // matchesIDOrName is the pages' search: an id exactly or a name in part,
@@ -172,6 +189,18 @@ func createdWithin(b Sandbox, after, before *time.Time) bool {
 	return (after == nil || !b.CreatedAt.Before(*after)) && (before == nil || b.CreatedAt.Before(*before))
 }
 
+// countRunningSandboxes counts how many of boxes currently hold a concurrency
+// slot (holdsSlotStatus).
+func countRunningSandboxes(boxes []Sandbox) int {
+	n := 0
+	for _, b := range boxes {
+		if holdsSlotStatus(b.Status) {
+			n++
+		}
+	}
+	return n
+}
+
 // GroupRunningCount is how many of the group's sandboxes hold a concurrency
 // slot now (holdsSlotStatus): Render's "Creating, running, resuming, or
 // suspending now".
@@ -180,7 +209,7 @@ func (s *Service) GroupRunningCount(ctx context.Context, groupID string) (int, e
 	if err != nil {
 		return 0, err
 	}
-	return len(core.Filter(boxes, func(b Sandbox) bool { return holdsSlotStatus(b.Status) })), nil
+	return countRunningSandboxes(boxes), nil
 }
 
 // RunBucket is one interval of a group's run chart: the runs that ended in it.
@@ -308,7 +337,7 @@ func (s *Service) withDetails(ctx context.Context, ws string, boxes []Sandbox) (
 					boxes[i].details.createdBy = e.UserEmail
 				}
 			case LifecycleReady:
-				if boxes[i].details.startedAt == nil {
+				if boxes[i].details.startedAt == nil && boxes[i].Status != StatusCreating {
 					at := e.At.UTC()
 					boxes[i].details.startedAt = &at
 				}

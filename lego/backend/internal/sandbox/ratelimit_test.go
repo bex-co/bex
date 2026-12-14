@@ -432,6 +432,9 @@ func TestMCPToolSpendsItsClassAndRefusesByName(t *testing.T) {
 		if res := call(); res.IsError {
 			t.Fatalf("capture %d refused: %+v", i+1, res.Content)
 		}
+		if i == 0 && (header.Get("RateLimit-Limit") != "10" || header.Get("RateLimit-Remaining") != "9" || header.Get("RateLimit-Reset") != "6") {
+			t.Fatalf("first capture headers = %v, want Limit=10 Remaining=9 Reset=6", header)
+		}
 	}
 	res := call()
 	text, _ := res.Content[0].(*mcp.TextContent)
@@ -446,5 +449,117 @@ func TestMCPToolSpendsItsClassAndRefusesByName(t *testing.T) {
 	}
 	if got := int(general.TokensAt(*now)); got != 5 {
 		t.Fatalf("general tokens = %d, want all 5 given back", got)
+	}
+}
+
+// w33/032 (w34-routine/231): admitted MCP and GraphQL sandbox charges refresh
+// Render's per-class RateLimit-* headers in place of the refunded general
+// bucket's stale 500, report the tightest class across multi-field and mixed
+// GraphQL documents, and never overwrite an earlier sibling refusal.
+func TestSandboxChargeRefreshesRateLimitHeadersOnMCPAndGraphQL(t *testing.T) {
+	limits, now := frozenLimits(nil)
+	s := &Service{RateLimits: limits}
+
+	// MCP tools across distinct Render classes overwrite stale general 500 headers.
+	for _, tc := range []struct {
+		class                       RateClass
+		wantLimit, wantRem, wantRst string
+	}{
+		{RateClassRead, "400", "399", "1"},
+		{RateClassGroupWrite, "100", "99", "1"},
+		{RateClassCreate, "100", "99", "1"},
+		{RateClassCapture, "10", "9", "6"},
+		{RateClassExec, "1000", "999", "1"},
+		{RateClassTerminate, "1000", "999", "1"},
+	} {
+		t.Run("charge/"+string(tc.class), func(t *testing.T) {
+			general := core.NewKeyedRateLimiter[string](500, 500, time.Minute, time.Minute).Bucket("id:user-" + string(tc.class))
+			states, wait, _ := core.TakeRateLimitBuckets(t.Context(), *now, 1, core.LocalRateLimitBucket(general))
+			if wait != 0 {
+				t.Fatalf("general take wait = %v", wait)
+			}
+			h := http.Header{}
+			core.SetRateLimitHeaders(h, false, states...)
+			if h.Get("RateLimit-Limit") != "500" {
+				t.Fatalf("seeded general limit = %q, want 500", h.Get("RateLimit-Limit"))
+			}
+			ctx := core.WithRateLimitScope(asUser("user-"+string(tc.class)),
+				core.NewRateLimitScope(h, []core.RateLimitBucket{core.LocalRateLimitBucket(general)}, false))
+			if err := limits.charge(ctx, tc.class, mcpRateLimitedCode, true); err != nil {
+				t.Fatalf("charge(%s): %v", tc.class, err)
+			}
+			if h.Get("RateLimit-Limit") != tc.wantLimit || h.Get("RateLimit-Remaining") != tc.wantRem || h.Get("RateLimit-Reset") != tc.wantRst {
+				t.Errorf("%s headers = Limit:%q Remaining:%q Reset:%q, want %s/%s/%s",
+					tc.class, h.Get("RateLimit-Limit"), h.Get("RateLimit-Remaining"), h.Get("RateLimit-Reset"),
+					tc.wantLimit, tc.wantRem, tc.wantRst)
+			}
+		})
+	}
+
+	// GraphQL multi-field and mixed documents.
+	noop := &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (any, error) { return "ok", nil }}
+	queryFields := s.limitedFields("Query", graphql.Fields{
+		"sandboxes":     &graphql.Field{Type: graphql.String, Resolve: noop.Resolve},
+		"sandboxGroups": &graphql.Field{Type: graphql.String, Resolve: noop.Resolve},
+	})
+	queryFields["services"] = &graphql.Field{Type: graphql.String, Resolve: noop.Resolve}
+	mutationFields := s.limitedFields("Mutation", graphql.Fields{
+		"createSandboxSnapshot": &graphql.Field{Type: graphql.String, Resolve: noop.Resolve},
+		"terminateSandbox":      &graphql.Field{Type: graphql.String, Resolve: noop.Resolve},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: queryFields}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: mutationFields}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runDoc := func(user string, generalBurst int, doc string) (*graphql.Result, http.Header) {
+		t.Helper()
+		general := core.NewKeyedRateLimiter[string](float64(generalBurst), generalBurst, time.Minute, time.Minute).Bucket("id:" + user)
+		states, wait, _ := core.TakeRateLimitBuckets(t.Context(), *now, 1, core.LocalRateLimitBucket(general))
+		if wait != 0 {
+			t.Fatalf("general take wait = %v", wait)
+		}
+		h := http.Header{}
+		core.SetRateLimitHeaders(h, false, states...)
+		ctx := core.WithRateLimitScope(asUser(user), core.NewRateLimitScope(h, []core.RateLimitBucket{core.LocalRateLimitBucket(general)}, false))
+		return graphql.Do(graphql.Params{Schema: schema, RequestString: doc, Context: ctx}), h
+	}
+
+	// Same-class multi-field query decrements to the post-second-field remaining count.
+	res, h := runDoc("gql-multi-read", 500, `{ sandboxes sandboxGroups }`)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "400" || h.Get("RateLimit-Remaining") != "398" {
+		t.Fatalf("multi-read = errs:%v headers:%v, want Limit=400 Remaining=398", res.Errors, h)
+	}
+
+	// Cross-class multi-field mutations report the tighter bucket in either order.
+	res, h = runDoc("gql-cross-1", 500, `mutation { createSandboxSnapshot terminateSandbox }`)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "10" || h.Get("RateLimit-Remaining") != "9" {
+		t.Fatalf("capture+terminate = errs:%v headers:%v, want Limit=10 Remaining=9", res.Errors, h)
+	}
+	res, h = runDoc("gql-cross-2", 500, `mutation { terminateSandbox createSandboxSnapshot }`)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "10" || h.Get("RateLimit-Remaining") != "9" {
+		t.Fatalf("terminate+capture = errs:%v headers:%v, want Limit=10 Remaining=9", res.Errors, h)
+	}
+
+	// Mixed document keeps the tighter of general vs sandbox class.
+	res, h = runDoc("gql-mixed-tight-general", 3, `{ sandboxes services }`)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "3" || h.Get("RateLimit-Remaining") != "2" {
+		t.Fatalf("mixed (general=3) = errs:%v headers:%v, want Limit=3 Remaining=2", res.Errors, h)
+	}
+	res, h = runDoc("gql-mixed-wide-general", 500, `{ sandboxes services }`)
+	if res.HasErrors() || h.Get("RateLimit-Limit") != "400" || h.Get("RateLimit-Remaining") != "399" {
+		t.Fatalf("mixed (general=500) = errs:%v headers:%v, want Limit=400 Remaining=399", res.Errors, h)
+	}
+
+	// A sibling field admitted after an earlier field hit 429 never overwrites Retry-After / Remaining=0.
+	if got := spend(limits, asUser("gql-refused"), RateClassCapture, 10); got != 10 {
+		t.Fatalf("spent %d captures, want 10", got)
+	}
+	res, h = runDoc("gql-refused", 500, `mutation { createSandboxSnapshot terminateSandbox }`)
+	if len(res.Errors) != 1 || h.Get("Retry-After") == "" || h.Get("RateLimit-Limit") != "10" || h.Get("RateLimit-Remaining") != "0" {
+		t.Fatalf("refused+admitted = errs:%v headers:%v, want Retry-After and 10/0", res.Errors, h)
 	}
 }

@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -86,6 +87,87 @@ var sandboxGroupPatchInput = graphql.NewInputObject(graphql.InputObjectConfig{
 	},
 })
 
+// withGroupCounters attaches GraphQL's lazy SandboxGroup counters
+// (runningSandboxCount, credentialCount, deletionSummary) onto g. When
+// workspaceBoxes is non-nil (Query.sandboxGroups), every group in the page
+// shares one workspace sandbox listing rather than re-listing OpenSandbox per
+// group.
+func (s *Service) withGroupCounters(g Group, workspaceBoxes func(context.Context) ([]Sandbox, error)) Group {
+	groupBoxes := func(wsCtx context.Context) ([]Sandbox, error) {
+		all, err := workspaceBoxes(wsCtx)
+		if err != nil {
+			return nil, err
+		}
+		return core.Filter(all, func(b Sandbox) bool { return b.SandboxGroupID == g.ID }), nil
+	}
+	g.running = func(ctx context.Context) (int, error) {
+		wsCtx := core.WithWorkspace(ctx, g.OwnerID)
+		if workspaceBoxes != nil {
+			boxes, err := groupBoxes(wsCtx)
+			if err != nil {
+				return 0, err
+			}
+			return countRunningSandboxes(boxes), nil
+		}
+		return s.GroupRunningCount(wsCtx, g.ID)
+	}
+	g.deletion = func(ctx context.Context) (GroupDeletionSummary, error) {
+		wsCtx := core.WithWorkspace(ctx, g.OwnerID)
+		if workspaceBoxes != nil {
+			boxes, err := groupBoxes(wsCtx)
+			if err != nil {
+				return GroupDeletionSummary{}, err
+			}
+			return s.groupDeletionSummary(wsCtx, g.OwnerID, g.ID, boxes)
+		}
+		return s.GroupDeletionSummary(wsCtx, g.ID)
+	}
+	// A deployment that keeps no credentials has no count: its panel draws
+	// their unavailable state, not a list. The parent resolver already held
+	// the caller to can_view (or can_create), all a list needs.
+	if s.requireCredentials() == nil {
+		g.credentials = func(ctx context.Context) (int, error) {
+			rows, err := s.Credentials.ListSandboxGroupCredentials(ctx, g.OwnerID, g.ID)
+			if err != nil {
+				return 0, store.MapError(err)
+			}
+			return len(rows), nil
+		}
+	}
+	return g
+}
+
+// withGroupPageCounters attaches GraphQL's lazy SandboxGroup counters to every
+// group in a page, sharing a single workspace sandbox listing across the page
+// (even when the caller's context has no request memo armed).
+func (s *Service) withGroupPageCounters(ws string, groups []Group) []Group {
+	if len(groups) == 0 {
+		return groups
+	}
+	var (
+		mu     sync.Mutex
+		loaded bool
+		cached []Sandbox
+	)
+	workspaceBoxes := func(ctx context.Context) ([]Sandbox, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if loaded {
+			return cached, nil
+		}
+		boxes, err := s.workspaceSandboxes(ctx, ws)
+		if err != nil {
+			return nil, err
+		}
+		cached, loaded = boxes, true
+		return cached, nil
+	}
+	for i := range groups {
+		groups[i] = s.withGroupCounters(groups[i], workspaceBoxes)
+	}
+	return groups
+}
+
 func (s *Service) groupQueryFields() graphql.Fields {
 	return graphql.Fields{
 		"sandboxGroups": &graphql.Field{
@@ -109,7 +191,10 @@ func (s *Service) groupQueryFields() graphql.Fields {
 					return nil, err
 				}
 				groups, _, err := s.listGroupsFetched(ctx, gqlutil.Str(p.Args, "cursor"), limit)
-				return groups, err
+				if err != nil {
+					return nil, err
+				}
+				return s.withGroupPageCounters(s.WorkspaceOrDefault(ctx), groups), nil
 			},
 		},
 		"sandboxGroup": &graphql.Field{
@@ -124,25 +209,7 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				g.running = func(ctx context.Context) (int, error) {
-					return s.GroupRunningCount(core.WithWorkspace(ctx, g.OwnerID), id)
-				}
-				g.deletion = func(ctx context.Context) (GroupDeletionSummary, error) {
-					return s.GroupDeletionSummary(core.WithWorkspace(ctx, g.OwnerID), id)
-				}
-				// A deployment that keeps no credentials has no count: its
-				// panel draws their unavailable state, not a list. GetGroup
-				// already held the caller to can_view, all a list needs.
-				if s.requireCredentials() == nil {
-					g.credentials = func(ctx context.Context) (int, error) {
-						rows, err := s.Credentials.ListSandboxGroupCredentials(ctx, g.OwnerID, id)
-						if err != nil {
-							return 0, store.MapError(err)
-						}
-						return len(rows), nil
-					}
-				}
-				return g, nil
+				return s.withGroupCounters(g, nil), nil
 			},
 		},
 	}
@@ -159,15 +226,25 @@ func (s *Service) groupMutationFields() graphql.Fields {
 				"environmentId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.CreateGroup(p.Context, CreateGroupRequest{
+				g, err := s.CreateGroup(p.Context, CreateGroupRequest{
 					OwnerID:       gqlutil.Str(p.Args, "ownerId"),
 					Name:          p.Args["name"].(string),
 					Region:        gqlutil.Str(p.Args, "region"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
 				})
+				if err != nil {
+					return nil, err
+				}
+				return s.withGroupCounters(g, nil), nil
 			},
 		},
-		"setDefaultSandboxGroup": gqlutil.OwnedIDVerb(sandboxGroupGQLType, s.SetDefaultGroup),
+		"setDefaultSandboxGroup": gqlutil.OwnedIDVerb(sandboxGroupGQLType, func(ctx context.Context, id string) (Group, error) {
+			g, err := s.SetDefaultGroup(ctx, id)
+			if err != nil {
+				return Group{}, err
+			}
+			return s.withGroupCounters(g, nil), nil
+		}),
 		"deleteSandboxGroup": &graphql.Field{
 			Type: graphql.NewNonNull(graphql.Boolean),
 			Args: graphql.FieldConfigArgument{
@@ -191,7 +268,11 @@ func (s *Service) groupMutationFields() graphql.Fields {
 				"ownerId":       gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.SetGroupEnvironment(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "environmentId"))
+				g, err := s.SetGroupEnvironment(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "environmentId"))
+				if err != nil {
+					return nil, err
+				}
+				return s.withGroupCounters(g, nil), nil
 			},
 		},
 		// Render's dashboard renames a group with
@@ -215,7 +296,11 @@ func (s *Service) groupMutationFields() graphql.Fields {
 						update.Name = &name
 					}
 				}
-				return s.UpdateGroup(gqlutil.OwnerScoped(p), p.Args["id"].(string), update)
+				g, err := s.UpdateGroup(gqlutil.OwnerScoped(p), p.Args["id"].(string), update)
+				if err != nil {
+					return nil, err
+				}
+				return s.withGroupCounters(g, nil), nil
 			},
 		},
 	}

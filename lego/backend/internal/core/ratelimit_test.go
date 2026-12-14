@@ -238,8 +238,12 @@ func TestRateLimitScopeRefundsOnceAndNeverPastTheBurst(t *testing.T) {
 	if got := RateLimitScopeFrom(ctx); got != scope || got.Header() == nil {
 		t.Fatalf("scope from context = %+v", got)
 	}
-	scope.Refund(ctx, later)
-	scope.Refund(ctx, later)
+	if !scope.Refund(ctx, later) {
+		t.Fatal("first Refund returned false, want true")
+	}
+	if scope.Refund(ctx, later) {
+		t.Fatal("second Refund returned true, want false")
+	}
 	for name, bucket := range map[string]*rate.Limiter{"subject": subject, "workspace": workspace} {
 		if n := drain(bucket, later); n != 2 {
 			t.Errorf("%s bucket admitted %d after two refunds of one request, want 2: its own token back, once", name, n)
@@ -253,10 +257,83 @@ func TestRateLimitScopeRefundsOnceAndNeverPastTheBurst(t *testing.T) {
 	}
 	// No scope: every method is a no-op.
 	var none *RateLimitScope
-	none.Refund(t.Context(), now)
+	if none.Refund(t.Context(), now) {
+		t.Fatal("nil scope Refund returned true")
+	}
+	none.SetHeaders(true, RateLimitBucketState{Tokens: 9, RPS: 1, Burst: 10})
 	if RateLimitScopeFrom(t.Context()) != nil || none.Header() != nil {
 		t.Fatal("a missing scope is not empty")
 	}
+}
+
+func TestRateLimitScopeSetHeaders(t *testing.T) {
+	general := RateLimitBucketState{Tokens: 499, RPS: 500.0 / 60, Burst: 500}
+	lowGeneral := RateLimitBucketState{Tokens: 2, RPS: 3.0 / 60, Burst: 3}
+	read := RateLimitBucketState{Tokens: 399, RPS: 400.0 / 60, Burst: 400}
+	read2 := RateLimitBucketState{Tokens: 398, RPS: 400.0 / 60, Burst: 400}
+	exec := RateLimitBucketState{Tokens: 999, RPS: 1000.0 / 60, Burst: 1000}
+	capture := RateLimitBucketState{Tokens: 9, RPS: 10.0 / 60, Burst: 10}
+
+	assertHeaders := func(t *testing.T, h http.Header, wantLimit, wantRemaining string) {
+		t.Helper()
+		if h.Get("RateLimit-Limit") != wantLimit || h.Get("RateLimit-Remaining") != wantRemaining {
+			t.Fatalf("headers = %v, want Limit=%s Remaining=%s", h, wantLimit, wantRemaining)
+		}
+	}
+
+	// Primary scope replace=true overwrites stale general headers even when the
+	// operation bucket has more remaining tokens than the refunded general one.
+	h := http.Header{}
+	SetRateLimitHeaders(h, false, general)
+	scope := NewRateLimitScope(h, nil, false)
+	scope.SetHeaders(true, exec)
+	assertHeaders(t, h, "1000", "999")
+
+	// Subsequent non-replacing charges keep the tighter remaining count.
+	scope.SetHeaders(false, capture)
+	assertHeaders(t, h, "10", "9")
+	scope.SetHeaders(false, exec)
+	assertHeaders(t, h, "10", "9")
+
+	// Primary scope replace=true also overrides a tighter refunded general bucket.
+	hLow := http.Header{}
+	SetRateLimitHeaders(hLow, false, lowGeneral)
+	NewRateLimitScope(hLow, nil, false).SetHeaders(true, read)
+	assertHeaders(t, hLow, "400", "399")
+
+	// Mixed request (replace=false) keeps a tighter unrefunded general bucket,
+	// and updates when the operation bucket is tighter.
+	hMixedTight := http.Header{}
+	SetRateLimitHeaders(hMixedTight, false, lowGeneral)
+	NewRateLimitScope(hMixedTight, nil, false).SetHeaders(false, read)
+	assertHeaders(t, hMixedTight, "3", "2")
+
+	hMixedWide := http.Header{}
+	SetRateLimitHeaders(hMixedWide, false, general)
+	NewRateLimitScope(hMixedWide, nil, false).SetHeaders(false, read)
+	assertHeaders(t, hMixedWide, "400", "399")
+
+	// Once a refusal wrote Retry-After, later admitted sibling fields keep it.
+	hRefused := http.Header{}
+	SetRateLimitRefusal(hRefused, 6*time.Second, RateLimitBucketState{Tokens: 0, RPS: 10.0 / 60, Burst: 10})
+	NewRateLimitScope(hRefused, nil, false).SetHeaders(true, read)
+	if hRefused.Get("Retry-After") != "6" {
+		t.Fatalf("Retry-After = %q, want 6", hRefused.Get("Retry-After"))
+	}
+	assertHeaders(t, hRefused, "10", "0")
+
+	// Batch members past the first never clobber a tighter existing header even
+	// when they refund their own batch token, while still tightening.
+	hBatch := http.Header{}
+	SetRateLimitHeaders(hBatch, false, lowGeneral)
+	child := NewRateLimitScope(hBatch, nil, false).Another(false)
+	child.SetHeaders(true, read)
+	assertHeaders(t, hBatch, "3", "2")
+
+	hBatchRead := http.Header{}
+	SetRateLimitHeaders(hBatchRead, false, read)
+	NewRateLimitScope(hBatchRead, nil, false).Another(false).SetHeaders(true, read2)
+	assertHeaders(t, hBatchRead, "400", "398")
 }
 
 type failingRateLimitStore struct {

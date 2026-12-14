@@ -46,6 +46,14 @@ func (s *Service) GroupDeletionSummary(ctx context.Context, groupID string) (Gro
 	if err != nil {
 		return GroupDeletionSummary{}, err
 	}
+	group, err := s.storedGroup(ctx, groupID)
+	if err != nil {
+		return GroupDeletionSummary{}, err
+	}
+	return s.groupDeletionSummary(ctx, group.WorkspaceID, group.ID, boxes)
+}
+
+func (s *Service) groupDeletionSummary(ctx context.Context, workspaceID, groupID string, boxes []Sandbox) (GroupDeletionSummary, error) {
 	var out GroupDeletionSummary
 	for _, b := range boxes {
 		switch {
@@ -55,12 +63,8 @@ func (s *Service) GroupDeletionSummary(ctx context.Context, groupID string) (Gro
 			out.SuspendedSandboxCount++
 		}
 	}
-	group, err := s.storedGroup(ctx, groupID)
-	if err != nil {
-		return out, err
-	}
 	if s.requireSnapshots() == nil {
-		rows, err := s.Snapshots.Store.SandboxSnapshots(ctx, group.WorkspaceID, group.ID, "",
+		rows, err := s.Snapshots.Store.SandboxSnapshots(ctx, workspaceID, groupID, "",
 			[]string{store.SandboxSnapshotAvailable}, s.Now())
 		if err != nil {
 			return out, store.MapError(err)
@@ -68,14 +72,14 @@ func (s *Service) GroupDeletionSummary(ctx context.Context, groupID string) (Gro
 		out.SnapshotCount = len(rows)
 	}
 	if s.requireImages() == nil {
-		rows, err := s.Images.Store.SandboxBuilds(ctx, group.WorkspaceID, group.ID, "", nil)
+		rows, err := s.Images.Store.SandboxBuilds(ctx, workspaceID, groupID, "", nil)
 		if err != nil {
 			return out, store.MapError(err)
 		}
 		out.ImageCount = len(rows)
 	}
 	if s.requireCredentials() == nil {
-		rows, err := s.Credentials.ListSandboxGroupCredentials(ctx, group.WorkspaceID, group.ID)
+		rows, err := s.Credentials.ListSandboxGroupCredentials(ctx, workspaceID, groupID)
 		if err != nil {
 			return out, store.MapError(err)
 		}

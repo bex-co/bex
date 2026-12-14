@@ -582,11 +582,12 @@ func SetRateLimitRefusal(h http.Header, wait time.Duration, states ...RateLimitB
 // so it is counted once. A nil scope is a request no limiter admitted (a
 // test, the stdio transport): every method is a no-op.
 type RateLimitScope struct {
-	header    http.Header
-	general   []RateLimitBucket
-	usedStore bool
-	mu        sync.Mutex
-	refunded  bool
+	header      http.Header
+	general     []RateLimitBucket
+	usedStore   bool
+	batchMember bool
+	mu          sync.Mutex
+	refunded    bool
 }
 
 // NewRateLimitScope records the response header a refusal may still write to,
@@ -624,19 +625,50 @@ func (s *RateLimitScope) Another(usedStore bool) *RateLimitScope {
 	if s == nil {
 		return nil
 	}
-	return NewRateLimitScope(s.header, s.general, usedStore)
+	child := NewRateLimitScope(s.header, s.general, usedStore)
+	child.batchMember = true
+	return child
+}
+
+// SetHeaders refreshes the response's RateLimit-* headers after an admitted
+// operation-specific charge. A refusal already recorded on the response
+// (Retry-After) is never overwritten. When replace is true on the request's
+// primary scope (after refunding the general token), the refunded general
+// bucket's stale headers are replaced unconditionally; subsequent charges on
+// the same request, mixed GraphQL documents (where the general token was kept),
+// and GraphQL batch members past the first overwrite the headers only when no
+// remaining count is set yet or states carry a tighter remaining count.
+func (s *RateLimitScope) SetHeaders(replace bool, states ...RateLimitBucketState) {
+	if s == nil || s.header == nil || len(states) == 0 || s.header.Get("Retry-After") != "" {
+		return
+	}
+	if !replace || s.batchMember {
+		if prev, err := strconv.Atoi(s.header.Get("RateLimit-Remaining")); err == nil {
+			tight := states[0]
+			for _, st := range states[1:] {
+				if st.Tokens < tight.Tokens {
+					tight = st
+				}
+			}
+			if remaining := max(0, int(math.Floor(tight.Tokens+rateLimitFloatEpsilon))); remaining >= prev {
+				return
+			}
+		}
+	}
+	SetRateLimitHeaders(s.header, false, states...)
 }
 
 // Refund gives the scope's general tokens back at now, once, in the same store
-// (shared Postgres or local in-process) that originally charged them.
-func (s *RateLimitScope) Refund(ctx context.Context, now time.Time) {
+// (shared Postgres or local in-process) that originally charged them. It
+// reports whether this call performed the refund (true at most once per scope).
+func (s *RateLimitScope) Refund(ctx context.Context, now time.Time) bool {
 	if s == nil {
-		return
+		return false
 	}
 	s.mu.Lock()
 	if s.refunded {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	s.refunded = true
 	s.mu.Unlock()
@@ -657,7 +689,7 @@ func (s *RateLimitScope) Refund(ctx context.Context, now time.Time) {
 			if err != nil {
 				warnRateLimitStoreFallback("refund", err)
 			}
-			return
+			return true
 		}
 	}
 	for _, bucket := range s.general {
@@ -665,4 +697,5 @@ func (s *RateLimitScope) Refund(ctx context.Context, now time.Time) {
 			lim.ReserveN(now, -1)
 		}
 	}
+	return true
 }
