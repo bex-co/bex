@@ -2,6 +2,8 @@ import { lazy, Suspense } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { CardSkeleton } from "@/common/components/detail-skeletons";
 import { DeferredMount } from "@/common/components/deferred-mount";
+import { Card, CardContent } from "@/common/components/ui/card";
+import { DatabaseDatadog } from "@/features/databases/components/database-datadog";
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 import { ConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
 import { DatabaseDangerActions } from "@/features/databases/components/database-danger-actions";
@@ -53,6 +55,15 @@ export function DatabaseInfoPage() {
           onRenamed={() => void router.invalidate()}
           onChanged={() => void refetch()}
         />
+      </section>
+      {/* Render's Datadog API key, a General field there; its own card here so
+          the Details card keeps the shape its skeleton mirrors (w2/130). */}
+      <section id="datadog" className="scroll-mt-6">
+        <Card>
+          <CardContent>
+            <DatabaseDatadog database={database} />
+          </CardContent>
+        </Card>
       </section>
       <section id="connection" className="scroll-mt-6">
         {/* A revealed snapshot belongs to one publication and pooling state:

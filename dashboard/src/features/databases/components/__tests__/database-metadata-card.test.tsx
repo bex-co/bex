@@ -31,11 +31,6 @@ vi.mock("@/features/databases/components/database-upgrade-notices", () => ({
 }));
 // The read-replica field owns its mutation and its own tests
 // (database-read-replicas.test.tsx).
-// The Datadog field owns its mutation and its own tests
-// (database-datadog.test.tsx).
-vi.mock("@/features/databases/components/database-datadog", () => ({
-  DatabaseDatadog: () => <div data-testid="datadog" />,
-}));
 vi.mock("@/features/databases/components/database-read-replicas", () => ({
   DatabaseReadReplicas: () => <div data-testid="read-replicas" />,
 }));

@@ -6,7 +6,6 @@ import { RelativeAge } from "@/common/components/relative-time";
 import { DatabaseConnectionPoolField } from "@/features/databases/components/database-connection-pool-field";
 import { DatabaseExpiryValue } from "@/features/databases/components/database-expiry";
 import { DatabaseNameRow } from "@/features/databases/components/database-name-row";
-import { DatabaseDatadog } from "@/features/databases/components/database-datadog";
 import { DatabaseReadReplicas } from "@/features/databases/components/database-read-replicas";
 import { DatabaseVersionValue } from "@/features/databases/components/database-upgrade-notices";
 import {
@@ -62,16 +61,13 @@ export function DatabaseMetadataCard({
       title={t("databases.metaTitle")}
       lead={<DatabaseNameRow database={database} onRenamed={onRenamed} />}
       footer={
-        <div className="space-y-4">
+        <>
           <DatabaseReadReplicas database={database} />
           <DatabaseConnectionPoolField
             database={database}
             onChanged={onChanged}
           />
-          <div className="border-t pt-4">
-            <DatabaseDatadog database={database} />
-          </div>
-        </div>
+        </>
       }
       rows={[
         // The same label the header badge shows: a suspended instance still

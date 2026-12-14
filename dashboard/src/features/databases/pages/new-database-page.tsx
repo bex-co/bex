@@ -186,8 +186,9 @@ export function NewDatabasePage({
       public: isPublic,
       highAvailability: enableHighAvailability,
       environmentId,
-      datadogApiKey: datadogApiKey.trim(),
-      datadogSite,
+      ...(datadogApiKey.trim()
+        ? { datadogApiKey: datadogApiKey.trim(), datadogSite }
+        : {}),
     });
     const id = await firstProject.create(
       (environmentId) => create(input(environmentId)),

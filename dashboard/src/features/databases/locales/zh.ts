@@ -2423,7 +2423,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
       "Datadog API key field label on the create form, Info and Customize recovery (w2/130; Render's datadogAPIKey)",
   },
   "databases.datadogKeyDescription": {
-    message: "可选。将此数据库的指标发送到您的 Datadog 账户。",
+    message: "可选。将此数据库的指标发送到你的 Datadog 账户。",
     description: "Create form hint under the Datadog API key field (w2/130)",
   },
   "databases.datadogKeyPlaceholder": {
@@ -2436,7 +2436,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description: "Datadog site select label (w2/130; Render's datadogSite)",
   },
   "databases.datadogSiteDescription": {
-    message: "您的 Datadog 账户所在站点。默认为 US1。",
+    message: "你的 Datadog 账户所在站点。默认为 US1。",
     description:
       "Hint under the Datadog site select (w2/130): the default is US1",
   },
