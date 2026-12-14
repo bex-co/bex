@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -286,8 +287,8 @@ func TestMaterializePullSecretExplicitIDClassifiesAndValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.materializePullSecret(ctx, core.DefaultTenant, app, "ghcr.io/acme/private:1", &foreign.ID); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("foreign id error = %v, want forbidden", err)
+	if _, _, err := s.materializePullSecret(ctx, core.DefaultTenant, app, "ghcr.io/acme/private:1", &foreign.ID); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("foreign id error = %v, want not found", err)
 	}
 	missing := "rgc-missing"
 	if _, _, err := s.materializePullSecret(ctx, core.DefaultTenant, app, "ghcr.io/acme/private:1", &missing); !errors.Is(err, core.ErrNotFound) {
@@ -315,5 +316,84 @@ func TestResolvePullCredentialUnknownIDNamesTheCredential(t *testing.T) {
 		if !errors.Is(err, core.ErrNotFound) || !errors.As(err, &coded) || coded.Code != core.NotFoundCode || err.Error() != want {
 			t.Fatalf("ValidatePullSecret(%q) = %v, want NOT_FOUND %q", id, err, want)
 		}
+	}
+}
+
+type unscopedReadForbiddingStore struct {
+	*fakeStore
+}
+
+func (u unscopedReadForbiddingStore) GetRegistryCredentialByID(context.Context, string) (store.RegistryCredential, error) {
+	return store.RegistryCredential{}, errors.New("unexpected unscoped GetRegistryCredentialByID call")
+}
+
+// Foreign-workspace registry credentials must be indistinguishable from
+// nonexistent ids in resolvePullCredential — same 404 NOT_FOUND, same message
+// shape, no unscoped lookup, and no host-mismatch or secret-presence leak
+// (w34-routine/175).
+func TestResolvePullCredentialConcealsForeignWorkspaceAsNotFound(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	kv := newFakeSecretKV()
+	s := &Service{
+		Base:   &core.Base{Client: fakeK8sClient(), Namespace: "default"},
+		Store:  unscopedReadForbiddingStore{fakeStore: st},
+		Secret: kv,
+	}
+	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}}
+
+	own, err := st.CreateRegistryCredential(ctx, "tea-a", "own-ghcr", "ghcr.io", "alice", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kv.Put(ctx, secretPath("tea-a", own.ID), map[string]string{"password": "own-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	foreignSameHost, err := st.CreateRegistryCredential(ctx, "tea-b", "foreign-ghcr", "ghcr.io", "bob", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kv.Put(ctx, secretPath("tea-b", foreignSameHost.ID), map[string]string{"password": "foreign-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	foreignOtherHost, err := st.CreateRegistryCredential(ctx, "tea-b", "foreign-docker", "docker.io", "bob", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deliberately omit OpenBao secret for foreignOtherHost too: neither host
+	// mismatch nor missing secret may leak for another workspace's credential.
+
+	assertNotFound := func(label, id string, err error) {
+		t.Helper()
+		want := fmt.Sprintf("registry credential %q not found", id)
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.NotFoundCode || err.Error() != want {
+			t.Fatalf("%s(%q) = %v, want 404 NOT_FOUND %q", label, id, err, want)
+		}
+	}
+
+	pulls := s.DeployPullSecretSource()
+	missingID := "rgc-00000000000000000000"
+	for _, tc := range []struct {
+		label string
+		ws    string
+		image string
+		id    string
+	}{
+		{"missing image", "tea-a", "ghcr.io/acme/app:1", missingID},
+		{"foreign same host", "tea-a", "ghcr.io/acme/app:1", foreignSameHost.ID},
+		{"foreign mismatched host without secret", "tea-a", "ghcr.io/acme/app:1", foreignOtherHost.ID},
+		{"foreign docker build", "tea-a", "", foreignSameHost.ID},
+		{"empty target workspace", "", "ghcr.io/acme/app:1", own.ID},
+	} {
+		id := tc.id
+		assertNotFound("ValidatePullSecret/"+tc.label, id, pulls.ValidatePullSecret(ctx, tc.ws, tc.image, &id))
+		_, _, matErr := pulls.MaterializePullSecret(ctx, tc.ws, app, tc.image, &id)
+		assertNotFound("MaterializePullSecret/"+tc.label, id, matErr)
+	}
+
+	// Positive control: tea-a's own credential resolves through the scoped lookup.
+	if err := pulls.ValidatePullSecret(ctx, "tea-a", "ghcr.io/acme/app:1", &own.ID); err != nil {
+		t.Fatalf("own credential ValidatePullSecret = %v", err)
 	}
 }

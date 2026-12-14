@@ -86,7 +86,7 @@ func TestRegistryCredentialCreateRefusesResolutionFailuresBeforeWrite(t *testing
 		err  error
 	}{
 		{name: "unknown", err: core.ErrNotFound},
-		{name: "foreign", err: core.ErrForbidden},
+		{name: "forbidden", err: core.ErrForbidden},
 		{name: "host-mismatch", err: core.ErrBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,7 +131,7 @@ func TestRESTRegistryCredentialFailureClassificationAndWireValidation(t *testing
 		status int
 	}{
 		{name: "unknown", err: core.ErrNotFound, status: http.StatusNotFound},
-		{name: "foreign", err: core.ErrForbidden, status: http.StatusForbidden},
+		{name: "forbidden", err: core.ErrForbidden, status: http.StatusForbidden},
 		{name: "host-mismatch", err: core.ErrBadRequest, status: http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

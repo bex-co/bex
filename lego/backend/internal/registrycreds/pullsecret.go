@@ -91,16 +91,21 @@ func (s *Service) resolvePullCredential(ctx context.Context, workspaceID, image 
 		host = registryHost(image)
 	}
 	id := strings.TrimSpace(*credentialID)
-	cred, err = s.Store.GetRegistryCredentialByID(ctx, id)
+	if workspaceID != "" {
+		cred, err = s.Store.GetRegistryCredential(ctx, workspaceID, id)
+	} else {
+		err = store.ErrNotFound
+	}
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, store.ErrNotFound), err == nil && cred.WorkspaceID != workspaceID:
 		// Names the id the caller sent, which may be a credential's name or a
-		// stale id: the image is not what is missing (w8/354).
+		// stale id: the image is not what is missing (w8/354). Scoping the
+		// lookup by workspaceID also makes nonexistent and foreign-workspace
+		// ids answer identically, closing the cross-tenant existence oracle
+		// (w34-routine/175).
 		return "", store.RegistryCredential{}, "", false, core.NotFound(fmt.Sprintf("registry credential %q", id))
 	case err != nil:
 		return "", store.RegistryCredential{}, "", false, err
-	case cred.WorkspaceID != workspaceID:
-		return "", store.RegistryCredential{}, "", false, fmt.Errorf("%w: registry credential %q does not belong to the target workspace", core.ErrForbidden, id)
 	case host != "" && !sameRegistryHost(cred.Host, host):
 		return "", store.RegistryCredential{}, "", false, fmt.Errorf("%w: registry credential %q is for %s, not %s", core.ErrBadRequest, id, cred.Host, host)
 	case host == "":

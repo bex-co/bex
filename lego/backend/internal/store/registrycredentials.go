@@ -118,10 +118,10 @@ func (s *PGStore) GetRegistryCredential(ctx context.Context, workspaceID, id str
 }
 
 // GetRegistryCredentialByID returns one credential without pre-scoping it to a
-// workspace. It exists for resource-binding resolvers that must distinguish an
-// unknown id (404) from an existing credential owned by another workspace
-// (403). Public credential reads continue to use GetRegistryCredential so this
-// lookup cannot accidentally become an unscoped read surface.
+// workspace. It exists only for scopeCredential's ScopeByID workspace-routing
+// read on by-id credential verbs (ADR072); resource-binding resolvers and
+// public credential reads use workspace-scoped GetRegistryCredential so
+// nonexistent and foreign-workspace ids answer identically (w34-routine/175).
 func (s *PGStore) GetRegistryCredentialByID(ctx context.Context, id string) (RegistryCredential, error) {
 	if !textBindable(id) {
 		return RegistryCredential{}, classify("registry credential", pgx.ErrNoRows)
