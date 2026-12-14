@@ -69,6 +69,54 @@ func TestScaleDownUnderBillingEnforcement(t *testing.T) {
 	}
 }
 
+// An invalid increase is a 400 on its own merits, never masked by the
+// dunning refusal: scale validates the requested count (1..MaxReplicas and
+// the plan's instance cap) before the billing gate, as its type and disk
+// checks already ran before it and as UpdateDisk's validation does (#486).
+// A valid increase still meets the gate.
+func TestScaleInvalidIncreaseMeetsNoBillingGate(t *testing.T) {
+	seed := func(tier string, replicas int32) (*Service, *enforcingBillingGate) {
+		app := tenantApp("web", "tea-a")
+		app.Spec.Tier, app.Spec.Replicas = tier, replicas
+		app.Labels[store.LabelManagedBy], app.Labels[store.LabelAppID] = store.ManagedByValue, "srv-test"
+		svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"}, app)
+		gate := &enforcingBillingGate{enforced: "tea-a"}
+		svc.Billing = gate
+		return svc, gate
+	}
+	ctx := paidGateContext()
+
+	t.Run("count above the maximum", func(t *testing.T) {
+		svc, gate := seed("starter", 1)
+		if _, err := svc.Scale(ctx, "web", store.MaxReplicas+1); !errors.Is(err, core.ErrBadRequest) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("Scale above max under enforcement = %v, want the 400 validation refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid increase consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("count above the plan cap", func(t *testing.T) {
+		svc, gate := seed("free", 1)
+		if _, err := svc.Scale(ctx, "web", 2); !errors.Is(err, core.ErrBadRequest) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("Scale above the free cap under enforcement = %v, want the 400 cap refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("over-cap increase consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("valid increase still meets the gate", func(t *testing.T) {
+		svc, gate := seed("starter", 1)
+		if _, err := svc.Scale(ctx, "web", 2); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("valid increase under enforcement = %v, want ErrBillingEnforced", err)
+		}
+		if len(gate.calls) != 1 {
+			t.Fatalf("valid increase consulted the billing gate %d times, want 1", len(gate.calls))
+		}
+	})
+}
+
 func TestScaleUsesSavedCountWhenTheAppProjectionLags(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
