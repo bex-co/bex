@@ -225,16 +225,21 @@ func (r *DatabaseReconciler) reconcileExportJob(
 		}
 	}
 
-	if reason, failed := exportJobFailure(job); failed {
+	if status.StartedAt == "" && job.Status.StartTime != nil {
+		status.StartedAt = job.Status.StartTime.UTC().Format(time.RFC3339)
+	}
+	if reason, code, failed := exportJobFailure(job); failed {
 		status.Phase = appv1alpha1.DatabaseExportFailed
 		status.CompletedAt = jobFinishedAt(job, now).Format(time.RFC3339)
 		status.FailureReason = reason
+		status.FailureCode = code
 		return nil
 	}
 	if exportJobComplete(job) {
 		status.Phase = appv1alpha1.DatabaseExportAvailable
 		status.CompletedAt = jobFinishedAt(job, now).Format(time.RFC3339)
 		status.FailureReason = ""
+		status.FailureCode = ""
 		// Keep the completed Job until its TTL elapses. If persisting Database
 		// status fails, the next reconcile can still observe completion instead of
 		// dispatching a duplicate dump.
@@ -243,11 +248,7 @@ func (r *DatabaseReconciler) reconcileExportJob(
 	if job.Status.Active > 0 || job.Status.StartTime != nil {
 		status.Phase = appv1alpha1.DatabaseExportRunning
 		if status.StartedAt == "" {
-			started := now
-			if job.Status.StartTime != nil {
-				started = job.Status.StartTime.Time
-			}
-			status.StartedAt = started.UTC().Format(time.RFC3339)
+			status.StartedAt = now.UTC().Format(time.RFC3339)
 		}
 	}
 	return nil
@@ -279,7 +280,7 @@ func (r *DatabaseReconciler) reconcileExportCleanupJob(
 		status.FailureReason = ""
 		return nil
 	}
-	if reason, failed := exportJobFailure(job); failed {
+	if reason, _, failed := exportJobFailure(job); failed {
 		// Expiry is retried rather than lying that the artifact is gone. Delete the
 		// failed Job so the next reconcile can dispatch a clean retry.
 		status.FailureReason = "artifact expiry failed: " + reason
@@ -488,7 +489,7 @@ func (r *DatabaseReconciler) countActiveExportJobs(ctx context.Context, db *appv
 		if exportJobComplete(j) {
 			continue
 		}
-		if _, failed := exportJobFailure(j); failed {
+		if _, _, failed := exportJobFailure(j); failed {
 			continue
 		}
 		active++
@@ -508,7 +509,7 @@ func exportJobComplete(job *batchv1.Job) bool {
 	return false
 }
 
-func exportJobFailure(job *batchv1.Job) (string, bool) {
+func exportJobFailure(job *batchv1.Job) (string, appv1alpha1.DatabaseExportFailureCode, bool) {
 	for _, condition := range job.Status.Conditions {
 		if condition.Type != batchv1.JobFailed || condition.Status != corev1.ConditionTrue {
 			continue
@@ -520,9 +521,19 @@ func exportJobFailure(job *batchv1.Job) (string, bool) {
 		if reason == "" {
 			reason = "export Job failed"
 		}
-		return reason, true
+		var code appv1alpha1.DatabaseExportFailureCode
+		switch condition.Reason {
+		case "DeadlineExceeded":
+			code = appv1alpha1.DatabaseExportFailureTimedOut
+		case "BackoffLimitExceeded":
+			// Only report retries_exhausted when the Job actually allowed retries.
+			if job.Spec.BackoffLimit != nil && *job.Spec.BackoffLimit > 0 {
+				code = appv1alpha1.DatabaseExportFailureRetriesExhausted
+			}
+		}
+		return reason, code, true
 	}
-	return "", false
+	return "", "", false
 }
 
 func jobFinishedAt(job *batchv1.Job, fallback time.Time) time.Time {

@@ -423,6 +423,7 @@ type databaseEventSurfaces struct {
 	t       *testing.T
 	dbName  string
 	st      *fakeStore
+	svc     *Service
 	schema  graphql.Schema
 	mux     *http.ServeMux
 	session *mcp.ClientSession
@@ -459,7 +460,7 @@ func newDatabaseEventSurfaces(t *testing.T, rows []store.ServiceEventLookup) *da
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	return &databaseEventSurfaces{t: t, dbName: db.Name, st: st, schema: schema, mux: mux, session: session}
+	return &databaseEventSurfaces{t: t, dbName: db.Name, st: st, svc: svc, schema: schema, mux: mux, session: session}
 }
 
 func (s *databaseEventSurfaces) gql(query string) map[string]any {
@@ -647,6 +648,176 @@ func TestDatabaseEventsWALArchiveCoverageEnd(t *testing.T) {
 			val, ok := got.Details["coverageEnd"]
 			if got.Type != TypePostgresWALArchiveFailed || got.Timestamp != w.timestamp || ok != (w.coverageEnd != nil) || (ok && val != w.coverageEnd) {
 				t.Errorf("%s[%d] = %+v, want timestamp=%q coverageEnd=%v", name, i, got, w.timestamp, w.coverageEnd)
+			}
+		}
+	}
+}
+
+// TestDatabaseEventsHAAndBackupTriggers is w37/m1114 t002: HA status changes
+// and logical backup events resolve and expose their triggering person (direct
+// member, API key via recorded ServiceEventActor, and live API-key creator
+// lookup) consistently across GraphQL databaseEvents, GraphQL serviceEvent(id),
+// REST GET /v1/events/{eventId} and MCP get_service_event; pre-migration
+// exports with no caller and PITR checkpoints expose no user.
+func TestDatabaseEventsHAAndBackupTriggers(t *testing.T) {
+	on := true
+	surf := newDatabaseEventSurfaces(t, []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "aud-ha-member:", At: now.Add(-time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresHAChanged, Caller: "kratos-alice", HighAvailabilityEnabled: &on}},
+		{Event: store.ServiceEventRow{Key: "aud-ha-key-actor:", At: now.Add(-2 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresHAChanged, Caller: "key-revoked", HighAvailabilityEnabled: &on, AuditChanges: store.AuditChanges{ServiceEventActor: new("kratos-bob")}}},
+		{Event: store.ServiceEventRow{Key: "aud-ha-key-live:", At: now.Add(-3 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresHAChanged, Caller: "key-live", HighAvailabilityEnabled: &on}},
+		{Event: store.ServiceEventRow{Key: "aud-bak-start:", At: now.Add(-4 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresBackupStarted, Caller: "key-live"}},
+		{Event: store.ServiceEventRow{Key: "fact:exp-done-member", At: now.Add(-5 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupCompleted, Caller: "kratos-alice"}},
+		{Event: store.ServiceEventRow{Key: "fact:exp-fail-key", At: now.Add(-6 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupFailed, Caller: "key-live"}},
+		{Event: store.ServiceEventRow{Key: "fact:exp-legacy", At: now.Add(-7 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupCompleted}},
+		{Event: store.ServiceEventRow{Key: "fact:pitr-done", At: now.Add(-8 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresPITRCheckpointCompleted, Caller: "kratos-alice"}},
+		{Event: store.ServiceEventRow{Key: "fact:pitr-fail", At: now.Add(-9 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresPITRCheckpointFailed, Caller: "kratos-alice"}},
+	})
+	surf.svc.UserIDs = fakeUserIDs{
+		"kratos-alice": "own-00000000000000000001",
+		"kratos-bob":   "own-00000000000000000002",
+	}
+	surf.svc.Identities = emailLookup{
+		"kratos-alice": "alice@example.com",
+		"kratos-bob":   "bob@example.com",
+	}
+	surf.svc.KeyCreators = coretest.KeyCreators{"key-live": "kratos-bob"}
+
+	const (
+		aliceID = "usr-00000000000000000001"
+		bobID   = "usr-00000000000000000002"
+	)
+	const fields = `id type serviceId timestamp details { user { id email } system }`
+	listed := surf.listGQL(fields)
+	want := []struct {
+		typ   string
+		id    string
+		email string
+	}{
+		{TypePostgresHAStatusChanged, aliceID, "alice@example.com"},
+		{TypePostgresHAStatusChanged, bobID, "bob@example.com"},
+		{TypePostgresHAStatusChanged, bobID, "bob@example.com"},
+		{TypePostgresBackupStarted, bobID, "bob@example.com"},
+		{TypePostgresBackupCompleted, aliceID, "alice@example.com"},
+		{TypePostgresBackupFailed, bobID, "bob@example.com"},
+		{TypePostgresBackupCompleted, "", ""},
+		{TypePostgresPITRCheckpointCompleted, "", ""},
+		{TypePostgresPITRCheckpointFailed, "", ""},
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(want))
+	}
+	for i, w := range want {
+		ev := listed[i]
+		details := ev["details"].(map[string]any)
+		var wantUser any
+		if w.id != "" {
+			wantUser = map[string]any{"id": w.id, "email": w.email}
+		}
+		if ev["type"] != w.typ || !reflect.DeepEqual(details["user"], wantUser) || details["system"] != nil {
+			t.Errorf("databaseEvents[%d] = %v, want type=%q user=%v system=nil", i, ev, w.typ, wantUser)
+		}
+		rest, mcpEv := surf.checkSingleEvent(i, ev, fields)
+		for name, got := range map[string]wireEvent{"REST": rest, "MCP": mcpEv} {
+			val, ok := got.Details["user"]
+			if got.Type != w.typ || ok != (wantUser != nil) || (ok && !reflect.DeepEqual(val, wantUser)) {
+				t.Errorf("%s[%d] = %+v, want type=%q user=%v", name, i, got, w.typ, wantUser)
+			}
+			if _, hasSystem := got.Details["system"]; hasSystem {
+				t.Errorf("%s[%d] unexpectedly set system: %+v", name, i, got)
+			}
+		}
+	}
+}
+
+// TestDatabaseEventsBackupRuntimeAndReason is w37/m1114 t004: logical exports
+// and PITR checkpoints expose runtimeInSeconds and closed backupFailureReason
+// consistently across GraphQL databaseEvents, GraphQL serviceEvent(id), REST
+// GET /v1/events/{eventId} and MCP get_service_event, omitting absent runtime
+// and non-closed failure reasons.
+func TestDatabaseEventsBackupRuntimeAndReason(t *testing.T) {
+	s95, s7200, s42 := int32(95), int32(7200), int32(42)
+	surf := newDatabaseEventSurfaces(t, []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "fact:exp-ok", At: now.Add(-time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupCompleted, RuntimeSeconds: &s95}},
+		{Event: store.ServiceEventRow{Key: "fact:exp-to", At: now.Add(-2 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupFailed, RuntimeSeconds: &s7200, ReasonCode: store.EventReasonTimedOut}},
+		{Event: store.ServiceEventRow{Key: "fact:exp-re", At: now.Add(-3 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupFailed, ReasonCode: store.EventReasonRetriesExhausted}},
+		{Event: store.ServiceEventRow{Key: "fact:exp-plain", At: now.Add(-4 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupFailed}},
+		{Event: store.ServiceEventRow{Key: "fact:pitr-ok", At: now.Add(-5 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresPITRCheckpointCompleted, RuntimeSeconds: &s42}},
+		{Event: store.ServiceEventRow{Key: "fact:pitr-fail", At: now.Add(-6 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresPITRCheckpointFailed, RuntimeSeconds: &s42}},
+	})
+	const fields = `id type serviceId timestamp details { runtimeInSeconds backupFailureReason restartReason }`
+	listed := surf.listGQL(fields)
+	want := []struct {
+		typ    string
+		rt     any
+		reason any
+	}{
+		{TypePostgresBackupCompleted, float64(95), nil},
+		{TypePostgresBackupFailed, float64(7200), "TIMED_OUT"},
+		{TypePostgresBackupFailed, nil, "RETRIES_EXHAUSTED"},
+		{TypePostgresBackupFailed, nil, nil},
+		{TypePostgresPITRCheckpointCompleted, float64(42), nil},
+		{TypePostgresPITRCheckpointFailed, float64(42), nil},
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(want))
+	}
+	for i, w := range want {
+		ev := listed[i]
+		details := ev["details"].(map[string]any)
+		if ev["type"] != w.typ || details["runtimeInSeconds"] != w.rt || details["backupFailureReason"] != w.reason || details["restartReason"] != "" {
+			t.Errorf("databaseEvents[%d] = %v, want type=%q runtime=%v reason=%v", i, ev, w.typ, w.rt, w.reason)
+		}
+		rest, mcpEv := surf.checkSingleEvent(i, ev, fields)
+		for name, got := range map[string]wireEvent{"REST": rest, "MCP": mcpEv} {
+			gotRT, hasRT := got.Details["runtimeInSeconds"]
+			gotR, hasR := got.Details["backupFailureReason"]
+			if got.Type != w.typ || hasRT != (w.rt != nil) || (hasRT && gotRT != w.rt) || hasR != (w.reason != nil) || (hasR && gotR != w.reason) {
+				t.Errorf("%s[%d] = %+v, want type=%q runtime=%v reason=%v", name, i, got, w.typ, w.rt, w.reason)
+			}
+		}
+	}
+}
+
+// TestDatabaseEventsRestoreSourceAndTargetTime is w37/m1114 t005:
+// postgres_restore_succeeded exposes sourceDatabaseId and optional RFC3339
+// targetTime across GraphQL databaseEvents, GraphQL serviceEvent(id), REST
+// GET /v1/events/{eventId} and MCP get_service_event; restore to latest omits
+// targetTime, and postgres_restore_failed / pre-migration restores omit both.
+func TestDatabaseEventsRestoreSourceAndTargetTime(t *testing.T) {
+	target := now.Add(-30 * time.Minute).UTC().Truncate(time.Second)
+	surf := newDatabaseEventSurfaces(t, []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "fact:res-pitr", At: now.Add(-time.Minute), Source: store.EventSourceFact, FactType: TypePostgresRestoreSucceeded, SourceDatabaseID: "dpg-src-pitr", RecoveryTargetTime: &target}},
+		{Event: store.ServiceEventRow{Key: "fact:res-latest", At: now.Add(-2 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresRestoreSucceeded, SourceDatabaseID: "dpg-src-latest"}},
+		{Event: store.ServiceEventRow{Key: "fact:res-legacy", At: now.Add(-3 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresRestoreSucceeded}},
+		{Event: store.ServiceEventRow{Key: "fact:res-fail", At: now.Add(-4 * time.Minute), Source: store.EventSourceFact, FactType: TypePostgresRestoreFailed, SourceDatabaseID: "dpg-src-fail", RecoveryTargetTime: &target}},
+	})
+	const fields = `id type serviceId timestamp details { sourceDatabaseId targetTime }`
+	listed := surf.listGQL(fields)
+	want := []struct {
+		typ    string
+		source any
+		target any
+	}{
+		{TypePostgresRestoreSucceeded, "dpg-src-pitr", target.Format(time.RFC3339)},
+		{TypePostgresRestoreSucceeded, "dpg-src-latest", nil},
+		{TypePostgresRestoreSucceeded, nil, nil},
+		{TypePostgresRestoreFailed, nil, nil},
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(listed), len(want))
+	}
+	for i, w := range want {
+		ev := listed[i]
+		details := ev["details"].(map[string]any)
+		if ev["type"] != w.typ || details["sourceDatabaseId"] != w.source || details["targetTime"] != w.target {
+			t.Errorf("databaseEvents[%d] = %v, want type=%q source=%v target=%v", i, ev, w.typ, w.source, w.target)
+		}
+		rest, mcpEv := surf.checkSingleEvent(i, ev, fields)
+		for name, got := range map[string]wireEvent{"REST": rest, "MCP": mcpEv} {
+			gotSrc, hasSrc := got.Details["sourceDatabaseId"]
+			gotTgt, hasTgt := got.Details["targetTime"]
+			if got.Type != w.typ || hasSrc != (w.source != nil) || (hasSrc && gotSrc != w.source) || hasTgt != (w.target != nil) || (hasTgt && gotTgt != w.target) {
+				t.Errorf("%s[%d] = %+v, want type=%q source=%v target=%v", name, i, got, w.typ, w.source, w.target)
 			}
 		}
 	}

@@ -442,7 +442,7 @@ func TestGetReturnsIndexedDatastoreConfigEvents(t *testing.T) {
 			name:     "ha status",
 			row:      store.ServiceEventRow{Verb: core.AuditVerbPostgresHAChanged, HighAvailabilityEnabled: &enabled},
 			wantType: TypePostgresHAStatusChanged,
-			want:     Details{HighAvailabilityEnabled: &enabled},
+			want:     Details{HighAvailabilityEnabled: &enabled, User: &core.UserRef{ID: "user-x"}},
 		},
 		{
 			name:     "connection pool",

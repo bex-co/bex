@@ -1653,7 +1653,47 @@ const koMetrics: Record<string, TranslationEntry> = {
   "metrics.eventDetailStartedBy": {
     message: "{user}님이 시작함",
     description:
-      "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+      "The Trigger of a database upgrade or backup another member started; user is their email (Render's wording, w37/m1007, w37/m1114)",
+  },
+  "metrics.eventDetailChangedByYou": {
+    message: "내가 변경함",
+    description:
+      "The Trigger of a database HA status change the viewer made (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailChangedBy": {
+    message: "{user}님이 변경함",
+    description:
+      "The Trigger of a database HA status change another member made; user is their email (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailSystemTrigger": {
+    message: "bex",
+    description:
+      "The Trigger of a system-initiated database HA status change (Render's 'Render' with bex for Render, w37/m1114)",
+  },
+  "metrics.eventDetailDuration": {
+    message: "소요 시간",
+    description:
+      "Label of a selected backup or PITR checkpoint event's runtime detail in the event timeline (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailBackupRetriesExhausted": {
+    message: "모든 재시도 실패",
+    description:
+      "Reason row on a failed backup or PITR checkpoint event whose retries were exhausted (Render's RETRIES_EXHAUSTED wording, w37/m1114)",
+  },
+  "metrics.eventDetailBackupTimedOut": {
+    message: "시간 초과",
+    description:
+      "Reason row on a failed backup or PITR checkpoint event that hit its deadline (Render's TIMED_OUT wording, w37/m1114)",
+  },
+  "metrics.eventDetailSourceDatabase": {
+    message: "원본 데이터베이스",
+    description:
+      "Label of the source database link on a selected Database restored event (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailRestoredTo": {
+    message: "복원 시점",
+    description:
+      "Label of the point-in-time target timestamp on a selected Database restored event (Render's wording, w37/m1114)",
   },
   "metrics.eventDetailBilling": {
     message: "결제",

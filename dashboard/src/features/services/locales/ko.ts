@@ -6509,6 +6509,11 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Cron run failure reason: the run exceeded its deadline (w4/m114)",
   },
+  "services.eventsReason.retries_exhausted": {
+    message: "모든 재시도에 실패했습니다.",
+    description:
+      "Backup failure reason: all retry attempts failed (w37/m1114)",
+  },
   "services.eventsReason.job.non_zero_exit": {
     message: "작업이 상태 코드 {exitCode}(으)로 종료되었습니다.",
     description:

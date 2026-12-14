@@ -172,6 +172,9 @@ const (
 	EventReasonOOMKilled   = "oom_killed"
 	EventReasonEvicted     = "evicted"
 	EventReasonTimedOut    = "timed_out"
+	// Why a Postgres backup or checkpoint failed (w37/m1114), mapped to Render's
+	// RETRIES_EXHAUSTED alongside EventReasonTimedOut → TIMED_OUT.
+	EventReasonRetriesExhausted = "retries_exhausted"
 	// A running service's process that ended on its own with status 0: the
 	// earlyExit reason of Render's "Server Failed" event (w8/m158). A crash
 	// and a memory kill of a running service use non_zero_exit and oom_killed.

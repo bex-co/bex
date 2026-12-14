@@ -804,6 +804,18 @@ const (
 	DatabaseExportExpired   DatabaseExportPhase = "expired"
 )
 
+// DatabaseExportFailureCode is the closed structured cause of a failed logical
+// export Job, projected from Kubernetes's JobFailed condition reason
+// (w37/m1114). Empty when the Job failed without one of these causes (for
+// example, a single-attempt failure with BackoffLimit=0).
+// +kubebuilder:validation:Enum=timed_out;retries_exhausted
+type DatabaseExportFailureCode string
+
+const (
+	DatabaseExportFailureTimedOut         DatabaseExportFailureCode = "timed_out"
+	DatabaseExportFailureRetriesExhausted DatabaseExportFailureCode = "retries_exhausted"
+)
+
 // DatabaseExportStatus is the operator-observed state for one request. The
 // artifact key and object-store coordinates are control-plane data only; API
 // adapters expose a freshly presigned URL, never the credential Secret.
@@ -843,6 +855,12 @@ type DatabaseExportStatus struct {
 	// FailureReason is populated for failed export or expiry Jobs.
 	// +optional
 	FailureReason string `json:"failureReason,omitempty"`
+
+	// FailureCode is the closed structured failure cause for a failed export
+	// Job (timed_out or retries_exhausted). Empty when unobserved or when a
+	// zero-retry export failed on its single attempt.
+	// +optional
+	FailureCode DatabaseExportFailureCode `json:"failureCode,omitempty"`
 }
 
 // DatabasePhase mirrors the provisioning and major-upgrade lifecycle.

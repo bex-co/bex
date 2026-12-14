@@ -236,6 +236,20 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// (RFC3339), when WAL archive coverage stopped advancing; null when
 		// unobserved.
 		"coverageEnd": gqlutil.TimeField(func(d Details) any { return d.CoverageEnd }),
+		// postgres_ha_status_changed (w37/m1114): true when the platform changed
+		// HA rather than a person (null today: every HA change is a user write).
+		"system": gqlutil.BoolField(func(d Details) any { return d.render.System }),
+		// postgres_backup_{completed,failed} and
+		// postgres_pitr_checkpoint_{completed,failed} (w37/m1114): Render's
+		// whole-second runtime and closed failure reason (TIMED_OUT |
+		// RETRIES_EXHAUSTED; backupFailureReason because reason owns
+		// BuildDeployEndReason).
+		"runtimeInSeconds":    gqlutil.IntField(func(d Details) any { return d.render.RuntimeInSeconds }),
+		"backupFailureReason": gqlutil.OptionalStrField(func(d Details) any { return d.backupFailureReason }),
+		// postgres_restore_succeeded (w37/m1114): Render's sourceDatabaseId
+		// and RFC3339 targetTime (null when restoring to latest).
+		"sourceDatabaseId": gqlutil.OptionalStrField(func(d Details) any { return d.SourceDatabaseID }),
+		"targetTime":       gqlutil.TimeField(func(d Details) any { return d.RecoveryTargetTime }),
 		// The datastore members REST and MCP send since w4/m379 (w4/655), in
 		// Render's names and from the same view: the pool toggle's enabled, the
 		// disk resize's sizes in GB, the HA status words, the replica counts,
@@ -362,6 +376,8 @@ var eventGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"details": gqlutil.Typed(eventDetailsGQLType, func(e Event) any {
 			d, render := e.Details, toRenderEvent(e).Details
 			d.render = &render
+			d.backupFailureReason = render.BackupFailureReason
+			d.SourceDatabaseID = render.SourceDatabaseID
 			if reason, ok := render.Reason.(*FailureReason); ok && reason.Unhealthy != "" {
 				d.unhealthy = &reason.Unhealthy
 			}

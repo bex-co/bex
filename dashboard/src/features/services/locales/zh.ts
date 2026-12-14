@@ -6372,6 +6372,10 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "运行达到 12 小时上限，已被终止。",
     description: "定时任务运行失败原因：运行超出时限（w4/m114）",
   },
+  "services.eventsReason.retries_exhausted": {
+    message: "每次重试均失败。",
+    description: "备份失败原因：所有重试均失败（w37/m1114）",
+  },
   "services.eventsReason.job.non_zero_exit": {
     message: "任务以状态码 {exitCode} 退出。",
     description:

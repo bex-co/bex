@@ -1251,6 +1251,7 @@ function DatastoreMetrics({
                     return event
                       ? databaseEventDetails(event, {
                           t,
+                          language: i18n.language,
                           viewerEmail,
                           databaseId: resource,
                           plan,

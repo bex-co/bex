@@ -174,8 +174,14 @@ func observedDatabaseStateFor(db *appv1alpha1.Database) (ObservedDatastoreState,
 	stampReadReplicaSyncObservation(&obs, &db.Status)
 	obs.PlatformSuspender = platformSuspender(core.DatabaseSuspenders(db))
 	obs.Generation = db.Generation
-	if db.Spec.Recovery != nil && db.Spec.Recovery.SourceBackupServerName != "" {
+	if db.Spec.Recovery != nil && (db.Spec.Recovery.SourceBackupServerName != "" || db.Spec.Recovery.SourceDatabase != "") {
 		obs.Recovering = true
+		obs.RecoverySourceDatabase = db.Spec.Recovery.SourceDatabase
+		if db.Spec.Recovery.TargetTime != "" {
+			if parsed, err := time.Parse(time.RFC3339, db.Spec.Recovery.TargetTime); err == nil {
+				obs.RecoveryTargetTime = parsed.UTC()
+			}
+		}
 	}
 	obs.SpecVersion = db.Spec.Version
 	obs.CurrentVersion = db.Status.CurrentVersion

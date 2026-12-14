@@ -105,6 +105,16 @@ type DatastoreEventFact struct {
 	// postgres_wal_archive_failed fact — Render's details.coverageEnd
 	// (w37/m1014). Nil when unobserved or on any other kind.
 	WALCoverageEnd *time.Time
+	// RuntimeSeconds is the whole-second duration of a completed or failed
+	// logical export or PITR checkpoint — Render's details.runtimeInSeconds
+	// (w37/m1114). Nil when unobserved or on any other kind.
+	RuntimeSeconds *int32
+	// SourceDatabaseID and RecoveryTargetTime are a postgres_restore_succeeded
+	// fact's source Postgres dpg-... id and optional PITR target time — Render's
+	// details.sourceDatabaseId and details.targetTime (w37/m1114). Empty/nil on
+	// restore-to-latest target times, failed restores, and every other kind.
+	SourceDatabaseID   string
+	RecoveryTargetTime *time.Time
 }
 
 // ObservedDatastoreState is the small level-triggered snapshot the control-plane
@@ -162,9 +172,13 @@ type ObservedDatastoreState struct {
 	// Render's postgres_backup_completed/_failed.
 	Exports []ObservedDatastoreExport
 
-	// Recovering is true when Spec.Recovery.SourceBackupServerName is set —
-	// the Database was created as a restore target (ADR009).
-	Recovering bool
+	// Recovering is true when Spec.Recovery names a source archive or source
+	// database — the Database was created as a restore target (ADR009).
+	// RecoverySourceDatabase and RecoveryTargetTime mirror Spec.Recovery so
+	// postgres_restore_succeeded persists them (w37/m1114).
+	Recovering             bool
+	RecoverySourceDatabase string
+	RecoveryTargetTime     time.Time
 
 	// SpecVersion / CurrentVersion drive major-upgrade edges. UpgradeFailed
 	// is Ready=False with reason MajorVersionUpgradeFailed.
@@ -209,6 +223,8 @@ type ObservedDatastoreExport struct {
 	ID          string
 	Failed      bool
 	Reason      string
+	FailureCode string
+	StartedAt   time.Time
 	CompletedAt time.Time
 }
 
@@ -374,8 +390,8 @@ const insertDatastoreEventFactSQL = `
 INSERT INTO datastore_event_facts (
     source_key, workspace_id, datastore_id, kind, fact_type, at, reason_code,
     backup_name, backup_error, version_from, version_to, scheduled, leader_id, display_name,
-    wal_coverage_end
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+    wal_coverage_end, runtime_seconds, source_database_id, recovery_target_time
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 ON CONFLICT (source_key) DO NOTHING`
 
 // RecordObservedDatastoreState atomically advances a datastore checkpoint and
@@ -611,7 +627,8 @@ func insertDatastoreEventFactTx(ctx context.Context, tx pgx.Tx, fact DatastoreEv
 	tag, err := tx.Exec(ctx, insertDatastoreEventFactSQL,
 		fact.SourceKey, fact.WorkspaceID, fact.DatastoreID, fact.Kind, fact.Type, fact.At,
 		fact.ReasonCode, fact.BackupName, fact.BackupError, fact.VersionFrom, fact.VersionTo,
-		fact.Scheduled, fact.LeaderID, fact.DisplayName, fact.WALCoverageEnd)
+		fact.Scheduled, fact.LeaderID, fact.DisplayName, fact.WALCoverageEnd,
+		fact.RuntimeSeconds, fact.SourceDatabaseID, fact.RecoveryTargetTime)
 	return err == nil && tag.RowsAffected() > 0, err
 }
 

@@ -1001,6 +1001,6 @@ func (s *Service) CreateExport(ctx context.Context, name string) (ExportView, er
 	if err != nil {
 		return ExportView{}, err
 	}
-	s.RecordDatabaseEffect(ctx, d, core.DatabaseBackupStarted)
+	s.RecordDatabaseBackupStarted(ctx, d, exportID)
 	return ExportView{ID: exportID, CreatedAt: requestedAt, Status: string(appv1alpha1.DatabaseExportCreated)}, nil
 }

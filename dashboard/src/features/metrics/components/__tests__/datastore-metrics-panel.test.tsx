@@ -21,6 +21,7 @@ import { PlainLink } from "@/test/mocks/router-link";
 import { a11yViolations } from "@/test/axe";
 import { DatastoreMetricsPanel } from "../datastore-metrics-panel";
 import { LEAD_HUE, READ_HUE, WRITE_HUE, seriesHue } from "../chart-layout";
+import { formatDateTimeWithZone } from "@/common/lib/format/format-instant";
 import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
@@ -1802,6 +1803,11 @@ describe("DatastoreMetricsPanel event markers", () => {
       planFrom: null,
       planTo: null,
       user: null,
+      system: null,
+      runtimeInSeconds: null,
+      backupFailureReason: null,
+      sourceDatabaseId: null,
+      targetTime: null,
       actor: null,
       suspendedByUser: null,
       resumedByUser: null,
@@ -1965,6 +1971,11 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       planFrom: null,
       planTo: null,
       user: null,
+      system: null,
+      runtimeInSeconds: null,
+      backupFailureReason: null,
+      sourceDatabaseId: null,
+      targetTime: null,
       actor: null,
       suspendedByUser: null,
       resumedByUser: null,
@@ -2693,6 +2704,186 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
           name: "Suspended by bex",
         }),
       ).toBeVisible();
+      expect(panel.querySelector("dl")).toBeNull();
+    });
+
+    // w37/m1114: Render's details for HA changes, backups, PITR checkpoints
+    // and restores.
+    it("names who changed HA, or bex for a system trigger, and shows nothing when empty", () => {
+      let panel = selected(
+        dbEvent("evt-ha-me", "postgres_ha_status_changed", 10, {
+          message: "High availability enabled",
+          user: member("me@example.com"),
+        }),
+      );
+      expect(within(panel).getByText("Trigger")).toBeVisible();
+      expect(within(panel).getByText("Changed by you")).toBeVisible();
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-ha-other", "postgres_ha_status_changed", 10, {
+          message: "High availability disabled",
+          user: member("ops@example.com"),
+        }),
+      );
+      expect(panel).toHaveTextContent(/Changed by .?ops@example\.com/);
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-ha-sys", "postgres_ha_status_changed", 10, {
+          message: "High availability disabled",
+          system: true,
+        }),
+      );
+      expect(within(panel).getByText("Trigger")).toBeVisible();
+      expect(within(panel).getByText("bex")).toBeVisible();
+      cleanup();
+
+      panel = selected(dbEvent("evt-ha-empty", "postgres_ha_status_changed", 10));
+      expect(panel.querySelector("dl")).toBeNull();
+    });
+
+    it("shows a backup's starter, duration and failure reason in Render's order, and omits zero duration or unknown reasons", () => {
+      let panel = selected(
+        dbEvent("evt-bs", "postgres_backup_started", 10, {
+          user: member("me@example.com"),
+        }),
+      );
+      expect(within(panel).getByText("Trigger")).toBeVisible();
+      expect(within(panel).getByText("Started by you")).toBeVisible();
+      expect(within(panel).queryByText("Duration")).toBeNull();
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-bc", "postgres_backup_completed", 10, {
+          user: member("ops@example.com"),
+          runtimeInSeconds: 95,
+        }),
+      );
+      const terms = [...panel.querySelectorAll("dt")].map((el) => el.textContent);
+      expect(terms).toEqual(["Trigger", "Duration"]);
+      expect(panel).toHaveTextContent(/Started by .?ops@example\.com/);
+      expect(within(panel).getByText("1m 35s")).toBeVisible();
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-bf", "postgres_backup_failed", 10, {
+          user: member("me@example.com"),
+          runtimeInSeconds: 7200,
+          backupFailureReason: "TIMED_OUT",
+        }),
+      );
+      expect(
+        [...panel.querySelectorAll("dt")].map((el) => el.textContent),
+      ).toEqual(["Trigger", "Duration", "Reason"]);
+      expect(within(panel).getByText("Started by you")).toBeVisible();
+      expect(within(panel).getByText("2h")).toBeVisible();
+      expect(within(panel).getByText("Timed out")).toBeVisible();
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-bf-retries", "postgres_backup_failed", 10, {
+          runtimeInSeconds: 0,
+          backupFailureReason: "RETRIES_EXHAUSTED",
+        }),
+      );
+      expect(
+        [...panel.querySelectorAll("dt")].map((el) => el.textContent),
+      ).toEqual(["Reason"]);
+      expect(within(panel).getByText("Failed on every retry")).toBeVisible();
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-bf-unknown", "postgres_backup_failed", 10, {
+          runtimeInSeconds: null,
+          backupFailureReason: "UNKNOWN_CODE",
+        }),
+      );
+      expect(panel.querySelector("dl")).toBeNull();
+    });
+
+    it("shows a PITR checkpoint's duration and failure reason without a Trigger row", () => {
+      let panel = selected(
+        dbEvent("evt-pc", "postgres_pitr_checkpoint_completed", 10, {
+          runtimeInSeconds: 45,
+          user: member("ops@example.com"),
+        }),
+      );
+      expect(
+        [...panel.querySelectorAll("dt")].map((el) => el.textContent),
+      ).toEqual(["Duration"]);
+      expect(within(panel).getByText("45s")).toBeVisible();
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-pf", "postgres_pitr_checkpoint_failed", 10, {
+          runtimeInSeconds: 185,
+          backupFailureReason: "TIMED_OUT",
+        }),
+      );
+      expect(
+        [...panel.querySelectorAll("dt")].map((el) => el.textContent),
+      ).toEqual(["Duration", "Reason"]);
+      expect(within(panel).getByText("3m 5s")).toBeVisible();
+      expect(within(panel).getByText("Timed out")).toBeVisible();
+    });
+
+    it("links a restore's source database and formats its target time, omitting missing or year-1 targets", () => {
+      const targetIso = "2026-07-16T15:30:00Z";
+      let panel = selected(
+        dbEvent("evt-rs", "postgres_restore_succeeded", 10, {
+          sourceDatabaseId: "dpg-source123",
+          targetTime: targetIso,
+        }),
+      );
+      expect(
+        [...panel.querySelectorAll("dt")].map((el) => el.textContent),
+      ).toEqual(["Source database", "Restored to"]);
+      const sourceLink = within(panel).getByRole("link", {
+        name: "dpg-source123",
+      });
+      expect(sourceLink).toHaveAttribute("href", "/databases/dpg-source123");
+      expect(sourceLink).toHaveAttribute("target", "_blank");
+      expect(
+        within(panel).getByText(formatDateTimeWithZone(targetIso, "en")!),
+      ).toBeVisible();
+      cleanup();
+
+      // Restoring to latest omits targetTime -> only Source database renders.
+      panel = selected(
+        dbEvent("evt-rs-latest", "postgres_restore_succeeded", 10, {
+          sourceDatabaseId: "dpg-source123",
+          targetTime: null,
+        }),
+      );
+      expect(
+        [...panel.querySelectorAll("dt")].map((el) => el.textContent),
+      ).toEqual(["Source database"]);
+      cleanup();
+
+      // Year 1 sentinel (Go zero time) is omitted like Render's ye().
+      panel = selected(
+        dbEvent("evt-rs-zero", "postgres_restore_succeeded", 10, {
+          sourceDatabaseId: "dpg-source123",
+          targetTime: "0001-01-01T00:00:00Z",
+        }),
+      );
+      expect(
+        [...panel.querySelectorAll("dt")].map((el) => el.textContent),
+      ).toEqual(["Source database"]);
+      cleanup();
+
+      // Missing both omits the details list; postgres_restore_failed has none.
+      panel = selected(dbEvent("evt-rs-empty", "postgres_restore_succeeded", 10));
+      expect(panel.querySelector("dl")).toBeNull();
+      cleanup();
+
+      panel = selected(
+        dbEvent("evt-rf", "postgres_restore_failed", 10, {
+          sourceDatabaseId: "dpg-source123",
+          targetTime: targetIso,
+        }),
+      );
       expect(panel.querySelector("dl")).toBeNull();
     });
   });

@@ -1107,6 +1107,18 @@ type Details struct {
 	// postgres_wal_archive_failed (w37/m1014): when WAL archive coverage ended
 	// (last successful archival) — Render's coverageEnd.
 	CoverageEnd *time.Time
+	// System is true when the platform (not a person) changed HA
+	// (postgres_ha_status_changed, w37/m1114). Nil today because every HA
+	// change in bex is an explicit user write.
+	System *bool
+	// RuntimeInSeconds is the whole-second duration of a completed or failed
+	// Postgres backup or PITR checkpoint (w37/m1114) — Render's runtimeInSeconds.
+	RuntimeInSeconds *int32
+	// SourceDatabaseID and RecoveryTargetTime are a postgres_restore_succeeded
+	// event's source database id and optional PITR target time (w37/m1114) —
+	// Render's sourceDatabaseId and targetTime.
+	SourceDatabaseID   string
+	RecoveryTargetTime *time.Time
 	// service_disk_usage_high / _recovered (w2/m255), disk_snapshot_restored
 	// (w2/064) and disk_created / _updated / _deleted (w3/m317): Render's disk
 	// details. A disk event's size is DiskSizeGB, a resize's before DiskSizeFromGB.
@@ -1167,6 +1179,9 @@ type Details struct {
 	// unhealthy is render's failureReason.unhealthy, on that same copy only:
 	// GraphQL's flat unhealthy (w6/m634), null off a failed health check.
 	unhealthy *string
+	// backupFailureReason is render's backupFailureReason, on that same copy
+	// only so GraphQL's resolver is a direct field return (w37/m1114).
+	backupFailureReason string
 }
 
 // userRefs are the {id, email} user objects an event's details name — the
@@ -1866,6 +1881,9 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.User = callerRef(r.Caller)
 		case TypePostgresHAStatusChanged:
 			ev.Details.HighAvailabilityEnabled = r.HighAvailabilityEnabled
+			ev.Details.User = callerRef(actor)
+		case TypePostgresBackupStarted:
+			ev.Details.User = callerRef(actor)
 		case TypePostgresConnectionPoolEnabledChanged:
 			ev.Details.ConnectionPoolEnabled, ev.Details.User = r.ConnectionPoolEnabled, callerRef(r.Caller)
 		case TypePostgresDiskAutoscalingEnabledChanged:
@@ -1941,7 +1959,8 @@ func view(r store.ServiceEventRow, service string) Event {
 		ev.Details.CommitURL = r.CommitURL
 		ev.Details.Status = r.FactStatus
 		ev.Details.CronJobRunID = r.FactRunID
-		if ev.Type == TypeCronJobRunEnded || ev.Type == TypePostgresUpgradeStarted {
+		if ev.Type == TypeCronJobRunEnded || ev.Type == TypePostgresUpgradeStarted ||
+			ev.Type == TypePostgresBackupCompleted || ev.Type == TypePostgresBackupFailed {
 			ev.Details.User = callerRef(r.Caller)
 		}
 		if ev.Type == TypeCronJobRunStarted && r.FactRunID == "" {
@@ -2028,6 +2047,12 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.TargetMemory = r.TargetMemory
 		case TypePostgresWALArchiveFailed:
 			ev.Details.CoverageEnd = r.WALCoverageEnd
+		case TypePostgresBackupCompleted, TypePostgresBackupFailed,
+			TypePostgresPITRCheckpointCompleted, TypePostgresPITRCheckpointFailed:
+			ev.Details.RuntimeInSeconds = r.RuntimeSeconds
+		case TypePostgresRestoreSucceeded:
+			ev.Details.SourceDatabaseID = r.SourceDatabaseID
+			ev.Details.RecoveryTargetTime = r.RecoveryTargetTime
 		}
 	}
 	return ev

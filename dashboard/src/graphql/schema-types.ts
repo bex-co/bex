@@ -7897,6 +7897,7 @@ export type ServiceEventDetails = {
   autoscalingMemoryTo: Maybe<Scalars['Int']['output']>;
   autoscalingMinFrom: Maybe<Scalars['Int']['output']>;
   autoscalingMinTo: Maybe<Scalars['Int']['output']>;
+  backupFailureReason: Maybe<Scalars['String']['output']>;
   branchFrom: Maybe<Scalars['String']['output']>;
   branchTo: Maybe<Scalars['String']['output']>;
   buildId: Maybe<Scalars['String']['output']>;
@@ -7959,15 +7960,19 @@ export type ServiceEventDetails = {
   redeployTrigger: Maybe<Scalars['String']['output']>;
   restartReason: Maybe<Scalars['String']['output']>;
   resumedByUser: Maybe<EventUser>;
+  runtimeInSeconds: Maybe<Scalars['Int']['output']>;
   sizeGB: Maybe<Scalars['Int']['output']>;
   snapshotCreatedAt: Maybe<Scalars['String']['output']>;
+  sourceDatabaseId: Maybe<Scalars['String']['output']>;
   stallReason: Maybe<Scalars['String']['output']>;
   stallReasonTemplate: Maybe<DeployReason>;
   startedAt: Maybe<Scalars['String']['output']>;
   status: Maybe<Scalars['String']['output']>;
   suspendedByUser: Maybe<EventUser>;
+  system: Maybe<Scalars['Boolean']['output']>;
   targetCPU: Maybe<Scalars['Int']['output']>;
   targetMemory: Maybe<Scalars['Int']['output']>;
+  targetTime: Maybe<Scalars['String']['output']>;
   thresholdPercent: Maybe<Scalars['Float']['output']>;
   toBuildSourceId: Maybe<Scalars['String']['output']>;
   toCount: Maybe<Scalars['Int']['output']>;

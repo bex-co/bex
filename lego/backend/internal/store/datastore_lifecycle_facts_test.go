@@ -379,3 +379,228 @@ func TestDatastoreBaselineRecordsPITRStateAsSeen(t *testing.T) {
 		t.Fatalf("the same state re-emitted: %+v", got)
 	}
 }
+
+// w37/m1114 t004: exports and PITR checkpoints compute whole-second runtime
+// when both start and completion times are observed with completed > started,
+// and failed exports persist only closed failure codes (timed_out /
+// retries_exhausted).
+func TestDatastoreBackupAndExportRuntimeAndFailureReason(t *testing.T) {
+	st := newMemStore()
+	obs := pitrBase(t, st, "dpg-pitrruntime0000001")
+	base := obs.At.UTC().Truncate(time.Second)
+
+	db := readyDatabase(base)
+	db.Name = obs.DatastoreID
+	db.Labels = map[string]string{LabelTenant: obs.WorkspaceID}
+	db.Status.Exports = []appv1alpha1.DatabaseExportStatus{
+		{
+			ID:          "exp-ok",
+			Phase:       appv1alpha1.DatabaseExportAvailable,
+			StartedAt:   base.Add(10 * time.Second).Format(time.RFC3339),
+			CompletedAt: base.Add(85 * time.Second).Format(time.RFC3339),
+		},
+		{
+			ID:            "exp-timeout",
+			Phase:         appv1alpha1.DatabaseExportFailed,
+			StartedAt:     base.Add(20 * time.Second).Format(time.RFC3339),
+			CompletedAt:   base.Add(2*time.Hour + 20*time.Second).Format(time.RFC3339),
+			FailureReason: "Job was active longer than specified deadline",
+			FailureCode:   appv1alpha1.DatabaseExportFailureTimedOut,
+		},
+		{
+			ID:            "exp-retries",
+			Phase:         appv1alpha1.DatabaseExportFailed,
+			StartedAt:     base.Add(30 * time.Second).Format(time.RFC3339),
+			CompletedAt:   base.Add(30 * time.Second).Format(time.RFC3339), // equal => nil runtime
+			FailureReason: "backoff",
+			FailureCode:   appv1alpha1.DatabaseExportFailureRetriesExhausted,
+		},
+		{
+			ID:            "exp-nostart",
+			Phase:         appv1alpha1.DatabaseExportFailed,
+			CompletedAt:   base.Add(40 * time.Second).Format(time.RFC3339),
+			FailureReason: "single attempt failed",
+			FailureCode:   appv1alpha1.DatabaseExportFailureCode("unrecognized"),
+		},
+	}
+	db.Status.LastBackup = &appv1alpha1.DatabaseLastBackupStatus{
+		Name:        "bkp-ok",
+		Phase:       "completed",
+		StartedAt:   base.Add(time.Minute).Format(time.RFC3339),
+		CompletedAt: base.Add(3*time.Minute + 15*time.Second).Format(time.RFC3339),
+		Scheduled:   true,
+	}
+
+	nextObs, ok := observedDatabaseStateFor(db)
+	if !ok {
+		t.Fatal("database produced no observation")
+	}
+	nextObs.At = base.Add(4 * time.Minute)
+	facts := recordPITR(t, st, nextObs)
+	byKey := make(map[string]DatastoreEventFact, len(facts))
+	for _, f := range facts {
+		byKey[f.SourceKey] = f
+	}
+
+	checkRuntime := func(key string, wantSec *int32, wantReason string) {
+		t.Helper()
+		f, exists := byKey[key]
+		if !exists {
+			t.Fatalf("missing fact %q in %+v", key, facts)
+		}
+		if (f.RuntimeSeconds == nil) != (wantSec == nil) || (wantSec != nil && *f.RuntimeSeconds != *wantSec) {
+			t.Errorf("%s RuntimeSeconds = %v, want %v", key, f.RuntimeSeconds, wantSec)
+		}
+		if f.ReasonCode != wantReason {
+			t.Errorf("%s ReasonCode = %q, want %q", key, f.ReasonCode, wantReason)
+		}
+	}
+
+	s75, s7200, s135 := int32(75), int32(7200), int32(135)
+	checkRuntime(obs.DatastoreID+":export:exp-ok", &s75, "")
+	checkRuntime(obs.DatastoreID+":export:exp-timeout", &s7200, EventReasonTimedOut)
+	checkRuntime(obs.DatastoreID+":export:exp-retries", nil, EventReasonRetriesExhausted)
+	checkRuntime(obs.DatastoreID+":export:exp-nostart", nil, "")
+	checkRuntime(obs.DatastoreID+":checkpoint:bkp-ok:started", nil, "")
+	checkRuntime(obs.DatastoreID+":backup:bkp-ok", &s135, "")
+
+	// Failed CNPG checkpoint without stoppedAt leaves RuntimeSeconds nil and ReasonCode empty.
+	db.Status.LastBackup = &appv1alpha1.DatabaseLastBackupStatus{
+		Name:      "bkp-fail-nostop",
+		Phase:     "failed",
+		StartedAt: base.Add(5 * time.Minute).Format(time.RFC3339),
+		Error:     "barman timeout",
+	}
+	failObs, _ := observedDatabaseStateFor(db)
+	failObs.At = base.Add(6 * time.Minute)
+	failFacts := recordPITR(t, st, failObs)
+	for _, f := range failFacts {
+		if f.Type == DatastoreFactPostgresPITRCheckpointFailed {
+			if f.RuntimeSeconds != nil || f.ReasonCode != "" {
+				t.Errorf("failed checkpoint without stoppedAt = %+v, want nil runtime and empty reason", f)
+			}
+		}
+	}
+
+	// Failed CNPG checkpoint WITH stoppedAt records RuntimeSeconds and still leaves ReasonCode empty.
+	db.Status.LastBackup = &appv1alpha1.DatabaseLastBackupStatus{
+		Name:        "bkp-fail-withstop",
+		Phase:       "failed",
+		StartedAt:   base.Add(7 * time.Minute).Format(time.RFC3339),
+		CompletedAt: base.Add(8*time.Minute + 40*time.Second).Format(time.RFC3339),
+		Error:       "barman upload failed",
+	}
+	failWithStopObs, _ := observedDatabaseStateFor(db)
+	failWithStopObs.At = base.Add(9 * time.Minute)
+	failWithStopFacts := recordPITR(t, st, failWithStopObs)
+	sawFailedWithStop := false
+	for _, f := range failWithStopFacts {
+		if f.Type == DatastoreFactPostgresPITRCheckpointFailed {
+			sawFailedWithStop = true
+			if f.RuntimeSeconds == nil || *f.RuntimeSeconds != 100 || f.ReasonCode != "" {
+				t.Errorf("failed checkpoint with stoppedAt = %+v, want runtime=100 and empty reason", f)
+			}
+		}
+	}
+	if !sawFailedWithStop {
+		t.Fatalf("missing failed checkpoint fact in %+v", failWithStopFacts)
+	}
+}
+
+// w37/m1114 t005: postgres_restore_succeeded persists sourceDatabaseId and
+// optional targetTime from Database.spec.recovery; restore to latest omits
+// targetTime, and postgres_restore_failed records neither.
+func TestDatastoreRestoreRecordsSourceDatabaseAndTargetTime(t *testing.T) {
+	target := time.Date(2026, 12, 13, 10, 15, 0, 0, time.UTC)
+	base := target.Add(time.Hour)
+
+	for _, tc := range []struct {
+		name       string
+		targetStr  string
+		fail       bool
+		wantType   DatastoreEventFactType
+		wantSource string
+		wantTarget *time.Time
+	}{
+		{
+			name:       "restore with target time",
+			targetStr:  target.Format(time.RFC3339),
+			wantType:   DatastoreFactPostgresRestoreSucceeded,
+			wantSource: "dpg-source000000000001",
+			wantTarget: &target,
+		},
+		{
+			name:       "restore to latest",
+			targetStr:  "",
+			wantType:   DatastoreFactPostgresRestoreSucceeded,
+			wantSource: "dpg-source000000000002",
+			wantTarget: nil,
+		},
+		{
+			name:       "failed restore omits source and target time",
+			targetStr:  target.Format(time.RFC3339),
+			fail:       true,
+			wantType:   DatastoreFactPostgresRestoreFailed,
+			wantSource: "",
+			wantTarget: nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newMemStore()
+			db := &appv1alpha1.Database{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:   "dpg-restored0000000001",
+					Labels: map[string]string{LabelTenant: "tea-ws"},
+				},
+				Spec: appv1alpha1.DatabaseSpec{
+					Name: "restored",
+					Recovery: &appv1alpha1.DatabaseRecovery{
+						SourceDatabase:         tc.wantSource,
+						SourceBackupServerName: tc.wantSource,
+						TargetTime:             tc.targetStr,
+					},
+				},
+				Status: appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseProvisioning},
+			}
+			if tc.fail {
+				db.Spec.Recovery.SourceDatabase = "dpg-source-failed"
+				db.Spec.Recovery.SourceBackupServerName = "dpg-source-failed"
+			}
+			baseline, ok := observedDatabaseStateFor(db)
+			if !ok || !baseline.Recovering {
+				t.Fatalf("baseline = %+v ok=%v, want Recovering=true", baseline, ok)
+			}
+			baseline.At = base
+			if _, err := st.RecordObservedDatastoreState(context.Background(), baseline); err != nil {
+				t.Fatal(err)
+			}
+			if tc.fail {
+				db.Status.Phase = appv1alpha1.DBPhaseFailed
+			} else {
+				db.Status.Phase = appv1alpha1.DBPhaseReady
+				db.Status.Conditions = []metav1.Condition{{
+					Type:               appv1alpha1.ConditionReady,
+					Status:             metav1.ConditionTrue,
+					Reason:             appv1alpha1.ReasonProvisioned,
+					LastTransitionTime: metav1.NewTime(base.Add(time.Minute)),
+				}}
+			}
+			finalObs, ok := observedDatabaseStateFor(db)
+			if !ok {
+				t.Fatal("final observation missing")
+			}
+			finalObs.At = base.Add(time.Minute)
+			facts := recordPITR(t, st, finalObs)
+			if len(facts) != 1 || facts[0].Type != tc.wantType {
+				t.Fatalf("facts = %+v, want one %s", facts, tc.wantType)
+			}
+			if facts[0].SourceDatabaseID != tc.wantSource {
+				t.Errorf("SourceDatabaseID = %q, want %q", facts[0].SourceDatabaseID, tc.wantSource)
+			}
+			if (facts[0].RecoveryTargetTime == nil) != (tc.wantTarget == nil) ||
+				(tc.wantTarget != nil && !facts[0].RecoveryTargetTime.Equal(*tc.wantTarget)) {
+				t.Errorf("RecoveryTargetTime = %v, want %v", facts[0].RecoveryTargetTime, tc.wantTarget)
+			}
+		})
+	}
+}

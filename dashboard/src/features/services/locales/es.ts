@@ -6647,6 +6647,11 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Cron run failure reason: the run exceeded its deadline (w4/m114)",
   },
+  "services.eventsReason.retries_exhausted": {
+    message: "Falló en todos los reintentos.",
+    description:
+      "Backup failure reason: all retry attempts failed (w37/m1114)",
+  },
   "services.eventsReason.job.non_zero_exit": {
     message: "El job terminó con el estado {exitCode}.",
     description:

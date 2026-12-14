@@ -67,6 +67,30 @@ func TestRunningBackupSummaryNamesOnlyInFlightBackups(t *testing.T) {
 	}
 }
 
+func TestTerminalBackupSummaryProjectsStartedAndStoppedAt(t *testing.T) {
+	completed := cnpgBackup("b-ok", "completed", "2026-10-20T01:00:00Z")
+	_ = unstructured.SetNestedField(completed.Object, "2026-10-20T01:02:15Z", "status", "stoppedAt")
+	got, _, ok := terminalBackupSummary(completed)
+	if !ok || got.Phase != "completed" || got.StartedAt != "2026-10-20T01:00:00Z" || got.CompletedAt != "2026-10-20T01:02:15Z" {
+		t.Fatalf("completed backup = %+v ok=%v", got, ok)
+	}
+
+	failed := cnpgBackup("b-fail", "failed", "2026-10-20T02:00:00Z")
+	_ = unstructured.SetNestedField(failed.Object, "2026-10-20T02:00:45Z", "status", "stoppedAt")
+	_ = unstructured.SetNestedField(failed.Object, "barman timeout", "status", "error")
+	got, _, ok = terminalBackupSummary(failed)
+	if !ok || got.Phase != "failed" || got.StartedAt != "2026-10-20T02:00:00Z" || got.CompletedAt != "2026-10-20T02:00:45Z" || got.Error != "barman timeout" {
+		t.Fatalf("failed backup = %+v ok=%v", got, ok)
+	}
+
+	// Missing stoppedAt leaves CompletedAt empty so the backend omits runtime.
+	noStop := cnpgBackup("b-nostop", "failed", "2026-10-20T03:00:00Z")
+	got, _, ok = terminalBackupSummary(noStop)
+	if !ok || got.CompletedAt != "" {
+		t.Fatalf("failed backup without stoppedAt = %+v ok=%v", got, ok)
+	}
+}
+
 func clusterWithArchiving(status, reason, message string) *unstructured.Unstructured {
 	c := &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{}}}
 	if status != "" {

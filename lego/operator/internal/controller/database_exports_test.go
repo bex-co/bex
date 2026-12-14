@@ -246,7 +246,124 @@ func TestLogicalExportFailureIsTerminalAndHonest(t *testing.T) {
 	}
 	next, err := r.reconcileExports(ctx, db, true)
 	status := db.Status.Exports[0]
-	if err != nil || next != 0 || status.Phase != appv1alpha1.DatabaseExportFailed || !strings.Contains(status.FailureReason, "credentials") {
+	if err != nil || next != 0 || status.Phase != appv1alpha1.DatabaseExportFailed || !strings.Contains(status.FailureReason, "credentials") || status.FailureCode != "" {
 		t.Fatalf("failed reconcile: next=%v err=%v status=%+v", next, err, status)
 	}
+}
+
+func TestLogicalExportFastCompletionAndFailureCodeProjection(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
+
+	t.Run("fast completion stamps StartedAt without intermediate running poll", func(t *testing.T) {
+		db := exportTestDatabase(now)
+		r := newExportReconciler(t, &now, db)
+		if _, err := r.reconcileExports(ctx, db, true); err != nil {
+			t.Fatal(err)
+		}
+		var job batchv1.Job
+		if err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: exportJobName(db.Spec.Exports[0].ID)}, &job); err != nil {
+			t.Fatal(err)
+		}
+		start := metav1.NewTime(now.Add(10 * time.Second))
+		finished := metav1.NewTime(now.Add(55 * time.Second))
+		job.Status.StartTime = &start
+		job.Status.CompletionTime = &finished
+		job.Status.Succeeded = 1
+		if err := r.Status().Update(ctx, &job); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.reconcileExports(ctx, db, true); err != nil {
+			t.Fatal(err)
+		}
+		st := db.Status.Exports[0]
+		if st.Phase != appv1alpha1.DatabaseExportAvailable ||
+			st.StartedAt != start.UTC().Format(time.RFC3339) ||
+			st.CompletedAt != finished.UTC().Format(time.RFC3339) ||
+			st.FailureCode != "" {
+			t.Fatalf("fast completion status = %+v", st)
+		}
+	})
+
+	t.Run("DeadlineExceeded stamps StartedAt and timed_out", func(t *testing.T) {
+		db := exportTestDatabase(now)
+		r := newExportReconciler(t, &now, db)
+		if _, err := r.reconcileExports(ctx, db, true); err != nil {
+			t.Fatal(err)
+		}
+		var job batchv1.Job
+		if err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: exportJobName(db.Spec.Exports[0].ID)}, &job); err != nil {
+			t.Fatal(err)
+		}
+		start := metav1.NewTime(now.Add(10 * time.Second))
+		failedAt := metav1.NewTime(now.Add(2*time.Hour + 10*time.Second))
+		job.Status.StartTime = &start
+		job.Status.Conditions = []batchv1.JobCondition{{
+			Type:               batchv1.JobFailed,
+			Status:             corev1.ConditionTrue,
+			Reason:             "DeadlineExceeded",
+			Message:            "Job was active longer than specified deadline",
+			LastTransitionTime: failedAt,
+		}}
+		if err := r.Status().Update(ctx, &job); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.reconcileExports(ctx, db, true); err != nil {
+			t.Fatal(err)
+		}
+		st := db.Status.Exports[0]
+		if st.Phase != appv1alpha1.DatabaseExportFailed ||
+			st.StartedAt != start.UTC().Format(time.RFC3339) ||
+			st.CompletedAt != failedAt.UTC().Format(time.RFC3339) ||
+			st.FailureCode != appv1alpha1.DatabaseExportFailureTimedOut {
+			t.Fatalf("deadline exceeded status = %+v", st)
+		}
+	})
+
+	t.Run("BackoffLimitExceeded stamps retries_exhausted only when BackoffLimit > 0", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			backoff int32
+			want    appv1alpha1.DatabaseExportFailureCode
+		}{
+			{"zero backoff stays empty", 0, ""},
+			{"positive backoff stamps retries_exhausted", 2, appv1alpha1.DatabaseExportFailureRetriesExhausted},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db := exportTestDatabase(now)
+				r := newExportReconciler(t, &now, db)
+				if _, err := r.reconcileExports(ctx, db, true); err != nil {
+					t.Fatal(err)
+				}
+				var job batchv1.Job
+				if err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: exportJobName(db.Spec.Exports[0].ID)}, &job); err != nil {
+					t.Fatal(err)
+				}
+				b := tc.backoff
+				job.Spec.BackoffLimit = &b
+				if err := r.Update(ctx, &job); err != nil {
+					t.Fatal(err)
+				}
+				start := metav1.NewTime(now.Add(5 * time.Second))
+				job.Status.StartTime = &start
+				job.Status.Conditions = []batchv1.JobCondition{{
+					Type:               batchv1.JobFailed,
+					Status:             corev1.ConditionTrue,
+					Reason:             "BackoffLimitExceeded",
+					Message:            "Job has reached the specified backoff limit",
+					LastTransitionTime: metav1.NewTime(now.Add(35 * time.Second)),
+				}}
+				if err := r.Status().Update(ctx, &job); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.reconcileExports(ctx, db, true); err != nil {
+					t.Fatal(err)
+				}
+				st := db.Status.Exports[0]
+				if st.FailureCode != tc.want || st.StartedAt != start.UTC().Format(time.RFC3339) {
+					t.Fatalf("status = %+v, want FailureCode=%q StartedAt=%q", st, tc.want, start.UTC().Format(time.RFC3339))
+				}
+			})
+		}
+	})
 }

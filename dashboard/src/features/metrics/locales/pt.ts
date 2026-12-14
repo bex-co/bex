@@ -1750,7 +1750,47 @@ const ptMetrics: Record<string, TranslationEntry> = {
   "metrics.eventDetailStartedBy": {
     message: "Iniciado por {user}",
     description:
-      "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+      "The Trigger of a database upgrade or backup another member started; user is their email (Render's wording, w37/m1007, w37/m1114)",
+  },
+  "metrics.eventDetailChangedByYou": {
+    message: "Alterado por você",
+    description:
+      "The Trigger of a database HA status change the viewer made (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailChangedBy": {
+    message: "Alterado por {user}",
+    description:
+      "The Trigger of a database HA status change another member made; user is their email (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailSystemTrigger": {
+    message: "bex",
+    description:
+      "The Trigger of a system-initiated database HA status change (Render's 'Render' with bex for Render, w37/m1114)",
+  },
+  "metrics.eventDetailDuration": {
+    message: "Duração",
+    description:
+      "Label of a selected backup or PITR checkpoint event's runtime detail in the event timeline (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailBackupRetriesExhausted": {
+    message: "Falhou em todas as tentativas",
+    description:
+      "Reason row on a failed backup or PITR checkpoint event whose retries were exhausted (Render's RETRIES_EXHAUSTED wording, w37/m1114)",
+  },
+  "metrics.eventDetailBackupTimedOut": {
+    message: "Tempo limite excedido",
+    description:
+      "Reason row on a failed backup or PITR checkpoint event that hit its deadline (Render's TIMED_OUT wording, w37/m1114)",
+  },
+  "metrics.eventDetailSourceDatabase": {
+    message: "Banco de dados de origem",
+    description:
+      "Label of the source database link on a selected Database restored event (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailRestoredTo": {
+    message: "Restaurado para",
+    description:
+      "Label of the point-in-time target timestamp on a selected Database restored event (Render's wording, w37/m1114)",
   },
   "metrics.eventDetailBilling": {
     message: "Cobrança",

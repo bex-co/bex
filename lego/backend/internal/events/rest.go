@@ -180,6 +180,19 @@ type renderDetails struct {
 	// postgres_wal_archive_failed (w37/m1014): Render's coverageEnd (RFC3339),
 	// when WAL archive coverage stopped advancing (omitted when unobserved).
 	CoverageEnd string `json:"coverageEnd,omitempty"`
+	// postgres_ha_status_changed (w37/m1114): true when the platform changed HA
+	// rather than a person (nil today: every HA change is a user write).
+	System *bool `json:"system,omitempty"`
+	// postgres_backup_{completed,failed} and
+	// postgres_pitr_checkpoint_{completed,failed} (w37/m1114): Render's
+	// whole-second runtime and closed failure reason (TIMED_OUT |
+	// RETRIES_EXHAUSTED).
+	RuntimeInSeconds    *int32 `json:"runtimeInSeconds,omitempty"`
+	BackupFailureReason string `json:"backupFailureReason,omitempty"`
+	// postgres_restore_succeeded (w37/m1114): Render's sourceDatabaseId and
+	// RFC3339 targetTime (omitted when restoring to latest).
+	SourceDatabaseID string `json:"sourceDatabaseId,omitempty"`
+	TargetTime       string `json:"targetTime,omitempty"`
 	// The Postgres transitions Render names both sides of (w4/m379):
 	// postgres_disk_size_changed's sizes in GB, postgres_ha_status_changed's
 	// status words, postgres_read_replicas_changed's counts and the
@@ -272,6 +285,19 @@ func toFailureReason(eventType string, d Details) *FailureReason {
 		return &FailureReason{Unhealthy: cmp.Or(d.HealthCheckResult, unhealthyMessage), NonZeroExit: d.ExitCode}
 	}
 	return nil
+}
+
+// renderBackupFailureReason maps a failed Postgres backup or PITR checkpoint's
+// closed reason_code onto Render's GraphQL enum spelling (w37/m1114).
+func renderBackupFailureReason(reasonCode string) string {
+	switch reasonCode {
+	case store.EventReasonTimedOut:
+		return "TIMED_OUT"
+	case store.EventReasonRetriesExhausted:
+		return "RETRIES_EXHAUSTED"
+	default:
+		return ""
+	}
 }
 
 // haStatuses is postgres_ha_status_changed's fromStatus/toStatus: Render's
@@ -567,6 +593,16 @@ func toRenderEvent(e Event) renderEvent {
 		if at := e.Details.CoverageEnd; at != nil && !at.IsZero() {
 			d.CoverageEnd = at.UTC().Format(time.RFC3339)
 		}
+	case TypePostgresBackupCompleted, TypePostgresPITRCheckpointCompleted:
+		d.RuntimeInSeconds = e.Details.RuntimeInSeconds
+	case TypePostgresBackupFailed, TypePostgresPITRCheckpointFailed:
+		d.RuntimeInSeconds = e.Details.RuntimeInSeconds
+		d.BackupFailureReason = renderBackupFailureReason(e.Details.ReasonCode)
+	case TypePostgresRestoreSucceeded:
+		d.SourceDatabaseID = e.Details.SourceDatabaseID
+		if at := e.Details.RecoveryTargetTime; at != nil && !at.IsZero() {
+			d.TargetTime = at.UTC().Format(time.RFC3339)
+		}
 	case TypePostgresClusterLeaderChanged:
 		d.LeaderID = e.Details.LeaderID
 	case TypePostgresConnectionPoolEnabledChanged:
@@ -578,6 +614,7 @@ func toRenderEvent(e Event) renderEvent {
 	case TypePostgresHAStatusChanged:
 		d.FromStatus, d.ToStatus = haStatuses(e.Details.HighAvailabilityEnabled)
 		d.Message = haMessage(e.Details.HighAvailabilityEnabled)
+		d.System = e.Details.System
 	case TypePostgresReadReplicasChanged:
 		d.FromReplicas, d.ToReplicas = e.Details.ReadReplicasFrom, e.Details.ReadReplicasTo
 	case TypePostgresUpgradeStarted, TypePostgresUpgradeSucceeded, TypePostgresUpgradeFailed:

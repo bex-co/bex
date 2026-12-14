@@ -1654,7 +1654,47 @@ const jaMetrics: Record<string, TranslationEntry> = {
   "metrics.eventDetailStartedBy": {
     message: "{user} が開始",
     description:
-      "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+      "The Trigger of a database upgrade or backup another member started; user is their email (Render's wording, w37/m1007, w37/m1114)",
+  },
+  "metrics.eventDetailChangedByYou": {
+    message: "あなたが変更",
+    description:
+      "The Trigger of a database HA status change the viewer made (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailChangedBy": {
+    message: "{user} が変更",
+    description:
+      "The Trigger of a database HA status change another member made; user is their email (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailSystemTrigger": {
+    message: "bex",
+    description:
+      "The Trigger of a system-initiated database HA status change (Render's 'Render' with bex for Render, w37/m1114)",
+  },
+  "metrics.eventDetailDuration": {
+    message: "所要時間",
+    description:
+      "Label of a selected backup or PITR checkpoint event's runtime detail in the event timeline (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailBackupRetriesExhausted": {
+    message: "すべての再試行に失敗しました",
+    description:
+      "Reason row on a failed backup or PITR checkpoint event whose retries were exhausted (Render's RETRIES_EXHAUSTED wording, w37/m1114)",
+  },
+  "metrics.eventDetailBackupTimedOut": {
+    message: "タイムアウトしました",
+    description:
+      "Reason row on a failed backup or PITR checkpoint event that hit its deadline (Render's TIMED_OUT wording, w37/m1114)",
+  },
+  "metrics.eventDetailSourceDatabase": {
+    message: "ソースデータベース",
+    description:
+      "Label of the source database link on a selected Database restored event (Render's wording, w37/m1114)",
+  },
+  "metrics.eventDetailRestoredTo": {
+    message: "復元先時点",
+    description:
+      "Label of the point-in-time target timestamp on a selected Database restored event (Render's wording, w37/m1114)",
   },
   "metrics.eventDetailBilling": {
     message: "請求",

@@ -62,7 +62,8 @@ func TestSourceablePostgresWebhookEffectsRecordOnlyAfterSuccess(t *testing.T) {
 	if err := svc.DeleteUser(ctx, db.Name, "reporter"); err != nil {
 		t.Fatalf("DeleteUser: %v", err)
 	}
-	if _, err := svc.CreateExport(ctx, db.Name); err != nil {
+	exportView, err := svc.CreateExport(ctx, db.Name)
+	if err != nil {
 		t.Fatalf("CreateExport: %v", err)
 	}
 
@@ -82,6 +83,9 @@ func TestSourceablePostgresWebhookEffectsRecordOnlyAfterSuccess(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("effects = %v, want %v", got, want)
+	}
+	if last := sink.events[len(sink.events)-1]; last.ExportID != exportView.ID || exportView.ID == "" {
+		t.Errorf("CreateExport audit ExportID = %q, want %q", last.ExportID, exportView.ID)
 	}
 
 	before := len(sink.events)

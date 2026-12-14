@@ -706,7 +706,10 @@ mutation DeployPostgresAdminApp(
 # `enabled`, a failover's `leaderId`, the HA change's `message`, an outage's
 # `oom` and `reasonCode`, and a suspend's or resume's `actor` and the person
 # behind it (w37/m1013). The timeline's selected event reads the plan
-# change's `planFrom`/`planTo` and the person behind a restart or an upgrade.
+# change's `planFrom`/`planTo`, the person behind a restart, upgrade, HA
+# change or backup (and HA's `system` bit), a backup or checkpoint's
+# `runtimeInSeconds` and `backupFailureReason`, and a restore's
+# `sourceDatabaseId` and `targetTime` (w37/m1114).
 query DatabaseEvents(
   $databaseId: String!
   $after: String!
@@ -740,6 +743,11 @@ query DatabaseEvents(
         user {
           email
         }
+        system
+        runtimeInSeconds
+        backupFailureReason
+        sourceDatabaseId
+        targetTime
         actor
         suspendedByUser {
           email

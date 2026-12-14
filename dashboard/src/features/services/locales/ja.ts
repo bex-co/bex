@@ -6546,6 +6546,11 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Cron run failure reason: the run exceeded its deadline (w4/m114)",
   },
+  "services.eventsReason.retries_exhausted": {
+    message: "すべての再試行に失敗しました。",
+    description:
+      "Backup failure reason: all retry attempts failed (w37/m1114)",
+  },
   "services.eventsReason.job.non_zero_exit": {
     message: "ジョブはステータス {exitCode} で終了しました。",
     description:

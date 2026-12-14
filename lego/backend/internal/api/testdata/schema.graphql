@@ -3918,6 +3918,7 @@ type ServiceEventDetails {
   autoscalingMemoryTo: Int
   autoscalingMinFrom: Int
   autoscalingMinTo: Int
+  backupFailureReason: String
   branchFrom: String
   branchTo: String
   buildId: String
@@ -3980,15 +3981,19 @@ type ServiceEventDetails {
   redeployTrigger: String
   restartReason: String
   resumedByUser: EventUser
+  runtimeInSeconds: Int
   sizeGB: Int
   snapshotCreatedAt: String
+  sourceDatabaseId: String
   stallReason: String
   stallReasonTemplate: DeployReason
   startedAt: String
   status: String
   suspendedByUser: EventUser
+  system: Boolean
   targetCPU: Int
   targetMemory: Int
+  targetTime: String
   thresholdPercent: Float
   toBuildSourceId: String
   toCount: Int

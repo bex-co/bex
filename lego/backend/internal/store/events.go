@@ -265,6 +265,13 @@ type ServiceEventRow struct {
 	// WALCoverageEnd is postgres_wal_archive_failed's last successful WAL
 	// archival time (w37/m1014). Nil when unobserved or on any other event.
 	WALCoverageEnd *time.Time
+	// RuntimeSeconds is the whole-second duration of a completed or failed
+	// Postgres backup or PITR checkpoint (w37/m1114). Nil when unobserved.
+	RuntimeSeconds *int32
+	// SourceDatabaseID and RecoveryTargetTime are a postgres_restore_succeeded
+	// fact's source database id and optional PITR target time (w37/m1114).
+	SourceDatabaseID   string
+	RecoveryTargetTime *time.Time
 }
 
 // ServiceEventLookup is one globally-addressed event plus the resource identity
@@ -412,6 +419,25 @@ const upgradeStartedCallerJoin = `LEFT JOIN LATERAL (
     ORDER BY ua.at DESC, ua.id DESC
     LIMIT 1
 ) uc ON true`
+
+// backupStartedCallerJoin joins a postgres_backup_completed or
+// postgres_backup_failed datastore fact df to the caller of the
+// postgres.CreateExport audit row carrying the matching export_id (w37/m1114).
+// Pre-migration exports wrote export_id = NULL and match nothing, so they carry
+// no caller.
+const backupStartedCallerJoin = `LEFT JOIN LATERAL (
+    SELECT COALESCE(NULLIF(ba.service_event_actor, ''), ba.caller) AS caller
+    FROM audit_events ba
+    WHERE df.fact_type IN ('` + string(DatastoreFactPostgresBackupCompleted) + `', '` + string(DatastoreFactPostgresBackupFailed) + `')
+      AND df.backup_name <> ''
+      AND ba.export_id = df.backup_name
+      AND ba.target = 'database:' || df.datastore_id
+      AND ba.workspace_id = df.workspace_id
+      AND ba.verb = '` + core.AuditVerbPostgresBackupStarted + `'
+      AND ba.outcome = 'allowed'
+    ORDER BY ba.at DESC, ba.id DESC
+    LIMIT 1
+) bc ON true`
 
 // cronRunActorsJoin joins a cron_job_run_ended fact f to its run's actors.
 const cronRunActorsJoin = `LEFT JOIN cron_run_actors ca
@@ -964,7 +990,7 @@ SELECT h.event_key AS key,
            WHEN h.source = '` + EventSourceAudit + `' THEN a.caller
            WHEN h.source = '` + EventSourceDeploy + `' THEN d.triggered_by
            WHEN h.source = '` + EventSourceFact + `' AND ` + factCarriesDeployTrigger + ` THEN COALESCE(fd.triggered_by, '')
-           WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(` + cronRunEndedUser + `, uc.caller, '')
+           WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(` + cronRunEndedUser + `, uc.caller, bc.caller, '')
            ELSE ''
        END AS caller,
        CASE WHEN h.source = '` + EventSourceAudit + `' THEN a.plan_from END AS plan_from,
@@ -1029,6 +1055,9 @@ SELECT h.event_key AS key,
        CASE WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(df.version_from, '') ELSE '' END AS version_from,
        CASE WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(df.version_to, '') ELSE '' END AS version_to,
        CASE WHEN h.source = '` + EventSourceFact + `' THEN df.wal_coverage_end END AS wal_coverage_end,
+       CASE WHEN h.source = '` + EventSourceFact + `' THEN df.runtime_seconds END AS runtime_seconds,
+       CASE WHEN h.source = '` + EventSourceFact + `' THEN COALESCE(df.source_database_id, '') ELSE '' END AS source_database_id,
+       CASE WHEN h.source = '` + EventSourceFact + `' THEN df.recovery_target_time END AS recovery_target_time,
        -- AuditChanges (w3/m317), read off the audit row this query already
        -- joins rather than in attachAuditChanges' second round trip; the join
        -- matches audit hits only, so any other hit reads NULLs.
@@ -1046,6 +1075,7 @@ LEFT JOIN deploys fd
   ON h.source = '` + EventSourceFact + `' AND fd.id = COALESCE(f.deploy_id, '') AND COALESCE(f.deploy_id, '') <> ''
 ` + cronRunActorsJoin + `
 ` + upgradeStartedCallerJoin + `
+` + backupStartedCallerJoin + `
 WHERE (h.source = '` + EventSourceDeploy + `' AND d.id IS NOT NULL
        AND (h.phase = '` + EventPhaseStarted + `'
             OR (h.phase = '` + EventPhaseEnded + `' AND d.finished_at IS NOT NULL)))
@@ -1071,7 +1101,10 @@ func (s *PGStore) GetServiceEvent(ctx context.Context, workspaceID, eventID stri
 // indexedEventScanDestinations are indexedEventProjection's columns, in order.
 func indexedEventScanDestinations(out *ServiceEventLookup) []any {
 	r := &out.Event
-	return serviceEventScanDestinations(r, append([]any{&out.ServiceID, &r.LeaderID, &r.VersionFrom, &r.VersionTo, &r.WALCoverageEnd}, r.AuditChanges.scanDestinations()...)...)
+	return serviceEventScanDestinations(r, append([]any{
+		&out.ServiceID, &r.LeaderID, &r.VersionFrom, &r.VersionTo, &r.WALCoverageEnd,
+		&r.RuntimeSeconds, &r.SourceDatabaseID, &r.RecoveryTargetTime,
+	}, r.AuditChanges.scanDestinations()...)...)
 }
 
 // attachIndexedEventDetails fills what indexedEventProjection's rows keep

@@ -713,6 +713,15 @@ spec:
                       description: ExpiresAt is the seven-day artifact-retention deadline
                         (RFC3339).
                       type: string
+                    failureCode:
+                      description: |-
+                        FailureCode is the closed structured failure cause for a failed export
+                        Job (timed_out or retries_exhausted). Empty when unobserved or when a
+                        zero-retry export failed on its single attempt.
+                      enum:
+                      - timed_out
+                      - retries_exhausted
+                      type: string
                     failureReason:
                       description: FailureReason is populated for failed export or
                         expiry Jobs.

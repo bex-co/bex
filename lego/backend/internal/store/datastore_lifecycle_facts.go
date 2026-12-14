@@ -19,6 +19,7 @@ package store
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -318,16 +319,44 @@ func backupFacts(obs ObservedDatastoreState, previous datastoreCheckpointExtras,
 		}
 	}
 	return append(facts, DatastoreEventFact{
-		SourceKey:   fmt.Sprintf("%s:backup:%s", obs.DatastoreID, obs.LastBackupName),
-		WorkspaceID: obs.WorkspaceID,
-		DatastoreID: obs.DatastoreID,
-		Kind:        obs.Kind,
-		Type:        typ,
-		At:          at,
-		BackupName:  obs.LastBackupName,
-		BackupError: obs.LastBackupError,
-		Scheduled:   &scheduled,
+		SourceKey:      fmt.Sprintf("%s:backup:%s", obs.DatastoreID, obs.LastBackupName),
+		WorkspaceID:    obs.WorkspaceID,
+		DatastoreID:    obs.DatastoreID,
+		Kind:           obs.Kind,
+		Type:           typ,
+		At:             at,
+		BackupName:     obs.LastBackupName,
+		BackupError:    obs.LastBackupError,
+		Scheduled:      &scheduled,
+		RuntimeSeconds: observedRuntimeSeconds(obs.LastBackupStartedAt, obs.LastBackupAt),
 	})
+}
+
+// observedRuntimeSeconds returns the whole-second duration when started and
+// completed are both present and completed is strictly after started, rounding
+// sub-second spans to the nearest whole second. Returns nil when either
+// timestamp is zero, completed <= started, or the span overflows int32.
+func observedRuntimeSeconds(started, completed time.Time) *int32 {
+	if started.IsZero() || completed.IsZero() || !completed.After(started) {
+		return nil
+	}
+	secs := math.Round(completed.Sub(started).Seconds())
+	if secs < 0 || secs > math.MaxInt32 {
+		return nil
+	}
+	v := int32(secs)
+	return &v
+}
+
+func exportFailureReasonCode(code string) string {
+	switch appv1alpha1.DatabaseExportFailureCode(code) {
+	case appv1alpha1.DatabaseExportFailureTimedOut:
+		return EventReasonTimedOut
+	case appv1alpha1.DatabaseExportFailureRetriesExhausted:
+		return EventReasonRetriesExhausted
+	default:
+		return ""
+	}
 }
 
 // WAL-archiving states an observation and the checkpoint latch carry; ""
@@ -369,18 +398,22 @@ func exportFacts(obs ObservedDatastoreState, previous datastoreCheckpointExtras,
 			continue
 		}
 		typ := DatastoreFactPostgresBackupCompleted
+		var reasonCode string
 		if export.Failed {
 			typ = DatastoreFactPostgresBackupFailed
+			reasonCode = exportFailureReasonCode(export.FailureCode)
 		}
 		facts = append(facts, DatastoreEventFact{
-			SourceKey:   fmt.Sprintf("%s:export:%s", obs.DatastoreID, export.ID),
-			WorkspaceID: obs.WorkspaceID,
-			DatastoreID: obs.DatastoreID,
-			Kind:        obs.Kind,
-			Type:        typ,
-			At:          export.CompletedAt,
-			BackupName:  export.ID,
-			BackupError: export.Reason,
+			SourceKey:      fmt.Sprintf("%s:export:%s", obs.DatastoreID, export.ID),
+			WorkspaceID:    obs.WorkspaceID,
+			DatastoreID:    obs.DatastoreID,
+			Kind:           obs.Kind,
+			Type:           typ,
+			At:             export.CompletedAt,
+			ReasonCode:     reasonCode,
+			BackupName:     export.ID,
+			BackupError:    export.Reason,
+			RuntimeSeconds: observedRuntimeSeconds(export.StartedAt, export.CompletedAt),
 		})
 	}
 	return facts
@@ -428,14 +461,19 @@ func restoreFacts(obs ObservedDatastoreState, previous datastoreCheckpointExtras
 		return nil
 	}
 	next.RestoreOutcome = outcome
-	return []DatastoreEventFact{{
+	fact := DatastoreEventFact{
 		SourceKey:   fmt.Sprintf("%s:restore:%s", obs.DatastoreID, outcome),
 		WorkspaceID: obs.WorkspaceID,
 		DatastoreID: obs.DatastoreID,
 		Kind:        obs.Kind,
 		Type:        typ,
 		At:          obs.At,
-	}}
+	}
+	if typ == DatastoreFactPostgresRestoreSucceeded {
+		fact.SourceDatabaseID = obs.RecoverySourceDatabase
+		fact.RecoveryTargetTime = nullTime(obs.RecoveryTargetTime.UTC())
+	}
+	return []DatastoreEventFact{fact}
 }
 
 func upgradeFacts(obs ObservedDatastoreState, previous datastoreCheckpointExtras, next *datastoreCheckpointExtras) []DatastoreEventFact {
@@ -536,8 +574,17 @@ func stampPITRObservation(obs *ObservedDatastoreState, status *appv1alpha1.Datab
 		if err != nil {
 			continue
 		}
+		var started time.Time
+		if parsed, err := time.Parse(time.RFC3339, export.StartedAt); err == nil {
+			started = parsed
+		}
 		obs.Exports = append(obs.Exports, ObservedDatastoreExport{
-			ID: export.ID, Failed: failed, Reason: export.FailureReason, CompletedAt: completed,
+			ID:          export.ID,
+			Failed:      failed,
+			Reason:      export.FailureReason,
+			FailureCode: string(export.FailureCode),
+			StartedAt:   started,
+			CompletedAt: completed,
 		})
 	}
 }

@@ -132,6 +132,11 @@ type AuditEvent struct {
 	// replaced the contents of (w2/064), or the disk created, resized or
 	// deleted (w3/m317). Empty for every other verb.
 	DiskID string
+	// ExportID is the exp- id a postgres.CreateExport row opened (w37/m1114),
+	// so observed postgres_backup_completed / postgres_backup_failed facts can
+	// join back to the caller who started that export. Empty for every other
+	// verb.
+	ExportID string
 	// DiskSizeFromGB is a disk resize's size before it (Render's DiskUpdated
 	// fromSizeGB, and postgres_disk_size_changed's fromDiskSize, w4/m379);
 	// DiskSizeGB is the size it was created with or resized to.
@@ -1657,6 +1662,18 @@ func (b *Base) RecordDatabaseDiskAutoscalingChanged(ctx context.Context, d *appv
 	b.recordAudit(ctx, ev)
 }
 
+// RecordDatabaseBackupStarted records a successful logical export request
+// (postgres.CreateExport) with its exp-... export id so observed completion
+// and failure facts can attribute the backup back to its starter (w37/m1114).
+func (b *Base) RecordDatabaseBackupStarted(ctx context.Context, d *appv1alpha1.Database, exportID string) {
+	ev, ok := b.databaseEffectEvent(ctx, d, DatabaseBackupStarted)
+	if !ok {
+		return
+	}
+	ev.ExportID = exportID
+	b.recordAudit(ctx, ev)
+}
+
 // RecordDatabaseDiskSizeChanged records a successful managed-Postgres storage
 // resize with the size before and after it, in GB — Render's
 // postgres_disk_size_changed fromDiskSize/toDiskSize (w4/m379).
@@ -2097,7 +2114,8 @@ func (b *Base) recordAudit(ctx context.Context, ev AuditEvent) {
 // person behind a service lifecycle action in the events feed.
 func AuditVerbHasServiceEventActor(verb string) bool {
 	switch verb {
-	case AuditVerbSuspend, AuditVerbResume, AuditVerbAppsRestart, AuditVerbDeploysRestart, AuditVerbRestoreDiskSnapshot:
+	case AuditVerbSuspend, AuditVerbResume, AuditVerbAppsRestart, AuditVerbDeploysRestart, AuditVerbRestoreDiskSnapshot,
+		AuditVerbPostgresHAChanged, AuditVerbPostgresBackupStarted:
 		return true
 	default:
 		return false
