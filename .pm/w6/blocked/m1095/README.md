@@ -1,6 +1,6 @@
 # w6 · m1095 — A Postgres's pooled internal URL is its direct internal URL on port 6432, as on Render
 
-**Worker:** worker6 **Goal:** with pooling on, `<id>-a:6432` reaches PgBouncer and `<id>-a:5432` reaches the primary. REST, GraphQL, MCP, the dashboard and Blueprints' `connectionPoolString` hand out that URL, for the primary and for each read replica. **Status:** todo (t001–t004 and t006–t008 done; t005 waits for production to run this milestone's commit)
+**Worker:** worker6 **Goal:** with pooling on, `<id>-a:6432` reaches PgBouncer and `<id>-a:5432` reaches the primary. REST, GraphQL, MCP, the dashboard and Blueprints' `connectionPoolString` hand out that URL, for the primary and for each read replica. **Status:** blocked (t001–t004 and t006–t008 done in `80b857265e`; t005 waits for production to run it)
 
 ## Tasks (in order)
 
@@ -33,11 +33,11 @@
     - "These URLs are _almost_ identical to your database's _direct_ connection URLs, with one difference: they use the PgBouncer port `6432` instead of defaulting to the standard PostgreSQL port `5432`."
     - The Blueprint example value: `postgresql://USER:PASSWORD@DATABASE_HOST:6432/DATABASE`.
   - **bex at `464493d68b`:**
-    - The direct internal URL uses the bare `<id>-a` (`lego/backend/internal/postgres/service.go:1426`, from [w22/072](../../w22/done/072.md)'s shipped operator half).
+    - The direct internal URL uses the bare `<id>-a` (`lego/backend/internal/postgres/service.go:1426`, from [w22/072](../../../w22/done/072.md)'s shipped operator half).
     - The pooled one uses `poolerInternalHost(d)`, which is `<id>-pooler.<ns>.svc` (`service.go:1471-1476`, `:1580-1583`).
     - The operator stamps that host in `status.poolerHost` (`database_controller.go:1749`, replicas `:2677`) and in the `connectionPoolString` Secret's `uri` (`:1866`).
   - The external pooled URL on its own `-pool` host is a signed-off difference (w2/m316, ADR018 § Managed Postgres). It does not cover the internal one.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md), row "Access control (IP allowlist) · users · pooler".
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md), row "Access control (IP allowlist) · users · pooler".
 - **Expected outcome:** Render's own advice works inside bex: switch `DATABASE_URL` to port 6432 to go through the pool. A migrating team's hand-written pooled URL keeps working.
 - **Why now:** w22/072 has just made the direct host Render's `<id>-a`. The pooled URL is now the only internal URL whose shape differs from Render's.
 - **Dependency:** t002 waits for w22/072's stash (`loopx/w22/072`) to land. That stash changes the same host plumbing: `DatabasePrivateHost`, `dialURI` and the Secret's `uri`. t001 can start now.
