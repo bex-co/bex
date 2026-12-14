@@ -1235,8 +1235,8 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        name: bex-tenant-xl-k134-cx53
-      version: v1.34.9
+        name: bex-tenant-xl-k135-cx53
+      version: v1.35.12
   rolloutAfter: "2026-11-12T09:29:32Z" # matches the siblings' CVE-2026-98432 roll onto 6.8.0-149; a no-op for machines created after it
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
@@ -1294,8 +1294,8 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        name: bex-tenant-xxl-k134-ccx43
-      version: v1.34.9
+        name: bex-tenant-xxl-k135-ccx43
+      version: v1.35.12
   rolloutAfter: "2026-11-12T09:29:32Z" # matches the siblings' CVE-2026-98432 roll onto 6.8.0-149; a no-op for machines created after it
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
@@ -2110,6 +2110,18 @@ spec:
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
 metadata:
+  name: bex-tenant-xl-k135-cx53
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35
+      placementGroupName: tenant-large
+      type: cx53
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
   # The bex-tenant-xxl pool's shape: ccx43, 16 dedicated vCPU / 64 GB.
   # Same x86 baked snapshot and placement group as every other tenant
   # template — only the type differs (w2/m250).
@@ -2121,6 +2133,18 @@ spec:
       imageName: bex-worker-k8s-1-34
       # Own spread group (w2/m250): Hetzner caps a spread group at 10
       # servers, and tenant-0's pools alone can already reach 11.
+      placementGroupName: tenant-large
+      type: ccx43
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  name: bex-tenant-xxl-k135-ccx43
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35
       placementGroupName: tenant-large
       type: ccx43
 ---
