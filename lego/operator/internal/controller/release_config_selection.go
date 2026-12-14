@@ -173,6 +173,11 @@ func (r *AppReconciler) ensureSelectedReleaseConfig(ctx context.Context, app *ap
 		if err := r.copySelectedSources(ctx, app, ref, rec); err != nil {
 			return err
 		}
+		// A Restart or rollback reads the store's connection strings as they
+		// are now, as its pods did when they named the store's Secret.
+		if err := r.copyKeyValueLinks(ctx, app, rec.spec.Env, ref.Generation); err != nil {
+			return err
+		}
 		// The selection's recorded settings, as bex-api read them: the port
 		// and pre-deploy step this pass already serves from (App.RuntimeSpec).
 		rec.spec.Runtime = ref.Runtime
@@ -284,15 +289,24 @@ func (r *AppReconciler) copySelectedSource(ctx context.Context, app *appv1alpha1
 		}
 		return false, fmt.Errorf("read selected configuration %s: %w", name, err)
 	}
-	snapshot := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: destination, Namespace: app.Namespace,
-		Labels: map[string]string{snapshotOfLabel: k8sname.Fit(source), snapshotGenerationLabel: strconv.FormatInt(ref.Generation, 10)}}, Type: selected.Type, Data: selected.DeepCopy().Data}
-	if err := controllerutil.SetControllerReference(app, snapshot, r.Scheme); err != nil {
-		return false, err
-	}
-	if err := r.uncachedSecretClient().Create(ctx, snapshot); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := r.createReleaseSnapshot(ctx, app, source, ref.Generation, selected); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// createReleaseSnapshot writes app's copy of src, read as source, for release
+// gen, keeping a copy that already exists.
+func (r *AppReconciler) createReleaseSnapshot(ctx context.Context, app *appv1alpha1.App, source string, gen int64, src *corev1.Secret) error {
+	snapshot := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.AppReleaseSnapshotName(app.Name, source, gen), Namespace: app.Namespace,
+		Labels: map[string]string{snapshotOfLabel: k8sname.Fit(source), snapshotGenerationLabel: strconv.FormatInt(gen, 10)}}, Type: src.Type, Data: src.DeepCopy().Data}
+	if err := controllerutil.SetControllerReference(app, snapshot, r.Scheme); err != nil {
+		return err
+	}
+	if err := r.uncachedSecretClient().Create(ctx, snapshot); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return nil
 }
 
 func selectedSourceName(app *appv1alpha1.App, ref *appv1alpha1.ReleaseConfigReference, rec *runtimeConfigRecord, source string) string {

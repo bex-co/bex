@@ -184,6 +184,9 @@ type deploymentParams struct {
 	image    string
 	port     int
 	replicas int32
+	// keyValueLinks maps a Key Value connection Secret the env names to the
+	// release's own copy of it (keyValueLinkCopies, release_keyvalue_links.go).
+	keyValueLinks map[string]string
 	// worker is a background_worker: it runs the image with no HTTP port, so it
 	// declares no container port and gets no readiness probe.
 	worker bool
@@ -477,7 +480,7 @@ func containerLaunch(c *corev1.Container) launchMode {
 func appContainerEnv(app *appv1alpha1.App, p deploymentParams) []corev1.EnvVar {
 	in := p.platform
 	in.baseDomain = p.baseDomain
-	env := withWebConcurrency(withPlatformEnv(appEnv(app, p.port), platformEnv(app, in)), p.webConcurrency)
+	env := withWebConcurrency(withPlatformEnv(withKeyValueLinkCopies(appEnv(app, p.port), p.keyValueLinks), platformEnv(app, in)), p.webConcurrency)
 	env = withRenderAPIURL(env, p.renderAPIURL)
 	return withServingPortDefault(env, app.Spec.Runtime, p.port, p.servingPortEnv)
 }

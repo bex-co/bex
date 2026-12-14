@@ -584,46 +584,17 @@ func (r *KeyValueReconciler) reconcileKeyValueCredentials(
 ) (*corev1.Secret, ctrl.Result, bool, error) {
 	// The auth Secret is the only password authority and is immutable. Seed it
 	// from the legacy connection Secret during migration so an upgrade never
-	// rotates an existing store; the one exception is keyValuePasswordUnheld's.
+	// rotates an existing store; the one exception is keyValuePasswordUnheld's,
+	// which writes a new authority under a new name (keyvalue_authority.go).
 	connection := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: kv.Namespace}}
 	if err := r.secretClient().Get(ctx, client.ObjectKeyFromObject(connection), connection); err != nil && !apierrors.IsNotFound(err) {
 		result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonSecretFailed, err)
 		return nil, result, true, failErr
 	}
-	seedPassword := connection.Data[kvPasswordKey]
-	auth := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: kv.Name + "-auth", Namespace: kv.Namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.secretClient(), auth, func() error {
-		if auth.Data == nil {
-			auth.Data = map[string][]byte{}
-		}
-		if len(auth.Data[kvPasswordKey]) == 0 {
-			if len(seedPassword) > 0 {
-				auth.Data[kvPasswordKey] = bytes.Clone(seedPassword)
-			} else {
-				password, err := credpw.Generate()
-				if err != nil {
-					return err
-				}
-				auth.Data[kvPasswordKey] = []byte(password)
-			}
-		}
-		auth.Data["username"] = []byte(kvDefaultUser)
-		auth.Immutable = new(true)
-		return controllerutil.SetControllerReference(kv, auth, r.Scheme)
-	}); err != nil {
+	auth, err := r.reconcileKeyValueAuthority(ctx, kv, connection.Data[kvPasswordKey], intent)
+	if err != nil {
 		result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonCredentialSecretFailed, err)
 		return nil, result, true, failErr
-	}
-	if !credpw.Shaped(auth.Data[kvPasswordKey]) && keyValuePasswordUnheld(kv, intent.plan) {
-		// Both go, the connection Secret first: the next pass mints a new
-		// password only when neither the authority nor its seed is left.
-		for _, secret := range []*corev1.Secret{connection, auth} {
-			if err := r.secretClient().Delete(ctx, secret); err != nil && !apierrors.IsNotFound(err) {
-				result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonSecretRecreateFailed, err)
-				return nil, result, true, failErr
-			}
-		}
-		return r.awaitKeyValueSecretsRebuild(ctx, kv)
 	}
 	// Enabled internal auth (w5/m268) puts the password back into the URL
 	// from the first reconcile that sees it.
@@ -1225,6 +1196,7 @@ func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if err := r.reconcileKeyValueWorkload(ctx, &kv, sts, intent); err != nil {
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonStatefulSetFailed, err)
 	}
+	r.retireKeyValueAuthorities(ctx, &kv, sts, intent.authSecretName)
 	if err := reconcileEnvironmentPeerPolicy(ctx, r.Client, r.Scheme, &kv, kv.Labels[labelNetworkIsolation], "-environment-ingress", map[string]string{labelKeyValue: kv.Name}, keyValueJobPeer(&kv)); err != nil {
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonNetworkPolicyFailed, err)
 	}

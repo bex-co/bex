@@ -6274,8 +6274,12 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 		if err != nil {
 			return r.fail(ctx, app, "DeployFailed", err)
 		}
+		links, err := r.keyValueLinkCopies(ctx, effectiveApp)
+		if err != nil {
+			return r.fail(ctx, app, "DeployFailed", err)
+		}
 		tmpl = r.cronPodSpec(effectiveApp, image, port, labels, launch, r.imageProvenance(ctx, app, image).Commit)
-		tmpl.Spec.Containers[0].Env = withRenderAPIURL(tmpl.Spec.Containers[0].Env, renderAPIURL)
+		tmpl.Spec.Containers[0].Env = withRenderAPIURL(withKeyValueLinkCopies(tmpl.Spec.Containers[0].Env, links), renderAPIURL)
 		tmpl.Spec.ImagePullSecrets = r.withLinkedSourcePullSecret(ctx, effectiveApp, image, tmpl.Spec.ImagePullSecrets)
 		// Every run of this release reads its token files (managed_oidc.go).
 		oidc, err := r.managedOIDC(ctx, app, effectiveApp)

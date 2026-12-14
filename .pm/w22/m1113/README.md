@@ -6,9 +6,9 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The password replacement writes its new authority under a fresh name, recorded in `status.credentialSecretName`, and deletes the old one only once no pod names it; a store whose password does not change keeps `<id>-auth` and rolls nothing | 2h | — |
-| [t002](t002.md) | dev-10: force the stale case, a pod naming the old authority on every node, and watch the replacement reach Ready with no pod deleted by hand; without t001 the same run stalls | 45m | t001 |
-| [t003](t003.md) | The connection Secret `<id>`: reproduce whether a linked service's new pod reads the old `uri` after Enable Internal Authentication or an access flip, and fix it if it does | 1h30m | t001 |
+| [t001](done/t001.md) | The password replacement writes its new authority under a fresh name, recorded in `status.credentialSecretName`, and deletes the old one only once no pod names it; a store whose password does not change keeps `<id>-auth` and rolls nothing — **DONE** | 2h | — |
+| [t002](done/t002.md) | dev-10: force the stale case, a pod naming the old authority on every node, and watch the replacement reach Ready with no pod deleted by hand; without t001 the same run stalls — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | The connection Secret `<id>`: reproduce whether a linked service's new pod reads the old `uri` after Enable Internal Authentication or an access flip, and fix it if it does — **DONE** | 1h30m | t001 |
 | [t004](t004.md) | Production check once the pin carries the code: the upgrade rolled no store, every store is Ready and names its authority as before; ADR021 and ADR018's Key Value row | 30m | t002, t003 |
 | [t005](t005.md) | Render parity | 20m | t004 |
 | [t006](t006.md) | Simplify | 15m | t005 |

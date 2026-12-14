@@ -58,7 +58,9 @@ assert kind in {
 if kind in ("secret", "secrets"):
     assert output == "name", "Secret reads must be name-only"
     if os.environ["AUDIT_TEST_TARGET"] == "--kv":
-        assert name is not None, "Key Value Secret reads must be exact"
+        assert (name is not None and selector is None) or (
+            name is None and selector == "app.bex.co/keyvalue-authority=red-audit"
+        ), "Key Value Secret reads must be exact names or the store's authority label"
 
 scenario = os.environ["AUDIT_TEST_SCENARIO"]
 kv = "red-audit"
@@ -68,7 +70,8 @@ if ((scenario == "secret-error" and kind == "secret" and name == certificate)
     or (scenario == "request-error" and kind == "certificaterequests.cert-manager.io")
     or (scenario == "backup-error" and kind == "jobs")
     or (scenario.endswith("helper-error") and kind == "jobs")
-    or (scenario == "keyvalue-error" and kind == "keyvalues.app.bex.co")):
+    or (scenario == "keyvalue-error" and kind == "keyvalues.app.bex.co")
+    or (scenario == "authority-error" and kind == "secret" and selector)):
     print("Forbidden: simulated metadata access refusal", file=sys.stderr)
     sys.exit(43)
 if scenario == "request-invalid" and kind == "certificaterequests.cert-manager.io":
@@ -101,6 +104,11 @@ elif scenario == "request-owner":
     resources.append(resource("certificaterequests.cert-manager.io", certificate + "-17",
         ownerReferences=[{"apiVersion": "cert-manager.io/v1", "kind": "Certificate",
                           "name": certificate, "uid": "owned-certificate-uid"}]))
+elif scenario == "authority-orphan":
+    # The authority a password replacement wrote, under a name the exact
+    # reads cannot know.
+    resources.append(resource("secret", kv + "-auth-0123456789",
+        labels={"app.bex.co/keyvalue-authority": kv}))
 elif scenario == "backup-orphan":
     resources.append(resource("jobs", kv + "-backup-123",
         labels={"app.bex.co/keyvalue-job": kv, "app.bex.co/component": "keyvalue-backup"}))
@@ -122,6 +130,8 @@ elif scenario == "neighbors":
         annotations={"cert-manager.io/certificate-name": certificate + "-other"},
         ownerReferences=[{"apiVersion": "cert-manager.io/v1", "kind": "Certificate",
                           "name": certificate + "-other"}]))
+    resources.append(resource("secret", kv + "-other-auth-0123456789",
+        labels={"app.bex.co/keyvalue-authority": kv + "-other"}))
     resources.append(resource("certificaterequests.cert-manager.io", certificate + "-unrelated",
         ownerReferences=[{"apiVersion": "app.bex.co/v1alpha1", "kind": "KeyValue",
                           "name": certificate}]))
@@ -202,8 +212,11 @@ for args in requests:
     output = args[args.index("-o") + 1]
     if kind in ("secret", "secrets"):
         assert output == "name", "audit requested Secret contents"
-        if sys.argv[2] == "--kv":
-            assert "-l" not in args and any(name in args for name in
+        if sys.argv[2] == "--kv" and "-l" in args:
+            assert args[args.index("-l") + 1] == "app.bex.co/keyvalue-authority=red-audit" and not any(
+                name in args for name in ("red-audit", "red-audit-auth", "red-audit-kv-tls")), "Secret list was not the store's authorities"
+        elif sys.argv[2] == "--kv":
+            assert any(name in args for name in
                 ("red-audit", "red-audit-auth", "red-audit-kv-tls")), "Secret query was not exact"
     if kind == "certificates.cert-manager.io":
         assert output == "name" and "-l" not in args and "red-audit-kv-tls" in args, "Certificate query was not exact"
@@ -232,6 +245,8 @@ run_case secret-error fail 'could not verify KeyValue TLS secret'
 run_case certificate-error fail 'could not verify KeyValue TLS certificates.cert-manager.io'
 run_case request-error fail 'cannot inspect CertificateRequests'
 run_case request-invalid fail 'cannot inspect CertificateRequests'
+run_case authority-orphan fail '1 KeyValue password authority Secret(s) still exist'
+run_case authority-error fail 'could not list KeyValue password authorities'
 run_case backup-orphan fail '1 keyvalue-backup jobs remain'
 run_case backup-error fail 'Cannot inspect jobs'
 run_case keyvalue-error fail ''

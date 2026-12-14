@@ -19,8 +19,10 @@ package controller
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/types/credpw"
@@ -193,7 +196,19 @@ func TestKeyValueReplacesAPasswordNoClientCanHold(t *testing.T) {
 				}
 			}
 
-			auth := keyValueSecretPassword(t, cl, tc.name+"-auth")
+			// The authority is the Secret the status names, and only a
+			// replacement moves it off <id>-auth (w22/m1113).
+			if err := cl.Get(ctx, nn, kv); err != nil {
+				t.Fatal(err)
+			}
+			authority := kv.Status.CredentialSecretName
+			switch {
+			case tc.replaced && !strings.HasPrefix(authority, tc.name+"-auth-"):
+				t.Fatalf("status names authority %q, want a new name for the new password", authority)
+			case !tc.replaced && authority != tc.name+"-auth":
+				t.Fatalf("status names authority %q, want %s-auth kept", authority, tc.name)
+			}
+			auth := keyValueSecretPassword(t, cl, authority)
 			kept := cmp.Or(tc.auth, tc.connection)
 			switch {
 			case tc.replaced && (auth == kept || !credpw.Shaped([]byte(auth))):
@@ -210,6 +225,11 @@ func TestKeyValueReplacesAPasswordNoClientCanHold(t *testing.T) {
 			var proxy appsv1.Deployment
 			if err := cl.Get(ctx, types.NamespacedName{Name: keyValueInternalProxyName(kv), Namespace: "default"}, &proxy); err != nil {
 				t.Fatal(err)
+			}
+			assertKeyValuePodsReadAuthority(t, &sts, &proxy, authority)
+			if tc.replaced {
+				// No pod names the old authority here, so it is gone.
+				assertKeyValueAuthorities(t, cl, tc.name, authority)
 			}
 			// Both templates carry the authority's revision, so a new
 			// password rolls the server and its auth proxy.
@@ -259,4 +279,315 @@ func assertKeyValueConnectionCarries(t *testing.T, cl client.Client, nn types.Na
 			t.Fatalf("connection Secret %s %q does not carry the authority's password", field, url)
 		}
 	}
+}
+
+// assertKeyValuePodsReadAuthority checks that every container of the
+// StatefulSet's and the proxy's pod templates that reads the tenant password
+// (Valkey, the persistence-handoff init container, the proxy) names authority,
+// and that at least the server and the proxy do.
+func assertKeyValuePodsReadAuthority(t *testing.T, sts *appsv1.StatefulSet, proxy *appsv1.Deployment, authority string) {
+	t.Helper()
+	readers := 0
+	for kind, spec := range map[string]corev1.PodSpec{"StatefulSet": sts.Spec.Template.Spec, "proxy": proxy.Spec.Template.Spec} {
+		for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
+			for _, env := range c.Env {
+				if env.Name != kvPasswordEnv {
+					continue
+				}
+				readers++
+				if env.ValueFrom == nil || env.ValueFrom.SecretKeyRef == nil || env.ValueFrom.SecretKeyRef.Name != authority {
+					t.Fatalf("%s container %s reads %s from %+v, want authority %s", kind, c.Name, kvPasswordEnv, env.ValueFrom, authority)
+				}
+			}
+		}
+	}
+	if readers < 2 {
+		t.Fatalf("%d containers read %s, want at least the server and the proxy", readers, kvPasswordEnv)
+	}
+}
+
+// assertKeyValueAuthorities checks that store's authorities are exactly want.
+func assertKeyValueAuthorities(t *testing.T, cl client.Client, store string, want ...string) {
+	t.Helper()
+	var secrets corev1.SecretList
+	if err := cl.List(context.Background(), &secrets, client.InNamespace("default"),
+		client.MatchingLabels{labelKeyValueAuthority: store}); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(secrets.Items))
+	for _, s := range secrets.Items {
+		got = append(got, s.Name)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("store %s has authorities %v, want %v", store, got, want)
+	}
+}
+
+// replaceableKeyValue is a store whose legacy password the operator replaces
+// (keyValuePasswordUnheld): private, cut over to the auth proxy with internal
+// authentication off, persisted. Its authority and connection Secret hold
+// legacyKeyValuePassword, as the stores minted before w22/078 did.
+func replaceableKeyValue(name string) []client.Object {
+	objects := make([]client.Object, 0, 3)
+	objects = append(objects, &appv1alpha1.KeyValue{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID("uid-" + name)},
+		Spec:       appv1alpha1.KeyValueSpec{Plan: "starter"},
+		Status:     appv1alpha1.KeyValueStatus{InternalAuthOptional: true, CredentialSecretName: name + "-auth"},
+	})
+	for _, secret := range []string{name + "-auth", name} {
+		objects = append(objects, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: "default"},
+			Data:       map[string][]byte{kvPasswordKey: []byte(legacyKeyValuePassword)},
+			Immutable:  new(true),
+		})
+	}
+	return objects
+}
+
+// keyValuePodNaming is a running pod whose env reads secret's password.
+func keyValuePodNaming(name string, labels map[string]string, secret string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: labels},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{
+			Name: "c", Image: "busybox", Env: []corev1.EnvVar{kvSecretEnv(kvPasswordEnv, secret)},
+		}}},
+	}
+}
+
+func reconcileKeyValueTimes(t *testing.T, r *KeyValueReconciler, name string, passes int) {
+	t.Helper()
+	for range passes {
+		if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: name, Namespace: "default"}}); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+	}
+}
+
+// TestKeyValueReplacementKeepsTheOldAuthorityWhileAPodNamesIt is w22/m1113.
+// The replacement writes the new password under a new name, so a pod starting
+// on a node that still runs one naming the old authority cannot be served its
+// cached copy (w22/097). The old authority stays while any pod of the store
+// names it, so a container restart in an old pod still reads its password, and
+// goes once none does. A pod of another workload never holds it: only the
+// store's own pods name an authority.
+func TestKeyValueReplacementKeepsTheOldAuthorityWhileAPodNamesIt(t *testing.T) {
+	const name = "red-held"
+	ctx := context.Background()
+	old := name + "-auth"
+	kv := &appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	server := keyValuePodNaming(name+"-0", map[string]string{labelKeyValue: name}, old)
+	proxy := keyValuePodNaming(keyValueInternalProxyName(kv)+"-abc", map[string]string{labelKeyValueInternalProxy: name}, old)
+	holder := keyValuePodNaming("holder", map[string]string{"app": "holder"}, old)
+	cl := fake.NewClientBuilder().WithScheme(keyValueBackupTestScheme(t)).
+		WithObjects(append(replaceableKeyValue(name), server, proxy, holder)...).
+		WithStatusSubresource(&appv1alpha1.KeyValue{}).Build()
+	r := &KeyValueReconciler{Client: cl, Scheme: cl.Scheme(), InternalProxyImage: "bex@sha256:fixture"}
+
+	reconcileKeyValueTimes(t, r, name, 4)
+	nn := types.NamespacedName{Name: name, Namespace: "default"}
+	if err := cl.Get(ctx, nn, kv); err != nil {
+		t.Fatal(err)
+	}
+	current := kv.Status.CredentialSecretName
+	if current == old || !credpw.Shaped([]byte(keyValueSecretPassword(t, cl, current))) {
+		t.Fatalf("status names authority %q, want a new one holding Render's shape", current)
+	}
+	assertKeyValueAuthorities(t, cl, name, old, current)
+	if got := keyValueSecretPassword(t, cl, old); got != legacyKeyValuePassword {
+		t.Fatalf("the old authority holds %q, want its password kept while pods name it", got)
+	}
+
+	// The server's old pod is replaced; the proxy's old pod still names it.
+	if err := cl.Delete(ctx, server); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Create(ctx, keyValuePodNaming(name+"-0", map[string]string{labelKeyValue: name}, current)); err != nil {
+		t.Fatal(err)
+	}
+	reconcileKeyValueTimes(t, r, name, 2)
+	assertKeyValueAuthorities(t, cl, name, old, current)
+
+	// The proxy's old pod goes too. The holder, another workload's pod, still
+	// names the old authority and does not keep it.
+	if err := cl.Delete(ctx, proxy); err != nil {
+		t.Fatal(err)
+	}
+	reconcileKeyValueTimes(t, r, name, 1)
+	assertKeyValueAuthorities(t, cl, name, current)
+	if err := cl.Get(ctx, nn, kv); err != nil {
+		t.Fatal(err)
+	}
+	if kv.Status.CredentialSecretName != current {
+		t.Fatalf("status names %q after the old authority went, want %q", kv.Status.CredentialSecretName, current)
+	}
+}
+
+// TestKeyValueReplacementSurvivesARestart is w22/m1113. An operator that stops
+// after writing the new authority and before the status records it finds the
+// same authority on its next pass, so the store ends with one new password,
+// not two Secrets holding different ones.
+func TestKeyValueReplacementSurvivesARestart(t *testing.T) {
+	const name = "red-restart"
+	ctx := context.Background()
+	cl := fake.NewClientBuilder().WithScheme(keyValueBackupTestScheme(t)).WithObjects(replaceableKeyValue(name)...).
+		WithStatusSubresource(&appv1alpha1.KeyValue{}).Build()
+	r := &KeyValueReconciler{Client: cl, Scheme: cl.Scheme(), InternalProxyImage: "bex@sha256:fixture"}
+
+	reconcileKeyValueTimes(t, r, name, 1)
+	var authorities corev1.SecretList
+	if err := cl.List(ctx, &authorities, client.InNamespace("default"), client.MatchingLabels{labelKeyValueAuthority: name}); err != nil {
+		t.Fatal(err)
+	}
+	var successor string
+	for _, s := range authorities.Items {
+		if s.Name != name+"-auth" {
+			successor = s.Name
+		}
+	}
+	if successor == "" {
+		t.Fatal("the first pass wrote no new authority")
+	}
+	password := keyValueSecretPassword(t, cl, successor)
+
+	// The restart loses whatever the status would have recorded.
+	kv := &appv1alpha1.KeyValue{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: name, Namespace: "default"}, kv); err != nil {
+		t.Fatal(err)
+	}
+	kv.Status.CredentialSecretName = name + "-auth"
+	if err := cl.Status().Update(ctx, kv); err != nil {
+		t.Fatal(err)
+	}
+	reconcileKeyValueTimes(t, r, name, 4)
+	assertKeyValueAuthorities(t, cl, name, successor)
+	if got := keyValueSecretPassword(t, cl, successor); got != password {
+		t.Fatal("the new authority's password changed across the restart")
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: name, Namespace: "default"}, kv); err != nil {
+		t.Fatal(err)
+	}
+	if kv.Status.CredentialSecretName != successor {
+		t.Fatalf("status names %q, want the one new authority %q", kv.Status.CredentialSecretName, successor)
+	}
+	assertKeyValueConnectionCarries(t, cl, types.NamespacedName{Name: name, Namespace: "default"}, password)
+}
+
+// TestKeyValueUpgradeKeepsAnUnchangedStoresAuthority is w22/m1113. A store
+// whose password does not change keeps <id>-auth, as every store created
+// before w22/m1113 holds it, so the operator's upgrade rolls no store: its
+// StatefulSet's and proxy's pod templates and the proxy's roll inputs are
+// unchanged. The upgrade only labels the authority, which an immutable
+// Secret's metadata allows.
+func TestKeyValueUpgradeKeepsAnUnchangedStoresAuthority(t *testing.T) {
+	const shaped = "Shaped0123456789abcdefghijKLMNOP"
+	for name, spec := range map[string]appv1alpha1.KeyValueSpec{
+		"red-up-shaped": {Plan: "starter"},
+		// A legacy password no client could be told about: a public store
+		// keeps it (keyValuePasswordUnheld), and its name.
+		"red-up-public": {Plan: "starter", Public: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			password := shaped
+			if spec.Public {
+				password = legacyKeyValuePassword
+			}
+			objects := replaceableKeyValue(name)
+			objects[0].(*appv1alpha1.KeyValue).Spec = spec
+			for _, o := range objects[1:] {
+				o.(*corev1.Secret).Data[kvPasswordKey] = []byte(password)
+			}
+			cl := fake.NewClientBuilder().WithScheme(keyValueBackupTestScheme(t)).WithObjects(objects...).
+				WithStatusSubresource(&appv1alpha1.KeyValue{}).Build()
+			r := &KeyValueReconciler{Client: cl, Scheme: cl.Scheme(), KvDomain: "kv.example.test", ClusterIssuer: "letsencrypt-prod",
+				InternalProxyImage: "bex@sha256:fixture"}
+			reconcileKeyValueTimes(t, r, name, 4)
+
+			nn := types.NamespacedName{Name: name, Namespace: "default"}
+			kv := &appv1alpha1.KeyValue{}
+			if err := cl.Get(ctx, nn, kv); err != nil {
+				t.Fatal(err)
+			}
+			if kv.Status.CredentialSecretName != name+"-auth" || keyValueSecretPassword(t, cl, name+"-auth") != password {
+				t.Fatalf("status names %q; want %s-auth, with its password kept", kv.Status.CredentialSecretName, name)
+			}
+			assertKeyValueAuthorities(t, cl, name, name+"-auth")
+			var sts appsv1.StatefulSet
+			if err := cl.Get(ctx, nn, &sts); err != nil {
+				t.Fatal(err)
+			}
+			var proxy appsv1.Deployment
+			if err := cl.Get(ctx, types.NamespacedName{Name: keyValueInternalProxyName(kv), Namespace: "default"}, &proxy); err != nil {
+				t.Fatal(err)
+			}
+			assertKeyValuePodsReadAuthority(t, &sts, &proxy, name+"-auth")
+
+			// The authority as an operator before w22/m1113 left it: no
+			// label. The next pass writes neither workload.
+			var auth corev1.Secret
+			if err := cl.Get(ctx, types.NamespacedName{Name: name + "-auth", Namespace: "default"}, &auth); err != nil {
+				t.Fatal(err)
+			}
+			delete(auth.Labels, labelKeyValueAuthority)
+			if err := cl.Update(ctx, &auth); err != nil {
+				t.Fatal(err)
+			}
+			reconcileKeyValueTimes(t, r, name, 1)
+			var stsAfter appsv1.StatefulSet
+			var proxyAfter appsv1.Deployment
+			if err := cl.Get(ctx, nn, &stsAfter); err != nil {
+				t.Fatal(err)
+			}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(&proxy), &proxyAfter); err != nil {
+				t.Fatal(err)
+			}
+			if stsAfter.ResourceVersion != sts.ResourceVersion || proxyAfter.ResourceVersion != proxy.ResourceVersion {
+				t.Fatal("the upgrade's pass wrote the StatefulSet or the proxy, which would roll the store")
+			}
+			assertKeyValueAuthorities(t, cl, name, name+"-auth")
+		})
+	}
+}
+
+// TestKeyValueReplacementRetiresNoAuthorityTheStatusNames is w22/m1113. The
+// old authority goes only once the status records the new one. An operator
+// that stops before its status write must find, on its next pass, the
+// authority the status names: else it would seed <id>-auth again and roll
+// the store a second time.
+func TestKeyValueReplacementRetiresNoAuthorityTheStatusNames(t *testing.T) {
+	const name = "red-lost-status"
+	ctx := context.Background()
+	lose := true
+	cl := fake.NewClientBuilder().WithScheme(keyValueBackupTestScheme(t)).WithObjects(replaceableKeyValue(name)...).
+		WithStatusSubresource(&appv1alpha1.KeyValue{}).
+		WithInterceptorFuncs(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if _, ok := obj.(*appv1alpha1.KeyValue); ok && lose {
+				return errors.New("the operator stopped before its status write")
+			}
+			return c.SubResource(subResource).Update(ctx, obj, opts...)
+		}}).Build()
+	r := &KeyValueReconciler{Client: cl, Scheme: cl.Scheme(), InternalProxyImage: "bex@sha256:fixture"}
+	nn := types.NamespacedName{Name: name, Namespace: "default"}
+	for range 4 {
+		_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+		kv := &appv1alpha1.KeyValue{}
+		if err := cl.Get(ctx, nn, kv); err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Get(ctx, types.NamespacedName{Name: kv.Status.CredentialSecretName, Namespace: "default"}, &corev1.Secret{}); err != nil {
+			t.Fatalf("the status names authority %q, which is gone: %v", kv.Status.CredentialSecretName, err)
+		}
+	}
+	lose = false
+	reconcileKeyValueTimes(t, r, name, 3)
+	kv := &appv1alpha1.KeyValue{}
+	if err := cl.Get(ctx, nn, kv); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(kv.Status.CredentialSecretName, name+"-auth-") {
+		t.Fatalf("status names %q, want the new authority", kv.Status.CredentialSecretName)
+	}
+	assertKeyValueAuthorities(t, cl, name, kv.Status.CredentialSecretName)
 }

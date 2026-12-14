@@ -342,6 +342,18 @@ audit_kv() {
       fail "KeyValue Secret $secret_name still exists in $APPS_NS"
     fi
   done
+  # A password replacement writes the new authority under a new name
+  # (w22/m1113), and the operator labels every authority with its store.
+  # Names only; a refused list is a failure, never evidence of absence.
+  local authorities
+  if ! authorities=$(kubectl get secret -n "$APPS_NS" \
+    -l "app.bex.co/keyvalue-authority=$name" -o name 2>/dev/null); then
+    fail "could not list KeyValue password authorities for $name in $APPS_NS"
+  elif [ -n "$authorities" ]; then
+    fail "$(printf '%s\n' "$authorities" | wc -l | tr -d ' ') KeyValue password authority Secret(s) still exist for $name in $APPS_NS"
+  else
+    ok "no KeyValue password authority Secrets for $name"
+  fi
 
   # Certificate and issued Secret share the operator's exact reserved name.
   # --ignore-not-found suppresses absence only; authorization/transport errors
