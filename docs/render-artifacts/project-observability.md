@@ -2,7 +2,7 @@
 
 Captured 2026-11-19 in a headed browser signed in to the user's own Render workspace, on a project with eight resources in one environment: two Node web services, three cron jobs, a suspended web service, a static site and a Postgres 17. It is read-only: every dialog was closed without saving, and no view was created, duplicated or deleted. Log text, client addresses, request ids and every resource id below are replaced with shapes (`prj-…`, `svs-…`). Filed with `w3-routine/m505`–`w3-routine/m509`.
 
-This is the project's own **Observability** group. It is not the workspace page `dashboard.render.com/observability`, which holds log and metric streams, a non-goal in [`.pm/DO_NOT_DO.md`](../../.pm/DO_NOT_DO.md) and in [dashboard-routes.md](dashboard-routes.md).
+This is the project's own **Observability** group. It is not the workspace page `dashboard.render.com/observability`, which holds log and metric streams; bex builds that page at `/observability` ([observability-page.md](observability-page.md), `w6/m1004`).
 
 ## Routes
 

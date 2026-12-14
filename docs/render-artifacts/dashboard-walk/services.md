@@ -36,6 +36,6 @@ Evidence:
 
 ## Explicit not-gaps
 
-- Shell/browser exec, one-off jobs, persistent disks, log drains, workflows, and preview-environment families remain governed by [`.pm/DO_NOT_DO.md`](../../../.pm/DO_NOT_DO.md).
+- Shell/browser exec, one-off jobs, persistent disks, workflows, and preview-environment families remain governed by [`.pm/DO_NOT_DO.md`](../../../.pm/DO_NOT_DO.md).
 - Combining static route/header editors in Settings instead of dedicating two tabs does not remove behavior.
 - Bex's richer structured-log filters and separate Plan tab are acceptable supersets.
