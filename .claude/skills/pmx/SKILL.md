@@ -42,7 +42,7 @@ If `/land` stops on something it cannot resolve, stop here and report: a filing 
 
 ## 4. Drain
 
-Post a short checkpoint (what was filed, what was skipped and why), then invoke `/loopx <wN>` (with `--no-listen` if it was given) in the same turn and follow it to its own **Exit**: arm the guard, dispatch each item to a fresh-context worker, verify its outcome. Its queue is every open item in `<wN>`, not only the ones just filed — that is intended.
+Post a short checkpoint (what was filed, what was skipped and why), then run `/loopx <wN>` (with `--no-listen` if it was given) in the same turn. [`.claude/skills/loopx/SKILL.md`](../loopx/SKILL.md) is the loop to follow: read that file, as step 2 reads `pm`'s, instead of loading a skill named `loopx`, which can resolve to a user-level skill of the same name. Follow it to its own **Exit**: arm the guard, dispatch each item to a fresh-context worker, verify its outcome. Its queue is every open item in `<wN>`, not only the ones just filed — that is intended.
 
 Draining is not the end. Unless `--no-listen` was given, `/loopx` writes a drained report, then runs the workstream's due routines (if it lists any) and listens for new items on `origin/main` for up to 24 idle hours, so its final Exit can arrive a day later. The drained report already carries the filed items' outcomes.
 

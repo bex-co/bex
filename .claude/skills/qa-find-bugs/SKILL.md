@@ -176,7 +176,7 @@ Do this for every finding, and record the outcome in its record:
 
 ## Phase 6 — Hand over to `/pm` (target `<wN>`, default `w6`)
 
-File through `/pm`: invoke it, and do not hand-edit the board.
+File through `/pm`, the repository's [`.claude/skills/pm/SKILL.md`](../pm/SKILL.md): read that file and run its subcommands, instead of loading a skill named `pm` (which can resolve to a user-level skill of the same name), and do not hand-edit the board.
 
 - **> ~1h across more than one task** → `/pm new milestone <wN> <title>`. Supply: the title, one task per bug with estimate and `depends_on`, a Definition of done written as observable live-verifiable states (one bullet per bug, in the shape `w9/m92`'s DoD uses), and Source + Goal linkage naming this hunt's date, evidence paths, the ADR the surface belongs to, expected outcome, why now, and whether the Render-parity closing task applies (it does whenever a REST/GraphQL/MCP/UI surface changes).
 - **≤ ~1h** → `/pm add <wN> <note>` as an inbox note. Do not inflate small findings into a milestone.
