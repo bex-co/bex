@@ -512,6 +512,15 @@ describe("BuildSourceServicesTab (w2/m614/t005)", () => {
 });
 
 describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
+  const editVars = async () =>
+    within(
+      await screen.findByRole("region", { name: "Environment Variables" }),
+    ).getByRole("button", { name: "Edit" });
+  const editFiles = async () =>
+    within(
+      await screen.findByRole("region", { name: "Secret Files" }),
+    ).getByRole("button", { name: "Edit" });
+
   it("renders Render's two save choices and workspace env groups (excluding env-scoped)", async () => {
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
@@ -529,7 +538,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
 
     // Render's build source saves with "Save and rebuild" or "Save only",
     // "Save only" on the main button; nothing deploys (w1/m700).
-    await user.click(screen.getByRole("button", { name: /^Edit$/i }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: /Add variable/i }));
     expect(
       screen.getByRole("button", { name: "Save only" }),
@@ -579,7 +588,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     });
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
-    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
@@ -612,7 +621,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     });
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
-    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
@@ -637,9 +646,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     );
     expect(toastSuccess).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
-    expect(
-      await screen.findByRole("button", { name: /^Edit$/i }),
-    ).toBeInTheDocument();
+    expect(await editVars()).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Retry rollout" }),
     ).not.toBeInTheDocument();
@@ -668,7 +675,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       });
       const user = userEvent.setup();
       const { router } = renderTab(<BuildSourceEnvironmentTab />);
-      await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+      await user.click(await editVars());
       await replaceSavedValue(
         user,
         screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
@@ -682,9 +689,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       if (buildId) {
         expect(await screen.findByTestId("build-route")).toBeInTheDocument();
       } else {
-        expect(
-          await screen.findByRole("button", { name: /^Edit$/i }),
-        ).toBeInTheDocument();
+        expect(await editVars()).toBeInTheDocument();
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 0));
         });
@@ -699,7 +704,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     revealEnvMock.mockClear();
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
-    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await user.click(await editVars());
     const value = screen.getByRole("textbox", { name: "Value for API_TOKEN" });
     expect(value).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Reveal API_TOKEN" }));
@@ -707,18 +712,20 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(revealEnvMock).toHaveBeenCalledExactlyOnceWith("API_TOKEN");
   });
 
-  // w1/255: Copy and a saved file's name load through the same reveals.
+  // w1/255: Copy and a saved file's name load through the same reveals, each
+  // from its own card's Edit (w35/m1085).
   it("copies a value and loads a file through the build source's reveals", async () => {
     revealEnvMock.mockClear();
     revealFileMock.mockClear();
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
-    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await user.click(await editVars());
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     await user.click(screen.getByRole("button", { name: "Copy API_TOKEN" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret-val"));
     expect(revealEnvMock).toHaveBeenCalledExactlyOnceWith("API_TOKEN");
 
+    await user.click(await editFiles());
     await user.click(screen.getByRole("textbox", { name: "File name" }));
     await waitFor(() =>
       expect(revealFileMock).toHaveBeenCalledExactlyOnceWith("cert.pem"),
@@ -735,7 +742,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     });
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
-    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await user.click(await editVars());
     const value = screen.getByRole("textbox", { name: "Value for API_TOKEN" });
     await loadSavedValue(user, value);
     await user.clear(value);

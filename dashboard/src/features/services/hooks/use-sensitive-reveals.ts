@@ -10,8 +10,8 @@ export interface SensitiveReveals {
   busy: (kind: RevealKind, name: string) => boolean;
   /** Reveals the value, or re-masks it when it is already showing. */
   toggle: (kind: RevealKind, name: string) => void;
-  /** Re-masks everything — used when the draft that revealed them ends. */
-  clear: () => void;
+  /** Re-masks every revealed value, or only one kind when one card saves. */
+  clear: (kind?: RevealKind) => void;
 }
 
 type RevealStore = {
@@ -46,7 +46,26 @@ export function useSensitiveReveals(
   return {
     value: (kind, name) => active.values[`${kind}:${name}`],
     busy: (kind, name) => active.pending === `${kind}:${name}`,
-    clear: () => setStore({ generation, values: {}, pending: null }),
+    clear: (kind) =>
+      setStore((current) => {
+        if (!canViewSensitive || current.generation !== generation || !kind) {
+          return current.generation === generation &&
+            current.pending === null &&
+            Object.keys(current.values).length === 0
+            ? current
+            : { generation, values: {}, pending: null };
+        }
+        const prefix = `${kind}:`;
+        const hadPending = current.pending?.startsWith(prefix) ?? false;
+        const entries = Object.entries(current.values);
+        const kept = entries.filter(([key]) => !key.startsWith(prefix));
+        if (!hadPending && kept.length === entries.length) return current;
+        return {
+          generation,
+          pending: hadPending ? null : current.pending,
+          values: Object.fromEntries(kept),
+        };
+      }),
     toggle: (kind, name) => {
       if (!canViewSensitive) return;
       const id = `${kind}:${name}`;

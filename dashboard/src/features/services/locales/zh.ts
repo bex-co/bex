@@ -7202,9 +7202,13 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "A committed environment patch must not be retried because a follow-up read failed",
   },
-  "services.environmentSaveError": {
-    message: "无法保存环境。草稿仍保留。",
-    description: "Batch environment save failure",
+  "services.envVarsSaveError": {
+    message: "无法保存环境变量。草稿仍保留。",
+    description: "Variables card save failure",
+  },
+  "services.secretFilesSaveError": {
+    message: "无法保存机密文件。草稿仍保留。",
+    description: "Secret Files card save failure",
   },
   "services.environmentDraftStale": {
     message:
@@ -7538,10 +7542,15 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "工作区中还没有环境组。可以用此服务的变量和机密文件创建一个。",
     description: "Service group create-first empty state",
   },
-  "services.environmentEditingTitle": {
-    message: "正在编辑环境",
+  "services.envEditingTitle": {
+    message: "正在编辑环境变量",
     description:
-      "Edit bar title while the environment draft is open and holds no change yet (the bar says Unsaved changes once it does)",
+      "Variables card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
+  },
+  "services.secretFilesEditingTitle": {
+    message: "正在编辑机密文件",
+    description:
+      "Secret Files card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
   },
   "services.environmentNoChanges": {
     message: "还没有更改。",

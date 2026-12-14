@@ -302,7 +302,11 @@ describe("ServiceEnvironmentEditor: the OIDC recommendation", () => {
     enable(["openai"]);
     const user = userEvent.setup();
     renderEditor(WEB, { ownerId: "tea-own", region: "oregon" });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(
+      within(await card("Environment Variables")).getByRole("button", {
+        name: "Edit",
+      }),
+    );
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     await user.type(
       screen.getAllByRole("textbox", { name: "Key" }).at(-1)!,
@@ -339,7 +343,11 @@ describe("ServiceEnvironmentEditor: the OIDC recommendation", () => {
     expect(screen.queryByText(TITLE)).toBeNull();
     expect(save).not.toHaveBeenCalled();
     expect(screen.getByText("OPENAI_API_KEY")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(
+      within(await card("Environment Variables")).getByRole("button", {
+        name: "Edit",
+      }),
+    ).toBeEnabled();
     expect(screen.queryByText(/unsaved/i)).toBeNull();
   });
 

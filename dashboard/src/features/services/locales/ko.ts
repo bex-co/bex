@@ -7346,9 +7346,13 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "A committed environment patch must not be retried because a follow-up read failed",
   },
-  "services.environmentSaveError": {
-    message: "환경을 저장하지 못했습니다. 초안은 그대로 남아 있습니다.",
-    description: "Batch environment save failure",
+  "services.envVarsSaveError": {
+    message: "환경 변수를 저장하지 못했습니다. 초안은 그대로 남아 있습니다.",
+    description: "Variables card save failure",
+  },
+  "services.secretFilesSaveError": {
+    message: "시크릿 파일을 저장하지 못했습니다. 초안은 그대로 남아 있습니다.",
+    description: "Secret Files card save failure",
   },
   "services.environmentDraftStale": {
     message:
@@ -7687,10 +7691,15 @@ const koServices: Record<string, TranslationEntry> = {
       "워크스페이스에 환경 그룹이 아직 없습니다. 이 서비스의 변수와 시크릿 파일로 그룹을 만드세요.",
     description: "Service group create-first empty state",
   },
-  "services.environmentEditingTitle": {
-    message: "환경 편집 중",
+  "services.envEditingTitle": {
+    message: "환경 변수 편집 중",
     description:
-      "Edit bar title while the environment draft is open and holds no change yet (the bar says Unsaved changes once it does)",
+      "Variables card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
+  },
+  "services.secretFilesEditingTitle": {
+    message: "시크릿 파일 편집 중",
+    description:
+      "Secret Files card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
   },
   "services.environmentNoChanges": {
     message: "아직 변경 사항이 없습니다.",

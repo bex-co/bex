@@ -1,7 +1,6 @@
 import {
   ChevronDown,
   Download,
-  FilePlus2,
   FoldVertical,
   Pencil,
   UnfoldVertical,
@@ -272,7 +271,7 @@ export function EnvListSkeleton({
  * The Environment Variables and Secret Files cards in a service's or build
  * source's Environment route frame (w1/211): each header as the ready card
  * lays it out in this language (its title, its description and its actions:
- * Export and Edit; Add secret file beside files), then each list as
+ * Export and Edit; Edit beside files), then each list as
  * EnvListSkeleton draws it, from the list's own count when Apollo's cache
  * holds it (an earlier visit) and the representative count when not.
  */
@@ -326,9 +325,7 @@ export function EnvironmentCardsSkeleton({
           description: secretFilesDescription,
           // An empty list's way in is its empty state's, not the header's.
           actions:
-            fileRows > 0
-              ? [action(FilePlus2, t("services.secretFileAdd"))]
-              : [],
+            fileRows > 0 ? [action(Pencil, t("services.environmentEdit"))] : [],
           empty: {
             title: t("services.secretFilesEmptyTitle"),
             body: t("services.secretFilesEmptyBody"),

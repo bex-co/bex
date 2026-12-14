@@ -8,25 +8,31 @@ import {
   RESERVED_PLATFORM_PORTS,
   isValidPortValue,
   admitUploadedFiles,
-  createEnvironmentDraft,
-  environmentDraftPatch,
-  isDraftValid,
+  createEnvVarsDraft,
+  createSecretFilesDraft,
+  envVarsDraftPatch,
   isEmptyNewRow,
-  startEdit,
-  NO_ENVIRONMENT_EDIT,
-  reidentifyDraft,
-  validateEnvironmentDraft,
+  isValidationClear,
+  noCardEdit,
+  parseStoredEnvironmentDrafts,
+  reidentifyEnvVarsDraft,
+  reidentifySecretFilesDraft,
+  secretFilesDraftPatch,
+  startCardEdit,
+  validateEnvVarsDraft,
+  validateSecretFilesDraft,
   VALID_ENV_KEY,
   envKeyRuleError,
   envValueError,
   isPlatformSecretFileName,
   secretFileNameRuleError,
-  type EnvironmentDraft,
+  type EnvVarsDraft,
+  type SecretFilesDraft,
 } from "../environment-draft";
 import { readRepoVectors, repeated } from "@/test/repo-vectors";
 
-function addFile(draft: EnvironmentDraft, name: string, content: string) {
-  draft.secretFiles.push({
+function addFile(draft: SecretFilesDraft, name: string, content: string) {
+  draft.rows.push({
     id: `new:${name}`,
     originalName: null,
     name,
@@ -36,8 +42,8 @@ function addFile(draft: EnvironmentDraft, name: string, content: string) {
   });
 }
 
-function addVar(draft: EnvironmentDraft, key: string, value: string) {
-  draft.envVars.push({
+function addVar(draft: EnvVarsDraft, key: string, value: string) {
+  draft.rows.push({
     id: `new:${key}`,
     originalKey: null,
     key,
@@ -52,21 +58,25 @@ const names = (prefix: string, n: number) =>
 
 describe("environment draft", () => {
   it("preserves unchanged opaque values and models opaque renames", () => {
-    const draft = createEnvironmentDraft(["KEEP", "RENAME"], ["keep.pem"]);
-    draft.envVars[1].key = "RENAMED";
-    draft.secretFiles[0].name = "renamed.pem";
-    expect(environmentDraftPatch(draft)).toEqual({
-      envVars: [{ key: "RENAMED", fromKey: "RENAME" }],
-      secretFiles: [{ name: "renamed.pem", fromName: "keep.pem" }],
-    });
+    const vars = createEnvVarsDraft(["KEEP", "RENAME"]);
+    const files = createSecretFilesDraft(["keep.pem"]);
+    vars.rows[1].key = "RENAMED";
+    files.rows[0].name = "renamed.pem";
+    expect(envVarsDraftPatch(vars.rows)).toEqual([
+      { key: "RENAMED", fromKey: "RENAME" },
+    ]);
+    expect(secretFilesDraftPatch(files.rows)).toEqual([
+      { name: "renamed.pem", fromName: "keep.pem" },
+    ]);
   });
 
   it("derives mixed add/update/delete operations without unchanged values", () => {
-    const draft = createEnvironmentDraft(["KEEP", "DROP"], ["drop.pem"]);
-    draft.envVars[0].value = "replacement";
-    draft.envVars[0].valueChanged = true;
-    draft.envVars[1].deleted = true;
-    draft.envVars.push({
+    const vars = createEnvVarsDraft(["KEEP", "DROP"]);
+    const files = createSecretFilesDraft(["drop.pem"]);
+    vars.rows[0].value = "replacement";
+    vars.rows[0].valueChanged = true;
+    vars.rows[1].deleted = true;
+    vars.rows.push({
       id: "new",
       originalKey: null,
       key: "ADDED",
@@ -74,15 +84,15 @@ describe("environment draft", () => {
       valueChanged: true,
       deleted: false,
     });
-    draft.secretFiles[0].deleted = true;
-    expect(environmentDraftPatch(draft)).toEqual({
-      envVars: [
-        { key: "DROP", delete: true },
-        { key: "KEEP", value: "replacement" },
-        { key: "ADDED", value: "new" },
-      ],
-      secretFiles: [{ name: "drop.pem", delete: true }],
-    });
+    files.rows[0].deleted = true;
+    expect(envVarsDraftPatch(vars.rows)).toEqual([
+      { key: "DROP", delete: true },
+      { key: "KEEP", value: "replacement" },
+      { key: "ADDED", value: "new" },
+    ]);
+    expect(secretFilesDraftPatch(files.rows)).toEqual([
+      { name: "drop.pem", delete: true },
+    ]);
   });
 
   it.each([
@@ -123,32 +133,26 @@ describe("environment draft", () => {
       expected: [{ key: "BEFORE", value: "new" }],
     },
   ])("$description", ({ changes, expected }) => {
-    const draft = createEnvironmentDraft(["BEFORE"], []);
-    Object.assign(draft.envVars[0], changes);
-    expect(environmentDraftPatch(draft)).toEqual({
-      envVars: expected,
-      secretFiles: [],
-    });
+    const draft = createEnvVarsDraft(["BEFORE"]);
+    Object.assign(draft.rows[0], changes);
+    expect(envVarsDraftPatch(draft.rows)).toEqual(expected);
   });
 
   it("orders secret-file removals, then renames, then writes", () => {
-    const draft = createEnvironmentDraft([], ["opaque.pem", "replace.pem"]);
-    draft.secretFiles[0].name = " moved.pem ";
-    draft.secretFiles[0].content = "revealed";
-    draft.secretFiles[1].name = "renamed.pem";
-    draft.secretFiles[1].contentChanged = true;
+    const draft = createSecretFilesDraft(["opaque.pem", "replace.pem"]);
+    draft.rows[0].name = " moved.pem ";
+    draft.rows[0].content = "revealed";
+    draft.rows[1].name = "renamed.pem";
+    draft.rows[1].contentChanged = true;
     addFile(draft, "removed.pem", "temporary");
-    draft.secretFiles[2].deleted = true;
+    draft.rows[2].deleted = true;
     addFile(draft, "added.pem", "new");
-    expect(environmentDraftPatch(draft)).toEqual({
-      envVars: [],
-      secretFiles: [
-        { name: "replace.pem", delete: true },
-        { name: "moved.pem", fromName: "opaque.pem" },
-        { name: "renamed.pem", content: "" },
-        { name: "added.pem", content: "new" },
-      ],
-    });
+    expect(secretFilesDraftPatch(draft.rows)).toEqual([
+      { name: "replace.pem", delete: true },
+      { name: "moved.pem", fromName: "opaque.pem" },
+      { name: "renamed.pem", content: "" },
+      { name: "added.pem", content: "new" },
+    ]);
   });
 
   // w4/m195: deleting a stored name and renaming another opaque value into it
@@ -159,25 +163,28 @@ describe("environment draft", () => {
   ])(
     "deletes a destination before an opaque rename into it ($order)",
     ({ stored }) => {
-      const files = stored.map((name) => name.toLowerCase());
-      const draft = createEnvironmentDraft(stored, files);
+      const files = createSecretFilesDraft(
+        stored.map((name) => name.toLowerCase()),
+      );
+      const vars = createEnvVarsDraft(stored);
       const at = stored.indexOf("RIGHT");
       const from = stored.indexOf("NEW");
-      draft.envVars[at].deleted = true;
-      draft.envVars[from].key = "RIGHT";
-      draft.secretFiles[at].deleted = true;
-      draft.secretFiles[from].name = "right";
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
-      expect(environmentDraftPatch(draft)).toEqual({
-        envVars: [
-          { key: "RIGHT", delete: true },
-          { key: "RIGHT", fromKey: "NEW" },
-        ],
-        secretFiles: [
-          { name: "right", delete: true },
-          { name: "right", fromName: "new" },
-        ],
-      });
+      vars.rows[at].deleted = true;
+      vars.rows[from].key = "RIGHT";
+      files.rows[at].deleted = true;
+      files.rows[from].name = "right";
+      expect(isValidationClear(validateEnvVarsDraft(vars.rows))).toBe(true);
+      expect(isValidationClear(validateSecretFilesDraft(files.rows))).toBe(
+        true,
+      );
+      expect(envVarsDraftPatch(vars.rows)).toEqual([
+        { key: "RIGHT", delete: true },
+        { key: "RIGHT", fromKey: "NEW" },
+      ]);
+      expect(secretFilesDraftPatch(files.rows)).toEqual([
+        { name: "right", delete: true },
+        { name: "right", fromName: "new" },
+      ]);
     },
   );
 
@@ -187,27 +194,23 @@ describe("environment draft", () => {
   it.each([
     {
       kind: "literal",
-      replace: (draft: EnvironmentDraft) =>
+      replace: (draft: EnvVarsDraft) =>
         addVar(draft, "QA_A118_RENAMED", "qa-a118-readd-literal"),
       envVars: [{ key: "QA_A118_RENAMED", value: "qa-a118-readd-literal" }],
     },
     {
       kind: "empty literal",
-      replace: (draft: EnvironmentDraft) =>
-        addVar(draft, "QA_A118_RENAMED", ""),
+      replace: (draft: EnvVarsDraft) => addVar(draft, "QA_A118_RENAMED", ""),
       envVars: [{ key: "QA_A118_RENAMED", value: "" }],
     },
   ])(
     "re-adding a deleted variable sends one write ($kind)",
     ({ replace, envVars }) => {
-      const draft = createEnvironmentDraft(["QA_A118_RENAMED", "KEEP"], []);
-      draft.envVars[0].deleted = true;
+      const draft = createEnvVarsDraft(["QA_A118_RENAMED", "KEEP"]);
+      draft.rows[0].deleted = true;
       replace(draft);
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
-      expect(environmentDraftPatch(draft)).toEqual({
-        envVars,
-        secretFiles: [],
-      });
+      expect(isValidationClear(validateEnvVarsDraft(draft.rows))).toBe(true);
+      expect(envVarsDraftPatch(draft.rows)).toEqual(envVars);
     },
   );
 
@@ -217,59 +220,57 @@ describe("environment draft", () => {
   ])(
     "re-adding a deleted secret file sends one write ($kind)",
     ({ content }) => {
-      const draft = createEnvironmentDraft([], ["qa-a165-renamed.txt"]);
-      draft.secretFiles[0].deleted = true;
+      const draft = createSecretFilesDraft(["qa-a165-renamed.txt"]);
+      draft.rows[0].deleted = true;
       addFile(draft, "qa-a165-renamed.txt", content);
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
-      expect(environmentDraftPatch(draft)).toEqual({
-        envVars: [],
-        secretFiles: [{ name: "qa-a165-renamed.txt", content }],
-      });
+      expect(isValidationClear(validateSecretFilesDraft(draft.rows))).toBe(
+        true,
+      );
+      expect(secretFilesDraftPatch(draft.rows)).toEqual([
+        { name: "qa-a165-renamed.txt", content },
+      ]);
     },
   );
 
   it("keeps unrelated deletions and renames while coalescing re-added names", () => {
-    const draft = createEnvironmentDraft(
-      ["A", "B", "GONE", "MOVE"],
-      ["a.pem", "b.pem", "gone.pem"],
-    );
-    for (const row of [...draft.envVars.slice(0, 3), ...draft.secretFiles]) {
+    const vars = createEnvVarsDraft(["A", "B", "GONE", "MOVE"]);
+    const files = createSecretFilesDraft(["a.pem", "b.pem", "gone.pem"]);
+    for (const row of [...vars.rows.slice(0, 3), ...files.rows]) {
       row.deleted = true;
     }
-    draft.envVars[3].key = "MOVED";
-    addVar(draft, "B", "b2");
-    addVar(draft, "A", "a2");
-    addFile(draft, "a.pem", "a2");
-    addFile(draft, "b.pem", "");
-    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
-    expect(environmentDraftPatch(draft)).toEqual({
-      envVars: [
-        { key: "GONE", delete: true },
-        { key: "MOVED", fromKey: "MOVE" },
-        { key: "B", value: "b2" },
-        { key: "A", value: "a2" },
-      ],
-      secretFiles: [
-        { name: "gone.pem", delete: true },
-        { name: "a.pem", content: "a2" },
-        { name: "b.pem", content: "" },
-      ],
-    });
+    vars.rows[3].key = "MOVED";
+    addVar(vars, "B", "b2");
+    addVar(vars, "A", "a2");
+    addFile(files, "a.pem", "a2");
+    addFile(files, "b.pem", "");
+    expect(isValidationClear(validateEnvVarsDraft(vars.rows))).toBe(true);
+    expect(isValidationClear(validateSecretFilesDraft(files.rows))).toBe(true);
+    expect(envVarsDraftPatch(vars.rows)).toEqual([
+      { key: "GONE", delete: true },
+      { key: "MOVED", fromKey: "MOVE" },
+      { key: "B", value: "b2" },
+      { key: "A", value: "a2" },
+    ]);
+    expect(secretFilesDraftPatch(files.rows)).toEqual([
+      { name: "gone.pem", delete: true },
+      { name: "a.pem", content: "a2" },
+      { name: "b.pem", content: "" },
+    ]);
   });
 
   // A renamed row whose value changed still removes its old name — unless a
   // new row writes that old name, which then replaces it in place.
   it("drops a replaced row's old-name removal only when that name is rewritten", () => {
-    const draft = createEnvironmentDraft(["OLD"], []);
-    draft.envVars[0].key = "NEW";
-    draft.envVars[0].value = "v2";
-    draft.envVars[0].valueChanged = true;
-    expect(environmentDraftPatch(draft).envVars).toEqual([
+    const draft = createEnvVarsDraft(["OLD"]);
+    draft.rows[0].key = "NEW";
+    draft.rows[0].value = "v2";
+    draft.rows[0].valueChanged = true;
+    expect(envVarsDraftPatch(draft.rows)).toEqual([
       { key: "OLD", delete: true },
       { key: "NEW", value: "v2" },
     ]);
     addVar(draft, "OLD", "fresh");
-    expect(environmentDraftPatch(draft).envVars).toEqual([
+    expect(envVarsDraftPatch(draft.rows)).toEqual([
       { key: "NEW", value: "v2" },
       { key: "OLD", value: "fresh" },
     ]);
@@ -282,38 +283,39 @@ describe("environment draft", () => {
     { order: "upload after the moved row", first: false },
     { order: "upload before the moved row", first: true },
   ])("moves a value away before writing its old name ($order)", ({ first }) => {
-    const draft = createEnvironmentDraft(["OLD"], ["original.txt"]);
-    draft.envVars[0].key = "MOVED";
-    draft.secretFiles[0].name = "renamed.txt";
-    addVar(draft, "OLD", "fresh");
-    addFile(draft, "original.txt", "replacement\r\n");
-    addFile(draft, "empty.txt", "");
+    const vars = createEnvVarsDraft(["OLD"]);
+    const files = createSecretFilesDraft(["original.txt"]);
+    vars.rows[0].key = "MOVED";
+    files.rows[0].name = "renamed.txt";
+    addVar(vars, "OLD", "fresh");
+    addFile(files, "original.txt", "replacement\r\n");
+    addFile(files, "empty.txt", "");
     if (first) {
-      draft.envVars.reverse();
-      draft.secretFiles.unshift(draft.secretFiles.splice(1, 1)[0]);
+      vars.rows.reverse();
+      files.rows.unshift(files.rows.splice(1, 1)[0]);
     }
-    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
-    expect(environmentDraftPatch(draft)).toEqual({
-      envVars: [
-        { key: "MOVED", fromKey: "OLD" },
-        { key: "OLD", value: "fresh" },
-      ],
-      secretFiles: [
-        { name: "renamed.txt", fromName: "original.txt" },
-        { name: "original.txt", content: "replacement\r\n" },
-        { name: "empty.txt", content: "" },
-      ],
-    });
+    expect(isValidationClear(validateEnvVarsDraft(vars.rows))).toBe(true);
+    expect(isValidationClear(validateSecretFilesDraft(files.rows))).toBe(true);
+    expect(envVarsDraftPatch(vars.rows)).toEqual([
+      { key: "MOVED", fromKey: "OLD" },
+      { key: "OLD", value: "fresh" },
+    ]);
+    expect(secretFilesDraftPatch(files.rows)).toEqual([
+      { name: "renamed.txt", fromName: "original.txt" },
+      { name: "original.txt", content: "replacement\r\n" },
+      { name: "empty.txt", content: "" },
+    ]);
   });
 
   // w4/772: Render's no-dup-keys test marks each repeat, never the first row
   // with the name, and a deleted row repeats nothing.
   it("blocks a repeated name on the repeats only", () => {
-    const draft = createEnvironmentDraft(["ONE", "TWO", "THREE"], ["a.txt"]);
-    draft.envVars[0].key = "DUP";
-    draft.envVars[1].key = " DUP ";
-    draft.envVars[2].key = "DUP";
-    draft.secretFiles.push({
+    const vars = createEnvVarsDraft(["ONE", "TWO", "THREE"]);
+    const files = createSecretFilesDraft(["a.txt"]);
+    vars.rows[0].key = "DUP";
+    vars.rows[1].key = " DUP ";
+    vars.rows[2].key = "DUP";
+    files.rows.push({
       id: "new-file:1",
       originalName: null,
       name: "a.txt",
@@ -321,20 +323,22 @@ describe("environment draft", () => {
       contentChanged: true,
       deleted: false,
     });
-    const validation = validateEnvironmentDraft(draft);
-    expect(isDraftValid(validation)).toBe(false);
-    expect(validation.env).toEqual({
+    const envVal = validateEnvVarsDraft(vars.rows);
+    const filesVal = validateSecretFilesDraft(files.rows);
+    expect(isValidationClear(envVal)).toBe(false);
+    expect(isValidationClear(filesVal)).toBe(false);
+    expect(envVal).toEqual({
       "env:TWO": "duplicate",
       "env:THREE": "duplicate",
     });
-    expect(validation.files).toEqual({ "new-file:1": "duplicate" });
+    expect(filesVal).toEqual({ "new-file:1": "duplicate" });
 
-    draft.envVars[0].deleted = true;
-    draft.secretFiles[0].deleted = true;
-    expect(validateEnvironmentDraft(draft)).toEqual({
-      env: { "env:THREE": "duplicate" },
-      files: {},
+    vars.rows[0].deleted = true;
+    files.rows[0].deleted = true;
+    expect(validateEnvVarsDraft(vars.rows)).toEqual({
+      "env:THREE": "duplicate",
     });
+    expect(validateSecretFilesDraft(files.rows)).toEqual({});
   });
 
   // w1/m147: bex-api caps each map at 500 entries. w4/m363: secret files hold
@@ -347,90 +351,94 @@ describe("environment draft", () => {
     });
 
     it("admits run sf13's 614,400-byte upload beside a saved file", () => {
-      const draft = createEnvironmentDraft([], ["existing.pem"]);
+      const draft = createSecretFilesDraft(["existing.pem"]);
       addFile(draft, "cert600k.txt", "x".repeat(614_400));
-      const validation = validateEnvironmentDraft(draft);
-      expect(validation.files).toEqual({});
-      expect(isDraftValid(validation)).toBe(true);
+      const validation = validateSecretFilesDraft(draft.rows);
+      expect(validation).toEqual({});
+      expect(isValidationClear(validation)).toBe(true);
     });
 
     it("allows files whose contents are exactly 1 MiB, however long their names", () => {
-      const draft = createEnvironmentDraft([], []);
+      const draft = createSecretFilesDraft([]);
       addFile(draft, "a".repeat(253), "x".repeat(614_400));
       addFile(
         draft,
         "b".repeat(253),
         "y".repeat(MAX_SECRET_FILES_TOTAL_BYTES - 614_400),
       );
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+      expect(isValidationClear(validateSecretFilesDraft(draft.rows))).toBe(
+        true,
+      );
     });
 
     it("flags the file that takes the contents one byte past 1 MiB", () => {
-      const draft = createEnvironmentDraft([], []);
+      const draft = createSecretFilesDraft([]);
       addFile(draft, "a.pem", "x".repeat(614_400));
       addFile(
         draft,
         "b.pem",
         "y".repeat(MAX_SECRET_FILES_TOTAL_BYTES - 614_400 + 1),
       );
-      const validation = validateEnvironmentDraft(draft);
-      expect(validation.files).toEqual({
+      const validation = validateSecretFilesDraft(draft.rows);
+      expect(validation).toEqual({
         "new:a.pem": "limit",
         "new:b.pem": "limit",
       });
-      expect(isDraftValid(validation)).toBe(false);
+      expect(isValidationClear(validation)).toBe(false);
     });
 
     it("measures UTF-8 bytes, not characters", () => {
-      const draft = createEnvironmentDraft([], []);
+      const draft = createSecretFilesDraft([]);
       // "é" is two bytes: half as many characters fill the map, one more passes it.
       addFile(draft, "a", "é".repeat(MAX_SECRET_FILES_TOTAL_BYTES / 2));
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+      expect(isValidationClear(validateSecretFilesDraft(draft.rows))).toBe(
+        true,
+      );
       addFile(draft, "b", "x");
-      expect(validateEnvironmentDraft(draft).files).toEqual({
+      expect(validateSecretFilesDraft(draft.rows)).toEqual({
         "new:a": "limit",
         "new:b": "limit",
       });
     });
 
     it("still counts env var names toward their 512 KiB", () => {
-      const draft = createEnvironmentDraft([], []);
+      const draft = createEnvVarsDraft([]);
       // Five values under the per-entry limit: 5 × 104,857 bytes plus the five
       // names pass 512 KiB only because names count.
       for (let i = 0; i < 5; i++)
         addVar(draft, `NAME_${i}`, "x".repeat(104_857));
       expect(104_857 * 5).toBeLessThan(MAX_ENVIRONMENT_MAP_BYTES);
-      expect(Object.keys(validateEnvironmentDraft(draft).env)).toHaveLength(5);
+      expect(Object.keys(validateEnvVarsDraft(draft.rows))).toHaveLength(5);
     });
 
     it("allows the 500th file and flags the 501st", () => {
-      const draft = createEnvironmentDraft(
-        [],
+      const draft = createSecretFilesDraft(
         names("f", MAX_ENVIRONMENT_ENTRIES - 1),
       );
       addFile(draft, "last.pem", "x");
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+      expect(isValidationClear(validateSecretFilesDraft(draft.rows))).toBe(
+        true,
+      );
 
       addFile(draft, "over.pem", "x");
-      const validation = validateEnvironmentDraft(draft);
-      expect(validation.files["new:over.pem"]).toBe("limit");
-      expect(isDraftValid(validation)).toBe(false);
+      const validation = validateSecretFilesDraft(draft.rows);
+      expect(validation["new:over.pem"]).toBe("limit");
+      expect(isValidationClear(validation)).toBe(false);
     });
 
     it("flags the 501st environment variable and oversized values", () => {
-      const counted = createEnvironmentDraft(
+      const counted = createEnvVarsDraft(
         names("KEY_", MAX_ENVIRONMENT_ENTRIES),
-        [],
       );
       addVar(counted, "ONE_MORE", "x");
-      expect(validateEnvironmentDraft(counted).env).toEqual({
+      expect(validateEnvVarsDraft(counted.rows)).toEqual({
         "new:ONE_MORE": "limit",
       });
 
       // Five entries under the per-entry limit that together pass the map's.
-      const sized = createEnvironmentDraft([], []);
+      const sized = createEnvVarsDraft([]);
       for (let i = 0; i < 5; i++) addVar(sized, `BIG_${i}`, "x".repeat(110000));
-      expect(validateEnvironmentDraft(sized).env).toEqual(
+      expect(validateEnvVarsDraft(sized.rows)).toEqual(
         Object.fromEntries(
           Array.from({ length: 5 }, (_, i) => [`new:BIG_${i}`, "limit"]),
         ),
@@ -439,29 +447,27 @@ describe("environment draft", () => {
 
       // One entry over the process limit is that rule's, which is the more
       // specific answer (w21/047).
-      const single = createEnvironmentDraft([], []);
+      const single = createEnvVarsDraft([]);
       addVar(single, "BIG", "x".repeat(MAX_ENVIRONMENT_MAP_BYTES));
-      expect(validateEnvironmentDraft(single).env).toEqual({
+      expect(validateEnvVarsDraft(single.rows)).toEqual({
         "new:BIG": "tooLarge",
       });
     });
 
     it("never flags saved rows, so an over-quota map can still be shrunk", () => {
-      const draft = createEnvironmentDraft(
-        [],
+      const draft = createSecretFilesDraft(
         names("f", MAX_ENVIRONMENT_ENTRIES + 3),
       );
-      draft.secretFiles[0].deleted = true;
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+      draft.rows[0].deleted = true;
+      expect(isValidationClear(validateSecretFilesDraft(draft.rows))).toBe(
+        true,
+      );
     });
 
     it("keeps a more specific error ahead of the limit", () => {
-      const draft = createEnvironmentDraft(
-        [],
-        names("f", MAX_ENVIRONMENT_ENTRIES),
-      );
+      const draft = createSecretFilesDraft(names("f", MAX_ENVIRONMENT_ENTRIES));
       addFile(draft, "bad name", "x");
-      expect(validateEnvironmentDraft(draft).files).toEqual({
+      expect(validateSecretFilesDraft(draft.rows)).toEqual({
         "new:bad name": "invalid",
       });
     });
@@ -469,28 +475,30 @@ describe("environment draft", () => {
     // w4/804: an upload too large to read is a row with no contents that
     // counts its size, so the limit rule marks it until it goes.
     it("counts an unread upload's size, and frees it once the row is deleted", () => {
-      const draft = createEnvironmentDraft([], ["saved.pem"]);
+      const draft = createSecretFilesDraft(["saved.pem"]);
       addFile(draft, "small.txt", "small");
       addFile(draft, "large.txt", "");
-      draft.secretFiles[2].unreadBytes = MAX_SECRET_FILE_READ_BYTES + 1;
-      expect(validateEnvironmentDraft(draft).files).toEqual({
+      draft.rows[2].unreadBytes = MAX_SECRET_FILE_READ_BYTES + 1;
+      expect(validateSecretFilesDraft(draft.rows)).toEqual({
         "new:small.txt": "limit",
         "new:large.txt": "limit",
       });
 
-      draft.secretFiles[2].deleted = true;
-      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
-      expect(environmentDraftPatch(draft).secretFiles).toEqual([
+      draft.rows[2].deleted = true;
+      expect(isValidationClear(validateSecretFilesDraft(draft.rows))).toBe(
+        true,
+      );
+      expect(secretFilesDraftPatch(draft.rows)).toEqual([
         { name: "small.txt", content: "small" },
       ]);
     });
 
     it("never calls an unread upload an empty row, even with its name cleared", () => {
-      const draft = createEnvironmentDraft([], []);
+      const draft = createSecretFilesDraft([]);
       addFile(draft, "", "");
-      expect(isEmptyNewRow(draft.secretFiles[0])).toBe(true);
-      draft.secretFiles[0].unreadBytes = MAX_SECRET_FILE_READ_BYTES + 1;
-      expect(isEmptyNewRow(draft.secretFiles[0])).toBe(false);
+      expect(isEmptyNewRow(draft.rows[0])).toBe(true);
+      draft.rows[0].unreadBytes = MAX_SECRET_FILE_READ_BYTES + 1;
+      expect(isEmptyNewRow(draft.rows[0])).toBe(false);
     });
   });
 });
@@ -501,9 +509,10 @@ describe("environment draft", () => {
 // w4/776: Render's `S` (evcommon) decides which rows its Delete removes
 // outright; it strikes any other through with Restore.
 describe("isEmptyNewRow", () => {
-  const draft = createEnvironmentDraft(["TOKEN"], ["cert.pem"]);
-  const [savedVar] = draft.envVars;
-  const [savedFile] = draft.secretFiles;
+  const vars = createEnvVarsDraft(["TOKEN"]);
+  const files = createSecretFilesDraft(["cert.pem"]);
+  const [savedVar] = vars.rows;
+  const [savedFile] = files.rows;
   const newVar = { ...savedVar, id: "new", originalKey: null };
   const newFile = { ...savedFile, id: "new-file", originalName: null };
 
@@ -553,28 +562,42 @@ describe("admitUploadedFiles", () => {
   });
 
   it("admits a name the draft holds and leaves the repeat to validation", () => {
-    const state = startEdit(
-      NO_ENVIRONMENT_EDIT,
-      createEnvironmentDraft([], ["cert.pem"]),
+    const state = startCardEdit(
+      noCardEdit<SecretFilesDraft>(),
+      createSecretFilesDraft(["cert.pem"]),
     );
     const next = admitUploadedFiles(state, state.session, [
       upload("cert.pem", "new"),
       upload("key.pem", "k"),
     ]);
-    expect(next.draft!.secretFiles.map((row) => row.name)).toEqual([
+    expect(next.draft!.rows.map((row) => row.name)).toEqual([
       "cert.pem",
       "cert.pem",
       "key.pem",
     ]);
-    expect(validateEnvironmentDraft(next.draft!).files).toEqual({
+    expect(validateSecretFilesDraft(next.draft!.rows)).toEqual({
       "upload:cert.pem:new": "duplicate",
     });
   });
 
+  it("drops an untouched empty new row when uploads arrive", () => {
+    const draft = createSecretFilesDraft([]);
+    addFile(draft, "", "");
+    addFile(draft, "typed.txt", "keep");
+    const state = startCardEdit(noCardEdit<SecretFilesDraft>(), draft);
+    const next = admitUploadedFiles(state, state.session, [
+      upload("cert.pem", "pem"),
+    ]);
+    expect(next.draft!.rows.map((row) => row.name)).toEqual([
+      "typed.txt",
+      "cert.pem",
+    ]);
+  });
+
   it("drops a selection whose edit has ended", () => {
-    const state = startEdit(
-      NO_ENVIRONMENT_EDIT,
-      createEnvironmentDraft([], []),
+    const state = startCardEdit(
+      noCardEdit<SecretFilesDraft>(),
+      createSecretFilesDraft([]),
     );
     expect(
       admitUploadedFiles(state, state.session - 1, [upload("a.txt", "a")]),
@@ -582,27 +605,62 @@ describe("admitUploadedFiles", () => {
   });
 });
 
-describe("reidentifyDraft", () => {
-  it("re-keys rows but keeps the draft's base revision", () => {
-    const draft: EnvironmentDraft = {
-      ...createEnvironmentDraft(["TOKEN"], ["cert.pem"]),
+describe("reidentifyEnvVarsDraft & reidentifySecretFilesDraft", () => {
+  it("re-keys rows but keeps each card draft's base revision", () => {
+    const vars: EnvVarsDraft = {
+      ...createEnvVarsDraft(["TOKEN"]),
       baseRevision: "egr1_base",
     };
+    const files: SecretFilesDraft = {
+      ...createSecretFilesDraft(["cert.pem"]),
+      baseRevision: "egr1_files",
+    };
     let next = 0;
-    const restored = reidentifyDraft(draft, () => next++);
-    expect(restored.baseRevision).toBe("egr1_base");
-    expect(restored.envVars.map((row) => row.id)).toEqual(["restored-env:0"]);
-    expect(restored.secretFiles.map((row) => row.id)).toEqual([
+    const restoredVars = reidentifyEnvVarsDraft(vars, () => next++);
+    const restoredFiles = reidentifySecretFilesDraft(files, () => next++);
+    expect(restoredVars.baseRevision).toBe("egr1_base");
+    expect(restoredVars.rows.map((row) => row.id)).toEqual(["restored-env:0"]);
+    expect(restoredFiles.baseRevision).toBe("egr1_files");
+    expect(restoredFiles.rows.map((row) => row.id)).toEqual([
       "restored-file:1",
     ]);
   });
 
   it("does not invent a base for a draft stored without one", () => {
-    const restored = reidentifyDraft(
-      createEnvironmentDraft(["TOKEN"], []),
+    const restored = reidentifyEnvVarsDraft(
+      createEnvVarsDraft(["TOKEN"]),
       () => 0,
     );
     expect(restored).not.toHaveProperty("baseRevision");
+  });
+});
+
+describe("parseStoredEnvironmentDrafts", () => {
+  it("reads per-card stored drafts independently", () => {
+    const envVars: EnvVarsDraft = {
+      ...createEnvVarsDraft(["FOO"]),
+      baseRevision: "egr1_A",
+    };
+    expect(
+      parseStoredEnvironmentDrafts({ envVars, secretFiles: null }),
+    ).toEqual({ envVars, secretFiles: null });
+  });
+
+  it("migrates a pre-split combined draft into only the cards that held changes", () => {
+    const vars = createEnvVarsDraft(["FOO"]);
+    vars.rows[0].value = "edited";
+    vars.rows[0].valueChanged = true;
+    const untouchedFiles = createSecretFilesDraft(["cert.pem"]);
+    const parsed = parseStoredEnvironmentDrafts({
+      envVars: vars.rows,
+      secretFiles: untouchedFiles.rows,
+      baseRevision: "egr1_old",
+    });
+    expect(parsed.envVars).toEqual({
+      rows: vars.rows,
+      baseRevision: "egr1_old",
+    });
+    expect(parsed.secretFiles).toBeNull();
   });
 });
 
@@ -681,60 +739,56 @@ describe("Render's name and value rules", () => {
   });
 
   it("blocks Save on each rule with its own mark, and saves dotted keys", () => {
-    const draft = createEnvironmentDraft([], []);
-    addVar(draft, "1FOO", "x");
-    addVar(draft, "_", "x");
-    addVar(draft, "SPACES", "   ");
-    addVar(draft, "app.config", "x");
-    addFile(draft, "1.txt", "x");
-    const validation = validateEnvironmentDraft(draft);
-    expect(validation.env).toEqual({
+    const vars = createEnvVarsDraft([]);
+    const files = createSecretFilesDraft([]);
+    addVar(vars, "1FOO", "x");
+    addVar(vars, "_", "x");
+    addVar(vars, "SPACES", "   ");
+    addVar(vars, "app.config", "x");
+    addFile(files, "1.txt", "x");
+    const envVal = validateEnvVarsDraft(vars.rows);
+    const filesVal = validateSecretFilesDraft(files.rows);
+    expect(envVal).toEqual({
       "new:1FOO": "invalid",
       "new:_": "single",
       "new:SPACES": "whitespace",
     });
-    expect(validation.files).toEqual({ "new:1.txt": "invalid" });
-    expect(isDraftValid(validation)).toBe(false);
+    expect(filesVal).toEqual({ "new:1.txt": "invalid" });
+    expect(isValidationClear(envVal)).toBe(false);
+    expect(isValidationClear(filesVal)).toBe(false);
   });
 
   it("checks a saved row's key too, as Render's form checks every row", () => {
-    const draft = createEnvironmentDraft(["1FOO", "OK"], []);
-    expect(validateEnvironmentDraft(draft).env).toEqual({
+    const draft = createEnvVarsDraft(["1FOO", "OK"]);
+    expect(validateEnvVarsDraft(draft.rows)).toEqual({
       "env:1FOO": "invalid",
     });
     // Deleting it, or renaming it, clears the mark.
-    draft.envVars[0].deleted = true;
-    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
-    draft.envVars[0].deleted = false;
-    draft.envVars[0].key = "FOO_1";
-    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+    draft.rows[0].deleted = true;
+    expect(isValidationClear(validateEnvVarsDraft(draft.rows))).toBe(true);
+    draft.rows[0].deleted = false;
+    draft.rows[0].key = "FOO_1";
+    expect(isValidationClear(validateEnvVarsDraft(draft.rows))).toBe(true);
   });
 
   // w4/m741: a variable the service's Blueprint declares is edited like any
   // other, so its key is checked and its edits reach the patch.
   it("checks a Blueprint-declared row's key and patches its edits like any other", () => {
-    const draft = createEnvironmentDraft(
+    const draft = createEnvVarsDraft(
       ["1FOO", "MESSAGE"],
-      [],
       new Set(["1FOO", "MESSAGE"]),
     );
-    expect(draft.envVars.map((row) => row.blueprintManaged)).toEqual([
-      true,
-      true,
-    ]);
-    expect(validateEnvironmentDraft(draft).env).toEqual({
+    expect(draft.rows.map((row) => row.blueprintManaged)).toEqual([true, true]);
+    expect(validateEnvVarsDraft(draft.rows)).toEqual({
       "env:1FOO": "invalid",
     });
-    draft.envVars[0].deleted = true;
-    draft.envVars[1].value = "changed";
-    draft.envVars[1].valueChanged = true;
-    expect(environmentDraftPatch(draft)).toEqual({
-      envVars: [
-        { key: "1FOO", delete: true },
-        { key: "MESSAGE", value: "changed" },
-      ],
-      secretFiles: [],
-    });
+    draft.rows[0].deleted = true;
+    draft.rows[1].value = "changed";
+    draft.rows[1].valueChanged = true;
+    expect(envVarsDraftPatch(draft.rows)).toEqual([
+      { key: "1FOO", delete: true },
+      { key: "MESSAGE", value: "changed" },
+    ]);
   });
 });
 
@@ -742,13 +796,17 @@ describe("Render's name and value rules", () => {
 // bex-api's — a longer name used to be stored and then fail the projection.
 describe("name length cap", () => {
   it("blocks Save on a 254-character file name and keeps 253", () => {
-    const tooLong = createEnvironmentDraft([], []);
+    const tooLong = createSecretFilesDraft([]);
     addFile(tooLong, "f".repeat(254), "x");
-    expect(isDraftValid(validateEnvironmentDraft(tooLong))).toBe(false);
+    expect(isValidationClear(validateSecretFilesDraft(tooLong.rows))).toBe(
+      false,
+    );
 
-    const atLimit = createEnvironmentDraft([], []);
+    const atLimit = createSecretFilesDraft([]);
     addFile(atLimit, "f".repeat(253), "x");
-    expect(isDraftValid(validateEnvironmentDraft(atLimit))).toBe(true);
+    expect(isValidationClear(validateSecretFilesDraft(atLimit.rows))).toBe(
+      true,
+    );
   });
 });
 
@@ -756,8 +814,8 @@ describe("name length cap", () => {
 // (core.CheckEnvValue), marked in the row before Save. core's
 // TestEnvValueRulesVectors pins the same numbers.
 describe("environment value rules (w21/047)", () => {
-  const rowError = (draft: EnvironmentDraft, key: string) =>
-    validateEnvironmentDraft(draft).env[`new:${key}`];
+  const rowError = (draft: EnvVarsDraft, key: string) =>
+    validateEnvVarsDraft(draft.rows)[`new:${key}`];
 
   it.each([
     ["8080", true],
@@ -782,7 +840,7 @@ describe("environment value rules (w21/047)", () => {
     ["19099", false],
   ])("PORT=%j is %s", (value, ok) => {
     expect(isValidPortValue(value)).toBe(ok);
-    const draft = createEnvironmentDraft([], []);
+    const draft = createEnvVarsDraft([]);
     addVar(draft, "PORT", value);
     expect(rowError(draft, "PORT")).toBe(ok ? undefined : "portInvalid");
   });
@@ -792,7 +850,7 @@ describe("environment value rules (w21/047)", () => {
   });
 
   it("applies the PORT rule to the exact key only", () => {
-    const draft = createEnvironmentDraft([], []);
+    const draft = createEnvVarsDraft([]);
     addVar(draft, "PORTAL", "abc");
     addVar(draft, "port", "abc");
     expect(rowError(draft, "PORTAL")).toBeUndefined();
@@ -802,59 +860,59 @@ describe("environment value rules (w21/047)", () => {
   it("counts KEY=value plus its terminator in UTF-8 bytes, as the server does", () => {
     // len(key)+1+len(value)+1 must not exceed 131072.
     const atLimit = "a".repeat(MAX_ENV_ENTRY_BYTES - "QA_BIG".length - 2);
-    const draft = createEnvironmentDraft([], []);
+    const draft = createEnvVarsDraft([]);
     addVar(draft, "QA_BIG", atLimit);
     expect(rowError(draft, "QA_BIG")).toBeUndefined();
-    const over = createEnvironmentDraft([], []);
+    const over = createEnvVarsDraft([]);
     addVar(over, "QA_BIG", atLimit + "a");
     expect(rowError(over, "QA_BIG")).toBe("tooLarge");
     // 43,690 Chinese characters are 131,070 bytes, and the key, "=" and the
     // terminator make 131,073: under 131,072 characters, over 131,072 bytes.
-    const chinese = createEnvironmentDraft([], []);
+    const chinese = createEnvVarsDraft([]);
     addVar(chinese, "K", "中".repeat(43690));
     expect(rowError(chinese, "K")).toBe("tooLarge");
-    const fits = createEnvironmentDraft([], []);
+    const fits = createEnvVarsDraft([]);
     addVar(fits, "K", "中".repeat(43689));
     expect(rowError(fits, "K")).toBeUndefined();
     // The 140000-character value of the live probe.
-    const big = createEnvironmentDraft([], []);
+    const big = createEnvVarsDraft([]);
     addVar(big, "QA_BIG", "a".repeat(140000));
     expect(rowError(big, "QA_BIG")).toBe("tooLarge");
   });
 
   it("refuses a NUL byte, before the other value rules", () => {
-    const draft = createEnvironmentDraft([], []);
+    const draft = createEnvVarsDraft([]);
     addVar(draft, "PORT", "8\u00000");
     expect(rowError(draft, "PORT")).toBe("nul");
-    const big = createEnvironmentDraft([], []);
+    const big = createEnvVarsDraft([]);
     addVar(big, "K", "a".repeat(140000) + "\u0000");
     expect(rowError(big, "K")).toBe("nul");
   });
 
   it("checks only a value the save newly supplies", () => {
-    const draft = createEnvironmentDraft(["PORT", "KEEP"], []);
+    const draft = createEnvVarsDraft(["PORT", "KEEP"]);
     // An opaque stored value, or one the user did not change, is not sent.
-    expect(validateEnvironmentDraft(draft).env).toEqual({});
-    Object.assign(draft.envVars[0], { value: "abc", valueChanged: false });
-    expect(validateEnvironmentDraft(draft).env).toEqual({});
+    expect(validateEnvVarsDraft(draft.rows)).toEqual({});
+    Object.assign(draft.rows[0], { value: "abc", valueChanged: false });
+    expect(validateEnvVarsDraft(draft.rows)).toEqual({});
     // An edited value is.
-    Object.assign(draft.envVars[0], { valueChanged: true });
-    expect(validateEnvironmentDraft(draft).env[draft.envVars[0].id]).toBe(
+    Object.assign(draft.rows[0], { valueChanged: true });
+    expect(validateEnvVarsDraft(draft.rows)[draft.rows[0].id]).toBe(
       "portInvalid",
     );
     // A deleted row sends nothing.
-    draft.envVars[0].deleted = true;
-    expect(validateEnvironmentDraft(draft).env).toEqual({});
+    draft.rows[0].deleted = true;
+    expect(validateEnvVarsDraft(draft.rows)).toEqual({});
   });
 
   it("keeps a bad or duplicate key as the row's first problem", () => {
-    const draft = createEnvironmentDraft([], []);
+    const draft = createEnvVarsDraft([]);
     addVar(draft, "BAD KEY", "a".repeat(140000));
-    expect(validateEnvironmentDraft(draft).env["new:BAD KEY"]).toBe("invalid");
-    const dup = createEnvironmentDraft([], []);
+    expect(validateEnvVarsDraft(draft.rows)["new:BAD KEY"]).toBe("invalid");
+    const dup = createEnvVarsDraft([]);
     addVar(dup, "PORT", "abc");
-    dup.envVars.push({ ...dup.envVars[0], id: "new:PORT-2" });
-    const env = validateEnvironmentDraft(dup).env;
+    dup.rows.push({ ...dup.rows[0], id: "new:PORT-2" });
+    const env = validateEnvVarsDraft(dup.rows);
     expect(env["new:PORT"]).toBe("portInvalid");
     expect(env["new:PORT-2"]).toBe("duplicate");
   });
@@ -862,20 +920,20 @@ describe("environment value rules (w21/047)", () => {
   // Render lists each row's own errors ahead of its list's, so a repeated key
   // that breaks the key rule reads the rule (w4/772).
   it("gives a repeat that breaks the key rule the rule, not the duplicate", () => {
-    const draft = createEnvironmentDraft([], []);
+    const draft = createEnvVarsDraft([]);
     addVar(draft, "1FOO", "a");
-    draft.envVars.push({ ...draft.envVars[0], id: "new:1FOO-2" });
-    expect(validateEnvironmentDraft(draft).env).toEqual({
+    draft.rows.push({ ...draft.rows[0], id: "new:1FOO-2" });
+    expect(validateEnvVarsDraft(draft.rows)).toEqual({
       "new:1FOO": "invalid",
       "new:1FOO-2": "invalid",
     });
   });
 
   it("holds Save for a marked value", () => {
-    const draft = createEnvironmentDraft([], []);
+    const draft = createEnvVarsDraft([]);
     addVar(draft, "PORT", "abc");
-    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(false);
-    draft.envVars[0].value = "8080";
-    expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+    expect(isValidationClear(validateEnvVarsDraft(draft.rows))).toBe(false);
+    draft.rows[0].value = "8080";
+    expect(isValidationClear(validateEnvVarsDraft(draft.rows))).toBe(true);
   });
 });

@@ -7528,10 +7528,15 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "A committed environment patch must not be retried because a follow-up read failed",
   },
-  "services.environmentSaveError": {
+  "services.envVarsSaveError": {
     message:
-      "Не удалось сохранить окружение. Ваш черновик сохранён на странице.",
-    description: "Batch environment save failure",
+      "Не удалось сохранить переменные окружения. Ваш черновик сохранён на странице.",
+    description: "Variables card save failure",
+  },
+  "services.secretFilesSaveError": {
+    message:
+      "Не удалось сохранить секретные файлы. Ваш черновик сохранён на странице.",
+    description: "Secret Files card save failure",
   },
   "services.environmentDraftStale": {
     message:
@@ -7871,10 +7876,15 @@ const ruServices: Record<string, TranslationEntry> = {
       "В рабочем пространстве пока нет групп окружения. Создайте группу из переменных и секретных файлов этого сервиса.",
     description: "Service group create-first empty state",
   },
-  "services.environmentEditingTitle": {
-    message: "Редактирование окружения",
+  "services.envEditingTitle": {
+    message: "Редактирование переменных окружения",
     description:
-      "Edit bar title while the environment draft is open and holds no change yet (the bar says Unsaved changes once it does)",
+      "Variables card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
+  },
+  "services.secretFilesEditingTitle": {
+    message: "Редактирование секретных файлов",
+    description:
+      "Secret Files card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
   },
   "services.environmentNoChanges": {
     message: "Изменений пока нет.",

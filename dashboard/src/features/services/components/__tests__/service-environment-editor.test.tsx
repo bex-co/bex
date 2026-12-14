@@ -181,6 +181,23 @@ function renderEditor({
   return { router, ...render(<RouterProvider router={router} />) };
 }
 
+const varsCard = () =>
+  screen.findByRole("region", { name: "Environment Variables" });
+const filesCard = () => screen.findByRole("region", { name: "Secret Files" });
+const editVars = async () =>
+  within(await varsCard()).getByRole("button", { name: "Edit" });
+const editFiles = async () =>
+  within(await filesCard()).getByRole("button", { name: "Edit" });
+const getEditVars = () =>
+  within(
+    screen.getByRole("region", { name: "Environment Variables" }),
+  ).getByRole("button", { name: "Edit" });
+const getEditFiles = () =>
+  within(screen.getByRole("region", { name: "Secret Files" })).getByRole(
+    "button",
+    { name: "Edit" },
+  );
+
 beforeEach(() => {
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   fileNames = [{ id: "token.txt", name: "token.txt" }];
@@ -230,8 +247,9 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
 
-    const edit = await screen.findByRole("button", { name: "Edit" });
+    const edit = await editVars();
     expect(edit).toBeDisabled();
+    expect(await editFiles()).toBeDisabled();
     expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
     expect(
       screen.getAllByRole("button", { name: /^Reveal / })[0],
@@ -256,7 +274,8 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
 
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(await editVars()).toBeEnabled();
+    expect(await editFiles()).toBeEnabled();
     expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
     expect(
       screen
@@ -264,7 +283,7 @@ describe("ServiceEnvironmentEditor", () => {
         .every((button) => button.hasAttribute("disabled")),
     ).toBe(true);
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(getEditVars());
     expect(
       screen.getAllByRole("textbox", { name: /Value for / }),
     ).not.toHaveLength(0);
@@ -283,14 +302,16 @@ describe("ServiceEnvironmentEditor", () => {
     );
     renderEditor();
 
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(await editVars()).toBeDisabled();
+    expect(await editFiles()).toBeDisabled();
     expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
   });
 
   it("freezes an already-open draft if create permission is revoked", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
+    await user.click(await editFiles());
     await replaceSavedValue(
       user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -321,13 +342,16 @@ describe("ServiceEnvironmentEditor", () => {
     expect(
       screen.getByRole("button", { name: "Add secret file" }),
     ).toBeDisabled();
+    const vars = await varsCard();
     expect(
-      screen.getByRole("button", { name: "Save and deploy" }),
+      within(vars).getByRole("button", { name: "Save and deploy" }),
     ).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await user.click(
+      within(vars).getByRole("button", { name: "Save and deploy" }),
+    );
     expect(save).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(within(vars).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
   // w4/499: with several rows, every Reveal button names the value it exposes.
@@ -385,20 +409,20 @@ describe("ServiceEnvironmentEditor", () => {
   it("keeps edits local and Cancel restores the server snapshot", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const valueInputs = screen.getAllByRole("textbox", { name: /Value for / });
     await replaceSavedValue(user, valueInputs[0], "changed");
     expect(save).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(save).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(getEditVars()).toBeInTheDocument();
     expect(screen.queryByDisplayValue("changed")).not.toBeInTheDocument();
   });
 
   it("enables saving only while an opaque row has a pending rename", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const submit = screen.getByRole("button", { name: "Save and deploy" });
     const key = screen.getByDisplayValue("ALPHA");
     expect(submit).toBeDisabled();
@@ -418,7 +442,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("commits one combined patch through Save and deploy", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const valueInputs = screen.getAllByRole("textbox", { name: /Value for / });
     await replaceSavedValue(user, valueInputs[0], "replacement");
     await user.click(screen.getByRole("button", { name: "Save and deploy" }));
@@ -448,7 +472,7 @@ describe("ServiceEnvironmentEditor", () => {
     async (_kind, service) => {
       const user = userEvent.setup();
       renderEditor({ service: { ...service, suspended: true } });
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await editVars());
       const valueInputs = screen.getAllByRole("textbox", {
         name: /Value for /,
       });
@@ -478,7 +502,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("offers one plain Save before the service is known", async () => {
     const user = userEvent.setup();
     renderEditor({ service: null });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -505,7 +529,7 @@ describe("ServiceEnvironmentEditor", () => {
       });
       const user = userEvent.setup();
       renderEditor();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await editVars());
       await replaceSavedValue(
         user,
         screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -525,7 +549,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("says what Save only updated, as Render does, without starting a deploy", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
@@ -553,7 +577,7 @@ describe("ServiceEnvironmentEditor", () => {
       "save_only",
     );
     expect(trigger).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(getEditVars()).toBeInTheDocument();
     // Only the operator's status can assert a saved/runtime difference: a
     // masked replacement could also be a no-op or a revert to the live value.
     expect(
@@ -565,7 +589,7 @@ describe("ServiceEnvironmentEditor", () => {
     save.mockResolvedValueOnce({ refreshFailed: true });
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
@@ -583,7 +607,7 @@ describe("ServiceEnvironmentEditor", () => {
         "Environment saved, but this page couldn't refresh. Reload to check the latest values and deployment status.",
       ),
     );
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(getEditVars()).toBeInTheDocument();
     expect(screen.queryByDisplayValue("saved-v2")).not.toBeInTheDocument();
     expect(toastError).not.toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
@@ -595,7 +619,7 @@ describe("ServiceEnvironmentEditor", () => {
     save.mockRejectedValueOnce(new Error("write unavailable"));
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
@@ -621,7 +645,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("shows the key rule as neutral help until the field is touched", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     for (let i = 0; i < 2; i++) {
       await user.click(screen.getByRole("button", { name: "Add variable" }));
     }
@@ -653,7 +677,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("flags a cleared saved key at once", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const [saved] = screen.getAllByRole("textbox", { name: "Key" });
     await user.clear(saved);
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Required$/);
@@ -667,7 +691,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("saves a PORT variable like any other key", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     const keys = screen.getAllByRole("textbox", { name: "Key" });
     await user.type(keys[keys.length - 1], "PORT");
@@ -706,7 +730,7 @@ describe("ServiceEnvironmentEditor", () => {
     async (_label, name, value, message) => {
       const user = userEvent.setup();
       renderEditor();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await editVars());
       await user.click(screen.getByRole("button", { name: "Add variable" }));
       const keys = screen.getAllByRole("textbox", { name: "Key" });
       await user.type(keys[keys.length - 1], name);
@@ -731,7 +755,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("keeps the line breaks of a pasted multi-line value all the way to the patch", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const value = screen.getAllByRole("textbox", { name: /Value for / })[0];
     await loadSavedValue(user, value);
     await user.clear(value);
@@ -758,7 +782,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("displays an imported multi-line draft on its own lines", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(
       screen.getByRole("button", { name: "More ways to add a variable" }),
     );
@@ -781,7 +805,8 @@ describe("ServiceEnvironmentEditor", () => {
   it("stages dotenv import, generated secrets, and file upload without writing", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
+    await user.click(await editFiles());
 
     await user.click(
       screen.getByRole("button", { name: "More ways to add a variable" }),
@@ -850,7 +875,7 @@ describe("ServiceEnvironmentEditor", () => {
   // open a Manual Deploy from the client, so the rebuild read as Manual Deploy.
   // One rebuild save now does both, recorded as a configuration change.
   async function rebuildSave(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -925,7 +950,7 @@ describe("ServiceEnvironmentEditor", () => {
       expect(toastSuccess).not.toHaveBeenCalled();
       expect(toastError).not.toHaveBeenCalled();
       // The save stood: the editor is back in its read view, with no retry.
-      expect(await screen.findByRole("button", { name: "Edit" })).toBeEnabled();
+      expect(await editVars()).toBeEnabled();
       expect(
         screen.queryByText("Configuration saved; rollout incomplete"),
       ).not.toBeInTheDocument();
@@ -942,7 +967,8 @@ describe("ServiceEnvironmentEditor", () => {
       mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
     );
     renderEditor();
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(await editVars()).toBeDisabled();
+    expect(await editFiles()).toBeDisabled();
     // Reveal stays can_view_sensitive — a contributor who can view still reveals.
     expect(
       screen.getAllByRole("button", { name: /^Reveal / })[0],
@@ -952,7 +978,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("lets an admin enter the write draft", async () => {
     const user = userEvent.setup();
     renderEditor();
-    const edit = await screen.findByRole("button", { name: "Edit" });
+    const edit = await editVars();
     expect(edit).toBeEnabled();
     await user.click(edit);
     expect(screen.getByRole("button", { name: "Add variable" })).toBeEnabled();
@@ -975,7 +1001,7 @@ describe("ServiceEnvironmentEditor", () => {
   it("keeps generic names on a still-empty new env row (m101/t013)", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     expect(
       screen.getByRole("textbox", { name: /^Value$/ }),
@@ -1070,7 +1096,7 @@ describe("ServiceEnvironmentEditor", () => {
     expect(screen.getAllByText(note)).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Copy MESSAGE" })).toBeEnabled();
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(getEditVars());
 
     // Draft mode: the declared row has its key, value and delete, and its note.
     expect(screen.getByDisplayValue("MESSAGE")).toBeEnabled();
@@ -1106,7 +1132,7 @@ describe("ServiceEnvironmentEditor", () => {
     ];
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
 
     await user.click(screen.getByRole("button", { name: "Delete KEEPME" }));
     await user.click(
@@ -1145,7 +1171,7 @@ describe("ServiceEnvironmentEditor", () => {
     const user = userEvent.setup();
     renderEditor();
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     expect(
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
     ).toBeEnabled();
@@ -1229,7 +1255,7 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     const user = userEvent.setup();
     const first = renderEditor();
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await addVariable(user);
     await user.type(screen.getByRole("textbox", { name: "Key" }), "QA_FIRST");
     await user.type(
@@ -1273,7 +1299,7 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     const user = userEvent.setup();
     const first = renderEditor();
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await addVariable(user);
     await user.type(screen.getByRole("textbox", { name: "Key" }), "QA_FIRST");
 
@@ -1297,8 +1323,9 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     const user = userEvent.setup();
     const first = renderEditor();
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.click(screen.getByRole("button", { name: "Add secret file" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Add secret file" }),
+    );
     await user.type(
       screen.getByRole("textbox", { name: "File name" }),
       "qa-first.txt",
@@ -1307,6 +1334,8 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     first.unmount();
     renderEditor();
     expect(await screen.findByText("Restored unsaved changes")).toBeVisible();
+    // Only the Secret Files draft was restored; Variables stayed in read mode.
+    expect(await editVars()).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Add secret file" }));
     const names = screen.getAllByRole("textbox", { name: "File name" });
@@ -1324,7 +1353,7 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     const user = userEvent.setup();
     const first = renderEditor();
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await addVariable(user);
     const keys = screen.getAllByRole("textbox", { name: "Key" });
     await user.type(keys[keys.length - 1]!, "QA_NEW");
@@ -1419,7 +1448,7 @@ describe("ServiceEnvironmentEditor menus across a capability refresh (w4/260)", 
   it("keeps Add variable open and inert while checking, then closes on Escape", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const rows = screen.getAllByRole("textbox", {
       name: /Value for /,
       hidden: true,
@@ -1443,7 +1472,7 @@ describe("ServiceEnvironmentEditor menus across a capability refresh (w4/260)", 
   it("keeps Save options open and inert while checking, then saves once on request", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getByRole("textbox", { name: "Value for ALPHA" }),
@@ -1498,7 +1527,7 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
   async function edit() {
     const user = userEvent.setup();
     const view = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     return { user, ...view };
   }
   async function savedFiles(user: ReturnType<typeof userEvent.setup>) {
@@ -1652,7 +1681,7 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     const late = heldFile("late.txt", "late");
     select(container, late.file);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     await late.land();
     const fresh = heldFile("fresh.txt", "fresh");
     select(container, fresh.file);
@@ -1734,7 +1763,7 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/815)", () => {
   it("saves each upload's text without its leading byte-order mark, as Render's readAsText reads it", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     const input = container.querySelector<HTMLInputElement>(
       'input[type="file"][multiple]',
     )!;
@@ -1771,7 +1800,7 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/815)", () => {
   it("saves invalid UTF-8, NUL bytes and UTF-16 text as Render's readAsText reads them", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     const input = container.querySelector<HTMLInputElement>(
       'input[type="file"][multiple]',
     )!;
@@ -1822,7 +1851,7 @@ describe("ServiceEnvironmentEditor generated secret names (w4/286)", () => {
     envKeys = [{ id: "NEW_SECRET", key: "NEW_SECRET", managedBy: "" }];
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const existing = screen.getByDisplayValue("NEW_SECRET");
     await user.clear(existing);
     await user.type(existing, " NEW_SECRET ");
@@ -1851,7 +1880,7 @@ describe("ServiceEnvironmentEditor generated secret names (w4/286)", () => {
     ];
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const second = screen.getByDisplayValue("NEW_SECRET_2");
     await user.clear(second);
     await user.type(second, "NEW_SECRET_2  ");
@@ -1873,7 +1902,7 @@ describe("ServiceEnvironmentEditor generated secret names (w4/286)", () => {
     envKeys = [{ id: "new_secret", key: "new_secret", managedBy: "" }];
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await generate(user);
     expect(screen.getByDisplayValue("NEW_SECRET")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("NEW_SECRET_2")).not.toBeInTheDocument();
@@ -1885,9 +1914,7 @@ describe("ServiceEnvironmentEditor generated secret names (w4/286)", () => {
 describe("ServiceEnvironmentEditor mixed uploads (w4/628)", () => {
   it("adds every file of a selection, each marked by its own rule", async () => {
     const { container } = renderEditor();
-    await userEvent
-      .setup()
-      .click(await screen.findByRole("button", { name: "Edit" }));
+    await userEvent.setup().click(await editFiles());
     const input = container.querySelector<HTMLInputElement>(
       'input[type="file"][multiple]',
     )!;
@@ -1941,7 +1968,7 @@ describe("ServiceEnvironmentEditor upload of a file over the 1 MiB limit (w4/800
   it("adds it beside a small file, marks it with the limit message and saves once it is removed", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     const large = textFile("large.txt", "x".repeat(1_100_000));
     expect(large.size).toBe(1_100_000);
     fireEvent.change(
@@ -1994,7 +2021,7 @@ describe("ServiceEnvironmentEditor upload of a file over the 10 MiB read guard (
 
   async function uploadLarge(user: ReturnType<typeof userEvent.setup>) {
     const { container } = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     const large = unreadableFile("large.txt");
     fireEvent.change(
       container.querySelector<HTMLInputElement>(
@@ -2079,7 +2106,7 @@ describe("ServiceEnvironmentEditor upload of a name the rule refuses (w4/792)", 
   it("adds it beside a valid file, marks it with Render's message and saves once renamed", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     fireEvent.change(
       container.querySelector<HTMLInputElement>(
         'input[type="file"][multiple]',
@@ -2207,7 +2234,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
   it("turns a .env pasted into a new row's Key into one row per variable", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     const keys = screen.getAllByRole("textbox", { name: "Key" });
     await user.click(keys[keys.length - 1]);
@@ -2244,7 +2271,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
   it("stages a saved row a paste replaces for removal, and adds a key the editor holds as a repeat", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const [pathKey] = screen.getAllByRole("textbox", { name: "Key" });
     await user.click(pathKey);
     await user.paste("PORT=9090\nNEW=x\nOTHER=y");
@@ -2292,7 +2319,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
   it("strikes a new row a paste replaces through with Undo when it had text, and drops an empty one", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     let keys = screen.getAllByRole("textbox", { name: "Key" });
     await user.type(keys[2], "DRAFT");
@@ -2358,7 +2385,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
   it("imports a key the editor holds as a second row, marked until one is removed", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     await user.click(
       screen.getByRole("button", { name: "More ways to add a variable" }),
@@ -2416,7 +2443,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
     fileNames = [{ id: "token.txt", name: "token.txt" }];
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     await user.click(screen.getByRole("button", { name: "Add secret file" }));
     const names = screen.getAllByRole("textbox", { name: "File name" });
     await user.click(names[names.length - 1]);
@@ -2472,7 +2499,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
   it("pastes a plain key name as text", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     const keys = screen.getAllByRole("textbox", { name: "Key" });
     await user.click(keys[keys.length - 1]);
@@ -2491,7 +2518,7 @@ describe("ServiceEnvironmentEditor as Render's editor", () => {
     async (key, value, message) => {
       const user = userEvent.setup();
       renderEditor();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await editVars());
       await user.click(screen.getByRole("button", { name: "Add variable" }));
       const keys = screen.getAllByRole("textbox", { name: "Key" });
       await user.type(keys[keys.length - 1], key);
@@ -2558,7 +2585,7 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
   it("names a repeated key on the repeat, and Save waits", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     const keys = screen.getAllByRole("textbox", { name: "Key" });
     await user.type(keys[keys.length - 1]!, " ALPHA ");
@@ -2577,7 +2604,7 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
   it("gives a secret file name the same two messages", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     await user.click(screen.getByRole("button", { name: "Add secret file" }));
     const names = screen.getAllByRole("textbox", { name: "File name" });
     const added = names[names.length - 1]!;
@@ -2606,7 +2633,7 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
       vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
       const user = userEvent.setup();
       renderEditor({ service: REPO_SERVICE });
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await editVars());
       await replaceSavedValue(
         user,
         screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -2661,7 +2688,7 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
   // Auto-Deploy on and "Save only" with it off (`St`).
   describe("Render's save choices", () => {
     async function openDraft(user: ReturnType<typeof userEvent.setup>) {
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await editVars());
       await replaceSavedValue(
         user,
         screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -2832,7 +2859,7 @@ describe("ServiceEnvironmentEditor opens what a save started (w1/208)", () => {
     user: ReturnType<typeof userEvent.setup>,
     choice: string,
   ) {
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -2846,7 +2873,7 @@ describe("ServiceEnvironmentEditor opens what a save started (w1/208)", () => {
   }
   // The editor is back in its read view, and the page did not move.
   async function stays(router: { state: { location: { pathname: string } } }) {
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(await editVars()).toBeEnabled();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
@@ -3033,7 +3060,7 @@ describe("ServiceEnvironmentEditor in Render's save toast (w4/793)", () => {
     }));
   }
   async function editValue(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await replaceSavedValue(
       user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
@@ -3117,17 +3144,22 @@ describe("ServiceEnvironmentEditor in Render's save toast (w4/793)", () => {
     );
   });
 
-  // Render saves each card on its own. bex saves both at once, so only a save
-  // that changed no variable says secret files.
-  it("says secret files when only the secret files changed", async () => {
+  // Render saves each card on its own (w35/m1085): the Secret Files card's
+  // Save always says secret files, and the Variables card's Save always says
+  // environment variables even while Secret Files holds a pending draft.
+  it("says secret files when saving the Secret Files card", async () => {
     answer();
     const user = userEvent.setup();
     renderEditor({ service: IMAGE_SERVICE });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     await user.click(
       screen.getByRole("button", { name: "Delete secret file token.txt" }),
     );
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await user.click(
+      within(await filesCard()).getByRole("button", {
+        name: "Save and deploy",
+      }),
+    );
     await waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(
         "Updated secret files for this web service.",
@@ -3136,18 +3168,32 @@ describe("ServiceEnvironmentEditor in Render's save toast (w4/793)", () => {
     );
   });
 
-  it("says environment variables when both changed", async () => {
+  it("names each card in its own save toast when both drafts are open", async () => {
     answer();
     const user = userEvent.setup();
     renderEditor({ service: IMAGE_SERVICE });
     await editValue(user);
+    await user.click(await editFiles());
     await user.click(
       screen.getByRole("button", { name: "Delete secret file token.txt" }),
     );
-    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await user.click(
+      within(await varsCard()).getByRole("button", { name: "Save and deploy" }),
+    );
     await waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(
         "Updated environment variables for this web service.",
+        { description: "Triggering a deploy." },
+      ),
+    );
+    await user.click(
+      within(await filesCard()).getByRole("button", {
+        name: "Save and deploy",
+      }),
+    );
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Updated secret files for this web service.",
         { description: "Triggering a deploy." },
       ),
     );
@@ -3396,7 +3442,7 @@ describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
     );
     const scrollTo = placeList(container);
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(getEditVars());
     expect(capped(rows)).toBe(false);
     // Show less while editing compacts the draft's rows too.
     await user.click(screen.getByRole("button", { name: "Show less" }));
@@ -3406,12 +3452,12 @@ describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
     expect(capped(rows)).toBe(false);
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(getEditVars()).toBeInTheDocument();
     expect(capped(rows)).toBe(true);
     expect(scrollTo).toHaveBeenCalledTimes(2);
     expect(scrollTo).toHaveBeenLastCalledWith(BACK_IN_VIEW);
     // The next Edit opens it again: a flip lasts one edit.
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(getEditVars());
     expect(capped(rows)).toBe(false);
   });
 
@@ -3423,16 +3469,14 @@ describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
       await screen.findByRole("button", { name: "Show more" }),
     );
     const scrollTo = placeList(container);
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(getEditVars());
     await replaceSavedValue(
       user,
       screen.getAllByRole("textbox", { name: /Value for / })[0],
       "replacement",
     );
     await user.click(screen.getByRole("button", { name: "Save and deploy" }));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(getEditVars()).toBeInTheDocument());
     expect(capped(rows)).toBe(true);
     expect(scrollTo).toHaveBeenCalledTimes(1);
     expect(scrollTo).toHaveBeenCalledWith(BACK_IN_VIEW);
@@ -3442,7 +3486,7 @@ describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
     envKeys = keys(9);
     const user = userEvent.setup();
     const { container } = renderEditor({ pageScroll: true });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     expect(
       screen.queryByRole("button", { name: /show (more|less)/i }),
     ).toBeNull();
@@ -3475,6 +3519,49 @@ describe("ServiceEnvironmentEditor with a long list (w1/178)", () => {
     await user.click(more);
     expect(capped(rows)).toBe(false);
   });
+
+  // w35/m1085: each card edits on its own, so opening or leaving Edit on
+  // Secret Files expands, compacts and brings back only the Secret Files list
+  // even when Variables is also long.
+  it("expands, compacts and scrolls only the card being edited when both lists are long", async () => {
+    envKeys = keys(10);
+    fileNames = Array.from({ length: 10 }, (_, index) => ({
+      id: `file-${index}.txt`,
+      name: `file-${index}.txt`,
+    }));
+    const user = userEvent.setup();
+    const { container } = renderEditor({ pageScroll: true });
+    const varsMore = within(await varsCard()).getByRole("button", {
+      name: "Show more",
+    });
+    const filesMore = within(await filesCard()).getByRole("button", {
+      name: "Show more",
+    });
+    const varRows = rowsOf(varsMore);
+    const fileRows = rowsOf(filesMore);
+    const scrollTo = placeList(container);
+    const fileList = within(await filesCard())
+      .getByText("File name")
+      .closest<HTMLElement>("[id]")!;
+    vi.spyOn(fileList, "getBoundingClientRect").mockReturnValue({
+      top: 1400,
+    } as DOMRect);
+
+    await user.click(getEditFiles());
+    expect(capped(fileRows)).toBe(false);
+    expect(capped(varRows)).toBe(true);
+
+    await user.click(
+      within(await filesCard()).getByRole("button", { name: "Cancel" }),
+    );
+    expect(capped(fileRows)).toBe(true);
+    expect(capped(varRows)).toBe(true);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenLastCalledWith({
+      top: 1400 - 200 - 48 + 300,
+      behavior: "instant",
+    });
+  });
 });
 
 // w1/207: in Edit a saved value can be shown in its row, as Render's editor
@@ -3490,7 +3577,7 @@ describe("ServiceEnvironmentEditor saved values in Edit (w1/207)", () => {
     await user.click(within(alpha!).getByRole("button", { name: /^Reveal / }));
     expect(await screen.findByText("ALPHA-value")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(getEditVars());
     expect(value("ALPHA")).toHaveValue("ALPHA-value");
     expect(value("ALPHA")).not.toHaveAttribute("readonly");
     expect(value("BETA")).toHaveValue("");
@@ -3501,7 +3588,7 @@ describe("ServiceEnvironmentEditor saved values in Edit (w1/207)", () => {
     revealEnv.mockRejectedValueOnce(new Error("store unavailable"));
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(value("ALPHA"));
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith("Couldn't load the value."),
@@ -3521,11 +3608,11 @@ describe("ServiceEnvironmentEditor saved values in Edit (w1/207)", () => {
     );
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
     expect(screen.getByRole("button", { name: "Reveal ALPHA" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(getEditVars());
 
     await act(async () => finish("late-value"));
     expect(value("ALPHA")).toHaveValue("");
@@ -3540,7 +3627,7 @@ describe("ServiceEnvironmentEditor saved values in Edit (w1/207)", () => {
     sessionStorage.clear();
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
     await waitFor(() => expect(value("ALPHA")).toHaveValue("ALPHA-value"));
     await replaceSavedValue(user, value("BETA"), "typed-beta");
@@ -3554,7 +3641,7 @@ describe("ServiceEnvironmentEditor saved values in Edit (w1/207)", () => {
   it("masks loaded values again when the member may no longer read them", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     await user.click(screen.getByRole("button", { name: "Reveal ALPHA" }));
     await waitFor(() => expect(value("ALPHA")).toHaveValue("ALPHA-value"));
     await replaceSavedValue(user, value("BETA"), "typed-beta");
@@ -3582,7 +3669,7 @@ describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
   async function edit() {
     const user = userEvent.setup();
     const view = renderEditor();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     // userEvent's own clipboard, spied on after setup installs it.
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     return { user, writeText, ...view };
@@ -3758,11 +3845,18 @@ describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
     expect(revealEnv).not.toHaveBeenCalled();
   });
 
+  async function editFileCard() {
+    const user = userEvent.setup();
+    const view = renderEditor();
+    await user.click(await editFiles());
+    return { user, ...view };
+  }
+
   const fileName = () => screen.getByRole("textbox", { name: "File name" });
 
   it("loads a saved file's contents once, on focusing its name", async () => {
     sessionStorage.clear();
-    const { user } = await edit();
+    const { user } = await editFileCard();
     expect(revealFile).not.toHaveBeenCalled();
     await user.click(fileName());
     await waitFor(() =>
@@ -3796,7 +3890,7 @@ describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
 
   it("opens the contents on the load the name's focus started", async () => {
     const held = heldReveal(revealFile);
-    const { user } = await edit();
+    const { user } = await editFileCard();
     await user.click(fileName());
     await user.click(
       screen.getByRole("button", { name: "View contents of token.txt" }),
@@ -3813,7 +3907,7 @@ describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
 
   it("says a failed load of a file, and asks once from its dialog", async () => {
     revealFile.mockRejectedValue(new Error("store unavailable"));
-    const { user } = await edit();
+    const { user } = await editFileCard();
     await user.click(fileName());
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(
@@ -3836,8 +3930,11 @@ describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
 
   it("loads nothing for a new file's name", async () => {
     fileNames = [];
-    const { user } = await edit();
-    await user.click(screen.getByRole("button", { name: "Add secret file" }));
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(
+      await screen.findByRole("button", { name: "Add secret file" }),
+    );
     await user.click(fileName());
     expect(revealFile).not.toHaveBeenCalled();
   });
@@ -3849,8 +3946,305 @@ describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
       await screen.findByRole("button", { name: "Reveal token.txt" }),
     );
     expect(await screen.findByText("file-value")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     await user.click(fileName());
     expect(revealFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+// w35/m1085: Variables and Secret Files each have their own Edit, draft,
+// Cancel, Save and toast on a service's Environment page, matching Render.
+describe("ServiceEnvironmentEditor independent cards (w35/m1085)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it("opens only the card whose Edit was clicked, leaving the sibling in read mode", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    // Existing secret files show Edit (not Add secret file) in read mode.
+    const files = await filesCard();
+    expect(within(files).getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(
+      within(files).queryByRole("button", { name: "Add secret file" }),
+    ).toBeNull();
+
+    // Editing Secret Files never opens Variables.
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+    expect(within(files).getByDisplayValue("token.txt")).toBeInTheDocument();
+    expect(
+      within(files).getByRole("button", { name: "Cancel" }),
+    ).toBeInTheDocument();
+    expect(
+      within(files).getByRole("button", { name: "Save and deploy" }),
+    ).toBeDisabled();
+    const vars = await varsCard();
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(within(vars).queryByRole("textbox", { name: "Key" })).toBeNull();
+    expect(within(vars).queryByRole("button", { name: "Cancel" })).toBeNull();
+
+    // Cancelling Secret Files leaves Variables untouched; editing Variables
+    // never opens Secret Files.
+    await user.click(within(files).getByRole("button", { name: "Cancel" }));
+    expect(within(files).getByRole("button", { name: "Edit" })).toBeEnabled();
+
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    expect(
+      within(vars).getByRole("textbox", { name: "Value for ALPHA" }),
+    ).toBeInTheDocument();
+    expect(
+      within(vars).getByRole("button", { name: "Cancel" }),
+    ).toBeInTheDocument();
+    expect(within(files).getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(
+      within(files).queryByRole("textbox", { name: "File name" }),
+    ).toBeNull();
+    expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("shows Add secret file in read mode when no secret files exist and opens only Secret Files", async () => {
+    fileNames = [];
+    const user = userEvent.setup();
+    renderEditor();
+
+    const files = await filesCard();
+    expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    await user.click(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    );
+    expect(
+      within(files).getByRole("textbox", { name: "File name" }),
+    ).toBeInTheDocument();
+    expect(
+      within(await varsCard()).getByRole("button", { name: "Edit" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("textbox", { name: "Key" })).toBeNull();
+  });
+
+  it("edits an existing secret file from the Secret Files card and saves with the page's save choices and toast", async () => {
+    const user = userEvent.setup();
+    renderEditor({ service: REPO_SERVICE });
+
+    const files = await filesCard();
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+    const nameInput = within(files).getByDisplayValue("token.txt");
+    await user.clear(nameInput);
+    await user.type(nameInput, "auth.txt");
+    await user.click(
+      within(files).getByRole("button", { name: "View contents of auth.txt" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const contents = within(dialog).getByRole("textbox", { name: "Contents" });
+    await waitFor(() => expect(contents).toHaveValue("file-value"));
+    await user.clear(contents);
+    await user.type(contents, "rotated-secret");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    // Save choices match the repo-built web service, inside the Secret Files card.
+    expect(
+      within(files).getByRole("button", { name: "Save, rebuild, and deploy" }),
+    ).toBeEnabled();
+    await user.click(
+      within(files).getByRole("button", { name: "Environment save options" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Save and deploy" }));
+
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        {
+          envVars: [],
+          secretFiles: [
+            { name: "token.txt", delete: true },
+            { name: "auth.txt", content: "rotated-secret" },
+          ],
+        },
+        "deploy",
+      ),
+    );
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Updated secret files for this web service.",
+      { description: "Triggering a deploy." },
+    );
+    expect(within(files).getByRole("button", { name: "Edit" })).toBeEnabled();
+  });
+
+  it("gives a suspended service's Secret Files card a plain Save that deploys nothing", async () => {
+    const user = userEvent.setup();
+    renderEditor({ service: { ...REPO_SERVICE, suspended: true } });
+
+    const files = await filesCard();
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+    await user.click(
+      within(files).getByRole("button", {
+        name: "Delete secret file token.txt",
+      }),
+    );
+    expect(
+      within(files).queryByRole("button", { name: "Environment save options" }),
+    ).toBeNull();
+    await user.click(within(files).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        "web",
+        { envVars: [], secretFiles: [{ name: "token.txt", delete: true }] },
+        "save_only",
+      ),
+    );
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Updated secret files for this web service.",
+      { description: undefined },
+    );
+  });
+
+  it("saves one card while the other holds a pending draft, stays on the page, and saves the sibling next", async () => {
+    save.mockImplementation(async (_id, _patch, mode) => ({
+      envVarKeys: [],
+      secretFileNames: [],
+      rolledOut: mode !== "save_only",
+      deployId: mode === "save_only" ? null : "dep-1",
+    }));
+    const user = userEvent.setup();
+    const { router } = renderEditor({ service: IMAGE_SERVICE });
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+
+    await replaceSavedValue(
+      user,
+      within(vars).getByRole("textbox", { name: "Value for ALPHA" }),
+      "alpha-next",
+    );
+    const fileInput = within(files).getByDisplayValue("token.txt");
+    await user.clear(fileInput);
+    await user.type(fileInput, "secret.txt");
+
+    // Saving Variables writes only envVars, closes Variables, keeps Secret
+    // Files open with its pending rename, and does not navigate away over it.
+    await user.click(
+      within(vars).getByRole("button", { name: "Save and deploy" }),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save).toHaveBeenNthCalledWith(
+      1,
+      "web",
+      { envVars: [{ key: "ALPHA", value: "alpha-next" }], secretFiles: [] },
+      "deploy",
+    );
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Updated environment variables for this web service.",
+      { description: "Triggering a deploy." },
+    );
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(within(files).getByDisplayValue("secret.txt")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
+
+    // Saving Secret Files next writes only secretFiles, names secret files in
+    // its toast, and now navigates to the deploy since no other draft is open.
+    await user.click(
+      within(files).getByRole("button", { name: "Save and deploy" }),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save).toHaveBeenNthCalledWith(
+      2,
+      "web",
+      {
+        envVars: [],
+        secretFiles: [{ name: "secret.txt", fromName: "token.txt" }],
+      },
+      "deploy",
+    );
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Updated secret files for this web service.",
+      { description: "Triggering a deploy." },
+    );
+    expect(await screen.findByLabelText("Landed on")).toHaveTextContent(
+      "/services/web/deploys/dep-1",
+    );
+  });
+
+  it("isolates validation, cancel, and save failures between the two cards", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+
+    // An invalid variable key holds Variables' Save but does not block Secret Files.
+    const keyInput = within(vars).getByDisplayValue("ALPHA");
+    await user.clear(keyInput);
+    await user.type(keyInput, "1BAD");
+    expect(
+      within(vars).getByRole("button", { name: "Save and deploy" }),
+    ).toBeDisabled();
+
+    const fileInput = within(files).getByDisplayValue("token.txt");
+    await user.clear(fileInput);
+    await user.type(fileInput, "renamed.txt");
+    const filesSave = within(files).getByRole("button", {
+      name: "Save and deploy",
+    });
+    expect(filesSave).toBeEnabled();
+
+    // A failed Secret Files save reports only inside Secret Files.
+    save.mockRejectedValueOnce(new Error("boom"));
+    await user.click(filesSave);
+    await waitFor(() =>
+      expect(
+        within(files).getByText(
+          "Couldn't save secret files. Your draft is still here.",
+        ),
+      ).toBeInTheDocument(),
+    );
+    expect(within(vars).queryByText(/Your draft is still here/)).toBeNull();
+
+    // Cancelling Variables leaves Secret Files' open draft intact.
+    await user.click(within(vars).getByRole("button", { name: "Cancel" }));
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(within(files).getByDisplayValue("renamed.txt")).toBeInTheDocument();
+
+    // And a failed Variables save reports only inside Variables.
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    await replaceSavedValue(
+      user,
+      within(vars).getByRole("textbox", { name: "Value for ALPHA" }),
+      "v2",
+    );
+    save.mockRejectedValueOnce(new Error("boom"));
+    await user.click(
+      within(vars).getByRole("button", { name: "Save and deploy" }),
+    );
+    await waitFor(() =>
+      expect(
+        within(vars).getByText(
+          "Couldn't save environment variables. Your draft is still here.",
+        ),
+      ).toBeInTheDocument(),
+    );
+    expect(within(files).getByDisplayValue("renamed.txt")).toBeInTheDocument();
+  });
+
+  it("restores only the cards that held unsaved changes across a remount", async () => {
+    const user = userEvent.setup();
+    const first = renderEditor();
+
+    await user.click(await editFiles());
+    const fileInput = screen.getByDisplayValue("token.txt");
+    await user.clear(fileInput);
+    await user.type(fileInput, "pending.txt");
+
+    first.unmount();
+    renderEditor();
+    expect(await screen.findByText("Restored unsaved changes")).toBeVisible();
+    // Secret Files was restored; Variables stayed in read mode.
+    expect(screen.getByDisplayValue("pending.txt")).toBeInTheDocument();
+    expect(await editVars()).toBeEnabled();
+    expect(screen.queryByRole("textbox", { name: "Key" })).toBeNull();
   });
 });

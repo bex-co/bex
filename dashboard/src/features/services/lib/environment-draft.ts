@@ -106,19 +106,33 @@ export interface SecretFileDraftRow {
   unreadBytes?: number;
 }
 
-export interface EnvironmentDraft {
-  envVars: EnvDraftRow[];
-  secretFiles: SecretFileDraftRow[];
-  /**
-   * The opaque revision the draft was opened from, for a revision-aware
-   * resource (an environment group, w4/m161). It is captured once at Edit and
-   * is what the save sends as `expectedRevision`: a poll that brings a newer
-   * revision must never become this draft's base, or a concurrent editor's
-   * saved value is silently overwritten. Absent for a service draft and for a
-   * group draft stored before this field existed — the group save refuses the
-   * latter rather than attaching today's revision to yesterday's edits.
-   */
+/**
+ * One card's draft of environment variables. `baseRevision` is the opaque
+ * revision the draft was opened from for a revision-aware resource (an
+ * environment group, w4/m161): captured once at Edit and sent as
+ * `expectedRevision`. Polls never move an open draft's base; only a sibling
+ * card's own CAS-verified save advancing from that exact revision may hand
+ * its resulting revision forward (w35/m1085).
+ */
+export interface EnvVarsDraft {
+  rows: EnvDraftRow[];
   baseRevision?: string;
+}
+
+/** One card's draft of secret files, independent of the variables card. */
+export interface SecretFilesDraft {
+  rows: SecretFileDraftRow[];
+  baseRevision?: string;
+}
+
+/**
+ * Per-card drafts persisted to sessionStorage across a reload or reauth
+ * redirect (w3/m80 t005, w35/m1085). Only cards with unsaved edits are stored,
+ * and loaded-only values are stripped before writing.
+ */
+export interface StoredEnvironmentDrafts {
+  envVars?: EnvVarsDraft | null;
+  secretFiles?: SecretFilesDraft | null;
 }
 
 /** True for a row added in this draft — one with no counterpart on the server. */
@@ -162,72 +176,114 @@ export interface EnvironmentPatchInput {
   }>;
 }
 
-export interface DraftValidation {
-  env: Record<
-    string,
-    NameRuleError | "duplicate" | "value" | "limit" | EnvValueError
-  >;
-  files: Record<
-    string,
-    Exclude<NameRuleError, "single"> | "duplicate" | "content" | "limit"
-  >;
+export type EnvVarsValidation = Record<
+  string,
+  NameRuleError | "duplicate" | "value" | "limit" | EnvValueError
+>;
+
+export type SecretFilesValidation = Record<
+  string,
+  Exclude<NameRuleError, "single"> | "duplicate" | "content" | "limit"
+>;
+
+function reidentifyRows<R extends { id: string }>(
+  rows: readonly R[],
+  prefix: string,
+  allocate: () => number,
+): R[] {
+  return rows.map((row) => ({ ...row, id: `${prefix}:${allocate()}` }));
 }
 
-/**
- * Re-key a restored draft's rows through the live editor's allocator.
- *
- * Row ids are **local identities only** — `environmentDraftPatch` never
- * serializes them, and `isNewDraftRow` reads `originalKey`/`originalName`, not
- * the id prefix — but the editor leans on them hard: `updateRow` mutates every
- * row whose id matches, JSX uses them as React keys, validation keys its error
- * map by them, and the file-content dialog selects its row by id.
- *
- * Restoring a stranded draft reinstated its stored ids while the allocator
- * counter restarted at 0 on the fresh mount, so the next added row could be
- * handed an id a restored row already held. Two rows then shared one identity:
- * editing one key rewrote both, typing one value rewrote both, and deleting one
- * removed both — with duplicate-name validation blocking Save on top (w4/139).
- *
- * Every non-id field is carried through untouched: `originalKey`/`originalName`
- * (which decide new-vs-existing), values and content, the changed and deleted
- * flags, generation intent, manifest read-only ownership, and the draft's
- * `baseRevision` (w4/m161). For an
- * already-corrupted stored draft this gives the collided rows distinct
- * identities so ordinary validation can guide correction; it cannot recover
- * text that was overwritten before the draft was stored.
- */
-export function reidentifyDraft(
-  draft: EnvironmentDraft,
-  allocate: () => number,
-): EnvironmentDraft {
+function parseCardDraft<R>(
+  raw: unknown,
+): { rows: R[]; baseRevision?: string } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as { rows?: unknown; baseRevision?: unknown };
+  if (!Array.isArray(candidate.rows)) return null;
   return {
-    ...draft,
-    envVars: draft.envVars.map((row) => ({
-      ...row,
-      id: `restored-env:${allocate()}`,
-    })),
-    secretFiles: draft.secretFiles.map((row) => ({
-      ...row,
-      id: `restored-file:${allocate()}`,
-    })),
+    rows: candidate.rows as R[],
+    ...(typeof candidate.baseRevision === "string"
+      ? { baseRevision: candidate.baseRevision }
+      : {}),
   };
 }
 
 /**
- * The draft Edit opens. A saved value or file's contents start unloaded
- * (`null`), unless the read view already shows them (`revealed`,
- * `revealedFile`): Render's form keeps what its Show loaded when the card turns
- * to Edit (w1/207, w1/255).
+ * Re-key a restored card draft's rows through the live editor's allocator so
+ * newly added rows cannot collide with ids from a previous mount (w4/139).
+ * Every non-id field — including `baseRevision` (w4/m161) — carries through.
  */
-export function createEnvironmentDraft(
+export function reidentifyEnvVarsDraft(
+  draft: EnvVarsDraft,
+  allocate: () => number,
+): EnvVarsDraft {
+  return {
+    ...draft,
+    rows: reidentifyRows(draft.rows, "restored-env", allocate),
+  };
+}
+
+export function reidentifySecretFilesDraft(
+  draft: SecretFilesDraft,
+  allocate: () => number,
+): SecretFilesDraft {
+  return {
+    ...draft,
+    rows: reidentifyRows(draft.rows, "restored-file", allocate),
+  };
+}
+
+/**
+ * Reads a persisted reauth payload from either the per-card format (w35/m1085)
+ * or the pre-split combined format (`{ envVars: EnvDraftRow[], secretFiles:
+ * SecretFileDraftRow[], baseRevision? }`), opening only cards that held
+ * unsaved edits so a pre-split draft restores cleanly without reopening an
+ * untouched card.
+ */
+export function parseStoredEnvironmentDrafts(
+  stored: unknown,
+): StoredEnvironmentDrafts {
+  if (!stored || typeof stored !== "object") return {};
+  const record = stored as Record<string, unknown>;
+  // Legacy combined EnvironmentDraft shape: arrays directly on the root object.
+  if (Array.isArray(record.envVars) || Array.isArray(record.secretFiles)) {
+    const baseRevision =
+      typeof record.baseRevision === "string" ? record.baseRevision : undefined;
+    const legacyEnv = Array.isArray(record.envVars)
+      ? (record.envVars as EnvDraftRow[])
+      : [];
+    const legacyFiles = Array.isArray(record.secretFiles)
+      ? (record.secretFiles as SecretFileDraftRow[])
+      : [];
+    return {
+      envVars:
+        envVarsDraftPatch(legacyEnv).length > 0
+          ? { rows: legacyEnv, ...(baseRevision ? { baseRevision } : {}) }
+          : null,
+      secretFiles:
+        secretFilesDraftPatch(legacyFiles).length > 0
+          ? { rows: legacyFiles, ...(baseRevision ? { baseRevision } : {}) }
+          : null,
+    };
+  }
+  return {
+    envVars: parseCardDraft<EnvDraftRow>(record.envVars),
+    secretFiles: parseCardDraft<SecretFileDraftRow>(record.secretFiles),
+  };
+}
+
+/**
+ * The Variables draft Edit opens. A saved value starts unloaded (`null`),
+ * unless the read view already shows it (`revealed`): Render's form keeps what
+ * its Show loaded when the card turns to Edit (w1/207).
+ */
+export function createEnvVarsDraft(
   envKeys: readonly string[],
-  fileNames: readonly string[],
   blueprintManagedKeys: ReadonlySet<string> = new Set(),
   revealed: (key: string) => string | null = () => null,
-  revealedFile: (name: string) => string | null = () => null,
-): EnvironmentDraft {
+): EnvVarsDraft {
   return {
-    envVars: envKeys.map((key) => ({
+    rows: envKeys.map((key) => ({
       id: `env:${key}`,
       originalKey: key,
       key,
@@ -236,7 +292,19 @@ export function createEnvironmentDraft(
       blueprintManaged: blueprintManagedKeys.has(key),
       deleted: false,
     })),
-    secretFiles: fileNames.map((name) => ({
+  };
+}
+
+/**
+ * The Secret Files draft Edit opens. A saved file's contents start unloaded
+ * (`null`), unless the read view already shows them (`revealedFile`, w1/255).
+ */
+export function createSecretFilesDraft(
+  fileNames: readonly string[],
+  revealedFile: (name: string) => string | null = () => null,
+): SecretFilesDraft {
+  return {
+    rows: fileNames.map((name) => ({
       id: `file:${name}`,
       originalName: name,
       name,
@@ -248,18 +316,18 @@ export function createEnvironmentDraft(
 }
 
 /**
- * Puts a saved value its row loaded into the draft, as Render's `z` does: only
- * into a value still unloaded, so one the user has typed is never replaced
- * (w1/207). The value stays unchanged, so the save leaves it out.
+ * Puts a saved value its row loaded into the Variables draft, as Render's `z`
+ * does: only into a value still unloaded, so one the user has typed is never
+ * replaced (w1/207). The value stays unchanged, so the save leaves it out.
  */
 export function withLoadedValue(
-  draft: EnvironmentDraft,
+  draft: EnvVarsDraft,
   rowID: string,
   value: string,
-): EnvironmentDraft {
+): EnvVarsDraft {
   return {
     ...draft,
-    envVars: draft.envVars.map((row) =>
+    rows: draft.rows.map((row) =>
       row.id === rowID && row.value == null ? { ...row, value } : row,
     ),
   };
@@ -267,34 +335,41 @@ export function withLoadedValue(
 
 /** The same for a saved secret file's contents (w1/255). */
 export function withLoadedContent(
-  draft: EnvironmentDraft,
+  draft: SecretFilesDraft,
   rowID: string,
   content: string,
-): EnvironmentDraft {
+): SecretFilesDraft {
   return {
     ...draft,
-    secretFiles: draft.secretFiles.map((row) =>
+    rows: draft.rows.map((row) =>
       row.id === rowID && row.content == null ? { ...row, content } : row,
     ),
   };
 }
 
 /**
- * The draft without the saved values and contents it holds only because they
- * were loaded to be shown, not changed (w1/207). It is the copy kept in the
- * tab's storage, which holds only what the user typed, and what a member who
- * may no longer read values sees, as the read view's reveals are cleared
- * (w6/m144).
+ * The Variables draft without saved values it holds only because they were
+ * loaded to be shown, not changed (w1/207). Used for sessionStorage and when
+ * sensitive-read capability is revoked (w6/m144).
  */
-export function withoutLoadedValues(draft: EnvironmentDraft): EnvironmentDraft {
+export function withoutLoadedEnvValues(draft: EnvVarsDraft): EnvVarsDraft {
   return {
     ...draft,
-    envVars: draft.envVars.map((row) =>
+    rows: draft.rows.map((row) =>
       row.originalKey != null && !row.valueChanged && row.value != null
         ? { ...row, value: null }
         : row,
     ),
-    secretFiles: draft.secretFiles.map((row) =>
+  };
+}
+
+/** The same for the Secret Files draft (w1/255). */
+export function withoutLoadedFileContents(
+  draft: SecretFilesDraft,
+): SecretFilesDraft {
+  return {
+    ...draft,
+    rows: draft.rows.map((row) =>
       row.originalName != null && !row.contentChanged && row.content != null
         ? { ...row, content: null }
         : row,
@@ -542,39 +617,44 @@ function valueRuleError(row: EnvDraftRow): EnvValueError | null {
   return envValueError(row.key, value);
 }
 
-export function validateEnvironmentDraft(
-  draft: EnvironmentDraft,
-): DraftValidation {
-  const env: DraftValidation["env"] = validateRows(
-    draft.envVars,
+export function validateEnvVarsDraft(
+  rows: readonly EnvDraftRow[],
+): EnvVarsValidation {
+  const env: EnvVarsValidation = validateRows(
+    rows,
     ENV_LENS,
     envKeyRuleError,
     "value",
   );
-  const files: DraftValidation["files"] = validateRows(
-    draft.secretFiles,
-    FILE_LENS,
-    secretFileNameRuleError,
-    "content",
-  );
   // A value rule beats the limit mark (set below), but never a bad or
   // duplicate key, which is the row's first problem. A row missing its value
   // has none to break a rule.
-  for (const row of draft.envVars) {
+  for (const row of rows) {
     if (row.deleted || env[row.id]) continue;
     const rule = valueRuleError(row);
     if (rule) env[row.id] = rule;
   }
-  flagOverLimit(draft.envVars, ENV_LENS, ENV_QUOTA, env);
-  flagOverLimit(draft.secretFiles, FILE_LENS, FILES_QUOTA, files);
-  return { env, files };
+  flagOverLimit(rows, ENV_LENS, ENV_QUOTA, env);
+  return env;
 }
 
-export function isDraftValid(validation: DraftValidation): boolean {
-  return (
-    Object.keys(validation.env).length === 0 &&
-    Object.keys(validation.files).length === 0
+export function validateSecretFilesDraft(
+  rows: readonly SecretFileDraftRow[],
+): SecretFilesValidation {
+  const files: SecretFilesValidation = validateRows(
+    rows,
+    FILE_LENS,
+    secretFileNameRuleError,
+    "content",
   );
+  flagOverLimit(rows, FILE_LENS, FILES_QUOTA, files);
+  return files;
+}
+
+export function isValidationClear(
+  validation: Record<string, unknown>,
+): boolean {
+  return Object.keys(validation).length === 0;
 }
 
 // One patch operation in the neutral vocabulary the two kinds share; each call
@@ -632,78 +712,82 @@ function patchRows<R extends { deleted: boolean }>(
   ];
 }
 
-export function environmentDraftPatch(
-  draft: EnvironmentDraft,
-): EnvironmentPatchInput {
-  return {
-    envVars: patchRows(draft.envVars, ENV_LENS).map(
-      ({ name, from, value, delete: deleted }) => ({
-        key: name,
-        ...(from !== undefined && { fromKey: from }),
-        ...(value !== undefined && { value }),
-        ...(deleted !== undefined && { delete: deleted }),
-      }),
-    ),
-    secretFiles: patchRows(draft.secretFiles, FILE_LENS).map(
-      ({ name, from, value, delete: deleted }) => ({
-        name,
-        ...(from !== undefined && { fromName: from }),
-        ...(value !== undefined && { content: value }),
-        ...(deleted !== undefined && { delete: deleted }),
-      }),
-    ),
-  };
+export function envVarsDraftPatch(
+  rows: readonly EnvDraftRow[],
+): EnvironmentPatchInput["envVars"] {
+  return patchRows(rows, ENV_LENS).map(
+    ({ name, from, value, delete: deleted }) => ({
+      key: name,
+      ...(from !== undefined && { fromKey: from }),
+      ...(value !== undefined && { value }),
+      ...(deleted !== undefined && { delete: deleted }),
+    }),
+  );
+}
+
+export function secretFilesDraftPatch(
+  rows: readonly SecretFileDraftRow[],
+): EnvironmentPatchInput["secretFiles"] {
+  return patchRows(rows, FILE_LENS).map(
+    ({ name, from, value, delete: deleted }) => ({
+      name,
+      ...(from !== undefined && { fromName: from }),
+      ...(value !== undefined && { content: value }),
+      ...(deleted !== undefined && { delete: deleted }),
+    }),
+  );
 }
 
 /**
- * The editor's draft together with the state that must change in the same
- * step as it. `session` names one Edit: it moves whenever an edit starts or
- * ends, so work begun in an earlier edit can tell it no longer applies.
+ * One card's draft together with its edit session counter. `session` moves
+ * whenever that card's edit starts or ends, so async work (reveals, file
+ * uploads) begun in an earlier edit can tell it no longer applies without
+ * disturbing the other card's in-flight work.
  */
-export interface EnvironmentEditState {
-  draft: EnvironmentDraft | null;
+export interface CardEditState<D> {
+  draft: D | null;
   session: number;
 }
 
-export const NO_ENVIRONMENT_EDIT: EnvironmentEditState = {
-  draft: null,
-  session: 0,
-};
+export function noCardEdit<D>(): CardEditState<D> {
+  return { draft: null, session: 0 };
+}
 
-export function startEdit(
-  state: EnvironmentEditState,
-  draft: EnvironmentDraft,
-): EnvironmentEditState {
+export function startCardEdit<D>(
+  state: CardEditState<D>,
+  draft: D,
+): CardEditState<D> {
   return { draft, session: state.session + 1 };
 }
 
-export function endEdit(state: EnvironmentEditState): EnvironmentEditState {
+export function endCardEdit<D>(state: CardEditState<D>): CardEditState<D> {
   return { ...state, draft: null, session: state.session + 1 };
 }
 
-/** Changes the open draft; the edit it belongs to stays the same one. */
-export function editDraft(
-  state: EnvironmentEditState,
-  update: (draft: EnvironmentDraft | null) => EnvironmentDraft | null,
-): EnvironmentEditState {
+/** Changes the card's open draft; the edit it belongs to stays the same one. */
+export function editCardDraft<D>(
+  state: CardEditState<D>,
+  update: (draft: D | null) => D | null,
+): CardEditState<D> {
   const draft = update(state.draft);
   return draft === state.draft ? state : { ...state, draft };
 }
 
 /**
- * Adds decoded uploads to the draft of the edit that started them, as Render's
- * Upload files adds a row for every file: a name the draft already holds or
- * the name rule refuses, and a file too large to read, are rows the rules mark
- * until they are renamed or removed (w4/776, w4/792, w4/804; w4/628 skipped
- * them), and contents that are not UTF-8 text are added as decoded (w4/808).
- * Reads overlap, so each selection lands when its reads finish, and one that
- * finishes after its edit ended is dropped (w4/m205).
+ * Adds decoded uploads to the Secret Files draft of the edit that started
+ * them, as Render's Upload files adds a row for every file: a name the draft
+ * already holds or the name rule refuses, and a file too large to read, are
+ * rows the rules mark until they are renamed or removed (w4/776, w4/792,
+ * w4/804; w4/628 skipped them), and contents that are not UTF-8 text are added
+ * as decoded (w4/808). Reads overlap, so each selection lands when its reads
+ * finish, and one that finishes after this card's edit ended is dropped
+ * (w4/m205).
  */
 export function admitUploadedFiles(
-  state: EnvironmentEditState,
+  state: CardEditState<SecretFilesDraft>,
   session: number,
   files: readonly SecretFileDraftRow[],
-): EnvironmentEditState {
+): CardEditState<SecretFilesDraft> {
   if (!state.draft || state.session !== session || !files.length) {
     return state;
   }
@@ -711,7 +795,13 @@ export function admitUploadedFiles(
     ...state,
     draft: {
       ...state.draft,
-      secretFiles: [...state.draft.secretFiles, ...files],
+      // Drop untouched blank rows (e.g. the one opened by an empty card's
+      // Add secret file) just as Import from .env drops empty new variables,
+      // so uploading into an empty card is immediately saveable.
+      rows: [
+        ...state.draft.rows.filter((row) => !isEmptyNewRow(row)),
+        ...files,
+      ],
     },
   };
 }

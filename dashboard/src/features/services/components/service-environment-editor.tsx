@@ -31,6 +31,7 @@ import {
   CardAction,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
@@ -93,34 +94,44 @@ import {
 } from "@/features/services/hooks/use-secret-files";
 import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environment-draft-save";
 import {
-  useCompactEnvLists,
+  useCompactEnvList,
   type CompactEnvList,
   type EnvListKind,
 } from "@/features/services/hooks/use-compact-env-lists";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import {
   MAX_SECRET_FILE_READ_BYTES,
-  NO_ENVIRONMENT_EDIT,
   admitUploadedFiles,
-  createEnvironmentDraft,
-  editDraft,
-  endEdit,
-  environmentDraftPatch,
-  isDraftValid,
-  startEdit,
-  type DraftValidation,
+  createEnvVarsDraft,
+  createSecretFilesDraft,
+  editCardDraft,
+  endCardEdit,
+  envVarsDraftPatch,
   isEmptyNewRow,
   isNewDraftRow,
+  isValidationClear,
   MASKED_VALUE,
-  reidentifyDraft,
-  validateEnvironmentDraft,
+  noCardEdit,
+  parseStoredEnvironmentDrafts,
+  reidentifyEnvVarsDraft,
+  reidentifySecretFilesDraft,
+  secretFilesDraftPatch,
+  startCardEdit,
+  validateEnvVarsDraft,
+  validateSecretFilesDraft,
   withLoadedContent,
   withLoadedValue,
-  withoutLoadedValues,
+  withoutLoadedEnvValues,
+  withoutLoadedFileContents,
+  type CardEditState,
   type EnvDraftRow,
-  type EnvironmentDraft,
-  type SecretFileDraftRow,
+  type EnvVarsDraft,
+  type EnvVarsValidation,
   type EnvironmentPatchInput,
+  type SecretFileDraftRow,
+  type SecretFilesDraft,
+  type SecretFilesValidation,
+  type StoredEnvironmentDrafts,
 } from "@/features/services/lib/environment-draft";
 import { generateEnvValue } from "@/features/services/lib/generate-env-value";
 import { isManifestManaged } from "@/features/services/types";
@@ -172,6 +183,7 @@ import {
   saveModeOf,
   startedLocation,
   targetKind,
+  type DeployChoice,
   type DeployChoiceStarted,
   type EnvironmentSaveChoice,
   type SaveChoiceTarget,
@@ -187,16 +199,15 @@ import type { en } from "@/i18n";
 
 type SaveChoice = EnvironmentSaveChoice;
 
-// Render's save toast names what it updated and the kind it updated it for
-// (`Rce` in its `index` chunk, `j` in `evcommon`, w4/793; an environment
-// group's `Lt` in `VariablesActionButtons`, w4/801). Render saves each card on
-// its own; bex saves both at once, so a save that changed any variable says
-// variables.
+// Render's save toast names the card that was saved (`isFile`) and the kind it
+// updated it for (`Rce` in its `index` chunk, `j` in `evcommon`, w4/793; an
+// environment group's `Lt` in `VariablesActionButtons`, w4/801; per-card split
+// in w35/m1085).
 const UPDATED_TITLE: Record<
-  "envVars" | "secretFiles",
+  EnvListKind,
   Record<TargetKind | "envGroup", keyof typeof en>
 > = {
-  envVars: {
+  env: {
     web: "services.envVarsUpdatedWebService",
     private: "services.envVarsUpdatedPrivateService",
     worker: "services.envVarsUpdatedBackgroundWorker",
@@ -206,7 +217,7 @@ const UPDATED_TITLE: Record<
     buildSource: "services.envVarsUpdatedBuildSource",
     envGroup: "services.envVarsUpdatedEnvGroup",
   },
-  secretFiles: {
+  files: {
     web: "services.secretFilesUpdatedWebService",
     private: "services.secretFilesUpdatedPrivateService",
     worker: "services.secretFilesUpdatedBackgroundWorker",
@@ -218,20 +229,13 @@ const UPDATED_TITLE: Record<
   },
 };
 
-function updatedTitle(
-  patch: EnvironmentPatchInput,
-  target: SaveChoiceTarget | undefined,
-) {
-  const what =
-    patch.envVars.length === 0 && patch.secretFiles.length > 0
-      ? "secretFiles"
-      : "envVars";
+function updatedTitle(card: EnvListKind, target: SaveChoiceTarget | undefined) {
   const kind = !target
     ? "unknown"
     : target.kind === "envGroup"
       ? "envGroup"
       : targetKind(target);
-  return UPDATED_TITLE[what][kind];
+  return UPDATED_TITLE[card][kind];
 }
 
 // Spelled out rather than assembled from the kind, so every key is greppable
@@ -443,6 +447,12 @@ export interface EnvironmentEditorProps {
     rolloutError?: string | null;
     refreshFailed?: boolean;
     /**
+     * The revision this save committed, for a revision-aware resource (an
+     * environment group): lets a sibling card's open draft that started from
+     * the same base advance safely without a false self-conflict (w35/m1085).
+     */
+    revision?: string | null;
+    /**
      * The deploy or build the save started, which the page then opens as
      * Render's Environment page does (`startedLocation`, w1/208).
      */
@@ -586,23 +596,32 @@ export function EnvironmentEditor({
   const writeReasonID = useId();
   const nextID = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [editor, setEditor] = useState(NO_ENVIRONMENT_EDIT);
-  const draft = editor.draft;
-  const setDraft = (
-    update: (draft: EnvironmentDraft | null) => EnvironmentDraft | null,
-  ) => setEditor((state) => editDraft(state, update));
-  // Preserve an in-progress draft across a session-expiry redirect (w3/m80
-  // t005): if the session lapses mid-edit, the Apollo auth link hard-navigates
-  // to login and this component unmounts — the draft is mirrored to
-  // sessionStorage so sign-in returns the user to their exact unsaved edits.
-  // Destructured so the stable callbacks (not the fresh wrapper object) drive
-  // the effects below.
+  const [envEdit, setEnvEdit] =
+    useState<CardEditState<EnvVarsDraft>>(noCardEdit);
+  const [filesEdit, setFilesEdit] =
+    useState<CardEditState<SecretFilesDraft>>(noCardEdit);
+  const envDraft = envEdit.draft;
+  const filesDraft = filesEdit.draft;
+  const setEnvDraft = (
+    update: (draft: EnvVarsDraft | null) => EnvVarsDraft | null,
+  ) => setEnvEdit((state) => editCardDraft(state, update));
+  const setFilesDraft = (
+    update: (draft: SecretFilesDraft | null) => SecretFilesDraft | null,
+  ) => setFilesEdit((state) => editCardDraft(state, update));
+  // Preserve unsaved per-card drafts across a session-expiry redirect (w3/m80
+  // t005, w35/m1085): if the session lapses mid-edit, the Apollo auth link
+  // hard-navigates to login and this component unmounts — each dirty card's
+  // draft is mirrored to sessionStorage so sign-in returns the user to their
+  // exact unsaved edits without opening untouched cards.
   const {
     save: persistDraft,
     clear: clearPersistedDraft,
     consumeRestored,
-  } = useReauthDraft<EnvironmentDraft>(`env:${resourceId}`);
-  const [restoredDraft, setRestoredDraft] = useState(false);
+  } = useReauthDraft<StoredEnvironmentDrafts>(`env:${resourceId}`);
+  const [restored, setRestored] = useState<{ env: boolean; files: boolean }>({
+    env: false,
+    files: false,
+  });
   const revealFailed = (kind: RevealKind, err: unknown) =>
     toast.error(
       isAdminOnlyRefusal(err)
@@ -619,17 +638,25 @@ export function EnvironmentEditor({
   );
   const [importOpen, setImportOpen] = useState(false);
   const [contentRowID, setContentRowID] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState(false);
-  // Render's save choices for what is saved, and the one the main button
-  // runs: the default until the owner picks another from the menu, which runs
-  // it at once and stays on the button, as Render's does (w1/m700).
+  const [saveError, setSaveError] = useState<Record<EnvListKind, boolean>>({
+    env: false,
+    files: false,
+  });
+  const [savingCard, setSavingCard] = useState<EnvListKind | null>(null);
+  // Render's save choices for what is saved, and per card the one the main
+  // button runs: the default until the owner picks another from that card's
+  // menu, which runs it at once and stays on that button, as Render's per-card
+  // `Ct` hook does (w1/m700, w35/m1085).
   const choices = saveTarget ? saveChoices(saveTarget) : [];
-  const [picked, setPicked] = useState<DeployMode | null>(null);
+  const [picked, setPicked] = useState<Record<EnvListKind, DeployMode | null>>({
+    env: null,
+    files: null,
+  });
   const defaultChoice = saveTarget
     ? defaultSaveChoice(saveTarget, choices)
     : DeployMode.NoDeploy;
-  const mainChoice =
-    choices.find((choice) => choice.id === picked) ??
+  const mainChoiceFor = (card: EnvListKind) =>
+    choices.find((choice) => choice.id === picked[card]) ??
     choices.find((choice) => choice.id === defaultChoice);
   const modeOf = (id: DeployMode): SaveChoice =>
     saveTarget ? saveModeOf(saveTarget, id) : "only";
@@ -638,32 +665,47 @@ export function EnvironmentEditor({
     minutesSpent && modeOf(id) === "rebuild" ? (
       <PipelineMinutesReason />
     ) : undefined;
-  const mainBlocked = mainChoice ? minutesReason(mainChoice.id) : undefined;
   const [exporting, setExporting] = useState(false);
   // The saved values and file contents Edit is loading, each
-  // `<session>:<row id>`: a row has one load at a time, which everything that
-  // asks for it shares (Render's `z` skips a row loading or loaded, w1/207),
-  // and the state draws its spinner.
+  // `<card>:<session>:<row id>`: a row has one load at a time, which
+  // everything that asks for it shares (Render's `z` skips a row loading or
+  // loaded, w1/207), and ending one card's edit never cancels the other
+  // card's loads.
   const rowLoads = useRef(new Map<string, Promise<string | null>>());
   const [loadingRows, setLoadingRows] = useState<readonly string[]>([]);
-  const loadKey = (rowID: string) => `${editor.session}:${rowID}`;
-  // The edit still on screen: none once the editor is gone.
-  const liveSession = useRef<number | null>(null);
+  const loadKey = (card: EnvListKind, rowID: string) =>
+    `${card}:${card === "env" ? envEdit.session : filesEdit.session}:${rowID}`;
+  // Each card's live edit session: null once unmounted.
+  const liveEnvSession = useRef<number | null>(null);
+  const liveFilesSession = useRef<number | null>(null);
   useEffect(() => {
-    liveSession.current = editor.session;
+    liveEnvSession.current = envEdit.session;
     return () => {
-      liveSession.current = null;
+      liveEnvSession.current = null;
     };
-  }, [editor.session]);
+  }, [envEdit.session]);
+  useEffect(() => {
+    liveFilesSession.current = filesEdit.session;
+    return () => {
+      liveFilesSession.current = null;
+    };
+  }, [filesEdit.session]);
 
   // Each list's rows as its card shows them, a staged delete and a new row
-  // included: Render's compact lists count the same (w1/178).
-  const envRowCount = (draft ? draft.envVars : envKeys).length;
-  const fileRowCount = (draft ? draft.secretFiles : secretFileNames).length;
-  const lists = useCompactEnvLists(editor.session, draft !== null, {
-    env: envRowCount,
-    files: fileRowCount,
-  });
+  // included: Render's compact lists count the same and expand/compact per
+  // card (w1/178, w35/m1085).
+  const envRowCount = (envDraft ? envDraft.rows : envKeys).length;
+  const fileRowCount = (filesDraft ? filesDraft.rows : secretFileNames).length;
+  const envList = useCompactEnvList(
+    envEdit.session,
+    envDraft !== null,
+    envRowCount,
+  );
+  const filesList = useCompactEnvList(
+    filesEdit.session,
+    filesDraft !== null,
+    fileRowCount,
+  );
   // Each list's rows as its card draws them out of Edit, loading or ready: a
   // list read draws its own count, from Apollo's cache too after an earlier
   // visit, so the card keeps its height when the page is ready; a list not
@@ -679,17 +721,30 @@ export function EnvironmentEditor({
         : secretFileNames.length,
   };
 
-  const validation = useMemo(
-    () => (draft ? validateEnvironmentDraft(draft) : { env: {}, files: {} }),
-    [draft],
+  const envValidation = useMemo(
+    () => (envDraft ? validateEnvVarsDraft(envDraft.rows) : {}),
+    [envDraft],
   );
-  const patch = useMemo(
-    () =>
-      draft ? environmentDraftPatch(draft) : { envVars: [], secretFiles: [] },
-    [draft],
+  const filesValidation = useMemo(
+    () => (filesDraft ? validateSecretFilesDraft(filesDraft.rows) : {}),
+    [filesDraft],
   );
-  const dirty = patch.envVars.length > 0 || patch.secretFiles.length > 0;
-  const busy = saving;
+  const envPatch = useMemo(
+    () => (envDraft ? envVarsDraftPatch(envDraft.rows) : []),
+    [envDraft],
+  );
+  const filesPatch = useMemo(
+    () => (filesDraft ? secretFilesDraftPatch(filesDraft.rows) : []),
+    [filesDraft],
+  );
+  const envDirty = envPatch.length > 0;
+  const filesDirty = filesPatch.length > 0;
+  const anyDirty = envDirty || filesDirty;
+  const dirtyRef = useRef({ env: false, files: false });
+  useEffect(() => {
+    dirtyRef.current = { env: envDirty, files: filesDirty };
+  }, [envDirty, filesDirty]);
+  const busy = saving || savingCard !== null;
   // Render's OIDC recommendation (w1/m701): each card's rows as the editor
   // holds them, a value only once typed or revealed, judged here in the
   // browser and never sent anywhere. A card waits for the enabled providers
@@ -707,24 +762,32 @@ export function EnvironmentEditor({
     );
   const shownValue = (kind: RevealKind, name: string) =>
     sensitiveDenied ? null : (reveals.value(kind, name) ?? null);
-  // The draft as the cards show it: a member who may no longer read values
+  // Each draft as its card shows it: a member who may no longer read values
   // loses the ones loaded to show them, as the read view's reveals are lost.
-  const shownDraft = useMemo(
-    () => (draft && sensitiveDenied ? withoutLoadedValues(draft) : draft),
-    [draft, sensitiveDenied],
+  const shownEnvDraft = useMemo(
+    () =>
+      envDraft && sensitiveDenied ? withoutLoadedEnvValues(envDraft) : envDraft,
+    [envDraft, sensitiveDenied],
+  );
+  const shownFilesDraft = useMemo(
+    () =>
+      filesDraft && sensitiveDenied
+        ? withoutLoadedFileContents(filesDraft)
+        : filesDraft,
+    [filesDraft, sensitiveDenied],
   );
   const envOidc = recommendOidc
     ? oidcFound(
-        shownDraft
-          ? shownDraft.envVars
+        shownEnvDraft
+          ? shownEnvDraft.rows
           : envKeys.map(({ key }) => ({ key, value: shownValue("env", key) })),
         false,
       )
     : [];
   const filesOidc = recommendOidc
     ? oidcFound(
-        shownDraft
-          ? shownDraft.secretFiles.map(({ name, content, deleted }) => ({
+        shownFilesDraft
+          ? shownFilesDraft.rows.map(({ name, content, deleted }) => ({
               key: name,
               value: content,
               deleted,
@@ -744,125 +807,185 @@ export function EnvironmentEditor({
     exporting ||
     sensitiveDenied ||
     envKeys.length === 0;
-  const saveDisabled =
-    !dirty || !isDraftValid(validation) || busy || createDenied;
   const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: dirty,
+    shouldBlockFn: () => anyDirty,
+    enableBeforeUnload: anyDirty,
     withResolver: true,
   });
 
-  // Restore a draft this tab left unsaved, by a reload or a session expiry
-  // (the banner names neither, w4/337) — once, in an effect
-  // (not a render initializer) so the client's first render still matches the
+  // Restore any card draft this tab left unsaved, by a reload or a session
+  // expiry (the banner names neither, w4/337) — once, in an effect (not a
+  // render initializer) so the client's first render still matches the
   // draft-less SSR output and there's no hydration mismatch.
   useEffect(() => {
-    const saved = consumeRestored();
-    if (!saved) return;
-    // Re-key through THIS mount's allocator before adopting. The stored ids
-    // were allocated by the previous mount, whose counter is gone; reinstating
-    // them verbatim let the next added row collide with a restored one, and
-    // `updateRow` acts on every row whose id matches — so one edit rewrote two
-    // rows and one delete removed two (w4/139). Reading the ref here is safe:
-    // this is an effect, not render.
-    const fresh = reidentifyDraft(saved, () => nextID.current++);
-    setEditor((state) => (state.draft ? state : startEdit(state, fresh)));
-    setRestoredDraft(true);
+    const raw = consumeRestored();
+    if (!raw) return;
+    const saved = parseStoredEnvironmentDrafts(raw);
+    if (!saved.envVars && !saved.secretFiles) return;
+    // Re-key through THIS mount's allocator before adopting so newly added
+    // rows never collide with ids from a previous mount (w4/139).
+    if (saved.envVars) {
+      const freshEnv = reidentifyEnvVarsDraft(
+        saved.envVars,
+        () => nextID.current++,
+      );
+      setEnvEdit((state) =>
+        state.draft ? state : startCardEdit(state, freshEnv),
+      );
+    }
+    if (saved.secretFiles) {
+      const freshFiles = reidentifySecretFilesDraft(
+        saved.secretFiles,
+        () => nextID.current++,
+      );
+      setFilesEdit((state) =>
+        state.draft ? state : startCardEdit(state, freshFiles),
+      );
+    }
+    setRestored({
+      env: Boolean(saved.envVars),
+      files: Boolean(saved.secretFiles),
+    });
   }, [consumeRestored]);
 
-  // Mirror the live draft to sessionStorage while it holds unsaved changes, and
-  // drop it the moment there's nothing to preserve (saved, cancelled, or clean).
-  // Reuses the render-scope `dirty` rather than rebuilding the patch here. A
-  // value loaded only to be shown stays out: storage holds what was typed.
+  // Mirror each dirty card's draft to sessionStorage while it holds unsaved
+  // changes, and drop it the moment nothing is left to preserve. A value
+  // loaded only to be shown stays out: storage holds what was typed.
   useEffect(() => {
-    if (draft && dirty) persistDraft(withoutLoadedValues(draft));
-    else clearPersistedDraft();
-  }, [draft, dirty, persistDraft, clearPersistedDraft]);
+    const nextEnv =
+      envDraft && envDirty ? withoutLoadedEnvValues(envDraft) : null;
+    const nextFiles =
+      filesDraft && filesDirty ? withoutLoadedFileContents(filesDraft) : null;
+    if (nextEnv || nextFiles) {
+      persistDraft({ envVars: nextEnv, secretFiles: nextFiles });
+    } else {
+      clearPersistedDraft();
+    }
+  }, [
+    envDraft,
+    envDirty,
+    filesDraft,
+    filesDirty,
+    persistDraft,
+    clearPersistedDraft,
+  ]);
 
-  // What a save started opens once the editor has left Edit, after the
+  // What a save started opens once no unsaved draft blocks leaving, after the
   // effects above: by then the unsaved-changes blocker lets the page go and
   // the kept draft is gone (w1/208).
   const openAfterSave = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (draft) return;
+    if (anyDirty) return;
     const open = openAfterSave.current;
     openAfterSave.current = null;
     open?.();
-  }, [draft]);
+  }, [anyDirty]);
 
   const editUnavailable =
     loading || Boolean(errorKind) || createDenied || revision === null;
 
-  function beginEdit() {
+  function setCardFlag(
+    setter: React.Dispatch<React.SetStateAction<Record<EnvListKind, boolean>>>,
+    card: EnvListKind,
+    value: boolean,
+  ) {
+    setter((state) =>
+      state[card] === value ? state : { ...state, [card]: value },
+    );
+  }
+
+  function beginEnvEdit() {
     if (editUnavailable) return;
-    const fresh = createEnvironmentDraft(
+    const fresh = createEnvVarsDraft(
       envKeys.map((entry) => entry.key),
-      secretFileNames.map((entry) => entry.name),
       blueprintManagedKeys,
       (key) => shownValue("env", key),
-      (name) => shownValue("file", name),
     );
     // Captured with the names snapshot, in the same click: the draft's base is
     // the state the user saw when they chose Edit, never a later poll (w4/m161).
-    setEditor((state) =>
-      startEdit(state, revision ? { ...fresh, baseRevision: revision } : fresh),
+    setEnvEdit((state) =>
+      startCardEdit(
+        state,
+        revision ? { ...fresh, baseRevision: revision } : fresh,
+      ),
     );
-    setSaveError(false);
-    setRestoredDraft(false); // a fresh edit, not one recovered from a redirect
+    setCardFlag(setSaveError, "env", false);
+    setCardFlag(setRestored, "env", false);
+  }
+
+  function beginFilesEdit() {
+    if (editUnavailable) return;
+    const fresh = createSecretFilesDraft(
+      secretFileNames.map((entry) => entry.name),
+      (name) => shownValue("file", name),
+    );
+    setFilesEdit((state) =>
+      startCardEdit(
+        state,
+        revision ? { ...fresh, baseRevision: revision } : fresh,
+      ),
+    );
+    setCardFlag(setSaveError, "files", false);
+    setCardFlag(setRestored, "files", false);
+  }
+
+  function cancelEnvEdit() {
+    setEnvEdit(endCardEdit);
+    setCardFlag(setSaveError, "env", false);
+    setCardFlag(setRestored, "env", false);
+    setImportOpen(false);
+  }
+
+  function cancelFilesEdit() {
+    setFilesEdit(endCardEdit);
+    setCardFlag(setSaveError, "files", false);
+    setCardFlag(setRestored, "files", false);
+    setContentRowID(null);
   }
 
   // Deleting a row that was never saved and has nothing in it drops it
   // outright. Any other row is only staged, struck through with Undo, as
   // Render's Delete marks it with Restore (w4/776): the save sends the delete
   // for a saved row and leaves a new one out.
-  function updateRow<K extends "envVars" | "secretFiles">(
-    list: K,
-    id: string,
-    update: Partial<EnvironmentDraft[K][number]>,
-  ) {
+  function updateEnvRow(id: string, update: Partial<EnvDraftRow>) {
     if (createDenied) return;
-    setDraft((current) =>
+    setEnvDraft((current) =>
       current
-        ? {
-            ...current,
-            [list]: (
-              current[list] as Array<EnvironmentDraft[K][number]>
-            ).flatMap((row) =>
-              row.id !== id
-                ? [row]
-                : isEmptyNewRow(row) && update.deleted
-                  ? []
-                  : [{ ...row, ...update }],
-            ),
-          }
+        ? { ...current, rows: patchDraftRows(current.rows, id, update) }
         : current,
     );
   }
 
-  // Loads what a saved row holds into the draft, where it can be changed. One
-  // audited reveal per row and edit: none for a row loading or loaded. It
-  // answers null, and leaves the draft alone, when the read failed or the edit
-  // that asked has ended.
+  function updateFileRow(id: string, update: Partial<SecretFileDraftRow>) {
+    if (createDenied) return;
+    setFilesDraft((current) =>
+      current
+        ? { ...current, rows: patchDraftRows(current.rows, id, update) }
+        : current,
+    );
+  }
+
+  // Loads what a saved row holds into its card's draft, where it can be
+  // changed. One audited reveal per row and card edit: none for a row loading
+  // or loaded. It answers null, and leaves the draft alone, when the read
+  // failed or that card's edit has ended.
   function loadRow(
+    card: EnvListKind,
     rowID: string,
     reveal: () => Promise<string>,
-    put: typeof withLoadedValue,
+    apply: (value: string) => void,
     onError?: (err: unknown) => void,
   ): Promise<string | null> {
-    const { session } = editor;
-    const load = loadKey(rowID);
+    const session = card === "env" ? envEdit.session : filesEdit.session;
+    const load = loadKey(card, rowID);
     const pending = rowLoads.current.get(load);
     if (pending) return pending;
     const started = reveal()
       .then((value) => {
-        if (liveSession.current !== session) return null;
-        setEditor((state) =>
-          state.session === session
-            ? editDraft(state, (current) =>
-                current ? put(current, rowID, value) : current,
-              )
-            : state,
-        );
+        const live =
+          card === "env" ? liveEnvSession.current : liveFilesSession.current;
+        if (live !== session) return null;
+        apply(value);
         return value;
       })
       .catch((err: unknown) => {
@@ -884,10 +1007,19 @@ export function EnvironmentEditor({
     const key = row.originalKey;
     if (row.value != null) return Promise.resolve(row.value);
     if (sensitiveDenied || key == null) return Promise.resolve(null);
+    const { session } = envEdit;
     return loadRow(
+      "env",
       row.id,
       () => revealEnv(key),
-      withLoadedValue,
+      (value) =>
+        setEnvEdit((state) =>
+          state.session === session
+            ? editCardDraft(state, (current) =>
+                current ? withLoadedValue(current, row.id, value) : current,
+              )
+            : state,
+        ),
       (err) => revealFailed("env", err),
     );
   }
@@ -901,27 +1033,41 @@ export function EnvironmentEditor({
     const name = row.originalName;
     if (row.content != null) return Promise.resolve(row.content);
     if (sensitiveDenied || name == null) return Promise.resolve(null);
-    return loadRow(row.id, () => revealFile(name), withLoadedContent, onError);
+    const { session } = filesEdit;
+    return loadRow(
+      "files",
+      row.id,
+      () => revealFile(name),
+      (content) =>
+        setFilesEdit((state) =>
+          state.session === session
+            ? editCardDraft(state, (current) =>
+                current ? withLoadedContent(current, row.id, content) : current,
+              )
+            : state,
+        ),
+      onError,
+    );
   }
 
-  // `entering`: called in the same click as beginEdit, before the draft it
+  // `entering`: called in the same click as beginEnvEdit, before the draft it
   // starts has rendered, so the row is added to whatever draft is current.
   function addVariable(generated = false, entering = false) {
-    if ((!draft && !entering) || createDenied) return;
+    if ((!envDraft && !entering) || createDenied) return;
     const id = `new-env:${nextID.current++}`;
     const value = generated ? generateEnvValue() : "";
-    setDraft((current) => {
+    setEnvDraft((current) => {
       if (!current) return current;
       // Trimmed, as validation and the save patch compare keys: a padded
       // " NEW_SECRET " already holds the name (w4/286).
-      const existing = new Set(current.envVars.map((row) => row.key.trim()));
+      const existing = new Set(current.rows.map((row) => row.key.trim()));
       let key = generated ? "NEW_SECRET" : "";
       let suffix = 2;
       while (key && existing.has(key)) key = `NEW_SECRET_${suffix++}`;
       return {
         ...current,
-        envVars: [
-          ...current.envVars,
+        rows: [
+          ...current.rows,
           {
             id,
             originalKey: null,
@@ -952,12 +1098,12 @@ export function EnvironmentEditor({
   // Render's `ADD_MANY` first drops the new rows nothing was typed into.
   function importVariables(entries: DotenvEntry[]) {
     if (createDenied) return;
-    setDraft((current) =>
+    setEnvDraft((current) =>
       current
         ? {
             ...current,
-            envVars: [
-              ...current.envVars.filter((row) => !isEmptyNewRow(row)),
+            rows: [
+              ...current.rows.filter((row) => !isEmptyNewRow(row)),
               ...variableRows(entries),
             ],
           }
@@ -971,25 +1117,25 @@ export function EnvironmentEditor({
   // w4/772, w4/776).
   function pasteVariables(rowID: string, entries: DotenvEntry[]) {
     if (createDenied) return;
-    setDraft((current) =>
+    setEnvDraft((current) =>
       current
         ? {
             ...current,
-            envVars: [...current.envVars, ...variableRows(entries)],
+            rows: [...current.rows, ...variableRows(entries)],
           }
         : current,
     );
-    updateRow("envVars", rowID, { deleted: true });
+    updateEnvRow(rowID, { deleted: true });
   }
 
   function pasteFiles(rowID: string, entries: DotenvEntry[]) {
     if (createDenied) return;
-    setDraft((current) =>
+    setFilesDraft((current) =>
       current
         ? {
             ...current,
-            secretFiles: [
-              ...current.secretFiles,
+            rows: [
+              ...current.rows,
               ...entries.map((entry) => ({
                 id: `import-file:${nextID.current++}`,
                 originalName: null,
@@ -1002,17 +1148,17 @@ export function EnvironmentEditor({
           }
         : current,
     );
-    updateRow("secretFiles", rowID, { deleted: true });
+    updateFileRow(rowID, { deleted: true });
   }
 
-  function addSecretFile() {
-    if (createDenied) return;
-    setDraft((current) =>
+  function addSecretFile(entering = false) {
+    if ((!filesDraft && !entering) || createDenied) return;
+    setFilesDraft((current) =>
       current
         ? {
             ...current,
-            secretFiles: [
-              ...current.secretFiles,
+            rows: [
+              ...current.rows,
               {
                 id: `new-file:${nextID.current++}`,
                 originalName: null,
@@ -1028,8 +1174,8 @@ export function EnvironmentEditor({
   }
 
   async function uploadFiles(selected: FileList | null) {
-    if (!selected || !draft || createDenied) return;
-    const { session } = editor;
+    if (!selected || !filesDraft || createDenied) return;
+    const { session } = filesEdit;
     const decoded: SecretFileDraftRow[] = [];
     // Render's Upload files takes each file as it is: a name that breaks the
     // rule, or contents past the 1 MiB limit, become a row the rules mark,
@@ -1058,7 +1204,7 @@ export function EnvironmentEditor({
     } catch {
       // The rest of the selection is left out, as on Render.
     }
-    setEditor((state) => admitUploadedFiles(state, session, decoded));
+    setFilesEdit((state) => admitUploadedFiles(state, session, decoded));
   }
 
   async function exportEnvironment(kind: "copy" | "download" | "group") {
@@ -1091,53 +1237,98 @@ export function EnvironmentEditor({
     }
   }
 
-  async function commit(mode: DeployMode) {
-    if (createDenied || !draft || !dirty || !isDraftValid(validation)) return;
+  async function commit(card: EnvListKind, mode: DeployMode) {
+    const cardDraft = card === "env" ? envDraft : filesDraft;
+    const cardDirty = card === "env" ? envDirty : filesDirty;
+    const cardValid = isValidationClear(
+      card === "env" ? envValidation : filesValidation,
+    );
+    if (createDenied || busy || !cardDraft || !cardDirty || !cardValid) return;
     const choice = modeOf(mode);
-    setSaveError(false);
+    setCardFlag(setSaveError, card, false);
     // A revision-aware draft with no base was stored before drafts carried one.
     // Sending it with today's revision would overwrite whatever changed since,
     // and sending none would be an unchecked write — so it stays visible but
     // cannot save until the user discards it and edits afresh (w4/m161).
-    if (revision !== undefined && !draft.baseRevision) {
-      setSaveError(true);
+    if (revision !== undefined && !cardDraft.baseRevision) {
+      setCardFlag(setSaveError, card, true);
       toast.error(t("services.environmentDraftStale"));
       return;
     }
+    const cardPatch: EnvironmentPatchInput =
+      card === "env"
+        ? { envVars: envPatch, secretFiles: [] }
+        : { envVars: [], secretFiles: filesPatch };
+    const baseRevision = cardDraft.baseRevision;
     // Render opens what a save started only while the owner is still on the
     // page they saved from (`captureStartPath`, `isSamePath`, w1/208).
     const open = openStarted();
     let result: Awaited<ReturnType<EnvironmentEditorProps["save"]>>;
+    setSavingCard(card);
     try {
-      result = await save(patch, choice, draft.baseRevision);
+      result = await save(cardPatch, choice, baseRevision);
     } catch (err) {
       // The draft and its base survive a refusal. A revision conflict is never
       // retried with a fresher token: the user decides what to keep.
-      setSaveError(true);
+      setCardFlag(setSaveError, card, true);
       toast.error(
         hasGraphQLErrorCode(err, "ENV_GROUP_REVISION_CONFLICT")
           ? t("services.environmentDraftStale")
-          : adminOnlyErrorMessage(err, t("services.environmentSaveError"), t),
+          : adminOnlyErrorMessage(
+              err,
+              t(
+                card === "env"
+                  ? "services.envVarsSaveError"
+                  : "services.secretFilesSaveError",
+              ),
+              t,
+            ),
       );
       return;
+    } finally {
+      setSavingCard(null);
     }
 
+    const otherDirtyNow =
+      card === "env" ? dirtyRef.current.files : dirtyRef.current.env;
     const to =
       saveTarget && saveTarget.kind !== "envGroup"
         ? startedLocation(saveTarget, resourceId, mode, result.started)
         : null;
-    if (to) openAfterSave.current = () => open(to);
-    // The save committed even if a follow-up read or deploy failed.
-    setEditor(endEdit);
-    reveals.clear();
+    // Never navigate away over unsaved edits still open in the sibling card.
+    if (to && !otherDirtyNow) openAfterSave.current = () => open(to);
+    // The save committed even if a follow-up read or deploy failed. Close only
+    // this card's edit and clear only this card's reveals; if the sibling card
+    // is open from the exact revision this CAS save just advanced, hand the
+    // committed revision forward so saving the sibling next does not trip a
+    // self-conflict (w35/m1085).
+    if (card === "env") {
+      cancelEnvEdit();
+      reveals.clear("env");
+      if (baseRevision && result.revision) {
+        const nextRevision = result.revision;
+        setFilesEdit((state) =>
+          advanceDraftRevision(state, baseRevision, nextRevision),
+        );
+      }
+    } else {
+      cancelFilesEdit();
+      reveals.clear("file");
+      if (baseRevision && result.revision) {
+        const nextRevision = result.revision;
+        setEnvEdit((state) =>
+          advanceDraftRevision(state, baseRevision, nextRevision),
+        );
+      }
+    }
     if (result.refreshFailed) {
       toast.warning(t("services.environmentSavedRefreshFailed"));
     }
-    // Render's toast (`Jce`, a group's `Lt`): what was updated for this
-    // kind, then what the choice's label says it starts, whatever the server
-    // started (w4/805), or a warning kept until dismissed when bex-api
-    // refused it. Render offers no retry (w4/793, w4/801).
-    const title = t(updatedTitle(patch, saveTarget));
+    // Render's toast (`Jce`, a group's `Lt`): names the card that was saved
+    // (`isFile`) for this kind, then what the choice's label says it starts,
+    // whatever the server started (w4/805), or a warning kept until dismissed
+    // when bex-api refused it. Render offers no retry (w4/793, w4/801).
+    const title = t(updatedTitle(card, saveTarget));
     const triggers =
       choices.find((option) => option.id === mode)?.triggers ?? null;
     const named =
@@ -1152,9 +1343,12 @@ export function EnvironmentEditor({
     }
   }
 
-  const contentRow = shownDraft?.secretFiles.find(
+  const contentRow = shownFilesDraft?.rows.find(
     (row) => row.id === contentRowID,
   );
+  const showRestoredBanner =
+    (restored.env && envDraft != null) ||
+    (restored.files && filesDraft != null);
 
   // A fresh read for the read view's Copy, null when it could not.
   async function readFresh(kind: RevealKind, name: string) {
@@ -1169,7 +1363,7 @@ export function EnvironmentEditor({
 
   return (
     <div className="space-y-6">
-      {restoredDraft && draft ? (
+      {showRestoredBanner ? (
         <Alert>
           <Undo2 />
           <AlertTitle>{t("services.environmentRestoredTitle")}</AlertTitle>
@@ -1179,8 +1373,8 @@ export function EnvironmentEditor({
               size="sm"
               variant="outline"
               onClick={() => {
-                setEditor(endEdit);
-                setRestoredDraft(false);
+                if (restored.env) cancelEnvEdit();
+                if (restored.files) cancelFilesEdit();
               }}
             >
               {t("services.environmentRestoredDiscard")}
@@ -1189,7 +1383,7 @@ export function EnvironmentEditor({
         </Alert>
       ) : null}
 
-      {draft && createDenied ? (
+      {(envDraft || filesDraft) && createDenied ? (
         <p
           id={writeReasonID}
           className="text-muted-foreground text-sm"
@@ -1208,14 +1402,14 @@ export function EnvironmentEditor({
           title: envEmptyTitle,
           body: envEmptyBody,
           // Read mode's way in, as the Secret Files card's empty state has:
-          // Edit with one blank row already added.
-          action: !draft
+          // opens the Variables draft alone with one blank row already added.
+          action: !envDraft
             ? {
                 list: "env",
                 reason: createReason,
                 disabled: editUnavailable,
                 onClick: () => {
-                  beginEdit();
+                  beginEnvEdit();
                   addVariable(false, true);
                 },
               }
@@ -1284,7 +1478,7 @@ export function EnvironmentEditor({
                 ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
-            {!draft ? (
+            {!envDraft ? (
               <PermissionTooltip reason={createReason}>
                 <Button
                   size="sm"
@@ -1293,7 +1487,7 @@ export function EnvironmentEditor({
                   // no variables the empty state's Add variable is filled.
                   variant="outline"
                   disabled={editUnavailable}
-                  onClick={beginEdit}
+                  onClick={beginEnvEdit}
                 >
                   <Pencil /> {t("services.environmentEdit")}
                 </Button>
@@ -1310,22 +1504,42 @@ export function EnvironmentEditor({
           </>
         }
         isEmpty={envRowCount === 0}
-        list={lists.env}
+        list={envList}
+        footer={
+          envDraft ? (
+            <CardSaveFooter
+              card="env"
+              changeCount={envPatch.length}
+              valid={isValidationClear(envValidation)}
+              saving={savingCard === "env"}
+              busy={busy}
+              createDenied={createDenied}
+              createReason={createReason}
+              saveError={saveError.env}
+              choices={choices}
+              mainChoice={mainChoiceFor("env")}
+              minutesReason={minutesReason}
+              onCancel={cancelEnvEdit}
+              onCommit={(mode) => void commit("env", mode)}
+              onPick={(mode) => setPicked((state) => ({ ...state, env: mode }))}
+            />
+          ) : null
+        }
       >
-        {shownDraft
-          ? shownDraft.envVars.map((row) => (
+        {shownEnvDraft
+          ? shownEnvDraft.rows.map((row) => (
               <EnvDraftItem
                 key={row.id}
                 row={row}
-                error={validation.env[row.id]}
+                error={envValidation[row.id]}
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
                 externalUrlScope={externalUrlScope}
                 revealDisabled={sensitiveDenied}
                 revealReason={sensitiveReason}
-                loadingValue={loadingRows.includes(loadKey(row.id))}
+                loadingValue={loadingRows.includes(loadKey("env", row.id))}
                 onLoadValue={() => loadValue(row)}
-                onChange={(update) => updateRow("envVars", row.id, update)}
+                onChange={(update) => updateEnvRow(row.id, update)}
                 onPasteEntries={(entries) => pasteVariables(row.id, entries)}
               />
             ))
@@ -1354,17 +1568,16 @@ export function EnvironmentEditor({
         empty={{
           title: secretFilesEmptyTitle,
           body: secretFilesEmptyBody,
-          // In read mode the panel's only enabling control (Edit) lives under
-          // the Environment Variables header — so the empty state carries its
-          // own affordance that enters the draft with a blank file row (w6/057).
-          action: !draft
+          // Read mode's way in for an empty Secret Files card: opens the
+          // Secret Files draft alone with one blank file row already added.
+          action: !filesDraft
             ? {
                 list: "files",
                 reason: createReason,
                 disabled: editUnavailable,
                 onClick: () => {
-                  beginEdit();
-                  addSecretFile();
+                  beginFilesEdit();
+                  addSecretFile(true);
                 },
               }
             : undefined,
@@ -1396,33 +1609,29 @@ export function EnvironmentEditor({
           ) : null
         }
         action={
-          // Read mode: the card names its own way to add a file, as Render's
-          // does, instead of leaving it behind the Variables card's Edit. An
-          // empty list's state carries the same control, so it shows here
-          // only beside existing files, or the rows the card draws while
-          // they load.
-          !draft && readRows.files > 0 && !errorKind ? (
+          // Read mode: existing files (and the rows the card draws while they
+          // load) carry the card's own Edit, as Render's `Er` does (w35/m1085).
+          // An empty list's way in is its empty state's Add secret file, so
+          // Edit shows here only beside existing files.
+          !filesDraft && readRows.files > 0 && !errorKind ? (
             <PermissionTooltip reason={createReason}>
               <Button
                 size="sm"
                 variant="outline"
                 disabled={editUnavailable}
-                onClick={() => {
-                  beginEdit();
-                  addSecretFile();
-                }}
+                onClick={beginFilesEdit}
               >
-                <FilePlus2 /> {t("services.secretFileAdd")}
+                <Pencil /> {t("services.environmentEdit")}
               </Button>
             </PermissionTooltip>
-          ) : draft ? (
+          ) : filesDraft ? (
             <>
               <PermissionTooltip reason={createReason}>
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={createDenied}
-                  onClick={addSecretFile}
+                  onClick={() => addSecretFile()}
                 >
                   <FilePlus2 /> {t("services.secretFileAdd")}
                 </Button>
@@ -1452,21 +1661,43 @@ export function EnvironmentEditor({
           ) : null
         }
         isEmpty={fileRowCount === 0}
-        list={lists.files}
+        list={filesList}
+        footer={
+          filesDraft ? (
+            <CardSaveFooter
+              card="files"
+              changeCount={filesPatch.length}
+              valid={isValidationClear(filesValidation)}
+              saving={savingCard === "files"}
+              busy={busy}
+              createDenied={createDenied}
+              createReason={createReason}
+              saveError={saveError.files}
+              choices={choices}
+              mainChoice={mainChoiceFor("files")}
+              minutesReason={minutesReason}
+              onCancel={cancelFilesEdit}
+              onCommit={(mode) => void commit("files", mode)}
+              onPick={(mode) =>
+                setPicked((state) => ({ ...state, files: mode }))
+              }
+            />
+          ) : null
+        }
       >
-        {shownDraft
-          ? shownDraft.secretFiles.map((row) => (
+        {shownFilesDraft
+          ? shownFilesDraft.rows.map((row) => (
               <FileDraftItem
                 key={row.id}
                 row={row}
-                error={validation.files[row.id]}
+                error={filesValidation[row.id]}
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
-                loadingContent={loadingRows.includes(loadKey(row.id))}
+                loadingContent={loadingRows.includes(loadKey("files", row.id))}
                 onLoadContent={() =>
                   void loadContent(row, (err) => revealFailed("file", err))
                 }
-                onChange={(update) => updateRow("secretFiles", row.id, update)}
+                onChange={(update) => updateFileRow(row.id, update)}
                 onPasteEntries={(entries) => pasteFiles(row.id, entries)}
                 onContent={() => {
                   if (!createDenied) setContentRowID(row.id);
@@ -1490,132 +1721,6 @@ export function EnvironmentEditor({
               />
             ))}
       </EnvironmentSection>
-
-      {draft ? (
-        <Card className="sticky bottom-3 z-20 gap-3 py-3 shadow-lg @2xl/page:py-4">
-          <CardContent className="flex flex-col gap-3 @2xl/page:flex-row @2xl/page:items-center @2xl/page:justify-between">
-            <div className="min-w-0">
-              {/* Until something changes the bar says the draft is open and
-                  empty; it never claims unsaved changes it does not hold. */}
-              {/* On a narrow page the status line under it says enough; the
-                  title stays for screen readers and the bar keeps one line. */}
-              <p className="font-medium @max-2xl/page:sr-only">
-                {t(
-                  dirty
-                    ? "services.environmentUnsavedTitle"
-                    : "services.environmentEditingTitle",
-                )}
-              </p>
-              <p
-                className="text-muted-foreground text-sm max-md:text-base"
-                aria-live="polite"
-              >
-                {/* Two counts, two plural decisions — one i18next `count` can
-                    only drive one, so the sentence is two pluralized halves
-                    composed here (w6/062). A half with nothing in it is left
-                    out. */}
-                {dirty
-                  ? [
-                      patch.envVars.length
-                        ? t("services.environmentUnsavedVariables", {
-                            count: patch.envVars.length,
-                          })
-                        : null,
-                      patch.secretFiles.length
-                        ? t("services.environmentUnsavedFiles", {
-                            count: patch.secretFiles.length,
-                          })
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : t("services.environmentNoChanges")}
-              </p>
-              {saveError ? (
-                <p className="text-destructive text-sm" role="alert">
-                  {t("services.environmentSaveError")}
-                </p>
-              ) : null}
-            </div>
-            {/* One row at every width: on a phone the two stacked buttons
-                took a fifth of the screen from the rows being edited. */}
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => setEditor(endEdit)}
-              >
-                {t("services.envCancel")}
-              </Button>
-              {mainChoice ? (
-                <DropdownMenu>
-                  <PermissionTooltip reason={createReason ?? mainBlocked}>
-                    <div className="flex min-w-0 flex-1 @2xl/page:flex-none">
-                      {/* A choice's words wrap on a phone rather than
-                          widen the bar or lose their end (w1/m700). */}
-                      <Button
-                        className="h-auto min-h-9 min-w-0 flex-1 rounded-r-none py-1.5 whitespace-normal @2xl/page:flex-none"
-                        disabled={saveDisabled || mainBlocked != null}
-                        onClick={() => void commit(mainChoice.id)}
-                      >
-                        {busy ? (
-                          <Loader2 className="animate-spin" />
-                        ) : (
-                          <Check />
-                        )}
-                        <span className="text-left leading-snug">
-                          {t(mainChoice.labelKey)}
-                        </span>
-                      </Button>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          className="h-auto rounded-l-none border-l border-primary-foreground/30 px-2"
-                          disabled={saveDisabled}
-                          aria-label={t("services.environmentSaveOptions")}
-                        >
-                          <ChevronDown />
-                        </Button>
-                      </DropdownMenuTrigger>
-                    </div>
-                  </PermissionTooltip>
-                  <DropdownMenuContent
-                    align="end"
-                    className="max-w-[calc(100vw-2rem)]"
-                  >
-                    {choices.map((choice) => (
-                      <PermissionMenuItem
-                        key={choice.id}
-                        disabled={saveDisabled}
-                        permissionReason={minutesReason(choice.id)}
-                        onSelect={() => {
-                          setPicked(choice.id);
-                          void commit(choice.id);
-                        }}
-                      >
-                        <DeployChoiceIcon mode={choice.id} />
-                        {t(choice.labelKey)}
-                      </PermissionMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : (
-                // No choices (a suspended service): one plain Save, which
-                // saves only, as Render's (w1/m700).
-                <PermissionTooltip reason={createReason}>
-                  <Button
-                    className="flex-1 @2xl/page:flex-none"
-                    disabled={saveDisabled}
-                    onClick={() => void commit(DeployMode.NoDeploy)}
-                  >
-                    {busy ? <Loader2 className="animate-spin" /> : <Check />}
-                    {t("services.environmentSave")}
-                  </Button>
-                </PermissionTooltip>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
 
       <EnvImportDialog
         open={importOpen && !createDenied}
@@ -1641,7 +1746,7 @@ export function EnvironmentEditor({
             if (!open) setContentRowID(null);
           }}
           onSave={(content, changed) =>
-            updateRow("secretFiles", contentRow.id, {
+            updateFileRow(contentRow.id, {
               content,
               contentChanged: contentRow.contentChanged || changed,
               // Typed contents replace the file the upload never read.
@@ -1661,11 +1766,197 @@ export function EnvironmentEditor({
         // leaving it blocked would strand the user on the page.
         onCancel={() => blocker.reset?.()}
         onConfirm={() => {
-          setEditor(endEdit);
+          cancelEnvEdit();
+          cancelFilesEdit();
           blocker.proceed?.();
         }}
       />
     </div>
+  );
+}
+
+function patchDraftRows<R extends EnvDraftRow | SecretFileDraftRow>(
+  rows: readonly R[],
+  id: string,
+  update: Partial<R>,
+): R[] {
+  return rows.flatMap((row) =>
+    row.id !== id
+      ? [row]
+      : isEmptyNewRow(row) && update.deleted
+        ? []
+        : [{ ...row, ...update }],
+  );
+}
+
+function advanceDraftRevision<D extends { baseRevision?: string }>(
+  state: CardEditState<D>,
+  fromRevision: string,
+  toRevision: string,
+): CardEditState<D> {
+  return state.draft?.baseRevision === fromRevision
+    ? editCardDraft(state, (current) =>
+        current ? { ...current, baseRevision: toRevision } : current,
+      )
+    : state;
+}
+
+const CARD_FOOTER_COPY: Record<
+  EnvListKind,
+  {
+    editingTitle: keyof typeof en;
+    saveError: keyof typeof en;
+    unsavedCount: keyof typeof en;
+  }
+> = {
+  env: {
+    editingTitle: "services.envEditingTitle",
+    saveError: "services.envVarsSaveError",
+    unsavedCount: "services.environmentUnsavedVariables",
+  },
+  files: {
+    editingTitle: "services.secretFilesEditingTitle",
+    saveError: "services.secretFilesSaveError",
+    unsavedCount: "services.environmentUnsavedFiles",
+  },
+};
+
+/**
+ * Shared save-choice bar rendered at the bottom of whichever card is in Edit
+ * mode (Variables or Secret Files). Keeping the save-choice split button in
+ * one component ensures both cards offer the same page choices and adapt
+ * together if the choice rules change (w1/m700, w35/m1085).
+ */
+function CardSaveFooter({
+  card,
+  changeCount,
+  valid,
+  saving,
+  busy,
+  createDenied,
+  createReason,
+  saveError,
+  choices,
+  mainChoice,
+  minutesReason,
+  onCancel,
+  onCommit,
+  onPick,
+}: {
+  card: EnvListKind;
+  changeCount: number;
+  valid: boolean;
+  saving: boolean;
+  busy: boolean;
+  createDenied: boolean;
+  createReason?: string;
+  saveError: boolean;
+  choices: readonly DeployChoice[];
+  mainChoice: DeployChoice | undefined;
+  minutesReason: (id: DeployMode) => React.ReactNode;
+  onCancel: () => void;
+  onCommit: (mode: DeployMode) => void;
+  onPick: (mode: DeployMode) => void;
+}) {
+  const { t } = useTranslations();
+  const dirty = changeCount > 0;
+  const saveDisabled = !dirty || !valid || busy || createDenied;
+  const mainBlocked = mainChoice ? minutesReason(mainChoice.id) : undefined;
+  const copy = CARD_FOOTER_COPY[card];
+
+  return (
+    <CardFooter className="flex-col items-stretch gap-3 border-t @2xl/page:flex-row @2xl/page:items-center @2xl/page:justify-between">
+      <div className="min-w-0">
+        {/* Until something changes the bar says this card's draft is open and
+            empty; it never claims unsaved changes it does not hold. On a
+            narrow page the status line under it says enough; the title stays
+            for screen readers and the bar keeps one line. */}
+        <p className="font-medium @max-2xl/page:sr-only">
+          {t(dirty ? "services.environmentUnsavedTitle" : copy.editingTitle)}
+        </p>
+        <p
+          className="text-muted-foreground text-sm max-md:text-base"
+          aria-live="polite"
+        >
+          {dirty
+            ? t(copy.unsavedCount, { count: changeCount })
+            : t("services.environmentNoChanges")}
+        </p>
+        {saveError ? (
+          <p className="text-destructive text-sm" role="alert">
+            {t(copy.saveError)}
+          </p>
+        ) : null}
+      </div>
+      {/* One row at every width: on a phone the two stacked buttons
+          took a fifth of the screen from the rows being edited. */}
+      <div className="flex gap-2">
+        <Button variant="outline" disabled={saving} onClick={onCancel}>
+          {t("services.envCancel")}
+        </Button>
+        {mainChoice ? (
+          <DropdownMenu>
+            <PermissionTooltip reason={createReason ?? mainBlocked}>
+              <div className="flex min-w-0 flex-1 @2xl/page:flex-none">
+                {/* A choice's words wrap on a phone rather than
+                    widen the bar or lose their end (w1/m700). */}
+                <Button
+                  className="h-auto min-h-9 min-w-0 flex-1 rounded-r-none py-1.5 whitespace-normal @2xl/page:flex-none"
+                  disabled={saveDisabled || mainBlocked != null}
+                  onClick={() => onCommit(mainChoice.id)}
+                >
+                  {saving ? <Loader2 className="animate-spin" /> : <Check />}
+                  <span className="text-left leading-snug">
+                    {t(mainChoice.labelKey)}
+                  </span>
+                </Button>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    className="h-auto rounded-l-none border-l border-primary-foreground/30 px-2"
+                    disabled={saveDisabled}
+                    aria-label={t("services.environmentSaveOptions")}
+                  >
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+              </div>
+            </PermissionTooltip>
+            <DropdownMenuContent
+              align="end"
+              className="max-w-[calc(100vw-2rem)]"
+            >
+              {choices.map((choice) => (
+                <PermissionMenuItem
+                  key={choice.id}
+                  disabled={saveDisabled}
+                  permissionReason={minutesReason(choice.id)}
+                  onSelect={() => {
+                    onPick(choice.id);
+                    onCommit(choice.id);
+                  }}
+                >
+                  <DeployChoiceIcon mode={choice.id} />
+                  {t(choice.labelKey)}
+                </PermissionMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          // No choices (a suspended service): one plain Save, which
+          // saves only, as Render's (w1/m700).
+          <PermissionTooltip reason={createReason}>
+            <Button
+              className="flex-1 @2xl/page:flex-none"
+              disabled={saveDisabled}
+              onClick={() => onCommit(DeployMode.NoDeploy)}
+            >
+              {saving ? <Loader2 className="animate-spin" /> : <Check />}
+              {t("services.environmentSave")}
+            </Button>
+          </PermissionTooltip>
+        )}
+      </div>
+    </CardFooter>
   );
 }
 
@@ -1688,6 +1979,7 @@ function EnvironmentSection({
   empty,
   list,
   after,
+  footer,
   children,
 }: {
   headingLevel: "h2" | "h3";
@@ -1720,15 +2012,20 @@ function EnvironmentSection({
   list: CompactEnvList;
   /** Under the list, as Render's OIDC recommendation sits under its rows. */
   after?: React.ReactNode;
+  /** Card-local edit footer (Cancel + Save choices) while this card is edited. */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { t } = useTranslations();
+  const titleID = useId();
   const rowsID = useId();
   return (
-    <Card>
+    <Card role="region" aria-labelledby={titleID}>
       <CardHeader className={ENV_CARD_HEADER_CLASS}>
         <div>
-          <CardTitle as={headingLevel}>{title}</CardTitle>
+          <CardTitle id={titleID} as={headingLevel}>
+            {title}
+          </CardTitle>
           <CardDescription className={ENV_CARD_DESCRIPTION_CLASS}>
             {description}
           </CardDescription>
@@ -1809,6 +2106,7 @@ function EnvironmentSection({
           </>
         )}
       </CardContent>
+      {!loading && footer ? footer : null}
     </Card>
   );
 }
@@ -2024,7 +2322,7 @@ function EnvDraftItem({
   onPasteEntries,
 }: {
   row: EnvDraftRow;
-  error?: DraftValidation["env"][string];
+  error?: EnvVarsValidation[string];
   disabled: boolean;
   permissionDescriptionID?: string;
   externalUrlScope?: ExternalUrlScope;
@@ -2356,7 +2654,7 @@ function FileDraftItem({
   onContent,
 }: {
   row: SecretFileDraftRow;
-  error?: DraftValidation["files"][string];
+  error?: SecretFilesValidation[string];
   disabled: boolean;
   permissionDescriptionID?: string;
   /** This row's saved contents are being loaded. */

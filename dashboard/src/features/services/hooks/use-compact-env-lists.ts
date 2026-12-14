@@ -31,79 +31,80 @@ export interface CompactEnvList {
 }
 
 interface Flipped {
-  /** The edit, or the time between two, the flips belong to. */
+  /** The edit, or the time between two, the flip belongs to. */
   session: number;
-  /** The lists Show more or Show less flipped. */
-  lists: readonly EnvListKind[];
-  /** The list the last click made compact, which then comes back into view. */
-  showLess: EnvListKind | null;
+  /** Whether Show more or Show less flipped the default height for this session. */
+  flipped: boolean;
+  /** True when the last click made the list compact, which brings it back into view. */
+  showLess: boolean;
 }
 
 /**
- * Both lists' heights. A list is compact out of Edit and in full in it; Show
- * more or Show less flips that until the edit starts or ends (`session`, the
- * editor's, moves at both). One Edit opens both of bex's lists where Render
- * edits each on its own, so leaving it brings back the first list that turns
- * compact.
+ * One card's list height. A list is compact out of Edit and in full in it;
+ * Show more or Show less flips that until this card's edit starts or ends
+ * (`session` moves at both). Leaving Edit compacts the list and brings it back
+ * into view when it is long, matching Render's per-card `yr` list (w1/178,
+ * w35/m1085).
+ */
+export function useCompactEnvList(
+  session: number,
+  editing: boolean,
+  rows: number,
+): CompactEnvList {
+  const id = useId();
+  const [flipped, setFlipped] = useState<Flipped>({
+    session,
+    flipped: false,
+    showLess: false,
+  });
+  const wasEditing = useRef(editing);
+  const seenFlip = useRef(flipped);
+  const long = rows >= COMPACT_LIST_MIN_ROWS;
+
+  // After the commit that made the list compact, so it is measured where it
+  // now sits.
+  useEffect(() => {
+    const left = wasEditing.current && !editing;
+    const clicked = seenFlip.current !== flipped && flipped.showLess;
+    wasEditing.current = editing;
+    seenFlip.current = flipped;
+    if ((left && long) || clicked) {
+      const list = document.getElementById(id);
+      if (list) bringListBack(list);
+    }
+  }, [editing, flipped, long, id]);
+
+  const flippedHere = flipped.session === session && flipped.flipped;
+  const full = editing !== flippedHere;
+  return {
+    id,
+    long,
+    capped: long && !full,
+    toggle: () =>
+      setFlipped((current) => {
+        const wasFlipped = current.session === session && current.flipped;
+        return {
+          session,
+          flipped: !wasFlipped,
+          showLess: full,
+        };
+      }),
+  };
+}
+
+/**
+ * Both read-only lists' heights for a linked environment group table, where
+ * neither list enters Edit.
  */
 export function useCompactEnvLists(
   session: number,
   editing: boolean,
   rows: Record<EnvListKind, number>,
 ): Record<EnvListKind, CompactEnvList> {
-  const envID = useId();
-  const filesID = useId();
-  const [flipped, setFlipped] = useState<Flipped>({
-    session,
-    lists: [],
-    showLess: null,
-  });
-  const wasEditing = useRef(editing);
-  const seenFlip = useRef(flipped);
-  const firstLong: EnvListKind | null =
-    rows.env >= COMPACT_LIST_MIN_ROWS
-      ? "env"
-      : rows.files >= COMPACT_LIST_MIN_ROWS
-        ? "files"
-        : null;
-
-  // After the commit that made a list compact, so a list under another that
-  // shrank in the same step is measured where it now sits.
-  useEffect(() => {
-    const left = wasEditing.current && !editing;
-    const clicked = seenFlip.current !== flipped ? flipped.showLess : null;
-    wasEditing.current = editing;
-    seenFlip.current = flipped;
-    const target = left ? firstLong : clicked;
-    const list = target
-      ? document.getElementById(target === "env" ? envID : filesID)
-      : null;
-    if (list) bringListBack(list);
-  }, [editing, flipped, firstLong, envID, filesID]);
-
-  const list = (kind: EnvListKind): CompactEnvList => {
-    const flippedHere =
-      flipped.session === session && flipped.lists.includes(kind);
-    const full = editing !== flippedHere;
-    const long = rows[kind] >= COMPACT_LIST_MIN_ROWS;
-    return {
-      id: kind === "env" ? envID : filesID,
-      long,
-      capped: long && !full,
-      toggle: () =>
-        setFlipped((current) => {
-          const lists = current.session === session ? current.lists : [];
-          return {
-            session,
-            lists: lists.includes(kind)
-              ? lists.filter((other) => other !== kind)
-              : [...lists, kind],
-            showLess: full ? kind : null,
-          };
-        }),
-    };
+  return {
+    env: useCompactEnvList(session, editing, rows.env),
+    files: useCompactEnvList(session, editing, rows.files),
   };
-  return { env: list("env"), files: list("files") };
 }
 
 /** Render's `window.scrollTo` to the list's top less 200px, at once. */

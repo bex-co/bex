@@ -7385,9 +7385,14 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "A committed environment patch must not be retried because a follow-up read failed",
   },
-  "services.environmentSaveError": {
-    message: "環境を保存できませんでした。下書きはそのまま残っています。",
-    description: "Batch environment save failure",
+  "services.envVarsSaveError": {
+    message: "環境変数を保存できませんでした。下書きはそのまま残っています。",
+    description: "Variables card save failure",
+  },
+  "services.secretFilesSaveError": {
+    message:
+      "シークレットファイルを保存できませんでした。下書きはそのまま残っています。",
+    description: "Secret Files card save failure",
   },
   "services.environmentDraftStale": {
     message:
@@ -7726,10 +7731,15 @@ const jaServices: Record<string, TranslationEntry> = {
       "ワークスペースの環境グループはまだありません。このサービスの変数とシークレットファイルから作成できます。",
     description: "Service group create-first empty state",
   },
-  "services.environmentEditingTitle": {
-    message: "環境を編集中",
+  "services.envEditingTitle": {
+    message: "環境変数を編集中",
     description:
-      "Edit bar title while the environment draft is open and holds no change yet (the bar says Unsaved changes once it does)",
+      "Variables card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
+  },
+  "services.secretFilesEditingTitle": {
+    message: "シークレットファイルを編集中",
+    description:
+      "Secret Files card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
   },
   "services.environmentNoChanges": {
     message: "まだ変更はありません。",

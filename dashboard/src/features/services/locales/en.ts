@@ -7389,9 +7389,13 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "A committed environment patch must not be retried because a follow-up read failed",
   },
-  "services.environmentSaveError": {
-    message: "Couldn't save the environment. Your draft is still here.",
-    description: "Batch environment save failure",
+  "services.envVarsSaveError": {
+    message: "Couldn't save environment variables. Your draft is still here.",
+    description: "Variables card save failure",
+  },
+  "services.secretFilesSaveError": {
+    message: "Couldn't save secret files. Your draft is still here.",
+    description: "Secret Files card save failure",
   },
   "services.environmentDraftStale": {
     message:
@@ -7730,10 +7734,15 @@ const enServices: Record<string, TranslationEntry> = {
       "No workspace environment groups yet. Create one from this service's variables and secret files.",
     description: "Service group create-first empty state",
   },
-  "services.environmentEditingTitle": {
-    message: "Editing environment",
+  "services.envEditingTitle": {
+    message: "Editing environment variables",
     description:
-      "Edit bar title while the environment draft is open and holds no change yet (the bar says Unsaved changes once it does)",
+      "Variables card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
+  },
+  "services.secretFilesEditingTitle": {
+    message: "Editing secret files",
+    description:
+      "Secret Files card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
   },
   "services.environmentNoChanges": {
     message: "No changes yet.",

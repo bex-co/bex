@@ -7520,9 +7520,15 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "A committed environment patch must not be retried because a follow-up read failed",
   },
-  "services.environmentSaveError": {
-    message: "No se pudo guardar el entorno. Tu borrador sigue aquí.",
-    description: "Batch environment save failure",
+  "services.envVarsSaveError": {
+    message:
+      "No se pudieron guardar las variables de entorno. Tu borrador sigue aquí.",
+    description: "Variables card save failure",
+  },
+  "services.secretFilesSaveError": {
+    message:
+      "No se pudieron guardar los archivos secretos. Tu borrador sigue aquí.",
+    description: "Secret Files card save failure",
   },
   "services.environmentDraftStale": {
     message:
@@ -7862,10 +7868,15 @@ const esServices: Record<string, TranslationEntry> = {
       "Aún no hay grupos de entorno en el espacio de trabajo. Crea uno a partir de las variables y los archivos secretos de este servicio.",
     description: "Service group create-first empty state",
   },
-  "services.environmentEditingTitle": {
-    message: "Editando el entorno",
+  "services.envEditingTitle": {
+    message: "Editando variables de entorno",
     description:
-      "Edit bar title while the environment draft is open and holds no change yet (the bar says Unsaved changes once it does)",
+      "Variables card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
+  },
+  "services.secretFilesEditingTitle": {
+    message: "Editando archivos secretos",
+    description:
+      "Secret Files card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
   },
   "services.environmentNoChanges": {
     message: "Aún no hay cambios.",

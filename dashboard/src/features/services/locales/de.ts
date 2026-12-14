@@ -7492,10 +7492,15 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "A committed environment patch must not be retried because a follow-up read failed",
   },
-  "services.environmentSaveError": {
+  "services.envVarsSaveError": {
     message:
-      "Die Umgebung konnte nicht gespeichert werden. Dein Entwurf ist weiterhin vorhanden.",
-    description: "Batch environment save failure",
+      "Die Umgebungsvariablen konnten nicht gespeichert werden. Dein Entwurf ist weiterhin vorhanden.",
+    description: "Variables card save failure",
+  },
+  "services.secretFilesSaveError": {
+    message:
+      "Die Secret-Dateien konnten nicht gespeichert werden. Dein Entwurf ist weiterhin vorhanden.",
+    description: "Secret Files card save failure",
   },
   "services.environmentDraftStale": {
     message:
@@ -7837,10 +7842,15 @@ const deServices: Record<string, TranslationEntry> = {
       "Noch keine Umgebungsgruppen im Workspace. Erstelle eine aus den Variablen und Secret-Dateien dieses Service.",
     description: "Service group create-first empty state",
   },
-  "services.environmentEditingTitle": {
-    message: "Umgebung wird bearbeitet",
+  "services.envEditingTitle": {
+    message: "Umgebungsvariablen werden bearbeitet",
     description:
-      "Edit bar title while the environment draft is open and holds no change yet (the bar says Unsaved changes once it does)",
+      "Variables card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
+  },
+  "services.secretFilesEditingTitle": {
+    message: "Secret-Dateien werden bearbeitet",
+    description:
+      "Secret Files card footer title while the draft is open and holds no change yet (says Unsaved changes once it does)",
   },
   "services.environmentNoChanges": {
     message: "Noch keine Änderungen.",

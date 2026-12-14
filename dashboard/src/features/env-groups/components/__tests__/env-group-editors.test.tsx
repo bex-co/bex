@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
@@ -109,13 +110,23 @@ function Harness({
   );
 }
 
+const varsCard = () =>
+  screen.findByRole("region", { name: "Environment Variables" });
+const filesCard = () => screen.findByRole("region", { name: "Secret Files" });
+const editVars = async () =>
+  within(await varsCard()).getByRole("button", { name: "Edit" });
+const editFiles = async () =>
+  within(await filesCard()).getByRole("button", { name: "Edit" });
+
 /** Runs one of the save menu's choices, as a click on it does. */
 async function chooseSave(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
+  container?: HTMLElement,
 ) {
+  const scope = container ? within(container) : screen;
   await user.click(
-    screen.getByRole("button", { name: "Environment save options" }),
+    scope.getByRole("button", { name: "Environment save options" }),
   );
   await user.click(await screen.findByRole("menuitem", { name }));
 }
@@ -219,16 +230,18 @@ describe("EnvGroupEditors — role-gated writes", () => {
     expect(revealEnv).toHaveBeenCalledExactlyOnceWith("FOO");
   });
 
-  // w1/255: Copy and a saved file's name load through the group's reveals.
+  // w1/255: Copy and a saved file's name load through the group's reveals,
+  // each from its own card's Edit (w35/m1085).
   it("copies a value and loads a file through the group's reveals", async () => {
     const user = userEvent.setup();
     renderEditors({ ...GROUP, secretFileNames: ["cert.pem"] });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editVars());
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     await user.click(screen.getByRole("button", { name: "Copy FOO" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret"));
     expect(revealEnv).toHaveBeenCalledExactlyOnceWith("FOO");
 
+    await user.click(await editFiles());
     await user.click(screen.getByRole("textbox", { name: "File name" }));
     await waitFor(() =>
       expect(revealFile).toHaveBeenCalledExactlyOnceWith("cert.pem"),
@@ -271,8 +284,9 @@ describe("EnvGroupEditors — role-gated writes", () => {
   it("turns a .env pasted into a File name into one secret file per variable", async () => {
     const user = userEvent.setup();
     renderEditors();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.click(screen.getByRole("button", { name: "Add secret file" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Add secret file" }),
+    );
     await user.click(screen.getByRole("textbox", { name: "File name" }));
     await user.paste("a.txt=1\nb.txt=2");
     expect(
@@ -521,7 +535,7 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
       secretFileNames: ["cert.pem"],
     });
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     await user.click(
       screen.getByRole("button", { name: "Delete secret file cert.pem" }),
     );
@@ -769,7 +783,7 @@ describe("EnvGroupEditors in Render's save toast (w4/801)", () => {
     );
   });
 
-  it("says secret files when the save changed no variable", async () => {
+  it("says secret files when saving the Secret Files card", async () => {
     mutate.mockResolvedValueOnce(answer({ envVarKeys: [] }));
     const user = userEvent.setup();
     renderEditors({
@@ -778,7 +792,7 @@ describe("EnvGroupEditors in Render's save toast (w4/801)", () => {
       envVarKeys: [],
       secretFileNames: ["cert.pem"],
     });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await editFiles());
     await user.click(
       screen.getByRole("button", { name: "Delete secret file cert.pem" }),
     );
@@ -862,7 +876,9 @@ describe("EnvGroupEditors overlapping file uploads (w4/m205)", () => {
   it("adds an overlapping same-name selection as a row and marks the repeat until one is removed", async () => {
     const user = userEvent.setup();
     const { container } = renderEditors();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Add secret file" }),
+    );
     const batch = Array.from({ length: 8 }, (_, index) =>
       heldFile(`qa-${index}.txt`, `batch-${index}`),
     );
@@ -902,7 +918,9 @@ describe("EnvGroupEditors overlapping file uploads (w4/m205)", () => {
   it("drops a read that finishes after the page moved to another group", async () => {
     const user = userEvent.setup();
     const { container } = renderEditors();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Add secret file" }),
+    );
     const late = heldFile("late.txt", "late");
     select(container, late.file);
     act(() => setGroup({ ...GROUP, id: "evg-other", name: "other" }));
@@ -1005,5 +1023,124 @@ describe("EnvGroupEditors OIDC recommendation (w1/m701)", () => {
       ["Set up Anthropic", "Set up OpenAI"],
     );
     expect(vi.mocked(useOidcRecommendedProviders)).toHaveBeenCalledWith(false);
+  });
+});
+
+// w35/m1085: on an environment group page, Variables and Secret Files each
+// have their own Edit, draft, Save and toast, and saving one leaves the
+// other's saved state (and any open draft) untouched.
+describe("EnvGroupEditors independent cards (w35/m1085)", () => {
+  const accepted = (revision: string) => ({
+    data: {
+      patchEnvGroupEnvironment: {
+        envVarKeys: ["FOO"],
+        secretFileNames: ["cert.pem"],
+        revision,
+        affectedServiceIds: [],
+        failedServiceIds: [],
+        pendingServiceIds: [],
+        rolledOut: true,
+        rolloutError: null,
+      },
+    },
+  });
+
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it("edits each card independently without opening the other", async () => {
+    const user = userEvent.setup();
+    renderEditors({
+      ...GROUP,
+      revision: "egr1_A",
+      envVarKeys: ["FOO"],
+      secretFileNames: ["cert.pem"],
+    });
+
+    await user.click(await editFiles());
+    // Secret Files is editing; Variables stays in read mode.
+    expect(screen.getByDisplayValue("cert.pem")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Key" })).toBeNull();
+    expect(await editVars()).toBeEnabled();
+
+    await user.click(
+      within(await filesCard()).getByRole("button", { name: "Cancel" }),
+    );
+    expect(await editFiles()).toBeEnabled();
+
+    await user.click(await editVars());
+    // Variables is editing; Secret Files stays in read mode.
+    expect(
+      screen.getByRole("textbox", { name: "Value for FOO" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "File name" })).toBeNull();
+    expect(await editFiles()).toBeEnabled();
+  });
+
+  it("saves one card with a pending draft on the other and hands the committed revision forward", async () => {
+    mutate
+      .mockResolvedValueOnce(accepted("egr1_B"))
+      .mockResolvedValueOnce(accepted("egr1_C"));
+    const user = userEvent.setup();
+    renderEditors(
+      {
+        ...GROUP,
+        revision: "egr1_A",
+        envVarKeys: ["FOO"],
+        secretFileNames: ["cert.pem"],
+      },
+      true,
+    );
+
+    await user.click(await editVars());
+    await user.click(await editFiles());
+
+    await replaceSavedValue(
+      user,
+      screen.getByRole("textbox", { name: "Value for FOO" }),
+      "next-foo",
+    );
+    const fileInput = screen.getByDisplayValue("cert.pem");
+    await user.clear(fileInput);
+    await user.type(fileInput, "tls.pem");
+
+    // Save Variables only.
+    await chooseSave(user, "Save only", await varsCard());
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
+    expect(mutate).toHaveBeenNthCalledWith(1, {
+      variables: {
+        id: "eg-1",
+        envVars: [{ key: "FOO", value: "next-foo" }],
+        secretFiles: [],
+        saveMode: "save_only",
+        expectedRevision: "egr1_A",
+      },
+    });
+    expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
+      description: undefined,
+    });
+    // Variables left Edit; Secret Files kept its pending rename.
+    expect(await editVars()).toBeEnabled();
+    expect(screen.getByDisplayValue("tls.pem")).toBeInTheDocument();
+
+    // Saving Secret Files next uses the revision Variables committed (egr1_B),
+    // writes only secretFiles, and names Secret Files in its toast.
+    await chooseSave(user, "Save and deploy", await filesCard());
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2));
+    expect(mutate).toHaveBeenNthCalledWith(2, {
+      variables: {
+        id: "eg-1",
+        envVars: [],
+        secretFiles: [{ name: "tls.pem", fromName: "cert.pem" }],
+        saveMode: "deploy",
+        expectedRevision: "egr1_B",
+      },
+    });
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Updated secret files for this environment group.",
+      { description: TRIGGERING },
+    );
+    expect(await editFiles()).toBeEnabled();
   });
 });
