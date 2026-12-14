@@ -195,9 +195,10 @@ NETWORK_SHAPE=$(jq -r '.networks[0] | [.name, .ip_range, .labels["caph-cluster-b
 
 SERVERS_JSON=$(hc '/servers?label_selector=caph-cluster-bex')
 SERVER_COUNT=$(jq '.servers | length' <<<"$SERVERS_JSON")
+HCLOUD_TOTAL=$(jq '[.items[] | select(.spec.infrastructureRef.kind == "HCloudMachine")] | length' <<<"$MACHINES_JSON")
 BAD_SERVER_NETWORK=$(jq --argjson id "$NETWORK_ID" '[.servers[] | select((any(.private_net[]?; .network == $id)) | not)] | length' <<<"$SERVERS_JSON")
-[ "$SERVER_COUNT" -eq "$TOTAL" ] && [ "$BAD_SERVER_NETWORK" -eq 0 ] \
-  || fail "network: Hetzner servers/machines=$SERVER_COUNT/$TOTAL, missing bex network=$BAD_SERVER_NETWORK"
+[ "$SERVER_COUNT" -eq "$HCLOUD_TOTAL" ] && [ "$BAD_SERVER_NETWORK" -eq 0 ] \
+  || fail "network: Hetzner Cloud servers/HCloudMachines=$SERVER_COUNT/$HCLOUD_TOTAL, missing bex network=$BAD_SERVER_NETWORK"
 
 LBS_JSON=$(hc '/load_balancers')
 TRAEFIK_COUNT=$(jq '[.load_balancers[] | select(.name == "bex-traefik")] | length' <<<"$LBS_JSON")
