@@ -301,7 +301,11 @@ type Service struct {
 	// fields of the environment view, from Sheet (nil ⇒ pricing.Default).
 	// nil Spend (store off) ⇒ no tier limit and no spend fields.
 	Spend SpendStore
-	Sheet *pricing.Sheet
+	// SpendCharging reports whether the mint's threshold charger is wired
+	// (the agent-model meter is released): without it no charge is due, the
+	// tier ceiling binds, and the view must not promise one (ADR091 D10.2a).
+	SpendCharging bool
+	Sheet         *pricing.Sheet
 	// MetaRouteMaxSessions caps live sessions of the platform-only profiles
 	// across every workspace, because one bex-owned Meta key carries them all
 	// within Meta's per-key rate limit (ADR108); 0 ⇒ DefaultMetaRouteMaxSessions.

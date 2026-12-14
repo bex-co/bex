@@ -587,6 +587,10 @@ type Deps struct {
 	// D10.1): the trust tier's session limit and the environment's spend
 	// fields; nil ⇒ neither.
 	AgentSpendStore agentsessions.SpendStore
+	// AgentSpendCharging reports whether the mint's threshold charger is
+	// wired (the agent-model meter is released), so the environment view
+	// promises no threshold charge a held-meter deployment cannot make.
+	AgentSpendCharging bool
 	// AgentModelCostStore reads a session's platform-route model cost per
 	// turn (ADR091 D6); nil ⇒ every session reads zero cost.
 	AgentModelCostStore agentsessions.ModelCostStore
@@ -1582,6 +1586,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		ToolCallTimeout:  d.AgentToolCallTimeout,
 		Environments:     d.AgentEnvironmentStore,
 		Spend:            d.AgentSpendStore,
+		SpendCharging:    d.AgentSpendCharging,
 		ModelCosts:       d.AgentModelCostStore,
 		Compute:          d.AgentComputeStore,
 		ModelKeyChanged:  d.AgentModelKeyChanged,

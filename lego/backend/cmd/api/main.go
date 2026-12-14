@@ -496,6 +496,10 @@ func main() {
 
 		var thresholdCharges agentsession.ThresholdCharger
 		stripeLifecycleWorker, stripeLifecycleReconciler, stripeBillingAdmin, thresholdCharges = wireStripeBilling(ctx, cfg, &deps, base, cl, st, appsNS, usageSvc, billingMetrics)
+		// The environment view reads the same verdicts the mint acts on: with
+		// no charger wired (a held agent-model meter) no charge is due there
+		// either, and the tier ceiling alone binds.
+		deps.AgentSpendCharging = thresholdCharges != nil
 
 		go usageSvc.Run(ctx)
 

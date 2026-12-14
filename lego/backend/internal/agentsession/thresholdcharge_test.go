@@ -319,3 +319,49 @@ func TestMintRechecksBalanceDueAfterTheCharge(t *testing.T) {
 		t.Fatalf("mint = %v, want ErrBillingBalanceDue: the post-charge status is balance-due", err)
 	}
 }
+
+// The environment view's verdicts (RefusesAtCap, ChargesAtThreshold) are read
+// from the same SpendStatus the mint acts on, so the two must agree in every
+// cell — including a deployment whose agent-model meter is held and which
+// therefore wired no threshold charger (cmd/api: "a held meter has no
+// charger (a T0 workspace stops at $10)"). There the tier ceiling binds and
+// no charge can lift it: the view must say reached and promise no charge,
+// exactly as the mint refuses. With a charger wired the same ledger is a
+// charge point instead: due, and the mint does not refuse.
+func TestSpendStatusVerdictsAgreeWithTheMintWithoutACharger(t *testing.T) {
+	enablePlatformRoute(t)
+	config, _ := json.Marshal(map[string]string{"agent": "claude"})
+	session := store.AgentSession{ID: "ags-one", WorkspaceID: "tea-a", SandboxID: "sbx-1", Phase: "running", AgentConfig: config}
+	req := ModelMintRequest{SessionID: "ags-one", Workspace: "tea-a", PodName: "sbx-1-0", PodUID: "uid-one"}
+	now := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	ledger := &spendLedger{plan: store.PlanPro, used: 10_000_000, chargeable: true}
+
+	noCharger := &ModelMinter{Keys: &recordingKV{memoryKV: memoryKV{}}, Sessions: fakeSessions{session: session}, Spend: ledger,
+		Now: func() time.Time { return now }}
+	status, err := noCharger.platformStatus(ctx, "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.ChargesAtThreshold() || status.ChargeDue() {
+		t.Fatalf("no charger: chargesAtThreshold=%t chargeDue=%t, want neither: no charge can be made",
+			status.ChargesAtThreshold(), status.ChargeDue())
+	}
+	if !status.RefusesAtCap() {
+		t.Fatal("no charger: RefusesAtCap = false, want true: the view would admit a session the mint refuses")
+	}
+	if _, err := noCharger.Mint(ctx, req); !errors.Is(err, ErrModelSpendCapReached) {
+		t.Fatalf("no charger: mint = %v, want ErrModelSpendCapReached", err)
+	}
+
+	withCharger := &ModelMinter{Keys: &recordingKV{memoryKV: memoryKV{}}, Sessions: fakeSessions{session: session}, Spend: ledger,
+		Charges: &chargerFake{outcome: ThresholdChargePaid}, Now: func() time.Time { return now }}
+	status, err = withCharger.platformStatus(ctx, "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.ChargesAtThreshold() || !status.ChargeDue() || status.RefusesAtCap() {
+		t.Fatalf("charger wired: chargesAtThreshold=%t chargeDue=%t refuses=%t, want due and not refused",
+			status.ChargesAtThreshold(), status.ChargeDue(), status.RefusesAtCap())
+	}
+}
