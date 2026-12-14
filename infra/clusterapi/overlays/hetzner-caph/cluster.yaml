@@ -976,6 +976,13 @@ kind: Cluster
 metadata:
   name: bex
   namespace: bex-capi
+  annotations:
+    # w6/m331: a bare-metal machine's hostname, and so its Node and Robot
+    # server name, is bm-bex-<Robot server number> rather than bm-<machine
+    # name>. It stays the same across a reprovision, which the CCM's lookup by
+    # Robot name and sandbox-metal.yaml's per-host vSwitch address rely on.
+    # Only bare-metal machines read it; Cloud machines keep their names.
+    capi.syself.com/constant-bare-metal-hostname: "true"
 spec:
   clusterNetwork:
     pods:
@@ -2259,6 +2266,12 @@ kind: HetznerCluster
 metadata:
   name: bex
   namespace: bex-capi
+  annotations:
+    # w6/m331: bare-metal machines take the upstream hcloud CCM's provider ID
+    # format, hrobot://<server number>, which the CCM sets on the Node. CAPI
+    # waits for the ID it expects, so the two must agree. Cloud machines keep
+    # hcloud://<id>; IDs already set never change.
+    capi.syself.com/use-hrobot-provider-id-for-baremetal: "true"
 spec:
   controlPlaneEndpoint:
     host: ""
@@ -2310,6 +2323,15 @@ spec:
   sshKeys:
     hcloud:
       - name: bex
+    # The key CAPH boots a Robot server's rescue system with (w6/m331). The
+    # `robot-ssh` Secret holds the `bex` key under its Robot name; app-cluster.yml
+    # writes it.
+    robotRescueSecretRef:
+      name: robot-ssh
+      key:
+        name: sshkey-name
+        publicKey: ssh-publickey
+        privateKey: ssh-privatekey
 ---
 apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
 kind: KubeadmConfigTemplate

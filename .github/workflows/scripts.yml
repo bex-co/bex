@@ -187,6 +187,12 @@ jobs:
       # by the fleet-rollout wait instead of wedging the app-cluster workflow.
       - name: CAPI fleet wait server-create retry self-test
         run: bash scripts/wait-capi-rollout.test.sh
+      # w6/m331: the bare-metal host's vSwitch address is added once beside
+      # the NICs CAPH recorded, from the bootstrap's own table.
+      - name: Bare-metal host vSwitch address self-test
+        run: bash scripts/capi-metal-host-vswitch.test.sh
+      - name: Bare-metal host Robot firewall self-test
+        run: bash scripts/metal-robot-firewall.test.sh
       # w9/119: the sandbox isolation wrapper's cleanup survives an expired
       # bootstrap token and a refused workspace delete, and its sweep removes an
       # earlier run's m35 fixtures and nothing else.

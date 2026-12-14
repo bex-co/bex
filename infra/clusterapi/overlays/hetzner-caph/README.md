@@ -44,3 +44,13 @@ CAPI reads a machine template only when it creates a machine, and nothing applie
 3. Existing machines keep their old bootstrap. Replace them **surge-first** (user rule, 2026-11-04): scale the MachineDeployment up by one, wait for the new node to be Ready and verify it (for the sandbox pool, a `runtimeClassName: gvisor` pod reports a `-gvisor` kernel), then annotate the old Machine `cluster.x-k8s.io/delete-machine=yes` and scale back down. Never delete the old machine first. Machine types are not always in stock; if no new machine can be created, find another way (another type from the pool's fallback template, another location) rather than removing capacity.
 
 The sandbox pool's bootstrap refuses to join a node whose gVisor install did not verify (`scripts/capi-sandbox-bootstrap.test.sh` runs those exact commands), and the `bex-sandbox-unhealthy` MachineHealthCheck replaces a machine that never becomes Ready.
+
+## Bare-metal hosts (`sandbox-metal.yaml`, w6/m331)
+
+The agent sandbox pool's dedicated server (ADR105) is a Robot server, not a Cloud one. CAPH provisions it from its `HetznerBareMetalHost` with installimage and runs the same kind of KubeadmConfig through cloud-init. Applied out of band, like `sandbox-pool.yaml`.
+
+1. Apply the file. The `HetznerBareMetalHost` waits until the MachineDeployment's machine claims it, then CAPH boots the rescue system and records the host's NICs.
+2. Once the host has registered (`kubectl -n bex-capi get hetznerbaremetalhost`, phase past `registering`), run `scripts/capi-metal-host-vswitch.sh <host>` once. CAPH approves a kubelet's serving certificate only for addresses it recorded, and the rescue system has no vSwitch VLAN; without this, `kubectl exec` and `logs` fail on the node. A re-created `HetznerBareMetalHost` needs it again.
+3. Run `scripts/metal-robot-firewall.sh <server number>` for a new host: the Robot firewall is the second layer under the node's own nftables filter.
+
+A `HetznerBareMetalMachineTemplate` cannot be updated: a change is a new template name, and the MachineDeployment reprovisions the host in place (`maxSurge: 0`). This is the single-host exception to the surge-first rule above, accepted by the user on 2026-11-11 (ADR105 § Known limits). Sandboxes on the host end, and new ones overflow to the Cloud sandbox node until it is back.

@@ -1,0 +1,530 @@
+# Bare-metal agent sandbox pool (w6/m331, docs/ADR105-agent-sandbox-hetzner-bare-metal.md).
+#
+# One Hetzner dedicated AX42-1 (Robot server 3121194, FSN1) that CAPH
+# provisions from the HetznerBareMetalHost inventory below: it boots the
+# server's rescue system, installs Ubuntu 24.04 on a RAID 1 over both NVMe
+# disks with installimage, and runs the KubeadmConfig through cloud-init.
+# Unlike a Cloud server it has /dev/kvm, so sandboxes run under Kata
+# Containers in their own microVMs; runsc is installed beside Kata for the
+# side-by-side measurement (t006).
+#
+# A dedicated server cannot boot the Cloud snapshot, so the installimage
+# post-install script below installs what infra/packer/bex-worker.pkr.hcl bakes
+# into it, at the same pins and against the same digests (the kernel, runc,
+# containerd, kubeadm and the patched kubelet). scripts/clusterapi-validate.sh
+# fails when the two drift apart, and the bootstrap gate refuses to join a node
+# whose installed pins, kernel, runsc or Kata do not verify.
+#
+# Joining the Cloud-network cluster (ADR105 § What joining the cluster takes):
+#   - the node's InternalIP is its address on Robot vSwitch #88064 (VLAN 4000,
+#     MTU 1400), which is coupled to the `bex` network as 10.10.64.0/24; the
+#     kubelet's --node-ip is that address and the CCM forwards it;
+#   - the CCM runs with Robot support (.github/workflows/app-cluster.yml) and
+#     matches the node by its Robot name, which CAPH sets to the constant
+#     hostname bm-bex-<server number> (Cluster annotation in cluster.yaml);
+#   - the CiliumNodeConfig at the end points Cilium at the VLAN interface;
+#   - host nftables drop every inbound port on the public interface except
+#     SSH and ICMP: Cloud Firewalls do not cover dedicated servers.
+#
+# One host means no surge (ADR105 § Known limits, accepted by the user
+# 2026-11-11): a template change or a remediation reprovisions this server in
+# place, and new sandboxes overflow to the Cloud sandbox node meanwhile.
+#
+# Applied out of band, like sandbox-pool.yaml: app-cluster.yml applies only
+# cluster.yaml. After the host first registers, run
+# `scripts/capi-metal-host-vswitch.sh` once (see README.md § Bare-metal hosts).
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HetznerBareMetalHost
+metadata:
+  name: bex-sandbox-metal-3121194
+  namespace: bex-capi
+  labels:
+    bex.co/metal-pool: sandbox
+spec:
+  serverID: 3121194
+  description: AX42-1 FSN1, Kata agent sandboxes (w6/m331)
+  maintenanceMode: false
+  # The two Samsung 512 GB NVMe disks, mirrored (ADR105 § Known limits).
+  rootDeviceHints:
+    raid:
+      wwn:
+        - eui.002538b36100bf5a
+        - eui.002538b36100bf5d
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HetznerBareMetalMachineTemplate
+metadata:
+  name: bex-sandbox-metal-k135-r2
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      hostSelector:
+        matchLabels:
+          bex.co/metal-pool: sandbox
+      sshSpec:
+        portAfterInstallImage: 22
+        secretRef:
+          name: robot-ssh
+          key:
+            name: sshkey-name
+            publicKey: ssh-publickey
+            privateKey: ssh-privatekey
+      installImage:
+        image:
+          path: /root/.oldroot/nfs/images/Ubuntu-2404-noble-amd64-base.tar.zst
+        swraid: 1
+        swraidLevel: 1
+        partitions:
+          - mount: /boot/efi
+            fileSystem: esp
+            size: 256M
+          - mount: /boot
+            fileSystem: ext4
+            size: 1G
+          - mount: /
+            fileSystem: ext4
+            size: all
+        # Runs in installimage's chroot of the new system, before its first
+        # boot, so the node boots the pinned kernel. Everything here mirrors
+        # infra/packer/bex-worker.pkr.hcl's provisioner, pin for pin.
+        postInstallScript: |
+          #!/bin/bash
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          # Pins: keep in lockstep with infra/packer/bex-worker.pkr.hcl
+          # (scripts/clusterapi-validate.sh compares every one).
+          KUBERNETES_VERSION=1.35.12
+          CONTAINERD=2.3.3
+          RUNC=1.5.1
+          RUNC_AMD64_SHA256=177df879d50c913eb205e898d5c1c05a18f574053c0ce5524c471208eaf06f6f
+          CONTAINERD_AMD64_SHA256=ebf6e710056312628eaf6fb4a1c32f0a4ae5f812568321be4029389d66fc7c7c
+          KUBERNETES_RELEASE_KEY_SHA256=7627818cf7bae52f9008c93e8b1f961f53dea11d40891778de216fb1b43be54d
+          KUBELET_RELEASE_TAG=bex-kubelet/v1.35.12-cri-records.1
+          KUBELET_AMD64_SHA256=e7d1e31adc36a9eff7fa51519e4fd5e2d354349ba94ca758ee5b733912762101
+          KERNEL_VERSION=6.8.0-155
+          TRIMMED_KUBERNETES_VERSION=$(echo $KUBERNETES_VERSION | awk -F . '{print $1 "." $2}')
+          ARCH="$(dpkg --print-architecture)"
+          test "$ARCH" = amd64
+          cd /tmp
+          apt-get update -y
+          # The pinned kernel, not whatever is newest: hold the metapackages so
+          # the upgrade below cannot pull a later one, then install the pin.
+          apt-mark hold linux-generic linux-image-generic linux-headers-generic
+          apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
+          apt-get -y install "linux-image-$KERNEL_VERSION-generic" "linux-modules-$KERNEL_VERSION-generic" "linux-modules-extra-$KERNEL_VERSION-generic"
+          test "$(ls /boot/vmlinuz-*-generic | sed 's|^/boot/vmlinuz-||; s|-generic$||' | sort -V | tail -1)" = "$KERNEL_VERSION"
+          apt-get -y install wget curl socat logrotate bash-completion gpg ca-certificates nftables zstd
+          wget -q https://github.com/opencontainers/runc/releases/download/v$RUNC/runc.$ARCH
+          echo "$RUNC_AMD64_SHA256  runc.$ARCH" | sha256sum --check -
+          install runc.$ARCH /usr/local/sbin/runc
+          rm -f runc.$ARCH
+          wget -q https://github.com/containerd/containerd/releases/download/v$CONTAINERD/containerd-$CONTAINERD-linux-$ARCH.tar.gz
+          echo "$CONTAINERD_AMD64_SHA256  containerd-$CONTAINERD-linux-$ARCH.tar.gz" | sha256sum --check -
+          tar -zxf containerd-$CONTAINERD-linux-$ARCH.tar.gz -C /usr/local
+          rm -f containerd-$CONTAINERD-linux-$ARCH.tar.gz
+          mkdir -p /etc/apt/keyrings/
+          curl -fsSL https://pkgs.k8s.io/core:/stable:/v$TRIMMED_KUBERNETES_VERSION/deb/Release.key -o /tmp/kubernetes-release.key
+          echo "$KUBERNETES_RELEASE_KEY_SHA256  /tmp/kubernetes-release.key" | sha256sum --check -
+          gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg /tmp/kubernetes-release.key
+          rm -f /tmp/kubernetes-release.key
+          echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v$TRIMMED_KUBERNETES_VERSION/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+          apt-get update
+          apt-get install -y kubelet="$KUBERNETES_VERSION-*" kubeadm="$KUBERNETES_VERSION-*" kubectl="$KUBERNETES_VERSION-*"
+          apt-mark hold kubelet kubeadm kubectl
+          wget -q -O /tmp/kubelet https://github.com/bex-co/bex/releases/download/$KUBELET_RELEASE_TAG/kubelet-linux-$ARCH
+          echo "$KUBELET_AMD64_SHA256  /tmp/kubelet" | sha256sum --check -
+          install -m 0755 /tmp/kubelet /usr/bin/kubelet
+          rm -f /tmp/kubelet
+          kubelet --version | grep -qx "Kubernetes v$KUBERNETES_VERSION"
+          # The kernel's own grub hook does not run in this chroot: regenerate
+          # the menu so the first boot is the pinned kernel, and check it.
+          update-grub
+          grep -m1 -E '^[[:space:]]*linux[[:space:]]' /boot/grub/grub.cfg | grep -q "/vmlinuz-$KERNEL_VERSION-generic "
+          # Hetzner's image ships cloud-init disabled (a marker file, and an
+          # installer config that reads only the None datasource). CAPH's
+          # bootstrap is cloud-init user-data in the NoCloud seed it writes
+          # after this script, so install cloud-init and point it there.
+          apt-get -y install cloud-init
+          rm -f /etc/cloud/cloud-init.disabled /etc/cloud/cloud.cfg.d/99-installer.cfg
+          printf 'datasource_list: [ NoCloud, None ]\n' > /etc/cloud/cloud.cfg.d/99-bex-nocloud.cfg
+          apt-get -y autoremove && apt-get -y clean
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+kind: KubeadmConfigTemplate
+metadata:
+  name: bex-sandbox-metal
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      files:
+        - content: |
+            net.ipv4.conf.lxc*.rp_filter = 0
+          owner: root:root
+          path: /etc/sysctl.d/99-cilium.conf
+          permissions: "0744"
+        - content: |
+            overlay
+            br_netfilter
+            vhost_net
+            vhost_vsock
+          owner: root:root
+          path: /etc/modules-load.d/crio.conf
+          permissions: "0744"
+        - content: |
+            net.bridge.bridge-nf-call-iptables  = 1
+            net.bridge.bridge-nf-call-ip6tables = 1
+            net.ipv4.ip_forward                 = 1
+          owner: root:root
+          path: /etc/sysctl.d/99-kubernetes-cri.conf
+          permissions: "0744"
+        - content: |
+            vm.overcommit_memory=1
+            kernel.panic=10
+            kernel.panic_on_oops=1
+          owner: root:root
+          path: /etc/sysctl.d/99-kubelet.conf
+          permissions: "0744"
+        - content: |
+            nameserver 1.1.1.1
+            nameserver 1.0.0.1
+            nameserver 2606:4700:4700::1111
+          owner: root:root
+          path: /etc/kubernetes/resolv.conf
+          permissions: "0744"
+        - content: |
+            # Copyright The containerd Authors.
+            #
+            # Licensed under the Apache License, Version 2.0 (the "License");
+            # you may not use this file except in compliance with the License.
+            # You may obtain a copy of the License at
+            #
+            #     http://www.apache.org/licenses/LICENSE-2.0
+            #
+            # Unless required by applicable law or agreed to in writing, software
+            # distributed under the License is distributed on an "AS IS" BASIS,
+            # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+            # See the License for the specific language governing permissions and
+            # limitations under the License.
+            #
+            # https://raw.githubusercontent.com/containerd/containerd/main/containerd.service
+
+            [Unit]
+            Description=containerd container runtime
+            Documentation=https://containerd.io
+            After=network.target local-fs.target dbus.service
+
+            [Service]
+            ExecStartPre=-/sbin/modprobe overlay
+            ExecStart=/usr/local/bin/containerd
+
+            Type=notify
+            Delegate=yes
+            KillMode=process
+            Restart=always
+            RestartSec=5
+
+            # Having non-zero Limit*s causes performance problems due to accounting overhead
+            # in the kernel. We recommend using cgroups to do container-local accounting.
+            LimitNPROC=infinity
+            LimitCORE=infinity
+
+            # Comment TasksMax if your systemd version does not supports it.
+            # Only systemd 226 and above support this version.
+            TasksMax=infinity
+            OOMScoreAdjust=-999
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/containerd.service
+          permissions: "0744"
+        # The public interface's inbound filter (t004). Cloud Firewalls do not
+        # apply to a dedicated server, and the node must expose what a Cloud
+        # node's bex-app-nodes firewall does (infra/terraform/main.tf): SSH and
+        # ICMP. Everything else the node serves (the kubelet, VXLAN on :8472,
+        # WireGuard, NodePorts) is reached over the vSwitch, which this leaves
+        # alone. Its own table, never /etc/nftables.conf: that file begins
+        # with `flush ruleset`, which would take Cilium's and the kubelet's
+        # iptables-nft rules with it.
+        - content: |
+            [Unit]
+            Description=bex public-interface inbound filter
+            Before=network-pre.target kubelet.service containerd.service
+            Wants=network-pre.target
+
+            [Service]
+            Type=oneshot
+            RemainAfterExit=yes
+            ExecStart=/usr/sbin/nft -f /etc/bex-host-firewall.nft
+
+            [Install]
+            WantedBy=multi-user.target
+          owner: root:root
+          path: /etc/systemd/system/bex-host-firewall.service
+          permissions: "0644"
+        # VLAN 4000 on the public NIC at the vSwitch's MTU 1400, with the
+        # route to the whole bex network through the vSwitch gateway. The
+        # bootstrap fills in the NIC and this host's address.
+        - content: |
+            network:
+              version: 2
+              vlans:
+                vlan4000:
+                  id: 4000
+                  link: PUBLIC_IF
+                  mtu: 1400
+                  addresses: [VSWITCH_ADDR]
+                  routes:
+                    - to: 10.10.0.0/16
+                      via: 10.10.64.1
+          owner: root:root
+          path: /etc/netplan/60-bex-vswitch.yaml
+          permissions: "0600"
+        - content: |
+            table inet bex_host_fw
+            delete table inet bex_host_fw
+            table inet bex_host_fw {
+              chain input {
+                type filter hook input priority filter - 5; policy accept;
+                iifname != "PUBLIC_IF" accept
+                ct state established,related accept
+                ct state invalid drop
+                tcp dport 22 accept
+                meta l4proto { icmp, ipv6-icmp } accept
+                counter drop
+              }
+              chain forward {
+                type filter hook forward priority filter - 5; policy accept;
+                iifname "PUBLIC_IF" ct state new counter drop
+              }
+            }
+          owner: root:root
+          path: /etc/bex-host-firewall.nft
+          permissions: "0644"
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+            anonymous-auth: "false"
+            authentication-token-webhook: "true"
+            authorization-mode: Webhook
+            cloud-provider: external
+            event-qps: "5"
+            eviction-hard: memory.available<1Gi,nodefs.available<10%,imagefs.available<15%
+            feature-gates: UserNamespacesSupport=true
+            image-gc-high-threshold: "70"
+            image-gc-low-threshold: "55"
+            # t010 sizes these so allocatable memory holds 12 agent sandboxes.
+            kube-reserved: cpu=500m,memory=1Gi
+            system-reserved: cpu=1500m,memory=3Gi
+            kubeconfig: /etc/kubernetes/kubelet.conf
+            max-pods: "220"
+            # bex.co/sandbox-host=metal selects the CiliumNodeConfig below.
+            node-labels: bex.co/pool=sandbox,bex.co/sandbox=true,bex.co/sandbox-runtime=kata,bex.co/sandbox-host=metal
+            read-only-port: "0"
+            resolv-conf: /etc/kubernetes/resolv.conf
+            rotate-server-certificates: "true"
+            tls-cipher-suites: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_GCM_SHA256
+            # The trial taint (t005) keeps every sandbox template off the node
+            # until the ADR105 gate passes; t010 removes it.
+            register-with-taints: bex.co/sandbox=true:NoSchedule,bex.co/metal-trial=true:NoSchedule
+      preKubeadmCommands:
+        - set -x
+        - grep VERSION= /etc/os-release; uname -a
+        # The vSwitch address of each host, by its constant hostname. A new
+        # host adds a line, and the address must also be patched into its
+        # HetznerBareMetalHost (scripts/capi-metal-host-vswitch.sh) so CAPH
+        # approves the kubelet's serving certificate.
+        - case "$(hostname)" in bm-bex-3121194) VSWITCH_ADDR=10.10.64.10/24 ;; *) VSWITCH_ADDR= ;; esac;
+          test -n "$VSWITCH_ADDR"
+        - PUBLIC_IF="$(ip -4 route show default | awk '{print $5; exit}')"; test -n "$PUBLIC_IF"
+        - sed -i -e "s#PUBLIC_IF#$PUBLIC_IF#" -e "s#VSWITCH_ADDR#$VSWITCH_ADDR#" /etc/netplan/60-bex-vswitch.yaml && netplan apply
+        # The vSwitch gateway answers no ICMP; wait for the address instead.
+        - VSWITCH_IP="${VSWITCH_ADDR%/*}"; for attempt in 1 2 3 4 5 6 7 8 9 10; do ip -4 addr show dev vlan4000 | grep -q "inet $VSWITCH_ADDR" && break; sleep 2; done
+        - printf 'KUBELET_EXTRA_ARGS="--node-ip=%s"\n' "$VSWITCH_IP" > /etc/default/kubelet
+        - sed -i "s#PUBLIC_IF#$PUBLIC_IF#g" /etc/bex-host-firewall.nft
+        - systemctl daemon-reload && systemctl enable --now bex-host-firewall.service
+        - nft list table inet bex_host_fw | grep -q 'tcp dport 22 accept'
+        - sed -i '/swap/d' /etc/fstab
+        - swapoff -a
+        - modprobe overlay && modprobe br_netfilter && modprobe vhost_net && modprobe vhost_vsock && sysctl --system
+        - mkdir -p /etc/containerd
+        - containerd config default > /etc/containerd/config.toml
+        - sed -i  "s/SystemdCgroup = false/SystemdCgroup = true/" /etc/containerd/config.toml
+        # runsc, as on the Cloud sandbox pool (sandbox-pool.yaml has the
+        # history of the build): the same bex gVisor release and digests, and
+        # the same overlay2 = "none" so pause and resume keep tenant writes.
+        - ARCH=$(uname -m); GVURL="https://github.com/bex-co/gvisor/releases/download/release-20260622.0-bex.4";
+          RUNSC_SHA512=61f3b07cd3c4fbf1f6e98479f1faba40878ea584b1ca4b4d575f28ee0566620cd86b2c7fa061505cd9cc41e5865f247c162994e6ce8bd540b7b012b47b41f1bd;
+          SHIM_SHA512=6670b23959486010b727143678d6c3d915b00c83efa4bd5642600efcbc071072747e4bd2d6bd8dedce279c871be4233f427d7f855d1c94f3770616cc92d4049a;
+          for attempt in 1 2 3 4 5; do cd /tmp && rm -f runsc containerd-shim-runsc-v1 &&
+          wget -q -T 60 "${GVURL}/runsc" "${GVURL}/containerd-shim-runsc-v1" && break;
+          sleep $((attempt * 10)); done;
+          test "$ARCH" = x86_64 && echo "$RUNSC_SHA512  runsc" | sha512sum -c - &&
+          echo "$SHIM_SHA512  containerd-shim-runsc-v1" | sha512sum -c - &&
+          chmod a+rx runsc containerd-shim-runsc-v1 && cp runsc containerd-shim-runsc-v1 /usr/local/bin/
+        - printf '[runsc_config]\n  overlay2 = "none"\n' > /etc/containerd/runsc.toml
+        - printf '\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc]\n  runtime_type
+          = '"'"'io.containerd.runsc.v1'"'"'\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.runsc.options]\n  TypeUrl
+          = '"'"'io.containerd.runsc.v1.options'"'"'\n  ConfigPath = '"'"'/etc/containerd/runsc.toml'"'"'\n'
+          >> /etc/containerd/config.toml
+        # Kata Containers 4.4.0, the static release, verified against the
+        # SHA-256 pinned here (never a checksum fetched beside it). The rust
+        # runtime drives each VMM; t006 measures Cloud Hypervisor and QEMU,
+        # both of which share the container rootfs over virtio-fs, so the
+        # kubelet still accounts ephemeral storage and the pause commit Job
+        # reads the rw layer (ADR105 § What the first weeks must also answer).
+        # default_memory is the guest's own memory on top of the pod's limit
+        # (static_sandbox_resource_mgmt); 2048 MiB by default, which would make
+        # a 4 GiB agent sandbox a 6 GiB VM. t006 measures the real overhead.
+        - KATA_URL="https://github.com/kata-containers/kata-containers/releases/download/4.4.0/kata-static-4.4.0-amd64.tar.zst";
+          KATA_SHA256=ccbc0cbc591089d0c57012b78da64b23ef43e0bac0f869dc7bfebe8588c33986;
+          for attempt in 1 2 3 4 5; do cd /var/tmp && rm -f kata-static.tar.zst &&
+          wget -q -T 120 -O kata-static.tar.zst "$KATA_URL" && break;
+          sleep $((attempt * 10)); done;
+          echo "$KATA_SHA256  kata-static.tar.zst" | sha256sum -c - &&
+          zstd -dc kata-static.tar.zst | tar -x -C / && rm -f kata-static.tar.zst
+        - mkdir -p /etc/kata-containers/runtime-rs && for vmm in clh qemu; do
+          sed -e 's/^default_memory = 2048$/default_memory = 256/' -e 's/^sandbox_cgroup_only = .*/sandbox_cgroup_only = true/'
+          "/opt/kata/share/defaults/kata-containers/runtime-rs/configuration-$vmm-runtime-rs.toml" > "/etc/kata-containers/runtime-rs/configuration-$vmm.toml"; done
+        - for vmm in clh qemu; do printf '\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.kata-%s]\n  runtime_type = '"'"'io.containerd.kata.v2'"'"'\n  runtime_path = '"'"'/opt/kata/runtime-rs/bin/containerd-shim-kata-v2'"'"'\n  privileged_without_host_devices = true\n  pod_annotations = ['"'"'io.katacontainers.*'"'"']\n[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.kata-%s.options]\n  ConfigPath = '"'"'/etc/kata-containers/runtime-rs/configuration-%s.toml'"'"'\n' "$vmm" "$vmm" "$vmm" >> /etc/containerd/config.toml; done
+        # Bootstrap gate (w9/074 pattern). cloud-init runs every runcmd item
+        # from one /bin/sh script without -e, and CAPI appends `kubeadm join`
+        # as the next item, so a failed check above does not stop the join.
+        # This item exits the script unless the node runs exactly the packer
+        # pins (kernel, containerd, runc, the patched kubelet's digest), runsc
+        # and Kata are installed and verified, containerd is configured for
+        # all three handlers, the vSwitch address is up and the public
+        # interface's filter is loaded.
+        - KUBELET_AMD64_SHA256=e7d1e31adc36a9eff7fa51519e4fd5e2d354349ba94ca758ee5b733912762101;
+          uname -r | grep -qx '6.8.0-155-generic' &&
+          /usr/local/bin/containerd --version | grep -q ' v2.3.3 ' &&
+          /usr/local/sbin/runc --version | grep -qx 'runc version 1.5.1' &&
+          echo "$KUBELET_AMD64_SHA256  /usr/bin/kubelet" | sha256sum -c - &&
+          /usr/bin/kubelet --version | grep -qx 'Kubernetes v1.35.12' &&
+          test -x /usr/local/bin/runsc && test -x /usr/local/bin/containerd-shim-runsc-v1 &&
+          echo "$RUNSC_SHA512  /usr/local/bin/runsc" | sha512sum -c - &&
+          echo "$SHIM_SHA512  /usr/local/bin/containerd-shim-runsc-v1" | sha512sum -c - &&
+          test -x /opt/kata/runtime-rs/bin/containerd-shim-kata-v2 && test -x /opt/kata/bin/cloud-hypervisor &&
+          test -x /opt/kata/bin/qemu-system-x86_64 && test -x /opt/kata/libexec/virtiofsd && test -c /dev/kvm &&
+          grep -q '^default_memory = 256$' /etc/kata-containers/runtime-rs/configuration-clh.toml &&
+          grep -q '^default_memory = 256$' /etc/kata-containers/runtime-rs/configuration-qemu.toml &&
+          grep -q runtimes.runsc /etc/containerd/config.toml && grep -q runsc.toml /etc/containerd/config.toml &&
+          grep -q runtimes.kata-clh /etc/containerd/config.toml && grep -q runtimes.kata-qemu /etc/containerd/config.toml &&
+          ip -4 addr show dev vlan4000 | grep -q "inet $VSWITCH_ADDR" &&
+          grep -q -- "--node-ip=$VSWITCH_IP" /etc/default/kubelet &&
+          nft list table inet bex_host_fw >/dev/null ||
+          { echo "bex metal bootstrap gate failed, not joining the cluster" >&2; exit 1; }
+        - mkdir -p /etc/containerd/certs.d/zot.bex-registry.svc:5000 /etc/containerd/certs.d/zot.local:5000
+        - printf 'server = "http://127.0.0.1:30500"\n[host."http://127.0.0.1:30500"]\n  skip_verify = true\n  capabilities = ["pull", "resolve"]\n' > /etc/containerd/certs.d/zot.bex-registry.svc:5000/hosts.toml
+        - cp /etc/containerd/certs.d/zot.bex-registry.svc:5000/hosts.toml /etc/containerd/certs.d/zot.local:5000/hosts.toml
+        - sed -i -E '/^[[:space:]]*\[plugins\..*cri.*\.registry\]$/,/^[[:space:]]*\[/ s#^([[:space:]]*)config_path =.*#\1config_path = "/etc/containerd/certs.d"#' /etc/containerd/config.toml
+        - test "$(sed -n '/^[[:space:]]*\[plugins\..*cri.*\.registry\]$/,/^[[:space:]]*\[/ { /^[[:space:]]*config_path = "/p; }' /etc/containerd/config.toml | wc -l)" -eq 1
+        - sed -n '/^[[:space:]]*\[plugins\..*cri.*\.registry\]$/,/^[[:space:]]*\[/ { /^[[:space:]]*config_path = "/p; }' /etc/containerd/config.toml | grep -q 'config_path = "/etc/containerd/certs.d"'
+        # w5/171: deny containerd's own cgroup any link-local destination, as
+        # on every pool (the instance-metadata address).
+        - command -v nft
+        - printf 'table inet bex_containerd_egress\ndelete table inet bex_containerd_egress\ntable inet bex_containerd_egress {\n  chain output {\n    type filter hook output priority filter; policy accept;\n    socket cgroupv2 level 2 "system.slice/containerd.service" ip daddr 169.254.0.0/16 counter reject\n  }\n}\n' > /etc/bex-containerd-egress.nft
+        - mkdir -p /etc/systemd/system/containerd.service.d
+        - printf '[Service]\nExecStartPost=/usr/sbin/nft -f /etc/bex-containerd-egress.nft\n' > /etc/systemd/system/containerd.service.d/20-bex-egress.conf
+        - systemctl daemon-reload && systemctl enable containerd && systemctl restart containerd
+        - nft list table inet bex_containerd_egress | grep -q '169.254.0.0/16'
+        - systemctl enable kubelet
+        - echo 'source <(kubectl completion bash)' >>/root/.bashrc
+        - echo 'export KUBECONFIG=/etc/kubernetes/admin.conf' >>/root/.bashrc
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineDeployment
+metadata:
+  name: bex-sandbox-metal
+  namespace: bex-capi
+  labels: {nodepool: bex-sandbox-metal}
+spec:
+  clusterName: bex
+  replicas: 1
+  selector: {matchLabels: null}
+  # One host, so no surge: a new machine has no second server to land on.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels: {nodepool: bex-sandbox-metal}
+    spec:
+      clusterName: bex
+      failureDomain: fsn1
+      version: v1.35.12
+      bootstrap:
+        configRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+          kind: KubeadmConfigTemplate
+          name: bex-sandbox-metal
+      infrastructureRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+        kind: HetznerBareMetalMachineTemplate
+        name: bex-sandbox-metal-k135-r2
+---
+# Remediation reboots first: a joined node keeps its bootstrap on disk, so a
+# reboot brings back a hung kernel or kubelet. If the node is still not Ready
+# after that, CAPH gives the machine back and the MachineDeployment
+# reprovisions the host (ADR105 § Known limits).
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HetznerBareMetalRemediationTemplate
+metadata:
+  name: bex-sandbox-metal-reboot
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      strategy:
+        type: Reboot
+        retryLimit: 1
+        timeout: 600s
+---
+# nodeStartupTimeout covers the rescue boot, installimage with the package
+# installs above and the Kata download: about 30 minutes, not a Cloud node's 5.
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineHealthCheck
+metadata:
+  name: bex-sandbox-metal-unhealthy
+  namespace: bex-capi
+spec:
+  clusterName: bex
+  maxUnhealthy: 100%
+  nodeStartupTimeout: 90m
+  selector:
+    matchLabels:
+      nodepool: bex-sandbox-metal
+  remediationTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: HetznerBareMetalRemediationTemplate
+    name: bex-sandbox-metal-reboot
+    namespace: bex-capi
+  unhealthyConditions:
+    - status: Unknown
+      timeout: 600s
+      type: Ready
+    - status: "False"
+      timeout: 600s
+      type: Ready
+---
+# Cilium's cluster-wide devices are the Cloud private NIC (enp7s0), which a
+# dedicated server does not have. On this node they are the vSwitch VLAN, at
+# its MTU. The agent reads this at start, so it exists before the node joins.
+apiVersion: cilium.io/v2
+kind: CiliumNodeConfig
+metadata:
+  name: bex-sandbox-metal
+  namespace: kube-system
+spec:
+  nodeSelector:
+    matchLabels:
+      bex.co/sandbox-host: metal
+  defaults:
+    devices: vlan4000
+    direct-routing-device: vlan4000
+    mtu: "1400"

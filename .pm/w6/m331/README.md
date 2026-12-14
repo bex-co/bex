@@ -1,13 +1,13 @@
 # w6 · m331 — Agent sandboxes run on a Hetzner bare-metal node under Kata
 
-**Worker:** worker6 **Goal:** sandboxes run in microVMs on one Hetzner dedicated AX42-1 (ordered 2026-11-12; the planned EX44 was out of stock), so a build inside a sandbox runs at close to native speed and the scheduled routines finish, with the gVisor cloud node as overflow. **Status:** todo — unblocked 2026-12-13: Hetzner delivered the AX42-1 (Robot server 3121194, FSN1-DC4). t001 done; t002 in progress: vSwitch #88064 is coupled to `bex` as `10.10.64.0/24`, CAPH accepts it, and the Robot webservice credentials are in `.env`.
+**Worker:** worker6 **Goal:** sandboxes run in microVMs on one Hetzner dedicated AX42-1 (ordered 2026-11-12; the planned EX44 was out of stock), so a build inside a sandbox runs at close to native speed and the scheduled routines finish, with the gVisor cloud node as overflow. **Status:** todo (t001, t002 done; t003 to t005 in progress) — unblocked 2026-12-13: Hetzner delivered the AX42-1 (Robot server 3121194, FSN1-DC4).
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Probe script and an idle gVisor baseline on today's node](done/t001.md) — **DONE** | 1h | — |
-| t002 | [Order one AX42-1 and a vSwitch coupled to the `bex` network](t002.md) | 2h | — |
+| t002 | [Order one AX42-1 and a vSwitch coupled to the `bex` network](done/t002.md) — **DONE** | 2h | — |
 | t003 | [Bare-metal machine template with the node image's pinned artifacts](t003.md) | 3h | t002 |
 | t004 | [The AX42-1 joins the cluster: CCM Robot support, vSwitch node IP, Cilium device and MTU, public-port firewall](t004.md) | 4h | t003 |
 | t005 | [Kata and runsc installed at bootstrap, behind a trial taint](t005.md) | 3h | t004 |

@@ -182,13 +182,35 @@ jobs:
             exit 1
           fi
 
-      # --- credential Secret (hcloud-only; robot keys only needed for bare-metal) ---
-      - name: hetzner credential secret (app cluster, locked-down CAPI namespace)
+      # --- credential Secrets (hcloud token + the Robot webservice user) ---
+      # The Robot keys let CAPH provision the bare-metal sandbox host
+      # (sandbox-metal.yaml, w6/m331). `robot-ssh` is the key CAPH logs into
+      # that host's rescue system and installed OS with: the `bex` key, which
+      # Robot already holds under that name. It adds no reach beyond the
+      # bex-ca key in the same namespace (docs/ADR019-infra-credentials.md).
+      - name: hetzner credential secrets (app cluster, locked-down CAPI namespace)
+        env:
+          HETZNER_ROBOT_USER: ${{ secrets.HETZNER_ROBOT_USER }}
+          HETZNER_ROBOT_PASSWORD: ${{ secrets.HETZNER_ROBOT_PASSWORD }}
+          BEX_SSH_PRIVATE_KEY: ${{ secrets.BEX_SSH_PRIVATE_KEY }}
         run: |
+          set -euo pipefail
+          if [ -z "$HETZNER_ROBOT_USER" ] || [ -z "$HETZNER_ROBOT_PASSWORD" ]; then
+            echo "HETZNER_ROBOT_USER/HETZNER_ROBOT_PASSWORD are empty: push them with scripts/gh-secrets.sh (docs/ADR019-infra-credentials.md)" >&2
+            exit 1
+          fi
           kubectl create namespace bex-capi --dry-run=client -o yaml | kubectl apply -f -
-          kubectl create secret generic hetzner -n bex-capi \
-            --from-literal=hcloud="$HCLOUD_TOKEN" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          # shellcheck source=scripts/lib/secret-install.sh
+          . scripts/lib/secret-install.sh
+          apply_secret bex-capi hetzner Opaque \
+            hcloud "$HCLOUD_TOKEN" \
+            robot-user "$HETZNER_ROBOT_USER" \
+            robot-password "$HETZNER_ROBOT_PASSWORD"
+          pub="$(printf '%s\n' "$BEX_SSH_PRIVATE_KEY" | ssh-keygen -y -f /dev/stdin)"
+          apply_secret bex-capi robot-ssh Opaque \
+            sshkey-name bex \
+            ssh-privatekey "$BEX_SSH_PRIVATE_KEY"$'\n' \
+            ssh-publickey "$pub"$'\n'
 
       # Stable control-plane SSH host key (w6/m153 t008): KCP writes it onto
       # every new CP node, so BEX_SSH_KNOWN_HOSTS survives a full roll. Must
@@ -243,12 +265,21 @@ jobs:
       # private network name (= the cluster name, w1/m7 t005); the CCM reads it as
       # HCLOUD_NETWORK when networking.enabled=true to program pod-CIDR routes and
       # private-IP LoadBalancer targets.
+      # robot-user/robot-password let the CCM initialize the bare-metal sandbox
+      # node (w6/m331, ADR105 § What joining the cluster takes).
       - name: hcloud secret (app cluster, ns kube-system)
+        env:
+          HETZNER_ROBOT_USER: ${{ secrets.HETZNER_ROBOT_USER }}
+          HETZNER_ROBOT_PASSWORD: ${{ secrets.HETZNER_ROBOT_PASSWORD }}
         run: |
-          kubectl -n kube-system create secret generic hcloud \
-            --from-literal=token="$HCLOUD_TOKEN" \
-            --from-literal=network="$CLUSTER_NAME" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          set -euo pipefail
+          # shellcheck source=scripts/lib/secret-install.sh
+          . scripts/lib/secret-install.sh
+          apply_secret kube-system hcloud Opaque \
+            token "$HCLOUD_TOKEN" \
+            network "$CLUSTER_NAME" \
+            robot-user "$HETZNER_ROBOT_USER" \
+            robot-password "$HETZNER_ROBOT_PASSWORD"
 
       # Hetzner CCM: initializes nodes (clears the cloud-provider taint) + LoadBalancers.
       # Network-aware (HCLOUD_NETWORK=bex from the secret above) so the Traefik LB
@@ -259,6 +290,13 @@ jobs:
       # and can fight it. NOTE: CAPH attaches nodes born after hcloudNetwork.enabled=true
       # to the network automatically; the pre-existing single node was attached out-of-band
       # (hcloud API attach_to_network + netplan apply → 10.0.1.2). See docs/ADR019-infra-credentials.md.
+      # Robot support (w6/m331): the bare-metal sandbox node is a Robot
+      # server. The CCM matches it by its Robot name, which CAPH sets to the
+      # node's constant hostname (bm-bex-<server number>), clears its
+      # uninitialized taint and forwards the kubelet's --node-ip (the vSwitch
+      # address) as its InternalIP. Routes stay off, which Robot support
+      # requires; cloud nodes and the edge LB are unchanged (the CCM owns no
+      # LoadBalancer Service).
       # Scheduling (w1/m19 t003): CCM is bootstrap-critical — it initializes nodes
       # (clears the cloud-provider taint), so it cannot wait for a worker pool to be
       # Ready. It already tolerates the control-plane taint by default; pinning it
@@ -273,6 +311,7 @@ jobs:
             --set networking.enabled=true \
             --set networking.clusterCIDR="${POD_CIDR}" \
             --set-string env.HCLOUD_NETWORK_ROUTES_ENABLED.value=false \
+            --set robot.enabled=true \
             --set 'nodeSelector.node-role\.kubernetes\.io/control-plane='
 
       # CNI: Cilium in tunnel mode (works without a private network / native routing).
