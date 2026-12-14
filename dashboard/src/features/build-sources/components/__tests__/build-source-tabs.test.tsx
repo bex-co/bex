@@ -11,7 +11,12 @@ import {
 } from "@tanstack/react-router";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { mockWorkspaceContext } from "@/test/mocks/workspace";
+import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
+import { codedGraphQLError } from "@/test/mocks/apollo";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import type { EnvGroupView } from "@/features/env-groups/types";
 import type { BuildSourceView } from "@/features/build-sources/types";
+import { MASKED_VALUE } from "@/features/services/lib/environment-draft";
 import { BuildSourceDetailContext } from "../build-source-detail-context";
 import { BuildSourceServicesTab } from "../build-source-services-tab";
 import { BuildSourceEnvironmentTab } from "../build-source-environment-tab";
@@ -49,6 +54,15 @@ const envSaveMock = vi.hoisted(() =>
 const envGroupLinkMock = vi.hoisted(() => vi.fn(async () => true));
 const revealEnvMock = vi.hoisted(() => vi.fn(async () => "secret-val"));
 const revealFileMock = vi.hoisted(() => vi.fn(async () => "file-content"));
+const revealGroupEnvMock = vi.hoisted(() =>
+  vi.fn(async (_groupId: string, _key: string) => "group-secret"),
+);
+const revealGroupFileMock = vi.hoisted(() =>
+  vi.fn(async (_groupId: string, _name: string) => "group-file-content"),
+);
+const envGroupsState = vi.hoisted(() => ({
+  groups: null as EnvGroupView[] | null,
+}));
 const downloadTextFile = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
@@ -295,12 +309,16 @@ vi.mock(
       useEnvGroups: () => ({
         groups: envGroupsLoading.on
           ? []
-          : [
+          : (envGroupsState.groups ?? [
               {
                 id: "evg-ws-linked",
                 name: "shared-build",
                 ownerId: "tea-1",
                 environmentId: null,
+                createdAt: null,
+                updatedAt: null,
+                revision: null,
+                availability: null,
                 serviceLinks: ["bds-git-1"],
                 envVarKeys: ["NPM_TOKEN"],
                 secretFileNames: [],
@@ -310,6 +328,10 @@ vi.mock(
                 name: "extra-build",
                 ownerId: "tea-1",
                 environmentId: null,
+                createdAt: null,
+                updatedAt: null,
+                revision: null,
+                availability: null,
                 serviceLinks: [],
                 envVarKeys: ["CACHE_KEY"],
                 secretFileNames: [],
@@ -319,11 +341,15 @@ vi.mock(
                 name: "prod-only",
                 ownerId: "tea-1",
                 environmentId: "evm-1",
+                createdAt: null,
+                updatedAt: null,
+                revision: null,
+                availability: null,
                 serviceLinks: [],
                 envVarKeys: ["SECRET"],
                 secretFileNames: [],
               },
-            ],
+            ]),
         loading: envGroupsLoading.on,
         error: undefined,
         refetch: vi.fn(async () => []),
@@ -332,6 +358,10 @@ vi.mock(
         ...args: Parameters<typeof actual.useEnvGroupMutations>
       ) =>
         (realGroupMutations.on ? actual : stub).useEnvGroupMutations(...args),
+      useRevealEnvGroupVar: (groupId: string) => (key: string) =>
+        revealGroupEnvMock(groupId, key),
+      useRevealEnvGroupSecretFile: (groupId: string) => (name: string) =>
+        revealGroupFileMock(groupId, name),
     };
   },
 );
@@ -455,6 +485,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   realGroupMutations.on = false;
   envGroupsLoading.on = false;
+  envGroupsState.groups = null;
+  revealGroupEnvMock.mockReset().mockResolvedValue("group-secret");
+  revealGroupFileMock.mockReset().mockResolvedValue("group-file-content");
+  adminOnlyAs("admin");
   capabilitiesState.canCreate = true;
   capabilitiesState.canViewSensitive = true;
   updateState.nameTaken = false;
@@ -905,8 +939,8 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     ];
     const loading = {
       rows: skeletonRows.map((row) => row.className),
-      details: skeletonRows.map((row) => row.children[0].className),
-      names: skeletonRows.map((row) => row.children[0].children[0].className),
+      names: skeletonRows.map((row) => row.children[0].className),
+      actions: skeletonRows.map((row) => row.children[1].className),
     };
     // Unlink, and the Link control on the build source's "Link only".
     expect(skeletonRows[0]).toHaveTextContent("LinkedUnlink");
@@ -927,9 +961,429 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     ];
     expect({
       rows: rows.map((row) => row.className),
-      details: rows.map((row) => row.children[0].className),
+      // The name and the contents sit in a `contents` wrapper.
       names: rows.map((row) => row.children[0].children[0].className),
+      actions: rows.map((row) => row.children[1].className),
     }).toEqual(loading);
+  });
+
+  // w35/005: Render's `hle` serves ArtifactSource with the same read-only
+  // linked-group variable and secret-file tables as Server (no inline edits,
+  // no OIDC recommendation).
+  describe("linked environment group read-only tables (w35/005)", () => {
+    const linkedGroupRow = async (name: string) => {
+      const link = await screen.findByRole("link", { name });
+      return link.closest<HTMLElement>("li")!;
+    };
+
+    const makeGroup = (
+      overrides: Partial<EnvGroupView> & { id: string; name: string },
+    ): EnvGroupView => ({
+      ownerId: "tea-1",
+      environmentId: null,
+      createdAt: null,
+      updatedAt: null,
+      revision: null,
+      availability: null,
+      serviceLinks: ["bds-git-1"],
+      envVarKeys: [],
+      secretFileNames: [],
+      ...overrides,
+    });
+
+    it("renders masked read-only tables for linked groups, reveals, hides, copies, and leaves available groups as badges", async () => {
+      envGroupsState.groups = [
+        makeGroup({
+          id: "evg-ws-linked",
+          name: "shared-build",
+          envVarKeys: ["NPM_TOKEN", "BUILD_KEY"],
+          secretFileNames: ["npmrc"],
+        }),
+        makeGroup({
+          id: "evg-ws-avail",
+          name: "extra-build",
+          serviceLinks: [],
+          envVarKeys: ["CACHE_KEY"],
+          secretFileNames: ["unused.pem"],
+        }),
+      ];
+      revealGroupEnvMock.mockImplementation(async (_id, key) =>
+        key === "NPM_TOKEN" ? "npm-secret-123" : "build-secret-456",
+      );
+      const user = userEvent.setup();
+      const writeText = vi.spyOn(navigator.clipboard, "writeText");
+      renderTab(<BuildSourceEnvironmentTab />);
+
+      const linkedRow = await linkedGroupRow("shared-build");
+      expect(within(linkedRow).getByText("Key")).toBeInTheDocument();
+      expect(within(linkedRow).getByText("Value")).toBeInTheDocument();
+      expect(within(linkedRow).getByText("File name")).toBeInTheDocument();
+      expect(within(linkedRow).getByText("Contents")).toBeInTheDocument();
+      expect(within(linkedRow).getAllByText(MASKED_VALUE)).toHaveLength(2);
+      // Read-only: no inputs, textareas, or editing actions inside the linked row.
+      expect(linkedRow.querySelectorAll("input, textarea")).toHaveLength(0);
+      expect(
+        within(linkedRow).queryByRole("button", { name: /^Edit/i }),
+      ).toBeNull();
+      expect(
+        within(linkedRow).queryByRole("button", { name: /^Save/i }),
+      ).toBeNull();
+      expect(
+        within(linkedRow).queryByRole("button", { name: /^Delete/i }),
+      ).toBeNull();
+      expect(
+        within(linkedRow).queryByRole("button", {
+          name: /Add variable|Add secret/i,
+        }),
+      ).toBeNull();
+      // Nothing is fetched before the user asks.
+      expect(revealGroupEnvMock).not.toHaveBeenCalled();
+      expect(revealGroupFileMock).not.toHaveBeenCalled();
+
+      // Available (unlinked) group keeps badges only.
+      const availRow = await linkedGroupRow("extra-build");
+      expect(within(availRow).getByText("CACHE_KEY")).toBeInTheDocument();
+      expect(within(availRow).getByText("unused.pem")).toBeInTheDocument();
+      expect(within(availRow).queryByText("Key")).toBeNull();
+      expect(
+        within(availRow).queryByRole("button", { name: /Show secret/i }),
+      ).toBeNull();
+
+      // Show secret reveals one row; Hide secret re-masks it.
+      await user.click(
+        within(linkedRow).getByRole("button", {
+          name: "Show secret for NPM_TOKEN",
+        }),
+      );
+      expect(
+        await within(linkedRow).findByText("npm-secret-123"),
+      ).toBeInTheDocument();
+      expect(revealGroupEnvMock).toHaveBeenCalledExactlyOnceWith(
+        "evg-ws-linked",
+        "NPM_TOKEN",
+      );
+      expect(within(linkedRow).getAllByText(MASKED_VALUE)).toHaveLength(1);
+
+      // Copy on an already-revealed value reuses it without a second fetch.
+      await user.click(
+        within(linkedRow).getByRole("button", {
+          name: "Copy value for NPM_TOKEN",
+        }),
+      );
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith("npm-secret-123"),
+      );
+      expect(toastSuccess).toHaveBeenCalledWith("NPM_TOKEN copied");
+      expect(revealGroupEnvMock).toHaveBeenCalledTimes(1);
+
+      await user.click(
+        within(linkedRow).getByRole("button", {
+          name: "Hide secret for NPM_TOKEN",
+        }),
+      );
+      expect(within(linkedRow).queryByText("npm-secret-123")).toBeNull();
+      expect(within(linkedRow).getAllByText(MASKED_VALUE)).toHaveLength(2);
+
+      // Copy on a masked row loads on demand, copies, and leaves the row masked.
+      await user.click(
+        within(linkedRow).getByRole("button", {
+          name: "Copy value for BUILD_KEY",
+        }),
+      );
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith("build-secret-456"),
+      );
+      expect(toastSuccess).toHaveBeenCalledWith("BUILD_KEY copied");
+      expect(revealGroupEnvMock).toHaveBeenNthCalledWith(
+        2,
+        "evg-ws-linked",
+        "BUILD_KEY",
+      );
+      expect(within(linkedRow).queryByText("build-secret-456")).toBeNull();
+      expect(within(linkedRow).getAllByText(MASKED_VALUE)).toHaveLength(2);
+    });
+
+    it("opens a read-only secret-file viewer via View secret file, with Docker build context copy on Docker build sources", async () => {
+      envGroupsState.groups = [
+        makeGroup({
+          id: "evg-ws-linked",
+          name: "shared-build",
+          envVarKeys: ["NPM_TOKEN"],
+          secretFileNames: ["npm.cert"],
+        }),
+      ];
+      revealGroupFileMock.mockResolvedValueOnce(
+        "-----BEGIN CERT-----\nbuild\n-----END CERT-----",
+      );
+      const user = userEvent.setup();
+      renderTab(<BuildSourceEnvironmentTab />, {
+        ...GIT_SOURCE,
+        git: { ...GIT_SOURCE.git!, runtime: "docker" },
+      });
+
+      const row = await linkedGroupRow("shared-build");
+      await user.click(
+        within(row).getByRole("button", { name: "View secret file npm.cert" }),
+      );
+
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveTextContent("Contents of npm.cert");
+      expect(dialog).toHaveTextContent(".dockerignore");
+      const textbox = await within(dialog).findByRole("textbox", {
+        name: "Contents",
+      });
+      expect(textbox).toHaveValue(
+        "-----BEGIN CERT-----\nbuild\n-----END CERT-----",
+      );
+      expect(textbox).toHaveAttribute("readonly");
+      expect(revealGroupFileMock).toHaveBeenCalledExactlyOnceWith(
+        "evg-ws-linked",
+        "npm.cert",
+      );
+      expect(
+        within(dialog).queryByRole("button", { name: "Cancel" }),
+      ).toBeNull();
+
+      await user.type(textbox, "tamper");
+      expect(textbox).toHaveValue(
+        "-----BEGIN CERT-----\nbuild\n-----END CERT-----",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("gates reveal, copy and file view for a Viewer without canViewSensitive and on admin-only group refusals", async () => {
+      envGroupsState.groups = [
+        makeGroup({
+          id: "evg-ws-linked",
+          name: "shared-build",
+          envVarKeys: ["NPM_TOKEN"],
+          secretFileNames: ["npm.cert"],
+        }),
+      ];
+      capabilitiesState.canViewSensitive = false;
+      const first = renderTab(<BuildSourceEnvironmentTab />);
+
+      const viewerRow = await linkedGroupRow("shared-build");
+      expect(viewerRow).toHaveTextContent(
+        "Your role can’t reveal secret values. Ask a workspace admin.",
+      );
+      expect(
+        within(viewerRow).getByRole("button", {
+          name: "Show secret for NPM_TOKEN",
+        }),
+      ).toBeDisabled();
+      expect(
+        within(viewerRow).getByRole("button", {
+          name: "Copy value for NPM_TOKEN",
+        }),
+      ).toBeDisabled();
+      expect(
+        within(viewerRow).getByRole("button", {
+          name: "View secret file npm.cert",
+        }),
+      ).toBeDisabled();
+      expect(within(viewerRow).getAllByText(MASKED_VALUE)).toHaveLength(2);
+      expect(revealGroupEnvMock).not.toHaveBeenCalled();
+      expect(revealGroupFileMock).not.toHaveBeenCalled();
+      first.unmount();
+
+      // Server-side envGroupActions refusal (e.g. group also linked to a
+      // protected service or scoped key lacking env_group_values: read).
+      capabilitiesState.canViewSensitive = true;
+      vi.mocked(useAdminOnlyActions).mockImplementation((_kind, id) => {
+        return () => (id === "evg-ws-linked" ? ADMIN_ONLY_REASON : undefined);
+      });
+      const user = userEvent.setup();
+      renderTab(<BuildSourceEnvironmentTab />);
+
+      const gatedRow = await linkedGroupRow("shared-build");
+      expect(useAdminOnlyActions).toHaveBeenCalledWith(
+        "envGroup",
+        "evg-ws-linked",
+      );
+      expect(gatedRow).toHaveTextContent(ADMIN_ONLY_REASON);
+      const showBtn = within(gatedRow).getByRole("button", {
+        name: "Show secret for NPM_TOKEN",
+      });
+      const copyBtn = within(gatedRow).getByRole("button", {
+        name: "Copy value for NPM_TOKEN",
+      });
+      const viewBtn = within(gatedRow).getByRole("button", {
+        name: "View secret file npm.cert",
+      });
+      expect(showBtn).toBeDisabled();
+      expect(copyBtn).toBeDisabled();
+      expect(viewBtn).toBeDisabled();
+      await user.hover(showBtn.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        ADMIN_ONLY_REASON,
+      );
+      expect(revealGroupEnvMock).not.toHaveBeenCalled();
+      expect(revealGroupFileMock).not.toHaveBeenCalled();
+    });
+
+    it("surfaces a server refusal and keeps values masked when reveal, copy or file view fails", async () => {
+      envGroupsState.groups = [
+        makeGroup({
+          id: "evg-ws-linked",
+          name: "shared-build",
+          envVarKeys: ["NPM_TOKEN", "BUILD_KEY"],
+          secretFileNames: ["npm.cert"],
+        }),
+      ];
+      revealGroupEnvMock.mockRejectedValueOnce(
+        codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED"),
+      );
+      revealGroupEnvMock.mockRejectedValueOnce(
+        codedGraphQLError(
+          "api_key_permission_denied",
+          {},
+          "API key lacks envgroups.values.view permission",
+        ),
+      );
+      revealGroupFileMock.mockRejectedValueOnce(
+        codedGraphQLError(
+          "api_key_permission_denied",
+          {},
+          "API key lacks envgroups.values.view permission",
+        ),
+      );
+      const user = userEvent.setup();
+      const writeText = vi.spyOn(navigator.clipboard, "writeText");
+      renderTab(<BuildSourceEnvironmentTab />);
+
+      const row = await linkedGroupRow("shared-build");
+
+      await user.click(
+        within(row).getByRole("button", { name: "Show secret for NPM_TOKEN" }),
+      );
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(ADMIN_ONLY_REASON),
+      );
+      expect(within(row).getByRole("alert")).toHaveTextContent(
+        ADMIN_ONLY_REASON,
+      );
+      expect(within(row).getAllByText(MASKED_VALUE)).toHaveLength(2);
+
+      toastError.mockReset();
+      await user.click(
+        within(row).getByRole("button", { name: "Copy value for BUILD_KEY" }),
+      );
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          "API key lacks envgroups.values.view permission",
+        ),
+      );
+      expect(within(row).getByRole("alert")).toHaveTextContent(
+        "API key lacks envgroups.values.view permission",
+      );
+      expect(writeText).not.toHaveBeenCalled();
+      expect(within(row).getAllByText(MASKED_VALUE)).toHaveLength(2);
+
+      await user.click(
+        within(row).getByRole("button", { name: "View secret file npm.cert" }),
+      );
+      const dialog = screen.getByRole("dialog");
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "API key lacks envgroups.values.view permission",
+      );
+      expect(within(dialog).queryByRole("textbox")).toBeNull();
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("collapses variables and secret files behind Show more at 10 rows and expands independently", async () => {
+      const nineVars = Array.from({ length: 9 }, (_, i) => `K_${i}`);
+      const tenVars = [...nineVars, "K_9"];
+      const nineFiles = Array.from({ length: 9 }, (_, i) => `f${i}.txt`);
+      const tenFiles = [...nineFiles, "f9.txt"];
+
+      // 9 rows: neither table collapses.
+      envGroupsState.groups = [
+        makeGroup({
+          id: "evg-9",
+          name: "nine-group",
+          envVarKeys: nineVars,
+          secretFileNames: nineFiles,
+        }),
+      ];
+      const first = renderTab(<BuildSourceEnvironmentTab />);
+      const nineRow = await linkedGroupRow("nine-group");
+      expect(
+        within(nineRow).queryByRole("button", { name: "Show more" }),
+      ).toBeNull();
+      expect(nineRow.querySelector(".max-h-\\[490px\\]")).toBeNull();
+      first.unmount();
+
+      // 10 rows: both tables collapse behind Show more inside 490px boxes.
+      envGroupsState.groups = [
+        makeGroup({
+          id: "evg-10",
+          name: "ten-group",
+          envVarKeys: tenVars,
+          secretFileNames: tenFiles,
+        }),
+      ];
+      const user = userEvent.setup();
+      renderTab(<BuildSourceEnvironmentTab />);
+      const tenRow = await linkedGroupRow("ten-group");
+      const showMoreButtons = within(tenRow).getAllByRole("button", {
+        name: "Show more",
+      });
+      expect(showMoreButtons).toHaveLength(2);
+      expect(showMoreButtons[0]).toHaveAttribute("aria-expanded", "false");
+      expect(tenRow.querySelectorAll(".max-h-\\[490px\\]")).toHaveLength(2);
+
+      await user.click(showMoreButtons[0]);
+      expect(
+        within(tenRow).getByRole("button", { name: "Show less" }),
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(
+        within(tenRow).getAllByRole("button", { name: "Show more" }),
+      ).toHaveLength(1);
+      expect(tenRow.querySelectorAll(".max-h-\\[490px\\]")).toHaveLength(1);
+
+      await user.click(
+        within(tenRow).getByRole("button", { name: "Show less" }),
+      );
+      expect(
+        within(tenRow).getAllByRole("button", { name: "Show more" }),
+      ).toHaveLength(2);
+      expect(tenRow.querySelectorAll(".max-h-\\[490px\\]")).toHaveLength(2);
+    });
+
+    it("never shows an OIDC recommendation on a linked group even when revealed values match", async () => {
+      envGroupsState.groups = [
+        makeGroup({
+          id: "evg-oidc",
+          name: "ai-keys",
+          envVarKeys: ["OPENAI_API_KEY"],
+          secretFileNames: ["gcp-service-account.json"],
+        }),
+      ];
+      revealGroupEnvMock.mockResolvedValueOnce(FAKE.openai);
+      vi.mocked(useOidcRecommendedProviders).mockReturnValue({
+        providers: ["openai", "anthropic", "aws", "gcp"],
+        loading: false,
+      });
+      const user = userEvent.setup();
+      renderTab(<BuildSourceEnvironmentTab />);
+
+      const row = await linkedGroupRow("ai-keys");
+      await user.click(
+        within(row).getByRole("button", {
+          name: "Show secret for OPENAI_API_KEY",
+        }),
+      );
+      expect(await within(row).findByText(FAKE.openai)).toBeInTheDocument();
+      expect(
+        within(row).queryByText("Use OIDC for more secure authentication"),
+      ).toBeNull();
+      for (const args of vi.mocked(useOidcRecommendedProviders).mock.calls) {
+        expect(args).toEqual([true]);
+      }
+    });
   });
 
   it("redirects image build sources away from /environment", async () => {

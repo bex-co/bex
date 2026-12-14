@@ -722,33 +722,36 @@ function EnvGroupItem({
   );
 }
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
 /**
  * Read-only variable and secret-file tables for one linked environment group
- * (Render's linked-group cards with `editable: false`, w35/m1084): masked
- * values, Show secret / Hide secret, Copy value, View secret file, Show more
- * from 10 rows, gated by the same server-side group permission as the group
- * page (`useCapabilities` + `useAdminOnlyActions("envGroup", group.id)`).
+ * (Render's linked-group cards with `editable: false`, w35/m1084; shared with
+ * build sources' Environment tab, w35/005): masked values, Show secret / Hide
+ * secret, Copy value, View secret file, Show more from 10 rows, gated by the
+ * same server-side group permission as the group page (`useCapabilities` +
+ * `useAdminOnlyActions("envGroup", group.id)`).
  */
-function LinkedEnvGroupContents({
+export function LinkedEnvGroupContents({
   group,
   envVarKeys,
   secretFileNames,
-  serviceKeys,
-  serviceFiles,
+  serviceKeys = EMPTY_STRING_SET,
+  serviceFiles = EMPTY_STRING_SET,
   shadowedKeys,
   shadowedFiles,
-  oidcProviders,
-  dockerBuild,
+  oidcProviders = [],
+  dockerBuild = false,
 }: {
   group: EnvGroupView;
   envVarKeys: readonly string[];
   secretFileNames: readonly string[];
-  serviceKeys: ReadonlySet<string>;
-  serviceFiles: ReadonlySet<string>;
+  serviceKeys?: ReadonlySet<string>;
+  serviceFiles?: ReadonlySet<string>;
   shadowedKeys?: ReadonlyMap<string, string>;
   shadowedFiles?: ReadonlyMap<string, string>;
-  oidcProviders: readonly OidcProvider[];
-  dockerBuild: boolean;
+  oidcProviders?: readonly OidcProvider[];
+  dockerBuild?: boolean;
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();

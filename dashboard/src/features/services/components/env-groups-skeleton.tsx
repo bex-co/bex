@@ -39,17 +39,11 @@ export const ENV_GROUP_LIST_CLASS = "divide-y rounded-md border px-4";
  */
 export const ENV_GROUP_ROW_CLASS =
   "grid grid-cols-[minmax(0,1fr)_fit-content(66%)] items-start gap-x-3 gap-y-2 py-4";
-/** A service's row: the name and its Linked badge, wrapping before the
- *  control does. */
+/** A group row's name and Linked badge, wrapping before the control does. */
 export const ENV_GROUP_NAME_CLASS =
   "col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center";
 export const ENV_GROUP_ACTION_CLASS =
   "col-start-2 row-start-1 flex shrink-0 items-center gap-1";
-/** A build source's row: the name and its Linked badge over the keys, beside
- *  the control. */
-export const BUILD_SOURCE_GROUP_DETAILS_CLASS = "min-w-0 space-y-2";
-export const BUILD_SOURCE_GROUP_NAME_CLASS =
-  "flex flex-wrap items-center gap-2";
 
 /**
  * A group's name as it loads: a representative 17-character name laid out
@@ -144,11 +138,12 @@ function EnvGroupRowSkeleton({
   linked: boolean;
 }) {
   const { t } = useTranslations();
-  if (rows === "service") {
-    return (
-      <div data-env-group-row-skeleton="" className={ENV_GROUP_ROW_CLASS}>
-        <div className={ENV_GROUP_NAME_CLASS}>
-          {/* The name's link: 24 px, and a 44 px target by the touch rule. */}
+  const service = rows === "service";
+  return (
+    <div data-env-group-row-skeleton="" className={ENV_GROUP_ROW_CLASS}>
+      <div className={ENV_GROUP_NAME_CLASS}>
+        {service ? (
+          /* The name's link: 24 px, and a 44 px target by the touch rule. */
           <span
             className={cn(
               "flex min-h-6 min-w-0 items-center",
@@ -159,46 +154,32 @@ function EnvGroupRowSkeleton({
               <ReservedText>{REPRESENTATIVE_GROUP_NAME}</ReservedText>
             </span>
           </span>
-          {linked ? <LinkedBadge /> : null}
-        </div>
-        <div className={ENV_GROUP_ACTION_CLASS}>
-          {linked ? (
-            <ReservedButton
-              variant="outline"
-              size="sm"
-              className={TOUCH_TARGET_HEIGHT}
-            >
-              <Link2Off />
-              {t("services.envGroupUnlink")}
-            </ReservedButton>
-          ) : (
-            <ReservedLinkControl target={REPRESENTATIVE_SERVICE} touch />
-          )}
-        </div>
-        <Skeleton className={cn("col-span-2", KEYS_BAR_CLASS)} />
-      </div>
-    );
-  }
-  return (
-    <div data-env-group-row-skeleton="" className={ENV_GROUP_ROW_CLASS}>
-      <div className={BUILD_SOURCE_GROUP_DETAILS_CLASS}>
-        <div className={BUILD_SOURCE_GROUP_NAME_CLASS}>
+        ) : (
           <span className="relative font-medium break-all">
             <ReservedText>{REPRESENTATIVE_GROUP_NAME}</ReservedText>
           </span>
-          {linked ? <LinkedBadge /> : null}
-        </div>
-        <Skeleton className={KEYS_BAR_CLASS} />
+        )}
+        {linked ? <LinkedBadge /> : null}
       </div>
-      {linked ? (
-        <ReservedButton variant="outline" size="sm">
-          <Link2Off />
-          {t("services.envGroupUnlink")}
-        </ReservedButton>
-      ) : (
-        // A build source's Link control starts on "Link only" (w4/m740).
-        <ReservedLinkControl target={{ kind: "buildSource" }} />
-      )}
+      <div className={ENV_GROUP_ACTION_CLASS}>
+        {linked ? (
+          <ReservedButton
+            variant="outline"
+            size="sm"
+            className={service ? TOUCH_TARGET_HEIGHT : undefined}
+          >
+            <Link2Off />
+            {t("services.envGroupUnlink")}
+          </ReservedButton>
+        ) : (
+          // A build source's Link control starts on "Link only" (w4/m740).
+          <ReservedLinkControl
+            target={service ? REPRESENTATIVE_SERVICE : { kind: "buildSource" }}
+            touch={service}
+          />
+        )}
+      </div>
+      <Skeleton className={cn("col-span-2", KEYS_BAR_CLASS)} />
     </div>
   );
 }

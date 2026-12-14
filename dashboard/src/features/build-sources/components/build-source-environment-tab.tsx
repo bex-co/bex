@@ -28,11 +28,14 @@ import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
 } from "@/features/services/components/env-rows-skeleton";
-import { EnvGroupsStatePanel } from "@/features/services/components/env-groups-panel";
 import {
-  BUILD_SOURCE_GROUP_DETAILS_CLASS,
-  BUILD_SOURCE_GROUP_NAME_CLASS,
+  EnvGroupsStatePanel,
+  LinkedEnvGroupContents,
+} from "@/features/services/components/env-groups-panel";
+import {
+  ENV_GROUP_ACTION_CLASS,
   ENV_GROUP_LIST_CLASS,
+  ENV_GROUP_NAME_CLASS,
   ENV_GROUP_ROW_CLASS,
   ENV_GROUPS_LISTS_CLASS,
   ENV_GROUPS_SECTION_CLASS,
@@ -184,6 +187,7 @@ function GitBuildSourceEnvironment({
       <BuildSourceEnvGroupsPanel
         buildSourceId={buildSourceId}
         buildSourceName={buildSourceName}
+        dockerBuild={dockerBuild}
       />
     </div>
   );
@@ -197,9 +201,11 @@ function GitBuildSourceEnvironment({
 function BuildSourceEnvGroupsPanel({
   buildSourceId,
   buildSourceName,
+  dockerBuild,
 }: {
   buildSourceId: string;
   buildSourceName: string;
+  dockerBuild: boolean;
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
@@ -274,6 +280,7 @@ function BuildSourceEnvGroupsPanel({
                       group={group}
                       target={target}
                       linked
+                      dockerBuild={dockerBuild}
                       canCreate={canCreate}
                       createReason={createReason}
                       busy={busy}
@@ -326,6 +333,7 @@ function BuildSourceEnvGroupRow({
   group,
   target,
   linked,
+  dockerBuild = false,
   canCreate,
   createReason,
   busy,
@@ -334,6 +342,7 @@ function BuildSourceEnvGroupRow({
   group: EnvGroupView;
   target: DeployChoiceTarget;
   linked: boolean;
+  dockerBuild?: boolean;
   canCreate: boolean;
   createReason?: string;
   busy: boolean;
@@ -349,11 +358,13 @@ function BuildSourceEnvGroupRow({
     () => [...group.secretFileNames].sort(compareEnvName),
     [group.secretFileNames],
   );
+  const empty =
+    sortedEnvVarKeys.length === 0 && sortedSecretFileNames.length === 0;
 
   return (
     <li className={ENV_GROUP_ROW_CLASS}>
-      <div className={BUILD_SOURCE_GROUP_DETAILS_CLASS}>
-        <div className={BUILD_SOURCE_GROUP_NAME_CLASS}>
+      <div className="contents">
+        <div className={ENV_GROUP_NAME_CLASS}>
           <Link
             to="/env-groups/$groupId"
             params={{ groupId: group.id }}
@@ -365,12 +376,22 @@ function BuildSourceEnvGroupRow({
             <Badge variant="success">{t("services.envGroupLinked")}</Badge>
           ) : null}
         </div>
-        {sortedEnvVarKeys.length === 0 && sortedSecretFileNames.length === 0 ? (
-          <p className="text-muted-foreground text-xs">
+        {empty ? (
+          <p className="text-muted-foreground col-span-2 text-sm max-md:text-base">
             {t("services.envGroupEmptyContents")}
           </p>
+        ) : linked ? (
+          // Render's `hle` serves ArtifactSource with the same read-only
+          // tables as Server (w35/005), with no OIDC recommendation because
+          // build sources get no OIDC token (ADR116 D12).
+          <LinkedEnvGroupContents
+            group={group}
+            envVarKeys={sortedEnvVarKeys}
+            secretFileNames={sortedSecretFileNames}
+            dockerBuild={dockerBuild}
+          />
         ) : (
-          <div className="flex flex-wrap gap-1">
+          <div className="col-span-2 flex flex-wrap gap-1">
             {sortedEnvVarKeys.map((key) => (
               <Badge key={`k-${key}`} variant="secondary" className="font-mono">
                 {key}
@@ -385,29 +406,31 @@ function BuildSourceEnvGroupRow({
         )}
       </div>
 
-      <PermissionTooltip reason={createReason}>
-        {/* The tooltip takes one element; both controls render fragments. */}
-        <div>
-          {linked ? (
-            <UnlinkGroupButton
-              target={target}
-              groupName={group.name}
-              busy={busy}
-              disabled={!canCreate}
-              onUnlink={onToggle}
-            />
-          ) : (
-            <LinkChoiceButton
-              verb="link"
-              target={target}
-              groupName={group.name}
-              busy={busy}
-              disabled={!canCreate}
-              onPick={(choice) => void onToggle(choice)}
-            />
-          )}
-        </div>
-      </PermissionTooltip>
+      <div className={ENV_GROUP_ACTION_CLASS}>
+        <PermissionTooltip reason={createReason}>
+          {/* The tooltip takes one element; both controls render fragments. */}
+          <div>
+            {linked ? (
+              <UnlinkGroupButton
+                target={target}
+                groupName={group.name}
+                busy={busy}
+                disabled={!canCreate}
+                onUnlink={onToggle}
+              />
+            ) : (
+              <LinkChoiceButton
+                verb="link"
+                target={target}
+                groupName={group.name}
+                busy={busy}
+                disabled={!canCreate}
+                onPick={(choice) => void onToggle(choice)}
+              />
+            )}
+          </div>
+        </PermissionTooltip>
+      </div>
     </li>
   );
 }
