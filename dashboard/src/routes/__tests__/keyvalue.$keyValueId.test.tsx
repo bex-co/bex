@@ -35,9 +35,22 @@ function publishKeyValue() {
 }
 
 // The datastore lifecycle gate reads its projection through Apollo (w4/m578).
+// The Log Stream sections read the workspace's plan; a Hobby workspace (no
+// section) is the default, as in the service Settings tests.
+vi.mock("@/features/observability/hooks/use-log-streams", () => ({
+  useLogStreams: () => ({
+    defaultStream: { endpoint: "", preview: "send", hasToken: false },
+    overrides: [],
+    eligibility: { canDrop: false, canRedirect: false },
+    loading: false,
+    error: undefined,
+  }),
+}));
+
 vi.mock("@/features/capabilities/hooks/use-lifecycle-gate", async () => {
-  const { mockAllowedLifecycleGate } =
-    await import("@/test/mocks/lifecycle-gate");
+  const { mockAllowedLifecycleGate } = await import(
+    "@/test/mocks/lifecycle-gate"
+  );
   return mockAllowedLifecycleGate();
 });
 

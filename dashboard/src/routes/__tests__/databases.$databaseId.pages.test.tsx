@@ -55,6 +55,18 @@ const { card, storage, catalog, db } = vi.hoisted(() => ({
   },
 }));
 
+// The Log Stream sections read the workspace's plan; a Hobby workspace (no
+// section) is the default, as in the service Settings tests.
+vi.mock("@/features/observability/hooks/use-log-streams", () => ({
+  useLogStreams: () => ({
+    defaultStream: { endpoint: "", preview: "send", hasToken: false },
+    overrides: [],
+    eligibility: { canDrop: false, canRedirect: false },
+    loading: false,
+    error: undefined,
+  }),
+}));
+
 vi.mock("@/common/components/dashboard-layout", () => ({
   DashboardLayout: ({ children }: { children: ReactNode }) => (
     <main>{children}</main>
@@ -706,7 +718,9 @@ describe("a Postgres database's Logs and Metrics pages (w3/117)", () => {
     });
     await waitFor(() => expect(cards()).toEqual(expected));
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.queryByRole("heading", { level: 2, name: heading })).toBeNull();
+    expect(
+      screen.queryByRole("heading", { level: 2, name: heading }),
+    ).toBeNull();
     expect(screen.queryByText("PostgreSQL")).toBeNull();
     expect(screen.queryByText("orders-db")).toBeNull();
     expect(screen.queryByText("Service ID:")).toBeNull();
