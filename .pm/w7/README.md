@@ -184,7 +184,7 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 ## Inbox
 
 - [ ] **106** — [Kratos's submit budgets are kept per Traefik replica and emptied by every reload: share them through Traefik's Redis-backed RateLimit](106.md) (~2h) ← found by w7/m1091 t003, 2026-12-13.
-- [ ] **105** — [An account email change leaves the Stripe Customer's email on the old address](105.md) (~1h) ← found researching the same brainstorm's item 2, 2026-12-13.
+- [x] **105** — [An account email change leaves the Stripe Customer's email on the old address](done/105.md) — **DONE 2026-12-13**. Kratos's after-save profile hook (`response.ignore`) tells bex-api, which moves the Stripe Customer of each workspace whose billing email is the owner's account email to the new one. Proven on Kratos v26.2.0, in dev-7 against a Stripe stand-in, and by a real-Postgres test.
 - [x] **104** — [ADR018's account rows: fix the stale verification row and record the `#AUTH-UPSTREAM` divergences awaiting sign-off](done/104.md) — **DONE 2026-12-13**. The verification row is current, and email change, re-authentication, password change, password reset and CLI tokens are each recorded as awaiting the user's sign-off ← same brainstorm, item 5, widened by `#AUTH-DECLINED`, 2026-12-13.
 - [x] **103** — [Return Render’s Postgres minorVersion and refresh the public OpenAPI pin](done/103.md) — **DONE 2026-12-12** OpenAPI round 13, observed minor on all reads ← w7/m905 drift check, 2026-12-12.
 - [x] **102** — [Read w8-routine/394's operator log and kubelet journal from 2026-11-22 before Loki drops them on 2026-12-22](done/102.md) — **DONE 2026-12-12** log review complete, not reproduced, node gone ← moved from [w8-routine/394](../w8-routine/done/394.md), 2026-12-11.

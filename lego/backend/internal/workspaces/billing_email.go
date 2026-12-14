@@ -23,6 +23,7 @@ import (
 	"log"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // A workspace's billing email (w6/m627, docs/render-artifacts/billing-email.md):
@@ -113,16 +114,20 @@ func (s *Service) billingEmailView(ctx context.Context, id string) (BillingEmail
 		return BillingEmailView{}, mapStoreErr(err)
 	}
 	view := BillingEmailView{WorkspaceID: id, Email: stored, Configurable: core.PlanAllows(plan, core.FeatureBillingEmail)}
-	// The owner's account email stands in wherever the workspace has no
-	// address of its own: always on Hobby, and on a higher plan until one is
-	// set. An owner whose email cannot be read leaves the stored address,
-	// which on Hobby is the account email given at creation.
-	if !view.Configurable || stored == "" {
+	// An owner whose email cannot be read leaves the stored address, which on
+	// Hobby is the account email given at creation.
+	if fallsBackToOwner(plan, stored) {
 		if owner := s.ownerEmail(ctx, id); owner != "" {
 			view.Email = owner
 		}
 	}
 	return view, nil
+}
+
+// fallsBackToOwner reports whether a workspace's billing email is its owner's
+// account email: always on Hobby, and on a higher plan until it sets one.
+func fallsBackToOwner(plan, stored string) bool {
+	return !core.PlanAllows(plan, core.FeatureBillingEmail) || stored == ""
 }
 
 // SetBillingEmail sets a Pro or higher workspace's billing email: the Stripe
@@ -182,15 +187,78 @@ func (s *Service) SetBillingEmail(ctx context.Context, workspaceID, email string
 // changed by then, so a failure is logged rather than returned: every read
 // already answers the owner's account email.
 func (s *Service) resetCustomerEmail(ctx context.Context, workspaceID string) {
+	s.setCustomerEmailToOwner(ctx, workspaceID, "moved to Hobby")
+}
+
+// setCustomerEmailToOwner sets workspaceID's Stripe Customer email to its
+// owner's account email, logging rather than returning a failure: event says
+// what already happened that the Customer must follow.
+func (s *Service) setCustomerEmailToOwner(ctx context.Context, workspaceID, event string) {
 	if s.CustomerEmail == nil {
 		return
 	}
 	email, err := normalizeBillingEmail(s.ownerEmail(ctx, workspaceID))
 	if err != nil {
-		log.Printf("workspaces: %s moved to Hobby, but its owner's account email could not be read; its Stripe Customer keeps its email", workspaceID)
+		log.Printf("workspaces: %s %s, but its owner's account email could not be read; its Stripe Customer keeps its email", workspaceID, event)
 		return
 	}
 	if err := s.CustomerEmail.SetCustomerEmail(ctx, workspaceID, email); err != nil {
-		log.Printf("workspaces: %s moved to Hobby, but its Stripe Customer's email was not reset: %v", workspaceID, err)
+		log.Printf("workspaces: %s %s, but its Stripe Customer's email was not reset: %v", workspaceID, event, err)
 	}
+}
+
+// ContactWorkspaceStore names the workspaces whose contact subject is an
+// identity (*store.PGStore): those whose owner's account email is the one
+// billingEmailView falls back to.
+type ContactWorkspaceStore interface {
+	ContactWorkspaces(ctx context.Context, subject string) ([]string, error)
+}
+
+// AccountEmailChanged keeps the Stripe Customers of subject's workspaces on
+// its account email once that email has changed (w7/105). Kratos calls it
+// after it saves a settings profile change (internal/settingsguard's
+// ChangedPath), with no caller to authorize, before the request-serving
+// Service exists, so the composition root wires it as BillingEmailsInEffect
+// is wired.
+func AccountEmailChanged(st WorkspaceStore, identities IdentityReader, customers CustomerEmailSetter) func(ctx context.Context, subject string) error {
+	return (&Service{Store: st, Identities: identities, CustomerEmail: customers}).accountEmailChanged
+}
+
+// accountEmailChanged sets the Stripe Customer email of each workspace whose
+// billing email is subject's account email (Hobby, or a higher plan with no
+// address of its own) to that email as Kratos now holds it, as
+// resetCustomerEmail does on a move to Hobby. A workspace with an address of
+// its own keeps it. It reads the email rather than taking one, so a late or
+// repeated call writes the current address; a Stripe failure is logged, not
+// returned, and only a store failure is.
+func (s *Service) accountEmailChanged(ctx context.Context, subject string) error {
+	if s.CustomerEmail == nil {
+		return nil
+	}
+	st, err := s.billingEmailStore()
+	if err != nil {
+		return err
+	}
+	contacts, ok := s.Store.(ContactWorkspaceStore)
+	if !ok {
+		return core.ErrWorkspacesUnavailable
+	}
+	ids, err := contacts.ContactWorkspaces(ctx, subject)
+	if err != nil {
+		return fmt.Errorf("workspaces whose contact is %s: %w", subject, err)
+	}
+	for _, id := range ids {
+		plan, stored, err := st.WorkspaceBillingEmail(ctx, id)
+		if errors.Is(err, store.ErrNotFound) { // deleted since it was listed
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("billing email of %s: %w", id, err)
+		}
+		if !fallsBackToOwner(plan, stored) {
+			continue
+		}
+		s.setCustomerEmailToOwner(ctx, id, "had its owner's account email change")
+	}
+	return nil
 }

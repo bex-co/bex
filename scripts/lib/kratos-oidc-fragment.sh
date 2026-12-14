@@ -27,7 +27,11 @@
 #   KRATOS_SETTINGS_GUARD_URL + KRATOS_SETTINGS_GUARD_TOKEN → a flow-interrupting
 #   web_hook on the settings flow's profile and oidc methods, calling bex-api's
 #   internal /internal/kratos/settings-guard. Kratos runs it before it saves the
-#   change and fails the flow if the hook cannot answer.
+#   change and fails the flow if the hook cannot answer. Beside it on the
+#   profile method, on the same URL and bearer, the after-save hook (w7/105):
+#   /internal/kratos/settings-changed, response.ignore, so Kratos calls it once
+#   the change is saved, in the background, and never reads its answer. bex-api
+#   moves the Stripe Customers that copy the account email to the new one.
 #
 # Test only (scripts/auth-oidc-e2e.sh's Dex stand-ins): KRATOS_OIDC_GOOGLE_ISSUER
 # and KRATOS_OIDC_GITLAB_ISSUER register `google` and `gitlab` as generic OIDC
@@ -113,6 +117,7 @@ YAML
     echo "    settings:"
     echo "      after:"
     kratos_settings_guard_hook profile
+    kratos_settings_changed_hook
     kratos_settings_guard_hook oidc
   fi
 }
@@ -221,6 +226,32 @@ kratos_settings_guard_hook() {
                 body: "base64://${body}"
                 response:
                   parse: true
+                auth:
+                  type: api_key
+                  config:
+                    name: Authorization
+                    value: "Bearer ${KRATOS_SETTINGS_GUARD_TOKEN}"
+                    in: header
+YAML
+}
+
+# kratos_settings_changed_hook — the profile method's after-save web_hook
+# (w7/105), appended to the guard's hooks list. Kratos runs a web_hook that
+# neither parses its response nor can interrupt after it has saved the
+# identity (ExecuteSettingsPostPersistHook), and response.ignore runs it in the
+# background with its answer unread, so it neither delays nor fails the flow.
+# The body names only the identity: bex-api reads the email it now has.
+kratos_settings_changed_hook() {
+  local body
+  body="$(printf '%s' 'function(ctx) { identity_id: ctx.identity.id }' | base64 | tr -d '\n')"
+  cat <<YAML
+            - hook: web_hook
+              config:
+                url: "${KRATOS_SETTINGS_GUARD_URL%/}/internal/kratos/settings-changed"
+                method: POST
+                body: "base64://${body}"
+                response:
+                  ignore: true
                 auth:
                   type: api_key
                   config:

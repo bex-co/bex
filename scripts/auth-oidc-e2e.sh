@@ -46,6 +46,10 @@
 # (in-memory). Requires: docker, curl, python3, yq (mikefarah v4).
 #
 # Usage: scripts/auth-oidc-e2e.sh
+# Env:   E2E_HOST_GATEWAY  the address Kratos reaches the host's guard stub at
+#        (default host-gateway). Kratos refuses 0.0.0.0/8, where OrbStack's
+#        host-gateway points, so there set it to the host's LAN address
+#        (macOS: E2E_HOST_GATEWAY="$(ipconfig getifaddr en0)").
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=lib/kratos-oidc-fragment.sh
@@ -182,7 +186,7 @@ docker rm -f "$KRATOS" >/dev/null 2>&1 || true
 # Kratos owns the shared netns and publishes its own ports AND Dex's :5556.
 docker run -d --name "$KRATOS" \
   -p 4433:4433 -p 4434:4434 -p 5556:5556 \
-  --add-host host.docker.internal:host-gateway \
+  --add-host "host.docker.internal:${E2E_HOST_GATEWAY:-host-gateway}" \
   -v "$TMP:/etc/config/kratos" \
   "$KRATOS_IMAGE" serve --dev --watch-courier=false \
   -c /etc/config/kratos/kratos.yaml \
@@ -220,7 +224,7 @@ docker run -d --name "$DEX" --network "container:$KRATOS" \
 wait_http "$DEX_ISSUER/.well-known/openid-configuration"
 echo "  ✓ dex OIDC discovery is live at $DEX_ISSUER"
 
-echo "-> 3/6 settings guard stub (stands in for bex-api's /internal/kratos/settings-guard)..."
+echo "-> 3/6 settings guard stub (stands in for bex-api's /internal/kratos/settings-guard and settings-changed)..."
 # It answers what $TMP/guard-mode says ("refuse", "allow", or "enforce": an
 # oidc hook answered as bex-api's guard answers a member of an enforcing
 # workspace with Google linked, w7/085: a link, or an unlink that names a
@@ -228,11 +232,23 @@ echo "-> 3/6 settings guard stub (stands in for bex-api's /internal/kratos/setti
 # change is refused) and logs each call, so the flow below can assert what
 # Kratos sent and what it did with each answer.
 cat >"$TMP/guard.py" <<'GUARD'
-import http.server, json, os, sys
-port, tmp = int(sys.argv[1]), sys.argv[2]
+import http.server, json, os, sys, urllib.request
+port, tmp, kratos_adm = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 class Guard(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        if self.path == '/internal/kratos/settings-changed':
+            # The after-save hook (w7/105): record the email Kratos holds for
+            # the identity when the hook arrives, which is what bex-api reads,
+            # and answer 500, which Kratos must ignore.
+            with urllib.request.urlopen(f"{kratos_adm}/admin/identities/{body['identity_id']}") as r:
+                saved = json.loads(r.read())['traits']['email']
+            with open(os.path.join(tmp, 'changed.log'), 'a') as log:
+                log.write(json.dumps({'auth': self.headers.get('Authorization'), 'body': body, 'saved_email': saved}) + '\n')
+            self.send_response(500)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
         with open(os.path.join(tmp, 'guard.log'), 'a') as log:
             log.write(json.dumps({'path': self.path, 'auth': self.headers.get('Authorization'), 'body': body}) + '\n')
         mode = open(os.path.join(tmp, 'guard-mode')).read().strip()
@@ -257,7 +273,7 @@ class Guard(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(('0.0.0.0', port), Guard).serve_forever()
 GUARD
 echo allow >"$TMP/guard-mode"
-python3 -I "$TMP/guard.py" "$GUARD_PORT" "$TMP" &
+python3 -I "$TMP/guard.py" "$GUARD_PORT" "$TMP" "$KRATOS_ADM" &
 GUARD_PID=$!
 sleep 1
 echo "  ✓ guard stub listening on :$GUARD_PORT"
@@ -464,10 +480,32 @@ code, ids = settings({'method': 'oidc', 'unlink': 'google', 'transient_payload':
 assert code == 400 and 4100002 in ids and linked() == ['google'], f'refused Google unlink: {code} {ids}, linked {linked()}'
 code, ids = settings({'method': 'oidc', 'unlink': 'google'}, 'enforce')
 assert code == 400 and 4100002 in ids and linked() == ['google'], f'refused unlink naming no provider: {code} {ids}, linked {linked()}'
+# w7/105: an email change the guard lets through is saved, and then Kratos
+# calls the after-save hook with the identity, in the background: the stub
+# reads the new address from Kratos when it arrives and answers 500, which
+# Kratos ignores.
+def changed_calls(want):
+    path = os.path.join(tmp, 'changed.log')
+    for _ in range(50):
+        calls = [json.loads(line) for line in open(path)] if os.path.exists(path) else []
+        if len(calls) >= want:
+            return calls
+        time.sleep(0.2)
+    return calls
+
+assert changed_calls(0) == [], 'the after-save hook ran for a change Kratos did not save'
+renamed = 'renamed-' + email
+code, _ = settings({'method': 'profile', 'traits': {'email': renamed, 'name': 'Dev'}}, 'allow')
+assert code == 200 and current_email() == renamed, f'an allowed email change = {code}, email {current_email()}'
+calls = changed_calls(1)
+assert len(calls) == 1 and calls[0]['body'] == {'identity_id': ident} and calls[0]['saved_email'] == renamed, calls
+assert calls[0]['auth'] == 'Bearer ' + guard_token, 'the after-save hook was not sent its bearer'
 code, _ = settings({'method': 'profile', 'traits': {'email': email, 'name': 'Dev'}}, 'allow')
-assert code == 200, f'an allowed profile change = {code}'
+assert code == 200 and current_email() == email, f'an allowed profile change = {code}'
+calls = changed_calls(2)
+assert len(calls) == 2 and calls[1]['saved_email'] == email, calls
 log = [json.loads(line) for line in open(os.path.join(tmp, 'guard.log'))]
-assert [e['path'].split('method=')[1] for e in log] == ['profile', 'oidc', 'oidc', 'oidc', 'oidc', 'profile'], [e['path'] for e in log]
+assert [e['path'].split('method=')[1] for e in log] == ['profile', 'oidc', 'oidc', 'oidc', 'oidc', 'profile', 'profile'], [e['path'] for e in log]
 assert all(e['auth'] == 'Bearer ' + guard_token for e in log), 'the guard was not sent its bearer'
 first = log[0]['body']
 assert first['identity_id'] == ident and first['email'] == 'personal@gmail.example' and '/self-service/settings' in first['request_url'], first
@@ -476,11 +514,13 @@ assert '/self-service/methods/oidc/callback/gitlab' in oidc[0]['request_url'] an
 assert [b['unlink'] for b in oidc[1:]] == ['gitlab', 'google', ''], 'the hook did not get the unlink the client named: %r' % oidc
 assert all('/self-service/settings' in b['request_url'] for b in oidc[1:]), oidc
 print('  ✓ 4h the settings guard refused an email change, let GitLab link and unlink, refused Google\'s unlink named or not, and let a name change through')
+print('  ✓ 4h the after-save hook got the identity once each allowed change was saved, and its 500 failed neither (w7/105)')
 
 os.kill(int(guard_pid), signal.SIGTERM)
 time.sleep(1)
 code, _ = settings({'method': 'profile', 'traits': {'email': 'personal@gmail.example', 'name': 'Dev'}}, 'allow')
 assert code != 200 and current_email() == email, f'with the guard unreachable the change = {code}, email {current_email()}'
+assert len(changed_calls(2)) == 2, 'the after-save hook ran for a refused change'
 print(f'  ✓ 4i with the guard unreachable, Kratos refused the change ({code}): fail closed')
 PY
 GUARD_PID=""
@@ -518,5 +558,6 @@ echo "✓ w4/003 + w7/m465 + w7/m468 end-to-end: the auth-secrets.sh fragment on
 echo "  -> Sign in with Google, GitLab and Bitbucket (Dex on production's bridge config)"
 echo "  -> verified first-party sessions signed in with each provider, and back in"
 echo "  -> the settings guard refuses an email change and Google's unlink, lets another"
-echo "  provider's unlink through, and fails closed when unreachable"
+echo "  provider's unlink through, and fails closed when unreachable; a saved email"
+echo "  change reaches the after-save hook, whose answer Kratos ignores (w7/105)"
 echo "  (docs/ADR012-auth.md §9b, §10)."

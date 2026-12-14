@@ -20,6 +20,7 @@ import (
 	"context"
 	"maps"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -90,5 +91,26 @@ func TestPGTenantContactSubjects(t *testing.T) {
 	want := map[string]string{bound.ID: "owner-" + run, unbound.ID: "z-old-admin-" + run}
 	if !maps.Equal(got, want) {
 		t.Fatalf("contacts = %v, want %v", got, want)
+	}
+
+	// w7/105: ContactWorkspaces reads the same answer from the subject's side.
+	// The bound owner and the oldest admin are each their workspace's contact;
+	// the bound workspace's founding admin, the newer admin, the machine and
+	// the viewer are no workspace's.
+	for subject, want := range map[string][]string{
+		"owner-":       {bound.ID},
+		"z-old-admin-": {unbound.ID},
+		"founder-":     nil,
+		"a-new-admin-": nil,
+		"client-":      nil,
+		"viewer-":      nil,
+	} {
+		got, err := st.ContactWorkspaces(ctx, subject+run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("ContactWorkspaces(%s) = %v, want %v", subject, got, want)
+		}
 	}
 }

@@ -535,7 +535,7 @@ func main() {
 		// ADR112 D4: the public bucket gateway's two verbs, mounted on :8091 when
 		// BEX_OBJECT_STORAGE_GATEWAY_TOKEN is set.
 		objectGateway := (&objectgw.Verbs{Token: cfg.ObjectGatewayToken, Service: deps.ObjectStorage, BaseDomain: cfg.BaseDomain}).Handler()
-		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway, ready)
+		startControlPlaneServer(ctx, cfg, st, rec, granter, stripeBillingAdmin, metricRegistry, originMetrics, agentMetrics, ghClient, modelMinter, twoFactorGate, opsRole, identityClaims, settingsGuardHandler(cfg, st, deps.Identities), settingsChangedHandler(cfg, st, deps.Identities, deps.WorkspaceCustomerEmail), platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway, ready)
 	} else if opsRole != nil && !cfg.MCPStdio {
 		// ADR088 §4: without the control plane there is no :8091 mux to share,
 		// so a configured ops-role verb gets its own minimal cluster-internal
@@ -1536,7 +1536,7 @@ func (t thresholdCharger) ChargeThreshold(ctx context.Context, charge agentsessi
 // unauthenticated. Fail closed at startup when BEX_CP_TOKEN is empty (w1/m53:
 // the token was set nowhere in prod, so the API had been serving open behind
 // the NetworkPolicy alone). BEX_CP_INSECURE=1 is a loud local-dev override.
-func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway http.Handler, ready *serve.Readiness) {
+func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore, rec *store.Reconciler, granter store.MembershipGranter, stripeBillingAdmin store.BillingAdmin, metricRegistry *prometheus.Registry, originMetrics *api.OriginMetrics, agentMetrics *agentsessions.CompletionMetrics, ghClient *github.Client, modelMinter *agentsession.ModelMinter, twoFactor *twofactor.Gate, opsRole *opsrole.Handler, identityClaims *identityclaims.Handler, settingsGuard *settingsguard.Handler, settingsChanged *settingsguard.Changed, platformRebuild, logicalReplication, sandboxPortHolds, workspaceDeletes, shareFiles, agentResults, agentSpawns, sessionWakes, sandboxBroker, objectGateway http.Handler, ready *serve.Readiness) {
 	// requireCPAuth ran in loadConfig — before migrations — so an empty
 	// BEX_CP_TOKEN (without the loud BEX_CP_INSECURE=1 local-dev override)
 	// never reaches this point.
@@ -1716,6 +1716,9 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 	// The Google-login settings guard (w7/m465): Kratos's settings web hook,
 	// behind its own bearer.
 	settingsguard.Register(internalRoot, settingsGuard)
+	// Its after-save profile hook (w7/105), on the same bearer: an account
+	// email change reaches the Stripe Customers that copy it.
+	settingsguard.RegisterChanged(internalRoot, settingsChanged)
 	// The fleet rebuild verb (platform-rebuild) shares this listener and the
 	// control-plane bearer: like the projection API it writes across tenants.
 	internalRoot.Handle("POST "+deploys.PlatformRebuildPath, platformRebuild)
@@ -1813,6 +1816,16 @@ func settingsGuardHandler(cfg *Config, st *store.PGStore, identities workspaces.
 		log.Printf("WARNING: BEX_KRATOS_SETTINGS_GUARD_TOKEN is set but there is no Kratos admin reader (BEX_KRATOS_ADMIN_URL), so the settings guard is not mounted and Kratos's settings hook fails closed")
 	}
 	return h
+}
+
+// settingsChangedHandler builds the settings flow's after-save profile hook
+// (w7/105) when BEX_KRATOS_SETTINGS_GUARD_TOKEN is set and Stripe billing is
+// on; nil otherwise, so RegisterChanged leaves the route unmounted.
+func settingsChangedHandler(cfg *Config, st *store.PGStore, identities workspaces.IdentityReader, customers workspaces.CustomerEmailSetter) *settingsguard.Changed {
+	if cfg.KratosSettingsGuardToken == "" || customers == nil {
+		return nil
+	}
+	return &settingsguard.Changed{Token: cfg.KratosSettingsGuardToken, AccountEmailChanged: workspaces.AccountEmailChanged(st, identities, customers)}
 }
 
 // startSandboxPortsResolver serves the resolve verb the sandbox-ports edge

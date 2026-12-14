@@ -124,10 +124,7 @@ func (s *PGStore) TenantOwnerSubject(ctx context.Context, tenantID string) (stri
 // Unknown ids and workspaces with neither are absent.
 func (s *PGStore) TenantContactSubjects(ctx context.Context, tenantIDs []string) (map[string]string, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT t.id, COALESCE(NULLIF(t.owner_identity_id, ''), (
-			SELECT m.subject FROM tenant_members m
-			WHERE m.tenant_id = t.id AND m.kind = 'user' AND m.role = 'admin'
-			ORDER BY m.created_at, m.subject LIMIT 1))
+		SELECT t.id, `+tenantContactSubjectT+`
 		FROM tenants t WHERE t.id = ANY($1)`, tenantIDs)
 	if err != nil {
 		return nil, err
@@ -145,6 +142,30 @@ func (s *PGStore) TenantContactSubjects(ctx context.Context, tenantIDs []string)
 		}
 	}
 	return out, rows.Err()
+}
+
+// tenantContactSubjectT is the contact subject of the tenant a query names t:
+// its owner binding, else its oldest user admin (NULL with neither).
+const tenantContactSubjectT = `COALESCE(NULLIF(t.owner_identity_id, ''), (
+			SELECT m.subject FROM tenant_members m
+			WHERE m.tenant_id = t.id AND m.kind = 'user' AND m.role = 'admin'
+			ORDER BY m.created_at, m.subject LIMIT 1))`
+
+// ContactWorkspaces is TenantContactSubjects read the other way (w7/105): the
+// workspaces whose contact subject is subject, so whose owner-email fallback
+// follows that identity's account email. Only workspaces it is bound to or an
+// admin of can qualify, which keeps the scan to those rows.
+func (s *PGStore) ContactWorkspaces(ctx context.Context, subject string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT t.id FROM tenants t
+		WHERE (t.owner_identity_id = $1 OR t.id IN (
+			SELECT tenant_id FROM tenant_members WHERE subject = $1 AND kind = 'user' AND role = 'admin'))
+		  AND `+tenantContactSubjectT+` = $1
+		ORDER BY t.id`, subject)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // GetTenant reads one tenant by id (ErrNotFound when absent).

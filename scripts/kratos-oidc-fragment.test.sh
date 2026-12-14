@@ -5,7 +5,7 @@
 # pair of credentials, none leaves oidc disabled, the login/registration hooks
 # mirror the password flow whenever a provider is on, and the settings guard
 # hooks the profile and oidc settings methods with a parsed, authenticated
-# web_hook. Bitbucket is a generic provider at Dex's issuer, and Dex's config
+# web_hook, beside the profile method's after-save hook (w7/105). Bitbucket is a generic provider at Dex's issuer, and Dex's config
 # (dex_bitbucket_config) is the other half of that bridge.
 # Requires: bash, yq (mikefarah v4), base64.
 set -euo pipefail
@@ -157,6 +157,17 @@ for name in guarded guard_only; do
       grep -q "identity_id: ctx.identity.id, email: .*request_url: ctx.request_url, unlink: .*ctx.flow.transient_payload.unlink else ''" \
       <<<"$(q "${!name}" "$hook.config.body" | sed 's|^base64://||' | base64 --decode)"
   done
+  # w7/105: the profile method's second hook runs after the save, in the
+  # background, its answer unread, so it can neither delay nor refuse the change.
+  hook=".selfservice.flows.settings.after.profile.hooks[1]"
+  check "$name: profile calls the after-save hook with the bearer" \
+    test "$(q "${!name}" "$hook.hook + \" \" + $hook.config.method + \" \" + $hook.config.url + \" \" + $hook.config.auth.config.value")" \
+    = "web_hook POST http://bex-api.bex-system.svc.cluster.local:8091/internal/kratos/settings-changed Bearer guard-token"
+  check "$name: the after-save hook ignores its answer and cannot interrupt" \
+    test "$(q "${!name}" "$hook.config | [(.response.ignore // \"unset\"), (.response.parse // \"unset\"), (.can_interrupt // \"unset\")] | join(\" \")")" = "true unset unset"
+  check "$name: the after-save hook sends the identity alone" \
+    test "$(q "${!name}" "$hook.config.body" | sed 's|^base64://||' | base64 --decode)" = 'function(ctx) { identity_id: ctx.identity.id }'
+  check "$name: oidc has the guard alone" test "$(q "${!name}" '.selfservice.flows.settings.after.oidc.hooks | length')" = 1
   check "$name: the password method is not guarded" test "$(q "${!name}" '.selfservice.flows.settings.after.password')" = "null"
 done
 

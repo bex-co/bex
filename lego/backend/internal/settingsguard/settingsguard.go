@@ -41,7 +41,9 @@ limitations under the License.
 //
 // Like the identity-claims verb it is mounted only on bex-api's
 // cluster-internal listener and authenticated by a static bearer
-// (BEX_KRATOS_SETTINGS_GUARD_TOKEN) that only Kratos holds.
+// (BEX_KRATOS_SETTINGS_GUARD_TOKEN) that only Kratos holds. The settings
+// flow's after-save profile hook (changed.go, w7/105) shares both; it guards
+// nothing.
 package settingsguard
 
 import (
@@ -128,7 +130,7 @@ type request struct {
 const maxBody = 16 << 10
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.Token)) != 1 {
+	if !fromKratos(r, h.Token) {
 		core.WriteErrStatus(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -151,6 +153,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	core.WriteJSON(w, http.StatusForbidden, refusal)
+}
+
+// fromKratos reports whether r carries the bearer only Kratos holds, compared
+// constant-time.
+func fromKratos(r *http.Request, token string) bool {
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) == 1
 }
 
 // decide returns the refusal for this change, or nil to let it through.

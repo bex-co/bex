@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -56,6 +57,23 @@ func (f *billingEmailFake) UpdateTenantPlan(ctx context.Context, id, plan string
 		delete(f.emails, id)
 	}
 	return f.fakeStore.UpdateTenantPlan(ctx, id, plan)
+}
+
+// ContactWorkspaces reads the fake's contact subjects the other way, as
+// PGStore's does.
+func (f *billingEmailFake) ContactWorkspaces(ctx context.Context, subject string) ([]string, error) {
+	f.mu.Lock()
+	ids := slices.Collect(maps.Keys(f.tenants))
+	f.mu.Unlock()
+	contacts, err := f.TenantContactSubjects(ctx, ids)
+	var out []string
+	for id, contact := range contacts {
+		if contact == subject {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out, err
 }
 
 // stripeEmails records the Stripe Customer email writes, failing them while
@@ -420,4 +438,55 @@ func TestBillingEmailsInEffectAreTheAddressesBillingEmailReads(t *testing.T) {
 			t.Fatalf("in effect = %q, %v; want none", got, err)
 		}
 	})
+}
+
+// w7/105: once an owner's account email changes in Kratos, the Stripe
+// Customer of each workspace whose billing email is that account email
+// follows it: Hobby, and a higher plan with no address of its own. A workspace
+// with its own address keeps it, and one where the identity is an admin but
+// not the contact is not theirs to move.
+func TestAnAccountEmailChangeMovesTheStripeCustomersThatCopyIt(t *testing.T) {
+	svc, st, stripe, hobby := billingEmailFixture(t, "hobby")
+	identities := svc.Identities.(fakeIdentities)
+	identities["other"] = IdentityAttrs{Email: "other@example.com"}
+	create := func(name, plan, by string) string {
+		t.Helper()
+		w, err := svc.Create(ctxAs(by), name, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.ID
+	}
+	proNone := create("beta", "pro", "owner")
+	proOwn := create("gamma", "pro", "owner")
+	st.emails[proOwn] = "finance@example.com"
+	theirs := create("delta", "hobby", "other")
+	st.members[theirs] = append(st.members[theirs], store.TenantMember{TenantID: theirs, Subject: "owner", Role: "admin"})
+	stripe.set = nil
+
+	identities["owner"] = IdentityAttrs{Email: "New.Owner@Example.com"}
+	changed := AccountEmailChanged(st, identities, stripe)
+	if err := changed(context.Background(), "owner"); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(stripe.set)
+	want := []string{hobby + " new.owner@example.com", proNone + " new.owner@example.com"}
+	slices.Sort(want)
+	if !slices.Equal(stripe.set, want) {
+		t.Fatalf("Stripe Customer emails = %v, want %v (and %s, %s untouched)", stripe.set, want, proOwn, theirs)
+	}
+
+	// A Stripe failure is logged, not returned: Kratos has saved the change.
+	stripe.err = errors.New("stripe: 500")
+	if err := changed(context.Background(), "owner"); err != nil {
+		t.Fatalf("with Stripe failing = %v, want nil", err)
+	}
+	// Without Stripe billing there is nothing to keep in step.
+	if err := AccountEmailChanged(st, identities, nil)(context.Background(), "owner"); err != nil {
+		t.Fatalf("without Stripe = %v, want nil", err)
+	}
+	// A store that cannot list the identity's workspaces says so.
+	if err := AccountEmailChanged(newFakeStore(), identities, stripe)(context.Background(), "owner"); !errors.Is(err, core.ErrWorkspacesUnavailable) {
+		t.Fatalf("without the store = %v, want ErrWorkspacesUnavailable", err)
+	}
 }
