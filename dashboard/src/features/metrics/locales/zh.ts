@@ -218,13 +218,35 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "服务已重启",
     description: "Chart event-marker label: the service was restarted",
   },
-  "metrics.eventSuspended": {
-    message: "服务已暂停",
-    description: "Chart event-marker label: the service was suspended",
+  "metrics.eventSuspendedByYou": {
+    message: "已被你暂停",
+    description:
+      "Chart event-marker label, Render's: the viewer suspended the service or database (w37/m1013, w37/032)",
   },
-  "metrics.eventResumed": {
-    message: "服务已恢复",
-    description: "Chart event-marker label: the service was resumed",
+  "metrics.eventSuspendedByTeamMember": {
+    message: "已被团队成员暂停",
+    description:
+      "Chart event-marker label, Render's: another member suspended the service or database (w37/m1013, w37/032)",
+  },
+  "metrics.eventSuspendedByPlatform": {
+    message: "已被 bex 暂停",
+    description:
+      'Chart event-marker label: the platform suspended the service or database (Render\'s "Suspended by Render", w37/m1013, w37/032)',
+  },
+  "metrics.eventResumedByYou": {
+    message: "已被你恢复",
+    description:
+      "Chart event-marker label, Render's: the viewer resumed the service or database (w37/m1013, w37/032)",
+  },
+  "metrics.eventResumedByTeamMember": {
+    message: "已被团队成员恢复",
+    description:
+      "Chart event-marker label, Render's: another member resumed the service or database (w37/m1013, w37/032)",
+  },
+  "metrics.eventResumedByPlatform": {
+    message: "已被 bex 恢复",
+    description:
+      'Chart event-marker label: the platform lifted its suspension of the service or database (Render\'s "Resumed by Render", w37/m1013, w37/032)',
   },
   "metrics.eventInstanceCountChanged": {
     message: "实例数量已变更",
@@ -287,36 +309,6 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "数据库已重启",
     description:
       "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
-  },
-  "metrics.eventDatabaseSuspendedByYou": {
-    message: "已被你暂停",
-    description:
-      "Postgres chart event-marker label, Render's: the viewer suspended the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseSuspendedByTeamMember": {
-    message: "已被团队成员暂停",
-    description:
-      "Postgres chart event-marker label, Render's: another member suspended the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseSuspendedByPlatform": {
-    message: "已被 bex 暂停",
-    description:
-      'Postgres chart event-marker label: the platform suspended the database, for billing or its storage being full (Render\'s "Suspended by Render", w37/m1013)',
-  },
-  "metrics.eventDatabaseResumedByYou": {
-    message: "已被你恢复",
-    description:
-      "Postgres chart event-marker label, Render's: the viewer resumed the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseResumedByTeamMember": {
-    message: "已被团队成员恢复",
-    description:
-      "Postgres chart event-marker label, Render's: another member resumed the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseResumedByPlatform": {
-    message: "已被 bex 恢复",
-    description:
-      'Postgres chart event-marker label: the platform lifted its suspension of the database (Render\'s "Resumed by Render", w37/m1013)',
   },
   "metrics.eventDatabaseBackupStarted": {
     message: "备份已开始",

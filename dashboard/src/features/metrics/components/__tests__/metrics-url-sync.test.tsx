@@ -151,8 +151,16 @@ async function pickSelectOption(comboboxName: string, optionName: string) {
 async function mountMetricsRoute(
   initialHref: string,
   kind: "service" | "static" = "service",
+  viewerEmail?: string,
 ) {
-  const root = createRootRoute({ component: Outlet });
+  const root = createRootRoute({
+    beforeLoad: () => ({
+      session: viewerEmail
+        ? { identity: { traits: { email: viewerEmail } } }
+        : null,
+    }),
+    component: Outlet,
+  });
   const parent = createRoute({
     getParentRoute: () => root,
     path: kind === "service" ? "/services/$serviceId" : "/static/$serviceId",
@@ -1069,6 +1077,110 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
         );
         expect(
           within(timeline()).getByRole("button", { name: "Reset filters" }),
+        ).toBeVisible();
+      });
+
+      it("titles a service's suspend and resume chart markers and timeline by actor and viewer (w37/032)", async () => {
+        vi.mocked(useServiceEvents).mockReturnValue({
+          events: [
+            {
+              id: "evt-sus-you",
+              type: "suspender_added",
+              timestamp: AT("12:10:00"),
+              details: {
+                actor: "user",
+                suspendedByUser: { email: "me@example.com" },
+              },
+            },
+            {
+              id: "evt-sus-team",
+              type: "suspender_added",
+              timestamp: AT("12:25:00"),
+              details: {
+                actor: "user",
+                suspendedByUser: { email: "teammate@example.com" },
+              },
+            },
+            {
+              id: "evt-res-billing",
+              type: "suspender_removed",
+              timestamp: AT("12:40:00"),
+              details: {
+                actor: "billing",
+              },
+            },
+            {
+              id: "evt-res-you",
+              type: "suspender_removed",
+              timestamp: AT("12:55:00"),
+              details: {
+                actor: "user",
+                resumedByUser: { email: "me@example.com" },
+              },
+            },
+          ],
+          loading: false,
+          loadingMore: false,
+          hasMore: false,
+          settled: true,
+          loadedFrom: undefined,
+          error: undefined,
+          loadMore: vi.fn(),
+          refetch: vi.fn(),
+        } as never);
+
+        await mountMetricsRoute(
+          `${PAGE}&et=SuspenderAdded,SuspenderRemoved`,
+          "service",
+          "me@example.com",
+        );
+
+        const [strip] = await screen.findAllByRole("list", {
+          name: "Service events",
+        });
+        const susYou = within(strip).getByRole("button", {
+          name: "Suspended by you",
+        });
+        const susTeam = within(strip).getByRole("button", {
+          name: "Suspended by team member",
+        });
+        const resBilling = within(strip).getByRole("button", {
+          name: "Resumed by bex",
+        });
+        const resYou = within(strip).getByRole("button", {
+          name: "Resumed by you",
+        });
+        expect(susYou.querySelector(".lucide-pause")).not.toBeNull();
+        expect(susTeam.querySelector(".lucide-pause")).not.toBeNull();
+        expect(resBilling.querySelector(".lucide-circle-check")).not.toBeNull();
+        expect(resYou.querySelector(".lucide-play")).not.toBeNull();
+
+        expect(
+          within(timeline()).getByRole("button", { name: /Suspended by you/ }),
+        ).toBeVisible();
+        expect(
+          within(timeline()).getByRole("button", {
+            name: /Suspended by team member/,
+          }),
+        ).toBeVisible();
+        expect(
+          within(timeline()).getByRole("button", { name: /Resumed by bex/ }),
+        ).toBeVisible();
+        expect(
+          within(timeline()).getByRole("button", { name: /Resumed by you/ }),
+        ).toBeVisible();
+
+        // Clicking the viewer's suspend badge opens the selected view with the
+        // same viewer-aware title and its Trigger detail.
+        await userEvent.click(susYou);
+        expect(
+          await screen.findByRole("heading", {
+            level: 3,
+            name: "Suspended by you",
+          }),
+        ).toBeVisible();
+        expect(
+          within(timeline()).getByText(/Manually suspended by/),
         ).toBeVisible();
       });
     });

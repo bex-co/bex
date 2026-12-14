@@ -381,8 +381,14 @@ function ServiceMetricsCharts({
     eventsSettledProp ??
     (!eventsLoading && !eventsLoadingMore && !eventsHaveMore && !eventsError);
   const markers = useMemo(
-    () => toChartEventMarkers(events, window.startTime, window.endTime),
-    [events, window.startTime, window.endTime],
+    () =>
+      toChartEventMarkers(
+        events,
+        window.startTime,
+        window.endTime,
+        viewerEmail,
+      ),
+    [events, window.startTime, window.endTime, viewerEmail],
   );
   const eventsById = useMemo(
     () => new Map(events.map((event) => [event.id, event])),

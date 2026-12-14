@@ -218,13 +218,35 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "서버 다시 시작됨",
     description: "Chart event-marker label: the service was restarted",
   },
-  "metrics.eventSuspended": {
-    message: "서비스 일시 중지됨",
-    description: "Chart event-marker label: the service was suspended",
+  "metrics.eventSuspendedByYou": {
+    message: "직접 일시 중지함",
+    description:
+      "Chart event-marker label, Render's: the viewer suspended the service or database (w37/m1013, w37/032)",
   },
-  "metrics.eventResumed": {
-    message: "서비스 재개됨",
-    description: "Chart event-marker label: the service was resumed",
+  "metrics.eventSuspendedByTeamMember": {
+    message: "팀원이 일시 중지함",
+    description:
+      "Chart event-marker label, Render's: another member suspended the service or database (w37/m1013, w37/032)",
+  },
+  "metrics.eventSuspendedByPlatform": {
+    message: "bex에서 일시 중지함",
+    description:
+      'Chart event-marker label: the platform suspended the service or database (Render\'s "Suspended by Render", w37/m1013, w37/032)',
+  },
+  "metrics.eventResumedByYou": {
+    message: "직접 재개함",
+    description:
+      "Chart event-marker label, Render's: the viewer resumed the service or database (w37/m1013, w37/032)",
+  },
+  "metrics.eventResumedByTeamMember": {
+    message: "팀원이 재개함",
+    description:
+      "Chart event-marker label, Render's: another member resumed the service or database (w37/m1013, w37/032)",
+  },
+  "metrics.eventResumedByPlatform": {
+    message: "bex에서 재개함",
+    description:
+      'Chart event-marker label: the platform lifted its suspension of the service or database (Render\'s "Resumed by Render", w37/m1013, w37/032)',
   },
   "metrics.eventInstanceCountChanged": {
     message: "인스턴스 수 변경됨",
@@ -287,36 +309,6 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "데이터베이스 재시작됨",
     description:
       "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
-  },
-  "metrics.eventDatabaseSuspendedByYou": {
-    message: "직접 일시 중지함",
-    description:
-      "Postgres chart event-marker label, Render's: the viewer suspended the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseSuspendedByTeamMember": {
-    message: "팀원이 일시 중지함",
-    description:
-      "Postgres chart event-marker label, Render's: another member suspended the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseSuspendedByPlatform": {
-    message: "bex에서 일시 중지함",
-    description:
-      'Postgres chart event-marker label: the platform suspended the database, for billing or its storage being full (Render\'s "Suspended by Render", w37/m1013)',
-  },
-  "metrics.eventDatabaseResumedByYou": {
-    message: "직접 재개함",
-    description:
-      "Postgres chart event-marker label, Render's: the viewer resumed the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseResumedByTeamMember": {
-    message: "팀원이 재개함",
-    description:
-      "Postgres chart event-marker label, Render's: another member resumed the database (w37/m1013)",
-  },
-  "metrics.eventDatabaseResumedByPlatform": {
-    message: "bex에서 재개함",
-    description:
-      'Postgres chart event-marker label: the platform lifted its suspension of the database (Render\'s "Resumed by Render", w37/m1013)',
   },
   "metrics.eventDatabaseBackupStarted": {
     message: "백업 시작됨",

@@ -30,8 +30,12 @@ export type ChartEventLabelKey =
   | "metrics.eventJobRunEnded"
   | "metrics.eventBranchDeleted"
   | "metrics.eventServerRestarted"
-  | "metrics.eventSuspended"
-  | "metrics.eventResumed"
+  | "metrics.eventSuspendedByYou"
+  | "metrics.eventSuspendedByTeamMember"
+  | "metrics.eventSuspendedByPlatform"
+  | "metrics.eventResumedByYou"
+  | "metrics.eventResumedByTeamMember"
+  | "metrics.eventResumedByPlatform"
   | "metrics.eventInstanceCountChanged"
   | "metrics.eventAutoscalingStarted"
   | "metrics.eventAutoscalingStartedRange"
@@ -49,12 +53,6 @@ export type DatabaseEventLabelKey =
   | "metrics.eventDatabaseUnavailable"
   | "metrics.eventDatabaseUnavailableOom"
   | "metrics.eventDatabaseRestarted"
-  | "metrics.eventDatabaseSuspendedByYou"
-  | "metrics.eventDatabaseSuspendedByTeamMember"
-  | "metrics.eventDatabaseSuspendedByPlatform"
-  | "metrics.eventDatabaseResumedByYou"
-  | "metrics.eventDatabaseResumedByTeamMember"
-  | "metrics.eventDatabaseResumedByPlatform"
   | "metrics.eventDatabaseBackupStarted"
   | "metrics.eventDatabaseBackupCompleted"
   | "metrics.eventDatabaseBackupFailed"
@@ -84,7 +82,7 @@ export type DatabaseEventLabelKey =
   | "metrics.eventDatabaseCredentialsDeleted"
   | "metrics.eventDatabaseChanged";
 
-/** A badge's icon where its kind does not pick one (a Postgres's, Render's). */
+/** A badge's icon where its kind does not pick one (Render's). */
 export type ChartEventIcon =
   "check" | "warning" | "close" | "info" | "pause" | "resume" | "allowed";
 
@@ -124,16 +122,18 @@ const FAILED_DEPLOY_STATUSES = new Set([
 /**
  * Maps the service-event feed to chart markers for the current window.
  * Same window semantics as filterTimelineEvents; events without a parseable
- * timestamp never mark a chart.
+ * timestamp never mark a chart. viewerEmail tells the viewer's own suspend or
+ * resume ("by you") from a teammate's (w37/032).
  */
 export function toChartEventMarkers(
   events: ServiceEventView[],
   startTime: string,
   endTime: string,
+  viewerEmail: string | null = null,
 ): ChartEventMarker[] {
   return markersInWindow(events, startTime, endTime, (event) => ({
     deployId: event.details?.deployId || undefined,
-    ...describeEvent(event),
+    ...describeEvent(event, viewerEmail),
   }));
 }
 
@@ -178,6 +178,7 @@ function replicaTransitionParams(
 /** The kind + label for one event — the timeline's taxonomy, Render's styling. */
 function describeEvent(
   event: ServiceEventView,
+  viewerEmail: string | null,
 ): Pick<
   ChartEventMarker,
   | "kind"
@@ -288,9 +289,15 @@ function describeEvent(
     case "server_restarted":
       return { kind: "info", labelKey: "metrics.eventServerRestarted" };
     case "suspender_added":
-      return { kind: "info", labelKey: "metrics.eventSuspended" };
     case "suspender_removed":
-      return { kind: "info", labelKey: "metrics.eventResumed" };
+      return describeSuspenderEvent(type, event.details, viewerEmail);
+    case "service_resumed":
+      return {
+        kind: "info",
+        icon: "resume",
+        labelKey: "metrics.eventsChanged",
+        typeLabelKey: serviceEventLabelKey(type),
+      };
     case "instance_count_changed":
       return { kind: "info", labelKey: "metrics.eventInstanceCountChanged" };
     case "autoscaling_started": {
@@ -502,19 +509,73 @@ function toggled(
   };
 }
 
+type SuspenderDetails = {
+  actor?: string | null;
+  suspendedByUser?: { email?: string | null } | null;
+  resumedByUser?: { email?: string | null } | null;
+};
+
 /**
- * A suspend's or a resume's title, as Render's `P` words it (w37/m1013): its
- * owner's by you or by team member, the platform's (any other actor, or a
- * person-less one) by bex, which is Render's "by Render".
+ * A suspend's or a resume's title, as Render's `P` words it (w37/m1013,
+ * w37/032): its owner's by you or by team member, the platform's (any other
+ * actor, or a person-less one) by bex, which is Render's "by Render".
  */
 function suspenderTitle(
-  actor: string | null | undefined,
+  actor: string,
   email: string | null | undefined,
   viewerEmail: string | null,
-  titles: Record<"you" | "teamMember" | "platform", DatabaseEventLabelKey>,
-): DatabaseEventLabelKey {
-  if (actor !== "user" || !email) return titles.platform;
-  return isViewerEmail(email, viewerEmail) ? titles.you : titles.teamMember;
+  titles: Record<"you" | "teamMember" | "platform", ChartEventLabelKey>,
+): ChartEventLabelKey {
+  const trimmedEmail = email?.trim();
+  if (actor !== "user" || !trimmedEmail) return titles.platform;
+  return isViewerEmail(trimmedEmail, viewerEmail)
+    ? titles.you
+    : titles.teamMember;
+}
+
+/**
+ * Shared title and icon rule for `suspender_added` and `suspender_removed` on
+ * both services and Postgres databases (Render's `P` and `A`, w37/m1013,
+ * w37/032): neutral kind, pause for a suspend, allowed for billing's lifting,
+ * and resume for any other resume.
+ */
+function describeSuspenderEvent(
+  type: "suspender_added" | "suspender_removed",
+  details: SuspenderDetails | null | undefined,
+  viewerEmail: string | null,
+): Pick<ChartEventMarker, "kind" | "icon" | "labelKey"> {
+  const actor = (details?.actor ?? "").trim().toLowerCase();
+  if (type === "suspender_added") {
+    return {
+      kind: "info",
+      icon: "pause",
+      labelKey: suspenderTitle(
+        actor,
+        details?.suspendedByUser?.email,
+        viewerEmail,
+        {
+          you: "metrics.eventSuspendedByYou",
+          teamMember: "metrics.eventSuspendedByTeamMember",
+          platform: "metrics.eventSuspendedByPlatform",
+        },
+      ),
+    };
+  }
+  // Render's badge says a billing suspension's end is allowed again.
+  return {
+    kind: "info",
+    icon: actor === "billing" ? "allowed" : "resume",
+    labelKey: suspenderTitle(
+      actor,
+      details?.resumedByUser?.email,
+      viewerEmail,
+      {
+        you: "metrics.eventResumedByYou",
+        teamMember: "metrics.eventResumedByTeamMember",
+        platform: "metrics.eventResumedByPlatform",
+      },
+    ),
+  };
 }
 
 /** Reports whether a Postgres unavailable event's details mark an OOM kill. */
@@ -533,36 +594,8 @@ function describeDatabaseEvent(
   const details = event.details;
   switch (type) {
     case "suspender_added":
-      return {
-        kind: "info",
-        icon: "pause",
-        labelKey: suspenderTitle(
-          details?.actor,
-          details?.suspendedByUser?.email,
-          viewerEmail,
-          {
-            you: "metrics.eventDatabaseSuspendedByYou",
-            teamMember: "metrics.eventDatabaseSuspendedByTeamMember",
-            platform: "metrics.eventDatabaseSuspendedByPlatform",
-          },
-        ),
-      };
     case "suspender_removed":
-      // Render's badge says a billing suspension's end is allowed again.
-      return {
-        kind: "info",
-        icon: details?.actor === "billing" ? "allowed" : "resume",
-        labelKey: suspenderTitle(
-          details?.actor,
-          details?.resumedByUser?.email,
-          viewerEmail,
-          {
-            you: "metrics.eventDatabaseResumedByYou",
-            teamMember: "metrics.eventDatabaseResumedByTeamMember",
-            platform: "metrics.eventDatabaseResumedByPlatform",
-          },
-        ),
-      };
+      return describeSuspenderEvent(type, details, viewerEmail);
     case "postgres_unavailable":
       // Render titles an outage the instance ran out of memory in apart.
       return isDatabaseOomEvent(details)

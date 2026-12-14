@@ -197,6 +197,156 @@ describe("toChartEventMarkers", () => {
     expect(marker.labelKey).toBe("metrics.eventsChanged");
     expect(marker.fallbackLabel).toBe("image updated");
   });
+
+  // Render's `P` and `A` (w37/032): a service's suspend/resume markers follow
+  // the same actor + viewer rule and icons as a Postgres's.
+  const viewer = "viewer@example.com";
+  const by = (email: string) => ({
+    __typename: "EventUser" as const,
+    email,
+  });
+  it.each([
+    [
+      "the viewer's suspend",
+      "suspender_added",
+      { actor: "user", suspendedByUser: by("Viewer@Example.com") },
+      "metrics.eventSuspendedByYou",
+      "pause",
+    ],
+    [
+      "a teammate's suspend",
+      "suspender_added",
+      { actor: "user", suspendedByUser: by("teammate@example.com") },
+      "metrics.eventSuspendedByTeamMember",
+      "pause",
+    ],
+    [
+      "billing's suspend",
+      "suspender_added",
+      { actor: "billing" },
+      "metrics.eventSuspendedByPlatform",
+      "pause",
+    ],
+    [
+      "a crash-loop suspend",
+      "suspender_added",
+      { actor: "stuck_crashlooping" },
+      "metrics.eventSuspendedByPlatform",
+      "pause",
+    ],
+    [
+      "an admin suspend",
+      "suspender_added",
+      { actor: "admin" },
+      "metrics.eventSuspendedByPlatform",
+      "pause",
+    ],
+    [
+      "a user suspend naming nobody",
+      "suspender_added",
+      { actor: "user" },
+      "metrics.eventSuspendedByPlatform",
+      "pause",
+    ],
+    [
+      "the viewer's resume",
+      "suspender_removed",
+      { actor: "user", resumedByUser: by(viewer) },
+      "metrics.eventResumedByYou",
+      "resume",
+    ],
+    [
+      "a teammate's resume",
+      "suspender_removed",
+      { actor: "user", resumedByUser: by("teammate@example.com") },
+      "metrics.eventResumedByTeamMember",
+      "resume",
+    ],
+    [
+      "billing lifting its suspension",
+      "suspender_removed",
+      { actor: "billing" },
+      "metrics.eventResumedByPlatform",
+      "allowed",
+    ],
+    [
+      "a crash-loop suspension lifted",
+      "suspender_removed",
+      { actor: "stuck_crashlooping", resumedByUser: by(viewer) },
+      "metrics.eventResumedByPlatform",
+      "resume",
+    ],
+  ] as const)("titles %s for a service", (_, type, details, labelKey, icon) => {
+    const [marker] = toChartEventMarkers(
+      [event({ type, details: details as ServiceEventView["details"] })],
+      WINDOW_START,
+      WINDOW_END,
+      viewer,
+    );
+    expect({
+      kind: marker.kind,
+      labelKey: marker.labelKey,
+      icon: marker.icon,
+      typeLabelKey: marker.typeLabelKey,
+      fallbackLabel: marker.fallbackLabel,
+    }).toEqual({
+      kind: "info",
+      labelKey,
+      icon,
+      typeLabelKey: undefined,
+      fallbackLabel: undefined,
+    });
+  });
+
+  it("reads a teammate's suspend for a service when no viewer is known", () => {
+    const [marker] = toChartEventMarkers(
+      [
+        event({
+          type: "suspender_added",
+          details: {
+            actor: "user",
+            suspendedByUser: by(viewer),
+          } as ServiceEventView["details"],
+        }),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(marker).toMatchObject({
+      kind: "info",
+      labelKey: "metrics.eventSuspendedByTeamMember",
+      icon: "pause",
+    });
+  });
+
+  it("gives service_resumed Render's resume icon while keeping its catalog label", () => {
+    const [resumed, suspended] = toChartEventMarkers(
+      [
+        event({
+          id: "evt-resumed",
+          type: "service_resumed",
+          timestamp: "2026-07-17T10:15:00Z",
+        }),
+        event({
+          id: "evt-suspended",
+          type: "service_suspended",
+          timestamp: "2026-07-17T10:20:00Z",
+        }),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(resumed).toMatchObject({
+      kind: "info",
+      icon: "resume",
+      typeLabelKey: "services.eventsTypeServiceResumed",
+    });
+    expect(suspended).toMatchObject({
+      kind: "info",
+      typeLabelKey: "services.eventsTypeServiceSuspended",
+    });
+    expect(suspended.icon).toBeUndefined();
+  });
 });
 
 describe("catalogued event types (w21/017)", () => {
@@ -546,9 +696,7 @@ describe("toDatabaseEventMarkers", () => {
   );
 
   it("titles an outage out of memory apart, as Render's OOM variant", () => {
-    expect(
-      look(dbEvent("postgres_unavailable", { oom: true })),
-    ).toMatchObject({
+    expect(look(dbEvent("postgres_unavailable", { oom: true }))).toMatchObject({
       kind: "failure",
       labelKey: "metrics.eventDatabaseUnavailableOom",
     });
@@ -643,63 +791,63 @@ describe("toDatabaseEventMarkers", () => {
       "the viewer's suspend",
       "suspender_added",
       { actor: "user", suspendedByUser: by("Viewer@Example.com") },
-      "metrics.eventDatabaseSuspendedByYou",
+      "metrics.eventSuspendedByYou",
       "pause",
     ],
     [
       "a teammate's suspend",
       "suspender_added",
       { actor: "user", suspendedByUser: by("teammate@example.com") },
-      "metrics.eventDatabaseSuspendedByTeamMember",
+      "metrics.eventSuspendedByTeamMember",
       "pause",
     ],
     [
       "billing's suspend",
       "suspender_added",
       { actor: "billing" },
-      "metrics.eventDatabaseSuspendedByPlatform",
+      "metrics.eventSuspendedByPlatform",
       "pause",
     ],
     [
       "a storage-full suspend",
       "suspender_added",
       { actor: "admin" },
-      "metrics.eventDatabaseSuspendedByPlatform",
+      "metrics.eventSuspendedByPlatform",
       "pause",
     ],
     [
       "a user suspend naming nobody",
       "suspender_added",
       { actor: "user" },
-      "metrics.eventDatabaseSuspendedByPlatform",
+      "metrics.eventSuspendedByPlatform",
       "pause",
     ],
     [
       "the viewer's resume",
       "suspender_removed",
       { actor: "user", resumedByUser: by(viewer) },
-      "metrics.eventDatabaseResumedByYou",
+      "metrics.eventResumedByYou",
       "resume",
     ],
     [
       "a teammate's resume",
       "suspender_removed",
       { actor: "user", resumedByUser: by("teammate@example.com") },
-      "metrics.eventDatabaseResumedByTeamMember",
+      "metrics.eventResumedByTeamMember",
       "resume",
     ],
     [
       "billing lifting its suspension",
       "suspender_removed",
       { actor: "billing" },
-      "metrics.eventDatabaseResumedByPlatform",
+      "metrics.eventResumedByPlatform",
       "allowed",
     ],
     [
       "a person lifting another actor's suspension",
       "suspender_removed",
       { actor: "admin", resumedByUser: by(viewer) },
-      "metrics.eventDatabaseResumedByPlatform",
+      "metrics.eventResumedByPlatform",
       "resume",
     ],
   ] as const)("titles %s", (_, type, details, labelKey, icon) => {
@@ -719,7 +867,7 @@ describe("toDatabaseEventMarkers", () => {
           suspendedByUser: by(viewer),
         }),
       ).labelKey,
-    ).toBe("metrics.eventDatabaseSuspendedByTeamMember");
+    ).toBe("metrics.eventSuspendedByTeamMember");
   });
 
   it("humanizes a type it has no title for", () => {

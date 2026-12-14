@@ -27,7 +27,7 @@ export interface EventTimelineProps {
   serviceId: string;
   /** Host service for commit URLs, rollback eligibility, plan matching, and slug. */
   service?: Pick<ServiceView, "type" | "slug" | "plan" | "repo"> | null;
-  /** Signed-in viewer's email, for "by you" attribution in selected details. */
+  /** Signed-in viewer's email, for "by you" attribution in titles and selected details. */
   viewerEmail?: string | null;
   startTime: string;
   endTime: string;
@@ -97,8 +97,8 @@ function ServiceEventTimeline({
     [events],
   );
   const markers = useMemo(
-    () => toChartEventMarkers(events, startTime, endTime),
-    [events, startTime, endTime],
+    () => toChartEventMarkers(events, startTime, endTime, viewerEmail),
+    [events, startTime, endTime, viewerEmail],
   );
   const selectedMarker = useMemo(
     () =>

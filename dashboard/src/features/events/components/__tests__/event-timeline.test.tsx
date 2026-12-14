@@ -219,6 +219,48 @@ describe("EventTimeline", () => {
     await userEvent.unhover(panel);
     expect(onHoverTime).toHaveBeenLastCalledWith(undefined);
   });
+
+  it("titles suspend and resume rows by actor and viewerEmail (w37/032)", () => {
+    eventsState.events = [
+      event("you-suspend", "suspender_added", "2026-07-15T09:50:00Z", {
+        actor: "user",
+        suspendedByUser: { email: "me@example.com" },
+      } as ServiceEventView["details"]),
+      event("teammate-suspend", "suspender_added", "2026-07-15T09:40:00Z", {
+        actor: "user",
+        suspendedByUser: { email: "other@example.com" },
+      } as ServiceEventView["details"]),
+      event("platform-suspend", "suspender_added", "2026-07-15T09:30:00Z", {
+        actor: "stuck_crashlooping",
+      } as ServiceEventView["details"]),
+      event("you-resume", "suspender_removed", "2026-07-15T09:20:00Z", {
+        actor: "user",
+        resumedByUser: { email: "me@example.com" },
+      } as ServiceEventView["details"]),
+      event("billing-resume", "suspender_removed", "2026-07-15T09:10:00Z", {
+        actor: "billing",
+      } as ServiceEventView["details"]),
+    ];
+    render(
+      <EventTimeline
+        serviceId="srv-web"
+        viewerEmail="me@example.com"
+        startTime="2026-07-15T09:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByRole("region", { name: "Event timeline" });
+    const rows = within(panel).getAllByRole("button");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Suspended by you"),
+      expect.stringContaining("Suspended by team member"),
+      expect.stringContaining("Suspended by bex"),
+      expect.stringContaining("Resumed by you"),
+      expect.stringContaining("Resumed by bex"),
+    ]);
+  });
 });
 
 // w37/006: an event selected from its badge or from the list opens in the
