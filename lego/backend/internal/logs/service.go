@@ -933,15 +933,19 @@ func (q *LogQuery) scopeToApp(app *appv1alpha1.App) {
 }
 
 // ownPods is the App's pods without an earlier incarnation's (core.OwnAppPods)
-// and without a disk holder's (w6/m559) or a disk pre-pull's (w6/m595). Every
-// reader of these pods reads the app container, which neither runs: the
-// kubelet's refusal failed the whole store-less read while a disk service
-// deployed.
+// and without helper or job pods: a disk holder (w6/m559), a disk pre-pull
+// (w6/m595), or a one-off job / ephemeral shell (w38/001). Disk helpers run no
+// app container (kubelet's refusal failed store-less reads while a disk
+// service deployed), and job/shell pods carry app.bex.co/component=job with no
+// bex.co/app-id and belong to their own job log streams, not the base
+// service's live tail, pod-log fallback, or label-value instance resolution.
 func (s *Service) ownPods(ctx context.Context, namespace string, q LogQuery) ([]corev1.Pod, error) {
 	pods, err := s.AppPodsIn(ctx, namespace, q.App)
 	pods = slices.DeleteFunc(pods, func(p corev1.Pod) bool {
 		component := p.Labels[core.PodLabelComponent]
-		return component == appv1alpha1.ComponentDiskHolder || component == appv1alpha1.ComponentDiskPrePull
+		return component == appv1alpha1.ComponentDiskHolder ||
+			component == appv1alpha1.ComponentDiskPrePull ||
+			component == appv1alpha1.ComponentJob
 	})
 	if q.appID == "" {
 		return pods, err

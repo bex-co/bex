@@ -190,3 +190,31 @@ func TestNativeInitLinksSecretFilesBeforeTheCommand(t *testing.T) {
 		t.Fatalf("status %d stdout %q stderr %q", status, stdout.String(), stderr.String())
 	}
 }
+
+// w38/001: a direct non-shell launch (as native ephemeral and cron shell pods
+// pass [SSHHelperPath, "idle"] to native-init) still links /etc/secrets into
+// the service root while writing neither build start lines nor
+// `==> Running '...'` to stdout.
+func TestNativeInitDirectLaunchLinksSecretFilesWithoutAnnounce(t *testing.T) {
+	t.Parallel()
+	secrets := mountSecretFiles(t, map[string]string{"qa-grp.txt": "qa-direct-secret"})
+	startLines := filepath.Join(t.TempDir(), "start-lines")
+	must(t, os.WriteFile(startLines, []byte("==> Using Bun version 1.3.4 (default)\n"), 0o644))
+	root := t.TempDir()
+	cmd := nativeInit("/bin/cat", "qa-grp.txt")
+	cmd.Env = append(cmd.Env,
+		"BEX_NATIVE_INIT_TEST_SECRETS="+secrets,
+		"BEX_NATIVE_INIT_TEST_START_LINES="+startLines,
+	)
+	cmd.Dir = root
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if status := exitStatus(t, cmd.Run()); status != 0 || stdout.String() != "qa-direct-secret" || stderr.Len() != 0 {
+		t.Fatalf("status %d stdout %q stderr %q, want direct secret content with no announce banner",
+			status, stdout.String(), stderr.String())
+	}
+	wantLink := filepath.Join(secrets, "qa-grp.txt")
+	if target, err := os.Readlink(filepath.Join(root, "qa-grp.txt")); err != nil || target != wantLink {
+		t.Fatalf("qa-grp.txt link = %q (err %v), want %s", target, err, wantLink)
+	}
+}

@@ -19,19 +19,26 @@ package logs
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // job_logs_test.go pins w6/m998 t004: a one-off job's lines are read by its
@@ -251,4 +258,247 @@ func TestShipperFilesJobLinesUnderTheJob(t *testing.T) {
 	if !strings.Contains(rule, `regex         = "(.+)"`) || !strings.Contains(rule, `target_label  = "app_id"`) {
 		t.Fatalf("job rule = %s, want a non-empty job id written to app_id", rule)
 	}
+}
+
+// TestServiceLogsExcludeComponentJobPods pins w38/001: one-off job and
+// ephemeral shell pods carry app.bex.co/app=<app> and app.bex.co/component=job
+// with no bex.co/app-id. Service-level reads (ownPods, pod-log fallback
+// QueryLogs/Logs, live tail followLogs including relist, and LogLabelValues
+// instance-filter resolution) must never include them, while job log reads
+// (resource=job-…) keep working unchanged.
+func TestServiceLogsExcludeComponentJobPods(t *testing.T) {
+	created := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelTenant: "tea-home", core.LabelAppID: jobLogSrvID}
+	app.CreationTimestamp = metav1.NewTime(created)
+
+	instPod := podFor("web", "web-1")
+	instPod.Labels[core.LabelAppID] = jobLogSrvID
+	instPod.CreationTimestamp = metav1.NewTime(created.Add(time.Second))
+
+	jobPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "job-cmd-abcde",
+			Namespace:         "default",
+			CreationTimestamp: metav1.NewTime(created.Add(time.Minute)),
+			Labels: map[string]string{
+				core.PodLabelApp:       "web",
+				core.PodLabelComponent: appv1alpha1.ComponentJob,
+				appv1alpha1.LabelJob:   jobLogID,
+			},
+		},
+	}
+	shellPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "job-shell-fghij",
+			Namespace:         "default",
+			CreationTimestamp: metav1.NewTime(created.Add(2 * time.Minute)),
+			Labels: map[string]string{
+				core.PodLabelApp:       "web",
+				core.PodLabelComponent: appv1alpha1.ComponentJob,
+				appv1alpha1.LabelJob:   "job-d4b2c0j5lhkc73a1b2c2",
+			},
+		},
+	}
+
+	podLines := map[string][]string{
+		instPod.Name:  {"2026-12-12T10:05:00Z serving"},
+		jobPod.Name:   {"2026-12-12T10:05:01Z one-off job stdout"},
+		shellPod.Name: {"2026-12-12T10:05:02Z ==> Running '/bex-health/ssh-helper idle'"},
+	}
+
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "session"})
+
+	t.Run("ownPods excludes job and shell pods", func(t *testing.T) {
+		svc := newService(podLines, app.DeepCopy(), instPod.DeepCopy(), jobPod.DeepCopy(), shellPod.DeepCopy())
+		var q LogQuery
+		q.scopeToApp(app)
+		pods, err := svc.ownPods(ctx, "default", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, p := range pods {
+			names = append(names, p.Name)
+		}
+		if !slices.Equal(names, []string{instPod.Name}) {
+			t.Fatalf("ownPods = %v, want [%s]", names, instPod.Name)
+		}
+	})
+
+	t.Run("pod-log fallback QueryLogs and Logs exclude job and shell pods", func(t *testing.T) {
+		svc := newService(podLines, app.DeepCopy(), instPod.DeepCopy(), jobPod.DeepCopy(), shellPod.DeepCopy())
+		svc.Base.Workspace = homeWorkspaceOnly{}
+		var readPods []string
+		baseLogs := svc.PodLogs
+		svc.PodLogs = func(ctx context.Context, ns, pod, container string, tail int64) (io.ReadCloser, error) {
+			readPods = append(readPods, pod)
+			return baseLogs(ctx, ns, pod, container, tail)
+		}
+
+		got, err := svc.QueryLogs(ctx, LogQuery{App: jobLogSrvID, Since: created})
+		if err != nil {
+			t.Fatalf("QueryLogs: %v", err)
+		}
+		if len(got) != 1 || got[0].Message != "serving" {
+			t.Fatalf("QueryLogs entries = %+v, want only the service instance's line", got)
+		}
+		if !slices.Equal(readPods, []string{instPod.Name}) {
+			t.Fatalf("QueryLogs read pods = %v, want [%s]", readPods, instPod.Name)
+		}
+
+		readPods = nil
+		got, err = svc.Logs(ctx, jobLogSrvID, 0)
+		if err != nil {
+			t.Fatalf("Logs: %v", err)
+		}
+		if len(got) != 1 || got[0].Message != "serving" {
+			t.Fatalf("Logs entries = %+v, want only the service instance's line", got)
+		}
+		if !slices.Equal(readPods, []string{instPod.Name}) {
+			t.Fatalf("Logs read pods = %v, want [%s]", readPods, instPod.Name)
+		}
+	})
+
+	t.Run("followLogs excludes active and newly-created job and shell pods", func(t *testing.T) {
+		lateShellPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "job-shell-late9",
+				Namespace:         "default",
+				CreationTimestamp: metav1.NewTime(created.Add(3 * time.Minute)),
+				Labels: map[string]string{
+					core.PodLabelApp:       "web",
+					core.PodLabelComponent: appv1alpha1.ComponentJob,
+					appv1alpha1.LabelJob:   "job-d4b2c0j5lhkc73a1b2c3",
+				},
+			},
+		}
+		allLines := map[string][]string{
+			instPod.Name:      podLines[instPod.Name],
+			jobPod.Name:       podLines[jobPod.Name],
+			shellPod.Name:     podLines[shellPod.Name],
+			lateShellPod.Name: {"2026-12-12T10:05:03Z ==> Running '/bex-health/ssh-helper idle'"},
+		}
+		svc := newService(allLines, app.DeepCopy(), instPod.DeepCopy(), jobPod.DeepCopy(), shellPod.DeepCopy())
+		svc.Base.Workspace = homeWorkspaceOnly{}
+		svc.TailRelistInterval = 5 * time.Millisecond
+
+		var mu sync.Mutex
+		var followed []string
+		baseFollow := svc.PodLogsFollow
+		svc.PodLogsFollow = func(ctx context.Context, ns, pod, container string, since time.Time) (io.ReadCloser, error) {
+			mu.Lock()
+			followed = append(followed, pod)
+			mu.Unlock()
+			return baseFollow(ctx, ns, pod, container, since)
+		}
+
+		tailCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var got []LogEntry
+		firstSeen := make(chan struct{}, 1)
+		done := make(chan error, 1)
+		go func() {
+			done <- svc.FollowLogs(tailCtx, LogQuery{App: jobLogSrvID, Since: created}, func(e LogEntry) error {
+				mu.Lock()
+				got = append(got, e)
+				mu.Unlock()
+				select {
+				case firstSeen <- struct{}{}:
+				default:
+				}
+				return nil
+			})
+		}()
+
+		select {
+		case <-firstSeen:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for service instance log line")
+		}
+		// Add a shell pod mid-tail and wait through several relist cycles.
+		if err := svc.Base.Client.Create(ctx, lateShellPod); err != nil {
+			t.Fatalf("create late shell pod: %v", err)
+		}
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+		<-done
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(got) != 1 || got[0].Message != "serving" {
+			t.Fatalf("FollowLogs emitted = %+v, want only the service instance's line", got)
+		}
+		for _, pod := range followed {
+			if pod != instPod.Name {
+				t.Fatalf("FollowLogs tailed non-instance pod %q (all tailed: %v)", pod, followed)
+			}
+		}
+	})
+
+	t.Run("LogLabelValues excludes job pods from live instance resolution", func(t *testing.T) {
+		svc := newService(podLines, app.DeepCopy(), instPod.DeepCopy(), jobPod.DeepCopy(), shellPod.DeepCopy())
+		svc.Base.Workspace = homeWorkspaceOnly{}
+		var queries []LogQuery
+		svc.LabelValues = func(_ context.Context, _ string, label string, q LogQuery) ([]string, error) {
+			if label == LabelLevel {
+				queries = append(queries, q)
+				return []string{"info"}, nil
+			}
+			// Return no historical instances from Loki so live ownPods is the
+			// only candidate source for translateInstanceFilter.
+			return nil, nil
+		}
+
+		jobInstanceID := ids.ServiceInstanceID(jobLogSrvID, jobPod.Name)
+		if _, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{
+			App:      jobLogSrvID,
+			Instance: []string{jobInstanceID},
+			Since:    created,
+		}); err != nil {
+			t.Fatalf("LogLabelValues(job instance): %v", err)
+		}
+		if len(queries) != 1 {
+			t.Fatalf("LabelValues queries = %d, want 1", len(queries))
+		}
+		if !slices.Equal(queries[0].Instance, []string{noSuchInstance}) {
+			t.Fatalf("resolved job instance filter = %v, want [%s] (job pod must not resolve)", queries[0].Instance, noSuchInstance)
+		}
+
+		queries = nil
+		if _, err := svc.LogLabelValues(ctx, LabelLevel, LogQuery{
+			App:      jobLogSrvID,
+			Instance: []string{"*"},
+			Since:    created,
+		}); err != nil {
+			t.Fatalf("LogLabelValues(*): %v", err)
+		}
+		if len(queries) != 1 {
+			t.Fatalf("LabelValues(*) queries = %d, want 1", len(queries))
+		}
+		if !slices.Equal(queries[0].Instance, []string{instPod.Name}) {
+			t.Fatalf("resolved wildcard instance filter = %v, want [%s]", queries[0].Instance, instPod.Name)
+		}
+	})
+
+	t.Run("job log reads keep working unchanged alongside service reads", func(t *testing.T) {
+		var reads []LogQuery
+		svc := jobLogsService(&reads)
+		if err := svc.Base.Client.Create(ctx, instPod.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Base.Client.Create(ctx, jobPod.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.QueryLogs(ctx, LogQuery{App: jobLogID, Since: created})
+		if err != nil {
+			t.Fatalf("QueryLogs(job): %v", err)
+		}
+		if len(got) != 1 || got[0].Message != "hi" || got[0].Labels["service"] != jobLogID {
+			t.Fatalf("job QueryLogs = %+v", got)
+		}
+		if len(reads) != 1 || !reads[0].job || reads[0].appID != jobLogID {
+			t.Fatalf("job store reads = %+v", reads)
+		}
+	})
 }

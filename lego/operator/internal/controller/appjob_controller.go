@@ -478,7 +478,10 @@ func (r *AppReconciler) appJobPodTemplate(ctx context.Context, app *appv1alpha1.
 // ("does not run your service's start command", render.com/docs/ssh). The
 // helper is mounted as a service's pods mount it (carriesHelpers): the gateway
 // execs the user's login shell, SFTP and port-forward relays through it, and
-// `idle` needs no shell or sleep in the image.
+// `idle` needs no shell or sleep in the image. On native images, passing the
+// helper directly as native-init's args still runs linkSecretFiles (preserving
+// /etc/secrets symlinks in the service root) while skipping native-init's
+// `<shell> -c` announce banner and extra bash wrapper (w38/001).
 func (r *AppReconciler) shellPod(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.App, image string, launch launchMode) error {
 	if r.BackupHelperImage == "" {
 		return fmt.Errorf("%w: this cluster has no helper image for a shell instance", errAppJobNotRunnable)
@@ -486,11 +489,11 @@ func (r *AppReconciler) shellPod(tmpl *corev1.PodTemplateSpec, app *appv1alpha1.
 	spec := &tmpl.Spec
 	container := &spec.Containers[0]
 	container.Command, container.Args = nil, nil
-	idle := appv1alpha1.SSHHelperPath + " idle"
+	idle := []string{appv1alpha1.SSHHelperPath, "idle"}
 	if runsNativeEntrypoint(app, image, launch) {
-		container.Args = nativeStartArgs(idle)
+		container.Args = idle
 	} else {
-		container.Command = []string{appv1alpha1.SSHHelperPath, "idle"}
+		container.Command = idle
 	}
 	container.VolumeMounts = append(container.VolumeMounts, healthProbeMount(r.HealthProbeImageVolume))
 	if r.HealthProbeImageVolume {

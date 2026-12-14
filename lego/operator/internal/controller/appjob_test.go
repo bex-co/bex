@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/bex-co/bex/lego/operator/internal/build"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -277,5 +278,128 @@ func TestRenamePodSecretsKeepsPrecedence(t *testing.T) {
 	}
 	if spec.Containers[0].Env[0].ValueFrom.SecretKeyRef.Name != "dpg-1-app" {
 		t.Fatal("a datastore credential must keep its live Secret")
+	}
+}
+
+// TestShellPodNativeLaunch pins w38/001: native ephemeral and cron shell pods
+// invoke the ssh-helper directly as native-init's args (never via bash -c),
+// so native-init still links /etc/secrets into the service root while skipping
+// its `<shell> -c` announce banner and extra bash wrapper. Non-native images
+// keep Command = [SSHHelperPath, "idle"].
+func TestShellPodNativeLaunch(t *testing.T) {
+	wantIdle := []string{appv1alpha1.SSHHelperPath, "idle"}
+	cases := []struct {
+		name       string
+		app        *appv1alpha1.App
+		image      string
+		launch     launchMode
+		wantNative bool
+	}{
+		{
+			name: "native web service with unknown recorded launch",
+			app: &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "ns"},
+				Spec: appv1alpha1.AppSpec{
+					Repo: "https://github.com/acme/web", Runtime: "node", Builder: build.BuilderNative,
+					StartCommand: "node server.js", Tier: "starter", FilesFromSecrets: []string{"web-files"},
+				},
+			},
+			image:      "zot.test:5000/web@sha256:1",
+			launch:     launchUnknown,
+			wantNative: true,
+		},
+		{
+			name: "native web service with recorded native-args launch",
+			app: &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "ns"},
+				Spec: appv1alpha1.AppSpec{
+					Repo: "https://github.com/acme/web", Runtime: "node", Builder: build.BuilderNative,
+					StartCommand: "node server.js", Tier: "starter",
+				},
+			},
+			image:      "zot.test:5000/web@sha256:1",
+			launch:     launchNativeArgs,
+			wantNative: true,
+		},
+		{
+			name: "native cron job with recorded native-args launch",
+			app: &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "cron", Namespace: "ns"},
+				Spec: appv1alpha1.AppSpec{
+					Type: appv1alpha1.TypeCronJob, Schedule: "0 * * * *",
+					Repo: "https://github.com/acme/cron", Runtime: "python", Builder: build.BuilderNative,
+					StartCommand: "python job.py", Command: "python job.py", Tier: "starter",
+					FilesFromSecrets: []string{"cron-files"},
+				},
+			},
+			image:      "zot.test:5000/cron@sha256:2",
+			launch:     launchNativeArgs,
+			wantNative: true,
+		},
+		{
+			name: "native cron job with unknown recorded launch",
+			app: &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "cron", Namespace: "ns"},
+				Spec: appv1alpha1.AppSpec{
+					Type: appv1alpha1.TypeCronJob, Schedule: "0 * * * *",
+					Repo: "https://github.com/acme/cron", Runtime: "python", Builder: build.BuilderNative,
+					StartCommand: "python job.py", Command: "python job.py", Tier: "starter",
+				},
+			},
+			image:      "zot.test:5000/cron@sha256:2",
+			launch:     launchUnknown,
+			wantNative: true,
+		},
+		{
+			name: "docker image service",
+			app: &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "img", Namespace: "ns"},
+				Spec:       appv1alpha1.AppSpec{Image: "nginx:1", Tier: "starter"},
+			},
+			image:      "nginx:1",
+			launch:     launchUnknown,
+			wantNative: false,
+		},
+		{
+			name: "dockerfile service with shell launch",
+			app: &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "docker", Namespace: "ns"},
+				Spec:       appv1alpha1.AppSpec{Repo: "https://github.com/acme/d", Runtime: "docker", Tier: "starter"},
+			},
+			image:      "zot.test:5000/docker@sha256:3",
+			launch:     launchShell,
+			wantNative: false,
+		},
+	}
+
+	r := &AppReconciler{BackupHelperImage: "ghcr.io/bex-co/bex-operator@sha256:" + strings.Repeat("2", 64)}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := r.cronPodSpec(tc.app, tc.image, 10000, nil, tc.launch, "")
+			if err := r.shellPod(&tmpl, tc.app, tc.image, tc.launch); err != nil {
+				t.Fatalf("shellPod: %v", err)
+			}
+			c := tmpl.Spec.Containers[0]
+			if tc.wantNative {
+				if len(c.Command) != 0 {
+					t.Fatalf("native shell Command = %q, want empty so native-init stays ENTRYPOINT", c.Command)
+				}
+				if !slices.Equal(c.Args, wantIdle) {
+					t.Fatalf("native shell Args = %q, want %q (no bash -c wrapper or announce trigger)", c.Args, wantIdle)
+				}
+			} else {
+				if !slices.Equal(c.Command, wantIdle) || len(c.Args) != 0 {
+					t.Fatalf("non-native shell Command = %q Args = %q, want Command=%q Args=[]", c.Command, c.Args, wantIdle)
+				}
+			}
+			if len(tc.app.Spec.FilesFromSecrets) > 0 {
+				hasSecretsMount := slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+					return m.MountPath == secretFilesMountPath
+				})
+				if !hasSecretsMount {
+					t.Fatalf("shell pod lost %s volume mount: %+v", secretFilesMountPath, c.VolumeMounts)
+				}
+			}
+		})
 	}
 }

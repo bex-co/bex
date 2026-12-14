@@ -11,4 +11,4 @@
 
 ## Inbox
 
-- [ ] **001** — [Exclude one-off job and ephemeral shell pods from service live log tail / pod-log fallback, and silence `native-init`'s `==> Running '/bex-ssh idle'` banner](001.md) (~45m) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 5; verified at `dcfaac9296`)
+- [x] **001** — [Exclude one-off job and ephemeral shell pods from service live log tail / pod-log fallback, and silence `native-init`'s `==> Running '/bex-ssh idle'` banner](done/001.md) (~45m) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 5; verified at `dcfaac9296`)
