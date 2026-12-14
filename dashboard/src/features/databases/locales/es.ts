@@ -279,8 +279,8 @@ const esDatabases: Record<string, TranslationEntry> = {
       "Upgrade CTA button inside the Postgres cap-limit Alert (w7/m9)",
   },
   "databases.metaTitle": {
-    message: "Detalles",
-    description: "Database detail metadata card title",
+    message: "General",
+    description: "Info page's General card title (Render's General, w6/m1096)",
   },
   "databases.statusReasonClusterFailed": {
     message:
@@ -1229,7 +1229,7 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessDescription": {
     message:
-      "Restringe el endpoint externo, agrupa conexiones y administra los usuarios de la base de datos.",
+      "Restringe el endpoint externo y administra los usuarios de la base de datos.",
     description: "Access-control panel card description",
   },
   "databases.accessAllowList": {
@@ -1376,62 +1376,47 @@ const esDatabases: Record<string, TranslationEntry> = {
     message: "No se pudo eliminar {name}. Inténtalo de nuevo.",
     description: "Toast when deleting a credential fails",
   },
-  "databases.accessPooler": {
-    message: "Agrupación de conexiones",
-    description: "Access panel section heading (PgBouncer pooler strings)",
-  },
-  "databases.accessPoolerHint": {
-    message:
-      "Cadenas de conexión agrupadas a través de PgBouncer, para clientes con muchas conexiones.",
-    description: "Access panel pooler helper text",
-  },
-  "databases.accessPoolerReveal": {
-    message: "Mostrar cadenas agrupadas",
-    description: "Access panel button to fetch the pooled connection strings",
-  },
-  "databases.accessPoolerDisabled": {
-    message:
-      "Activa la agrupación de conexiones más arriba para obtener cadenas de conexión agrupadas.",
-    description:
-      "Access panel shown when no pooler is enabled; points at the Connection Pool switch in the section heading (w2/m307)",
-  },
-  "databases.accessPoolerInternal": {
+  "databases.connPooledInternal": {
     message: "Conexión agrupada interna",
-    description: "Access panel pooled-string label (in-cluster)",
+    description:
+      "Connections card: the pooled-string label (in-cluster, w6/m1096)",
   },
-  "databases.accessPoolerPlanUnsupported": {
+  "databases.poolerPlanUnsupported": {
     message:
       "Este plan no admite la agrupación de conexiones. Elige un plan que la admita antes de habilitar un pooler.",
-    description: "Pooler empty state on an unsupported plan",
+    description:
+      "General card: under the Connection Pool switch on a plan that cannot pool (w6/m1096)",
   },
-  "databases.accessPoolerExternal": {
+  "databases.connPooledExternal": {
     message: "Conexión agrupada externa",
-    description: "Access panel pooled-string label (public)",
+    description: "Connections card: the pooled-string label (public, w6/m1096)",
   },
-  "databases.accessPoolerReplicaInternal": {
+  "databases.connPooledReplicaInternal": {
     message: "Conexión agrupada interna, réplica de lectura {name}",
     description:
-      "Access panel pooled-string label for a read replica's in-cluster pooled connection (w6/m458)",
+      "Connections card: a read replica's in-cluster pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerReplicaExternal": {
+  "databases.connPooledReplicaExternal": {
     message: "Conexión agrupada externa, réplica de lectura {name}",
     description:
-      "Access panel pooled-string label for a read replica's public pooled connection (w6/m458)",
+      "Connections card: a read replica's public pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerError": {
-    message: "No se pudieron cargar las cadenas de conexión agrupadas.",
-    description: "Toast when revealing pooled strings fails",
-  },
-  "databases.accessPoolerStarting": {
+  "databases.connPoolerStarting": {
     message:
-      "La agrupación de conexiones se está iniciando. Las cadenas de conexión agrupadas aparecerán aquí cuando PgBouncer esté listo.",
+      "La agrupación de conexiones se está iniciando. Cuando PgBouncer esté listo, vuelve a mostrar la información de conexión para obtener las cadenas de conexión agrupadas.",
     description:
-      "Access panel when pooling is on but the operator has not published the pooler hosts yet (w2/m307)",
+      "Connections card, after a reveal, when pooling is on but the operator has not published the pooler hosts yet (w2/m307, w6/m1096)",
   },
   "databases.poolerToggleLabel": {
     message: "Pool de conexiones",
     description:
-      "Accessible label of the Connection Pool switch (Render's Info > Connection Pool, w2/m307)",
+      "General card: the Connection Pool switch's label (Render's Info > General > Connection Pool, w2/m307, w6/m1096)",
+  },
+  "databases.poolerHint": {
+    message:
+      "Ejecuta un pool de conexiones (PgBouncer) junto a tu instancia. Sus cadenas de conexión agrupadas están en Conexiones.",
+    description:
+      "General card: help under the Connection Pool switch's label, Render's 'Run a connection pool alongside your instance.' (w6/m1096)",
   },
   "databases.poolerEnableTitle": {
     message: "¿Habilitar la agrupación de conexiones para {name}?",
@@ -1445,9 +1430,9 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "Las conexiones directas no se ven afectadas, y los clientes existentes siguen usándolas hasta que los cambies a una cadena de conexión agrupada. Las cadenas de conexión agrupadas aparecerán en esta sección cuando PgBouncer esté listo.",
+      "Las conexiones directas no se ven afectadas, y los clientes existentes siguen usándolas hasta que los cambies a una cadena de conexión agrupada. Las cadenas de conexión agrupadas aparecerán en Conexiones cuando PgBouncer esté listo.",
     description:
-      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093); the pooled strings are on the Connections card (w6/m1096)",
   },
   "databases.poolerDisableBody": {
     message:

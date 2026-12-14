@@ -4629,7 +4629,7 @@ export function WebhookDetailShellSkeleton() {
 
 /**
  * A Postgres database's Info page before the database resolves (w3/m641):
- * its cards in its order (Details, Connections, Access control, the SQL
+ * its cards in its order (General, Connections, Access control, the SQL
  * console, then the danger zone's actions), each at the ready card's bounds.
  */
 export function DatabaseInfoSkeleton() {

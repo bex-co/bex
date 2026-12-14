@@ -278,8 +278,8 @@ const jaDatabases: Record<string, TranslationEntry> = {
       "Upgrade CTA button inside the Postgres cap-limit Alert (w7/m9)",
   },
   "databases.metaTitle": {
-    message: "詳細",
-    description: "Database detail metadata card title",
+    message: "一般",
+    description: "Info page's General card title (Render's General, w6/m1096)",
   },
   "databases.statusReasonClusterFailed": {
     message:
@@ -1198,8 +1198,7 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description: "Access-control panel card title",
   },
   "databases.accessDescription": {
-    message:
-      "外部エンドポイントの制限、接続のプーリング、データベースユーザーの管理を行います。",
+    message: "外部エンドポイントの制限とデータベースユーザーの管理を行います。",
     description: "Access-control panel card description",
   },
   "databases.accessAllowList": {
@@ -1347,62 +1346,47 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "{name} を削除できませんでした。もう一度お試しください。",
     description: "Toast when deleting a credential fails",
   },
-  "databases.accessPooler": {
-    message: "コネクションプーリング",
-    description: "Access panel section heading (PgBouncer pooler strings)",
-  },
-  "databases.accessPoolerHint": {
-    message:
-      "接続数の多いクライアント向けに、PgBouncer 経由でルーティングされるプール接続文字列です。",
-    description: "Access panel pooler helper text",
-  },
-  "databases.accessPoolerReveal": {
-    message: "プール接続文字列を表示",
-    description: "Access panel button to fetch the pooled connection strings",
-  },
-  "databases.accessPoolerDisabled": {
-    message:
-      "プール接続文字列を取得するには、上のコネクションプーリングをオンにしてください。",
-    description:
-      "Access panel shown when no pooler is enabled; points at the Connection Pool switch in the section heading (w2/m307)",
-  },
-  "databases.accessPoolerInternal": {
+  "databases.connPooledInternal": {
     message: "内部プール接続",
-    description: "Access panel pooled-string label (in-cluster)",
+    description:
+      "Connections card: the pooled-string label (in-cluster, w6/m1096)",
   },
-  "databases.accessPoolerPlanUnsupported": {
+  "databases.poolerPlanUnsupported": {
     message:
       "このプランはコネクションプーリングに対応していません。プーラーを有効にする前に、対応しているプランを選択してください。",
-    description: "Pooler empty state on an unsupported plan",
+    description:
+      "General card: under the Connection Pool switch on a plan that cannot pool (w6/m1096)",
   },
-  "databases.accessPoolerExternal": {
+  "databases.connPooledExternal": {
     message: "外部プール接続",
-    description: "Access panel pooled-string label (public)",
+    description: "Connections card: the pooled-string label (public, w6/m1096)",
   },
-  "databases.accessPoolerReplicaInternal": {
+  "databases.connPooledReplicaInternal": {
     message: "内部プール接続(リードレプリカ {name})",
     description:
-      "Access panel pooled-string label for a read replica's in-cluster pooled connection (w6/m458)",
+      "Connections card: a read replica's in-cluster pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerReplicaExternal": {
+  "databases.connPooledReplicaExternal": {
     message: "外部プール接続(リードレプリカ {name})",
     description:
-      "Access panel pooled-string label for a read replica's public pooled connection (w6/m458)",
+      "Connections card: a read replica's public pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerError": {
-    message: "プール接続文字列を読み込めませんでした。",
-    description: "Toast when revealing pooled strings fails",
-  },
-  "databases.accessPoolerStarting": {
+  "databases.connPoolerStarting": {
     message:
-      "コネクションプーリングを起動しています。PgBouncer の準備ができると、プール接続文字列がここに表示されます。",
+      "コネクションプーリングを起動しています。PgBouncer の準備ができたら、接続情報をもう一度表示するとプール接続文字列を取得できます。",
     description:
-      "Access panel when pooling is on but the operator has not published the pooler hosts yet (w2/m307)",
+      "Connections card, after a reveal, when pooling is on but the operator has not published the pooler hosts yet (w2/m307, w6/m1096)",
   },
   "databases.poolerToggleLabel": {
     message: "コネクションプール",
     description:
-      "Accessible label of the Connection Pool switch (Render's Info > Connection Pool, w2/m307)",
+      "General card: the Connection Pool switch's label (Render's Info > General > Connection Pool, w2/m307, w6/m1096)",
+  },
+  "databases.poolerHint": {
+    message:
+      "インスタンスと並べてコネクションプール（PgBouncer）を実行します。プール接続文字列は「接続」にあります。",
+    description:
+      "General card: help under the Connection Pool switch's label, Render's 'Run a connection pool alongside your instance.' (w6/m1096)",
   },
   "databases.poolerEnableTitle": {
     message: "{name} のコネクションプーリングを有効にしますか？",
@@ -1416,9 +1400,9 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "直接接続には影響しません。既存のクライアントは、プール接続文字列に切り替えるまで直接接続を使い続けます。PgBouncer の準備ができると、プール接続文字列がこのセクションに表示されます。",
+      "直接接続には影響しません。既存のクライアントは、プール接続文字列に切り替えるまで直接接続を使い続けます。PgBouncer の準備ができると、プール接続文字列が「接続」に表示されます。",
     description:
-      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093); the pooled strings are on the Connections card (w6/m1096)",
   },
   "databases.poolerDisableBody": {
     message:

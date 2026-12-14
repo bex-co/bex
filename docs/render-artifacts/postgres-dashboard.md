@@ -45,7 +45,7 @@ The layout's document title is `<name> ・ Database` on every page. Its header c
 
 Each page's cards, in Render's order:
 
-- **Info** (`eI`): the clone, expiry and storage-almost-full banners, the title "Info", then **General** (Name, Created, Status, PostgreSQL Version, Region, **Read Replicas** with Add Read Replica, or a replica's Primary link, Datadog API key), a replica's compute plan (replicas only), **Connections** (Hostname, Port, Database, Username, Password, Internal and External Database URL), **Credentials** (primary), **Networking** (the IP allow list, primary), a log stream override, **PostgreSQL Configuration Overrides**, and the delete card, which also holds **Restart Database** and **Suspend Database**.
+- **Info** (`eI`): the clone, expiry and storage-almost-full banners, the title "Info", then **General** (Name, Created, Status, PostgreSQL Version, Region, **Read Replicas** with Add Read Replica, or a replica's Primary link, Storage, Storage Autoscaling, Datadog API key, **Connection Pool**), a replica's compute plan (replicas only), **Connections** (Hostname, Port, Database, Username, Password, Internal and External Database URL, PSQL Command, and the two Connection Pool URLs while pooling is on), **Credential Rotation** (primary; titled **Credentials** while it cannot be used), **Networking** (the IP allow list, primary), a log stream override, **PostgreSQL Configuration Overrides**, and the delete card, which also holds **Restart Database** and **Suspend Database**. The 2026-12-14 reading is in [Info cards](#info-cards-w6m1096).
 - **Plan** (`vve`, primary): the storage-almost-full banner, **Compute** (`#compute`: the plan cards, Edit, then "Review your compute and storage selections" and Update compute), **Storage** (`#storage`), **Storage Autoscaling**, **High Availability** (`#high-availability`: the switch and "Manually trigger a failover"). No title heading.
 - **Recovery** (`Vve`): the title "Recovery", **Point-in-Time Recovery**, the storage-almost-full banner, **Export**. A replica reads "Backups are only taken for primary databases."
 - **Apps**: the title "Apps", pgAdmin and PgHero ([postgres-admin-apps.md](postgres-admin-apps.md)).
@@ -60,9 +60,11 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 
 | bex card (old anchor) | Page | Render counterpart |
 | --- | --- | --- |
-| Details (`#metadata`) | Info | General |
+| General, titled Details until [w6/m1096](../../.pm/w6/blocked/m1096/README.md) (`#metadata`) | Info | General |
 | Connections (`#connection`) | Info | Connections |
-| Access control (`#access-control`): credentials, IP allow list, pooler | Info | Credentials, Networking |
+| Access control (`#access-control`): credentials, IP allow list | Info | Credential Rotation, Networking |
+| Connection pool switch (in Access control until w6/m1096) | Info, the General card's last field | General's Connection Pool |
+| Pooled connection strings (Access control's own reveal until w6/m1096) | Info, Connections, while pooling is on | Connections' Internal and External Connection Pool URL |
 | SQL console (`#sql-console`) | Info | none; it sits before the danger zone |
 | Danger zone (`#danger-zone`): delete, restart, suspend | Info | the delete card |
 | Metrics (`#metrics`) | Metrics | the metric groups |
@@ -70,7 +72,7 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 | Plan (`#plan`) with its Storage row | Plan | Compute, Storage |
 | Disk autoscaling (was in the Metrics card's disk header) | Plan, a row under Storage | Storage Autoscaling |
 | High availability (`#high-availability`): the switch and failover | Plan | High Availability |
-| Read replicas (in High availability until [w3-routine/116](../../.pm/w3-routine/done/116.md)) | Info, the Details card's last field | General's Read Replicas |
+| Read replicas (in High availability until [w3-routine/116](../../.pm/w3-routine/done/116.md)) | Info, the General card, after its facts | General's Read Replicas |
 | Apps (`#apps`) | Apps | Apps |
 | Recovery (`#recovery`) | Recovery | Point-in-Time Recovery, Export |
 
@@ -80,7 +82,7 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 - `/databases/<id>` and `/databases/<id>/info` show Info; `/logs`, `/metrics`, `/plan`, `/apps` and `/recovery` show their pages, each with its sidebar label as its heading and a document title led by it ("Recovery ・ orders ・ Database ・ bex Dashboard"). Render's `/d/<id>/<page>` reaches them through the `/d/` alias, query and hash kept.
 - `/upgrade` lands on `/plan`, `/high-availability-upgrade` on `/plan#high-availability`, `/metrics/<period>` on `/metrics`, and `/version-upgrade`, `/sharing` and any other sub-path on Info.
 - The old single page's links land on their page: `?tab=logs` on `/logs` with its range and filter keys, and each anchor of a card that left Info on that card's page, the hash kept.
-- A database's read replicas, with Add read replica and each replica's Remove, are the Details card's last field on Info, under its facts, as Render's General card ends with Read Replicas ([w3-routine/116](../../.pm/w3-routine/done/116.md), 2026-11-27). Plan's High Availability card holds only the switch and failover.
+- A database's read replicas, with Add read replica and each replica's Remove, are a field of Info's General card, under its facts, as Render's General card lists Read Replicas ([w3-routine/116](../../.pm/w3-routine/done/116.md), 2026-11-27). The Connection Pool switch follows them ([Info cards](#info-cards-w6m1096)). Plan's High Availability card holds only the switch and failover.
 - Logs and Metrics draw no database header, as Render's do ([w3-routine/117](../../.pm/w3-routine/done/117.md), 2026-11-27): each opens on its heading, then the log viewer's toolbar or the charts, and so does its loading frame. Render's Postgres layout passes `hideResourceHeader` on those two pages (`index-D5V4ZgbE.js`, through the fluid-layout hook of `CronJob-DioyV2Vf.js`), and a signed-in, read-only walk on 2026-11-25 confirmed it: Info draws the header, Logs (at 1440 and 390) and Metrics (at 1440) do not ([w3-routine/106](../../.pm/w3-routine/done/106.md)). The sidebar and the breadcrumb still name the database there. The clone banner stays above every page, Logs and Metrics included, since Render draws it in the layout's body, not under its header. Every other page keeps the header.
 
 ## Still apart
@@ -161,7 +163,7 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 
 ### What bex does (w3-routine/m675, w3-routine/133)
 
-- Info, Plan, Apps and Recovery have the header (`DatastoreHeader`, `dashboard/src/common/components/datastore-header.tsx`): the `POSTGRESQL` eyebrow with the database icon, then one row with the name, the plan badge (plus "Upgrade your instance" with a forward arrow on a Free plan, linking `/databases/<id>/plan`), and View docs and Connect at the row's end, then the **Service ID** row (`dpg-…`) with its copy button — and no status badge (status lives in Info's Details card). At 390 the actions wrap under the name. Logs and Metrics have none, as on Render (w3-routine/117).
+- Info, Plan, Apps and Recovery have the header (`DatastoreHeader`, `dashboard/src/common/components/datastore-header.tsx`): the `POSTGRESQL` eyebrow with the database icon, then one row with the name, the plan badge (plus "Upgrade your instance" with a forward arrow on a Free plan, linking `/databases/<id>/plan`), and View docs and Connect at the row's end, then the **Service ID** row (`dpg-…`) with its copy button — and no status badge (status lives in Info's General card). At 390 the actions wrap under the name. Logs and Metrics have none, as on Render (w3-routine/117).
 - The plan badge shows the plan's catalogue name and opens `/databases/<id>/plan`. View docs opens https://bex.co/docs/platform/postgres in a new tab.
 - Connect (`dashboard/src/common/components/datastore-connect-menu.tsx`) has Render's two tabs, titles and lines, with bex's name where Render names itself. Its links go to bex's docs and CLI page. The command is `bex psql <id>`, the CLI's Render-compatible `psql` command.
 - The external endpoint admits traffic once the database is public, bex's counterpart of a non-empty allow list. Until then the External tab shows Render's note, linking Info's Access control card (`#access-control`), which holds the IP rules. Render's `/databases/<id>/info#networking` hash is aliased to `#access-control` (`DATABASE_HASH_ALIASES`, w3-routine/133).
@@ -193,3 +195,30 @@ Read 2026-12-03 from Render's public dashboard bundle, without signing in: `NewD
 - Render's per-version warnings. bex shows none for 19, because Render's wording is served by its API and was not read (`w3-routine/186`).
 - Render titles an option with the bare number; bex writes "PostgreSQL {n}".
 - Versions 11 and 12, which Render offers a workspace that already runs one, are not offered on bex.
+
+## Info cards (w6/m1096)
+
+Read 2026-12-14 from Render's public dashboard bundle, without sign-in: `index-CyDLP_q0.js` (sha256 `1837e4b2a707…`), which the page's import map serves for `index-C1TLYQNg.js`, holds the Info page and its General, Connections, credentials and Networking cards. `VariablesActionButtons-D-pbiaMI.js` (`bb28d43bc4b6…`) holds General's Created, Status, Region, Storage, Datadog API Key and Connection Pool fields, and `ConfirmDeleteModal-DyA-o-sg.js` (`5cbd1cf73f9e…`) Connection Pool's confirmation. Find the Info page by ``title:`Info` `` beside ``title:`Credentials` ``, and the field by ``label:`Connection Pool` ``.
+
+- **Order.** Under the title "Info": **General**, a replica's compute plan (replicas only), **Connections**, the credentials card (primary), **Networking** (primary), a log stream override (when the workspace has service log streams), **PostgreSQL Configuration Overrides**, and the delete card.
+- **General.** Name, Created ("Creating since" while it is created), Status, PostgreSQL Version, Region, Read Replicas (a replica: Primary), Storage, Storage Autoscaling, Datadog API Key (primary only), and **Connection Pool**, its last field.
+- **Connection Pool.** The label "Connection Pool", the help "Run a connection pool alongside your instance." (linking the connection pooling docs), and a large switch labelled "Enabled" or "Disabled".
+  - The switch is disabled while a change is sent, and on a replica, whose tooltip reads "Replicas mirror the primary database's setting. Change the primary to change this replica." The dashboard has no plan gate of its own.
+  - Either click opens a small type-to-confirm modal titled "Enable connection pool" or "Disable connection pool". Its body reads "Enabling the connection pool will **restart the database**." ("Disabling", and **trigger a switchover** with HA). The user types `sudo enable connection pool` (or `disable`), and the buttons are Cancel and the title.
+  - Toasts: "Enabling connection pooling." or "Disabling connection pooling.", and "An error occurred while changing connection pooling."
+- **Connections.** Hostname, Port, Database and Username, then, for a member with `viewDatabaseConnectionInfo`, Password, Internal Database URL, External Database URL and PSQL Command. While pooling is on, **Internal Connection Pool URL** and **External Connection Pool URL** follow, each read on click like the others. Without an allow list the external values read "External traffic not allowed. Add IP addresses in the Networking section.", linking `#networking`.
+- **Credentials.** Titled **Credential Rotation**, with "Create new default credentials and delete the old ones when ready." (linking the credentials docs), the credentials table and "New default credential". It is titled **Credentials** in two states: "Unavailable until database is ready" while the database is not available, and the permission message for a member without `manageDatabaseCredentials`.
+- **Networking.** Titled **Networking**, with no description: "Inbound IP Restrictions" over the workspace's, the environment's and the database's own rules. A member without `updateDatabaseIPAllowList` gets the card with the permission message.
+
+### What bex does (w6/m1096)
+
+- Info's first card is titled **General**, as Render's is (`databases.metaTitle`, all eight languages). Its facts are followed by the read replicas and then the **Connection pool** switch (`DatabaseConnectionPoolField`), with Render's help reworded to say where the pooled URLs are. The switch keeps bex's confirmation, its `can_create` gate and tooltip, and its plan rule: a plan that cannot pool says so under the label and refuses to turn pooling on, and a pooler left on can always be turned off.
+- **Connections** lists the pooled URLs while pooling is on: the internal and external pooled connection, then each read replica's. They come from the card's one Reveal, masked under its one password toggle, and a toggle of the pool remounts the card, so a stale pooled URL is never left copyable. Until the operator publishes the pooler, a note says pooling is starting.
+- The Access control card holds only the IP allowlist and the credentials. Its own pooled reveal is gone, and the dashboard's `DatabasePooledConnection` query with it.
+
+### Still apart
+
+- Access control is still one card. Render's Credential Rotation and Networking cards are [w6/m1096](../../.pm/w6/blocked/m1096/README.md) t003, after [w6/m1093](../../.pm/w6/blocked/m1093/README.md) t004 rewrites the credentials section.
+- Render's switch reads "Enabled" or "Disabled" beside it; bex's switch carries no state text, as its HA and Storage Autoscaling switches do not.
+- Render's confirmation asks the user to type a sudo command and warns of a restart or switchover; bex's asks for one click and says direct connections are unaffected ([bex ahead of Render](../ADR018/bex-ahead-of-render.md), w6/m1093).
+- bex has no replica Info page, so there is no read-only replica switch; each replica's pooled URLs are on the primary's Connections card.

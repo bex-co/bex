@@ -28,6 +28,11 @@ vi.mock("@/features/databases/components/database-upgrade-notices", () => ({
 vi.mock("@/features/databases/components/database-read-replicas", () => ({
   DatabaseReadReplicas: () => <div data-testid="read-replicas" />,
 }));
+// So does the Connection Pool switch (database-connection-pool-field.test.tsx).
+vi.mock(
+  "@/features/databases/components/database-connection-pool-field",
+  () => ({ DatabaseConnectionPoolField: () => null }),
+);
 
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 import { DatabaseExpiryHint } from "@/features/databases/components/database-expiry";
@@ -60,7 +65,13 @@ function db(overrides: Partial<DatabaseDetailView> = {}): DatabaseDetailView {
 }
 
 function renderCard(database: DatabaseDetailView) {
-  render(<DatabaseMetadataCard database={database} onRenamed={vi.fn()} />);
+  render(
+    <DatabaseMetadataCard
+      database={database}
+      onRenamed={vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
 }
 
 // w8/m126: a free database shows when it expires; near or past expiry it warns

@@ -279,8 +279,8 @@ const ruDatabases: Record<string, TranslationEntry> = {
       "Upgrade CTA button inside the Postgres cap-limit Alert (w7/m9)",
   },
   "databases.metaTitle": {
-    message: "Сведения",
-    description: "Database detail metadata card title",
+    message: "Общие",
+    description: "Info page's General card title (Render's General, w6/m1096)",
   },
   "databases.statusReasonClusterFailed": {
     message:
@@ -1236,7 +1236,7 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessDescription": {
     message:
-      "Ограничивайте внешнюю точку доступа, настраивайте пул подключений и управляйте пользователями базы данных.",
+      "Ограничивайте внешнюю точку доступа и управляйте пользователями базы данных.",
     description: "Access-control panel card description",
   },
   "databases.accessAllowList": {
@@ -1383,62 +1383,47 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Не удалось удалить {name}. Попробуйте ещё раз.",
     description: "Toast when deleting a credential fails",
   },
-  "databases.accessPooler": {
-    message: "Пул подключений",
-    description: "Access panel section heading (PgBouncer pooler strings)",
-  },
-  "databases.accessPoolerHint": {
-    message:
-      "Строки подключения через пул (PgBouncer) для клиентов с большим числом подключений.",
-    description: "Access panel pooler helper text",
-  },
-  "databases.accessPoolerReveal": {
-    message: "Показать строки пула",
-    description: "Access panel button to fetch the pooled connection strings",
-  },
-  "databases.accessPoolerDisabled": {
-    message:
-      "Включите пул подключений выше, чтобы получить строки подключения через пул.",
-    description:
-      "Access panel shown when no pooler is enabled; points at the Connection Pool switch in the section heading (w2/m307)",
-  },
-  "databases.accessPoolerInternal": {
+  "databases.connPooledInternal": {
     message: "Внутреннее подключение через пул",
-    description: "Access panel pooled-string label (in-cluster)",
+    description:
+      "Connections card: the pooled-string label (in-cluster, w6/m1096)",
   },
-  "databases.accessPoolerPlanUnsupported": {
+  "databases.poolerPlanUnsupported": {
     message:
       "Этот тариф не поддерживает пул подключений. Выберите тариф с такой поддержкой, прежде чем включать пулер.",
-    description: "Pooler empty state on an unsupported plan",
+    description:
+      "General card: under the Connection Pool switch on a plan that cannot pool (w6/m1096)",
   },
-  "databases.accessPoolerExternal": {
+  "databases.connPooledExternal": {
     message: "Внешнее подключение через пул",
-    description: "Access panel pooled-string label (public)",
+    description: "Connections card: the pooled-string label (public, w6/m1096)",
   },
-  "databases.accessPoolerReplicaInternal": {
+  "databases.connPooledReplicaInternal": {
     message: "Внутреннее подключение через пул, реплика для чтения {name}",
     description:
-      "Access panel pooled-string label for a read replica's in-cluster pooled connection (w6/m458)",
+      "Connections card: a read replica's in-cluster pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerReplicaExternal": {
+  "databases.connPooledReplicaExternal": {
     message: "Внешнее подключение через пул, реплика для чтения {name}",
     description:
-      "Access panel pooled-string label for a read replica's public pooled connection (w6/m458)",
+      "Connections card: a read replica's public pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerError": {
-    message: "Не удалось загрузить строки подключения через пул.",
-    description: "Toast when revealing pooled strings fails",
-  },
-  "databases.accessPoolerStarting": {
+  "databases.connPoolerStarting": {
     message:
-      "Пул подключений запускается. Строки подключения через пул появятся здесь, когда PgBouncer будет готов.",
+      "Пул подключений запускается. Когда PgBouncer будет готов, снова откройте данные подключения, чтобы получить строки подключения через пул.",
     description:
-      "Access panel when pooling is on but the operator has not published the pooler hosts yet (w2/m307)",
+      "Connections card, after a reveal, when pooling is on but the operator has not published the pooler hosts yet (w2/m307, w6/m1096)",
   },
   "databases.poolerToggleLabel": {
     message: "Пул подключений",
     description:
-      "Accessible label of the Connection Pool switch (Render's Info > Connection Pool, w2/m307)",
+      "General card: the Connection Pool switch's label (Render's Info > General > Connection Pool, w2/m307, w6/m1096)",
+  },
+  "databases.poolerHint": {
+    message:
+      "Запускайте пул подключений (PgBouncer) рядом с вашим экземпляром. Его строки подключения находятся в разделе «Подключения».",
+    description:
+      "General card: help under the Connection Pool switch's label, Render's 'Run a connection pool alongside your instance.' (w6/m1096)",
   },
   "databases.poolerEnableTitle": {
     message: "Включить пул подключений для {name}?",
@@ -1452,9 +1437,9 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "Прямые подключения не затрагиваются: существующие клиенты продолжают использовать их, пока вы не переведёте их на строку подключения через пул. Строки подключения через пул появятся в этом разделе, когда PgBouncer будет готов.",
+      "Прямые подключения не затрагиваются: существующие клиенты продолжают использовать их, пока вы не переведёте их на строку подключения через пул. Строки подключения через пул появятся в разделе «Подключения», когда PgBouncer будет готов.",
     description:
-      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093); the pooled strings are on the Connections card (w6/m1096)",
   },
   "databases.poolerDisableBody": {
     message:

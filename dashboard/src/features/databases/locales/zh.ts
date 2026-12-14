@@ -279,8 +279,8 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   // --- Detail metadata ---
   "databases.metaTitle": {
-    message: "详情",
-    description: "Database detail metadata card title",
+    message: "常规",
+    description: "Info page's General card title (Render's General, w6/m1096)",
   },
   "databases.statusReasonClusterFailed": {
     message: "数据库集群拒绝了该配置，最近的更改未能生效。",
@@ -1170,7 +1170,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description: "Access-control panel card title",
   },
   "databases.accessDescription": {
-    message: "限制外部访问、连接池，以及管理数据库用户。",
+    message: "限制外部访问，以及管理数据库用户。",
     description: "Access-control panel card description",
   },
   "databases.accessAllowList": {
@@ -1313,58 +1313,46 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "无法删除 {name}，请重试。",
     description: "Toast when deleting a credential fails",
   },
-  "databases.accessPooler": {
-    message: "连接池",
-    description: "Access panel section heading (PgBouncer pooler strings)",
-  },
-  "databases.accessPoolerHint": {
-    message: "通过 PgBouncer 路由的连接池字符串，适用于高连接数客户端。",
-    description: "Access panel pooler helper text",
-  },
-  "databases.accessPoolerReveal": {
-    message: "显示连接池字符串",
-    description: "Access panel button to fetch the pooled connection strings",
-  },
-  "databases.accessPoolerDisabled": {
-    message: "在上方开启连接池，即可获取连接池连接字符串。",
-    description:
-      "Access panel shown when no pooler is enabled; points at the Connection Pool switch in the section heading (w2/m307)",
-  },
-  "databases.accessPoolerInternal": {
+  "databases.connPooledInternal": {
     message: "内部连接池连接",
-    description: "Access panel pooled-string label (in-cluster)",
+    description:
+      "Connections card: the pooled-string label (in-cluster, w6/m1096)",
   },
-  "databases.accessPoolerPlanUnsupported": {
+  "databases.poolerPlanUnsupported": {
     message: "当前规格不支持连接池。请先选择支持连接池的规格，再启用连接池。",
-    description: "Pooler empty state on an unsupported plan",
+    description:
+      "General card: under the Connection Pool switch on a plan that cannot pool (w6/m1096)",
   },
-  "databases.accessPoolerExternal": {
+  "databases.connPooledExternal": {
     message: "外部连接池连接",
-    description: "Access panel pooled-string label (public)",
+    description: "Connections card: the pooled-string label (public, w6/m1096)",
   },
-  "databases.accessPoolerReplicaInternal": {
+  "databases.connPooledReplicaInternal": {
     message: "内部连接池连接(只读副本 {name})",
     description:
-      "Access panel pooled-string label for a read replica's in-cluster pooled connection (w6/m458)",
+      "Connections card: a read replica's in-cluster pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerReplicaExternal": {
+  "databases.connPooledReplicaExternal": {
     message: "外部连接池连接(只读副本 {name})",
     description:
-      "Access panel pooled-string label for a read replica's public pooled connection (w6/m458)",
+      "Connections card: a read replica's public pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerError": {
-    message: "无法加载连接池字符串。",
-    description: "Toast when revealing pooled strings fails",
-  },
-  "databases.accessPoolerStarting": {
-    message: "连接池正在启动。PgBouncer 就绪后，连接池连接字符串会显示在这里。",
+  "databases.connPoolerStarting": {
+    message:
+      "连接池正在启动。PgBouncer 就绪后，请再次显示连接信息以获取连接池连接字符串。",
     description:
-      "Access panel when pooling is on but the operator has not published the pooler hosts yet (w2/m307)",
+      "Connections card, after a reveal, when pooling is on but the operator has not published the pooler hosts yet (w2/m307, w6/m1096)",
   },
   "databases.poolerToggleLabel": {
     message: "连接池",
     description:
-      "Accessible label of the Connection Pool switch (Render's Info > Connection Pool, w2/m307)",
+      "General card: the Connection Pool switch's label (Render's Info > General > Connection Pool, w2/m307, w6/m1096)",
+  },
+  "databases.poolerHint": {
+    message:
+      "在实例旁运行连接池（PgBouncer）。其连接池连接字符串位于“连接”中。",
+    description:
+      "General card: help under the Connection Pool switch's label, Render's 'Run a connection pool alongside your instance.' (w6/m1096)",
   },
   "databases.poolerEnableTitle": {
     message: "为 {name} 启用连接池？",
@@ -1378,9 +1366,9 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "直接连接不受影响，现有客户端会继续使用直接连接，直到你将其切换到连接池连接字符串。PgBouncer 就绪后，连接池连接字符串会显示在本区域。",
+      "直接连接不受影响，现有客户端会继续使用直接连接，直到你将其切换到连接池连接字符串。PgBouncer 就绪后，连接池连接字符串会显示在“连接”中。",
     description:
-      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093); the pooled strings are on the Connections card (w6/m1096)",
   },
   "databases.poolerDisableBody": {
     message:

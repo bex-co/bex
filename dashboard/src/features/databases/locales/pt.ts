@@ -279,8 +279,8 @@ const ptDatabases: Record<string, TranslationEntry> = {
       "Upgrade CTA button inside the Postgres cap-limit Alert (w7/m9)",
   },
   "databases.metaTitle": {
-    message: "Detalhes",
-    description: "Database detail metadata card title",
+    message: "Geral",
+    description: "Info page's General card title (Render's General, w6/m1096)",
   },
   "databases.statusReasonClusterFailed": {
     message:
@@ -1225,7 +1225,7 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.accessDescription": {
     message:
-      "Restrinja o endpoint externo, agrupe conexões e gerencie usuários do banco de dados.",
+      "Restrinja o endpoint externo e gerencie usuários do banco de dados.",
     description: "Access-control panel card description",
   },
   "databases.accessAllowList": {
@@ -1372,62 +1372,47 @@ const ptDatabases: Record<string, TranslationEntry> = {
     message: "Não foi possível excluir {name}. Tente novamente.",
     description: "Toast when deleting a credential fails",
   },
-  "databases.accessPooler": {
-    message: "Pool de conexões",
-    description: "Access panel section heading (PgBouncer pooler strings)",
-  },
-  "databases.accessPoolerHint": {
-    message:
-      "Strings de conexão em pool roteadas pelo PgBouncer, para clientes com muitas conexões.",
-    description: "Access panel pooler helper text",
-  },
-  "databases.accessPoolerReveal": {
-    message: "Revelar strings em pool",
-    description: "Access panel button to fetch the pooled connection strings",
-  },
-  "databases.accessPoolerDisabled": {
-    message:
-      "Ative o pool de conexões acima para obter strings de conexão em pool.",
-    description:
-      "Access panel shown when no pooler is enabled; points at the Connection Pool switch in the section heading (w2/m307)",
-  },
-  "databases.accessPoolerInternal": {
+  "databases.connPooledInternal": {
     message: "Conexão interna em pool",
-    description: "Access panel pooled-string label (in-cluster)",
+    description:
+      "Connections card: the pooled-string label (in-cluster, w6/m1096)",
   },
-  "databases.accessPoolerPlanUnsupported": {
+  "databases.poolerPlanUnsupported": {
     message:
       "Este plano não oferece pool de conexões. Escolha um plano compatível antes de ativar um pooler.",
-    description: "Pooler empty state on an unsupported plan",
+    description:
+      "General card: under the Connection Pool switch on a plan that cannot pool (w6/m1096)",
   },
-  "databases.accessPoolerExternal": {
+  "databases.connPooledExternal": {
     message: "Conexão externa em pool",
-    description: "Access panel pooled-string label (public)",
+    description: "Connections card: the pooled-string label (public, w6/m1096)",
   },
-  "databases.accessPoolerReplicaInternal": {
+  "databases.connPooledReplicaInternal": {
     message: "Conexão interna em pool, réplica de leitura {name}",
     description:
-      "Access panel pooled-string label for a read replica's in-cluster pooled connection (w6/m458)",
+      "Connections card: a read replica's in-cluster pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerReplicaExternal": {
+  "databases.connPooledReplicaExternal": {
     message: "Conexão externa em pool, réplica de leitura {name}",
     description:
-      "Access panel pooled-string label for a read replica's public pooled connection (w6/m458)",
+      "Connections card: a read replica's public pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerError": {
-    message: "Não foi possível carregar as strings de conexão em pool.",
-    description: "Toast when revealing pooled strings fails",
-  },
-  "databases.accessPoolerStarting": {
+  "databases.connPoolerStarting": {
     message:
-      "O pool de conexões está iniciando. As strings de conexão em pool aparecem aqui quando o PgBouncer estiver pronto.",
+      "O pool de conexões está iniciando. Quando o PgBouncer estiver pronto, revele as informações de conexão novamente para obter as strings de conexão em pool.",
     description:
-      "Access panel when pooling is on but the operator has not published the pooler hosts yet (w2/m307)",
+      "Connections card, after a reveal, when pooling is on but the operator has not published the pooler hosts yet (w2/m307, w6/m1096)",
   },
   "databases.poolerToggleLabel": {
     message: "Pool de conexões",
     description:
-      "Accessible label of the Connection Pool switch (Render's Info > Connection Pool, w2/m307)",
+      "General card: the Connection Pool switch's label (Render's Info > General > Connection Pool, w2/m307, w6/m1096)",
+  },
+  "databases.poolerHint": {
+    message:
+      "Execute um pool de conexões (PgBouncer) ao lado da sua instância. As strings de conexão em pool ficam em Conexões.",
+    description:
+      "General card: help under the Connection Pool switch's label, Render's 'Run a connection pool alongside your instance.' (w6/m1096)",
   },
   "databases.poolerEnableTitle": {
     message: "Ativar o pool de conexões para {name}?",
@@ -1441,9 +1426,9 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "As conexões diretas não são afetadas, e os clientes existentes continuam usando-as até você mudá-los para uma string de conexão em pool. As strings de conexão em pool aparecem nesta seção quando o PgBouncer estiver pronto.",
+      "As conexões diretas não são afetadas, e os clientes existentes continuam usando-as até você mudá-los para uma string de conexão em pool. As strings de conexão em pool aparecem em Conexões quando o PgBouncer estiver pronto.",
     description:
-      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093); the pooled strings are on the Connections card (w6/m1096)",
   },
   "databases.poolerDisableBody": {
     message:

@@ -32,7 +32,7 @@ beforeEach(() => {
 
 describe("ConnectionInfoPanel", () => {
   it("shows only the Reveal button until asked — no credentials on screen", () => {
-    render(<ConnectionInfoPanel id="db" />);
+    render(<ConnectionInfoPanel id="db" poolerEnabled={false} />);
     expect(
       screen.getByRole("button", { name: /reveal connection info/i }),
     ).toBeInTheDocument();
@@ -46,7 +46,9 @@ describe("ConnectionInfoPanel", () => {
   // external URL. Shown before and after a reveal, and by the route-pending
   // preview, so the card never changes height.
   it("says logical replication is enabled on request, before and after a reveal", () => {
-    const { rerender } = render(<ConnectionInfoPanel id="db" />);
+    const { rerender } = render(
+      <ConnectionInfoPanel id="db" poolerEnabled={false} />,
+    );
     expect(screen.getByText("Logical replication")).toBeInTheDocument();
     const note = screen.getByText(/off by default/i);
     for (const rule of [
@@ -65,7 +67,7 @@ describe("ConnectionInfoPanel", () => {
       internalConnectionString: "postgresql://u:pw@h/db",
       psqlCommand: "psql postgresql://u:pw@h/db",
     } as ConnectionInfoView;
-    rerender(<ConnectionInfoPanel id="db" />);
+    rerender(<ConnectionInfoPanel id="db" poolerEnabled={false} />);
     expect(screen.getByText("Logical replication")).toBeInTheDocument();
     render(<DatastoreConnectionsPreview kind="postgres" />);
     expect(screen.getAllByText("Logical replication")).toHaveLength(2);
@@ -73,7 +75,7 @@ describe("ConnectionInfoPanel", () => {
 
   it("calls reveal on click", async () => {
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="db" />);
+    render(<ConnectionInfoPanel id="db" poolerEnabled={false} />);
     await user.click(
       screen.getByRole("button", { name: /reveal connection info/i }),
     );
@@ -86,7 +88,7 @@ describe("ConnectionInfoPanel", () => {
       role: "CONTRIBUTOR",
       canViewSensitive: false,
     });
-    render(<ConnectionInfoPanel id="db" />);
+    render(<ConnectionInfoPanel id="db" poolerEnabled={false} />);
     expect(
       screen.getByRole("button", { name: /reveal connection info/i }),
     ).toBeDisabled();
@@ -102,7 +104,7 @@ describe("ConnectionInfoPanel", () => {
       readReplicaConnectionStrings: [],
     };
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="db" />);
+    render(<ConnectionInfoPanel id="db" poolerEnabled={false} />);
 
     // Masked initially — the raw password is not on screen.
     expect(screen.getByText("Password")).toBeInTheDocument();
@@ -136,7 +138,9 @@ describe("ConnectionInfoPanel", () => {
       readReplicaConnectionStrings: [],
     };
     const user = userEvent.setup();
-    const { container } = render(<ConnectionInfoPanel id="db" />);
+    const { container } = render(
+      <ConnectionInfoPanel id="db" poolerEnabled={false} />,
+    );
     expect(container.textContent).not.toContain("s3cretpw");
     expect(
       screen.getByText("PGPASSWORD=•••••••• psql -h dpg-x.db.bex.co -U u db"),
@@ -162,7 +166,7 @@ describe("ConnectionInfoPanel", () => {
 
   it("renders an error state when the reveal failed", () => {
     state.error = new Error("forbidden");
-    render(<ConnectionInfoPanel id="db" />);
+    render(<ConnectionInfoPanel id="db" poolerEnabled={false} />);
     expect(
       screen.getByText("Couldn't load connection info"),
     ).toBeInTheDocument();
@@ -204,7 +208,7 @@ describe("ConnectionInfoPanel", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
     try {
-      render(<ConnectionInfoPanel id="dpg-x" />);
+      render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
 
       expect(screen.getByText("Server CA certificate")).toBeInTheDocument();
       // Instructions reference the per-database filename + PGSSLROOTCERT and
@@ -242,7 +246,7 @@ describe("ConnectionInfoPanel", () => {
       serverCaCertificate: "",
       readReplicaConnectionStrings: [],
     };
-    render(<ConnectionInfoPanel id="dpg-x" />);
+    render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
     expect(screen.getByText("External connection string")).toBeInTheDocument();
     // The password stays masked in the URL until Show password (w4/586).
     expect(
@@ -264,7 +268,7 @@ describe("ConnectionInfoPanel", () => {
       serverCaCertificate: "",
       readReplicaConnectionStrings: [],
     };
-    render(<ConnectionInfoPanel id="dpg-x" />);
+    render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
     expect(screen.queryByText("Server CA certificate")).toBeNull();
     expect(screen.getByText("psql command")).toBeInTheDocument();
   });
@@ -288,7 +292,7 @@ describe("ConnectionInfoPanel", () => {
 
     it("says the certificate is being issued while pending", () => {
       state.info = privateCA("pending");
-      render(<ConnectionInfoPanel id="dpg-x" />);
+      render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
       expect(
         screen.getByText("Publicly trusted certificate is being issued"),
       ).toBeInTheDocument();
@@ -298,7 +302,7 @@ describe("ConnectionInfoPanel", () => {
 
     it("says issuance failed and the CA path works", () => {
       state.info = privateCA("failed");
-      render(<ConnectionInfoPanel id="dpg-x" />);
+      render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
       expect(
         screen.getByText("Publicly trusted certificate not issued yet"),
       ).toBeInTheDocument();
@@ -317,10 +321,137 @@ describe("ConnectionInfoPanel", () => {
           externalConnectionString: "postgresql://u:pw@dpg-x.db.bex.co:5432/db",
           serverCaCertificate: "",
         };
-        const { unmount } = render(<ConnectionInfoPanel id="dpg-x" />);
+        const { unmount } = render(
+          <ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />,
+        );
         expect(screen.queryByText(/Publicly trusted certificate/)).toBeNull();
         unmount();
       }
+    });
+  });
+
+  // w6/m1096: Render's Connections lists the Connection Pool URLs while
+  // pooling is on, so the pooled strings moved here from Access control. They
+  // carry the password, masked under the card's one toggle (w5/185, w4/586).
+  describe("pooled URLs", () => {
+    const pooledInfo = (
+      overrides: Partial<ConnectionInfoView> = {},
+    ): ConnectionInfoView => ({
+      password: "s3cretPw",
+      internalConnectionString: "postgresql://app_user:s3cretPw@app-a:5432/app",
+      externalConnectionString: "",
+      psqlCommand: "PGPASSWORD=s3cretPw psql -h app-a -U app_user app",
+      serverCaCertificate: "",
+      readReplicaConnectionStrings: [],
+      internalConnectionPoolString:
+        "postgresql://app_user:s3cretPw@app-a:6432/app",
+      externalConnectionPoolString:
+        "postgresql://app_user:s3cretPw@app-pool.db.bex.co:5432/app",
+      replicaConnectionPoolStrings: [],
+      ...overrides,
+    });
+
+    it("lists them after the direct strings, masked until shown", async () => {
+      state.info = pooledInfo();
+      const user = userEvent.setup();
+      const { container } = render(
+        <ConnectionInfoPanel id="dpg-x" poolerEnabled />,
+      );
+      const labels = [
+        "Internal connection string",
+        "psql command",
+        "Internal pooled connection",
+        "External pooled connection",
+      ].map((label) => screen.getByText(label));
+      for (let i = 1; i < labels.length; i++) {
+        expect(
+          labels[i - 1].compareDocumentPosition(labels[i]) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+      expect(container.textContent).not.toContain("s3cretPw");
+      expect(
+        screen.getByText("postgresql://app_user:••••••••@app-a:6432/app"),
+      ).toBeInTheDocument();
+      await user.click(
+        screen.getByRole("button", {
+          name: /Copy .*External pooled connection/,
+        }),
+      );
+      expect(await navigator.clipboard.readText()).toBe(
+        "postgresql://app_user:s3cretPw@app-pool.db.bex.co:5432/app",
+      );
+      await user.click(screen.getByRole("button", { name: "Show password" }));
+      expect(
+        screen.getByText(
+          "postgresql://app_user:s3cretPw@app-pool.db.bex.co:5432/app",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    // A password a URL percent-encodes is masked as the URL spells it.
+    it("masks a percent-encoded password in a pooled URL", () => {
+      state.info = pooledInfo({
+        password: "p@ss",
+        internalConnectionPoolString:
+          "postgresql://app_user:p%40ss@app-a:6432/app",
+        externalConnectionPoolString: "",
+      });
+      const { container } = render(
+        <ConnectionInfoPanel id="dpg-x" poolerEnabled />,
+      );
+      expect(container.textContent).not.toContain("p%40ss");
+      expect(
+        screen.getByText("postgresql://app_user:••••••••@app-a:6432/app"),
+      ).toBeInTheDocument();
+    });
+
+    // w6/m458, w6/m467: Render pools every read replica of a pooled
+    // database, each in its own pool.
+    it("lists each read replica's pooled strings", () => {
+      const replicaString = (name: string, host: string, port: number) =>
+        `postgresql://app_user:s3cretPw@app-rp-${name}.${host}:${port}/app`;
+      state.info = pooledInfo({
+        externalConnectionPoolString: "",
+        replicaConnectionPoolStrings: ["analytics", "reports"].map((name) => ({
+          name,
+          internal: replicaString(name, "ns.svc", 6432),
+          external: replicaString(name, "db.bex.co", 5432),
+        })),
+      });
+      const { container } = render(
+        <ConnectionInfoPanel id="dpg-x" poolerEnabled />,
+      );
+      for (const name of ["analytics", "reports"]) {
+        expect(
+          screen.getByText(`Internal pooled connection, read replica ${name}`),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            `postgresql://app_user:••••••••@app-rp-${name}.db.bex.co:5432/app`,
+          ),
+        ).toBeInTheDocument();
+      }
+      expect(container.textContent).not.toContain("s3cretPw");
+    });
+
+    it("says pooling is starting until the operator publishes the pooler", () => {
+      state.info = pooledInfo({
+        internalConnectionPoolString: "",
+        externalConnectionPoolString: "",
+      });
+      render(<ConnectionInfoPanel id="dpg-x" poolerEnabled />);
+      expect(
+        screen.getByText(/Connection pooling is starting/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/pooled connection$/)).toBeNull();
+    });
+
+    it("shows none while pooling is off", () => {
+      state.info = pooledInfo();
+      render(<ConnectionInfoPanel id="dpg-x" poolerEnabled={false} />);
+      expect(screen.queryByText(/pooled connection/)).toBeNull();
+      expect(screen.queryByText(/Connection pooling is starting/)).toBeNull();
     });
   });
 });

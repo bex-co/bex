@@ -383,12 +383,8 @@ const postgresPanel = () => (
   <AccessControlPanel
     database={{
       id: "dpg-1",
-      name: "db",
-      plan: "basic_256mb",
-      poolerEnabled: false,
       databaseUser: "db_user",
     }}
-    onChanged={() => undefined}
   />
 );
 
@@ -535,7 +531,6 @@ describe("every Networking panel mounts the levels", () => {
         "H4:Affected by:",
         "H4:PostgreSQL Inbound IP Rules",
         "H3:Credentials",
-        "H3:Connection pooling",
       ],
     },
   ])(

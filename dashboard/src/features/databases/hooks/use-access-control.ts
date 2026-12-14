@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
 import { toast } from "sonner";
 import {
@@ -8,7 +8,6 @@ import {
   SetDatabaseIpAllowListDocument,
   CreateDatabaseCredentialDocument,
   DeleteDatabaseCredentialDocument,
-  DatabasePooledConnectionDocument,
 } from "@/graphql/definitions";
 import type { IPAllowListEntryDraft } from "@/common/lib/ip-allow-list";
 import {
@@ -22,22 +21,11 @@ import {
 } from "@/common/lib/graphql-error";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 
-export interface PooledStrings {
-  internal: string;
-  external: string;
-  /**
-   * Each read replica's pooled strings: Render pools every replica of a
-   * pooled database (w6/m458). Only replicas whose pooler is published.
-   */
-  replicas: { name: string; internal: string; external: string }[];
-}
-
 /**
  * Reads + edits a database's access controls: the external-endpoint IP allowlist
  * and Render's credentials (w5/m265 — a new credential becomes the default and
- * its password is read through the connection info, never echoed), plus an
- * on-demand reveal of the pooled connection strings (reset after a pool
- * toggle). Every mutation refetches its list so the panel reflects the operator.
+ * its password is read through the connection info, never echoed). Every
+ * mutation refetches its list so the panel reflects the operator.
  */
 export function useAccessControl(id: string) {
   const { t } = useTranslations();
@@ -160,47 +148,6 @@ export function useAccessControl(id: string) {
     [deleteCredentialMut, storeCredentials, id, t],
   );
 
-  // Pooled connection strings, revealed on demand (never on mount).
-  const [pooled, setPooled] = useState<PooledStrings | null>(null);
-  const [poolLoading, setPoolLoading] = useState(false);
-  const revealPooled = useCallback(async () => {
-    setPoolLoading(true);
-    try {
-      const res = await client.query({
-        query: DatabasePooledConnectionDocument,
-        variables: { id },
-        fetchPolicy: "network-only",
-        errorPolicy: "none",
-      });
-      const ci = res.data?.databaseConnectionInfo;
-      setPooled({
-        internal: ci?.internalConnectionPoolString ?? "",
-        external: ci?.externalConnectionPoolString ?? "",
-        replicas: (ci?.readReplicaConnectionStrings ?? []).flatMap((r) =>
-          r?.internalConnectionPoolString || r?.externalConnectionPoolString
-            ? [
-                {
-                  name: r.name ?? "",
-                  internal: r.internalConnectionPoolString ?? "",
-                  external: r.externalConnectionPoolString ?? "",
-                },
-              ]
-            : [],
-        ),
-      });
-    } catch (err) {
-      toast.error(
-        adminOnlyErrorMessage(err, t("databases.accessPoolerError"), t),
-      );
-    } finally {
-      setPoolLoading(false);
-    }
-  }, [client, id, t]);
-  // A connection-pool toggle invalidates a revealed snapshot: disabling
-  // retires its strings and enabling mints new ones once the pooler is ready,
-  // so the next look is a fresh Reveal (w2/m307).
-  const resetPooled = useCallback(() => setPooled(null), []);
-
   return {
     allowList,
     isPublic: allowListQuery.data?.database?.public,
@@ -224,9 +171,5 @@ export function useAccessControl(id: string) {
     saveAllowList,
     createCredential,
     deleteCredential,
-    pooled,
-    poolLoading,
-    revealPooled,
-    resetPooled,
   };
 }

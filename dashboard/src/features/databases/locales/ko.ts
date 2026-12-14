@@ -277,8 +277,8 @@ const koDatabases: Record<string, TranslationEntry> = {
       "Upgrade CTA button inside the Postgres cap-limit Alert (w7/m9)",
   },
   "databases.metaTitle": {
-    message: "세부 정보",
-    description: "Database detail metadata card title",
+    message: "일반",
+    description: "Info page's General card title (Render's General, w6/m1096)",
   },
   "databases.statusReasonClusterFailed": {
     message:
@@ -1190,8 +1190,7 @@ const koDatabases: Record<string, TranslationEntry> = {
     description: "Access-control panel card title",
   },
   "databases.accessDescription": {
-    message:
-      "외부 엔드포인트를 제한하고, 연결을 풀링하고, 데이터베이스 사용자를 관리합니다.",
+    message: "외부 엔드포인트를 제한하고 데이터베이스 사용자를 관리합니다.",
     description: "Access-control panel card description",
   },
   "databases.accessAllowList": {
@@ -1337,61 +1336,47 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "{name} 자격 증명을 삭제하지 못했습니다. 다시 시도하세요.",
     description: "Toast when deleting a credential fails",
   },
-  "databases.accessPooler": {
-    message: "커넥션 풀링",
-    description: "Access panel section heading (PgBouncer pooler strings)",
-  },
-  "databases.accessPoolerHint": {
-    message:
-      "연결 수가 많은 클라이언트를 위해 PgBouncer를 거치는 풀링된 연결 문자열입니다.",
-    description: "Access panel pooler helper text",
-  },
-  "databases.accessPoolerReveal": {
-    message: "풀링된 문자열 표시",
-    description: "Access panel button to fetch the pooled connection strings",
-  },
-  "databases.accessPoolerDisabled": {
-    message: "풀링된 연결 문자열을 받으려면 위에서 커넥션 풀링을 켜세요.",
-    description:
-      "Access panel shown when no pooler is enabled; points at the Connection Pool switch in the section heading (w2/m307)",
-  },
-  "databases.accessPoolerInternal": {
+  "databases.connPooledInternal": {
     message: "내부 풀링 연결",
-    description: "Access panel pooled-string label (in-cluster)",
+    description:
+      "Connections card: the pooled-string label (in-cluster, w6/m1096)",
   },
-  "databases.accessPoolerPlanUnsupported": {
+  "databases.poolerPlanUnsupported": {
     message:
       "이 요금제는 커넥션 풀링을 지원하지 않습니다. 풀러를 활성화하려면 지원하는 요금제를 선택하세요.",
-    description: "Pooler empty state on an unsupported plan",
+    description:
+      "General card: under the Connection Pool switch on a plan that cannot pool (w6/m1096)",
   },
-  "databases.accessPoolerExternal": {
+  "databases.connPooledExternal": {
     message: "외부 풀링 연결",
-    description: "Access panel pooled-string label (public)",
+    description: "Connections card: the pooled-string label (public, w6/m1096)",
   },
-  "databases.accessPoolerReplicaInternal": {
+  "databases.connPooledReplicaInternal": {
     message: "내부 풀링 연결, 읽기 복제본 {name}",
     description:
-      "Access panel pooled-string label for a read replica's in-cluster pooled connection (w6/m458)",
+      "Connections card: a read replica's in-cluster pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerReplicaExternal": {
+  "databases.connPooledReplicaExternal": {
     message: "외부 풀링 연결, 읽기 복제본 {name}",
     description:
-      "Access panel pooled-string label for a read replica's public pooled connection (w6/m458)",
+      "Connections card: a read replica's public pooled-string label (w6/m458, w6/m1096)",
   },
-  "databases.accessPoolerError": {
-    message: "풀링된 연결 문자열을 불러오지 못했습니다.",
-    description: "Toast when revealing pooled strings fails",
-  },
-  "databases.accessPoolerStarting": {
+  "databases.connPoolerStarting": {
     message:
-      "커넥션 풀링을 시작하는 중입니다. PgBouncer가 준비되면 풀링된 연결 문자열이 여기에 표시됩니다.",
+      "커넥션 풀링을 시작하는 중입니다. PgBouncer가 준비되면 연결 정보를 다시 표시해 풀링된 연결 문자열을 확인하세요.",
     description:
-      "Access panel when pooling is on but the operator has not published the pooler hosts yet (w2/m307)",
+      "Connections card, after a reveal, when pooling is on but the operator has not published the pooler hosts yet (w2/m307, w6/m1096)",
   },
   "databases.poolerToggleLabel": {
     message: "커넥션 풀",
     description:
-      "Accessible label of the Connection Pool switch (Render's Info > Connection Pool, w2/m307)",
+      "General card: the Connection Pool switch's label (Render's Info > General > Connection Pool, w2/m307, w6/m1096)",
+  },
+  "databases.poolerHint": {
+    message:
+      "인스턴스와 함께 커넥션 풀(PgBouncer)을 실행합니다. 풀링된 연결 문자열은 연결에 있습니다.",
+    description:
+      "General card: help under the Connection Pool switch's label, Render's 'Run a connection pool alongside your instance.' (w6/m1096)",
   },
   "databases.poolerEnableTitle": {
     message: "{name} 데이터베이스의 커넥션 풀링을 활성화할까요?",
@@ -1405,9 +1390,9 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "직접 연결에는 영향이 없으며, 기존 클라이언트는 풀링된 연결 문자열로 전환할 때까지 직접 연결을 계속 사용합니다. PgBouncer가 준비되면 풀링된 연결 문자열이 이 섹션에 표시됩니다.",
+      "직접 연결에는 영향이 없으며, 기존 클라이언트는 풀링된 연결 문자열로 전환할 때까지 직접 연결을 계속 사용합니다. PgBouncer가 준비되면 풀링된 연결 문자열이 연결에 표시됩니다.",
     description:
-      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093); the pooled strings are on the Connections card (w6/m1096)",
   },
   "databases.poolerDisableBody": {
     message:

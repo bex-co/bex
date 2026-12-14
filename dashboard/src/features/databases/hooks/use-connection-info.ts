@@ -30,6 +30,21 @@ export async function fetchConnectionInfo(
     psqlCommand: ci?.psqlCommand ?? "",
     serverCaCertificate: ci?.serverCaCertificate ?? "",
     externalCertificate: ci?.externalCertificate ?? "",
+    internalConnectionPoolString: ci?.internalConnectionPoolString ?? "",
+    externalConnectionPoolString: ci?.externalConnectionPoolString ?? "",
+    replicaConnectionPoolStrings: (
+      ci?.readReplicaConnectionStrings ?? []
+    ).flatMap((r) =>
+      r?.internalConnectionPoolString || r?.externalConnectionPoolString
+        ? [
+            {
+              name: r.name ?? "",
+              internal: r.internalConnectionPoolString ?? "",
+              external: r.externalConnectionPoolString ?? "",
+            },
+          ]
+        : [],
+    ),
     readReplicaConnectionStrings: [],
   };
 }

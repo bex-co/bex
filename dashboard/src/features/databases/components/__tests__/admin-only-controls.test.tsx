@@ -14,7 +14,6 @@ import {
 } from "@/test/mocks/admin-only";
 
 const reveal = vi.fn();
-const revealPooled = vi.fn();
 const saveAllowList = vi.fn();
 const conn = vi.hoisted(() => ({ error: undefined as Error | undefined }));
 
@@ -25,14 +24,6 @@ vi.mock("@/features/databases/hooks/use-connection-info", () => ({
     error: conn.error,
     reveal,
     hide: vi.fn(),
-  }),
-}));
-vi.mock("@apollo/client/react", () => ({
-  useMutation: () => [vi.fn(), { loading: false }],
-}));
-vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
-  useDatabaseInstanceTypes: () => ({
-    instanceTypes: [{ id: "basic-1gb", supportsConnectionPooling: true }],
   }),
 }));
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
@@ -48,25 +39,13 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
     saveAllowList,
     createCredential: vi.fn(),
     deleteCredential: vi.fn(),
-    pooled: null,
-    poolLoading: false,
-    revealPooled,
-    resetPooled: vi.fn(),
   }),
 }));
 
-const DATABASE = {
-  id: "dpg-orders",
-  name: "orders",
-  plan: "basic-1gb",
-  poolerEnabled: true,
-  highAvailabilityEnabled: false,
-  databaseUser: "orders_user",
-};
+const DATABASE = { id: "dpg-orders", databaseUser: "orders_user" };
 
 beforeEach(() => {
   reveal.mockReset();
-  revealPooled.mockReset();
   saveAllowList.mockReset();
   conn.error = undefined;
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
@@ -82,14 +61,14 @@ async function tooltipOf(
 }
 
 // w4/m594: in a protected environment only an Admin reveals a Postgres's
-// connection info, reads its pooled strings or changes its IP rules
-// (render.com/docs/projects). A Developer used to be offered all three and
+// connection info, pooled strings included (w6/m1096), or changes its IP
+// rules (render.com/docs/projects). A Developer used to be offered both and
 // read a 403 after the click.
 describe("a protected Postgres's admin-only controls", () => {
   it("disables the connection-info reveal for a Developer with Render's reason, and sends nothing", async () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="dpg-orders" />);
+    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled />);
     expect(useAdminOnlyActions).toHaveBeenCalledWith("database", "dpg-orders");
     const button = screen.getByRole("button", {
       name: /reveal connection info/i,
@@ -102,7 +81,7 @@ describe("a protected Postgres's admin-only controls", () => {
 
   it("keeps the reveal for an Admin", async () => {
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="dpg-orders" />);
+    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled={false} />);
     await user.click(
       screen.getByRole("button", { name: /reveal connection info/i }),
     );
@@ -112,7 +91,7 @@ describe("a protected Postgres's admin-only controls", () => {
   it("gives a Viewer the role reason", async () => {
     adminOnlyAs("viewer");
     const user = userEvent.setup();
-    render(<ConnectionInfoPanel id="dpg-orders" />);
+    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled={false} />);
     const button = screen.getByRole("button", {
       name: /reveal connection info/i,
     });
@@ -122,14 +101,14 @@ describe("a protected Postgres's admin-only controls", () => {
 
   it("reads a raced refusal as the same reason", () => {
     conn.error = codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED");
-    render(<ConnectionInfoPanel id="dpg-orders" />);
+    render(<ConnectionInfoPanel id="dpg-orders" poolerEnabled={false} />);
     expect(screen.getByRole("alert")).toHaveTextContent(ADMIN_ONLY_REASON);
   });
 
-  it("disables the IP rules and the pooled reveal for a Developer, keeping the rules listed", async () => {
+  it("disables the IP rules for a Developer, keeping the rules listed", async () => {
     adminOnlyAs("developer");
     const user = userEvent.setup();
-    render(<AccessControlPanel database={DATABASE} onChanged={vi.fn()} />);
+    render(<AccessControlPanel database={DATABASE} />);
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
     expect(
       screen.getByRole("textbox", { name: "New CIDR block" }),
@@ -140,19 +119,13 @@ describe("a protected Postgres's admin-only controls", () => {
     const remove = screen.getByRole("button", { name: /remove 203.0.113.0/i });
     expect(remove).toBeDisabled();
     await user.click(remove);
-    const pooled = screen.getByRole("button", {
-      name: /reveal pooled/i,
-    });
-    expect(pooled).toBeDisabled();
-    await user.click(pooled);
     expect(saveAllowList).not.toHaveBeenCalled();
-    expect(revealPooled).not.toHaveBeenCalled();
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeInTheDocument();
   });
 
-  it("keeps both for an Admin", async () => {
+  it("keeps the IP rules for an Admin", async () => {
     const user = userEvent.setup();
-    render(<AccessControlPanel database={DATABASE} onChanged={vi.fn()} />);
+    render(<AccessControlPanel database={DATABASE} />);
     await user.type(
       screen.getByRole("textbox", { name: "New CIDR block" }),
       "198.51.100.0/24",
@@ -160,7 +133,5 @@ describe("a protected Postgres's admin-only controls", () => {
     await user.click(screen.getByRole("button", { name: "Add" }));
     await user.click(screen.getByRole("button", { name: "Save allowlist" }));
     expect(saveAllowList).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole("button", { name: /reveal pooled/i }));
-    expect(revealPooled).toHaveBeenCalledTimes(1);
   });
 });

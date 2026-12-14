@@ -1,5 +1,5 @@
 import { useState, useId } from "react";
-import { Loader2, Plus, Trash2, Eye, EyeOff } from "lucide-react";
+import { Loader2, Plus, Trash2 } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -10,10 +10,8 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Badge } from "@/common/components/ui/badge";
-import { Switch } from "@/common/components/ui/switch";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { ConnectionField } from "@/common/components/connection-field";
 import { IPAllowListEditor } from "@/common/components/ip-allow-list-editor";
 import {
   InboundIPLevels,
@@ -29,45 +27,24 @@ import {
   generatedCredentialUsername,
   isReservedPostgresRole,
 } from "@/features/databases/lib/identifiers";
-import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
-import { useUpdateDatabaseConnectionPool } from "@/features/databases/hooks/use-update-database-connection-pool";
-import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
-import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import type { DatabaseDetailView } from "@/features/databases/types";
-import {
-  connectionURLPassword,
-  maskSecret,
-} from "@/features/databases/lib/mask-secret";
 
 export interface AccessControlPanelProps {
-  database: Pick<
-    DatabaseDetailView,
-    "id" | "name" | "plan" | "poolerEnabled" | "databaseUser"
-  >;
-  /** Called after a connection-pool toggle is accepted, to re-read the page. */
-  onChanged: () => void;
+  database: Pick<DatabaseDetailView, "id" | "databaseUser">;
 }
 
 /**
  * The database detail's Access Control section: the external-endpoint IP
- * allowlist (editable CIDR list), Render's credentials (a new one becomes the
- * default; the default can't be deleted), Render's Connection Pool toggle
- * (w2/m307) and an on-demand reveal of the pooled connection strings. Mirrors
- * the services env-vars panel shape.
+ * allowlist (editable CIDR list) and Render's credentials (a new one becomes
+ * the default; the default can't be deleted). Mirrors the services env-vars
+ * panel shape. The Connection Pool switch is General's and the pooled URLs
+ * are Connections', as on Render (w6/m1096).
  */
-export function AccessControlPanel({
-  database,
-  onChanged,
-}: AccessControlPanelProps) {
+export function AccessControlPanel({ database }: AccessControlPanelProps) {
   const { t } = useTranslations();
   const access = useAccessControl(database.id);
-  const { instanceTypes } = useDatabaseInstanceTypes();
-  const planUnsupported =
-    instanceTypes.find((it) => it.id === database.plan)
-      ?.supportsConnectionPooling === false;
-  // In a protected environment only an Admin changes the IP rules or reads
-  // the pooled strings, which carry the password (w4/m594).
+  // In a protected environment only an Admin changes the IP rules (w4/m594).
   const adminOnly = useAdminOnlyActions("database", database.id);
 
   return (
@@ -87,13 +64,6 @@ export function AccessControlPanel({
         <CredentialsSection
           access={access}
           databaseUser={database.databaseUser}
-        />
-        <PoolerSection
-          database={database}
-          access={access}
-          planUnsupported={planUnsupported}
-          onChanged={onChanged}
-          revealReason={adminOnly("view_connection_info")}
         />
       </CardContent>
     </Card>
@@ -313,181 +283,5 @@ function CredentialRowSkeleton() {
       </div>
       <Skeleton className="size-8 shrink-0" />
     </li>
-  );
-}
-
-// Render's Info > General > Connection Pool (w2/m307): a switch that asks
-// first, because either direction changes which connection strings work.
-// Unlike Render's it restarts nothing and fails nothing over, since bex only
-// creates or deletes PgBouncer beside the instances (ADR009, w6/m1093; see
-// ADR018's bex-ahead-of-render.md). Free plans can't pool, so enabling is
-// refused there; a pooler left on can always be turned off, as bex-api allows.
-function PoolerSection({
-  database,
-  access,
-  planUnsupported,
-  onChanged,
-  revealReason,
-}: AccessControlPanelProps & {
-  access: Access;
-  planUnsupported: boolean;
-  /** Why the pooled strings may not be revealed now (w4/m594). */
-  revealReason: string | undefined;
-}) {
-  const { id, name, poolerEnabled } = database;
-  const { t } = useTranslations();
-  const { denied: createDenied, reason: createReason } =
-    useCapabilityGate("canCreate");
-  const { updateConnectionPool, busy } = useUpdateDatabaseConnectionPool();
-  const [target, setTarget] = useState<boolean | null>(null);
-  const hasPooledStrings = Boolean(
-    access.pooled?.internal || access.pooled?.external,
-  );
-  // The pooled strings carry the database password, so they stay masked until
-  // shown, as the Connections panel's strings do (w5/185). Copy is unmasked.
-  const [passwordShown, setPasswordShown] = useState(false);
-  const pooledPassword = connectionURLPassword(
-    access.pooled?.internal || access.pooled?.external || "",
-  );
-  const pooledField = (label: string, value: string) => (
-    <ConnectionField
-      key={label}
-      label={label}
-      value={value}
-      displayValue={passwordShown ? value : maskSecret(value, pooledPassword)}
-      copiedText={t("databases.copied")}
-      copyErrorText={t("databases.copyError")}
-    />
-  );
-
-  async function handleToggle(enabled: boolean) {
-    if (await updateConnectionPool(id, name, enabled)) {
-      setTarget(null);
-      access.resetPooled();
-      onChanged();
-    }
-  }
-
-  return (
-    <section className="space-y-2">
-      <div className="flex items-center justify-between gap-4">
-        <h3 className="text-sm font-medium">{t("databases.accessPooler")}</h3>
-        <PermissionTooltip reason={createReason}>
-          <Switch
-            aria-label={t("databases.poolerToggleLabel")}
-            checked={poolerEnabled}
-            disabled={
-              createDenied || busy || (!poolerEnabled && planUnsupported)
-            }
-            onCheckedChange={setTarget}
-          />
-        </PermissionTooltip>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {t("databases.accessPoolerHint")}
-      </p>
-      {access.pooled && hasPooledStrings ? (
-        <div className="space-y-2">
-          {pooledPassword ? (
-            <div className="flex justify-end">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setPasswordShown((shown) => !shown)}
-              >
-                {passwordShown ? <EyeOff /> : <Eye />}
-                {passwordShown
-                  ? t("databases.connHidePassword")
-                  : t("databases.connShowPassword")}
-              </Button>
-            </div>
-          ) : null}
-          {pooledField(
-            t("databases.accessPoolerInternal"),
-            access.pooled.internal,
-          )}
-          {access.pooled.external
-            ? pooledField(
-                t("databases.accessPoolerExternal"),
-                access.pooled.external,
-              )
-            : null}
-          {access.pooled.replicas.flatMap(({ name, internal, external }) => [
-            internal
-              ? pooledField(
-                  t("databases.accessPoolerReplicaInternal", { name }),
-                  internal,
-                )
-              : null,
-            external
-              ? pooledField(
-                  t("databases.accessPoolerReplicaExternal", { name }),
-                  external,
-                )
-              : null,
-          ])}
-        </div>
-      ) : !poolerEnabled ? (
-        <p className="text-sm text-muted-foreground">
-          {t(
-            planUnsupported
-              ? "databases.accessPoolerPlanUnsupported"
-              : "databases.accessPoolerDisabled",
-          )}
-        </p>
-      ) : (
-        <>
-          {access.pooled ? (
-            // Enabled, but the operator hasn't published the pooler's hosts
-            // yet; Reveal stays so the strings can be read once it has.
-            <p className="text-sm text-muted-foreground">
-              {t("databases.accessPoolerStarting")}
-            </p>
-          ) : null}
-          <PermissionTooltip reason={revealReason}>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void access.revealPooled()}
-              disabled={access.poolLoading || revealReason != null}
-            >
-              {access.poolLoading ? (
-                <Loader2 className="animate-spin" />
-              ) : (
-                <Eye />
-              )}
-              {t("databases.accessPoolerReveal")}
-            </Button>
-          </PermissionTooltip>
-        </>
-      )}
-
-      <ConfirmDialog
-        open={target != null}
-        onOpenChange={(open) => {
-          if (!open && !busy) setTarget(null);
-        }}
-        title={t(
-          target
-            ? "databases.poolerEnableTitle"
-            : "databases.poolerDisableTitle",
-          { name },
-        )}
-        description={t(
-          target ? "databases.poolerEnableBody" : "databases.poolerDisableBody",
-        )}
-        confirmLabel={t(
-          target
-            ? "databases.poolerEnableConfirm"
-            : "databases.poolerDisableConfirm",
-        )}
-        destructive={!target}
-        pending={busy}
-        closeOnConfirm={false}
-        onConfirm={() => {
-          if (target != null) void handleToggle(target);
-        }}
-      />
-    </section>
   );
 }

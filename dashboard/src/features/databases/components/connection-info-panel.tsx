@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Download, Eye, EyeOff, Loader2 } from "lucide-react";
 import {
   Card,
@@ -22,7 +22,10 @@ import { PermissionTooltip } from "@/features/capabilities/components/permission
 import { CopyButton } from "@/common/components/copy-button";
 import { ConnectionField } from "@/common/components/connection-field";
 import type { ConnectionInfoView } from "@/features/databases/types";
-import { maskSecret } from "@/features/databases/lib/mask-secret";
+import {
+  connectionURLPassword,
+  maskSecret,
+} from "@/features/databases/lib/mask-secret";
 import { LogicalReplicationNote } from "@/features/databases/components/logical-replication-note";
 
 /**
@@ -30,9 +33,17 @@ import { LogicalReplicationNote } from "@/features/databases/components/logical-
  * ONLY when the user clicks Reveal — never on mount (docs/ADR006-bex-api.md §Managed
  * Postgres: the password is the one sensitive field, surfaced on demand). Until
  * then this shows just the button; after, each string gets a copy button and the
- * password is masked behind a show/hide toggle.
+ * password is masked behind a show/hide toggle. While pooling is on, the pooled
+ * URLs follow the direct ones, as Render's Connections lists its Connection
+ * Pool URLs (w6/m1096).
  */
-export function ConnectionInfoPanel({ id }: { id: string }) {
+export function ConnectionInfoPanel({
+  id,
+  poolerEnabled,
+}: {
+  id: string;
+  poolerEnabled: boolean;
+}) {
   const { t } = useTranslations();
   const { info, loading, error, reveal, hide } = useConnectionInfo(id);
   // Revealing the strings, which carry the password, is the same rule as the
@@ -59,7 +70,7 @@ export function ConnectionInfoPanel({ id }: { id: string }) {
 
         {info ? (
           <>
-            <RevealedInfo id={id} info={info} />
+            <RevealedInfo id={id} info={info} poolerEnabled={poolerEnabled} />
             <Button variant="outline" size="sm" onClick={hide}>
               {t("databases.connHide")}
             </Button>
@@ -81,16 +92,39 @@ export function ConnectionInfoPanel({ id }: { id: string }) {
   );
 }
 
-function RevealedInfo({ id, info }: { id: string; info: ConnectionInfoView }) {
+function RevealedInfo({
+  id,
+  info,
+  poolerEnabled,
+}: {
+  id: string;
+  info: ConnectionInfoView;
+  poolerEnabled: boolean;
+}) {
   const { t } = useTranslations();
   const copiedText = t("databases.copied");
   const copyErrorText = t("databases.copyError");
   // One toggle governs every place the password appears (w4/586): while it
-  // is hidden, the strings show it masked too. Copy always copies the full
-  // value.
+  // is hidden, the strings show it masked too, as a URL spells it as well
+  // (percent-encoded). Copy always copies the full value.
   const [shown, setShown] = useState(false);
   const display = (value: string) =>
-    shown ? value : maskSecret(value, info.password);
+    shown
+      ? value
+      : maskSecret(
+          maskSecret(value, info.password),
+          connectionURLPassword(value),
+        );
+  const field = (label: string, value: string) => (
+    <ConnectionField
+      key={label}
+      label={label}
+      value={value}
+      displayValue={display(value)}
+      copiedText={copiedText}
+      copyErrorText={copyErrorText}
+    />
+  );
   return (
     <div className="space-y-4">
       <CertificateNote state={info.externalCertificate} />
@@ -99,33 +133,56 @@ function RevealedInfo({ id, info }: { id: string; info: ConnectionInfoView }) {
         shown={shown}
         onToggle={() => setShown((s) => !s)}
       />
-      <ConnectionField
-        label={t("databases.connInternal")}
-        value={info.internalConnectionString}
-        displayValue={display(info.internalConnectionString)}
-        copiedText={copiedText}
-        copyErrorText={copyErrorText}
-      />
-      {info.externalConnectionString ? (
-        <ConnectionField
-          label={t("databases.connExternal")}
-          value={info.externalConnectionString}
-          displayValue={display(info.externalConnectionString)}
-          copiedText={copiedText}
-          copyErrorText={copyErrorText}
-        />
-      ) : null}
-      <ConnectionField
-        label={t("databases.connPsql")}
-        value={info.psqlCommand}
-        displayValue={display(info.psqlCommand)}
-        copiedText={copiedText}
-        copyErrorText={copyErrorText}
-      />
+      {field(t("databases.connInternal"), info.internalConnectionString)}
+      {info.externalConnectionString
+        ? field(t("databases.connExternal"), info.externalConnectionString)
+        : null}
+      {field(t("databases.connPsql"), info.psqlCommand)}
+      {poolerEnabled ? <PooledURLs info={info} field={field} /> : null}
       {info.serverCaCertificate ? (
         <ServerCAField id={id} pem={info.serverCaCertificate} />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The pooled URLs, Render's Internal and External Connection Pool URL, and
+ * each read replica's own (w6/m458, w6/m467): Render pools every replica of a
+ * pooled database. Until the operator publishes the pooler's hosts, a note
+ * says it is starting; Hide and Reveal read them again.
+ */
+function PooledURLs({
+  info,
+  field,
+}: {
+  info: ConnectionInfoView;
+  field: (label: string, value: string) => ReactNode;
+}) {
+  const { t } = useTranslations();
+  const internal = info.internalConnectionPoolString ?? "";
+  const external = info.externalConnectionPoolString ?? "";
+  const replicas = info.replicaConnectionPoolStrings ?? [];
+  if (!internal && !external && replicas.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("databases.connPoolerStarting")}
+      </p>
+    );
+  }
+  return (
+    <>
+      {internal ? field(t("databases.connPooledInternal"), internal) : null}
+      {external ? field(t("databases.connPooledExternal"), external) : null}
+      {replicas.flatMap(({ name, internal, external }) => [
+        internal
+          ? field(t("databases.connPooledReplicaInternal", { name }), internal)
+          : null,
+        external
+          ? field(t("databases.connPooledReplicaExternal", { name }), external)
+          : null,
+      ])}
+    </>
   );
 }
 

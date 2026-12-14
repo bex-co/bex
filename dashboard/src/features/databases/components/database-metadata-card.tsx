@@ -3,6 +3,7 @@ import { MetadataList } from "@/common/components/metadata-list";
 import { dataCenterLabel } from "@/common/lib/data-center";
 import { StatusWithReason } from "@/common/components/status-with-reason";
 import { RelativeAge } from "@/common/components/relative-time";
+import { DatabaseConnectionPoolField } from "@/features/databases/components/database-connection-pool-field";
 import { DatabaseExpiryValue } from "@/features/databases/components/database-expiry";
 import { DatabaseNameRow } from "@/features/databases/components/database-name-row";
 import { DatabaseReadReplicas } from "@/features/databases/components/database-read-replicas";
@@ -17,19 +18,22 @@ import { deriveStatus } from "@/features/databases/lib/status";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 /**
- * The detail page's Details card. It lives beside the database's other
- * building blocks (name row, version value, status badge, panels) rather
- * than inline in the route, so it can be rendered on its own in a test —
- * mirrors keyvalue's KeyValueMetadataCard. Its last field is the read
- * replicas, as Render's General card ends its facts with Read Replicas
- * (w3/116).
+ * The Info page's General card, titled as Render's (w6/m1096). It lives beside
+ * the database's other building blocks (name row, version value, status
+ * badge, panels) rather than inline in the route, so it can be rendered on its
+ * own in a test — mirrors keyvalue's KeyValueMetadataCard. Its facts are
+ * followed by the read replicas (w3/116) and then the Connection Pool switch,
+ * as Render's General card ends with Read Replicas, … and Connection Pool.
  */
 export function DatabaseMetadataCard({
   database,
   onRenamed,
+  onChanged,
 }: {
   database: DatabaseDetailView;
   onRenamed: () => void;
+  /** Called after a connection-pool change is accepted, to re-read the page. */
+  onChanged: () => void;
 }) {
   const { t } = useTranslations();
   const { instanceTypes } = useDatabaseInstanceTypes();
@@ -56,7 +60,15 @@ export function DatabaseMetadataCard({
     <MetadataList
       title={t("databases.metaTitle")}
       lead={<DatabaseNameRow database={database} onRenamed={onRenamed} />}
-      footer={<DatabaseReadReplicas database={database} />}
+      footer={
+        <>
+          <DatabaseReadReplicas database={database} />
+          <DatabaseConnectionPoolField
+            database={database}
+            onChanged={onChanged}
+          />
+        </>
+      }
       rows={[
         // The same label the header badge shows: a suspended instance still
         // reports status "available", so the raw value contradicted the badge

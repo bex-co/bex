@@ -74,6 +74,61 @@ describe("useConnectionInfo", () => {
     expect(result.current.info?.password).toBe("s3cret");
   });
 
+  // w6/m458, w6/m467, w6/m1096: Render pools every read replica of a pooled
+  // database, each in its own pool, and lists the pooled URLs on its
+  // Connections card, so the reveal carries the primary's and each replica's
+  // whose own pooler the operator published.
+  it("maps the primary's and each pooled replica's pooled strings", async () => {
+    mockQuery.mockResolvedValue({
+      data: {
+        databaseConnectionInfo: {
+          __typename: "PostgresConnectionInfo",
+          password: "p",
+          internalConnectionString: "postgresql://u:p@db-a:5432/d",
+          externalConnectionString: "",
+          internalConnectionPoolString: "postgresql://u:p@db-a:6432/d",
+          externalConnectionPoolString: null,
+          psqlCommand: "PGPASSWORD=p psql",
+          readReplicaConnectionStrings: [
+            {
+              name: "analytics",
+              internalConnectionString: "postgresql://u:p@db-ro-analytics/d",
+              externalConnectionString: null,
+              internalConnectionPoolString:
+                "postgresql://u:p@db-rp-analytics:6432/d",
+              externalConnectionPoolString:
+                "postgresql://u:p@db-rp-analytics.db.bex.co:5432/d",
+            },
+            // Not pooled yet: the operator has not published its pooler.
+            {
+              name: "reports",
+              internalConnectionString: "postgresql://u:p@db-ro-reports/d",
+              externalConnectionString: null,
+              internalConnectionPoolString: null,
+              externalConnectionPoolString: null,
+            },
+            null,
+          ],
+        },
+      },
+    });
+    const { result } = renderHook(() => useConnectionInfo("db"));
+    await act(async () => {
+      await result.current.reveal();
+    });
+    expect(result.current.info).toMatchObject({
+      internalConnectionPoolString: "postgresql://u:p@db-a:6432/d",
+      externalConnectionPoolString: "",
+      replicaConnectionPoolStrings: [
+        {
+          name: "analytics",
+          internal: "postgresql://u:p@db-rp-analytics:6432/d",
+          external: "postgresql://u:p@db-rp-analytics.db.bex.co:5432/d",
+        },
+      ],
+    });
+  });
+
   // The reveal-failure → error-state path is exercised through the UI in
   // connection-info-panel.test.tsx (the "renders an error state" case). It's not
   // re-tested here: a throwing/rejecting Apollo mock combined with mockReset() in

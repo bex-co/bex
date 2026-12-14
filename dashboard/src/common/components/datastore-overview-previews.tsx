@@ -72,7 +72,8 @@ type DatastoreKind = keyof typeof METADATA_COPY;
  * The Details card (`MetadataList` with a name-row lead): the Name field's
  * label, hint, disabled input and pencil above a divider, then the facts grid
  * with real labels and 20px value placeholders in the ready `dl` spacing. A
- * Postgres database's card ends with its read replicas (w3/116).
+ * Postgres database's card, its Info page's General, ends with its read
+ * replicas (w3/116) and its Connection Pool switch (w6/m1096).
  */
 export function DatastoreMetadataPreview({ kind }: { kind: DatastoreKind }) {
   const { t } = useTranslations();
@@ -107,6 +108,7 @@ export function DatastoreMetadataPreview({ kind }: { kind: DatastoreKind }) {
         {kind === "postgres" ? (
           <MetadataListFooter>
             <DatabaseReadReplicasPreview />
+            <DatabaseConnectionPoolPreview />
           </MetadataListFooter>
         ) : null}
       </CardContent>
@@ -134,6 +136,32 @@ function DatabaseReadReplicasPreview() {
       <div className="flex h-5 items-center">
         <Skeleton className="h-3.5 w-48" />
       </div>
+    </div>
+  );
+}
+
+/**
+ * The General card's Connection Pool field (DatabaseConnectionPoolField,
+ * w6/m1096): its label and help as the ready field draws them, and a
+ * placeholder where the switch goes, whose position is data. A plan that
+ * cannot pool adds a line the open database decides, so it is not assumed.
+ */
+function DatabaseConnectionPoolPreview() {
+  const { t } = useTranslations();
+  return (
+    <div className="mt-4 flex items-center justify-between gap-4 border-t pt-4">
+      <div className="min-w-0 space-y-1">
+        <span className="block text-sm font-medium">
+          {t("databases.poolerToggleLabel")}
+        </span>
+        <span className="block text-sm text-muted-foreground">
+          {t("databases.poolerHint")}
+        </span>
+      </div>
+      <Skeleton
+        data-preview="connection-pool-switch"
+        className="h-5 w-9 shrink-0 rounded-full"
+      />
     </div>
   );
 }

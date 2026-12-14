@@ -151,6 +151,22 @@ export interface ConnectionInfoView {
    * "" when there is no external endpoint or managed public certificate.
    */
   externalCertificate?: string;
+  /**
+   * The pooled URLs (PgBouncer): "" while pooling is off or before the
+   * operator publishes the pooler's hosts. The Connections card lists them
+   * while pooling is on (w6/m1096).
+   */
+  internalConnectionPoolString?: string;
+  externalConnectionPoolString?: string;
+  /**
+   * Each read replica's pooled URLs, where published: Render pools every
+   * replica of a pooled database, each in its own pool (w6/m458, w6/m467).
+   */
+  replicaConnectionPoolStrings?: {
+    name: string;
+    internal: string;
+    external: string;
+  }[];
   /** Per-replica full connection strings (populated when readReplicas exist). */
   readReplicaConnectionStrings: ReplicaConnectionStrings[];
 }
@@ -201,10 +217,7 @@ export type DatabaseStatusKey =
   | "unknown";
 
 export type DatabaseBadgeVariant =
-  | "default"
-  | "secondary"
-  | "outline"
-  | "destructive";
+  "default" | "secondary" | "outline" | "destructive";
 
 export interface DatabaseStatus {
   key: DatabaseStatusKey;

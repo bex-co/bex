@@ -135,23 +135,11 @@ query DatabaseConnectionInfo($id: String!) {
     serverCaCertificate
     externalCertificate
     externalCertificateReason
+    # A pooled database's read replicas are pooled too, as on Render (w6/m458).
     readReplicaConnectionStrings {
       name
       internalConnectionString
       externalConnectionString
-    }
-  }
-}
-
-# The pooled-connection subset of connection info (PgBouncer surface): read on
-# its own so the pooler panel never fetches the password-bearing fields above.
-query DatabasePooledConnection($id: String!) {
-  databaseConnectionInfo(id: $id) {
-    internalConnectionPoolString
-    externalConnectionPoolString
-    # A pooled database's read replicas are pooled too, as on Render (w6/m458).
-    readReplicaConnectionStrings {
-      name
       internalConnectionPoolString
       externalConnectionPoolString
     }

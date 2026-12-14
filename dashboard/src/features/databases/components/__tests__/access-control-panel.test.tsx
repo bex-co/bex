@@ -7,33 +7,14 @@ import {
 } from "@/features/databases/components/access-control-panel";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { mockCapabilities } from "@/test/mocks/capabilities";
-import { codedGraphQLError } from "@/test/mocks/apollo";
-import type { PooledStrings } from "@/features/databases/hooks/use-access-control";
-import type { DatabaseDetailView } from "@/features/databases/types";
 
 const createCredential = vi.fn();
 const deleteCredential = vi.fn();
-const resetPooled = vi.fn();
-const mutate = vi.hoisted(() => vi.fn());
 let credentials: { username: string; default: boolean }[] = [];
-let pooled: PooledStrings | null = null;
 let allowList: { cidrBlock: string; description: string }[] = [];
 let allowListPending = false;
 let credentialsPending = false;
 
-// Only the connection-pool toggle writes through Apollo here; the access
-// controls' own reads and writes come from the mocked useAccessControl.
-vi.mock("@apollo/client/react", () => ({
-  useMutation: () => [mutate, { loading: false }],
-}));
-vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
-  useDatabaseInstanceTypes: () => ({
-    instanceTypes: [
-      { id: "free", supportsConnectionPooling: false },
-      { id: "basic-1gb", supportsConnectionPooling: true },
-    ],
-  }),
-}));
 vi.mock("@/features/databases/hooks/use-access-control", () => ({
   useAccessControl: () => ({
     allowList,
@@ -47,50 +28,28 @@ vi.mock("@/features/databases/hooks/use-access-control", () => ({
     saveAllowList: vi.fn(),
     createCredential,
     deleteCredential,
-    pooled,
-    poolLoading: false,
-    revealPooled: vi.fn(),
-    resetPooled,
   }),
 }));
 
 beforeEach(() => {
   createCredential.mockReset();
   deleteCredential.mockReset();
-  resetPooled.mockReset();
-  mutate.mockReset().mockResolvedValue({ data: {} });
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   credentials = [];
-  pooled = null;
   allowList = [];
   allowListPending = false;
   credentialsPending = false;
 });
 
-// The Info page hands the panel the whole database, HA state included, so
-// the tests can set it to show the panel's copy does not depend on it.
-type PanelOverrides = Partial<
-  AccessControlPanelProps["database"] &
-    Pick<DatabaseDetailView, "highAvailabilityEnabled">
-> & {
-  onChanged?: () => void;
-};
-
-function panel({ onChanged = vi.fn(), ...overrides }: PanelOverrides = {}) {
+function renderPanel(
+  overrides: Partial<AccessControlPanelProps["database"]> = {},
+) {
   const database = {
     id: "dpg-source",
-    name: "shop",
-    plan: "free",
-    poolerEnabled: false,
-    highAvailabilityEnabled: false,
     databaseUser: "shop_user",
     ...overrides,
   };
-  return <AccessControlPanel database={database} onChanged={onChanged} />;
-}
-
-function renderPanel(overrides: PanelOverrides = {}) {
-  return render(panel(overrides));
+  return render(<AccessControlPanel database={database} />);
 }
 
 // w5/m265: Render's Credentials section — a new credential becomes the
@@ -150,7 +109,7 @@ describe("AccessControlPanel credentials", () => {
     );
   });
 
-  // A refused delete is toasted by the hook; the dialog stays, as the pooler's
+  // A refused delete is toasted by the hook; the dialog stays, as the Connection Pool's
   // does, so the user can retry or cancel.
   it("keeps the confirmation open when the delete fails", async () => {
     credentials = [
@@ -354,246 +313,5 @@ describe("AccessControlPanel IP allowlist", () => {
     renderPanel();
 
     expect(screen.getByText(/No IP rules/)).toBeInTheDocument();
-  });
-});
-
-describe("AccessControlPanel connection pooling", () => {
-  it("explains the plan restriction instead of offering a refused enable call", () => {
-    pooled = { internal: "", external: "", replicas: [] };
-    renderPanel();
-    expect(
-      screen.getByText(/This plan does not support connection pooling/),
-    ).toBeVisible();
-    expect(screen.queryByText(/PATCH \/v1\/postgres/)).not.toBeInTheDocument();
-  });
-
-  // w2/m307: the copy points at the switch, not at the REST call (w4/107).
-  it("points a supported plan without a pooler at the switch", () => {
-    renderPanel({ plan: "basic-1gb" });
-    expect(
-      screen.getByText(
-        "Turn on connection pooling above to get pooled connection strings.",
-      ),
-    ).toBeVisible();
-    expect(screen.queryByText(/PATCH \/v1\/postgres/)).not.toBeInTheDocument();
-    // Nothing to reveal while pooling is off.
-    expect(
-      screen.queryByRole("button", { name: "Reveal pooled strings" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("offers the reveal once pooling is on, and says when the pooler is still starting", () => {
-    const view = renderPanel({ plan: "basic-1gb", poolerEnabled: true });
-    expect(
-      screen.getByRole("button", { name: "Reveal pooled strings" }),
-    ).toBeEnabled();
-    pooled = { internal: "", external: "", replicas: [] };
-    view.rerender(panel({ plan: "basic-1gb", poolerEnabled: true }));
-    expect(
-      screen.getByText(/Connection pooling is starting/),
-    ).toBeInTheDocument();
-    // Reveal stays, so the strings can be read once the pooler is up.
-    expect(
-      screen.getByRole("button", { name: "Reveal pooled strings" }),
-    ).toBeEnabled();
-  });
-
-  // w5/185: the pooled strings carry the password, so they stay masked until
-  // shown, as the Connections panel's strings do; copy carries the full value.
-  it("masks the password in the pooled strings until it is shown", async () => {
-    const internal = "postgresql://app_user:s3cretPw@pool-internal:5432/app";
-    const external = "postgresql://app_user:s3cretPw@pool.db.bex.co:5432/app";
-    pooled = { internal, external, replicas: [] };
-    renderPanel({ plan: "basic-1gb", poolerEnabled: true });
-    expect(screen.queryByText(/s3cretPw/)).not.toBeInTheDocument();
-    expect(
-      screen.getByText("postgresql://app_user:••••••••@pool-internal:5432/app"),
-    ).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show password" }),
-    );
-    expect(screen.getByText(internal)).toBeInTheDocument();
-    expect(screen.getByText(external)).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Hide password" }),
-    );
-    expect(screen.queryByText(/s3cretPw/)).not.toBeInTheDocument();
-  });
-
-  // w6/m458, w6/m467: Render pools every read replica of a pooled database,
-  // each in its own pool, so the reveal lists each replica's own pooled
-  // strings beside the primary's, masked the same way.
-  it("lists each read replica's pooled strings, masked until shown", async () => {
-    const replicaString = (name: string, host: string, port: number) =>
-      `postgresql://app_user:s3cretPw@app-rp-${name}.${host}:${port}/app`;
-    pooled = {
-      internal: "postgresql://app_user:s3cretPw@app-pooler.ns.svc:6432/app",
-      external: "",
-      replicas: ["analytics", "reports"].map((name) => ({
-        name,
-        internal: replicaString(name, "ns.svc", 6432),
-        external: replicaString(name, "db.bex.co", 5432),
-      })),
-    };
-    renderPanel({ plan: "basic-1gb", poolerEnabled: true });
-    for (const name of ["analytics", "reports"]) {
-      expect(
-        screen.getByText(`Internal pooled connection, read replica ${name}`),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(`External pooled connection, read replica ${name}`),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          `postgresql://app_user:••••••••@app-rp-${name}.db.bex.co:5432/app`,
-        ),
-      ).toBeInTheDocument();
-    }
-    expect(screen.queryByText(/s3cretPw/)).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show password" }),
-    );
-    for (const name of ["analytics", "reports"]) {
-      expect(
-        screen.getByText(replicaString(name, "ns.svc", 6432)),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(replicaString(name, "db.bex.co", 5432)),
-      ).toBeInTheDocument();
-    }
-  });
-
-  it("keeps existing pooled connections visible on an unsupported plan", () => {
-    pooled = {
-      internal: "postgresql://existing-pool",
-      external: "",
-      replicas: [],
-    };
-    renderPanel({ poolerEnabled: true });
-    expect(screen.getByText("postgresql://existing-pool")).toBeVisible();
-    expect(
-      screen.queryByText(/This plan does not support connection pooling/),
-    ).not.toBeInTheDocument();
-    // A pooler left on a free plan can still be turned off, as bex-api allows.
-    expect(
-      screen.getByRole("switch", { name: "Connection pool" }),
-    ).toBeEnabled();
-  });
-});
-
-// w2/m307: Render's Info > Connection Pool toggle. Either direction asks
-// first and the confirm button says what it does. Unlike Render's, neither
-// restarts the database or fails over (w6/m1093): bex only creates or deletes
-// PgBouncer, so neither dialog may ask for downtime that never comes.
-describe("AccessControlPanel connection pool switch (w2/m307)", () => {
-  const poolSwitch = () =>
-    screen.getByRole("switch", { name: "Connection pool" });
-
-  it("enables PgBouncer after a confirmation", async () => {
-    const onChanged = vi.fn();
-    const user = userEvent.setup();
-    renderPanel({ plan: "basic-1gb", onChanged });
-    expect(poolSwitch()).not.toBeChecked();
-    await user.click(poolSwitch());
-    expect(mutate).not.toHaveBeenCalled();
-
-    const dialog = screen.getByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Enable connection pooling for shop?"),
-    ).toBeInTheDocument();
-    expect(dialog).toHaveTextContent(
-      "Direct connections are unaffected, and existing clients keep using them until you switch them to a pooled connection string.",
-    );
-
-    await user.click(
-      within(dialog).getByRole("button", { name: "Enable connection pool" }),
-    );
-    expect(mutate).toHaveBeenCalledWith({
-      variables: { id: "dpg-source", connectionPool: "pgbouncer" },
-    });
-    expect(onChanged).toHaveBeenCalledOnce();
-    // The revealed snapshot belongs to the old pooler state.
-    expect(resetPooled).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-  });
-
-  it.each([
-    { poolerEnabled: false, highAvailabilityEnabled: false },
-    { poolerEnabled: false, highAvailabilityEnabled: true },
-    { poolerEnabled: true, highAvailabilityEnabled: false },
-    { poolerEnabled: true, highAvailabilityEnabled: true },
-  ])(
-    "promises no restart, downtime or failover (pooler on: $poolerEnabled, HA: $highAvailabilityEnabled)",
-    async (state) => {
-      const user = userEvent.setup();
-      renderPanel({ plan: "basic-1gb", ...state });
-      await user.click(poolSwitch());
-      const dialog = screen.getByRole("alertdialog");
-      expect(dialog).toHaveTextContent("Direct connections are unaffected");
-      expect(dialog).not.toHaveTextContent(
-        /restart|downtime|fail(s|ing)? ?over|standby/i,
-      );
-    },
-  );
-
-  it("disables the pooler with its own confirmation", async () => {
-    const onChanged = vi.fn();
-    const user = userEvent.setup();
-    renderPanel({ plan: "basic-1gb", poolerEnabled: true, onChanged });
-    expect(poolSwitch()).toBeChecked();
-    await user.click(poolSwitch());
-
-    const dialog = screen.getByRole("alertdialog");
-    expect(
-      within(dialog).getByText("Disable connection pooling for shop?"),
-    ).toBeInTheDocument();
-    expect(dialog).toHaveTextContent(
-      "The pooled connection strings stop working, so switch any client that uses them to a direct connection string first.",
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Disable connection pool" }),
-    );
-    expect(mutate).toHaveBeenCalledWith({
-      variables: { id: "dpg-source", connectionPool: "none" },
-    });
-    expect(onChanged).toHaveBeenCalledOnce();
-  });
-
-  it("keeps the switch off and disabled on a free plan, and says why", () => {
-    renderPanel({ plan: "free" });
-    expect(poolSwitch()).toBeDisabled();
-    expect(poolSwitch()).not.toBeChecked();
-    expect(
-      screen.getByText(/This plan does not support connection pooling/),
-    ).toBeVisible();
-  });
-
-  // The pooler is a setting PATCH /v1/postgres changes: can_create, so a
-  // Contributor, who keeps can_operate, is held (w9/m619).
-  it("disables the switch for a contributor, who cannot change settings", () => {
-    vi.mocked(useCapabilities).mockReturnValue(
-      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
-    );
-    renderPanel({ plan: "basic-1gb" });
-    expect(poolSwitch()).toBeDisabled();
-  });
-
-  it("keeps the confirmation open and does not refetch when the API refuses", async () => {
-    mutate.mockRejectedValueOnce(
-      codedGraphQLError("POSTGRES_CONNECTION_POOL_PLAN_UNSUPPORTED"),
-    );
-    const onChanged = vi.fn();
-    const user = userEvent.setup();
-    renderPanel({ plan: "basic-1gb", onChanged });
-    await user.click(poolSwitch());
-    await user.click(
-      screen.getByRole("button", { name: "Enable connection pool" }),
-    );
-    expect(mutate).toHaveBeenCalledOnce();
-    expect(onChanged).not.toHaveBeenCalled();
-    expect(resetPooled).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("button", { name: "Enable connection pool" }),
-    ).toBeInTheDocument();
   });
 });

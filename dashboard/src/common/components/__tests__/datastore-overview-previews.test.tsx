@@ -124,12 +124,17 @@ function replicaField(card: Element): Element | null {
 }
 
 /**
- * The card without the replica list, which is data: the ready card lists the
- * replicas (or says there are none) where the preview holds one line.
+ * The card without its data: the replica list, which the ready card lists
+ * (or says there are none) where the preview holds one line, and the
+ * Connection Pool switch, whose position the preview leaves to a placeholder
+ * (w6/m1096).
  */
 function withoutReplicaList(card: Element): Element {
   const clone = card.cloneNode(true) as Element;
   replicaField(clone)?.lastElementChild?.remove();
+  clone
+    .querySelector('[role="switch"], [data-preview="connection-pool-switch"]')
+    ?.remove();
   return clone;
 }
 
@@ -154,8 +159,13 @@ describe("datastore Details and Connections previews (w4/298)", () => {
         key="details"
         database={database}
         onRenamed={vi.fn()}
+        onChanged={vi.fn()}
       />,
-      <DatabaseConnectionInfoPanel key="connections" id={database.id} />,
+      <DatabaseConnectionInfoPanel
+        key="connections"
+        id={database.id}
+        poolerEnabled={database.poolerEnabled}
+      />,
     ],
     [
       "Key Value",

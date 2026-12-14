@@ -34,6 +34,13 @@ vi.mock("@/features/databases/components/database-upgrade-notices", () => ({
 vi.mock("@/features/databases/components/database-read-replicas", () => ({
   DatabaseReadReplicas: () => <div data-testid="read-replicas" />,
 }));
+// So does the Connection Pool switch (database-connection-pool-field.test.tsx).
+vi.mock(
+  "@/features/databases/components/database-connection-pool-field",
+  () => ({
+    DatabaseConnectionPoolField: () => <div data-testid="connection-pool" />,
+  }),
+);
 
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 
@@ -61,7 +68,13 @@ function db(overrides: Partial<DatabaseDetailView> = {}): DatabaseDetailView {
 }
 
 function renderCard(database: DatabaseDetailView) {
-  render(<DatabaseMetadataCard database={database} onRenamed={vi.fn()} />);
+  render(
+    <DatabaseMetadataCard
+      database={database}
+      onRenamed={vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
 }
 
 describe("DatabaseMetadataCard", () => {
@@ -72,6 +85,7 @@ describe("DatabaseMetadataCard", () => {
       <DatabaseMetadataCard
         database={db({ defaultUser: "orders_user2" })}
         onRenamed={vi.fn()}
+        onChanged={vi.fn()}
       />,
     );
     expect(screen.getByText("orders_user2")).toBeInTheDocument();
@@ -190,6 +204,7 @@ describe("DatabaseMetadataCard", () => {
           statusReason: "This database exceeded its storage limit …",
         })}
         onRenamed={vi.fn()}
+        onChanged={vi.fn()}
       />,
     );
     expect(
@@ -232,6 +247,7 @@ describe("DatabaseMetadataCard", () => {
           statusReason: "Restoring the source database's backup failed …",
         })}
         onRenamed={vi.fn()}
+        onChanged={vi.fn()}
       />,
     );
     expect(screen.getByText("Recovery Failed")).toBeInTheDocument();
@@ -268,17 +284,26 @@ describe("DatabaseMetadataCard", () => {
     expect(screen.getByText("Available")).toBeInTheDocument();
   });
 
-  // w3/116: Render's General card ends its facts with Read Replicas, so the
-  // Details card ends with them, inside the card and after the facts grid.
-  it("ends with the read replicas, after the facts", () => {
+  // w3/116, w6/m1096: Render's card is titled General and ends with Read
+  // Replicas and then Connection Pool, so this one ends with the read
+  // replicas and then the Connection Pool switch, inside the card and after
+  // the facts grid.
+  it("is titled General and ends with the read replicas, then the connection pool", () => {
     renderCard(db());
     const replicas = screen.getByTestId("read-replicas");
+    const pool = screen.getByTestId("connection-pool");
     const card = replicas.closest('[data-slot="card"]');
-    expect(card).toHaveTextContent("Details");
+    expect(card!.querySelector('[data-slot="card-title"]')).toHaveTextContent(
+      /^General$/,
+    );
+    expect(card).toContainElement(pool);
     const facts = card!.querySelector("dl")!;
     expect(
       facts.compareDocumentPosition(replicas) &
         Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      replicas.compareDocumentPosition(pool) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(facts.contains(replicas)).toBe(false);
   });

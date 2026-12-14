@@ -28,11 +28,14 @@ const ACCESS_CONTROL_HASHES = ["access-control", "networking"] as const;
  * A Postgres database's Info page, at its bare URL and at `/info`, as on
  * Render (w3/m641, docs/render-artifacts/postgres-dashboard.md). Render's Info
  * holds General, Connections, Credentials, Networking and the delete card
- * (with Restart and Suspend), in that order; bex's Details (its read
- * replicas last, as General lists them, w3/116), Connections, Access control
- * (credentials and the IP allow list), its Log Stream sections (the Postgres's, then each read replica's, w2/m1102) and danger zone follow it, and its SQL
- * console, which Render has no counterpart for, sits before the danger zone. Each card keeps the id the old Overview gave it, so its
- * anchor still lands on it.
+ * (with Restart and Suspend), in that order; bex's General (its read replicas
+ * and then its Connection Pool last, as Render's General lists them, w3/116,
+ * w6/m1096), Connections (with the pooled URLs while pooling is on), Access
+ * control (credentials and the IP allow list), its Log Stream sections (the
+ * Postgres's, then each read replica's, w2/m1102) and danger zone follow it,
+ * and its SQL console, which Render has no counterpart for, sits before the
+ * danger zone. Each card keeps the id the old Overview gave it, so its anchor
+ * still lands on it.
  */
 export function DatabaseInfoPage() {
   const { database, refetch, lifecycle } = useDatabaseDetail();
@@ -48,25 +51,25 @@ export function DatabaseInfoPage() {
         <DatabaseMetadataCard
           database={database}
           onRenamed={() => void router.invalidate()}
+          onChanged={() => void refetch()}
         />
       </section>
       <section id="connection" className="scroll-mt-6">
-        {/* A revealed snapshot belongs to one publication state: when a
-            confirmed access change flips `public`, remount so the old external
-            URL is no longer copyable and a fresh Reveal is required (w4/222).
+        {/* A revealed snapshot belongs to one publication and pooling state:
+            when a confirmed access change flips `public`, or a pool toggle
+            retires or mints the pooled URLs, remount so the old URLs are no
+            longer copyable and a fresh Reveal is required (w4/222, w2/m307).
             Renames and status polls keep it. */}
         <ConnectionInfoPanel
-          key={`${database.id}:${database.public}`}
+          key={`${database.id}:${database.public}:${database.poolerEnabled}`}
           id={database.id}
+          poolerEnabled={database.poolerEnabled}
         />
       </section>
       <section id="access-control" className="scroll-mt-6">
         <DeferredMount hashId={ACCESS_CONTROL_HASHES} minHeight={240}>
           <Suspense fallback={<CardSkeleton rows={3} />}>
-            <AccessControlPanel
-              database={database}
-              onChanged={() => void refetch()}
-            />
+            <AccessControlPanel database={database} />
           </Suspense>
         </DeferredMount>
       </section>

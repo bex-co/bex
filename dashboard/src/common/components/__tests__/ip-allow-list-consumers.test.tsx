@@ -74,12 +74,8 @@ const datastoreConsumers = [
       <AccessControlPanel
         database={{
           id: "dpg-source",
-          name: "source",
-          plan: "free",
-          poolerEnabled: false,
           databaseUser: "source_user",
         }}
-        onChanged={() => undefined}
       />
     ),
   },
