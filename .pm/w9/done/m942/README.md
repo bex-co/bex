@@ -5,7 +5,7 @@
 - the pinned Render CLI v2.43.0: `sandboxes create --expose-ports` and `sandboxes ports expose|hide|list`;
 - Render's SDKs at TypeScript v1.15.0 and Python v1.14.0: `exposePorts`, `sandboxes.ports.*` and `SandboxPortLimitExceededError`.
 
-**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/done/m939/README.md), with [w22/058](../../../w22/done/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [155](../../blocked/155.md) and [156](../../blocked/156.md))
+**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/done/m939/README.md), with [w22/058](../../../w22/done/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [155](../155.md) and [156](../../blocked/156.md))
 
 ## Tasks (in order)
 
@@ -52,6 +52,6 @@
   | t004–t006: simplify, coverage, closeout | w22/m939 t008–t010 |
 
 - **What w22 does not cover, kept as w9 notes:**
-  - **The CLI-side contract.** `lego/cli/testdata/sandbox-not-offered-contract.json` and `TestPinnedPortsAndSharedFilesystemCommandsPrintBexRefusals` (`lego/cli/sandbox_not_offered_contract_test.go`) replay canned refusals from a fake server, so they can stay green after w22/m939 serves ports and keep asserting `SANDBOX_PORTS_UNSUPPORTED`. No w22/m939 task touches `lego/cli`. The two rows of `lego/backend/internal/api/emptylist_test.go` that give the refusal as their reason can outlive it too, since no test fails on them. Filed as [155](../../blocked/155.md).
+  - **The CLI-side contract.** `lego/cli/testdata/sandbox-not-offered-contract.json` and `TestPinnedPortsAndSharedFilesystemCommandsPrintBexRefusals` (`lego/cli/sandbox_not_offered_contract_test.go`) replay canned refusals from a fake server, so they can stay green after w22/m939 serves ports and keep asserting `SANDBOX_PORTS_UNSUPPORTED`. No w22/m939 task touches `lego/cli`. The two rows of `lego/backend/internal/api/emptylist_test.go` that give the refusal as their reason can outlive it too, since no test fails on them. Filed as [155](../155.md).
   - **The CLI on production, and the limit error's values.** w22/m939 walks the pinned CLI on dev-N only (t005), with no 11th `expose`, and its SDK steps (t006) check the limit error's class, not its `limit` and `usage`. Filed as [156](../../blocked/156.md).
 - **Checked and left alone:** w22/058 is ledger-only (ADR018's row, ADR104 § Gaps, the docs-pages hashes and the checklist's `[-]` reasons), so it duplicates none of this milestone beyond the checklist rows above. A hidden port's `get` and a second Hide are covered by the not-exposed class in w22/m939 t006, the idempotency tests in its t002, and line 1 of [153](../153.md) on production.

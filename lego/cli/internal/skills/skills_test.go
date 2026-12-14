@@ -451,10 +451,11 @@ func TestSandboxesSkillRunsAgainstBex(t *testing.T) {
 // w9/150: bex-api refuses a shared-filesystem mount until w6/m888 serves it,
 // so every bex-sandboxes file that names a mount says bex does not mount one
 // yet. Exposed public ports are served since w22/m939 (w9/154), so the skill
-// teaches them as Render's does and no line says bex refuses them.
+// teaches them as Render's does and no line says bex refuses them or names a
+// ports refusal code, such as the one bex-api answered until then.
 func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
 	portsCall := regexp.MustCompile("expose_ports|exposePorts|--expose-ports|exposed_ports|ports\\.(expose|list|get|hide)\\b|sandboxes ports\\b|`ports`: ")
-	portsRefused := regexp.MustCompile(`SANDBOX_PORTS_UNSUPPORTED|(does not|doesn't) (offer|support) (exposed |public )+ports|without exposed ports`)
+	portsRefused := regexp.MustCompile(`\b[A-Z_]*PORTS?_UNSUPPORTED\b|(does not|doesn't) (offer|support) (exposed |public )+ports|without exposed ports`)
 	const noMount = "does not mount one in a sandbox yet"
 	mount := regexp.MustCompile(`shared_filesystems|sharedFilesystems|--shared-filesystem\b`)
 	teachesPorts, saysMount := 0, 0

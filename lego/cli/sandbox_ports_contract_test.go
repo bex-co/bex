@@ -32,9 +32,10 @@ import (
 
 // sandboxPortsContract mirrors lego/cli/testdata/sandbox-ports-contract.json:
 // the pinned client's sandbox ports commands and `sandboxes create
-// --expose-ports` (v2.40.0), each with the request it sends and bex-api's
+// --expose-ports` (v2.40.0), each with the request it sends, bex-api's
 // answer, which lego/backend/internal/api/sandbox_ports_contract_test.go
-// proves bex-api gives (w22/m939).
+// proves bex-api gives (w22/m939), and the lines the command prints for it
+// (w9/155).
 type sandboxPortsContract struct {
 	Sandbox string `json:"sandbox"`
 	Steps   []struct {
@@ -43,6 +44,7 @@ type sandboxPortsContract struct {
 		Request  contractRequest `json:"request"`
 		Response json.RawMessage `json:"response"`
 		Refusal  json.RawMessage `json:"refusal"`
+		Prints   []string        `json:"prints"`
 	} `json:"steps"`
 }
 
@@ -55,8 +57,10 @@ type contractPort struct {
 // Each command sends the contract's request and reads bex-api's answer: a
 // create prints the sandbox with each exposed port and its URL, a list the
 // table of them, an expose the port and its URL, and a hide succeeds with
-// nothing to read. A refusal prints the status, the code when the answer has
-// one, and the message, and the command exits non-zero.
+// nothing to read. With -o text each prints the lines the contract records
+// (w9/155); with -o json, the answer it read. A refusal prints the status,
+// the code when the answer has one, and the message on stderr in both
+// formats, and the command exits non-zero.
 func TestPinnedSandboxPortsCommandsReadBexAnswers(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "sandbox-ports-contract.json"))
 	if err != nil {
@@ -72,6 +76,9 @@ func TestPinnedSandboxPortsCommandsReadBexAnswers(t *testing.T) {
 			continue // a request no command sends
 		}
 		commands++
+		if len(step.Prints) == 0 {
+			t.Fatalf("%s records no line the command prints", step.Name)
+		}
 		for _, format := range []string{"json", "text"} {
 			t.Run(step.Name+"/"+format, func(t *testing.T) {
 				var mu sync.Mutex
@@ -113,22 +120,20 @@ func TestPinnedSandboxPortsCommandsReadBexAnswers(t *testing.T) {
 				}
 
 				if step.Refusal != nil {
-					var refusal contractRefusal
-					if err := json.Unmarshal(step.Refusal, &refusal); err != nil {
-						t.Fatal(err)
-					}
 					if runErr == nil || stdout != "" {
 						t.Fatalf("bex %v succeeded on a %d (stdout %q)", step.Args, step.Request.Status, stdout)
 					}
-					if line := refusal.printed(step.Request.Status); !strings.Contains(stderr, line) {
-						t.Errorf("stderr = %q, want the line %q", stderr, line)
-					}
+					checkPrints(t, "stderr", stderr, step.Prints)
 					return
 				}
 				if runErr != nil {
 					t.Fatalf("bex %v: %v\n%s", step.Args, runErr, stderr)
 				}
-				checkPortsOutput(t, c.Sandbox, step.Args, step.Response, format, stdout)
+				if format == "text" {
+					checkPrints(t, "stdout", stdout, step.Prints)
+					return
+				}
+				checkPortsJSON(t, c.Sandbox, step.Args, step.Response, stdout)
 			})
 		}
 	}
@@ -137,87 +142,57 @@ func TestPinnedSandboxPortsCommandsReadBexAnswers(t *testing.T) {
 	}
 }
 
-// checkPortsOutput checks what a command printed against the answer it read.
-func checkPortsOutput(t *testing.T, sandboxID string, args []string, response json.RawMessage, format, stdout string) {
+// checkPrints checks that out, a command's stdout or stderr, holds every line
+// the contract records for it.
+func checkPrints(t *testing.T, stream, out string, lines []string) {
 	t.Helper()
-	var ports []contractPort
+	for _, line := range lines {
+		if !strings.Contains(out, line) {
+			t.Errorf("%s = %q, want the line %q", stream, out, line)
+		}
+	}
+}
+
+// checkPortsJSON checks what a command printed with -o json against the
+// answer it read.
+func checkPortsJSON(t *testing.T, sandboxID string, args []string, response json.RawMessage, stdout string) {
+	t.Helper()
 	switch {
 	case args[0] == "sandboxes" && args[1] == "create":
-		var created struct {
+		var created, printed struct {
 			ID           string         `json:"id"`
 			ExposedPorts []contractPort `json:"exposedPorts"`
 		}
 		if err := json.Unmarshal(response, &created); err != nil {
 			t.Fatal(err)
 		}
-		ports = created.ExposedPorts
-		if format == "json" {
-			var printed struct {
-				ID           string         `json:"id"`
-				ExposedPorts []contractPort `json:"exposedPorts"`
-			}
-			if err := json.Unmarshal([]byte(stdout), &printed); err != nil || printed.ID != created.ID || !reflect.DeepEqual(printed.ExposedPorts, ports) {
-				t.Errorf("printed %s, want %s with its ports %+v (%v)", stdout, created.ID, ports, err)
-			}
-			return
-		}
-		if !strings.Contains(stdout, "ID:      "+created.ID) {
-			t.Errorf("stdout = %q, want the sandbox", stdout)
-		}
-		for i, p := range ports {
-			label := "Ports:  "
-			if i > 0 {
-				label = "        "
-			}
-			if line := fmt.Sprintf("%s %d %s", label, p.Port, p.URL); !strings.Contains(stdout, line) {
-				t.Errorf("stdout = %q, want the line %q", stdout, line)
-			}
+		if err := json.Unmarshal([]byte(stdout), &printed); err != nil || !reflect.DeepEqual(printed, created) {
+			t.Errorf("printed %s, want %s with its ports %+v (%v)", stdout, created.ID, created.ExposedPorts, err)
 		}
 	case args[2] == "list":
+		var ports, printed []contractPort
 		if err := json.Unmarshal(response, &ports); err != nil {
 			t.Fatal(err)
 		}
-		if format == "json" {
-			var printed []contractPort
-			if err := json.Unmarshal([]byte(stdout), &printed); err != nil || !reflect.DeepEqual(printed, ports) {
-				t.Errorf("printed %s, want %+v (%v)", stdout, ports, err)
-			}
-			return
-		}
-		for _, p := range ports {
-			if !strings.Contains(stdout, fmt.Sprint(p.Port)) || !strings.Contains(stdout, p.URL) {
-				t.Errorf("stdout = %q, want port %d and %s", stdout, p.Port, p.URL)
-			}
+		if err := json.Unmarshal([]byte(stdout), &printed); err != nil || !reflect.DeepEqual(printed, ports) {
+			t.Errorf("printed %s, want %+v (%v)", stdout, ports, err)
 		}
 	case args[2] == "expose":
-		var p contractPort
+		var p, printed contractPort
 		if err := json.Unmarshal(response, &p); err != nil {
 			t.Fatal(err)
 		}
-		if format == "json" {
-			var printed contractPort
-			if err := json.Unmarshal([]byte(stdout), &printed); err != nil || printed != p {
-				t.Errorf("printed %s, want %+v (%v)", stdout, p, err)
-			}
-			return
-		}
-		if want := fmt.Sprintf("Port: %d\nURL:  %s", p.Port, p.URL); !strings.Contains(stdout, want) {
-			t.Errorf("stdout = %q, want %q", stdout, want)
+		if err := json.Unmarshal([]byte(stdout), &printed); err != nil || printed != p {
+			t.Errorf("printed %s, want %+v (%v)", stdout, p, err)
 		}
 	case args[2] == "hide":
 		// The client prints what it sent: a 204 has nothing to read.
-		if format == "json" {
-			var printed struct {
-				SandboxID string `json:"sandboxId"`
-				Port      int    `json:"port"`
-			}
-			if err := json.Unmarshal([]byte(stdout), &printed); err != nil || printed.SandboxID != sandboxID || fmt.Sprint(printed.Port) != args[4] {
-				t.Errorf("printed %s, want %s and port %s (%v)", stdout, sandboxID, args[4], err)
-			}
-			return
+		var printed struct {
+			SandboxID string `json:"sandboxId"`
+			Port      int    `json:"port"`
 		}
-		if want := fmt.Sprintf("Port %s on %s is not exposed", args[4], sandboxID); !strings.Contains(stdout, want) {
-			t.Errorf("stdout = %q, want %q", stdout, want)
+		if err := json.Unmarshal([]byte(stdout), &printed); err != nil || printed.SandboxID != sandboxID || fmt.Sprint(printed.Port) != args[4] {
+			t.Errorf("printed %s, want %s and port %s (%v)", stdout, sandboxID, args[4], err)
 		}
 	default:
 		t.Fatalf("no check for bex %v", args)
