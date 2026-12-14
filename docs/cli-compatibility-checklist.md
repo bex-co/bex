@@ -605,8 +605,8 @@ The counts are the production run's unless a row says dev-10.
 | `services.retrieve_secret_file` | [ ] | not reached: no service secret file in either workspace |
 | `services.list_instances` | [x] | 3 calls |
 | `services.retrieve_service_outbound_ips` | [x] | 3 calls |
-| `services.list_events` | [ ] | `ServiceEventWithCursor: ValueError at $[*].event.type (a string; not a ServiceEventType; in ServiceEvent)`, 8 of 8 pages: `env_vars_changed`, `service_hibernated` and `service_woken`, bex-only types, are among the 30 days' events. Owned by [w22/m984](../.pm/w22/m984/README.md) |
-| `events.retrieve_event` | [ ] | `Event: ValueError at $.type (a string; not an EventType)`, 9 of 42 calls: the same three types, whose ids only the list above hands out. Owned by [w22/m984](../.pm/w22/m984/README.md), after which a Render client never reaches one |
+| `services.list_events` | [ ] | `ServiceEventWithCursor: ValueError at $[*].event.type (a string; not a ServiceEventType; in ServiceEvent)`, 8 of 8 pages: `env_vars_changed`, `service_hibernated` and `service_woken`, bex-only types, are among the 30 days' events. Owned by [w22/m984](../.pm/w22/blocked/m984/README.md) |
+| `events.retrieve_event` | [ ] | `Event: ValueError at $.type (a string; not an EventType)`, 9 of 42 calls: the same three types, whose ids only the list above hands out. Owned by [w22/m984](../.pm/w22/blocked/m984/README.md), after which a Render client never reaches one |
 | `deploys.list_deploys` | [x] | 3 calls |
 | `deploys.retrieve_deploy` | [x] | 12 calls |
 | `custom_domains.list_custom_domains` | [x] | 3 calls |
