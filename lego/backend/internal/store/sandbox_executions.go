@@ -138,7 +138,7 @@ func (s *PGStore) StopOpenSandboxExecutions(ctx context.Context, workspaceID, sa
 // unknown cursor yields an empty page.
 func (s *PGStore) SandboxExecutions(ctx context.Context, workspaceID, sandboxID, after string, limit int) ([]SandboxExecution, error) {
 	query, args := pageKeyset(`SELECT `+sandboxExecutionColumns+` FROM sandbox_executions
-		WHERE workspace_id = $1 AND sandbox_id = $2`, []any{workspaceID, sandboxID}, "sandbox_executions", "started_at", after, limit, false)
+		WHERE workspace_id = $1 AND sandbox_id = $2`, []any{workspaceID, sandboxID}, "sandbox_executions", "started_at", "workspace_id = $1 AND sandbox_id = $2", after, limit, false)
 	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err

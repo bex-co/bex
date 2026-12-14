@@ -288,7 +288,7 @@ func (s *PGStore) ListAuditEvents(ctx context.Context, workspaceID string, filte
 		args = append(args, filter.Verbs)
 		query += fmt.Sprintf(" AND verb = ANY($%d)", len(args))
 	}
-	query, args = pageKeyset(query, args, "audit_events", "at", filter.Cursor, limit, filter.OldestFirst)
+	query, args = pageKeyset(query, args, "audit_events", "at", "workspace_id = $1 AND NOT feed_only", filter.Cursor, limit, filter.OldestFirst)
 
 	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {

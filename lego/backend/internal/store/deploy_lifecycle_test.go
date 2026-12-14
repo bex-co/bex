@@ -119,16 +119,27 @@ func TestDeployStatusStampingSplit(t *testing.T) {
 	}
 }
 
-// w4/519: a keyset cursor Postgres text cannot hold is an empty page, never a
-// bind (which raised SQLSTATE 22021 as a server fault on every keyset list).
+// w4/519 + w34-routine/157: a keyset cursor Postgres text cannot hold is an
+// empty page, never a bind (which raised SQLSTATE 22021 as a server fault on
+// every keyset list), an empty scopeWhere fails closed, and a valid cursor
+// subquery always embeds the caller's scope predicate.
 func TestPageKeysetNeverBindsUnbindableCursor(t *testing.T) {
 	for _, cursor := range []string{"\x00", "a\xffb"} {
-		q, args := pageKeyset("SELECT 1 FROM t WHERE w = $1", []any{"ws"}, "t", "at", cursor, 10, false)
+		q, args := pageKeyset("SELECT 1 FROM t WHERE w = $1", []any{"ws"}, "t", "at", "w = $1", cursor, 10, false)
 		if !strings.Contains(q, "AND false") || len(args) != 2 {
 			t.Fatalf("cursor %q => %q %v, want an empty page and no cursor bind", cursor, q, args)
 		}
 	}
-	if q, args := pageKeyset("SELECT 1 FROM t WHERE w = $1", []any{"ws"}, "t", "at", "evt-1", 10, false); strings.Contains(q, "AND false") || len(args) != 3 {
-		t.Fatalf("real cursor => %q %v", q, args)
+	for _, emptyScope := range []string{"", "   \t\n "} {
+		for _, cursor := range []string{"", "evt-1"} {
+			q, args := pageKeyset("SELECT 1 FROM t WHERE w = $1", []any{"ws"}, "t", "at", emptyScope, cursor, 10, false)
+			if !strings.Contains(q, "AND false") || len(args) != 2 {
+				t.Fatalf("empty scope %q cursor %q => %q %v, want fail-closed AND false without cursor bind", emptyScope, cursor, q, args)
+			}
+		}
+	}
+	q, args := pageKeyset("SELECT 1 FROM t WHERE w = $1", []any{"ws"}, "t", "at", "w = $1", "evt-1", 10, false)
+	if strings.Contains(q, "AND false") || len(args) != 3 || !strings.Contains(q, "WHERE id = $2 AND (w = $1)") {
+		t.Fatalf("real cursor => %q %v, want scoped cursor subquery", q, args)
 	}
 }

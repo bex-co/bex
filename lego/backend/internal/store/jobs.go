@@ -214,7 +214,7 @@ func (s *PGStore) ListJobs(ctx context.Context, serviceName, tenantID string, fi
 		query += " AND (" + match + ")"
 	}
 
-	query, args = pageKeyset(query, args, "jobs", "created_at", filter.Cursor, filter.PageSize(), false)
+	query, args = pageKeyset(query, args, "jobs", "created_at", "service_name = $1 AND tenant_id = $2 AND kind = 'command'", filter.Cursor, filter.PageSize(), false)
 	return collectWith(scanJob)(s.Pool.Query(ctx, query, args...))
 }
 

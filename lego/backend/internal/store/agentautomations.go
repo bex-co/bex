@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -234,18 +235,23 @@ func (s *PGStore) GetAgentAutomationByName(ctx context.Context, workspaceID, nam
 
 // ListAgentAutomations returns the workspace's automations newest first, at
 // most limit of them, resuming strictly after the automation named by cursor
-// (empty for the first page; an unknown cursor yields an empty page).
-// createdBy, when set, keeps only that creator's automations.
+// (empty for the first page; an unknown or out-of-scope cursor yields an empty
+// page). createdBy, when set, keeps only that creator's automations.
 func (s *PGStore) ListAgentAutomations(ctx context.Context, workspaceID, createdBy, cursor string, limit int) ([]AgentAutomation, error) {
-	if (cursor != "" && !textBindable(cursor)) || !textBindable(createdBy) {
+	if !textBindable(createdBy) {
 		return nil, nil
 	}
-	return collectWith(scanAgentAutomation)(s.Pool.Query(ctx, `
-		SELECT `+agentAutomationColumns+` FROM agent_automations
-		WHERE workspace_id=$1 AND ($2 = '' OR created_by=$2)
-		  AND ($3 = '' OR (created_at, id) < (SELECT created_at, id FROM agent_automations WHERE id=$3))
-		ORDER BY created_at DESC, id DESC LIMIT $4`,
-		workspaceID, createdBy, cursor, clampLimit(limit)))
+	query := `SELECT ` + agentAutomationColumns + ` FROM agent_automations WHERE workspace_id = $1`
+	args := []any{workspaceID}
+	scope := "workspace_id = $1"
+	if createdBy != "" {
+		args = append(args, createdBy)
+		clause := fmt.Sprintf(" AND created_by = $%d", len(args))
+		query += clause
+		scope += clause
+	}
+	query, args = pageKeyset(query, args, "agent_automations", "created_at", scope, cursor, clampLimit(limit), false)
+	return collectWith(scanAgentAutomation)(s.Pool.Query(ctx, query, args...))
 }
 
 // CountAgentAutomations returns how many automations the workspace holds.

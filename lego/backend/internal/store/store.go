@@ -3856,18 +3856,6 @@ func clampPageLimit(n int) int {
 	return min(n, core.MaxPageLimit)
 }
 
-// pageKeyset appends the keyset-pagination tail shared by the store's list
-// queries (ListDeploys, ListJobs, ListAuditEvents): the cursor resume clause,
-// the (sortCol, id) total order — the id tiebreak makes the order total, so
-// paging can never skip or repeat two rows created in the same instant — and
-// the LIMIT (skipped when limit <= 0, the unbounded case). oldestFirst=false
-// is newest-first (DESC, the default everywhere); oldestFirst=true is the
-// mirror (ASC) — Render's direction=forward on audit logs (w4/013). The
-// cursor resumes strictly PAST the cursor row's own (sortCol, id) in the
-// paging direction — the same cursor id resumes older rows newest-first and
-// newer rows oldest-first; an unknown cursor id matches no subquery row, so
-// the comparison is NULL (never true) — an invalid cursor yields an empty
-
 // SetDeployStallReason records (or clears) why an open deploy is not
 // progressing — w4/m112's in-flight sibling of the terminal failure_reason.
 //
@@ -4148,13 +4136,33 @@ func (s *PGStore) SetDeployPreDeployRun(ctx context.Context, id string, run Depl
 	return classify("deploy pre-deploy run", err)
 }
 
-// page, not a crash or a leak of the unfiltered list.
-func pageKeyset(query string, args []any, table, sortCol, cursor string, limit int, oldestFirst bool) (string, []any) {
+// pageKeyset appends the keyset-pagination tail shared by the store's list
+// queries (ListDeploys, ListJobs, ListAuditEvents, SandboxExecutions,
+// ListAgentSessionAttachments, ListAgentAutomations, ListBlueprintSyncs): the
+// cursor resume clause, the (sortCol, id) total order — the id tiebreak makes
+// the order total, so paging can never skip or repeat two rows created in the
+// same instant — and the LIMIT (skipped when limit <= 0, the unbounded case).
+// oldestFirst=false is newest-first (DESC, the default everywhere);
+// oldestFirst=true is the mirror (ASC) — Render's direction=forward on audit
+// logs (w4/013). The cursor resumes strictly PAST the cursor row's own
+// (sortCol, id) in the paging direction — the same cursor id resumes older
+// rows newest-first and newer rows oldest-first; an unknown, unbindable, or
+// out-of-scope cursor id matches no subquery row, so the comparison is NULL
+// (never true) and yields an empty page, never a crash, leak, or ordering
+// oracle.
+//
+// scopeWhere MUST be non-empty and scope the cursor subquery to the outer
+// query's tenant/parent boundary using placeholders already present in args
+// (for example "app_id = $1"); an empty scopeWhere fails closed (AND false).
+func pageKeyset(query string, args []any, table, sortCol, scopeWhere, cursor string, limit int, oldestFirst bool) (string, []any) {
 	cmp, ord := "<", "DESC"
 	if oldestFirst {
 		cmp, ord = ">", "ASC"
 	}
 	switch {
+	case strings.TrimSpace(scopeWhere) == "":
+		// Fail closed so no caller can emit an unscoped cursor subquery.
+		query += " AND false"
 	case cursor == "":
 	case !textBindable(cursor):
 		// No row has such an id: the empty page an unknown cursor gets, not a
@@ -4162,7 +4170,7 @@ func pageKeyset(query string, args []any, table, sortCol, cursor string, limit i
 		query += " AND false"
 	default:
 		args = append(args, cursor)
-		query += fmt.Sprintf(" AND (%s, id) %s (SELECT %s, id FROM %s WHERE id = $%d)", sortCol, cmp, sortCol, table, len(args))
+		query += fmt.Sprintf(" AND (%s, id) %s (SELECT %s, id FROM %s WHERE id = $%d AND (%s))", sortCol, cmp, sortCol, table, len(args), scopeWhere)
 	}
 	query += fmt.Sprintf(" ORDER BY %s %s, id %s", sortCol, ord, ord)
 	if limit > 0 {
@@ -4225,7 +4233,7 @@ func (s *PGStore) ListDeploys(ctx context.Context, appID string, filter DeployFi
 		args = append(args, filter.FinishedBefore)
 		query += fmt.Sprintf(" AND finished_at < $%d", len(args))
 	}
-	query, args = pageKeyset(query, args, "deploys", "created_at", filter.Cursor, clampPageLimit(filter.Limit), false)
+	query, args = pageKeyset(query, args, "deploys", "created_at", "app_id = $1", filter.Cursor, clampPageLimit(filter.Limit), false)
 	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err

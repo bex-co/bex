@@ -208,7 +208,7 @@ func (s *PGStore) ListAgentSessionAttachments(ctx context.Context, sessionID str
 		args = append(args, q.Turn)
 		query += fmt.Sprintf(" AND turn=$%d", len(args))
 	}
-	query, args = pageKeyset(query, args, "agent_session_attachments", "created_at", q.Cursor, clampPageLimit(q.Limit), true)
+	query, args = pageKeyset(query, args, "agent_session_attachments", "created_at", "session_id = $1 AND state = 'ready'", q.Cursor, clampPageLimit(q.Limit), true)
 	return collectAgentAttachments(s.Pool.Query(ctx, query, args...))
 }
 

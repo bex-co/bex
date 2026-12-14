@@ -367,7 +367,9 @@ func (s *PGStore) UpdateBlueprintSync(ctx context.Context, id, state string, com
 // it out ("Syncs that are planned but not yet approved (in the `created`
 // state) are not included", the pinned CLI's ListBlueprintSyncs; w32/077).
 // The filter precedes the limit, so a page is never short for it, and a
-// cursor naming a waiting plan still pages from where the plan stands.
+// cursor naming this blueprint's own waiting plan still pages from where the
+// plan stands; a cursor from another blueprint or workspace yields an empty
+// page.
 func (s *PGStore) ListBlueprintSyncs(ctx context.Context, blueprintID, cursor string, limit int) ([]BlueprintSync, error) {
 	// core's shared bounds, not hand-spelled literals. The previous form
 	// (`<= 0 || > 100 ⇒ 20`) folded the oversized arm in with the absent one,
@@ -376,31 +378,10 @@ func (s *PGStore) ListBlueprintSyncs(ctx context.Context, blueprintID, cursor st
 	// value down, so this was the same defect one layer deeper — latent rather
 	// than live, and the copy the service's own version was written from.
 	limit = core.PageLimitOrAbsent(limit)
-	var rows interface {
-		Next() bool
-		Scan(...any) error
-		Close()
-		Err() error
-	}
-	var err error
-	if cursor == "" {
-		rows, err = s.Pool.Query(ctx,
-			`SELECT id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, note, commit_message, failure_reason
-			 FROM blueprint_syncs WHERE blueprint_id = $1 AND state <> 'created'
-			 ORDER BY started_at DESC, id DESC LIMIT $2`,
-			blueprintID, limit)
-	} else {
-		// Resume after cursor: find the cursor row's (started_at, id) then page past it.
-		rows, err = s.Pool.Query(ctx,
-			`SELECT bs.id, bs.blueprint_id, bs.commit_id, bs.state, bs.started_at, bs.completed_at, bs.created_at, bs.error_message, bs.note, bs.commit_message, bs.failure_reason
-			 FROM blueprint_syncs bs
-			 WHERE bs.blueprint_id = $1 AND bs.state <> 'created'
-			   AND (bs.started_at, bs.id) < (
-			       SELECT started_at, id FROM blueprint_syncs WHERE id = $2
-			   )
-			 ORDER BY bs.started_at DESC, bs.id DESC LIMIT $3`,
-			blueprintID, cursor, limit)
-	}
+	query := `SELECT id, blueprint_id, commit_id, state, started_at, completed_at, created_at, error_message, note, commit_message, failure_reason
+		FROM blueprint_syncs WHERE blueprint_id = $1 AND state <> 'created'`
+	query, args := pageKeyset(query, []any{blueprintID}, "blueprint_syncs", "started_at", "blueprint_id = $1", cursor, limit, false)
+	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, classify("blueprint_sync", err)
 	}
