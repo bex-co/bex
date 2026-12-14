@@ -3,7 +3,7 @@
 # directory. Field names match bex-api's GraphQL (backend/internal/apps/graphql.go);
 # each returns the updated Service so the detail view refreshes in place.
 
-mutation SetStaticRoutes($id: String!, $routes: [StaticRouteInput]) {
+mutation SetStaticRoutes($id: String!, $routes: [StaticRouteInput!]!) {
   setStaticRoutes(id: $id, routes: $routes) {
     id
     routes {
@@ -14,7 +14,7 @@ mutation SetStaticRoutes($id: String!, $routes: [StaticRouteInput]) {
   }
 }
 
-mutation SetStaticHeaders($id: String!, $headers: [StaticHeaderInput]) {
+mutation SetStaticHeaders($id: String!, $headers: [StaticHeaderInput!]!) {
   setStaticHeaders(id: $id, headers: $headers) {
     id
     headers {

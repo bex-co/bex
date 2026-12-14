@@ -2588,8 +2588,8 @@ type Mutation {
   setSecretFile(content: String, name: String!, serviceId: String!): Boolean
   setServiceIpAllowList(cidrs: [String], entries: [IPAllowListEntryInput!], id: String!): Service
   setStartCommand(command: String!, confirm: String, id: String!): Service
-  setStaticHeaders(headers: [StaticHeaderInput], id: String!): Service
-  setStaticRoutes(id: String!, routes: [StaticRouteInput]): Service
+  setStaticHeaders(headers: [StaticHeaderInput!]!, id: String!): Service
+  setStaticRoutes(id: String!, routes: [StaticRouteInput!]!): Service
   setSubdomainPolicy(confirm: String, id: String!, policy: String!): Service
   setWebhookEndpointEnabled(enabled: Boolean!, id: String!, ownerId: String): WebhookEndpoint
   setWorkspaceBillingEmail(email: String!, workspaceId: String!): WorkspaceBillingEmail

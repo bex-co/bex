@@ -114,19 +114,18 @@ func (s *Service) authorizeMoveRoute(ctx context.Context, name string) error {
 	return err
 }
 
-// editStaticRules authorizes and applies one rule edit to a static_site, as
-// SetRoutes/SetHeaders do. find validates the edit after authorization, against
-// the current spec, so an unauthorized caller learns nothing from it; edit makes
-// it on the patched spec.
-func (s *Service) editStaticRules(ctx context.Context, name, verb string, find func(*appv1alpha1.App) error, edit func(*appv1alpha1.App)) (AppView, error) {
+// editStaticRules authorizes and applies one rule edit to a static_site under
+// optimistic locking (PatchLocked), re-evaluating mutate against the latest App
+// CR on every conflict retry so concurrent single-rule edits never overwrite
+// each other, bypass list limits, or emit an allowed audit row on a refused or
+// no-op retry.
+func (s *Service) editStaticRules(ctx context.Context, name, verb string, mutate func(*appv1alpha1.App) error) error {
 	a, err := s.authorizeStaticSiteEdit(ctx, name)
 	if err != nil {
-		return AppView{}, err
+		return err
 	}
-	if err := find(a); err != nil {
-		return AppView{}, err
-	}
-	return s.recordedPatch(ctx, verb, a, edit)
+	_, err = s.recordedPatchLocked(ctx, verb, a, mutate)
+	return err
 }
 
 // routeIndex is the position of the route with routeID among a's routes, or -1.
@@ -142,11 +141,12 @@ func headerIndex(a *appv1alpha1.App, headerID string) int {
 
 // AddRoute adds one redirect/rewrite rule (Render's add-route): appended, or
 // inserted at priority, moving later rules down. A priority past the end
-// appends. It also returns the position the rule landed at.
-func (s *Service) AddRoute(ctx context.Context, name string, route StaticRouteView, priority *int) (AppView, int, error) {
+// appends. Returns the exact inserted rule with its canonical id and priority
+// computed from the committed App.Spec snapshot.
+func (s *Service) AddRoute(ctx context.Context, name string, route StaticRouteView, priority *int) (StaticRouteRule, error) {
 	rule := routesFromViews([]StaticRouteView{route})[0]
-	var at int
-	view, err := s.editStaticRules(ctx, name, core.AuditVerbSetRoutes, func(a *appv1alpha1.App) error {
+	var added StaticRouteRule
+	err := s.editStaticRules(ctx, name, core.AuditVerbSetRoutes, func(a *appv1alpha1.App) error {
 		if err := validateRoutes([]StaticRouteView{route}); err != nil {
 			return err
 		}
@@ -156,15 +156,19 @@ func (s *Service) AddRoute(ctx context.Context, name string, route StaticRouteVi
 		if len(a.Spec.Routes) >= maxStaticRoutes {
 			return fmt.Errorf("%w: routes must not exceed %d items", core.ErrBadRequest, maxStaticRoutes)
 		}
-		return nil
-	}, func(a *appv1alpha1.App) {
-		at = len(a.Spec.Routes)
+		at := len(a.Spec.Routes)
 		if priority != nil && *priority < at {
 			at = *priority
 		}
-		a.Spec.Routes = slices.Insert(a.Spec.Routes, at, rule)
+		next := slices.Insert(slices.Clone(a.Spec.Routes), at, rule)
+		a.Spec.Routes = next
+		added = toRenderRouteObjects(publicID(a), staticRouteViews(next))[at]
+		return nil
 	})
-	return view, at, err
+	if err != nil {
+		return StaticRouteRule{}, err
+	}
+	return added, nil
 }
 
 // movedRoutes returns a copy of routes with the entry at from moved to
@@ -176,74 +180,77 @@ func movedRoutes(routes []appv1alpha1.StaticRoute, from, priority int) []appv1al
 }
 
 // MoveRoute moves the rule with routeID to priority (Render's patch-route),
-// shifting the rules between its old and new position by one.
-func (s *Service) MoveRoute(ctx context.Context, name, routeID string, priority int) (AppView, error) {
-	a, err := s.authorizeStaticSiteEdit(ctx, name)
-	if err != nil {
-		return AppView{}, err
-	}
-	from := routeIndex(a, routeID)
-	if from < 0 {
-		return AppView{}, core.NotFound("route")
-	}
-	if priority < 0 || priority >= len(a.Spec.Routes) {
-		return AppView{}, fmt.Errorf("%w: priority must be between 0 and %d", core.ErrBadRequest, len(a.Spec.Routes)-1)
-	}
-	if slices.Equal(a.Spec.Routes, movedRoutes(a.Spec.Routes, from, priority)) {
-		return s.view(a), nil
-	}
-	return s.recordedPatch(ctx, core.AuditVerbSetRoutes, a, func(a *appv1alpha1.App) {
+// shifting the rules between its old and new position by one, and returns the
+// exact moved rule computed from the committed (or unchanged no-op) snapshot.
+func (s *Service) MoveRoute(ctx context.Context, name, routeID string, priority int) (StaticRouteRule, error) {
+	var moved StaticRouteRule
+	err := s.editStaticRules(ctx, name, core.AuditVerbSetRoutes, func(a *appv1alpha1.App) error {
 		from := routeIndex(a, routeID)
-		if from < 0 || priority >= len(a.Spec.Routes) {
-			return
+		if from < 0 {
+			return core.NotFound("route")
 		}
-		a.Spec.Routes = movedRoutes(a.Spec.Routes, from, priority)
+		if priority < 0 || priority >= len(a.Spec.Routes) {
+			return fmt.Errorf("%w: priority must be between 0 and %d", core.ErrBadRequest, len(a.Spec.Routes)-1)
+		}
+		next := movedRoutes(a.Spec.Routes, from, priority)
+		moved = toRenderRouteObjects(publicID(a), staticRouteViews(next))[priority]
+		if slices.Equal(a.Spec.Routes, next) {
+			return errPatchNoOp
+		}
+		a.Spec.Routes = next
+		return nil
 	})
+	if err != nil {
+		return StaticRouteRule{}, err
+	}
+	return moved, nil
 }
 
 // DeleteRoute removes the rule with routeID (Render's delete-route).
 func (s *Service) DeleteRoute(ctx context.Context, name, routeID string) error {
-	_, err := s.editStaticRules(ctx, name, core.AuditVerbSetRoutes, func(a *appv1alpha1.App) error {
-		if routeIndex(a, routeID) < 0 {
+	return s.editStaticRules(ctx, name, core.AuditVerbSetRoutes, func(a *appv1alpha1.App) error {
+		i := routeIndex(a, routeID)
+		if i < 0 {
 			return core.NotFound("route")
 		}
+		a.Spec.Routes = slices.Delete(slices.Clone(a.Spec.Routes), i, i+1)
 		return nil
-	}, func(a *appv1alpha1.App) {
-		if i := routeIndex(a, routeID); i >= 0 {
-			a.Spec.Routes = slices.Delete(a.Spec.Routes, i, i+1)
-		}
 	})
-	return err
 }
 
 // AddHeader adds one custom response-header rule (Render's add-headers),
-// appended after the existing ones.
-func (s *Service) AddHeader(ctx context.Context, name string, header StaticHeaderView) (AppView, error) {
+// appended after the existing ones, and returns the exact inserted rule with
+// its canonical id computed from the committed App.Spec snapshot.
+func (s *Service) AddHeader(ctx context.Context, name string, header StaticHeaderView) (StaticHeaderRule, error) {
 	rule := headersFromViews([]StaticHeaderView{header})[0]
-	return s.editStaticRules(ctx, name, core.AuditVerbSetHeaders, func(a *appv1alpha1.App) error {
+	var added StaticHeaderRule
+	err := s.editStaticRules(ctx, name, core.AuditVerbSetHeaders, func(a *appv1alpha1.App) error {
 		if err := validateHeaders([]StaticHeaderView{header}); err != nil {
 			return err
 		}
 		if len(a.Spec.Headers) >= maxStaticHeaders {
 			return fmt.Errorf("%w: headers must not exceed %d items", core.ErrBadRequest, maxStaticHeaders)
 		}
+		next := append(slices.Clone(a.Spec.Headers), rule)
+		a.Spec.Headers = next
+		headers := toRenderHeaderObjects(publicID(a), staticHeaderViews(next))
+		added = headers[len(headers)-1]
 		return nil
-	}, func(a *appv1alpha1.App) {
-		a.Spec.Headers = append(a.Spec.Headers, rule)
 	})
+	if err != nil {
+		return StaticHeaderRule{}, err
+	}
+	return added, nil
 }
 
 // DeleteHeader removes the rule with headerID (Render's delete-header).
 func (s *Service) DeleteHeader(ctx context.Context, name, headerID string) error {
-	_, err := s.editStaticRules(ctx, name, core.AuditVerbSetHeaders, func(a *appv1alpha1.App) error {
-		if headerIndex(a, headerID) < 0 {
+	return s.editStaticRules(ctx, name, core.AuditVerbSetHeaders, func(a *appv1alpha1.App) error {
+		i := headerIndex(a, headerID)
+		if i < 0 {
 			return core.NotFound("header")
 		}
+		a.Spec.Headers = slices.Delete(slices.Clone(a.Spec.Headers), i, i+1)
 		return nil
-	}, func(a *appv1alpha1.App) {
-		if i := headerIndex(a, headerID); i >= 0 {
-			a.Spec.Headers = slices.Delete(a.Spec.Headers, i, i+1)
-		}
 	})
-	return err
 }

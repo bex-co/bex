@@ -4689,14 +4689,14 @@ export type MutationSetStartCommandArgs = {
 
 
 export type MutationSetStaticHeadersArgs = {
-  headers?: InputMaybe<Array<InputMaybe<StaticHeaderInput>>>;
+  headers: Array<StaticHeaderInput>;
   id: Scalars['String']['input'];
 };
 
 
 export type MutationSetStaticRoutesArgs = {
   id: Scalars['String']['input'];
-  routes?: InputMaybe<Array<InputMaybe<StaticRouteInput>>>;
+  routes: Array<StaticRouteInput>;
 };
 
 

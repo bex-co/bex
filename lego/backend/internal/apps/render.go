@@ -900,10 +900,11 @@ func toRenderHeaders(headers []StaticHeaderView) []StaticHeaderView {
 	return headers
 }
 
-// renderRoute / renderHeader are Render's `route` and `header` REST objects
-// (w8/062): the stored rule plus an id and, for routes, its priority (the list
-// index, the order rules apply in). MCP and GraphQL keep the bare rule shape.
-type renderRoute struct {
+// StaticRouteRule / StaticHeaderRule (aliased internally as renderRoute /
+// renderHeader) are Render's `route` and `header` REST objects (w8/062): the
+// stored rule plus its canonical derived id and, for routes, its 0-based
+// priority (the list index, the order rules apply in).
+type StaticRouteRule struct {
 	ID          string `json:"id"`
 	Type        string `json:"type"`
 	Source      string `json:"source"`
@@ -911,12 +912,17 @@ type renderRoute struct {
 	Priority    int    `json:"priority"`
 }
 
-type renderHeader struct {
+type StaticHeaderRule struct {
 	ID    string `json:"id"`
 	Path  string `json:"path"`
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
+
+type (
+	renderRoute  = StaticRouteRule
+	renderHeader = StaticHeaderRule
+)
 
 // routeWithCursor / headerWithCursor are Render's list-item envelopes; the
 // cursor is the rule id.

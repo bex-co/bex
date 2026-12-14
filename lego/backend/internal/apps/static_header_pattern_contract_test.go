@@ -81,7 +81,7 @@ func TestStaticHeaderLiteralOrderedContractAcrossAdapters(t *testing.T) {
 				var inputs any
 				_ = json.Unmarshal(raw, &inputs)
 				result := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-					RequestString:  `mutation($headers:[StaticHeaderInput]) { setStaticHeaders(id:"site",headers:$headers) { headers { path name value } } }`,
+					RequestString:  `mutation($headers:[StaticHeaderInput!]!) { setStaticHeaders(id:"site",headers:$headers) { headers { path name value } } }`,
 					VariableValues: map[string]any{"headers": inputs}})
 				if len(result.Errors) > 0 {
 					t.Fatal(result.Errors)

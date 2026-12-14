@@ -564,10 +564,10 @@ func errStaticSiteDockerSetting(setting string) error {
 }
 
 func checkPublishPath(a *appv1alpha1.App, name, publishPath string) error {
-	if err := validatePublishPath(publishPath); err != nil {
+	if err := requireStaticSite(a, name); err != nil {
 		return err
 	}
-	return requireStaticSite(a, name)
+	return validatePublishPath(publishPath)
 }
 
 func checkPort(a *appv1alpha1.App, port int32) error {

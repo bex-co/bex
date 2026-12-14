@@ -1793,6 +1793,9 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
+		if body == nil {
+			return nil, fmt.Errorf("%w: routes must be a JSON array", core.ErrBadRequest)
+		}
 		app, err := s.SetRoutes(r.Context(), r.PathValue("id"), body)
 		if err != nil {
 			return nil, err
@@ -1822,6 +1825,9 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
+		if body == nil {
+			return nil, fmt.Errorf("%w: headers must be a JSON array", core.ErrBadRequest)
+		}
 		app, err := s.SetHeaders(r.Context(), r.PathValue("id"), body)
 		if err != nil {
 			return nil, err
@@ -1838,11 +1844,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		app, at, err := s.AddRoute(r.Context(), r.PathValue("id"), body.view(), body.Priority)
-		if err != nil {
-			return nil, err
-		}
-		return toRenderRouteObjects(app.ID, app.Routes)[at], nil
+		return s.AddRoute(r.Context(), r.PathValue("id"), body.view(), body.Priority)
 	})
 	patchRoute := core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		body, err := core.DecodeBody[struct {
@@ -1860,11 +1862,11 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if body.Priority == nil {
 			return nil, fmt.Errorf("%w: priority is required", core.ErrBadRequest)
 		}
-		app, err := s.MoveRoute(r.Context(), r.PathValue("id"), r.PathValue("routeId"), *body.Priority)
+		moved, err := s.MoveRoute(r.Context(), r.PathValue("id"), r.PathValue("routeId"), *body.Priority)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]renderRoute{"headers": toRenderRouteObjects(app.ID, app.Routes)[*body.Priority]}, nil
+		return map[string]StaticRouteRule{"headers": moved}, nil
 	})
 	deleteRoute := core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		return s.DeleteRoute(r.Context(), r.PathValue("id"), r.PathValue("routeId"))
@@ -1874,12 +1876,11 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		app, err := s.AddHeader(r.Context(), r.PathValue("id"), body)
+		added, err := s.AddHeader(r.Context(), r.PathValue("id"), body)
 		if err != nil {
 			return nil, err
 		}
-		headers := toRenderHeaderObjects(app.ID, app.Headers)
-		return map[string]renderHeader{"headers": headers[len(headers)-1]}, nil
+		return map[string]StaticHeaderRule{"headers": added}, nil
 	})
 	deleteHeader := core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {
 		return s.DeleteHeader(r.Context(), r.PathValue("id"), r.PathValue("headerId"))

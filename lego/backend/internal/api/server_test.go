@@ -804,6 +804,7 @@ func TestMCP_CreateThenDeleteRoundTrip(t *testing.T) {
 // --- Authorization enforcement (identical across surfaces) ---
 
 type fakeChecker struct {
+	mu           sync.Mutex
 	allow        bool
 	err          error
 	lastRelation string
@@ -811,6 +812,8 @@ type fakeChecker struct {
 }
 
 func (f *fakeChecker) Check(_ context.Context, subject, relation, _ string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastSubject = subject
 	f.lastRelation = relation
 	return f.allow, f.err

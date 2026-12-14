@@ -530,7 +530,7 @@ func TestSetCookieDomainWhitespaceRejectedAcrossSurfaces(t *testing.T) {
 			result := graphql.Do(graphql.Params{
 				Schema:        schema,
 				Context:       context.Background(),
-				RequestString: `mutation($headers:[StaticHeaderInput]) { setStaticHeaders(id:"site",headers:$headers) { id } }`,
+				RequestString: `mutation($headers:[StaticHeaderInput!]!) { setStaticHeaders(id:"site",headers:$headers) { id } }`,
 				VariableValues: map[string]any{
 					"headers": []any{map[string]any{"path": "/*", "name": "Set-Cookie", "value": value}},
 				},

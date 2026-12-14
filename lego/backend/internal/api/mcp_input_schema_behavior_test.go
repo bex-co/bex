@@ -412,7 +412,11 @@ func TestMCPRequiredNullRefusalsDoNotMutateState(t *testing.T) {
 		{"update_env_vars", map[string]any{"serviceId": "web", "envVars": nil}, `want "array"`},
 		{"update_env_group_vars", map[string]any{"id": createdGroup.ID, "envVars": nil}, `want "array"`},
 		{"update_static_routes", map[string]any{"serviceId": "site", "routes": nil}, `want "array"`},
+		{"update_static_routes", map[string]any{"serviceId": "site"}, `missing properties: ["routes"]`},
+		{"update_static_routes", map[string]any{"serviceId": "site", "routes": []any{nil}}, `want "object"`},
 		{"update_static_headers", map[string]any{"serviceId": "site", "headers": nil}, `want "array"`},
+		{"update_static_headers", map[string]any{"serviceId": "site"}, `missing properties: ["headers"]`},
+		{"update_static_headers", map[string]any{"serviceId": "site", "headers": []any{nil}}, `want "object"`},
 		{"update_environment_variables", map[string]any{"serviceId": "web", "envVars": []map[string]any{{"key": "NEW", "value": "v2"}}, "deploy": nil}, "parameter deploy is not of expected type: bool"},
 	} {
 		res, text := call(t, tc.tool, tc.args)

@@ -7959,6 +7959,58 @@ func (s *Service) recordedPatch(ctx context.Context, verb string, a *appv1alpha1
 	return view, nil
 }
 
+// errPatchNoOp lets a patchFetchedLocked mutate callback signal that the fresh
+// CR already matches the desired state: PatchLocked stops without sending a
+// patch, advancing updatedAt, or emitting an allowed-write audit row.
+var errPatchNoOp = errors.New("patch no-op")
+
+// patchFetchedLocked is patchFetched under an optimistic lock (PatchLocked):
+// mutate re-runs against the latest CR on each 409 Conflict retry. Returning
+// errPatchNoOp stops without patching, touching updatedAt, or marking the call
+// as changed.
+func (s *Service) patchFetchedLocked(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App) error) (AppView, bool, error) {
+	err := s.rollouts().PatchLocked(ctx, s.Client, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+		if err := core.NotFoundIfDeleting(a); err != nil {
+			return err
+		}
+		before := a.Spec
+		if err := mutate(a); err != nil {
+			return err
+		}
+		if a.Spec.Repo != before.Repo || a.Spec.Branch != before.Branch {
+			clearCheckedPending(a)
+		}
+		resourcemeta.Touch(a, s.Now())
+		return nil
+	})
+	if errors.Is(err, errPatchNoOp) {
+		return s.view(a), false, nil
+	}
+	if mapped, ok := core.InvalidFieldsError(err); ok {
+		return AppView{}, false, mapped
+	}
+	if apierrors.IsNotFound(err) {
+		return AppView{}, false, core.NotFound("service")
+	}
+	if err != nil {
+		return AppView{}, false, err
+	}
+	return s.view(a), true, nil
+}
+
+// recordedPatchLocked is recordedPatch under an optimistic lock. When mutate
+// returns errPatchNoOp, no patch lands and no audit row is recorded.
+func (s *Service) recordedPatchLocked(ctx context.Context, verb string, a *appv1alpha1.App, mutate func(*appv1alpha1.App) error) (AppView, error) {
+	view, changed, err := s.patchFetchedLocked(ctx, a, mutate)
+	if err != nil {
+		return AppView{}, err
+	}
+	if changed {
+		s.RecordAppConfigChanged(ctx, a, verb)
+	}
+	return view, nil
+}
+
 // patchUntracked applies a CR-only mutation without opening a generic deploy
 // row or stamping a release generation. Source updates use it because they are
 // deferred until the next deploy; redeployFetched uses it because that caller
@@ -8339,14 +8391,11 @@ func (s *Service) SetRoutes(ctx context.Context, name string, routes []StaticRou
 	// round-5 finding 11: routes change what the public origin serves (redirects
 	// can be off-site), so this is a content/security mutation — can_create
 	// (developer), not the can_operate a lifecycle-only contributor holds.
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	a, err := s.authorizeStaticSiteEdit(ctx, name)
 	if err != nil {
 		return AppView{}, err
 	}
 	if err := validateRoutes(routes); err != nil {
-		return AppView{}, err
-	}
-	if err := requireStaticSite(a, name); err != nil {
 		return AppView{}, err
 	}
 	next := routesFromViews(routes)
@@ -8377,14 +8426,11 @@ func (s *Service) SetHeaders(ctx context.Context, name string, headers []StaticH
 	// round-5 finding 11: response headers are a security control (CSP, HSTS,
 	// framing) the public server emits, so require can_create (developer), not
 	// the can_operate a lifecycle-only contributor holds.
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	a, err := s.authorizeStaticSiteEdit(ctx, name)
 	if err != nil {
 		return AppView{}, err
 	}
 	if err := validateHeaders(headers); err != nil {
-		return AppView{}, err
-	}
-	if err := requireStaticSite(a, name); err != nil {
 		return AppView{}, err
 	}
 	next := headersFromViews(headers)

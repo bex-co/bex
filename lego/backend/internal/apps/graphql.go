@@ -233,46 +233,52 @@ func gqlBuildFilterInput(args map[string]any, key string) *BuildFilterView {
 	}
 }
 
-// gqlRouteInputs / gqlHeaderInputs / gqlEnvVarInputs parse list arguments of
-// input objects (graphql-go delivers each element as map[string]any).
-func gqlRouteInputs(args map[string]any, key string) []StaticRouteView {
-	raw, ok := args[key].([]any)
-	if !ok {
-		return nil
+// gqlObjectList parses a GraphQL list of input objects (graphql-go delivers
+// each element as map[string]any). When required is true, an omitted or null
+// argument is rejected with ErrBadRequest; non-list values and null/non-object
+// elements are always rejected so a malformed bulk write can never silently
+// wipe existing rules.
+func gqlObjectList[T any](args map[string]any, key string, required bool, parse func(map[string]any) T) ([]T, error) {
+	val, present := args[key]
+	if !present || val == nil {
+		if required {
+			return nil, fmt.Errorf("%w: %s is required", core.ErrBadRequest, key)
+		}
+		return nil, nil
 	}
-	out := make([]StaticRouteView, 0, len(raw))
-	for _, e := range raw {
+	raw, ok := val.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s must be a list", core.ErrBadRequest, key)
+	}
+	out := make([]T, 0, len(raw))
+	for i, e := range raw {
 		m, ok := e.(map[string]any)
 		if !ok {
-			continue
+			return nil, fmt.Errorf("%w: %s[%d] must be an object", core.ErrBadRequest, key, i)
 		}
-		out = append(out, StaticRouteView{
+		out = append(out, parse(m))
+	}
+	return out, nil
+}
+
+func gqlRouteInputs(args map[string]any, key string, required bool) ([]StaticRouteView, error) {
+	return gqlObjectList(args, key, required, func(m map[string]any) StaticRouteView {
+		return StaticRouteView{
 			Type:        gqlutil.Str(m, "type"),
 			Source:      gqlutil.Str(m, "source"),
 			Destination: gqlutil.Str(m, "destination"),
-		})
-	}
-	return out
+		}
+	})
 }
 
-func gqlHeaderInputs(args map[string]any, key string) []StaticHeaderView {
-	raw, ok := args[key].([]any)
-	if !ok {
-		return nil
-	}
-	out := make([]StaticHeaderView, 0, len(raw))
-	for _, e := range raw {
-		m, ok := e.(map[string]any)
-		if !ok {
-			continue
-		}
-		out = append(out, StaticHeaderView{
+func gqlHeaderInputs(args map[string]any, key string, required bool) ([]StaticHeaderView, error) {
+	return gqlObjectList(args, key, required, func(m map[string]any) StaticHeaderView {
+		return StaticHeaderView{
 			Path:  gqlutil.Str(m, "path"),
 			Name:  gqlutil.Str(m, "name"),
 			Value: gqlutil.Str(m, "value"),
-		})
-	}
-	return out
+		}
+	})
 }
 
 func gqlSecretFileInputs(args map[string]any, key string) []core.SecretFile {
@@ -975,6 +981,14 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 	if svcType == appv1alpha1.TypeCronJob {
 		command = resolvedCommand
 	}
+	routes, err := gqlRouteInputs(args, "routes", false)
+	if err != nil {
+		return CreateRequest{}, err
+	}
+	headers, err := gqlHeaderInputs(args, "headers", false)
+	if err != nil {
+		return CreateRequest{}, err
+	}
 	return CreateRequest{
 		BuildSourceID:           gqlutil.Str(args, "buildSourceId"),
 		OwnerID:                 gqlutil.Str(args, "ownerId"),
@@ -1005,8 +1019,8 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 		Env:                     env,
 		SecretFiles:             gqlSecretFileInputs(args, "secretFiles"),
 		PublishPath:             gqlutil.Str(args, "publishPath"),
-		Routes:                  gqlRouteInputs(args, "routes"),
-		Headers:                 gqlHeaderInputs(args, "headers"),
+		Routes:                  routes,
+		Headers:                 headers,
 		HealthCheckPath:         gqlutil.Str(args, "healthCheckPath"),
 		MaxShutdownDelaySeconds: gqlInt32Ptr(args, "maxShutdownDelaySeconds"),
 		PreDeployCommand:        gqlutil.Str(args, "preDeployCommand"),
@@ -2509,20 +2523,28 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Type: serviceGQLType,
 			Args: graphql.FieldConfigArgument{
 				"id":     gqlutil.ReqArg(graphql.String),
-				"routes": gqlutil.Arg(graphql.NewList(staticRouteInputType)),
+				"routes": gqlutil.ReqArg(graphql.NewList(graphql.NewNonNull(staticRouteInputType))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.SetRoutes(p.Context, p.Args["id"].(string), gqlRouteInputs(p.Args, "routes"))
+				routes, err := gqlRouteInputs(p.Args, "routes", true)
+				if err != nil {
+					return nil, err
+				}
+				return s.SetRoutes(p.Context, p.Args["id"].(string), routes)
 			},
 		},
 		"setStaticHeaders": &graphql.Field{
 			Type: serviceGQLType,
 			Args: graphql.FieldConfigArgument{
 				"id":      gqlutil.ReqArg(graphql.String),
-				"headers": gqlutil.Arg(graphql.NewList(staticHeaderInputType)),
+				"headers": gqlutil.ReqArg(graphql.NewList(graphql.NewNonNull(staticHeaderInputType))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.SetHeaders(p.Context, p.Args["id"].(string), gqlHeaderInputs(p.Args, "headers"))
+				headers, err := gqlHeaderInputs(p.Args, "headers", true)
+				if err != nil {
+					return nil, err
+				}
+				return s.SetHeaders(p.Context, p.Args["id"].(string), headers)
 			},
 		},
 		"setPublishPath": gqlutil.ArgMutation(serviceGQLType, "publishPath", s.SetPublishPath),
