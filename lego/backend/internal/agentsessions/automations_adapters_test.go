@@ -645,6 +645,12 @@ func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
 	if text != "" || resumed["version"] != float64(2) || resumed["enabled"] != true || resumed["nextFireAt"] == nil {
 		t.Fatalf("MCP resume = %v (%s)", resumed, text)
 	}
+	// Resuming the now-enabled automation changes nothing (idempotent tool).
+	again, text := a.mcp("resume_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" || again["version"] != float64(2) || again["enabled"] != true ||
+		again["updatedAt"] != resumed["updatedAt"] || again["nextFireAt"] != resumed["nextFireAt"] {
+		t.Fatalf("MCP repeat resume = %v (want version=2 updatedAt=%v nextFireAt=%v)", again, resumed["updatedAt"], resumed["nextFireAt"])
+	}
 
 	// GraphQL pause on active (v3) -> resume (v4).
 	data, code := a.gql(fmt.Sprintf(`mutation { pauseAgentAutomation(ownerId: "tea-a", id: %q) { version enabled nextFireAt } }`, id), "dev")
@@ -656,6 +662,11 @@ func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
 	gqlResumed, _ := data["resumeAgentAutomation"].(map[string]any)
 	if code != "" || gqlResumed["version"] != 4 || gqlResumed["enabled"] != true || gqlResumed["nextFireAt"] == nil {
 		t.Fatalf("GraphQL resume = %v (%s)", data, code)
+	}
+	data, code = a.gql(fmt.Sprintf(`mutation { resumeAgentAutomation(ownerId: "tea-a", id: %q) { version enabled nextFireAt } }`, id), "dev")
+	gqlAgain, _ := data["resumeAgentAutomation"].(map[string]any)
+	if code != "" || gqlAgain["version"] != 4 || gqlAgain["enabled"] != true || gqlAgain["nextFireAt"] != gqlResumed["nextFireAt"] {
+		t.Fatalf("GraphQL repeat resume = %v (want version=4 nextFireAt=%v)", data, gqlResumed["nextFireAt"])
 	}
 
 	// Take-over of creator_lost_access across MCP (v5 -> v6) and GraphQL (v7 -> v8).

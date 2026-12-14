@@ -105,7 +105,7 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 			out, err := s.PauseAgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "resume_agent_automation", Title: "Resume agent automation", Description: "Re-enable a paused agent automation (its creator or a workspace admin): clears the pause reason and failure count and schedules the next fire.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "resume_agent_automation", Title: "Resume agent automation", Description: "Re-enable a paused agent automation (its creator or a workspace admin): clears the pause reason and failure count and schedules the next fire. Resuming an enabled automation changes nothing.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.ResumeAgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
