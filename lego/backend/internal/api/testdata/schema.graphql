@@ -2500,8 +2500,8 @@ type Mutation {
   hideSandboxPort(id: String!, ownerId: String, port: Int!): Boolean!
   importSandboxImage(name: String!, ownerId: String, registryPassword: String, registryUsername: String, sandboxGroupId: String!, sourceImage: String!): SandboxImage
   interruptAgentSession(id: String!): AgentSession
-  inviteOrganizationMember(email: String!, organizationId: String!, role: String!): OrganizationInvite
-  inviteOrganizationMembers(emails: [String!]!, organizationId: String!, role: String!): OrganizationInviteResult!
+  inviteOrganizationMember(email: String!, organizationId: String!, role: String): OrganizationInvite
+  inviteOrganizationMembers(emails: [String!]!, organizationId: String!, role: String): OrganizationInviteResult!
   inviteWorkspaceMember(email: String!, role: String!, workspaceId: String!): WorkspaceInvite
   inviteWorkspaceMembers(emails: [String!]!, role: String!, workspaceId: String!): WorkspaceInviteResult!
   joinWorkspace(workspaceId: String!): JoinedWorkspace

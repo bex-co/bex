@@ -249,7 +249,7 @@ func TestInviteManyAndLapsedInvitesE2E(t *testing.T) {
 		orgID, addr("o1"), bob.Email, addr("o2")))["inviteOrganizationMembers"])
 	assertInviteAnswer(t, "GraphQL org", orgGQL, []string{addr("o1"), addr("o2")}, inOrg)
 	res = mcpCall(t, e.srv, alice, "invite_organization_members", map[string]any{
-		"organizationId": orgID, "emails": []string{addr("p1"), bob.Email}, "role": "OWNER"})
+		"organizationId": orgID, "emails": []string{addr("p1"), bob.Email}})
 	if res.IsError {
 		t.Fatalf("MCP invite_organization_members: %s", mcpText(res))
 	}

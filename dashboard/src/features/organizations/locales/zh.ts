@@ -282,10 +282,6 @@ const zhOrganizations: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: an entered address is malformed (Render's words)",
   },
-  "organizations.fieldRole": {
-    message: "角色",
-    description: "Org invite dialog: role field label",
-  },
   "organizations.inviteSubmit": {
     message: "发送邀请",
     description: "Org invite dialog: submit button",

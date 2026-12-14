@@ -196,6 +196,18 @@ func canonicalOrgRole(role string, allowed ...string) (string, error) {
 	return "", fmt.Errorf("%w: role must be one of %s", core.ErrBadRequest, strings.Join(wire, "|"))
 }
 
+// orgInviteRole reads an org invite's optional role. An org invite makes a
+// Member, as Render's inviteUsersToOrg(emails, orgId) takes no role; an Owner
+// promotes them once they have joined (ChangeOrganizationRole). An explicit
+// MEMBER is accepted and anything else refused (ADR115 D4, w10/072).
+func orgInviteRole(role string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "", core.OrgRoleMember:
+		return core.OrgRoleMember, nil
+	}
+	return "", fmt.Errorf("%w: role must be MEMBER, since an organization invite makes a Member; an Owner promotes them to OWNER once they join", core.ErrBadRequest)
+}
+
 // writeOrgTuples applies org tuple changes, failing on error: every caller
 // that removes a grant must not report success over a grant it left.
 func (s *Service) writeOrgTuples(ctx context.Context, writes, deletes []core.Tuple) error {
@@ -267,7 +279,7 @@ func (s *Service) organizationMemberViews(ctx context.Context, orgs Organization
 	return out, nil
 }
 
-// InviteToOrganization invites email to the org as an Owner or a Member: the
+// InviteToOrganization invites email to the org as a Member: the
 // one-address case of InviteManyToOrganization, answering that address's
 // refusal as its error.
 func (s *Service) InviteToOrganization(ctx context.Context, orgID, emailAddr, role string) (OrganizationInviteView, error) {
@@ -278,7 +290,7 @@ func (s *Service) InviteToOrganization(ctx context.Context, orgID, emailAddr, ro
 	return out[0].view, out[0].err
 }
 
-// InviteManyToOrganization invites each of emails to the org at role and
+// InviteManyToOrganization invites each of emails to the org as a Member and
 // emails them, answering per address as Render's inviteUsersToOrg does
 // (w10/m1105).
 func (s *Service) InviteManyToOrganization(ctx context.Context, orgID string, emails []string, role string) (OrganizationInviteBatchView, error) {
@@ -291,14 +303,14 @@ func (s *Service) InviteManyToOrganization(ctx context.Context, orgID string, em
 	return v, nil
 }
 
-// inviteOrganizationAddresses runs one org invite request, as an Owner or a
-// Member (Render's Org Owners "Invite or remove other org members (including
-// other Org Owners)"). bex has no SSO, so this and a workspace invite are how
-// people enter an org (ADR115 D4). The gates and the role answer for the
-// whole request; each address is then refused on its own (an invalid one,
-// someone already in the org, an outstanding invite) or invited. The invitee
-// joins by accepting it signed in with that email, from the emailed link or
-// their pending invites (AcceptOrganizationInvite, w10/m1104).
+// inviteOrganizationAddresses runs one org invite request. Every invitee
+// joins as a Member, as Render's inviteUsersToOrg makes them (orgInviteRole).
+// bex has no SSO, so this and a workspace invite are how people enter an org
+// (ADR115 D4). The gates and the role answer for the whole request; each
+// address is then refused on its own (an invalid one, someone already in the
+// org, an outstanding invite) or invited. The invitee joins by accepting it
+// signed in with that email, from the emailed link or their pending invites
+// (AcceptOrganizationInvite, w10/m1104).
 func (s *Service) inviteOrganizationAddresses(ctx context.Context, orgID string, emails []string, role string) ([]inviteOutcome[OrganizationInviteView], error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	// An invite is a redeemable membership that outlives the inviter's
@@ -317,7 +329,7 @@ func (s *Service) inviteOrganizationAddresses(ctx context.Context, orgID string,
 	if !ok {
 		return nil, ErrMembersUnavailable
 	}
-	role, err := canonicalOrgRole(role, core.OrgRoleOwner, core.OrgRoleMember)
+	role, err := orgInviteRole(role)
 	if err != nil {
 		return nil, err
 	}

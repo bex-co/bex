@@ -3943,14 +3943,14 @@ export type MutationInterruptAgentSessionArgs = {
 export type MutationInviteOrganizationMemberArgs = {
   email: Scalars['String']['input'];
   organizationId: Scalars['String']['input'];
-  role: Scalars['String']['input'];
+  role?: InputMaybe<Scalars['String']['input']>;
 };
 
 
 export type MutationInviteOrganizationMembersArgs = {
   emails: Array<Scalars['String']['input']>;
   organizationId: Scalars['String']['input'];
-  role: Scalars['String']['input'];
+  role?: InputMaybe<Scalars['String']['input']>;
 };
 
 

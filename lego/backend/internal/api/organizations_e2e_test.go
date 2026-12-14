@@ -271,24 +271,41 @@ func TestOrganizationsE2E(t *testing.T) {
 		t.Fatalf("a Member joined as admin = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
 	}
 
-	// dave enters the org as an Owner through an org invite he joins. He is in
-	// no org workspace until he joins one as admin.
-	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id role } }`, orgID, dave.Subject+"@example.com"))
-	e.joinInvites(dave)
-	if role := e.ok(dave, fmt.Sprintf(`{ organization(id: %q) { viewerRole } }`, orgID))["organization"].(map[string]any)["viewerRole"]; role != "OWNER" {
-		t.Fatalf("dave's org role after sign-in = %v", role)
+	// dave enters the org through an org invite he joins. The invite names no
+	// role and makes him a Member, as Render's inviteUsersToOrg(emails, orgId)
+	// does; one straight to Owner is refused on GraphQL and MCP and leaves no
+	// invite (w10/072).
+	daveEmail := dave.Subject + "@example.com"
+	if out := e.gql(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id } }`, orgID, daveEmail)); !strings.Contains(fmt.Sprint(out["errors"]), "role must be MEMBER") {
+		t.Fatalf("a GraphQL invite straight to Owner = %v, want refused", out)
 	}
+	e.mcpRefused(alice, "invite_organization_members", map[string]any{"organizationId": orgID, "emails": []string{daveEmail}, "role": "OWNER"}, "role must be MEMBER")
+	for _, inv := range e.ok(alice, fmt.Sprintf(`{ organizationInvites(organizationId: %q) { email } }`, orgID))["organizationInvites"].([]any) {
+		if inv.(map[string]any)["email"] == daveEmail {
+			t.Fatal("a refused invite straight to Owner left an invite")
+		}
+	}
+	inv := e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q) { id role } }`, orgID, daveEmail))["inviteOrganizationMember"].(map[string]any)
+	if inv["role"] != "MEMBER" {
+		t.Fatalf("an org invite with no role = %v, want role MEMBER", inv)
+	}
+	e.joinInvites(dave)
+	if role := e.ok(dave, fmt.Sprintf(`{ organization(id: %q) { viewerRole } }`, orgID))["organization"].(map[string]any)["viewerRole"]; role != "MEMBER" {
+		t.Fatalf("dave's org role after joining = %v, want MEMBER", role)
+	}
+	// alice promotes him to Owner, as Render's Promote to owner does. A member
+	// with zero org workspaces still returns non-null empty workspaces and
+	// workspaceRoles on GraphQL and MCP (w33/030).
+	zeroWS := e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "OWNER") { role email userId workspaces workspaceRoles { workspaceId role } isSelf } }`, orgID, dave.Subject))["changeOrganizationMemberRole"].(map[string]any)
+	if zeroWS["role"] != "OWNER" || !reflect.DeepEqual(zeroWS["workspaces"], []any{}) || !reflect.DeepEqual(zeroWS["workspaceRoles"], []any{}) || zeroWS["isSelf"] != false {
+		t.Fatalf("changeOrganizationMemberRole (zero workspaces) = %v, want OWNER, empty workspaces/workspaceRoles and isSelf=false", zeroWS)
+	}
+	// He is in no org workspace until he joins one as admin.
 	if out := e.gql(dave, fmt.Sprintf(`{ workspace(id: %q) { id } }`, priv.ID)); out["errors"] == nil {
 		t.Fatalf("an Owner read a workspace he never joined: %v", out)
 	}
 	if ok, _ := e.fga.(core.FreshChecker).CheckFresh(ctx, "user:"+dave.Subject, core.RelCanManage, core.WorkspaceObject(priv.ID)); ok {
 		t.Fatal("an Owner is an implicit workspace admin")
-	}
-	// A member with zero org workspaces still returns non-null empty
-	// workspaces and workspaceRoles on GraphQL and MCP (w33/030).
-	zeroWS := e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "OWNER") { role email userId workspaces workspaceRoles { workspaceId role } isSelf } }`, orgID, dave.Subject))["changeOrganizationMemberRole"].(map[string]any)
-	if !reflect.DeepEqual(zeroWS["workspaces"], []any{}) || !reflect.DeepEqual(zeroWS["workspaceRoles"], []any{}) || zeroWS["isSelf"] != false {
-		t.Fatalf("changeOrganizationMemberRole (zero workspaces) = %v, want empty workspaces/workspaceRoles and isSelf=false", zeroWS)
 	}
 	zeroMCPRes := mcpCall(t, e.srv, alice, "change_organization_member_role", map[string]any{"organizationId": orgID, "userId": dave.Subject, "role": "OWNER"})
 	if zeroMCPRes.IsError {
@@ -552,19 +569,27 @@ func TestOrganizationInviteLinkE2E(t *testing.T) {
 		t.Fatal("a used link added a second person to the org")
 	}
 
-	// frank joins as an Owner through his own link on MCP.
+	// alice invites frank on MCP with no role, as Render's inviteUsersToOrg
+	// takes none, and he joins as a Member through his own link on MCP
+	// (w10/072).
 	invitedFrank := frank.Email
-	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id } }`, orgID, invitedFrank))
-	res := mcpCall(t, e.srv, frank, "accept_organization_invite", map[string]any{"token": mailer.links[invitedFrank]})
+	res := mcpCall(t, e.srv, alice, "invite_organization_member", map[string]any{"organizationId": orgID, "email": invitedFrank})
+	if res.IsError {
+		t.Fatalf("MCP invite_organization_member with no role: %s", mcpText(res))
+	}
+	if role := res.StructuredContent.(map[string]any)["role"]; role != "MEMBER" {
+		t.Fatalf("MCP invite_organization_member with no role = %v, want role MEMBER", res.StructuredContent)
+	}
+	res = mcpCall(t, e.srv, frank, "accept_organization_invite", map[string]any{"token": mailer.links[invitedFrank]})
 	if res.IsError {
 		t.Fatalf("MCP accept_organization_invite: %s", mcpText(res))
 	}
 	var viaMCP members.AcceptedOrganizationInviteView
 	raw, _ := json.Marshal(res.StructuredContent)
-	if err := json.Unmarshal(raw, &viaMCP); err != nil || viaMCP.OrganizationID != orgID || viaMCP.Role != "OWNER" || !viaMCP.Joined {
+	if err := json.Unmarshal(raw, &viaMCP); err != nil || viaMCP.OrganizationID != orgID || viaMCP.Role != "MEMBER" || !viaMCP.Joined {
 		t.Fatalf("MCP acceptance = %+v %v", viaMCP, err)
 	}
-	if role := e.ok(frank, fmt.Sprintf(`{ organization(id: %q) { viewerRole } }`, orgID))["organization"].(map[string]any)["viewerRole"]; role != "OWNER" {
+	if role := e.ok(frank, fmt.Sprintf(`{ organization(id: %q) { viewerRole } }`, orgID))["organization"].(map[string]any)["viewerRole"]; role != "MEMBER" {
 		t.Fatalf("frank's org role after the link = %v", role)
 	}
 
@@ -898,10 +923,12 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 	}
 
 	// Upgrade acme to Scale (creates org: alice=Owner, bob=Member), invite
-	// dave as Owner (in no org workspace yet), and create a second workspace.
+	// dave and promote him to Owner (in no org workspace yet), and create a
+	// second workspace.
 	orgID := e.ok(alice, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "scale") { organization { id } } }`, acme.ID))["changeWorkspacePlan"].(map[string]any)["organization"].(map[string]any)["id"].(string)
-	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id } }`, orgID, dave.Subject+"@example.com"))
+	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q) { id } }`, orgID, dave.Subject+"@example.com"))
 	e.joinInvites(dave)
+	e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "OWNER") { role } }`, orgID, dave.Subject))
 
 	sec := e.ok(alice, fmt.Sprintf(`mutation { createOrganizationWorkspace(organizationId: %q, name: "sec-%s", privacy: "invite_only") { id } }`, orgID, e.stamp))["createOrganizationWorkspace"].(map[string]any)
 	secID := sec["id"].(string)

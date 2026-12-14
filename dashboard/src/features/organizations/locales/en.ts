@@ -289,10 +289,6 @@ const enOrganizations: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: an entered address is malformed (Render's words)",
   },
-  "organizations.fieldRole": {
-    message: "Role",
-    description: "Org invite dialog: role field label",
-  },
   "organizations.inviteSubmit": {
     message: "Send invite",
     description: "Org invite dialog: submit button",

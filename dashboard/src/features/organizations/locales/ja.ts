@@ -288,10 +288,6 @@ const jaOrganizations: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: an entered address is malformed (Render's words)",
   },
-  "organizations.fieldRole": {
-    message: "ロール",
-    description: "Org invite dialog: role field label",
-  },
   "organizations.inviteSubmit": {
     message: "招待を送信",
     description: "Org invite dialog: submit button",

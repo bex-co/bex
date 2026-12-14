@@ -27,18 +27,19 @@ const MEMBER_QUERIES = {
 };
 
 export interface InviteOrganizationMemberResult {
-  /** Invites every address with one org role (inviteOrganizationMembers). */
-  invite: (emails: string[], role: OrganizationRole) => Promise<InviteResult>;
+  /** Invites every address as a Member (inviteOrganizationMembers). */
+  invite: (emails: string[]) => Promise<InviteResult>;
   busy: boolean;
   /** Why the last Send did not close the dialog, or null. */
   problem: InviteProblem | null;
-  /** Clear `problem` (when the addresses or the role change). */
+  /** Clear `problem` (when the addresses change). */
   clearProblem: () => void;
 }
 
 /**
- * An Owner invites people to the org itself, as Owner or Member (ADR115 D4),
- * several at once as on Render (w10/m1105). The answer reads by Render's rule
+ * An Owner invites people to the org itself (ADR115 D4), several at once and
+ * with no role, as on Render: each joins as a Member, and an Owner promotes
+ * them afterwards (w10/m1105, w10/072). The answer reads by Render's rule
  * (`inviteOutcome`) in its org sentences: nothing sent says "already members
  * of your organization", else "already invited", else the server's own
  * sentences. A request-wide refusal is worded by `organizationErrorMessage`.
@@ -60,12 +61,12 @@ export function useInviteOrganizationMember(
   const clearProblem = useCallback(() => setProblem(null), []);
 
   const invite = useCallback(
-    async (emails: string[], role: OrganizationRole): Promise<InviteResult> => {
+    async (emails: string[]): Promise<InviteResult> => {
       setProblem(null);
       const failed = t("organizations.inviteFailed");
       try {
         const { data } = await mutate({
-          variables: { organizationId, emails, role },
+          variables: { organizationId, emails },
         });
         const read = readInviteAnswer(data?.inviteOrganizationMembers, {
           alreadyMemberCode: "ORGANIZATION_ALREADY_MEMBER",

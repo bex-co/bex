@@ -41,8 +41,9 @@ function sentVariables(
   return sent.filter((op) => op.name === name).map((op) => op.variables);
 }
 
-// w7/m464 t010: an Owner invites people to the org as Member or Owner,
-// several at once in Render's dialog (w10/m1105).
+// w7/m464 t010: an Owner invites people to the org, several at once in
+// Render's dialog (w10/m1105), which names no role: they join as Members
+// (w10/072).
 describe("InviteOrganizationMemberDialog", () => {
   /** bex-api's inviteOrganizationMembers answer. */
   const answer = (
@@ -101,7 +102,7 @@ describe("InviteOrganizationMemberDialog", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
-  it("invites every address as a Member by default, says they're on the way and closes", async () => {
+  it("invites every address with no role, says they're on the way and closes", async () => {
     const { user, sent, field } = await open();
     await user.type(field, "ada@example.com, bob@example.com");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
@@ -111,7 +112,6 @@ describe("InviteOrganizationMemberDialog", () => {
         {
           organizationId: "org-1",
           emails: ["ada@example.com", "bob@example.com"],
-          role: "MEMBER",
         },
       ]),
     );
@@ -125,21 +125,11 @@ describe("InviteOrganizationMemberDialog", () => {
     );
   });
 
-  it("invites as an Owner, and offers no Guest invite", async () => {
-    const { user, sent, field } = await open();
-    await user.type(field, "ada@example.com");
-    await user.click(screen.getByRole("combobox", { name: "Role" }));
-    expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Owner", "Member"]);
-    await user.click(screen.getByRole("option", { name: "Owner" }));
-    await user.click(screen.getByRole("button", { name: "Send invite" }));
-
-    await waitFor(() =>
-      expect(sentVariables(sent, "InviteOrganizationMembers")).toEqual([
-        { organizationId: "org-1", emails: ["ada@example.com"], role: "OWNER" },
-      ]),
-    );
+  it("has no role select, as Render's organization dialog has none", async () => {
+    await open();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Role")).not.toBeInTheDocument();
   });
 
   it("keeps the dialog open after a partial send, naming every address not invited", async () => {

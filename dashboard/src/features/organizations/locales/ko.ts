@@ -286,10 +286,6 @@ const koOrganizations: Record<string, TranslationEntry> = {
     description:
       "Invite dialog: an entered address is malformed (Render's words)",
   },
-  "organizations.fieldRole": {
-    message: "역할",
-    description: "Org invite dialog: role field label",
-  },
   "organizations.inviteSubmit": {
     message: "초대 보내기",
     description: "Org invite dialog: submit button",

@@ -37,8 +37,9 @@ import { toOrganizationRole } from "@/features/organizations/types";
  * (`Members-*` chunk, read 2026-12-14 for w10/m1108): each invite's email and
  * its Invite expiry (how long until it lapses, or since it did, with the
  * instant on hover), sorted by email first and sortable by either column, and
- * for an Owner a menu whose Cancel invite asks first. An invite to be an
- * Owner says so beside the email, as the members table marks an Owner.
+ * for an Owner a menu whose Cancel invite asks first. An invite makes a
+ * Member, as Render's does (w10/072); one made earlier to be an Owner still
+ * says so beside the email, as the members table marks an Owner.
  */
 export function OrganizationInvitesTable({
   invites,

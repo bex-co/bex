@@ -178,17 +178,13 @@ query OrganizationInvites($organizationId: String!) {
 }
 
 # Several emails in one request, answered per address as Render's
-# inviteUsersToOrg is (w10/m1105).
+# inviteUsersToOrg is (w10/m1105). Like Render's, it names no role: every
+# invitee joins as a Member (w10/072).
 mutation InviteOrganizationMembers(
   $organizationId: String!
   $emails: [String!]!
-  $role: String!
 ) {
-  inviteOrganizationMembers(
-    organizationId: $organizationId
-    emails: $emails
-    role: $role
-  ) {
+  inviteOrganizationMembers(organizationId: $organizationId, emails: $emails) {
     success
     errors {
       email

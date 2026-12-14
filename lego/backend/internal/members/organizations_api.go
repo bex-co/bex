@@ -203,10 +203,10 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"organizationId": gqlutil.ReqArg(graphql.String),
 				"email":          gqlutil.ReqArg(graphql.String),
-				"role":           gqlutil.ReqArg(graphql.String),
+				"role":           gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.InviteToOrganization(p.Context, p.Args["organizationId"].(string), p.Args["email"].(string), p.Args["role"].(string))
+				return s.InviteToOrganization(p.Context, p.Args["organizationId"].(string), p.Args["email"].(string), gqlutil.Str(p.Args, "role"))
 			},
 		},
 		// inviteOrganizationMembers invites several emails at once and
@@ -216,10 +216,10 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			Args: graphql.FieldConfigArgument{
 				"organizationId": gqlutil.ReqArg(graphql.String),
 				"emails":         gqlutil.ReqArg(graphql.NewList(graphql.NewNonNull(graphql.String))),
-				"role":           gqlutil.ReqArg(graphql.String),
+				"role":           gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.InviteManyToOrganization(p.Context, p.Args["organizationId"].(string), gqlutil.StringList(p.Args["emails"]), p.Args["role"].(string))
+				return s.InviteManyToOrganization(p.Context, p.Args["organizationId"].(string), gqlutil.StringList(p.Args["emails"]), gqlutil.Str(p.Args, "role"))
 			},
 		},
 		"revokeOrganizationInvite": &graphql.Field{
@@ -315,13 +315,13 @@ type receivedOrgInvitesResult struct {
 type orgInviteArgs struct {
 	OrganizationID string `json:"organizationId" jsonschema:"the organization id, org-…"`
 	Email          string `json:"email" jsonschema:"the invitee's email address"`
-	Role           string `json:"role" jsonschema:"the org role: OWNER or MEMBER"`
+	Role           string `json:"role,omitempty" jsonschema:"optional: an invite makes a MEMBER, the only role accepted"`
 }
 
 type orgInviteManyArgs struct {
 	OrganizationID string   `json:"organizationId" jsonschema:"the organization id, org-…"`
 	Emails         []string `json:"emails" jsonschema:"the invitees' email addresses, at most 100"`
-	Role           string   `json:"role" jsonschema:"the org role for all of them: OWNER or MEMBER"`
+	Role           string   `json:"role,omitempty" jsonschema:"optional: an invite makes a MEMBER, the only role accepted"`
 }
 
 type orgInviteRefArgs struct {
@@ -364,7 +364,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_organization_member",
 		Title:       "Invite organization member",
-		Description: "Invite someone to an organization by email as OWNER or MEMBER (Owner only); they join when they accept it signed in with that email. bex extension over Render's MCP.",
+		Description: "Invite someone to an organization by email (Owner only); they join as a MEMBER when they accept it signed in with that email, and an Owner makes them an OWNER afterwards with change_organization_member_role, as on Render. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgInviteArgs) (*mcp.CallToolResult, OrganizationInviteView, error) {
 		inv, err := s.InviteToOrganization(ctx, in.OrganizationID, in.Email, in.Role)
 		return nil, inv, err
@@ -372,7 +372,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_organization_members",
 		Title:       "Invite organization members",
-		Description: "Invite several people to an organization by email at once, as OWNER or MEMBER (Owner only). Answers the addresses invited (success, invites) and each one that was not with its code (errors): INVALID_EMAIL, ORGANIZATION_ALREADY_MEMBER or INVITE_ALREADY_PENDING. bex extension over Render's MCP.",
+		Description: "Invite several people to an organization by email at once, as MEMBERs (Owner only). Answers the addresses invited (success, invites) and each one that was not with its code (errors): INVALID_EMAIL, ORGANIZATION_ALREADY_MEMBER or INVITE_ALREADY_PENDING. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgInviteManyArgs) (*mcp.CallToolResult, OrganizationInviteBatchView, error) {
 		res, err := s.InviteManyToOrganization(ctx, in.OrganizationID, in.Emails, in.Role)
 		return nil, res, err

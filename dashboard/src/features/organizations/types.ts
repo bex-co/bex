@@ -41,12 +41,6 @@ export function toOrganization(raw: OrganizationFieldsFragment): Organization {
 export const ORGANIZATION_ROLES = ["OWNER", "MEMBER", "GUEST"] as const;
 export type OrganizationRole = (typeof ORGANIZATION_ROLES)[number];
 
-/** The roles an org invite may carry: a Guest is made by a role change. */
-export const ORGANIZATION_INVITE_ROLES = [
-  "OWNER",
-  "MEMBER",
-] as const satisfies readonly OrganizationRole[];
-
 /** bex-api's role string (either case), or null for one it does not send. */
 export function toOrganizationRole(
   value: string | null | undefined,

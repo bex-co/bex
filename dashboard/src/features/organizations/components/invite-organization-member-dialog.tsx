@@ -12,29 +12,18 @@ import {
 } from "@/common/components/ui/dialog";
 import { Button } from "@/common/components/ui/button";
 import { Label } from "@/common/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/common/components/ui/select";
 import { EmailChipsInput } from "@/common/components/email-chips-input";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useInviteOrganizationMember } from "@/features/organizations/hooks/use-organization-member-actions";
-import {
-  ORGANIZATION_INVITE_ROLES,
-  ORGANIZATION_ROLE_LABEL_KEYS,
-  type OrganizationRole,
-} from "@/features/organizations/types";
 import { InviteErrorAlert } from "@/features/team/components/invite-error-alert";
 import { useInviteAddresses } from "@/features/team/hooks/use-invite-addresses";
 
 /**
- * An Owner invites people to the org by email, as Owner or Member (ADR115 D4:
- * bex has no SSO, so this is how a person enters the org besides a workspace
- * invite), several at once in Render's "Invite team members to <org>"
- * (w10/m1105). A Guest is made by changing a person's role, not by invite.
+ * An Owner invites people to the org by email (ADR115 D4: bex has no SSO, so
+ * this is how a person enters the org besides a workspace invite), several at
+ * once in Render's "Invite team members to <org>" (w10/m1105). Like Render's,
+ * it has no role select: every invitee joins as a Member, and an Owner or a
+ * Guest is made afterwards from the member's row menu (w10/072).
  */
 export function InviteOrganizationMemberDialog({
   organizationId,
@@ -45,13 +34,11 @@ export function InviteOrganizationMemberDialog({
 }) {
   const { t } = useTranslations();
   const emailId = useId();
-  const roleId = useId();
   const messageId = useId();
   const { invite, busy, problem, clearProblem } =
     useInviteOrganizationMember(organizationId);
   const [open, setOpen] = useState(false);
   const addresses = useInviteAddresses(clearProblem);
-  const [role, setRole] = useState<OrganizationRole>("MEMBER");
 
   const { malformed } = addresses;
   const message = malformed
@@ -62,18 +49,13 @@ export function InviteOrganizationMemberDialog({
         ? problem.message
         : null;
 
-  function reset() {
-    addresses.reset();
-    setRole("MEMBER");
-  }
-
   async function submit() {
     if (busy) return;
     const all = addresses.take();
     if (!all) return;
-    if ((await invite(all, role)) === "sent") {
+    if ((await invite(all)) === "sent") {
       setOpen(false);
-      reset();
+      addresses.reset();
     }
   }
 
@@ -82,7 +64,7 @@ export function InviteOrganizationMemberDialog({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) reset();
+        if (!next) addresses.reset();
       }}
     >
       <DialogTrigger asChild>
@@ -130,27 +112,6 @@ export function InviteOrganizationMemberDialog({
                 {message}
               </p>
             ) : null}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={roleId}>{t("organizations.fieldRole")}</Label>
-            <Select
-              value={role}
-              onValueChange={(value) => {
-                setRole(value as OrganizationRole);
-                clearProblem();
-              }}
-            >
-              <SelectTrigger id={roleId} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {ORGANIZATION_INVITE_ROLES.map((option) => (
-                  <SelectItem key={option} value={option}>
-                    {t(ORGANIZATION_ROLE_LABEL_KEYS[option])}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </div>
           {problem?.at === "alert" ? (
             <InviteErrorAlert

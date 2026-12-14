@@ -443,11 +443,11 @@ func TestInviteMessageTextByteParity(t *testing.T) {
 // its own key so the dashboard redeems it as an org invite.
 func TestOrganizationInviteMessageCarriesItsToken(t *testing.T) {
 	exp := time.Date(2026, 1, 2, 15, 4, 0, 0, time.UTC)
-	inv := store.OrganizationInvite{Email: "new@example.com", Role: "owner", Token: "tok123", ExpiresAt: exp}
+	inv := store.OrganizationInvite{Email: "new@example.com", Role: "member", Token: "tok123", ExpiresAt: exp}
 	org := store.Organization{Name: "Acme"}
 
 	linked := &Service{InviteBaseURL: "https://dash.example/"}
-	wantLinked := "You've been invited to join the \"Acme\" organization on bex as owner.\n\n" +
+	wantLinked := "You've been invited to join the \"Acme\" organization on bex as member.\n\n" +
 		"Sign up or log in with new@example.com to accept:\n" +
 		"https://dash.example/invite#org-invite=tok123\n\n" +
 		"This invitation expires on 2026-01-02 15:04 UTC.\n"
@@ -457,11 +457,28 @@ func TestOrganizationInviteMessageCarriesItsToken(t *testing.T) {
 	if html := linked.organizationInviteMessage(inv, org).HTML(); !strings.Contains(html, "https://dash.example/invite#org-invite=tok123") {
 		t.Error("HTML org invite missing the redeemable link")
 	}
-	wantLinkless := "You've been invited to join the \"Acme\" organization on bex as owner.\n\n" +
+	wantLinkless := "You've been invited to join the \"Acme\" organization on bex as member.\n\n" +
 		"Sign up or log in with new@example.com to accept the invitation.\n\n" +
 		"This invitation expires on 2026-01-02 15:04 UTC.\n"
 	if got := (&Service{}).organizationInviteMessage(inv, org).Text(); got != wantLinkless {
 		t.Errorf("linkless org invite text:\n got %q\nwant %q", got, wantLinkless)
+	}
+}
+
+// TestOrganizationInviteMakesAMember pins w10/072: an org invite needs no
+// role and makes a Member, as Render's inviteUsersToOrg(emails, orgId) does.
+// An explicit MEMBER, either case, still reads; OWNER (an Owner promotes
+// someone once they join) and every other role are a bad request.
+func TestOrganizationInviteMakesAMember(t *testing.T) {
+	for _, role := range []string{"", "  ", "MEMBER", "member"} {
+		if got, err := orgInviteRole(role); err != nil || got != core.OrgRoleMember {
+			t.Errorf("orgInviteRole(%q) = %q, %v; want %q", role, got, err, core.OrgRoleMember)
+		}
+	}
+	for _, role := range []string{"OWNER", "owner", "GUEST", "ADMIN"} {
+		if got, err := orgInviteRole(role); !errors.Is(err, core.ErrBadRequest) || got != "" || !strings.Contains(err.Error(), "role must be MEMBER") {
+			t.Errorf("orgInviteRole(%q) = %q, %v; want a bad request naming MEMBER", role, got, err)
+		}
 	}
 }
 
