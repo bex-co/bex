@@ -25,7 +25,11 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -155,4 +159,81 @@ func TestSuspendCancelsTheRunWhenItsCancelerCannotBeRecorded(t *testing.T) {
 	if app := getApp(t, svc.Client, "nightly"); !app.Spec.Suspended || app.Spec.CancelRun == nil || app.Spec.CancelRun.Name != "nightly-run-live" {
 		t.Fatalf("suspended %v, cancel intent %+v", app.Spec.Suspended, app.Spec.CancelRun)
 	}
+}
+
+// w37/027: a suspend that is refused — a deleting cron job, a failed row write,
+// or a failed App patch — cancels no run and writes no cron_run_actors row.
+func TestRefusedSuspendRecordsNoCronRunCancel(t *testing.T) {
+	at := time.Date(2026, 7, 14, 12, 5, 0, 0, time.UTC)
+
+	newManagedCron := func(st IntentStore, deleting bool) (*Service, *fakeCronRunActors) {
+		app := manage(cronWithRuns("nightly"), "srv-nightly")
+		if deleting {
+			ts := metav1.NewTime(at)
+			app.DeletionTimestamp = &ts
+			app.Finalizers = []string{"app.bex.co/finalizer"}
+		}
+		svc, _ := newService(st, app)
+		actors := &fakeCronRunActors{rows: map[string]store.CronRunActor{}}
+		svc.CronRunActors = actors
+		svc.Clock = func() time.Time { return at }
+		return svc, actors
+	}
+
+	t.Run("deleting cron job", func(t *testing.T) {
+		svc, actors := newManagedCron(&recordingStore{}, true)
+		if _, err := svc.Suspend(asUser(context.Background(), "id-bob"), "nightly"); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("Suspend deleting cron = %v, want core.ErrNotFound", err)
+		}
+		if len(actors.rows) != 0 {
+			t.Fatalf("deleting suspend recorded canceler rows: %+v", actors.rows)
+		}
+		if app := getApp(t, svc.Client, "nightly"); app.Spec.Suspended || app.Spec.CancelRun != nil {
+			t.Fatalf("deleting suspend patched App: suspended=%v cancel=%+v", app.Spec.Suspended, app.Spec.CancelRun)
+		}
+	})
+
+	t.Run("row write fails", func(t *testing.T) {
+		svc, actors := newManagedCron(&recordingStore{err: errors.New("db down")}, false)
+		if _, err := svc.Suspend(asUser(context.Background(), "id-bob"), "nightly"); err == nil {
+			t.Fatal("Suspend with failing row write succeeded")
+		}
+		if len(actors.rows) != 0 {
+			t.Fatalf("failed row write recorded canceler rows: %+v", actors.rows)
+		}
+		if app := getApp(t, svc.Client, "nightly"); app.Spec.Suspended || app.Spec.CancelRun != nil {
+			t.Fatalf("failed row write patched App: suspended=%v cancel=%+v", app.Spec.Suspended, app.Spec.CancelRun)
+		}
+	})
+
+	t.Run("App patch fails", func(t *testing.T) {
+		svc, actors := newManagedCron(&recordingStore{}, false)
+		svc.Client = interceptor.NewClient(svc.Client.(client.WithWatch), interceptor.Funcs{
+			Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+				return errors.New("apiserver unavailable")
+			},
+		})
+		if _, err := svc.Suspend(asUser(context.Background(), "id-bob"), "nightly"); err == nil {
+			t.Fatal("Suspend with failing App patch succeeded")
+		}
+		if len(actors.rows) != 0 {
+			t.Fatalf("failed App patch recorded canceler rows: %+v", actors.rows)
+		}
+		if app := getApp(t, svc.Client, "nightly"); app.Spec.Suspended || app.Spec.CancelRun != nil {
+			t.Fatalf("failed App patch mutated App: suspended=%v cancel=%+v", app.Spec.Suspended, app.Spec.CancelRun)
+		}
+	})
+
+	t.Run("MCP suspend_service with failing row write", func(t *testing.T) {
+		svc, actors := newManagedCron(&recordingStore{err: errors.New("db down")}, false)
+		if _, err := svc.suspendServiceMCP(asUser(context.Background(), "id-bob"), serviceConfirmArgs{ServiceID: "nightly"}); err == nil {
+			t.Fatal("suspendServiceMCP with failing row write succeeded")
+		}
+		if len(actors.rows) != 0 {
+			t.Fatalf("failed MCP suspend recorded canceler rows: %+v", actors.rows)
+		}
+		if app := getApp(t, svc.Client, "nightly"); app.Spec.Suspended || app.Spec.CancelRun != nil {
+			t.Fatalf("failed MCP suspend patched App: suspended=%v cancel=%+v", app.Spec.Suspended, app.Spec.CancelRun)
+		}
+	})
 }

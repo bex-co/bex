@@ -5802,23 +5802,19 @@ func (s *Service) cancelCronRunFetched(ctx context.Context, a *appv1alpha1.App, 
 }
 
 // suspendCancelsCronRun is the cancellation a suspend of a writes for its run
-// in progress, nil when a is no cron job or has none. The caller is recorded
-// as the run's canceler first, as CancelCronRun records its own (ADR038), and
-// the operator stops the run's Job when the suspend lands. A failed record
-// costs only the run's canceledBy: the suspend still cancels it.
-func (s *Service) suspendCancelsCronRun(ctx context.Context, a *appv1alpha1.App) *appv1alpha1.CronRunCancellation {
+// in progress and that run's public id, or (nil, "") when a is no cron job or
+// has none. Pure: suspend records the canceler row only once its row and App
+// writes land (w37/027), so a refused suspend leaves no actor row for a run
+// nothing canceled.
+func suspendCancelsCronRun(a *appv1alpha1.App, now time.Time) (*appv1alpha1.CronRunCancellation, string) {
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
-		return nil
+		return nil, ""
 	}
-	now := s.Now()
 	run, ok := pendingCronRun(a, now)
 	if !ok {
-		return nil
+		return nil, ""
 	}
-	if err := s.recordCronRunCancel(ctx, a.Labels[store.LabelAppID], run.ID); err != nil {
-		log.Printf("apps: cron %s: record the suspend's cancel of %s: %v", a.Name, run.ID, err)
-	}
-	return cronRunCancel(a, run.Name, now.UTC().Format(time.RFC3339Nano))
+	return cronRunCancel(a, run.Name, now.UTC().Format(time.RFC3339Nano)), run.ID
 }
 
 func cronRunByID(runs []appv1alpha1.CronRun, runID string) (CronRunView, error) {
@@ -7536,10 +7532,10 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 		return s.view(a), false, nil
 	}
 	wasSuspended := a.Spec.Suspended
+	now := s.Now()
 	// A suspend cancels a cron job's run in progress in its own write, as
 	// Render's does (#291, w5/m775).
-	cancelRun := s.suspendCancelsCronRun(ctx, a)
-	now := s.Now()
+	cancelRun, canceledRunID := suspendCancelsCronRun(a, now)
 	view, err = s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
 		func(a *appv1alpha1.App) {
@@ -7550,6 +7546,16 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 		})
 	if err != nil {
 		return AppView{}, false, err
+	}
+	// Record the canceler only once the suspend has landed (w37/027):
+	// cron_job_run_ended joins cron_run_actors at read time, so a write here
+	// still names the caller even if the operator settles the run first, while
+	// a refused suspend never leaves a canceler row. A failed record costs
+	// only the run's canceledBy: the suspend already canceled it.
+	if canceledRunID != "" {
+		if err := s.recordCronRunCancel(ctx, a.Labels[store.LabelAppID], canceledRunID); err != nil {
+			log.Printf("apps: cron %s: record the suspend's cancel of %s: %v", a.Name, canceledRunID, err)
+		}
 	}
 	s.RecordAppConfigChanged(ctx, a, core.AuditVerbSuspend)
 	// A service that was running stops: logged after the audit row, so the
