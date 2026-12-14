@@ -167,7 +167,7 @@ func TestRenderRESTWebhookListEnvelopeMultiOwnerAndCursor(t *testing.T) {
 		t.Fatalf("page1 = %+v, err %v", page1, err)
 	}
 	for _, item := range page1 {
-		if item.Cursor == "" || item.Webhook["id"] == nil || item.Webhook["secret"] != nil {
+		if item.Cursor == "" || item.Webhook["id"] == nil || item.Webhook["secret"] != "" {
 			t.Fatalf("list item = %+v", item)
 		}
 	}
@@ -183,6 +183,50 @@ func TestRenderRESTWebhookListEnvelopeMultiOwnerAndCursor(t *testing.T) {
 	}
 	if page2[0].Webhook["id"] == page1[0].Webhook["id"] || page2[0].Webhook["id"] == page1[1].Webhook["id"] {
 		t.Fatalf("cursor duplicated an endpoint: page1=%+v page2=%+v", page1, page2)
+	}
+}
+
+// w22/094: a caller who may not manage webhooks reads `secret` as "" on list,
+// get and patch. Render's schema requires the string, and Render's Python SDK
+// raised KeyError on the webhook object while bex left it out.
+func TestRenderRESTWebhookSecretIsEmptyForACallerWhoMayNotManage(t *testing.T) {
+	svc, _ := newTestService() // authz off: nobody is distinguished as a manager
+	created, err := svc.Create(t.Context(), CreateRequest{Name: "member-read", URL: "https://hooks.example.com/x?token=t", EventTypes: []string{}, Enabled: true})
+	if err != nil || created.Secret == "" {
+		t.Fatalf("Create = %+v, %v", created, err)
+	}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	handler := rendertest.Wrap(t, mux, rendertest.Load(t).MuxMatcher(mux))
+	serve := func(method, target, body string, into any) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if err := json.Unmarshal(rr.Body.Bytes(), into); rr.Code != http.StatusOK || err != nil {
+			t.Fatalf("%s %s = %d %s (%v)", method, target, rr.Code, rr.Body.String(), err)
+		}
+	}
+	var listed []struct {
+		Webhook map[string]any `json:"webhook"`
+	}
+	var got, patched map[string]any
+	serve(http.MethodGet, "/v1/webhooks?ownerId=default", "", &listed)
+	serve(http.MethodGet, "/v1/webhooks/"+created.ID, "", &got)
+	serve(http.MethodPatch, "/v1/webhooks/"+created.ID, `{"name":"member-renamed"}`, &patched)
+	if len(listed) != 1 {
+		t.Fatalf("list = %v, want the one endpoint", listed)
+	}
+	for name, webhook := range map[string]map[string]any{"list": listed[0].Webhook, "get": got, "patch": patched} {
+		if secret, ok := webhook["secret"]; !ok || secret != "" {
+			t.Errorf("%s secret = %v (present %t), want \"\"", name, secret, ok)
+		}
+		if webhook["url"] != RedactedURL(created.URL) {
+			t.Errorf("%s url = %v, want the redacted origin", name, webhook["url"])
+		}
 	}
 }
 

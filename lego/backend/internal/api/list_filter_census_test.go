@@ -683,17 +683,11 @@ var censusDrift = map[string]string{}
 // (row index as *), and TestCensusSpecExceptionsStayScoped fails when a
 // violation falls outside it or the path conforms again.
 //
-// GET /v1/webhooks: the pinned schema requires each webhook's signing secret,
-// and a caller who may not manage webhooks reads it omitted (webhooks/service.go
-// toView, w3/m282); the census caller is a member. The managers' list is held
-// to the schema by the conformance suite.
-//
 // GET /v1/env-groups: the pinned schema misdeclares what Render's live API
 // answers. Render's live response is a list of {envGroup, cursor}
 // (the shape bex answers, envgroups/rest.go), but the pinned spec declares the
 // items as envGroupMeta, which lacks the envGroup wrapper.
 var censusSpecMisdeclared = map[string][]string{
-	"webhooks": {`/*/webhook/secret: property "secret" is missing`},
 	"env-groups": {
 		`/*/id: property "id" is missing`, `/*/name: property "name" is missing`, `/*/ownerId: property "ownerId" is missing`,
 		`/*/createdAt: property "createdAt" is missing`, `/*/updatedAt: property "updatedAt" is missing`,

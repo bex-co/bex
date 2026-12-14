@@ -12,14 +12,11 @@ list-env-groups | EnvGroupMeta: KeyError at $[*].id (missing) | w22/096
 list-postgres | PostgresWithCursor: KeyError at $[*].postgres.version (missing; in Postgres) | w10/m373
 list-postgres | PostgresWithCursor: ValueError at $[*].postgres.version (a string; not a PostgresVersion; in Postgres) | w22/095
 list-services | ServiceWithCursor: KeyError at $[*].service.serviceDetails.env (missing; in CronJobDetails, the last type of a union) | w10/m373
-list-webhooks | WebhookWithCursor: KeyError at $[*].webhook.secret (missing; in Webhook) | w22/094
 recover-postgres | PostgresDetail: KeyError at $.version (missing) | w10/m373
 retrieve-event | Event: ValueError at $.type (a string; not an EventType) | w22/095
 retrieve-postgres | PostgresDetail: KeyError at $.version (missing) | w10/m373
 retrieve-postgres | PostgresDetail: ValueError at $.version (a string; not a PostgresVersion) | w22/095
 retrieve-service | Service: KeyError at $.serviceDetails.env (missing; in CronJobDetails, the last type of a union) | w10/m373
-retrieve-webhook | Webhook: KeyError at $.secret (missing) | w22/094
 update-key-value | KeyValueDetail: ValueError at $.plan (a string; not a KeyValuePlan) | w22/095
 update-redis | RedisDetail: ValueError at $.plan (a string; not a RedisPlan) | w22/095
 update-service | Service: KeyError at $.serviceDetails.env (missing; in CronJobDetails, the last type of a union) | w10/m373
-update-webhook | Webhook: KeyError at $.secret (missing) | w22/094

@@ -189,31 +189,6 @@ func newContractHarness(t *testing.T) *contractHarness {
 		WorkspaceStore: &writeCensusWorkspaceStore{}, BillingInfo: &writeCensusBillingInfo{}, Billing: writeCensusBillingProvider{},
 		SandboxClient: sandbox.NewClient("http://127.0.0.1:1"), SandboxGroups: sbs, SandboxImages: &sandbox.Images{Store: sbs},
 		SandboxSnapshots: &sandbox.Snapshots{Store: sbs}, SandboxExecutions: sbs, SandboxRecords: sbs, SandboxCredentials: newConformSandboxCredStore("tea-cli", defaultGroup)})
-	// The harness caller reads a webhook's signing secret omitted, where the
-	// pinned schema requires it (webhooks/service.go toView): only /v1/webhooks
-	// goes to a handler that records its violations, and the test fails on any
-	// other than that one.
-	muxes, err := srv.composedMuxes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	excusedTB := &recordingTB{TB: t}
-	excused := validatingRenderResponses(excusedTB, muxes.rest, srv.wrapMuxes(muxes), unconfiguredSources(srv)...)
-	t.Cleanup(func() {
-		for _, violation := range excusedTB.errors {
-			if !strings.Contains(violation, `/secret: property "secret" is missing`) {
-				t.Errorf("a /v1/webhooks response broke the pinned schema beyond the redacted secret: %s", violation)
-			}
-		}
-	})
-	validated := h
-	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/v1/webhooks") {
-			excused.ServeHTTP(w, r)
-			return
-		}
-		validated.ServeHTTP(w, r)
-	})
 	return &contractHarness{t: t, h: h, mcp: mcpSessionAs(t, srv, "client-1"), store: st, bdsID: bdsID, fixtureIDs: fixtureIDs, sandboxes: sbs, base: base}
 }
 

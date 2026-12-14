@@ -31,16 +31,17 @@ import (
 // webhook) is a sibling route registered by the webhooks-git package and is
 // unaffected by any pattern below.
 
-// endpointWire is the wire shape every surface renders. Secret is present for
-// a caller who may manage webhooks, on create, list, get and patch as on
-// Render (w3/m282); a member read omits it (empty + omitempty).
+// endpointWire is the wire shape every surface renders. Secret is the signing
+// secret for a caller who may manage webhooks, on create, list, get and patch
+// as on Render (w3/m282). Anyone else reads "": Render's schema requires the
+// string, and Render's Python SDK cannot read a webhook without it (w22/094).
 type endpointWire struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	URL         string   `json:"url"`
 	EventFilter []string `json:"eventFilter"`
 	Enabled     bool     `json:"enabled"`
-	Secret      string   `json:"secret,omitempty"`
+	Secret      string   `json:"secret"`
 }
 
 func toWire(v EndpointView) endpointWire {
