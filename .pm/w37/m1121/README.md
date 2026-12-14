@@ -1,4 +1,4 @@
-# w37 · m1118 — Expose `deploy.image_sha` on `ServiceEventDetails` so tag-only image deploys show their 7-char digest in Metrics titles
+# w37 · m1121 — Expose `deploy.image_sha` on `ServiceEventDetails` so tag-only image deploys show their 7-char digest in Metrics titles
 
 **Worker:** worker37 **Goal:** close the Render parity gap left by `w37/033` so tag-only image deploys (whose resolved digest lives on `deploys.image_sha` rather than `details.image`) render Render's `"Deploy <started|live|failed|canceled> for <7-char digest>"` title on service Metrics charts and the event timeline across all eight locales. **Status:** todo
 
@@ -7,11 +7,11 @@
 | id   | title                                                                                                                       | est | depends_on                     |
 | ---- | --------------------------------------------------------------------------------------------------------------------------- | --- | ------------------------------ |
 | t001 | [Project `deploys.image_sha` through `store/events.go` and `events/service.go` onto GraphQL `ServiceEventDetails.imageSha`](t001.md) | 40m | —                              |
-| t002 | [Select `imageSha` in `events.graphql`, format tag-only image deploy titles in `chart-events.ts`, and update ADR018](t002.md) | 35m | w37/m1118/t001                 |
-| t003 | [Render parity](t003.md)                                                                                                    | 20m | w37/m1118/t002                 |
-| t004 | [Simplify](t004.md)                                                                                                         | 15m | w37/m1118/t003                 |
-| t005 | [Test coverage](t005.md)                                                                                                    | 25m | w37/m1118/t003                 |
-| t006 | [Closeout](t006.md)                                                                                                         | 10m | w37/m1118/t004, w37/m1118/t005 |
+| t002 | [Select `imageSha` in `events.graphql`, format tag-only image deploy titles in `chart-events.ts`, and update ADR018](t002.md) | 35m | w37/m1121/t001                 |
+| t003 | [Render parity](t003.md)                                                                                                    | 20m | w37/m1121/t002                 |
+| t004 | [Simplify](t004.md)                                                                                                         | 15m | w37/m1121/t003                 |
+| t005 | [Test coverage](t005.md)                                                                                                    | 25m | w37/m1121/t003                 |
+| t006 | [Closeout](t006.md)                                                                                                         | 10m | w37/m1121/t004, w37/m1121/t005 |
 
 ## Definition of done
 

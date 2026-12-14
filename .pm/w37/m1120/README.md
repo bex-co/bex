@@ -1,4 +1,4 @@
-# w37 · m1117 — Preserve Go's per-package test cache across `backend-test-deps.sh` restarts and prune stale `ship-gates.sh` suite caches
+# w37 · m1120 — Preserve Go's per-package test cache across `backend-test-deps.sh` restarts and prune stale `ship-gates.sh` suite caches
 
 **Worker:** worker37 **Goal:** keep Go's per-package test cache warm across `scripts/ship-gates.sh` rebases when incoming `origin/main` commits touch unrelated backend packages, breaking the 11–19 minute backend push-race livelock without relaxing test isolation or missing authz/image-pin changes. **Status:** todo
 
@@ -7,10 +7,10 @@
 | id   | title                                                                                                                                    | est | depends_on     |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------- | --- | -------------- |
 | t001 | [Deterministic per-worktree localhost ports and `BEX_TEST_DEPS_FP` in `scripts/backend-test-deps.sh` and `internal/testenv`](t001.md)    | 45m | —              |
-| t002 | [Prune expired `suite_cache_dir` entries in `scripts/ship-gates.sh` and verify cached DB-package reuse across a rebase](t002.md)         | 30m | w37/m1117/t001 |
-| t003 | [Simplify](t003.md)                                                                                                                      | 15m | w37/m1117/t002 |
-| t004 | [Test coverage](t004.md)                                                                                                                 | 30m | w37/m1117/t002 |
-| t005 | [Closeout](t005.md)                                                                                                                      | 10m | w37/m1117/t003, w37/m1117/t004 |
+| t002 | [Prune expired `suite_cache_dir` entries in `scripts/ship-gates.sh` and verify cached DB-package reuse across a rebase](t002.md)         | 30m | w37/m1120/t001 |
+| t003 | [Simplify](t003.md)                                                                                                                      | 15m | w37/m1120/t002 |
+| t004 | [Test coverage](t004.md)                                                                                                                 | 30m | w37/m1120/t002 |
+| t005 | [Closeout](t005.md)                                                                                                                      | 10m | w37/m1120/t003, w37/m1120/t004 |
 
 ## Definition of done
 
