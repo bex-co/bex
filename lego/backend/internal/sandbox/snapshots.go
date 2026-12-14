@@ -376,6 +376,20 @@ func snapshotTTL(req CreateSnapshotRequest, now time.Time) (int64, error) {
 // CreateSnapshot starts capturing a filesystem snapshot of a running sandbox
 // and returns it in `creating`. The sandbox keeps running: the substrate
 // freezes it only while its root filesystem is committed.
+// requireAgentSessionAccess is the gate both directions of a session
+// sandbox's filesystem clone take: fresh can_view_sensitive on the session
+// object, and agents.manage for a bex API key. Capture takes it because the
+// snapshot copies the session's whole filesystem; restore takes it because
+// the clone that starts carries those files with none of the binding, so
+// gating capture alone would still let a snapshots-only key launder the
+// session's files through a generic create and exec.
+func (s *Service) requireAgentSessionAccess(ctx context.Context, sessionID string) error {
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(sessionID)); err != nil {
+		return err
+	}
+	return s.RequireKeyGrant(ctx, core.KeyAgentsManage)
+}
+
 func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req CreateSnapshotRequest) (Snapshot, error) {
 	ctx, err := s.scopeSandbox(ctx, "", sandboxID)
 	if err != nil {
@@ -421,10 +435,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	// additionally needs agents.manage — the grant the dedicated session
 	// surfaces need.
 	if sessionID := raw.Metadata[metadataAgentSession]; sessionID != "" {
-		if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, agentsession.SessionObject(sessionID)); err != nil {
-			return Snapshot{}, err
-		}
-		if err := s.RequireKeyGrant(ctx, core.KeyAgentsManage); err != nil {
+		if err := s.requireAgentSessionAccess(ctx, sessionID); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -467,6 +478,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 		Name: req.Name, Kind: store.SandboxSnapshotFilesystem, Plan: string(box.Plan), NetworkPolicy: policy,
 		TimeoutSeconds: box.TimeoutSeconds, IdleTimeoutSeconds: box.IdleTimeoutSeconds, TTLSeconds: ttl,
 		RequestedBy: ownerID(ctx), SourceBuildID: sourceBuild,
+		SourceAgentSessionID: raw.Metadata[metadataAgentSession],
 	}, s.Snapshots.Limits, now)
 	if err != nil {
 		return Snapshot{}, s.snapshotRefusal(err, box)
@@ -781,6 +793,17 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 	if err != nil {
 		return nil, "", store.MapError(err)
 	}
+	// A snapshot captured from a session-bound sandbox clones the session's
+	// filesystem into a pod with none of its binding, so restoring it takes
+	// the capture's gate (requireAgentSessionAccess), not a generic create's:
+	// otherwise capture's gate is a side door with one extra step. Gate before
+	// status checks so an unauthorized caller cannot probe creating/failed
+	// agent-session snapshots as 409 snapshot_not_available.
+	if snap.SourceAgentSessionID != "" {
+		if err := s.requireAgentSessionAccess(ctx, snap.SourceAgentSessionID); err != nil {
+			return nil, "", err
+		}
+	}
 	if snap.Status != store.SandboxSnapshotAvailable || snap.ImageDigest == nil {
 		return nil, "", snapshotNotAvailable(snap)
 	}
@@ -808,6 +831,11 @@ func (s *Service) noAvailableSnapshot(ctx context.Context, workspace, groupID, n
 	if len(named) == 0 {
 		return core.NewNotFoundError(CodeSnapshotNotFound, fmt.Sprintf("sandbox group %s has no snapshot named %q", groupID, name),
 			map[string]any{"snapshotName": name, "sandboxGroupId": groupID})
+	}
+	if named[0].SourceAgentSessionID != "" {
+		if err := s.requireAgentSessionAccess(ctx, named[0].SourceAgentSessionID); err != nil {
+			return err
+		}
 	}
 	return snapshotNotAvailable(named[0])
 }

@@ -97,6 +97,11 @@ type SandboxSnapshot struct {
 	// SourceBuildID is the imported image the snapshot descends from
 	// (NewSandboxSnapshot.SourceBuildID); nil for a template image.
 	SourceBuildID *string
+	// SourceAgentSessionID is the agent session the source sandbox belonged
+	// to at capture ('' for an ordinary sandbox): the filesystem clone
+	// carries the session's files, so a restore takes the capture's session
+	// gate (fresh session can_view_sensitive, agents.manage for a key).
+	SourceAgentSessionID string
 }
 
 // NewSandboxSnapshot is a capture to record.
@@ -117,6 +122,9 @@ type NewSandboxSnapshot struct {
 	// filesystem descends from, which keeps that image from being deleted
 	// while the snapshot lives, as on Render; empty for a template image.
 	SourceBuildID string
+	// SourceAgentSessionID is the agent session the source sandbox belonged
+	// to at capture; empty for an ordinary sandbox.
+	SourceAgentSessionID string
 }
 
 // SandboxSnapshotLimits bound captures; a zero field is no limit.
@@ -133,7 +141,7 @@ type SandboxSnapshotLimits struct {
 
 const sandboxSnapshotColumns = `id, workspace_id, sandbox_group_id, source_sandbox_id, source_ref, name, kind, status,
 	plan, network_policy, timeout_seconds, idle_timeout_seconds, ttl_seconds, expires_at, requested_by, requested_at,
-	captured_at, image_digest, size_bytes, error, runtime_id, deleted_at, reaped_at, source_build_id`
+	captured_at, image_digest, size_bytes, error, runtime_id, deleted_at, reaped_at, source_build_id, source_agent_session_id`
 
 // sandboxSnapshotLiveSQL is a snapshot a read still returns at $1: not
 // deleted, not expired.
@@ -148,7 +156,7 @@ func scanSandboxSnapshot(row pgx.Row) (SandboxSnapshot, error) {
 	var s SandboxSnapshot
 	err := row.Scan(&s.ID, &s.WorkspaceID, &s.SandboxGroupID, &s.SourceSandboxID, &s.SourceRef, &s.Name, &s.Kind, &s.Status,
 		&s.Plan, &s.NetworkPolicy, &s.TimeoutSeconds, &s.IdleTimeoutSeconds, &s.TTLSeconds, &s.ExpiresAt, &s.RequestedBy,
-		&s.RequestedAt, &s.CapturedAt, &s.ImageDigest, &s.SizeBytes, &s.Error, &s.RuntimeID, &s.DeletedAt, &s.ReapedAt, &s.SourceBuildID)
+		&s.RequestedAt, &s.CapturedAt, &s.ImageDigest, &s.SizeBytes, &s.Error, &s.RuntimeID, &s.DeletedAt, &s.ReapedAt, &s.SourceBuildID, &s.SourceAgentSessionID)
 	return s, err
 }
 
@@ -215,12 +223,12 @@ func (s *PGStore) CreateSandboxSnapshot(ctx context.Context, in NewSandboxSnapsh
 		snap, err = scanSandboxSnapshot(tx.QueryRow(ctx, `
 			INSERT INTO sandbox_snapshots (id, workspace_id, sandbox_group_id, source_sandbox_id, source_ref, name, kind,
 				plan, network_policy, timeout_seconds, idle_timeout_seconds, ttl_seconds, expires_at, requested_by, requested_at,
-				source_build_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULLIF($16, ''))
+				source_build_id, source_agent_session_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULLIF($16, ''), $17)
 			RETURNING `+sandboxSnapshotColumns,
 			ids.New(ids.SandboxSnapshot), in.WorkspaceID, in.SandboxGroupID, in.SourceSandboxID, in.SourceRef, in.Name, in.Kind,
 			in.Plan, in.NetworkPolicy, in.TimeoutSeconds, in.IdleTimeoutSeconds, in.TTLSeconds, expiresAt, in.RequestedBy, now,
-			in.SourceBuildID))
+			in.SourceBuildID, in.SourceAgentSessionID))
 		return err
 	})
 	var busy *SandboxSnapshotBusyError
