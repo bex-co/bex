@@ -835,6 +835,26 @@ func (s *Service) ListConnections(ctx context.Context, ownerID string) ([]Connec
 // an installation bound only in workspaces the caller is not a member of answers
 // that SAME no-op (deleting nothing), so the verb is no existence oracle.
 // Admin-only.
+// authorizeDisconnect is Disconnect's head for the REST adapter, which must
+// judge the path installationId before calling the verb: it scopes the
+// workspace and authorizes can_manage first, in the verb's own order, so an
+// unauthorized caller reads the authz refusal, never the id's 400. The
+// deferred audit keeps an allowed head silent — Disconnect's Authorize
+// records the one row — while a denial is written at once under the verb's
+// own name. A garbled id reaches the head as 0 (the verb's own
+// sole-connection form), so with no ownerID it scopes the caller's default
+// workspace — the only workspace an unparseable id can name.
+func (s *Service) authorizeDisconnect(ctx context.Context, ownerID string, installationID int64) (context.Context, error) {
+	ctx, err := s.scopeInstallation(ctx, ownerID, installationID)
+	if err != nil {
+		return ctx, err
+	}
+	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "github.Disconnect", core.RelCanManage); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
 func (s *Service) Disconnect(ctx context.Context, ownerID string, installationID int64) error {
 	ctx, err := s.scopeInstallation(ctx, ownerID, installationID)
 	if err != nil {

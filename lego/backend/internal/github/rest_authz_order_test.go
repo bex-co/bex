@@ -64,3 +64,44 @@ func TestClaimRoutesAuthorizeBeforeJudgingArguments(t *testing.T) {
 		}
 	}
 }
+
+// TestDisconnectRouteAuthorizesBeforeJudgingInstallationID pins the same
+// contract for DELETE /v1/git/connections/{installationId}: the adapter
+// judged the path id (garbled or non-positive => bare 400) before
+// Disconnect's scopeInstallation + can_manage check, so a caller who may
+// not manage the workspace read that 400 instead of the authz refusal. The
+// verb already authorizes first on the paths it reaches (GraphQL's
+// disconnectGit delegates straight to it); the adapter now runs the same
+// head before judging, and an authorized caller still reads the bare 400.
+func TestDisconnectRouteAuthorizesBeforeJudgingInstallationID(t *testing.T) {
+	denied := &Service{
+		Base:   &core.Base{Namespace: "default", Authz: allowChecker{}},
+		GitHub: &fakeClient{}, Store: newFakeStore(),
+	}
+	deniedMux := mux(denied)
+	for _, tc := range []struct{ name, path string }{
+		{"garbled id", "/v1/git/connections/abc"},
+		{"zero id", "/v1/git/connections/0"},
+		{"negative id", "/v1/git/connections/-1"},
+		{"garbled id with owner", "/v1/git/connections/abc?ownerId=tea-owner"},
+	} {
+		if rec := do(t, deniedMux, http.MethodDelete, tc.path); rec.Code == http.StatusBadRequest {
+			t.Errorf("denied %s = 400 %s, want the authz refusal, not the argument's 400", tc.name, rec.Body.String())
+		}
+	}
+
+	allowed := &Service{
+		Base:   &core.Base{Namespace: "default", Authz: allowChecker{core.RelCanManage: true}},
+		GitHub: &fakeClient{}, Store: newFakeStore(),
+	}
+	allowedMux := mux(allowed)
+	for _, tc := range []struct{ name, path string }{
+		{"garbled id", "/v1/git/connections/abc"},
+		{"zero id", "/v1/git/connections/0"},
+		{"negative id", "/v1/git/connections/-1"},
+	} {
+		if rec := do(t, allowedMux, http.MethodDelete, tc.path); rec.Code != http.StatusBadRequest {
+			t.Errorf("authorized %s = %d %s, want the bare 400", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+}
