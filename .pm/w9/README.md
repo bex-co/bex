@@ -213,6 +213,8 @@ Develop against `.pm/w9/dev-9/`, this worker's own isolated stack on the shared 
 - [ ] **159** — **BLOCKED (your action: apply the four tenant `KubeadmConfigTemplate`s and replace the three thin tenant nodes surge-first, then re-read their free disk; the early image-GC setting shipped)** — [Give the tenant nodes' disk back before eviction pressure reaches a customer pod](blocked/159.md) (~60m) ← from w9/m851's live check 2026-12-11
 - [x] **160** — **DONE 2026-12-12** — [A worker never kills another run's processes or removes its files, and a rebase before a push ends in a gate run](done/160.md) (~45m) ← from `/loopx w9` 2026-12-12
 - [x] **161** — [The guard's `settled` field says whether the guard settled, not whether the work is done](done/161.md) (~20m) ← from `/loopx w9` 2026-12-12
+- [ ] **162** — [Node's `fetch` in a sandbox gets brokered credentials: set `NODE_USE_ENV_PROXY=1` beside `HTTPS_PROXY`](162.md) (~30m) ← from `/pm-brainstorm one aspect of render parity to w9` (2026-12-14; aspect: Render Sandboxes), item 3, verified against `origin/main@bce6d926d5` and filed by `/pmx 3,5 to w9`
+- [ ] **m1116** — [Docker and Docker Compose run in a sandbox and an agent session, as on Render and Devin](m1116/README.md) (9 tasks, ~12h25m) ← same brainstorm, item 5; t001 and t002 can start now, t003 waits on [w6/m331](../w6/blocked/m331/README.md) t009
 
 ## Approved queue (priority order, 2026-09-08)
 

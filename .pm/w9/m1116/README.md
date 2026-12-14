@@ -1,0 +1,61 @@
+# w9 · m1116 — Docker and Docker Compose run in a sandbox and an agent session, as on Render and Devin
+
+**Worker:** worker9 **Goal:** in every workspace, a sandbox created with no options and an agent session's sandbox can start `dockerd`, `docker build` an image and `docker compose up` an app with its database, as Render's Firecracker sandboxes and Devin's machine can. The platform floor (nodes, the Kubernetes API, metadata, private ranges, other tenants) and every `networkPolicy` hold against the nested Docker. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [The OpenSandbox server can give the sandbox container Docker's capabilities and a `/var/lib/docker` volume, off by default](t001.md) | 2h | — |
+| t002 | [A Docker-capable sandbox regime: only a pod on the approved class may add `SYS_ADMIN` and `NET_ADMIN`; every other sandbox pod keeps today's floor](t002.md) | 3h | — |
+| t003 | [Pick the route from w6/m331's go/no-go and prove it on a real bex sandbox node with `sandbox-docker-spike.sh --isolation`](t003.md) | 2h30m | t001, t002, w6/m331/t009 |
+| t004 | [Every sandbox runs on the Docker-capable class, and the default image and the agent template run Docker with no extra flags](t004.md) | 2h | t003 |
+| t005 | [Production: Compose in a default sandbox and the backend's test dependencies in an agent session, the floor probed again](t005.md) | 1h30m | t004 |
+| t006 | [Render parity](t006.md) | 30m | t005 |
+| t007 | [Simplify](t007.md) | 15m | t006 |
+| t008 | [Test coverage](t008.md) | 30m | t006 |
+| t009 | [Closeout](t009.md) | 10m | t008 |
+
+## Definition of done
+
+- In `bex-canary`, the unmodified Render CLI creates a sandbox with no `--plan` or other option, and in it `dockerd` starts, `docker run hello-world` pulls from Docker Hub, `docker build` builds, and a two-service `docker compose up` (an app and Postgres) answers by service name and on its published port.
+- An agent session on the bex repository runs `bash scripts/backend-test-deps.sh up` and a `BEX_TEST_DB_URI` test passes inside its sandbox.
+- `scripts/sandbox-docker-spike.sh --isolation --observer …` passes on the production node the sandboxes run on, with a second node in the path: the platform floor, raw-packet and spoofing probes, and the allow-list's FQDN and SNI checks.
+- A sandbox pod that is not on the approved class, or asks for any other capability, `privileged`, or a `hostPath`, is still refused by admission.
+- [ADR018 § Render operation omissions](../../../docs/ADR018/render-operation-omissions.md) row "Docker and Docker Compose inside a sandbox" reads ✅, and [ADR104 D6](../../../docs/ADR104-sandbox-render-parity.md#d6--isolation-runtime-and-docker-in-a-sandbox) records the route, the measurements, and what a customer still notices (bridge networking slower than host networking; registry hostnames an allow-list must name).
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-14; aspect: Render Sandboxes), item 5. Verified against `origin/main@bce6d926d5` and filed by `/pmx 3,5 to w9`.
+  - **Render** (read 2026-12-14):
+    - render.com/blog/introducing-render-sandboxes: "Inside a sandbox, agents can use Docker and Docker Compose to start a copy of your app and its database side by side, then test their changes before you deploy."
+    - render.com/sandboxes: "Each Render sandbox runs in its own Firecracker microVM, so agents can use Docker". Its FAQ "Can I run Docker Compose inside a sandbox?" answers "Yes. Run your app, database, and other dependencies together for testing. The containers share the sandbox's resources and lifetime."
+    - Render documents no opt-in for it.
+  - **Devin** (read 2026-12-14): docs.devin.ai/use-cases/tutorials/containerization. "Devin moves on to install Docker on its local machine and then create our initial Dockerfile, docker-compose.yml, and .dockerignore so that it can begin testing the container setup."
+  - **bex:**
+    - ADR018 row 63 is ⚠️ awaiting sign-off. `dockerd` does not start under the pool's plain runsc (`can't initialize iptables table 'nat'`).
+    - PSS `baseline` on every `<ws>-sandbox` namespace refuses `SYS_ADMIN` and `NET_ADMIN`.
+    - `bex-sandbox-pods` admits only `runtimeClassName: gvisor`.
+  - **[ADR104 D6](../../../docs/ADR104-sandbox-render-parity.md#d6--isolation-runtime-and-docker-in-a-sandbox)** (w22/m312, 2026-11-10 and 2026-11-16) measured Docker 27–29, `docker build` and Compose working on a throwaway node:
+    - It ran under runsc `--net-raw` (plus `--allow-packet-socket-write` for Docker 28).
+    - The platform floor and the allow-list held against raw packets, spoofing and the nested Docker's DNS.
+    - Production's runsc pin is too old for Docker 29.
+  - **Production usage** (2026-12-14): 975 agent-session sandboxes in 30 days.
+    - The repo's backend tests start their dependencies with `docker run` (`scripts/backend-test-deps.sh`).
+    - So a routine session on this repository skips every `BEX_TEST_DB_URI` test today.
+- **Goal linkage:**
+  - Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) for Render Sandboxes.
+  - Devin parity for agent sessions ([ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)).
+- **Expected outcome:** customers' agents run their whole stack in a sandbox, as Render's launch post shows. bex's own routine sessions run the backend's database tests instead of skipping them.
+- **Why now:** Render and Devin both lead with it, and bex refuses it outright.
+  - [w6/m331](../../w6/blocked/m331/README.md) has put a Kata node (`bm-bex-3121194`) in the cluster behind a trial taint. Its README names Docker as waiting on the same node-pool choice.
+  - Row 63 has read "Nothing is built or filed until the user chooses" since 2026-11-16. That parks parity work on a decision, which [AGENTS.md](../../../AGENTS.md) forbids.
+- **Decision state, recorded honestly:**
+  - **Filing schedules the work; it signs nothing off.** `/pmx` filed this; the user did not sign off ADR104 D6's choice.
+  - **Recommendation:** ADR104 D6 recommends building it (option 1), and ADR008 makes the parity choice the default, so the tasks implement it rather than sign row 63 as a divergence.
+  - **Still open for the user:**
+    1. w6/m331's MTU fix and whether its trial continues to t007 or ends at t009's no-go (t003 follows whichever it is).
+    2. Under the gVisor route, a roll of the production sandbox pool for a new runsc handler. Pair it with [w9/m349](../blocked/m349/README.md) t006's roll, which the user also holds.
+    3. The cost of a node, if the route needs one.
+    4. ADR042 D5 once refused to relax the sandbox namespace's Pod Security. t002's design must win that argument in the ADR and in review, not by default.
+- **Render parity task included:** the change is customer-visible in every sandbox. REST, GraphQL and MCP payloads do not change, but the behavior behind `create-sandbox` and `exec` does. t006 also checks Devin's behavior for agent sessions.
