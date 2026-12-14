@@ -158,7 +158,7 @@ func TestOperationalVerbsOpenNoDeploy(t *testing.T) {
 		{"idle ttl", func(svc *Service) error { _, err := svc.SetIdleTTL(ctx, "web", 300); return err }},
 		{"display name", func(svc *Service) error { _, err := svc.SetDisplayName(ctx, "web", "Web"); return err }},
 		{"auto deploy", func(svc *Service) error { _, err := svc.SetAutoDeploy(ctx, "web", false); return err }},
-		{"notify on fail", func(svc *Service) error { _, err := svc.SetNotifyOnFail(ctx, "web", "default"); return err }},
+		{"notify on fail", func(svc *Service) error { _, err := svc.SetNotifyOnFail(ctx, "web", "ignore"); return err }},
 		{"suspend", func(svc *Service) error { _, err := svc.Suspend(ctx, "web"); return err }},
 	}
 	for _, tc := range cases {

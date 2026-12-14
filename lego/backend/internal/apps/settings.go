@@ -322,6 +322,9 @@ var servicePatchTable = []servicePatchOp{
 			if err := validateMaxShutdownDelaySeconds(probe.Spec.Type, hasDisk, p.MaxShutdownDelaySeconds); err != nil {
 				return err
 			}
+			if !hasDisk && effectiveMaxShutdownDelaySeconds(probe.Spec.Type, probe.Spec.MaxShutdownDelaySeconds) == *p.MaxShutdownDelaySeconds {
+				return nil
+			}
 			probe.Spec.MaxShutdownDelaySeconds = storedMaxShutdownDelaySeconds(hasDisk, p.MaxShutdownDelaySeconds)
 			return nil
 		},
@@ -419,7 +422,7 @@ var servicePatchTable = []servicePatchOp{
 				strat := targetBuildStrategy(probe.Spec, patchTargetRuntime(ctx))
 				if p.StartCommand == nil && p.Runtime != nil && nativeBuild(strat) {
 					setStartCommandForStrategy(&probe.Spec, *p.Command, strat)
-				} else {
+				} else if commandText(*p.Command) != cronCommand(probe.Spec) {
 					setCronCommand(&probe.Spec, *p.Command)
 				}
 			}
@@ -442,8 +445,11 @@ var servicePatchTable = []servicePatchOp{
 		present: func(p ServicePatch) bool { return p.HealthCheckPath != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			trimmed, err := checkHealthCheckPath(probe, *p.HealthCheckPath)
+			if err != nil {
+				return err
+			}
 			probe.Spec.HealthCheckPath = trimmed
-			return err
+			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetHealthCheckPath(ctx, id, *p.HealthCheckPath)
@@ -486,7 +492,9 @@ var servicePatchTable = []servicePatchOp{
 				setBuildCommand(&probe.Spec, *p.BuildCommand)
 			}
 			if p.StartCommand != nil {
-				setStartCommandForStrategy(&probe.Spec, *p.StartCommand, strategy)
+				if !(probe.Spec.Type == appv1alpha1.TypeCronJob && !nativeBuild(strategy) && commandText(*p.StartCommand) == cronCommand(probe.Spec)) {
+					setStartCommandForStrategy(&probe.Spec, *p.StartCommand, strategy)
+				}
 			}
 			return nil
 		},
@@ -566,8 +574,14 @@ var servicePatchTable = []servicePatchOp{
 		present: func(p ServicePatch) bool { return p.NotifyOnFail != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			normalized, err := parseNotifyOnFail(*p.NotifyOnFail)
+			if err != nil {
+				return err
+			}
+			if appv1alpha1.EffectiveNotificationsToSendFor("", normalized) == probe.Spec.EffectiveNotificationsToSend() {
+				return nil
+			}
 			probe.Spec.NotifyOnFail, probe.Spec.NotificationsToSend = normalized, ""
-			return err
+			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetNotifyOnFail(ctx, id, *p.NotifyOnFail)
@@ -578,9 +592,15 @@ var servicePatchTable = []servicePatchOp{
 		present: func(p ServicePatch) bool { return p.NotificationsToSend != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			normalized, err := parseNotificationsToSend(*p.NotificationsToSend)
+			if err != nil {
+				return err
+			}
+			if normalized == probe.Spec.EffectiveNotificationsToSend() {
+				return nil
+			}
 			probe.Spec.NotificationsToSend = normalized
 			probe.Spec.NotifyOnFail = appv1alpha1.NotifyOnFailForNotificationsToSend(normalized)
-			return err
+			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetNotificationsToSend(ctx, id, *p.NotificationsToSend)
@@ -591,8 +611,11 @@ var servicePatchTable = []servicePatchOp{
 		present: func(p ServicePatch) bool { return p.PreviewNotificationsEnabled != nil },
 		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			normalized, err := parsePreviewNotificationsEnabled(*p.PreviewNotificationsEnabled)
+			if err != nil {
+				return err
+			}
 			probe.Spec.PreviewNotificationsEnabled = normalized
-			return err
+			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetPreviewNotificationsEnabled(ctx, id, *p.PreviewNotificationsEnabled)
@@ -606,8 +629,14 @@ var servicePatchTable = []servicePatchOp{
 				return err
 			}
 			normalized, err := s.checkSubdomainPolicy(ctx, probe, *p.RenderSubdomainPolicy)
+			if err != nil {
+				return err
+			}
+			if effectiveSubdomainPolicy(probe.Spec.SubdomainPolicy) == normalized {
+				return nil
+			}
 			probe.Spec.SubdomainPolicy = normalized
-			return err
+			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
 			return s.SetSubdomainPolicy(ctx, id, *p.RenderSubdomainPolicy)

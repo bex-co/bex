@@ -32,7 +32,7 @@ import (
 func TestNotificationsToSendRoundTripAndLegacyProjection(t *testing.T) {
 	svc, cl := newService(nil, sampleApp("web"))
 	for _, tc := range []struct{ policy, notify string }{
-		{"default", "default"}, {"failure", "notify"}, {"all", "notify"}, {"none", "ignore"},
+		{"failure", "notify"}, {"all", "notify"}, {"none", "ignore"}, {"default", "default"},
 	} {
 		v, err := svc.SetNotificationsToSend(context.Background(), "web", tc.policy)
 		if err != nil {

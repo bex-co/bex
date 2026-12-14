@@ -6399,8 +6399,12 @@ func (s *Service) SetPreDeployCommand(ctx context.Context, name, command string)
 	if err := s.checkPreDeployCommand(ctx, a, command); err != nil {
 		return AppView{}, err
 	}
+	next := commandText(command)
+	if next == a.Spec.PreDeployCommand {
+		return s.view(a), nil
+	}
 	return s.recordedPatch(ctx, core.AuditVerbSetPreDeployCommand, a, func(a *appv1alpha1.App) {
-		a.Spec.PreDeployCommand = commandText(command)
+		a.Spec.PreDeployCommand = next
 	})
 }
 
@@ -6424,15 +6428,24 @@ func (s *Service) SetCommands(ctx context.Context, name string, buildCommand, st
 			setBuildCommand(spec, *buildCommand)
 		}
 		if startCommand != nil {
-			setStartCommandForStrategy(spec, *startCommand, targetBuildStrategy(*spec, patchTargetRuntime(ctx)))
+			strategy := targetBuildStrategy(*spec, patchTargetRuntime(ctx))
+			if !(spec.Type == appv1alpha1.TypeCronJob && !nativeBuild(strategy) && commandText(*startCommand) == cronCommand(*spec)) {
+				setStartCommandForStrategy(spec, *startCommand, strategy)
+			}
 		}
 	}
+	after := a.Spec.DeepCopy()
+	set(after)
 	if !patchJudged(ctx) {
-		after := a.Spec.DeepCopy()
-		set(after)
 		if err := checkNativeCommandsKept(a.Spec, *after); err != nil {
 			return AppView{}, err
 		}
+	}
+	if after.BuildCommand == a.Spec.BuildCommand &&
+		after.StartCommand == a.Spec.StartCommand &&
+		after.Command == a.Spec.Command &&
+		after.Builder == a.Spec.Builder {
+		return s.view(a), nil
 	}
 	return s.recordedPatch(ctx, core.AuditVerbSetCommands, a, func(a *appv1alpha1.App) { set(&a.Spec) })
 }
@@ -6849,21 +6862,29 @@ func (s *Service) SetCronJob(ctx context.Context, name string, schedule, command
 	// supplying one (including clearing it, which changes what executes) is
 	// create-like. A schedule-only change is a service setting, which Render's
 	// Contributor cannot modify either (w9/m619), so both need can_create.
-	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
 	if err := s.checkCronJob(ctx, a, name, schedule, command); err != nil {
 		return AppView{}, err
 	}
-	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	set := func(spec *appv1alpha1.AppSpec) {
 		if schedule != nil {
-			a.Spec.Schedule = strings.TrimSpace(*schedule)
+			spec.Schedule = strings.TrimSpace(*schedule)
 		}
-		if command != nil {
-			setCronCommand(&a.Spec, *command)
+		if command != nil && commandText(*command) != cronCommand(*spec) {
+			setCronCommand(spec, *command)
 		}
-	})
+	}
+	after := a.Spec.DeepCopy()
+	set(after)
+	if after.Schedule == a.Spec.Schedule &&
+		after.Command == a.Spec.Command &&
+		after.StartCommand == a.Spec.StartCommand {
+		return s.view(a), nil
+	}
+	return s.recordedPatch(ctx, core.AuditVerbSetCronJob, a, func(a *appv1alpha1.App) { set(&a.Spec) })
 }
 
 // checkCronJobSchedule is a cron job create's schedule check: present, then
@@ -6933,7 +6954,7 @@ var errCronScheduleFormat = core.NewBadRequestError(cronScheduleInvalid,
 // documented migration for a service created before m80, which still carries a
 // "/" the CRD default persisted at write time.
 func (s *Service) SetHealthCheckPath(ctx context.Context, name string, path string) (AppView, error) {
-	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -6941,7 +6962,10 @@ func (s *Service) SetHealthCheckPath(ctx context.Context, name string, path stri
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	if trimmed == a.Spec.HealthCheckPath {
+		return s.view(a), nil
+	}
+	return s.recordedPatch(ctx, core.AuditVerbSetHealthCheckPath, a, func(a *appv1alpha1.App) {
 		a.Spec.HealthCheckPath = trimmed
 	})
 }
@@ -6964,6 +6988,9 @@ func (s *Service) SetMaxShutdownDelay(ctx context.Context, name string, seconds 
 		return AppView{}, err
 	}
 	if hasDisk && a.Spec.MaxShutdownDelaySeconds == nil {
+		return s.view(a), nil
+	}
+	if !hasDisk && effectiveMaxShutdownDelaySeconds(a.Spec.Type, a.Spec.MaxShutdownDelaySeconds) == seconds {
 		return s.view(a), nil
 	}
 	return s.recordedPatch(ctx, core.AuditVerbSetMaxShutdownDelay, a, func(a *appv1alpha1.App) {
@@ -7181,7 +7208,7 @@ func (s *Service) recordAutoDeployChange(ctx context.Context, a *appv1alpha1.App
 func (s *Service) SetNotifyOnFail(ctx context.Context, name, value string) (AppView, error) {
 	// Authorize first, so a caller who may not write is told so before any
 	// word about the value; then parseNotifyOnFail refuses "" and the unknown.
-	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -7189,7 +7216,10 @@ func (s *Service) SetNotifyOnFail(ctx context.Context, name, value string) (AppV
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	if appv1alpha1.EffectiveNotificationsToSendFor("", normalized) == a.Spec.EffectiveNotificationsToSend() {
+		return s.view(a), nil
+	}
+	return s.recordedPatch(ctx, core.AuditVerbSetNotifyOnFail, a, func(a *appv1alpha1.App) {
 		a.Spec.NotifyOnFail = normalized
 		a.Spec.NotificationsToSend = ""
 	})
@@ -7200,7 +7230,7 @@ func (s *Service) SetNotifyOnFail(ctx context.Context, name, value string) (AppV
 func (s *Service) SetNotificationsToSend(ctx context.Context, name, value string) (AppView, error) {
 	// Authorize first, so a caller who may not write is told so before any
 	// word about the value; then parseNotificationsToSend refuses "" and the unknown.
-	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -7208,7 +7238,10 @@ func (s *Service) SetNotificationsToSend(ctx context.Context, name, value string
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	if normalized == a.Spec.EffectiveNotificationsToSend() {
+		return s.view(a), nil
+	}
+	return s.recordedPatch(ctx, core.AuditVerbSetNotificationsToSend, a, func(a *appv1alpha1.App) {
 		a.Spec.NotificationsToSend = normalized
 		a.Spec.NotifyOnFail = appv1alpha1.NotifyOnFailForNotificationsToSend(normalized)
 	})
@@ -7220,7 +7253,7 @@ func (s *Service) SetNotificationsToSend(ctx context.Context, name, value string
 func (s *Service) SetPreviewNotificationsEnabled(ctx context.Context, name, value string) (AppView, error) {
 	// Authorize first, so a caller who may not write is told so before any
 	// word about the value; then parsePreviewNotificationsEnabled refuses "" and the unknown.
-	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -7228,7 +7261,10 @@ func (s *Service) SetPreviewNotificationsEnabled(ctx context.Context, name, valu
 	if err != nil {
 		return AppView{}, err
 	}
-	return s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	if normalized == a.Spec.PreviewNotificationsEnabled {
+		return s.view(a), nil
+	}
+	return s.recordedPatch(ctx, core.AuditVerbSetPreviewNotificationsEnabled, a, func(a *appv1alpha1.App) {
 		a.Spec.PreviewNotificationsEnabled = normalized
 	})
 }
@@ -7259,6 +7295,10 @@ func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (
 		normalized, err := s.checkSubdomainPolicy(ctx, fresh, policy)
 		if err != nil {
 			return err
+		}
+		if effectiveSubdomainPolicy(fresh.Spec.SubdomainPolicy) == normalized {
+			view = s.view(fresh)
+			return nil
 		}
 		if normalized == appv1alpha1.SubdomainPolicyDisabled {
 			s.recordRoutersBeforeHostChange(ctx, fresh)
@@ -7305,11 +7345,16 @@ func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []cor
 	if err != nil {
 		return AppView{}, err
 	}
-	v, err := s.recordedPatch(ctx, core.AuditVerbSetIPAllowList, a, func(a *appv1alpha1.App) {
-		a.Spec.SetIPAllowListEntries(saved)
-	})
-	if err != nil {
-		return AppView{}, err
+	var v AppView
+	if slices.Equal(a.Spec.EffectiveIPAllowListEntries(), saved) {
+		v = s.view(a)
+	} else {
+		v, err = s.recordedPatch(ctx, core.AuditVerbSetIPAllowList, a, func(a *appv1alpha1.App) {
+			a.Spec.SetIPAllowListEntries(saved)
+		})
+		if err != nil {
+			return AppView{}, err
+		}
 	}
 	// The save is accepted either way (m150 Decision 2 warns, never refuses);
 	// the response names the hosts where the new list sees Cloudflare.

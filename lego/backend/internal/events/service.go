@@ -415,9 +415,9 @@ const (
 //     changed.
 //     A hook rotation always replaces the token, but its fresh authorization
 //     check or token write can fail after the first authorization.
-//     What remains unGATED is deliberate: a verb that validates BEFORE it
-//     authorizes (apps.SetIPAllowList, apps.SetNotifyOnFail,
-//     apps.SetNotificationsToSend).
+//     apps.SetIPAllowList, apps.SetNotifyOnFail, and apps.SetNotificationsToSend
+//     now defer their allowed-write audit too (w34-routine/134), so refused and
+//     no-op saves emit no row.
 //
 //     server_restarted maps from BOTH restart entry points (w4/379):
 //     apps.Restart on the store-less CR-only path, and deploys.Restart when
