@@ -1,6 +1,6 @@
 # w22 · m984 — Render's Python SDK reads a bex service's events: REST lists only Render's event vocabulary unless `includeBexEvents=true`
 
-**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages any bex service's `list_events` to the end without raising, and bex's own event types stay one opt-in parameter away, as w22/m903 did for the audit log. **Status:** blocked (pin must carry `0ffa203ab2` for t004's production walk; t001–t003 and t005–t008 done)
+**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages any bex service's `list_events` to the end without raising, and bex's own event types stay one opt-in parameter away, as w22/m903 did for the audit log. **Status:** done
 
 ## Tasks (in order)
 
@@ -9,12 +9,12 @@
 | [t001](done/t001.md) | Settle the 35 bex event types the SDK's `ServiceEventType` lacks: which have a Render name, which are bex-only — **DONE** | 45m | — |
 | [t002](done/t002.md) | REST list-events answers only Render's vocabulary by default; `includeBexEvents=true` adds bex's types and admits them in `type` — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | Retire the "bex-named configuration events" rendertest entry; the default list is held to Render's enum — **DONE** | 1h | t002 |
-| [t004](t004.md) | `render-sdk-compat.sh` pages `list_events` for a service holding bex-only events, on production in `bex-canary` | 1h | t002 |
+| [t004](done/t004.md) | `render-sdk-compat.sh` pages `list_events` for a service holding bex-only events, on production in `bex-canary` — **DONE** | 1h | t002 |
 | [t005](done/t005.md) | ADR018, the API contract note and the CLI checklist describe the default and the opt-in — **DONE** | 30m | t002 |
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t003, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, ~6h30m**.
 
@@ -79,7 +79,7 @@ Total: **9 tasks, ~6h30m**.
   - **The count:** bex has 76 event types (`lego/backend/internal/events/service.go:305-347` and the Render-named block above it). 35 are not in the SDK's 44-value `ServiceEventType`: `auto_deploy_changed`, `branch_changed`, `build_filter_changed`, `commands_changed`, `custom_domain_added`, `custom_domain_removed`, `custom_domain_verified`, `deploy_hook_regenerated`, `display_name_changed`, `docker_context_changed`, `dockerfile_path_changed`, `edge_cache_disabled`, `edge_cache_enabled`, `edge_cache_purged`, `env_group_linked`, `env_group_unlinked`, `env_vars_changed`, `headers_changed`, `idle_timeout_changed`, `ip_allow_list_changed`, `job_canceled`, `job_started`, `max_shutdown_delay_changed`, `notify_on_fail_changed`, `port_changed`, `pre_deploy_command_changed`, `publish_path_changed`, `root_directory_changed`, `routes_changed`, `service_environment_changed`, `service_hibernated`, `service_moved`, `service_woken`, `source_changed`, `subdomain_policy_changed`.
   - **Reach:** `service_hibernated` and `service_woken` are recorded whenever a free web service sleeps or wakes, and `env_vars_changed` whenever a service's variables change, so most services hold at least one.
   - **Today's REST:** `GET /v1/services/{id}/events` (`lego/backend/internal/events/rest.go:619`) has no filter for them. The rendertest allowlist keeps "bex-named types keep their enum violation" (`lego/backend/internal/rendertest/allowlist.go:101`; [ADR018 § API contract](../../../../docs/ADR018/api-contract.md)).
-  - **Precedent:** [w22/m903](../../done/m903/README.md) answered the same failure in the audit log with `includeBexEvents` (`lego/backend/internal/audit/rest.go:360-379`).
+  - **Precedent:** [w22/m903](../m903/README.md) answered the same failure in the audit log with `includeBexEvents` (`lego/backend/internal/audit/rest.go:360-379`).
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). The SDK is part of the contract ([ADR104 D9](../../../../docs/ADR104-sandbox-render-parity.md)), and the unmodified SDK is a client to verify, as the CLI is ([`DO_NOT_DO.md`](../../../DO_NOT_DO.md)).
 - **Expected outcome:** a script that reads service events with Render's SDK runs against bex unchanged.
 - **Why now:** w22/m903 just showed that the SDK's closed enums turn a bex extension into a client crash. This is the same failure on a read most services reach. w22/m986 and w22/m987 expect it as a known failure until this lands.
@@ -123,3 +123,31 @@ Total: **9 tasks, ~6h30m**.
 
 - **Gate:** pin must carry `0ffa203ab2`. `deploy.yml` deploys a pin only once it is 6 hours old.
 - **Then:** t004 step 2 as the QA user in `bex-canary`: run `scripts/render-sdk-compat.sh` (Python) with a temporary key, check that `list_events for every service, paged to the end` passes and names the types the default left out, and fill the CLI checklist's `list_events` row with the date and pin. Step 3 re-grades the two hosting rows that name w22/m984 (`SDK_COMPAT_HOSTING=1`). Revoke the key, then t009.
+
+## Unblocked 2026-12-14, pin (`/loopx w22`)
+
+- **Affected:** t004, then t009.
+- **Source:** verified evidence. Production's newest pin is `a856d3934a` (`chore(deploy): pin platform images to c6b53722a450`), and `git merge-base --is-ancestor 0ffa203ab2 c6b53722a450` holds. Its `deploy.yml` run (49228574307) finished its deploy job at 07:18Z, and production's `bex-system/bex-api` runs `bex-operator@sha256:490db5eb…`, the digest that pin wrote, with 2 of 2 replicas updated and ready.
+- **Decisions kept:** the REST default (Render's 44 list-events types) with the additive `includeBexEvents=true` stays the proposal's recommendation under ADR008.
+- **Remaining gates:** none.
+- **Next:** t004 steps 2 and 3 as the QA user in `bex-canary` with a temporary key, then t009. Acceptance: this README's definition of done, item 1 first.
+
+## Closed 2026-12-14 (`/loopx w22`)
+
+Every item of the definition of done holds. Production pin `c6b53722a450` carries `0ffa203ab2`, and production's `bex-api` runs that pin's image.
+
+1. **The SDK walk.** On production, `render-sdk==1.14.0`'s `list_events` paged all four of `bex-canary`'s services to the end with no exception (t004, 2026-12-14 07:57–08:02 UTC).
+   - Among the events the default left out are `service_hibernated` and `service_woken`, from services that slept and woke, and `env_vars_changed`.
+   - The run is in `docs/cli-compatibility-checklist.md` § Render SDK (sandboxes), and the `list_events` row carries its date and pin.
+   - The hosting leg re-grades `services.list_events` and `events.retrieve_event` as `[x]`.
+2. **REST's two answers.** Checked on production with the walk's key, for each of the four services over 29 days:
+   - With no `includeBexEvents`, every REST row's type is one of Render's 44.
+   - The default rows equal the `includeBexEvents=true` rows minus the bex-only ones.
+   - `type=<bex-only type>` answers 400 without the flag. With the flag, it answers only rows of that type. This held for all five bex-only types present.
+   - `TestPGEventsRESTListsRenderVocabularyUnlessAsked` pins it.
+3. **GraphQL, MCP and the dashboard.** GraphQL `serviceEvents` and MCP `list_events` returned the same ids, in the same order, as the flagged REST list for each service, on production. The dashboard's Events feed reads GraphQL `ServiceEvents` (`dashboard/src/features/services/api/events.graphql`).
+4. **The allowlist and the tests.**
+   - `lego/backend/internal/rendertest/allowlist.go` has no entry that excuses `event/type` on an unflagged list-events response.
+   - The one `event/type` entry is scoped by `Query: IncludeBexEvents` to the answer to `includeBexEvents=true`. That is t003's recorded reading of this item: a flagged answer is the extension the caller asked for.
+   - The backend suite (`test-backend`, `go test ./...` in `lego/backend` against Postgres) passed in `deploy.yml` run 49228574307, on `c6b53722a450`.
+5. **ADR018.** `docs/ADR018/services-lifecycle.md` records the per-type table (§ Render's list-events vocabulary on REST (w22/m984)). Its events row says the default is the milestone's recommendation under ADR008, not a user decision.
