@@ -110,4 +110,98 @@ describe("useStaticSiteMutations", () => {
     });
     expect(publish).toBe(true);
   });
+
+  it("preserves server id/priority on read-back while stripping them from GraphQL mutation inputs", async () => {
+    const withServerIds = {
+      ...storedNode,
+      routes: [
+        {
+          __typename: "StaticRoute",
+          id: "rte-1",
+          priority: 0,
+          type: "rewrite",
+          source: "/api/*",
+          destination: "https://api.example.com/v1",
+        },
+      ],
+      headers: [
+        {
+          __typename: "StaticHeader",
+          id: "hdr-1",
+          path: "/*",
+          name: "X-Frame-Options",
+          value: "DENY",
+        },
+      ],
+    } as unknown as Parameters<typeof toServiceView>[0];
+
+    const { result } = renderMutations([toServiceView(withServerIds)]);
+
+    let routes: unknown;
+    let headers: unknown;
+    await act(async () => {
+      routes = await result.current.setRoutes([
+        {
+          id: "rte-old",
+          priority: 3,
+          type: "rewrite",
+          source: "/api/*",
+          destination: "https://api.example.com/v1",
+        },
+      ]);
+      headers = await result.current.setHeaders([
+        {
+          id: "hdr-old",
+          path: "/*",
+          name: "X-Frame-Options",
+          value: "DENY",
+        },
+      ]);
+    });
+
+    // GraphQL inputs must carry only StaticRouteInput / StaticHeaderInput fields.
+    expect(mutate).toHaveBeenNthCalledWith(1, {
+      variables: {
+        id: "srv-1",
+        routes: [
+          {
+            type: "rewrite",
+            source: "/api/*",
+            destination: "https://api.example.com/v1",
+          },
+        ],
+      },
+    });
+    expect(mutate).toHaveBeenNthCalledWith(2, {
+      variables: {
+        id: "srv-1",
+        headers: [{ path: "/*", name: "X-Frame-Options", value: "DENY" }],
+      },
+    });
+
+    // Read-back preserves canonical server id / priority for stable row keys.
+    expect(routes).toStrictEqual({
+      ok: true,
+      saved: [
+        {
+          id: "rte-1",
+          priority: 0,
+          type: "rewrite",
+          source: "/api/*",
+          destination: "https://api.example.com/v1",
+        },
+      ],
+    });
+    expect(headers).toStrictEqual({
+      ok: true,
+      saved: [
+        {
+          id: "hdr-1",
+          path: "/*",
+          name: "X-Frame-Options",
+          value: "DENY",
+        },
+      ],
+    });
+  });
 });

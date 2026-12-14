@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  Outlet,
   RouterProvider,
   createRouter,
   createRootRoute,
   createRoute,
   createMemoryHistory,
 } from "@tanstack/react-router";
+import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
 import { ServiceRedirectsPage } from "../services.$serviceId.redirects";
 import { ServiceHeadersPage } from "../services.$serviceId.headers";
 import { serverRendered } from "@/test/hydration";
@@ -331,11 +333,13 @@ describe("static rule editors before hydration (w4/m219)", () => {
     const add = () => getByRole("button", { name: "Add rule" });
     expect(source()).toBeDisabled();
     expect(add()).toBeDisabled();
-    expect(getByRole("combobox", { name: /^Rule \d+ type$/ })).toBeDisabled();
+    expect(getByRole("combobox", { name: /^Rule \d+ action$/ })).toBeDisabled();
+    expect(getByRole("button", { name: "Move rule 1 up" })).toBeDisabled();
+    expect(getByRole("button", { name: "Move rule 1 down" })).toBeDisabled();
     expect(getByRole("button", { name: "Remove rule 1" })).toBeDisabled();
     await hydrate();
     expect(source()).toBeEnabled();
-    expect(getByRole("combobox", { name: /^Rule \d+ type$/ })).toBeEnabled();
+    expect(getByRole("combobox", { name: /^Rule \d+ action$/ })).toBeEnabled();
     await userEvent.type(source(), "page");
     await userEvent.click(add());
     expect(source()).toHaveValue("/*page");
@@ -378,9 +382,11 @@ describe("a Contributor's Redirects/Rewrites and Headers pages (w9/143)", () => 
     expect(await screen.findByText(CREATE_REASON)).toBeInTheDocument();
     for (const control of [
       screen.getByRole("button", { name: "Add rule" }),
-      screen.getByRole("combobox", { name: "Rule 1 type" }),
+      screen.getByRole("combobox", { name: "Rule 1 action" }),
       screen.getByRole("textbox", { name: "Rule 1 source" }),
       screen.getByRole("textbox", { name: "Rule 1 destination" }),
+      screen.getByRole("button", { name: "Move rule 1 up" }),
+      screen.getByRole("button", { name: "Move rule 1 down" }),
       screen.getByRole("button", { name: "Remove rule 1" }),
       screen.getByRole("button", { name: "Save routes" }),
     ]) {
@@ -402,4 +408,80 @@ describe("a Contributor's Redirects/Rewrites and Headers pages (w9/143)", () => 
       expect(control).toBeDisabled();
     }
   });
+});
+
+// w33/m1112: navigating away from Redirects/Rewrites or Headers while dirty
+// triggers the root Discard unsaved changes? dialog, and Cancel clears it.
+describe("unsaved-changes navigation guard on Redirects/Rewrites and Headers pages (w33/m1112)", () => {
+  function guardedRouter(page: "redirects" | "headers") {
+    const Component =
+      page === "redirects" ? ServiceRedirectsPage : ServiceHeadersPage;
+    const rootRoute = createRootRoute({
+      component: () => (
+        <UnsavedChangesProvider>
+          <Outlet />
+        </UnsavedChangesProvider>
+      ),
+    });
+    const pageRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: `/services/$serviceId/${page}`,
+      component: () => <Component serviceId="srv-1" />,
+    });
+    const settingsRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/services/$serviceId/settings",
+      component: () => <p>settings tab</p>,
+    });
+    return createRouter({
+      routeTree: rootRoute.addChildren([pageRoute, settingsRoute]),
+      history: createMemoryHistory({
+        initialEntries: [`/services/srv-1/${page}`],
+      }),
+      context: { client: {} as never, session: null },
+    });
+  }
+
+  it.each([
+    ["redirects", "Redirects & rewrites", "Rule 1 source", "/edited/*"],
+    ["headers", "Response headers", "Header 1 value", "SAMEORIGIN"],
+  ] as const)(
+    "blocks navigation from %s while dirty, focuses the editor on Keep editing, and allows navigation after Cancel",
+    async (page, fieldLabel, inputName, nextValue) => {
+      const user = userEvent.setup();
+      const router = guardedRouter(page);
+      await router.load();
+      render(<RouterProvider router={router} />);
+
+      const input = await screen.findByRole("textbox", { name: inputName });
+      await user.clear(input);
+      await user.type(input, nextValue);
+
+      await act(async () => {
+        router.history.push("/services/srv-1/settings");
+      });
+
+      const dialog = await screen.findByRole("alertdialog");
+      expect(
+        within(dialog).getByRole("heading", {
+          name: "Discard unsaved changes?",
+        }),
+      ).toBeInTheDocument();
+      expect(dialog.querySelector("strong")).toHaveTextContent(fieldLabel);
+
+      await user.click(
+        within(dialog).getByRole("button", { name: "Keep editing" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByText("settings tab")).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await act(async () => {
+        router.history.push("/services/srv-1/settings");
+      });
+      expect(await screen.findByText("settings tab")).toBeInTheDocument();
+    },
+  );
 });

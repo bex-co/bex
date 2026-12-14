@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
+import {
+  UnsavedChangesContext,
+  type UnsavedField,
+} from "@/common/providers/unsaved-changes-context";
 import {
   RoutesEditor,
   HeadersEditor,
@@ -45,7 +49,7 @@ describe("RoutesEditor accessibility", () => {
     );
 
     expect(
-      screen.getByRole("combobox", { name: "Rule 1 type" }),
+      screen.getByRole("combobox", { name: "Rule 1 action" }),
     ).toBeInTheDocument();
     const source = screen.getByRole("textbox", { name: "Rule 1 source" });
     expect(source).toHaveValue("/old");
@@ -56,6 +60,12 @@ describe("RoutesEditor accessibility", () => {
     // Placeholders stay literal path-syntax examples, not names.
     expect(source).toHaveAttribute("placeholder", "/old/*");
     expect(destination).toHaveAttribute("placeholder", "/index.html");
+    expect(
+      screen.getByRole("button", { name: "Move rule 1 up" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Move rule 1 down" }),
+    ).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Remove rule 1" }),
     ).toBeInTheDocument();
@@ -81,7 +91,7 @@ describe("edge-rule rows are told apart by name (w4/541)", () => {
       screen.getByRole("textbox", { name: "Rule 2 destination" }),
     ).toHaveValue("/index.html");
     expect(
-      screen.getByRole("combobox", { name: "Rule 2 type" }),
+      screen.getByRole("combobox", { name: "Rule 2 action" }),
     ).toBeInTheDocument();
   });
 });
@@ -137,9 +147,11 @@ describe("edge-rule editors follow the role (w9/143)", () => {
   function routeControls() {
     return [
       screen.getByRole("button", { name: "Add rule" }),
-      screen.getByRole("combobox", { name: "Rule 1 type" }),
+      screen.getByRole("combobox", { name: "Rule 1 action" }),
       screen.getByRole("textbox", { name: "Rule 1 source" }),
       screen.getByRole("textbox", { name: "Rule 1 destination" }),
+      screen.getByRole("button", { name: "Move rule 1 up" }),
+      screen.getByRole("button", { name: "Move rule 1 down" }),
       screen.getByRole("button", { name: "Remove rule 1" }),
       screen.getByRole("button", { name: "Save routes" }),
     ];
@@ -207,10 +219,14 @@ describe("edge-rule editors follow the role (w9/143)", () => {
     );
     const user = userEvent.setup();
     const saveRoutes = renderRoutes();
-    const [add, type, source, destination, remove] = routeControls();
-    for (const control of [add, type, source, destination, remove]) {
+    const [add, action, source, destination, moveUp, moveDown, remove] =
+      routeControls();
+    for (const control of [add, action, source, destination, remove]) {
       expect(control).toBeEnabled();
     }
+    // Single-row list keeps both end-of-list move buttons disabled.
+    expect(moveUp).toBeDisabled();
+    expect(moveDown).toBeDisabled();
     expect(screen.queryByText(CREATE_REASON)).toBeNull();
     await user.type(source, "/*");
     await user.click(screen.getByRole("button", { name: "Save routes" }));
@@ -813,5 +829,482 @@ describe("HeadersEditor value validation (w3-routine/222)", () => {
     } finally {
       await act(() => i18n.changeLanguage("en"));
     }
+  });
+});
+
+// w33/m1112: Render column order (Source | Destination | Action), priority
+// reordering, stable row keys, unsaved-changes guard, 100-rule cap, and
+// external rewrite private-host validation.
+describe("RoutesEditor Render column order and priority reordering (w33/m1112)", () => {
+  const initialRoutes: StaticRouteView[] = [
+    {
+      id: "rte-catchall",
+      priority: 0,
+      type: "rewrite",
+      source: "/*",
+      destination: "/index.html",
+    },
+    {
+      id: "rte-docs",
+      priority: 1,
+      type: "redirect",
+      source: "/docs/*",
+      destination: "/guide/:splat",
+    },
+    {
+      id: "rte-api",
+      priority: 2,
+      type: "rewrite",
+      source: "/api/*",
+      destination: "https://api.example.com/v1",
+    },
+  ];
+
+  it("renders columns in Render's Source | Destination | Action order", () => {
+    render(
+      <RoutesEditor
+        routes={initialRoutes}
+        onSave={vi.fn(async () => ({ ok: true }))}
+        busy={false}
+      />,
+    );
+
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent?.trim() ?? "");
+    expect(headers).toEqual(["Source", "Destination", "Action", ""]);
+
+    const rows = screen.getAllByRole("row");
+    const firstDataRowCells = within(rows[1]!).getAllByRole("cell");
+    expect(
+      within(firstDataRowCells[0]!).getByRole("textbox", {
+        name: "Rule 1 source",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(firstDataRowCells[1]!).getByRole("textbox", {
+        name: "Rule 1 destination",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(firstDataRowCells[2]!).getByRole("combobox", {
+        name: "Rule 1 action",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("reorders rules with Move up / Move down, enforces list-end bounds, and saves exact priority order", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async (rows: StaticRouteView[]) => ({
+      ok: true,
+      saved: rows,
+    }));
+    render(
+      <RoutesEditor routes={initialRoutes} onSave={onSave} busy={false} />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Move rule 1 up" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Move rule 1 down" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Move rule 2 up" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Move rule 2 down" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Move rule 3 up" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Move rule 3 down" }),
+    ).toBeDisabled();
+
+    // Move /api/* above /docs/*, then above /* using click + keyboard Enter.
+    await user.click(screen.getByRole("button", { name: "Move rule 3 up" }));
+    const moveRow2Up = screen.getByRole("button", { name: "Move rule 2 up" });
+    moveRow2Up.focus();
+    await user.keyboard("{Enter}");
+
+    expect(
+      screen
+        .getAllByRole("textbox", { name: /^Rule \d+ source$/ })
+        .map((el) => (el as HTMLInputElement).value),
+    ).toEqual(["/api/*", "/*", "/docs/*"]);
+    expect(screen.getByRole("button", { name: "Save routes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+
+    // Move /api/* back down twice: returns to clean state automatically.
+    await user.click(screen.getByRole("button", { name: "Move rule 1 down" }));
+    await user.click(screen.getByRole("button", { name: "Move rule 2 down" }));
+    expect(screen.getByRole("button", { name: "Save routes" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+
+    // Move /docs/* above /* and save: onSave receives clean priority-ordered rows.
+    await user.click(screen.getByRole("button", { name: "Move rule 2 up" }));
+    await user.click(screen.getByRole("button", { name: "Save routes" }));
+    expect(onSave).toHaveBeenCalledWith([
+      { type: "redirect", source: "/docs/*", destination: "/guide/:splat" },
+      { type: "rewrite", source: "/*", destination: "/index.html" },
+      {
+        type: "rewrite",
+        source: "/api/*",
+        destination: "https://api.example.com/v1",
+      },
+    ]);
+  });
+
+  it("holds Move up and Move down disabled for read-only callers even on multi-row lists", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
+    );
+    const user = userEvent.setup();
+    render(
+      <RoutesEditor
+        routes={initialRoutes}
+        onSave={vi.fn(async () => ({ ok: true }))}
+        busy={false}
+      />,
+    );
+
+    const moveRow2Up = screen.getByRole("button", { name: "Move rule 2 up" });
+    const moveRow2Down = screen.getByRole("button", {
+      name: "Move rule 2 down",
+    });
+    expect(moveRow2Up).toBeDisabled();
+    expect(moveRow2Down).toBeDisabled();
+    await user.click(moveRow2Up);
+    expect(screen.getByRole("textbox", { name: "Rule 1 source" })).toHaveValue(
+      "/*",
+    );
+  });
+});
+
+describe("stable row keys preserve DOM identity and validation state (w33/m1112)", () => {
+  it("preserves DOM node identity and error state when deleting a middle row or reordering in RoutesEditor", async () => {
+    const user = userEvent.setup();
+    render(
+      <RoutesEditor
+        routes={[
+          {
+            id: "rte-1",
+            priority: 0,
+            type: "redirect",
+            source: "/first",
+            destination: "/a",
+          },
+          {
+            id: "rte-2",
+            priority: 1,
+            type: "redirect",
+            source: "/middle",
+            destination: "/b",
+          },
+          {
+            id: "rte-3",
+            priority: 2,
+            type: "rewrite",
+            source: "/third",
+            destination: "http://127.0.0.1/internal",
+          },
+        ]}
+        onSave={vi.fn(async () => ({ ok: true }))}
+        busy={false}
+      />,
+    );
+
+    const row3SourceBefore = screen.getByRole("textbox", {
+      name: "Rule 3 source",
+    });
+    const row3DestBefore = screen.getByRole("textbox", {
+      name: "Rule 3 destination",
+    });
+    expect(row3DestBefore).toHaveAttribute("aria-invalid", "true");
+
+    // Delete middle row: row 3 becomes row 2 without remounting its inputs.
+    await user.click(screen.getByRole("button", { name: "Remove rule 2" }));
+    expect(screen.getByRole("textbox", { name: "Rule 2 source" })).toBe(
+      row3SourceBefore,
+    );
+    expect(screen.getByRole("textbox", { name: "Rule 2 destination" })).toBe(
+      row3DestBefore,
+    );
+    expect(row3DestBefore).toHaveAttribute("aria-invalid", "true");
+
+    // Move the surviving row 2 up to row 1: the exact same DOM input moves up.
+    await user.click(screen.getByRole("button", { name: "Move rule 2 up" }));
+    expect(screen.getByRole("textbox", { name: "Rule 1 source" })).toBe(
+      row3SourceBefore,
+    );
+    expect(screen.getByRole("textbox", { name: "Rule 1 destination" })).toBe(
+      row3DestBefore,
+    );
+  });
+
+  it("preserves DOM node identity when deleting a middle row in HeadersEditor and distinguishes duplicate new rows", async () => {
+    const user = userEvent.setup();
+    render(
+      <HeadersEditor
+        headers={[
+          { id: "hdr-1", path: "/a", name: "X-One", value: "1" },
+          { id: "hdr-2", path: "/b", name: "X-Two", value: "2" },
+          { id: "hdr-3", path: "/c", name: "Content-Length", value: "3" },
+        ]}
+        onSave={vi.fn(async () => ({ ok: true }))}
+        busy={false}
+      />,
+    );
+
+    const row3NameBefore = screen.getByRole("textbox", {
+      name: "Header 3 name",
+    });
+    expect(row3NameBefore).toHaveAttribute("aria-invalid", "true");
+
+    await user.click(screen.getByRole("button", { name: "Remove header 2" }));
+    expect(screen.getByRole("textbox", { name: "Header 2 name" })).toBe(
+      row3NameBefore,
+    );
+    expect(row3NameBefore).toHaveAttribute("aria-invalid", "true");
+
+    // Two newly added rows with identical content still hold distinct client keys.
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    const name3 = screen.getByRole("textbox", { name: "Header 3 name" });
+    const name4 = screen.getByRole("textbox", { name: "Header 4 name" });
+    await user.type(name3, "X-Dup");
+    await user.type(name4, "X-Dup");
+    await user.click(screen.getByRole("button", { name: "Remove header 3" }));
+    expect(screen.getByRole("textbox", { name: "Header 3 name" })).toBe(name4);
+  });
+});
+
+describe("useUnsavedChangesWarning integration (w33/m1112)", () => {
+  function createRegistry() {
+    const registered = new Map<string, UnsavedField>();
+    const register = vi.fn((id: string, field: UnsavedField) => {
+      registered.set(id, field);
+    });
+    const unregister = vi.fn((id: string) => {
+      registered.delete(id);
+    });
+    return { registered, registry: { register, unregister } };
+  }
+
+  it("registers RoutesEditor while dirty and clears on Cancel or Save", async () => {
+    const user = userEvent.setup();
+    const { registered, registry } = createRegistry();
+    const initial: StaticRouteView[] = [
+      { type: "rewrite", source: "/*", destination: "/index.html" },
+    ];
+    const updated: StaticRouteView[] = [
+      { type: "rewrite", source: "/app/*", destination: "/index.html" },
+    ];
+    const onSave = vi.fn(async () => ({ ok: true, saved: updated }));
+
+    const { rerender } = render(
+      <UnsavedChangesContext.Provider value={registry}>
+        <RoutesEditor routes={initial} onSave={onSave} busy={false} />
+      </UnsavedChangesContext.Provider>,
+    );
+    expect(registered.size).toBe(0);
+
+    const source = screen.getByRole("textbox", { name: "Rule 1 source" });
+    await user.clear(source);
+    await user.type(source, "/app/*");
+    expect(registered.size).toBe(1);
+    const entry = [...registered.values()][0]!;
+    expect(entry.label).toBe("Redirects & rewrites");
+    expect(entry.target()).toBe(source);
+
+    // Cancel clears the dirty warning immediately.
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(registered.size).toBe(0);
+
+    // Editing again and saving clears the warning once accepted props land.
+    await user.clear(screen.getByRole("textbox", { name: "Rule 1 source" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Rule 1 source" }),
+      "/app/*",
+    );
+    expect(registered.size).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Save routes" }));
+    rerender(
+      <UnsavedChangesContext.Provider value={registry}>
+        <RoutesEditor routes={updated} onSave={onSave} busy={false} />
+      </UnsavedChangesContext.Provider>,
+    );
+    expect(registered.size).toBe(0);
+  });
+
+  it("registers HeadersEditor while dirty, clears on Cancel/Save, and never registers for read-only roles", async () => {
+    const user = userEvent.setup();
+    const { registered, registry } = createRegistry();
+    const initial: StaticHeaderView[] = [
+      { path: "/*", name: "X-Frame-Options", value: "DENY" },
+    ];
+    const updated: StaticHeaderView[] = [
+      { path: "/*", name: "X-Frame-Options", value: "SAMEORIGIN" },
+    ];
+    const onSave = vi.fn(async () => ({ ok: true, saved: updated }));
+
+    const { rerender } = render(
+      <UnsavedChangesContext.Provider value={registry}>
+        <HeadersEditor headers={initial} onSave={onSave} busy={false} />
+      </UnsavedChangesContext.Provider>,
+    );
+    expect(registered.size).toBe(0);
+
+    const val = screen.getByRole("textbox", { name: "Header 1 value" });
+    await user.clear(val);
+    await user.type(val, "SAMEORIGIN");
+    expect(registered.size).toBe(1);
+    expect([...registered.values()][0]!.label).toBe("Response headers");
+
+    await user.click(screen.getByRole("button", { name: "Save headers" }));
+    rerender(
+      <UnsavedChangesContext.Provider value={registry}>
+        <HeadersEditor headers={updated} onSave={onSave} busy={false} />
+      </UnsavedChangesContext.Provider>,
+    );
+    expect(registered.size).toBe(0);
+
+    // Read-only role never registers an unsaved warning.
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canCreate: false, canOperate: false }),
+    );
+    rerender(
+      <UnsavedChangesContext.Provider value={registry}>
+        <HeadersEditor headers={initial} onSave={onSave} busy={false} />
+      </UnsavedChangesContext.Provider>,
+    );
+    expect(registered.size).toBe(0);
+  });
+});
+
+describe("100-rule cap and external rewrite private-host feedback (w33/m1112)", () => {
+  const makeRoutes = (n: number): StaticRouteView[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `rte-${i}`,
+      priority: i,
+      type: "redirect",
+      source: `/p-${i}`,
+      destination: `/t-${i}`,
+    }));
+
+  const makeHeaders = (n: number): StaticHeaderView[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `hdr-${i}`,
+      path: `/p-${i}`,
+      name: "X-Test",
+      value: String(i),
+    }));
+
+  it("disables Add rule at 100 routes, surfaces limit copy, and blocks Save above 100", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => ({ ok: true }));
+
+    const { unmount } = render(
+      <RoutesEditor routes={makeRoutes(99)} onSave={onSave} busy={false} />,
+    );
+    const addBtn = screen.getByRole("button", { name: "Add rule" });
+    expect(addBtn).toBeEnabled();
+    await user.click(addBtn);
+    expect(addBtn).toBeDisabled();
+    expect(
+      screen.getByText("Maximum of 100 rules reached."),
+    ).toBeInTheDocument();
+    unmount();
+
+    // Over-cap (>100) surfaces a destructive alert and holds Save until trimmed back to 100.
+    render(
+      <RoutesEditor routes={makeRoutes(101)} onSave={onSave} busy={false} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "At most 100 rules are allowed. Remove extra rules to save.",
+    );
+    expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
+    const firstSource = screen.getByRole("textbox", { name: "Rule 1 source" });
+    fireEvent.change(firstSource, { target: { value: "/edited" } });
+    expect(screen.getByRole("button", { name: "Save routes" })).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Removing one rule brings the draft to 100 and re-enables Save.
+    await user.click(screen.getByRole("button", { name: "Remove rule 101" }));
+    expect(
+      screen.queryByText(
+        "At most 100 rules are allowed. Remove extra rules to save.",
+      ),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Save routes" })).toBeEnabled();
+  });
+
+  it("disables Add header at 100 headers, surfaces limit copy, and blocks Save above 100", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => ({ ok: true }));
+
+    const { unmount } = render(
+      <HeadersEditor headers={makeHeaders(99)} onSave={onSave} busy={false} />,
+    );
+    const addBtn = screen.getByRole("button", { name: "Add header" });
+    expect(addBtn).toBeEnabled();
+    await user.click(addBtn);
+    expect(addBtn).toBeDisabled();
+    expect(
+      screen.getByText("Maximum of 100 headers reached."),
+    ).toBeInTheDocument();
+    unmount();
+
+    render(
+      <HeadersEditor headers={makeHeaders(101)} onSave={onSave} busy={false} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "At most 100 headers are allowed. Remove extra headers to save.",
+    );
+    const firstValue = screen.getByRole("textbox", { name: "Header 1 value" });
+    fireEvent.change(firstValue, { target: { value: "edited" } });
+    expect(screen.getByRole("button", { name: "Save headers" })).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Remove header 101" }));
+    expect(screen.getByRole("button", { name: "Save headers" })).toBeEnabled();
+  });
+
+  it("immediately marks a private-host destination invalid when switching a rule from Redirect to Rewrite", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => ({ ok: true }));
+    render(
+      <RoutesEditor
+        routes={[
+          {
+            type: "redirect",
+            source: "/cb",
+            destination: "http://localhost:3000/callback",
+          },
+        ]}
+        onSave={onSave}
+        busy={false}
+      />,
+    );
+
+    const dest = screen.getByRole("textbox", { name: "Rule 1 destination" });
+    expect(dest).not.toHaveAttribute("aria-invalid");
+
+    // Switch Action from Redirect to Rewrite -> immediately flags localhost.
+    await user.click(screen.getByRole("combobox", { name: "Rule 1 action" }));
+    await user.click(screen.getByRole("option", { name: "Rewrite" }));
+
+    expect(dest).toHaveAttribute("aria-invalid", "true");
+    expect(dest).toHaveAccessibleDescription(
+      "Must be a publicly accessible host, not a private, loopback, link-local, or internal address",
+    );
+    expect(screen.getByRole("button", { name: "Save routes" })).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Switching back to Redirect clears the error.
+    await user.click(screen.getByRole("combobox", { name: "Rule 1 action" }));
+    await user.click(screen.getByRole("option", { name: "Redirect" }));
+    expect(dest).not.toHaveAttribute("aria-invalid");
   });
 });

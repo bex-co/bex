@@ -8032,6 +8032,7 @@ export type SlackAuthorization = {
 
 export type StaticHeader = {
   __typename: 'StaticHeader';
+  id: Scalars['String']['output'];
   name: Maybe<Scalars['String']['output']>;
   path: Maybe<Scalars['String']['output']>;
   value: Maybe<Scalars['String']['output']>;
@@ -8046,6 +8047,8 @@ export type StaticHeaderInput = {
 export type StaticRoute = {
   __typename: 'StaticRoute';
   destination: Maybe<Scalars['String']['output']>;
+  id: Scalars['String']['output'];
+  priority: Scalars['Int']['output'];
   source: Maybe<Scalars['String']['output']>;
   type: Maybe<Scalars['String']['output']>;
 };

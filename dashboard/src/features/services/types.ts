@@ -457,6 +457,10 @@ export interface BuildFilterView {
 
 /** One redirect/rewrite rule for a static_site (Render's route shape). */
 export interface StaticRouteView {
+  /** Server-minted canonical rule id (`rte-…`), absent on unsaved draft rows. */
+  id?: string;
+  /** 0-based top-down evaluation priority from the server, absent on unsaved draft rows. */
+  priority?: number;
   /** "redirect" (301 to destination) or "rewrite" (serve destination, 200). */
   type: string;
   /** Request path pattern to match, e.g. "/old" or "/app/*". */
@@ -467,6 +471,8 @@ export interface StaticRouteView {
 
 /** One custom response-header rule for a static_site (Render's header shape). */
 export interface StaticHeaderView {
+  /** Server-minted canonical rule id (`hdr-…`), absent on unsaved draft rows. */
+  id?: string;
   /** Request path pattern the header applies to, e.g. "/*". */
   path: string;
   name: string;
@@ -494,12 +500,7 @@ export type LifecycleAction = "suspend" | "resume" | "restart";
 
 /** A resolved service-type key (i18n label) + the badge variant it renders as. */
 export type ServiceTypeKey =
-  | "web"
-  | "private"
-  | "worker"
-  | "cron"
-  | "static"
-  | "unknown";
+  "web" | "private" | "worker" | "cron" | "static" | "unknown";
 
 /**
  * One env-var key on a sensitive-config list. Values are fetched individually
@@ -643,10 +644,7 @@ export type ServiceStatusKey =
   | "unknown";
 
 export type ServiceBadgeVariant =
-  | "default"
-  | "secondary"
-  | "outline"
-  | "destructive";
+  "default" | "secondary" | "outline" | "destructive";
 
 export interface ServiceStatus {
   key: ServiceStatusKey;

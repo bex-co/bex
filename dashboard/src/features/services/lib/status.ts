@@ -327,6 +327,8 @@ function toStaticRoutes(routes: ServerNode["routes"]): StaticRouteView[] {
   return (routes ?? [])
     .filter((r): r is NonNullable<typeof r> => r != null)
     .map((r) => ({
+      ...(r.id ? { id: r.id } : {}),
+      ...(typeof r.priority === "number" ? { priority: r.priority } : {}),
       type: r.type ?? "",
       source: r.source ?? "",
       destination: r.destination ?? "",
@@ -338,6 +340,7 @@ function toStaticHeaders(headers: ServerNode["headers"]): StaticHeaderView[] {
   return (headers ?? [])
     .filter((h): h is NonNullable<typeof h> => h != null)
     .map((h) => ({
+      ...(h.id ? { id: h.id } : {}),
       path: h.path ?? "",
       name: h.name ?? "",
       value: h.value ?? "",

@@ -76,7 +76,14 @@ export function useStaticSiteMutations(
     async (routes: StaticRouteView[]) => {
       setBusy(true);
       try {
-        await setStaticRoutes({ variables: { id: serviceId, routes } });
+        // Strip server-assigned read-only fields (id, priority) before sending
+        // StaticRouteInput[] over GraphQL.
+        const input = routes.map(({ type, source, destination }) => ({
+          type,
+          source,
+          destination,
+        }));
+        await setStaticRoutes({ variables: { id: serviceId, routes: input } });
         // The refetch already runs; this reads the canonical rows out of it
         // rather than discarding them. They come from the shared read mapping
         // (toServiceView), so no __typename or nullable member reaches a draft.
@@ -99,7 +106,16 @@ export function useStaticSiteMutations(
     async (headers: StaticHeaderView[]) => {
       setBusy(true);
       try {
-        await setStaticHeaders({ variables: { id: serviceId, headers } });
+        // Strip server-assigned read-only fields (id) before sending
+        // StaticHeaderInput[] over GraphQL.
+        const input = headers.map(({ path, name, value }) => ({
+          path,
+          name,
+          value,
+        }));
+        await setStaticHeaders({
+          variables: { id: serviceId, headers: input },
+        });
         const saved = (await refetch()).find(
           (service) => service.id === serviceId,
         );

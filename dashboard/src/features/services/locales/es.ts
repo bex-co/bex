@@ -4294,8 +4294,8 @@ const esServices: Record<string, TranslationEntry> = {
     description: "Add a route rule",
   },
   "services.routeType": {
-    message: "Tipo",
-    description: "Route type column",
+    message: "Acción",
+    description: "Route action column (Redirect or Rewrite)",
   },
   "services.routeSource": {
     message: "Origen",
@@ -4314,9 +4314,9 @@ const esServices: Record<string, TranslationEntry> = {
     description: "Route type: redirect",
   },
   "services.routeTypeAria": {
-    message: "Tipo de la regla {n}",
+    message: "Acción de la regla {n}",
     description:
-      "A route rule's type select (aria-label), named by its row as Remove rule {n} is (w4/541)",
+      "A route rule's action select (aria-label), named by its row as Remove rule {n} is (w4/541)",
   },
   "services.routeSourceAria": {
     message: "Origen de la regla {n}",
@@ -4328,9 +4328,28 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "A route rule's destination field (aria-label), named by its row (w4/541)",
   },
+  "services.routeMoveUp": {
+    message: "Subir la regla {n}",
+    description: "Move a route rule higher in priority order (aria-label)",
+  },
+  "services.routeMoveDown": {
+    message: "Bajar la regla {n}",
+    description: "Move a route rule lower in priority order (aria-label)",
+  },
   "services.routeRemove": {
     message: "Quitar la regla {n}",
     description: "Remove a route rule (aria-label)",
+  },
+  "services.routesLimitReached": {
+    message: "Se alcanzó el máximo de {max} reglas.",
+    description:
+      "Helper note shown when the static-site routes editor reaches the 100-rule limit",
+  },
+  "services.routesLimitExceeded": {
+    message:
+      "Se permiten como máximo {max} reglas. Quita las reglas sobrantes para guardar.",
+    description:
+      "Inline error blocking Save when a static-site routes draft exceeds the 100-rule limit",
   },
   "services.routesSave": {
     message: "Guardar rutas",
@@ -4350,6 +4369,12 @@ const esServices: Record<string, TranslationEntry> = {
       "Usa una URL http(s) simple con un host fijo, p. ej. https://example.org/new",
     description:
       "Inline error under a redirect destination that is an absolute URL without a literal host (w8/162)",
+  },
+  "services.staticRuleRewritePublicHost": {
+    message:
+      "Debe ser un host accesible públicamente, no una dirección privada, de bucle local, link-local ni interna",
+    description:
+      "Inline error under an external rewrite destination targeting a non-public or cluster-internal host (ADR103 #4)",
   },
   "services.staticRuleLocalPath": {
     message: "Debe ser una ruta de este sitio, no //host",
@@ -4470,6 +4495,17 @@ const esServices: Record<string, TranslationEntry> = {
   "services.headerRemove": {
     message: "Quitar el encabezado {n}",
     description: "Remove a header (aria-label)",
+  },
+  "services.headersLimitReached": {
+    message: "Se alcanzó el máximo de {max} encabezados.",
+    description:
+      "Helper note shown when the static-site headers editor reaches the 100-header limit",
+  },
+  "services.headersLimitExceeded": {
+    message:
+      "Se permiten como máximo {max} encabezados. Quita los encabezados sobrantes para guardar.",
+    description:
+      "Inline error blocking Save when a static-site headers draft exceeds the 100-header limit",
   },
   "services.headersSave": {
     message: "Guardar encabezados",
@@ -6649,8 +6685,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.retries_exhausted": {
     message: "Falló en todos los reintentos.",
-    description:
-      "Backup failure reason: all retry attempts failed (w37/m1114)",
+    description: "Backup failure reason: all retry attempts failed (w37/m1114)",
   },
   "services.eventsReason.job.non_zero_exit": {
     message: "El job terminó con el estado {exitCode}.",

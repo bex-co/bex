@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_STATIC_HEADERS,
+  MAX_STATIC_ROUTES,
   RESERVED_STATIC_HEADERS,
   headerErrors,
   humanizeRuleError,
@@ -164,9 +166,9 @@ describe("static-site rule validation", () => {
       "a=1; Path=/domain=onbex.co",
       "a=1; X-Domain = onbex.co",
     ]) {
-      expect(
-        headerErrors({ path: "/*", name: "Set-Cookie", value }),
-      ).toEqual({});
+      expect(headerErrors({ path: "/*", name: "Set-Cookie", value })).toEqual(
+        {},
+      );
     }
   });
 
@@ -332,4 +334,112 @@ describe("static-site route length and placeholders (w21/043)", () => {
     // The host's port colon is not a placeholder.
     expect(rule("/old", "https://example.org:8443/x")).toEqual({});
   });
+});
+
+// w33/m1112: 100-rule caps and ADR103 #4 canonical non-public external-rewrite
+// host checks (strictly scoped to type === "rewrite" so redirects to local dev
+// hosts remain allowed).
+describe("static-site rule caps and external rewrite host validation (w33/m1112)", () => {
+  it("exports the server's 100-rule caps", () => {
+    expect(MAX_STATIC_ROUTES).toBe(100);
+    expect(MAX_STATIC_HEADERS).toBe(100);
+  });
+
+  it.each([
+    "http://127.0.0.1/api",
+    "http://127.255.255.254:8080/api",
+    "http://localhost:8080/api",
+    "http://LOCALHOST./api",
+    "http://bex-api:8080/api",
+    "http://10.0.0.5/api",
+    "http://172.16.0.1/api",
+    "http://172.31.255.255/api",
+    "http://192.168.1.1/api",
+    "http://169.254.169.254/latest",
+    "http://0.0.0.0/api",
+    "http://0.1.2.3/api",
+    "http://100.64.0.1/api",
+    "http://100.127.255.254/api",
+    "http://192.0.0.1/api",
+    "http://192.0.2.1/api",
+    "http://198.18.0.1/api",
+    "http://198.51.100.1/api",
+    "http://203.0.113.1/api",
+    "http://224.0.0.1/api",
+    "http://240.0.0.1/api",
+    "http://255.255.255.255/api",
+    "http://[::1]/api",
+    "http://[::1]:8080/api",
+    "http://[::]/api",
+    "http://[fc00::1]/api",
+    "http://[fd12:3456:789a::1]/api",
+    "http://[fe80::1]/api",
+    "http://[FE80::1%eth0]/api",
+    "http://[ff02::1]/api",
+    "http://[::ffff:127.0.0.1]/api",
+    "http://[::ffff:10.0.0.1]/api",
+    "http://[::ffff:7f00:1]/api",
+    "http://[64:ff9b::10.0.0.1]/api",
+    "http://[100::1]/api",
+    "http://[2001::1]/api",
+    "http://[2001:db8::1]/api",
+    "http://[2002:7f00:1::1]/api",
+    "https://svc.cluster.local/api",
+    "https://app.internal/api",
+    "https://printer.LOCAL/api",
+    "https://API.INTERNAL./v1",
+    "https://sub.localhost/api",
+    "https://db.svc/api",
+    "https://nas.lan/api",
+    "https://router.home.arpa/api",
+  ])(
+    "rejects rewrite destination targeting non-public host %s",
+    (destination) => {
+      expect(
+        routeErrors({ type: "rewrite", source: "/api/*", destination }),
+      ).toEqual({ destination: "services.staticRuleRewritePublicHost" });
+    },
+  );
+
+  it.each([
+    "https://api.example.com/v1",
+    "http://93.184.216.34/api",
+    "http://1.1.1.1/api",
+    "http://172.15.255.255/api",
+    "http://172.32.0.1/api",
+    "http://100.63.255.255/api",
+    "http://100.128.0.1/api",
+    "https://my-internal.example.com/api",
+    "https://local.example.org/api",
+  ])("accepts rewrite destination targeting public host %s", (destination) => {
+    expect(
+      routeErrors({ type: "rewrite", source: "/api/*", destination }),
+    ).toEqual({});
+  });
+
+  it.each([
+    "http://localhost:3000/callback",
+    "http://127.0.0.1:8080/auth",
+    "http://10.0.0.5/path",
+    "https://app.internal/docs",
+  ])("still permits redirect destination %s", (destination) => {
+    expect(
+      routeErrors({ type: "redirect", source: "/cb", destination }),
+    ).toEqual({});
+  });
+
+  it.each([
+    "https://user@127.0.0.1/api",
+    "https://*.local/api",
+    "http://user@[::1]/api",
+    "http://[::1]/bad\\path",
+    "http://[not-ipv6]/api",
+  ])(
+    "keeps generic external-host syntax error for malformed rewrite URL %s",
+    (destination) => {
+      expect(
+        routeErrors({ type: "rewrite", source: "/api/*", destination }),
+      ).toEqual({ destination: "services.staticRuleExternalHost" });
+    },
+  );
 });

@@ -7,6 +7,8 @@ mutation SetStaticRoutes($id: String!, $routes: [StaticRouteInput!]!) {
   setStaticRoutes(id: $id, routes: $routes) {
     id
     routes {
+      id
+      priority
       type
       source
       destination
@@ -18,6 +20,7 @@ mutation SetStaticHeaders($id: String!, $headers: [StaticHeaderInput!]!) {
   setStaticHeaders(id: $id, headers: $headers) {
     id
     headers {
+      id
       path
       name
       value

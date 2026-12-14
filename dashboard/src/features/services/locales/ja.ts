@@ -4246,8 +4246,8 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Add a route rule",
   },
   "services.routeType": {
-    message: "タイプ",
-    description: "Route type column",
+    message: "アクション",
+    description: "Route action column (Redirect or Rewrite)",
   },
   "services.routeSource": {
     message: "ソース",
@@ -4266,9 +4266,9 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Route type: redirect",
   },
   "services.routeTypeAria": {
-    message: "ルール {n} のタイプ",
+    message: "ルール {n} のアクション",
     description:
-      "A route rule's type select (aria-label), named by its row as Remove rule {n} is (w4/541)",
+      "A route rule's action select (aria-label), named by its row as Remove rule {n} is (w4/541)",
   },
   "services.routeSourceAria": {
     message: "ルール {n} のソース",
@@ -4280,9 +4280,28 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "A route rule's destination field (aria-label), named by its row (w4/541)",
   },
+  "services.routeMoveUp": {
+    message: "ルール {n} を上へ移動",
+    description: "Move a route rule higher in priority order (aria-label)",
+  },
+  "services.routeMoveDown": {
+    message: "ルール {n} を下へ移動",
+    description: "Move a route rule lower in priority order (aria-label)",
+  },
   "services.routeRemove": {
     message: "ルール {n} を削除",
     description: "Remove a route rule (aria-label)",
+  },
+  "services.routesLimitReached": {
+    message: "ルールの上限（{max} 件）に達しています。",
+    description:
+      "Helper note shown when the static-site routes editor reaches the 100-rule limit",
+  },
+  "services.routesLimitExceeded": {
+    message:
+      "ルールは最大 {max} 件までです。保存するには余分なルールを削除してください。",
+    description:
+      "Inline error blocking Save when a static-site routes draft exceeds the 100-rule limit",
   },
   "services.routesSave": {
     message: "ルートを保存",
@@ -4302,6 +4321,12 @@ const jaServices: Record<string, TranslationEntry> = {
       "固定ホストを持つ通常の http(s) URL を使用してください。例: https://example.org/new",
     description:
       "Inline error under a redirect destination that is an absolute URL without a literal host (w8/162)",
+  },
+  "services.staticRuleRewritePublicHost": {
+    message:
+      "プライベート、ループバック、リンクローカル、内部アドレスではなく、公開アクセス可能なホストを指定してください",
+    description:
+      "Inline error under an external rewrite destination targeting a non-public or cluster-internal host (ADR103 #4)",
   },
   "services.staticRuleLocalPath": {
     message: "//host ではなく、このサイト内のパスにしてください",
@@ -4422,6 +4447,17 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.headerRemove": {
     message: "ヘッダー {n} を削除",
     description: "Remove a header (aria-label)",
+  },
+  "services.headersLimitReached": {
+    message: "ヘッダーの上限（{max} 件）に達しています。",
+    description:
+      "Helper note shown when the static-site headers editor reaches the 100-header limit",
+  },
+  "services.headersLimitExceeded": {
+    message:
+      "ヘッダーは最大 {max} 件までです。保存するには余分なヘッダーを削除してください。",
+    description:
+      "Inline error blocking Save when a static-site headers draft exceeds the 100-header limit",
   },
   "services.headersSave": {
     message: "ヘッダーを保存",
@@ -6548,8 +6584,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.retries_exhausted": {
     message: "すべての再試行に失敗しました。",
-    description:
-      "Backup failure reason: all retry attempts failed (w37/m1114)",
+    description: "Backup failure reason: all retry attempts failed (w37/m1114)",
   },
   "services.eventsReason.job.non_zero_exit": {
     message: "ジョブはステータス {exitCode} で終了しました。",

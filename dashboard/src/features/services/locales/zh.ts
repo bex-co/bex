@@ -4132,7 +4132,10 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Help text for the routes editor",
   },
   "services.routeAdd": { message: "添加规则", description: "Add a route rule" },
-  "services.routeType": { message: "类型", description: "Route type column" },
+  "services.routeType": {
+    message: "操作",
+    description: "Route action column (Redirect or Rewrite)",
+  },
   "services.routeSource": {
     message: "源路径",
     description: "Route source-path column",
@@ -4150,9 +4153,9 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Route type: redirect",
   },
   "services.routeTypeAria": {
-    message: "规则 {n} 类型",
+    message: "规则 {n} 操作",
     description:
-      "A route rule's type select (aria-label), named by its row as Remove rule {n} is (w4/541)",
+      "A route rule's action select (aria-label), named by its row as Remove rule {n} is (w4/541)",
   },
   "services.routeSourceAria": {
     message: "规则 {n} 源路径",
@@ -4164,9 +4167,27 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "A route rule's destination field (aria-label), named by its row (w4/541)",
   },
+  "services.routeMoveUp": {
+    message: "上移规则 {n}",
+    description: "Move a route rule higher in priority order (aria-label)",
+  },
+  "services.routeMoveDown": {
+    message: "下移规则 {n}",
+    description: "Move a route rule lower in priority order (aria-label)",
+  },
   "services.routeRemove": {
     message: "删除规则 {n}",
     description: "Remove a route rule (aria-label)",
+  },
+  "services.routesLimitReached": {
+    message: "已达到 {max} 条规则上限。",
+    description:
+      "Helper note shown when the static-site routes editor reaches the 100-rule limit",
+  },
+  "services.routesLimitExceeded": {
+    message: "最多允许 {max} 条规则。请删除多余规则后再保存。",
+    description:
+      "Inline error blocking Save when a static-site routes draft exceeds the 100-rule limit",
   },
   "services.routesSave": {
     message: "保存路由",
@@ -4185,6 +4206,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "请使用固定主机的 http(s) URL，例如 https://example.org/new",
     description:
       "Inline error under a redirect destination that is an absolute URL without a literal host (w8/162)",
+  },
+  "services.staticRuleRewritePublicHost": {
+    message: "必须是可公开访问的主机，不能是私有、回环、链路本地或内部地址",
+    description:
+      "Inline error under an external rewrite destination targeting a non-public or cluster-internal host (ADR103 #4)",
   },
   "services.staticRuleLocalPath": {
     message: "必须是本站点的路径，不能是 //host",
@@ -4299,6 +4325,16 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.headerRemove": {
     message: "删除响应头 {n}",
     description: "Remove a header (aria-label)",
+  },
+  "services.headersLimitReached": {
+    message: "已达到 {max} 条响应头上限。",
+    description:
+      "Helper note shown when the static-site headers editor reaches the 100-header limit",
+  },
+  "services.headersLimitExceeded": {
+    message: "最多允许 {max} 条响应头。请删除多余响应头后再保存。",
+    description:
+      "Inline error blocking Save when a static-site headers draft exceeds the 100-header limit",
   },
   "services.headersSave": {
     message: "保存响应头",

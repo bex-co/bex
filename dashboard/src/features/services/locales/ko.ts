@@ -4224,8 +4224,8 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Add a route rule",
   },
   "services.routeType": {
-    message: "유형",
-    description: "Route type column",
+    message: "작업",
+    description: "Route action column (Redirect or Rewrite)",
   },
   "services.routeSource": {
     message: "소스",
@@ -4244,9 +4244,9 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Route type: redirect",
   },
   "services.routeTypeAria": {
-    message: "규칙 {n} 유형",
+    message: "규칙 {n} 작업",
     description:
-      "A route rule's type select (aria-label), named by its row as Remove rule {n} is (w4/541)",
+      "A route rule's action select (aria-label), named by its row as Remove rule {n} is (w4/541)",
   },
   "services.routeSourceAria": {
     message: "규칙 {n} 소스",
@@ -4258,9 +4258,28 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "A route rule's destination field (aria-label), named by its row (w4/541)",
   },
+  "services.routeMoveUp": {
+    message: "규칙 {n} 위로 이동",
+    description: "Move a route rule higher in priority order (aria-label)",
+  },
+  "services.routeMoveDown": {
+    message: "규칙 {n} 아래로 이동",
+    description: "Move a route rule lower in priority order (aria-label)",
+  },
   "services.routeRemove": {
     message: "규칙 {n} 제거",
     description: "Remove a route rule (aria-label)",
+  },
+  "services.routesLimitReached": {
+    message: "최대 {max}개 규칙 한도에 도달했습니다.",
+    description:
+      "Helper note shown when the static-site routes editor reaches the 100-rule limit",
+  },
+  "services.routesLimitExceeded": {
+    message:
+      "규칙은 최대 {max}개까지 허용됩니다. 저장하려면 초과 규칙을 제거하세요.",
+    description:
+      "Inline error blocking Save when a static-site routes draft exceeds the 100-rule limit",
   },
   "services.routesSave": {
     message: "경로 저장",
@@ -4280,6 +4299,12 @@ const koServices: Record<string, TranslationEntry> = {
       "고정된 호스트가 있는 일반 http(s) URL을 사용하세요(예: https://example.org/new)",
     description:
       "Inline error under a redirect destination that is an absolute URL without a literal host (w8/162)",
+  },
+  "services.staticRuleRewritePublicHost": {
+    message:
+      "사설, 루프백, 링크-로컬 또는 내부 주소가 아닌 공개적으로 접근 가능한 호스트여야 합니다",
+    description:
+      "Inline error under an external rewrite destination targeting a non-public or cluster-internal host (ADR103 #4)",
   },
   "services.staticRuleLocalPath": {
     message: "//host가 아닌 이 사이트 내의 경로여야 합니다",
@@ -4400,6 +4425,17 @@ const koServices: Record<string, TranslationEntry> = {
   "services.headerRemove": {
     message: "헤더 {n} 제거",
     description: "Remove a header (aria-label)",
+  },
+  "services.headersLimitReached": {
+    message: "최대 {max}개 헤더 한도에 도달했습니다.",
+    description:
+      "Helper note shown when the static-site headers editor reaches the 100-header limit",
+  },
+  "services.headersLimitExceeded": {
+    message:
+      "헤더는 최대 {max}개까지 허용됩니다. 저장하려면 초과 헤더를 제거하세요.",
+    description:
+      "Inline error blocking Save when a static-site headers draft exceeds the 100-header limit",
   },
   "services.headersSave": {
     message: "헤더 저장",
@@ -6511,8 +6547,7 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.retries_exhausted": {
     message: "모든 재시도에 실패했습니다.",
-    description:
-      "Backup failure reason: all retry attempts failed (w37/m1114)",
+    description: "Backup failure reason: all retry attempts failed (w37/m1114)",
   },
   "services.eventsReason.job.non_zero_exit": {
     message: "작업이 상태 코드 {exitCode}(으)로 종료되었습니다.",

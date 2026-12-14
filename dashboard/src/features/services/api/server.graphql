@@ -215,11 +215,14 @@ query Server($id: String!) {
     # output directory and its edge rules (w1/m21).
     publishPath
     routes {
+      id
+      priority
       type
       source
       destination
     }
     headers {
+      id
       path
       name
       value

@@ -4286,8 +4286,8 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Add a route rule",
   },
   "services.routeType": {
-    message: "Тип",
-    description: "Route type column",
+    message: "Действие",
+    description: "Route action column (Redirect or Rewrite)",
   },
   "services.routeSource": {
     message: "Источник",
@@ -4306,9 +4306,9 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Route type: redirect",
   },
   "services.routeTypeAria": {
-    message: "Тип правила {n}",
+    message: "Действие правила {n}",
     description:
-      "A route rule's type select (aria-label), named by its row as Remove rule {n} is (w4/541)",
+      "A route rule's action select (aria-label), named by its row as Remove rule {n} is (w4/541)",
   },
   "services.routeSourceAria": {
     message: "Источник правила {n}",
@@ -4320,9 +4320,28 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "A route rule's destination field (aria-label), named by its row (w4/541)",
   },
+  "services.routeMoveUp": {
+    message: "Переместить правило {n} выше",
+    description: "Move a route rule higher in priority order (aria-label)",
+  },
+  "services.routeMoveDown": {
+    message: "Переместить правило {n} ниже",
+    description: "Move a route rule lower in priority order (aria-label)",
+  },
   "services.routeRemove": {
     message: "Удалить правило {n}",
     description: "Remove a route rule (aria-label)",
+  },
+  "services.routesLimitReached": {
+    message: "Достигнут лимит: {max} правил.",
+    description:
+      "Helper note shown when the static-site routes editor reaches the 100-rule limit",
+  },
+  "services.routesLimitExceeded": {
+    message:
+      "Допускается не более {max} правил. Удалите лишние правила для сохранения.",
+    description:
+      "Inline error blocking Save when a static-site routes draft exceeds the 100-rule limit",
   },
   "services.routesSave": {
     message: "Сохранить маршруты",
@@ -4342,6 +4361,12 @@ const ruServices: Record<string, TranslationEntry> = {
       "Используйте обычный http(s) URL с фиксированным хостом, напр. https://example.org/new",
     description:
       "Inline error under a redirect destination that is an absolute URL without a literal host (w8/162)",
+  },
+  "services.staticRuleRewritePublicHost": {
+    message:
+      "Должен быть публично доступный хост, а не приватный, локальный (loopback), link-local или внутренний адрес",
+    description:
+      "Inline error under an external rewrite destination targeting a non-public or cluster-internal host (ADR103 #4)",
   },
   "services.staticRuleLocalPath": {
     message: "Должен быть путь на этом сайте, а не //host",
@@ -4463,6 +4488,17 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.headerRemove": {
     message: "Удалить заголовок {n}",
     description: "Remove a header (aria-label)",
+  },
+  "services.headersLimitReached": {
+    message: "Достигнут лимит: {max} заголовков.",
+    description:
+      "Helper note shown when the static-site headers editor reaches the 100-header limit",
+  },
+  "services.headersLimitExceeded": {
+    message:
+      "Допускается не более {max} заголовков. Удалите лишние заголовки для сохранения.",
+    description:
+      "Inline error blocking Save when a static-site headers draft exceeds the 100-header limit",
   },
   "services.headersSave": {
     message: "Сохранить заголовки",
@@ -6647,8 +6683,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.retries_exhausted": {
     message: "Ошибка при каждой повторной попытке.",
-    description:
-      "Backup failure reason: all retry attempts failed (w37/m1114)",
+    description: "Backup failure reason: all retry attempts failed (w37/m1114)",
   },
   "services.eventsReason.job.non_zero_exit": {
     message: "Задача завершилась со статусом {exitCode}.",

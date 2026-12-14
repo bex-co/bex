@@ -144,4 +144,70 @@ describe("a genuinely edited draft survives a refresh", () => {
     expect(await screen.findByDisplayValue("submitted-newer")).toBe(second);
     expect(save()).toBeEnabled();
   });
+
+  it("keeps server-id keyed rows synchronized on refresh and restores latest server rows on Cancel", async () => {
+    const user = userEvent.setup();
+    const initial: StaticRouteView[] = [
+      {
+        id: "rte-1",
+        priority: 0,
+        type: "redirect",
+        source: "/a",
+        destination: "/b",
+      },
+      {
+        id: "rte-2",
+        priority: 1,
+        type: "rewrite",
+        source: "/*",
+        destination: "/index.html",
+      },
+    ];
+    const refreshed: StaticRouteView[] = [
+      initial[0],
+      {
+        id: "rte-3",
+        priority: 1,
+        type: "redirect",
+        source: "/docs",
+        destination: "/guide",
+      },
+      { ...initial[1], priority: 2 },
+    ];
+    const onSave = vi.fn(async () => ({ ok: true }));
+    const { rerender } = render(
+      <RoutesEditor routes={initial} onSave={onSave} busy={false} />,
+    );
+
+    const firstInput = screen.getByRole("textbox", { name: "Rule 1 source" });
+    // Untouched editor adopts a refresh while preserving the unchanged row's DOM node via server id.
+    rerender(<RoutesEditor routes={refreshed} onSave={onSave} busy={false} />);
+    expect(screen.getByRole("textbox", { name: "Rule 1 source" })).toBe(
+      firstInput,
+    );
+    expect(screen.getByRole("textbox", { name: "Rule 2 source" })).toHaveValue(
+      "/docs",
+    );
+
+    // Once edited, a subsequent refresh does not clobber the draft; Cancel restores latest server rows.
+    await user.clear(firstInput);
+    await user.type(firstInput, "/local");
+    rerender(
+      <RoutesEditor
+        routes={[refreshed[0], refreshed[2]]}
+        onSave={onSave}
+        busy={false}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: "Rule 1 source" })).toHaveValue(
+      "/local",
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("textbox", { name: "Rule 1 source" })).toHaveValue(
+      "/a",
+    );
+    expect(screen.getByRole("textbox", { name: "Rule 2 source" })).toHaveValue(
+      "/*",
+    );
+  });
 });
