@@ -1452,27 +1452,15 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "При включении пула подключений база данных перезапускается, что приводит к простою на несколько минут. Строки подключения через пул появятся в этом разделе, когда PgBouncer будет готов.",
+      "Прямые подключения не затрагиваются: существующие клиенты продолжают использовать их, пока вы не переведёте их на строку подключения через пул. Строки подключения через пул появятся в этом разделе, когда PgBouncer будет готов.",
     description:
-      "Connection-pool enable confirmation body for a database without high availability (Render: enabling restarts the database)",
-  },
-  "databases.poolerEnableBodyHA": {
-    message:
-      "При включении пула подключений происходит переключение на резервный инстанс вместо перезапуска базы данных, поэтому открытые подключения ненадолго прервутся. Строки подключения через пул появятся в этом разделе, когда PgBouncer будет готов.",
-    description:
-      "Connection-pool enable confirmation body when high availability is on (Render: a failover instead of a restart)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
   },
   "databases.poolerDisableBody": {
     message:
-      "При отключении пула подключений база данных перезапускается, что приводит к простою на несколько минут. Строки подключения через пул перестанут работать.",
+      "Прямые подключения не затрагиваются. Строки подключения через пул перестанут работать, поэтому сначала переведите использующих их клиентов на прямую строку подключения.",
     description:
-      "Connection-pool disable confirmation body for a database without high availability",
-  },
-  "databases.poolerDisableBodyHA": {
-    message:
-      "При отключении пула подключений происходит переключение на резервный инстанс вместо перезапуска базы данных, поэтому открытые подключения ненадолго прервутся. Строки подключения через пул перестанут работать.",
-    description:
-      "Connection-pool disable confirmation body when high availability is on",
+      "Connection-pool disable confirmation body. bex deletes PgBouncer and restarts nothing (w6/m1093)",
   },
   "databases.poolerEnableConfirm": {
     message: "Включить пул подключений",
@@ -1529,8 +1517,9 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haFailoverConfirmBody": {
     message:
-      "Резервный инстанс станет основным. Во время переключения подключения ненадолго прервутся. База данных остаётся доступной, данные не теряются.",
-    description: "Failover-confirmation dialog body",
+      "Резервный инстанс станет основным. Во время переключения подключения ненадолго прервутся. Переключение при исправном основном инстансе почти никогда не приводит к потере данных, но изменения, внесённые в основной инстанс за последние несколько секунд до переключения, могут быть потеряны.",
+    description:
+      "Failover-confirmation dialog body; Render's caveat that a failover almost never loses data (w6/m1093)",
   },
   "databases.haFailoverCancel": {
     message: "Отмена",
@@ -1681,17 +1670,18 @@ const ruDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "Резервный инстанс запускается на другом узле и автоматически берёт нагрузку на себя при сбое основного. Он оплачивается так же, как основной.",
-    description: "HA enable confirmation body",
+      "Для включения HA требуется перезапуск базы данных. База данных будет временно недоступна (обычно менее пяти минут). Затем на другом узле работает резервный инстанс с тем же вычислительным планом и хранилищем, что и основной; он автоматически берёт нагрузку на себя при сбое основного и оплачивается так же, как основной.",
+    description:
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
   },
   "databases.haEnablePrice": {
     message: "Резервный инстанс добавит {price}.",
     description:
-      "HA enable confirmation price note; {price} is a formatted monthly price",
+      "HA enable confirmation price note; {price} is a formatted monthly price: the standby's plan plus its own storage, as the plan review prices it (w6/m1093)",
   },
   "databases.haEnableConfirm": {
-    message: "Включить высокую доступность",
-    description: "HA enable confirmation button",
+    message: "Включить HA",
+    description: "HA enable confirmation button (Render's label)",
   },
   "databases.haDisableTitle": {
     message: "Отключить высокую доступность для {name}?",

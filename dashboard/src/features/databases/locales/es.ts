@@ -1445,27 +1445,15 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "Habilitar la agrupación de conexiones reinicia la base de datos, lo que provoca unos minutos de inactividad. Las cadenas de conexión agrupadas aparecerán en esta sección cuando PgBouncer esté listo.",
+      "Las conexiones directas no se ven afectadas, y los clientes existentes siguen usándolas hasta que los cambies a una cadena de conexión agrupada. Las cadenas de conexión agrupadas aparecerán en esta sección cuando PgBouncer esté listo.",
     description:
-      "Connection-pool enable confirmation body for a database without high availability (Render: enabling restarts the database)",
-  },
-  "databases.poolerEnableBodyHA": {
-    message:
-      "Habilitar la agrupación de conexiones conmuta por error a la réplica en espera en lugar de reiniciar la base de datos, por lo que las conexiones abiertas se interrumpen brevemente. Las cadenas de conexión agrupadas aparecerán en esta sección cuando PgBouncer esté listo.",
-    description:
-      "Connection-pool enable confirmation body when high availability is on (Render: a failover instead of a restart)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
   },
   "databases.poolerDisableBody": {
     message:
-      "Deshabilitar la agrupación de conexiones reinicia la base de datos, lo que provoca unos minutos de inactividad. Las cadenas de conexión agrupadas dejarán de funcionar.",
+      "Las conexiones directas no se ven afectadas. Las cadenas de conexión agrupadas dejarán de funcionar, así que cambia antes a una cadena de conexión directa cualquier cliente que las use.",
     description:
-      "Connection-pool disable confirmation body for a database without high availability",
-  },
-  "databases.poolerDisableBodyHA": {
-    message:
-      "Deshabilitar la agrupación de conexiones conmuta por error a la réplica en espera en lugar de reiniciar la base de datos, por lo que las conexiones abiertas se interrumpen brevemente. Las cadenas de conexión agrupadas dejarán de funcionar.",
-    description:
-      "Connection-pool disable confirmation body when high availability is on",
+      "Connection-pool disable confirmation body. bex deletes PgBouncer and restarts nothing (w6/m1093)",
   },
   "databases.poolerEnableConfirm": {
     message: "Habilitar pool de conexiones",
@@ -1522,8 +1510,9 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haFailoverConfirmBody": {
     message:
-      "Esto promueve una réplica en espera a primario. Las conexiones se interrumpen brevemente durante el cambio. La base de datos sigue disponible y no se pierden datos.",
-    description: "Failover-confirmation dialog body",
+      "Esto promueve una réplica en espera a primario. Las conexiones se interrumpen brevemente durante el cambio. Una conmutación por error con un primario en buen estado casi nunca pierde datos, pero los cambios hechos en el primario en los últimos segundos antes de la conmutación podrían perderse.",
+    description:
+      "Failover-confirmation dialog body; Render's caveat that a failover almost never loses data (w6/m1093)",
   },
   "databases.haFailoverCancel": {
     message: "Cancelar",
@@ -1677,17 +1666,18 @@ const esDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "Se inicia una instancia en espera en otro nodo que toma el relevo automáticamente si el primario falla. Se factura igual que el primario.",
-    description: "HA enable confirmation body",
+      "Habilitar HA requiere reiniciar la base de datos. Tu base de datos no estará disponible temporalmente (normalmente menos de cinco minutos). Después, la réplica en espera se ejecuta en otro nodo con el mismo plan de cómputo y almacenamiento que el primario, toma el relevo automáticamente si el primario falla y se factura igual que el primario.",
+    description:
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
   },
   "databases.haEnablePrice": {
     message: "La réplica en espera añade {price}.",
     description:
-      "HA enable confirmation price note; {price} is a formatted monthly price",
+      "HA enable confirmation price note; {price} is a formatted monthly price: the standby's plan plus its own storage, as the plan review prices it (w6/m1093)",
   },
   "databases.haEnableConfirm": {
-    message: "Habilitar alta disponibilidad",
-    description: "HA enable confirmation button",
+    message: "Habilitar HA",
+    description: "HA enable confirmation button (Render's label)",
   },
   "databases.haDisableTitle": {
     message: "¿Deshabilitar la alta disponibilidad en {name}?",

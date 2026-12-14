@@ -1,14 +1,14 @@
 # w6 · m1093 — Postgres HA, failover, pooling and credential dialogs say what Render's say and what bex does
 
-**Worker:** worker6 **Goal:** the four confirmations a paid Postgres shows warn of what really happens, in Render's words and with Render's buttons: enable HA, trigger a failover, turn pooling on or off, and create a credential. **Status:** todo
+**Worker:** worker6 **Goal:** the four confirmations a paid Postgres shows warn of what really happens, in Render's words and with Render's buttons: enable HA, trigger a failover, turn pooling on or off, and create a credential. **Status:** blocked (t001–t003 done; t004 waits for w5/m1056 to land on `origin/main`)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The Enable HA dialog warns of the restart, prices the standby with its storage, and says "Enable HA"](t001.md) | 45m | — |
-| t002 | [The Trigger failover dialog says a failover almost never loses data, as Render's does](t002.md) | 20m | — |
-| t003 | [The pooling dialogs stop promising a restart bex never performs](t003.md) | 45m | — |
+| t001 | [The Enable HA dialog warns of the restart, prices the standby with its storage, and says "Enable HA"](done/t001.md) — **DONE** | 45m | — |
+| t002 | [The Trigger failover dialog says a failover almost never loses data, as Render's does](done/t002.md) — **DONE** | 20m | — |
+| t003 | [The pooling dialogs stop promising a restart bex never performs](done/t003.md) — **DONE** | 45m | — |
 | t004 | [+ New default credential opens Render's create dialog](t004.md) | 45m | w5/m1056/t003 |
 | t005 | [Render parity](t005.md) | 30m | t001, t002, t003, t004 |
 | t006 | [Simplify](t006.md) | 15m | t005 |
@@ -41,7 +41,13 @@
     - `databases.haFailoverConfirmBody` (:1509) says "no data is lost".
     - `databases.poolerEnableBody`, `poolerEnableBodyHA`, `poolerDisableBody` and `poolerDisableBodyHA` (:1431–1452) promise a restart with "a few minutes of downtime", or a failover. bex restarts nothing: per ADR009's pooling row, "each replica's pooler, and the primary's, is created or deleted; no instance restarts".
     - The credentials username field is always shown, and the button creates at once (`access-control-panel.tsx`, Credentials section).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md), rows "HA · failover · read replicas" and "Access control (IP allowlist) · users · pooler".
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md), rows "HA · failover · read replicas" and "Access control (IP allowlist) · users · pooler".
 - **Expected outcome:** a customer planning HA, pooling or credential changes is told the downtime that really comes. Today they are warned of downtime pooling never causes, and not warned of the restart enabling HA does cause.
 - **Why now:** the copy is wrong in both directions, on paid plans. The ledger row repeats the pooling claim as a match. t004 follows w5/m1056 t003, which rewrites the same Credentials section and is waiting for a quiet push window.
 - **Render parity task included (t005):** the milestone changes dashboard copy and a dashboard flow. REST, GraphQL and MCP carry no dialog copy, and t005 confirms they need no change.
+
+## Progress
+
+- **2026-12-14 (`/loopx w6`):** t001–t003 shipped. The Enable HA dialog warns of the restart, prices the standby with its storage as the plan review does, and says "Enable HA". The Trigger failover dialog carries Render's "almost never … last few seconds" caveat. Neither pooling dialog names a restart, downtime or failover, with HA on or off. ADR018's pooler row is corrected, and `bex-ahead-of-render.md` records the no-restart difference pending the user's sign-off. All 8 locales carry the strings, and `yarn lint && yarn test` pass.
+- **Parked on w5/m1056.** t004 builds the Create Credential dialog on the Credentials section that w5/m1056 t003 rewrites (`onChanged()` after a rotation, `PermissionTooltip` on Add and Delete). That change is verified but sits in stash `loopx/w5/m1056` in another clone, waiting on `/unblock w5`. Writing t004 now would conflict with it. t005's walk of the four dialogs on production, and t006–t008, follow t004.
+- **Already checked for t005:** REST `PATCH /v1/postgres/{id}`, GraphQL `updateDatabaseHighAvailability`, `updateDatabaseConnectionPool` and `failoverDatabase`, and MCP `update_postgres` and `failover_postgres` carry no dialog copy, and this milestone changed none of them.

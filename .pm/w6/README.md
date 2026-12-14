@@ -371,7 +371,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 
   - m1095 t001 (the design) starts now. Only t002 waits for w22/072's stash.
   - m1096 t001 (the recapture) starts now. Only its moves wait for m1093.
 
-1. **[m1093](m1093/README.md)** — the Enable HA, Trigger failover, pooling and new-credential dialogs say what Render's say and what bex does (8 tasks, ~4h). t001–t003 start now; t004 after w5/m1056 t003.
+1. **[m1093](blocked/m1093/README.md)** — **BLOCKED** (t004 waits for w5/m1056 to land; t001–t003 done) — the Enable HA, Trigger failover, pooling and new-credential dialogs say what Render's say and what bex does (8 tasks, ~4h).
 2. **[m1094](m1094/README.md)** — an HA Postgres fails over after about 30 s of primary unavailability, a manual failover stays fast, and no Service reaches the standby (9 tasks, ~5h15m). Independent.
 3. **[m1095](m1095/README.md)** — the pooled internal URL is the direct `<id>-a` URL on port 6432, for the primary and each replica (9 tasks, ~6h45m). t002 waits for [w22/072](../w22/done/072.md).
 4. **[m1096](m1096/README.md)** — the Info page shows General (with Connection Pool), Connections, Credentials and Networking, as Render's does (7 tasks, ~4h). Its moves follow m1093 t003 and t004.
@@ -396,7 +396,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 
 
 ## Milestones
 
-- [ ] **m1093** — [Postgres HA, failover, pooling and credential dialogs say what Render's say and what bex does](m1093/README.md) (8 tasks, ~4h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, filed by `/pm them to w6`, item 1; t004 depends on w5/m1056/t003
+- [ ] **m1093** — **BLOCKED (t004 needs w5/m1056 on `origin/main` first: its t003 rewrites the same Credentials section, and its verified change waits in stash `loopx/w5/m1056` in another clone for a quiet push window or the user's ruling, `/unblock w5`. Then t004 builds Render's Create Credential dialog on it, and t005 walks the four dialogs in `bex-canary` once production runs t001–t004. t001–t003 are done)** — [Postgres HA, failover, pooling and credential dialogs say what Render's say and what bex does](blocked/m1093/README.md) (8 tasks, ~4h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, filed by `/pm them to w6`, item 1; t004 depends on w5/m1056/t003
 - [ ] **m1094** — [An HA Postgres fails over after about 30 seconds of primary unavailability, and its standby takes no connections, as on Render](m1094/README.md) (9 tasks, ~5h15m) ← same proposal, item 2
 - [ ] **m1095** — [A Postgres's pooled internal URL is its direct internal URL on port 6432, as on Render](m1095/README.md) (9 tasks, ~6h45m) ← same proposal, item 3; t002 depends on w22/072
 - [ ] **m1096** — [The Postgres Info page groups its cards as Render's does: Connection Pool in General, Credentials and Networking apart](m1096/README.md) (7 tasks, ~4h) ← same proposal, item 4; t002 depends on w6/m1093/t003, t003 on w6/m1093/t004

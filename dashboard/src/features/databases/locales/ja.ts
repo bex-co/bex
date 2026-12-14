@@ -1416,27 +1416,15 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "コネクションプーリングを有効にするとデータベースが再起動され、数分間のダウンタイムが発生します。PgBouncer の準備ができると、プール接続文字列がこのセクションに表示されます。",
+      "直接接続には影響しません。既存のクライアントは、プール接続文字列に切り替えるまで直接接続を使い続けます。PgBouncer の準備ができると、プール接続文字列がこのセクションに表示されます。",
     description:
-      "Connection-pool enable confirmation body for a database without high availability (Render: enabling restarts the database)",
-  },
-  "databases.poolerEnableBodyHA": {
-    message:
-      "コネクションプーリングを有効にすると、データベースは再起動されず、スタンバイにフェイルオーバーします。そのため、開いている接続は一時的に切断されます。PgBouncer の準備ができると、プール接続文字列がこのセクションに表示されます。",
-    description:
-      "Connection-pool enable confirmation body when high availability is on (Render: a failover instead of a restart)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
   },
   "databases.poolerDisableBody": {
     message:
-      "コネクションプーリングを無効にするとデータベースが再起動され、数分間のダウンタイムが発生します。プール接続文字列は使用できなくなります。",
+      "直接接続には影響しません。プール接続文字列は使用できなくなるため、それを使っているクライアントは事前に直接接続文字列に切り替えてください。",
     description:
-      "Connection-pool disable confirmation body for a database without high availability",
-  },
-  "databases.poolerDisableBodyHA": {
-    message:
-      "コネクションプーリングを無効にすると、データベースは再起動されず、スタンバイにフェイルオーバーします。そのため、開いている接続は一時的に切断されます。プール接続文字列は使用できなくなります。",
-    description:
-      "Connection-pool disable confirmation body when high availability is on",
+      "Connection-pool disable confirmation body. bex deletes PgBouncer and restarts nothing (w6/m1093)",
   },
   "databases.poolerEnableConfirm": {
     message: "コネクションプールを有効にする",
@@ -1493,8 +1481,9 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haFailoverConfirmBody": {
     message:
-      "スタンバイをプライマリに昇格します。切り替え中は接続が一時的に切断されます。データベースは利用可能なままで、データが失われることはありません。",
-    description: "Failover-confirmation dialog body",
+      "スタンバイをプライマリに昇格します。切り替え中は接続が一時的に切断されます。プライマリが正常な状態でのフェイルオーバーでデータが失われることはほとんどありませんが、フェイルオーバー直前の数秒間にプライマリに加えられた変更は失われる可能性があります。",
+    description:
+      "Failover-confirmation dialog body; Render's caveat that a failover almost never loses data (w6/m1093)",
   },
   "databases.haFailoverCancel": {
     message: "キャンセル",
@@ -1646,17 +1635,18 @@ const jaDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "別のノードでスタンバイインスタンスが起動し、プライマリに障害が発生すると自動的に引き継ぎます。プライマリと同様に課金されます。",
-    description: "HA enable confirmation body",
+      "HA を有効にするにはデータベースの再起動が必要です。データベースは一時的に利用できなくなります（通常は 5 分未満）。その後、プライマリと同じコンピュートプランとストレージを持つスタンバイが別のノードで稼働し、プライマリに障害が発生すると自動的に引き継ぎます。スタンバイはプライマリと同様に課金されます。",
+    description:
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
   },
   "databases.haEnablePrice": {
     message: "スタンバイにより {price} が追加されます。",
     description:
-      "HA enable confirmation price note; {price} is a formatted monthly price",
+      "HA enable confirmation price note; {price} is a formatted monthly price: the standby's plan plus its own storage, as the plan review prices it (w6/m1093)",
   },
   "databases.haEnableConfirm": {
-    message: "高可用性を有効にする",
-    description: "HA enable confirmation button",
+    message: "HA を有効にする",
+    description: "HA enable confirmation button (Render's label)",
   },
   "databases.haDisableTitle": {
     message: "{name} の高可用性を無効にしますか？",

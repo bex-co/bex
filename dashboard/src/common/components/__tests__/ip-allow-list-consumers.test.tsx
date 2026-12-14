@@ -77,7 +77,6 @@ const datastoreConsumers = [
           name: "source",
           plan: "free",
           poolerEnabled: false,
-          highAvailabilityEnabled: false,
           databaseUser: "source_user",
         }}
         onChanged={() => undefined}

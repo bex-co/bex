@@ -6,6 +6,8 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { shape } from "@/test/card-shape";
 import { DatabaseHighAvailabilityPreview } from "@/common/components/datastore-overview-previews";
+import { centsToUsd } from "@/common/lib/plan-list";
+import { databaseReviewPricing } from "@/features/databases/lib/plan-review";
 import type { DatabaseDetailView } from "@/features/databases/types";
 
 const mutate = vi.hoisted(() => vi.fn());
@@ -47,6 +49,7 @@ vi.mock("@/features/databases/hooks/use-database-instance-types", () => ({
         readReplicaMinStorageGB: 10,
         supportsHighAvailability: true,
         monthlyUsd: "38.50",
+        storageMonthlyUsdPerGB: "0.30",
       },
     ],
     loading: false,
@@ -163,9 +166,7 @@ describe("HAPanel high availability switch (w2/m171)", () => {
     expect(
       screen.getByText("Enable high availability on shop?"),
     ).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Enable high availability" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Enable HA" }));
     expect(mutate).toHaveBeenCalledWith({
       variables: { id: "dpg-shop", enabled: true },
     });
@@ -339,16 +340,103 @@ describe("HAPanel high availability switch (w2/m171)", () => {
     ).toBeDisabled();
   });
 
-  // Render bills the standby like the primary, so the confirmation names
-  // what enabling adds before the user commits to it.
-  it("names the standby's monthly price before enabling", async () => {
+  // Render (postgresql-high-availability § Setup): "Enabling HA requires a
+  // database restart. Your database will be unavailable temporarily", and
+  // the dialog's button is "Enable HA" (w6/m1093).
+  it("warns of the restart before enabling, with Render's button", async () => {
     render(
       <HAPanel database={{ ...DATABASE, plan: "pro" }} refetch={vi.fn()} />,
     );
     await userEvent.click(haSwitch());
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Enabling HA requires a database restart. Your database will be unavailable temporarily (usually for less than five minutes).",
+    );
+    expect(dialog).toHaveTextContent(
+      "the same compute plan and storage as the primary",
+    );
     expect(
-      screen.getByText(/The standby adds \$38\.50\/month\./),
+      screen.getByRole("button", { name: "Enable HA" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Enable high availability" }),
+    ).toBeNull();
+  });
+
+  // Render bills the standby with "the same compute plan and storage as your
+  // primary", so the confirmation names what enabling adds, storage
+  // included, at the figure the plan review prices it (w6/m1093).
+  it("prices the standby with its storage, as the plan review does", async () => {
+    render(
+      <HAPanel
+        database={{ ...DATABASE, plan: "pro", diskSizeGB: 20 }}
+        refetch={vi.fn()}
+      />,
+    );
+    await userEvent.click(haSwitch());
+    const review = (highAvailability: boolean) =>
+      databaseReviewPricing({
+        planMonthlyUsd: "38.50",
+        storageMonthlyUsdPerGB: "0.30",
+        highAvailability,
+        readReplicas: 0,
+        storageGB: 20,
+      });
+    const standby =
+      review(true).highAvailabilityCents! +
+      review(true).storageCents! -
+      review(false).storageCents!;
+    // $38.50 for the standby's plan, and 20 GB at $0.30 for its storage.
+    expect(standby).toBe(4450);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      `The standby adds $${centsToUsd(standby)}/month.`,
+    );
+  });
+
+  it("adds only the standby when the database has read replicas", async () => {
+    render(
+      <HAPanel
+        database={{
+          ...WITH_REPLICA,
+          plan: "pro",
+          diskSizeGB: 20,
+        }}
+        refetch={vi.fn()}
+      />,
+    );
+    await userEvent.click(haSwitch());
+    // Replicas bill on their own lines: enabling adds only the standby.
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "The standby adds $44.50/month.",
+    );
+  });
+
+  // Render: a manual failover with a healthy primary "almost never causes
+  // any loss of data", but changes "in the last few seconds before the
+  // failover" can be lost. bex's switchover replicates asynchronously too.
+  it("says a failover almost never loses data, never that none is lost", async () => {
+    render(
+      <HAPanel
+        database={{
+          ...DATABASE,
+          plan: "pro",
+          highAvailabilityRequested: true,
+          highAvailabilityEnabled: true,
+        }}
+        refetch={vi.fn()}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Trigger failover" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Connections drop briefly during the switchover.",
+    );
+    expect(dialog).toHaveTextContent(
+      "A failover with a healthy primary almost never loses data, but changes made to the primary in the last few seconds before the failover could be lost.",
+    );
+    expect(dialog).not.toHaveTextContent(/no data is lost/i);
   });
 
   it("keeps the confirmation open and does not refetch when the API refuses", async () => {
@@ -358,13 +446,11 @@ describe("HAPanel high availability switch (w2/m171)", () => {
       <HAPanel database={{ ...DATABASE, plan: "pro" }} refetch={refetch} />,
     );
     await userEvent.click(haSwitch());
-    await userEvent.click(
-      screen.getByRole("button", { name: "Enable high availability" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Enable HA" }));
     expect(mutate).toHaveBeenCalledTimes(1);
     expect(refetch).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("button", { name: "Enable high availability" }),
+      screen.getByRole("button", { name: "Enable HA" }),
     ).toBeInTheDocument();
   });
 

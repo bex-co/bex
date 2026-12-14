@@ -1378,27 +1378,15 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "启用连接池会重启数据库，期间将有几分钟无法访问。PgBouncer 就绪后，连接池连接字符串会显示在本区域。",
+      "直接连接不受影响，现有客户端会继续使用直接连接，直到你将其切换到连接池连接字符串。PgBouncer 就绪后，连接池连接字符串会显示在本区域。",
     description:
-      "Connection-pool enable confirmation body for a database without high availability (Render: enabling restarts the database)",
-  },
-  "databases.poolerEnableBodyHA": {
-    message:
-      "启用连接池会切换到备用实例，而不是重启数据库，现有连接会短暂中断。PgBouncer 就绪后，连接池连接字符串会显示在本区域。",
-    description:
-      "Connection-pool enable confirmation body when high availability is on (Render: a failover instead of a restart)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
   },
   "databases.poolerDisableBody": {
     message:
-      "关闭连接池会重启数据库，期间将有几分钟无法访问。连接池连接字符串将失效。",
+      "直接连接不受影响。连接池连接字符串将失效，请先将使用它们的客户端切换到直接连接字符串。",
     description:
-      "Connection-pool disable confirmation body for a database without high availability",
-  },
-  "databases.poolerDisableBodyHA": {
-    message:
-      "关闭连接池会切换到备用实例，而不是重启数据库，现有连接会短暂中断。连接池连接字符串将失效。",
-    description:
-      "Connection-pool disable confirmation body when high availability is on",
+      "Connection-pool disable confirmation body. bex deletes PgBouncer and restarts nothing (w6/m1093)",
   },
   "databases.poolerEnableConfirm": {
     message: "启用连接池",
@@ -1455,8 +1443,9 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haFailoverConfirmBody": {
     message:
-      "这将把备节点提升��主节点。切换期间连接会短暂中断，数据库保持可用，不会丢失数据。",
-    description: "Failover-confirmation dialog body",
+      "这将把备节点提升为主节点。切换期间连接会短暂中断。在主节点正常时执行故障转移几乎不会丢失数据，但故障转移前最后几秒内对主节点的更改可能会丢失。",
+    description:
+      "Failover-confirmation dialog body; Render's caveat that a failover almost never loses data (w6/m1093)",
   },
   "databases.haFailoverCancel": {
     message: "取消",
@@ -1601,17 +1590,18 @@ const zhDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "将在另一节点上启动备用实例，主实例故障时自动接管。备用实例按主实例同等价格计费。",
-    description: "HA enable confirmation body",
+      "启用 HA 需要重启数据库。数据库将暂时不可用（通常不超过五分钟）。之后，备用实例将在另一节点上运行，计算套餐和存储与主实例相同，主实例故障时自动接管，并按主实例同等价格计费。",
+    description:
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
   },
   "databases.haEnablePrice": {
     message: "备用实例费用为 {price}。",
     description:
-      "HA enable confirmation price note; {price} is a formatted monthly price",
+      "HA enable confirmation price note; {price} is a formatted monthly price: the standby's plan plus its own storage, as the plan review prices it (w6/m1093)",
   },
   "databases.haEnableConfirm": {
-    message: "启用高可用",
-    description: "HA enable confirmation button",
+    message: "启用 HA",
+    description: "HA enable confirmation button (Render's label)",
   },
   "databases.haDisableTitle": {
     message: "为 {name} 关闭高可用？",

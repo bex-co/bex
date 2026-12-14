@@ -9,6 +9,7 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { PooledStrings } from "@/features/databases/hooks/use-access-control";
+import type { DatabaseDetailView } from "@/features/databases/types";
 
 const createCredential = vi.fn();
 const deleteCredential = vi.fn();
@@ -66,25 +67,26 @@ beforeEach(() => {
   credentialsPending = false;
 });
 
-type PanelOverrides = Partial<AccessControlPanelProps["database"]> & {
+// The Info page hands the panel the whole database, HA state included, so
+// the tests can set it to show the panel's copy does not depend on it.
+type PanelOverrides = Partial<
+  AccessControlPanelProps["database"] &
+    Pick<DatabaseDetailView, "highAvailabilityEnabled">
+> & {
   onChanged?: () => void;
 };
 
-function panel({ onChanged = vi.fn(), ...database }: PanelOverrides = {}) {
-  return (
-    <AccessControlPanel
-      database={{
-        id: "dpg-source",
-        name: "shop",
-        plan: "free",
-        poolerEnabled: false,
-        highAvailabilityEnabled: false,
-        databaseUser: "shop_user",
-        ...database,
-      }}
-      onChanged={onChanged}
-    />
-  );
+function panel({ onChanged = vi.fn(), ...overrides }: PanelOverrides = {}) {
+  const database = {
+    id: "dpg-source",
+    name: "shop",
+    plan: "free",
+    poolerEnabled: false,
+    highAvailabilityEnabled: false,
+    databaseUser: "shop_user",
+    ...overrides,
+  };
+  return <AccessControlPanel database={database} onChanged={onChanged} />;
 }
 
 function renderPanel(overrides: PanelOverrides = {}) {
@@ -480,13 +482,14 @@ describe("AccessControlPanel connection pooling", () => {
 });
 
 // w2/m307: Render's Info > Connection Pool toggle. Either direction asks
-// first, because it restarts the database — or fails over to the standby
-// when HA is on — and the confirm button says what it does.
+// first and the confirm button says what it does. Unlike Render's, neither
+// restarts the database or fails over (w6/m1093): bex only creates or deletes
+// PgBouncer, so neither dialog may ask for downtime that never comes.
 describe("AccessControlPanel connection pool switch (w2/m307)", () => {
   const poolSwitch = () =>
     screen.getByRole("switch", { name: "Connection pool" });
 
-  it("enables PgBouncer after a confirmation that names the restart", async () => {
+  it("enables PgBouncer after a confirmation", async () => {
     const onChanged = vi.fn();
     const user = userEvent.setup();
     renderPanel({ plan: "basic-1gb", onChanged });
@@ -499,9 +502,8 @@ describe("AccessControlPanel connection pool switch (w2/m307)", () => {
       within(dialog).getByText("Enable connection pooling for shop?"),
     ).toBeInTheDocument();
     expect(dialog).toHaveTextContent(
-      "Enabling connection pooling restarts the database, which causes a few minutes of downtime.",
+      "Direct connections are unaffected, and existing clients keep using them until you switch them to a pooled connection string.",
     );
-    expect(dialog).not.toHaveTextContent(/fails over/);
 
     await user.click(
       within(dialog).getByRole("button", { name: "Enable connection pool" }),
@@ -515,16 +517,24 @@ describe("AccessControlPanel connection pool switch (w2/m307)", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("says a database with HA fails over to the standby instead", async () => {
-    const user = userEvent.setup();
-    renderPanel({ plan: "basic-1gb", highAvailabilityEnabled: true });
-    await user.click(poolSwitch());
-    const dialog = screen.getByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "Enabling connection pooling fails over to the standby instead of restarting the database",
-    );
-    expect(dialog).not.toHaveTextContent(/few minutes of downtime/);
-  });
+  it.each([
+    { poolerEnabled: false, highAvailabilityEnabled: false },
+    { poolerEnabled: false, highAvailabilityEnabled: true },
+    { poolerEnabled: true, highAvailabilityEnabled: false },
+    { poolerEnabled: true, highAvailabilityEnabled: true },
+  ])(
+    "promises no restart, downtime or failover (pooler on: $poolerEnabled, HA: $highAvailabilityEnabled)",
+    async (state) => {
+      const user = userEvent.setup();
+      renderPanel({ plan: "basic-1gb", ...state });
+      await user.click(poolSwitch());
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog).toHaveTextContent("Direct connections are unaffected");
+      expect(dialog).not.toHaveTextContent(
+        /restart|downtime|fail(s|ing)? ?over|standby/i,
+      );
+    },
+  );
 
   it("disables the pooler with its own confirmation", async () => {
     const onChanged = vi.fn();
@@ -538,7 +548,7 @@ describe("AccessControlPanel connection pool switch (w2/m307)", () => {
       within(dialog).getByText("Disable connection pooling for shop?"),
     ).toBeInTheDocument();
     expect(dialog).toHaveTextContent(
-      "The pooled connection strings stop working.",
+      "The pooled connection strings stop working, so switch any client that uses them to a direct connection string first.",
     );
     await user.click(
       within(dialog).getByRole("button", { name: "Disable connection pool" }),
@@ -547,19 +557,6 @@ describe("AccessControlPanel connection pool switch (w2/m307)", () => {
       variables: { id: "dpg-source", connectionPool: "none" },
     });
     expect(onChanged).toHaveBeenCalledOnce();
-  });
-
-  it("names the failover when disabling with HA on", async () => {
-    const user = userEvent.setup();
-    renderPanel({
-      plan: "basic-1gb",
-      poolerEnabled: true,
-      highAvailabilityEnabled: true,
-    });
-    await user.click(poolSwitch());
-    expect(screen.getByRole("alertdialog")).toHaveTextContent(
-      "Disabling connection pooling fails over to the standby instead of restarting the database",
-    );
   });
 
   it("keeps the switch off and disabled on a free plan, and says why", () => {

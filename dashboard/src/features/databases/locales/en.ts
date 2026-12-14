@@ -1430,27 +1430,15 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "Enabling connection pooling restarts the database, which causes a few minutes of downtime. The pooled connection strings appear in this section once PgBouncer is ready.",
+      "Direct connections are unaffected, and existing clients keep using them until you switch them to a pooled connection string. The pooled connection strings appear in this section once PgBouncer is ready.",
     description:
-      "Connection-pool enable confirmation body for a database without high availability (Render: enabling restarts the database)",
-  },
-  "databases.poolerEnableBodyHA": {
-    message:
-      "Enabling connection pooling fails over to the standby instead of restarting the database, so open connections drop briefly. The pooled connection strings appear in this section once PgBouncer is ready.",
-    description:
-      "Connection-pool enable confirmation body when high availability is on (Render: a failover instead of a restart)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
   },
   "databases.poolerDisableBody": {
     message:
-      "Disabling connection pooling restarts the database, which causes a few minutes of downtime. The pooled connection strings stop working.",
+      "Direct connections are unaffected. The pooled connection strings stop working, so switch any client that uses them to a direct connection string first.",
     description:
-      "Connection-pool disable confirmation body for a database without high availability",
-  },
-  "databases.poolerDisableBodyHA": {
-    message:
-      "Disabling connection pooling fails over to the standby instead of restarting the database, so open connections drop briefly. The pooled connection strings stop working.",
-    description:
-      "Connection-pool disable confirmation body when high availability is on",
+      "Connection-pool disable confirmation body. bex deletes PgBouncer and restarts nothing (w6/m1093)",
   },
   "databases.poolerEnableConfirm": {
     message: "Enable connection pool",
@@ -1508,8 +1496,9 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haFailoverConfirmBody": {
     message:
-      "This promotes a standby to primary. Connections drop briefly during the switchover. The database stays available — no data is lost.",
-    description: "Failover-confirmation dialog body",
+      "This promotes a standby to primary. Connections drop briefly during the switchover. A failover with a healthy primary almost never loses data, but changes made to the primary in the last few seconds before the failover could be lost.",
+    description:
+      "Failover-confirmation dialog body; Render's caveat that a failover almost never loses data (w6/m1093)",
   },
   "databases.haFailoverCancel": {
     message: "Cancel",
@@ -1658,17 +1647,18 @@ const enDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "A standby instance starts on another node and takes over automatically if the primary fails. It is billed like the primary.",
-    description: "HA enable confirmation body",
+      "Enabling HA requires a database restart. Your database will be unavailable temporarily (usually for less than five minutes). The standby then runs on another node with the same compute plan and storage as the primary, takes over automatically if the primary fails, and is billed like the primary.",
+    description:
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
   },
   "databases.haEnablePrice": {
     message: "The standby adds {price}.",
     description:
-      "HA enable confirmation price note; {price} is a formatted monthly price",
+      "HA enable confirmation price note; {price} is a formatted monthly price: the standby's plan plus its own storage, as the plan review prices it (w6/m1093)",
   },
   "databases.haEnableConfirm": {
-    message: "Enable high availability",
-    description: "HA enable confirmation button",
+    message: "Enable HA",
+    description: "HA enable confirmation button (Render's label)",
   },
   "databases.haDisableTitle": {
     message: "Disable high availability on {name}?",

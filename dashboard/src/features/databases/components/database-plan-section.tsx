@@ -25,7 +25,7 @@ import {
 import { RelativeUntil } from "@/common/components/relative-time";
 import { useComputePlanFigures } from "@/common/hooks/use-compute-plan-figures";
 import { useNow } from "@/common/hooks/use-now";
-import { centsToUsd, usdToCents } from "@/common/lib/plan-list";
+import { centsToUsd } from "@/common/lib/plan-list";
 import { ComputePlanList } from "@/common/components/compute-plan-list";
 import { FreePlanNote } from "@/common/components/free-plan-note";
 import { isFreeDatastorePlan } from "@/common/lib/datastore-plan";
@@ -47,7 +47,10 @@ import {
   storageGrowProblem,
 } from "@/features/databases/lib/storage";
 import { highAvailabilityRequested } from "@/features/databases/lib/status";
-import { databaseReviewPricing } from "@/features/databases/lib/plan-review";
+import {
+  databaseReviewPricing,
+  reviewStorageGB,
+} from "@/features/databases/lib/plan-review";
 import type {
   DatabaseDetailView,
   DatabaseInstanceTypeView,
@@ -144,13 +147,10 @@ export function DatabasePlanSection({
     selectedType &&
     reviewLines({
       plan: selectedType,
-      storageGB:
-        usdToCents(selectedType.storageMonthlyUsdPerGB) === 0
-          ? null
-          : Math.max(
-              database.diskSizeGB ?? currentType?.storageGB ?? 0,
-              selectedType.storageGB,
-            ),
+      storageGB: reviewStorageGB(
+        selectedType,
+        database.diskSizeGB ?? currentType?.storageGB ?? null,
+      ),
       // Edit returns to the picker with the choice kept.
       onEditPlan: () => setReviewing(false),
       onEditHighAvailability: () =>
@@ -287,8 +287,7 @@ function StorageRow({
   // the control re-enables the minute the wait ends.
   const now = useNow();
   const cooldownUntil = database.nextStorageIncreaseAt ?? null;
-  const coolingDown =
-    cooldownUntil != null && Date.parse(cooldownUntil) > now;
+  const coolingDown = cooldownUntil != null && Date.parse(cooldownUntil) > now;
   const { t } = useTranslations();
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
@@ -399,7 +398,9 @@ function StorageRow({
           // is unknown, so the edit waits for it. A cooldown also waits:
           // the server refuses an increase inside it, and the note above
           // says when it ends.
-          disabled={createDenied || plan == null || fixed || busy || coolingDown}
+          disabled={
+            createDenied || plan == null || fixed || busy || coolingDown
+          }
           onClick={startEditing}
         >
           {t("databases.storageEdit")}

@@ -43,12 +43,7 @@ import {
 export interface AccessControlPanelProps {
   database: Pick<
     DatabaseDetailView,
-    | "id"
-    | "name"
-    | "plan"
-    | "poolerEnabled"
-    | "highAvailabilityEnabled"
-    | "databaseUser"
+    "id" | "name" | "plan" | "poolerEnabled" | "databaseUser"
   >;
   /** Called after a connection-pool toggle is accepted, to re-read the page. */
   onChanged: () => void;
@@ -322,9 +317,11 @@ function CredentialRowSkeleton() {
 }
 
 // Render's Info > General > Connection Pool (w2/m307): a switch that asks
-// first, because either direction restarts the database (or fails over to the
-// standby when HA is on). Free plans can't pool, so enabling is refused there;
-// a pooler left on can always be turned off, as bex-api allows.
+// first, because either direction changes which connection strings work.
+// Unlike Render's it restarts nothing and fails nothing over, since bex only
+// creates or deletes PgBouncer beside the instances (ADR009, w6/m1093; see
+// ADR018's bex-ahead-of-render.md). Free plans can't pool, so enabling is
+// refused there; a pooler left on can always be turned off, as bex-api allows.
 function PoolerSection({
   database,
   access,
@@ -337,7 +334,7 @@ function PoolerSection({
   /** Why the pooled strings may not be revealed now (w4/m594). */
   revealReason: string | undefined;
 }) {
-  const { id, name, poolerEnabled, highAvailabilityEnabled } = database;
+  const { id, name, poolerEnabled } = database;
   const { t } = useTranslations();
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
@@ -477,13 +474,7 @@ function PoolerSection({
           { name },
         )}
         description={t(
-          target
-            ? highAvailabilityEnabled
-              ? "databases.poolerEnableBodyHA"
-              : "databases.poolerEnableBody"
-            : highAvailabilityEnabled
-              ? "databases.poolerDisableBodyHA"
-              : "databases.poolerDisableBody",
+          target ? "databases.poolerEnableBody" : "databases.poolerDisableBody",
         )}
         confirmLabel={t(
           target

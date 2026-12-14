@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { centsToUsd, usdToCents } from "@/common/lib/plan-list";
-import { databaseReviewPricing } from "@/features/databases/lib/plan-review";
+import {
+  databaseReviewPricing,
+  highAvailabilityAddedCents,
+  reviewStorageGB,
+} from "@/features/databases/lib/plan-review";
 
 // The prices come from bex's own sheet, as bex-api serves them to the plan
 // catalogue (`monthlyUsd`, `storageMonthlyUsdPerGB`): one pricing month of a
@@ -163,6 +167,88 @@ describe("databaseReviewPricing (w3/m674, Render's WP)", () => {
     // 3 GB × 2 instances × $0.175 = $1.05.
     expect(pricing.storageCents).toBe(105);
     expect(pricing.totalCents).toBe(305);
+  });
+});
+
+// w6/m1093: the Enable HA dialog's "The standby adds …". Render bills the
+// standby with "the same compute plan and storage as your primary instance".
+describe("highAvailabilityAddedCents", () => {
+  it("is the standby's plan and its own copy of the storage", () => {
+    expect(
+      highAvailabilityAddedCents({
+        planMonthlyUsd: PLAN,
+        storageMonthlyUsdPerGB: STORAGE_PER_GB,
+        readReplicas: 0,
+        storageGB: 10,
+      }),
+    ).toBe(P + Math.round(10 * R * 100));
+  });
+
+  it("is what the plan review's total gains when HA turns on", () => {
+    const input = {
+      planMonthlyUsd: "1.00",
+      storageMonthlyUsdPerGB: "0.175",
+      readReplicas: 2,
+      storageGB: 3,
+    };
+    const on = databaseReviewPricing({ ...input, highAvailability: true });
+    const off = databaseReviewPricing({ ...input, highAvailability: false });
+    // The standby line, plus the storage line's growth by one instance.
+    expect(highAvailabilityAddedCents(input)).toBe(
+      on.highAvailabilityCents! + on.storageCents! - off.storageCents!,
+    );
+    expect(highAvailabilityAddedCents(input)).toBe(
+      on.totalCents! - off.totalCents!,
+    );
+    // The plan once, and 3 GB at $0.175 as the review's storage line moves:
+    // $2.10 for four instances less $1.58 for three, not a rounded $0.53.
+    expect(highAvailabilityAddedCents(input)).toBe(100 + 52);
+  });
+
+  it("is only the plan when the storage is included", () => {
+    expect(
+      highAvailabilityAddedCents({
+        planMonthlyUsd: PLAN,
+        storageMonthlyUsdPerGB: "0.00",
+        readReplicas: 0,
+        storageGB: null,
+      }),
+    ).toBe(P);
+  });
+
+  it("is unknown when the plan or the storage rate is", () => {
+    expect(
+      highAvailabilityAddedCents({
+        planMonthlyUsd: "",
+        storageMonthlyUsdPerGB: STORAGE_PER_GB,
+        readReplicas: 0,
+        storageGB: 10,
+      }),
+    ).toBeNull();
+    expect(
+      highAvailabilityAddedCents({
+        planMonthlyUsd: PLAN,
+        storageMonthlyUsdPerGB: "",
+        readReplicas: 0,
+        storageGB: 10,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("reviewStorageGB", () => {
+  const paid = { storageGB: 15, storageMonthlyUsdPerGB: STORAGE_PER_GB };
+
+  it("prices the database's own storage, raised to the plan's floor", () => {
+    expect(reviewStorageGB(paid, 40)).toBe(40);
+    expect(reviewStorageGB(paid, 10)).toBe(15);
+    expect(reviewStorageGB(paid, null)).toBe(15);
+  });
+
+  it("has no Storage line on a plan that includes its storage", () => {
+    expect(
+      reviewStorageGB({ storageGB: 1, storageMonthlyUsdPerGB: "0.00" }, 1),
+    ).toBeNull();
   });
 });
 

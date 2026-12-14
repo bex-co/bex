@@ -39,6 +39,7 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { centsToUsd } from "@/common/lib/plan-list";
 import {
   FailoverDatabaseDocument,
   UpdateDatabaseHighAvailabilityDocument,
@@ -46,6 +47,10 @@ import {
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
+import {
+  highAvailabilityAddedCents,
+  reviewStorageGB,
+} from "@/features/databases/lib/plan-review";
 import {
   highAvailabilityRequested,
   isSuspended,
@@ -94,6 +99,17 @@ export function HAPanel({ database, refetch }: HAPanelProps) {
   );
   const [haTarget, setHaTarget] = useState<boolean | null>(null);
   const requested = highAvailabilityRequested(database);
+  // What enabling adds, as the plan review prices it: the standby and its own
+  // copy of the storage (Render: "the same compute plan and storage as your
+  // primary instance and is billed accordingly").
+  const standbyCents = plan
+    ? highAvailabilityAddedCents({
+        planMonthlyUsd: plan.monthlyUsd,
+        storageMonthlyUsdPerGB: plan.storageMonthlyUsdPerGB,
+        readReplicas: database.readReplicas.length,
+        storageGB: reviewStorageGB(plan, database.diskSizeGB),
+      })
+    : null;
   const enableBlocked = plan?.supportsHighAvailability !== true;
   const haLine = requested
     ? database.highAvailabilityEnabled
@@ -241,8 +257,8 @@ export function HAPanel({ database, refetch }: HAPanelProps) {
         )}
         description={
           haTarget
-            ? plan?.monthlyUsd
-              ? `${t("databases.haEnableBody")} ${t("databases.haEnablePrice", { price: t("common.pricePerMonth", { price: plan.monthlyUsd }) })}`
+            ? standbyCents
+              ? `${t("databases.haEnableBody")} ${t("databases.haEnablePrice", { price: t("common.pricePerMonth", { price: centsToUsd(standbyCents) }) })}`
               : t("databases.haEnableBody")
             : t("databases.haDisableBody")
         }

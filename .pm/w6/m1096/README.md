@@ -31,5 +31,5 @@
   - ADR018 § Managed Postgres's pooler row says the pooling control matches "Render's Info → General → Connection Pool". It does not.
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md), row "Access control (IP allowlist) · users · pooler".
 - **Expected outcome:** a team following Render's docs finds Connection Pool, Credentials and the allow list where the docs say they are.
-- **Why now:** [m1093](../m1093/README.md) and w5/m1056 change these same components. Moving them right after saves a third pass, and the ledger row is wrong today.
+- **Why now:** [m1093](../blocked/m1093/README.md) and w5/m1056 change these same components. Moving them right after saves a third pass, and the ledger row is wrong today.
 - **Render parity task included (t004):** the milestone changes the dashboard. REST, GraphQL and MCP are unaffected, and t004 confirms it.

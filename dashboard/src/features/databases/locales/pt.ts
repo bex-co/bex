@@ -1441,27 +1441,15 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "Ativar o pool de conexões reinicia o banco de dados, o que causa alguns minutos de inatividade. As strings de conexão em pool aparecem nesta seção quando o PgBouncer estiver pronto.",
+      "As conexões diretas não são afetadas, e os clientes existentes continuam usando-as até você mudá-los para uma string de conexão em pool. As strings de conexão em pool aparecem nesta seção quando o PgBouncer estiver pronto.",
     description:
-      "Connection-pool enable confirmation body for a database without high availability (Render: enabling restarts the database)",
-  },
-  "databases.poolerEnableBodyHA": {
-    message:
-      "Ativar o pool de conexões faz failover para o standby em vez de reiniciar o banco de dados, então as conexões abertas caem brevemente. As strings de conexão em pool aparecem nesta seção quando o PgBouncer estiver pronto.",
-    description:
-      "Connection-pool enable confirmation body when high availability is on (Render: a failover instead of a restart)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
   },
   "databases.poolerDisableBody": {
     message:
-      "Desativar o pool de conexões reinicia o banco de dados, o que causa alguns minutos de inatividade. As strings de conexão em pool deixam de funcionar.",
+      "As conexões diretas não são afetadas. As strings de conexão em pool deixam de funcionar, então mude antes para uma string de conexão direta qualquer cliente que as use.",
     description:
-      "Connection-pool disable confirmation body for a database without high availability",
-  },
-  "databases.poolerDisableBodyHA": {
-    message:
-      "Desativar o pool de conexões faz failover para o standby em vez de reiniciar o banco de dados, então as conexões abertas caem brevemente. As strings de conexão em pool deixam de funcionar.",
-    description:
-      "Connection-pool disable confirmation body when high availability is on",
+      "Connection-pool disable confirmation body. bex deletes PgBouncer and restarts nothing (w6/m1093)",
   },
   "databases.poolerEnableConfirm": {
     message: "Ativar pool de conexões",
@@ -1518,8 +1506,9 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haFailoverConfirmBody": {
     message:
-      "Isso promove um standby a primário. As conexões caem brevemente durante a troca. O banco de dados continua disponível — nenhum dado é perdido.",
-    description: "Failover-confirmation dialog body",
+      "Isso promove um standby a primário. As conexões caem brevemente durante a troca. Um failover com o primário saudável quase nunca perde dados, mas alterações feitas no primário nos últimos segundos antes do failover podem ser perdidas.",
+    description:
+      "Failover-confirmation dialog body; Render's caveat that a failover almost never loses data (w6/m1093)",
   },
   "databases.haFailoverCancel": {
     message: "Cancelar",
@@ -1673,17 +1662,18 @@ const ptDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "Uma instância standby inicia em outro nó e assume automaticamente se o primário falhar. Ela é cobrada como o primário.",
-    description: "HA enable confirmation body",
+      "Ativar HA exige reiniciar o banco de dados. Seu banco de dados ficará indisponível temporariamente (geralmente por menos de cinco minutos). Depois, o standby roda em outro nó com o mesmo plano de computação e armazenamento do primário, assume automaticamente se o primário falhar e é cobrado como o primário.",
+    description:
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
   },
   "databases.haEnablePrice": {
     message: "O standby adiciona {price}.",
     description:
-      "HA enable confirmation price note; {price} is a formatted monthly price",
+      "HA enable confirmation price note; {price} is a formatted monthly price: the standby's plan plus its own storage, as the plan review prices it (w6/m1093)",
   },
   "databases.haEnableConfirm": {
-    message: "Ativar alta disponibilidade",
-    description: "HA enable confirmation button",
+    message: "Ativar HA",
+    description: "HA enable confirmation button (Render's label)",
   },
   "databases.haDisableTitle": {
     message: "Desativar a alta disponibilidade em {name}?",

@@ -386,7 +386,6 @@ const postgresPanel = () => (
       name: "db",
       plan: "basic_256mb",
       poolerEnabled: false,
-      highAvailabilityEnabled: false,
       databaseUser: "db_user",
     }}
     onChanged={() => undefined}

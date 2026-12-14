@@ -14,6 +14,7 @@
  */
 
 import { parseUsd, usdToCents } from "@/common/lib/plan-list";
+import type { DatabaseInstanceTypeView } from "@/features/databases/types";
 
 export interface DatabaseReviewInput {
   /** The plan's monthly price from the catalogue ("19.00"; "" when unlisted). */
@@ -77,4 +78,36 @@ export function databaseReviewPricing({
     storageCents,
     totalCents,
   };
+}
+
+/**
+ * The storage a review prices on `plan`: the database's own, raised to the
+ * plan's floor, or null when the plan includes its storage (Free) and so has
+ * no Storage line.
+ */
+export function reviewStorageGB(
+  plan: Pick<DatabaseInstanceTypeView, "storageGB" | "storageMonthlyUsdPerGB">,
+  diskSizeGB: number | null,
+): number | null {
+  return usdToCents(plan.storageMonthlyUsdPerGB) === 0
+    ? null
+    : Math.max(diskSizeGB ?? 0, plan.storageGB);
+}
+
+/**
+ * What turning high availability on adds a month (w6/m1093): the standby at
+ * the plan's price and its own copy of the storage, as Render bills it ("Your
+ * standby instance always has the same compute plan and storage as your
+ * primary instance and is billed accordingly"). It is the review's total with
+ * the standby less its total without, so the Enable HA dialog and the plan
+ * review never disagree; null when either total is unknown.
+ */
+export function highAvailabilityAddedCents(
+  input: Omit<DatabaseReviewInput, "highAvailability">,
+): number | null {
+  const on = databaseReviewPricing({ ...input, highAvailability: true });
+  const off = databaseReviewPricing({ ...input, highAvailability: false });
+  return on.totalCents == null || off.totalCents == null
+    ? null
+    : on.totalCents - off.totalCents;
 }

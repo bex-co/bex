@@ -1405,27 +1405,15 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.poolerEnableBody": {
     message:
-      "커넥션 풀링을 활성화하면 데이터베이스가 다시 시작되며 몇 분간 다운타임이 발생합니다. PgBouncer가 준비되면 풀링된 연결 문자열이 이 섹션에 표시됩니다.",
+      "직접 연결에는 영향이 없으며, 기존 클라이언트는 풀링된 연결 문자열로 전환할 때까지 직접 연결을 계속 사용합니다. PgBouncer가 준비되면 풀링된 연결 문자열이 이 섹션에 표시됩니다.",
     description:
-      "Connection-pool enable confirmation body for a database without high availability (Render: enabling restarts the database)",
-  },
-  "databases.poolerEnableBodyHA": {
-    message:
-      "커넥션 풀링을 활성화하면 데이터베이스를 다시 시작하는 대신 대기 인스턴스로 페일오버하므로 열려 있는 연결이 잠시 끊어집니다. PgBouncer가 준비되면 풀링된 연결 문자열이 이 섹션에 표시됩니다.",
-    description:
-      "Connection-pool enable confirmation body when high availability is on (Render: a failover instead of a restart)",
+      "Connection-pool enable confirmation body. bex creates PgBouncer and restarts nothing, where Render restarts or fails over (docs/ADR018/bex-ahead-of-render.md, w6/m1093)",
   },
   "databases.poolerDisableBody": {
     message:
-      "커넥션 풀링을 비활성화하면 데이터베이스가 다시 시작되며 몇 분간 다운타임이 발생합니다. 풀링된 연결 문자열은 더 이상 작동하지 않습니다.",
+      "직접 연결에는 영향이 없습니다. 풀링된 연결 문자열은 더 이상 작동하지 않으므로, 이를 사용하는 클라이언트를 먼저 직접 연결 문자열로 전환하세요.",
     description:
-      "Connection-pool disable confirmation body for a database without high availability",
-  },
-  "databases.poolerDisableBodyHA": {
-    message:
-      "커넥션 풀링을 비활성화하면 데이터베이스를 다시 시작하는 대신 대기 인스턴스로 페일오버하므로 열려 있는 연결이 잠시 끊어집니다. 풀링된 연결 문자열은 더 이상 작동하지 않습니다.",
-    description:
-      "Connection-pool disable confirmation body when high availability is on",
+      "Connection-pool disable confirmation body. bex deletes PgBouncer and restarts nothing (w6/m1093)",
   },
   "databases.poolerEnableConfirm": {
     message: "커넥션 풀 활성화",
@@ -1482,8 +1470,9 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haFailoverConfirmBody": {
     message:
-      "대기 인스턴스가 프라이머리로 승격됩니다. 전환하는 동안 연결이 잠시 끊어집니다. 데이터베이스는 계속 사용할 수 있으며 데이터 손실은 없습니다.",
-    description: "Failover-confirmation dialog body",
+      "대기 인스턴스가 프라이머리로 승격됩니다. 전환하는 동안 연결이 잠시 끊어집니다. 프라이머리가 정상일 때의 페일오버로 데이터가 손실되는 일은 거의 없지만, 페일오버 직전 몇 초 동안 프라이머리에 적용된 변경 사항은 손실될 수 있습니다.",
+    description:
+      "Failover-confirmation dialog body; Render's caveat that a failover almost never loses data (w6/m1093)",
   },
   "databases.haFailoverCancel": {
     message: "취소",
@@ -1634,17 +1623,18 @@ const koDatabases: Record<string, TranslationEntry> = {
   },
   "databases.haEnableBody": {
     message:
-      "다른 노드에서 대기 인스턴스가 시작되며, 프라이머리에 장애가 발생하면 자동으로 인계받습니다. 프라이머리와 동일하게 과금됩니다.",
-    description: "HA enable confirmation body",
+      "HA를 활성화하려면 데이터베이스를 다시 시작해야 합니다. 데이터베이스를 일시적으로 사용할 수 없습니다(보통 5분 미만). 이후 프라이머리와 동일한 컴퓨팅 플랜과 스토리지를 갖춘 대기 인스턴스가 다른 노드에서 실행되며, 프라이머리에 장애가 발생하면 자동으로 인계받고 프라이머리와 동일하게 과금됩니다.",
+    description:
+      "HA enable confirmation body: Render's restart warning, then the standby's plan and storage (w6/m1093)",
   },
   "databases.haEnablePrice": {
     message: "대기 인스턴스로 {price}이(가) 추가됩니다.",
     description:
-      "HA enable confirmation price note; {price} is a formatted monthly price",
+      "HA enable confirmation price note; {price} is a formatted monthly price: the standby's plan plus its own storage, as the plan review prices it (w6/m1093)",
   },
   "databases.haEnableConfirm": {
-    message: "고가용성 활성화",
-    description: "HA enable confirmation button",
+    message: "HA 활성화",
+    description: "HA enable confirmation button (Render's label)",
   },
   "databases.haDisableTitle": {
     message: "{name} 데이터베이스의 고가용성을 비활성화할까요?",
