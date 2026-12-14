@@ -1,0 +1,47 @@
+# w6 · m1093 — Postgres HA, failover, pooling and credential dialogs say what Render's say and what bex does
+
+**Worker:** worker6 **Goal:** the four confirmations a paid Postgres shows warn of what really happens, in Render's words and with Render's buttons: enable HA, trigger a failover, turn pooling on or off, and create a credential. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [The Enable HA dialog warns of the restart, prices the standby with its storage, and says "Enable HA"](t001.md) | 45m | — |
+| t002 | [The Trigger failover dialog says a failover almost never loses data, as Render's does](t002.md) | 20m | — |
+| t003 | [The pooling dialogs stop promising a restart bex never performs](t003.md) | 45m | — |
+| t004 | [+ New default credential opens Render's create dialog](t004.md) | 45m | w5/m1056/t003 |
+| t005 | [Render parity](t005.md) | 30m | t001, t002, t003, t004 |
+| t006 | [Simplify](t006.md) | 15m | t005 |
+| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+
+## Definition of done
+
+- The Enable HA dialog says the database restarts and is briefly unavailable. Its standby price equals the standby line `plan-review.ts` computes for the same plan and storage. Its button reads "Enable HA".
+- The Trigger failover dialog no longer says "no data is lost". Like Render's, it says a failover with a healthy primary almost never loses data, and that changes from the last few seconds could be lost.
+- Neither pooling dialog mentions a restart, a failover or downtime, with HA on or off.
+- ADR018 § Managed Postgres's pooler row says pooling applies with no restart. `docs/ADR018/bex-ahead-of-render.md` records that difference, marked pending the user's sign-off.
+- "+ New default credential" opens a dialog with an optional username and a "Create Credential" button. Nothing is created until that button is clicked.
+- Every changed string exists in all 8 locales, and `yarn lint && yarn test` pass in `dashboard/`.
+- On production, the four dialogs read as above at 1440 px and 390 px, in `bex-canary` with a disposable paid HA Postgres (t005).
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, item 1, filed by the user's `/pm them to w6`. Researched at `3ff0f9d63f` and filed at `464493d68b`. It was found by reading in full four Render pages that `docs/render-artifacts/docs-pages.md` marked matched by citation only.
+  - **Render** (read 2026-12-13):
+    - [postgresql-high-availability](https://render.com/docs/postgresql-high-availability): "Enabling HA requires a database restart. Your database will be unavailable temporarily (usually for less than five minutes)." The confirmation's button is "Enable HA".
+    - The same page: "Your standby instance always has the same compute plan and storage as your primary instance and is billed accordingly."
+    - The same page, on manual failover: it "_almost never_ causes any loss of data. It's possible (but unlikely) that changes to your primary instance in the last few seconds before the failover will be lost."
+    - [postgresql-connection-pooling](https://render.com/docs/postgresql-connection-pooling): "Render immediately triggers a database restart or HA failover to initialize the connection pool."
+    - [postgresql-credentials](https://render.com/docs/postgresql-credentials): "Click + New default credential. The creation dialog appears. Optionally provide a username … Click Create Credential."
+  - **bex at `464493d68b`** (`dashboard/src/features/databases/locales/en.ts`):
+    - `databases.haEnableBody` (:1659) gives no restart warning. Yet adding the standby makes CNPG roll the existing instances once, primary last (`lego/operator/internal/controller/datastore_priority.go`, `clusterPodsRoll`).
+    - `databases.haEnablePrice` is filled with `plan.monthlyUsd` alone (`ha-panel.tsx:245`).
+    - `databases.haEnableConfirm` reads "Enable high availability".
+    - `databases.haFailoverConfirmBody` (:1509) says "no data is lost".
+    - `databases.poolerEnableBody`, `poolerEnableBodyHA`, `poolerDisableBody` and `poolerDisableBodyHA` (:1431–1452) promise a restart with "a few minutes of downtime", or a failover. bex restarts nothing: per ADR009's pooling row, "each replica's pooler, and the primary's, is created or deleted; no instance restarts".
+    - The credentials username field is always shown, and the button creates at once (`access-control-panel.tsx`, Credentials section).
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md), rows "HA · failover · read replicas" and "Access control (IP allowlist) · users · pooler".
+- **Expected outcome:** a customer planning HA, pooling or credential changes is told the downtime that really comes. Today they are warned of downtime pooling never causes, and not warned of the restart enabling HA does cause.
+- **Why now:** the copy is wrong in both directions, on paid plans. The ledger row repeats the pooling claim as a match. t004 follows w5/m1056 t003, which rewrites the same Credentials section and is waiting for a quiet push window.
+- **Render parity task included (t005):** the milestone changes dashboard copy and a dashboard flow. REST, GraphQL and MCP carry no dialog copy, and t005 confirms they need no change.
