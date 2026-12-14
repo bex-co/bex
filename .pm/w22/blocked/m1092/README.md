@@ -1,6 +1,6 @@
 # w22 · m1092 — Key Value stores minted before w22/078 get Render's 32 letters and digits, wherever no client can hold the old password
 
-**Worker:** worker22 **Goal:** every Key Value store's password is Render's shape, 32 letters and digits, so Render's TypeScript SDK's `connectionInfo` parses every store's connection string, and no client that worked before stops working. **Status:** todo (t001, t005, t006 done)
+**Worker:** worker22 **Goal:** every Key Value store's password is Render's shape, 32 letters and digits, so Render's TypeScript SDK's `connectionInfo` parses every store's connection string, and no client that worked before stops working. **Status:** blocked (t001, t005, t006 done)
 
 ## Tasks (in order)
 
@@ -25,12 +25,12 @@ Total: **7 tasks, ~4h30m**.
 
 ## Decision (2026-12-14, `/loopx w22`, from Render's docs, the repository rules and production evidence)
 
-- **Affected:** this whole milestone, from inbox note [w22/093](../done/093.md), which asked the user to choose between rotating the older stores' passwords and leaving them.
+- **Affected:** this whole milestone, from inbox note [w22/093](../../done/093.md), which asked the user to choose between rotating the older stores' passwords and leaving them.
 - **Source: existing rules and verified evidence, not a user decision.**
   - Render's Key Value docs ([render.com/docs/key-value](https://render.com/docs/key-value), read 2026-12-14) document no way to rotate, reset or change a store's password, by the user or by Render.
   - Render's TypeScript SDK refuses a password with `-`, so Render's own passwords never hold one. w22/078 and w22/m985 found them to be 32 letters and digits.
   - So on Render a store's password has that shape, and a password never changes under a client that holds it.
-  - Leaving the older stores keeps a divergence in the workspaces that hold them. No ADR018 sign-off records it, so it cannot stand ([AGENTS.md](../../../AGENTS.md) Rules).
+  - Leaving the older stores keeps a divergence in the workspaces that hold them. No ADR018 sign-off records it, so it cannot stand ([AGENTS.md](../../../../AGENTS.md) Rules).
   - Parity work is never parked on an optional decision. The parity-sufficient choice is a new password that no client holding the old one meets.
 - **Production evidence (2026-12-14T03:20Z, read from the KeyValue objects and their `<id>-auth` Secrets; counts and shapes only):**
   - Production holds 4 Key Value stores, all created before `fd6e9f6a80`:
@@ -50,8 +50,8 @@ Total: **7 tasks, ~4h30m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/093](../done/093.md), filed by [w22/m985](../done/m985/README.md) t004 on 2026-12-14. w22/078 (`fd6e9f6a80`) made new stores' passwords 32 letters and digits and kept existing ones. The auth Secret is immutable and is seeded from the legacy connection Secret (`reconcileKeyValueCredentials`, `lego/operator/internal/controller/keyvalue_controller.go`), so nothing replaces an existing password today.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); Key Value ([ADR021](../../../docs/ADR021-keyvalue-management.md) § Provision, [ADR018 § Other datastores & storage](../../../docs/ADR018/other-datastores-storage.md)); Render's SDK as a client bex must serve ([ADR104 D9](../../../docs/ADR104-sandbox-render-parity.md)).
+- **Source:** promoted from inbox note [w22/093](../../done/093.md), filed by [w22/m985](../../done/m985/README.md) t004 on 2026-12-14. w22/078 (`fd6e9f6a80`) made new stores' passwords 32 letters and digits and kept existing ones. The auth Secret is immutable and is seeded from the legacy connection Secret (`reconcileKeyValueCredentials`, `lego/operator/internal/controller/keyvalue_controller.go`), so nothing replaces an existing password today.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); Key Value ([ADR021](../../../../docs/ADR021-keyvalue-management.md) § Provision, [ADR018 § Other datastores & storage](../../../../docs/ADR018/other-datastores-storage.md)); Render's SDK as a client bex must serve ([ADR104 D9](../../../../docs/ADR104-sandbox-render-parity.md)).
 - **Expected outcome:** `render.experimental.keyValue`'s `connectionInfo` parses every store's connection string on bex, older stores included, and no client that connected before this change fails afterwards.
 - **Why now:** the TypeScript SDK fails on a store's string only when that store's password holds a `-`. Three of production's four stores do. Two are bex's own, and bex-canary's fixture is the one the SDK walk runs against.
 - **Render parity task:** included (t004). The new password appears in the connection strings and `cliCommand` that REST, GraphQL and the dashboard serve. MCP serves no credential.
