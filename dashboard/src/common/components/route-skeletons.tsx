@@ -62,6 +62,7 @@ import {
   Download,
   ExternalLink,
   FilePlus2,
+  FileUp,
   FolderInput,
   KeyRound,
   Pencil,
@@ -83,6 +84,7 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   PanelCenteredState,
   PanelCenteredStateSkeleton,
@@ -1716,6 +1718,7 @@ export function EnvGroupDetailContentSkeleton({
   linkedServices?: number;
 }) {
   const { t } = useTranslations();
+  const { canCreate } = useCapabilities();
   return (
     <PendingFrame route="env-group-detail" className="space-y-6">
       {/* Ready Group Metadata: one row of four fields at `sm+`, stacked below. */}
@@ -1777,8 +1780,9 @@ export function EnvGroupDetailContentSkeleton({
         </Card>
       </Region>
 
-      {/* Ready Secret Files card: empty-state footprint (common case, 244 px at
-          1440 / 296 px at 390, matching two file rows within 6 px at 1440). */}
+      {/* Ready Secret Files card: empty-state footprint (common case; an
+          editable empty card starts directly in edit mode with Add secret
+          file and Upload files in the header, w35/006). */}
       <Region name="secret-files">
         <Card>
           <CardHeader className={ENV_CARD_HEADER_CLASS}>
@@ -1792,6 +1796,18 @@ export function EnvGroupDetailContentSkeleton({
                 <ReservedText>{t("envGroups.filesDescription")}</ReservedText>
               </CardDescription>
             </div>
+            {canCreate ? (
+              <CardAction className={ENV_CARD_ACTION_CLASS}>
+                <div className="flex flex-wrap gap-2 @2xl/page:justify-end">
+                  <ReservedButton variant="outline" size="sm">
+                    <FilePlus2 /> {t("services.secretFileAdd")}
+                  </ReservedButton>
+                  <ReservedButton variant="outline" size="sm">
+                    <FileUp /> {t("services.secretFileUpload")}
+                  </ReservedButton>
+                </div>
+              </CardAction>
+            ) : null}
           </CardHeader>
           <CardContent>
             <div className="py-6 text-center">
@@ -1801,11 +1817,6 @@ export function EnvGroupDetailContentSkeleton({
               <p className="text-muted-foreground relative mx-auto mt-1 w-fit max-w-full text-sm text-pretty max-md:text-base">
                 <ReservedText>{t("envGroups.filesEmptyBody")}</ReservedText>
               </p>
-              <div className="mt-3 flex justify-center">
-                <ReservedButton variant="outline" size="sm">
-                  <FilePlus2 /> {t("services.secretFileAdd")}
-                </ReservedButton>
-              </div>
             </div>
           </CardContent>
         </Card>

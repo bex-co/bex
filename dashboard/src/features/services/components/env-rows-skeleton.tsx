@@ -1,8 +1,11 @@
 import {
   ChevronDown,
   Download,
+  FilePlus2,
+  FileUp,
   FoldVertical,
   Pencil,
+  Plus,
   UnfoldVertical,
   type LucideIcon,
 } from "lucide-react";
@@ -22,15 +25,12 @@ import {
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   COMPACT_LIST_MIN_ROWS,
   type CompactEnvList,
-  type EnvListKind,
 } from "@/features/services/hooks/use-compact-env-lists";
-import {
-  ENV_EMPTY_ACTIONS,
-  REPRESENTATIVE_ENV_ROWS,
-} from "@/features/services/lib/env-lists";
+import { REPRESENTATIVE_ENV_ROWS } from "@/features/services/lib/env-lists";
 
 /**
  * The environment lists' geometry, read from the page's width rather than the
@@ -101,13 +101,13 @@ export const ENV_ROW_ACTIONS_CLASS =
 
 /**
  * An empty list's state, in the ready card and in its loading frame alike:
- * its title and line, then the list's own way in.
+ * its title and line (editable cards start in edit mode with their add
+ * controls in the header, w35/006).
  */
 export const ENV_EMPTY_CLASS = `py-6 text-center ${ENV_LIST_FULL_ROW_CLASS}`;
 export const ENV_EMPTY_TITLE_CLASS = "font-medium";
 export const ENV_EMPTY_BODY_CLASS =
   "text-muted-foreground mt-1 text-sm text-pretty max-md:text-base";
-export const ENV_EMPTY_ACTION_CLASS = "mt-3 flex justify-center";
 
 /** Show more / Show less, under a compact list (w1/178). */
 export const ENV_LIST_TOGGLE_CLASS = "mt-4";
@@ -194,17 +194,13 @@ export function EnvRowsSkeleton({
 interface EnvEmptyCopy {
   title: string;
   body: string;
-  /** The list's way in, when its empty state offers one. */
-  action?: EnvListKind;
 }
 
 /**
- * An empty list's state while it loads: its title, line and way in laid out
+ * An empty list's state while it loads: its title and line laid out
  * invisibly in this language, so they wrap as the ready ones will.
  */
-function EnvEmptySkeleton({ title, body, action }: EnvEmptyCopy) {
-  const { t } = useTranslations();
-  const face = action ? ENV_EMPTY_ACTIONS[action] : null;
+function EnvEmptySkeleton({ title, body }: EnvEmptyCopy) {
   return (
     <div
       data-env-empty-skeleton=""
@@ -218,18 +214,6 @@ function EnvEmptySkeleton({ title, body, action }: EnvEmptyCopy) {
         <p className={cn(ENV_EMPTY_BODY_CLASS, "relative mx-auto w-fit")}>
           <ReservedText>{body}</ReservedText>
         </p>
-        {face ? (
-          <div className={ENV_EMPTY_ACTION_CLASS}>
-            <ReservedButton
-              variant={face.variant}
-              size="sm"
-              data-touch-spacer=""
-            >
-              <face.Icon />
-              {t(face.label)}
-            </ReservedButton>
-          </div>
-        ) : null}
       </div>
     </div>
   );
@@ -238,8 +222,8 @@ function EnvEmptySkeleton({ title, body, action }: EnvEmptyCopy) {
 /**
  * A card's list while it loads, in the shape the ready list will take: its
  * `rows` read rows; from `COMPACT_LIST_MIN_ROWS`, Render's compact box with
- * Show more under it (w1/178); with none, the empty state (w1/211). The route
- * frames and the cards' own loading state both draw it.
+ * Show more under it (w1/178); with none, the empty state (w1/211, w35/006).
+ * The route frames and the cards' own loading state both draw it.
  */
 export function EnvListSkeleton({
   rows,
@@ -269,9 +253,11 @@ export function EnvListSkeleton({
 
 /**
  * The Environment Variables and Secret Files cards in a service's or build
- * source's Environment route frame (w1/211): each header as the ready card
- * lays it out in this language (its title, its description and its actions:
- * Export and Edit; Edit beside files), then each list as
+ * source's Environment route frame (w1/211, w35/006): each header as the ready
+ * card lays it out in this language (its title, its description and its
+ * actions: Export + Edit on non-empty/read-only variables or Export + Add
+ * variable on editable empty variables; Edit beside non-empty files or Add
+ * secret file + Upload files on editable empty files), then each list as
  * EnvListSkeleton draws it, from the list's own count when Apollo's cache
  * holds it (an earlier visit) and the representative count when not.
  */
@@ -287,6 +273,7 @@ export function EnvironmentCardsSkeleton({
   headingLevel?: "h2" | "h3";
 }) {
   const { t } = useTranslations();
+  const { canCreate } = useCapabilities();
   const envRows = counts.env ?? REPRESENTATIVE_ENV_ROWS.env;
   const fileRows = counts.files ?? REPRESENTATIVE_ENV_ROWS.files;
   const action = (Icon: LucideIcon, label: string, menu = false) => (
@@ -301,6 +288,27 @@ export function EnvironmentCardsSkeleton({
       {menu ? <ChevronDown /> : null}
     </ReservedButton>
   );
+  const addVariableAction = (
+    <div key="add-variable" className="flex">
+      <ReservedButton
+        variant="outline"
+        size="sm"
+        className="rounded-r-none"
+        data-touch-spacer=""
+      >
+        <Plus />
+        {t("services.envAddVariable")}
+      </ReservedButton>
+      <ReservedButton
+        variant="outline"
+        size="sm"
+        className="rounded-l-none border-l-0 px-2"
+        data-touch-spacer=""
+      >
+        <ChevronDown />
+      </ReservedButton>
+    </div>
+  );
   return (
     <>
       {[
@@ -311,7 +319,9 @@ export function EnvironmentCardsSkeleton({
           description: envDescription,
           actions: [
             action(Download, t("services.envExport"), true),
-            action(Pencil, t("services.environmentEdit")),
+            envRows === 0 && canCreate
+              ? addVariableAction
+              : action(Pencil, t("services.environmentEdit")),
           ],
           empty: {
             title: t("services.envEmptyTitle"),
@@ -323,9 +333,17 @@ export function EnvironmentCardsSkeleton({
           rows: fileRows,
           title: t("services.secretFilesTitle"),
           description: secretFilesDescription,
-          // An empty list's way in is its empty state's, not the header's.
+          // An editable empty Secret Files card starts directly in edit mode
+          // with Add secret file and Upload files in the header (w35/006).
           actions:
-            fileRows > 0 ? [action(Pencil, t("services.environmentEdit"))] : [],
+            fileRows > 0
+              ? [action(Pencil, t("services.environmentEdit"))]
+              : canCreate
+                ? [
+                    action(FilePlus2, t("services.secretFileAdd")),
+                    action(FileUp, t("services.secretFileUpload")),
+                  ]
+                : [],
           empty: {
             title: t("services.secretFilesEmptyTitle"),
             body: t("services.secretFilesEmptyBody"),
@@ -356,7 +374,7 @@ export function EnvironmentCardsSkeleton({
             ) : null}
           </CardHeader>
           <CardContent>
-            <EnvListSkeleton rows={rows} empty={{ ...empty, action: list }} />
+            <EnvListSkeleton rows={rows} empty={empty} />
           </CardContent>
         </Card>
       ))}

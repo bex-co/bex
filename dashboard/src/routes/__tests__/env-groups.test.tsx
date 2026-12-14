@@ -540,7 +540,14 @@ describe("EnvGroupDetailPage", () => {
       screen.getByText(formatDateTime("2026-07-15T13:00:00Z")!),
     ).toBeInTheDocument();
 
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    // Empty cards on an editable unlinked group start directly in edit mode
+    // (w35/006).
+    expect(
+      screen.getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
   });
 
   // As Render's group editor, the browser fills the row, so it can be copied
@@ -550,9 +557,8 @@ describe("EnvGroupDetailPage", () => {
     const user = userEvent.setup();
     renderDetail();
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
     await user.click(
-      screen.getByRole("button", { name: "More ways to add a variable" }),
+      await screen.findByRole("button", { name: "More ways to add a variable" }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "Generated secret" }),

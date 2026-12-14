@@ -2415,12 +2415,21 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
       envActionBars.some((node) => node.className.includes("max-lg:h-11")),
     ).toBe(false);
 
-    // Secret Files: sits between variables and linked services.
+    // Secret Files: sits between variables and linked services, with edit-mode
+    // actions in its header for the empty-state footprint (w35/006).
     const secretFiles = frame.querySelector<HTMLElement>(
       '[data-skeleton-region="secret-files"]',
     )!;
     expect(secretFiles.textContent).toContain("Secret Files");
-    expect(secretFiles.textContent).toContain("Add secret file");
+    const secretFilesActions = secretFiles.querySelector(
+      '[data-slot="card-action"]',
+    );
+    expect(secretFilesActions).not.toBeNull();
+    expect(secretFilesActions!.textContent).toContain("Add secret file");
+    expect(secretFilesActions!.textContent).toContain("Upload files");
+    expect(
+      secretFiles.querySelector('[data-slot="card-content"] button'),
+    ).toBeNull();
 
     // Linked Services: picker + Link Service button, then one representative
     // linked row while the group's own count is not known (w1/214).

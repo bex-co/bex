@@ -1187,3 +1187,168 @@ describe("EnvGroupEditors independent cards (w35/m1085)", () => {
     ).toEqual(["DB_URL.pem", "DBX.pem", "KEY_2.pem", "KEY_10.pem"]);
   });
 });
+
+// w35/006: on an environment group page, editable empty cards start directly
+// in edit mode and stay in edit mode when Cancel or Save leaves 0 rows, while
+// preserving CAS revision semantics across polls and sequential saves.
+describe("EnvGroupEditors empty cards start in edit mode (w35/006)", () => {
+  const accepted = (
+    revision: string,
+    envVarKeys: string[] = [],
+    secretFileNames: string[] = [],
+  ) => ({
+    data: {
+      patchEnvGroupEnvironment: {
+        envVarKeys,
+        secretFileNames,
+        revision,
+        affectedServiceIds: [],
+        failedServiceIds: [],
+        pendingServiceIds: [],
+        rolledOut: true,
+        rolloutError: null,
+      },
+    },
+  });
+
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it("starts empty cards in edit mode, keeps edit mode on Cancel and after deleting the last row, and carries the committed revision", async () => {
+    const user = userEvent.setup();
+    renderEditors({
+      ...GROUP,
+      revision: "egr1_A",
+      envVarKeys: [],
+      secretFileNames: [],
+    });
+
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(vars).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+    expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
+    expect(
+      within(files).getByRole("button", { name: "Upload files" }),
+    ).toBeEnabled();
+
+    // Adding a variable then clicking Cancel clears it and stays in edit mode.
+    await user.click(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    );
+    await user.type(within(vars).getByRole("textbox", { name: "Key" }), "TMP");
+    await user.click(within(vars).getByRole("button", { name: "Cancel" }));
+    expect(within(vars).queryByRole("textbox", { name: "Key" })).toBeNull();
+    expect(within(vars).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+
+    // A poll advances the revision while the empty auto-draft is untouched;
+    // adding a row afterwards captures that latest revision.
+    act(() =>
+      setGroup({
+        ...GROUP,
+        revision: "egr1_B",
+        envVarKeys: [],
+        secretFileNames: [],
+      }),
+    );
+    await user.click(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    );
+    await user.type(
+      within(vars).getByRole("textbox", { name: "Key" }),
+      "FIRST",
+    );
+    await user.type(
+      within(vars).getByRole("textbox", { name: "Value for FIRST" }),
+      "one",
+    );
+    mutate.mockResolvedValueOnce(accepted("egr1_C", ["FIRST"], []));
+    await chooseSave(user, "Save only", vars);
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
+    expect(mutate.mock.calls[0]![0].variables.expectedRevision).toBe("egr1_B");
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeEnabled();
+
+    // Simulate refreshed group with FIRST, then delete FIRST and save: card
+    // stays in edit mode with the committed revision (egr1_D).
+    act(() =>
+      setGroup({
+        ...GROUP,
+        revision: "egr1_C",
+        envVarKeys: ["FIRST"],
+        secretFileNames: [],
+      }),
+    );
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    await user.click(
+      within(vars).getByRole("button", { name: "Delete FIRST" }),
+    );
+    mutate.mockResolvedValueOnce(accepted("egr1_D", [], []));
+    await chooseSave(user, "Save only", vars);
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2));
+    expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+
+    // Adding a variable immediately after uses egr1_D without self-conflict.
+    await user.click(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    );
+    await user.type(
+      within(vars).getByRole("textbox", { name: "Key" }),
+      "SECOND",
+    );
+    await user.type(
+      within(vars).getByRole("textbox", { name: "Value for SECOND" }),
+      "two",
+    );
+    mutate.mockResolvedValueOnce(accepted("egr1_E", ["SECOND"], []));
+    await chooseSave(user, "Save only", vars);
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(3));
+    expect(mutate.mock.calls[2]![0].variables.expectedRevision).toBe("egr1_D");
+  });
+
+  it("keeps empty cards out of edit mode for a Developer in a protected environment or when revision is null", async () => {
+    adminOnlyAs("developer");
+    const first = renderEditors({
+      ...GROUP,
+      environmentId: "evm-prod",
+      revision: "egr1_A",
+      envVarKeys: [],
+      secretFileNames: [],
+    });
+    expect(await editVars()).toBeDisabled();
+    expect(
+      within(await filesCard()).queryByRole("button", {
+        name: "Add secret file",
+      }),
+    ).toBeNull();
+    first.unmount();
+
+    adminOnlyAs("admin");
+    renderEditors({
+      ...GROUP,
+      revision: null,
+      envVarKeys: [],
+      secretFileNames: [],
+    });
+    expect(await editVars()).toBeDisabled();
+    expect(
+      within(await filesCard()).queryByRole("button", {
+        name: "Add secret file",
+      }),
+    ).toBeNull();
+  });
+});

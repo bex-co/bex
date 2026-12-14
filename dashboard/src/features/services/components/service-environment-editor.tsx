@@ -56,7 +56,6 @@ import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
   ENV_LIST_CLASS,
-  ENV_EMPTY_ACTION_CLASS,
   ENV_EMPTY_BODY_CLASS,
   ENV_EMPTY_CLASS,
   ENV_EMPTY_TITLE_CLASS,
@@ -71,10 +70,7 @@ import {
   EnvListHead,
   EnvListSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
-import {
-  ENV_EMPTY_ACTIONS,
-  REPRESENTATIVE_ENV_ROWS,
-} from "@/features/services/lib/env-lists";
+import { REPRESENTATIVE_ENV_ROWS } from "@/features/services/lib/env-lists";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import {
@@ -602,13 +598,24 @@ export function EnvironmentEditor({
   const sensitiveReason = sensitiveReasonKey
     ? t(sensitiveReasonKey)
     : revealBlockedReason;
+  const editUnavailable =
+    loading || Boolean(errorKind) || createDenied || revision === null;
   const writeReasonID = useId();
   const nextID = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [envEdit, setEnvEdit] =
-    useState<CardEditState<EnvVarsDraft>>(noCardEdit);
-  const [filesEdit, setFilesEdit] =
-    useState<CardEditState<SecretFilesDraft>>(noCardEdit);
+  // Render's `Ct` starts an editable 0-row card directly in edit mode
+  // (`keys.length === 0 && editable ? "editing" : "idle"`, w35/006).
+  const [envEdit, setEnvEdit] = useState<CardEditState<EnvVarsDraft>>(() =>
+    !editUnavailable && envKeys.length === 0
+      ? { draft: emptyEnvDraft(revision), session: 0 }
+      : noCardEdit(),
+  );
+  const [filesEdit, setFilesEdit] = useState<CardEditState<SecretFilesDraft>>(
+    () =>
+      !editUnavailable && secretFileNames.length === 0
+        ? { draft: emptyFilesDraft(revision), session: 0 }
+        : noCardEdit(),
+  );
   const envDraft = envEdit.draft;
   const filesDraft = filesEdit.draft;
   const setEnvDraft = (
@@ -842,7 +849,9 @@ export function EnvironmentEditor({
         () => nextID.current++,
       );
       setEnvEdit((state) =>
-        state.draft ? state : startCardEdit(state, freshEnv),
+        state.draft && state.draft.rows.length > 0
+          ? state
+          : startCardEdit(state, freshEnv),
       );
     }
     if (saved.secretFiles) {
@@ -851,7 +860,9 @@ export function EnvironmentEditor({
         () => nextID.current++,
       );
       setFilesEdit((state) =>
-        state.draft ? state : startCardEdit(state, freshFiles),
+        state.draft && state.draft.rows.length > 0
+          ? state
+          : startCardEdit(state, freshFiles),
       );
     }
     setRestored({
@@ -893,8 +904,46 @@ export function EnvironmentEditor({
     open?.();
   }, [anyDirty]);
 
-  const editUnavailable =
-    loading || Boolean(errorKind) || createDenied || revision === null;
+  // Keep empty editable cards directly in edit mode across async readiness
+  // (list load, capability resolution, revision load, retry recovery) and
+  // background polls (w35/006). Never discards a user-edited draft.
+  const prevSync = useRef({
+    editUnavailable,
+    envCount: envKeys.length,
+    filesCount: secretFileNames.length,
+    revision,
+  });
+  useEffect(() => {
+    const prev = prevSync.current;
+    prevSync.current = {
+      editUnavailable,
+      envCount: envKeys.length,
+      filesCount: secretFileNames.length,
+      revision,
+    };
+    setEnvEdit((state) =>
+      syncEmptyCardEdit(state, {
+        editUnavailable,
+        wasEditUnavailable: prev.editUnavailable,
+        serverCount: envKeys.length,
+        prevServerCount: prev.envCount,
+        revision,
+        prevRevision: prev.revision,
+        createEmpty: () => emptyEnvDraft(revision),
+      }),
+    );
+    setFilesEdit((state) =>
+      syncEmptyCardEdit(state, {
+        editUnavailable,
+        wasEditUnavailable: prev.editUnavailable,
+        serverCount: secretFileNames.length,
+        prevServerCount: prev.filesCount,
+        revision,
+        prevRevision: prev.revision,
+        createEmpty: () => emptyFilesDraft(revision),
+      }),
+    );
+  }, [editUnavailable, envKeys.length, secretFileNames.length, revision]);
 
   function setCardFlag(
     setter: React.Dispatch<React.SetStateAction<Record<EnvListKind, boolean>>>,
@@ -907,7 +956,7 @@ export function EnvironmentEditor({
   }
 
   function beginEnvEdit() {
-    if (editUnavailable) return;
+    if (editUnavailable || cardsLoading) return;
     const fresh = createEnvVarsDraft(
       sortedEnvKeys.map((entry) => entry.key),
       blueprintManagedKeys,
@@ -926,7 +975,7 @@ export function EnvironmentEditor({
   }
 
   function beginFilesEdit() {
-    if (editUnavailable) return;
+    if (editUnavailable || cardsLoading) return;
     const fresh = createSecretFilesDraft(
       sortedSecretFileNames.map((entry) => entry.name),
       (name) => shownValue("file", name),
@@ -941,18 +990,43 @@ export function EnvironmentEditor({
     setCardFlag(setRestored, "files", false);
   }
 
-  function cancelEnvEdit() {
-    setEnvEdit(endCardEdit);
+  // Render's `Ct` reset helper (`A`): when Cancel or Save leaves 0 rows on an
+  // editable card, reset to an empty draft and stay in edit mode; otherwise
+  // return to read mode (w35/006).
+  function resetEnvEdit(
+    nextRowsRemaining: number,
+    nextRevision: string | null | undefined = revision,
+  ) {
+    setEnvEdit((state) =>
+      nextRowsRemaining === 0 && !editUnavailable
+        ? startCardEdit(state, emptyEnvDraft(nextRevision))
+        : endCardEdit(state),
+    );
     setCardFlag(setSaveError, "env", false);
     setCardFlag(setRestored, "env", false);
     setImportOpen(false);
   }
 
-  function cancelFilesEdit() {
-    setFilesEdit(endCardEdit);
+  function resetFilesEdit(
+    nextRowsRemaining: number,
+    nextRevision: string | null | undefined = revision,
+  ) {
+    setFilesEdit((state) =>
+      nextRowsRemaining === 0 && !editUnavailable
+        ? startCardEdit(state, emptyFilesDraft(nextRevision))
+        : endCardEdit(state),
+    );
     setCardFlag(setSaveError, "files", false);
     setCardFlag(setRestored, "files", false);
     setContentRowID(null);
+  }
+
+  function cancelEnvEdit() {
+    resetEnvEdit(envKeys.length);
+  }
+
+  function cancelFilesEdit() {
+    resetFilesEdit(secretFileNames.length);
   }
 
   // Deleting a row that was never saved and has nothing in it drops it
@@ -1062,10 +1136,8 @@ export function EnvironmentEditor({
     );
   }
 
-  // `entering`: called in the same click as beginEnvEdit, before the draft it
-  // starts has rendered, so the row is added to whatever draft is current.
-  function addVariable(generated = false, entering = false) {
-    if ((!envDraft && !entering) || createDenied) return;
+  function addVariable(generated = false) {
+    if (!envDraft || createDenied || cardsLoading) return;
     const id = `new-env:${nextID.current++}`;
     const value = generated ? generateEnvValue() : "";
     setEnvDraft((current) => {
@@ -1163,8 +1235,8 @@ export function EnvironmentEditor({
     updateFileRow(rowID, { deleted: true });
   }
 
-  function addSecretFile(entering = false) {
-    if ((!filesDraft && !entering) || createDenied) return;
+  function addSecretFile() {
+    if (!filesDraft || createDenied || cardsLoading) return;
     setFilesDraft((current) =>
       current
         ? {
@@ -1186,7 +1258,7 @@ export function EnvironmentEditor({
   }
 
   async function uploadFiles(selected: FileList | null) {
-    if (!selected || !filesDraft || createDenied) return;
+    if (!selected || !filesDraft || createDenied || cardsLoading) return;
     const { session } = filesEdit;
     const decoded: SecretFileDraftRow[] = [];
     // Render's Upload files takes each file as it is: a name that breaks the
@@ -1312,27 +1384,30 @@ export function EnvironmentEditor({
         : null;
     // Never navigate away over unsaved edits still open in the sibling card.
     if (to && !otherDirtyNow) openAfterSave.current = () => open(to);
-    // The save committed even if a follow-up read or deploy failed. Close only
-    // this card's edit and clear only this card's reveals; if the sibling card
-    // is open from the exact revision this CAS save just advanced, hand the
-    // committed revision forward so saving the sibling next does not trip a
-    // self-conflict (w35/m1085).
+    // The save committed even if a follow-up read or deploy failed. Reset only
+    // this card's edit (staying in edit mode if the save left 0 rows, as
+    // Render's `Ct` does, w35/006) and clear only this card's reveals; if the
+    // sibling card is open from the exact revision this CAS save just
+    // advanced, hand the committed revision forward so saving the sibling next
+    // does not trip a self-conflict (w35/m1085).
+    const remainingRows = cardDraft.rows.filter((row) => !row.deleted).length;
+    const nextRevision = result.revision ?? revision;
     if (card === "env") {
-      cancelEnvEdit();
+      resetEnvEdit(remainingRows, nextRevision);
       reveals.clear("env");
       if (baseRevision && result.revision) {
-        const nextRevision = result.revision;
+        const committedRevision = result.revision;
         setFilesEdit((state) =>
-          advanceDraftRevision(state, baseRevision, nextRevision),
+          advanceDraftRevision(state, baseRevision, committedRevision),
         );
       }
     } else {
-      cancelFilesEdit();
+      resetFilesEdit(remainingRows, nextRevision);
       reveals.clear("file");
       if (baseRevision && result.revision) {
-        const nextRevision = result.revision;
+        const committedRevision = result.revision;
         setEnvEdit((state) =>
-          advanceDraftRevision(state, baseRevision, nextRevision),
+          advanceDraftRevision(state, baseRevision, committedRevision),
         );
       }
     }
@@ -1416,19 +1491,6 @@ export function EnvironmentEditor({
         empty={{
           title: envEmptyTitle,
           body: envEmptyBody,
-          // Read mode's way in, as the Secret Files card's empty state has:
-          // opens the Variables draft alone with one blank row already added.
-          action: !envDraft
-            ? {
-                list: "env",
-                reason: createReason,
-                disabled: editUnavailable,
-                onClick: () => {
-                  beginEnvEdit();
-                  addVariable(false, true);
-                },
-              }
-            : undefined,
         }}
         error={
           errorKind
@@ -1498,10 +1560,9 @@ export function EnvironmentEditor({
                 <Button
                   size="sm"
                   // Neutral, as Render's is: the header's Manual Deploy is the
-                  // screen's filled action, and while editing Save is. With
-                  // no variables the empty state's Add variable is filled.
+                  // screen's filled action, and while editing Save is.
                   variant="outline"
-                  disabled={editUnavailable}
+                  disabled={editUnavailable || cardsLoading}
                   onClick={beginEnvEdit}
                 >
                   <Pencil /> {t("services.environmentEdit")}
@@ -1509,7 +1570,7 @@ export function EnvironmentEditor({
               </PermissionTooltip>
             ) : (
               <AddVariableMenu
-                disabled={createDenied}
+                disabled={createDenied || cardsLoading}
                 reason={createReason}
                 onAdd={() => addVariable(false)}
                 onGenerate={() => addVariable(true)}
@@ -1521,7 +1582,9 @@ export function EnvironmentEditor({
         isEmpty={envRowCount === 0}
         list={envList}
         footer={
-          envDraft ? (
+          // Render's `yr` hides Save/Cancel when an empty card starts in edit
+          // mode with no rows staged yet (`keys.length > 0 || isDirty`, w35/006).
+          envDraft && envDraft.rows.length > 0 ? (
             <CardSaveFooter
               card="env"
               changeCount={envPatch.length}
@@ -1583,19 +1646,6 @@ export function EnvironmentEditor({
         empty={{
           title: secretFilesEmptyTitle,
           body: secretFilesEmptyBody,
-          // Read mode's way in for an empty Secret Files card: opens the
-          // Secret Files draft alone with one blank file row already added.
-          action: !filesDraft
-            ? {
-                list: "files",
-                reason: createReason,
-                disabled: editUnavailable,
-                onClick: () => {
-                  beginFilesEdit();
-                  addSecretFile(true);
-                },
-              }
-            : undefined,
         }}
         error={
           errorKind
@@ -1626,14 +1676,14 @@ export function EnvironmentEditor({
         action={
           // Read mode: existing files (and the rows the card draws while they
           // load) carry the card's own Edit, as Render's `Er` does (w35/m1085).
-          // An empty list's way in is its empty state's Add secret file, so
-          // Edit shows here only beside existing files.
+          // Editable empty cards start directly in edit mode with Add secret
+          // file and Upload files in the header (w35/006).
           !filesDraft && readRows.files > 0 && !errorKind ? (
             <PermissionTooltip reason={createReason}>
               <Button
                 size="sm"
                 variant="outline"
-                disabled={editUnavailable}
+                disabled={editUnavailable || cardsLoading}
                 onClick={beginFilesEdit}
               >
                 <Pencil /> {t("services.environmentEdit")}
@@ -1645,7 +1695,7 @@ export function EnvironmentEditor({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={createDenied}
+                  disabled={createDenied || cardsLoading}
                   onClick={() => addSecretFile()}
                 >
                   <FilePlus2 /> {t("services.secretFileAdd")}
@@ -1655,7 +1705,7 @@ export function EnvironmentEditor({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={createDenied}
+                  disabled={createDenied || cardsLoading}
                   onClick={() => fileInput.current?.click()}
                 >
                   <FileUp /> {t("services.secretFileUpload")}
@@ -1666,7 +1716,7 @@ export function EnvironmentEditor({
                 hidden
                 type="file"
                 multiple
-                disabled={createDenied}
+                disabled={createDenied || cardsLoading}
                 onChange={(event) => {
                   void uploadFiles(event.target.files);
                   event.target.value = "";
@@ -1678,7 +1728,7 @@ export function EnvironmentEditor({
         isEmpty={fileRowCount === 0}
         list={filesList}
         footer={
-          filesDraft ? (
+          filesDraft && filesDraft.rows.length > 0 ? (
             <CardSaveFooter
               card="files"
               changeCount={filesPatch.length}
@@ -1788,6 +1838,64 @@ export function EnvironmentEditor({
       />
     </div>
   );
+}
+
+function emptyEnvDraft(revision: string | null | undefined): EnvVarsDraft {
+  const fresh = createEnvVarsDraft([]);
+  return revision ? { ...fresh, baseRevision: revision } : fresh;
+}
+
+function emptyFilesDraft(
+  revision: string | null | undefined,
+): SecretFilesDraft {
+  const fresh = createSecretFilesDraft([]);
+  return revision ? { ...fresh, baseRevision: revision } : fresh;
+}
+
+function syncEmptyCardEdit<
+  D extends { rows: readonly unknown[]; baseRevision?: string },
+>(
+  state: CardEditState<D>,
+  {
+    editUnavailable,
+    wasEditUnavailable,
+    serverCount,
+    prevServerCount,
+    revision,
+    prevRevision,
+    createEmpty,
+  }: {
+    editUnavailable: boolean;
+    wasEditUnavailable: boolean;
+    serverCount: number;
+    prevServerCount: number;
+    revision: string | null | undefined;
+    prevRevision: string | null | undefined;
+    createEmpty: () => D;
+  },
+): CardEditState<D> {
+  if (state.draft) {
+    if (state.draft.rows.length === 0) {
+      if (editUnavailable || (prevServerCount === 0 && serverCount > 0)) {
+        return endCardEdit(state);
+      }
+      const nextBase = revision || undefined;
+      if (prevRevision !== revision && state.draft.baseRevision !== nextBase) {
+        return editCardDraft(state, (current) =>
+          current ? { ...current, baseRevision: nextBase } : current,
+        );
+      }
+    }
+    return state;
+  }
+  if (
+    !editUnavailable &&
+    serverCount === 0 &&
+    (wasEditUnavailable || prevServerCount > 0)
+  ) {
+    return startCardEdit(state, createEmpty());
+  }
+  return state;
 }
 
 function patchDraftRows<R extends EnvDraftRow | SecretFileDraftRow>(
@@ -2022,7 +2130,7 @@ function EnvironmentSection({
   /** The column labels, shown over the rows on a wide page. */
   head: { name: string; value: string };
   isEmpty: boolean;
-  empty: { title: string; body: string; action?: EmptyAction };
+  empty: { title: string; body: string };
   /** Render's compact list: its height, Show more / Show less, its top. */
   list: CompactEnvList;
   /** Under the list, as Render's OIDC recommendation sits under its rows. */
@@ -2055,14 +2163,7 @@ function EnvironmentSection({
       </CardHeader>
       <CardContent>
         {loading ? (
-          <EnvListSkeleton
-            rows={skeletonRows}
-            empty={{
-              title: empty.title,
-              body: empty.body,
-              action: empty.action?.list,
-            }}
-          />
+          <EnvListSkeleton rows={skeletonRows} empty={empty} />
         ) : error && isEmpty && !error.compact ? (
           // Nothing loaded: the card says what failed in place of a list,
           // never "No environment variables".
@@ -2092,11 +2193,7 @@ function EnvironmentSection({
             {error ? <SectionErrorNotice error={error} spaced /> : null}
             <div id={list.id} className={ENV_LIST_CLASS}>
               {isEmpty ? (
-                <EmptyCopy
-                  title={empty.title}
-                  body={empty.body}
-                  action={empty.action}
-                />
+                <EmptyCopy title={empty.title} body={empty.body} />
               ) : (
                 <>
                   <EnvListHead {...head} />
@@ -2852,43 +2949,11 @@ function AddVariableMenu({
   );
 }
 
-/** An empty list's way in: its face is ENV_EMPTY_ACTIONS[list]. */
-interface EmptyAction {
-  list: EnvListKind;
-  reason?: string;
-  disabled: boolean;
-  onClick: () => void;
-}
-
-function EmptyCopy({
-  title,
-  body,
-  action,
-}: {
-  title: string;
-  body: string;
-  action?: EmptyAction;
-}) {
-  const { t } = useTranslations();
-  const face = action && ENV_EMPTY_ACTIONS[action.list];
+function EmptyCopy({ title, body }: { title: string; body: string }) {
   return (
     <div className={ENV_EMPTY_CLASS}>
       <p className={ENV_EMPTY_TITLE_CLASS}>{title}</p>
       <p className={ENV_EMPTY_BODY_CLASS}>{body}</p>
-      {action && face ? (
-        <div className={ENV_EMPTY_ACTION_CLASS}>
-          <PermissionTooltip reason={action.reason}>
-            <Button
-              size="sm"
-              variant={face.variant}
-              disabled={action.disabled}
-              onClick={action.onClick}
-            >
-              <face.Icon /> {t(face.label)}
-            </Button>
-          </PermissionTooltip>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -265,9 +265,19 @@ vi.mock("@/features/services/hooks/use-services", () => ({
 vi.mock("@/features/build-sources/hooks/use-link-services", () => ({
   useLinkServicesToBuildSource: () => linkMock,
 }));
+const buildSourceEnvState = vi.hoisted(() => ({
+  keys: [{ id: "API_TOKEN", key: "API_TOKEN" }] as Array<{
+    id: string;
+    key: string;
+  }>,
+  files: [{ id: "cert.pem", name: "cert.pem" }] as Array<{
+    id: string;
+    name: string;
+  }>,
+}));
 vi.mock("@/features/services/hooks/use-env-vars", () => ({
   useEnvVarKeys: () => ({
-    keys: [{ id: "API_TOKEN", key: "API_TOKEN" }],
+    keys: buildSourceEnvState.keys,
     loading: false,
     error: undefined,
     refetch: vi.fn(async () => []),
@@ -275,7 +285,7 @@ vi.mock("@/features/services/hooks/use-env-vars", () => ({
 }));
 vi.mock("@/features/services/hooks/use-secret-files", () => ({
   useSecretFileNames: () => ({
-    names: [{ id: "cert.pem", name: "cert.pem" }],
+    names: buildSourceEnvState.files,
     loading: false,
     error: undefined,
     refetch: vi.fn(async () => []),
@@ -486,6 +496,8 @@ beforeEach(() => {
   realGroupMutations.on = false;
   envGroupsLoading.on = false;
   envGroupsState.groups = null;
+  buildSourceEnvState.keys = [{ id: "API_TOKEN", key: "API_TOKEN" }];
+  buildSourceEnvState.files = [{ id: "cert.pem", name: "cert.pem" }];
   revealGroupEnvMock.mockReset().mockResolvedValue("group-secret");
   revealGroupFileMock.mockReset().mockResolvedValue("group-file-content");
   adminOnlyAs("admin");
@@ -919,7 +931,80 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       1,
     );
     expect(cards[1].querySelector("[data-env-empty-skeleton]")).not.toBeNull();
-    expect(cards[1].querySelector('[data-slot="card-action"]')).toBeNull();
+    // An editable empty Secret Files card starts directly in edit mode with
+    // Add secret file and Upload files in the header (w35/006).
+    const emptyFilesAction = cards[1].querySelector('[data-slot="card-action"]');
+    expect(emptyFilesAction).not.toBeNull();
+    expect(emptyFilesAction!.textContent).toContain("Add secret file");
+    expect(emptyFilesAction!.textContent).toContain("Upload files");
+  });
+
+  // w35/006: editable empty cards on a build source's Environment tab start
+  // directly in edit mode and stay there after Cancel or a save leaving 0 rows.
+  it("starts empty cards directly in edit mode and keeps them there on Cancel or Save leaving 0 rows (w35/006)", async () => {
+    buildSourceEnvState.keys = [];
+    buildSourceEnvState.files = [];
+    const user = userEvent.setup();
+    const first = renderTab(<BuildSourceEnvironmentTab />);
+
+    const vars = await screen.findByRole("region", {
+      name: "Environment Variables",
+    });
+    const files = screen.getByRole("region", { name: "Secret Files" });
+
+    expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+    expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
+    expect(
+      within(files).getByRole("button", { name: "Upload files" }),
+    ).toBeEnabled();
+
+    await user.click(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    );
+    await user.type(within(vars).getByRole("textbox", { name: "Key" }), "TMP");
+    await user.click(within(vars).getByRole("button", { name: "Cancel" }));
+    expect(within(vars).queryByRole("textbox", { name: "Key" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+    first.unmount();
+
+    // Deleting the last saved file keeps Secret Files in edit mode.
+    buildSourceEnvState.files = [{ id: "only.pem", name: "only.pem" }];
+    envSaveMock.mockResolvedValueOnce({
+      refreshFailed: false,
+      rolledOut: false,
+      rolloutError: null,
+      buildId: null,
+    });
+    renderTab(<BuildSourceEnvironmentTab />);
+    const secondFiles = await screen.findByRole("region", {
+      name: "Secret Files",
+    });
+    await user.click(
+      within(secondFiles).getByRole("button", { name: "Edit" }),
+    );
+    await user.click(
+      within(secondFiles).getByRole("button", {
+        name: "Delete secret file only.pem",
+      }),
+    );
+    await user.click(
+      within(secondFiles).getByRole("button", { name: "Save only" }),
+    );
+    await waitFor(() => expect(envSaveMock).toHaveBeenCalledTimes(1));
+    expect(
+      within(secondFiles).queryByRole("button", { name: "Edit" }),
+    ).toBeNull();
+    expect(
+      within(secondFiles).getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
   });
 
   // While the workspace's groups load, the Build-time card draws the tab

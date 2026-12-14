@@ -1038,20 +1038,29 @@ describe("ServiceEnvironmentEditor", () => {
     expect(toastSuccess).not.toHaveBeenCalledWith("Environment copied");
   });
 
-  it("enters the draft from the Secret Files empty state's own affordance (w6/057)", async () => {
+  it("starts an empty Secret Files card directly in edit mode and stages a blank row on Add secret file (w6/057, w35/006)", async () => {
     fileNames = [];
     const user = userEvent.setup();
     renderEditor();
 
-    // Read mode: the empty state carries its own Add control (the enabling
-    // Edit button lives under the Environment Variables header).
-    expect(await screen.findByText("No secret files")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Add secret file" }));
-
-    // Edit mode entered with a blank file row already staged.
-    expect(screen.getByRole("textbox", { name: "File name" })).toHaveValue("");
+    const files = await filesCard();
+    expect(within(files).getByText("No secret files")).toBeInTheDocument();
+    expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    // No Save/Cancel footer until a row is staged.
+    expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Save and deploy" }),
+      within(files).getByRole("button", { name: "Upload files" }),
+    ).toBeEnabled();
+    await user.click(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    );
+
+    // A blank file row is staged and the card's save footer appears.
+    expect(
+      within(files).getByRole("textbox", { name: "File name" }),
+    ).toHaveValue("");
+    expect(
+      within(files).getByRole("button", { name: "Save and deploy" }),
     ).toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
   });
@@ -1255,7 +1264,7 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     const user = userEvent.setup();
     const first = renderEditor();
 
-    await user.click(await editVars());
+    await screen.findByRole("button", { name: "Add variable" });
     await addVariable(user);
     await user.type(screen.getByRole("textbox", { name: "Key" }), "QA_FIRST");
     await user.type(
@@ -1299,7 +1308,7 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     const user = userEvent.setup();
     const first = renderEditor();
 
-    await user.click(await editVars());
+    await screen.findByRole("button", { name: "Add variable" });
     await addVariable(user);
     await user.type(screen.getByRole("textbox", { name: "Key" }), "QA_FIRST");
 
@@ -1334,8 +1343,13 @@ describe("ServiceEnvironmentEditor restored-draft row identity (w4/139)", () => 
     first.unmount();
     renderEditor();
     expect(await screen.findByText("Restored unsaved changes")).toBeVisible();
-    // Only the Secret Files draft was restored; Variables stayed in read mode.
-    expect(await editVars()).toBeEnabled();
+    // Only the Secret Files draft was restored; the empty Variables card stays
+    // in its clean 0-row edit mode with no restored rows.
+    const vars = await varsCard();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+    expect(within(vars).queryByRole("textbox", { name: "Key" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Add secret file" }));
     const names = screen.getAllByRole("textbox", { name: "File name" });
@@ -4003,13 +4017,17 @@ describe("ServiceEnvironmentEditor independent cards (w35/m1085)", () => {
     expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
   });
 
-  it("shows Add secret file in read mode when no secret files exist and opens only Secret Files", async () => {
+  it("starts an empty Secret Files card directly in edit mode without opening Variables (w35/006)", async () => {
     fileNames = [];
     const user = userEvent.setup();
     renderEditor();
 
     const files = await filesCard();
     expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(files).getByRole("button", { name: "Upload files" }),
+    ).toBeEnabled();
+    expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
     await user.click(
       within(files).getByRole("button", { name: "Add secret file" }),
     );
@@ -4297,5 +4315,259 @@ describe("ServiceEnvironmentEditor independent cards (w35/m1085)", () => {
         .getAllByRole("textbox", { name: "File name" })
         .map((input) => (input as HTMLInputElement).value),
     ).toEqual(["DB_URL.pem", "DBX.pem", "KEY_2.pem", "KEY_10.pem"]);
+  });
+});
+
+// w35/006: Render's `Ct` starts an editable 0-row card directly in edit mode
+// (`keys.length === 0 && editable ? "editing" : "idle"`), hides Save/Cancel
+// while 0 rows are staged (`yr`), and stays in edit mode when Cancel or Save
+// leaves 0 rows.
+describe("ServiceEnvironmentEditor empty cards start in edit mode (w35/006)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it("starts editable empty Variables and Secret Files cards directly in edit mode without a read-mode empty action", async () => {
+    envKeys = [];
+    fileNames = [];
+    renderEditor();
+
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+    expect(
+      within(vars).getByRole("button", { name: "More ways to add a variable" }),
+    ).toBeEnabled();
+    expect(within(vars).getByRole("button", { name: "Export" })).toBeDisabled();
+    expect(within(vars).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      within(
+        vars.querySelector<HTMLElement>('[data-slot="card-content"]')!,
+      ).queryByRole("button"),
+    ).toBeNull();
+
+    expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
+    expect(
+      within(files).getByRole("button", { name: "Upload files" }),
+    ).toBeEnabled();
+    expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      within(
+        files.querySelector<HTMLElement>('[data-slot="card-content"]')!,
+      ).queryByRole("button"),
+    ).toBeNull();
+  });
+
+  it("keeps empty cards in edit mode when Cancel discards added rows", async () => {
+    envKeys = [];
+    fileNames = [];
+    const user = userEvent.setup();
+    renderEditor();
+
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    await user.click(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    );
+    await user.type(within(vars).getByRole("textbox", { name: "Key" }), "FOO");
+    expect(within(vars).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await user.click(within(vars).getByRole("button", { name: "Cancel" }));
+    expect(within(vars).queryByRole("textbox", { name: "Key" })).toBeNull();
+    expect(within(vars).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+
+    await user.click(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    );
+    await user.type(
+      within(files).getByRole("textbox", { name: "File name" }),
+      "app.crt",
+    );
+    await user.click(within(files).getByRole("button", { name: "Cancel" }));
+    expect(
+      within(files).queryByRole("textbox", { name: "File name" }),
+    ).toBeNull();
+    expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
+  });
+
+  it("stays in edit mode when Save deletes the last variable or last secret file", async () => {
+    envKeys = [{ id: "ONLY_VAR", key: "ONLY_VAR", managedBy: "" }];
+    fileNames = [{ id: "only.pem", name: "only.pem" }];
+    const user = userEvent.setup();
+    renderEditor();
+
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    await user.click(
+      within(vars).getByRole("button", { name: "Delete ONLY_VAR" }),
+    );
+    await user.click(
+      within(vars).getByRole("button", { name: "Save and deploy" }),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(vars).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    ).toBeEnabled();
+
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+    await user.click(
+      within(files).getByRole("button", { name: "Delete secret file only.pem" }),
+    );
+    await user.click(
+      within(files).getByRole("button", { name: "Save and deploy" }),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(within(files).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(files).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
+    expect(
+      within(files).getByRole("button", { name: "Upload files" }),
+    ).toBeEnabled();
+  });
+
+  it("returns to read mode when saving adds rows to an initially empty card", async () => {
+    envKeys = [];
+    fileNames = [];
+    const user = userEvent.setup();
+    renderEditor();
+
+    const vars = await varsCard();
+    await user.click(
+      within(vars).getByRole("button", { name: "Add variable" }),
+    );
+    await user.type(
+      within(vars).getByRole("textbox", { name: "Key" }),
+      "NEW_KEY",
+    );
+    await user.type(
+      within(vars).getByRole("textbox", { name: "Value for NEW_KEY" }),
+      "val",
+    );
+    await user.click(
+      within(vars).getByRole("button", { name: "Save and deploy" }),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeEnabled();
+  });
+
+  it("keeps empty cards out of edit mode for members who cannot write", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
+    );
+    envKeys = [];
+    fileNames = [];
+    renderEditor();
+
+    const vars = await varsCard();
+    const files = await filesCard();
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(
+      within(vars).queryByRole("button", { name: "Add variable" }),
+    ).toBeNull();
+    expect(
+      within(files).queryByRole("button", { name: "Add secret file" }),
+    ).toBeNull();
+    expect(
+      within(files).queryByRole("button", { name: "Upload files" }),
+    ).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("enters edit mode once initial loading finishes with 0 rows and syncs untouched auto-drafts across polls", async () => {
+    let version = 0;
+    const listeners = new Set<() => void>();
+    const bump = () => {
+      version++;
+      act(() => {
+        for (const notify of listeners) notify();
+      });
+    };
+
+    envKeys = [];
+    fileNames = [];
+    envKeysLoading = true;
+
+    const root = createRootRoute();
+    const route = createRoute({
+      getParentRoute: () => root,
+      path: "/",
+      component: function LiveEditor() {
+        useSyncExternalStore(
+          (listener) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+          () => version,
+        );
+        return (
+          <ServiceEnvironmentEditor serviceId="web" service={IMAGE_SERVICE} />
+        );
+      },
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([route]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      context: { client: {} as never, session: null },
+    });
+    render(<RouterProvider router={router} />);
+
+    const vars = await varsCard();
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(
+      within(vars).queryByRole("button", { name: "Add variable" }),
+    ).toBeNull();
+
+    envKeysLoading = false;
+    bump();
+    await waitFor(() =>
+      expect(
+        within(vars).getByRole("button", { name: "Add variable" }),
+      ).toBeEnabled(),
+    );
+    const files = await filesCard();
+    expect(
+      within(files).getByRole("button", { name: "Add secret file" }),
+    ).toBeEnabled();
+
+    // A background poll delivers a key added from another tab while the empty
+    // auto-draft is untouched: exit edit mode to show it.
+    envKeys = [{ id: "REMOTE", key: "REMOTE", managedBy: "" }];
+    bump();
+    await waitFor(() =>
+      expect(within(vars).getByText("REMOTE")).toBeInTheDocument(),
+    );
+    expect(within(vars).getByRole("button", { name: "Edit" })).toBeEnabled();
+
+    // A later poll removes that key while Variables is in read mode: re-enter
+    // edit mode automatically.
+    envKeys = [];
+    bump();
+    await waitFor(() =>
+      expect(
+        within(vars).getByRole("button", { name: "Add variable" }),
+      ).toBeEnabled(),
+    );
+    expect(within(vars).queryByRole("button", { name: "Edit" })).toBeNull();
   });
 });

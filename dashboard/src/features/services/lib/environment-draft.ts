@@ -795,9 +795,9 @@ export function admitUploadedFiles(
     ...state,
     draft: {
       ...state.draft,
-      // Drop untouched blank rows (e.g. the one opened by an empty card's
-      // Add secret file) just as Import from .env drops empty new variables,
-      // so uploading into an empty card is immediately saveable.
+      // Drop untouched blank rows (e.g. an empty row staged by Add secret
+      // file) just as Import from .env drops empty new variables, so
+      // uploading into an empty card is immediately saveable.
       rows: [
         ...state.draft.rows.filter((row) => !isEmptyNewRow(row)),
         ...files,

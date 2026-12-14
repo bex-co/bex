@@ -81,7 +81,7 @@ function loadingCards() {
   return render(<RouterProvider router={router} />);
 }
 
-/** Each card's list as it loads, and whether its header has actions. */
+/** Each card's list as it loads, and its header action buttons. */
 async function editorCards() {
   const view = loadingCards();
   await screen.findByText("Environment Variables");
@@ -91,6 +91,8 @@ async function editorCards() {
   const result = cards.map((card) => ({
     list: card.querySelector('[data-slot="card-content"]')!.innerHTML,
     actions: card.querySelector('[data-slot="card-header"] button') !== null,
+    headerActionText:
+      card.querySelector('[data-slot="card-action"]')?.textContent ?? "",
   }));
   view.unmount();
   return result;
@@ -107,6 +109,8 @@ function frameCards(cached: ReturnType<typeof useCachedEnvironmentFrame>) {
   ].map((card) => ({
     list: card.querySelector('[data-slot="card-content"]')!.innerHTML,
     actions: card.querySelector('[data-slot="card-action"]') !== null,
+    headerActionText:
+      card.querySelector('[data-slot="card-action"]')?.textContent ?? "",
     rows: card.querySelectorAll("[data-env-row-skeleton]").length,
     empty: card.querySelector("[data-env-empty-skeleton]"),
   }));
@@ -144,10 +148,45 @@ describe("the Environment cards while they load (w1/211)", () => {
     // Markup for markup, so the two cannot drift.
     expect(env.list).toBe(frameEnv.list);
     expect(files.list).toBe(frameFiles.list);
-    // An empty list's way in is its empty state's, not the header's.
-    expect(files.actions).toBe(false);
-    expect(frameFiles.actions).toBe(false);
+    // An editable empty Secret Files card starts directly in edit mode with
+    // Add secret file and Upload files in the header (w35/006).
+    expect(files.actions).toBe(true);
+    expect(frameFiles.actions).toBe(true);
+    expect(files.headerActionText).toContain("Add secret file");
+    expect(files.headerActionText).toContain("Upload files");
+    expect(frameFiles.headerActionText).toContain("Add secret file");
+    expect(frameFiles.headerActionText).toContain("Upload files");
     expect(frameEnv.actions).toBe(true);
+    expect(frameEnv.headerActionText).toContain("Edit");
+  });
+
+  it("aligns empty-card header actions for editable vs read-only members (w35/006)", async () => {
+    vi.mocked(useOidcRecommendedProviders).mockReturnValue({
+      providers: [],
+      loading: true,
+    });
+    const [env, files] = await editorCards();
+    const [frameEnv, frameFiles] = frameCards({ env: 0, files: 0 });
+
+    expect(env.list).toBe(frameEnv.list);
+    expect(files.list).toBe(frameFiles.list);
+    expect(env.headerActionText).toContain("Add variable");
+    expect(frameEnv.headerActionText).toContain("Add variable");
+    expect(files.headerActionText).toContain("Add secret file");
+    expect(files.headerActionText).toContain("Upload files");
+    expect(frameFiles.headerActionText).toContain("Add secret file");
+    expect(frameFiles.headerActionText).toContain("Upload files");
+
+    // Read-only member: empty cards stay out of edit mode.
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "VIEWER", canCreate: false }),
+    );
+    const [roEnv, roFiles] = await editorCards();
+    const [roFrameEnv, roFrameFiles] = frameCards({ env: 0, files: 0 });
+    expect(roEnv.headerActionText).toContain("Edit");
+    expect(roFrameEnv.headerActionText).toContain("Edit");
+    expect(roFiles.actions).toBe(false);
+    expect(roFrameFiles.actions).toBe(false);
   });
 
   it("draws two variables and one secret file while no list is read", async () => {
@@ -189,21 +228,16 @@ describe("the Environment cards while they load (w1/211)", () => {
       box: ready.className,
       title: ready.children[0].className,
       body: ready.children[1].className,
-      action: ready.children[2].className,
-      button: within(ready).getByRole("button", { name: "Add secret file" })
-        .className,
     };
+    expect(ready.children).toHaveLength(2);
+    expect(within(ready).queryByRole("button")).toBeNull();
     view.unmount();
 
     const [, frameFiles] = frameCards({ env: 0, files: 0 });
     const frame = frameFiles.empty!.children[0] as HTMLElement;
     expect(frame.className).toBe(readyParts.box);
+    expect(frame.children).toHaveLength(2);
     expect(frame.children[0].className.startsWith(readyParts.title)).toBe(true);
     expect(frame.children[1].className.startsWith(readyParts.body)).toBe(true);
-    expect(frame.children[2].className).toBe(readyParts.action);
-    // The reserved button is the ready button's box: its variant and size.
-    const reserved = frame.children[2].querySelector(".invisible")!;
-    for (const name of readyParts.button.split(" "))
-      expect(reserved.classList).toContain(name);
   });
 });
