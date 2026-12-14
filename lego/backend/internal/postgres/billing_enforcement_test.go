@@ -177,6 +177,56 @@ func TestBillingEnforcementBlocksExportFailoverAndPoolerEnable(t *testing.T) {
 		}
 	})
 
+	// A PATCH that changes nothing answers the current view without the
+	// billing gates: the gates hold transitions, not the naming of the
+	// state already in effect — the pooler-enable guard already reads
+	// that way (enabling an enabled pooler is not held), as Key Value's
+	// candidate-diff dunning check and the suspend/resume no-op do.
+	// A genuine transition under enforcement stays refused.
+	t.Run("no-op patches skip the billing gates", func(t *testing.T) {
+		db := makeDB("dpg-noop", enforcedWS, true, false)
+		db.Spec.Plan = "basic-1gb"
+		db.Spec.StorageGB = 10
+		db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "r1"}}
+		svcNoop, clNoop := newService(db)
+		svcNoop.Billing = &stubBillingGate{enforced: map[string]bool{enforcedWS: true}}
+		sinkNoop := &webhookAuditSink{}
+		svcNoop.Audit = sinkNoop
+
+		samePlan := "basic-1gb"
+		aliasPlan := "0.5c-1g"
+		sameDisk := int32(10)
+		off := false
+		replicas := []ReadReplicaInput{{Name: "r1"}}
+		for name, patch := range map[string]PostgresPatch{
+			"same plan":          {Plan: &samePlan},
+			"same plan by alias": {Plan: &aliasPlan},
+			"same disk size":     {DiskSizeGB: &sameDisk},
+			"same HA flag":       {EnableHighAvailability: &off},
+			"same replicas":      {ReadReplicas: &replicas},
+			"pooler already on":  {Pooler: &db.Spec.Pooler},
+		} {
+			if _, err := svcNoop.UpdatePostgres(context.Background(), db.Name, patch); err != nil {
+				t.Errorf("%s: UpdatePostgres under enforcement = %v, want the current view", name, err)
+			}
+		}
+		if got := getDatabase(t, clNoop, db.Name); got.Spec.Plan != "basic-1gb" || !got.Spec.Pooler {
+			t.Fatalf("no-op patches mutated spec: %+v", got.Spec)
+		}
+		if len(sinkNoop.events) != 0 {
+			t.Fatalf("no-op patches emitted events: %+v", sinkNoop.events)
+		}
+
+		bigger := "pro-4gb"
+		if _, err := svcNoop.UpdatePostgres(context.Background(), db.Name, PostgresPatch{Plan: &bigger}); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("plan change under enforcement = %v, want ErrBillingEnforced", err)
+		}
+		grow := int32(20)
+		if _, err := svcNoop.UpdatePostgres(context.Background(), db.Name, PostgresPatch{DiskSizeGB: &grow}); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("disk grow under enforcement = %v, want ErrBillingEnforced", err)
+		}
+	})
+
 	t.Run("healthy workspace succeeds on CreateExport, Failover, and enabling connectionPool", func(t *testing.T) {
 		if _, err := svc.CreateExport(context.Background(), dbHealthy.Name); err != nil {
 			t.Fatalf("healthy CreateExport: %v", err)
