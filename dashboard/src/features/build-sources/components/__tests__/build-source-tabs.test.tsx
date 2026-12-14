@@ -83,7 +83,7 @@ vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => ({
     refetchQueries: vi.fn(async () => []),
   }),
-  useMutation: () => [graphQLMutate],
+  useMutation: () => [graphQLMutate, { loading: false }],
   useQuery: () => ({
     data: {
       projects: [{ id: "prj-1", name: "Core" }],

@@ -20,7 +20,12 @@ import {
   ServicesDocument,
 } from "@/graphql/definitions";
 import { useBuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
+import {
+  BuildSourceServiceDeployDialogs,
+  BuildSourceServiceDeployRowMenu,
+} from "@/features/build-sources/components/build-source-service-deploy-menu";
 import { LinkServicesModal } from "@/features/build-sources/components/link-services-modal";
+import { useBuildSourceServiceDeploy } from "@/features/build-sources/hooks/use-build-source-service-deploy";
 import { MAX_BUILD_SOURCE_LINKED_SERVICES } from "@/features/build-sources/lib/linkable-services";
 
 /**
@@ -40,6 +45,7 @@ export function BuildSourceServicesTab() {
   const { services } = useServices({ poll: false });
 
   const [linkOpen, setLinkOpen] = useState(false);
+  const deploy = useBuildSourceServiceDeploy();
 
   const serviceById = useMemo(
     () => new Map(services.map((s) => [s.id, s])),
@@ -171,6 +177,15 @@ export function BuildSourceServicesTab() {
                         <ExternalLink className="size-3.5" aria-hidden="true" />
                       </Link>
                     </Button>
+                    <BuildSourceServiceDeployRowMenu
+                      buildSource={buildSource}
+                      serviceId={link.id}
+                      serviceName={svc?.name ?? link.name}
+                      service={svc}
+                      busy={deploy.busy}
+                      onDeployLatest={deploy.deployLatest}
+                      onChooseBuild={deploy.chooseBuild}
+                    />
                   </div>
                 </CardContent>
               </Card>
@@ -178,6 +193,11 @@ export function BuildSourceServicesTab() {
           })}
         </div>
       )}
+
+      <BuildSourceServiceDeployDialogs
+        buildSourceId={buildSource.id}
+        controller={deploy}
+      />
 
       <LinkServicesModal
         open={linkOpen}

@@ -1,4 +1,6 @@
 import type { LinkedServicesQuery } from "@/graphql/definitions";
+import type { en } from "@/i18n";
+import { isCronType } from "@/features/services/lib/service-type";
 import { isSuspended } from "@/features/services/lib/status";
 
 /*
@@ -57,6 +59,52 @@ function blockedReason(service: ServiceNode): DeployBlockedReason | null {
     return "byPlatform";
   }
   return "suspended";
+}
+
+/**
+ * Why a build cannot deploy to a suspended ServiceView, in the same order
+ * `blockedReason` checks Render's suspenders (`user`, platform hold, fallback).
+ */
+export function serviceDeployBlockedReason(service: {
+  suspended: boolean;
+  manuallySuspended?: boolean;
+  billingSuspended?: boolean;
+  crashLoopSuspended?: boolean;
+}): DeployBlockedReason | null {
+  if (!service.suspended) return null;
+  if (service.manuallySuspended) return "resume";
+  if (service.billingSuspended || service.crashLoopSuspended) {
+    return "byPlatform";
+  }
+  return "suspended";
+}
+
+const DEPLOY_BLOCKED_KEY: Record<
+  DeployBlockedReason,
+  { service: keyof typeof en; cronJob: keyof typeof en }
+> = {
+  resume: {
+    service: "buildSources.deployBlockedResumeService",
+    cronJob: "buildSources.deployBlockedResumeCronJob",
+  },
+  byPlatform: {
+    service: "buildSources.deployBlockedByPlatformService",
+    cronJob: "buildSources.deployBlockedByPlatformCronJob",
+  },
+  suspended: {
+    service: "buildSources.deployBlockedSuspendedService",
+    cronJob: "buildSources.deployBlockedSuspendedCronJob",
+  },
+};
+
+/** Locale key naming why a suspended service or cron job cannot deploy a build. */
+export function deployBlockedMessageKey(
+  reason: DeployBlockedReason,
+  serviceType: string,
+): keyof typeof en {
+  return DEPLOY_BLOCKED_KEY[reason][
+    isCronType(serviceType) ? "cronJob" : "service"
+  ];
 }
 
 /** A build can deploy to the row's service. */

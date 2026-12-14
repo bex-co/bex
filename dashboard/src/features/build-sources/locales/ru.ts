@@ -1205,6 +1205,30 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Возобновлено",
     description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
   },
+  "buildSources.deployNoBuilds": {
+    message: "У этого источника сборки нет сборок для деплоя.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's bce): tooltip when the source has no builds yet",
+  },
+  "buildSources.deployLatestInProgress": {
+    message: "Последняя сборка ещё выполняется.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build while the newest build is still running",
+  },
+  "buildSources.deployLatestUnavailable": {
+    message: "Последнюю сборку нельзя развернуть. Вместо этого разверните конкретную сборку.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build when the newest build failed or was canceled",
+  },
+  "buildSources.deployBuildToServiceBody": {
+    message: "Развернуть конкретную сборку в {name}.",
+    description: "Build Source Services tab Deploy a specific build dialog (w35/m1082, Render's xle): description naming the target service {name}",
+  },
+  "buildSources.deployingBuildToast": {
+    message: "Деплой сборки в {name}.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's nue): success toast after deploying a build to {name}",
+  },
+  "buildSources.deployingBuildView": {
+    message: "Открыть деплой",
+    description: "Build Source Services tab row menu (w35/m1082, Render's nue): action button on the deployingBuildToast opening the new deploy",
+  },
 };
 
 export default ruBuildSources;

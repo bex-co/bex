@@ -68,6 +68,7 @@ vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => ({
     refetchQueries: refetchQueriesMock,
   }),
+  useMutation: () => [vi.fn(), { loading: false }],
   useQuery: () => ({
     data: linkableDataState.data,
     loading: linkableDataState.loading,

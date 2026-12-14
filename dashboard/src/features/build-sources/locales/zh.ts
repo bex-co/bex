@@ -991,6 +991,30 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "已恢复",
     description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
   },
+  "buildSources.deployNoBuilds": {
+    message: "此构建源还没有可部署的构建。",
+    description: "Build Source Services tab row menu (w35/m1082, Render's bce): tooltip when the source has no builds yet",
+  },
+  "buildSources.deployLatestInProgress": {
+    message: "最新构建仍在进行中。",
+    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build while the newest build is still running",
+  },
+  "buildSources.deployLatestUnavailable": {
+    message: "无法部署最新构建。请改为部署特定构建。",
+    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build when the newest build failed or was canceled",
+  },
+  "buildSources.deployBuildToServiceBody": {
+    message: "向 {name} 部署特定构建。",
+    description: "Build Source Services tab Deploy a specific build dialog (w35/m1082, Render's xle): description naming the target service {name}",
+  },
+  "buildSources.deployingBuildToast": {
+    message: "正在将构建部署到 {name}。",
+    description: "Build Source Services tab row menu (w35/m1082, Render's nue): success toast after deploying a build to {name}",
+  },
+  "buildSources.deployingBuildView": {
+    message: "查看部署",
+    description: "Build Source Services tab row menu (w35/m1082, Render's nue): action button on the deployingBuildToast opening the new deploy",
+  },
 };
 
 export default zhBuildSources;

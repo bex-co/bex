@@ -48,12 +48,12 @@ import {
 import {
   buildsBehind,
   defaultSelectedIds,
+  deployBlockedMessageKey,
   isDeployable,
   isStarted,
   linkedServiceRows,
   linkedSourceBuilds,
   notStartedCount,
-  type DeployBlockedReason,
   type DeployResult,
   type DeployResults,
   type LinkedServiceRow,
@@ -66,7 +66,6 @@ import {
   SERVICE_TYPE_ICON,
   SERVICE_TYPE_LABEL,
   deriveServiceType,
-  isCronType,
 } from "@/features/services/lib/service-type";
 
 export interface RebuildAndDeployDialogProps {
@@ -508,24 +507,6 @@ function LinkedServicesForm({
   );
 }
 
-const BLOCKED_REASON: Record<
-  DeployBlockedReason,
-  { service: keyof typeof en; cronJob: keyof typeof en }
-> = {
-  resume: {
-    service: "buildSources.deployBlockedResumeService",
-    cronJob: "buildSources.deployBlockedResumeCronJob",
-  },
-  byPlatform: {
-    service: "buildSources.deployBlockedByPlatformService",
-    cronJob: "buildSources.deployBlockedByPlatformCronJob",
-  },
-  suspended: {
-    service: "buildSources.deployBlockedSuspendedService",
-    cronJob: "buildSources.deployBlockedSuspendedCronJob",
-  },
-};
-
 const AUTO_DEPLOY_LABEL: Record<string, keyof typeof en> = {
   commit: "services.autoDeployOnCommit",
   checksPass: "services.autoDeployAfterChecks",
@@ -554,11 +535,7 @@ function LinkedServiceTableRow({
   const typeKey = deriveServiceType(row.type);
   const TypeIcon = SERVICE_TYPE_ICON[typeKey];
   const blocked = row.deployBlockedReason
-    ? t(
-        BLOCKED_REASON[row.deployBlockedReason][
-          isCronType(row.type) ? "cronJob" : "service"
-        ],
-      )
+    ? t(deployBlockedMessageKey(row.deployBlockedReason, row.type))
     : undefined;
   const autoDeployKey = row.autoDeployTrigger
     ? AUTO_DEPLOY_LABEL[row.autoDeployTrigger]

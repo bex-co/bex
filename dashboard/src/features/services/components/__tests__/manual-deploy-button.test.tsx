@@ -147,17 +147,21 @@ const allowedRestart: ResourceActionInput[] = [
 ];
 let deployRows = allowedDeploy;
 let serverRows: ResourceActionInput[] = allowedRestart;
+const useServerActionsSpy = vi.fn();
 vi.mock("@/features/capabilities/hooks/use-resource-actions", () => ({
   useDeployActions: () => ({
     status: "ready",
     snapshot: toResourceSnapshot(workspaceId, "web", deployRows),
     refresh,
   }),
-  useServerActions: () => ({
-    status: "ready",
-    snapshot: toResourceSnapshot(workspaceId, "web", serverRows),
-    refresh,
-  }),
+  useServerActions: (serviceId: string | null) => {
+    useServerActionsSpy(serviceId);
+    return {
+      status: "ready",
+      snapshot: toResourceSnapshot(workspaceId, "web", serverRows),
+      refresh,
+    };
+  },
 }));
 
 let workspaceId = "tea-test";
@@ -218,6 +222,7 @@ beforeEach(() => {
   workspaceId = "tea-test";
   deployRows = allowedDeploy;
   serverRows = allowedRestart;
+  useServerActionsSpy.mockReset();
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   refresh.mockReset().mockResolvedValue(undefined);
   apolloQuery.mockReset().mockResolvedValue({
@@ -1107,6 +1112,12 @@ describe("ManualDeployButton — Override policy asks before canceling (w4/m993)
     expect(dialog).toHaveTextContent(
       "To instead wait for the in-progress deploy to complete, you can change your workspace's overlapping deploy policy.",
     );
+    expect(
+      within(dialog).getByRole("link", { name: "deploy" }),
+    ).toHaveAttribute("href", "/services/$serviceId/deploys/$deployId");
+    expect(
+      within(dialog).getByRole("link", { name: "overlapping deploy policy" }),
+    ).toHaveAttribute("href", "/workspace/settings#overlapping-deploy-policy");
     expect(trigger).not.toHaveBeenCalled();
 
     await user.click(
@@ -1185,6 +1196,92 @@ describe("ManualDeployButton — Override policy asks before canceling (w4/m993)
     expect(dialog).not.toHaveTextContent("Cancel in-progress deploy?");
   });
 
+  it("asks before deploying latest reference on an image service, and links static site deploys under /static (w35/m1082)", async () => {
+    answerOverlap("override", true);
+    trigger.mockResolvedValue("dep-img-1");
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ManualDeployButton service={svc()} pending={false} />,
+    );
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy latest reference" }),
+    );
+    const imgAsk = await screen.findByRole("alertdialog");
+    expect(imgAsk).toHaveTextContent("Cancel in-progress deploy?");
+    expect(trigger).not.toHaveBeenCalled();
+    await user.click(within(imgAsk).getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(trigger).toHaveBeenCalledExactlyOnceWith("web", VIEW_DEPLOYS),
+    );
+
+    rerender(
+      <ManualDeployButton
+        service={svc({ ...repo, type: "static_site" })}
+        pending={false}
+      />,
+    );
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy latest commit" }),
+    );
+    const staticAsk = await screen.findByRole("alertdialog");
+    expect(
+      within(staticAsk).getByRole("link", { name: "deploy" }),
+    ).toHaveAttribute("href", "/static/$serviceId/deploys/$deployId");
+    await user.click(
+      within(staticAsk).getByRole("button", { name: "Never mind" }),
+    );
+    expect(trigger).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before Deploy latest build and Deploy a specific build on a build-source-linked service (w35/m1082)", async () => {
+    answerOverlap("override", true);
+    buildSourceBuildsState.builds = [
+      {
+        id: "bld-ok00002",
+        buildSourceId: "bds-mono",
+        status: "succeeded",
+        succeeded: true,
+        commitId: "abcdef123456",
+        commitUrl: null,
+        imageRef: null,
+        imageSha: null,
+        createdAt: "2026-11-23T11:00:00Z",
+      },
+    ];
+    const user = userEvent.setup();
+    render(
+      <ManualDeployButton
+        service={svc({ buildSourceId: "bds-mono", repo: null })}
+        pending={false}
+      />,
+    );
+
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy latest build" }),
+    );
+    const latestAsk = await screen.findByRole("alertdialog");
+    expect(latestAsk).toHaveTextContent("Cancel in-progress deploy?");
+    await user.click(
+      within(latestAsk).getByRole("button", { name: "Never mind" }),
+    );
+    expect(trigger).not.toHaveBeenCalled();
+
+    await openMenu(user);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
+    );
+    const buildAsk = await screen.findByRole("alertdialog");
+    expect(buildAsk).toHaveTextContent("Cancel in-progress deploy?");
+    await user.click(within(buildAsk).getByRole("button", { name: "Confirm" }));
+    expect(
+      await screen.findByRole("button", { name: /bld-ok00002/ }),
+    ).toBeInTheDocument();
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
   it("deploys anyway when the lookup fails", async () => {
     apolloQuery.mockRejectedValue(new Error("offline"));
     const user = userEvent.setup();
@@ -1210,6 +1307,7 @@ describe("ManualDeployButton — Render's items per source (w4/m993)", () => {
     );
     await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
     expect(screen.queryByText("Restart service")).not.toBeInTheDocument();
+    expect(useServerActionsSpy).toHaveBeenLastCalledWith(null);
     await user.keyboard("{Escape}");
 
     rerender(
@@ -1217,11 +1315,13 @@ describe("ManualDeployButton — Render's items per source (w4/m993)", () => {
     );
     await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
     expect(screen.queryByText("Restart service")).not.toBeInTheDocument();
+    expect(useServerActionsSpy).toHaveBeenLastCalledWith(null);
     await user.keyboard("{Escape}");
 
     rerender(<ManualDeployButton service={svc()} pending={false} />);
     await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
     expect(screen.getByText("Restart service")).toBeInTheDocument();
+    expect(useServerActionsSpy).toHaveBeenLastCalledWith("web");
   });
 
   it("links a Build-Source-linked service to Manage builds", async () => {
@@ -1268,5 +1368,34 @@ describe("ManualDeployButton — Render's items per source (w4/m993)", () => {
     );
     await user.click(item);
     expect(trigger).not.toHaveBeenCalled();
+
+    // Deploy a specific build… opens the build picker and deploys an existing
+    // build without consuming pipeline minutes (w35/m1082).
+    buildSourceBuildsState.builds = [
+      {
+        id: "bld-ok00002",
+        buildSourceId: "bds-mono",
+        status: "succeeded",
+        succeeded: true,
+        commitId: "abcdef123456",
+        commitUrl: null,
+        imageRef: null,
+        imageSha: null,
+        createdAt: "2026-11-23T11:00:00Z",
+      },
+    ];
+    trigger.mockResolvedValue("dep-bds-spent");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /bld-ok00002/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Deploy build" }));
+    await waitFor(() =>
+      expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
+        buildId: "bld-ok00002",
+      }),
+    );
   });
 });

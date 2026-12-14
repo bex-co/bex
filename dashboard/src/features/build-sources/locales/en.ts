@@ -1064,6 +1064,30 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Resumed",
     description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
   },
+  "buildSources.deployNoBuilds": {
+    message: "This Build Source has no builds to deploy.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's bce): tooltip when the source has no builds yet",
+  },
+  "buildSources.deployLatestInProgress": {
+    message: "The latest build is still in progress.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build while the newest build is still running",
+  },
+  "buildSources.deployLatestUnavailable": {
+    message: "The latest build can't be deployed. Deploy a specific build instead.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's xce): tooltip on Deploy latest build when the newest build failed or was canceled",
+  },
+  "buildSources.deployBuildToServiceBody": {
+    message: "Deploy a specific build to {name}.",
+    description: "Build Source Services tab Deploy a specific build dialog (w35/m1082, Render's xle): description naming the target service {name}",
+  },
+  "buildSources.deployingBuildToast": {
+    message: "Deploying the build to {name}.",
+    description: "Build Source Services tab row menu (w35/m1082, Render's nue): success toast after deploying a build to {name}",
+  },
+  "buildSources.deployingBuildView": {
+    message: "View deploy",
+    description: "Build Source Services tab row menu (w35/m1082, Render's nue): action button on the deployingBuildToast opening the new deploy",
+  },
 };
 
 export default enBuildSources;
