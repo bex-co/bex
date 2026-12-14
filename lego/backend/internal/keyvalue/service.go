@@ -1011,11 +1011,19 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 		}
 	} else if err := s.requireUnprotected(ctx, kv, "resume"); err != nil {
 		return KeyValueView{}, err
-	} else if err := s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]); err != nil {
-		return KeyValueView{}, err
 	}
+	// Already in the target state: answer the current view before the
+	// billing gate — a no-op changes nothing, and the capability
+	// projection (core.LifecyclePreconditions) reads the same
+	// state-first order, as EnableInternalAuth's no-op above and the
+	// App resume verb (w37/m977) already do.
 	if kv.Spec.Suspended == suspended {
 		return s.view(kv), nil
+	}
+	if !suspended {
+		if err := s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]); err != nil {
+			return KeyValueView{}, err
+		}
 	}
 	// A merge patch of spec.suspended alone, as postgres' setSuspended sends: a
 	// full Update lost to every operator status write in between and answered

@@ -646,3 +646,50 @@ func TestIdempotentSuspendResumePreservesViewMetadata(t *testing.T) {
 		}
 	}
 }
+
+// TestResumeRunningSkipsBillingGate pins the state-before-dunning order
+// core.LifecyclePreconditions projects (a running database's resume
+// precondition is PRECOND_NOT_SUSPENDED, its billing gate unread) and the
+// App resume verb enforces (w37/m977): resuming a running database changes
+// nothing, so it answers the current view without consulting the billing
+// gate. Resuming a suspended one is a real transition and stays held.
+func TestResumeRunningSkipsBillingGate(t *testing.T) {
+	t.Run("resume of a running database is a no-op under enforcement", func(t *testing.T) {
+		svc, cl := newService()
+		gate := &refusingBillingGate{}
+		svc.Billing = gate
+		seedLifecycleDB(t, cl, "dpg-bill-run-resume", false)
+
+		v, err := svc.Resume(context.Background(), "dpg-bill-run-resume")
+		if err != nil {
+			t.Fatalf("Resume(running, billing enforced) = %v, want the current view", err)
+		}
+		if v.Suspended != core.RenderNotSuspended {
+			t.Fatalf("Resume(running) view suspended = %q, want %q", v.Suspended, core.RenderNotSuspended)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("billing gate calls = %v, want 0 for a no-op resume", gate.calls)
+		}
+	})
+
+	t.Run("resume of a suspended database is still held", func(t *testing.T) {
+		svc, cl := newService()
+		gate := &refusingBillingGate{}
+		svc.Billing = gate
+		seedLifecycleDB(t, cl, "dpg-bill-susp-resume", true)
+
+		if _, err := svc.Resume(context.Background(), "dpg-bill-susp-resume"); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("Resume(suspended, billing enforced) = %v, want ErrBillingEnforced", err)
+		}
+		if len(gate.calls) != 1 || gate.calls[0] != "tea-a" {
+			t.Fatalf("billing gate calls = %v, want [tea-a]", gate.calls)
+		}
+		var after appv1alpha1.Database
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "dpg-bill-susp-resume"}, &after); err != nil {
+			t.Fatal(err)
+		}
+		if !after.Spec.Suspended {
+			t.Fatal("a refused resume unsuspended the database")
+		}
+	})
+}

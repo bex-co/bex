@@ -104,6 +104,15 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	if err := RefuseRecoveryFailed(d); err != nil {
 		return PostgresView{}, err
 	}
+	// Already in the target state: answer the current view before the
+	// billing and free-expiry gates — a no-op changes nothing, and the
+	// capability projection (core.LifecyclePreconditions) reads the same
+	// state-first order: a running database's resume precondition is
+	// not-suspended with the billing gate unread, as the App resume
+	// verb has enforced since w37/m977.
+	if d.Spec.Suspended == suspended {
+		return s.view(d), nil
+	}
 	if !suspended {
 		if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
 			return PostgresView{}, err
@@ -111,9 +120,6 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 		if freeExpired(d) {
 			return PostgresView{}, expiredResumeError(d)
 		}
-	}
-	if d.Spec.Suspended == suspended {
-		return s.view(d), nil
 	}
 	// Reuse the object already in hand — no second fetch.
 	view, err := s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
