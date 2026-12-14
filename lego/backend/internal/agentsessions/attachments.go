@@ -142,10 +142,29 @@ func attachmentNotFound(id string) error {
 // as an unbound input (ADR095 D2). The type is sniffed from the bytes and the
 // size is enforced on what is read.
 func (s *Service) UploadAttachment(ctx context.Context, req UploadAttachmentRequest) (Attachment, error) {
-	ctx = core.WithWorkspace(ctx, req.OwnerID)
-	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+	ctx, err := s.authorizeUploadAttachment(ctx, req.OwnerID)
+	if err != nil {
 		return Attachment{}, err
 	}
+	return s.uploadAttachmentFetched(ctx, req)
+}
+
+// authorizeUploadAttachment is UploadAttachment's head: it sets the named
+// workspace and checks can_create on it. Adapters run it before judging the
+// upload's content (the MCP tool's base64 and size cap) so an unauthorized
+// caller reads the authz refusal, never a 400 or 413 naming the content.
+// The As seam keeps the agentsessions.UploadAttachment audit verb.
+func (s *Service) authorizeUploadAttachment(ctx context.Context, ownerID string) (context.Context, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if err := s.AuthorizeAs(ctx, "agentsessions.UploadAttachment", core.RelCanCreate); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
+// uploadAttachmentFetched is UploadAttachment for a caller the head already
+// authorized (authorizeUploadAttachment), without the gate.
+func (s *Service) uploadAttachmentFetched(ctx context.Context, req UploadAttachmentRequest) (Attachment, error) {
 	if !s.attachmentsEnabled() {
 		return Attachment{}, errAttachmentsUnavailable
 	}
