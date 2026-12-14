@@ -91,12 +91,24 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"externalCertificateReason": gqlutil.OptionalStrField(func(v PostgresView) any { return v.ExternalCertificateReason }),
 		"ipAllowList":               gqlutil.StrsField(func(v PostgresView) any { return core.AllowListCIDRs(v.IPAllowList) }),
 		"ipAllowListEntries":        gqlutil.Typed(graphql.NewList(gqlutil.IPAllowEntryType), func(v PostgresView) any { return v.IPAllowList }),
-		"poolerEnabled":             gqlutil.BoolField(func(v PostgresView) any { return v.PoolerEnabled }),
-		"connectionPool":            gqlutil.StrField(func(v PostgresView) any { return v.ConnectionPool }),
-		"backupsEnabled":            gqlutil.BoolField(func(v PostgresView) any { return v.BackupsEnabled }),
-		"ownerId":                   gqlutil.StrField(func(v PostgresView) any { return v.OwnerID }),
-		"projectId":                 gqlutil.OptionalStrField(func(v PostgresView) any { return v.ProjectID }),
-		"environmentId":             gqlutil.OptionalStrField(func(v PostgresView) any { return v.EnvironmentID }),
+		// datadogSite is the Datadog site the database's metrics go to ("US1"),
+		// null when it is not monitored. The API key is never readable.
+		"datadogSite": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (any, error) {
+			v := p.Source.(PostgresView)
+			if v.datadog == nil {
+				return nil, nil
+			}
+			if site := v.datadog(p.Context); site != "" {
+				return site, nil
+			}
+			return nil, nil
+		}},
+		"poolerEnabled":  gqlutil.BoolField(func(v PostgresView) any { return v.PoolerEnabled }),
+		"connectionPool": gqlutil.StrField(func(v PostgresView) any { return v.ConnectionPool }),
+		"backupsEnabled": gqlutil.BoolField(func(v PostgresView) any { return v.BackupsEnabled }),
+		"ownerId":        gqlutil.StrField(func(v PostgresView) any { return v.OwnerID }),
+		"projectId":      gqlutil.OptionalStrField(func(v PostgresView) any { return v.ProjectID }),
+		"environmentId":  gqlutil.OptionalStrField(func(v PostgresView) any { return v.EnvironmentID }),
 		// passwordEncryption: Render's default for future password changes,
 		// scram-sha-256 or md5 (w2/106).
 		"passwordEncryption": gqlutil.StrField(func(v PostgresView) any { return v.PasswordEncryption }),
@@ -724,6 +736,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"enableHighAvailability": gqlutil.Arg(graphql.Boolean),
 				"readReplicas":           gqlutil.Arg(graphql.NewList(graphql.NewNonNull(readReplicaInputGQLType))),
 				"connectionPool":         gqlutil.Arg(graphql.String),
+				// Render's datadogAPIKey and datadogSite (w2/130).
+				"datadogAPIKey": gqlutil.Arg(graphql.String),
+				"datadogSite":   gqlutil.Arg(graphql.String),
 				// dryRun, when true, returns the resolved spec without any writes (w2/m29).
 				"dryRun": gqlutil.Arg(graphql.Boolean),
 			},
@@ -747,6 +762,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					EnableHighAvailability: gqlutil.Bool(p.Args, "enableHighAvailability"),
 					ReadReplicas:           replicas,
 					ConnectionPool:         gqlutil.StrPtr(p.Args, "connectionPool"),
+					DatadogAPIKey:          gqlutil.StrPtr(p.Args, "datadogAPIKey"),
+					DatadogSite:            gqlutil.StrPtr(p.Args, "datadogSite"),
 					DryRun:                 gqlutil.Bool(p.Args, "dryRun"),
 				})
 			},
@@ -811,6 +828,26 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		// (w2/106): scram-sha-256 switches the default for future password
 		// changes to SCRAM, a no-op on a database already there; any other
 		// value is POSTGRES_PASSWORD_ENCRYPTION_UNSUPPORTED.
+		// updateDatabaseDatadogAPIKey is Render's dashboard mutation for a
+		// database's Datadog monitoring (REST's PATCH datadogAPIKey and
+		// datadogSite, w2/130): an empty datadogAPIKey removes it, and a
+		// datadogSite alone moves a monitored database to another site.
+		"updateDatabaseDatadogAPIKey": &graphql.Field{
+			Type: postgresGQLType,
+			Args: graphql.FieldConfigArgument{
+				"id":            gqlutil.ReqArg(graphql.String),
+				"datadogAPIKey": gqlutil.Arg(graphql.String),
+				"datadogSite":   gqlutil.Arg(graphql.String),
+				"dryRun":        gqlutil.Arg(graphql.Boolean),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				patch := PostgresPatch{DatadogAPIKey: gqlutil.StrPtr(p.Args, "datadogAPIKey"), DatadogSite: gqlutil.StrPtr(p.Args, "datadogSite")}
+				if gqlutil.Bool(p.Args, "dryRun") {
+					return s.UpdatePostgresDryRun(p.Context, p.Args["id"].(string), patch)
+				}
+				return s.UpdatePostgres(p.Context, p.Args["id"].(string), patch)
+			},
+		},
 		"updateDatabasePasswordEncryption": gqlutil.PatchMutation(postgresGQLType, "passwordEncryption",
 			func(v string) PostgresPatch { return PostgresPatch{PasswordEncryption: &v} },
 			s.UpdatePostgres, s.UpdatePostgresDryRun),
@@ -895,6 +932,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"plan":          gqlutil.Arg(graphql.String),
 				"version":       gqlutil.Arg(graphql.String),
 				"environmentId": gqlutil.Arg(graphql.String),
+				// Render's datadogApiKey and datadogSite on recovery (w2/130).
+				"datadogApiKey": gqlutil.Arg(graphql.String),
+				"datadogSite":   gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.Recover(p.Context, p.Args["id"].(string), RecoverRequest{
@@ -903,6 +943,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Plan:          gqlutil.Str(p.Args, "plan"),
 					Version:       gqlutil.Str(p.Args, "version"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
+					DatadogAPIKey: gqlutil.StrPtr(p.Args, "datadogApiKey"),
+					DatadogSite:   gqlutil.StrPtr(p.Args, "datadogSite"),
 				})
 			},
 		},

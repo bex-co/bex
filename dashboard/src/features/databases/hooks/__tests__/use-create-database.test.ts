@@ -75,6 +75,35 @@ describe("useCreateDatabase", () => {
     expect(toastSuccess).toHaveBeenCalledWith("Creating db…");
   });
 
+  it("sends the Datadog key and site only with a key (w2/130)", async () => {
+    const mutate = vi
+      .fn()
+      .mockResolvedValue({ data: { createDatabase: { id: "dpg-1" } } });
+    mockUseMutation.mockReturnValue([mutate]);
+    const { result } = renderHook(() => useCreateDatabase());
+    await act(async () => {
+      await result.current.create({
+        ...input,
+        datadogApiKey: "dd-key",
+        datadogSite: "EU1",
+      });
+    });
+    expect(mutate.mock.calls[0][0].variables).toMatchObject({
+      datadogAPIKey: "dd-key",
+      datadogSite: "EU1",
+    });
+    await act(async () => {
+      await result.current.create({
+        ...input,
+        datadogApiKey: "",
+        datadogSite: "EU1",
+      });
+    });
+    const keyless = mutate.mock.calls[1][0].variables;
+    expect(keyless.datadogAPIKey).toBeUndefined();
+    expect(keyless.datadogSite).toBeUndefined();
+  });
+
   it("forwards an optional environment assignment", async () => {
     const mutate = vi
       .fn()

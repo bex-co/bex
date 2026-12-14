@@ -26,11 +26,13 @@ import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-databas
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
 import { useProjects } from "@/features/projects/hooks/use-projects";
+import { DatadogFields } from "@/features/databases/components/datadog-fields";
+import { DEFAULT_DATADOG_SITE } from "@/features/databases/lib/datadog";
 import type { RecoverInput } from "@/features/databases/hooks/use-recovery";
 
 /** What Customize Recovery restores with; no environment keeps the source's. */
 export type CustomRecoveryChoice = Required<Pick<RecoverInput, "plan">> &
-  Pick<RecoverInput, "environmentId">;
+  Pick<RecoverInput, "environmentId" | "datadogApiKey" | "datadogSite">;
 
 interface Placement {
   projectId: string | null;
@@ -47,8 +49,8 @@ const NO_PROJECT = "none";
  * because Render refuses "a lower tier plan than the original database"
  * (w6/m732). Both pickers start at the source's settings. bex-api places a
  * recovery sent without an environment in the source's, so No project is
- * offered only where the source has none. Render's Datadog key is not
- * offered: bex has no Datadog integration.
+ * offered only where the source has none. Render's Datadog API key and site
+ * are offered too (w2/130): left empty, the copy takes the source's.
  */
 export function CustomizeRecovery({
   databaseId,
@@ -88,6 +90,9 @@ export function CustomizeRecovery({
       ? source.plan
       : (recoveryPlans[0] ?? null));
   const placement = chosenPlacement ?? sourcePlacement;
+  const [datadogApiKey, setDatadogApiKey] = useState("");
+  const [chosenSite, setDatadogSite] = useState<string | null>(null);
+  const datadogSite = chosenSite ?? source?.datadogSite ?? DEFAULT_DATADOG_SITE;
   const keepsSourcePlacement =
     placement.projectId === sourcePlacement.projectId &&
     placement.environmentId === sourcePlacement.environmentId;
@@ -141,6 +146,13 @@ export function CustomizeRecovery({
             onChange={setChosenPlacement}
           />
         )}
+        <DatadogFields
+          apiKey={datadogApiKey}
+          site={datadogSite}
+          onApiKeyChange={setDatadogApiKey}
+          onSiteChange={setDatadogSite}
+          keyHint={t("databases.datadogRecoveryHint")}
+        />
         <p className="text-sm text-muted-foreground">
           {t("databases.recoveryAllowListCopied")}
         </p>
@@ -158,6 +170,9 @@ export function CustomizeRecovery({
               ...(keepsSourcePlacement || placement.environmentId == null
                 ? {}
                 : { environmentId: placement.environmentId }),
+              ...(datadogApiKey.trim()
+                ? { datadogApiKey: datadogApiKey.trim(), datadogSite }
+                : {}),
             });
           }}
         >

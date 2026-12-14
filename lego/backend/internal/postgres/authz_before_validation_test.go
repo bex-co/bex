@@ -202,14 +202,10 @@ func TestPostgresAuthzBeforeValidation(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("nonexistent recovery with datadogApiKey => %d %s, want 404", rec.Code, rec.Body.String())
 		}
-		// Authorized caller on existing DB still receives 400 unsupported field error.
-		rec = doReqWithCtx(t, muxAllow, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-owned/recovery", `{"restoreName":"r","datadogApiKey":"k"}`)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "recovery field datadogApiKey is unsupported") {
-			t.Fatalf("authorized recovery datadogApiKey => %d %s, want 400 unsupported", rec.Code, rec.Body.String())
-		}
-		rec = doReqWithCtx(t, muxAllow, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-owned/recovery", `{"restoreName":"r","datadogSite":"US1"}`)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "recovery field datadogSite is unsupported") {
-			t.Fatalf("authorized recovery datadogSite => %d %s, want 400 unsupported", rec.Code, rec.Body.String())
+		// An authorized caller on an existing database is judged on the fields.
+		rec = doReqWithCtx(t, muxAllow, ctxAsCaller(), http.MethodPost, "/v1/postgres/dpg-owned/recovery", `{"restoreName":"r","datadogSite":"moon"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "POSTGRES_DATADOG_SITE_UNKNOWN") {
+			t.Fatalf("authorized recovery with an unknown datadogSite => %d %s, want 400", rec.Code, rec.Body.String())
 		}
 	})
 

@@ -32,6 +32,12 @@ export interface CreateDatabaseInput {
   highAvailability?: boolean;
   /** Optional Environment; the server also joins its parent Project. */
   environmentId?: string;
+  /**
+   * Render's datadogAPIKey and datadogSite (w2/130): a key sends the new
+   * database's metrics to that Datadog account. Empty or absent sends neither.
+   */
+  datadogApiKey?: string;
+  datadogSite?: string;
 }
 
 export interface UseCreateDatabaseResult {
@@ -63,6 +69,9 @@ function wireVariables(input: CreateDatabaseInput, ownerId: string) {
     public: input.public,
     // Omitted unless asked for, like Render's create body.
     enableHighAvailability: input.highAvailability || undefined,
+    // The site means nothing without a key, so neither is sent without one.
+    datadogAPIKey: input.datadogApiKey || undefined,
+    datadogSite: input.datadogApiKey ? input.datadogSite : undefined,
   };
 }
 

@@ -43,6 +43,10 @@ import {
 } from "@/features/databases/lib/identifiers";
 import { planStorageFixed } from "@/features/databases/lib/storage";
 import { CreateDataCenterField } from "@/common/components/create-data-center-field";
+import {
+  DATADOG_SITES,
+  DEFAULT_DATADOG_SITE,
+} from "@/features/databases/lib/datadog";
 import { FixedDiskNote } from "@/features/databases/components/fixed-disk-note";
 import { ProjectEnvironmentSelector } from "@/features/environments/components/project-environment-selector";
 import { useFirstProject } from "@/features/projects/hooks/use-first-project";
@@ -53,8 +57,9 @@ import { useFirstProject } from "@/features/projects/hooks/use-first-project";
  * never a hardcoded ladder), storage, high availability, offered on the plans
  * the catalog marks as supporting it (w2/m171), and the public (external
  * endpoint) toggle. In place of Render's Region it states the data center the
- * database will run in (ADR128, w10/m1021). The deferred axes (Datadog,
- * storage autoscaling at create) are omitted, not faked.
+ * database will run in (ADR128, w10/m1021). Its optional Datadog
+ * API key and site send the new database's metrics to that account (w2/130);
+ * storage autoscaling at create is omitted, not faked.
  */
 export function NewDatabasePage({
   initialProjectId = null,
@@ -96,6 +101,10 @@ export function NewDatabasePage({
   // on Render (w4/553); switching this off creates it private.
   const [isPublic, setIsPublic] = useState(true);
   const [highAvailability, setHighAvailability] = useState(false);
+  // Render's optional Datadog monitoring (w2/130): a key sends the database's
+  // metrics to that account. The site means nothing without one.
+  const [datadogApiKey, setDatadogApiKey] = useState("");
+  const [datadogSite, setDatadogSite] = useState<string>(DEFAULT_DATADOG_SITE);
   const [projectId, setProjectId] = useState<string | null>(initialProjectId);
   const [environmentId, setEnvironmentId] = useState<string | null>(
     initialEnvironmentId,
@@ -177,6 +186,8 @@ export function NewDatabasePage({
       public: isPublic,
       highAvailability: enableHighAvailability,
       environmentId,
+      datadogApiKey: datadogApiKey.trim(),
+      datadogSite,
     });
     const id = await firstProject.create(
       (environmentId) => create(input(environmentId)),
@@ -442,6 +453,39 @@ export function NewDatabasePage({
               onCheckedChange={setIsPublic}
             />
           </CreateField>
+
+          <CreateField
+            label={t("databases.datadogKeyLabel")}
+            htmlFor="db-datadog-key"
+            optional
+            description={t("databases.datadogKeyDescription")}
+          >
+            <Input
+              id="db-datadog-key"
+              type="password"
+              autoComplete="off"
+              value={datadogApiKey}
+              onChange={(e) => setDatadogApiKey(e.target.value)}
+              placeholder={t("databases.datadogKeyPlaceholder")}
+              className={CREATE_INPUT_CLASS}
+            />
+          </CreateField>
+
+          {datadogApiKey.trim() !== "" ? (
+            <CreateSelectField
+              id="db-datadog-site"
+              label={t("databases.datadogSiteLabel")}
+              description={t("databases.datadogSiteDescription")}
+              value={datadogSite}
+              onValueChange={setDatadogSite}
+            >
+              {DATADOG_SITES.map((code) => (
+                <SelectItem key={code} value={code}>
+                  {code}
+                </SelectItem>
+              ))}
+            </CreateSelectField>
+          ) : null}
 
           {capLimit ? (
             <CreateCapLimitAlert

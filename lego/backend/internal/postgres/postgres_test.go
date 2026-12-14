@@ -521,43 +521,6 @@ func TestCreatePostgresPhysicalIdentifierDefaultsAreIndependent(t *testing.T) {
 	}
 }
 
-func TestPostgresDatadogFieldsFailClosedWithoutLeakingCredential(t *testing.T) {
-	svc, cl := newService()
-	const secret = "super-secret-datadog-key"
-
-	created := serveREST(svc, http.MethodPost, "/v1/postgres",
-		`{"name":"datadog-create","datadogAPIKey":"`+secret+`","datadogSite":"US1"}`)
-	if created.Code != http.StatusBadRequest || !strings.Contains(created.Body.String(), "POSTGRES_DATADOG_UNSUPPORTED") {
-		t.Fatalf("Datadog create = %d: %s", created.Code, created.Body.String())
-	}
-	if strings.Contains(created.Body.String(), secret) {
-		t.Fatal("Datadog create error leaked the API key")
-	}
-	var list appv1alpha1.DatabaseList
-	if err := cl.List(context.Background(), &list); err != nil || len(list.Items) != 0 {
-		t.Fatalf("Datadog create had side effects: err=%v databases=%d", err, len(list.Items))
-	}
-
-	seedDatabase(t, cl, "datadog-update")
-	before := getDatabase(t, cl, "datadog-update")
-	updated := serveREST(svc, http.MethodPatch, "/v1/postgres/datadog-update", `{"datadogAPIKey":"`+secret+`"}`)
-	if updated.Code != http.StatusBadRequest || !strings.Contains(updated.Body.String(), "POSTGRES_DATADOG_UNSUPPORTED") {
-		t.Fatalf("Datadog update = %d: %s", updated.Code, updated.Body.String())
-	}
-	if strings.Contains(updated.Body.String(), secret) {
-		t.Fatal("Datadog update error leaked the API key")
-	}
-	after := getDatabase(t, cl, "datadog-update")
-	if !reflect.DeepEqual(before.Spec, after.Spec) || before.ResourceVersion != after.ResourceVersion {
-		t.Fatalf("Datadog rejection mutated Database: before=%+v after=%+v", before.Spec, after.Spec)
-	}
-
-	emptySite := serveREST(svc, http.MethodPatch, "/v1/postgres/datadog-update", `{"datadogSite":""}`)
-	if emptySite.Code != http.StatusBadRequest || !strings.Contains(emptySite.Body.String(), "POSTGRES_DATADOG_UNSUPPORTED") {
-		t.Fatalf("empty Datadog site update = %d: %s", emptySite.Code, emptySite.Body.String())
-	}
-}
-
 func TestCreatePostgresIPAllowListAdapterParity(t *testing.T) {
 	want := core.IPAllowListEntry{CIDRBlock: "203.0.113.0/24", Description: "office"}
 

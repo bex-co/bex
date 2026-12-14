@@ -100,6 +100,9 @@ export interface RecoverInput {
   targetTime?: string;
   plan?: string;
   environmentId?: string;
+  /** Render's datadogApiKey and datadogSite: omitted copies the source's. */
+  datadogApiKey?: string;
+  datadogSite?: string;
 }
 
 /**
@@ -238,6 +241,14 @@ export function useRecovery(id: string) {
             ...(input.plan ? { plan: input.plan } : {}),
             ...(input.environmentId
               ? { environmentId: input.environmentId }
+              : {}),
+            ...(input.datadogApiKey
+              ? {
+                  datadogApiKey: input.datadogApiKey,
+                  ...(input.datadogSite
+                    ? { datadogSite: input.datadogSite }
+                    : {}),
+                }
               : {}),
           },
         });

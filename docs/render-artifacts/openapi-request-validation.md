@@ -89,7 +89,7 @@ Render leaves its object schemas open, so the existing Go request structs remain
 | service update | `displayName`, top-level notification/subdomain/cron/health/pre-deploy conveniences, body `dryRun`, `serviceDetails.idleTTLSeconds` |
 | Postgres create | `public`, `pooler`, body `dryRun`; bex hyphenated plan IDs |
 | Postgres update | `version`, body `dryRun`; bex hyphenated plan IDs |
-| Postgres recovery | `environmentId` honored identically to `create-postgres` (w5/m582); `datadogApiKey`/`datadogSite` refused by name |
+| Postgres recovery | `environmentId` honored identically to `create-postgres` (w5/m582); `datadogApiKey`/`datadogSite` stored and sent to Datadog, the key never read back; an unknown site is a named 400 (w2/130) |
 | Key Value create | `storageGB`, `public`, body `dryRun` (no `version`: a new instance always runs Valkey 8, as on Render, w4/743) |
 | Key Value update | body `dryRun` |
 | Sandbox group create | `environmentId` (nullable, w22/m412) |

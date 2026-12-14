@@ -1258,6 +1258,11 @@ func NewServer(base *core.Base, d Deps) *Server {
 		LogStreamOverrides: logStreamOverrides,
 	}
 	pg.DatabaseLogs = datastoreLogsAdapter(logSvc)
+	// A database's Datadog key goes to OpenBao and its site to the control-plane
+	// store; the exporter in cmd/log-forwarder reads both (w2/130).
+	if monitorStore, ok := d.MetricsStreamStore.(metricsstream.MonitorStore); ok && d.Secrets != nil {
+		pg.Datadog = &metricsstream.Monitors{Store: monitorStore, Secret: d.Secrets}
+	}
 	// The almost-full warning's usage read: the disk graph's own series
 	// (w3/m656).
 	if d.DiskUsage != nil {

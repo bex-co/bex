@@ -494,11 +494,11 @@ func TestRecoverPostgresEnvironmentIDThroughComposedStack(t *testing.T) {
 		t.Fatalf("recovered = %+v, want name=orders-restored environmentId=%q region=frankfurt", recovered, environmentID)
 	}
 
-	// Datadog fields remain refused by name through the composed stack.
+	// Datadog fields are judged through the composed stack (w2/130).
 	w = do(t, h, http.MethodPost, "/v1/postgres/"+db+"/recovery", testToken,
-		`{"restoreName":"orders-dd","datadogApiKey":"k"}`)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "recovery field datadogApiKey is unsupported") {
-		t.Fatalf("datadogApiKey = %d %s, want named 400", w.Code, w.Body.String())
+		`{"restoreName":"orders-dd","datadogSite":"moon"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "datadogSite must be one of") {
+		t.Fatalf("datadogSite = %d %s, want named 400", w.Code, w.Body.String())
 	}
 }
 

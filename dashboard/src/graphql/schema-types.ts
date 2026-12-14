@@ -1765,6 +1765,7 @@ export type Database = {
   dataCenter: DataCenter;
   databaseName: Maybe<Scalars['String']['output']>;
   databaseUser: Maybe<Scalars['String']['output']>;
+  datadogSite: Maybe<Scalars['String']['output']>;
   defaultUser: Maybe<Scalars['String']['output']>;
   diskAutoscalingEnabled: Maybe<Scalars['Boolean']['output']>;
   diskSizeGB: Maybe<Scalars['Int']['output']>;
@@ -3136,6 +3137,7 @@ export type Mutation = {
   updateBuildSource: Maybe<BuildSource>;
   updateCronJob: Maybe<Service>;
   updateDatabaseConnectionPool: Maybe<Database>;
+  updateDatabaseDatadogAPIKey: Maybe<Database>;
   updateDatabaseDiskAutoscaling: Maybe<Database>;
   updateDatabaseDiskSize: Maybe<Database>;
   updateDatabaseHighAvailability: Maybe<Database>;
@@ -3383,6 +3385,8 @@ export type MutationCreateDatabaseArgs = {
   connectionPool?: InputMaybe<Scalars['String']['input']>;
   databaseName?: InputMaybe<Scalars['String']['input']>;
   databaseUser?: InputMaybe<Scalars['String']['input']>;
+  datadogAPIKey?: InputMaybe<Scalars['String']['input']>;
+  datadogSite?: InputMaybe<Scalars['String']['input']>;
   diskSizeGB?: InputMaybe<Scalars['Int']['input']>;
   dryRun?: InputMaybe<Scalars['Boolean']['input']>;
   enableDiskAutoscaling?: InputMaybe<Scalars['Boolean']['input']>;
@@ -4084,6 +4088,8 @@ export type MutationPurgeServiceCacheArgs = {
 
 
 export type MutationRecoverDatabaseArgs = {
+  datadogApiKey?: InputMaybe<Scalars['String']['input']>;
+  datadogSite?: InputMaybe<Scalars['String']['input']>;
   environmentId?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
   name: Scalars['String']['input'];
@@ -4981,6 +4987,14 @@ export type MutationUpdateCronJobArgs = {
 export type MutationUpdateDatabaseConnectionPoolArgs = {
   confirm?: InputMaybe<Scalars['String']['input']>;
   connectionPool: Scalars['String']['input'];
+  dryRun?: InputMaybe<Scalars['Boolean']['input']>;
+  id: Scalars['String']['input'];
+};
+
+
+export type MutationUpdateDatabaseDatadogApiKeyArgs = {
+  datadogAPIKey?: InputMaybe<Scalars['String']['input']>;
+  datadogSite?: InputMaybe<Scalars['String']['input']>;
   dryRun?: InputMaybe<Scalars['Boolean']['input']>;
   id: Scalars['String']['input'];
 };

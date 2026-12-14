@@ -390,7 +390,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `resumeDatabase` | mutation | matched | ADR018 § Managed Postgres: Lifecycle (suspend / resume / restart) |
 | `suspendDatabase` | mutation | matched | ADR018 § Managed Postgres: Lifecycle (suspend / resume / restart) |
 | `switchoverDatabaseClusterLeader` | mutation | matched | ADR018 § Managed Postgres: HA · failover · read replicas |
-| `updateDatabaseDatadogAPIKey` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—); ADR009 refuses Render's Datadog fields by name |
+| `updateDatabaseDatadogAPIKey` | mutation | matched | ADR129 D14 (w2/130): `updateDatabaseDatadogAPIKey(id, datadogAPIKey, datadogSite)`; an empty key stops the monitoring, and no read returns the key |
 | `updateDatabaseDisplayName` | mutation | matched | ADR018 § Managed Postgres: Postgres CRUD + connection-info |
 | `updateDatabaseIpAllowList` | mutation | matched | ADR018 § Managed Postgres: Access control (IP allowlist) · users · pooler |
 | `updateDatabaseParameterOverrides` | mutation | flagged | `postgres-parameter-overrides`: the PostgreSQL Configuration Overrides card; bex retired overrides (`w2/066` D2=A) |

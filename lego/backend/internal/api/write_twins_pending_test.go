@@ -245,6 +245,7 @@ GQL Mutation.updateAgentSkill | update with comparable fields, not yet aliased: 
 GQL Mutation.updateApiKeyPermissions | update with comparable fields, not yet aliased: API key permissions (needs a KeyBinder and grant store fixture)
 GQL Mutation.updateBlueprint | update with comparable fields, not yet aliased: blueprints
 GQL Mutation.updateCronJob | update with comparable fields, not yet aliased: other settings with no fixture on contractHarness yet
+GQL Mutation.updateDatabaseDatadogAPIKey | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet; the key is write-only, so no read shows what was sent
 GQL Mutation.updateDatabaseHighAvailability | update with comparable fields, not yet aliased: datastore settings (PUT ip-allow-list, read replicas, high availability) with no row yet
 GQL Mutation.updateIs2FARequiredForOrg | update with comparable fields, not yet aliased: workspace and organization settings
 GQL Mutation.updateLogStream | update with comparable fields, not yet aliased: log streams, metrics streams, router keys, saved searches and themes

@@ -2558,6 +2558,83 @@ const esDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
   },
+  "databases.datadogKeyLabel": {
+    message: "Clave de API de Datadog",
+    description:
+      "Datadog API key field label on the create form, Info and Customize recovery (w2/130; Render's datadogAPIKey)",
+  },
+  "databases.datadogKeyDescription": {
+    message:
+      "Opcional. Envía las métricas de esta base de datos a su cuenta de Datadog.",
+    description: "Create form hint under the Datadog API key field (w2/130)",
+  },
+  "databases.datadogKeyPlaceholder": {
+    message: "Pegue una clave de API de Datadog",
+    description:
+      "Datadog API key input placeholder (w2/130); the key is never shown after saving",
+  },
+  "databases.datadogSiteLabel": {
+    message: "Sitio de Datadog",
+    description: "Datadog site select label (w2/130; Render's datadogSite)",
+  },
+  "databases.datadogSiteDescription": {
+    message: "El sitio de su cuenta de Datadog. Por defecto, US1.",
+    description:
+      "Hint under the Datadog site select (w2/130): the default is US1",
+  },
+  "databases.datadogInfoOff": {
+    message: "No envía métricas a Datadog",
+    description:
+      "Info page Datadog row when the database sends no metrics to Datadog (w2/130)",
+  },
+  "databases.datadogInfoOn": {
+    message: "Enviando métricas a Datadog ({site})",
+    description:
+      "Info page Datadog row when monitored; {site} is the Datadog site code such as US1 (w2/130)",
+  },
+  "databases.datadogEdit": {
+    message: "Editar",
+    description: "Info page Datadog row: edit button (w2/130)",
+  },
+  "databases.datadogSave": {
+    message: "Guardar",
+    description: "Info page Datadog row: save button (w2/130)",
+  },
+  "databases.datadogRemove": {
+    message: "Quitar",
+    description:
+      "Info page Datadog row: stop sending metrics to Datadog (w2/130)",
+  },
+  "databases.datadogCancel": {
+    message: "Cancelar",
+    description: "Info page Datadog row: cancel button (w2/130)",
+  },
+  "databases.datadogSaved": {
+    message: "Monitorización de Datadog guardada",
+    description: "Toast after saving a database's Datadog monitoring (w2/130)",
+  },
+  "databases.datadogRemoved": {
+    message: "Monitorización de Datadog eliminada",
+    description:
+      "Toast after removing a database's Datadog monitoring (w2/130)",
+  },
+  "databases.datadogSaveError": {
+    message: "No se pudo guardar la monitorización de Datadog.",
+    description:
+      "Fallback error when saving a database's Datadog monitoring fails (w2/130)",
+  },
+  "databases.datadogReplaceHint": {
+    message:
+      "Una clave guardada nunca se muestra. Introduzca una nueva para reemplazarla.",
+    description:
+      "Info page hint: a saved Datadog key is never shown, and a new one replaces it (w2/130)",
+  },
+  "databases.datadogRecoveryHint": {
+    message:
+      "Déjelo vacío para copiar la clave y el sitio de Datadog de esta base de datos.",
+    description:
+      "Customize recovery hint: an empty Datadog key copies the source's key and site (w2/130)",
+  },
 };
 
 export default esDatabases;

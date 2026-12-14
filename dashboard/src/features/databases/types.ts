@@ -85,6 +85,11 @@ export interface DatabaseDetailView extends DatabaseView {
    * switch shows while the standby converges. Absent → the observed value.
    */
   highAvailabilityRequested?: boolean;
+  /**
+   * The Datadog site the database's metrics go to (`US1`…), null when it is
+   * not monitored (w2/130). The API key is never readable.
+   */
+  datadogSite?: string | null;
   /** Render's diskAutoscalingEnabled read field. */
   diskAutoscalingEnabled: boolean;
   poolerEnabled: boolean;

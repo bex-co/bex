@@ -2576,6 +2576,83 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
   },
+  "databases.datadogKeyLabel": {
+    message: "API-ключ Datadog",
+    description:
+      "Datadog API key field label on the create form, Info and Customize recovery (w2/130; Render's datadogAPIKey)",
+  },
+  "databases.datadogKeyDescription": {
+    message:
+      "Необязательно. Отправляет метрики этой базы данных в ваш аккаунт Datadog.",
+    description: "Create form hint under the Datadog API key field (w2/130)",
+  },
+  "databases.datadogKeyPlaceholder": {
+    message: "Вставьте API-ключ Datadog",
+    description:
+      "Datadog API key input placeholder (w2/130); the key is never shown after saving",
+  },
+  "databases.datadogSiteLabel": {
+    message: "Сайт Datadog",
+    description: "Datadog site select label (w2/130; Render's datadogSite)",
+  },
+  "databases.datadogSiteDescription": {
+    message: "Сайт вашего аккаунта Datadog. По умолчанию US1.",
+    description:
+      "Hint under the Datadog site select (w2/130): the default is US1",
+  },
+  "databases.datadogInfoOff": {
+    message: "Метрики в Datadog не отправляются",
+    description:
+      "Info page Datadog row when the database sends no metrics to Datadog (w2/130)",
+  },
+  "databases.datadogInfoOn": {
+    message: "Метрики отправляются в Datadog ({site})",
+    description:
+      "Info page Datadog row when monitored; {site} is the Datadog site code such as US1 (w2/130)",
+  },
+  "databases.datadogEdit": {
+    message: "Изменить",
+    description: "Info page Datadog row: edit button (w2/130)",
+  },
+  "databases.datadogSave": {
+    message: "Сохранить",
+    description: "Info page Datadog row: save button (w2/130)",
+  },
+  "databases.datadogRemove": {
+    message: "Удалить",
+    description:
+      "Info page Datadog row: stop sending metrics to Datadog (w2/130)",
+  },
+  "databases.datadogCancel": {
+    message: "Отмена",
+    description: "Info page Datadog row: cancel button (w2/130)",
+  },
+  "databases.datadogSaved": {
+    message: "Мониторинг Datadog сохранён",
+    description: "Toast after saving a database's Datadog monitoring (w2/130)",
+  },
+  "databases.datadogRemoved": {
+    message: "Мониторинг Datadog удалён",
+    description:
+      "Toast after removing a database's Datadog monitoring (w2/130)",
+  },
+  "databases.datadogSaveError": {
+    message: "Не удалось сохранить мониторинг Datadog.",
+    description:
+      "Fallback error when saving a database's Datadog monitoring fails (w2/130)",
+  },
+  "databases.datadogReplaceHint": {
+    message:
+      "Сохранённый ключ никогда не показывается. Введите новый, чтобы заменить его.",
+    description:
+      "Info page hint: a saved Datadog key is never shown, and a new one replaces it (w2/130)",
+  },
+  "databases.datadogRecoveryHint": {
+    message:
+      "Оставьте пустым, чтобы скопировать ключ и сайт Datadog этой базы данных.",
+    description:
+      "Customize recovery hint: an empty Datadog key copies the source's key and site (w2/130)",
+  },
 };
 
 export default ruDatabases;

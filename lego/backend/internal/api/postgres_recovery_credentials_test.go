@@ -177,11 +177,14 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 	if persisted.Spec.Recovery == nil || persisted.Spec.Recovery.SourceDatabase != db.Name || persisted.Spec.Recovery.TargetTime != "2026-09-10T00:00:00Z" {
 		t.Fatalf("wrong recovery intent: %+v", persisted.Spec.Recovery)
 	}
-	for _, field := range []string{"datadogApiKey", "datadogSite"} {
-		body := `{"restoreName":"unsupported","` + field + `":"value"}`
-		res = do(t, h, "POST", path+"/recovery", testToken, body)
-		if res.Code != 400 || !strings.Contains(res.Body.String(), field) {
-			t.Fatalf("%s: %d %s", field, res.Code, res.Body.String())
-		}
+	// Render's Datadog recovery fields are judged: an unknown site is a named
+	// 400, and a key on a platform with no store for it answers 503 (w2/130).
+	res = do(t, h, "POST", path+"/recovery", testToken, `{"restoreName":"unsupported","datadogSite":"moon"}`)
+	if res.Code != 400 || !strings.Contains(res.Body.String(), "datadogSite") {
+		t.Fatalf("datadogSite: %d %s", res.Code, res.Body.String())
+	}
+	res = do(t, h, "POST", path+"/recovery", testToken, `{"restoreName":"unsupported","datadogApiKey":"value"}`)
+	if res.Code != 503 || strings.Contains(res.Body.String(), "value") {
+		t.Fatalf("datadogApiKey: %d %s", res.Code, res.Body.String())
 	}
 }

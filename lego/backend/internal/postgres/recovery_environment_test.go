@@ -403,18 +403,15 @@ func TestRecoverEnvironmentID(t *testing.T) {
 		}
 	})
 
-	t.Run("datadog recovery fields stay refused by name", func(t *testing.T) {
+	t.Run("an unconfigured platform refuses the datadog recovery fields with 503", func(t *testing.T) {
 		svc, _ := seedSourceInEnv(t, true)
-		for _, body := range []struct {
-			payload string
-			field   string
-		}{
-			{`{"restoreName":"restored","datadogApiKey":"k"}`, "datadogApiKey"},
-			{`{"restoreName":"restored","datadogSite":"US1"}`, "datadogSite"},
+		for _, payload := range []string{
+			`{"restoreName":"restored","datadogApiKey":"k"}`,
+			`{"restoreName":"restored","datadogSite":"US1"}`,
 		} {
-			w := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recovery", body.payload)
-			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "recovery field "+body.field+" is unsupported") {
-				t.Fatalf("POST /recovery %s = %d %s, want named 400 for %s", body.payload, w.Code, w.Body.String(), body.field)
+			w := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recovery", payload)
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("POST /recovery %s = %d %s, want 503", payload, w.Code, w.Body.String())
 			}
 		}
 	})
