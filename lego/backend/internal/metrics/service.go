@@ -945,6 +945,14 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 	// REST's parse gives the same input.
 	quants := normalizeQuantiles(q.Quantiles)
 	if len(quants) > maxLatencyQuantiles {
+		// The count is judged only past authorization, like the range check
+		// below: authorize the named resource the way metricsInWindow does,
+		// so an unauthorized caller reads that refusal, never this count
+		// 400 — and an authorized over-budget request still spends no
+		// backend read (budgetService's contract).
+		if _, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, q.App); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: at most %d latency percentiles per request", core.ErrBadRequest, maxLatencyQuantiles)
 	}
 	if !isLatency || len(quants) <= 1 {
