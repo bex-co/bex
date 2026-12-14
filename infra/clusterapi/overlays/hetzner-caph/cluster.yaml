@@ -1053,8 +1053,8 @@ spec:
         kind: HCloudMachineTemplate
         # Repointed to the rotated template (w1/m36 t001; cx33 rollback per
         # docs/ADR053) — this repoint is what rolls the pool onto the new shape.
-        name: bex-tenant-0-k134-cx33
-      version: v1.34.9
+        name: bex-tenant-0-k135-cx33
+      version: v1.35.12
   rolloutAfter: "2026-11-26T14:25:51Z" # w6/m624 t003: roll onto the ImageVolume kubelet gate (the API server carries it since 30588c6353)
 ---
 apiVersion: cluster.x-k8s.io/v1beta1
@@ -2051,6 +2051,18 @@ spec:
   template:
     spec:
       imageName: bex-worker-k8s-1-34
+      placementGroupName: tenant-0
+      type: cx33
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  name: bex-tenant-0-k135-cx33
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35
       placementGroupName: tenant-0
       type: cx33
 ---
