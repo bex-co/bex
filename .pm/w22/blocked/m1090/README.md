@@ -1,6 +1,6 @@
 # w22 · m1090 — Stripe never holds a dashboard page's GraphQL batch, and every batch member is timed under its own name
 
-**Worker:** worker22 **Goal:** a dashboard page's reads answer without waiting for Stripe. Billing readiness makes half the Stripe calls and goes out on its own request. bex-api's GraphQL metrics give each batched operation its own time, so slow operations are ranked by what they cost instead of what they were batched with. **Status:** blocked (t001, t002, t003, t005, t006 done)
+**Worker:** worker22 **Goal:** a dashboard page's reads answer without waiting for Stripe. Billing readiness makes half the Stripe calls and goes out on its own request. bex-api's GraphQL metrics give each batched operation its own time, so slow operations are ranked by what they cost instead of what they were batched with. **Status:** blocked (t001, t002, t003, t005, t006 done; t004 step 1 done 2026-12-14)
 
 ## Tasks (in order)
 
@@ -51,3 +51,17 @@ Total: **7 tasks, ~4h25m**.
 - **Gate:** pin must carry `0022694050`. Then:
   1. t004 step 1: as the QA user (`bash scripts/qa-login.sh`), time `BillingReadiness` alone 7 times for the Pro workspace against `https://api.bex.co/graphql`, subtract a `query { __typename }` round trip, and record the median (definition of done point 4, at most 0.2 s). Log the session out.
   2. Park again until 48 hours after that pin for step 2's re-ranked table (point 5) and step 3's board item for the slowest operation left. Then t007.
+
+## Gate cleared, point 4 measured, parked again (2026-12-14)
+
+- **Gate (verified evidence):** production pin `97f461a0ab26` (`a80bd981b3`, 2026-12-14T00:30Z) carries `0022694050` (`git merge-base --is-ancestor 0022694050 97f461a0ab26`). Production runs it: both `bex-system/bex-api` pods and `dashboard/dashboard` run the pinned digests, and the `bex-api` pods started at 00:35:53Z and 00:36:11Z.
+- **t004 step 1, definition of done point 4 (holds):** `BillingReadiness` was sent alone 7 times for the QA user's Pro workspace, on 2026-12-14 between 01:25:40Z and 01:26:15Z. The QA session was logged out afterwards.
+  - Server time is read from `bex_api_graphql_operation_duration_seconds{operation="workspaceBillingReadiness"}` on each `bex-api` pod, before and after each call. The count rose by exactly 1 per call, so no other caller was mixed in.
+  - Median: **0.191 s** (range 0.177 to 0.208 s). Before: about 0.42 s.
+  - An earlier run of 7 calls, each on a fresh connection, gave a median of 0.193 s (0.176 to 0.326 s).
+  - Measured from the client, each call rode a connection that a `query { __typename }` had just warmed, and that round trip was subtracted. The median was 0.17 s. Round trips from this host ranged from 0.22 to 0.63 s, so client timing alone could not resolve the gate, and the histogram is the figure of record.
+- **Not yet:** point 5 needs 48 hours of honest per-operation data after the pin. So does t004 step 3's item for the slowest operation left.
+- **Gate now:** date gate 2026-12-16T00:40Z. Then:
+  1. t004 step 2: re-rank `bex_api_graphql_operation_duration_seconds` over the 48 hours since 2026-12-14T00:36Z by total time, with count, mean, p95 and p99, and put the table in this README. Check that `user`'s mean is under 0.05 s.
+  2. t004 step 3: file the slowest operation left as its own board item.
+  3. t007.
