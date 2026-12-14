@@ -61,6 +61,26 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		t.Fatal(err)
 	}
 
+	// Render's OpenAPI of 2026-12-09 lists invalid_idle_timeout_seconds, so REST
+	// answers a 59 s idle timeout with the code GraphQL and MCP answer, which
+	// both SDKs read (w22/055). It has its own subtest because the table below
+	// also accepts a REST answer without a code the pin lacks.
+	t.Run("--idle-timeout 59", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(`{"ownerId":"tea-a","idleTimeoutSeconds":59}`))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var got struct {
+			Code   string         `json:"code"`
+			Params map[string]any `json:"params"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		if rec.Code != http.StatusBadRequest || got.Code != sandbox.CodeInvalidIdleTimeoutSeconds || got.Params["minimumNonZero"] != float64(60) {
+			t.Fatalf("= %d %s, want 400 %s with minimumNonZero 60", rec.Code, rec.Body.String(), sandbox.CodeInvalidIdleTimeoutSeconds)
+		}
+	})
+
 	group := "sbg-" + strings.Repeat("a", 20)
 	sbx := "sbx-" + strings.Repeat("b", 20)
 	for _, tc := range []struct {
@@ -68,7 +88,6 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		status                   int
 		code                     string
 	}{
-		{"--idle-timeout 59", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","idleTimeoutSeconds":59}`, 400, "invalid_idle_timeout_seconds"},
 		// Groups are served since w22/m311; this server has no control-plane
 		// store, so a request that names one is a named 503, never a create
 		// outside any group and never an unfiltered list.

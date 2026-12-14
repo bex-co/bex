@@ -393,7 +393,7 @@
         "typescript": null,
         "python": null,
         "sdks": "Python's ErrorCode enum and TypeScript's create-sandbox 400 description name it; neither maps it to a class, so both raise ClientError",
-        "bex": "400 with the code on GraphQL createSandbox and MCP spawn_sandbox; REST answers 400 with the message and params and carries the code once the pinned OpenAPI's errorCode vocabulary does (w8/411; Render's live OpenAPI lists it on 2026-12-09, the pin does not)",
+        "bex": "400 with the code on REST POST /sandboxes, GraphQL createSandbox and MCP spawn_sandbox; REST carries it since the round-11 pin of Render's 2026-12-09 OpenAPI put it in the errorCode vocabulary w8/411 filters by (w7/m905, w22/055)",
         "pinnedBy": "internal/sandbox/cli_flags_test.go, internal/api/sandbox_create_flags_gate_test.go"
       }
     ],
