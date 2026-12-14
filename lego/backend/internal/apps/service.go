@@ -6162,18 +6162,22 @@ func (s *Service) scale(ctx context.Context, a *appv1alpha1.App, replicas int32)
 	if a.Spec.Disk != nil && replicas > 1 {
 		return AppView{}, fmt.Errorf("%w: a service with a disk cannot run more than one instance; detach the disk first", core.ErrBadRequest)
 	}
+	// Validation first (the type and disk checks above already ran so):
+	// an out-of-range or over-cap count is a 400 on its own merits, never
+	// masked by the billing refusal a valid increase meets below, as
+	// UpdateDisk's validation does (#486).
+	if err := validateInstanceCount("numInstances", replicas); err != nil {
+		return AppView{}, err
+	}
+	if err := checkAppInstanceCap(a, replicas); err != nil {
+		return AppView{}, err
+	}
 	fromReplicas := a.Spec.Replicas
 	increasing := replicas > fromReplicas
 	if increasing {
 		if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 			return AppView{}, err
 		}
-	}
-	if err := validateInstanceCount("numInstances", replicas); err != nil {
-		return AppView{}, err
-	}
-	if err := checkAppInstanceCap(a, replicas); err != nil {
-		return AppView{}, err
 	}
 	if replicas == fromReplicas && a.ActiveReleaseConfig() == nil {
 		return s.view(a), nil
