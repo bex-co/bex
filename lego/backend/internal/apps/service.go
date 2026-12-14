@@ -5586,10 +5586,28 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 // Render's cron_job_run_started/ended service events, so the history is
 // can_view_activity: every role but Billing (w9/m621).
 func (s *Service) ListCronRuns(ctx context.Context, name, cursor string, limit int) ([]CronRunView, error) {
-	a, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, name)
+	a, err := s.authorizeCronRunsList(ctx, name)
 	if err != nil {
 		return nil, err
 	}
+	return s.listCronRunsFetched(ctx, a, cursor, limit)
+}
+
+// authorizeCronRunsList is the cron-run list head: it authorizes
+// can_view_activity on the service before any limit argument is judged,
+// returning the app the fetched tail reads. Adapters run it before judging
+// the limit so an unauthorized caller reads the authz refusal, never the
+// limit's 400. The verb is explicit so every path audits as the
+// ListCronRuns call recorded.
+func (s *Service) authorizeCronRunsList(ctx context.Context, name string) (*appv1alpha1.App, error) {
+	return s.AuthorizeAppAs(ctx, "apps.ListCronRuns", core.RelCanViewActivity, name)
+}
+
+// listCronRunsFetched reads the run history of an already-authorized
+// service: ListCronRuns for a caller the adapter already authorized
+// (authorizeCronRunsList), which still judges the limit here so a direct
+// verb call and an adapter call refuse out-of-range limits identically.
+func (s *Service) listCronRunsFetched(ctx context.Context, a *appv1alpha1.App, cursor string, limit int) ([]CronRunView, error) {
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
 		return nil, core.ErrNotFound
 	}

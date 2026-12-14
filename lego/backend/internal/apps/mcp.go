@@ -1102,6 +1102,12 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Description: "bex extension: list a cron job's runs newest first. Returns up to limit runs (default 10) plus a cursor to pass to the next call.",
 		InputSchema: mcputil.InputSchema[listCronJobRunsArgs](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCronJobRunsArgs) (*mcp.CallToolResult, listCronJobRunsResult, error) {
+		// Authorize before judging the limit, like ListDomains: an
+		// unauthorized caller reads the authz refusal, never the limit's 400.
+		a, err := s.authorizeCronRunsList(ctx, in.ServiceID)
+		if err != nil {
+			return nil, listCronJobRunsResult{}, err
+		}
 		limit := 10
 		if in.Limit != nil {
 			if err := core.CheckLimitRange(int64(*in.Limit), core.MaxPageLimit); err != nil {
@@ -1109,7 +1115,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			}
 			limit = *in.Limit
 		}
-		runs, err := s.ListCronRuns(ctx, in.ServiceID, in.Cursor, limit)
+		runs, err := s.listCronRunsFetched(ctx, a, in.Cursor, limit)
 		if err != nil {
 			return nil, listCronJobRunsResult{}, err
 		}

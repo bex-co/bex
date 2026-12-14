@@ -1625,6 +1625,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"serviceId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the limit, like ListDomains: an
+				// unauthorized caller reads the authz refusal, never the
+				// limit's 400.
+				a, err := s.authorizeCronRunsList(p.Context, p.Args["serviceId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				var limit int
 				if v, ok := p.Args["limit"].(int); ok {
 					if err := core.CheckLimitRange(int64(v), core.MaxPageLimit); err != nil {
@@ -1632,7 +1639,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 					limit = v
 				}
-				return s.ListCronRuns(p.Context, p.Args["serviceId"].(string), gqlutil.Str(p.Args, "cursor"), limit)
+				return s.listCronRunsFetched(p.Context, a, gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"cronJobRun": &graphql.Field{
