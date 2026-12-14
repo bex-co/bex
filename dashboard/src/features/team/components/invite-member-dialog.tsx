@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Loader2, UserPlus } from "lucide-react";
+import { Trans } from "react-i18next";
 import {
   Dialog,
   DialogClose,
@@ -21,7 +22,6 @@ import { Label } from "@/common/components/ui/label";
 import {
   Select,
   SelectContent,
-  SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
@@ -30,7 +30,9 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useInviteAddresses } from "@/features/team/hooks/use-invite-addresses";
 import { useInviteMember } from "@/features/team/hooks/use-invite-member";
 import { InviteErrorAlert } from "@/features/team/components/invite-error-alert";
-import { ROLES, type Role, type SeatUsage } from "@/features/team/types";
+import { RoleSelectItem } from "@/features/team/components/member-controls";
+import { RoleDocsLink } from "@/features/team/components/role-change-dialog";
+import type { Role, SeatUsage } from "@/features/team/types";
 import { upgradePlanTarget } from "@/features/workspaces/lib/update-plan";
 
 export interface InviteMemberDialogProps {
@@ -39,6 +41,15 @@ export interface InviteMemberDialogProps {
    *  addresses than seats left disable Send behind Render's seat-limit
    *  sentence and the upgrade CTA, before the server would refuse them. */
   seats?: SeatUsage | null;
+  /** The roles the workspace's plan lets an invite give (w10/m1107): the
+   *  role picker offers these, the first chosen to start, as Render's. */
+  roles: readonly Role[];
+  /** Controlled open state, for the Team search's `Invite <email>`; the
+   *  dialog's own trigger opens it either way. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Addresses the field starts with each time the dialog opens. */
+  initialEmails?: readonly string[];
   /** Called once any invite went out (the pending list refetches). */
   onInvited: () => void;
 }
@@ -63,19 +74,39 @@ function exceedsSeats(seats: SeatUsage | null, adding: number): boolean {
 export function InviteMemberDialog({
   workspaceId,
   seats = null,
+  roles,
+  open: openProp,
+  onOpenChange,
+  initialEmails,
   onInvited,
 }: InviteMemberDialogProps) {
   const { t } = useTranslations();
   const navigate = useNavigate();
   const emailId = useId();
   const roleId = useId();
+  const roleHelpId = useId();
   const fieldMessageId = useId();
   const planMessageId = useId();
   const { invite, busy, problem, clearProblem } = useInviteMember(workspaceId);
 
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = openProp ?? ownOpen;
+  function setOpen(next: boolean) {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  }
   const addresses = useInviteAddresses(clearProblem);
-  const [role, setRole] = useState<Role>("DEVELOPER");
+  // Each opening starts the field with `initialEmails` (the Team search's
+  // address for Render's `Invite <email>`).
+  const [seededOpen, setSeededOpen] = useState(false);
+  if (open !== seededOpen) {
+    setSeededOpen(open);
+    if (open && initialEmails?.length) addresses.seed(initialEmails);
+  }
+  // Render starts on the plan's first role; a pick the list no longer holds
+  // falls back to it too.
+  const [picked, setPicked] = useState<Role | null>(null);
+  const role = picked && roles.includes(picked) ? picked : roles[0];
 
   const { malformed } = addresses;
   const overSeats = exceedsSeats(seats, addresses.emails.length);
@@ -94,11 +125,11 @@ export function InviteMemberDialog({
 
   function reset() {
     addresses.reset();
-    setRole("DEVELOPER");
+    setPicked(null);
   }
 
   async function submit() {
-    if (busy) return;
+    if (busy || !role) return;
     const all = addresses.take();
     if (!all || exceedsSeats(seats, all.length)) return;
     const result = await invite(all, role);
@@ -130,7 +161,14 @@ export function InviteMemberDialog({
           <UserPlus /> {t("team.invite")}
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent
+        // The address field takes the focus, as Render's autoFocus does,
+        // even when it opens with a chip whose remove button comes first.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          document.getElementById(emailId)?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("team.inviteTitle")}</DialogTitle>
           <DialogDescription>{t("team.inviteDescription")}</DialogDescription>
@@ -193,21 +231,38 @@ export function InviteMemberDialog({
             <Select
               value={role}
               onValueChange={(value) => {
-                setRole(value as Role);
+                setPicked(value as Role);
                 clearProblem();
               }}
             >
-              <SelectTrigger id={roleId} className="w-full">
-                <SelectValue />
+              <SelectTrigger
+                id={roleId}
+                className="w-full"
+                aria-describedby={roleHelpId}
+              >
+                <SelectValue>
+                  {role ? t(`team.role.${role}`) : null}
+                </SelectValue>
               </SelectTrigger>
-              <SelectContent>
-                {ROLES.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {t(`team.role.${r}`)}
-                  </SelectItem>
+              {/* The trigger's width, so each role's description wraps
+                  under its name instead of running past a phone's edge. */}
+              <SelectContent className="w-(--radix-select-trigger-width)">
+                {roles.map((r) => (
+                  <RoleSelectItem
+                    key={r}
+                    value={r}
+                    label={t(`team.role.${r}`)}
+                    description={t(`team.roleDescription.${r}`)}
+                  />
                 ))}
               </SelectContent>
             </Select>
+            <p id={roleHelpId} className="text-sm text-muted-foreground">
+              <Trans
+                i18nKey="team.fieldRoleHelp"
+                components={{ a: <RoleDocsLink /> }}
+              />
+            </p>
           </div>
           {problem?.at === "alert" ? (
             <InviteErrorAlert

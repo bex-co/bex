@@ -83,9 +83,6 @@ vi.mock("@/features/audit/hooks/use-audit-log", () => ({
 vi.mock("@/features/audit/components/audit-log-panel", () => ({
   AuditLogPanel: () => <div>Audit log panel</div>,
 }));
-vi.mock("@/features/team/components/leave-workspace-card", () => ({
-  LeaveWorkspaceCard: () => <div>Leave workspace card</div>,
-}));
 vi.mock("@/features/workspaces/components/delete-workspace-card", () => ({
   DeleteWorkspaceCard: () => <div>Delete workspace card</div>,
 }));
@@ -128,11 +125,24 @@ const SELF: MemberView = {
   identityResolved: true,
   isSelf: true,
 };
+// The caller and another Admin: a member row's menu shows for anyone with
+// a teammate (w10/m1107).
+const OTHER_ADMIN: MemberView = {
+  ...SELF,
+  userId: "usr-other",
+  email: "other@example.com",
+  role: "ADMIN",
+  isSelf: false,
+};
 vi.mock("@/features/team/hooks/use-team", () => ({
   useTeam: () => ({
-    members: [{ ...SELF, role: team.canManage ? "ADMIN" : "DEVELOPER" }],
+    members: [
+      { ...SELF, role: team.canManage ? "ADMIN" : "DEVELOPER" },
+      OTHER_ADMIN,
+    ],
     invites: [],
-    seats: { used: 1, limit: 0 },
+    seats: { used: 2, limit: 0, assignableRoles: ["DEVELOPER", "ADMIN"] },
+    assignableRoles: ["DEVELOPER", "ADMIN"],
     loading: false,
     error: undefined,
     canManage: team.canManage,
@@ -151,6 +161,9 @@ vi.mock("@/features/team/hooks/use-remove-member", () => ({
 }));
 vi.mock("@/features/team/hooks/use-resend-invite", () => ({
   useResendInvite: () => ({ resendInvite: vi.fn(), resending: null }),
+}));
+vi.mock("@/features/team/hooks/use-leave-workspace", () => ({
+  useLeaveWorkspace: () => ({ leave: vi.fn(), busy: false }),
 }));
 vi.mock("@/features/team/hooks/use-invite-member", () => ({
   useInviteMember: () => ({
@@ -243,15 +256,20 @@ const ROLE_LINES: Record<string, string[]> = {
 
 /** What a section draws for its role: which role lines it holds (ready
  *  copy, or the frame's reserved copy) and, for Team, whether the caller's
- *  member row has the Admin's Remove control. */
+ *  member row has its menu (Leave workspace, w10/m1107). */
 function roleShape(section: Element) {
   const name =
     section.getAttribute("id") ?? section.getAttribute("data-skeleton-region")!;
   const text = section.textContent ?? "";
+  const ownRow =
+    section.querySelector("[data-skeleton-region=member-row]") ??
+    [...section.querySelectorAll("tr")].find((row) =>
+      row.textContent?.includes("(you)"),
+    );
   return {
     lines: ROLE_LINES[name]?.filter((line) => text.includes(line)) ?? [],
-    removeControl:
-      name === "team" && section.querySelector(".lucide-trash-2") !== null,
+    rowMenu:
+      name === "team" && ownRow?.querySelector(".lucide-ellipsis") != null,
   };
 }
 
@@ -383,7 +401,7 @@ describe("Workspace Settings pending frame by role (w7/094)", () => {
       ]),
     );
     expect(shapes["overlapping-deploy-policy"].lines).toEqual([]);
-    expect(shapes.team).toEqual({ lines: ["Invite"], removeControl: true });
+    expect(shapes.team).toEqual({ lines: ["Invite"], rowMenu: true });
     expect(shapes.notifications.lines).toEqual([]);
     expect(shapes.agents.lines).toEqual(ROLE_LINES.agents.slice(1));
     expect(railSections(pending.container)).toContain("audit-logs");

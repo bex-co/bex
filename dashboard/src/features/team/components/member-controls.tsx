@@ -1,7 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { useId, type ReactNode } from "react";
 import { Badge } from "@/common/components/ui/badge";
-import { Button } from "@/common/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -16,7 +14,6 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { PanelTableHeader } from "@/common/components/panel-states";
-import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 /*
@@ -35,12 +32,16 @@ import { useTranslations } from "@/common/hooks/use-translations";
 export function MemberIdentity({
   identity,
   isSelf,
+  selfMarker = "badge",
   avatar,
   details,
   children,
 }: {
   identity: string;
   isSelf: boolean;
+  /** How the caller's own row says so: a "You" badge, or Render's Team
+   *  table's muted "(you)" after the email (w10/m1107). */
+  selfMarker?: "badge" | "suffix";
   /** The member's avatar before their name, as Render's members list draws
    *  it (w1/m648). */
   avatar?: ReactNode;
@@ -74,7 +75,11 @@ export function MemberIdentity({
           <span className="min-w-0 max-w-full break-words">{identity}</span>
         </>
       )}
-      {isSelf ? (
+      {isSelf && selfMarker === "suffix" ? (
+        <span className="shrink-0 text-muted-foreground">
+          {t("team.youSuffix")}
+        </span>
+      ) : isSelf ? (
         <Badge variant="secondary" className="shrink-0">
           {t("team.you")}
         </Badge>
@@ -84,11 +89,54 @@ export function MemberIdentity({
   );
 }
 
-/** A member row's role dropdown over `roles`, each named by `label`. */
+/**
+ * One role in a role picker: its name, with Render's description of the role
+ * under it when `description` is given (its member-roles chunk, w10/m1107).
+ * The option is named by the role alone and described by the sentence; a
+ * picker that shows descriptions names the chosen role in its trigger itself
+ * (`SelectValue`'s children), so the sentence stays in the list.
+ */
+export function RoleSelectItem({
+  value,
+  label,
+  description,
+}: {
+  value: string;
+  label: string;
+  description?: string;
+}) {
+  const labelId = useId();
+  const descriptionId = useId();
+  if (!description) {
+    return <SelectItem value={value}>{label}</SelectItem>;
+  }
+  return (
+    <SelectItem
+      value={value}
+      textValue={label}
+      aria-labelledby={labelId}
+      aria-describedby={descriptionId}
+    >
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span id={labelId}>{label}</span>
+        <span
+          id={descriptionId}
+          className="text-xs whitespace-normal text-muted-foreground"
+        >
+          {description}
+        </span>
+      </span>
+    </SelectItem>
+  );
+}
+
+/** A member row's role dropdown over `roles`, each named by `label` and,
+ *  when given, described by `description`. */
 export function RoleSelect<R extends string>({
   value,
   roles,
   label,
+  description,
   ariaLabel,
   disabled,
   onChange,
@@ -96,6 +144,7 @@ export function RoleSelect<R extends string>({
   value: R;
   roles: readonly R[];
   label: (role: R) => string;
+  description?: (role: R) => string;
   ariaLabel: string;
   disabled?: boolean;
   onChange: (role: R) => void;
@@ -111,68 +160,21 @@ export function RoleSelect<R extends string>({
         className="w-[7.5rem] @md:w-[150px]"
         aria-label={ariaLabel}
       >
-        <SelectValue />
+        <SelectValue>{description ? label(value) : undefined}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent
+        className={description ? "w-60 max-w-[calc(100vw-2rem)]" : undefined}
+      >
         {roles.map((role) => (
-          <SelectItem key={role} value={role}>
-            {label(role)}
-          </SelectItem>
+          <RoleSelectItem
+            key={role}
+            value={role}
+            label={label(role)}
+            description={description?.(role)}
+          />
         ))}
       </SelectContent>
     </Select>
-  );
-}
-
-/**
- * A member row's remove action: the icon button (a spinner while `busy`) that
- * opens the confirmation, and calls `onConfirm` once it is confirmed.
- */
-export function RemoveMemberButton({
-  ariaLabel,
-  busy,
-  title,
-  description,
-  cancelLabel,
-  confirmLabel,
-  onConfirm,
-}: {
-  ariaLabel: string;
-  busy: boolean;
-  title: string;
-  description: string;
-  cancelLabel: string;
-  confirmLabel: string;
-  onConfirm: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <ConfirmDialog
-      open={open}
-      onOpenChange={setOpen}
-      trigger={
-        <Button
-          variant="ghost"
-          size="icon"
-          disabled={busy}
-          aria-label={ariaLabel}
-        >
-          {busy ? (
-            <Loader2 className="animate-spin" />
-          ) : (
-            <Trash2 className="text-destructive" />
-          )}
-        </Button>
-      }
-      title={title}
-      description={description}
-      cancelLabel={cancelLabel}
-      confirmLabel={confirmLabel}
-      onConfirm={() => {
-        setOpen(false);
-        onConfirm();
-      }}
-    />
   );
 }
 

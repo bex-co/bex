@@ -46,8 +46,17 @@ export interface InviteView {
 
 /** Seat consumption — Render's owner.usage.users {used, limit} (w1/m33).
  *  `used` counts accepted members plus outstanding invites (the same formula
- *  the server's invite cap enforces); `limit` 0 means unlimited. */
+ *  the server's invite cap enforces); `limit` 0 means unlimited.
+ *  `assignableRoles` is the roles the workspace's plan lets an invite or a
+ *  role change give, in the ladder's order (w10/m1107): both role pickers
+ *  offer these and no other, as Render's pickers follow the plan. */
 export interface SeatUsage {
   used: number;
   limit: number;
+  assignableRoles: readonly Role[];
+}
+
+/** Whether a string from the wire is one of the five roles. */
+export function isRole(value: unknown): value is Role {
+  return (ROLES as readonly unknown[]).includes(value);
 }

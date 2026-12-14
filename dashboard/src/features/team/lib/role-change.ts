@@ -26,7 +26,18 @@ export function roleChangeStep(
   role: Role,
   admins: number,
 ): RoleChangeStep {
-  if (member.role === "ADMIN" && admins <= 1) return "last-admin";
+  if (isLastAdmin(member, admins)) return "last-admin";
   if (!member.isSelf && role !== "ADMIN") return "apply";
   return "confirm";
+}
+
+/**
+ * Whether `member` is the workspace's only Admin, so stepping down, leaving
+ * or being removed would leave it with none: Render's `isLastAdmin`, which
+ * opens "Workspaces must have at least one admin" instead of the role or
+ * Leave dialog (w10/m1106, w10/m1107). The server refuses the same
+ * (`LAST_ADMIN`); this only asks first.
+ */
+export function isLastAdmin(member: MemberView, admins: number): boolean {
+  return member.role === "ADMIN" && admins <= 1;
 }

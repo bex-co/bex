@@ -8,7 +8,8 @@
 
 # Members + seat usage in ONE request (both viewer-and-up): seat usage is
 # Render's owner.usage.users {used, limit} (w1/m33) — used counts accepted
-# members plus outstanding invites; limit 0 means unlimited.
+# members plus outstanding invites; limit 0 means unlimited. assignableRoles
+# is the roles the plan lets the pickers offer (w10/m1107).
 query WorkspaceMembers($workspaceId: String!) {
   workspaceMembers(workspaceId: $workspaceId) {
     userId
@@ -28,6 +29,7 @@ query WorkspaceMembers($workspaceId: String!) {
   workspaceSeatUsage(workspaceId: $workspaceId) {
     used
     limit
+    assignableRoles
   }
 }
 

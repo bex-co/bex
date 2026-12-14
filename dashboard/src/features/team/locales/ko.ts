@@ -27,28 +27,18 @@ const koTeam: Record<string, TranslationEntry> = {
     description: "Accepted-member table empty-state description",
   },
   "team.noMatchesTitle": {
-    message: "일치하는 멤버 없음",
-    description: "Accepted-member search no-results title",
-  },
-  "team.noMatchesBody": {
-    message: "다른 이메일이나 ID로 검색해 보세요.",
-    description: "Accepted-member search no-results description",
+    message: "일치하는 결과 없음",
+    description:
+      "Team table: the search matches no member or invite (Render's words)",
   },
   "team.colMember": {
-    message: "멤버",
-    description: "Team table column header — the member identity",
+    message: "멤버 이메일",
+    description:
+      "Team table column header — the member's or invite's email (Render's words)",
   },
   "team.colRole": {
     message: "역할",
     description: "Team table column header — the member's role",
-  },
-  "team.colEmail": {
-    message: "이메일",
-    description: "Pending invites table column header",
-  },
-  "team.pendingTitle": {
-    message: "대기 중인 초대",
-    description: "Heading above the pending-invites table",
   },
   "team.invite": {
     message: "초대",
@@ -105,46 +95,24 @@ const koTeam: Record<string, TranslationEntry> = {
     description:
       "Plan role-gate refusal in the invite dialog — shown when the chosen role isn't available on the current plan",
   },
-  "team.remove": {
-    message: "제거",
-    description: "Remove-member button / confirm label",
-  },
   "team.roleFor": {
     message: "{identity}의 역할",
     description:
       "Accessible name of a member row's role picker, naming the member (w4/150)",
   },
-  "team.removeMember": {
-    message: "{identity} 제거",
-    description:
-      "Accessible name of a member row's remove control, naming the member (w4/150)",
-  },
   "team.removeTitle": {
-    message: "멤버를 제거할까요?",
-    description: "Remove-member confirmation dialog title",
-  },
-  "team.removeConfirm": {
-    message:
-      "{identity} 계정은 이 워크스페이스에 대한 접근 권한을 즉시 잃습니다.",
-    description: "Remove-member confirmation dialog body",
-  },
-  "team.removeRevokesKeys": {
-    message:
-      "{identity} 계정이 여기에서 만든 API 키도 모두 폐기되며, 해당 키로 인증하는 자동화가 중단될 수 있습니다.",
-    description:
-      "Remove-member dialog warning (w2/m163): removal disposes of the member's machine credentials, so an admin must see the cost before confirming rather than discovering it as an outage",
-  },
-  "team.removeCancel": {
-    message: "취소",
-    description: "Remove-member confirmation cancel button",
+    message: "팀 멤버를 제거할까요?",
+    description: "Title of Render's dialog removing another member",
   },
   "team.removeSuccess": {
-    message: "멤버를 제거했습니다",
-    description: "Toast after a successful remove",
+    message: "{identity}님을 {workspace}에서 제거했습니다.",
+    description: "Toast after another member is removed (Render's words)",
   },
   "team.removeError": {
-    message: "해당 멤버를 제거하지 못했습니다",
-    description: "Toast after a failed remove",
+    message:
+      "죄송합니다. 이 팀 멤버를 제거하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Remove dialog: the removal failed without a server reason (Render's words)",
   },
   "team.lastAdminError": {
     message: "워크스페이스에는 관리자가 최소 한 명 있어야 합니다.",
@@ -267,13 +235,10 @@ const koTeam: Record<string, TranslationEntry> = {
     description:
       'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
-  "team.revokeInvite": {
-    message: "취소",
-    description: "Revoke pending-invite button",
-  },
   "team.resendInvite": {
-    message: "다시 보내기",
-    description: "Resend pending-invite button (fresh email, refreshed expiry)",
+    message: "초대 다시 보내기",
+    description:
+      "Pending invite row menu item: resend the invite (fresh email, refreshed expiry)",
   },
   "team.resendInviteSuccess": {
     message: "{email}로 초대를 다시 보냈습니다",
@@ -299,52 +264,24 @@ const koTeam: Record<string, TranslationEntry> = {
       "Badge on a member row whose account has a second factor enrolled",
   },
   "team.leaveTitle": {
-    message: "워크스페이스 나가기",
-    description: "Title of the leave-workspace card in workspace settings",
-  },
-  "team.leaveDescription": {
-    message:
-      "{workspace} 워크스페이스의 멤버십을 포기합니다. 이 워크스페이스의 서비스와 데이터에 대한 접근 권한을 잃고, 여기에서 만든 API 키는 작동하지 않게 됩니다. 관리자가 다시 초대할 수 있습니다.",
-    description: "Description of the leave-workspace card",
+    message: "워크스페이스를 나갈까요?",
+    description:
+      "Title of Render's dialog leaving the workspace from your own row",
   },
   "team.leaveAction": {
     message: "워크스페이스 나가기",
-    description: "Label of the leave-workspace button",
-  },
-  "team.leaveConfirmTitle": {
-    message: "이 워크스페이스를 나갈까요?",
-    description: "Title of the leave-workspace confirmation dialog",
-  },
-  "team.leaveConfirm": {
-    message:
-      "{workspace} 워크스페이스에 대한 접근 권한을 잃고, 여기에서 만든 API 키는 폐기됩니다. 관리자가 초대해야만 다시 참여할 수 있습니다.",
-    description: "Body of the leave-workspace confirmation dialog",
-  },
-  "team.leaveCancel": {
-    message: "취소",
-    description: "Cancel label in the leave-workspace confirmation dialog",
-  },
-  "team.leaveErrorTitle": {
-    message: "워크스페이스를 나갈 수 없습니다",
-    description: "Title of the inline error when leaving is refused",
+    description:
+      "Your own row's menu item and the Leave dialog's confirm button (Render's words)",
   },
   "team.leaveError": {
-    message: "워크스페이스 나가기에 실패했습니다. 다시 시도하세요.",
-    description: "Fallback message when leaving fails without a server reason",
-  },
-  "team.leaveLastAdminReason": {
     message:
-      "마지막 관리자입니다. 워크스페이스에 관리자가 계속 남아 있도록 먼저 다른 사람을 관리자로 지정하세요.",
-    description: "Reason the Leave action is disabled for the last admin",
+      "죄송합니다. 이 워크스페이스에서 나가지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Leave dialog: leaving failed without a server reason (Render's words)",
   },
   "team.you": {
     message: "나",
     description: "Badge marking the caller's own row in the members table",
-  },
-  "team.removeSelfReason": {
-    message: "본인은 제거할 수 없습니다. 대신 워크스페이스를 나가세요.",
-    description:
-      "Reason the Remove control is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "2단계 인증 사용 중",
@@ -371,14 +308,6 @@ const koTeam: Record<string, TranslationEntry> = {
   "team.inviteAcceptError": {
     message: "초대를 수락하지 못했습니다",
     description: "Toast when redeeming an invite token fails",
-  },
-  "team.revokeInviteSuccess": {
-    message: "초대를 취소했습니다",
-    description: "Toast after a successful invite revoke",
-  },
-  "team.revokeInviteError": {
-    message: "초대를 취소하지 못했습니다",
-    description: "Toast after a failed invite revoke",
   },
   "team.errorTitle": {
     message: "팀을 불러오지 못했습니다",
@@ -431,7 +360,7 @@ const koTeam: Record<string, TranslationEntry> = {
   "team.inviteErrorTitle": {
     message: "오류가 발생했습니다.",
     description:
-      "Title of the invite dialog's inline error alert (Render's words)",
+      "Title of the inline error in the invite dialog and in the Cancel invite, Leave and Remove dialogs (Render's words)",
   },
   "team.invitePartial": {
     message: "다음 주소로 초대를 보내지 못했습니다: {emails}",
@@ -453,6 +382,127 @@ const koTeam: Record<string, TranslationEntry> = {
       "워크스페이스 좌석 한도를 초과했습니다. 업그레이드하거나 이메일 주소를 빼 주세요.",
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
+  },
+  "team.youSuffix": {
+    message: "(나)",
+    description:
+      "Muted marker after the caller's own email in the Team table (Render's words)",
+  },
+  "team.rowActions": {
+    message: "{identity} 작업",
+    description:
+      "Accessible name of a Team row's menu button, naming the member or invite",
+  },
+  "team.pendingInvite": {
+    message: "대기 중인 초대",
+    description:
+      "Badge on a pending invite's row in the Team table (Render's words)",
+  },
+  "team.inviteExpires": {
+    message: "{when} 만료",
+    description:
+      "Pending invite badge tooltip; {when} is a relative time such as 'in 7 days' (Render's words)",
+  },
+  "team.inviteExpired": {
+    message: "{when} 만료됨",
+    description:
+      "Pending invite badge tooltip once the invite lapsed; {when} is a relative time such as '2 days ago' (Render's words)",
+  },
+  "team.resetSearch": {
+    message: "검색 초기화",
+    description:
+      "Link clearing a Team search that matched nothing (Render's words)",
+  },
+  "team.inviteSearched": {
+    message: "{email} 초대",
+    description:
+      "Link opening the invite dialog with the searched address when a Team search for a valid email matches nothing (Render's words)",
+  },
+  "team.removeAction": {
+    message: "팀 멤버 제거",
+    description:
+      "Another member's row menu item and the Remove dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteAction": {
+    message: "초대 취소",
+    description:
+      "Pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteTitle": {
+    message: "초대를 취소할까요?",
+    description: "Title of Render's dialog cancelling a pending invite",
+  },
+  "team.cancelInviteBody": {
+    message:
+      "초대를 취소하면 <b>{email}</b>님은 더 이상 워크스페이스에 참여할 수 없습니다.",
+    description:
+      "Body of the Cancel invite dialog; <b> marks the invited email (Render's words)",
+  },
+  "team.cancelInviteSuccess": {
+    message: "{email}님의 {workspace} 참여 초대를 취소했습니다.",
+    description: "Toast after a pending invite is cancelled (Render's words)",
+  },
+  "team.cancelInviteError": {
+    message: "죄송합니다. 초대를 취소하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Cancel invite dialog: cancelling failed without a server reason (Render's words)",
+  },
+  "team.leaveBody": {
+    message: "이 워크스페이스의 리소스에 더 이상 액세스할 수 없습니다.",
+    description: "Body of the Leave workspace dialog (Render's words)",
+  },
+  "team.leaveSuccess": {
+    message: "{workspace}에서 나갔습니다.",
+    description: "Toast after you leave a workspace (Render's words)",
+  },
+  "team.removeBody": {
+    message:
+      "이 멤버는 이 워크스페이스의 리소스에 더 이상 액세스할 수 없습니다.",
+    description: "Body of the Remove team member dialog (Render's words)",
+  },
+  "team.removeKeysBody": {
+    message:
+      "<b>{identity}</b>님의 Git 자격 증명이나 API 키를 사용하는 서비스나 워크플로를 반드시 업데이트하세요.",
+    description:
+      "Remove dialog: removal also ends the member's API keys here (w2/m163), so whatever uses them must be updated; <b> marks the member (Render's words)",
+  },
+  "team.lastAdminLeaveBody": {
+    message:
+      "워크스페이스를 나가려면 먼저 다른 구성원에게 <b>관리자</b> 역할을 지정하세요.",
+    description:
+      "Body of the last-admin dialog when the only Admin chooses Leave workspace; <b> marks the role name (Render's words)",
+  },
+  "team.fieldRoleHelp": {
+    message: "<a>멤버 역할</a>에 대해 자세히 알아보세요.",
+    description:
+      "Help under the invite dialog's role picker; <a> links to the members docs (Render's words)",
+  },
+  "team.roleDescription.VIEWER": {
+    message: "워크스페이스 리소스를 보기만 할 수 있습니다",
+    description:
+      "The Viewer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.CONTRIBUTOR": {
+    message: "기존 리소스에 대한 제한된 관리 권한이 있습니다",
+    description:
+      "The Contributor role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.DEVELOPER": {
+    message:
+      "워크스페이스 리소스에 대한 전체 액세스 권한이 있습니다(보호된 환경 제외)",
+    description:
+      "The Developer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.ADMIN": {
+    message:
+      "모든 워크스페이스 리소스, 설정, 결제에 대한 전체 액세스 권한이 있습니다",
+    description:
+      "The Admin role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.BILLING": {
+    message: "워크스페이스의 청구 및 결제 정보를 관리합니다",
+    description:
+      "The Billing role's description under it in the role pickers (Render's words)",
   },
 };
 

@@ -22,15 +22,12 @@ import {
   LOGIN_METHODS,
   loginMethodLabel,
 } from "@/features/organizations/lib/login-methods";
-import { ROLES, type Role } from "@/features/team/types";
+import { isRole } from "@/features/team/types";
 import { WORKSPACE_PRIVACY_KEYS } from "@/features/workspaces/types";
 import {
   toOrganizationRole,
   type OrganizationWorkspace,
 } from "@/features/organizations/types";
-
-const isRole = (role: string): role is Role =>
-  (ROLES as readonly string[]).includes(role);
 
 const STATUS_ROW =
   "grid grid-cols-[1fr_auto] items-center gap-2 border-x border-t px-4 py-3 last:border-b";

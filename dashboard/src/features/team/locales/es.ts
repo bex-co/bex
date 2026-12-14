@@ -28,28 +28,18 @@ const esTeam: Record<string, TranslationEntry> = {
     description: "Accepted-member table empty-state description",
   },
   "team.noMatchesTitle": {
-    message: "Ningún miembro coincide",
-    description: "Accepted-member search no-results title",
-  },
-  "team.noMatchesBody": {
-    message: "Prueba con otro correo electrónico o identidad.",
-    description: "Accepted-member search no-results description",
+    message: "No hay resultados coincidentes",
+    description:
+      "Team table: the search matches no member or invite (Render's words)",
   },
   "team.colMember": {
-    message: "Miembro",
-    description: "Team table column header — the member identity",
+    message: "Correo del miembro",
+    description:
+      "Team table column header — the member's or invite's email (Render's words)",
   },
   "team.colRole": {
     message: "Rol",
     description: "Team table column header — the member's role",
-  },
-  "team.colEmail": {
-    message: "Correo electrónico",
-    description: "Pending invites table column header",
-  },
-  "team.pendingTitle": {
-    message: "Invitaciones pendientes",
-    description: "Heading above the pending-invites table",
   },
   "team.invite": {
     message: "Invitar",
@@ -106,46 +96,24 @@ const esTeam: Record<string, TranslationEntry> = {
     description:
       "Plan role-gate refusal in the invite dialog — shown when the chosen role isn't available on the current plan",
   },
-  "team.remove": {
-    message: "Quitar",
-    description: "Remove-member button / confirm label",
-  },
   "team.roleFor": {
     message: "Rol de {identity}",
     description:
       "Accessible name of a member row's role picker, naming the member (w4/150)",
   },
-  "team.removeMember": {
-    message: "Quitar a {identity}",
-    description:
-      "Accessible name of a member row's remove control, naming the member (w4/150)",
-  },
   "team.removeTitle": {
-    message: "¿Quitar miembro?",
-    description: "Remove-member confirmation dialog title",
-  },
-  "team.removeConfirm": {
-    message:
-      "{identity} perderá el acceso a este espacio de trabajo de inmediato.",
-    description: "Remove-member confirmation dialog body",
-  },
-  "team.removeRevokesKeys": {
-    message:
-      "Esto también revoca las claves de API que {identity} creó aquí, lo que puede interrumpir las automatizaciones que se autentican con ellas.",
-    description:
-      "Remove-member dialog warning (w2/m163): removal disposes of the member's machine credentials, so an admin must see the cost before confirming rather than discovering it as an outage",
-  },
-  "team.removeCancel": {
-    message: "Cancelar",
-    description: "Remove-member confirmation cancel button",
+    message: "¿Quitar miembro del equipo?",
+    description: "Title of Render's dialog removing another member",
   },
   "team.removeSuccess": {
-    message: "Miembro quitado",
-    description: "Toast after a successful remove",
+    message: "Se quitó a {identity} de {workspace}.",
+    description: "Toast after another member is removed (Render's words)",
   },
   "team.removeError": {
-    message: "No se pudo quitar a ese miembro",
-    description: "Toast after a failed remove",
+    message:
+      "Lo sentimos. No pudimos quitar a este miembro del equipo. ¿Quieres intentarlo de nuevo?",
+    description:
+      "Remove dialog: the removal failed without a server reason (Render's words)",
   },
   "team.lastAdminError": {
     message: "Un espacio de trabajo debe conservar al menos un administrador.",
@@ -268,13 +236,10 @@ const esTeam: Record<string, TranslationEntry> = {
     description:
       'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
-  "team.revokeInvite": {
-    message: "Revocar",
-    description: "Revoke pending-invite button",
-  },
   "team.resendInvite": {
-    message: "Reenviar",
-    description: "Resend pending-invite button (fresh email, refreshed expiry)",
+    message: "Reenviar invitación",
+    description:
+      "Pending invite row menu item: resend the invite (fresh email, refreshed expiry)",
   },
   "team.resendInviteSuccess": {
     message: "Invitación reenviada a {email}",
@@ -310,53 +275,24 @@ const esTeam: Record<string, TranslationEntry> = {
       "Badge on a member row whose account has a second factor enrolled",
   },
   "team.leaveTitle": {
-    message: "Salir del espacio de trabajo",
-    description: "Title of the leave-workspace card in workspace settings",
-  },
-  "team.leaveDescription": {
-    message:
-      "Renuncia a tu pertenencia a {workspace}. Perderás el acceso a sus servicios y datos, y las claves de API que creaste aquí dejarán de funcionar. Un administrador puede volver a invitarte.",
-    description: "Description of the leave-workspace card",
+    message: "¿Salir del espacio de trabajo?",
+    description:
+      "Title of Render's dialog leaving the workspace from your own row",
   },
   "team.leaveAction": {
     message: "Salir del espacio de trabajo",
-    description: "Label of the leave-workspace button",
-  },
-  "team.leaveConfirmTitle": {
-    message: "¿Salir de este espacio de trabajo?",
-    description: "Title of the leave-workspace confirmation dialog",
-  },
-  "team.leaveConfirm": {
-    message:
-      "Perderás el acceso a {workspace} y se revocarán las claves de API que creaste en él. Solo podrás volver a unirte si un administrador te invita.",
-    description: "Body of the leave-workspace confirmation dialog",
-  },
-  "team.leaveCancel": {
-    message: "Cancelar",
-    description: "Cancel label in the leave-workspace confirmation dialog",
-  },
-  "team.leaveErrorTitle": {
-    message: "No se pudo salir del espacio de trabajo",
-    description: "Title of the inline error when leaving is refused",
+    description:
+      "Your own row's menu item and the Leave dialog's confirm button (Render's words)",
   },
   "team.leaveError": {
-    message: "No se pudo salir del espacio de trabajo. Inténtalo de nuevo.",
-    description: "Fallback message when leaving fails without a server reason",
-  },
-  "team.leaveLastAdminReason": {
     message:
-      "Eres el último administrador. Nombra primero administrador a otra persona, para que el espacio de trabajo siga teniendo uno.",
-    description: "Reason the Leave action is disabled for the last admin",
+      "Lo sentimos. No pudimos sacarte de este espacio de trabajo. ¿Quieres intentarlo de nuevo?",
+    description:
+      "Leave dialog: leaving failed without a server reason (Render's words)",
   },
   "team.you": {
     message: "Tú",
     description: "Badge marking the caller's own row in the members table",
-  },
-  "team.removeSelfReason": {
-    message:
-      "No puedes quitarte a ti mismo. Sal del espacio de trabajo en su lugar.",
-    description:
-      "Reason the Remove control is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "Autenticación de dos factores activada",
@@ -383,14 +319,6 @@ const esTeam: Record<string, TranslationEntry> = {
   "team.inviteAcceptError": {
     message: "No se pudo aceptar esa invitación",
     description: "Toast when redeeming an invite token fails",
-  },
-  "team.revokeInviteSuccess": {
-    message: "Invitación revocada",
-    description: "Toast after a successful invite revoke",
-  },
-  "team.revokeInviteError": {
-    message: "No se pudo revocar esa invitación",
-    description: "Toast after a failed invite revoke",
   },
   "team.errorTitle": {
     message: "No se pudo cargar el equipo",
@@ -443,7 +371,7 @@ const esTeam: Record<string, TranslationEntry> = {
   "team.inviteErrorTitle": {
     message: "Se produjo un error.",
     description:
-      "Title of the invite dialog's inline error alert (Render's words)",
+      "Title of the inline error in the invite dialog and in the Cancel invite, Leave and Remove dialogs (Render's words)",
   },
   "team.invitePartial": {
     message: "No se pudieron enviar invitaciones a: {emails}",
@@ -466,6 +394,130 @@ const esTeam: Record<string, TranslationEntry> = {
       "Se superó el límite de puestos del espacio de trabajo. Mejora tu plan u omite una dirección de correo electrónico.",
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
+  },
+  "team.youSuffix": {
+    message: "(tú)",
+    description:
+      "Muted marker after the caller's own email in the Team table (Render's words)",
+  },
+  "team.rowActions": {
+    message: "Acciones para {identity}",
+    description:
+      "Accessible name of a Team row's menu button, naming the member or invite",
+  },
+  "team.pendingInvite": {
+    message: "Invitación pendiente",
+    description:
+      "Badge on a pending invite's row in the Team table (Render's words)",
+  },
+  "team.inviteExpires": {
+    message: "Caduca {when}",
+    description:
+      "Pending invite badge tooltip; {when} is a relative time such as 'in 7 days' (Render's words)",
+  },
+  "team.inviteExpired": {
+    message: "Caducó {when}",
+    description:
+      "Pending invite badge tooltip once the invite lapsed; {when} is a relative time such as '2 days ago' (Render's words)",
+  },
+  "team.resetSearch": {
+    message: "Restablecer búsqueda",
+    description:
+      "Link clearing a Team search that matched nothing (Render's words)",
+  },
+  "team.inviteSearched": {
+    message: "Invitar a {email}",
+    description:
+      "Link opening the invite dialog with the searched address when a Team search for a valid email matches nothing (Render's words)",
+  },
+  "team.removeAction": {
+    message: "Quitar miembro del equipo",
+    description:
+      "Another member's row menu item and the Remove dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteAction": {
+    message: "Cancelar invitación",
+    description:
+      "Pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteTitle": {
+    message: "¿Cancelar invitación?",
+    description: "Title of Render's dialog cancelling a pending invite",
+  },
+  "team.cancelInviteBody": {
+    message:
+      "Si cancelas la invitación, <b>{email}</b> ya no podrá unirse a tu espacio de trabajo.",
+    description:
+      "Body of the Cancel invite dialog; <b> marks the invited email (Render's words)",
+  },
+  "team.cancelInviteSuccess": {
+    message: "Se canceló la invitación de {email} para unirse a {workspace}.",
+    description: "Toast after a pending invite is cancelled (Render's words)",
+  },
+  "team.cancelInviteError": {
+    message:
+      "Lo sentimos. No pudimos cancelar esta invitación. ¿Quieres intentarlo de nuevo?",
+    description:
+      "Cancel invite dialog: cancelling failed without a server reason (Render's words)",
+  },
+  "team.leaveBody": {
+    message: "Perderás el acceso a los recursos de este espacio de trabajo.",
+    description: "Body of the Leave workspace dialog (Render's words)",
+  },
+  "team.leaveSuccess": {
+    message: "Saliste de {workspace}.",
+    description: "Toast after you leave a workspace (Render's words)",
+  },
+  "team.removeBody": {
+    message:
+      "Este miembro perderá el acceso a los recursos de este espacio de trabajo.",
+    description: "Body of the Remove team member dialog (Render's words)",
+  },
+  "team.removeKeysBody": {
+    message:
+      "Asegúrate de actualizar los servicios o flujos de trabajo que dependan de las credenciales de Git o las claves de API de <b>{identity}</b>.",
+    description:
+      "Remove dialog: removal also ends the member's API keys here (w2/m163), so whatever uses them must be updated; <b> marks the member (Render's words)",
+  },
+  "team.lastAdminLeaveBody": {
+    message:
+      "Para salir del espacio de trabajo, primero asigna el rol de <b>administrador</b> a otro miembro.",
+    description:
+      "Body of the last-admin dialog when the only Admin chooses Leave workspace; <b> marks the role name (Render's words)",
+  },
+  "team.fieldRoleHelp": {
+    message: "Más información sobre los <a>roles de miembro</a>.",
+    description:
+      "Help under the invite dialog's role picker; <a> links to the members docs (Render's words)",
+  },
+  "team.roleDescription.VIEWER": {
+    message:
+      "Tiene acceso de solo lectura a los recursos del espacio de trabajo",
+    description:
+      "The Viewer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.CONTRIBUTOR": {
+    message: "Tiene acceso de gestión limitado a los recursos existentes",
+    description:
+      "The Contributor role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.DEVELOPER": {
+    message:
+      "Tiene acceso completo a los recursos del espacio de trabajo (excepto en entornos protegidos)",
+    description:
+      "The Developer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.ADMIN": {
+    message:
+      "Tiene acceso completo a todos los recursos, la configuración y la facturación del espacio de trabajo",
+    description:
+      "The Admin role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.BILLING": {
+    message:
+      "Gestiona la facturación y los datos de pago del espacio de trabajo",
+    description:
+      "The Billing role's description under it in the role pickers (Render's words)",
   },
 };
 

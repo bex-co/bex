@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import { InviteMemberDialog } from "@/features/team/components/invite-member-dialog";
-import type { SeatUsage } from "@/features/team/types";
+import type { Role, SeatUsage } from "@/features/team/types";
 
 const mockNavigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
@@ -60,13 +60,25 @@ function answer(
   };
 }
 
+/** A Pro workspace's roles, as bex-api's seat usage names them. */
+const PRO_ROLES: readonly Role[] = ["DEVELOPER", "ADMIN"];
+
+/** Seat usage on a plan whose roles are Pro's. */
+function seatsOf(used: number, limit: number): SeatUsage {
+  return { used, limit, assignableRoles: PRO_ROLES };
+}
+
 /** Opens the dialog (its trigger button lives in the team panel's header). */
-async function openDialog(seats: SeatUsage | null = null) {
+async function openDialog(
+  seats: SeatUsage | null = null,
+  roles: readonly Role[] = PRO_ROLES,
+) {
   const user = userEvent.setup();
   render(
     <InviteMemberDialog
       workspaceId="tea-1"
       seats={seats}
+      roles={roles}
       onInvited={onInvited}
     />,
   );
@@ -256,7 +268,7 @@ describe("InviteMemberDialog", () => {
 
 describe("InviteMemberDialog seats", () => {
   it("disables Send once the chips outnumber the seats left, with the upgrade CTA", async () => {
-    const { user, field } = await openDialog({ used: 2, limit: 3 });
+    const { user, field } = await openDialog(seatsOf(2, 3));
     await user.type(field, "carol@example.com,");
     expect(screen.queryByText(/seat limit exceeded/)).not.toBeInTheDocument();
     expect(send()).toBeEnabled();
@@ -280,7 +292,7 @@ describe("InviteMemberDialog seats", () => {
   });
 
   it("re-arms Send when an address is omitted", async () => {
-    const { user, field } = await openDialog({ used: 2, limit: 3 });
+    const { user, field } = await openDialog(seatsOf(2, 3));
     await user.type(field, "carol@example.com, dave@example.com,");
     expect(send()).toBeDisabled();
 
@@ -292,7 +304,7 @@ describe("InviteMemberDialog seats", () => {
   });
 
   it("never caps an unlimited plan", async () => {
-    const { user, field } = await openDialog({ used: 40, limit: 0 });
+    const { user, field } = await openDialog(seatsOf(40, 0));
     await user.type(field, "carol@example.com, dave@example.com,");
     expect(send()).toBeEnabled();
   });
@@ -392,5 +404,113 @@ describe("InviteMemberDialog validation", () => {
     expect(
       screen.queryByText("These user(s) are already part of the workspace."),
     ).not.toBeInTheDocument();
+  });
+});
+
+// w10/m1107: the role picker offers the roles the workspace's plan allows,
+// each with Render's description, and starts on the first, as Render's
+// member-roles chunk lists them per plan.
+describe("InviteMemberDialog roles", () => {
+  it("offers a Pro workspace Developer and Admin only, with Render's descriptions", async () => {
+    const { user } = await openDialog();
+    const picker = screen.getByRole("combobox", { name: "Role" });
+    expect(picker).toHaveTextContent("Developer");
+    expect(picker).toHaveAccessibleDescription(
+      "Learn more about member roles.",
+    );
+    expect(screen.getByRole("link", { name: "member roles." })).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/members#roles-and-plan-limits",
+    );
+
+    await user.click(picker);
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "DeveloperHas full access to workspace resources (except in protected environments)",
+      "AdminHas full access to all workspace resources, settings, and billing",
+    ]);
+    // Each option is named by its role and described by Render's sentence.
+    expect(
+      screen.getByRole("option", { name: "Admin" }),
+    ).toHaveAccessibleDescription(
+      "Has full access to all workspace resources, settings, and billing",
+    );
+    expect(screen.queryByRole("option", { name: "Viewer" })).toBeNull();
+  });
+
+  it("starts on the plan's first role and sends the one picked", async () => {
+    mutate.mockResolvedValue(answer(["carol@example.com"]));
+    const { user, field } = await openDialog(null, [
+      "VIEWER",
+      "CONTRIBUTOR",
+      "DEVELOPER",
+      "ADMIN",
+      "BILLING",
+    ]);
+    expect(screen.getByRole("combobox", { name: "Role" })).toHaveTextContent(
+      "Viewer",
+    );
+    await user.click(screen.getByRole("combobox", { name: "Role" }));
+    await user.click(await screen.findByRole("option", { name: "Billing" }));
+    await user.type(field, "carol@example.com");
+    await user.click(send());
+
+    expect(mutate).toHaveBeenCalledWith({
+      variables: {
+        workspaceId: "tea-1",
+        emails: ["carol@example.com"],
+        role: "BILLING",
+      },
+    });
+  });
+});
+
+// w10/m1107: the Team search's `Invite <email>` opens the dialog with the
+// searched address as a chip.
+describe("InviteMemberDialog opened by the Team search", () => {
+  it("starts with the given address each time it opens, and empty after", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <InviteMemberDialog
+        workspaceId="tea-1"
+        roles={PRO_ROLES}
+        open
+        onOpenChange={onOpenChange}
+        initialEmails={["new@example.com"]}
+        onInvited={onInvited}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Remove new@example.com" }),
+    ).toBeInTheDocument();
+    // The address field takes the focus, not the chip's remove button.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Email address")).toHaveFocus(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    rerender(
+      <InviteMemberDialog
+        workspaceId="tea-1"
+        roles={PRO_ROLES}
+        open={false}
+        onOpenChange={onOpenChange}
+        onInvited={onInvited}
+      />,
+    );
+    rerender(
+      <InviteMemberDialog
+        workspaceId="tea-1"
+        roles={PRO_ROLES}
+        open
+        onOpenChange={onOpenChange}
+        onInvited={onInvited}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Remove new@example.com" }),
+    ).toBeNull();
   });
 });

@@ -8340,6 +8340,7 @@ export type WorkspacePlanChangeEffect = {
 
 export type WorkspaceSeatUsage = {
   __typename: 'WorkspaceSeatUsage';
+  assignableRoles: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   limit: Maybe<Scalars['Int']['output']>;
   used: Maybe<Scalars['Int']['output']>;
 };

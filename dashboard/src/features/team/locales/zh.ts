@@ -27,28 +27,18 @@ const zhTeam: Record<string, TranslationEntry> = {
     description: "Accepted-member table empty-state description",
   },
   "team.noMatchesTitle": {
-    message: "没有匹配的成员",
-    description: "Accepted-member search no-results title",
-  },
-  "team.noMatchesBody": {
-    message: "请尝试其他邮箱或身份信息。",
-    description: "Accepted-member search no-results description",
+    message: "没有匹配的结果",
+    description:
+      "Team table: the search matches no member or invite (Render's words)",
   },
   "team.colMember": {
-    message: "成员",
-    description: "Team table column header — the member identity",
+    message: "成员邮箱",
+    description:
+      "Team table column header — the member's or invite's email (Render's words)",
   },
   "team.colRole": {
     message: "角色",
     description: "Team table column header — the member's role",
-  },
-  "team.colEmail": {
-    message: "邮箱",
-    description: "Pending invites table column header",
-  },
-  "team.pendingTitle": {
-    message: "待接受的邀请",
-    description: "Heading above the pending-invites table",
   },
   "team.invite": {
     message: "邀请",
@@ -104,45 +94,23 @@ const zhTeam: Record<string, TranslationEntry> = {
     description:
       "Plan role-gate refusal in the invite dialog — shown when the chosen role isn't available on the current plan",
   },
-  "team.remove": {
-    message: "移除",
-    description: "Remove-member button / confirm label",
-  },
   "team.roleFor": {
     message: "{identity} 的角色",
     description:
       "Accessible name of a member row's role picker, naming the member (w4/150)",
   },
-  "team.removeMember": {
-    message: "移除 {identity}",
-    description:
-      "Accessible name of a member row's remove control, naming the member (w4/150)",
-  },
   "team.removeTitle": {
-    message: "移除成员？",
-    description: "Remove-member confirmation dialog title",
-  },
-  "team.removeConfirm": {
-    message: "{identity} 将立即失去对此工作区的访问权限。",
-    description: "Remove-member confirmation dialog body",
-  },
-  "team.removeRevokesKeys": {
-    message:
-      "同时会吊销 {identity} 在此工作区创建的所有 API 密钥，依赖这些密钥的自动化流程可能因此中断。",
-    description:
-      "Remove-member dialog warning (w2/m163): removal disposes of the member's machine credentials, so an admin must see the cost before confirming rather than discovering it as an outage",
-  },
-  "team.removeCancel": {
-    message: "取消",
-    description: "Remove-member confirmation cancel button",
+    message: "移除团队成员？",
+    description: "Title of Render's dialog removing another member",
   },
   "team.removeSuccess": {
-    message: "已移除成员",
-    description: "Toast after a successful remove",
+    message: "已将 {identity} 从 {workspace} 中移除。",
+    description: "Toast after another member is removed (Render's words)",
   },
   "team.removeError": {
-    message: "无法移除该成员",
-    description: "Toast after a failed remove",
+    message: "抱歉，我们无法移除此团队成员。要重试吗？",
+    description:
+      "Remove dialog: the removal failed without a server reason (Render's words)",
   },
   "team.lastAdminError": {
     message: "工作区必须至少保留一名管理员。",
@@ -261,13 +229,10 @@ const zhTeam: Record<string, TranslationEntry> = {
     description:
       'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
-  "team.revokeInvite": {
-    message: "撤销",
-    description: "Revoke pending-invite button",
-  },
   "team.resendInvite": {
-    message: "重发",
-    description: "Resend pending-invite button (fresh email, refreshed expiry)",
+    message: "重发邀请",
+    description:
+      "Pending invite row menu item: resend the invite (fresh email, refreshed expiry)",
   },
   "team.resendInviteSuccess": {
     message: "已重新发送邀请至 {email}",
@@ -302,52 +267,23 @@ const zhTeam: Record<string, TranslationEntry> = {
       "Badge on a member row whose Kratos identity lookup missed (w4/070)",
   },
   "team.leaveTitle": {
-    message: "离开工作区",
-    description: "Title of the leave-workspace card in workspace settings",
-  },
-  "team.leaveDescription": {
-    message:
-      "放弃你在 {workspace} 的成员身份。你将失去对其服务和数据的访问权限，你在此创建的 API 密钥也会失效。管理员可以再次邀请你。",
-    description: "Description of the leave-workspace card",
+    message: "离开工作区？",
+    description:
+      "Title of Render's dialog leaving the workspace from your own row",
   },
   "team.leaveAction": {
     message: "离开工作区",
-    description: "Label of the leave-workspace button",
-  },
-  "team.leaveConfirmTitle": {
-    message: "确定要离开此工作区吗？",
-    description: "Title of the leave-workspace confirmation dialog",
-  },
-  "team.leaveConfirm": {
-    message:
-      "你将失去对 {workspace} 的访问权限，并且你在其中创建的 API 密钥将被吊销。只有管理员再次邀请你才能重新加入。",
-    description: "Body of the leave-workspace confirmation dialog",
-  },
-  "team.leaveCancel": {
-    message: "取消",
-    description: "Cancel label in the leave-workspace confirmation dialog",
-  },
-  "team.leaveErrorTitle": {
-    message: "无法离开工作区",
-    description: "Title of the inline error when leaving is refused",
+    description:
+      "Your own row's menu item and the Leave dialog's confirm button (Render's words)",
   },
   "team.leaveError": {
-    message: "离开工作区失败，请重试。",
-    description: "Fallback message when leaving fails without a server reason",
-  },
-  "team.leaveLastAdminReason": {
-    message:
-      "你是最后一名管理员。请先将他人设为管理员，以确保工作区仍有管理员。",
-    description: "Reason the Leave action is disabled for the last admin",
+    message: "抱歉，我们无法将你移出此工作区。要重试吗？",
+    description:
+      "Leave dialog: leaving failed without a server reason (Render's words)",
   },
   "team.you": {
     message: "你",
     description: "Badge marking the caller's own row in the members table",
-  },
-  "team.removeSelfReason": {
-    message: "你不能移除自己。请改用离开工作区。",
-    description:
-      "Reason the Remove control is disabled on the caller's own row",
   },
   "team.identityUnresolvedTooltip": {
     message: "无法查找此成员的账户。在管理员移除之前，他们仍占用一个席位。",
@@ -364,14 +300,6 @@ const zhTeam: Record<string, TranslationEntry> = {
   "team.inviteAcceptError": {
     message: "无法接受该邀请",
     description: "Toast when redeeming an invite token fails",
-  },
-  "team.revokeInviteSuccess": {
-    message: "已撤销邀请",
-    description: "Toast after a successful invite revoke",
-  },
-  "team.revokeInviteError": {
-    message: "无法撤销该邀请",
-    description: "Toast after a failed invite revoke",
   },
   "team.errorTitle": {
     message: "无法加载团队",
@@ -422,7 +350,7 @@ const zhTeam: Record<string, TranslationEntry> = {
   "team.inviteErrorTitle": {
     message: "发生错误。",
     description:
-      "Title of the invite dialog's inline error alert (Render's words)",
+      "Title of the inline error in the invite dialog and in the Cancel invite, Leave and Remove dialogs (Render's words)",
   },
   "team.invitePartial": {
     message: "无法向以下地址发送邀请：{emails}",
@@ -443,6 +371,122 @@ const zhTeam: Record<string, TranslationEntry> = {
     message: "已超出工作区席位上限。请升级套餐或删除一个邮箱地址。",
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
+  },
+  "team.youSuffix": {
+    message: "（你）",
+    description:
+      "Muted marker after the caller's own email in the Team table (Render's words)",
+  },
+  "team.rowActions": {
+    message: "{identity} 的操作",
+    description:
+      "Accessible name of a Team row's menu button, naming the member or invite",
+  },
+  "team.pendingInvite": {
+    message: "待处理的邀请",
+    description:
+      "Badge on a pending invite's row in the Team table (Render's words)",
+  },
+  "team.inviteExpires": {
+    message: "{when}过期",
+    description:
+      "Pending invite badge tooltip; {when} is a relative time such as 'in 7 days' (Render's words)",
+  },
+  "team.inviteExpired": {
+    message: "已于{when}过期",
+    description:
+      "Pending invite badge tooltip once the invite lapsed; {when} is a relative time such as '2 days ago' (Render's words)",
+  },
+  "team.resetSearch": {
+    message: "重置搜索",
+    description:
+      "Link clearing a Team search that matched nothing (Render's words)",
+  },
+  "team.inviteSearched": {
+    message: "邀请 {email}",
+    description:
+      "Link opening the invite dialog with the searched address when a Team search for a valid email matches nothing (Render's words)",
+  },
+  "team.removeAction": {
+    message: "移除团队成员",
+    description:
+      "Another member's row menu item and the Remove dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteAction": {
+    message: "取消邀请",
+    description:
+      "Pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteTitle": {
+    message: "取消邀请？",
+    description: "Title of Render's dialog cancelling a pending invite",
+  },
+  "team.cancelInviteBody": {
+    message: "取消邀请后，<b>{email}</b> 将无法再加入你的工作区。",
+    description:
+      "Body of the Cancel invite dialog; <b> marks the invited email (Render's words)",
+  },
+  "team.cancelInviteSuccess": {
+    message: "已取消邀请 {email} 加入 {workspace}。",
+    description: "Toast after a pending invite is cancelled (Render's words)",
+  },
+  "team.cancelInviteError": {
+    message: "抱歉，我们无法取消此邀请。要重试吗？",
+    description:
+      "Cancel invite dialog: cancelling failed without a server reason (Render's words)",
+  },
+  "team.leaveBody": {
+    message: "你将无法再访问此工作区的资源。",
+    description: "Body of the Leave workspace dialog (Render's words)",
+  },
+  "team.leaveSuccess": {
+    message: "你已离开 {workspace}。",
+    description: "Toast after you leave a workspace (Render's words)",
+  },
+  "team.removeBody": {
+    message: "该成员将无法再访问此工作区中的资源。",
+    description: "Body of the Remove team member dialog (Render's words)",
+  },
+  "team.removeKeysBody": {
+    message:
+      "请务必更新依赖 <b>{identity}</b> 的 Git 凭据或 API 密钥的所有服务或工作流。",
+    description:
+      "Remove dialog: removal also ends the member's API keys here (w2/m163), so whatever uses them must be updated; <b> marks the member (Render's words)",
+  },
+  "team.lastAdminLeaveBody": {
+    message: "要离开工作区，请先将<b>管理员</b>角色分配给其他成员。",
+    description:
+      "Body of the last-admin dialog when the only Admin chooses Leave workspace; <b> marks the role name (Render's words)",
+  },
+  "team.fieldRoleHelp": {
+    message: "进一步了解<a>成员角色</a>。",
+    description:
+      "Help under the invite dialog's role picker; <a> links to the members docs (Render's words)",
+  },
+  "team.roleDescription.VIEWER": {
+    message: "对工作区资源只有查看权限",
+    description:
+      "The Viewer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.CONTRIBUTOR": {
+    message: "对现有资源有有限的管理权限",
+    description:
+      "The Contributor role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.DEVELOPER": {
+    message: "对工作区资源拥有完全访问权限（受保护环境除外）",
+    description:
+      "The Developer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.ADMIN": {
+    message: "对工作区的所有资源、设置和账单拥有完全访问权限",
+    description:
+      "The Admin role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.BILLING": {
+    message: "管理工作区的账单和付款信息",
+    description:
+      "The Billing role's description under it in the role pickers (Render's words)",
   },
 };
 

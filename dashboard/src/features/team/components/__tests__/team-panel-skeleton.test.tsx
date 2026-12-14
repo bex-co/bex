@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
-import { MemberRow } from "@/features/team/components/member-row";
+import { TeamRowView } from "@/features/team/components/team-row";
 import { PLACEHOLDER_USER_ID } from "@/features/team/hooks/use-own-identity";
 import { TeamMembersSkeleton } from "@/features/team/components/team-panel-skeleton";
 
@@ -54,21 +54,25 @@ function renderReadyOwnRow(canManage: boolean) {
   const { container, unmount } = render(
     <table>
       <tbody>
-        <MemberRow
-          member={{
-            userId: PLACEHOLDER_USER_ID,
-            email: EMAIL,
-            role: canManage ? "ADMIN" : "DEVELOPER",
-            createdAt: null,
-            mfaEnabled: false,
-            identityResolved: true,
-            isSelf: true,
+        <TeamRowView
+          row={{
+            kind: "member",
+            member: {
+              userId: PLACEHOLDER_USER_ID,
+              email: EMAIL,
+              role: canManage ? "ADMIN" : "DEVELOPER",
+              createdAt: null,
+              mfaEnabled: false,
+              identityResolved: true,
+              isSelf: true,
+            },
           }}
           canManage={canManage}
-          changing={false}
-          removing={false}
+          assignableRoles={["DEVELOPER", "ADMIN"]}
+          soleMember={false}
+          busy={false}
           onChangeRole={vi.fn()}
-          onRemove={vi.fn()}
+          onAction={vi.fn()}
         />
       </tbody>
     </table>,
@@ -77,10 +81,10 @@ function renderReadyOwnRow(canManage: boolean) {
 }
 
 describe("TeamMembersSkeleton's own row (w7/095)", () => {
-  // At 390 the ready row wraps a long email over two lines and drops "You" to
-  // a third; a frame that lays out a short placeholder stays on one, so Team
-  // grows by 44 px when the page lands. The frame lays out the caller's own
-  // text, transparent, in MemberRow's classes.
+  // At 390 the ready row wraps a long email over two lines and drops "(you)"
+  // to a third; a frame that lays out a short placeholder stays on one, so
+  // Team grows by 44 px when the page lands. The frame lays out the caller's
+  // own text, transparent, in TeamRowView's classes.
   it.each([
     ["an Admin", true],
     ["a member", false],

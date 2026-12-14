@@ -1,4 +1,4 @@
-import { LogOut, Search, Trash2, UserPlus } from "lucide-react";
+import { MoreHorizontal, Search, UserPlus } from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -12,31 +12,30 @@ import {
   TableHeader,
   TableBody,
   TableRow,
-  TableHead,
   TableCell,
 } from "@/common/components/ui/table";
-import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { TableActionsHead } from "@/common/components/panel-states";
+import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useOwnIdentity } from "@/features/team/hooks/use-own-identity";
-import { ROLES, type Role } from "@/features/team/types";
+import { isRole, type Role } from "@/features/team/types";
 
 /** The caller's own role, as their row names it, from the capabilities'
  *  role once it is one of the team's roles. */
 function ownRole(role: string | null): Role {
-  return ROLES.find((known) => known === role) ?? "ADMIN";
+  return isRole(role) ? role : "ADMIN";
 }
 
 /**
  * The Team card's content while its members load: the search box, the table
  * header and one row shaped like the caller's own (the one member every
- * workspace has — the "You" badge, the identity id line, a role
- * select and a remove button). A workspace with more members still grows by
- * their rows on a first visit; a revisit reads them from the cache instead.
+ * workspace has — "(you)", the identity id line, a role select and the row's
+ * menu). A workspace with more members still grows by their rows on a first
+ * visit; a revisit reads them from the cache instead.
  */
 export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
   const { t } = useTranslations();
@@ -60,16 +59,17 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{t("team.colMember")}</TableHead>
-            <TableHead>{t("team.colRole")}</TableHead>
+            <SortableTableHead label={t("team.colMember")} />
+            <SortableTableHead label={t("team.colRole")} />
             <TableActionsHead />
           </TableRow>
         </TableHeader>
         <TableBody>
           <TableRow data-skeleton-region="member-row">
-            {/* MemberRow's cells (w7/094): the member column takes what the
-                role and action columns leave, the identity wraps its badge
-                with MemberIdentity's gaps, and the id line truncates. */}
+            {/* TeamRowView's cells (w7/094): the member column takes what
+                the role and action columns leave, the identity wraps its
+                "(you)" with MemberIdentity's gaps, and the id line
+                truncates. */}
             <TableCell className="w-full max-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {/* The member's 20 px avatar (w1/m648). */}
@@ -77,9 +77,9 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
                 <span className="min-w-0 max-w-full break-words text-transparent">
                   {own.email}
                 </span>
-                <Badge variant="secondary" className="shrink-0">
-                  <span className="text-transparent">{t("team.you")}</span>
-                </Badge>
+                <span className="shrink-0 text-transparent">
+                  {t("team.youSuffix")}
+                </span>
               </div>
               <div className="truncate font-mono text-xs text-transparent">
                 {own.userId}
@@ -97,17 +97,11 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
               )}
             </TableCell>
             <TableCell className="text-right">
-              {/* The caller can't remove themselves, so MemberRow wraps the
-                  disabled Remove in PermissionTooltip's inline-flex span,
-                  whose line box is ~4px taller than the control alone: the
-                  skeleton wraps it the same way. */}
-              {canManage ? (
-                <span className="inline-flex">
-                  <Button variant="ghost" size="icon" disabled tabIndex={-1}>
-                    <Trash2 className="text-transparent" />
-                  </Button>
-                </span>
-              ) : null}
+              {/* The caller's own row menu holds Leave workspace (w10/m1107),
+                  whatever their role. */}
+              <Button variant="ghost" size="icon" disabled tabIndex={-1}>
+                <MoreHorizontal className="text-transparent" />
+              </Button>
             </TableCell>
           </TableRow>
         </TableBody>
@@ -146,53 +140,6 @@ export function TeamPanelSkeleton({
       </CardHeader>
       <CardContent className="space-y-6">
         <TeamMembersSkeleton canManage={canManage} />
-      </CardContent>
-    </Card>
-  );
-}
-
-/**
- * The Leave workspace card while membership loads: the ready card's static
- * header and its (disabled) button, so the danger zone neither pops in nor
- * pushes the Delete card down once the members arrive. `workspaceName` is the
- * description's real value when known; otherwise a placeholder of similar
- * length is drawn transparent.
- */
-export function LeaveWorkspaceCardSkeleton({
-  workspaceName,
-}: {
-  workspaceName?: string;
-}) {
-  const { t } = useTranslations();
-  const description = t("team.leaveDescription", {
-    workspace: workspaceName ?? "My workspace",
-  });
-  return (
-    <Card
-      className="border-destructive/50"
-      data-testid="leave-workspace-skeleton"
-      aria-hidden
-    >
-      <CardHeader>
-        <CardTitle className="text-destructive">
-          {t("team.leaveTitle")}
-        </CardTitle>
-        <CardDescription
-          className={workspaceName ? undefined : "text-transparent"}
-        >
-          {description}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <Button
-          variant="outline"
-          className="text-destructive"
-          disabled
-          tabIndex={-1}
-        >
-          <LogOut />
-          {t("team.leaveAction")}
-        </Button>
       </CardContent>
     </Card>
   );

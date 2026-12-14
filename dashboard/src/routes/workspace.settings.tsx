@@ -20,7 +20,6 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { DeleteWorkspaceCard } from "@/features/workspaces/components/delete-workspace-card";
 import { WorkspaceSettingsNavigation } from "@/features/workspaces/components/workspace-settings-navigation";
 import { TeamPanel } from "@/features/team/components/team-panel";
-import { LeaveWorkspaceCard } from "@/features/team/components/leave-workspace-card";
 import { AgentEnvironmentCard } from "@/features/agent-environment/components/agent-environment-card";
 import { AgentSecretsCard } from "@/features/agent-environment/components/agent-secrets-card";
 import { AgentRepoEnvironmentsCard } from "@/features/agent-environment/components/agent-repo-environments-card";
@@ -180,7 +179,9 @@ function WorkspaceSettingsPage() {
         }
         navigation={
           <WorkspaceSettingsNavigation
-            showDangerZone
+            showDangerZone={
+              pending ? skeleton.deleteWorkspace : hasMultipleWorkspaces
+            }
             showAuditLogs={pending ? skeleton.auditLogs : showAuditLogs}
             showBuildPipeline={
               pending ? skeleton.buildPipeline : showBuildPipeline
@@ -302,19 +303,17 @@ function WorkspaceSettingsPage() {
                 <AuditLogPanel state={audit} ownerId={currentWorkspace.id} />
               </section>
             ) : null}
-            {/* The danger zone is now always present: Leave workspace
-                    (w5/m102) lives here for every member, while Delete stays
-                    gated on having somewhere else to land. The Leave card
-                    renders nothing when the caller has no membership row. */}
-            <section
-              id="danger-zone"
-              className={cn(SECTION_NAVIGATION_TARGET_CLASS, "space-y-6")}
-            >
-              <LeaveWorkspaceCard workspace={currentWorkspace} />
-              {hasMultipleWorkspaces ? (
+            {/* The danger zone holds Delete, gated on having somewhere else
+                    to land. Leave workspace is on the caller's own Team row,
+                    where Render puts it (w10/m1107). */}
+            {hasMultipleWorkspaces ? (
+              <section
+                id="danger-zone"
+                className={SECTION_NAVIGATION_TARGET_CLASS}
+              >
                 <DeleteWorkspaceCard workspace={currentWorkspace} />
-              ) : null}
-            </section>
+              </section>
+            ) : null}
           </>
         )}
       </PageFrame>

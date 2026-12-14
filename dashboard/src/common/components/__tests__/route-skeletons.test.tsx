@@ -332,9 +332,10 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
   });
 
   // w9/082: the Team region is TeamPanel's own structure (static header,
-  // Invite action, search, table header, one member-shaped row) and the danger
-  // zone holds the Leave workspace card, so neither grows nor pops in on load.
-  it("draws the Settings Team card and Leave workspace card in their loaded shapes", () => {
+  // Invite action, search, table header, one member-shaped row), so it
+  // neither grows nor pops in on load. Leave workspace is the caller's own
+  // row's menu since w10/m1107, so no danger-zone card stands for it.
+  it("draws the Settings Team card in its loaded shape", () => {
     const { container, unmount } = render(<WorkspaceSettingsPageSkeleton />);
     const team = container.querySelector('[data-skeleton-region="team"]')!;
     const card = team.querySelector('[data-testid="team-panel-skeleton"]')!;
@@ -348,12 +349,9 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     expect(
       card.querySelectorAll("[data-skeleton-region=member-row]"),
     ).toHaveLength(1);
-    const danger = container.querySelector(
-      '[data-skeleton-region="danger-zone"]',
-    )!;
     expect(
-      danger.querySelector('[data-testid="leave-workspace-skeleton"]'),
-    ).toHaveTextContent("Leave workspace");
+      container.querySelector('[data-testid="leave-workspace-skeleton"]'),
+    ).toBeNull();
     unmount();
   });
 
@@ -625,11 +623,13 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     // Pipeline (billing managers', w6/m309) and Audit Logs (reserved until the
     // role loads) to the every-member sections (w3/m305), Google login
     // (w7/m465) among them; Inbound IP Rules moved to `/network-access`
-    // (w3/155), leaving 11 rail links.
+    // (w3/155). The Danger Zone link shows only with another workspace to
+    // land in since Leave workspace moved onto the Team row (w10/m1107),
+    // leaving 10 rail links for the setup's one workspace.
     [
       <WorkspaceSettingsPageSkeleton key="workspace" />,
       "workspace-settings",
-      11,
+      10,
     ],
     [<AccountSettingsPageSkeleton key="account" />, "account-settings", 6],
     // Billing email joined the Billing page's rail in w6/m627, billing info

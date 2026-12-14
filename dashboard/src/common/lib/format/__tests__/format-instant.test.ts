@@ -6,12 +6,50 @@ import {
   formatInstantDetails,
   formatInstantGap,
   formatTimeAgo,
+  formatFromNow,
   formatWholeUnitsAgo,
 } from "../";
 
 const INSTANT = "2026-07-16T00:01:30Z";
 const AT = Date.parse(INSTANT);
 const opts = { now: AT, justNow: "just now" };
+
+// Render's relative Timestamp (dayjs `fromNow`), both ways: an invite's
+// "Expires in 7 days" and "Expired 2 days ago" (w10/m1107).
+describe("formatFromNow", () => {
+  it("words a future instant with 'in' and a past one with 'ago'", () => {
+    expect(formatFromNow(INSTANT, { ...opts, now: AT - 7 * 86400_000 })).toBe(
+      "in 7 days",
+    );
+    expect(formatFromNow(INSTANT, { ...opts, now: AT + 2 * 86400_000 })).toBe(
+      "2 days ago",
+    );
+  });
+
+  it("reads 'just now' within a minute either way", () => {
+    expect(formatFromNow(INSTANT, { ...opts, now: AT - 30_000 })).toBe(
+      "just now",
+    );
+    expect(formatFromNow(INSTANT, { ...opts, now: AT + 30_000 })).toBe(
+      "just now",
+    );
+  });
+
+  it("follows the active language", () => {
+    expect(
+      formatFromNow(INSTANT, {
+        ...opts,
+        now: AT - 7 * 86400_000,
+        language: "de",
+      }),
+    ).toBe("in 7 Tagen");
+  });
+
+  it("is null without a usable instant", () => {
+    expect(formatFromNow(null, { ...opts, now: AT })).toBeNull();
+    expect(formatFromNow("soon", { ...opts, now: AT })).toBeNull();
+  });
+});
 
 describe("formatTimeAgo", () => {
   it("spells elapsed time out in full, Render's deploy-row style", () => {

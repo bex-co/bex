@@ -28,28 +28,18 @@ const ruTeam: Record<string, TranslationEntry> = {
     description: "Accepted-member table empty-state description",
   },
   "team.noMatchesTitle": {
-    message: "Нет подходящих участников",
-    description: "Accepted-member search no-results title",
-  },
-  "team.noMatchesBody": {
-    message: "Попробуйте другой email или идентификатор.",
-    description: "Accepted-member search no-results description",
+    message: "Нет подходящих результатов",
+    description:
+      "Team table: the search matches no member or invite (Render's words)",
   },
   "team.colMember": {
-    message: "Участник",
-    description: "Team table column header — the member identity",
+    message: "Email участника",
+    description:
+      "Team table column header — the member's or invite's email (Render's words)",
   },
   "team.colRole": {
     message: "Роль",
     description: "Team table column header — the member's role",
-  },
-  "team.colEmail": {
-    message: "Email",
-    description: "Pending invites table column header",
-  },
-  "team.pendingTitle": {
-    message: "Ожидающие приглашения",
-    description: "Heading above the pending-invites table",
   },
   "team.invite": {
     message: "Пригласить",
@@ -106,46 +96,24 @@ const ruTeam: Record<string, TranslationEntry> = {
     description:
       "Plan role-gate refusal in the invite dialog — shown when the chosen role isn't available on the current plan",
   },
-  "team.remove": {
-    message: "Удалить",
-    description: "Remove-member button / confirm label",
-  },
   "team.roleFor": {
     message: "Роль: {identity}",
     description:
       "Accessible name of a member row's role picker, naming the member (w4/150)",
   },
-  "team.removeMember": {
-    message: "Удалить {identity}",
-    description:
-      "Accessible name of a member row's remove control, naming the member (w4/150)",
-  },
   "team.removeTitle": {
-    message: "Удалить участника?",
-    description: "Remove-member confirmation dialog title",
-  },
-  "team.removeConfirm": {
-    message:
-      "{identity} немедленно потеряет доступ к этому рабочему пространству.",
-    description: "Remove-member confirmation dialog body",
-  },
-  "team.removeRevokesKeys": {
-    message:
-      "Также будут отозваны все API-ключи, созданные здесь пользователем {identity}, — это может нарушить работу автоматизации, которая использует их для аутентификации.",
-    description:
-      "Remove-member dialog warning (w2/m163): removal disposes of the member's machine credentials, so an admin must see the cost before confirming rather than discovering it as an outage",
-  },
-  "team.removeCancel": {
-    message: "Отмена",
-    description: "Remove-member confirmation cancel button",
+    message: "Удалить участника команды?",
+    description: "Title of Render's dialog removing another member",
   },
   "team.removeSuccess": {
-    message: "Участник удалён",
-    description: "Toast after a successful remove",
+    message: "{identity} удалён из {workspace}.",
+    description: "Toast after another member is removed (Render's words)",
   },
   "team.removeError": {
-    message: "Не удалось удалить этого участника",
-    description: "Toast after a failed remove",
+    message:
+      "Извините, не удалось удалить этого участника команды. Попробовать ещё раз?",
+    description:
+      "Remove dialog: the removal failed without a server reason (Render's words)",
   },
   "team.lastAdminError": {
     message:
@@ -269,13 +237,10 @@ const ruTeam: Record<string, TranslationEntry> = {
     description:
       'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
-  "team.revokeInvite": {
-    message: "Отозвать",
-    description: "Revoke pending-invite button",
-  },
   "team.resendInvite": {
-    message: "Отправить повторно",
-    description: "Resend pending-invite button (fresh email, refreshed expiry)",
+    message: "Отправить приглашение повторно",
+    description:
+      "Pending invite row menu item: resend the invite (fresh email, refreshed expiry)",
   },
   "team.resendInviteSuccess": {
     message: "Приглашение повторно отправлено на {email}",
@@ -316,53 +281,24 @@ const ruTeam: Record<string, TranslationEntry> = {
       "Badge on a member row whose account has a second factor enrolled",
   },
   "team.leaveTitle": {
-    message: "Покинуть рабочее пространство",
-    description: "Title of the leave-workspace card in workspace settings",
-  },
-  "team.leaveDescription": {
-    message:
-      "Откажитесь от участия в {workspace}. Вы потеряете доступ к его сервисам и данным, а созданные вами здесь API-ключи перестанут работать. Администратор сможет пригласить вас снова.",
-    description: "Description of the leave-workspace card",
+    message: "Покинуть рабочее пространство?",
+    description:
+      "Title of Render's dialog leaving the workspace from your own row",
   },
   "team.leaveAction": {
     message: "Покинуть рабочее пространство",
-    description: "Label of the leave-workspace button",
-  },
-  "team.leaveConfirmTitle": {
-    message: "Покинуть это рабочее пространство?",
-    description: "Title of the leave-workspace confirmation dialog",
-  },
-  "team.leaveConfirm": {
-    message:
-      "Вы потеряете доступ к {workspace}, а созданные в нём API-ключи будут отозваны. Вернуться можно только по приглашению администратора.",
-    description: "Body of the leave-workspace confirmation dialog",
-  },
-  "team.leaveCancel": {
-    message: "Отмена",
-    description: "Cancel label in the leave-workspace confirmation dialog",
-  },
-  "team.leaveErrorTitle": {
-    message: "Не удалось покинуть рабочее пространство",
-    description: "Title of the inline error when leaving is refused",
+    description:
+      "Your own row's menu item and the Leave dialog's confirm button (Render's words)",
   },
   "team.leaveError": {
-    message: "Не удалось покинуть рабочее пространство. Повторите попытку.",
-    description: "Fallback message when leaving fails without a server reason",
-  },
-  "team.leaveLastAdminReason": {
     message:
-      "Вы последний администратор. Сначала назначьте администратором кого-то другого, чтобы в рабочем пространстве остался администратор.",
-    description: "Reason the Leave action is disabled for the last admin",
+      "Извините, не удалось вывести вас из этого рабочего пространства. Попробовать ещё раз?",
+    description:
+      "Leave dialog: leaving failed without a server reason (Render's words)",
   },
   "team.you": {
     message: "Вы",
     description: "Badge marking the caller's own row in the members table",
-  },
-  "team.removeSelfReason": {
-    message:
-      "Нельзя удалить самого себя. Вместо этого покиньте рабочее пространство.",
-    description:
-      "Reason the Remove control is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "Двухфакторная аутентификация включена",
@@ -389,14 +325,6 @@ const ruTeam: Record<string, TranslationEntry> = {
   "team.inviteAcceptError": {
     message: "Не удалось принять это приглашение",
     description: "Toast when redeeming an invite token fails",
-  },
-  "team.revokeInviteSuccess": {
-    message: "Приглашение отозвано",
-    description: "Toast after a successful invite revoke",
-  },
-  "team.revokeInviteError": {
-    message: "Не удалось отозвать это приглашение",
-    description: "Toast after a failed invite revoke",
   },
   "team.errorTitle": {
     message: "Не удалось загрузить команду",
@@ -449,7 +377,7 @@ const ruTeam: Record<string, TranslationEntry> = {
   "team.inviteErrorTitle": {
     message: "Произошла ошибка.",
     description:
-      "Title of the invite dialog's inline error alert (Render's words)",
+      "Title of the inline error in the invite dialog and in the Cancel invite, Leave and Remove dialogs (Render's words)",
   },
   "team.invitePartial": {
     message: "Не удалось отправить приглашения: {emails}",
@@ -471,6 +399,127 @@ const ruTeam: Record<string, TranslationEntry> = {
       "Превышен лимит мест в рабочем пространстве. Перейдите на более высокий тариф или уберите адрес email.",
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
+  },
+  "team.youSuffix": {
+    message: "(вы)",
+    description:
+      "Muted marker after the caller's own email in the Team table (Render's words)",
+  },
+  "team.rowActions": {
+    message: "Действия для {identity}",
+    description:
+      "Accessible name of a Team row's menu button, naming the member or invite",
+  },
+  "team.pendingInvite": {
+    message: "Приглашение ожидает",
+    description:
+      "Badge on a pending invite's row in the Team table (Render's words)",
+  },
+  "team.inviteExpires": {
+    message: "Истекает {when}",
+    description:
+      "Pending invite badge tooltip; {when} is a relative time such as 'in 7 days' (Render's words)",
+  },
+  "team.inviteExpired": {
+    message: "Истекло {when}",
+    description:
+      "Pending invite badge tooltip once the invite lapsed; {when} is a relative time such as '2 days ago' (Render's words)",
+  },
+  "team.resetSearch": {
+    message: "Сбросить поиск",
+    description:
+      "Link clearing a Team search that matched nothing (Render's words)",
+  },
+  "team.inviteSearched": {
+    message: "Пригласить {email}",
+    description:
+      "Link opening the invite dialog with the searched address when a Team search for a valid email matches nothing (Render's words)",
+  },
+  "team.removeAction": {
+    message: "Удалить участника команды",
+    description:
+      "Another member's row menu item and the Remove dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteAction": {
+    message: "Отменить приглашение",
+    description:
+      "Pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteTitle": {
+    message: "Отменить приглашение?",
+    description: "Title of Render's dialog cancelling a pending invite",
+  },
+  "team.cancelInviteBody": {
+    message:
+      "Если отменить приглашение, <b>{email}</b> больше не сможет присоединиться к вашему рабочему пространству.",
+    description:
+      "Body of the Cancel invite dialog; <b> marks the invited email (Render's words)",
+  },
+  "team.cancelInviteSuccess": {
+    message: "Приглашение {email} в {workspace} отменено.",
+    description: "Toast after a pending invite is cancelled (Render's words)",
+  },
+  "team.cancelInviteError": {
+    message: "Извините, не удалось отменить приглашение. Попробовать ещё раз?",
+    description:
+      "Cancel invite dialog: cancelling failed without a server reason (Render's words)",
+  },
+  "team.leaveBody": {
+    message: "Вы потеряете доступ к ресурсам этого рабочего пространства.",
+    description: "Body of the Leave workspace dialog (Render's words)",
+  },
+  "team.leaveSuccess": {
+    message: "Вы покинули {workspace}.",
+    description: "Toast after you leave a workspace (Render's words)",
+  },
+  "team.removeBody": {
+    message:
+      "Этот участник потеряет доступ к ресурсам этого рабочего пространства.",
+    description: "Body of the Remove team member dialog (Render's words)",
+  },
+  "team.removeKeysBody": {
+    message:
+      "Обновите сервисы и рабочие процессы, которые используют учётные данные Git или API-ключи <b>{identity}</b>.",
+    description:
+      "Remove dialog: removal also ends the member's API keys here (w2/m163), so whatever uses them must be updated; <b> marks the member (Render's words)",
+  },
+  "team.lastAdminLeaveBody": {
+    message:
+      "Чтобы покинуть рабочее пространство, сначала назначьте другому участнику роль <b>администратора</b>.",
+    description:
+      "Body of the last-admin dialog when the only Admin chooses Leave workspace; <b> marks the role name (Render's words)",
+  },
+  "team.fieldRoleHelp": {
+    message: "Подробнее о <a>ролях участников</a>.",
+    description:
+      "Help under the invite dialog's role picker; <a> links to the members docs (Render's words)",
+  },
+  "team.roleDescription.VIEWER": {
+    message: "Может только просматривать ресурсы рабочего пространства",
+    description:
+      "The Viewer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.CONTRIBUTOR": {
+    message: "Имеет ограниченный доступ к управлению существующими ресурсами",
+    description:
+      "The Contributor role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.DEVELOPER": {
+    message:
+      "Имеет полный доступ к ресурсам рабочего пространства (кроме защищённых окружений)",
+    description:
+      "The Developer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.ADMIN": {
+    message:
+      "Имеет полный доступ ко всем ресурсам, настройкам и оплате рабочего пространства",
+    description:
+      "The Admin role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.BILLING": {
+    message: "Управляет оплатой и платёжными данными рабочего пространства",
+    description:
+      "The Billing role's description under it in the role pickers (Render's words)",
   },
 };
 

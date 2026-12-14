@@ -10,64 +10,78 @@ import {
   hasGraphQLErrorCode,
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
+import type { InviteView, MemberView } from "@/features/team/types";
 
 export interface UseRemoveMemberResult {
-  /** Removes an accepted member; resolves true on success. */
-  removeMember: (userId: string) => Promise<boolean>;
-  /** Revokes a pending invite; resolves true on success. */
-  revokeInvite: (inviteId: string) => Promise<boolean>;
+  /** Removes an accepted member: null once removed, else the reason to show. */
+  removeMember: (member: MemberView) => Promise<string | null>;
+  /** Cancels a pending invite: null once cancelled, else the reason to show. */
+  revokeInvite: (invite: InviteView) => Promise<string | null>;
   /** The userId/invite currently being removed, or null. */
   removing: string | null;
 }
 
 /**
- * Wires the destructive team actions to bex-api: removing an accepted member
- * (`removeWorkspaceMember`) and revoking a pending invite
- * (`revokeWorkspaceInvite`). Removing the last admin is refused server-side and
- * surfaced as a toast. No optimistic update — a failed remove leaves the row.
+ * Wires the Team page's Remove team member and Cancel invite to bex-api
+ * (`removeWorkspaceMember`, `revokeWorkspaceInvite`), with Render's toasts on
+ * success ("<email> has been removed from <workspace>.", "The invite for
+ * <email> to join <workspace> has been canceled.", w10/m1107). A failure is
+ * returned for Render's dialog to show in place, the server's reason when it
+ * gives one, else Render's apology. Removing the last admin is refused
+ * server-side (`LAST_ADMIN`). No optimistic update: a failed remove leaves the
+ * row.
  */
-export function useRemoveMember(workspaceId: string): UseRemoveMemberResult {
+export function useRemoveMember(
+  workspaceId: string,
+  workspaceName = "",
+): UseRemoveMemberResult {
   const { t } = useTranslations();
   const [removeMut] = useMutation(RemoveWorkspaceMemberDocument);
   const [revokeMut] = useMutation(RevokeWorkspaceInviteDocument);
   const [removing, setRemoving] = useState<string | null>(null);
 
   const removeMember = useCallback(
-    async (userId: string) => {
-      setRemoving(userId);
+    async (member: MemberView) => {
+      setRemoving(member.userId);
       try {
-        await removeMut({ variables: { workspaceId, userId } });
-        toast.success(t("team.removeSuccess"));
-        return true;
-      } catch (e) {
-        toast.error(
-          hasGraphQLErrorCode(e, "LAST_ADMIN")
-            ? t("team.lastAdminError")
-            : mutationErrorMessage(e, t("team.removeError")),
+        await removeMut({ variables: { workspaceId, userId: member.userId } });
+        toast.success(
+          t("team.removeSuccess", {
+            identity: member.email || member.userId,
+            workspace: workspaceName,
+          }),
         );
-        return false;
+        return null;
+      } catch (e) {
+        return hasGraphQLErrorCode(e, "LAST_ADMIN")
+          ? t("team.lastAdminError")
+          : mutationErrorMessage(e, t("team.removeError"));
       } finally {
         setRemoving(null);
       }
     },
-    [removeMut, workspaceId, t],
+    [removeMut, workspaceId, workspaceName, t],
   );
 
   const revokeInvite = useCallback(
-    async (inviteId: string) => {
-      setRemoving(inviteId);
+    async (invite: InviteView) => {
+      setRemoving(invite.id);
       try {
-        await revokeMut({ variables: { workspaceId, inviteId } });
-        toast.success(t("team.revokeInviteSuccess"));
-        return true;
+        await revokeMut({ variables: { workspaceId, inviteId: invite.id } });
+        toast.success(
+          t("team.cancelInviteSuccess", {
+            email: invite.email,
+            workspace: workspaceName,
+          }),
+        );
+        return null;
       } catch (err) {
-        toast.error(mutationErrorMessage(err, t("team.revokeInviteError")));
-        return false;
+        return mutationErrorMessage(err, t("team.cancelInviteError"));
       } finally {
         setRemoving(null);
       }
     },
-    [revokeMut, workspaceId, t],
+    [revokeMut, workspaceId, workspaceName, t],
   );
 
   return { removeMember, revokeInvite, removing };

@@ -17,8 +17,19 @@ vi.mock("sonner", () => ({
 
 import { useChangeRole } from "@/features/team/hooks/use-change-role";
 import { useRemoveMember } from "@/features/team/hooks/use-remove-member";
+import type { MemberView } from "@/features/team/types";
 
 const LAST_ADMIN = "Workspaces must have at least one admin.";
+
+const admin: MemberView = {
+  userId: "admin-1",
+  email: "",
+  role: "ADMIN",
+  createdAt: null,
+  mfaEnabled: false,
+  identityResolved: true,
+  isSelf: true,
+};
 
 beforeEach(() => {
   mockUseMutation.mockReset();
@@ -26,35 +37,30 @@ beforeEach(() => {
 });
 
 // The last-admin refusal is recognized by its code, LAST_ADMIN, not by "last
-// admin" in its wording (w5/m130).
+// admin" in its wording (w5/m130). Each attempt returns what the user is
+// shown: a removal's refusal goes to Render's Remove dialog (w10/m1107), a
+// role change's to a toast.
 describe.each([
   [
     "removal",
-    async () => {
+    async (): Promise<unknown> => {
       const { result } = renderHook(() => useRemoveMember("tea-1"));
+      let shown: string | null = null;
       await act(async () => {
-        await result.current.removeMember("admin-1");
+        shown = await result.current.removeMember(admin);
       });
+      return shown;
     },
   ],
   [
     "demotion",
-    async () => {
+    async (): Promise<unknown> => {
       const { result } = renderHook(() => useChangeRole("tea-1"));
       await act(async () => {
-        await result.current.changeRole(
-          {
-            userId: "admin-1",
-            email: "",
-            role: "ADMIN",
-            createdAt: null,
-            mfaEnabled: false,
-            identityResolved: true,
-            isSelf: true,
-          },
-          "VIEWER",
-        );
+        await result.current.changeRole(admin, "VIEWER");
       });
+      expect(toastError).toHaveBeenCalledTimes(1);
+      return toastError.mock.calls[0]?.[0];
     },
   ],
 ])("the last admin's %s", (_verb, attempt) => {
@@ -62,8 +68,7 @@ describe.each([
     mockUseMutation.mockReturnValue([
       vi.fn().mockRejectedValue(codedGraphQLError("LAST_ADMIN")),
     ]);
-    await attempt();
-    expect(toastError).toHaveBeenCalledWith(LAST_ADMIN);
+    expect(await attempt()).toBe(LAST_ADMIN);
   });
 
   it("is not recognized from the wording alone", async () => {
@@ -76,8 +81,8 @@ describe.each([
           ),
         ),
     ]);
-    await attempt();
-    expect(toastError).toHaveBeenCalledTimes(1);
-    expect(toastError).not.toHaveBeenCalledWith(LAST_ADMIN);
+    const shown = await attempt();
+    expect(shown).toBeTruthy();
+    expect(shown).not.toBe(LAST_ADMIN);
   });
 });

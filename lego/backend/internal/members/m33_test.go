@@ -26,6 +26,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +90,55 @@ func TestSeatUsageUnlimitedPlanReportsZeroLimit(t *testing.T) {
 	}
 	if u.Limit != 0 {
 		t.Errorf("pro limit = %d, want 0 (unlimited)", u.Limit)
+	}
+}
+
+// TestSeatUsageNamesThePlansAssignableRoles pins w10/m1107: the seat-usage
+// read names the roles the plan lets an invite or a role change give, in the
+// ladder's order Render's pickers list them, from the table guardPlanRole
+// refuses on, so the Team page never offers a role the server refuses.
+func TestSeatUsageNamesThePlansAssignableRoles(t *testing.T) {
+	for _, tc := range []struct {
+		plan string
+		want []string
+	}{
+		{store.PlanHobby, []string{"ADMIN"}},
+		{store.PlanPro, []string{"DEVELOPER", "ADMIN"}},
+		{store.PlanScale, []string{"VIEWER", "CONTRIBUTOR", "DEVELOPER", "ADMIN", "BILLING"}},
+		{store.PlanEnterprise, []string{"VIEWER", "CONTRIBUTOR", "DEVELOPER", "ADMIN", "BILLING"}},
+	} {
+		t.Run(tc.plan, func(t *testing.T) {
+			st := newFakeStore(tc.plan)
+			st.seedMember("admin-1", "admin")
+			s := svc(st, newFakeGranter(), nil, nil)
+			u, err := s.SeatUsage(ctxWith("admin-1"), "tea-1")
+			if err != nil {
+				t.Fatalf("seat usage: %v", err)
+			}
+			if !reflect.DeepEqual(u.AssignableRoles, tc.want) {
+				t.Fatalf("assignableRoles = %v, want %v", u.AssignableRoles, tc.want)
+			}
+			// REST carries the same list (GraphQL and MCP are pinned equal to
+			// REST by TestThreeSurfaceParity_SeatUsageAndMFA).
+			mux := http.NewServeMux()
+			s.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/workspaces/tea-1/seat-usage", nil).WithContext(ctxWith("admin-1")))
+			var rest struct {
+				AssignableRoles []string `json:"assignableRoles"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil || !reflect.DeepEqual(rest.AssignableRoles, tc.want) {
+				t.Fatalf("REST seat-usage = %s (%v), want assignableRoles %v", rec.Body, err, tc.want)
+			}
+			// Every role offered is one the invite guard accepts, and every
+			// role left out is one it refuses.
+			for _, role := range Roles {
+				offered := slices.Contains(u.AssignableRoles, strings.ToUpper(role))
+				if refused := guardPlanRole(tc.plan, role) != nil; offered == refused {
+					t.Errorf("%s: offered=%v but guardPlanRole refused=%v", role, offered, refused)
+				}
+			}
+		})
 	}
 }
 
@@ -466,7 +517,7 @@ func TestThreeSurfaceParity_SeatUsageAndMFA(t *testing.T) {
 	result := graphql.Do(graphql.Params{
 		Schema: schema,
 		RequestString: `query($w: String!) {
-			workspaceSeatUsage(workspaceId: $w) { used limit }
+			workspaceSeatUsage(workspaceId: $w) { used limit assignableRoles }
 			workspaceMembers(workspaceId: $w) { mfaEnabled }
 		}`,
 		VariableValues: map[string]any{"w": "tea-1"},
@@ -521,11 +572,14 @@ func TestThreeSurfaceParity_SeatUsageAndMFA(t *testing.T) {
 	}
 
 	// Compare all three.
-	if restSeats != gqlOut.WorkspaceSeatUsage || restSeats != mcpSeats {
+	if !reflect.DeepEqual(restSeats, gqlOut.WorkspaceSeatUsage) || !reflect.DeepEqual(restSeats, mcpSeats) {
 		t.Errorf("seat-usage drift: rest=%+v graphql=%+v mcp=%+v", restSeats, gqlOut.WorkspaceSeatUsage, mcpSeats)
 	}
 	if restSeats.Used != 1 || restSeats.Limit != 1 {
 		t.Errorf("hobby seats = %+v, want 1/1", restSeats)
+	}
+	if !reflect.DeepEqual(restSeats.AssignableRoles, []string{"ADMIN"}) {
+		t.Errorf("hobby assignableRoles = %v, want [ADMIN]", restSeats.AssignableRoles)
 	}
 	if !restMembers[0].MFAEnabled || !gqlOut.WorkspaceMembers[0].MFAEnabled || !mcpMembers.Members[0].MFAEnabled {
 		t.Errorf("mfaEnabled drift: rest=%v graphql=%v mcp=%v",

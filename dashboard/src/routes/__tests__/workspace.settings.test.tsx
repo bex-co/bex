@@ -150,14 +150,6 @@ vi.mock("@/features/audit/components/audit-log-panel", () => ({
   AuditLogPanel: () => <div>Audit log panel</div>,
 }));
 
-// The danger zone gained a permanent resident in w5/m102: Leave workspace is
-// available to every member, so the section now exists regardless of how many
-// workspaces the caller has — only the DELETE card stays gated on having
-// somewhere else to land.
-vi.mock("@/features/team/components/leave-workspace-card", () => ({
-  LeaveWorkspaceCard: () => <div>Leave workspace card</div>,
-}));
-
 // Build Pipeline (w6/m309) holds a billing setting: every member who may view
 // billing details sees it (Admin, Developer, Billing; w9/m620). Workspace
 // privacy (w7/m464) is an admin's (`can_manage`).
@@ -290,20 +282,18 @@ beforeEach(() => {
 });
 
 describe("WorkspaceSettingsPage", () => {
-  it("hides the delete card for the user's only workspace but keeps Leave", async () => {
+  // Leave workspace is the caller's own Team row's (w10/m1107), as on Render,
+  // so the danger zone holds only Delete, gated on somewhere else to land.
+  it("has no danger zone for the user's only workspace", async () => {
     await renderPage();
 
     expect(
       screen.getByRole("heading", { name: "Workspace settings" }),
     ).toBeInTheDocument();
-    // Nowhere else to land, so deleting is unavailable — but a member of a
-    // workspace they do not own must still be able to leave it (w5/m102).
     expect(screen.queryByText("Delete workspace card")).not.toBeInTheDocument();
-    expect(screen.getByText("Leave workspace card")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Danger Zone" })).toHaveAttribute(
-      "href",
-      "#danger-zone",
-    );
+    expect(document.querySelector("#danger-zone")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Danger Zone" })).toBeNull();
+    expect(screen.queryByText(/Leave workspace/)).toBeNull();
   });
 
   it("renders the Agents section for the current workspace", async () => {
@@ -597,7 +587,6 @@ describe("WorkspaceSettingsPage", () => {
     await renderPage();
 
     expect(screen.getByText("Delete workspace card")).toBeInTheDocument();
-    expect(screen.getByText("Leave workspace card")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Danger Zone" })).toHaveAttribute(
       "href",
       "#danger-zone",
@@ -699,16 +688,16 @@ describe("WorkspaceSettingsPage", () => {
         expect(ready.container.querySelector(`#${id}`)).not.toBeNull();
       }
       const readyDanger =
-        ready.container.querySelector("#danger-zone")!.children.length;
+        ready.container.querySelector("#danger-zone")?.children.length ?? 0;
       ready.unmount();
 
       const pending = await renderPage(WorkspaceSettingsPageSkeleton);
       expect(railSections(pending.container)).toEqual(readyRail);
       expect(frameSections(pending.container)).toEqual(readyRail);
       expect(
-        pending.container.querySelector('[data-skeleton-region="danger-zone"]')!
-          .children,
-      ).toHaveLength(readyDanger);
+        pending.container.querySelector('[data-skeleton-region="danger-zone"]')
+          ?.children.length ?? 0,
+      ).toBe(readyDanger);
     },
   );
 

@@ -10,11 +10,12 @@ import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
 } from "@/common/lib/polling";
-import type {
-  MemberView,
-  InviteView,
-  Role,
-  SeatUsage,
+import {
+  isRole,
+  type MemberView,
+  type InviteView,
+  type Role,
+  type SeatUsage,
 } from "@/features/team/types";
 
 function toMembers(
@@ -47,11 +48,18 @@ function toInvites(
     }));
 }
 
+/** The roles Render's pickers offer on a plan they do not know (its
+ *  member-roles chunk's default), offered here until the plan's own list
+ *  arrives with the seats. */
+const UNKNOWN_PLAN_ROLES: readonly Role[] = ["DEVELOPER", "ADMIN"];
+
 export interface UseTeamResult {
   members: MemberView[];
   invites: InviteView[];
   /** Seat consumption (w1/m33) — null until the query resolves. */
   seats: SeatUsage | null;
+  /** The roles the plan lets an invite or a role change give (w10/m1107). */
+  assignableRoles: readonly Role[];
   loading: boolean;
   error: Error | undefined;
   /** Whether the caller may manage members (invites query succeeds only for
@@ -100,7 +108,11 @@ export function useTeam(workspaceId: string | null): UseTeamResult {
   const seats = useMemo<SeatUsage | null>(
     () =>
       rawSeats && typeof rawSeats.used === "number"
-        ? { used: rawSeats.used, limit: rawSeats.limit ?? 0 }
+        ? {
+            used: rawSeats.used,
+            limit: rawSeats.limit ?? 0,
+            assignableRoles: (rawSeats.assignableRoles ?? []).filter(isRole),
+          }
         : null,
     [rawSeats],
   );
@@ -115,6 +127,9 @@ export function useTeam(workspaceId: string | null): UseTeamResult {
     members,
     invites,
     seats,
+    assignableRoles: seats?.assignableRoles.length
+      ? seats.assignableRoles
+      : UNKNOWN_PLAN_ROLES,
     // A skipped query reports loading:false, so an unresolved workspace would
     // otherwise read as "loaded, zero members" and flash the empty state.
     loading: skip || membersQ.loading,

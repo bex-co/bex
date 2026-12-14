@@ -2,12 +2,26 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TeamPanel } from "@/features/team/components/team-panel";
-import type { MemberView, InviteView, SeatUsage } from "@/features/team/types";
+import type {
+  MemberView,
+  InviteView,
+  Role,
+  SeatUsage,
+} from "@/features/team/types";
+
+const ALL_ROLES: readonly Role[] = [
+  "VIEWER",
+  "CONTRIBUTOR",
+  "DEVELOPER",
+  "ADMIN",
+  "BILLING",
+];
 
 const teamState: {
   members: MemberView[];
   invites: InviteView[];
   seats: SeatUsage | null;
+  assignableRoles: readonly Role[];
   loading: boolean;
   error: Error | undefined;
   canManage: boolean;
@@ -15,6 +29,7 @@ const teamState: {
   members: [],
   invites: [],
   seats: null,
+  assignableRoles: ALL_ROLES,
   loading: false,
   error: undefined,
   canManage: true,
@@ -29,7 +44,9 @@ let requireTwoFactor = false;
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({
     currentWorkspaceId,
-    currentWorkspace: currentWorkspaceId ? { requireTwoFactor } : null,
+    currentWorkspace: currentWorkspaceId
+      ? { id: currentWorkspaceId, name: "Acme", requireTwoFactor }
+      : null,
     loading: false,
   }),
 }));
@@ -66,8 +83,30 @@ vi.mock("@/features/team/hooks/use-resend-invite", () => ({
   useResendInvite: () => ({ resendInvite, resending: null }),
 }));
 
+const leave = vi.fn();
+vi.mock("@/features/team/hooks/use-leave-workspace", () => ({
+  useLeaveWorkspace: () => ({ leave, busy: false }),
+}));
+
+// The dialog's own behaviour is invite-member-dialog.test.tsx's; here, what
+// the panel hands it.
+const inviteDialog = vi.fn();
 vi.mock("@/features/team/components/invite-member-dialog", () => ({
-  InviteMemberDialog: () => <div data-testid="invite-dialog" />,
+  InviteMemberDialog: (props: {
+    open: boolean;
+    initialEmails?: readonly string[];
+    roles: readonly Role[];
+  }) => {
+    inviteDialog(props);
+    return (
+      <div
+        data-testid="invite-dialog"
+        data-open={props.open}
+        data-emails={(props.initialEmails ?? []).join(",")}
+        data-roles={props.roles.join(",")}
+      />
+    );
+  },
 }));
 
 // The loading frame lays out the caller's own row from the root route's
@@ -80,6 +119,7 @@ beforeEach(() => {
   teamState.members = [];
   teamState.invites = [];
   teamState.seats = null;
+  teamState.assignableRoles = ALL_ROLES;
   teamState.loading = false;
   teamState.error = undefined;
   teamState.canManage = true;
@@ -87,25 +127,100 @@ beforeEach(() => {
   requireTwoFactor = false;
   refetch.mockReset();
   changeRole.mockReset();
-  removeMember.mockReset();
-  revokeInvite.mockReset();
+  removeMember.mockReset().mockResolvedValue(null);
+  revokeInvite.mockReset().mockResolvedValue(null);
   resendInvite.mockReset();
+  leave.mockReset().mockResolvedValue(null);
+  inviteDialog.mockReset();
   useTeamSpy.mockReset();
   useChangeRoleSpy.mockReset();
   useRemoveMemberSpy.mockReset();
 });
 
-/** The workspace id the panel most recently drove its team hooks with. */
-function lastWorkspaceId(spy: typeof useTeamSpy): unknown {
-  const calls = spy.mock.calls;
-  return calls[calls.length - 1]?.[0];
+function member(overrides: Partial<MemberView> = {}): MemberView {
+  return {
+    userId: "usr-1",
+    email: "a@example.com",
+    role: "DEVELOPER",
+    createdAt: null,
+    mfaEnabled: false,
+    identityResolved: true,
+    isSelf: false,
+    ...overrides,
+  };
+}
+
+function invite(overrides: Partial<InviteView> = {}): InviteView {
+  return {
+    id: "inv-1",
+    email: "carol@example.com",
+    role: "DEVELOPER",
+    expiresAt: null,
+    ...overrides,
+  };
+}
+
+const me = member({
+  userId: "usr-me",
+  email: "me@example.com",
+  role: "ADMIN",
+  isSelf: true,
+});
+const otherAdmin = member({
+  userId: "usr-a2",
+  email: "a2@example.com",
+  role: "ADMIN",
+});
+const dev = member({ userId: "usr-dev", email: "dev@example.com" });
+
+/** The table's body rows' identity cells, in order, less the avatars'
+ *  monogram letters. */
+function shownEmails(): string[] {
+  return screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => {
+      const cell = row.querySelector("td")!.cloneNode(true) as Element;
+      cell
+        .querySelectorAll('[data-slot="monogram"]')
+        .forEach((m) => m.remove());
+      return cell.textContent ?? "";
+    });
+}
+
+function rowOf(text: string): HTMLElement {
+  return screen.getByText(text).closest("tr")!;
+}
+
+async function openMenu(identity: string) {
+  const user = userEvent.setup();
+  await user.click(
+    screen.getByRole("button", { name: `Actions for ${identity}` }),
+  );
+  return user;
+}
+
+/** The menu items of the row named `identity`. */
+async function menuItems(identity: string): Promise<string[]> {
+  await openMenu(identity);
+  const items = (await screen.findAllByRole("menuitem")).map(
+    (item) => item.textContent ?? "",
+  );
+  await userEvent.setup().keyboard("{Escape}");
+  return items;
+}
+
+/** The value of the last call's prop `name` to the mocked invite dialog. */
+function lastInviteProp<K extends "open" | "initialEmails" | "roles">(
+  name: K,
+): unknown {
+  return inviteDialog.mock.calls.at(-1)?.[0]?.[name];
 }
 
 describe("TeamPanel", () => {
   // w9/082: the first load draws the loaded card's structure — search box,
   // table header and one row shaped like the caller's own — not two bars.
   it("shows the loaded structure with one member-shaped row while loading", () => {
-    teamState.members = [];
     teamState.loading = true;
     render(<TeamPanel />);
     const skeleton = screen.getByTestId("team-members-skeleton");
@@ -117,35 +232,18 @@ describe("TeamPanel", () => {
     ).toHaveLength(3);
     const rows = skeleton.querySelectorAll("[data-skeleton-region=member-row]");
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("You");
+    expect(rows[0]).toHaveTextContent("(you)");
     // The ready row has no Owner badge since w5/m372, so neither does this.
     expect(rows[0]).not.toHaveTextContent("Owner");
     expect(rows[0].querySelector(".font-mono.text-xs")).not.toBeNull();
-    teamState.loading = false;
   });
 
   // the Team card is where an admin sees who the requirement locks
   // out, so the panel hands the workspace's setting to every row.
   it("flags a member without 2FA only while the workspace requires it", () => {
     teamState.members = [
-      {
-        userId: "own-1",
-        email: "enrolled@example.com",
-        role: "ADMIN",
-        createdAt: null,
-        mfaEnabled: true,
-        identityResolved: true,
-        isSelf: true,
-      },
-      {
-        userId: "own-2",
-        email: "bare@example.com",
-        role: "DEVELOPER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
+      member({ email: "enrolled@example.com", mfaEnabled: true }),
+      member({ userId: "usr-2", email: "bare@example.com" }),
     ];
     const { rerender } = render(<TeamPanel />);
     expect(screen.queryByText("2FA required, not enabled")).toBeNull();
@@ -155,319 +253,74 @@ describe("TeamPanel", () => {
     const flagged = screen.getAllByText("2FA required, not enabled");
     expect(flagged).toHaveLength(1);
     expect(flagged[0].closest("tr")).toHaveTextContent("bare@example.com");
-    // The enrolled member keeps the existing badge.
-    const enrolledRow = screen.getByText("enrolled@example.com").closest("tr")!;
-    expect(within(enrolledRow).getByText("2FA")).toBeInTheDocument();
+    expect(
+      within(rowOf("enrolled@example.com")).getByText("2FA"),
+    ).toBeInTheDocument();
   });
 
-  it("lists members with their roles (w4/m12/t004)", () => {
+  it("names a member by email with the usr- id below, or by the id alone (w6/m10)", () => {
     teamState.members = [
-      {
-        userId: "own-1",
-        email: "admin@example.com",
-        role: "ADMIN",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-      {
-        userId: "own-2",
-        email: "",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
+      member({ userId: "usr-1", email: "admin@example.com", role: "ADMIN" }),
+      member({ userId: "usr-2", email: "", role: "VIEWER" }),
     ];
     render(<TeamPanel />);
-    expect(screen.getByText("admin@example.com")).toBeInTheDocument();
-    expect(screen.getByText("own-2")).toBeInTheDocument();
-  });
-
-  it("a member with a resolvable email shows the email, with the usr- id on a secondary line (w6/m10)", () => {
-    teamState.members = [
-      {
-        userId: "own-1",
-        email: "admin@example.com",
-        role: "ADMIN",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
-    render(<TeamPanel />);
-    expect(screen.getByText("admin@example.com")).toBeInTheDocument();
-    // The usr- id is the secondary line, not the primary cell; no raw subject.
-    expect(screen.getByText("own-1")).toBeInTheDocument();
-  });
-
-  it("a member without email falls back to the own- userId, never blank (w6/m10)", () => {
-    teamState.members = [
-      {
-        userId: "own-2",
-        email: "",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
-    render(<TeamPanel />);
-    expect(screen.getByText("own-2")).toBeInTheDocument();
-    expect(screen.queryByText("admin@example.com")).not.toBeInTheDocument();
+    expect(rowOf("admin@example.com")).toHaveTextContent("usr-1");
+    // No email: the id names the row, once, never blank.
+    expect(screen.getAllByText("usr-2")).toHaveLength(1);
   });
 
   it("a member with neither email nor userId renders no blank identity (fully degraded)", () => {
-    teamState.members = [
-      {
-        userId: "",
-        email: "",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
+    teamState.members = [member({ userId: "", email: "" })];
     render(<TeamPanel />);
     expect(screen.getAllByRole("row")).toHaveLength(2); // header + the member
   });
 
-  it("an admin sees the invite dialog and per-member controls", () => {
-    teamState.members = [
-      {
-        userId: "own-2",
-        email: "",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
+  it("an admin gets the invite dialog, role selects and row menus", () => {
+    teamState.members = [me, dev];
     render(<TeamPanel />);
     expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
-    // The role dropdown (a combobox) and a remove button are present.
-    expect(screen.getByRole("combobox")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /^Remove \S/ }),
+      screen.getByRole("combobox", { name: "Role for dev@example.com" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Actions for dev@example.com" }),
     ).toBeInTheDocument();
   });
 
-  it("a read-only (non-admin) caller sees no invite/role/remove controls", () => {
+  it("a member reads roles as text, and their own row's menu holds only Leave workspace", async () => {
     teamState.canManage = false;
     teamState.members = [
-      {
-        userId: "own-2",
-        email: "",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
+      otherAdmin,
+      member({ ...dev, isSelf: true, email: "me@example.com" }),
     ];
     render(<TeamPanel />);
     expect(screen.queryByTestId("invite-dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(rowOf("a2@example.com")).getByText("Admin")).toBeVisible();
+    // Another member's row has nothing for a member to do.
     expect(
-      screen.queryByRole("button", { name: /^Remove \S/ }),
-    ).not.toBeInTheDocument();
-    // ...but the role is still shown as text.
-    expect(screen.getByText("Viewer")).toBeInTheDocument();
+      screen.queryByRole("button", { name: "Actions for a2@example.com" }),
+    ).toBeNull();
+    expect(await menuItems("me@example.com")).toEqual(["Leave workspace"]);
   });
 
-  it("shows pending invites to an admin", () => {
-    teamState.invites = [
-      {
-        id: "inv-1",
-        email: "carol@example.com",
-        role: "DEVELOPER",
-        expiresAt: null,
-      },
-    ];
+  it("marks your own row with Render's (you)", () => {
+    teamState.members = [me, dev];
     render(<TeamPanel />);
-    expect(screen.getByText("Pending invites")).toBeInTheDocument();
-    expect(screen.getByText("carol@example.com")).toBeInTheDocument();
+    expect(within(rowOf("me@example.com")).getByText("(you)")).toBeVisible();
+    expect(within(rowOf("dev@example.com")).queryByText("(you)")).toBeNull();
   });
 
   it("shows seat usage against a limited plan's cap (w1/m33)", () => {
-    teamState.seats = { used: 1, limit: 1 };
+    teamState.seats = { used: 1, limit: 1, assignableRoles: ["ADMIN"] };
     render(<TeamPanel />);
     expect(screen.getByText("1 of 1 seats")).toBeInTheDocument();
   });
 
   it("shows a plain seat count on an unlimited plan (w1/m33)", () => {
-    teamState.seats = { used: 3, limit: 0 };
+    teamState.seats = { used: 3, limit: 0, assignableRoles: ALL_ROLES };
     render(<TeamPanel />);
     expect(screen.getByText("3 seats used")).toBeInTheDocument();
-  });
-
-  // No refetch assertion: resend keeps the invite id and returns the whole
-  // WorkspaceInvite selection set, so Apollo merges the refreshed expiry into
-  // the row the list already renders — a refetch would be a wasted round trip.
-  it("resending a pending invite calls resendInvite (w1/m33)", async () => {
-    teamState.invites = [
-      {
-        id: "inv-9",
-        email: "late@example.com",
-        role: "DEVELOPER",
-        expiresAt: null,
-      },
-    ];
-    resendInvite.mockResolvedValue(true);
-    const user = userEvent.setup();
-    render(<TeamPanel />);
-
-    await user.click(screen.getByRole("button", { name: "Resend" }));
-
-    expect(resendInvite).toHaveBeenCalledWith("inv-9");
-    expect(refetch).not.toHaveBeenCalled();
-  });
-
-  it("marks a member with a second factor enrolled (w1/m33)", () => {
-    teamState.members = [
-      {
-        userId: "own-1",
-        email: "secure@example.com",
-        role: "ADMIN",
-        createdAt: null,
-        mfaEnabled: true,
-        identityResolved: true,
-        isSelf: false,
-      },
-      {
-        userId: "own-2",
-        email: "plain@example.com",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
-    render(<TeamPanel />);
-    const secureRow = screen.getByText("secure@example.com").closest("tr")!;
-    const plainRow = screen.getByText("plain@example.com").closest("tr")!;
-    expect(within(secureRow).getByText("2FA")).toBeInTheDocument();
-    expect(within(plainRow).queryByText("2FA")).not.toBeInTheDocument();
-  });
-
-  it("filters accepted members by email or fallback identity without hiding invites", async () => {
-    teamState.members = [
-      {
-        userId: "own-alice",
-        email: "alice@example.com",
-        role: "ADMIN",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-      {
-        userId: "own-bob",
-        email: "bob@example.com",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
-    teamState.invites = [
-      {
-        id: "inv-1",
-        email: "pending@example.com",
-        role: "DEVELOPER",
-        expiresAt: null,
-      },
-    ];
-    const user = userEvent.setup();
-    render(<TeamPanel />);
-
-    await user.type(
-      screen.getByRole("searchbox", { name: "Search members" }),
-      "OWN-BOB",
-    );
-
-    expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
-    expect(screen.getByText("bob@example.com")).toBeInTheDocument();
-    expect(screen.getByText("pending@example.com")).toBeInTheDocument();
-    expect(screen.getByRole("combobox")).toBeInTheDocument();
-  });
-
-  it("distinguishes an empty team from a search with no matches", async () => {
-    const { rerender } = render(<TeamPanel />);
-    expect(screen.getByText("No members yet")).toBeInTheDocument();
-
-    teamState.members = [
-      {
-        userId: "own-alice",
-        email: "alice@example.com",
-        role: "ADMIN",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
-    rerender(<TeamPanel />);
-    const user = userEvent.setup();
-    await user.type(
-      screen.getByRole("searchbox", { name: "Search members" }),
-      "nobody",
-    );
-
-    expect(screen.getByRole("status")).toHaveTextContent("No matching members");
-    expect(screen.queryByText("No members yet")).not.toBeInTheDocument();
-  });
-
-  it("a confirmed remove calls removeMember (keyed by userId) and refetches on success", async () => {
-    teamState.members = [
-      {
-        userId: "own-2",
-        email: "bob@example.com",
-        role: "VIEWER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
-    removeMember.mockResolvedValue(true);
-    const user = userEvent.setup();
-    render(<TeamPanel />);
-
-    await user.click(screen.getByRole("button", { name: /^Remove \S/ }));
-    const dialog = await screen.findByRole("alertdialog");
-    // The confirm dialog interpolates the display identity (email), not the raw subject.
-    expect(within(dialog).getByText(/bob@example.com/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
-
-    // The mutation is keyed by the usr- id (w9/m1016), never the raw subject.
-    expect(removeMember).toHaveBeenCalledWith("own-2");
-    expect(refetch).toHaveBeenCalled();
-  });
-
-  it("revoking a pending invite calls revokeInvite", async () => {
-    teamState.invites = [
-      {
-        id: "inv-1",
-        email: "carol@example.com",
-        role: "DEVELOPER",
-        expiresAt: null,
-      },
-    ];
-    revokeInvite.mockResolvedValue(true);
-    const user = userEvent.setup();
-    render(<TeamPanel />);
-
-    await user.click(screen.getByRole("button", { name: "Revoke" }));
-    expect(revokeInvite).toHaveBeenCalledWith("inv-1");
   });
 
   it("surfaces a load error", () => {
@@ -476,12 +329,31 @@ describe("TeamPanel", () => {
     expect(screen.getByText("Couldn't load the team")).toBeInTheDocument();
   });
 
+  it("distinguishes an empty team from a search with no matches", async () => {
+    const { rerender } = render(<TeamPanel />);
+    expect(screen.getByText("No members yet")).toBeInTheDocument();
+
+    teamState.members = [me];
+    rerender(<TeamPanel />);
+    const user = userEvent.setup();
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search members" }),
+      "nobody",
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("No matching results");
+    expect(screen.queryByText("No members yet")).not.toBeInTheDocument();
+  });
+
   // w6/m14 — the bug: the panel read `useCurrentWorkspace()` (its own
   // `workspaces` query, always `workspaces[0]` — the account's original
   // auto-provisioned workspace), so after switching it kept managing the wrong
   // workspace's members. The owner must be the switcher's selection, the same
   // fix the audit log got (use-audit-log.ts).
   describe("workspace scoping (w6/m14 regression)", () => {
+    const lastWorkspaceId = (spy: typeof useTeamSpy): unknown =>
+      spy.mock.calls.at(-1)?.[0];
+
     it("manages the switcher's selected workspace, not the account's first", () => {
       currentWorkspaceId = "tea-2";
       render(<TeamPanel />);
@@ -495,7 +367,6 @@ describe("TeamPanel", () => {
       const { rerender } = render(<TeamPanel />);
       expect(lastWorkspaceId(useTeamSpy)).toBe("tea-1");
 
-      // The switcher moves to the other workspace.
       currentWorkspaceId = "tea-2";
       rerender(<TeamPanel />);
 
@@ -513,43 +384,391 @@ describe("TeamPanel", () => {
   });
 });
 
-// w2/m163: removing a member also revokes the API keys they created here, which
-// can break automation. The dialog has to say so BEFORE the admin confirms —
-// discovering it as a broken pipeline afterwards is the failure this prevents.
-describe("remove-member dialog discloses key revocation", () => {
-  it("warns that the member's API keys are revoked too", async () => {
+// w10/m1107: the pickers offer the roles the plan allows, not all five.
+describe("the plan's roles (w10/m1107)", () => {
+  it("offers a Pro workspace's role selects and invite dialog Developer and Admin only", async () => {
+    teamState.assignableRoles = ["DEVELOPER", "ADMIN"];
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+    expect(lastInviteProp("roles")).toEqual(["DEVELOPER", "ADMIN"]);
+
     const user = userEvent.setup();
-    teamState.members = [
-      {
-        userId: "own-1",
-        email: "admin@example.com",
-        role: "ADMIN",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-      {
-        userId: "own-2",
-        email: "bob@example.com",
-        role: "DEVELOPER",
-        createdAt: null,
-        mfaEnabled: false,
-        identityResolved: true,
-        isSelf: false,
-      },
-    ];
+    await user.click(
+      screen.getByRole("combobox", { name: "Role for dev@example.com" }),
+    );
+    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    expect(
+      screen.getByRole("option", { name: "Developer" }),
+    ).toHaveAccessibleDescription(
+      "Has full access to workspace resources (except in protected environments)",
+    );
+    expect(
+      screen.getByRole("option", { name: "Admin" }),
+    ).toHaveAccessibleDescription(
+      "Has full access to all workspace resources, settings, and billing",
+    );
+  });
+
+  it("keeps a member's role the plan no longer offers named in their select", async () => {
+    teamState.assignableRoles = ["DEVELOPER", "ADMIN"];
+    teamState.members = [me, member({ ...dev, role: "VIEWER" })];
+    render(<TeamPanel />);
+    const select = screen.getByRole("combobox", {
+      name: "Role for dev@example.com",
+    });
+    expect(select).toHaveTextContent("Viewer");
+    await userEvent.setup().click(select);
+    expect(await screen.findAllByRole("option")).toHaveLength(3);
+    for (const name of ["Viewer", "Developer", "Admin"]) {
+      expect(screen.getByRole("option", { name })).toBeInTheDocument();
+    }
+  });
+});
+
+// w10/m1107: Render's one table — members and invites together, invites
+// marked Pending invite with their expiry, sorted, searched and paged.
+describe("one table of members and invites (w10/m1107)", () => {
+  const NOW = Date.parse("2026-12-14T12:00:00Z");
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("lists invites among the members by email, with Pending invite and the role as text", () => {
+    teamState.members = [me, dev];
+    teamState.invites = [invite({ email: "carol@example.com", role: "ADMIN" })];
     render(<TeamPanel />);
 
-    const removeButtons = await screen.findAllByRole("button", {
-      name: /^Remove \S/,
-    });
-    await user.click(removeButtons[removeButtons.length - 1]);
+    expect(shownEmails().map((cell) => cell.split("@")[0])).toEqual([
+      "carol",
+      "dev",
+      "me",
+    ]);
+    const carol = rowOf("carol@example.com");
+    expect(within(carol).getByText("Pending invite")).toBeVisible();
+    expect(within(carol).getByText("Admin")).toBeVisible();
+    expect(within(carol).queryByRole("combobox")).toBeNull();
+    // No separate pending-invites table.
+    expect(screen.getAllByRole("table")).toHaveLength(1);
+  });
 
+  it("says when an invite expires, and that a lapsed one expired", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    try {
+      teamState.members = [me];
+      teamState.invites = [
+        invite({
+          id: "inv-new",
+          email: "new@example.com",
+          expiresAt: new Date(NOW + 7 * DAY).toISOString(),
+        }),
+        invite({
+          id: "inv-old",
+          email: "old@example.com",
+          expiresAt: new Date(NOW - 2 * DAY).toISOString(),
+        }),
+      ];
+      render(<TeamPanel />);
+      const user = userEvent.setup();
+
+      await user.hover(
+        within(rowOf("new@example.com")).getByText("Pending invite"),
+      );
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Expires in 7 days",
+      );
+      await user.unhover(
+        within(rowOf("new@example.com")).getByText("Pending invite"),
+      );
+
+      await user.hover(
+        within(rowOf("old@example.com")).getByText("Pending invite"),
+      );
+      await vi.waitFor(() =>
+        expect(screen.getByRole("tooltip")).toHaveTextContent(
+          "Expired 2 days ago",
+        ),
+      );
+      // A lapsed invite is still a row an Admin can cancel or resend.
+      expect(
+        screen.getByRole("button", { name: "Actions for old@example.com" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sorts by Member email and by Role, both ways", async () => {
+    teamState.members = [
+      member({ userId: "u-b", email: "b@example.com", role: "VIEWER" }),
+      member({ userId: "u-a", email: "a@example.com", role: "DEVELOPER" }),
+      member({ userId: "u-c", email: "c@example.com", role: "ADMIN" }),
+    ];
+    render(<TeamPanel />);
+    const user = userEvent.setup();
+    const initials = () => shownEmails().map((cell) => cell[0]);
+
+    const email = screen.getByRole("columnheader", { name: "Member email" });
+    expect(email).toHaveAttribute("aria-sort", "ascending");
+    expect(initials()).toEqual(["a", "b", "c"]);
+
+    await user.click(within(email).getByRole("button"));
+    expect(email).toHaveAttribute("aria-sort", "descending");
+    expect(initials()).toEqual(["c", "b", "a"]);
+
+    const role = screen.getByRole("columnheader", { name: "Role" });
+    await user.click(within(role).getByRole("button"));
+    // Admin, Developer, Viewer: by the role's name.
+    expect(initials()).toEqual(["c", "a", "b"]);
+    await user.click(within(role).getByRole("button"));
+    expect(initials()).toEqual(["b", "a", "c"]);
+  });
+
+  it("pages past ten rows in Render's sizes and starts a new search on page one", async () => {
+    teamState.members = Array.from({ length: 12 }, (_, i) =>
+      member({
+        userId: `usr-${i}`,
+        email: `m${String(i).padStart(2, "0")}@example.com`,
+      }),
+    );
+    render(<TeamPanel />);
+    const user = userEvent.setup();
+    expect(screen.getAllByRole("row")).toHaveLength(11); // header + 10
+    expect(screen.getByText("1 – 10 of 12 items")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(shownEmails()).toEqual([
+      expect.stringContaining("m10@"),
+      expect.stringContaining("m11@"),
+    ]);
+
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search members" }),
+      "m0",
+    );
+    expect(shownEmails()[0]).toContain("m00@");
+
+    await user.clear(screen.getByRole("searchbox", { name: "Search members" }));
+    await user.click(
+      screen.getByRole("combobox", { name: "Items to show per page" }),
+    );
     expect(
-      await screen.findByText(/also revokes any API keys/i),
+      (await screen.findAllByRole("option")).map((o) => o.textContent),
+    ).toEqual(["10 per page", "25 per page"]);
+  });
+
+  it("shows no pager for ten rows", () => {
+    teamState.members = Array.from({ length: 10 }, (_, i) =>
+      member({ userId: `usr-${i}`, email: `m${i}@example.com` }),
+    );
+    render(<TeamPanel />);
+    expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+  });
+
+  it("searches invites as well as members, by email or usr- id", async () => {
+    teamState.members = [me, dev];
+    teamState.invites = [invite({ email: "pending@example.com" })];
+    render(<TeamPanel />);
+    const user = userEvent.setup();
+    const search = screen.getByRole("searchbox", { name: "Search members" });
+
+    await user.type(search, "PENDING");
+    expect(shownEmails()).toEqual([expect.stringContaining("pending@")]);
+
+    await user.clear(search);
+    await user.type(search, "usr-dev");
+    expect(shownEmails()).toEqual([expect.stringContaining("dev@")]);
+  });
+
+  it("offers to invite a searched address nobody has, and resets any other search", async () => {
+    teamState.members = [me];
+    render(<TeamPanel />);
+    const user = userEvent.setup();
+    const search = screen.getByRole("searchbox", { name: "Search members" });
+
+    await user.type(search, "nobody");
+    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    expect(search).toHaveValue("");
+    expect(shownEmails()).toHaveLength(1);
+
+    await user.type(search, "  new@example.com ");
+    expect(screen.getByRole("status")).toHaveTextContent("No matching results");
+    expect(lastInviteProp("open")).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: "Invite new@example.com" }),
+    );
+    expect(lastInviteProp("open")).toBe(true);
+    expect(lastInviteProp("initialEmails")).toEqual(["new@example.com"]);
+  });
+
+  it("offers a member who cannot invite only Reset search", async () => {
+    teamState.canManage = false;
+    teamState.members = [otherAdmin, { ...dev, isSelf: true }];
+    render(<TeamPanel />);
+    await userEvent
+      .setup()
+      .type(
+        screen.getByRole("searchbox", { name: "Search members" }),
+        "new@example.com",
+      );
+    expect(screen.queryByRole("button", { name: /^Invite / })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Reset search" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/may break automation/i)).toBeInTheDocument();
+  });
+});
+
+// w10/m1107: each row's menu is Render's, and each ending asks first in
+// Render's dialog.
+describe("row menus and their dialogs (w10/m1107)", () => {
+  it("gives an invite Resend invite and Cancel invite, and resends at once", async () => {
+    teamState.members = [me, dev];
+    teamState.invites = [invite({ id: "inv-9", email: "late@example.com" })];
+    resendInvite.mockResolvedValue(true);
+    render(<TeamPanel />);
+
+    expect(await menuItems("late@example.com")).toEqual([
+      "Resend invite",
+      "Cancel invite",
+    ]);
+    const user = await openMenu("late@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Resend invite" }));
+    expect(resendInvite).toHaveBeenCalledWith("inv-9");
+    // The resend answer carries the whole invite, so its row updates itself.
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it("asks before cancelling an invite, in Render's words", async () => {
+    teamState.members = [me, dev];
+    const carol = invite();
+    teamState.invites = [carol];
+    render(<TeamPanel />);
+
+    let user = await openMenu("carol@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Cancel invite" }));
+    let dialog = screen.getByRole("dialog", { name: "Cancel invite?" });
+    expect(dialog).toHaveTextContent(
+      "If you cancel the invite, carol@example.com will no longer be able to join your workspace.",
+    );
+    expect(within(dialog).getByText("carol@example.com").tagName).toBe(
+      "STRONG",
+    );
+    // Close cancels nothing.
+    await user.click(
+      within(dialog).getAllByRole("button", { name: "Close" })[0]!,
+    );
+    expect(revokeInvite).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    user = await openMenu("carol@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Cancel invite" }));
+    dialog = screen.getByRole("dialog", { name: "Cancel invite?" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Cancel invite" }),
+    );
+    expect(revokeInvite).toHaveBeenCalledWith(carol);
+    expect(refetch).toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps the dialog open with the reason when cancelling fails", async () => {
+    teamState.members = [me];
+    teamState.invites = [invite()];
+    revokeInvite.mockResolvedValue("invite not found");
+    render(<TeamPanel />);
+
+    const user = await openMenu("carol@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Cancel invite" }));
+    const dialog = screen.getByRole("dialog", { name: "Cancel invite?" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Cancel invite" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "An error occurred.invite not found",
+    );
+    expect(refetch).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("removes another member after Render's Remove team member dialog", async () => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    expect(await menuItems("dev@example.com")).toEqual(["Remove team member"]);
+    const user = await openMenu("dev@example.com");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove team member" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Remove team member?" });
+    // The member, their role, and what removing them costs (w2/m163).
+    expect(dialog).toHaveTextContent("dev@example.comDeveloper");
+    expect(dialog).toHaveTextContent(
+      "This member will lose access to resources in this workspace.",
+    );
+    expect(dialog).toHaveTextContent(
+      "Make sure to update any services or workflows that rely on dev@example.com's Git credentials or API keys.",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove team member" }),
+    );
+    // Keyed by the usr- id (w9/m1016), never the raw subject.
+    expect(removeMember).toHaveBeenCalledWith(dev);
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("leaves from your own row after Render's Leave workspace dialog", async () => {
+    teamState.members = [me, otherAdmin];
+    render(<TeamPanel />);
+
+    expect(await menuItems("me@example.com")).toEqual(["Leave workspace"]);
+    const user = await openMenu("me@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Leave workspace" }));
+    const dialog = screen.getByRole("dialog", { name: "Leave workspace?" });
+    expect(dialog).toHaveTextContent("Acme");
+    expect(dialog).toHaveTextContent(
+      "You will lose access to this workspace’s resources.",
+    );
+    expect(leave).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Leave workspace" }),
+    );
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(removeMember).not.toHaveBeenCalled();
+  });
+
+  it("shows the only Admin Render's last-admin dialog instead of leaving", async () => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    const user = await openMenu("me@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Leave workspace" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Workspaces must have at least one admin",
+    });
+    expect(dialog).toHaveTextContent(
+      "To leave the workspace, first assign another member the admin role.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it("puts Leave workspace on your own row only", async () => {
+    teamState.members = [me, otherAdmin, dev];
+    render(<TeamPanel />);
+    expect(await menuItems("a2@example.com")).toEqual(["Remove team member"]);
+    expect(await menuItems("dev@example.com")).toEqual(["Remove team member"]);
+    expect(await menuItems("me@example.com")).toEqual(["Leave workspace"]);
+  });
+
+  it("gives a workspace's only member no row menu", () => {
+    teamState.members = [me];
+    teamState.invites = [invite()];
+    render(<TeamPanel />);
+    expect(
+      screen.queryByRole("button", { name: "Actions for me@example.com" }),
+    ).toBeNull();
+    // An invite still has its own.
+    expect(
+      screen.getByRole("button", { name: "Actions for carol@example.com" }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -558,29 +777,6 @@ describe("remove-member dialog discloses key revocation", () => {
 // below Admin applies at once, and your own row or a promotion to Admin asks
 // first with Render's words.
 describe("role changes follow Render's dialogs (w10/m1106)", () => {
-  const me: MemberView = {
-    userId: "usr-me",
-    email: "me@example.com",
-    role: "ADMIN",
-    createdAt: null,
-    mfaEnabled: false,
-    identityResolved: true,
-    isSelf: true,
-  };
-  const otherAdmin: MemberView = {
-    ...me,
-    userId: "usr-a2",
-    email: "a2@example.com",
-    isSelf: false,
-  };
-  const dev: MemberView = {
-    ...me,
-    userId: "usr-dev",
-    email: "dev@example.com",
-    role: "DEVELOPER",
-    isSelf: false,
-  };
-
   async function choose(identity: string, role: string) {
     const user = userEvent.setup();
     await user.click(

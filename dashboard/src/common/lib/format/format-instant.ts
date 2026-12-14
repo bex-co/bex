@@ -43,6 +43,25 @@ export function formatTimeAgo(
   });
 }
 
+/**
+ * An instant's distance from now in either direction, as Render's relative
+ * `Timestamp` words it (dayjs `fromNow`): "in 7 days", "2 days ago", "vor 2
+ * Tagen". Under a minute either way reads `justNow`. Null when `iso` is
+ * missing or unparseable.
+ */
+export function formatFromNow(
+  iso: string | null | undefined,
+  { now, language, justNow }: TimeAgoOptions,
+): string | null {
+  const then = parseInstant(iso);
+  if (then === null) return null;
+  if (Math.abs(now - then) < 60_000) return justNow;
+  return formatDistanceStrict(then, now, {
+    addSuffix: true,
+    locale: dateFnsLocale(language),
+  });
+}
+
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;

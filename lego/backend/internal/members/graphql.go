@@ -75,11 +75,13 @@ func pickMember(userID string) (string, error) {
 
 // seatUsageGQLType mirrors Render's owner.usage.users {used, limit}
 // (docs/render-artifacts/team-members.graphql); limit 0 = unlimited.
+// assignableRoles is the plan's roles the Team page's pickers offer (w10/m1107).
 var seatUsageGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "WorkspaceSeatUsage",
 	Fields: graphql.Fields{
-		"used":  gqlutil.IntField(func(u SeatUsageView) any { return u.Used }),
-		"limit": gqlutil.IntField(func(u SeatUsageView) any { return u.Limit }),
+		"used":            gqlutil.IntField(func(u SeatUsageView) any { return u.Used }),
+		"limit":           gqlutil.IntField(func(u SeatUsageView) any { return u.Limit }),
+		"assignableRoles": gqlutil.StrsField(func(u SeatUsageView) any { return u.AssignableRoles }),
 	},
 })
 

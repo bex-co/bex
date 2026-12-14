@@ -231,10 +231,7 @@ import { AgentEnvironmentCardSkeleton } from "@/features/agent-environment/compo
 import { AgentSecretsCardSkeleton } from "@/features/agent-environment/components/agent-secrets-card-skeleton";
 import { AgentRepoEnvironmentsCardSkeleton } from "@/features/agent-environment/components/agent-repo-environments-card-skeleton";
 import { AgentSkillsCardSkeleton } from "@/features/agent-environment/components/agent-skills-card-skeleton";
-import {
-  LeaveWorkspaceCardSkeleton,
-  TeamPanelSkeleton,
-} from "@/features/team/components/team-panel-skeleton";
+import { TeamPanelSkeleton } from "@/features/team/components/team-panel-skeleton";
 import { BuildPipelineCardSkeleton } from "@/features/usage/components/build-pipeline-card-skeleton";
 import { WorkspaceLoginRequirementCardSkeleton } from "@/features/workspaces/components/workspace-login-requirement-card-skeleton";
 import { WorkspacePrivacyCardSkeleton } from "@/features/workspaces/components/workspace-privacy-card-skeleton";
@@ -2716,12 +2713,11 @@ export function WorkspaceSettingsSkeletonSections({
           <AuditLogPanelSkeleton />
         </Region>
       ) : null}
-      <Region name="danger-zone" className="space-y-6">
-        <LeaveWorkspaceCardSkeleton workspaceName={sections.workspaceName} />
-        {sections.deleteWorkspace ? (
+      {sections.deleteWorkspace ? (
+        <Region name="danger-zone">
           <DeleteWorkspaceCardSkeleton workspaceName={sections.workspaceName} />
-        ) : null}
-      </Region>
+        </Region>
+      ) : null}
     </>
   );
 }
@@ -2740,7 +2736,7 @@ export function WorkspaceSettingsPageSkeleton() {
       }
       navigation={
         <WorkspaceSettingsNavigation
-          showDangerZone
+          showDangerZone={sections.deleteWorkspace}
           showAuditLogs={sections.auditLogs}
           showBuildPipeline={sections.buildPipeline}
           showPrivacy={sections.privacy}

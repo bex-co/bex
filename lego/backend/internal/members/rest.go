@@ -136,7 +136,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	// Seat usage — Render's owner.usage.users {used, limit} as a REST read
-	// (w1/m33); limit 0 means unlimited (the paid plans).
+	// (w1/m33); limit 0 means unlimited (the paid plans). assignableRoles is
+	// the plan's roles an invite or a role change may give (w10/m1107).
 	mux.HandleFunc("GET /v1/workspaces/{workspaceId}/seat-usage", func(w http.ResponseWriter, r *http.Request) {
 		u, err := s.SeatUsage(r.Context(), r.PathValue("workspaceId"))
 		if err != nil {

@@ -22,6 +22,7 @@ export {
 export { formatDuration } from "./format-duration";
 export {
   formatDateTimeWithZone,
+  formatFromNow,
   formatInstantDetails,
   formatInstantGap,
   formatTimeAgo,

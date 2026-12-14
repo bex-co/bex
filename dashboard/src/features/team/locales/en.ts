@@ -27,28 +27,18 @@ const enTeam: Record<string, TranslationEntry> = {
     description: "Accepted-member table empty-state description",
   },
   "team.noMatchesTitle": {
-    message: "No matching members",
-    description: "Accepted-member search no-results title",
-  },
-  "team.noMatchesBody": {
-    message: "Try a different email or identity.",
-    description: "Accepted-member search no-results description",
+    message: "No matching results",
+    description:
+      "Team table: the search matches no member or invite (Render's words)",
   },
   "team.colMember": {
-    message: "Member",
-    description: "Team table column header — the member identity",
+    message: "Member email",
+    description:
+      "Team table column header — the member's or invite's email (Render's words)",
   },
   "team.colRole": {
     message: "Role",
     description: "Team table column header — the member's role",
-  },
-  "team.colEmail": {
-    message: "Email",
-    description: "Pending invites table column header",
-  },
-  "team.pendingTitle": {
-    message: "Pending invites",
-    description: "Heading above the pending-invites table",
   },
   "team.invite": {
     message: "Invite",
@@ -105,45 +95,24 @@ const enTeam: Record<string, TranslationEntry> = {
     description:
       "Plan role-gate refusal in the invite dialog — shown when the chosen role isn't available on the current plan",
   },
-  "team.remove": {
-    message: "Remove",
-    description: "Remove-member button / confirm label",
-  },
   "team.roleFor": {
     message: "Role for {identity}",
     description:
       "Accessible name of a member row's role picker, naming the member (w4/150)",
   },
-  "team.removeMember": {
-    message: "Remove {identity}",
-    description:
-      "Accessible name of a member row's remove control, naming the member (w4/150)",
-  },
   "team.removeTitle": {
-    message: "Remove member?",
-    description: "Remove-member confirmation dialog title",
-  },
-  "team.removeConfirm": {
-    message: "{identity} will lose access to this workspace immediately.",
-    description: "Remove-member confirmation dialog body",
-  },
-  "team.removeRevokesKeys": {
-    message:
-      "This also revokes any API keys {identity} created here, which may break automation that authenticates with them.",
-    description:
-      "Remove-member dialog warning (w2/m163): removal disposes of the member's machine credentials, so an admin must see the cost before confirming rather than discovering it as an outage",
-  },
-  "team.removeCancel": {
-    message: "Cancel",
-    description: "Remove-member confirmation cancel button",
+    message: "Remove team member?",
+    description: "Title of Render's dialog removing another member",
   },
   "team.removeSuccess": {
-    message: "Member removed",
-    description: "Toast after a successful remove",
+    message: "{identity} has been removed from {workspace}.",
+    description: "Toast after another member is removed (Render's words)",
   },
   "team.removeError": {
-    message: "Couldn't remove that member",
-    description: "Toast after a failed remove",
+    message:
+      "We’re sorry. We weren’t able to remove this team member. Try again?",
+    description:
+      "Remove dialog: the removal failed without a server reason (Render's words)",
   },
   "team.lastAdminError": {
     message: "Workspaces must have at least one admin.",
@@ -266,13 +235,10 @@ const enTeam: Record<string, TranslationEntry> = {
     description:
       'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
-  "team.revokeInvite": {
-    message: "Revoke",
-    description: "Revoke pending-invite button",
-  },
   "team.resendInvite": {
-    message: "Resend",
-    description: "Resend pending-invite button (fresh email, refreshed expiry)",
+    message: "Resend invite",
+    description:
+      "Pending invite row menu item: resend the invite (fresh email, refreshed expiry)",
   },
   "team.resendInviteSuccess": {
     message: "Invitation re-sent to {email}",
@@ -303,52 +269,24 @@ const enTeam: Record<string, TranslationEntry> = {
       "Badge on a member row whose account has a second factor enrolled",
   },
   "team.leaveTitle": {
-    message: "Leave workspace",
-    description: "Title of the leave-workspace card in workspace settings",
-  },
-  "team.leaveDescription": {
-    message:
-      "Give up your membership of {workspace}. You will lose access to its services and data, and any API keys you created here stop working. An admin can invite you back.",
-    description: "Description of the leave-workspace card",
+    message: "Leave workspace?",
+    description:
+      "Title of Render's dialog leaving the workspace from your own row",
   },
   "team.leaveAction": {
     message: "Leave workspace",
-    description: "Label of the leave-workspace button",
-  },
-  "team.leaveConfirmTitle": {
-    message: "Leave this workspace?",
-    description: "Title of the leave-workspace confirmation dialog",
-  },
-  "team.leaveConfirm": {
-    message:
-      "You will lose access to {workspace} and the API keys you created in it will be revoked. You can only rejoin if an admin invites you.",
-    description: "Body of the leave-workspace confirmation dialog",
-  },
-  "team.leaveCancel": {
-    message: "Cancel",
-    description: "Cancel label in the leave-workspace confirmation dialog",
-  },
-  "team.leaveErrorTitle": {
-    message: "Could not leave the workspace",
-    description: "Title of the inline error when leaving is refused",
+    description:
+      "Your own row's menu item and the Leave dialog's confirm button (Render's words)",
   },
   "team.leaveError": {
-    message: "Leaving the workspace failed. Please try again.",
-    description: "Fallback message when leaving fails without a server reason",
-  },
-  "team.leaveLastAdminReason": {
     message:
-      "You are the last admin. Make someone else an admin first, so the workspace still has one.",
-    description: "Reason the Leave action is disabled for the last admin",
+      "We’re sorry. We weren’t able to remove you from this workspace. Try again?",
+    description:
+      "Leave dialog: leaving failed without a server reason (Render's words)",
   },
   "team.you": {
     message: "You",
     description: "Badge marking the caller's own row in the members table",
-  },
-  "team.removeSelfReason": {
-    message: "You cannot remove yourself. Leave the workspace instead.",
-    description:
-      "Reason the Remove control is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "Two-factor authentication enabled",
@@ -375,14 +313,6 @@ const enTeam: Record<string, TranslationEntry> = {
   "team.inviteAcceptError": {
     message: "Couldn't accept that invitation",
     description: "Toast when redeeming an invite token fails",
-  },
-  "team.revokeInviteSuccess": {
-    message: "Invitation revoked",
-    description: "Toast after a successful invite revoke",
-  },
-  "team.revokeInviteError": {
-    message: "Couldn't revoke that invitation",
-    description: "Toast after a failed invite revoke",
   },
   "team.errorTitle": {
     message: "Couldn't load the team",
@@ -435,7 +365,7 @@ const enTeam: Record<string, TranslationEntry> = {
   "team.inviteErrorTitle": {
     message: "An error occurred.",
     description:
-      "Title of the invite dialog's inline error alert (Render's words)",
+      "Title of the inline error in the invite dialog and in the Cancel invite, Leave and Remove dialogs (Render's words)",
   },
   "team.invitePartial": {
     message: "Invites couldn’t be sent to: {emails}",
@@ -458,6 +388,126 @@ const enTeam: Record<string, TranslationEntry> = {
       "Workspace’s seat limit exceeded. Please upgrade or omit an email address.",
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
+  },
+  "team.youSuffix": {
+    message: "(you)",
+    description:
+      "Muted marker after the caller's own email in the Team table (Render's words)",
+  },
+  "team.rowActions": {
+    message: "Actions for {identity}",
+    description:
+      "Accessible name of a Team row's menu button, naming the member or invite",
+  },
+  "team.pendingInvite": {
+    message: "Pending invite",
+    description:
+      "Badge on a pending invite's row in the Team table (Render's words)",
+  },
+  "team.inviteExpires": {
+    message: "Expires {when}",
+    description:
+      "Pending invite badge tooltip; {when} is a relative time such as 'in 7 days' (Render's words)",
+  },
+  "team.inviteExpired": {
+    message: "Expired {when}",
+    description:
+      "Pending invite badge tooltip once the invite lapsed; {when} is a relative time such as '2 days ago' (Render's words)",
+  },
+  "team.resetSearch": {
+    message: "Reset search",
+    description:
+      "Link clearing a Team search that matched nothing (Render's words)",
+  },
+  "team.inviteSearched": {
+    message: "Invite {email}",
+    description:
+      "Link opening the invite dialog with the searched address when a Team search for a valid email matches nothing (Render's words)",
+  },
+  "team.removeAction": {
+    message: "Remove team member",
+    description:
+      "Another member's row menu item and the Remove dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteAction": {
+    message: "Cancel invite",
+    description:
+      "Pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteTitle": {
+    message: "Cancel invite?",
+    description: "Title of Render's dialog cancelling a pending invite",
+  },
+  "team.cancelInviteBody": {
+    message:
+      "If you cancel the invite, <b>{email}</b> will no longer be able to join your workspace.",
+    description:
+      "Body of the Cancel invite dialog; <b> marks the invited email (Render's words)",
+  },
+  "team.cancelInviteSuccess": {
+    message: "The invite for {email} to join {workspace} has been canceled.",
+    description: "Toast after a pending invite is cancelled (Render's words)",
+  },
+  "team.cancelInviteError": {
+    message: "We’re sorry. We weren’t able to cancel this invite. Try again?",
+    description:
+      "Cancel invite dialog: cancelling failed without a server reason (Render's words)",
+  },
+  "team.leaveBody": {
+    message: "You will lose access to this workspace’s resources.",
+    description: "Body of the Leave workspace dialog (Render's words)",
+  },
+  "team.leaveSuccess": {
+    message: "You have left {workspace}.",
+    description: "Toast after you leave a workspace (Render's words)",
+  },
+  "team.removeBody": {
+    message: "This member will lose access to resources in this workspace.",
+    description: "Body of the Remove team member dialog (Render's words)",
+  },
+  "team.removeKeysBody": {
+    message:
+      "Make sure to update any services or workflows that rely on <b>{identity}</b>'s Git credentials or API keys.",
+    description:
+      "Remove dialog: removal also ends the member's API keys here (w2/m163), so whatever uses them must be updated; <b> marks the member (Render's words)",
+  },
+  "team.lastAdminLeaveBody": {
+    message:
+      "To leave the workspace, first assign another member the <b>admin</b> role.",
+    description:
+      "Body of the last-admin dialog when the only Admin chooses Leave workspace; <b> marks the role name (Render's words)",
+  },
+  "team.fieldRoleHelp": {
+    message: "Learn more about <a>member roles.</a>",
+    description:
+      "Help under the invite dialog's role picker; <a> links to the members docs (Render's words)",
+  },
+  "team.roleDescription.VIEWER": {
+    message: "Has view-only access to workspace resources",
+    description:
+      "The Viewer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.CONTRIBUTOR": {
+    message: "Has limited management access to existing resources",
+    description:
+      "The Contributor role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.DEVELOPER": {
+    message:
+      "Has full access to workspace resources (except in protected environments)",
+    description:
+      "The Developer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.ADMIN": {
+    message:
+      "Has full access to all workspace resources, settings, and billing",
+    description:
+      "The Admin role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.BILLING": {
+    message: "Manages workspace billing and payment info",
+    description:
+      "The Billing role's description under it in the role pickers (Render's words)",
   },
 };
 

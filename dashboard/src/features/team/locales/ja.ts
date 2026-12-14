@@ -28,28 +28,18 @@ const jaTeam: Record<string, TranslationEntry> = {
     description: "Accepted-member table empty-state description",
   },
   "team.noMatchesTitle": {
-    message: "一致するメンバーがいません",
-    description: "Accepted-member search no-results title",
-  },
-  "team.noMatchesBody": {
-    message: "別のメールアドレスまたは ID でお試しください。",
-    description: "Accepted-member search no-results description",
+    message: "一致する結果がありません",
+    description:
+      "Team table: the search matches no member or invite (Render's words)",
   },
   "team.colMember": {
-    message: "メンバー",
-    description: "Team table column header — the member identity",
+    message: "メンバーのメール",
+    description:
+      "Team table column header — the member's or invite's email (Render's words)",
   },
   "team.colRole": {
     message: "ロール",
     description: "Team table column header — the member's role",
-  },
-  "team.colEmail": {
-    message: "メールアドレス",
-    description: "Pending invites table column header",
-  },
-  "team.pendingTitle": {
-    message: "保留中の招待",
-    description: "Heading above the pending-invites table",
   },
   "team.invite": {
     message: "招待",
@@ -106,46 +96,24 @@ const jaTeam: Record<string, TranslationEntry> = {
     description:
       "Plan role-gate refusal in the invite dialog — shown when the chosen role isn't available on the current plan",
   },
-  "team.remove": {
-    message: "削除",
-    description: "Remove-member button / confirm label",
-  },
   "team.roleFor": {
     message: "{identity} のロール",
     description:
       "Accessible name of a member row's role picker, naming the member (w4/150)",
   },
-  "team.removeMember": {
-    message: "{identity} を削除",
-    description:
-      "Accessible name of a member row's remove control, naming the member (w4/150)",
-  },
   "team.removeTitle": {
-    message: "メンバーを削除しますか？",
-    description: "Remove-member confirmation dialog title",
-  },
-  "team.removeConfirm": {
-    message:
-      "{identity} は、このワークスペースにただちにアクセスできなくなります。",
-    description: "Remove-member confirmation dialog body",
-  },
-  "team.removeRevokesKeys": {
-    message:
-      "{identity} がここで作成した API キーもすべて無効になります。これらで認証しているオートメーションが動作しなくなる可能性があります。",
-    description:
-      "Remove-member dialog warning (w2/m163): removal disposes of the member's machine credentials, so an admin must see the cost before confirming rather than discovering it as an outage",
-  },
-  "team.removeCancel": {
-    message: "キャンセル",
-    description: "Remove-member confirmation cancel button",
+    message: "チームメンバーを削除しますか？",
+    description: "Title of Render's dialog removing another member",
   },
   "team.removeSuccess": {
-    message: "メンバーを削除しました",
-    description: "Toast after a successful remove",
+    message: "{identity} を {workspace} から削除しました。",
+    description: "Toast after another member is removed (Render's words)",
   },
   "team.removeError": {
-    message: "そのメンバーを削除できませんでした",
-    description: "Toast after a failed remove",
+    message:
+      "申し訳ありません。このチームメンバーを削除できませんでした。もう一度お試しください。",
+    description:
+      "Remove dialog: the removal failed without a server reason (Render's words)",
   },
   "team.lastAdminError": {
     message: "ワークスペースには、少なくとも 1 人の管理者が必要です。",
@@ -269,13 +237,10 @@ const jaTeam: Record<string, TranslationEntry> = {
     description:
       'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
-  "team.revokeInvite": {
-    message: "取り消す",
-    description: "Revoke pending-invite button",
-  },
   "team.resendInvite": {
-    message: "再送信",
-    description: "Resend pending-invite button (fresh email, refreshed expiry)",
+    message: "招待を再送信",
+    description:
+      "Pending invite row menu item: resend the invite (fresh email, refreshed expiry)",
   },
   "team.resendInviteSuccess": {
     message: "{email} に招待を再送信しました",
@@ -301,53 +266,24 @@ const jaTeam: Record<string, TranslationEntry> = {
       "Badge on a member row whose account has a second factor enrolled",
   },
   "team.leaveTitle": {
-    message: "ワークスペースから退出",
-    description: "Title of the leave-workspace card in workspace settings",
-  },
-  "team.leaveDescription": {
-    message:
-      "{workspace} のメンバーシップを放棄します。サービスとデータにアクセスできなくなり、ここで作成した API キーも動作しなくなります。管理者は、あなたをもう一度招待できます。",
-    description: "Description of the leave-workspace card",
+    message: "ワークスペースから退出しますか？",
+    description:
+      "Title of Render's dialog leaving the workspace from your own row",
   },
   "team.leaveAction": {
     message: "ワークスペースから退出",
-    description: "Label of the leave-workspace button",
-  },
-  "team.leaveConfirmTitle": {
-    message: "このワークスペースから退出しますか？",
-    description: "Title of the leave-workspace confirmation dialog",
-  },
-  "team.leaveConfirm": {
-    message:
-      "{workspace} にアクセスできなくなり、ここで作成した API キーは無効になります。再び参加するには、管理者からの招待が必要です。",
-    description: "Body of the leave-workspace confirmation dialog",
-  },
-  "team.leaveCancel": {
-    message: "キャンセル",
-    description: "Cancel label in the leave-workspace confirmation dialog",
-  },
-  "team.leaveErrorTitle": {
-    message: "ワークスペースから退出できませんでした",
-    description: "Title of the inline error when leaving is refused",
+    description:
+      "Your own row's menu item and the Leave dialog's confirm button (Render's words)",
   },
   "team.leaveError": {
-    message: "ワークスペースからの退出に失敗しました。もう一度お試しください。",
-    description: "Fallback message when leaving fails without a server reason",
-  },
-  "team.leaveLastAdminReason": {
     message:
-      "あなたは最後の管理者です。ワークスペースに管理者が残るよう、先に別のメンバーを管理者にしてください。",
-    description: "Reason the Leave action is disabled for the last admin",
+      "申し訳ありません。このワークスペースから退出できませんでした。もう一度お試しください。",
+    description:
+      "Leave dialog: leaving failed without a server reason (Render's words)",
   },
   "team.you": {
     message: "あなた",
     description: "Badge marking the caller's own row in the members table",
-  },
-  "team.removeSelfReason": {
-    message:
-      "自分自身を削除することはできません。代わりにワークスペースから退出してください。",
-    description:
-      "Reason the Remove control is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "二要素認証が有効です",
@@ -374,14 +310,6 @@ const jaTeam: Record<string, TranslationEntry> = {
   "team.inviteAcceptError": {
     message: "その招待を承諾できませんでした",
     description: "Toast when redeeming an invite token fails",
-  },
-  "team.revokeInviteSuccess": {
-    message: "招待を取り消しました",
-    description: "Toast after a successful invite revoke",
-  },
-  "team.revokeInviteError": {
-    message: "その招待を取り消せませんでした",
-    description: "Toast after a failed invite revoke",
   },
   "team.errorTitle": {
     message: "チームを読み込めませんでした",
@@ -434,7 +362,7 @@ const jaTeam: Record<string, TranslationEntry> = {
   "team.inviteErrorTitle": {
     message: "エラーが発生しました。",
     description:
-      "Title of the invite dialog's inline error alert (Render's words)",
+      "Title of the inline error in the invite dialog and in the Cancel invite, Leave and Remove dialogs (Render's words)",
   },
   "team.invitePartial": {
     message: "次の宛先に招待を送信できませんでした: {emails}",
@@ -457,6 +385,128 @@ const jaTeam: Record<string, TranslationEntry> = {
       "ワークスペースのシート上限を超えています。アップグレードするか、メールアドレスを減らしてください。",
     description:
       "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
+  },
+  "team.youSuffix": {
+    message: "（あなた）",
+    description:
+      "Muted marker after the caller's own email in the Team table (Render's words)",
+  },
+  "team.rowActions": {
+    message: "{identity} の操作",
+    description:
+      "Accessible name of a Team row's menu button, naming the member or invite",
+  },
+  "team.pendingInvite": {
+    message: "保留中の招待",
+    description:
+      "Badge on a pending invite's row in the Team table (Render's words)",
+  },
+  "team.inviteExpires": {
+    message: "{when}に期限切れになります",
+    description:
+      "Pending invite badge tooltip; {when} is a relative time such as 'in 7 days' (Render's words)",
+  },
+  "team.inviteExpired": {
+    message: "{when}に期限切れになりました",
+    description:
+      "Pending invite badge tooltip once the invite lapsed; {when} is a relative time such as '2 days ago' (Render's words)",
+  },
+  "team.resetSearch": {
+    message: "検索をリセット",
+    description:
+      "Link clearing a Team search that matched nothing (Render's words)",
+  },
+  "team.inviteSearched": {
+    message: "{email} を招待",
+    description:
+      "Link opening the invite dialog with the searched address when a Team search for a valid email matches nothing (Render's words)",
+  },
+  "team.removeAction": {
+    message: "チームメンバーを削除",
+    description:
+      "Another member's row menu item and the Remove dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteAction": {
+    message: "招待をキャンセル",
+    description:
+      "Pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "team.cancelInviteTitle": {
+    message: "招待をキャンセルしますか？",
+    description: "Title of Render's dialog cancelling a pending invite",
+  },
+  "team.cancelInviteBody": {
+    message:
+      "招待をキャンセルすると、<b>{email}</b> はワークスペースに参加できなくなります。",
+    description:
+      "Body of the Cancel invite dialog; <b> marks the invited email (Render's words)",
+  },
+  "team.cancelInviteSuccess": {
+    message: "{email} への {workspace} の招待をキャンセルしました。",
+    description: "Toast after a pending invite is cancelled (Render's words)",
+  },
+  "team.cancelInviteError": {
+    message:
+      "申し訳ありません。招待をキャンセルできませんでした。もう一度お試しください。",
+    description:
+      "Cancel invite dialog: cancelling failed without a server reason (Render's words)",
+  },
+  "team.leaveBody": {
+    message: "このワークスペースのリソースにアクセスできなくなります。",
+    description: "Body of the Leave workspace dialog (Render's words)",
+  },
+  "team.leaveSuccess": {
+    message: "{workspace} から退出しました。",
+    description: "Toast after you leave a workspace (Render's words)",
+  },
+  "team.removeBody": {
+    message:
+      "このメンバーはこのワークスペースのリソースにアクセスできなくなります。",
+    description: "Body of the Remove team member dialog (Render's words)",
+  },
+  "team.removeKeysBody": {
+    message:
+      "<b>{identity}</b> の Git 認証情報や API キーに依存しているサービスやワークフローを必ず更新してください。",
+    description:
+      "Remove dialog: removal also ends the member's API keys here (w2/m163), so whatever uses them must be updated; <b> marks the member (Render's words)",
+  },
+  "team.lastAdminLeaveBody": {
+    message:
+      "ワークスペースから退出するには、先に別のメンバーに<b>管理者</b>ロールを割り当ててください。",
+    description:
+      "Body of the last-admin dialog when the only Admin chooses Leave workspace; <b> marks the role name (Render's words)",
+  },
+  "team.fieldRoleHelp": {
+    message: "<a>メンバーのロール</a>の詳細をご覧ください。",
+    description:
+      "Help under the invite dialog's role picker; <a> links to the members docs (Render's words)",
+  },
+  "team.roleDescription.VIEWER": {
+    message: "ワークスペースのリソースを閲覧のみできます",
+    description:
+      "The Viewer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.CONTRIBUTOR": {
+    message: "既存のリソースに対する限定的な管理権限があります",
+    description:
+      "The Contributor role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.DEVELOPER": {
+    message:
+      "ワークスペースのリソースにフルアクセスできます（保護された環境を除く）",
+    description:
+      "The Developer role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.ADMIN": {
+    message:
+      "ワークスペースのすべてのリソース、設定、請求にフルアクセスできます",
+    description:
+      "The Admin role's description under it in the role pickers (Render's words)",
+  },
+  "team.roleDescription.BILLING": {
+    message: "ワークスペースの請求と支払い情報を管理します",
+    description:
+      "The Billing role's description under it in the role pickers (Render's words)",
   },
 };
 

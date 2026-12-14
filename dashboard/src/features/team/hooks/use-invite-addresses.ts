@@ -46,5 +46,12 @@ export function useInviteAddresses(onEdit: () => void) {
       setDraft("");
       edited();
     },
+    /** Starts the field with `addresses` as chips (Render's `Invite <email>`
+     *  from the Team search, w10/m1107). */
+    seed(addresses: readonly string[]) {
+      setEmails([...addresses]);
+      setDraft("");
+      edited();
+    },
   };
 }

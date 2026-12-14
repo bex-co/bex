@@ -187,7 +187,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_workspace_seat_usage",
 		Title:       "Get workspace seat usage",
-		Description: "A workspace's member-seat usage: used counts accepted members plus outstanding invites; limit 0 means unlimited (paid plans). bex extension over Render's MCP.",
+		Description: "A workspace's member-seat usage: used counts accepted members plus outstanding invites; limit 0 means unlimited (paid plans); assignableRoles lists the roles the workspace's plan lets an invite or a role change give (Pro: DEVELOPER, ADMIN). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, SeatUsageView, error) {
 		u, err := s.SeatUsage(ctx, core.NamedWorkspace(ctx))
 		return nil, u, err

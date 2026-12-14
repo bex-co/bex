@@ -17,14 +17,16 @@ import type { MemberView, Role } from "@/features/team/types";
 
 /*
  * Render's two role dialogs on the Team page (its WorkspaceSettings bundle,
- * read 2026-12-14 for w10/m1106), opened as roleChangeStep decides.
+ * read 2026-12-14 for w10/m1106), opened as roleChangeStep decides; the
+ * last-Admin one also answers Leave workspace (w10/m1107).
  */
 
 const BOLD = { b: <strong className="font-semibold text-foreground" /> };
 
 /** The role in Render's dialog links to the members docs; Trans passes the
- *  translated role as children. */
-function RoleDocsLink({ children }: { children?: ReactNode }) {
+ *  translated role as children. The invite dialog's role help links the same
+ *  way (w10/m1107). */
+export function RoleDocsLink({ children }: { children?: ReactNode }) {
   return (
     <a
       href={MEMBER_ROLES_DOCS_URL}
@@ -137,14 +139,18 @@ export function RoleChangeDialog({
 }
 
 /**
- * The workspace's only Admin chose a role below Admin: Render's "Workspaces
- * must have at least one admin" with its one Close, changing nothing.
+ * The workspace's only Admin chose a role below Admin, or Leave workspace:
+ * Render's "Workspaces must have at least one admin" with its one Close,
+ * changing nothing. Its sentence names what was refused, as Render's
+ * `actionType` does (`update-role`, `leave-team`).
  */
 export function LastAdminDialog({
   open,
+  action,
   onOpenChange,
 }: {
   open: boolean;
+  action: "update-role" | "leave";
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslations();
@@ -157,7 +163,14 @@ export function LastAdminDialog({
             {t("team.lastAdminTitle")}
           </DialogTitle>
           <DialogDescription className="text-balance">
-            <Trans i18nKey="team.lastAdminRoleBody" components={BOLD} />
+            <Trans
+              i18nKey={
+                action === "leave"
+                  ? "team.lastAdminLeaveBody"
+                  : "team.lastAdminRoleBody"
+              }
+              components={BOLD}
+            />
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="sm:justify-center">

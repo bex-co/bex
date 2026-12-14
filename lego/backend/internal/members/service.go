@@ -358,9 +358,16 @@ type InviteView struct {
 // invite verb's cap enforces (store.CanAddMember), so what the UI displays and
 // what the guard refuses can never disagree. Limit 0 means unlimited (the
 // paid plans), mirroring store.PlanLimits.MaxMembers.
+//
+// AssignableRoles is the roles the workspace's plan lets an invite or a role
+// change give, UPPERCASE in the ladder's order (w10/m1107): the list Render's
+// role pickers take from the plan (its member-roles chunk), read here from the
+// same store.PlanLimits.AllowedRoles guardPlanRole refuses on, so no picker
+// offers a role the server then refuses.
 type SeatUsageView struct {
-	Used  int `json:"used"`
-	Limit int `json:"limit"`
+	Used            int      `json:"used"`
+	Limit           int      `json:"limit"`
+	AssignableRoles []string `json:"assignableRoles"`
 }
 
 // AcceptedInviteView is what redeeming an invite token returns: the workspace
@@ -648,7 +655,19 @@ func (s *Service) SeatUsage(ctx context.Context, workspaceID string) (SeatUsageV
 	if err != nil {
 		return SeatUsageView{}, err
 	}
-	return SeatUsageView{Used: used, Limit: store.LimitsFor(tenant.Plan).MaxMembers}, nil
+	return SeatUsageView{Used: used, Limit: store.LimitsFor(tenant.Plan).MaxMembers, AssignableRoles: assignableRoles(tenant.Plan)}, nil
+}
+
+// assignableRoles is the plan's assignable roles on the wire, in the ladder's
+// order (Render's pickers list Viewer, Contributor, Developer, Admin, Billing).
+func assignableRoles(plan string) []string {
+	out := []string{}
+	for _, role := range Roles {
+		if store.RoleAllowedOnPlan(plan, role) {
+			out = append(out, wireRole(role))
+		}
+	}
+	return out
 }
 
 // seatsUsed is the ONE seat-consumption formula — accepted members plus
