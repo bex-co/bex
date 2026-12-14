@@ -59,8 +59,9 @@ RUNTIMELESS = {
 RUNTIMELESS_FAILURE = "Service: KeyError at $.serviceDetails.env (missing; in CronJobDetails, the last type of a union)"
 
 
-def record(operation, status, body):
-    return {"operationId": operation, "status": status, "body": body if isinstance(body, str) else json.dumps(body)}
+def record(operation, status, body, test="TestFixture"):
+    return {"operationId": operation, "status": status, "body": body if isinstance(body, str) else json.dumps(body),
+            "test": test}
 
 
 class Check(unittest.TestCase):
@@ -107,7 +108,7 @@ class Check(unittest.TestCase):
         self.records(record("retrieve-service", 200, RUNTIMELESS), record("retrieve-service", 200, RUNTIMELESS))
         status, out = self.run_check()
         self.assertEqual(status, 1, out)
-        self.assertIn(f"FAIL retrieve-service: {RUNTIMELESS_FAILURE} (2 responses)", out)
+        self.assertIn(f"FAIL retrieve-service: {RUNTIMELESS_FAILURE} (2 responses; first in TestFixture)", out)
         self.assertIn("fix the response bex sends", out)
 
     def test_a_listed_failure_passes_and_names_its_owner(self):
@@ -156,6 +157,20 @@ class Check(unittest.TestCase):
         status, out = self.run_check()
         self.assertEqual(status, 1, out)
         self.assertIn("FAIL retrieve-service: HTTP 500, and its error body: JSONDecodeError: the body is not JSON", out)
+
+    def test_a_failure_names_the_first_test_that_got_it(self):
+        self.records(record("retrieve-service", 200, RUNTIMELESS, test="TestRuntimeless/web"))
+        self.records(record("retrieve-service", 200, {**RUNTIMELESS, "name": "other"}, test="TestLater"), pid=2)
+        status, out = self.run_check()
+        self.assertEqual(status, 1, out)
+        self.assertIn(f"FAIL retrieve-service: {RUNTIMELESS_FAILURE} (2 responses; first in TestRuntimeless/web)", out)
+
+    def test_a_status_documented_with_no_body_reads_whatever_bex_sends(self):
+        # Render documents resume-key-value's 202 with no body, so the SDK
+        # parses none, and a body bex sends with it is not a failure.
+        self.records(record("resume-key-value", 202, {"id": MARKER}), record("resume-key-value", 202, ""))
+        status, out = self.run_check()
+        self.assertEqual(status, 0, out)
 
     def test_an_operation_the_sdk_lacks_is_skipped(self):
         self.records(record("retrieve-service", 200, SERVICE), record("a-bex-only-route", 200, {"name": MARKER}))

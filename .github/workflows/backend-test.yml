@@ -53,6 +53,11 @@ on:
       - "scripts/test_stripe_customer_names.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      # The Render SDK models check (w22/m987) and the SDK pin it reads.
+      - "scripts/render-sdk-compat.sh"
+      - "scripts/render-sdk-compat/hosting.py"
+      - "scripts/render-sdk-compat/models_check.py"
+      - "scripts/render-sdk-compat/models_known.txt"
       # The agent setup contracts' check (w4/m632) reads the plugins, their
       # marketplaces, the skills pack (by directory) and the client seeding.
       - ".claude-plugin/marketplace.json"
@@ -118,6 +123,11 @@ on:
       - "scripts/test_stripe_customer_names.py"
       - "scripts/ci-fetch-verified.sh"
       - "scripts/migration_order_guard.py"
+      # The Render SDK models check (w22/m987) and the SDK pin it reads.
+      - "scripts/render-sdk-compat.sh"
+      - "scripts/render-sdk-compat/hosting.py"
+      - "scripts/render-sdk-compat/models_check.py"
+      - "scripts/render-sdk-compat/models_known.txt"
       - ".claude-plugin/marketplace.json"
       - ".agents/plugins/marketplace.json"
       - ".cursor-plugin/marketplace.json"
@@ -315,7 +325,9 @@ jobs:
       # Every Render-shaped /v1 response the internal/api and internal/apps
       # suites produce is validated against the pinned Render OpenAPI
       # (internal/api/openapi/render-public-api-1.json) by internal/rendertest
-      # (w3/m272), as part of go test ./... below (no extra step needed).
+      # (w3/m272), as part of go test ./... below. Each response it checks is
+      # also written to BEX_RENDERTEST_CORPUS for the Render SDK models step
+      # after it (w22/m987).
       #
       # Pin-update workflow (when Render ships a spec change):
       #  1. Re-pin per docs/render-artifacts/openapi-request-validation.md.
@@ -353,11 +365,28 @@ jobs:
           # that would skip for want of one fails here instead (testenv.Skip,
           # w5/m112), so the job can't quietly stop running it.
           BEX_TEST_REQUIRE_DEPS: "1"
+          BEX_RENDERTEST_CORPUS: ${{ runner.temp }}/rendertest-corpus
         # The integration packages share this one ephemeral database, and
         # legacy store suites intentionally TRUNCATE their fixtures. Serialize
         # package test binaries so those resets cannot erase another package's
         # live rows; tests within each package remain normally parallelizable.
         run: go test -p 1 ./...
+      # w22/m987: Render's Python SDK, at the version scripts/render-sdk-compat.sh
+      # pins, parses every response the step above recorded with its own
+      # generated parser for the operation. The schema check's Allowlist
+      # excuses divergences; one the SDK cannot read fails here unless
+      # scripts/render-sdk-compat/models_known.txt names the open item that owns
+      # it, and a listed failure no response reproduces fails too.
+      - name: Render's Python SDK parses every recorded response
+        run: |
+          version="$(sed -nE 's/^python_sdk_version=([0-9][0-9.]*)$/\1/p' scripts/render-sdk-compat.sh)"
+          python3 -m venv "$RUNNER_TEMP/render-sdk"
+          for i in 1 2 3; do
+            "$RUNNER_TEMP/render-sdk/bin/pip" install --quiet --disable-pip-version-check "render-sdk==$version" && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "pip install attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
+          done
+          "$RUNNER_TEMP/render-sdk/bin/python" -I scripts/render-sdk-compat/models_check.py "$RUNNER_TEMP/rendertest-corpus"
       - name: test Stripe billing operations (offline guards + reconciliation)
         run: >-
           python3 -m unittest

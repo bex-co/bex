@@ -177,6 +177,9 @@ func TestBuildHandlerFailsAWrongFieldInAServedResponse(t *testing.T) {
 		t.Fatalf("the untampered response failed validation: %q", honest.errors)
 	}
 
+	// The drifted answer is no response bex sends: it stays out of the SDK
+	// corpus (w22/m987).
+	t.Setenv(rendertest.CorpusEnv, "")
 	drifted := &recordingTB{TB: t}
 	h := validatingRenderResponses(drifted, muxes.rest, wrongSuspended(srv.wrapMuxes(muxes)))
 	if w := do(t, h, "GET", "/v1/services/web", testToken, ""); w.Code != http.StatusOK {

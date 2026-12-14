@@ -136,6 +136,7 @@ var gqlFields = map[string]personField{
 	"webhooks/graphql.go:createdBy":                  person,
 	"workspaces/graphql.go:userId":                   person,
 	"apps/custom_domain_eligibility.go:owner":        notPerson("a workspace (ownerGQLType), not a person"),
+	"rendertest/sources.go:owner":                    notPerson("a placeholder workspace the SDK corpus fills a fixture's missing owner with (w22/m987), test support"),
 }
 
 // personFieldsFound walks the backend's non-test sources, skipping store.

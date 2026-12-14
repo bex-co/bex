@@ -1,18 +1,18 @@
 # w22 · m987 — CI: every REST response bex's Go suites produce parses with Render's Python SDK models
 
-**Worker:** worker22 **Goal:** a REST response that Render's pinned Python SDK cannot parse fails CI unless it is listed with the board item that owns it, so a new client-fatal divergence cannot ship unnoticed. **Status:** blocked (t003 done; t001, t004 and t005's ADR paragraph in stash `loopx/w22/m987`; see Progress and gate)
+**Worker:** worker22 **Goal:** a REST response that Render's pinned Python SDK cannot parse fails CI unless it is listed with the board item that owns it, so a new client-fatal divergence cannot ship unnoticed. **Status:** todo (t001–t003 and t005–t007 done; t004's CI run on `main` and t008 remain; see the 2026-12-14 first run)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | `rendertest.Wrap` writes each checked `/v1` response to `$BEX_RENDERTEST_CORPUS` when it is set | 45m | — |
-| [t002](t002.md) | `scripts/render-sdk-models-check.py` parses each recorded response with the pinned SDK's parser for its operation | 1h30m | t001 |
+| [t001](done/t001.md) | `rendertest.Wrap` writes each checked `/v1` response to `$BEX_RENDERTEST_CORPUS` when it is set — **DONE** | 45m | — |
+| [t002](done/t002.md) | `scripts/render-sdk-models-check.py` parses each recorded response with the pinned SDK's parser for its operation — **DONE** | 1h30m | t001 |
 | [t003](done/t003.md) | A known-failure list, each line with its owner; anything else fails — **DONE** | 1h | t002 |
 | [t004](t004.md) | `backend-test.yml` runs the API and apps suites with the corpus, then the check, at the SDK version the compat harness pins | 1h | t003 |
-| [t005](t005.md) | First run: file each new failure and note the check in ADR018 § API contract | 30m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t005](done/t005.md) | First run: file each new failure and note the check in ADR018 § API contract — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t007 |
 
 Total: **8 tasks, ~5h40m**.
@@ -23,7 +23,7 @@ Total: **8 tasks, ~5h40m**.
 2. Removing one value from a response enum the suites reach (a mutation, recorded in t007) turns the check red with the operation, the SDK model and the JSON path.
 3. Each entry of the known-failure list names an open board item. The list holds no entry for a failure whose owner has closed.
 4. The SDK version the check uses is the one `scripts/render-sdk-compat.sh` pins, read from one place.
-5. [ADR018 § API contract](../../../../docs/ADR018/api-contract.md) says that the rendertest allowlist excuses only schema divergences. A divergence that is also fatal to the SDK needs an owner in the known-failure list.
+5. [ADR018 § API contract](../../../docs/ADR018/api-contract.md) says that the rendertest allowlist excuses only schema divergences. A divergence that is also fatal to the SDK needs an owner in the known-failure list.
 
 ## Source + Goal linkage
 
@@ -34,7 +34,7 @@ Total: **8 tasks, ~5h40m**.
     - a service with no `runtime`/`env`/`envSpecificDetails` raises `KeyError: 'env'`;
     - a Postgres with no `version` raises `KeyError: 'version'`.
   - **Not every divergence is fatal.** A web service with no `url` parses: the SDK falls through its `serviceDetails` union. So whether a divergence breaks a client is a separate question from the schema check, and nothing answers it today.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). The SDK is part of the contract ([ADR104 D9](../../../../docs/ADR104-sandbox-render-parity.md)).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). The SDK is part of the contract ([ADR104 D9](../../../docs/ADR104-sandbox-render-parity.md)).
 - **Expected outcome:** CI names the operation and path of any new response that Render's SDK cannot read, before it ships.
 - **Why now:**
   - w22/m903 and w22/m984 found such failures only by running the SDK by hand.
@@ -70,4 +70,28 @@ Total: **8 tasks, ~5h40m**.
   5. Run the DoD 2 mutation over that corpus and record it here.
   6. `/land` t001, t004 and t005 together.
   7. Close out after a green `backend-test.yml` on `main` that ran the step.
+
+## Unblock record (2026-12-14, worker22)
+
+- **Affected:** w22/m987 t001, t002, t004 to t008 (t003 done).
+- **Source:** verified evidence. The gate was disk space, which the user freed. `colima ssh -- df -m /var/lib/docker` showed 21735 MiB free on 2026-12-14, above the 6144 MiB `scripts/backend-test-deps.sh` requires. `df -m /System/Volumes/Data` showed 47628 MiB free on the host for building the backend test binaries.
+- **Remaining gates:** none. The work resumes at Next, once it clears, step 1.
+- **Acceptance:** unchanged (the Definition of done above).
+
+## First run and outcome (2026-12-14, worker22)
+
+- **Stash applied:** `loopx/w22/m987` matched the earlier worker's scratch backup. Its one conflict, `Wrap` in `rendertest.go`, was with w22/m984's query-aware `unallowedFor`; both are kept.
+- **First full run** (real-DB `go test -p 1 ./...` with `BEX_RENDERTEST_CORPUS` set, through `scripts/ship-gates.sh`, then `models_check.py` with `render-sdk==1.14.0`): 48 distinct failures. 31 were fixture gaps (`dashboardUrl`, `owner`, `ownerId`, `owner.email` missing because the test server lacks the source). 5 were a status Render documents with no body, which the SDK reads. 4 were answers to `dryRun` and `includeBexEvents=true`, and one was `internal/rendertest`'s own broken answer. So:
+  - `Wrap` writes a fixture gap filled with a placeholder of its type, leaves out an answer an `Extension` entry excuses, and records the first test that got each answer (t001);
+  - the check reads a documented no-body status as the SDK does and names that test (t002);
+  - the two tests that serve broken answers on purpose keep the corpus unset.
+- **Final run, on this ship's commit rebased onto `1bcb0c64bc`:** 4,375 records of 239 operations (33 records of 8 operations the SDK has no module for), 17 distinct failures, all listed in `models_known.txt`, exit 0. Owners:
+  - w10/m373 (7): a Postgres with no `version` (list, retrieve, recover) and a service with no `runtime`, or a static site with no `url` (create, list, retrieve, update);
+  - w22/094 (3, filed here): a webhook's `secret`, omitted for a caller who may not manage webhooks;
+  - w22/095 (6, filed here): PostgreSQL 19, the Key Value plans `3g` and `pro_max`, and `initial_deploy_hook_*` on retrieve-event, which the SDK's enums lack;
+  - w22/096 (1, filed here): the env-group list's `{envGroup, cursor}` items.
+  - Four of the 17 are schema violations that two tests excuse on their own, outside `rendertest.Allowlist`: the webhook secret and the env-group envelope.
+- **DoD 2 mutation, over that corpus:** `ServiceType` without `web_service` turns the check red with `FAIL retrieve-service: Service: ValueError at $.type (a string; not a ServiceType)` (337 responses) and the same on `create-service`, `list-services` and `update-service`, each with its JSON path and first test, exit 1.
+- **DoD 3, 4, 5:** each known line names an open or blocked item (`pm-board-validate.py` check 5 passes); the step reads `python_sdk_version` from `scripts/render-sdk-compat.sh`, as `scripts.yml` does; ADR018 § API contract says that an allowlisted divergence the SDK cannot read needs an owner in the list.
+- **Left:** DoD 1, a green `backend-test.yml` run on `main` that ran the step (t004's acceptance), then t008. `deploy.yml` calls `backend-test.yml`, so a production pin that carries this ship's commit proves it.
 

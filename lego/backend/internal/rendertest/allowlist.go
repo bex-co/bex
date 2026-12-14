@@ -43,6 +43,10 @@ type Divergence struct {
 	// excuses a violation only in the response to a request that carries it.
 	// Unallowed sees no request, so it never applies such an entry.
 	Query string
+	// Extension marks a divergence only the answer to a bex extension has
+	// (dryRun, includeBexEvents=true). Render's clients never make such a
+	// request, so Wrap keeps the answer out of the SDK corpus (w22/m987).
+	Extension bool
 }
 
 // The suites that report Unexercised entries from their TestMain.
@@ -83,7 +87,7 @@ var Allowlist = map[string][]Divergence{
 	),
 	"create-service": join(
 		details(SuiteAPI, "url"),
-		[]Divergence{{Contains: "status 200: not a documented response", ADR018: RowDryRun, Suite: SuiteApps}},
+		dryRun(SuiteApps),
 	),
 	"update-service": details(SuiteAPI, "url"),
 
@@ -100,9 +104,9 @@ var Allowlist = map[string][]Divergence{
 	"list-postgres":     join(missing(RowMetadata, SuiteAPI, "version"), postgres19()),
 	"retrieve-postgres": join(missing(RowMetadata, SuiteAPI, "version"), postgres19()),
 	"recover-postgres":  missing(RowMetadata, SuiteAPI, "version"),
-	"create-key-value":  dryRun(),
+	"create-key-value":  dryRun(SuiteAPI),
 	// Render's deprecated /redis spelling of the same Key Value (w3/m274).
-	"create-redis": dryRun(),
+	"create-redis": dryRun(SuiteAPI),
 
 	// Events: the list answers only Render's types unless includeBexEvents=true
 	// asks for bex's as well (w22/m984), so a bex-named type is excused only
@@ -110,7 +114,7 @@ var Allowlist = map[string][]Divergence{
 	// against the member its type names (w3/m302), and these are the
 	// Render-required fields bex does not record.
 	"list-events": join(
-		[]Divergence{{Contains: `event/type: "`, ADR018: RowEvents, Suite: SuiteAPI, Query: IncludeBexEvents}},
+		[]Divergence{{Contains: `event/type: "`, ADR018: RowEvents, Suite: SuiteAPI, Query: IncludeBexEvents, Extension: true}},
 		eventDetails(SuiteAPI, "deploy_ended", "status"),
 		eventDetails(SuiteAPI, "build_ended", "status"),
 		eventDetails(SuiteAPI, "pre_deploy_ended", "status"),
@@ -152,8 +156,8 @@ func postgres19() []Divergence {
 
 // dryRun excuses a create's dry-run preview answering 200 (the bex dryRun
 // extension) where Render documents only the create's 201.
-func dryRun() []Divergence {
-	return []Divergence{{Contains: "status 200: not a documented response", ADR018: RowDryRun, Suite: SuiteAPI}}
+func dryRun(suite string) []Divergence {
+	return []Divergence{{Contains: "status 200: not a documented response", ADR018: RowDryRun, Suite: suite, Extension: true}}
 }
 
 func join(groups ...[]Divergence) []Divergence { return slices.Concat(groups...) }
@@ -198,13 +202,7 @@ const IncludeBexEvents = "includeBexEvents=true"
 // exercised. An entry scoped to a Query applies only when query carries it.
 func allowedFor(operationID, violation string, query url.Values) bool {
 	for _, d := range Allowlist[operationID] {
-		if d.Query != "" {
-			name, value, _ := strings.Cut(d.Query, "=")
-			if !slices.Contains(query[name], value) {
-				continue
-			}
-		}
-		if strings.Contains(violation, d.Contains) {
+		if d.applies(query) && strings.Contains(violation, d.Contains) {
 			hitsMu.Lock()
 			hits[operationID+"\x00"+d.Contains] = true
 			hitsMu.Unlock()
@@ -212,6 +210,27 @@ func allowedFor(operationID, violation string, query url.Values) bool {
 		}
 	}
 	return false
+}
+
+// applies reports whether d may excuse a violation in the response to a
+// request with query: always, unless d is scoped to a Query it lacks.
+func (d Divergence) applies(query url.Values) bool {
+	if d.Query == "" {
+		return true
+	}
+	name, value, _ := strings.Cut(d.Query, "=")
+	return slices.Contains(query[name], value)
+}
+
+// extensionAnswer reports whether an Extension entry excuses one of
+// violations, in the response to a request with query: the answer to a bex
+// extension, which Render's clients never request.
+func extensionAnswer(operationID string, query url.Values, violations []string) bool {
+	return slices.ContainsFunc(Allowlist[operationID], func(d Divergence) bool {
+		return d.Extension && d.applies(query) && slices.ContainsFunc(violations, func(v string) bool {
+			return strings.Contains(v, d.Contains)
+		})
+	})
 }
 
 // Unallowed returns the violations no Allowlist entry excuses, after dropping

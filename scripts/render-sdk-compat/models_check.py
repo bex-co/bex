@@ -17,9 +17,11 @@ Run it in a virtualenv that holds only render-sdk at the python_sdk_version
 of scripts/render-sdk-compat.sh, as backend-test.yml does, over the corpus of
 a full run (a partial one leaves listed failures unreproduced). A failure is
 named by its operation, the SDK model, the exception and the JSON path
-(hosting.diagnose); no line carries a body or a field value. An operation the
-SDK has no module for (a bex-only route, one Render's generated client omits)
-is counted and skipped.
+(hosting.diagnose), with the test that first got such an answer; no line
+carries a body or a field value. An operation the SDK has no module for (a
+bex-only route, one Render's generated client omits) is counted and skipped.
+A status the operation documents with no body (a 202 or 204) reads as the SDK
+reads it, whatever body bex sends with it.
 
 Exit 0 clean, 1 a failure to act on, 2 unusable input.
 """
@@ -39,7 +41,7 @@ sys.path.insert(0, HERE)  # hosting.py; python -I leaves the script's directory 
 
 import hosting  # noqa: E402
 import httpx2  # noqa: E402
-from render.public_api import api  # noqa: E402
+from render.public_api import api, errors  # noqa: E402
 from render.public_api.client import Client  # noqa: E402
 
 KNOWN = os.path.join(HERE, "models_known.txt")
@@ -65,17 +67,19 @@ def sdk_modules():
 
 def read_corpus(directory):
     """Every distinct (operationId, status, body) under directory, with how many
-    times the suites answered it."""
-    records = collections.Counter()
+    times the suites answered it, and the first test that did."""
+    records, tests = collections.Counter(), {}
     for path in sorted(glob.glob(os.path.join(directory, "corpus-*.jsonl"))):
         with open(path, encoding="utf-8") as handle:
             for number, line in enumerate(handle, 1):
                 try:
                     record = json.loads(line)
-                    records[(record["operationId"], int(record["status"]), record["body"])] += 1
+                    answer = (record["operationId"], int(record["status"]), record["body"])
+                    records[answer] += 1
+                    tests.setdefault(answer, record["test"])
                 except (ValueError, KeyError, TypeError) as err:
                     raise ValueError(f"{path}:{number}: not a corpus record ({type(err).__name__})") from None
-    return records
+    return records, tests
 
 
 def read_known(path):
@@ -100,22 +104,25 @@ def read_known(path):
 
 def parse(module, client, status, body):
     """None when the SDK reads the answer, otherwise its failure, named without
-    a value."""
+    a value. client raises on a status the operation does not document."""
     content = body.encode("utf-8")
     try:
-        parsed = module._parse_response(client=client, response=httpx2.Response(status, content=content))
+        module._parse_response(client=client, response=httpx2.Response(status, content=content))
+    except errors.UnexpectedStatus:
+        # A success the SDK has no parser for; an undocumented error status is
+        # the caller's to handle.
+        return f"HTTP {status}, an answer the SDK does not parse" if status < 400 else None
     except Exception as exc:  # noqa: BLE001 - every exception is a finding
         return hosting.diagnose(module, client, status, content, exc)
-    if parsed is None and status < 400 and content:
-        return f"HTTP {status}, an answer the SDK does not parse"
     return None
 
 
-def check(records, known):
+def check(records, known, tests):
     """Report the corpus against the known list; returns the exit status."""
     modules = sdk_modules()
-    client = Client(base_url="http://corpus.invalid")
+    client = Client(base_url="http://corpus.invalid", raise_on_unexpected_status=True)
     failures = collections.Counter()
+    first = {}
     parsed, unparsed = collections.Counter(), collections.Counter()
     for (operation, status, body), count in records.items():
         name = modules.get(key(operation))
@@ -126,13 +133,14 @@ def check(records, known):
         failure = parse(importlib.import_module(name), client, status, body)
         if failure:
             failures[(operation, failure)] += count
+            first.setdefault((operation, failure), tests[(operation, status, body)])
 
     unlisted = sorted(set(failures) - set(known))
     lapsed = sorted(set(known) - set(failures))
     for operation, failure in sorted(set(failures) & set(known)):
         print(f"KNOWN {operation}: {failure} ({failures[(operation, failure)]} responses; {known[(operation, failure)]})")
     for operation, failure in unlisted:
-        print(f"FAIL {operation}: {failure} ({failures[(operation, failure)]} responses)")
+        print(f"FAIL {operation}: {failure} ({failures[(operation, failure)]} responses; first in {first[(operation, failure)]})")
     for operation, failure in lapsed:
         print(f"LAPSED {operation}: {failure} ({known[(operation, failure)]})")
     if unparsed:
@@ -162,7 +170,7 @@ def main(argv=None):
     parser.add_argument("--known", default=KNOWN)
     args = parser.parse_args(argv)
     try:
-        records = read_corpus(args.corpus)
+        records, tests = read_corpus(args.corpus)
         known = read_known(args.known)
     except (OSError, ValueError) as err:
         print(f"models_check: {err}", file=sys.stderr)
@@ -171,7 +179,7 @@ def main(argv=None):
         print(f"models_check: no corpus records under {args.corpus}: was BEX_RENDERTEST_CORPUS set for the suites?",
               file=sys.stderr)
         return 2
-    return check(records, known)
+    return check(records, known, tests)
 
 
 if __name__ == "__main__":

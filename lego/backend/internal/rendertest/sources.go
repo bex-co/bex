@@ -43,11 +43,17 @@ const (
 	SourceIdentities Source = "identities"
 )
 
-// sourceFields are the JSON pointer tails each source fills.
-var sourceFields = map[Source][]string{
-	SourceDashboardURL: {"dashboardUrl"},
-	SourceWorkspaces:   {"owner", "ownerId", "serviceDetails/disk/id"},
-	SourceIdentities:   {"owner/email"},
+// sourceFields are the JSON pointer tails each source fills, each with a
+// placeholder of the type Render's schema gives it, which the SDK corpus
+// writes where a test server lacks the source (writeCorpus).
+var sourceFields = map[Source]map[string]any{
+	SourceDashboardURL: {"dashboardUrl": "https://dashboard.invalid/"},
+	SourceWorkspaces: {
+		"owner":                  map[string]any{"id": "tea-corpus", "name": "corpus", "email": "corpus@example.invalid", "type": "team"},
+		"ownerId":                "tea-corpus",
+		"serviceDetails/disk/id": "dsk-corpus",
+	},
+	SourceIdentities: {"owner/email": "corpus@example.invalid"},
 }
 
 // AllSources is every source, for a bare feature mux that runs without the
@@ -57,16 +63,24 @@ var AllSources = []Source{SourceDashboardURL, SourceWorkspaces, SourceIdentities
 // withoutUnconfigured drops the missing-property violations the unconfigured
 // sources explain, and keeps every other violation.
 func withoutUnconfigured(violations []string, unconfigured []Source) []string {
-	var excused []string
-	for _, source := range unconfigured {
-		for _, field := range sourceFields[source] {
-			excused = append(excused, missingProperty(field))
-		}
-	}
-	if len(excused) == 0 {
+	if len(unconfigured) == 0 {
 		return violations
 	}
 	return slices.DeleteFunc(slices.Clone(violations), func(v string) bool {
-		return slices.ContainsFunc(excused, func(e string) bool { return strings.Contains(v, e) })
+		_, explained := unconfiguredPlaceholder(v, unconfigured)
+		return explained
 	})
+}
+
+// unconfiguredPlaceholder is the placeholder of the field violation reports
+// missing, when a source in unconfigured fills that field.
+func unconfiguredPlaceholder(violation string, unconfigured []Source) (any, bool) {
+	for _, source := range unconfigured {
+		for field, placeholder := range sourceFields[source] {
+			if strings.Contains(violation, missingProperty(field)) {
+				return placeholder, true
+			}
+		}
+	}
+	return nil, false
 }
