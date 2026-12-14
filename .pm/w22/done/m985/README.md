@@ -61,7 +61,7 @@ Everything below is in the stash `loopx/w22/m985`: `lego/types/credpw/credpw.go`
 
 - **DoD 1:** `credpw_test.go` parses 10,000 fresh passwords with the TypeScript SDK's own pattern, and `TestKeyValueMintsLettersAndDigitsAndKeepsASeededPassword` checks 25 stores' tenant and platform passwords against `^[A-Za-z0-9]{32}$` (t001, t007).
 - **DoD 2 and 3:** `SDK_COMPAT_SUITE=keyvalue SDK_COMPAT_KV_INSIDE=1 bash scripts/render-sdk-compat.sh` on production 2026-12-14 02:31:30–02:39:55Z at pin `97f461a0ab26`, in `bex-canary`: Python 7 of 7, the service walk 5 of 5, TypeScript 7 of 7, exit 0. The external SET/GET passed with the certificate and host name verified, and the service and every store were deleted (t004).
-- **DoD 4:** `docs/cli-compatibility-checklist.md` § Render SDK (Key Value) grades each step and SDK; ADR018's Key Value row and ADR021 § Provision cite it; 3 of the 4 production stores created before `fd6e9f6a80` still hold a `-`, and [w22/093](../../093.md) asks the user whether to rotate them.
+- **DoD 4:** `docs/cli-compatibility-checklist.md` § Render SDK (Key Value) grades each step and SDK; ADR018's Key Value row and ADR021 § Provision cite it; 3 of the 4 production stores created before `fd6e9f6a80` still hold a `-`, and [w22/093](../093.md) asks the user whether to rotate them.
 - **Deviation:** the external walk ran on production, not `dev-10`, whose mock cluster has no Key Value domain. The dashboard's copy was checked in code, not in a browser (t005).
 - **Durable risk, not this item's:** a run while the `bex.co` budget is spent fails the external SET/GET again until w4/m357's wildcard ships; the suite stays opt-in for that reason.
 
