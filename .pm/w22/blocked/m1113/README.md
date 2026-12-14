@@ -1,6 +1,6 @@
 # w22 · m1113 — A Key Value credential change never reuses an immutable Secret's name, so no node's kubelet serves a new pod the old password or URL
 
-**Worker:** worker22 **Goal:** when a Key Value store's password or connection Secret changes, the store and its linked services reach Ready with no pod replaced by hand, wherever their pods land. The operator writes a changed authority under a name no kubelet has cached, and the connection Secret's rebuild is checked and fixed the same way. **Status:** todo
+**Worker:** worker22 **Goal:** when a Key Value store's password or connection Secret changes, the store and its linked services reach Ready with no pod replaced by hand, wherever their pods land. The operator writes a changed authority under a name no kubelet has cached, and the connection Secret's rebuild is checked and fixed the same way. **Status:** blocked (pin must carry `1bd4a3e9dc`; then t004 compares production with its before-record, then t005–t008. t001–t003 done)
 
 ## Tasks (in order)
 
@@ -35,8 +35,13 @@ Total: **8 tasks, ~6h**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/097](../done/097.md), found by [w22/m1092](../done/m1092/README.md) t002 and t003 on production pin `c6b53722a450` (2026-12-14). Two of the four password replacements left a store with no ready `kv-internal-proxy` pod until the pods were replaced by hand: bex's `twenty-redis` for 86 minutes, `bex-canary`'s fixture `qa-20261110-81b5-kv` for 6. The new proxy pod landed on a node that still ran the old one, and that node's kubelet served it the deleted `<id>-auth`'s password.
-- **Goal linkage:** Key Value ([ADR021](../../../docs/ADR021-keyvalue-management.md) § Provision, § 6 and § Enable Internal Authentication). Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): on Render a store whose credentials change serves its clients again without a person restarting anything ([ADR018 § Other datastores & storage](../../../docs/ADR018/other-datastores-storage.md), Key Value row).
+- **Source:** promoted from inbox note [w22/097](../../done/097.md), found by [w22/m1092](../../done/m1092/README.md) t002 and t003 on production pin `c6b53722a450` (2026-12-14). Two of the four password replacements left a store with no ready `kv-internal-proxy` pod until the pods were replaced by hand: bex's `twenty-redis` for 86 minutes, `bex-canary`'s fixture `qa-20261110-81b5-kv` for 6. The new proxy pod landed on a node that still ran the old one, and that node's kubelet served it the deleted `<id>-auth`'s password.
+- **Goal linkage:** Key Value ([ADR021](../../../../docs/ADR021-keyvalue-management.md) § Provision, § 6 and § Enable Internal Authentication). Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)): on Render a store whose credentials change serves its clients again without a person restarting anything ([ADR018 § Other datastores & storage](../../../../docs/ADR018/other-datastores-storage.md), Key Value row).
 - **Expected outcome:** a password replacement on any install completes by itself. A linked service's next deploy after Enable Internal Authentication reads the credentialed URL on every node, as ADR021 promises.
 - **Why now:** w22/m1092's Goal, "no client that worked before stops working", failed on this. No production store meets the replacement rule now, but any store on another install does, and production's Enable Internal Authentication and access flips rebuild the connection Secret today, which t003 checks for the same stall.
 - **Render parity task:** included (t005). Connection info over REST, GraphQL and the dashboard reads the authority through `status.credentialSecretName`, and a linked service's env reads the connection Secret (t003). MCP serves no credential.
+
+## Gate (2026-12-14)
+
+**Gate:** pin must carry `1bd4a3e9dc`. Nothing is needed from the user. Then a worker runs [t004](t004.md): every production store reads Ready, none rolled because of the upgrade, each still names `<id>-auth` (its before-record is in t004), and ADR021's and ADR018's sentence on the stalled rolls gains the date and the pin. Then t005–t008.
+
