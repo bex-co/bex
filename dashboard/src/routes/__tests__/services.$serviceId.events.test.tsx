@@ -2698,3 +2698,182 @@ describe("ServiceEventsPage — job_run_ended failure reasons (w38/m1052)", () =
     ).toHaveLength(1);
   });
 });
+
+// w37/024: only a superseded deploy_ended carries reasonCode "superseded"
+// ("A newer deploy replaced this deploy."). Every other cancel reason the
+// deploy code writes omits reasonCode so its row displays its own cancel
+// reason without claiming a newer deploy replaced it.
+describe("ServiceEventsPage — deploy_ended superseded reasonCode (w37/024)", () => {
+  const SUPERSEDED_COPY = "A newer deploy replaced this deploy.";
+
+  function feed(...serviceEvents: unknown[]) {
+    mockUseQuery.mockReturnValue({
+      data: { serviceEvents },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    return renderEvents("app", "dev@example.com");
+  }
+
+  it.each([
+    [
+      "superseded by newer release",
+      "Superseded by a newer release",
+      "superseded_by_newer_release",
+      [] as Array<{ name: string; value: string }>,
+    ],
+    [
+      "superseded by deploy id",
+      "Superseded by dep-newer01",
+      "superseded_by",
+      [{ name: "deploy", value: "dep-newer01" }],
+    ],
+  ])(
+    "renders the superseded sentence for %s",
+    async (_, cancelReason, code, params) => {
+      feed(
+        row("sup", "deploy_ended", 10, {
+          deployId: "dep-sup",
+          deployStatus: "canceled",
+          cancelReason,
+          cancelReasonTemplate: { code, params, remainder: "", parts: [] },
+          reasonCode: "superseded",
+        }),
+      );
+
+      expect(await screen.findByText(cancelReason)).toBeInTheDocument();
+      expect(screen.getByText(SUPERSEDED_COPY)).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["user cancel", "", null],
+    [
+      "suspend cancel",
+      "Canceled when the service was suspended",
+      {
+        code: "canceled_suspended",
+        params: [],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "legacy suspend cancel",
+      "Canceled: the service was suspended",
+      {
+        code: "canceled_suspended",
+        params: [],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "restart cancel",
+      "Canceled by restart dep-restart01, which kept the running release: what this deploy was applying was not deployed",
+      {
+        code: "canceled_by_restart",
+        params: [{ name: "deploy", value: "dep-restart01" }],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "canceled along with deploy",
+      "Canceled along with dep-newer02",
+      {
+        code: "canceled_along_with",
+        params: [{ name: "deploy", value: "dep-newer02" }],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "canceled along with newer",
+      "Canceled along with a newer deploy",
+      {
+        code: "canceled_along_with_newer",
+        params: [],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "service gone",
+      "The service no longer exists",
+      {
+        code: "restart_service_gone",
+        params: [],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "restart wait timed out",
+      "The deploy this restart waited for did not finish within 3h0m0s",
+      {
+        code: "restart_wait_timed_out",
+        params: [{ name: "wait", value: "3h0m0s" }],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "deploy wait timed out",
+      "The deploy this one waited for did not finish within 3h0m0s",
+      {
+        code: "deploy_wait_timed_out",
+        params: [{ name: "wait", value: "3h0m0s" }],
+        remainder: "",
+        parts: [],
+      },
+    ],
+    [
+      "deferred deploy could not run",
+      'the deploy could not run: conflict: service "web" is suspended',
+      null,
+    ],
+    [
+      "deferred restart could not run",
+      'the restart could not run: conflict: service "web" is suspended',
+      null,
+    ],
+    [
+      "deferred rollback could not run",
+      'the rollback could not run: conflict: service "web" is suspended',
+      null,
+    ],
+    ["build trigger failed", "the build trigger failed", null],
+    ["planned service deleted", "the service was deleted", null],
+    ["planned service suspended", "the service is suspended", null],
+    [
+      "planned service unlinked",
+      "the service was unlinked from the build source",
+      null,
+    ],
+    ["carrier build canceled", "build bld-abc123 was canceled", null],
+  ])(
+    "omits the superseded sentence for %s",
+    async (_, cancelReason, cancelReasonTemplate) => {
+      feed(
+        row("cancel", "deploy_ended", 10, {
+          deployId: "dep-cancel",
+          deployStatus: "canceled",
+          cancelReason,
+          cancelReasonTemplate,
+          reasonCode: "",
+        }),
+      );
+
+      expect(await screen.findByText("Deploy ended")).toBeInTheDocument();
+      if (cancelReason) {
+        const expectedText =
+          cancelReasonTemplate?.code === "canceled_suspended"
+            ? "Canceled when the service was suspended"
+            : cancelReason;
+        expect(screen.getByText(expectedText)).toBeInTheDocument();
+      }
+      expect(screen.queryByText(SUPERSEDED_COPY)).not.toBeInTheDocument();
+    },
+  );
+});

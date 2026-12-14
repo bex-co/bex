@@ -4078,3 +4078,132 @@ func TestBuildFactsForARowFirstSeenPastItsBuild(t *testing.T) {
 		t.Fatalf("started_at = %v, want the recorded build start %v", got.StartedAt, window.start)
 	}
 }
+
+// w37/024: a repo deploy canceled mid-build on the reconciler's
+// generation-mismatch path carries EventReasonSuperseded on build_ended only
+// when a newer deploy superseded it — never when suspended, canceled along with
+// a newer canceled deploy, user-canceled, or ended by a restart.
+func TestRecordDeployNonSupersededCancelMidBuildOmitsSupersededReasonCode(t *testing.T) {
+	ctx := context.Background()
+
+	runCase := func(t *testing.T, name string, mutate func(t *testing.T, st *memStore, row App, app *appv1alpha1.App, open *Deploy), wantCancelSubstr, wantReasonCode string) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			rec, st, cl := newTestReconciler(t)
+			ten, _ := st.CreateTenant(ctx, "acme", "free")
+			row, _ := st.CreateApp(ctx, App{
+				TenantID: ten.ID, Name: "web", Repo: "https://example.com/acme/web.git",
+				Branch: "main", Port: 80, Replicas: 1, Tier: "free",
+			})
+			if err := rec.ReconcileOnce(ctx); err != nil {
+				t.Fatalf("create projection: %v", err)
+			}
+			// Move generation 1 live so generation 2 starts building on top of it.
+			app := getApp(t, cl)
+			app.Status.Phase = appv1alpha1.PhaseRunning
+			app.Status.ReleaseGeneration = 1
+			app.Status.ActiveRevision = "rev-1"
+			if err := cl.Status().Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			if err := rec.ReconcileOnce(ctx); err != nil {
+				t.Fatalf("observe gen 1 live: %v", err)
+			}
+			gen2, err := st.CreateDeploy(ctx, row.ID, TriggerAPI, "", 2, CommitInfo{}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			started := time.Now().UTC()
+			if ok, err := st.TransitionDeploy(ctx, gen2.ID, DeployBuildInProgress, RanImage{}, "", "", "", &started); err != nil || !ok {
+				t.Fatalf("transition gen 2 building: ok=%v err=%v", ok, err)
+			}
+
+			app = getApp(t, cl)
+			open, err := st.GetDeploy(ctx, row.ID, gen2.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mutate(t, st, row, app, &open)
+			status := app.Status
+			if err := cl.Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			app.Status = status
+			if err := cl.Status().Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			rec.recordDeploy(ctx, DesiredApp{App: row}, open, getApp(t, cl))
+
+			got, err := st.GetDeploy(ctx, row.ID, gen2.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != DeployCanceled {
+				t.Fatalf("deploy status = %q, want canceled", got.Status)
+			}
+			if wantCancelSubstr == "" {
+				if got.CancelReason != "" {
+					t.Errorf("cancel_reason = %q, want empty", got.CancelReason)
+				}
+			} else if !strings.Contains(got.CancelReason, wantCancelSubstr) {
+				t.Errorf("cancel_reason = %q, want substring %q", got.CancelReason, wantCancelSubstr)
+			}
+
+			st.mu.Lock()
+			ended, ok := st.eventFacts["deploy:"+gen2.ID+":build_ended"]
+			st.mu.Unlock()
+			if !ok || ended.Status != EventStatusCanceled {
+				t.Fatalf("build_ended = %+v (ok=%v), want canceled", ended, ok)
+			}
+			if ended.ReasonCode != wantReasonCode {
+				t.Errorf("build_ended reason_code = %q, want %q (cancel_reason=%q)", ended.ReasonCode, wantReasonCode, got.CancelReason)
+			}
+		})
+	}
+
+	runCase(t, "suspended while gen 1 observed", func(_ *testing.T, _ *memStore, _ App, app *appv1alpha1.App, open *Deploy) {
+		app.Spec.Suspended = true
+		app.Status.ReleaseGeneration = 1
+		past := time.Now().UTC().Add(-4 * time.Hour)
+		open.CreatedAt = past
+		open.UpdatedAt = past
+		open.StartedAt = &past
+	}, suspendCancelReason, "")
+
+	runCase(t, "user cancel healed by reconciler", func(_ *testing.T, _ *memStore, _ App, app *appv1alpha1.App, _ *Deploy) {
+		if app.Annotations == nil {
+			app.Annotations = map[string]string{}
+		}
+		app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "2"
+		app.Status.ReleaseGeneration = 1
+	}, "", "")
+
+	runCase(t, "canceled along with newer canceled deploy", func(t *testing.T, st *memStore, row App, app *appv1alpha1.App, _ *Deploy) {
+		t.Helper()
+		if _, err := st.CreateDeploy(ctx, row.ID, TriggerAPI, "", 3, CommitInfo{}, ""); err != nil {
+			t.Fatal(err)
+		}
+		if app.Annotations == nil {
+			app.Annotations = map[string]string{}
+		}
+		app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "3"
+		app.Status.ReleaseGeneration = 1
+	}, "Canceled along with dep-", "")
+
+	runCase(t, "ended by restart", func(t *testing.T, st *memStore, row App, app *appv1alpha1.App, _ *Deploy) {
+		t.Helper()
+		if _, err := st.CreateRestartDeploy(ctx, row.ID, "", 3, CommitInfo{}, ""); err != nil {
+			t.Fatal(err)
+		}
+		app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 3, PreserveGroupValues: true}
+		app.Status.ReleaseGeneration = 3
+	}, "Canceled by restart dep-", "")
+
+	runCase(t, "superseded by newer deploy", func(t *testing.T, st *memStore, row App, app *appv1alpha1.App, _ *Deploy) {
+		t.Helper()
+		if _, err := st.CreateDeploy(ctx, row.ID, TriggerAPI, "", 3, CommitInfo{}, ""); err != nil {
+			t.Fatal(err)
+		}
+		app.Status.ReleaseGeneration = 3
+	}, "Superseded by dep-", EventReasonSuperseded)
+}

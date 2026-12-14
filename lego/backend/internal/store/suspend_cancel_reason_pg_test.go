@@ -30,11 +30,13 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// A rollout a suspend ended is canceled, not superseded (w5/m114 live replay):
-// its deploy_ended keeps the suspend line as cancelReason and carries no
-// reason code, while a supersede cancel still reads superseded. A row with the
-// sentence before w1/232, which an older bex-api writes while a rollout
-// overlaps migration 0377, reads as a suspend too, in the feed and by its id.
+// w5/m114, w1/232, w37/024: deploy_ended carries EventReasonSuperseded only
+// when cancel_reason was written by a supersede (DeployReasonSupersededByNewer
+// or DeployReasonSupersededBy). Every other cancel reason the deploy code
+// writes — user cancel, current or legacy suspend, restart cancel, canceled
+// along with a newer cancel, wait timeouts, deleted service, deferred-deploy
+// and build-fanout refusals, and malformed strings — keeps its cancelReason and
+// carries no reason code on both ListServiceEvents and GetServiceEvent.
 func TestPGSuspendCanceledDeployIsNotReportedSuperseded(t *testing.T) {
 	ctx := context.Background()
 	uri := os.Getenv("BEX_TEST_DB_URI")
@@ -59,18 +61,48 @@ func TestPGSuspendCanceledDeployIsNotReportedSuperseded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reasons := map[int64]string{1: suspendCancelReason, 2: "Superseded by a newer release", 3: appv1alpha1.LegacyCanceledSuspendedReason}
-	gens := map[string]int64{}
-	for gen, reason := range reasons {
-		d, err := st.CreateDeploy(ctx, row.ID, "api", "nginx:1", gen, CommitInfo{}, "dana")
+
+	type cancelCase struct {
+		name     string
+		reason   string
+		wantCode string
+	}
+	cases := []cancelCase{
+		{"superseded by newer release", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonSupersededByNewer), EventReasonSuperseded},
+		{"superseded by deploy id", supersededByReason("dep-00000000000000000001"), EventReasonSuperseded},
+		{"user cancel", "", ""},
+		{"suspend cancel", suspendCancelReason, ""},
+		{"legacy suspend cancel", appv1alpha1.LegacyCanceledSuspendedReason, ""},
+		{"restart cancel", restartCanceledReason("dep-00000000000000000002"), ""},
+		{"canceled along with deploy", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonCanceledAlongWith, deployParam("dep-00000000000000000003")), ""},
+		{"canceled along with newer", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonCanceledAlongNewer), ""},
+		{"service gone", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonRestartServiceGone), ""},
+		{"restart wait timed out", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonRestartWaitTimedOut, appv1alpha1.DeployReasonParam{Name: "wait", Value: "3h0m0s"}), ""},
+		{"deploy wait timed out", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonDeployWaitTimedOut, appv1alpha1.DeployReasonParam{Name: "wait", Value: "3h0m0s"}), ""},
+		{"deferred deploy could not run", `the deploy could not run: conflict: service "web" is suspended`, ""},
+		{"deferred restart could not run", `the restart could not run: conflict: service "web" is suspended`, ""},
+		{"deferred rollback could not run", `the rollback could not run: conflict: service "web" is suspended`, ""},
+		{"build trigger failed", "the build trigger failed", ""},
+		{"planned service deleted", "the service was deleted", ""},
+		{"planned service suspended", "the service is suspended", ""},
+		{"planned service unlinked", "the service was unlinked from the build source", ""},
+		{"carrier build canceled", "build bld-00000000000000000001 was canceled", ""},
+		{"near-miss trailing text", "Superseded by dep-x, and more", ""},
+		{"near-miss empty id", "Superseded by dep-", ""},
+		{"near-miss non-deploy text", "Superseded by something else", ""},
+	}
+
+	byDeploy := map[string]cancelCase{}
+	for i, tc := range cases {
+		d, err := st.CreateDeploy(ctx, row.ID, "api", "nginx:1", int64(i+1), CommitInfo{}, "dana")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx, `UPDATE deploys SET status = $2, cancel_reason = $3, overlap_pending = false, finished_at = now() WHERE id = $1`,
-			d.ID, DeployCanceled, reason); err != nil {
+			d.ID, DeployCanceled, tc.reason); err != nil {
 			t.Fatal(err)
 		}
-		gens[d.ID] = gen
+		byDeploy[d.ID] = tc
 	}
 	events, err := st.ListServiceEvents(ctx, row.ID, ten.ID, ServiceEventFilter{Limit: 100, Phases: []string{EventPhaseEnded}})
 	if err != nil {
@@ -78,27 +110,25 @@ func TestPGSuspendCanceledDeployIsNotReportedSuperseded(t *testing.T) {
 	}
 	seen := 0
 	for _, e := range events {
-		gen, ok := gens[e.DeployID]
+		tc, ok := byDeploy[e.DeployID]
 		if !ok || e.Source != EventSourceDeploy {
 			continue
 		}
 		seen++
-		wantCode := ""
-		if gen == 2 {
-			wantCode = string(EventReasonSuperseded)
-		}
-		if e.CancelReason != reasons[gen] || e.ReasonCode != wantCode {
-			t.Errorf("deploy_ended for %q: cancelReason=%q reasonCode=%q, want %q / %q", reasons[gen], e.CancelReason, e.ReasonCode, reasons[gen], wantCode)
+		if e.CancelReason != tc.reason || e.ReasonCode != tc.wantCode {
+			t.Errorf("List deploy_ended (%s) for %q: cancelReason=%q reasonCode=%q, want %q / %q",
+				tc.name, tc.reason, e.CancelReason, e.ReasonCode, tc.reason, tc.wantCode)
 		}
 		got, err := st.GetServiceEvent(ctx, ten.ID, ids.Derive(ids.Event, e.Key))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Event.CancelReason != reasons[gen] || got.Event.ReasonCode != wantCode {
-			t.Errorf("deploy_ended %s by id for %q: cancelReason=%q reasonCode=%q, want %q / %q", e.Key, reasons[gen], got.Event.CancelReason, got.Event.ReasonCode, reasons[gen], wantCode)
+		if got.Event.CancelReason != tc.reason || got.Event.ReasonCode != tc.wantCode {
+			t.Errorf("Get deploy_ended %s (%s) for %q: cancelReason=%q reasonCode=%q, want %q / %q",
+				e.Key, tc.name, tc.reason, got.Event.CancelReason, got.Event.ReasonCode, tc.reason, tc.wantCode)
 		}
 	}
-	if seen != len(reasons) {
-		t.Fatalf("saw %d deploy_ended rows, want %d: %+v", seen, len(reasons), events)
+	if seen != len(cases) {
+		t.Fatalf("saw %d deploy_ended rows, want %d: %+v", seen, len(cases), events)
 	}
 }

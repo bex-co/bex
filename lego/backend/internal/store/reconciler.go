@@ -1308,6 +1308,26 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	}
 	observedGeneration := appReleaseGeneration(cur)
 	matchesObservedRelease := observedGeneration == 0 || open.Generation == 0 || observedGeneration == open.Generation
+	// w4/089: a reconciler cancel is a supersede-class close (user cancel goes
+	// through deploys.Cancel / CloseDeploy, reaching here only to heal a close
+	// that failed after its stamp), or the end of a rollout a user suspend
+	// interrupted (w4/m171). Resolve the neutral cancel_reason before recording
+	// build_ended facts so only genuine supersessions carry EventReasonSuperseded
+	// (w37/024).
+	cancelReason := ""
+	if status == DeployCanceled {
+		switch {
+		case suspendEnded:
+			cancelReason = suspendCancelReason
+		case releaseCanceledFor(open, cur):
+			// A cancel whose stamp landed but whose row did not close (deploys.Cancel
+			// failing after CancelRelease): a user cancel carries no reason.
+		case endedWithNewerCancel(open, cur):
+			cancelReason = r.canceledAlongReason(ctx, open, cur)
+		default:
+			cancelReason = r.supersededCancelReason(ctx, open, cur)
+		}
+	}
 	if matchesObservedRelease {
 		// Project the pre-deploy step's outcome (w1/m33) onto the matching row
 		// first, so a migration failure is recorded even on the same pass that
@@ -1351,10 +1371,10 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 		// the build lifecycle, but the current release's pre-deploy/image evidence
 		// must not be copied onto it.
 		for _, fact := range buildLifecycleFacts(open, status, recordedBuildWindow(cur, open), nil) {
-			// w4/089: mark the build_ended fact so the events feed can tell a
-			// supersede cancel apart from a user cancel (which uses
-			// CanceledBuildLifecycleFacts and leaves reason_code empty).
-			if status == DeployCanceled && fact.Type == EventFactBuildEnded {
+			// w4/089, w37/024: mark a canceled build_ended fact as superseded only
+			// when a newer deploy actually superseded it (never on a user cancel,
+			// suspend, canceled-along-with, or restart cancel).
+			if status == DeployCanceled && fact.Type == EventFactBuildEnded && fact.Status == EventStatusCanceled && isSupersededCancelReason(cancelReason) {
 				fact.ReasonCode = EventReasonSuperseded
 			}
 			if _, err := r.Store.InsertServiceEventFact(ctx, fact); err != nil {
@@ -1418,24 +1438,6 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	// w9/011: a failing close carries its actionable cause rather than an opaque
 	// terminal state; deployCloseFailureReason owns the sourcing order.
 	failureReason, failureCode := deployCloseFailureReason(cur, open, status, matchesObservedRelease)
-	// w4/089: a reconciler cancel is a supersede-class close (user cancel goes
-	// through deploys.Cancel / CloseDeploy, reaching here only to heal a close
-	// that failed after its stamp), or the end of a rollout a user suspend
-	// interrupted (w4/m171). Stamp a neutral cancel_reason — never
-	// failure_reason — naming the superseding deploy when we can resolve it.
-	cancelReason := ""
-	switch {
-	case status != DeployCanceled:
-	case suspendEnded:
-		cancelReason = suspendCancelReason
-	case releaseCanceledFor(open, cur):
-		// A cancel whose stamp landed but whose row did not close (deploys.Cancel
-		// failing after CancelRelease): a user cancel carries no reason.
-	case endedWithNewerCancel(open, cur):
-		cancelReason = r.canceledAlongReason(ctx, open, cur)
-	default:
-		cancelReason = r.supersededCancelReason(ctx, open, cur)
-	}
 	// A row first seen past its start stamps started_at from the operator's
 	// generation-attributed record of it, never from this transition's clock:
 	// the build window (w6/m123, w4/m156; w8/287's deploy that waited behind a
@@ -2675,16 +2677,36 @@ func observedDeployStatus(open Deploy, app *appv1alpha1.App, timedOut bool) stri
 
 // suspendCancelReason is the cancel_reason of a rollout a user suspend ended.
 // The events feed gives it no reason code: it was not superseded (w5/m114).
-// A constant because the feed's SQL names it; it is the canceled_suspended
-// template's sentence (w4/591), Render's since w1/232.
+// It is the canceled_suspended template's sentence (w4/591), Render's since
+// w1/232.
 const suspendCancelReason = "Canceled when the service was suspended"
 
-// supersededCancelSQL is the events feed's test for a deploy row d whose
-// cancel names a supersede: a cancel_reason that is neither empty (a user's
-// cancel) nor a suspend's, in its sentence or in the one before w1/232
-// (appv1alpha1.LegacyCanceledSuspendedReason, a row an older bex-api writes
-// while a rollout overlaps migration 0377).
-const supersededCancelSQL = `d.cancel_reason NOT IN ('', '` + suspendCancelReason + `', '` + appv1alpha1.LegacyCanceledSuspendedReason + `')`
+const (
+	// supersededByNewerCancelReason is DeployReasonSupersededByNewer's sentence
+	// (lego/types/v1alpha1/deploy_reasons.go), pinned by tests.
+	supersededByNewerCancelReason = "Superseded by a newer release"
+	// supersededByPrefix is DeployReasonSupersededBy's fixed prefix before the
+	// superseding dep-… id.
+	supersededByPrefix = "Superseded by "
+)
+
+// supersededCancelSQL is the events feed's allow-list test for a deploy row d
+// whose cancel names a supersede (w37/024): DeployReasonSupersededByNewer
+// ("Superseded by a newer release") or DeployReasonSupersededBy
+// ("Superseded by dep-…"). Every other cancel reason — user cancel, suspend
+// (current or pre-w1/232 legacy), restart cancel, canceled-along, wait
+// timeout, deleted service, deferred-deploy and build-fanout refusals — carries
+// no superseded reason code. Parenthesized so callers can AND it safely.
+const supersededCancelSQL = `(d.status = '` + DeployCanceled + `' AND (d.cancel_reason = '` + supersededByNewerCancelReason + `' OR d.cancel_reason ~ '^` + supersededByPrefix + `dep-[^[:space:],]+$'))`
+
+// isSupersededCancelReason is the Go twin of supersededCancelSQL (w37/024).
+func isSupersededCancelReason(cancelReason string) bool {
+	if cancelReason == supersededByNewerCancelReason {
+		return true
+	}
+	rest, ok := strings.CutPrefix(cancelReason, supersededByPrefix)
+	return ok && strings.HasPrefix(rest, "dep-") && len(rest) > len("dep-") && !strings.ContainsAny(rest, " \t\r\n,")
+}
 
 // suspendEndsRollout reports that a user suspend ended this open row's
 // rollout: the App is suspended (only the Suspend verb writes spec.suspended —

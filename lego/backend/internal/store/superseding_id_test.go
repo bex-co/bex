@@ -39,6 +39,55 @@ func TestSupersedingDeployIDReadsOnlyBexsOwnReasons(t *testing.T) {
 	}
 }
 
+// w37/024: supersededCancelSQL and isSupersededCancelReason allow-list only
+// DeployReasonSupersededByNewer and DeployReasonSupersededBy; every other
+// cancel reason the deploy code writes carries no superseded reason code.
+func TestIsSupersededCancelReasonAllowList(t *testing.T) {
+	if got := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonSupersededByNewer); got != supersededByNewerCancelReason {
+		t.Fatalf("DeployReasonSupersededByNewer = %q, want %q", got, supersededByNewerCancelReason)
+	}
+	if got := supersededByReason("dep-abc123"); got != supersededByPrefix+"dep-abc123" {
+		t.Fatalf("supersededByReason = %q, want %q", got, supersededByPrefix+"dep-abc123")
+	}
+
+	cases := []struct {
+		name   string
+		reason string
+		want   bool
+	}{
+		{"superseded by newer release", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonSupersededByNewer), true},
+		{"superseded by deploy id", supersededByReason("dep-abc123"), true},
+		{"user cancel", "", false},
+		{"suspend cancel", suspendCancelReason, false},
+		{"legacy suspend cancel", appv1alpha1.LegacyCanceledSuspendedReason, false},
+		{"restart cancel", restartCanceledReason("dep-abc123"), false},
+		{"canceled along with deploy", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonCanceledAlongWith, deployParam("dep-abc123")), false},
+		{"canceled along with newer", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonCanceledAlongNewer), false},
+		{"service gone", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonRestartServiceGone), false},
+		{"restart wait timed out", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonRestartWaitTimedOut, appv1alpha1.DeployReasonParam{Name: "wait", Value: "3h0m0s"}), false},
+		{"deploy wait timed out", appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonDeployWaitTimedOut, appv1alpha1.DeployReasonParam{Name: "wait", Value: "3h0m0s"}), false},
+		{"deferred deploy could not run", `the deploy could not run: conflict: service "web" is suspended`, false},
+		{"deferred restart could not run", `the restart could not run: conflict: service "web" is suspended`, false},
+		{"deferred rollback could not run", `the rollback could not run: conflict: service "web" is suspended`, false},
+		{"build trigger failed", "the build trigger failed", false},
+		{"planned service deleted", "the service was deleted", false},
+		{"planned service suspended", "the service is suspended", false},
+		{"planned service unlinked", "the service was unlinked from the build source", false},
+		{"carrier build canceled", "build bld-abc123 was canceled", false},
+		{"trailing text after dep id", "Superseded by dep-x, and more", false},
+		{"empty dep id", "Superseded by dep-", false},
+		{"arbitrary superseded text", "Superseded by something else", false},
+		{"lowercase superseded", "superseded by dep-abc123", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isSupersededCancelReason(tc.reason); got != tc.want {
+				t.Errorf("isSupersededCancelReason(%q) = %v, want %v", tc.reason, got, tc.want)
+			}
+		})
+	}
+}
+
 // The close records only its own release's structured cause.
 func TestDeployCloseEndIsReleaseAttributed(t *testing.T) {
 	exit := int32(2)
