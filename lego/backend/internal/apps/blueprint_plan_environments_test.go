@@ -66,12 +66,16 @@ func storedEnvironment(t *testing.T, st *blueprintGroupingTestStore, project, en
 }
 
 // controlRows are the audit rows of the environment-setting writes a sync
-// made, each with its caller.
-func controlRows(sink *captureAuditSink) []string {
+// made, each with its verb, environment name and caller.
+func controlRows(t *testing.T, sink *captureAuditSink) []string {
+	t.Helper()
 	var rows []string
 	for _, ev := range sink.events {
-		if ev.Verb == "apps.BlueprintGrouping.environment_controls_updated" {
-			rows = append(rows, ev.TargetName+" by "+ev.Caller)
+		if strings.HasPrefix(ev.Verb, "apps.BlueprintGrouping.") {
+			t.Errorf("recorded bex-only grouping row %+v", ev)
+		}
+		if ev.Verb == core.AuditVerbSetEnvironmentProtection || ev.Verb == core.AuditVerbSetEnvironmentIsolation {
+			rows = append(rows, ev.Verb+" "+ev.TargetName+" by "+ev.Caller)
 		}
 	}
 	return rows
@@ -118,20 +122,25 @@ func TestApprovalModeBlueprintPlansAndAppliesAnEnvironmentSettingAlone(t *testin
 		project, environment string // the environment the step checks
 		create               bool   // the approval creates it
 		want                 string // its settings after the step
+		verbs                []string
 	}{
 		{"protecting an environment", declaringEnvironment(t, base, "shop", "production", protectionBlock("enabled")),
-			"update environment production: permissions.protection", "shop", "production", false, `"protected" isolated=false`},
+			"update environment production: permissions.protection", "shop", "production", false, `"protected" isolated=false`,
+			[]string{core.AuditVerbSetEnvironmentProtection}},
 		{"the same file", declaringEnvironment(t, base, "shop", "production", protectionBlock("enabled")),
-			"", "shop", "production", false, `"protected" isolated=false`},
-		{"a file that omits the protection keeps it", base, "", "shop", "production", false, `"protected" isolated=false`},
+			"", "shop", "production", false, `"protected" isolated=false`, nil},
+		{"a file that omits the protection keeps it", base, "", "shop", "production", false, `"protected" isolated=false`, nil},
 		{"unprotecting it", declaringEnvironment(t, base, "shop", "production", protectionBlock("disabled")),
-			"update environment production: permissions.protection", "shop", "production", false, `"unprotected" isolated=false`},
+			"update environment production: permissions.protection", "shop", "production", false, `"unprotected" isolated=false`,
+			[]string{core.AuditVerbSetEnvironmentProtection}},
 		{"isolating an environment that holds no service", declaringEnvironment(t, base, "blog", "production", isolationBlock("enabled")),
-			"update environment production: networking.isolation", "blog", "production", false, `"" isolated=true`},
+			"update environment production: networking.isolation", "blog", "production", false, `"" isolated=true`,
+			[]string{core.AuditVerbSetEnvironmentIsolation}},
 		{"both settings at once", declaringEnvironment(t, base, "blog", "production", protectionBlock("enabled")+isolationBlock("disabled")),
-			"update environment production: networking.isolation, permissions.protection", "blog", "production", false, `"protected" isolated=false`},
-		{"a new environment with nothing in it", withQA, "create environment qa", "shop", "qa", true, `"" isolated=false`},
-		{"the same file again", withQA, "", "shop", "qa", false, `"" isolated=false`},
+			"update environment production: networking.isolation, permissions.protection", "blog", "production", false, `"protected" isolated=false`,
+			[]string{core.AuditVerbSetEnvironmentProtection, core.AuditVerbSetEnvironmentIsolation}},
+		{"a new environment with nothing in it", withQA, "create environment qa", "shop", "qa", true, `"" isolated=false`, nil},
+		{"the same file again", withQA, "", "shop", "qa", false, `"" isolated=false`, nil},
 	} {
 		svc.GitFetcher = fakeBlueprintFetcher{contents: step.manifest}
 		sink.events = nil
@@ -163,8 +172,8 @@ func TestApprovalModeBlueprintPlansAndAppliesAnEnvironmentSettingAlone(t *testin
 		if plan.PlanningOutcome != PlanningPlanned {
 			t.Fatalf("%s: plan = %s, want planned", step.name, plan.PlanningOutcome)
 		}
-		if len(st.environments) != envs || (!step.create && settings(step.project, step.environment) != before) || len(controlRows(sink)) != 0 {
-			t.Fatalf("%s: planning wrote the environments (%d -> %d rows, %v)", step.name, envs, len(st.environments), controlRows(sink))
+		if len(st.environments) != envs || (!step.create && settings(step.project, step.environment) != before) || len(controlRows(t, sink)) != 0 {
+			t.Fatalf("%s: planning wrote the environments (%d -> %d rows, %v)", step.name, envs, len(st.environments), controlRows(t, sink))
 		}
 		if _, err := svc.ApproveBlueprint(approver, bpID, "tea-a", "", nil); err != nil {
 			t.Fatalf("%s: approve: %v", step.name, err)
@@ -173,10 +182,10 @@ func TestApprovalModeBlueprintPlansAndAppliesAnEnvironmentSettingAlone(t *testin
 			t.Fatalf("%s: approval left the environment %s, want %s", step.name, got, step.want)
 		}
 		var rows []string
-		if !step.create {
-			rows = []string{step.environment + " by approver"}
+		for _, verb := range step.verbs {
+			rows = append(rows, verb+" "+step.environment+" by approver")
 		}
-		if got := controlRows(sink); !slices.Equal(got, rows) {
+		if got := controlRows(t, sink); !slices.Equal(got, rows) {
 			t.Fatalf("%s: approval recorded %v, want %v", step.name, got, rows)
 		}
 	}

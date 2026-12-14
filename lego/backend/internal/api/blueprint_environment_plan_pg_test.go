@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // w9/095 on real Postgres, through Render's REST verbs: in a Blueprint whose
@@ -52,8 +53,6 @@ func TestApprovalModeBlueprintEnvironmentProtectionPlansAndAppliesPG(t *testing.
 		}
 		return view.ProtectedStatus
 	}
-	const controlsUpdated = "apps.BlueprintGrouping.environment_controls_updated"
-
 	created := f.post(t, "/v1/blueprints", fmt.Sprintf(`{"name":"shop","ownerId":%q,"source":{"repo":"https://github.com/acme/shop","branch":"main","path":"render.yaml"}}`, f.owner), http.StatusCreated)
 	bpID, _ := created["blueprint"].(map[string]any)["id"].(string)
 	f.post(t, "/v1/blueprints/"+bpID+"/approve", `{}`, http.StatusOK)
@@ -82,8 +81,11 @@ func TestApprovalModeBlueprintEnvironmentProtectionPlansAndAppliesPG(t *testing.
 	if got := protection(production); got != "protected" {
 		t.Fatalf("the approval left shop/production %q, want protected", got)
 	}
-	if callers := f.auditRows(t, controlsUpdated); !slices.Equal(callers, []string{"client-1"}) {
-		t.Fatalf("environment setting rows name %v, want one by the approver", callers)
+	if callers := f.auditRows(t, core.AuditVerbSetEnvironmentProtection); !slices.Equal(callers, []string{"client-1"}) {
+		t.Fatalf("environment protection rows name %v, want one by the approver", callers)
+	}
+	if legacy := f.auditRows(t, "apps.BlueprintGrouping.environment_controls_updated"); len(legacy) != 0 {
+		t.Fatalf("legacy environment_controls_updated rows = %v, want none", legacy)
 	}
 
 	if again := f.post(t, "/v1/blueprints/"+bpID+"/syncs", "", http.StatusOK); again["planningOutcome"] != apps.PlanningNoChanges || again["sync"] != nil {

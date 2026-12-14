@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,8 +89,9 @@ projects:
 					manage = append(manage, string(ev.Outcome)+" "+ev.Verb)
 				}
 			}
-			if len(manage) != 1 || manage[0] != "allowed apps.DeployStack" {
-				t.Fatalf("the can_manage check recorded %v, want [allowed apps.DeployStack]", manage)
+			want := []string{"allowed apps.DeployStack", "allowed " + core.AuditVerbSetEnvironmentProtection}
+			if !slices.Equal(manage, want) {
+				t.Fatalf("the can_manage rows = %v, want %v", manage, want)
 			}
 		})
 	}

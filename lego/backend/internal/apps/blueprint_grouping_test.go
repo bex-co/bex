@@ -59,12 +59,14 @@ func (s *groupingAuditSink) groupingEvents() []core.AuditEvent {
 }
 
 // groupingVerbs are the verbs a Blueprint's grouping writes record: the
-// project and environment verbs whose rows Render names (w37/012), and bex's
-// row for an environment's changed controls.
+// project and environment verbs whose rows Render names (w37/012, w37/029).
 var groupingVerbs = map[string]bool{
-	"projects.CreateWithEnvironments": true, "environments.Create": true,
-	"environments.DeleteIfEmpty": true, "projects.DeleteIfEmpty": true,
-	verbEnvironmentControlsUpdated: true,
+	"projects.CreateWithEnvironments":      true,
+	"environments.Create":                  true,
+	"environments.DeleteIfEmpty":           true,
+	"projects.DeleteIfEmpty":               true,
+	core.AuditVerbSetEnvironmentProtection: true,
+	core.AuditVerbSetEnvironmentIsolation:  true,
 }
 
 func groupingVerb(verb string) bool { return groupingVerbs[verb] }
@@ -343,5 +345,124 @@ projects:
 	}
 	if len(st.projects) != 1 || st.projects[0].ID != platform.ID {
 		t.Fatalf("projects after the disconnect = %+v, want platform alone", st.projects)
+	}
+}
+
+// w37/029: a Blueprint sync that changes an existing environment's protection
+// or network isolation records Render's per-setting events (environments.SetProtection
+// -> ChangeEnvironmentProtectionEvent, environments.SetNetworkIsolation ->
+// UpdateEnvironmentIsolatedEvent) by evm- id and name under can_manage, in the
+// order environments.Service.applyACLRecorded uses, with no bex-only
+// apps.BlueprintGrouping.* row; a re-sync that changes nothing and a refused
+// sync record none.
+func TestBlueprintEnvironmentControlsRecordRenderEvents(t *testing.T) {
+	base := groupedImageService("shop", "staging")
+	st := &blueprintGroupingTestStore{recordingStore: &recordingStore{}}
+	svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, st)
+	svc.BlueprintGroups = st
+	svc.Environments = st
+	sink := &groupingAuditSink{}
+	svc.Audit = sink
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: base}); err != nil {
+		t.Fatalf("initial deploy: %v", err)
+	}
+	prodEnv := storedEnvironment(t, st, "shop", "production")
+	prodPublic := ids.EnvironmentPublicID(prodEnv.ID)
+	if !strings.HasPrefix(prodPublic, "evm-") {
+		t.Fatalf("shop/production has no public evm- id: %q", prodPublic)
+	}
+	prodTarget := "environment:" + prodPublic
+	rows := func(from int) []string {
+		t.Helper()
+		var out []string
+		for _, ev := range sink.groupingEvents()[from:] {
+			if ev.Caller != "id-a" || ev.Resource != core.WorkspaceObject("tea-a") || ev.Outcome != core.AuditAllowed || ev.Relation != core.RelCanManage {
+				t.Errorf("%s row = %+v, want an allowed can_manage row by id-a in tea-a", ev.Verb, ev)
+			}
+			out = append(out, ev.Verb+" "+ev.Target+" "+ev.TargetName)
+		}
+		return out
+	}
+
+	steps := []struct {
+		name     string
+		manifest string
+		want     []string
+	}{
+		{
+			name:     "protect existing environment",
+			manifest: declaringEnvironment(t, base, "shop", "production", protectionBlock("enabled")),
+			want:     []string{core.AuditVerbSetEnvironmentProtection + " " + prodTarget + " production"},
+		},
+		{
+			name:     "idempotent re-sync with same protection",
+			manifest: declaringEnvironment(t, base, "shop", "production", protectionBlock("enabled")),
+		},
+		{
+			name:     "re-sync omitting controls preserves state with no event",
+			manifest: base,
+		},
+		{
+			name:     "unprotect existing environment",
+			manifest: declaringEnvironment(t, base, "shop", "production", protectionBlock("disabled")),
+			want:     []string{core.AuditVerbSetEnvironmentProtection + " " + prodTarget + " production"},
+		},
+		{
+			name:     "re-sync already unprotected",
+			manifest: declaringEnvironment(t, base, "shop", "production", protectionBlock("disabled")),
+		},
+		{
+			name:     "enable network isolation",
+			manifest: declaringEnvironment(t, base, "shop", "production", isolationBlock("enabled")),
+			want:     []string{core.AuditVerbSetEnvironmentIsolation + " " + prodTarget + " production"},
+		},
+		{
+			name:     "re-sync already isolated",
+			manifest: declaringEnvironment(t, base, "shop", "production", isolationBlock("enabled")),
+		},
+		{
+			name:     "disable network isolation",
+			manifest: declaringEnvironment(t, base, "shop", "production", isolationBlock("disabled")),
+			want:     []string{core.AuditVerbSetEnvironmentIsolation + " " + prodTarget + " production"},
+		},
+		{
+			name:     "change protection and isolation together",
+			manifest: declaringEnvironment(t, base, "shop", "production", protectionBlock("enabled")+isolationBlock("enabled")),
+			want: []string{
+				core.AuditVerbSetEnvironmentProtection + " " + prodTarget + " production",
+				core.AuditVerbSetEnvironmentIsolation + " " + prodTarget + " production",
+			},
+		},
+	}
+
+	for _, step := range steps {
+		before := len(sink.groupingEvents())
+		if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: step.manifest}); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got := rows(before); !slices.Equal(got, step.want) {
+			t.Fatalf("%s recorded\n  %v\nwant\n  %v", step.name, got, step.want)
+		}
+	}
+
+	// Refused by can_manage: records no allowed control row.
+	beforeRefusal := len(sink.groupingEvents())
+	svc.Authz = denyRelationChecker{deny: core.RelCanManage}
+	refusedManifest := declaringEnvironment(t, base, "shop", "production", protectionBlock("disabled")+isolationBlock("disabled"))
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: refusedManifest}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("denied control change = %v, want ErrForbidden", err)
+	}
+	if got := rows(beforeRefusal); len(got) != 0 {
+		t.Fatalf("denied control change recorded %v, want none", got)
+	}
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	for _, ev := range sink.events {
+		if strings.HasPrefix(ev.Verb, "apps.BlueprintGrouping.") {
+			t.Errorf("recorded bex-only grouping row %+v", ev)
+		}
 	}
 }

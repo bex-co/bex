@@ -677,15 +677,23 @@ func (g parsedGrouping) controls(current store.Environment) environmentControls 
 	return c
 }
 
+func (c environmentControls) protectionChanged(current store.Environment) bool {
+	return cmp.Or(c.protectedStatus, core.ProtectedStatusUnprotected) != cmp.Or(current.ProtectedStatus, core.ProtectedStatusUnprotected)
+}
+
+func (c environmentControls) isolationChanged(current store.Environment) bool {
+	return c.isolated != current.NetworkIsolationEnabled
+}
+
 // changed names, by their render.yaml paths, the settings c holds that
 // current does not. The apply writes the environment when any differs, and
 // the plan lists the same paths (w9/095).
 func (c environmentControls) changed(current store.Environment) []string {
 	var paths []string
-	if c.isolated != current.NetworkIsolationEnabled {
+	if c.isolationChanged(current) {
 		paths = append(paths, "networking.isolation")
 	}
-	if c.protectedStatus != current.ProtectedStatus {
+	if c.protectionChanged(current) {
 		paths = append(paths, "permissions.protection")
 	}
 	return paths
@@ -2906,9 +2914,18 @@ func environmentAudit(verb string, e store.Environment) groupingAuditEntry {
 	return groupingAuditEntry{verb: verb, relation: core.RelCanCreate, target: core.EnvironmentTarget(id.EnvironmentPublicID(e.ID)), name: e.Name}
 }
 
-// verbEnvironmentControlsUpdated is bex's own row, with no relation, for a
-// sync that changed an existing environment's protection or isolation.
-const verbEnvironmentControlsUpdated = "apps.BlueprintGrouping.environment_controls_updated"
+// environmentControlAudit records a Blueprint sync's change to an existing
+// environment's protection or network isolation under the verb the environment
+// API records for the same setting (w37/029, mirroring
+// environments.Service.applyACLRecorded), so it reads as Render's
+// ChangeEnvironmentProtectionEvent or UpdateEnvironmentIsolatedEvent by the
+// environment's evm- id and name.
+func environmentControlAudit(verb string, e store.Environment, isolationMoved bool) groupingAuditEntry {
+	entry := environmentAudit(verb, e)
+	entry.relation = core.RelCanManage
+	entry.isolationMoved = isolationMoved
+	return entry
+}
 
 // emitGroupingAudits records the sync's grouping mutations in the audit log.
 // Audit-log-only (not the per-service events feed): groupings are
@@ -3016,7 +3033,9 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 		if err := s.RequireNetworkIsolation(ctx, tenantID, desired.isolated, environment.NetworkIsolationEnabled); err != nil {
 			return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 		}
-		aclChanged := len(desired.changed(environment)) > 0
+		protectionChanged := desired.protectionChanged(environment)
+		isolationMoved := desired.isolationChanged(environment)
+		aclChanged := protectionChanged || isolationMoved
 		// The protected-environment ACL is an admin-classified control
 		// (deploy/gitops/authz/model.fga: can_manage), enforced on the imperative
 		// path by environments.Service.SetACL against the environment's own
@@ -3043,15 +3062,18 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			if err := groups.SetEnvironmentACL(ctx, environment.ID, desired.protectedStatus, desired.isolated, environment.IPAllowList); err != nil {
 				return fail(fmt.Errorf("applying Blueprint environment %q controls: %w", grouping.environmentName, err))
 			}
-			isolationMoved := environment.NetworkIsolationEnabled != desired.isolated
 			environment.ProtectedStatus = desired.protectedStatus
 			environment.NetworkIsolationEnabled = desired.isolated
 			if created {
 				// The environment_created entry this iteration appended.
 				audits[len(audits)-1].isolationMoved = isolationMoved
 			} else {
-				audits = append(audits, groupingAuditEntry{verb: verbEnvironmentControlsUpdated,
-					target: "environment:" + grouping.projectName + "/" + grouping.environmentName, name: grouping.environmentName, isolationMoved: isolationMoved})
+				if protectionChanged {
+					audits = append(audits, environmentControlAudit(core.AuditVerbSetEnvironmentProtection, environment, false))
+				}
+				if isolationMoved {
+					audits = append(audits, environmentControlAudit(core.AuditVerbSetEnvironmentIsolation, environment, true))
+				}
 			}
 		}
 		out[blueprintGroupingKey(grouping.projectName, grouping.environmentName)] = core.EnvironmentAssignment{
