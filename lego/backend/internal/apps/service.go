@@ -3772,6 +3772,12 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 		if firstCommit.Hash != "" {
 			a.Spec.BuildCommit = firstCommit.Hash
 		}
+		// If the build source's first build went live between buildSourceLink
+		// and CreateApp, CreateApp adopted that build's image on the row;
+		// mirror it onto the CR before writeInitialApp creates it (w37/031).
+		if a.Spec.BuildSource != nil && a.Spec.BuildSource.Image == "" && row.BuildSourceImage != "" {
+			a.Spec.BuildSource.Image = row.BuildSourceImage
+		}
 		// The globally-unique slug (w4/m19) drives the platform host
 		// (operator effectiveHosts) — never req.Name, which is only
 		// workspace-unique and can collide across tenants.

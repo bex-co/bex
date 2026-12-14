@@ -511,3 +511,236 @@ func TestPGListBuildDeploys(t *testing.T) {
 		t.Fatalf("no builds' deploys = %+v, %v; want none", none, err)
 	}
 }
+
+// w37/031: creating a service on a build source whose first build is running
+// plans its create deploy on that build (awaiting_build, trigger=create),
+// promotes in place on success, closes on failure, adopts a just-finished live
+// build on Race 1, and reopens the fan-out ledger on CompleteAppCreation if the
+// build finished while creation_pending was true (Race 2).
+func TestPGCreateAppOnUnbuiltBuildSourcePlansFirstDeployAndHandlesRaces(t *testing.T) {
+	s, _, tenant := agentSessionPGStore(t, "create-first-build")
+	ctx := context.Background()
+
+	// 1. Carrier's first build is running: create deploy waits on it, stays
+	// hidden from ListBuildAwaitingDeploys while creation_pending=true, and
+	// becomes visible once CompleteAppCreation runs.
+	c1ID := ids.New(ids.BuildSource)
+	c1, err := s.CreateApp(ctx, App{
+		ID: c1ID, TenantID: tenant.ID, Name: c1ID, DisplayName: "src-running",
+		Type: TypeBuildSource, Repo: "https://github.com/acme/mono", Branch: "main",
+		Port: 80, Replicas: 1, Tier: "free",
+		FirstDeployCommit: CommitInfo{Hash: "1111111", Message: "first commit"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1 := "bld-" + c1.FirstDeployID[len("dep-"):]
+	svc1, err := s.CreateApp(ctx, App{
+		TenantID: tenant.ID, Name: "svc-running", Type: "web_service",
+		BuildSourceID: c1.ID, Port: 80, Replicas: 1, Tier: "free", CreationPending: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1, err := s.GetDeploy(ctx, svc1.ID, svc1.FirstDeployID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d1.AwaitingBuild || d1.Generation != 0 || d1.Trigger != TriggerCreate || d1.Status != DeployCreated || d1.BuildID != b1 || d1.Commit != "1111111" {
+		t.Fatalf("create deploy while first build runs = %+v, want awaiting_build create deploy on %s at 1111111", d1, b1)
+	}
+	if awaiting, err := s.ListBuildAwaitingDeploys(ctx, b1); err != nil || len(awaiting) != 0 {
+		t.Fatalf("ListBuildAwaitingDeploys while creation_pending = %+v, %v; want empty", awaiting, err)
+	}
+	if err := s.CompleteAppCreation(ctx, svc1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if awaiting, err := s.ListBuildAwaitingDeploys(ctx, b1); err != nil || len(awaiting) != 1 || awaiting[0].ID != d1.ID {
+		t.Fatalf("ListBuildAwaitingDeploys after CompleteAppCreation = %+v, %v; want [%s]", awaiting, err, d1.ID)
+	}
+	promoted, err := s.CreateDeploy(WithAwaitingBuildDeploy(ctx, d1.ID), svc1.ID, TriggerCreate, "", 2, CommitInfo{Hash: "1111111", Message: "first commit", BuildID: b1}, "")
+	if err != nil {
+		t.Fatalf("promote create deploy: %v", err)
+	}
+	if promoted.ID != d1.ID || promoted.AwaitingBuild || promoted.Trigger != TriggerCreate || promoted.Generation != 2 || promoted.BuildID != b1 {
+		t.Fatalf("promoted create deploy = %+v, want same id %s, trigger=create, gen=2, build=%s", promoted, d1.ID, b1)
+	}
+	if all, err := s.ListDeploys(ctx, svc1.ID, DeployFilter{Limit: 10}); err != nil || len(all) != 1 {
+		t.Fatalf("svc1 deploys = %+v, %v; want exactly 1", all, err)
+	}
+
+	// 2. Carrier's first build fails: create deploy closes build_failed.
+	c2ID := ids.New(ids.BuildSource)
+	c2, err := s.CreateApp(ctx, App{
+		ID: c2ID, TenantID: tenant.ID, Name: c2ID, DisplayName: "src-failing",
+		Type: TypeBuildSource, Repo: "https://github.com/acme/mono", Branch: "main",
+		Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc2, err := s.CreateApp(ctx, App{
+		TenantID: tenant.ID, Name: "svc-failing", Type: "web_service",
+		BuildSourceID: c2.ID, Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.TransitionDeploy(ctx, c2.FirstDeployID, DeployBuildFailed, RanImage{}, "build failed", "", "", nil); err != nil || !ok {
+		t.Fatalf("fail c2: ok=%v err=%v", ok, err)
+	}
+	if d2, err := s.GetDeploy(ctx, svc2.ID, svc2.FirstDeployID); err != nil || d2.Status != DeployBuildFailed || d2.AwaitingBuild {
+		t.Fatalf("svc2 create deploy after failed build = %+v, %v; want build_failed non-awaiting", d2, err)
+	}
+
+	// 3. Race 1: carrier's first build went live before CreateApp ran. CreateApp
+	// adopts its resolved image and build id immediately in generation 1.
+	c3ID := ids.New(ids.BuildSource)
+	c3, err := s.CreateApp(ctx, App{
+		ID: c3ID, TenantID: tenant.ID, Name: c3ID, DisplayName: "src-live",
+		Type: TypeBuildSource, Repo: "https://github.com/acme/mono", Branch: "main",
+		Port: 80, Replicas: 1, Tier: "free",
+		FirstDeployCommit: CommitInfo{Hash: "3333333", Message: "live commit"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const img3 = "zot.test/tea/src3@sha256:3333"
+	if ok, err := s.TransitionDeploy(ctx, c3.FirstDeployID, DeployLive, RanImage{Ref: img3}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("live c3: ok=%v err=%v", ok, err)
+	}
+	b3 := "bld-" + c3.FirstDeployID[len("dep-"):]
+	svc3, err := s.CreateApp(ctx, App{
+		TenantID: tenant.ID, Name: "svc-race1", Type: "web_service",
+		BuildSourceID: c3.ID, BuildSourceImage: "", Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc3.BuildSourceImage != img3 {
+		t.Fatalf("svc3.BuildSourceImage = %q, want %q", svc3.BuildSourceImage, img3)
+	}
+	d3, err := s.GetDeploy(ctx, svc3.ID, svc3.FirstDeployID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d3.AwaitingBuild || d3.Generation != FirstDeployGeneration || d3.BuildID != b3 || d3.Commit != "3333333" {
+		t.Fatalf("svc3 create deploy = %+v, want immediate gen-1 deploy on %s at 3333333", d3, b3)
+	}
+
+	// 4. Race 2: carrier's build goes live and seals its fan-out while the new
+	// service is still creation_pending. CompleteAppCreation reopens that
+	// build's fan-out ledger, and CompleteBuildFanout refuses to seal it again
+	// until the awaiting deploy is promoted.
+	pendingContains := func(deployID string) bool {
+		t.Helper()
+		list, err := s.PendingBuildFanouts(ctx, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list {
+			if item.ID == deployID {
+				return true
+			}
+		}
+		return false
+	}
+	c4ID := ids.New(ids.BuildSource)
+	c4, err := s.CreateApp(ctx, App{
+		ID: c4ID, TenantID: tenant.ID, Name: c4ID, DisplayName: "src-race2",
+		Type: TypeBuildSource, Repo: "https://github.com/acme/mono", Branch: "main",
+		Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc4, err := s.CreateApp(ctx, App{
+		TenantID: tenant.ID, Name: "svc-race2", Type: "web_service",
+		BuildSourceID: c4.ID, Port: 80, Replicas: 1, Tier: "free", CreationPending: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.TransitionDeploy(ctx, c4.FirstDeployID, DeployLive, RanImage{Ref: "zot.test/tea/src4@sha256:4444"}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("live c4: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.ClaimBuildFanout(ctx, c4.FirstDeployID, time.Hour); err != nil || !ok {
+		t.Fatalf("claim c4: ok=%v err=%v", ok, err)
+	}
+	if err := s.CompleteBuildFanout(ctx, c4.FirstDeployID); err != nil {
+		t.Fatal(err)
+	}
+	if pendingContains(c4.FirstDeployID) {
+		t.Fatal("c4 should be sealed while svc4 is still creation_pending")
+	}
+	if err := s.CompleteAppCreation(ctx, svc4.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !pendingContains(c4.FirstDeployID) {
+		t.Fatal("CompleteAppCreation did not reopen c4's fan-out ledger")
+	}
+	// A stale concurrent CompleteBuildFanout must not seal c4 while svc4's
+	// non-pending awaiting_build deploy still waits on it.
+	if err := s.CompleteBuildFanout(ctx, c4.FirstDeployID); err != nil {
+		t.Fatal(err)
+	}
+	if !pendingContains(c4.FirstDeployID) {
+		t.Fatal("CompleteBuildFanout sealed c4 while svc4 still awaited it")
+	}
+	if _, err := s.CreateDeploy(WithAwaitingBuildDeploy(ctx, svc4.FirstDeployID), svc4.ID, TriggerCreate, "", 2, CommitInfo{BuildID: "bld-" + c4.FirstDeployID[len("dep-"):]}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteBuildFanout(ctx, c4.FirstDeployID); err != nil {
+		t.Fatal(err)
+	}
+	if pendingContains(c4.FirstDeployID) {
+		t.Fatal("c4 stayed pending after svc4 was promoted and fan-out completed")
+	}
+
+	// 5. Race 2b: carrier's awaited build was already deactivated by a newer
+	// live build while svc5 was creation_pending. CompleteAppCreation retargets
+	// svc5's awaiting deploy onto the newer live build and reopens its fan-out.
+	c5ID := ids.New(ids.BuildSource)
+	c5, err := s.CreateApp(ctx, App{
+		ID: c5ID, TenantID: tenant.ID, Name: c5ID, DisplayName: "src-race2b",
+		Type: TypeBuildSource, Repo: "https://github.com/acme/mono", Branch: "main",
+		Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc5, err := s.CreateApp(ctx, App{
+		TenantID: tenant.ID, Name: "svc-race2b", Type: "web_service",
+		BuildSourceID: c5.ID, Port: 80, Replicas: 1, Tier: "free", CreationPending: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.TransitionDeploy(ctx, c5.FirstDeployID, DeployLive, RanImage{Ref: "zot.test/tea/src5@sha256:5551"}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("live c5 first: ok=%v err=%v", ok, err)
+	}
+	c5Second, err := s.CreateDeploy(ctx, c5.ID, TriggerNewCommit, "", 2, CommitInfo{Hash: "5555552", Message: "second"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.TransitionDeploy(ctx, c5Second.ID, DeployLive, RanImage{Ref: "zot.test/tea/src5@sha256:5552"}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("live c5 second: ok=%v err=%v", ok, err)
+	}
+	if err := s.CompleteBuildFanout(ctx, c5Second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteAppCreation(ctx, svc5.ID); err != nil {
+		t.Fatal(err)
+	}
+	d5, err := s.GetDeploy(ctx, svc5.ID, svc5.FirstDeployID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantB5Second := "bld-" + c5Second.ID[len("dep-"):]
+	if d5.BuildID != wantB5Second || d5.Commit != "5555552" || !d5.AwaitingBuild {
+		t.Fatalf("svc5 create deploy after retarget = %+v, want awaiting on %s at 5555552", d5, wantB5Second)
+	}
+	if !pendingContains(c5Second.ID) {
+		t.Fatal("CompleteAppCreation did not reopen the superseding live build's fan-out ledger")
+	}
+}

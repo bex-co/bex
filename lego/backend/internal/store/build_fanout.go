@@ -154,11 +154,156 @@ func (s *PGStore) CreateAwaitingDeploysOnOpenBuild(ctx context.Context, carrierI
 	return out, nil
 }
 
-// ListBuildAwaitingDeploys lists every service deploy still waiting on buildID.
+// latestLiveCarrierBuildTx returns carrierID's newest live build that has a
+// resolved image, with found=false when the carrier has no live build yet.
+func latestLiveCarrierBuildTx(ctx context.Context, tx pgx.Tx, carrierID string) (deployID, resolvedImage string, commit CommitInfo, found bool, err error) {
+	err = tx.QueryRow(ctx,
+		`SELECT id, resolved_image, commit, commit_message, commit_author_at
+		 FROM deploys
+		 WHERE app_id = $1 AND status = $2 AND resolved_image <> ''
+		 ORDER BY finished_at DESC NULLS LAST, created_at DESC, id DESC
+		 LIMIT 1`,
+		carrierID, DeployLive,
+	).Scan(&deployID, &resolvedImage, &commit.Hash, &commit.Message, &commit.AuthorAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", CommitInfo{}, false, nil
+	}
+	if err != nil {
+		return "", "", CommitInfo{}, false, err
+	}
+	return deployID, resolvedImage, commit, true, nil
+}
+
+// resolveLinkedFirstBuildTx plans a newly created linked service's create
+// deploy against its build source carrier's running build when the source has
+// not built yet (w37/031). It holds FOR SHARE on the carrier's open deploy row
+// (mirroring CreateAwaitingDeploysOnOpenBuild, w2/107) so TransitionDeploy
+// cannot close that build before the awaiting-build row commits: when the build
+// succeeds, fanoutPlannedBuildDeploys promotes the create deploy in place (one
+// deploy, no canceled row), and when it fails or is canceled,
+// closeBuildAwaitingDeploysTx closes the create deploy in the same transaction.
+//
+// If the carrier's build finished between the caller's CR read and this
+// transaction, it adopts the carrier's live build image and commit directly so
+// the new service deploys immediately in generation 1 instead of waiting for a
+// fan-out that already ran. If the carrier has neither an open build nor a live
+// build (e.g. its first build already failed), it keeps the unbuilt defaults.
+func resolveLinkedFirstBuildTx(ctx context.Context, tx pgx.Tx, carrierID string, fallbackCommit CommitInfo) (buildSourceImage string, commit CommitInfo, generation int64, awaitingBuild bool, err error) {
+	var carrierDeployID string
+	var openCommit CommitInfo
+	err = tx.QueryRow(ctx,
+		`SELECT id, commit, commit_message, commit_author_at
+		 FROM deploys
+		 WHERE app_id = $1 AND status = ANY($2)
+		 ORDER BY overlap_pending ASC, created_at DESC, id DESC
+		 LIMIT 1
+		 FOR SHARE`,
+		carrierID, openDeployStatuses,
+	).Scan(&carrierDeployID, &openCommit.Hash, &openCommit.Message, &openCommit.AuthorAt)
+	if err == nil {
+		if buildID, ok := ids.Rekind(ids.Build, carrierDeployID); ok {
+			openCommit.BuildID = buildID
+			return "", openCommit, 0, true, nil
+		}
+		return "", fallbackCommit, FirstDeployGeneration, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", CommitInfo{}, 0, false, err
+	}
+	liveID, resolvedImage, liveCommit, found, err := latestLiveCarrierBuildTx(ctx, tx, carrierID)
+	if err != nil {
+		return "", CommitInfo{}, 0, false, err
+	}
+	if !found {
+		return "", fallbackCommit, FirstDeployGeneration, false, nil
+	}
+	if buildID, ok := ids.Rekind(ids.Build, liveID); ok {
+		liveCommit.BuildID = buildID
+	}
+	return resolvedImage, liveCommit, FirstDeployGeneration, false, nil
+}
+
+// reopenBuildFanoutForAwaitingAppTx handles the narrow window where a build
+// source's build went live while a newly created linked service's row was still
+// creation_pending (hidden from ListBuildAwaitingDeploys so fanout never
+// cancels it as deleted before its CR exists). Once CompleteAppCreation clears
+// creation_pending, if the awaited carrier build is already live (or was
+// superseded by a newer live build), this clears the live build's fan-out
+// ledger markers so the kicked reconciler promotes the create deploy at once.
+func reopenBuildFanoutForAwaitingAppTx(ctx context.Context, tx pgx.Tx, appID, carrierID string) error {
+	var deployID, buildID string
+	err := tx.QueryRow(ctx,
+		`SELECT id, COALESCE(build_id, '')
+		 FROM deploys
+		 WHERE app_id = $1 AND awaiting_build AND status = $2
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT 1`,
+		appID, DeployCreated,
+	).Scan(&deployID, &buildID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	carrierDeployID, ok := ids.Rekind(ids.Deploy, buildID)
+	if !ok {
+		return nil
+	}
+	var carrierStatus string
+	err = tx.QueryRow(ctx,
+		`SELECT status FROM deploys WHERE id = $1 AND app_id = $2`,
+		carrierDeployID, carrierID,
+	).Scan(&carrierStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch carrierStatus {
+	case DeployLive:
+		_, err = tx.Exec(ctx,
+			`UPDATE deploys SET fanned_out_at = NULL, fanout_claimed_at = NULL WHERE id = $1 AND status = $2`,
+			carrierDeployID, DeployLive)
+		return err
+	case DeployDeactivated:
+		liveID, _, liveCommit, found, err := latestLiveCarrierBuildTx(ctx, tx, carrierID)
+		if err != nil || !found {
+			return err
+		}
+		liveBuildID, ok := ids.Rekind(ids.Build, liveID)
+		if !ok {
+			return nil
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE deploys
+			 SET build_id = $2, commit = $3, commit_message = $4, commit_author_at = $5,
+			     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
+			 WHERE id = $1 AND awaiting_build AND status = $6`,
+			deployID, liveBuildID, liveCommit.Hash, liveCommit.Message, liveCommit.AuthorAt, DeployCreated); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`UPDATE deploys SET fanned_out_at = NULL, fanout_claimed_at = NULL WHERE id = $1 AND status = $2`,
+			liveID, DeployLive)
+		return err
+	default:
+		return nil
+	}
+}
+
+// ListBuildAwaitingDeploys lists every service deploy still waiting on buildID
+// whose service creation has completed (creation_pending = false, so fan-out
+// never cancels a brand-new create deploy before its CR exists, w37/031).
 func (s *PGStore) ListBuildAwaitingDeploys(ctx context.Context, buildID string) ([]Deploy, error) {
 	rows, err := s.Pool.Query(ctx,
 		`SELECT `+deployColumns+` FROM deploys
 		 WHERE build_id = $1 AND awaiting_build AND status = $2
+		   AND EXISTS (
+		     SELECT 1 FROM apps a
+		     WHERE a.id = deploys.app_id AND `+serviceAppsOnly+` AND NOT a.creation_pending
+		   )
 		 ORDER BY created_at, id`, buildID, DeployCreated)
 	if err != nil {
 		return nil, err
@@ -440,7 +585,23 @@ func (s *PGStore) ClaimBuildFanout(ctx context.Context, deployID string, lease t
 }
 
 func (s *PGStore) CompleteBuildFanout(ctx context.Context, deployID string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE deploys SET fanned_out_at = now() WHERE id = $1 AND fanned_out_at IS NULL`, deployID)
+	// Refuse to seal the build's fan-out if a completed service still has an
+	// awaiting_build deploy on it (closes the race where CompleteAppCreation
+	// released a create deploy while an earlier fan-out pass was in flight,
+	// w37/031).
+	_, err := s.Pool.Exec(ctx,
+		`UPDATE deploys
+		 SET fanned_out_at = now()
+		 WHERE id = $1 AND fanned_out_at IS NULL
+		   AND NOT EXISTS (
+		     SELECT 1 FROM deploys d
+		     JOIN apps a ON a.id = d.app_id
+		     WHERE d.build_id = 'bld-' || substr(deploys.id, 5)
+		       AND d.awaiting_build
+		       AND d.status = $2
+		       AND `+serviceAppsOnly+`
+		       AND NOT a.creation_pending
+		   )`, deployID, DeployCreated)
 	return err
 }
 

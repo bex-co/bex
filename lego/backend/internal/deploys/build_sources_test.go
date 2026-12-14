@@ -1146,3 +1146,74 @@ func TestTriggerBuildSourceBuildClearCacheSchemaRejectsInvalidType(t *testing.T)
 		}
 	}
 }
+
+// w37/031: a service created while its build source's first build is running
+// starts with its create deploy awaiting that build. When the build succeeds,
+// BuildSucceeded promotes that create deploy in place (one deploy, trigger
+// create, never deferred even if an unadopted row sits ahead) and skips any
+// link whose creation is still pending so it is never dropped before its CR
+// lands.
+func TestBuildSucceededPromotesAwaitingCreateDeployAndSkipsCreationPending(t *testing.T) {
+	const tenant, built = "tea-a", "zot/src@sha256:first"
+	cr := func(name string) string { return store.CRName(tenant, name) }
+	ctx := context.Background()
+	ds := newDeferringStore()
+	ds.mintIDs = true
+
+	bdsID := ids.New(ids.BuildSource)
+	svcID := ids.New(ids.Service)
+	pendingID := ids.New(ids.Service)
+
+	carrier := builtCarrier(bdsID, built)
+	carrier.Name = cr(bdsID)
+	web := linkedService(cr("web"), svcID, carrier.Name, "", false)
+	web.Labels[core.LabelTenant] = tenant
+	web.Generation = 1
+
+	carrierDeploy, err := ds.CreateDeploy(ctx, bdsID, store.TriggerCreate, "", 1, store.CommitInfo{Hash: "1111111", Message: "init"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildID := BuildID(carrierDeploy.ID)
+	createDeploy, err := ds.CreateAwaitingBuildDeploy(ctx, svcID, store.TriggerCreate, buildID, carrierDeploy.CommitInfo(), "user-creator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An unadopted row ahead (e.g. a setting save while the first build ran)
+	// must not defer the create deploy once the first build succeeds.
+	unadoptedAhead, err := ds.CreateDeploy(ctx, svcID, store.TriggerSettingsChange, "", 2, store.CommitInfo{}, "user-creator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.links = []store.App{
+		{ID: svcID, TenantID: tenant, Name: "web", BuildSourceID: bdsID},
+		{ID: pendingID, TenantID: tenant, Name: "pending", BuildSourceID: bdsID, CreationPending: true},
+	}
+
+	svc := &Service{Base: &core.Base{Client: generationBumpingClient(carrier, web), Namespace: "default", Clock: time.Now}, Store: ds}
+	if err := svc.BuildSucceeded(ctx, store.BuiltSource{
+		TenantID: tenant, CarrierID: bdsID, DeployID: carrierDeploy.ID,
+		Commit: carrierDeploy.CommitInfo(), Namespace: "default", Carrier: carrier.Name, Image: built,
+	}); err != nil {
+		t.Fatalf("BuildSucceeded: %v", err)
+	}
+
+	got, err := ds.GetDeploy(ctx, svcID, createDeploy.ID)
+	if err != nil {
+		t.Fatalf("GetDeploy createDeploy: %v", err)
+	}
+	if got.AwaitingBuild || got.Deferred || got.Trigger != store.TriggerCreate || got.BuildID != buildID || got.Commit != "1111111" {
+		t.Fatalf("promoted create deploy = %+v, want non-awaiting non-deferred create deploy for %s at 1111111", got, buildID)
+	}
+	for _, d := range ds.byApp[svcID] {
+		if d.ID != createDeploy.ID && d.ID != unadoptedAhead.ID {
+			t.Fatalf("BuildSucceeded opened an extra deploy %+v beside create deploy %s", d, createDeploy.ID)
+		}
+	}
+	if got := getApp(t, svc.Client, cr("web")).Spec.BuildSource; got == nil || got.Image != built {
+		t.Fatalf("web CR buildSource = %+v, want %s", got, built)
+	}
+	if len(ds.byApp[pendingID]) != 0 {
+		t.Fatalf("creation_pending link received deploys %+v, want none", ds.byApp[pendingID])
+	}
+}

@@ -1604,6 +1604,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 	}
 	for attempt := 0; ; attempt++ {
 		deployID := ids.New(ids.Deploy)
+		var buildSourceImage string
 		err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 			// The unique index refuses another service's creation name; a name
 			// another service is DISPLAYED as is refused here, under the lock
@@ -1624,6 +1625,17 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 				return err
 			}
 			a.Slug = slug
+			buildSourceImage = a.BuildSourceImage
+			firstCommit := a.FirstDeployCommit
+			firstGen := FirstDeployGeneration
+			awaitingBuild := false
+			if a.BuildSourceID != "" && buildSourceImage == "" && a.Type != TypeBuildSource {
+				var err error
+				buildSourceImage, firstCommit, firstGen, awaitingBuild, err = resolveLinkedFirstBuildTx(ctx, tx, a.BuildSourceID, firstCommit)
+				if err != nil {
+					return err
+				}
+			}
 			if err := tx.QueryRow(ctx,
 				`INSERT INTO apps (id, tenant_id, name, slug, type, repo, image, registry_credential_id, branch, port, replicas, tier, idle_ttl_seconds, suspended, project_id, environment_id, container_policy, port_mode, creation_pending,
 				   build_source_id, build_source_image, scope_project_id, display_name, object_name, github_repo_id)
@@ -1631,7 +1643,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 				   NULLIF($20,''), $21, NULLIF($22,''), $23, NULLIF($24,''), $25)
 				 RETURNING created_at`,
 				a.ID, a.TenantID, a.Name, a.Slug, a.Type, a.Repo, a.Image, a.RegistryCredentialID, a.Branch, a.Port, a.Replicas, a.Tier, a.IdleTTLSeconds, a.Suspended, a.ProjectID, a.EnvironmentID, a.ContainerPolicy, a.PortMode, a.CreationPending,
-				a.BuildSourceID, a.BuildSourceImage, a.ScopeProjectID, a.DisplayName, a.ObjectName, a.GitHubRepoID,
+				a.BuildSourceID, buildSourceImage, a.ScopeProjectID, a.DisplayName, a.ObjectName, a.GitHubRepoID,
 			).Scan(&a.CreatedAt); err != nil {
 				return err
 			}
@@ -1649,10 +1661,13 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 				// The resolved commit's author time and build, as every other
 				// deploy insert writes them (w4/638).
 				// The first release runs the plan the service is created on.
-				`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, build_id, status, triggered_by, plan)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15)`,
-				deployID, a.ID, TriggerCreate, a.Image, deployRepo, deployBranch, deployRuntime, FirstDeployGeneration, a.FirstDeployCommit.Hash, a.FirstDeployCommit.Message,
-				a.FirstDeployCommit.AuthorAt, a.FirstDeployCommit.BuildID, DeployCreated, core.SubjectFrom(ctx), a.Tier); err != nil {
+				// When the build source's first build is still running, the
+				// create deploy waits on that build (awaiting_build, w37/031)
+				// so BuildSucceeded promotes it in place with no canceled row.
+				`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, build_id, status, awaiting_build, triggered_by, plan)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16)`,
+				deployID, a.ID, TriggerCreate, a.Image, deployRepo, deployBranch, deployRuntime, firstGen, firstCommit.Hash, firstCommit.Message,
+				firstCommit.AuthorAt, firstCommit.BuildID, DeployCreated, awaitingBuild, core.SubjectFrom(ctx), a.Tier); err != nil {
 				return err
 			}
 			// Retain the name now, in the same transaction, so the service's
@@ -1666,6 +1681,7 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 			return err
 		})
 		if err == nil {
+			a.BuildSourceImage = buildSourceImage
 			a.FirstDeployID = deployID
 			return a, nil
 		}
@@ -1818,12 +1834,34 @@ func (s *PGStore) GetApp(ctx context.Context, id string) (App, error) {
 
 // CompleteAppCreation releases an explicitly prepared initial configuration.
 // Repeating completion is safe; a concurrently deleted row is never recreated.
+// If the service's create deploy waits on a build source build that already
+// went live while this row was creation_pending, that build's fan-out is
+// reopened so the next reconciler pass promotes the create deploy in place
+// (w37/031).
 func (s *PGStore) CompleteAppCreation(ctx context.Context, id string) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE apps SET creation_pending = false WHERE id = $1`, id)
+	var found bool
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var buildSourceID string
+		err := tx.QueryRow(ctx,
+			`UPDATE apps SET creation_pending = false WHERE id = $1 RETURNING COALESCE(build_source_id, '')`,
+			id,
+		).Scan(&buildSourceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		if buildSourceID == "" {
+			return nil
+		}
+		return reopenBuildFanoutForAwaitingAppTx(ctx, tx, id, buildSourceID)
+	})
 	if err != nil {
 		return classify("app", err)
 	}
-	if tag.RowsAffected() == 0 {
+	if !found {
 		return fmt.Errorf("app %s: %w", id, ErrNotFound)
 	}
 	return nil

@@ -77,7 +77,7 @@ Each save named its own waiting deploy and opened no other. Each waiting deploy 
 **Seen in passing:**
 
 - Service b's port was configured by this run's first GraphQL `setPort` with 10000, sent while b still served its image's port. That call changed the port mode from `web-image-v1` to `web-image-configured-v1`, stamped `updatedAt` and opened the `settings_change` deploy `dep-dce70iv82oss738l9jqg` (live 21:51:28). t003 designed it that way: selecting the port the image already serves pins it (the "a web image's own port" case of `TestSettingAPortOrPublishPathToItsValueChangesNothing`). REST's `serviceDetails.port` reads 10000 for both modes, so a REST read-modify-write of the port pins it, saved for the next deploy. GraphQL tells the two modes apart with `portConfigured`.
-- Services a and b were created while the build source's first build ran. Each create deploy waited, then the build's fan-out opened a `new_commit` deploy that canceled it as "Superseded by …". This is filed as [w37/031](../../031.md).
+- Services a and b were created while the build source's first build ran. Each create deploy waited, then the build's fan-out opened a `new_commit` deploy that canceled it as "Superseded by …". This is filed as [w37/031](../031.md).
 
 **Definition of done item 4:** `go test ./...` passes in `lego/backend` on `main` at `4a6bf2cc4e`.
 

@@ -811,7 +811,7 @@ func (s *Service) BuildSucceeded(ctx context.Context, b store.BuiltSource) error
 	errs := []error{planned}
 	for _, row := range links {
 		waiting := row.BuildSourceImage == ""
-		if row.Suspended || row.BuildSourceImage == b.Image || onBuild[row.ID] {
+		if row.Suspended || row.CreationPending || row.BuildSourceImage == b.Image || onBuild[row.ID] {
 			continue
 		}
 		var a appv1alpha1.App
@@ -850,7 +850,8 @@ func (s *Service) servicesOnBuild(ctx context.Context, b store.BuiltSource) (map
 
 // fanoutPlannedBuildDeploys promotes each pre-created awaiting-build service
 // deploy of b: a trigger-build-source-build run's (autodeploy_only or custom),
-// or a link's planned while b ran (w2/107). Retries from BuildFanoutLedger
+// a link's planned while b ran (w2/107), or a service's create deploy opened
+// while the source's first build ran (w37/031). Retries from BuildFanoutLedger
 // only see rows still awaiting_build, so the scope chosen at trigger time is
 // preserved across restarts and partial runs.
 func (s *Service) fanoutPlannedBuildDeploys(ctx context.Context, b store.BuiltSource, wrap func(string, error) error) error {
@@ -910,7 +911,7 @@ func (s *Service) fanoutPlannedBuildDeploys(ctx context.Context, b store.BuiltSo
 		if trigger == "" {
 			trigger = store.TriggerAPI
 		}
-		_, err := s.triggerFetched(store.WithAwaitingBuildDeploy(ctx, wd.ID), core.AppPublicName(a), a, TriggerParams{build: build}, trigger)
+		_, err := s.triggerFetched(store.WithAwaitingBuildDeploy(ctx, wd.ID), core.AppPublicName(a), a, TriggerParams{build: build, firstBuild: wd.Trigger == store.TriggerCreate}, trigger)
 		if err == nil || errors.Is(err, store.ErrAwaitingBuildDeployGone) || errors.Is(err, errAlreadyOnBuild) {
 			continue
 		}
