@@ -192,7 +192,7 @@ func (s *Service) logsQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.checkSandboxResources(ctx, resolved.IDs, q); err != nil {
+	if err := s.checkSandboxShape(ctx, resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -270,7 +270,7 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	if err := s.checkSandboxResources(admissionCtx, resolved.IDs, q); err != nil {
+	if err := s.checkSandboxShape(admissionCtx, resolved.IDs, q); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -289,12 +289,12 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 		queries = append(queries, q.forResource(resource))
 	}
-	if err := s.checkLiveSubscribable(queries, resolved.Scoped); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
 
 	if resolved.Scoped {
+		if err := s.checkLiveSubscribable(queries, resolved.Scoped); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		if err := s.checkRequestLogsPlan(admissionCtx, resolved.WorkspaceID, q); err != nil {
 			core.WriteErr(w, err)
 			return
@@ -351,6 +351,15 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The producer check runs only after admission authorized every named
+	// resource, so an unauthorized caller reads the authz refusal, never a
+	// filter's 400; an authorized caller's refusal still answers before any
+	// streaming header (the slots above release on return).
+	if err := s.checkLiveSubscribable(queries, resolved.Scoped); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+
 	follow := func(ctx context.Context, emit func(LogEntry) error, heartbeat func() error) error {
 		return s.followAll(ctx, queries, emit, heartbeat)
 	}
@@ -366,8 +375,8 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	s.subscribeStream(w, r, follow)
 }
 
-// checkLiveSubscribable refuses, before a slot or a header, a subscription
-// with no live producer for one of its resources.
+// checkLiveSubscribable refuses, before a header, a subscription with no
+// live producer for one of its resources.
 //
 // SECURITY (codex #3): such a request (type=predeploy, say) would otherwise
 // park on an idle stream and hold one of the process-global SSE slots until
