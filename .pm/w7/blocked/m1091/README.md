@@ -32,7 +32,7 @@ Every task but the production walk is done, in `bfafda5663d9`. The chart `deploy
 
 - **Deviation:** the routes are POST-only exact paths, not the path prefixes t002 proposed, so page loads and flow reads are never counted ([t002](done/t002.md)).
 - **Premise correction:** production runs 2 Traefik replicas, not 1. Each keeps its own buckets, as does each entrypoint, and every reload empties them. ADR012 §8h gives the ceiling one address reaches. Shared buckets are follow-up [w7/106](../../106.md).
-- **Follow-ups:** [w7/106](../../106.md). The per-account lockout Kratos cannot give goes with [w7/104](../../104.md).
+- **Follow-ups:** [w7/106](../../106.md). The per-account lockout Kratos cannot give goes with [w7/104](../../done/104.md).
 
 ## Source + Goal linkage
 
