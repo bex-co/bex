@@ -169,6 +169,32 @@ func TestEncodeDatadogIsRendersDocumentedObject(t *testing.T) {
 	}
 }
 
+func TestDatadogTagsAreRendersInRendersOrderLeavingOutWhatBexHasNoIdFor(t *testing.T) {
+	for _, c := range []struct {
+		name, deploy, build, level, want string
+	}{
+		{"all three", "dep-1", "bld-1", "info", "deploy:dep-1,build:bld-1,level:info"},
+		{"no build", "dep-1", "", "error", "deploy:dep-1,level:error"},
+		{"no deploy", "", "", "warning", "level:warning"},
+		{"no level", "dep-1", "bld-1", "", "deploy:dep-1,build:bld-1,level:info"},
+	} {
+		l := httpsLine
+		l.Deploy, l.Build, l.Level = c.deploy, c.build, c.level
+		var got map[string]string
+		if err := json.Unmarshal(Encode(Spec{Endpoint: ddEndpoint}, l), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["ddtags"] != c.want {
+			t.Errorf("%s: ddtags = %q, want %q", c.name, got["ddtags"], c.want)
+		}
+	}
+	l := httpsLine
+	l.Deploy = "dep-1"
+	if strings.Contains(string(Encode(Spec{Endpoint: llEndpoint}, l)), "dep-1") {
+		t.Error("Loggly's fields carry no deploy: Render's Loggly example names none")
+	}
+}
+
 func TestEncodeLogglyKeepsAServicesJSONFields(t *testing.T) {
 	plain := string(Encode(Spec{Endpoint: llEndpoint}, httpsLine))
 	if want := `{"level":"error","log":"hello world","render_instance":"srv-abc123-x7k2p","render_service":"my-api"}`; plain != want {

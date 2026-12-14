@@ -377,6 +377,13 @@ spec:
                   source_labels = ["__meta_kubernetes_pod_name"]
                   target_label  = "pod"
                 }
+                // The release the pod runs (`rev-<generation>`): a function of
+                // the pod, so it adds no stream. The log forwarder maps it to
+                // the deploy a Datadog line is tagged with (w2/m1103).
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app_bex_co_revision"]
+                  target_label  = "revision"
+                }
                 rule {
                   source_labels = ["__meta_kubernetes_pod_container_name"]
                   target_label  = "container"

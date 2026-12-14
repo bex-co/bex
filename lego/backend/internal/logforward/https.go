@@ -123,6 +123,19 @@ func level(l Line) string {
 	return "info"
 }
 
+// ddtags is Render's tag list, in its order (deploy, build, level); a tag bex
+// has no id for is left out, never sent empty.
+func ddtags(l Line) string {
+	tags := make([]string, 0, 3)
+	if l.Deploy != "" {
+		tags = append(tags, "deploy:"+l.Deploy)
+	}
+	if l.Build != "" {
+		tags = append(tags, "build:"+l.Build)
+	}
+	return strings.Join(append(tags, "level:"+level(l)), ",")
+}
+
 // datadog sends JSON arrays as Render does
 // (https://render.com/docs/datadog#stream-logs). Datadog accepts at most 1000
 // entries and 5 MB uncompressed per request.
@@ -144,7 +157,7 @@ var datadog = &provider{
 			"ddsource": "render",
 			"service":  l.ResourceID,
 			"hostname": l.Type + "-" + l.Instance,
-			"ddtags":   "level:" + level(l),
+			"ddtags":   ddtags(l),
 		})
 		return b
 	},

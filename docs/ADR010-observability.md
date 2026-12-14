@@ -130,6 +130,7 @@ A Loki **label is a stream**, so only bounded fields become labels; unbounded on
 | --- | --- | --- |
 | `namespace`, `app` or `database` or `service` | label | the scope of every query — equality matchers resolved after App/Database authorization for tenant streams; `service=dashboard` is the bounded platform-UI key (w4/m88), never a caller-controlled selector |
 | `type` (`app`/`request`/`build`/`postgres`/`platform`) | label | bounded source vocabulary |
+| `revision` | label (app logs) | the pod's `app.bex.co/revision` (`rev-<generation>`), a function of `pod`, so it adds no stream; the log forwarder maps it to a Datadog line's `deploy:` tag ([ADR129](ADR129-telemetry-streams.md)) |
 | `pod`, `container` | label (app/platform logs) | bounded by replica count; store `pod` projects to Render's public `instance` id (name-derived; see [ADR035](ADR035-ssh.md) / w5/m87) |
 | `level` | label (app/platform logs) | Render's eight on app and sandbox logs (w3-routine/086; `unknown` too on lines stored before w4/838, a sandbox's before w4/842), 5 on platform logs, hard-capped by the shipper's normalizer (below) |
 | `method` | label (request logs) | the HTTP verb set (≤8) |

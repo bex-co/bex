@@ -42,6 +42,10 @@ type Line struct {
 	// ResourceID is the MSGID.
 	ResourceID string
 	Message    string
+	// Deploy and Build are the ids of the deploy the line's instance runs and
+	// of that deploy's build, "" where bex has none (Datadog's `deploy:` and
+	// `build:` tags).
+	Deploy, Build string
 }
 
 // maxMessageBytes bounds one line's message; a longer one is cut at a rune

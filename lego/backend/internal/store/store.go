@@ -4315,6 +4315,38 @@ func (s *PGStore) DeployIDByGeneration(ctx context.Context, appID string, genera
 	return id, err
 }
 
+// DeployRefs are the public ids a log line is tagged with: the deploy a
+// release belongs to and, when that release came from a build source, its
+// build (bld-). Build is "" for every other release.
+type DeployRefs struct{ Deploy, Build string }
+
+// DeployRefsByGeneration is DeployIDByGeneration with the deploy's build id:
+// the zero value when appID has no deploy at generation.
+func (s *PGStore) DeployRefsByGeneration(ctx context.Context, appID string, generation int64) (DeployRefs, error) {
+	var r DeployRefs
+	err := s.Pool.QueryRow(ctx,
+		`SELECT id, COALESCE(build_id, '') FROM deploys WHERE app_id = $1 AND generation = $2
+		 ORDER BY created_at DESC, id DESC LIMIT 1`, appID, generation).Scan(&r.Deploy, &r.Build)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DeployRefs{}, nil
+	}
+	return r, err
+}
+
+// LiveDeployRefs is appID's newest live deploy and its build id, for a service
+// whose pods carry no revision (a cron job's runs): the zero value when none is
+// live.
+func (s *PGStore) LiveDeployRefs(ctx context.Context, appID string) (DeployRefs, error) {
+	var r DeployRefs
+	err := s.Pool.QueryRow(ctx,
+		`SELECT id, COALESCE(build_id, '') FROM deploys WHERE app_id = $1 AND status = $2
+		 ORDER BY created_at DESC, id DESC LIMIT 1`, appID, DeployLive).Scan(&r.Deploy, &r.Build)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DeployRefs{}, nil
+	}
+	return r, err
+}
+
 // RanImage is what a deploy put into the cluster, known once it goes live:
 // Ref is its resolved_image (Rollback's restore target) and SHA the digest
 // that reference resolved to (image_sha, w8/m122). DetectedHTTPPort is the

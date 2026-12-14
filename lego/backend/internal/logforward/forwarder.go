@@ -78,14 +78,19 @@ type Forwarder struct {
 	Settings  Settings
 	Tokens    Tokens
 	Resources Lister
-	Source    Source
-	Dial      Dialer
+	// Deploys names the deploy and build a Datadog line's instance runs; nil
+	// leaves those tags out.
+	Deploys Deploys
+	Source  Source
+	Dial    Dialer
 	// HTTP posts to Datadog and Loggly intakes; nil is NewHTTPClient.
 	HTTP    *http.Client
 	Metrics *Metrics
 	Config  Config
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+
+	deploys deployCache
 
 	mu      sync.RWMutex
 	plan    map[string]*workspacePlan
@@ -352,10 +357,15 @@ func (f *Forwarder) route(ws string, e Entry) {
 	if sender == nil {
 		return
 	}
-	sender.Enqueue(Encode(*spec, Line{
+	line := Line{
 		Time: e.Time, Level: e.Labels["level"], Slug: res.Slug, Type: res.Type,
 		Instance: instanceOf(e.Labels["pod"]), ResourceID: res.ID, Message: e.Line,
-	}))
+	}
+	if providerOf(spec.Endpoint) == datadog {
+		refs := f.deploys.refs(f.Deploys, f.now(), res, e.Labels["revision"])
+		line.Deploy, line.Build = refs.Deploy, refs.Build
+	}
+	sender.Enqueue(Encode(*spec, line))
 }
 
 // instanceOf is a pod's instance: its name after the last dash, or "0".

@@ -113,6 +113,7 @@ func main() {
 		Settings:  store.NewPGStore(pool),
 		Tokens:    tokens,
 		Resources: logforward.K8sLister{Client: kube},
+		Deploys:   store.NewPGStore(pool),
 		Source:    &logforward.Loki{Base: cfg.LokiURL},
 		Dial:      logforward.DialTLS(10 * time.Second),
 		Metrics:   logforward.NewMetrics(registry),
