@@ -351,18 +351,10 @@ refresh_kubeconfig() {
   # "backend has no server available" while the CP is perfectly healthy), and it
   # accumulates a session backlog from the self-healing port-forward retries.
   # Going straight to the CP sidesteps both. The lb remains the fallback.
-  local apiport
-  apiport="$(docker ps --filter label=io.x-k8s.kind.cluster=bex \
-    --filter label=io.x-k8s.kind.role=control-plane --format '{{.Names}}' 2>/dev/null |
-    head -1 | xargs -r -I{} docker port {} 6443/tcp 2>/dev/null | head -1 | sed 's/.*://')"
-  [ -n "$apiport" ] ||
-    apiport="$(docker port bex-lb 6443/tcp 2>/dev/null | head -1 | sed 's/.*://')"
-  local lbport="$apiport"
+  local lbport
+  lbport="$(published_api_port)"
   if [ -n "$lbport" ]; then
-    sed -i '' -E "s#server: https://[0-9.]+:[0-9]+#server: https://127.0.0.1:$lbport#" \
-      "$KUBECONFIG_FILE" 2>/dev/null ||
-      sed -i -E "s#server: https://[0-9.]+:[0-9]+#server: https://127.0.0.1:$lbport#" \
-        "$KUBECONFIG_FILE"
+    set_kubeconfig_port "$KUBECONFIG_FILE" "$lbport"
     # Repair the shared file too, so the next harness (and mock-cluster.sh's own
     # consumers) do not each rediscover the same drift — but atomically, and
     # never while a bring-up owns it. An in-place `sed -i` on a
@@ -396,6 +388,78 @@ refresh_kubeconfig() {
   # bug but is a broken shared cluster.
   kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null | grep -qx true ||
     { echo "error: cluster 'bex' has no default StorageClass — CNPG databases and Loki cannot bind their PVCs. Reprovision it ('bash scripts/mock-cluster.sh')." >&2; exit 1; }
+}
+
+# published_api_port prints the host port Docker publishes the cluster's API
+# on right now: the control-plane container's own 6443, else bex-lb's (see
+# refresh_kubeconfig for why). Empty when neither publishes one.
+published_api_port() {
+  local cp port=
+  cp="$(docker ps --filter label=io.x-k8s.kind.cluster=bex \
+    --filter label=io.x-k8s.kind.role=control-plane --format '{{.Names}}' 2>/dev/null | head -1 || true)"
+  [ -z "$cp" ] || port="$(docker port "$cp" 6443/tcp 2>/dev/null | head -1 | sed 's/.*://' || true)"
+  [ -n "$port" ] || port="$(docker port bex-lb 6443/tcp 2>/dev/null | head -1 | sed 's/.*://' || true)"
+  printf '%s\n' "$port"
+}
+
+# kubeconfig_api_port FILE prints the port FILE's cluster server names. Only
+# the server line is read: the file holds a client key and is never printed.
+kubeconfig_api_port() {
+  sed -n 's#^[[:space:]]*server: https://[0-9.]*:\([0-9]*\)[[:space:]]*$#\1#p' "$1" 2>/dev/null | head -1
+}
+
+# set_kubeconfig_port FILE PORT points FILE's server at 127.0.0.1:PORT.
+# Portable rewrite: BSD and GNU sed disagree on -i.
+set_kubeconfig_port() {
+  sed -i '' -E "s#server: https://[0-9.]+:[0-9]+#server: https://127.0.0.1:$2#" "$1" 2>/dev/null ||
+    sed -i -E "s#server: https://[0-9.]+:[0-9]+#server: https://127.0.0.1:$2#" "$1"
+}
+
+# status_cluster runs first in `status`, because every later check depends on
+# it (w10/069). It answers two questions:
+#
+#  - Does this dev-N's kubeconfig copy still reach the cluster? Docker gives a
+#    container a new published port each time it starts, so a mock-cluster
+#    recovery or any Docker restart leaves the copy on a dead port, and every
+#    later check then reads as if dev-N were down. When the cluster publishes
+#    another port, the copy is re-derived onto it. Only this dev-N's copy is
+#    changed: `up` refreshes it from the shared file.
+#  - Is every node Ready? A node whose kubelet stopped posting (seen after a
+#    Docker restart) otherwise shows up only as CNPG, Loki and Prometheus
+#    failures, which never name the cause.
+#
+# It prints the node list and sets CLUSTER_PROBLEM to the inventory's first
+# [FAIL] line, or leaves it empty.
+CLUSTER_PROBLEM=
+status_cluster() {
+  local recorded current nodes notready
+  CLUSTER_PROBLEM=
+  if ! kubectl --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then
+    recorded="$(kubeconfig_api_port "$KUBECONFIG_FILE")"
+    current="$(published_api_port)"
+    if [ -n "$current" ] && [ "$current" != "$recorded" ]; then
+      echo "  the cluster API moved: $KUBECONFIG_FILE names :${recorded:-?}, which no longer answers; the cluster now publishes :$current"
+      set_kubeconfig_port "$KUBECONFIG_FILE" "$current"
+      echo "  re-derived $KUBECONFIG_FILE onto 127.0.0.1:$current"
+    fi
+    if ! kubectl --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then
+      CLUSTER_PROBLEM="cluster API not answering on :$(kubeconfig_api_port "$KUBECONFIG_FILE") ($KUBECONFIG_FILE). Next: bash scripts/mock-cluster.sh to recover the cluster, then bash scripts/dev-env.sh $N up"
+      echo "  $CLUSTER_PROBLEM"
+      return 0
+    fi
+  fi
+  if ! nodes="$(kubectl --request-timeout=10s get nodes 2>&1)"; then
+    CLUSTER_PROBLEM="could not list the cluster's nodes: $(printf '%s' "$nodes" | head -1)"
+    echo "  $CLUSTER_PROBLEM"
+    return 0
+  fi
+  printf '%s\n' "$nodes" | sed 's/^/  /'
+  # STATUS is Ready, or Ready,SchedulingDisabled for a cordoned node.
+  notready="$(printf '%s\n' "$nodes" | awk 'NR > 1 && $2 !~ /^Ready(,|$)/ { printf "%s%s", sep, $1; sep = ", " }')"
+  if [ -n "$notready" ]; then
+    CLUSTER_PROBLEM="node(s) not Ready: $notready. Next: bash scripts/mock-cluster.sh (recovers the cluster in place); the CNPG, Loki and Prometheus checks below follow from this"
+    echo "  $CLUSTER_PROBLEM"
+  fi
 }
 
 # require_shared_platform — dev-N reuses the shared cluster's Traefik edge and
@@ -1014,6 +1078,15 @@ cmd_down() {
 }
 
 cmd_status() {
+  echo "== cluster 'bex' nodes =="
+  if [ -f "$KUBECONFIG_FILE" ]; then
+    export KUBECONFIG="$PWD/$KUBECONFIG_FILE"
+    status_cluster
+  else
+    echo "  no kubeconfig at $KUBECONFIG_FILE: run 'bash scripts/dev-env.sh $N up'"
+  fi
+  echo
+
   echo "== local processes =="
   local pidfile pid name
   for pidfile in $(pid_files); do
@@ -1063,6 +1136,11 @@ cmd_status() {
 
   if [ -f "$KUBECONFIG_FILE" ]; then
     export KUBECONFIG="$PWD/$KUBECONFIG_FILE"
+    if [ -z "$CLUSTER_PROBLEM" ]; then
+      ok "cluster 'bex' answers and every node is Ready"
+    else
+      no "$CLUSTER_PROBLEM"
+    fi
     if kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null | grep -qx true; then
       ok "default StorageClass present"
     else

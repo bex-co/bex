@@ -848,6 +848,8 @@ mgmt_kubectl() {
   esac
 }
 refresh_mgmt_kubeconfig() { :; }
+# The real one asks the live mgmt cluster; record the call and its order.
+publish_kubeconfig() { echo "publish" >>"$dk/calls"; [ -z "${PUBLISH_FAILS:-}" ]; }
 sleep() { :; }
 # Bounded polls without real time: three tries, then the timeout path.
 wait_until() { shift; local _try; for _try in 1 2 3; do "$@" && return 0; done; return 1; }
@@ -860,6 +862,7 @@ check "a healthy cluster recovers trivially" "$(recover)" "0"
 check "a healthy cluster is never stopped, started or paused" \
   "$(grep -cE '^docker (stop|start)|^mgmt patch' "$dk/calls" || true)" "0"
 check "a healthy cluster prints nothing" "$(cat "$dk/out")" ""
+check "a healthy cluster's kubeconfig is not re-published" "$(grep -c '^publish$' "$dk/calls" || true)" "0"
 # 2. Nothing provisioned yet (fresh bring-up): nothing to recover.
 fake_host
 check "no containers at all is a fresh bring-up" "$(recover)" "0"
@@ -885,6 +888,12 @@ check "no CA key or bootstrap token from the Secret reaches the node or the log"
 check "the cluster is paused for the repair and unpaused after" "$(tr '\n' ' ' <"$dk/paused")" '"paused":true "paused":false '
 check "the repair happens while paused" \
   "$(awk '/patch cluster bex.*true/{p=NR} /kubeadm init phase certs/{k=NR} /patch cluster bex.*false/{u=NR} END{print (p<k && k<u) ? "ordered" : "unordered"}' "$dk/calls")" "ordered"
+# w10/069: the restart moved the API's host port, so the kubeconfig is
+# re-published as soon as the API answers, not left to the rest of the
+# bring-up, where an interrupted run never got.
+check "the kubeconfig is re-published once, as soon as the API answers and before the node wait" \
+  "$(awk '/^docker exec .*get --raw \/readyz/ && !r {r=NR} /^publish$/{p=NR; n++} /get nodes --no-headers/ && !g {g=NR} END{print (n == 1 && r < p && p < g) ? "ordered" : "unordered"}' "$dk/calls")" "ordered"
+check "the recovery says it re-published" "$(grep -c "re-published $WL_KUBECONFIG on the API's new host port" "$dk/out")" "1"
 # A worker took the endpoint and Docker now allocates from the other end.
 fake_host mgmt=running:172.22.0.5 w1=running:172.22.0.3 cp=running:172.22.0.6:cert lb=running:172.22.0.4
 (
@@ -934,8 +943,22 @@ fake_host mgmt=running:172.22.0.2 lb=running:172.22.0.3 cp=running:172.22.0.4 w1
 wl_ready_from() { return 1; }
 check "a workload API that never answers ends in a diagnosis" "$(recover)" "1"
 check "the timeout says what did not come back" "$(grep -c 'not Ready within 5m of the repair' "$dk/out")" "1"
+check "the kubeconfig is published even when a node never becomes Ready" "$(grep -c '^publish$' "$dk/calls")" "1"
 unset -f wl_ready_from
 eval "$(awk '/^wl_ready_from\(\)/,/^}$/' scripts/mock-cluster.sh)"
+# 10b. The apiserver itself never answers: nothing to publish to.
+fake_host mgmt=running:172.22.0.2 lb=running:172.22.0.3 cp=running:172.22.0.4 w1=running:172.22.0.5
+wl_api_from() { return 1; }
+check "an apiserver that never answers ends in a diagnosis" "$(recover)" "1"
+check "that diagnosis says the apiserver did not answer" "$(grep -c 'apiserver did not answer within 5m of the repair' "$dk/out")" "1"
+check "no kubeconfig is published for an apiserver that does not answer" "$(grep -c '^publish$' "$dk/calls" || true)" "0"
+check "that failure does not leave the cluster paused" "$(tail -1 "$dk/paused")" '"paused":false'
+unset -f wl_api_from
+eval "$(awk '/^wl_api_from\(\)/,/^}$/' scripts/mock-cluster.sh)"
+# 10c. The early publish fails: the bring-up's own publish retries it.
+fake_host mgmt=running:172.22.0.2 lb=running:172.22.0.3 cp=running:172.22.0.4 w1=running:172.22.0.5
+check "a failed early publish does not fail the recovery" "$(PUBLISH_FAILS=1 recover)" "0"
+check "it says the bring-up retries" "$(grep -c 'not re-published yet; the bring-up below retries' "$dk/out")" "1"
 # 11. With /kind/kubeadm.conf seeded, a later address change no longer
 #     loses the certificate (kind regenerates it), and seeding is idempotent.
 fake_host mgmt=running:172.22.0.2 lb=running:172.22.0.3 cp=running:172.22.0.4:cert w1=running:172.22.0.5
@@ -957,7 +980,8 @@ check "reprovision deletes bex-mgmt through the private kubeconfig" \
 check "reprovision removes only the bex-labelled node containers, with their volumes" \
   "$(grep -E '^docker (ps|rm)' "$rcalls" | tr '\n' ';')" "docker ps -aq --filter label=io.x-k8s.kind.cluster=bex;docker rm -f -v id1 id2;"
 check "reprovision says which dev-N loses its data" "$(grep -c 'lost: dev-2' "$tmp/reprov.out")" "1"
-unset -f kind docker wl_kubectl node_file mgmt_kubectl refresh_mgmt_kubeconfig sleep wait_until
+unset -f kind docker wl_kubectl node_file mgmt_kubectl refresh_mgmt_kubeconfig sleep wait_until publish_kubeconfig
+eval "$(awk '/^publish_kubeconfig\(\)/,/^}$/' scripts/mock-cluster.sh)"
 eval "$(awk '/^wait_until\(\)/,/^}$/' scripts/mock-cluster.sh)"
 # 13. Wiring: recovery runs before anything else in the bring-up, and
 #     reprovision falls through to it holding the one lock.
@@ -1207,6 +1231,19 @@ for args in "" reprovision "scale 3"; do
   check "$label touches no container or cluster" "$(wc -l <"$e2e_calls" | tr -d ' ')" "0"
   check "$label takes no lock" "$([ -e "$e2e/infra/local/.mock-cluster.lock" ] && echo taken || echo untouched)" "untouched"
   check "$label answers within seconds" "$([ $((SECONDS - started)) -le 5 ] && echo fast || echo slow)" "fast"
+done
+# w10/069: --help explains every command and changes nothing, even on a host
+# the preflight would refuse.
+for flag in --help -h; do
+  : >"$e2e_calls"
+  set +e
+  out=$(env -u BEX_MOCK_CLUSTER_LIB PATH="$e2e/stub:$PATH" BEX_INOTIFY_SYSCTL_DIR="$sysdir" bash "$e2e/scripts/mock-cluster.sh" "$flag" 2>/dev/null); rc=$?
+  set -e
+  check "mock-cluster.sh $flag exits 0" "$rc" "0"
+  check "mock-cluster.sh $flag prints the usage on stdout, naming every command" \
+    "$(grep -cE '^  (\(none\)|operator|scale N|reprovision|--help) ' <<<"$out")" "5"
+  check "mock-cluster.sh $flag touches no container or cluster" "$(wc -l <"$e2e_calls" | tr -d ' ')" "0"
+  check "mock-cluster.sh $flag takes no lock" "$([ -e "$e2e/infra/local/.mock-cluster.lock" ] && echo taken || echo untouched)" "untouched"
 done
 limits 1024 1048576
 : >"$e2e_calls"

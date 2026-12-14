@@ -8,6 +8,7 @@
 #   bash scripts/mock-cluster.sh operator   # build bex-operator:dev from this tree and deploy it
 #   bash scripts/mock-cluster.sh scale 3    # set worker machines = 3 (add/remove)
 #   bash scripts/mock-cluster.sh reprovision # delete both clusters, then bring up from nothing
+#   bash scripts/mock-cluster.sh --help     # say what each does; changes nothing
 #
 # After a Docker restart, the plain bring-up puts the clusters back first (see
 # recover_after_docker_restart) or names the reprovision command.
@@ -1562,12 +1563,17 @@ seed_kind_kubeadm_conf() {
   done < <(wl_containers)
 }
 
-# wl_ready_from CP — the API answers through the load balancer (CP's own
-# admin.conf names it) and every node is Ready. No host port is involved:
-# those change on every container start, and publish_kubeconfig re-reads them.
+# wl_api_from CP — the API answers through the load balancer (CP's own
+# admin.conf names it). No host port is involved: those change on every
+# container start, and publish_kubeconfig re-reads them.
+wl_api_from() {
+  docker exec "$1" kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=10s get --raw /readyz >/dev/null 2>&1
+}
+
+# wl_ready_from CP — the API answers and every node is Ready.
 wl_ready_from() {
   local out
-  docker exec "$1" kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=10s get --raw /readyz >/dev/null 2>&1 || return 1
+  wl_api_from "$1" || return 1
   out=$(docker exec "$1" kubectl --kubeconfig /etc/kubernetes/admin.conf --request-timeout=10s get nodes --no-headers 2>/dev/null) || return 1
   [ -n "$out" ] && ! printf '%s\n' "$out" | grep -qv ' Ready'
 }
@@ -1637,7 +1643,22 @@ recover_after_docker_restart() {
   while read -r role name; do
     [ "$role" = control-plane ] && { cp=$name; break; }
   done < <(wl_containers)
-  echo "    waiting for the workload apiserver and every node to be Ready..."
+  echo "    waiting for the workload apiserver..."
+  if ! wait_until 300 wl_api_from "$cp"; then
+    cluster_paused false || true
+    RESTART_PROBLEMS=$(restart_problems)
+    restart_unrecoverable "the workload apiserver did not answer within 5m of the repair"
+  fi
+  # The restart gave the API a new host port, so every kubeconfig still naming
+  # the old one is dead. Publish now rather than at step 4 of the bring-up: a
+  # run stopped in between (a closed pipe, a ^C) left the shared file and every
+  # dev-N copy on the dead port (w10/069). Step 4 retries a failure here.
+  if publish_kubeconfig; then
+    echo "    re-published $WL_KUBECONFIG on the API's new host port"
+  else
+    echo "    $WL_KUBECONFIG not re-published yet; the bring-up below retries"
+  fi
+  echo "    waiting for every node to be Ready..."
   if ! wait_until 300 wl_ready_from "$cp"; then
     cluster_paused false || true
     RESTART_PROBLEMS=$(restart_problems)
@@ -1645,7 +1666,7 @@ recover_after_docker_restart() {
   fi
   cluster_paused false || restart_unrecoverable "could not unpause cluster 'bex' after the repair"
   RESTART_PROBLEMS=
-  echo "    recovered: both clusters are serving again (the bring-up below re-publishes the kubeconfig)"
+  echo "    recovered: both clusters are serving again"
 }
 
 # reprovision_clusters deletes both local clusters so the bring-up recreates
@@ -1693,11 +1714,33 @@ wait_for_provisioning() {
     mgmt_kubectl wait --for=condition=Available cluster/bex --timeout=600s || true
 }
 
+usage() {
+  cat <<'EOF'
+usage: bash scripts/mock-cluster.sh [scale N | operator | reprovision | --help]
+
+  (none)       bring the local clusters up: kind bex-mgmt, the CAPD cluster bex,
+               the Traefik edge, Zot and MinIO. Idempotent. After a Docker
+               restart it first repairs the clusters in place, and it publishes
+               infra/local/bex.kubeconfig, which every dev-N copies.
+  operator     build bex-operator:dev from this tree and deploy it
+  scale N      set the tenant worker pool's floor to N machines
+  reprovision  delete both local clusters, then bring them up from nothing
+               (every dev-N on the cluster loses its data)
+  --help       print this and change nothing
+
+Every command but --help changes the one local cluster all dev-N share.
+EOF
+}
+
 if [ -n "${BEX_MOCK_CLUSTER_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
 
 # Every path that creates or scales node containers first checks that the
 # host's inotify limits can hold them (w33/005); `operator` creates none.
 case "${1:-}" in
+-h | --help | help)
+  usage
+  exit 0
+  ;;
 scale)
   n=${2:?usage: scale N}
   inotify_preflight "$(local_node_count "$(tenant_pool_max "$n")")" || exit 1
@@ -1721,6 +1764,7 @@ reprovision)
 '') inotify_preflight "$(local_node_count)" || exit 1 ;;
 *)
   echo "usage: bash scripts/mock-cluster.sh [scale N | operator | reprovision]" >&2
+  echo "       bash scripts/mock-cluster.sh --help explains each" >&2
   exit 2
   ;;
 esac

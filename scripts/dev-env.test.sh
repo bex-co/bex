@@ -278,24 +278,27 @@ echo "==> clean refuses while the environment is up"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Stand in for a live environment: a pid file pointing at a real running process
-# (this shell), in a throwaway dev-N tree.
-fake_env=".pm/w10/dev-10"
-mkdir -p "$fake_env/.pids"
-had_pid=0
-[ -f "$fake_env/.pids/test-fixture.pid" ] && had_pid=1
+# (this shell), in a throwaway dev-N tree: a copy of the harness under $tmp,
+# never this checkout's own .pm/w10/dev-10. That one is often a live stack,
+# which failed this test, or a stopped one, whose logs clean then deleted.
+fake_repo="$tmp/repo"
+mkdir -p "$fake_repo/scripts" "$fake_repo/.pm/w10/dev-10/.pids"
+cp -R scripts/dev-env.sh scripts/lib "$fake_repo/scripts/"
+fake_env="$fake_repo/.pm/w10/dev-10"
+fake_devenv() { bash "$fake_repo/scripts/dev-env.sh" "$@"; }
 echo $$ >"$fake_env/.pids/test-fixture.pid"
 set +e
-out="$(devenv 10 clean 2>&1)"
+out="$(fake_devenv 10 clean 2>&1)"
 rc=$?
 set -e
 assert "clean refuses while a pid is alive" "[ $rc -ne 0 ]"
 assert "clean explains how to proceed" "printf '%s' \"\$out\" | grep -q 'down'"
-[ "$had_pid" -eq 1 ] || rm -f "$fake_env/.pids/test-fixture.pid"
+rm -f "$fake_env/.pids/test-fixture.pid"
 
 echo "==> clean runs when the environment is down"
 mkdir -p "$fake_env/logs" "$fake_env/bin"
 : >"$fake_env/logs/probe.log"
-devenv 10 clean >/dev/null
+fake_devenv 10 clean >/dev/null
 assert "clean removed logs/" "[ ! -d '$fake_env/logs' ]"
 assert "clean removed bin/" "[ ! -d '$fake_env/bin' ]"
 
@@ -308,19 +311,16 @@ assert "up clears stale port-forward logs" "grep -q 'rm -f \"\$ENVDIR\"/logs/pf-
 
 echo "==> the override hook cannot break cross-N isolation"
 override="$fake_env/override.env"
-had_override=0
-[ -f "$override" ] && had_override=1 && cp "$override" "$tmp/override.bak"
 printf 'DEV_NS=dev-1\n' >"$override"
 set +e
 # shellcheck disable=SC2034 # read inside the eval'd assert conditions below
-out="$(devenv 10 env 2>&1)"
+out="$(fake_devenv 10 env 2>&1)"
 rc=$?
 set -e
 assert "an override that renames the namespace is refused" "[ $rc -ne 0 ]"
 assert "the refusal names the reason" "printf '%s' \"\$out\" | grep -q 'not overridable'"
 printf 'DEV_ENV_OBSERVABILITY=0\n' >"$override"
-assert "a benign override is accepted" "devenv 10 env >/dev/null"
-if [ "$had_override" -eq 1 ]; then cp "$tmp/override.bak" "$override"; else rm -f "$override"; fi
+assert "a benign override is accepted" "fake_devenv 10 env >/dev/null"
 
 echo "==> agent image identity helpers (w1/m137)"
 bash scripts/dev-env-images.test.sh
@@ -610,6 +610,81 @@ assert "production's operator image is bex's CloudNativePG build (w21/m606)" \
 assert "the release name matches mock-cluster.sh's" "grep -q 'helm upgrade --install cnpg \"\$chart\" -n cnpg-system' scripts/mock-cluster.sh"
 unset -f helm helm_pin install_pinned_cnpg
 rm -rf "$cn_tmp"
+
+echo "==> status checks the cluster first: a moved API port, a NotReady node (w10/069)"
+for fn in published_api_port kubeconfig_api_port set_kubeconfig_port status_cluster; do
+  eval "$(awk "/^$fn\\(\\)/,/^}\$/" scripts/dev-env.sh)"
+done
+sc_tmp=$(mktemp -d)
+# A fake Docker host publishes the control plane's 6443 on SC_CP_PORT (none
+# when empty) and bex-lb's on SC_LB_PORT. The fake apiserver answers only on
+# SC_LIVE, and lists SC_NODES.
+docker() {
+  case "$1 $2" in
+  "ps --filter") echo bex-cp-a ;;
+  "port bex-cp-a") [ -z "$SC_CP_PORT" ] || printf '127.0.0.1:%s\n' "$SC_CP_PORT" ;;
+  "port bex-lb") printf '0.0.0.0:%s\n[::]:%s\n' "$SC_LB_PORT" "$SC_LB_PORT" ;;
+  esac
+}
+kubectl() {
+  case "$*" in
+  *"get --raw /readyz") [ "$(kubeconfig_api_port "$KUBECONFIG")" = "$SC_LIVE" ] ;;
+  *"get nodes") printf 'NAME STATUS ROLES AGE VERSION\n%s\n' "$SC_NODES" ;;
+  *) return 1 ;;
+  esac
+}
+sc_ready='bex-cp-a Ready control-plane 3d v1.36.1
+bex-worker-0-a Ready <none> 3d v1.36.1'
+sc_run() { # recorded-server live cp-port lb-port nodes
+  printf 'clusters:\n- cluster:\n    server: https://%s\nusers:\n- user:\n    client-key-data: SC-CLIENT-KEY\n' "$1" >"$sc_tmp/.kubeconfig"
+  KUBECONFIG_FILE="$sc_tmp/.kubeconfig" KUBECONFIG="$sc_tmp/.kubeconfig" N=10 \
+    SC_LIVE="$2" SC_CP_PORT="$3" SC_LB_PORT="$4" SC_NODES="$5" \
+    bash -c "$(declare -f docker kubectl published_api_port kubeconfig_api_port set_kubeconfig_port status_cluster)"'
+      set -euo pipefail; status_cluster; echo "problem=$CLUSTER_PROBLEM"' >"$sc_tmp/out" 2>&1
+}
+# shellcheck disable=SC2034 # referenced by the assertion commands evaluated below.
+sc_server() { sed -n 's/^ *server: //p' "$sc_tmp/.kubeconfig"; }
+
+sc_run 127.0.0.1:55067 55067 55067 55003 "$sc_ready"
+assert "a copy that answers is left alone" "[ \"\$(sc_server)\" = https://127.0.0.1:55067 ] && ! grep -q 'moved' '$sc_tmp/out'"
+assert "every node Ready is no problem" "grep -qx 'problem=' '$sc_tmp/out'"
+assert "the node list is printed" "grep -q '^  bex-worker-0-a Ready' '$sc_tmp/out'"
+
+# The 2026-12-12 shape: the copy names a port the restart retired.
+sc_run 0.0.0.0:32773 55067 55067 55003 "$sc_ready"
+assert "a dead port is reported with both ports" \
+  "grep -q 'the cluster API moved: .*names :32773, which no longer answers; the cluster now publishes :55067' '$sc_tmp/out'"
+assert "the copy is re-derived onto the control plane's published port" "[ \"\$(sc_server)\" = https://127.0.0.1:55067 ]"
+assert "the re-derived copy keeps its credentials and is never printed" \
+  "grep -q 'client-key-data: SC-CLIENT-KEY' '$sc_tmp/.kubeconfig' && ! grep -q 'SC-CLIENT-KEY' '$sc_tmp/out'"
+assert "a re-derived copy that answers is no problem" "grep -qx 'problem=' '$sc_tmp/out'"
+sc_run 127.0.0.1:55000 55003 "" 55003 "$sc_ready"
+assert "without a control-plane port the copy follows bex-lb's" "[ \"\$(sc_server)\" = https://127.0.0.1:55003 ]"
+
+# Nothing answers on any port: name the recovery, change nothing.
+sc_run 127.0.0.1:55067 0 55067 55003 "$sc_ready"
+assert "an API that answers nowhere names mock-cluster.sh, then up" \
+  "grep -q '^problem=cluster API not answering on :55067 .*Next: bash scripts/mock-cluster.sh to recover the cluster, then bash scripts/dev-env.sh 10 up' '$sc_tmp/out'"
+assert "a copy already on the published port is not rewritten" "[ \"\$(sc_server)\" = https://127.0.0.1:55067 ]"
+
+sc_run 127.0.0.1:55067 55067 55067 55003 'bex-cp-a Ready control-plane 3d v1.36.1
+bex-worker-0-a NotReady <none> 3d v1.36.1
+bex-tenant-0-a NotReady <none> 3d v1.36.1
+bex-tenant-0-b Ready,SchedulingDisabled <none> 3d v1.36.1'
+assert "NotReady nodes are named, and mock-cluster.sh is the next step" \
+  "grep -q '^problem=node(s) not Ready: bex-worker-0-a, bex-tenant-0-a. Next: bash scripts/mock-cluster.sh' '$sc_tmp/out'"
+assert "a cordoned Ready node is not NotReady" "! grep -q '^problem=.*bex-tenant-0-b' '$sc_tmp/out'"
+unset -f docker kubectl sc_run sc_server
+rm -rf "$sc_tmp"
+
+assert "status never touches the shared kubeconfig" \
+  "! sed -n '/^status_cluster()/,/^}/p' scripts/dev-env.sh | grep -q 'infra/local'"
+# shellcheck disable=SC2034 # referenced by the assertion commands evaluated below.
+status_block="$(sed -n '/^cmd_status()/,/^}/p' scripts/dev-env.sh)"
+assert "status checks the cluster before anything else" \
+  "printf '%s\n' \"\$status_block\" | awk '/^    status_cluster\$/{s=NR} /== local processes ==/{p=NR} END{exit !(s && p && s<p)}'"
+assert "the cluster verdict is the inventory's first check" \
+  "printf '%s\n' \"\$status_block\" | awk '/no \"\\\$CLUSTER_PROBLEM\"/{c=NR} /default StorageClass present/{d=NR} END{exit !(c && d && c<d)}'"
 
 echo
 if [ "$fails" -eq 0 ]; then
