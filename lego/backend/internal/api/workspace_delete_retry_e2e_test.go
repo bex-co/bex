@@ -224,7 +224,7 @@ func TestHalfDeletedWorkspaceE2E(t *testing.T) {
 
 	// A personal workspace too: its owner's next request no longer hands them
 	// back the admin tuple the delete revoked.
-	personal, err := tenantSvc.EnsureTenant(ctx, owner, "", false)
+	personal, err := tenantSvc.EnsureTenant(ctx, owner, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestHalfDeletedWorkspaceE2E(t *testing.T) {
 	if err := srv.Workspaces.Delete(as(owner), personal, workspaces.DeleteConfirmation(mine.Label())); err == nil {
 		t.Fatal("the personal delete reported success while its teardown failed")
 	}
-	if got, err := tenantSvc.EnsureTenant(ctx, owner, "", false); err != nil || got != personal {
+	if got, err := tenantSvc.EnsureTenant(ctx, owner, ""); err != nil || got != personal {
 		t.Fatalf("the owner's next request resolves to (%q, %v), want the half-deleted %q", got, err, personal)
 	}
 	if on := tuplesOn(owner, personal); len(on) != 0 {
@@ -267,7 +267,7 @@ func TestHalfDeletedWorkspaceE2E(t *testing.T) {
 		t.Errorf("the other workspace's admin holds %v", on)
 	}
 	// The owner starts over in a new personal workspace of their own.
-	fresh, err := tenantSvc.EnsureTenant(ctx, owner, "", false)
+	fresh, err := tenantSvc.EnsureTenant(ctx, owner, "")
 	if err != nil || fresh == personal {
 		t.Fatalf("after the delete the owner resolves to (%q, %v), want a new personal workspace", fresh, err)
 	}

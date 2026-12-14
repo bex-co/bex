@@ -267,10 +267,6 @@ const zhTeam: Record<string, TranslationEntry> = {
     message: "无法查找此成员的账户。在管理员移除之前，他们仍占用一个席位。",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "你已加入 {workspace}",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "该邀请已被使用",
     description: "Toast when an invite token was already redeemed",

@@ -1632,8 +1632,9 @@ func (b *Base) AppWorkspace(ctx context.Context, a *appv1alpha1.App) string {
 // admin of their OWN workspace but was invited as a viewer elsewhere could not
 // operate their own service whenever the invited workspace happened to be
 // their default (the oldest membership — the common case for someone who
-// signed up BECAUSE they were invited, since EnsureTenant redeems the pending
-// invite before minting their personal tenant). Authorize alone could only
+// signed up BECAUSE they were invited, while EnsureTenant still redeemed the
+// pending invite before minting their personal tenant, until w10/m1104).
+// Authorize alone could only
 // ever produce a false negative here: it checked the wrong workspace.
 //
 // 403-before-404: TestAuthzGuardsEveryVerb sweeps every verb against an empty

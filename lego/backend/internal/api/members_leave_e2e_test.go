@@ -191,7 +191,7 @@ func TestLeaveWorkspaceE2E(t *testing.T) {
 	if b, err := st.TenantOwnerSubject(ctx, home.ID); err != nil || b != "" {
 		t.Errorf("owner binding after the creator left = %q (%v), want none", b, err)
 	}
-	if got, err := resolver.EnsureTenant(ctx, owner, "", false); err != nil || got == home.ID {
+	if got, err := resolver.EnsureTenant(ctx, owner, ""); err != nil || got == home.ID {
 		t.Errorf("the departed creator's next session resolved to %q (%v), want a new personal workspace", got, err)
 	}
 	if hasTuple(t, owner, "admin", home.ID) {

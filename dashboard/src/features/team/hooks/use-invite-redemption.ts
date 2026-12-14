@@ -1,24 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
-import { toast } from "sonner";
 import {
   AcceptWorkspaceInviteDocument,
   WorkspaceInvitePreviewDocument,
   WorkspacesDocument,
   ViewerCapabilitiesDocument,
 } from "@/graphql/definitions";
-import { useTranslations } from "@/common/hooks/use-translations";
 import { takePendingInvite } from "@/common/lib/invite-token";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
   classifyInviteRedemptionError,
   invitationErrorKey,
+  joinErrorOf,
 } from "./invite-redemption-error";
 
-/** Token acceptance is always an explicit action. A committed acceptance is
- * never replayed if refreshing workspace access fails; retry only opens it. */
+/** Token acceptance is always an explicit action: Join, as in Render's invite
+ * dialog (w10/m1104), which then shows the joined dialog; Go to workspace
+ * opens it. A committed acceptance is never replayed if refreshing workspace
+ * access fails; retry only opens it. */
 export function useInviteRedemption(token: string, onOpened: () => void) {
-  const { t } = useTranslations();
   const client = useApolloClient();
   const { workspaces, setCurrentWorkspaceId } = useWorkspace();
   const [acceptMut] = useMutation(AcceptWorkspaceInviteDocument);
@@ -35,6 +35,7 @@ export function useInviteRedemption(token: string, onOpened: () => void) {
   const [readyToOpen, setReadyToOpen] = useState<string | null>(null);
   const opened = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [expiredOnJoin, setExpiredOnJoin] = useState(false);
   const details = preview.data?.workspaceInvitePreview;
 
   async function openWorkspace(workspaceId: string) {
@@ -73,69 +74,82 @@ export function useInviteRedemption(token: string, onOpened: () => void) {
     onOpened();
   }, [readyToOpen, workspaces, setCurrentWorkspaceId, onOpened]);
 
-  async function acceptInvitation(): Promise<string | null> {
+  async function acceptInvitation() {
     try {
       const result = await acceptMut({ variables: { token } });
       const workspaceId = result.data?.acceptWorkspaceInvite?.workspaceId;
       if (!workspaceId) throw new Error("Missing invitation result");
       setCommittedWorkspace(workspaceId);
-      toast.success(
-        t("team.inviteAccepted", { workspace: details?.workspaceName ?? "" }),
-      );
-      return workspaceId;
+      return;
     } catch (error) {
-      if (classifyInviteRedemptionError(error) !== "already-accepted") {
-        setActionError(invitationErrorKey(error));
-        return null;
+      const failure = classifyInviteRedemptionError(error);
+      if (failure === "expired") {
+        setExpiredOnJoin(true);
+        return;
+      }
+      if (failure !== "already-accepted") {
+        setActionError(joinErrorOf(error));
+        return;
       }
     }
 
-    // Authentication's email-match path or another tab may have joined since
-    // preview. Refresh authoritative membership before offering Open.
+    // Another tab may have joined since preview. Refresh authoritative
+    // membership before offering Go to workspace.
     try {
       const refreshed = await preview.refetch();
       const membership = refreshed.data?.workspaceInvitePreview;
       if (!membership?.alreadyMember || !membership.workspaceId) {
         setActionError("invites.used");
-        return null;
+        return;
       }
       setCommittedWorkspace(membership.workspaceId);
-      return membership.workspaceId;
     } catch (error) {
       setActionError(invitationErrorKey(error));
-      return null;
     }
   }
 
-  async function accept() {
-    if (locked.current || !details?.workspaceId) return;
+  async function exclusive(action: () => Promise<void>) {
+    if (locked.current) return;
     locked.current = true;
     setBusy(true);
     setActionError(null);
     try {
-      let destination =
-        committedWorkspace ??
-        (details.alreadyMember ? details.workspaceId : null);
-      if (!destination) destination = await acceptInvitation();
-      if (!destination) return;
-      try {
-        await openWorkspace(destination);
-      } catch {
-        setActionError("invites.accessPending");
-      }
+      await action();
     } finally {
       locked.current = false;
       setBusy(false);
     }
   }
 
-  const terminalAction =
-    actionError === "invites.invalid" ||
-    actionError === "invites.expired" ||
-    actionError === "invites.used";
+  const joined = Boolean(committedWorkspace || details?.alreadyMember);
+
+  const accept = () =>
+    exclusive(async () => {
+      if (!details?.workspaceId || joined) return;
+      await acceptInvitation();
+    });
+
+  const open = () =>
+    exclusive(async () => {
+      const destination =
+        committedWorkspace ??
+        (details?.alreadyMember ? details.workspaceId : null);
+      if (!destination) return;
+      try {
+        await openWorkspace(destination);
+      } catch {
+        setActionError("invites.accessPending");
+      }
+    });
+
+  const terminalAction = actionError === "invites.used";
   return {
     details: terminalAction ? null : details,
     loading: preview.loading,
+    expired:
+      expiredOnJoin ||
+      (Boolean(preview.error) &&
+        classifyInviteRedemptionError(preview.error) === "expired"),
     errorKey:
       actionError ?? (preview.error ? invitationErrorKey(preview.error) : null),
     retryable:
@@ -143,8 +157,9 @@ export function useInviteRedemption(token: string, onOpened: () => void) {
       (!preview.error ||
         classifyInviteRedemptionError(preview.error) === "ambiguous"),
     busy,
-    joined: Boolean(committedWorkspace || details?.alreadyMember),
+    joined,
     accept,
+    open,
     retry: () => {
       setActionError(null);
       void preview.refetch().catch(() => undefined);

@@ -1607,9 +1607,9 @@ func (s *Service) actorSignedInWith(ctx context.Context, methods core.LoginMetho
 //
 // The member-count and role guards count the workspace's OUTSTANDING INVITES as
 // well as its members (w6/m15/t003): a pending invite is a member-in-waiting —
-// store.AcceptInvitesForEmail enforces the workspace's plan at accept time, so a
-// downgrade that ignored them would leave those invites silently un-redeemable
-// (the invitee logs in and simply doesn't join) until someone upgrades again.
+// store.AcceptInvite enforces the workspace's plan at accept time, so a
+// downgrade that ignored them would leave those invites unredeemable (the
+// invitee's Join is refused) until someone upgrades again.
 // Refusing here instead means the admin learns what to revoke while they still
 // remember sending it.
 func (s *Service) ChangePlan(ctx context.Context, id, plan string) (WorkspaceView, error) {
@@ -1854,7 +1854,7 @@ func (s *Service) memberRoles(ctx context.Context, members []store.TenantMember)
 // invitesOutsidePlan is rolesOutsidePlan for the seats not taken yet
 // (w6/m15/t003): the pending invites whose role the target plan doesn't
 // offer. Such an invite would be refused at accept time by
-// store.AcceptInvitesForEmail's own plan check, so the downgrade would quietly
+// store.AcceptInvite's own plan check, so the downgrade would quietly
 // strand it — name it here instead. Invites are keyed by email (they have no
 // subject until redeemed), which is also the identity the admin revokes by.
 func invitesOutsidePlan(invites []store.Invite, plan string) []store.Invite {

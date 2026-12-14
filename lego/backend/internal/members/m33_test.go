@@ -179,7 +179,7 @@ func TestAcceptInviteJoinsCrossEmailAndGrantsRole(t *testing.T) {
 
 	// The recipient signed up under a DIFFERENT identity/email — the token is
 	// the capability.
-	acc, err := s.AcceptInvite(ctxWith("newcomer-1"), token)
+	acc, err := s.AcceptInvite(ctxAs("newcomer-1", "alias@example.com"), InviteRef{Token: token})
 	if err != nil {
 		t.Fatalf("accept: %v", err)
 	}
@@ -199,10 +199,10 @@ func TestAcceptInviteNamedRefusals(t *testing.T) {
 	st.seedMember("admin-1", "admin")
 	s := svc(st, newFakeGranter(), nil, nil)
 
-	if _, err := s.AcceptInvite(ctxWith("someone"), "no-such-token"); !errors.Is(err, core.ErrNotFound) || codedErrorCode(err) != InviteErrorInvalid {
+	if _, err := s.AcceptInvite(ctxAs("someone", "someone@example.com"), InviteRef{Token: "no-such-token"}); !errors.Is(err, core.ErrNotFound) || codedErrorCode(err) != InviteErrorInvalid {
 		t.Errorf("unknown token: %v code=%q, want ErrNotFound/%s", err, codedErrorCode(err), InviteErrorInvalid)
 	}
-	if _, err := s.AcceptInvite(ctxWith("someone"), "  "); !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != InviteErrorInvalid {
+	if _, err := s.AcceptInvite(ctxAs("someone", "someone@example.com"), InviteRef{Token: "  "}); !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != InviteErrorInvalid {
 		t.Errorf("blank token: %v code=%q, want ErrBadRequest/%s", err, codedErrorCode(err), InviteErrorInvalid)
 	}
 
@@ -211,10 +211,10 @@ func TestAcceptInviteNamedRefusals(t *testing.T) {
 		t.Fatalf("invite: %v", err)
 	}
 	token := st.invites[inv.ID].Token
-	if _, err := s.AcceptInvite(ctxWith("first"), token); err != nil {
+	if _, err := s.AcceptInvite(ctxAs("first", "twice@example.com"), InviteRef{Token: token}); err != nil {
 		t.Fatalf("first accept: %v", err)
 	}
-	if _, err := s.AcceptInvite(ctxWith("second"), token); !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != InviteErrorAlreadyAccepted {
+	if _, err := s.AcceptInvite(ctxAs("second", "twice@example.com"), InviteRef{Token: token}); !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != InviteErrorAlreadyAccepted {
 		t.Errorf("second accept: %v code=%q, want %s", err, codedErrorCode(err), InviteErrorAlreadyAccepted)
 	}
 }
@@ -227,7 +227,7 @@ func TestAcceptInviteExpiredTokenRefused(t *testing.T) {
 		ID: "inv-old", TenantID: "tea-1", Email: "old@example.com", Role: "developer",
 		Token: "tok-old", ExpiresAt: time.Now().Add(-time.Minute),
 	}
-	if _, err := s.AcceptInvite(ctxWith("someone"), "tok-old"); !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != InviteErrorExpired {
+	if _, err := s.AcceptInvite(ctxAs("someone", "old@example.com"), InviteRef{Token: "tok-old"}); !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != InviteErrorExpired {
 		t.Errorf("expired token: %v code=%q, want %s", err, codedErrorCode(err), InviteErrorExpired)
 	}
 }
@@ -239,7 +239,7 @@ func TestAcceptInvitePlanRefusalHasStableCode(t *testing.T) {
 		ID: "inv-full", TenantID: "tea-1", Email: "second@example.com", Role: "admin",
 		Token: "tok-full", ExpiresAt: time.Now().Add(time.Hour),
 	}
-	_, err := svc(st, newFakeGranter(), nil, nil).AcceptInvite(ctxWith("second"), "tok-full")
+	_, err := svc(st, newFakeGranter(), nil, nil).AcceptInvite(ctxAs("second", "second@example.com"), InviteRef{Token: "tok-full"})
 	if !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != InviteErrorPlanLimit {
 		t.Fatalf("plan refusal: %v code=%q, want %s", err, codedErrorCode(err), InviteErrorPlanLimit)
 	}
@@ -407,7 +407,7 @@ func TestAcceptInviteRecordsAcceptedRow(t *testing.T) {
 		t.Fatalf("invite: %v", err)
 	}
 	token := st.invites[inv.ID].Token
-	if _, err := s.AcceptInvite(ctxWith("newcomer-1"), token); err != nil {
+	if _, err := s.AcceptInvite(ctxAs("newcomer-1", "joiner@example.com"), InviteRef{Token: token}); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
 	var accepted *core.AuditEvent
@@ -549,7 +549,7 @@ func TestAcceptInviteRESTRoute(t *testing.T) {
 	mux := http.NewServeMux()
 	s.RegisterREST(mux)
 	req := httptest.NewRequest(http.MethodPost, "/v1/invites/accept",
-		strings.NewReader(`{"token":"`+token+`"}`)).WithContext(ctxWith("newcomer-1"))
+		strings.NewReader(`{"token":"`+token+`"}`)).WithContext(ctxAs("newcomer-1", "rest@example.com"))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

@@ -83,8 +83,8 @@ func TestRenderEventVerbsExist(t *testing.T) {
 		core.AuditVerbLogin:  true,
 		core.AuditVerbLogout: true,
 		// w7/m464: a person an invite redemption or a transfer added to an
-		// organization, and an org invite redeemed at sign-in; no verb of
-		// their own does either.
+		// organization, and an accepted org invite; each is recorded
+		// explicitly rather than by its verb's authorize interception.
 		core.AuditVerbOrgMemberAdded:    true,
 		core.AuditVerbOrgInviteAccepted: true,
 	}

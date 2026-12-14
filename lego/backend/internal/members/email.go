@@ -27,11 +27,13 @@ import (
 )
 
 // email.go composes the invite email. Delivery is best-effort (a flaky relay
-// must not make an invite look failed); acceptance is by email match on the
-// recipient's first login, so the mail is a notification, not the mechanism.
+// must not make an invite look failed): the invitee also finds the invite in
+// their pending invites once signed in with that email (w10/m1104), so the
+// mail is a notification, not the only way in.
 
 // sendInvite emails the invite, if a Mailer is wired. A send failure is logged,
-// not returned — the invite row already exists and redeems on login regardless.
+// not returned — the invite row already exists and the invitee can still
+// accept it from their pending invites.
 func (s *Service) sendInvite(ctx context.Context, inv store.Invite, tenant store.Tenant) {
 	if s.Mailer == nil {
 		return

@@ -63,18 +63,15 @@ type TenantStore interface {
 	// that refuses a key's tokens on every replica while its row still exists.
 	ClientBindingsOfTenants(ctx context.Context, tenantIDs []string) (map[string]string, error)
 	BumpOAuthRevocation(ctx context.Context, subject, clientID string) error
-	// AcceptInvitesForEmail redeems every outstanding invite addressed to email
-	// into a tenant_members row for subject and returns them, so the caller can
-	// write the matching OpenFGA role tuples (w4/m12).
-	AcceptInvitesForEmail(ctx context.Context, email, subject string) ([]store.Invite, error)
 }
 
-// Onboarding mints a personal tenant for a human identity on first login and
-// redeems any workspace invites addressed to its email. The auth gate calls it
-// for session callers only — machine (API-key) callers never mint (they resolve
-// via their key's tenant binding instead) and carry no email to redeem against.
+// Onboarding mints a personal tenant for a human identity on first login. It
+// redeems no invite: as on Render, an invitee joins only by clicking Join
+// (members.AcceptInvite, w10/m1104). The auth gate calls it for human callers
+// only — machine (API-key) callers never mint (they resolve via their key's
+// tenant binding instead).
 type Onboarding interface {
-	EnsureTenant(ctx context.Context, identityID, email string, emailVerified bool) (tenantID string, err error)
+	EnsureTenant(ctx context.Context, identityID, email string) (tenantID string, err error)
 }
 
 type accountDeletionReader interface {
@@ -118,20 +115,6 @@ type Service struct {
 	// after onboarding last resolved it, so a transient store or OpenFGA fault
 	// on a cache miss serves that workspace instead of a 503 (w32/m446).
 	recent *core.TTLCache[string]
-	// Audit records the members.AcceptInvite row for each login-time invite
-	// redemption (w1/m33) — the one membership mutation that happens outside a
-	// feature verb's authorize interception. Nil => unrecorded (store-off /
-	// ssh-gateway), the same degrade as core.Base's own sink.
-	Audit core.AuditSink
-	// RequireVerifiedInviteEmail gates login-time invite redemption on the caller's
-	// email being Kratos-verified (BEX_REQUIRE_VERIFIED_INVITE_EMAIL, w1/m53).
-	// Secure by DEFAULT (w1/m65 F13): true unless explicitly set to 0/false, so an
-	// unverified address can't claim another user's invite. The emailed
-	// ?invite=<token> bearer link redeems regardless of this flag.
-	RequireVerifiedInviteEmail bool
-	// OrgTuples writes the org role tuple of someone a login-time invite
-	// redemption made an org Member (w7/m464). Nil when authz is off.
-	OrgTuples core.OrganizationTupleWriter
 }
 
 // NewTenantService wires the store-backed resolver + onboarding mint. granter
@@ -220,8 +203,9 @@ const (
 )
 
 // EnsureTenant resolves a human identity's PERSONAL tenant on login (minting it
-// on first login) and redeems any workspace invites addressed to its email.
-// Returns the personal tenant's id. Idempotent: concurrent first logins yield
+// on first login). It joins no invited workspace: as on Render, an invitee
+// joins by clicking Join (members.AcceptInvite, w10/m1104). email only names a
+// signup workspace. Returns the personal tenant's id. Idempotent: concurrent first logins yield
 // one tenant (the store's unique owner_identity_id gate). The owner is granted
 // admin on workspace:tea-<id> so it can authorize its own resources — verified,
 // not just attempted, on every cache-miss call (ensureGranted), not only a fresh
@@ -239,10 +223,10 @@ const (
 // resolution keeps the admin grant pinned to the workspace the caller actually
 // owns. A returning caller costs one owner-keyed SELECT (TenantForOwner); only a
 // first login falls to the idempotent CreateTenantWithMember upsert.
-func (t *Service) EnsureTenant(ctx context.Context, identityID, email string, emailVerified bool) (string, error) {
+func (t *Service) EnsureTenant(ctx context.Context, identityID, email string) (string, error) {
 	// ADR086: the tombstone wins over even a positive tenant cache entry. It is
-	// checked before invite redemption and tenant creation so cleanup can never
-	// race a request into reminting the personal workspace.
+	// checked before tenant creation so cleanup can never race a request into
+	// reminting the personal workspace.
 	//
 	// A tombstone that cannot be read fails the request closed, cache or no
 	// cache: an unreadable tombstone could be a deletion in progress, and only
@@ -262,12 +246,6 @@ func (t *Service) EnsureTenant(ctx context.Context, identityID, email string, em
 	if tid, ok := t.cache.Get(key); ok {
 		return tid, nil
 	}
-	// Redeem pending invites on the cache-miss path (a fresh signup is always a
-	// miss, so a new teammate lands in the workspace immediately; a returning
-	// caller redeems within the cache TTL). Done before the personal-tenant
-	// resolution so the two are independent; acceptInvites no-ops without an email.
-	t.acceptInvites(ctx, identityID, email, emailVerified)
-
 	tenant, err := t.personalTenant(ctx, identityID)
 	if errors.Is(err, errOwnerBindingEnded) {
 		// The binding ended while this request granted admin; the grant is taken
@@ -366,137 +344,6 @@ func (t *Service) personalTenant(ctx context.Context, identityID string) (store.
 		return store.Tenant{}, StepFailed(StepRevoke, DepAuthz, err)
 	}
 	return store.Tenant{}, errOwnerBindingEnded
-}
-
-// acceptInvites redeems every pending invite addressed to the caller's email
-// into a membership + its OpenFGA role tuple — how an invited teammate lands in
-// the workspace on first login (w4/m12). The membership row and durable
-// reconciliation intent commit in one Postgres transaction. OpenFGA remains an
-// asynchronous side effect, but a failed write is retained for the members
-// worker instead of being silently stranded after accepted_at becomes terminal.
-// No email (a machine caller, or an identity without the trait) means nothing to
-// redeem.
-func (t *Service) acceptInvites(ctx context.Context, identityID, email string, emailVerified bool) {
-	if email == "" {
-		return
-	}
-	// w1/m53: an invite addresses an email, and Kratos issues a session before the
-	// address is verified — so an attacker who registers with a victim's
-	// not-yet-signed-up invited address would otherwise redeem their invite on
-	// first login. When RequireVerifiedInviteEmail is set, refuse redemption for an
-	// unverified email. Default off preserves the current behavior on deployments
-	// whose email-verification UX isn't complete yet (docs/ADR024-members.md).
-	if t.RequireVerifiedInviteEmail && !emailVerified {
-		log.Printf("tenancy: skipping invite redemption for %s: email %s not verified", identityID, email)
-		return
-	}
-	t.acceptOrganizationInvites(ctx, email, identityID)
-	accepted, err := t.store.AcceptInvitesForEmail(ctx, email, identityID)
-	if err != nil {
-		if errors.Is(err, store.ErrAccountDeletionPending) {
-			return
-		}
-		log.Printf("tenancy: redeeming invites for %s: %v", identityID, err)
-		return
-	}
-	for _, inv := range accepted {
-		// The caller is the ACCEPTING identity — the teammate joining on login,
-		// method "session" by construction (only session callers reach EnsureTenant).
-		core.RecordInviteAccepted(ctx, t.Audit, time.Now(),
-			inv.TenantID, inv.ID, inv.Email, inv.Role, identityID, methodSession)
-		// An org workspace's invite made a new person a Member of its org
-		// (w7/m464, ADR115 D4): their org tuple and AddOrgMemberEvent.
-		if inv.JoinedOrganizationID != "" {
-			core.JoinedOrganization(ctx, t.OrgTuples, t.Audit, time.Now(), inv.JoinedOrganizationID, identityID, methodSession)
-		}
-	}
-	if t.granter == nil {
-		for _, inv := range accepted {
-			t.completeInviteRoleReconciliation(ctx, inv, identityID)
-		}
-		return
-	}
-	for _, inv := range accepted {
-		if err := t.reconcileInviteRole(ctx, inv.TenantID, "user:"+identityID, inv.Role); err != nil {
-			log.Printf("tenancy: reconciling %s on workspace %s to %s: %v", inv.Role, inv.TenantID, identityID, err)
-			t.failInviteRoleReconciliation(ctx, inv, identityID, err)
-			continue
-		}
-		t.completeInviteRoleReconciliation(ctx, inv, identityID)
-	}
-	// The caller's cached resolution (their personal workspace) stays valid — a
-	// new membership elsewhere doesn't unseat it, and the switcher's workspace
-	// list (ListTenantsForSubject) is uncached, so the invited workspace shows
-	// immediately. Which of several workspaces is "active" is a w1/m9 concern
-	// (single-tenant resolution), not this feature's.
-}
-
-func (t *Service) completeInviteRoleReconciliation(ctx context.Context, inv store.Invite, subject string) {
-	if queue, ok := t.store.(members.RoleReconciliationStore); ok {
-		if err := queue.CompleteRoleReconciliation(ctx, inv.TenantID, subject, inv.Role); err != nil {
-			log.Printf("tenancy: acknowledging role reconciliation for %s/%s: %v", inv.TenantID, subject, err)
-		}
-	}
-}
-
-func (t *Service) failInviteRoleReconciliation(ctx context.Context, inv store.Invite, subject string, reconcileErr error) {
-	if queue, ok := t.store.(members.RoleReconciliationStore); ok {
-		if err := queue.FailRoleReconciliation(ctx, inv.TenantID, subject, inv.Role, reconcileErr.Error()); err != nil {
-			log.Printf("tenancy: retaining failed role reconciliation for %s/%s: %v", inv.TenantID, subject, err)
-		}
-	}
-}
-
-// reconcileInviteRole revokes every OTHER role tuple the subject already holds
-// on the workspace and grants the invited role, so redeeming an invite for
-// someone who is already a member at a different role leaves EXACTLY the invited
-// role (w1/m65 F7) — the OR-based model would otherwise keep the higher of the
-// two effective. round-19 #3: the revokes run BEFORE the grant so a partial
-// failure strands the subject under-privileged (fail-closed, repaired by the
-// role-reconciliation outbox) instead of riding a union of old+new. Best-effort
-// like the grant it replaces; check-before-revoke skips absent tuples, and with
-// no checker it degrades to grant-only (prior behavior).
-func (t *Service) reconcileInviteRole(ctx context.Context, tenantID, subject, role string) error {
-	if t.granter == nil {
-		return nil
-	}
-	checker, ok := t.granter.(core.Checker)
-	if ok {
-		if err := t.revokeOtherRoles(ctx, checker, tenantID, subject, role); err != nil {
-			return err
-		}
-	}
-	return t.granter.GrantWorkspaceRole(ctx, tenantID, subject, role)
-}
-
-// revokeOtherRoles removes every role tuple except `role`, check-before-revoke.
-func (t *Service) revokeOtherRoles(ctx context.Context, checker core.Checker, tenantID, subject, role string) error {
-	for _, other := range members.Roles {
-		if other == role {
-			continue
-		}
-		var has bool
-		var err error
-		if fresh, ok := t.granter.(core.FreshChecker); ok {
-			has, err = fresh.CheckFresh(ctx, subject, other, "workspace:"+tenantID)
-		} else {
-			has, err = checker.Check(ctx, subject, other, "workspace:"+tenantID)
-		}
-		if err == nil && !has {
-			continue // definitively absent — nothing to revoke
-		}
-		// round-5 finding 16: a Check ERROR must NOT be folded into "role absent".
-		// The old `err != nil || !has` skipped the revoke on a transient OpenFGA
-		// failure, leaving a higher stale role tuple the OR-based model keeps
-		// effective — and this login path has no retry driver. On an indeterminate
-		// check, attempt the revoke anyway: deleting an absent tuple is a no-op
-		// (authz.RevokeWorkspaceMember is idempotent), and a real error surfaces
-		// to the caller instead of being silently swallowed.
-		if err := t.granter.RevokeWorkspaceMember(ctx, tenantID, subject, other); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // ensureGranted makes identityID admin of workspace:tenantID unless it already
@@ -810,6 +657,36 @@ func (t *Service) RevokeWorkspaceKey(ctx context.Context, tenantID, clientID str
 	return t.store.BumpOAuthRevocation(ctx, clientID, clientID)
 }
 
+// revokeOtherRoles removes every role tuple except `role` ("" removes all),
+// check-before-revoke.
+func (t *Service) revokeOtherRoles(ctx context.Context, checker core.Checker, tenantID, subject, role string) error {
+	for _, other := range members.Roles {
+		if other == role {
+			continue
+		}
+		var has bool
+		var err error
+		if fresh, ok := t.granter.(core.FreshChecker); ok {
+			has, err = fresh.CheckFresh(ctx, subject, other, "workspace:"+tenantID)
+		} else {
+			has, err = checker.Check(ctx, subject, other, "workspace:"+tenantID)
+		}
+		if err == nil && !has {
+			continue // definitively absent — nothing to revoke
+		}
+		// round-5 finding 16: a Check ERROR must NOT be folded into "role absent":
+		// skipping the revoke on a transient OpenFGA failure would leave a stale
+		// role tuple the OR-based model keeps effective. On an indeterminate
+		// check, attempt the revoke anyway: deleting an absent tuple is a no-op
+		// (authz.RevokeWorkspaceMember is idempotent), and a real error surfaces
+		// to the caller instead of being silently swallowed.
+		if err := t.granter.RevokeWorkspaceMember(ctx, tenantID, subject, other); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // revokeKeyRoles removes every role tuple a key holds in tenantID, not only
 // the one its row names: a role change still converging can leave it a tuple
 // the row no longer names (w9/m481). Check-before-revoke, as
@@ -860,34 +737,4 @@ func signupWorkspaceName(name, email string) string {
 		return ""
 	}
 	return who + "'s Workspace"
-}
-
-// organizationInviteStore is the org invites' login-time redemption; the
-// production store has it, a TenantStore fake need not.
-type organizationInviteStore interface {
-	AcceptOrganizationInvitesForEmail(ctx context.Context, email, subject string) ([]store.OrganizationInvite, error)
-}
-
-// acceptOrganizationInvites redeems the org invites addressed to the caller's
-// verified email on sign-in (w7/m464, ADR115 D4), as workspace invites are:
-// the new member's org tuple and Render's AcceptOrgInviteEvent.
-func (t *Service) acceptOrganizationInvites(ctx context.Context, email, identityID string) {
-	invites, ok := t.store.(organizationInviteStore)
-	if !ok {
-		return
-	}
-	joined, err := invites.AcceptOrganizationInvitesForEmail(ctx, email, identityID)
-	if err != nil {
-		if !errors.Is(err, store.ErrAccountDeletionPending) {
-			log.Printf("tenancy: redeeming organization invites for %s: %v", identityID, err)
-		}
-		return
-	}
-	for _, inv := range joined {
-		if err := core.WriteOrgTuples(ctx, t.OrgTuples, []core.Tuple{core.OrgRoleTuple(inv.OrganizationID, identityID, inv.Role)}, nil); err != nil {
-			log.Printf("tenancy: writing %s's membership of organization %s: %v", identityID, inv.OrganizationID, err)
-		}
-		core.RecordOrganizationEventAs(ctx, t.Audit, time.Now(), core.AuditVerbOrgInviteAccepted, inv.OrganizationID, identityID, methodSession,
-			core.OrganizationAudit{Target: core.InviteTarget(inv.ID), TargetName: inv.Email, RoleTo: inv.Role})
-	}
 }

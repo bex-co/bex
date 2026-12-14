@@ -430,7 +430,7 @@ func (a *oryAuth) middleware(next http.Handler) http.Handler {
 			// after the person (w3/m246).
 			ctx := core.WithIdentity(r.Context(), id)
 			if a.onboard != nil && id.Human {
-				if _, err := a.onboard.EnsureTenant(ctx, id.Subject, id.Email, id.EmailVerified); err != nil {
+				if _, err := a.onboard.EnsureTenant(ctx, id.Subject, id.Email); err != nil {
 					var coded *core.CodedError
 					if errors.As(err, &coded) {
 						core.WriteErr(w, err)
@@ -819,8 +819,8 @@ func (a *oryAuth) whoami(r *http.Request) (core.Identity, signins.Session, error
 		return core.Identity{}, signins.Session{}, nil
 	}
 	a.admission.markAuthenticated(r)
-	// traits.email is the standard Kratos identity schema's email field — the key
-	// a pending workspace invite is redeemed against on this caller's first login.
+	// traits.email is the standard Kratos identity schema's email field — the
+	// address an invite must be sent to for this caller to accept it (w10/m1104).
 	// traits.name is bex's optional display-name trait (w4/m25); "" when unset.
 	email := strings.ToLower(out.Identity.Traits.Email)
 	emailVerified := false

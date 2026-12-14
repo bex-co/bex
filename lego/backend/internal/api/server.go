@@ -825,6 +825,9 @@ type Deps struct {
 	MembersRevoker members.RoleRevoker
 	Mailer         members.Mailer
 	InviteBaseURL  string
+	// MembersRequireVerifiedInviteEmail refuses accepting an invite until the
+	// caller's email is Kratos-verified (BEX_REQUIRE_VERIFIED_INVITE_EMAIL).
+	MembersRequireVerifiedInviteEmail bool
 	// KeyBinder, when set (the control-plane store is wired), ties each minted
 	// API key to the caller's tenant (w1/m9). nil => keys mint unbound (store off).
 	KeyBinder apikeys.KeyBinder
@@ -1497,6 +1500,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Base: base, Store: d.MembersStore, Granter: d.MembersGranter,
 		Revoker: d.MembersRevoker, Mailer: d.Mailer, InviteBaseURL: d.InviteBaseURL,
 		Identities: identityEmailLookup{d.Identities}, OrgTuples: d.OrgTuples,
+		RequireVerifiedInviteEmail: d.MembersRequireVerifiedInviteEmail,
 	}
 	if statuses, ok := d.Identities.(members.LoginStatusReader); ok {
 		membersSvc.LoginStatuses = statuses
@@ -1793,7 +1797,7 @@ func (a identityEmailLookup) LookupEmails(ctx context.Context, subjects []string
 }
 
 func memberAttrs(attrs workspaces.IdentityAttrs) members.IdentityAttrs {
-	return members.IdentityAttrs{Email: attrs.Email, MFAEnabled: attrs.MFAEnabled}
+	return members.IdentityAttrs{Email: attrs.Email, EmailVerified: attrs.EmailVerified, MFAEnabled: attrs.MFAEnabled}
 }
 
 // Feature registration contracts. A feature implements the fragments it has; the

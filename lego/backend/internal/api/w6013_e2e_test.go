@@ -38,9 +38,10 @@ import (
 // — the same harness multiworkspace_e2e_test.go uses (real Postgres, real
 // OpenFGA, the real REST router, the real store-backed resolver) — driving the
 // EXACT scenario w6/013 diagnosed: an invited viewer's default workspace is
-// often the workspace they were invited into, not the one they own, because
-// EnsureTenant redeems a pending invite before minting the invitee's personal
-// tenant (so the invited membership is older — the default).
+// often the workspace they were invited into, not the one they own (until
+// w10/m1104 EnsureTenant redeemed a pending invite before minting the
+// invitee's personal tenant, so the invited membership was older — the
+// default; an invitee who joins after signing up can still have it so).
 //
 //	BEX_TEST_DB_URI=postgres://postgres:pw@localhost:5433/postgres?sslmode=disable \
 //	BEX_TEST_OPENFGA_URL=http://127.0.0.1:58085 \

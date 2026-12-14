@@ -5,6 +5,7 @@ import { getClient } from "@/common/apollo/client";
 import { reportSignOut } from "@/common/lib/ory/report-sign-out";
 import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-block";
 import { forgetTwoFactorSetupDismissal } from "@/features/workspaces/lib/two-factor-setup-dismissal";
+import { forgetInviteDismissals } from "@/features/invites/invite-dismissal";
 
 /**
  * True when Kratos refuses the logout flow because there is already no
@@ -32,6 +33,10 @@ export async function clearBrowserAccountState(): Promise<void> {
   // And the dismissed 2FA setup reminder, as Render's sign-out forgets it
   // (w1/259): the next account is reminded afresh.
   forgetTwoFactorSetupDismissal();
+  // And the invites it dismissed (w10/m1104): Render's sign-out clears its
+  // render-team-invite-dismissed-<id> keys too, so the next account is
+  // offered its own invites afresh.
+  forgetInviteDismissals();
   await getClient().clearStore();
 }
 

@@ -73,7 +73,20 @@ const (
 	// member, which is how inviting an existing admin at the default role used to
 	// demote them (w1/m82).
 	InviteErrorAlreadyMember = "MEMBER_ALREADY_EXISTS"
+	// InviteErrorEmailMismatch refuses accepting an invite addressed to
+	// another email (w10/m1104): as on Render, an invite joins only the person
+	// it was sent to, and its message is Render's own sentence.
+	InviteErrorEmailMismatch = "INVITE_EMAIL_MISMATCH"
 )
+
+// InviteEmailMismatchMessage is Render's dashboard sentence for an invite
+// accepted by another account (its acceptTeamInvite and acceptOrgInvite
+// errors containing "different email address").
+const InviteEmailMismatchMessage = "This invite was sent to a different email address. Please switch accounts to accept the invite."
+
+// InviteRef names the invite an accept redeems: the token its email carried,
+// or its id from the caller's own pending invites. Exactly one is set.
+type InviteRef = store.InviteRef
 
 // The membership-invariant refusals (w5/m101, docs/ADR024-members.md § The
 // membership-invariant matrix). Each wraps core.ErrConflict — the same class
@@ -122,8 +135,8 @@ type Service struct {
 	Granter RoleGranter
 	Revoker RoleRevoker
 	// Mailer delivers the invite email. Nil => the invite row is written but no
-	// mail is sent (the recipient can still be told out-of-band, and the invite
-	// redeems on their next login by email match).
+	// mail is sent (the recipient can still be told out-of-band, and accepts it
+	// from their pending invites once signed in with the invited email).
 	Mailer Mailer
 	// InviteTTL overrides DefaultInviteTTL (tests). Zero => DefaultInviteTTL.
 	InviteTTL time.Duration
@@ -133,8 +146,14 @@ type Service struct {
 	InviteRandom io.Reader
 	// InviteBaseURL is the dashboard origin the invite email links to (e.g.
 	// https://dashboard.bex.co). Empty => the email carries instructions without a
-	// deep link (acceptance is by email match regardless).
+	// deep link (the invitee still accepts from their pending invites).
 	InviteBaseURL string
+	// RequireVerifiedInviteEmail refuses reading or accepting the caller's
+	// invites until their email is Kratos-verified
+	// (BEX_REQUIRE_VERIFIED_INVITE_EMAIL, w1/m53, secure by default): an invite
+	// is accepted only by its addressee (w10/m1104), so an address someone
+	// merely typed in at sign-up must not count as theirs.
+	RequireVerifiedInviteEmail bool
 	// Identities resolves a member's email + MFA state from the identity
 	// provider — the same enrichment the owners API performs (w6/m2, w1/m33).
 	// Nil (BEX_KRATOS_ADMIN_URL unset) => Email/MFAEnabled omitted (honest
@@ -205,10 +224,14 @@ type MembersStore interface {
 	// only its hash is at rest, so the old plaintext cannot be re-emailed);
 	// accepted/unknown is ErrNotFound.
 	RefreshInvite(ctx context.Context, tenantID, id, token string, expiresAt time.Time) (store.Invite, error)
-	// AcceptInviteByToken redeems one invite by its emailed token for subject —
-	// the direct-accept path (w1/m33); plan/seat guards run at redemption
-	// exactly like the login-time email match.
-	AcceptInviteByToken(ctx context.Context, token, subject string) (store.Invite, error)
+	// AcceptInvite redeems one invite, by its emailed token or its id, for
+	// subject whose verified email is email; another address is
+	// store.ErrInviteEmailMismatch (w10/m1104). Plan and seat guards run at
+	// redemption.
+	AcceptInvite(ctx context.Context, ref store.InviteRef, subject, email string) (store.Invite, error)
+	// PendingInvitesForEmail lists the outstanding invites addressed to email:
+	// what the invitee's dialog offers (w10/m1104).
+	PendingInvitesForEmail(ctx context.Context, email string) ([]store.Invite, error)
 	// OwnerIDsForSubjects resolves each subject's stable opaque "own-" id,
 	// minting one on first sight — the same identity enrichment the owners API
 	// performs (workspaces.WorkspaceStore, w6/m7). *store.PGStore satisfies it.
@@ -244,8 +267,11 @@ type KeyBindingStore interface {
 // Render's Team Members query carries user.otpEnabled; bex spells it
 // mfaEnabled, matching its own owners read API).
 type IdentityAttrs struct {
-	Email      string
-	MFAEnabled bool
+	Email string
+	// EmailVerified is Kratos' verification state for Email: what decides
+	// whether the caller's invites are theirs (w10/m1104).
+	EmailVerified bool
+	MFAEnabled    bool
 }
 
 // IdentityLookup resolves a subject's identity attributes from the identity
@@ -706,8 +732,8 @@ func (s *Service) ListInvites(ctx context.Context, workspaceID string) ([]Invite
 // Invite records a pending invite to email at role and emails it. Admin-only
 // (can_manage). Refuses the plan's per-workspace member cap (Hobby is
 // single-member) counting accepted members + outstanding invites, and a bad
-// email/role. The invite redeems on the recipient's first login by email match
-// (internal/api/tenancy.go); the token backs a direct-accept link.
+// email/role. The invitee joins by accepting it signed in with that email,
+// from the emailed link or their pending invites (AcceptInvite, w10/m1104).
 func (s *Service) Invite(ctx context.Context, workspaceID, email, role string) (InviteView, error) {
 	// The allowed-write audit row is deferred to after the invite row exists —
 	// its target (the invite id) is minted by the store, so recording at
@@ -859,7 +885,11 @@ func (s *Service) ResendInvite(ctx context.Context, workspaceID, inviteID string
 
 // InvitePreview is the minimal authenticated context needed to review a link.
 // It exposes no bearer or invitee address; AlreadyMember is caller-specific.
+// InviteID names the invite, so a dialog dismissed from the link stays
+// dismissed when the same invite is offered from the caller's pending invites
+// (Render keys its dismissal by the invite's id, w10/m1104).
 type InvitePreview struct {
+	InviteID      string `json:"inviteId"`
 	WorkspaceID   string `json:"workspaceId"`
 	WorkspaceName string `json:"workspaceName"`
 	Role          string `json:"role"`
@@ -909,7 +939,7 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 	if err != nil {
 		return InvitePreview{}, mapAcceptInviteErr(err)
 	}
-	view := InvitePreview{WorkspaceID: inv.TenantID, WorkspaceName: tenant.Label(), Role: wireRole(inv.Role), AlreadyMember: alreadyMember}
+	view := InvitePreview{InviteID: inv.ID, WorkspaceID: inv.TenantID, WorkspaceName: tenant.Label(), Role: wireRole(inv.Role), AlreadyMember: alreadyMember}
 	if alreadyMember {
 		view.Role = wireRole(member.Role)
 	}
@@ -920,36 +950,128 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 	return view, nil
 }
 
-// AcceptInvite redeems an invite by its emailed token for the CALLER — the
-// direct-accept path that works when the recipient signed up under a different
-// email than the one invited (the login-time email match can never redeem
-// those). The token is the capability; the gate here is only "an authenticated,
-// onboarded caller" (can_view on their own workspace — every fresh signup's
-// personal workspace grants it), not membership of the joined workspace, which
-// is exactly what's being established. Plan/seat guards run at redemption in
-// the store, same as the login path.
-func (s *Service) AcceptInvite(ctx context.Context, token string) (AcceptedInviteView, error) {
+// ReceivedInviteView is a pending workspace invite addressed to the caller:
+// what Render's invite dialog reads from user.teamInvites (w10/m1104). It
+// carries no token; the invitee accepts it by id.
+type ReceivedInviteView struct {
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspaceName string `json:"workspaceName"`
+	Role          string `json:"role"`
+	InviterEmail  string `json:"inviterEmail,omitempty"`
+	ExpiresAt     string `json:"expiresAt"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+// inviteeEmail is the address the caller's invites must be sent to (w10/m1104):
+// a session's own email trait, else the identity provider's record of the
+// subject (a human OAuth token carries none). "" when the caller has none,
+// which no invite matches. With RequireVerifiedInviteEmail an unverified
+// address is refused rather than trusted.
+func (s *Service) inviteeEmail(ctx context.Context, id core.Identity) (string, error) {
+	email, verified := id.Email, id.EmailVerified
+	if email == "" && s.Identities != nil {
+		attrs := s.Identities.LookupIdentities(ctx, []string{id.Subject})[id.Subject]
+		email, verified = attrs.Email, attrs.EmailVerified
+	}
+	if email != "" && s.RequireVerifiedInviteEmail && !verified {
+		return "", core.NewEmailVerificationRequiredError()
+	}
+	return strings.ToLower(email), nil
+}
+
+// receivedInvitesCaller is the head the caller's own invite reads and accepts
+// share: a human or platform client (an API key or a delegated third-party
+// token joins nothing, w34-routine/044), signed in and onboarded (can_view on
+// their own workspace, which every signup holds), with the store wired. It
+// returns the caller and the address their invites must be sent to.
+func (s *Service) receivedInvitesCaller(ctx context.Context) (core.Identity, string, error) {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return core.Identity{}, "", err
+	}
+	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+		return core.Identity{}, "", err
+	}
+	if s.Store == nil {
+		return core.Identity{}, "", ErrMembersUnavailable
+	}
+	id, ok := core.IdentityFrom(ctx)
+	if !ok {
+		return core.Identity{}, "", core.ErrForbidden
+	}
+	email, err := s.inviteeEmail(ctx, id)
+	return id, email, err
+}
+
+// inviterEmails resolves the inviters of a caller's invites at once; a miss
+// leaves the email out.
+func (s *Service) inviterEmails(ctx context.Context, subjects []string) map[string]string {
+	if s.Identities == nil || len(subjects) == 0 {
+		return nil
+	}
+	emails, _ := s.Identities.LookupEmails(ctx, subjects)
+	return emails
+}
+
+// ListReceivedInvites lists the pending workspace invites addressed to the
+// caller's email, oldest first, as Render's dialog reads user.teamInvites
+// (w10/m1104). Reading them joins nothing.
+func (s *Service) ListReceivedInvites(ctx context.Context) ([]ReceivedInviteView, error) {
+	_, email, err := s.receivedInvitesCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if email == "" {
+		return []ReceivedInviteView{}, nil
+	}
+	invs, err := s.Store.PendingInvitesForEmail(ctx, email)
+	if err != nil {
+		return nil, mapStoreErr(err)
+	}
+	inviters := make([]string, 0, len(invs))
+	for _, inv := range invs {
+		inviters = append(inviters, inv.InvitedBy)
+	}
+	emails := s.inviterEmails(ctx, inviters)
+	out := make([]ReceivedInviteView, 0, len(invs))
+	for _, inv := range invs {
+		tenant, err := s.Store.GetTenant(ctx, inv.TenantID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue // deleted since the read
+		}
+		if err != nil {
+			return nil, mapStoreErr(err)
+		}
+		out = append(out, ReceivedInviteView{
+			ID: inv.ID, WorkspaceID: inv.TenantID, WorkspaceName: tenant.Label(), Role: wireRole(inv.Role),
+			InviterEmail: emails[inv.InvitedBy], ExpiresAt: rfc3339(inv.ExpiresAt), CreatedAt: rfc3339(inv.CreatedAt),
+		})
+	}
+	return out, nil
+}
+
+// AcceptInvite joins the CALLER to the workspace an invite names, by the token
+// its email carried or by its id from their pending invites, when the invite
+// was sent to the caller's verified email (w10/m1104). As on Render, the
+// invitee's click is the only way in: signing in redeems nothing, and an
+// account signed in with another email is refused INVITE_EMAIL_MISMATCH with
+// Render's sentence, so a forwarded or leaked link no longer lets anyone else
+// join. The gate is "an authenticated, onboarded caller", not membership of
+// the joined workspace, which is what's being established. Plan/seat guards
+// run at redemption in the store.
+func (s *Service) AcceptInvite(ctx context.Context, ref InviteRef) (AcceptedInviteView, error) {
 	// Redeeming an invite establishes a durable workspace membership that
 	// outlives the caller's credential; a workspace-bound API key or a
 	// delegated third-party OAuth token may not join a workspace (w34-routine/044,
 	// round 24 H-1).
-	if err := s.AuthorizeMintClass(ctx); err != nil {
+	id, email, err := s.receivedInvitesCaller(ctx)
+	if err != nil {
 		return AcceptedInviteView{}, err
 	}
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+	if ref, err = inviteRef(ref); err != nil {
 		return AcceptedInviteView{}, err
 	}
-	if s.Store == nil {
-		return AcceptedInviteView{}, ErrMembersUnavailable
-	}
-	if strings.TrimSpace(token) == "" {
-		return AcceptedInviteView{}, core.NewBadRequestError(InviteErrorInvalid, "missing invite token", nil)
-	}
-	id, ok := core.IdentityFrom(ctx)
-	if !ok {
-		return AcceptedInviteView{}, core.ErrForbidden
-	}
-	inv, err := s.Store.AcceptInviteByToken(ctx, token, id.Subject)
+	inv, err := s.Store.AcceptInvite(ctx, ref, id.Subject, email)
 	if err != nil {
 		return AcceptedInviteView{}, mapAcceptInviteErr(err)
 	}
@@ -969,10 +1091,24 @@ func (s *Service) AcceptInvite(ctx context.Context, token string) (AcceptedInvit
 	return view, nil
 }
 
+// inviteRef trims a caller's invite reference and refuses one naming nothing.
+// The token wins when both are given.
+func inviteRef(ref InviteRef) (InviteRef, error) {
+	if token := strings.TrimSpace(ref.Token); token != "" {
+		return InviteRef{Token: token}, nil
+	}
+	if id := strings.TrimSpace(ref.ID); id != "" {
+		return InviteRef{ID: id}, nil
+	}
+	return InviteRef{}, core.NewBadRequestError(InviteErrorInvalid, "missing invite token or id", nil)
+}
+
 func mapAcceptInviteErr(err error) error {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return core.NewNotFoundError(InviteErrorInvalid, "invite token is invalid", nil)
+		return core.NewNotFoundError(InviteErrorInvalid, "invite is invalid", nil)
+	case errors.Is(err, store.ErrInviteEmailMismatch):
+		return core.NewForbiddenError(InviteErrorEmailMismatch, InviteEmailMismatchMessage, nil)
 	case errors.Is(err, store.ErrInviteAlreadyAccepted):
 		return core.NewBadRequestError(InviteErrorAlreadyAccepted, "invite has already been accepted", nil)
 	case errors.Is(err, store.ErrInviteExpired):
@@ -987,9 +1123,8 @@ func mapAcceptInviteErr(err error) error {
 	}
 }
 
-// recordAccepted writes the members.AcceptInvite audit row for a token
-// redemption — the caller is the accepting identity, mirroring what the login
-// path records (internal/api/tenancy.go).
+// recordAccepted writes the members.AcceptInvite audit row for an accepted
+// invite; the caller is the accepting identity.
 func (s *Service) recordAccepted(ctx context.Context, inv store.Invite, id core.Identity) {
 	if s.Base == nil {
 		return

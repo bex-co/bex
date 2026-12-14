@@ -223,11 +223,13 @@ mutation RemoveOrganizationMember($organizationId: String!, $userId: String!) {
 }
 
 # An org invite's emailed link (/invite#org-invite=<token>, w7/083): review it
-# without accepting, then redeem it for the signed-in caller, whatever email
-# they signed in with. A used link answers INVITE_ALREADY_ACCEPTED, a lapsed
-# one INVITE_EXPIRED, an unknown one INVITE_INVALID.
+# without accepting, then redeem it for the signed-in invitee (another email is
+# INVITE_EMAIL_MISMATCH, w10/m1104). A used link answers
+# INVITE_ALREADY_ACCEPTED, a lapsed one INVITE_EXPIRED, an unknown one
+# INVITE_INVALID.
 query OrganizationInvitePreview($token: String!) {
   organizationInvitePreview(token: $token) {
+    inviteId
     organizationId
     organizationName
     role
@@ -236,8 +238,10 @@ query OrganizationInvitePreview($token: String!) {
   }
 }
 
-mutation AcceptOrganizationInvite($token: String!) {
-  acceptOrganizationInvite(token: $token) {
+# Join the org an invite names, by the emailed token or by the id of one of the
+# caller's pending invites; only the invited email may (w10/m1104).
+mutation AcceptOrganizationInvite($token: String, $inviteId: String) {
+  acceptOrganizationInvite(token: $token, inviteId: $inviteId) {
     organizationId
     organizationName
     role

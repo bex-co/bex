@@ -1,6 +1,9 @@
 import { CombinedGraphQLErrors, ServerError } from "@apollo/client/errors";
 import { describe, expect, it } from "vitest";
-import { classifyInviteRedemptionError } from "../invite-redemption-error";
+import {
+  classifyInviteRedemptionError,
+  joinErrorOf,
+} from "../invite-redemption-error";
 
 function gqlError(code: string, message = "copy may change") {
   return new CombinedGraphQLErrors({
@@ -22,6 +25,7 @@ describe("classifyInviteRedemptionError", () => {
     ["INVITE_EXPIRED", "expired"],
     ["INVITE_INVALID", "terminal"],
     ["INVITE_PLAN_LIMIT", "plan-limit"],
+    ["INVITE_EMAIL_MISMATCH", "email-mismatch"],
     ["UNAUTHENTICATED", "terminal"],
     ["FORBIDDEN", "terminal"],
   ] as const)("classifies stable GraphQL code %s", (code, expected) => {
@@ -50,5 +54,16 @@ describe("classifyInviteRedemptionError", () => {
     [503, "ambiguous"],
   ] as const)("classifies HTTP %s as %s", (status, expected) => {
     expect(classifyInviteRedemptionError(serverError(status))).toBe(expected);
+  });
+});
+
+describe("joinErrorOf", () => {
+  it.each([
+    ["INVITE_EMAIL_MISMATCH", "email-mismatch"],
+    ["INVITE_PLAN_LIMIT", "invites.planLimit"],
+    ["INVITE_INVALID", "failed"],
+    ["INTERNAL_SERVER_ERROR", "failed"],
+  ] as const)("shows %s as %s, Render's sentences", (code, expected) => {
+    expect(joinErrorOf(gqlError(code))).toBe(expected);
   });
 });

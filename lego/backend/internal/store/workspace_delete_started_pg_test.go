@@ -163,15 +163,16 @@ func TestWorkspaceDeleteStartedPG(t *testing.T) {
 		t.Fatalf("precondition: the developer's owed role change: %d rows (%v)", owed, err)
 	}
 
-	// The same email's invites: the workspace being deleted is skipped, and
-	// skipping it does not cost the other workspace its new member.
+	// The same email's invites: the one into the workspace being deleted
+	// answers as an unknown invite, and the other workspace still seats its
+	// new member.
 	newcomer := "newcomer-" + run
-	accepted, err := st.AcceptInvitesForEmail(ctx, email, newcomer)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := st.AcceptInvite(ctx, InviteRef{Token: "tok-" + doomed.ID}, newcomer, email); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an invite into a workspace being deleted: %v, want not found", err)
 	}
-	if len(accepted) != 1 || accepted[0].TenantID != kept.ID {
-		t.Fatalf("redeemed %+v, want only the invite to %s", accepted, kept.ID)
+	accepted, err := st.AcceptInvite(ctx, InviteRef{Token: "tok-" + kept.ID}, newcomer, email)
+	if err != nil || accepted.TenantID != kept.ID {
+		t.Fatalf("redeemed %+v (%v), want the invite to %s", accepted, err, kept.ID)
 	}
 	member := func(workspace, subject string) bool {
 		t.Helper()
@@ -184,7 +185,7 @@ func TestWorkspaceDeleteStartedPG(t *testing.T) {
 	if member(doomed.ID, newcomer) {
 		t.Fatal("an invite seated the newcomer in a workspace being deleted")
 	}
-	if _, err := st.AcceptInviteByToken(ctx, "tok-link-"+run, "linked-"+run); !errors.Is(err, ErrNotFound) {
+	if _, err := st.AcceptInvite(ctx, InviteRef{Token: "tok-link-" + run}, "linked-"+run, "link-"+run+"@example.com"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an invite link into a workspace being deleted: %v, want not found", err)
 	}
 	if member(doomed.ID, "linked-"+run) {

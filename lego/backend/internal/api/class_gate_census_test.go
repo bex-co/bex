@@ -102,8 +102,12 @@ var classGateCensus = map[string]classGate{
 		"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend", "GQL Mutation.resendWorkspaceInvite", "MCP resend_workspace_invite"}},
 	"members.Service.PreviewInvite": {gate: mintGate, ops: []string{
 		"REST POST /v1/invites/preview", "GQL Query.workspaceInvitePreview", "MCP preview_workspace_invite"}},
-	"members.Service.AcceptInvite": {gate: mintGate, ops: []string{
-		"REST POST /v1/invites/accept", "GQL Mutation.acceptWorkspaceInvite", "MCP accept_workspace_invite"}},
+	// The caller's own invites, read and accepted (w10/m1104).
+	"members.Service.receivedInvitesCaller": {gate: mintGate, ops: []string{
+		"REST POST /v1/invites/accept", "GQL Mutation.acceptWorkspaceInvite", "MCP accept_workspace_invite",
+		"GQL Mutation.acceptOrganizationInvite", "MCP accept_organization_invite",
+		"REST GET /v1/viewer/invites", "GQL Query.viewerWorkspaceInvites", "MCP list_viewer_workspace_invites",
+		"GQL Query.viewerOrganizationInvites", "MCP list_viewer_organization_invites"}},
 	"members.Service.ChangeRole": {gate: exportGate, ops: []string{
 		"REST PATCH /v1/workspaces/{workspaceId}/members/{userId}", "REST PATCH /v1/owners/{ownerId}/members/{userId}",
 		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
@@ -113,8 +117,6 @@ var classGateCensus = map[string]classGate{
 		"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member"}},
 	"members.Service.PreviewOrganizationInvite": {gate: mintGate, ops: []string{
 		"GQL Query.organizationInvitePreview", "MCP preview_organization_invite"}},
-	"members.Service.AcceptOrganizationInvite": {gate: mintGate, ops: []string{
-		"GQL Mutation.acceptOrganizationInvite", "MCP accept_organization_invite"}},
 	"members.Service.ChangeOrganizationRole": {gate: mintGate, ops: []string{
 		"GQL Mutation.changeOrganizationMemberRole", "MCP change_organization_member_role"}},
 	"members.Service.authorizeChangeOrganizationRole": {gate: mintGate, ops: []string{
@@ -167,16 +169,22 @@ var classGateCensus = map[string]classGate{
 		branch: "setting a customer-supplied model key (w33/m975 t007)"},
 }
 
-// gatedReads are the reads that take a gate: each previews an invite on the
-// same person-only boundary as accepting it (w34-routine/044), and asks only
-// can_view, so bex.read is its class. A read that asks a write relation is
-// mint instead (the workspace-creation reads, w34-routine/210).
+// gatedReads are the reads that take a gate: each previews an invite, or
+// lists the caller's own (w10/m1104), on the same person-only boundary as
+// accepting one (w34-routine/044), and asks only can_view, so bex.read is its
+// class. A read that asks a write relation is mint instead (the
+// workspace-creation reads, w34-routine/210).
 var gatedReads = map[string]bool{
-	"REST POST /v1/invites/preview":       true,
-	"GQL Query.workspaceInvitePreview":    true,
-	"MCP preview_workspace_invite":        true,
-	"GQL Query.organizationInvitePreview": true,
-	"MCP preview_organization_invite":     true,
+	"REST POST /v1/invites/preview":        true,
+	"GQL Query.workspaceInvitePreview":     true,
+	"MCP preview_workspace_invite":         true,
+	"GQL Query.organizationInvitePreview":  true,
+	"MCP preview_organization_invite":      true,
+	"REST GET /v1/viewer/invites":          true,
+	"GQL Query.viewerWorkspaceInvites":     true,
+	"MCP list_viewer_workspace_invites":    true,
+	"GQL Query.viewerOrganizationInvites":  true,
+	"MCP list_viewer_organization_invites": true,
 }
 
 // classGateCensusOps is every operation a whole-verb gate pins.

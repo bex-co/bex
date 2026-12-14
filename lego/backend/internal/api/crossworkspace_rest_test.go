@@ -199,6 +199,7 @@ var callerScopedRoutes = map[string]bool{
 	// query param, addresses no resource by path; its own can_view gate denies
 	// an ownerId naming a workspace the caller isn't in.
 	"GET /v1/viewer/capabilities":    true,
+	"GET /v1/viewer/invites":         true, // the invites sent to the CALLER's own email (w10/m1104)
 	"GET /v1/owners":                 true,
 	"GET /v1/blueprints":             true,
 	"GET /v1/build-sources":          true, // ownerId-scoped list; its can_view gate denies a foreign ownerId (w2/m254)

@@ -2371,8 +2371,8 @@ type MonthToDateBandwidth {
 }
 
 type Mutation {
-  acceptOrganizationInvite(token: String!): AcceptedOrganizationInvite
-  acceptWorkspaceInvite(token: String!): AcceptedWorkspaceInvite
+  acceptOrganizationInvite(inviteId: String, token: String): AcceptedOrganizationInvite
+  acceptWorkspaceInvite(inviteId: String, token: String): AcceptedWorkspaceInvite
   acknowledgeDatabaseUpgrade(id: String!, runId: String!): Database
   addCustomDomain(confirm: String, id: String!, name: String!): CustomDomain
   addDisk(mountPath: String!, name: String!, serviceId: String!, sizeGB: Int): Disk
@@ -2754,6 +2754,7 @@ type OrganizationInvite {
 
 type OrganizationInvitePreview {
   alreadyMember: Boolean!
+  inviteId: String!
   inviterEmail: String
   organizationId: String!
   organizationName: String!
@@ -3211,6 +3212,8 @@ type Query {
   validateBlueprint(bexYaml: String!, blueprintId: String, ownerId: String): BlueprintValidation
   validateRegistryCredentialUpdate(id: String!, replaceWithExistingId: String, replaceWithNew: RegistryCredentialInput): RegistryCredentialUpdateValidation
   viewerCapabilities(fresh: Boolean, ownerId: String): ViewerCapabilities
+  viewerOrganizationInvites: [ReceivedOrganizationInvite!]!
+  viewerWorkspaceInvites: [ReceivedWorkspaceInvite!]!
   webPushAvailable(ownerId: String): Boolean!
   webPushVapidPublicKey(ownerId: String): String
   webhookDeliveries(cursor: String, endpointId: String!, limit: Int, ownerId: String, sentAfter: String, sentBefore: String, status: String): [WebhookDelivery]
@@ -3247,6 +3250,27 @@ type ReadReplicaView {
   connectionInfo: ReadReplicaConnectionInfo
   id: String
   name: String
+}
+
+type ReceivedOrganizationInvite {
+  createdAt: String
+  expiresAt: String
+  id: String!
+  inviterEmail: String
+  organizationId: String!
+  organizationName: String!
+  role: String!
+}
+
+type ReceivedWorkspaceInvite {
+  avatarDownload: PresignedDownload
+  createdAt: String
+  expiresAt: String
+  id: String!
+  inviterEmail: String
+  role: String!
+  workspaceId: String!
+  workspaceName: String!
 }
 
 type RegistryCredential {
@@ -4229,6 +4253,7 @@ type WorkspaceInvite {
 
 type WorkspaceInvitePreview {
   alreadyMember: Boolean!
+  inviteId: String
   inviterEmail: String
   role: String
   workspaceId: String

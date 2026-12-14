@@ -137,7 +137,7 @@ type Config struct {
 	// ADR047 D2 / m33: the gateway-shared HMAC secret for sandbox exec and the
 	// internal mint verbs.
 	SandboxExecSecret string
-	// w1/m53 + w1/m65 F13: gate login-time invite redemption on a
+	// w1/m53 + w1/m65 F13, w10/m1104: gate accepting an invite on a
 	// Kratos-verified email. Secure by DEFAULT (true); BEX_REQUIRE_VERIFIED_INVITE_EMAIL=0
 	// only for local dev without a verification UX (docs/ADR024-members.md).
 	RequireVerifiedInviteEmail bool

@@ -10,8 +10,13 @@ import { useTranslations } from "@/common/hooks/use-translations";
  * does: the click is the explicit user action (codex #12), so there is no
  * second confirmation. GET /auth/logout keeps its own, since a cross-site link
  * could reach it. A failed sign-out keeps the person here with a toast.
+ * `next` is where the sign-in continues: an invite's Switch accounts returns
+ * to the invite (w10/m1104).
  */
-export function useSignOut(): { signOut: () => void; signingOut: boolean } {
+export function useSignOut(next?: string): {
+  signOut: () => void;
+  signingOut: boolean;
+} {
   const navigate = useNavigate();
   const router = useRouter();
   const { t } = useTranslations();
@@ -24,7 +29,10 @@ export function useSignOut(): { signOut: () => void; signingOut: boolean } {
       try {
         await endBrowserSession();
         await router.invalidate();
-        void navigate({ to: "/auth/login", search: EMPTY_LOGIN_SEARCH });
+        void navigate({
+          to: "/auth/login",
+          search: { ...EMPTY_LOGIN_SEARCH, next },
+        });
       } catch (error) {
         console.error("Logout failed:", error);
         setSigningOut(false);

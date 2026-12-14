@@ -55,7 +55,8 @@ func (m *dualInviteMailer) Send(_ context.Context, to, _, text, _ string) error 
 // workspace invite (workspace B) or organization invite (org B) across REST,
 // GraphQL, or MCP — leaving both invites pending, tenant_members and
 // organization_members untouched, and zero new OpenFGA tuples written — while
-// a human caller still previews and redeems both invites cleanly.
+// a human signed in with another email is refused INVITE_EMAIL_MISMATCH and the
+// invitee previews and redeems both invites cleanly.
 func TestAPIKeyCannotAcceptOrPreviewInvitesE2E(t *testing.T) {
 	run := uniqueRunSuffix()
 	keys := &creatorKeys{run: run, keys: map[string]apikeys.APIKey{}}
@@ -110,14 +111,14 @@ func TestAPIKeyCannotAcceptOrPreviewInvitesE2E(t *testing.T) {
 	upgraded := e.ok(bob, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "scale") { organization { id name } } }`, wsB.ID))
 	orgB := upgraded["changeWorkspacePlan"].(map[string]any)["organization"].(map[string]any)["id"].(string)
 
-	wsInviteeEmail := "carol-ws-" + e.stamp + "@example.com"
+	wsInviteeEmail := carol.Email
 	e.ok(bob, fmt.Sprintf(`mutation { inviteWorkspaceMember(workspaceId: %q, email: %q, role: "DEVELOPER") { id } }`, wsB.ID, wsInviteeEmail))
 	wsToken := mailer.wsLinks[wsInviteeEmail]
 	if wsToken == "" {
 		t.Fatalf("workspace invite mail missing token: %v", mailer.wsLinks)
 	}
 
-	orgInviteeEmail := "carol-org-" + e.stamp + "@example.com"
+	orgInviteeEmail := dave.Email
 	e.ok(bob, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "MEMBER") { id } }`, orgB, orgInviteeEmail))
 	orgToken := mailer.orgLinks[orgInviteeEmail]
 	if orgToken == "" {
@@ -178,7 +179,27 @@ func TestAPIKeyCannotAcceptOrPreviewInvitesE2E(t *testing.T) {
 		t.Fatalf("API key gained OpenFGA access to orgB: allowed=%v err=%v", allowed, err)
 	}
 
-	// Control: a human caller still previews and redeems both invites cleanly.
+	// A human signed in with another email previews the invite but is refused
+	// accepting it, with Render's sentence, on every surface (w10/m1104).
+	if status, body := restAs(t, e.srv, dave, http.MethodPost, "/v1/invites/accept", fmt.Sprintf(`{"token":%q}`, wsToken)); status != http.StatusForbidden || body["code"] != members.InviteErrorEmailMismatch || body["message"] != members.InviteEmailMismatchMessage {
+		t.Errorf("another email's REST accept = %d %v, want 403 %s", status, body, members.InviteErrorEmailMismatch)
+	}
+	e.refused(dave, fmt.Sprintf(`mutation { acceptWorkspaceInvite(token: %q) { workspaceId } }`, wsToken), members.InviteErrorEmailMismatch)
+	e.refused(carol, fmt.Sprintf(`mutation { acceptOrganizationInvite(token: %q) { organizationId } }`, orgToken), members.InviteErrorEmailMismatch)
+	if res := mcpCall(t, e.srv, dave, "accept_workspace_invite", map[string]any{"token": wsToken}); !res.IsError || mcpText(res) != members.InviteErrorEmailMismatch+": "+members.InviteEmailMismatchMessage {
+		t.Errorf("another email's MCP accept = %q, want %s", mcpText(res), members.InviteErrorEmailMismatch)
+	}
+	if res := mcpCall(t, e.srv, carol, "accept_organization_invite", map[string]any{"token": orgToken}); !res.IsError || !strings.HasPrefix(mcpText(res), members.InviteErrorEmailMismatch+": ") {
+		t.Errorf("another email's MCP org accept = %q, want %s", mcpText(res), members.InviteErrorEmailMismatch)
+	}
+	if _, err := e.st.GetTenantMember(ctx, wsB.ID, dave.Subject); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("another email was seated in wsB: %v", err)
+	}
+	if _, err := e.st.GetOrganizationMember(ctx, orgB, carol.Subject); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("another email was seated in orgB: %v", err)
+	}
+
+	// Control: the invitee previews and redeems each invite cleanly.
 	status, prevBody := restAs(t, e.srv, carol, http.MethodPost, "/v1/invites/preview", fmt.Sprintf(`{"token":%q}`, wsToken))
 	if status != http.StatusOK || prevBody["workspaceId"] != wsB.ID {
 		t.Fatalf("human REST preview workspace invite = %d %v", status, prevBody)

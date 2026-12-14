@@ -1379,7 +1379,7 @@ func TestChangePlan_DowngradeRefusedOverOutOfPlanRole(t *testing.T) {
 
 // --- ChangePlan vs. pending invites (w6/m15/t003) ---------------------------
 //
-// A pending invite is a member-in-waiting: store.AcceptInvitesForEmail enforces
+// A pending invite is a member-in-waiting: store.AcceptInvite enforces
 // the workspace's plan at accept time, so a downgrade that counted only
 // tenant_members rows used to succeed and leave the invite silently
 // un-redeemable. The seat + role guards must see the invites, and the refusal

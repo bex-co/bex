@@ -96,11 +96,29 @@ var acceptedInviteGQLType = graphql.NewObject(graphql.ObjectConfig{
 var invitePreviewGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "WorkspaceInvitePreview",
 	Fields: graphql.Fields{
+		"inviteId":      gqlutil.StrField(func(v InvitePreview) any { return v.InviteID }),
 		"workspaceId":   gqlutil.StrField(func(v InvitePreview) any { return v.WorkspaceID }),
 		"workspaceName": gqlutil.StrField(func(v InvitePreview) any { return v.WorkspaceName }),
 		"role":          gqlutil.StrField(func(v InvitePreview) any { return v.Role }),
 		"inviterEmail":  gqlutil.StrField(func(v InvitePreview) any { return v.InviterEmail }),
 		"alreadyMember": gqlutil.ReqBoolField(func(v InvitePreview) any { return v.AlreadyMember }),
+	},
+})
+
+// receivedInviteGQLType is a pending invite addressed to the caller
+// (w10/m1104): Render's user.teamInvites entry, with the workspace's avatar as
+// Render's dialog shows it.
+var receivedInviteGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "ReceivedWorkspaceInvite",
+	Fields: graphql.Fields{
+		"id":             gqlutil.ReqStrField(func(i ReceivedInviteView) any { return i.ID }),
+		"workspaceId":    gqlutil.ReqStrField(func(i ReceivedInviteView) any { return i.WorkspaceID }),
+		"workspaceName":  gqlutil.ReqStrField(func(i ReceivedInviteView) any { return i.WorkspaceName }),
+		"role":           gqlutil.ReqStrField(func(i ReceivedInviteView) any { return i.Role }),
+		"inviterEmail":   gqlutil.StrField(func(i ReceivedInviteView) any { return i.InviterEmail }),
+		"expiresAt":      gqlutil.StrField(func(i ReceivedInviteView) any { return i.ExpiresAt }),
+		"createdAt":      gqlutil.StrField(func(i ReceivedInviteView) any { return i.CreatedAt }),
+		"avatarDownload": gqlutil.AvatarDownloadField(func(i ReceivedInviteView) core.AvatarOwner { return core.WorkspaceAvatar(i.WorkspaceID) }),
 	},
 })
 
@@ -176,6 +194,15 @@ func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 			Args: graphql.FieldConfigArgument{"token": gqlutil.ReqArg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.PreviewInvite(p.Context, p.Args["token"].(string))
+			},
+		},
+		// viewerWorkspaceInvites is the caller's own pending invites
+		// (w10/m1104), what the dashboard's invite dialog offers after
+		// sign-in: Render's user.teamInvites.
+		"viewerWorkspaceInvites": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(receivedInviteGQLType))),
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.ListReceivedInvites(p.Context)
 			},
 		},
 		"workspaceMembers": &graphql.Field{
@@ -318,13 +345,17 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 				return s.ResendInvite(p.Context, p.Args["workspaceId"].(string), p.Args["inviteId"].(string))
 			},
 		},
+		// acceptWorkspaceInvite joins the caller by the emailed token or by
+		// the id of one of their viewerWorkspaceInvites (w10/m1104); only the
+		// invited email may: another is INVITE_EMAIL_MISMATCH.
 		"acceptWorkspaceInvite": &graphql.Field{
 			Type: acceptedInviteGQLType,
 			Args: graphql.FieldConfigArgument{
-				"token": gqlutil.ReqArg(graphql.String),
+				"token":    gqlutil.Arg(graphql.String),
+				"inviteId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.AcceptInvite(p.Context, p.Args["token"].(string))
+				return s.AcceptInvite(p.Context, InviteRef{Token: gqlutil.Str(p.Args, "token"), ID: gqlutil.Str(p.Args, "inviteId")})
 			},
 		},
 	}

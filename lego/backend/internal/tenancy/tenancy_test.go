@@ -181,7 +181,7 @@ func (f *fakeTenantStore) BumpOAuthRevocation(_ context.Context, subject, _ stri
 	return nil
 }
 
-// invite seeds a pending invite the fake redeems on login (test helper).
+// invite seeds a pending invite addressed to email (test helper).
 func (f *fakeTenantStore) invite(email, tenantID, role string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -190,6 +190,10 @@ func (f *fakeTenantStore) invite(email, tenantID, role string) {
 	})
 }
 
+// AcceptInvitesForEmail is the sign-in redemption bex ran until w10/m1104: it
+// is no longer part of TenantStore, but the fake still offers it, so onboarding
+// that went back to redeeming invites through any interface would join the
+// invited workspace here and fail TestEnsureTenantRedeemsNoInvite.
 func (f *fakeTenantStore) AcceptInvitesForEmail(_ context.Context, email, subject string) ([]store.Invite, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -288,14 +292,14 @@ func TestEnsureTenantMintsOnceAndCaches(t *testing.T) {
 	ts := NewTenantService(st, nil)
 	ctx := context.Background()
 
-	first, err := ts.EnsureTenant(ctx, "identity-a", "", false)
+	first, err := ts.EnsureTenant(ctx, "identity-a", "")
 	if err != nil || first == "" {
 		t.Fatalf("first mint: %v %q", err, first)
 	}
 	if len(st.tenants) != 1 {
 		t.Fatalf("tenants after first mint = %d, want 1", len(st.tenants))
 	}
-	second, err := ts.EnsureTenant(ctx, "identity-a", "", false)
+	second, err := ts.EnsureTenant(ctx, "identity-a", "")
 	if err != nil || second != first {
 		t.Fatalf("second call: %v %q, want %q", err, second, first)
 	}
@@ -308,13 +312,13 @@ func TestEnsureTenantDeletionTombstoneWinsOverPositiveCache(t *testing.T) {
 	st := newFakeTenantStore()
 	ts := NewTenantService(st, nil)
 	ctx := context.Background()
-	if _, err := ts.EnsureTenant(ctx, "identity-a", "", false); err != nil {
+	if _, err := ts.EnsureTenant(ctx, "identity-a", ""); err != nil {
 		t.Fatalf("initial onboarding: %v", err)
 	}
 	st.mu.Lock()
 	st.deleting = true
 	st.mu.Unlock()
-	_, err := ts.EnsureTenant(ctx, "identity-a", "", false)
+	_, err := ts.EnsureTenant(ctx, "identity-a", "")
 	var coded *core.CodedError
 	if !errors.As(err, &coded) || coded.Code != "ACCOUNT_DELETION_PENDING" {
 		t.Fatalf("cached onboarding after tombstone = %v, want ACCOUNT_DELETION_PENDING", err)
@@ -336,7 +340,7 @@ func TestEnsureTenantConcurrentFirstLoginsConverge(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			tid, err := ts.EnsureTenant(ctx, "identity-racer", "", false)
+			tid, err := ts.EnsureTenant(ctx, "identity-racer", "")
 			if err != nil {
 				t.Errorf("concurrent EnsureTenant %d: %v", i, err)
 				return
@@ -361,7 +365,7 @@ func TestEnsureTenantGrantsAdminOnFreshMintOnly(t *testing.T) {
 	ts := NewTenantService(st, granter)
 	ctx := context.Background()
 
-	tid, err := ts.EnsureTenant(ctx, "identity-a", "", false)
+	tid, err := ts.EnsureTenant(ctx, "identity-a", "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -369,7 +373,7 @@ func TestEnsureTenantGrantsAdminOnFreshMintOnly(t *testing.T) {
 	if len(granter.granted) != 1 || granter.granted[0] != want[0] {
 		t.Fatalf("granted = %v, want %v", granter.granted, want)
 	}
-	if _, err := ts.EnsureTenant(ctx, "identity-a", "", false); err != nil {
+	if _, err := ts.EnsureTenant(ctx, "identity-a", ""); err != nil {
 		t.Fatalf("second call: %v", err)
 	}
 	if len(granter.granted) != 1 {
@@ -386,7 +390,7 @@ func TestEnsureTenantGrantsNothingOnAWorkspaceBeingDeleted(t *testing.T) {
 	st := newFakeTenantStore()
 	granter := newFakeGranter()
 	ctx := context.Background()
-	tid, err := NewTenantService(st, granter).EnsureTenant(ctx, "owner", "", false)
+	tid, err := NewTenantService(st, granter).EnsureTenant(ctx, "owner", "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -395,7 +399,7 @@ func TestEnsureTenantGrantsNothingOnAWorkspaceBeingDeleted(t *testing.T) {
 	st.tenantDeletes = map[string]bool{tid: true}
 
 	// A new service is a cache miss, as the request after the revoke is.
-	got, err := NewTenantService(st, granter).EnsureTenant(ctx, "owner", "", false)
+	got, err := NewTenantService(st, granter).EnsureTenant(ctx, "owner", "")
 	if err != nil || got != tid {
 		t.Fatalf("EnsureTenant = (%q, %v), want the workspace being deleted, %q", got, err, tid)
 	}
@@ -404,7 +408,7 @@ func TestEnsureTenantGrantsNothingOnAWorkspaceBeingDeleted(t *testing.T) {
 	}
 
 	st.tenantDeleteErr = errors.New("postgres: connection refused")
-	if _, err := NewTenantService(st, granter).EnsureTenant(ctx, "owner", "", false); err == nil {
+	if _, err := NewTenantService(st, granter).EnsureTenant(ctx, "owner", ""); err == nil {
 		t.Fatal("an unreadable delete mark served the owner, want the request failed closed")
 	}
 	if granter.tuples[admin] {
@@ -440,14 +444,14 @@ func TestEnsureTenantTakesBackAGrantThatOutlivedTheBinding(t *testing.T) {
 	st := newFakeTenantStore()
 	granter := newFakeGranter()
 	ctx := context.Background()
-	old, err := NewTenantService(st, granter).EnsureTenant(ctx, "creator", "", false)
+	old, err := NewTenantService(st, granter).EnsureTenant(ctx, "creator", "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
 	oldAdmin := "admin:" + old + ":user:creator"
 	delete(granter.tuples, oldAdmin) // the remover's revoke, before its commit
 
-	got, err := NewTenantService(st, endBindingOnGrant{granter, st, "creator", old}).EnsureTenant(ctx, "creator", "", false)
+	got, err := NewTenantService(st, endBindingOnGrant{granter, st, "creator", old}).EnsureTenant(ctx, "creator", "")
 	if err != nil {
 		t.Fatalf("EnsureTenant across the removal: %v", err)
 	}
@@ -468,12 +472,12 @@ func TestEnsureTenantGrantFailureFailsClosedNotHalfMinted(t *testing.T) {
 	ts := NewTenantService(st, granter)
 	ctx := context.Background()
 
-	if _, err := ts.EnsureTenant(ctx, "identity-a", "", false); err == nil {
+	if _, err := ts.EnsureTenant(ctx, "identity-a", ""); err == nil {
 		t.Fatal("grant failure must surface as an error, not silently succeed")
 	}
 	// The mint itself is idempotent (ON CONFLICT), so retrying must succeed and
 	// grant exactly once — no leftover half-onboarded state blocks the retry.
-	tid, err := ts.EnsureTenant(ctx, "identity-a", "", false)
+	tid, err := ts.EnsureTenant(ctx, "identity-a", "")
 	if err != nil || tid == "" {
 		t.Fatalf("retry after grant failure: %v %q", err, tid)
 	}
@@ -482,85 +486,35 @@ func TestEnsureTenantGrantFailureFailsClosedNotHalfMinted(t *testing.T) {
 	}
 }
 
-// TestEnsureTenantRedeemsInvitesAndGrantsCorrectWorkspace verifies the w4/m12
-// invite-acceptance path: a signup with a pending invite joins the invited
-// workspace at the invited role, AND still gets admin on its OWN personal
-// tenant — never admin on the invited workspace (the owner-keyed personal
-// resolution keeps the admin grant off a workspace the caller was merely invited
-// to as a viewer).
-func TestEnsureTenantRedeemsInvitesAndGrantsCorrectWorkspace(t *testing.T) {
+// TestEnsureTenantRedeemsNoInvite is w10/m1104: as on Render, signing in joins
+// no workspace. A first sign-in by an invited, verified email mints the
+// person's own workspace and leaves the invite pending, with no membership and
+// no role tuple on the invited workspace; the invitee joins by clicking Join
+// (members.AcceptInvite).
+func TestEnsureTenantRedeemsNoInvite(t *testing.T) {
 	st := newFakeTenantStore()
 	granter := newFakeGranter()
 	ts := NewTenantService(st, granter)
-	ctx := context.Background()
 	st.invite("bob@example.com", "tea-invited", "viewer")
 
-	personal, err := ts.EnsureTenant(ctx, "identity-bob", "bob@example.com", true)
-	if err != nil || personal == "" {
-		t.Fatalf("ensure: %v %q", err, personal)
+	personal, err := ts.EnsureTenant(context.Background(), "identity-bob", "bob@example.com")
+	if err != nil || personal == "" || personal == "tea-invited" {
+		t.Fatalf("ensure = %q (%v), want bob's own workspace", personal, err)
 	}
-	if personal == "tea-invited" {
-		t.Fatal("personal tenant must not be the invited workspace")
+	if len(st.invites) != 1 {
+		t.Errorf("pending invites after sign-in = %d, want the invite still pending", len(st.invites))
 	}
-	// The invited role tuple lands on the invited workspace...
-	if !granter.tuples["viewer:tea-invited:user:identity-bob"] {
-		t.Errorf("invited viewer tuple missing; granted=%v", granter.granted)
+	if got := st.members["identity-bob"]; got == "tea-invited" {
+		t.Error("signing in joined the invited workspace")
 	}
-	// ...admin lands only on the personal tenant, never on the invited workspace.
+	for tuple := range granter.tuples {
+		if strings.Contains(tuple, "tea-invited") {
+			t.Errorf("signing in wrote %s on the invited workspace", tuple)
+		}
+	}
 	if !granter.tuples["admin:"+personal+":user:identity-bob"] {
 		t.Errorf("personal admin tuple missing; granted=%v", granter.granted)
 	}
-	if granter.tuples["admin:tea-invited:user:identity-bob"] {
-		t.Error("invited viewer was wrongly granted admin on the invited workspace")
-	}
-}
-
-// TestEnsureTenantVerifiedEmailGate is the w1/m53 fix: when
-// RequireVerifiedInviteEmail is set, a login whose email is NOT Kratos-verified
-// must not redeem a pending invite (so an attacker who registers with a victim's
-// not-yet-signed-up invited address can't claim it); a verified email still does.
-func TestEnsureTenantVerifiedEmailGate(t *testing.T) {
-	t.Run("unverified email is refused when the gate is on", func(t *testing.T) {
-		st := newFakeTenantStore()
-		granter := newFakeGranter()
-		ts := NewTenantService(st, granter)
-		ts.RequireVerifiedInviteEmail = true
-		st.invite("bob@example.com", "tea-invited", "viewer")
-
-		if _, err := ts.EnsureTenant(context.Background(), "identity-attacker", "bob@example.com", false); err != nil {
-			t.Fatalf("ensure: %v", err)
-		}
-		if granter.tuples["viewer:tea-invited:user:identity-attacker"] {
-			t.Fatal("unverified email redeemed the invite despite the gate being on")
-		}
-	})
-	t.Run("verified email still redeems when the gate is on", func(t *testing.T) {
-		st := newFakeTenantStore()
-		granter := newFakeGranter()
-		ts := NewTenantService(st, granter)
-		ts.RequireVerifiedInviteEmail = true
-		st.invite("bob@example.com", "tea-invited", "viewer")
-
-		if _, err := ts.EnsureTenant(context.Background(), "identity-bob", "bob@example.com", true); err != nil {
-			t.Fatalf("ensure: %v", err)
-		}
-		if !granter.tuples["viewer:tea-invited:user:identity-bob"] {
-			t.Fatalf("verified email failed to redeem; granted=%v", granter.granted)
-		}
-	})
-	t.Run("default off preserves redemption for any email", func(t *testing.T) {
-		st := newFakeTenantStore()
-		granter := newFakeGranter()
-		ts := NewTenantService(st, granter) // RequireVerifiedInviteEmail defaults false
-		st.invite("bob@example.com", "tea-invited", "viewer")
-
-		if _, err := ts.EnsureTenant(context.Background(), "identity-bob", "bob@example.com", false); err != nil {
-			t.Fatalf("ensure: %v", err)
-		}
-		if !granter.tuples["viewer:tea-invited:user:identity-bob"] {
-			t.Fatal("default-off gate wrongly blocked redemption of an unverified email")
-		}
-	})
 }
 
 // --- Key binding: bind, unbind, and the FGA-failure rollback (t002/t006) ---
@@ -909,7 +863,7 @@ func TestEnsureTenantNamesSignupWorkspaceAfterThePerson(t *testing.T) {
 	ts := NewTenantService(st, nil)
 	who := core.WithIdentity(ctx, core.Identity{Subject: "identity-tian", Name: " Tian Pan ", Human: true})
 
-	tid, err := ts.EnsureTenant(who, "identity-tian", "tian@example.com", true)
+	tid, err := ts.EnsureTenant(who, "identity-tian", "tian@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -925,7 +879,7 @@ func TestEnsureTenantNamesSignupWorkspaceAfterThePerson(t *testing.T) {
 	renamed.DisplayName = "Acme"
 	st.tenants[tid] = renamed
 	ts.cache.Delete(cacheKey(methodSession, "identity-tian"))
-	if _, err := ts.EnsureTenant(who, "identity-tian", "tian@example.com", true); err != nil {
+	if _, err := ts.EnsureTenant(who, "identity-tian", "tian@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.tenants[tid].DisplayName; got != "Acme" {

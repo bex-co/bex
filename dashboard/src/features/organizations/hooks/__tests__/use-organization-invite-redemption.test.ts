@@ -25,7 +25,6 @@ vi.mock("@apollo/client/react", () => ({
   useQuery: () => ({ ...mocks.preview, refetch: mocks.previewRefetch }),
   useApolloClient: () => ({ query: mocks.query }),
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 import { useOrganizationInviteRedemption } from "../use-organization-invite-redemption";
 
 // A well-formed capability built by expression, so no literal looks like a key.
@@ -52,20 +51,24 @@ beforeEach(() => {
   window.sessionStorage.setItem(INVITE_TOKEN_STORAGE_KEY, `org:${TOKEN}`);
 });
 
-// w7/083: an organization invite's link, accepted for whoever is signed in.
+// w7/083, w10/m1104: an organization invite's link, joined by an explicit Join
+// from the invited email, then opened by Go to organization.
 describe("organization invitation redemption", () => {
   it("never accepts on mount", () => {
     renderHook(() => useOrganizationInviteRedemption(TOKEN, vi.fn()));
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
-  it("opens the organization once the caller's organizations list it", async () => {
+  it("joins on Join, then opens the organization on Go once it is listed", async () => {
     const opened = vi.fn();
     const { result } = renderHook(() =>
       useOrganizationInviteRedemption(TOKEN, opened),
     );
     await act(() => result.current.accept());
     expect(mocks.mutate).toHaveBeenCalledWith({ variables: { token: TOKEN } });
+    expect(result.current.joined).toBe(true);
+    expect(opened).not.toHaveBeenCalled();
+    await act(() => result.current.open());
     expect(opened).toHaveBeenCalledWith("org-target");
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull();
   });
@@ -79,6 +82,7 @@ describe("organization invitation redemption", () => {
     expect(result.current.joined).toBe(true);
     await act(() => result.current.accept());
     expect(mocks.mutate).not.toHaveBeenCalled();
+    await act(() => result.current.open());
     expect(opened).toHaveBeenCalledWith("org-target");
   });
 
@@ -89,14 +93,27 @@ describe("organization invitation redemption", () => {
       useOrganizationInviteRedemption(TOKEN, opened),
     );
     await act(() => result.current.accept());
+    await act(() => result.current.open());
     expect(result.current.errorKey).toBe("invites.orgAccessPending");
     expect(opened).not.toHaveBeenCalled();
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBe(
       `org:${TOKEN}`,
     );
     await act(() => result.current.accept());
+    await act(() => result.current.open());
     expect(mocks.mutate).toHaveBeenCalledOnce();
     expect(opened).toHaveBeenCalledWith("org-target");
+  });
+
+  it("shows Render's sentence when another email is signed in", async () => {
+    mocks.mutate.mockRejectedValueOnce(graphQLError("INVITE_EMAIL_MISMATCH"));
+    const { result } = renderHook(() =>
+      useOrganizationInviteRedemption(TOKEN, vi.fn()),
+    );
+    await act(() => result.current.accept());
+    expect(result.current.errorKey).toBe("email-mismatch");
+    expect(result.current.joined).toBe(false);
+    expect(result.current.details).not.toBeNull();
   });
 
   it("refuses a link someone else already used, by name", async () => {
@@ -115,7 +132,7 @@ describe("organization invitation redemption", () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
-  it("opens the org when the caller joined it since the preview", async () => {
+  it("treats the org as joined when the caller joined it since the preview", async () => {
     mocks.mutate.mockRejectedValueOnce(graphQLError("INVITE_ALREADY_ACCEPTED"));
     mocks.previewRefetch.mockResolvedValueOnce({
       data: {
@@ -125,36 +142,30 @@ describe("organization invitation redemption", () => {
         },
       },
     });
-    const opened = vi.fn();
-    const { result } = renderHook(() =>
-      useOrganizationInviteRedemption(TOKEN, opened),
-    );
-    await act(() => result.current.accept());
-    expect(result.current.errorKey).toBeNull();
-    expect(opened).toHaveBeenCalledWith("org-target");
-  });
-
-  it.each([
-    ["INVITE_EXPIRED", "invites.orgExpired"],
-    ["INVITE_INVALID", "invites.orgInvalid"],
-  ])("closes the invitation on %s", async (code, key) => {
-    mocks.mutate.mockRejectedValueOnce(graphQLError(code));
     const { result } = renderHook(() =>
       useOrganizationInviteRedemption(TOKEN, vi.fn()),
     );
     await act(() => result.current.accept());
-    expect(result.current.errorKey).toBe(key);
-    expect(result.current.details).toBeNull();
-    expect(result.current.retryable).toBe(false);
+    expect(result.current.errorKey).toBeNull();
+    expect(result.current.joined).toBe(true);
   });
 
-  it("keeps the invitation for a retry after an ambiguous failure", async () => {
+  it("shows Render's expired dialog when the invite lapsed after the preview", async () => {
+    mocks.mutate.mockRejectedValueOnce(graphQLError("INVITE_EXPIRED"));
+    const { result } = renderHook(() =>
+      useOrganizationInviteRedemption(TOKEN, vi.fn()),
+    );
+    await act(() => result.current.accept());
+    expect(result.current.expired).toBe(true);
+  });
+
+  it("keeps the invitation for a retry after a failure, with Render's catch-all", async () => {
     mocks.mutate.mockRejectedValueOnce(new TypeError("offline"));
     const { result } = renderHook(() =>
       useOrganizationInviteRedemption(TOKEN, vi.fn()),
     );
     await act(() => result.current.accept());
-    expect(result.current.errorKey).toBe("invites.retryError");
+    expect(result.current.errorKey).toBe("failed");
     expect(result.current.details).not.toBeNull();
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBe(
       `org:${TOKEN}`,
@@ -168,5 +179,13 @@ describe("organization invitation redemption", () => {
     );
     expect(result.current.errorKey).toBe("invites.used");
     expect(result.current.retryable).toBe(false);
+  });
+
+  it("opens Render's expired dialog when the preview says the invite lapsed", () => {
+    mocks.preview.error = graphQLError("INVITE_EXPIRED");
+    const { result } = renderHook(() =>
+      useOrganizationInviteRedemption(TOKEN, vi.fn()),
+    );
+    expect(result.current.expired).toBe(true);
   });
 });

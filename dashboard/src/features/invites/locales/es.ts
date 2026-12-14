@@ -18,45 +18,9 @@ const esInvites: Record<string, TranslationEntry> = {
     message: "Iniciar sesión",
     description: "Invitation review: signIn",
   },
-  "invites.joinTitle": {
-    message: "Unirte a {workspace}",
-    description: "Invitation review: joinTitle",
-  },
-  "invites.memberTitle": {
-    message: "Eres miembro de {workspace}",
-    description: "Invitation review: memberTitle",
-  },
-  "invites.role": {
-    message: "Te unirás como {role}.",
-    description: "Invitation review: role",
-  },
-  "invites.memberRole": {
-    message: "Tu rol es {role}.",
-    description: "Invitation review: memberRole",
-  },
-  "invites.inviter": {
-    message: "Invitado por {email}",
-    description: "Invitation review: inviter",
-  },
-  "invites.account": {
-    message: "Sesión iniciada como {email}",
-    description: "Invitation review: account",
-  },
   "invites.join": {
     message: "Unirse al espacio de trabajo",
     description: "Invitation review: join",
-  },
-  "invites.joining": {
-    message: "Uniéndote…",
-    description: "Invitation review: joining",
-  },
-  "invites.open": {
-    message: "Abrir espacio de trabajo",
-    description: "Invitation review: open",
-  },
-  "invites.opening": {
-    message: "Abriendo…",
-    description: "Invitation review: opening",
   },
   "invites.notNow": {
     message: "Ahora no",
@@ -118,25 +82,9 @@ const esInvites: Record<string, TranslationEntry> = {
       "Crea una cuenta o inicia sesión para revisar tu invitación a la organización.",
     description: "Invitation review: orgAuthenticate",
   },
-  "invites.orgJoinTitle": {
-    message: "Unirse a {organization}",
-    description: "Invitation review: orgJoinTitle",
-  },
-  "invites.orgMemberTitle": {
-    message: "Ya formas parte de {organization}",
-    description: "Invitation review: orgMemberTitle",
-  },
-  "invites.orgRole": {
-    message: "Tu rol en la organización será {role}.",
-    description: "Invitation review: orgRole",
-  },
   "invites.orgJoin": {
     message: "Unirse a la organización",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgOpen": {
-    message: "Abrir organización",
-    description: "Invitation review: orgOpen",
   },
   "invites.orgInvalid": {
     message:
@@ -153,9 +101,85 @@ const esInvites: Record<string, TranslationEntry> = {
       "Tu membresía está confirmada, pero el acceso a la organización aún no está listo. Intenta abrir la organización de nuevo.",
     description: "Invitation review: orgAccessPending",
   },
-  "invites.orgAccepted": {
-    message: "Te uniste a {organization}.",
-    description: "Invitation review: orgAccepted",
+  "invites.invitedYouTo": {
+    message: "<b>{inviter}</b> te invitó a <b>{workspace}</b>",
+    description:
+      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
+  },
+  "invites.invitedYou": {
+    message: "Te han invitado a unirte a <b>{workspace}</b>",
+    description: "Render's invite dialog title when the inviter is unknown",
+  },
+  "invites.orgInvitedYou": {
+    message: "Te han invitado a unirte a <b>{organization}</b>",
+    description: "Render's organization invite dialog title",
+  },
+  "invites.joinWith": {
+    message:
+      "Únete a <b>{workspace}</b> para crear y desplegar apps con <b>{inviter}</b> y otros miembros del equipo.",
+    description: "Render's invite dialog sentence under the title",
+  },
+  "invites.joinWithTeam": {
+    message:
+      "Únete a <b>{workspace}</b> para crear y desplegar apps con otros miembros del equipo.",
+    description: "Render's invite dialog sentence when the inviter is unknown",
+  },
+  "invites.orgJoinWith": {
+    message:
+      "Únete a <b>{organization}</b> para crear y desplegar apps con los demás miembros de tu organización.",
+    description: "Render's organization invite dialog sentence under the title",
+  },
+  "invites.differentAccount": {
+    message: "¿Necesitas unirte con otra cuenta?",
+    description: "Render's invite dialog: the question beside Switch accounts",
+  },
+  "invites.switchAccounts": {
+    message: "Cambiar de cuenta",
+    description:
+      "Render's invite dialog: sign out and sign in as another account",
+  },
+  "invites.emailMismatch": {
+    message:
+      "Esta invitación se envió a otra dirección de correo electrónico. Cambia de cuenta para aceptarla.",
+    description:
+      "Render's invite dialog: Join refused because the invite was sent to another email",
+  },
+  "invites.joinFailed": {
+    message:
+      "Lo sentimos. No pudimos añadirte a este equipo. ¿Lo intentas de nuevo?",
+    description: "Render's invite dialog: Join failed for a workspace invite",
+  },
+  "invites.orgJoinFailed": {
+    message:
+      "Lo sentimos. No pudimos añadirte a esta organización. ¿Lo intentas de nuevo?",
+    description:
+      "Render's invite dialog: Join failed for an organization invite",
+  },
+  "invites.dismiss": {
+    message: "Descartar invitación",
+    description: "Render's invite dialog: hide this invite in this browser",
+  },
+  "invites.joinedTitle": {
+    message: "¡Ya formas parte oficialmente de <b>{name}</b>!",
+    description:
+      "Render's joined dialog after Join; <b> marks the workspace or organization",
+  },
+  "invites.goToWorkspace": {
+    message: "Ir al workspace",
+    description: "Render's joined dialog: open the workspace just joined",
+  },
+  "invites.goToOrganization": {
+    message: "Ir a la organización",
+    description: "Render's joined dialog: open the organization just joined",
+  },
+  "invites.noLongerValid": {
+    message: "Esta invitación ya no es válida",
+    description: "Render's expired invite dialog: title",
+  },
+  "invites.noLongerValidBody": {
+    message:
+      "Si todavía esperas una invitación, pide una nueva a tu administrador.",
+    description: "Render's expired invite dialog: sentence",
   },
 };
 

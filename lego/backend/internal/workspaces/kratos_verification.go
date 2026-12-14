@@ -100,7 +100,7 @@ func (id kratosIdentity) oidcLinked(provider string) bool {
 // question (w7/m465, docs/ADR012-auth.md §9b): has this Kratos identity linked
 // a Google account whose email is its own email trait? Render: "Team members
 // must sign in with the Google account that matches the invited email
-// address", and an invite is redeemed against that trait. The Google email is
+// address", and an invite is accepted only by that trait (w10/m1104). The Google email is
 // the one in the ID token Kratos stored when the account was linked (the
 // oidc credential's initial_id_token; Kratos verified it then, so only its
 // payload is read). The tokens Kratos returns beside it are never kept. Like

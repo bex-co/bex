@@ -94,10 +94,6 @@ func (f *e2eTenantStore) ClientBindingsOfTenants(context.Context, []string) (map
 
 func (f *e2eTenantStore) BumpOAuthRevocation(context.Context, string, string) error { return nil }
 
-func (f *e2eTenantStore) AcceptInvitesForEmail(context.Context, string, string) ([]store.Invite, error) {
-	return nil, nil
-}
-
 // faultPerson is the login subject for this file's fault tests (mirrors the
 // tenancy package's own test fixture, which this package cannot import).
 const faultPerson = "identity-a"
@@ -130,12 +126,12 @@ func TestOnboardingServesAnAdminWhoseCheckErrorsE2E(t *testing.T) {
 	full := ids.New(ids.Workspace)
 	person := "onboard-fault-" + full[len(full)-8:]
 
-	tid, err := tenancy.NewTenantService(st, granter).EnsureTenant(ctx, person, "", false)
+	tid, err := tenancy.NewTenantService(st, granter).EnsureTenant(ctx, person, "")
 	if err != nil {
 		t.Fatalf("first onboarding: %v", err)
 	}
 	// A new service, so neither cache can serve the person: the grant path must.
-	got, err := tenancy.NewTenantService(st, erroringCheck{granter}).EnsureTenant(ctx, person, "", false)
+	got, err := tenancy.NewTenantService(st, erroringCheck{granter}).EnsureTenant(ctx, person, "")
 	if err != nil || got != tid {
 		t.Fatalf("existing admin with an erroring Check = %q %v, want %q served", got, err, tid)
 	}
@@ -182,7 +178,7 @@ func TestOnboardingSendsNoWriteWhenAResetCheckIsResent(t *testing.T) {
 	// a cache; they share the pooled connection, as one replica's do.
 	for i := range 2 {
 		granter := authz.NewOpenFGAChecker(fga.URL, "").(store.MembershipGranter)
-		got, err := tenancy.NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "", false)
+		got, err := tenancy.NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "")
 		if err != nil || got != tenant.ID {
 			t.Fatalf("onboarding %d = %q %v, want %q", i+1, got, err, tenant.ID)
 		}

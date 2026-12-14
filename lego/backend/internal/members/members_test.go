@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -61,8 +62,8 @@ func newQueuedFakeStore(plan string) *queuedFakeStore {
 
 func roleQueueKey(tenantID, subject string) string { return tenantID + ":" + subject }
 
-func (f *queuedFakeStore) AcceptInviteByToken(ctx context.Context, token, subject string) (store.Invite, error) {
-	inv, err := f.fakeStore.AcceptInviteByToken(ctx, token, subject)
+func (f *queuedFakeStore) AcceptInvite(ctx context.Context, ref store.InviteRef, subject, email string) (store.Invite, error) {
+	inv, err := f.fakeStore.AcceptInvite(ctx, ref, subject, email)
 	if err == nil {
 		f.queued[roleQueueKey(inv.TenantID, subject)] = store.RoleReconciliation{TenantID: inv.TenantID, Subject: subject, Role: inv.Role}
 	}
@@ -309,9 +310,11 @@ func (f *fakeStore) RefreshInvite(_ context.Context, _, id, token string, expire
 	return inv, nil
 }
 
-func (f *fakeStore) AcceptInviteByToken(_ context.Context, token, subject string) (store.Invite, error) {
+// AcceptInvite mirrors PGStore.AcceptInvite: the invite named by token or id,
+// refused unless email is its address (case-insensitive, w10/m1104).
+func (f *fakeStore) AcceptInvite(_ context.Context, ref store.InviteRef, subject, email string) (store.Invite, error) {
 	for id, inv := range f.invites {
-		if inv.Token != token {
+		if (ref.Token != "" && inv.Token != ref.Token) || (ref.Token == "" && id != ref.ID) {
 			continue
 		}
 		switch {
@@ -319,6 +322,8 @@ func (f *fakeStore) AcceptInviteByToken(_ context.Context, token, subject string
 			return store.Invite{}, store.ErrInviteAlreadyAccepted
 		case time.Now().After(inv.ExpiresAt):
 			return store.Invite{}, store.ErrInviteExpired
+		case !strings.EqualFold(inv.Email, email):
+			return store.Invite{}, store.ErrInviteEmailMismatch
 		}
 		if !store.RoleAllowedOnPlan(f.tenant.Plan, inv.Role) {
 			return store.Invite{}, store.ErrInvitePlanLimit
@@ -335,6 +340,19 @@ func (f *fakeStore) AcceptInviteByToken(_ context.Context, token, subject string
 		return inv, nil
 	}
 	return store.Invite{}, fmt.Errorf("invite: %w", store.ErrNotFound)
+}
+
+// PendingInvitesForEmail mirrors PGStore's: unaccepted, unexpired invites to
+// email (case-insensitive), oldest first.
+func (f *fakeStore) PendingInvitesForEmail(_ context.Context, email string) ([]store.Invite, error) {
+	var out []store.Invite
+	for _, inv := range f.invites {
+		if inv.AcceptedAt == nil && time.Now().Before(inv.ExpiresAt) && strings.EqualFold(inv.Email, email) {
+			out = append(out, inv)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.Invite) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out, nil
 }
 
 // fakeGranter records grants + revokes and answers Check over its tuple set.
@@ -491,6 +509,12 @@ func (c roleChecker) Check(_ context.Context, _, relation, _ string) (bool, erro
 
 func ctxWith(subject string) context.Context {
 	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: "session"})
+}
+
+// ctxAs is a session caller signed in with a verified email, the only caller
+// an invite to that email accepts (w10/m1104).
+func ctxAs(subject, email string) context.Context {
+	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: "session", Email: email, EmailVerified: true})
 }
 
 func svc(st MembersStore, g *fakeGranter, mailer Mailer, authz core.Checker) *Service {
@@ -972,7 +996,7 @@ func TestAcceptedInviteRetainsDurableRoleRepairUntilOpenFGASucceeds(t *testing.T
 	g.revokeErr = errors.New("openfga unavailable")
 	s := svc(st, g, nil, g)
 
-	view, err := s.AcceptInvite(ctxWith("bob"), "redeem-me")
+	view, err := s.AcceptInvite(ctxAs("bob", "bob@example.com"), InviteRef{Token: "redeem-me"})
 	if err != nil {
 		t.Fatalf("accept invite: %v", err)
 	}

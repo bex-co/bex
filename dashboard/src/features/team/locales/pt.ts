@@ -283,10 +283,6 @@ const ptTeam: Record<string, TranslationEntry> = {
       "Não foi possível consultar a conta deste membro. Ele continua ocupando uma vaga até que um administrador o remova.",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "Você entrou em {workspace}",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "Esse convite já foi usado",
     description: "Toast when an invite token was already redeemed",

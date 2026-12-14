@@ -47,7 +47,7 @@ func verifyKratos(t *testing.T, verified bool) *httptest.Server {
 
 type countingOnboard struct{ calls atomic.Int32 }
 
-func (o *countingOnboard) EnsureTenant(context.Context, string, string, bool) (string, error) {
+func (o *countingOnboard) EnsureTenant(context.Context, string, string) (string, error) {
 	o.calls.Add(1)
 	return "tea-1", nil
 }

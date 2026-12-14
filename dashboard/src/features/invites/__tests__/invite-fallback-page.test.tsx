@@ -3,9 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INVITE_TOKEN_STORAGE_KEY } from "@/common/lib/invite-token";
 import { rememberInviteReturn } from "../invite-return";
+import { inviteDismissed } from "../invite-dismissal";
+import { memoryStorage } from "@/test/mocks/storage";
 
 const state = vi.hoisted(() => ({
   details: {
+    inviteId: "inv-ws",
     workspaceId: "tea-target",
     workspaceName: "Acme",
     role: "DEVELOPER",
@@ -13,11 +16,13 @@ const state = vi.hoisted(() => ({
     alreadyMember: false,
   },
   loading: false,
+  expired: false,
   errorKey: null as string | null,
   busy: false,
   joined: false,
   retryable: true,
   accept: vi.fn(),
+  open: vi.fn(),
   retry: vi.fn(),
 }));
 vi.mock("@/features/team/hooks/use-invite-redemption", () => ({
@@ -25,6 +30,7 @@ vi.mock("@/features/team/hooks/use-invite-redemption", () => ({
 }));
 const orgState = vi.hoisted(() => ({
   details: {
+    inviteId: "inv-org",
     organizationId: "org-target",
     organizationName: "Acme Org",
     role: "OWNER",
@@ -32,11 +38,13 @@ const orgState = vi.hoisted(() => ({
     alreadyMember: false,
   },
   loading: false,
+  expired: false,
   errorKey: null as string | null,
   busy: false,
   joined: false,
   retryable: true,
   accept: vi.fn(),
+  open: vi.fn(),
   retry: vi.fn(),
   onOpened: null as ((organizationId: string) => void) | null,
 }));
@@ -52,6 +60,16 @@ vi.mock(
     },
   }),
 );
+const signOut = vi.hoisted(() => ({
+  next: undefined as string | undefined,
+  signOut: vi.fn(),
+}));
+vi.mock("@/common/hooks/use-sign-out", () => ({
+  useSignOut: (next?: string) => {
+    signOut.next = next;
+    return { signOut: signOut.signOut, signingOut: false };
+  },
+}));
 vi.mock("@tanstack/react-router", () => ({
   useLocation: () => ({
     href: window.location.pathname + window.location.search,
@@ -71,11 +89,15 @@ const TOKEN = "0123456789abcdef0123456789abcdef";
 
 beforeEach(() => {
   window.sessionStorage.clear();
+  vi.stubGlobal("localStorage", memoryStorage());
   window.history.replaceState(null, "", `/invite#invite=${TOKEN}`);
   state.busy = false;
   state.joined = false;
+  state.expired = false;
   state.errorKey = null;
   orgState.joined = false;
+  orgState.expired = false;
+  orgState.errorKey = null;
   orgState.onOpened = null;
   vi.clearAllMocks();
 });
@@ -95,46 +117,109 @@ describe("invitation page", () => {
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBe(TOKEN);
     expect(navigate).not.toHaveBeenCalled();
   });
-  it("shows workspace, inviter, role and signed-in account before accepting", async () => {
+  it("shows Render's dialog: who invited the signed-in account to what, then joins on Join", async () => {
     render(
       <InviteFallbackPage
         authenticated
-        email="different@example.com"
+        email="bob@example.com"
         continueTo={vi.fn()}
       />,
     );
     expect(
-      await screen.findByRole("heading", { name: "Join Acme" }),
+      await screen.findByRole("heading", {
+        name: "alex@example.com invited you to Acme",
+      }),
     ).toBeVisible();
-    expect(screen.getByText("Invited by alex@example.com")).toBeVisible();
     expect(
-      screen.getByText("Signed in as different@example.com"),
+      screen.getByText(
+        (_, el) =>
+          el?.textContent ===
+          "Join Acme to build and deploy apps with alex@example.com and other team members.",
+      ),
     ).toBeVisible();
-    expect(screen.getByText("You’ll join as a Developer.")).toBeVisible();
+    expect(screen.getByText("bob@example.com")).toBeVisible();
+    expect(
+      screen.getByText("Need to join with a different account?"),
+    ).toBeVisible();
     expect(state.accept).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "Join workspace" }),
     );
     expect(state.accept).toHaveBeenCalledOnce();
   });
-  it("offers Open for a membership already established during login", async () => {
-    state.joined = true;
+  it("shows Render's sentence when the invite was sent to another email", async () => {
+    state.errorKey = "email-mismatch";
     render(<InviteFallbackPage authenticated continueTo={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This invite was sent to a different email address. Please switch accounts to accept the invite.",
+    );
     expect(
-      await screen.findByRole("button", { name: "Open workspace" }),
+      screen.getByRole("button", { name: "Join workspace" }),
+    ).toBeEnabled();
+  });
+  it("shows Render's catch-all when Join fails", async () => {
+    state.errorKey = "failed";
+    render(<InviteFallbackPage authenticated continueTo={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "We’re sorry. We weren’t able to add you to this team. Try again?",
+    );
+  });
+  it("Switch accounts signs out and returns to the invite, keeping it in this tab", async () => {
+    render(<InviteFallbackPage authenticated continueTo={vi.fn()} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Switch accounts" }),
+    );
+    expect(signOut.signOut).toHaveBeenCalledOnce();
+    expect(signOut.next).toBe("/invite");
+    expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBe(TOKEN);
+    expect(state.accept).not.toHaveBeenCalled();
+  });
+  it("offers Go to workspace once joined, as Render's joined dialog", async () => {
+    state.joined = true;
+    const navigate = vi.fn();
+    render(<InviteFallbackPage authenticated continueTo={navigate} />);
+    expect(
+      await screen.findByRole("heading", {
+        name: "You’re officially part of Acme!",
+      }),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Join workspace" }),
     ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Go to workspace" }),
+    );
+    expect(state.open).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(navigate).toHaveBeenCalledWith("/");
   });
-  it("Not now clears only local intent and returns to the previous page", async () => {
+  it("shows Render's expired dialog for a lapsed invite", async () => {
+    state.expired = true;
+    const navigate = vi.fn();
+    render(<InviteFallbackPage authenticated continueTo={navigate} />);
+    expect(
+      await screen.findByRole("heading", {
+        name: "This invitation is no longer valid",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "If you’re still expecting an invitation, contact your administrator for a new one.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(navigate).toHaveBeenCalledWith("/");
+    expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull();
+  });
+  it("Dismiss invite hides it in this browser and returns to the previous page", async () => {
     rememberInviteReturn("/workspace/settings");
     const navigate = vi.fn();
     render(<InviteFallbackPage authenticated continueTo={navigate} />);
     await userEvent.click(
-      await screen.findByRole("button", { name: "Not now" }),
+      await screen.findByRole("button", { name: "Dismiss invite" }),
     );
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(inviteDismissed("workspace", "inv-ws")).toBe(true);
     expect(navigate).toHaveBeenCalledWith("/workspace/settings");
     expect(state.accept).not.toHaveBeenCalled();
   });
@@ -154,7 +239,8 @@ describe("invitation page", () => {
   });
 });
 
-// w7/083: an organization invite's link is reviewed and accepted here too.
+// w7/083, w10/m1104: an organization invite's link is reviewed and joined here
+// too.
 describe("organization invitation page", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", `/invite#org-invite=${TOKEN}`);
@@ -176,23 +262,25 @@ describe("organization invitation page", () => {
     );
   });
 
-  it("shows the organization, role and inviter, then joins on request", async () => {
+  it("shows Render's organization dialog, then joins on Join organization", async () => {
     render(
       <InviteFallbackPage
         authenticated
-        email="different@example.com"
+        email="bob@example.com"
         continueTo={vi.fn()}
       />,
     );
     expect(
-      await screen.findByRole("heading", { name: "Join Acme Org" }),
+      await screen.findByRole("heading", {
+        name: "You've been invited to join Acme Org",
+      }),
     ).toBeVisible();
     expect(
-      screen.getByText("Your organization role will be Owner."),
-    ).toBeVisible();
-    expect(screen.getByText("Invited by alex@example.com")).toBeVisible();
-    expect(
-      screen.getByText("Signed in as different@example.com"),
+      screen.getByText(
+        (_, el) =>
+          el?.textContent ===
+          "Join Acme Org to build and deploy apps with your other organization members.",
+      ),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Join workspace" }),
@@ -205,13 +293,23 @@ describe("organization invitation page", () => {
     expect(state.accept).not.toHaveBeenCalled();
   });
 
-  it("opens the organization's Workspaces page once joined", async () => {
+  it("Dismiss invite remembers the org invite by its id", async () => {
+    render(<InviteFallbackPage authenticated continueTo={vi.fn()} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Dismiss invite" }),
+    );
+    expect(inviteDismissed("organization", "inv-org")).toBe(true);
+    expect(inviteDismissed("workspace", "inv-org")).toBe(false);
+  });
+
+  it("opens the organization's Workspaces page from the joined dialog", async () => {
     orgState.joined = true;
     const navigate = vi.fn();
     render(<InviteFallbackPage authenticated continueTo={navigate} />);
-    expect(
-      await screen.findByRole("button", { name: "Open organization" }),
-    ).toBeVisible();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Go to organization" }),
+    );
+    expect(orgState.open).toHaveBeenCalledOnce();
     orgState.onOpened?.("org-target");
     expect(navigate).toHaveBeenCalledWith("/org/org-target/workspaces");
   });

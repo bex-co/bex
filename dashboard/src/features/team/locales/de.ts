@@ -280,10 +280,6 @@ const deTeam: Record<string, TranslationEntry> = {
       "Das Konto dieses Mitglieds konnte nicht abgerufen werden. Es belegt weiterhin einen Platz, bis ein Admin es entfernt.",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "Du bist {workspace} beigetreten",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "Diese Einladung wurde bereits verwendet",
     description: "Toast when an invite token was already redeemed",

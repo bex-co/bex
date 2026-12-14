@@ -52,9 +52,8 @@ func opsGuardPGStore(t *testing.T) (*PGStore, context.Context) {
 	return NewPGStore(pool), ctx
 }
 
-// TestOpsWorkspaceInviteExemptionPG: the shared redemption core
-// (planAllowsJoin, behind BOTH AcceptInviteByToken and AcceptInvitesForEmail)
-// exempts the pinned ops workspace from seat/plan gating — a Hobby seat cap or
+// TestOpsWorkspaceInviteExemptionPG: the redemption core (planAllowsJoin,
+// behind AcceptInvite by token and by id) exempts the pinned ops workspace from seat/plan gating — a Hobby seat cap or
 // role restriction must never silently block onboarding an operator — while
 // the identical invite into an ordinary workspace stays refused (ADR088 §4).
 func TestOpsWorkspaceInviteExemptionPG(t *testing.T) {
@@ -72,21 +71,21 @@ func TestOpsWorkspaceInviteExemptionPG(t *testing.T) {
 		t.Fatalf("create invite: %v", err)
 	}
 
-	// Unset pin => the guard is inert: both redemption paths refuse/skip
-	// exactly as before.
-	if _, err := s.AcceptInviteByToken(ctx, "tok-ops-dev", "identity-op2"); !errors.Is(err, ErrInvitePlanLimit) {
+	// Unset pin => the guard is inert: the accept is refused as before.
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-ops-dev"}, "identity-op2", "op2@example.com"); !errors.Is(err, ErrInvitePlanLimit) {
 		t.Fatalf("unpinned token redemption: want ErrInvitePlanLimit, got %v", err)
 	}
-	if accepted, err := s.AcceptInvitesForEmail(ctx, "op2@example.com", "identity-op2"); err != nil || len(accepted) != 0 {
-		t.Fatalf("unpinned login redemption: accepted=%v err=%v (want silent skip)", accepted, err)
+	pending, err := s.PendingInvitesForEmail(ctx, "op2@example.com")
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending invites = %v (%v), want the refused invite still pending", pending, err)
 	}
 
-	// Pin the workspace: the SAME pending invite now redeems on the login
-	// path, past both the seat cap and the role-per-plan gate.
+	// Pin the workspace: the SAME pending invite, accepted by its id, now
+	// redeems past both the seat cap and the role-per-plan gate.
 	s.OpsWorkspaceID = ops.ID
-	accepted, err := s.AcceptInvitesForEmail(ctx, "op2@example.com", "identity-op2")
-	if err != nil || len(accepted) != 1 || accepted[0].Role != "developer" {
-		t.Fatalf("pinned login redemption: accepted=%v err=%v", accepted, err)
+	accepted, err := s.AcceptInvite(ctx, InviteRef{ID: pending[0].ID}, "identity-op2", "op2@example.com")
+	if err != nil || accepted.Role != "developer" {
+		t.Fatalf("pinned redemption: accepted=%+v err=%v", accepted, err)
 	}
 	if m, err := s.GetTenantMember(ctx, ops.ID, "identity-op2"); err != nil || m.Role != "developer" {
 		t.Fatalf("member after pinned redemption = %+v (%v)", m, err)
@@ -97,7 +96,7 @@ func TestOpsWorkspaceInviteExemptionPG(t *testing.T) {
 	if _, err := s.CreateInvite(ctx, ops.ID, "op3@example.com", "viewer", "tok-ops-view", "identity-owner", expires); err != nil {
 		t.Fatalf("create viewer invite: %v", err)
 	}
-	if acc, err := s.AcceptInviteByToken(ctx, "tok-ops-view", "identity-op3"); err != nil || acc.Role != "viewer" {
+	if acc, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-ops-view"}, "identity-op3", "op3@example.com"); err != nil || acc.Role != "viewer" {
 		t.Fatalf("pinned token redemption: %+v %v", acc, err)
 	}
 
@@ -110,7 +109,7 @@ func TestOpsWorkspaceInviteExemptionPG(t *testing.T) {
 	if _, err := s.CreateInvite(ctx, plain.ID, "second@example.com", "admin", "tok-plain", "identity-other", expires); err != nil {
 		t.Fatalf("create ordinary invite: %v", err)
 	}
-	if _, err := s.AcceptInviteByToken(ctx, "tok-plain", "identity-second"); !errors.Is(err, ErrInvitePlanLimit) {
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-plain"}, "identity-second", "second@example.com"); !errors.Is(err, ErrInvitePlanLimit) {
 		t.Fatalf("ordinary workspace must keep its seat cap: got %v", err)
 	}
 }

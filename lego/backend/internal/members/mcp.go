@@ -59,6 +59,17 @@ type acceptInviteArgs struct {
 	Token string `json:"token" jsonschema:"the invite token from the invitation email's accept link"`
 }
 
+// acceptInviteRefArgs names the invite an accept tool redeems: the emailed
+// token, or the id one of the viewer's invite lists returned (w10/m1104).
+type acceptInviteRefArgs struct {
+	Token    string `json:"token,omitempty" jsonschema:"the invite token from the invitation email's accept link; give it or inviteId"`
+	InviteID string `json:"inviteId,omitempty" jsonschema:"the invite id, inv-…, as the viewer's invite list returns it; give it or token"`
+}
+
+type receivedInvitesResult struct {
+	Invites []ReceivedInviteView `json:"invites"`
+}
+
 type viewerCapabilitiesArgs struct {
 	Fresh bool `json:"fresh,omitempty" jsonschema:"bypass the short positive-decision cache for an authoritative re-check after an access change"`
 }
@@ -91,7 +102,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_workspace_member",
 		Title:       "Invite workspace member",
-		Description: "Invite a teammate to a workspace by email at a role; they join on first login. bex extension over Render's MCP.",
+		Description: "Invite a teammate to a workspace by email at a role; they join when they accept it signed in with that email. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in inviteMemberArgs) (*mcp.CallToolResult, InviteView, error) {
 		inv, err := s.Invite(ctx, core.NamedWorkspace(ctx), in.Email, in.Role)
 		return nil, inv, err
@@ -188,12 +199,21 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
+		Name:        "list_viewer_workspace_invites",
+		Title:       "List your workspace invites",
+		Description: "List the pending workspace invites sent to your email: each invite's id, workspace, role, inviter and expiry. Accept one with accept_workspace_invite and its inviteId. bex extension over Render's MCP.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, receivedInvitesResult, error) {
+		invs, err := s.ListReceivedInvites(ctx)
+		return nil, receivedInvitesResult{Invites: invs}, err
+	})
+
+	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "accept_workspace_invite",
 		Title:       "Accept workspace invite",
-		Description: "Redeem a workspace invite token for the authenticated caller — joins the inviting workspace at the invited role even when the caller signed up under a different email. bex extension over Render's MCP.",
+		Description: "Join the workspace an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH. bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, false),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteArgs) (*mcp.CallToolResult, AcceptedInviteView, error) {
-		acc, err := s.AcceptInvite(ctx, in.Token)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteRefArgs) (*mcp.CallToolResult, AcceptedInviteView, error) {
+		acc, err := s.AcceptInvite(ctx, InviteRef{Token: in.Token, ID: in.InviteID})
 		return nil, acc, err
 	})
 }

@@ -277,10 +277,6 @@ const enTeam: Record<string, TranslationEntry> = {
       "This member's account could not be looked up. They still hold a seat until an admin removes them.",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "You've joined {workspace}",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "That invitation was already used",
     description: "Toast when an invite token was already redeemed",

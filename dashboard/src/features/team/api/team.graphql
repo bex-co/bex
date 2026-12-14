@@ -97,10 +97,11 @@ mutation ResendWorkspaceInvite($workspaceId: String!, $inviteId: String!) {
   }
 }
 
-# Redeem an emailed invite token for the authenticated caller (w1/m33) — joins
-# the inviting workspace even when the caller signed up under a different email.
-mutation AcceptWorkspaceInvite($token: String!) {
-  acceptWorkspaceInvite(token: $token) {
+# Join the workspace an invite names, by the emailed token or by the id of one
+# of the caller's pending invites (w1/m33, w10/m1104). Only the invited email
+# may: another account is refused INVITE_EMAIL_MISMATCH.
+mutation AcceptWorkspaceInvite($token: String, $inviteId: String) {
+  acceptWorkspaceInvite(token: $token, inviteId: $inviteId) {
     workspaceId
     workspaceName
     role
@@ -110,6 +111,7 @@ mutation AcceptWorkspaceInvite($token: String!) {
 # Authenticated, read-only context for the invitation decision page.
 query WorkspaceInvitePreview($token: String!) {
   workspaceInvitePreview(token: $token) {
+    inviteId
     workspaceId
     workspaceName
     role

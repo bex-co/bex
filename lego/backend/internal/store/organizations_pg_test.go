@@ -259,8 +259,7 @@ func TestOrganizationStorePG(t *testing.T) {
 		t.Fatalf("guest in two workspaces = %v, want ErrGuestSingleWorkspace", err)
 	}
 	// The member is in only the primary, so they can be a Guest; a workspace
-	// invite to a second org workspace then stays pending at sign-in and is
-	// refused by its token.
+	// invite to a second org workspace is then refused when they accept it.
 	if _, err := st.SetOrganizationMemberRole(ctx, f.org.ID, f.member, OrgRoleGuest); err != nil {
 		t.Fatalf("make guest: %v", err)
 	}
@@ -272,10 +271,7 @@ func TestOrganizationStorePG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if accepted, err := st.AcceptInvitesForEmail(ctx, email, f.member); err != nil || len(accepted) != 0 {
-		t.Fatalf("login redemption of a guest's second workspace = %+v %v, want it left pending", accepted, err)
-	}
-	if _, err := st.AcceptInviteByToken(ctx, inv.Token, f.member); !errors.Is(err, ErrGuestSingleWorkspace) {
+	if _, err := st.AcceptInvite(ctx, InviteRef{Token: inv.Token}, f.member, email); !errors.Is(err, ErrGuestSingleWorkspace) {
 		t.Fatalf("token redemption of a guest's second workspace = %v, want ErrGuestSingleWorkspace", err)
 	}
 
@@ -285,7 +281,7 @@ func TestOrganizationStorePG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.AcceptInviteByToken(ctx, inv2.Token, newcomer)
+	got, err := st.AcceptInvite(ctx, InviteRef{Token: inv2.Token}, newcomer, newcomer+"@example.test")
 	if err != nil || got.JoinedOrganizationID != f.org.ID {
 		t.Fatalf("newcomer redemption = %+v %v, want JoinedOrganizationID %s", got, err, f.org.ID)
 	}
@@ -305,8 +301,8 @@ func TestOrganizationStorePG(t *testing.T) {
 		t.Fatalf("billing holders = %v %v %v", subjects, emails, err)
 	}
 
-	// Org invites: one pending per email, redeemed at sign-in; someone
-	// already in the org keeps their role.
+	// Org invites: one pending per email, listed for that email and accepted
+	// by its id (w10/m1104); someone already in the org keeps their role.
 	if _, err := st.CreateOrganizationInvite(ctx, f.org.ID, "owner2@example.test", OrgRoleOwner, "otok-"+f.member, f.owner, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -314,18 +310,29 @@ func TestOrganizationStorePG(t *testing.T) {
 		t.Fatalf("second pending org invite = %v, want ErrConflict", err)
 	}
 	owner2 := "orgstore-owner2-" + f.owner
-	joined, err := st.AcceptOrganizationInvitesForEmail(ctx, "owner2@example.test", owner2)
-	if err != nil || len(joined) != 1 || joined[0].Role != OrgRoleOwner {
-		t.Fatalf("sign-in redemption = %+v %v", joined, err)
+	pending, err := st.PendingOrganizationInvitesForEmail(ctx, "Owner2@Example.test")
+	if err != nil || len(pending) != 1 || pending[0].Role != OrgRoleOwner {
+		t.Fatalf("pending org invites = %+v %v, want the one to owner2", pending, err)
 	}
-	if again, err := st.AcceptOrganizationInvitesForEmail(ctx, "owner2@example.test", owner2); err != nil || len(again) != 0 {
-		t.Fatalf("second sign-in = %+v %v, want nothing left to redeem", again, err)
+	if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{ID: pending[0].ID}, owner2, "someone-else@example.test"); !errors.Is(err, ErrInviteEmailMismatch) {
+		t.Fatalf("accept as another email = %v, want ErrInviteEmailMismatch", err)
 	}
-	if _, err := st.CreateOrganizationInvite(ctx, f.org.ID, "member-again@example.test", OrgRoleOwner, "otok3-"+f.member, f.owner, time.Now().Add(time.Hour)); err != nil {
+	if _, err := st.GetOrganizationMember(ctx, f.org.ID, owner2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused accept made owner2 a member: %v", err)
+	}
+	accepted, joinedNow, err := st.AcceptOrganizationInvite(ctx, InviteRef{ID: pending[0].ID}, owner2, "owner2@example.test")
+	if err != nil || !joinedNow || accepted.Role != OrgRoleOwner {
+		t.Fatalf("accept by id = %+v %v %v", accepted, joinedNow, err)
+	}
+	if again, err := st.PendingOrganizationInvitesForEmail(ctx, "owner2@example.test"); err != nil || len(again) != 0 {
+		t.Fatalf("pending after accept = %+v %v, want none", again, err)
+	}
+	again, err := st.CreateOrganizationInvite(ctx, f.org.ID, "member-again@example.test", OrgRoleOwner, "otok3-"+f.member, f.owner, time.Now().Add(time.Hour))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if joined, err := st.AcceptOrganizationInvitesForEmail(ctx, "member-again@example.test", f.member); err != nil || len(joined) != 0 {
-		t.Fatalf("an invite to someone already in the org = %+v %v, want their role kept", joined, err)
+	if kept, joinedNow, err := st.AcceptOrganizationInvite(ctx, InviteRef{Token: again.Token}, f.member, "member-again@example.test"); err != nil || joinedNow || kept.Role != OrgRoleGuest {
+		t.Fatalf("an invite to someone already in the org = %+v %v %v, want their role kept", kept, joinedNow, err)
 	}
 	if m, _ := st.GetOrganizationMember(ctx, f.org.ID, f.member); m.Role != OrgRoleGuest {
 		t.Fatalf("an invite changed an existing org role to %q", m.Role)
@@ -378,8 +385,9 @@ func TestOrganizationStorePG(t *testing.T) {
 	}
 }
 
-// w7/083: an org invite redeems by its emailed token for whoever holds it,
-// once, before it lapses; someone already in the org keeps their role.
+// w7/083, w10/m1104: an org invite redeems by its emailed token, once, before
+// it lapses, and only for the email it was sent to; someone already in the org
+// keeps their role.
 func TestOrganizationInviteByTokenPG(t *testing.T) {
 	ctx := context.Background()
 	st, pool := webhookPGStore(t, ctx)
@@ -394,51 +402,59 @@ func TestOrganizationInviteByTokenPG(t *testing.T) {
 		return inv
 	}
 
-	// Someone signed in under another address redeems the invite by its token.
+	// Someone signed in under another address is refused, and nothing changes.
 	inv := invite("invited@example.test", OrgRoleOwner, "otok-a-"+f.owner, time.Now().Add(time.Hour))
 	if got, err := st.GetOrganizationInviteByToken(ctx, inv.Token); err != nil || got.ID != inv.ID || got.AcceptedAt != nil {
 		t.Fatalf("read by token = %+v %v", got, err)
 	}
 	other := "orgtoken-other-" + f.owner
-	got, joined, err := st.AcceptOrganizationInviteByToken(ctx, inv.Token, other)
+	if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{Token: inv.Token}, other, "other@example.test"); !errors.Is(err, ErrInviteEmailMismatch) {
+		t.Fatalf("another email's redemption = %v, want ErrInviteEmailMismatch", err)
+	}
+	if _, err := st.GetOrganizationMember(ctx, f.org.ID, other); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another email joined the org: %v", err)
+	}
+	// The invitee redeems it, whatever the case of their address.
+	invitee := "orgtoken-invitee-" + f.owner
+	got, joined, err := st.AcceptOrganizationInvite(ctx, InviteRef{Token: inv.Token}, invitee, "Invited@Example.test")
 	if err != nil || !joined || got.ID != inv.ID || got.Role != OrgRoleOwner || got.OrganizationID != f.org.ID {
 		t.Fatalf("redemption = %+v joined=%v %v", got, joined, err)
 	}
-	if m, err := st.GetOrganizationMember(ctx, f.org.ID, other); err != nil || m.Role != OrgRoleOwner {
+	if m, err := st.GetOrganizationMember(ctx, f.org.ID, invitee); err != nil || m.Role != OrgRoleOwner {
 		t.Fatalf("redeemer's org role = %+v %v", m, err)
 	}
-	// The link works once, for anyone, and stays readable for the preview.
-	for _, subject := range []string{other, "orgtoken-third-" + f.owner} {
-		if _, _, err := st.AcceptOrganizationInviteByToken(ctx, inv.Token, subject); !errors.Is(err, ErrInviteAlreadyAccepted) {
+	// The link works once and stays readable for the preview.
+	for _, subject := range []string{invitee, "orgtoken-third-" + f.owner} {
+		if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{Token: inv.Token}, subject, "invited@example.test"); !errors.Is(err, ErrInviteAlreadyAccepted) {
 			t.Fatalf("reused link as %s = %v, want ErrInviteAlreadyAccepted", subject, err)
 		}
 	}
 	if got, err := st.GetOrganizationInviteByToken(ctx, inv.Token); err != nil || got.AcceptedAt == nil {
 		t.Fatalf("used invite by token = %+v %v", got, err)
 	}
-	// It no longer redeems at the invitee's sign-in either.
-	if joined, err := st.AcceptOrganizationInvitesForEmail(ctx, "invited@example.test", "orgtoken-invitee-"+f.owner); err != nil || len(joined) != 0 {
-		t.Fatalf("sign-in after the link was used = %+v %v", joined, err)
-	}
 
 	// A lapsed invite and an unknown token are refused by name.
 	lapsed := invite("lapsed@example.test", OrgRoleMember, "otok-b-"+f.owner, time.Now().Add(-time.Minute))
-	if _, _, err := st.AcceptOrganizationInviteByToken(ctx, lapsed.Token, "orgtoken-late-"+f.owner); !errors.Is(err, ErrInviteExpired) {
+	if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{Token: lapsed.Token}, "orgtoken-late-"+f.owner, "lapsed@example.test"); !errors.Is(err, ErrInviteExpired) {
 		t.Fatalf("lapsed invite = %v, want ErrInviteExpired", err)
 	}
 	if _, err := st.GetOrganizationMember(ctx, f.org.ID, "orgtoken-late-"+f.owner); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a lapsed invite added its redeemer: %v", err)
 	}
-	if _, _, err := st.AcceptOrganizationInviteByToken(ctx, "no-such-token", other); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{Token: "no-such-token"}, other, "other@example.test"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown token = %v, want ErrNotFound", err)
+	}
+	if _, _, err := st.AcceptOrganizationInvite(ctx, InviteRef{ID: "inv-nosuch"}, other, "other@example.test"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown id = %v, want ErrNotFound", err)
 	}
 	if _, err := st.GetOrganizationInviteByToken(ctx, "no-such-token"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown token read = %v, want ErrNotFound", err)
 	}
 
-	// A Member redeeming an Owner invite stays a Member, and the invite is used.
+	// A Member redeeming an Owner invite to their own address stays a Member,
+	// and the invite is used.
 	again := invite("again@example.test", OrgRoleOwner, "otok-c-"+f.owner, time.Now().Add(time.Hour))
-	got, joined, err = st.AcceptOrganizationInviteByToken(ctx, again.Token, f.member)
+	got, joined, err = st.AcceptOrganizationInvite(ctx, InviteRef{Token: again.Token}, f.member, "again@example.test")
 	if err != nil || joined || got.Role != OrgRoleMember {
 		t.Fatalf("an existing member's redemption = %+v joined=%v %v, want their Member role kept", got, joined, err)
 	}

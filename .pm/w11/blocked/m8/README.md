@@ -31,3 +31,11 @@ One env var can be deliberately viewed/edited with atomic conflict detection, cr
 - **Expected outcome:** common narrow follow-ups finish from a phone while consequential setup remains desktop-only.
 - **Why now:** it is sequenced behind evidence and safe-operation patterns, reducing scope and safety risk; it does not wait on agent phase 2.
 - **Render parity:** included for env, cron, datastore, usage, and invite contracts; deliberate mobile omissions are documented rather than treated as API drift.
+
+## Note from w10/m1104 (2026-12-14)
+
+Signing in no longer joins an invited workspace or organization, and an invite is accepted only by the account whose verified email it was sent to, as on Render ([ADR024 § Invites](../../../../docs/ADR024-members.md#invites-pending-row--joined-by-the-invitees-click-w10m1104)). For the mobile invite screen (t009's `MobileAcceptWorkspaceInvite`, `invite-controller.ts`):
+
+- `acceptWorkspaceInvite` and `acceptOrganizationInvite` now take `token` or `inviteId`; the token document keeps working unchanged.
+- Another account's accept is refused `INVITE_EMAIL_MISMATCH` (403) with Render's sentence "This invite was sent to a different email address. Please switch accounts to accept the invite." The controller should treat it as terminal for this account and offer switching accounts, not retry it.
+- The person's own pending invites are `viewerWorkspaceInvites` and `viewerOrganizationInvites`, each accepted by its `id`.

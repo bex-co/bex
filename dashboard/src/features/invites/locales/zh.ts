@@ -17,45 +17,9 @@ const zhInvites: Record<string, TranslationEntry> = {
     message: "登录",
     description: "Invitation review: signIn",
   },
-  "invites.joinTitle": {
-    message: "加入 {workspace}",
-    description: "Invitation review: joinTitle",
-  },
-  "invites.memberTitle": {
-    message: "你已是 {workspace} 的成员",
-    description: "Invitation review: memberTitle",
-  },
-  "invites.role": {
-    message: "你将以 {role} 的角色加入。",
-    description: "Invitation review: role",
-  },
-  "invites.memberRole": {
-    message: "你的角色是 {role}。",
-    description: "Invitation review: memberRole",
-  },
-  "invites.inviter": {
-    message: "邀请人：{email}",
-    description: "Invitation review: inviter",
-  },
-  "invites.account": {
-    message: "当前登录账户：{email}",
-    description: "Invitation review: account",
-  },
   "invites.join": {
     message: "加入工作区",
     description: "Invitation review: join",
-  },
-  "invites.joining": {
-    message: "正在加入…",
-    description: "Invitation review: joining",
-  },
-  "invites.open": {
-    message: "打开工作区",
-    description: "Invitation review: open",
-  },
-  "invites.opening": {
-    message: "正在打开…",
-    description: "Invitation review: opening",
   },
   "invites.notNow": {
     message: "暂不处理",
@@ -107,25 +71,9 @@ const zhInvites: Record<string, TranslationEntry> = {
     message: "创建账户或登录以查看组织邀请。",
     description: "Invitation review: orgAuthenticate",
   },
-  "invites.orgJoinTitle": {
-    message: "加入 {organization}",
-    description: "Invitation review: orgJoinTitle",
-  },
-  "invites.orgMemberTitle": {
-    message: "你已加入 {organization}",
-    description: "Invitation review: orgMemberTitle",
-  },
-  "invites.orgRole": {
-    message: "你在组织中的角色将是 {role}。",
-    description: "Invitation review: orgRole",
-  },
   "invites.orgJoin": {
     message: "加入组织",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgOpen": {
-    message: "打开组织",
-    description: "Invitation review: orgOpen",
   },
   "invites.orgInvalid": {
     message: "此邀请链接无效或已被撤销。请向组织所有者索取新邀请。",
@@ -139,9 +87,79 @@ const zhInvites: Record<string, TranslationEntry> = {
     message: "你的成员资格已确认，但组织暂时无法打开。请重试打开组织。",
     description: "Invitation review: orgAccessPending",
   },
-  "invites.orgAccepted": {
-    message: "你已加入 {organization}。",
-    description: "Invitation review: orgAccepted",
+  "invites.invitedYouTo": {
+    message: "<b>{inviter}</b> 邀请你加入 <b>{workspace}</b>",
+    description:
+      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
+  },
+  "invites.invitedYou": {
+    message: "你已受邀加入 <b>{workspace}</b>",
+    description: "Render's invite dialog title when the inviter is unknown",
+  },
+  "invites.orgInvitedYou": {
+    message: "你已受邀加入 <b>{organization}</b>",
+    description: "Render's organization invite dialog title",
+  },
+  "invites.joinWith": {
+    message:
+      "加入 <b>{workspace}</b>，与 <b>{inviter}</b> 及其他团队成员一起构建和部署应用。",
+    description: "Render's invite dialog sentence under the title",
+  },
+  "invites.joinWithTeam": {
+    message: "加入 <b>{workspace}</b>，与其他团队成员一起构建和部署应用。",
+    description: "Render's invite dialog sentence when the inviter is unknown",
+  },
+  "invites.orgJoinWith": {
+    message: "加入 <b>{organization}</b>，与组织的其他成员一起构建和部署应用。",
+    description: "Render's organization invite dialog sentence under the title",
+  },
+  "invites.differentAccount": {
+    message: "需要用其他账户加入？",
+    description: "Render's invite dialog: the question beside Switch accounts",
+  },
+  "invites.switchAccounts": {
+    message: "切换账户",
+    description:
+      "Render's invite dialog: sign out and sign in as another account",
+  },
+  "invites.emailMismatch": {
+    message: "此邀请发送给了另一个邮箱地址。请切换账户后再接受邀请。",
+    description:
+      "Render's invite dialog: Join refused because the invite was sent to another email",
+  },
+  "invites.joinFailed": {
+    message: "很抱歉，我们无法将你添加到此团队。要重试吗？",
+    description: "Render's invite dialog: Join failed for a workspace invite",
+  },
+  "invites.orgJoinFailed": {
+    message: "很抱歉，我们无法将你添加到此组织。要重试吗？",
+    description:
+      "Render's invite dialog: Join failed for an organization invite",
+  },
+  "invites.dismiss": {
+    message: "忽略邀请",
+    description: "Render's invite dialog: hide this invite in this browser",
+  },
+  "invites.joinedTitle": {
+    message: "你已正式成为 <b>{name}</b> 的一员！",
+    description:
+      "Render's joined dialog after Join; <b> marks the workspace or organization",
+  },
+  "invites.goToWorkspace": {
+    message: "前往工作区",
+    description: "Render's joined dialog: open the workspace just joined",
+  },
+  "invites.goToOrganization": {
+    message: "前往组织",
+    description: "Render's joined dialog: open the organization just joined",
+  },
+  "invites.noLongerValid": {
+    message: "此邀请已失效",
+    description: "Render's expired invite dialog: title",
+  },
+  "invites.noLongerValidBody": {
+    message: "如果你仍在等待邀请，请联系管理员重新发送。",
+    description: "Render's expired invite dialog: sentence",
   },
 };
 

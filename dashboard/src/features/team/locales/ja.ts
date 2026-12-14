@@ -276,10 +276,6 @@ const jaTeam: Record<string, TranslationEntry> = {
       "このメンバーのアカウントを照会できませんでした。管理者が削除するまで、シートは引き続き使用されます。",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "{workspace} に参加しました",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "その招待はすでに使用されています",
     description: "Toast when an invite token was already redeemed",

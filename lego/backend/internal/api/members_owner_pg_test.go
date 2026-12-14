@@ -88,7 +88,7 @@ func TestRemovingTheCreatorNeitherRestoresAdminNorStrandsTheAccount(t *testing.T
 	//    so every request reads the store rather than a cached answer.
 	var landed string
 	for i := range 3 {
-		got, err := tenancy.NewTenantService(st, granter).EnsureTenant(ctx, owner, "", false)
+		got, err := tenancy.NewTenantService(st, granter).EnsureTenant(ctx, owner, "")
 		if err != nil {
 			t.Fatalf("session %d: EnsureTenant for the removed creator: %v", i+1, err)
 		}

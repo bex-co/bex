@@ -197,6 +197,7 @@ var unreachableArrayRoutes = map[string]string{
 	"GET /v1/owners/{ownerId}/members":                   "needs a real workspace; toRenderTeamMembers make (workspaces/render.go)",
 	"GET /v1/workspaces/{workspaceId}/members":           "needs the members store; make([]MemberView, 0, len(ms)) (members/service.go)",
 	"GET /v1/workspaces/{workspaceId}/invites":           "needs the members store; make([]InviteView, 0, len(invs)) (members/service.go)",
+	"GET /v1/viewer/invites":                             "needs the members store; []ReceivedInviteView{} or make([]ReceivedInviteView, 0, len(invs)) (members/service.go ListReceivedInvites), asserted [] by TestInviteeReadsOnlyTheirOwnInvitesOnEverySurface",
 	"GET /v1/workspaces/{workspaceId}/billing":           "needs Stripe/Metronome; invoices is make([]Invoice, 0) (billing/read.go)",
 	"GET /v1/logs":                                       "needs a log source; renderLogList.Logs is make (logs/render.go)",
 	"GET /v1/logs/streams/resource":                      "needs the log stream store; ListResources makes its slice and the handler's `out` is make([]resourceWire, 0, …) (logstreams/rest.go)",

@@ -50,7 +50,7 @@ const faultRequestID = "303516bf-4995-4cb9"
 
 type failingOnboard struct{ err error }
 
-func (o failingOnboard) EnsureTenant(context.Context, string, string, bool) (string, error) {
+func (o failingOnboard) EnsureTenant(context.Context, string, string) (string, error) {
 	return "", o.err
 }
 

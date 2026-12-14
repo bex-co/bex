@@ -98,8 +98,8 @@ func OrgPublicTuple(orgID, workspaceID string) Tuple {
 // The org audit verbs (ADR115 D7). Each is spelled as callerVerb derives the
 // verb that records it, so a refused attempt's row and the success row name
 // the same action. AddToOrganization (an invite redemption or a transfer
-// adds the person) and AcceptOrganizationInvite (redeemed at sign-in) have no
-// verb of their own and are recorded explicitly.
+// adds the person) and AcceptOrganizationInvite are recorded explicitly, not
+// by their verb's authorize interception.
 const (
 	AuditVerbOrgInvited              = "members.InviteToOrganization"
 	AuditVerbOrgInviteAccepted       = "members.AcceptOrganizationInvite"

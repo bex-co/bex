@@ -274,10 +274,6 @@ const koTeam: Record<string, TranslationEntry> = {
       "이 멤버의 계정을 조회할 수 없습니다. 관리자가 제거하기 전까지 좌석을 계속 차지합니다.",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "{workspace} 워크스페이스에 참여했습니다",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "이미 사용된 초대입니다",
     description: "Toast when an invite token was already redeemed",

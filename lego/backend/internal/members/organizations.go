@@ -51,7 +51,8 @@ type OrganizationStore interface {
 	GetOrganization(ctx context.Context, id string) (store.Organization, error)
 	CreateOrganizationInvite(ctx context.Context, orgID, email, role, token, invitedBy string, expiresAt time.Time) (store.OrganizationInvite, error)
 	GetOrganizationInviteByToken(ctx context.Context, token string) (store.OrganizationInvite, error)
-	AcceptOrganizationInviteByToken(ctx context.Context, token, subject string) (store.OrganizationInvite, bool, error)
+	AcceptOrganizationInvite(ctx context.Context, ref store.InviteRef, subject, email string) (store.OrganizationInvite, bool, error)
+	PendingOrganizationInvitesForEmail(ctx context.Context, email string) ([]store.OrganizationInvite, error)
 	ListOrganizationInvites(ctx context.Context, orgID string) ([]store.OrganizationInvite, error)
 	DeleteOrganizationInvite(ctx context.Context, orgID, id string) error
 	OrganizationBillingHolders(ctx context.Context, orgID string) (subjects, inviteEmails []string, err error)
@@ -101,11 +102,25 @@ type OrganizationInviteView struct {
 // accepted: the org, the role, who sent it, and whether the caller is already
 // in the org (their own role then). It carries no token and no invitee email.
 type OrganizationInvitePreview struct {
+	InviteID         string `json:"inviteId"`
 	OrganizationID   string `json:"organizationId"`
 	OrganizationName string `json:"organizationName"`
 	Role             string `json:"role"`
 	InviterEmail     string `json:"inviterEmail,omitempty"`
 	AlreadyMember    bool   `json:"alreadyMember"`
+}
+
+// ReceivedOrganizationInviteView is a pending org invite addressed to the
+// caller: Render's user.orgInvites, what its org invite dialog reads
+// (w10/m1104). It carries no token; the invitee accepts it by id.
+type ReceivedOrganizationInviteView struct {
+	ID               string `json:"id"`
+	OrganizationID   string `json:"organizationId"`
+	OrganizationName string `json:"organizationName"`
+	Role             string `json:"role"`
+	InviterEmail     string `json:"inviterEmail,omitempty"`
+	ExpiresAt        string `json:"expiresAt"`
+	CreatedAt        string `json:"createdAt"`
 }
 
 // AcceptedOrganizationInviteView is the org membership an accepted invite
@@ -253,9 +268,9 @@ func (s *Service) organizationMemberViews(ctx context.Context, orgs Organization
 // InviteToOrganization invites email to the org as an Owner or a Member
 // (Render's Org Owners "Invite or remove other org members (including other
 // Org Owners)"). bex has no SSO, so this and a workspace invite are how
-// people enter an org (ADR115 D4). The invite redeems by its emailed link for
-// whoever opens it (AcceptOrganizationInvite), or on the invitee's next
-// sign-in with that verified email.
+// people enter an org (ADR115 D4). The invitee joins by accepting it signed in
+// with that email, from the emailed link or their pending invites
+// (AcceptOrganizationInvite, w10/m1104).
 func (s *Service) InviteToOrganization(ctx context.Context, orgID, emailAddr, role string) (OrganizationInviteView, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	// An invite is a redeemable membership that outlives the inviter's
@@ -397,7 +412,7 @@ func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (
 	if err != nil {
 		return OrganizationInvitePreview{}, mapAcceptInviteErr(err)
 	}
-	view := OrganizationInvitePreview{OrganizationID: o.ID, OrganizationName: o.Name, Role: wireRole(inv.Role)}
+	view := OrganizationInvitePreview{InviteID: inv.ID, OrganizationID: o.ID, OrganizationName: o.Name, Role: wireRole(inv.Role)}
 	member, err := orgs.GetOrganizationMember(ctx, o.ID, id.Subject)
 	switch {
 	case err == nil:
@@ -416,35 +431,71 @@ func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (
 	return view, nil
 }
 
-// AcceptOrganizationInvite redeems an org invite by its emailed token for the
-// caller, whatever email they signed in with (w7/083), as AcceptInvite does a
-// workspace invite: the token is the capability, so the gate is only an
-// authenticated, onboarded caller. A used link answers
+// ListReceivedOrganizationInvites lists the pending org invites addressed to
+// the caller's email, oldest first, as Render's dialog reads user.orgInvites
+// (w10/m1104). Reading them joins nothing.
+func (s *Service) ListReceivedOrganizationInvites(ctx context.Context) ([]ReceivedOrganizationInviteView, error) {
+	_, email, err := s.receivedInvitesCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orgs, ok := s.organizations()
+	if !ok {
+		return nil, ErrMembersUnavailable
+	}
+	if email == "" {
+		return []ReceivedOrganizationInviteView{}, nil
+	}
+	invs, err := orgs.PendingOrganizationInvitesForEmail(ctx, email)
+	if err != nil {
+		return nil, mapStoreErr(err)
+	}
+	inviters := make([]string, 0, len(invs))
+	for _, inv := range invs {
+		inviters = append(inviters, inv.InvitedBy)
+	}
+	emails := s.inviterEmails(ctx, inviters)
+	out := make([]ReceivedOrganizationInviteView, 0, len(invs))
+	for _, inv := range invs {
+		o, err := orgs.GetOrganization(ctx, inv.OrganizationID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue // dissolved since the read
+		}
+		if err != nil {
+			return nil, mapStoreErr(err)
+		}
+		out = append(out, ReceivedOrganizationInviteView{
+			ID: inv.ID, OrganizationID: o.ID, OrganizationName: o.Name, Role: wireRole(inv.Role),
+			InviterEmail: emails[inv.InvitedBy], ExpiresAt: rfc3339(inv.ExpiresAt), CreatedAt: rfc3339(inv.CreatedAt),
+		})
+	}
+	return out, nil
+}
+
+// AcceptOrganizationInvite joins the caller to the org an invite names, by
+// the token its email carried or by its id from their pending invites, when
+// it was sent to the caller's verified email, as AcceptInvite does a
+// workspace invite (w10/m1104): another account is refused
+// INVITE_EMAIL_MISMATCH with Render's sentence. A used link answers
 // INVITE_ALREADY_ACCEPTED and a lapsed one INVITE_EXPIRED. Someone already in
 // the org keeps their role. The redemption is the org's AcceptOrgInviteEvent.
-func (s *Service) AcceptOrganizationInvite(ctx context.Context, token string) (AcceptedOrganizationInviteView, error) {
+func (s *Service) AcceptOrganizationInvite(ctx context.Context, ref InviteRef) (AcceptedOrganizationInviteView, error) {
 	// Redeeming an org invite establishes a durable organization membership that
 	// outlives the caller's credential; a workspace-bound API key or a
 	// delegated third-party OAuth token may not join an organization
 	// (w34-routine/044, round 24 H-1).
-	if err := s.AuthorizeMintClass(ctx); err != nil {
-		return AcceptedOrganizationInviteView{}, err
-	}
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+	id, email, err := s.receivedInvitesCaller(ctx)
+	if err != nil {
 		return AcceptedOrganizationInviteView{}, err
 	}
 	orgs, ok := s.organizations()
 	if !ok {
 		return AcceptedOrganizationInviteView{}, ErrMembersUnavailable
 	}
-	if strings.TrimSpace(token) == "" {
-		return AcceptedOrganizationInviteView{}, core.NewBadRequestError(InviteErrorInvalid, "missing invite token", nil)
+	if ref, err = inviteRef(ref); err != nil {
+		return AcceptedOrganizationInviteView{}, err
 	}
-	id, ok := core.IdentityFrom(ctx)
-	if !ok {
-		return AcceptedOrganizationInviteView{}, core.ErrForbidden
-	}
-	inv, joined, err := orgs.AcceptOrganizationInviteByToken(ctx, token, id.Subject)
+	inv, joined, err := orgs.AcceptOrganizationInvite(ctx, ref, id.Subject, email)
 	if err != nil {
 		return AcceptedOrganizationInviteView{}, mapAcceptInviteErr(err)
 	}

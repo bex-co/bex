@@ -287,10 +287,6 @@ const esTeam: Record<string, TranslationEntry> = {
       "No se pudo consultar la cuenta de este miembro. Sigue ocupando un puesto hasta que un administrador lo quite.",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "Te has unido a {workspace}",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "Esa invitación ya se usó",
     description: "Toast when an invite token was already redeemed",

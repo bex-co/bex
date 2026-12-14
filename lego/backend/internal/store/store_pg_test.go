@@ -3161,9 +3161,8 @@ func TestMembersAndInvites(t *testing.T) {
 	}
 
 	// Invite lifecycle. The role must be one the workspace's plan actually offers
-	// (Pro: admin/developer) — AcceptInvitesForEmail enforces the plan at accept
-	// time (w6/m13), so a contributor invite on a Pro workspace, a state the
-	// members service's invite-time guard would never mint anyway, is left pending.
+	// (Pro: admin/developer) — AcceptInvite enforces the plan at accept time
+	// (w6/m13).
 	exp := time.Now().Add(24 * time.Hour)
 	inv, err := s.CreateInvite(ctx, ten.ID, "carol@example.com", "developer", "tok", "admin-1", exp)
 	if err != nil {
@@ -3177,10 +3176,18 @@ func TestMembersAndInvites(t *testing.T) {
 		t.Fatalf("pending invites = %d (%v), want 1", len(pending), err)
 	}
 
-	// Redeem: carol's login turns the invite into a membership at its role and
-	// marks the invite accepted (so it drops off the pending list).
-	accepted, err := s.AcceptInvitesForEmail(ctx, "carol@example.com", "identity-carol")
-	if err != nil || len(accepted) != 1 || accepted[0].ID != inv.ID {
+	// Carol reads her pending invite (whatever the case of her address) and
+	// accepts it by id: a membership at its role, and the invite drops off the
+	// pending lists (w10/m1104).
+	mine, err := s.PendingInvitesForEmail(ctx, "Carol@Example.com")
+	if err != nil || len(mine) != 1 || mine[0].ID != inv.ID || mine[0].Token != "" {
+		t.Fatalf("carol's pending invites = %+v (%v), want hers without a token", mine, err)
+	}
+	if others, err := s.PendingInvitesForEmail(ctx, "dave@example.com"); err != nil || len(others) != 0 {
+		t.Fatalf("dave's pending invites = %+v (%v), want none", others, err)
+	}
+	accepted, err := s.AcceptInvite(ctx, InviteRef{ID: inv.ID}, "identity-carol", "carol@example.com")
+	if err != nil || accepted.ID != inv.ID {
 		t.Fatalf("accept: %v %+v", err, accepted)
 	}
 	if m, err := s.GetTenantMember(ctx, ten.ID, "identity-carol"); err != nil || m.Role != "developer" {
@@ -3189,9 +3196,11 @@ func TestMembersAndInvites(t *testing.T) {
 	if pending, _ := s.ListInvites(ctx, ten.ID); len(pending) != 0 {
 		t.Errorf("pending after accept = %d, want 0", len(pending))
 	}
-	// A second login redeems nothing (idempotent).
-	if again, err := s.AcceptInvitesForEmail(ctx, "carol@example.com", "identity-carol"); err != nil || len(again) != 0 {
-		t.Errorf("second accept: %v %+v, want none", err, again)
+	if again, err := s.PendingInvitesForEmail(ctx, "carol@example.com"); err != nil || len(again) != 0 {
+		t.Errorf("pending after accept: %v %+v, want none", err, again)
+	}
+	if _, err := s.AcceptInvite(ctx, InviteRef{ID: inv.ID}, "identity-carol", "carol@example.com"); !errors.Is(err, ErrInviteAlreadyAccepted) {
+		t.Errorf("second accept: %v, want ErrInviteAlreadyAccepted", err)
 	}
 
 	// Deleting the workspace cascades its invites.
@@ -3210,7 +3219,7 @@ func TestMembersAndInvites(t *testing.T) {
 // TestInviteResendAndTokenAcceptance exercises the w1/m33 additions against a
 // real database: RefreshInvite (expiry pushed, token ROTATED since w1/041 —
 // the old link dies, the fresh one redeems; revives a lapsed invite, 404 on
-// accepted) and AcceptInviteByToken (cross-email join, named
+// accepted) and AcceptInvite by token (only the invited email joins, named
 // already-accepted/expired refusals, plan-seat refusal on a full Hobby
 // workspace) — plus the w1/041 at-rest contract: only sha256(token) is stored,
 // and reads never surface it.
@@ -3295,13 +3304,20 @@ func TestInviteResendAndTokenAcceptance(t *testing.T) {
 		t.Errorf("cross-workspace refresh: want ErrNotFound, got %v", err)
 	}
 	// The superseded link is dead: only the freshly minted token redeems.
-	if _, err := s.AcceptInviteByToken(ctx, "tok-late", "identity-newcomer"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-late"}, "identity-newcomer", "late@example.com"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("superseded token: want ErrNotFound, got %v", err)
 	}
 
-	// AcceptInviteByToken: the recipient signed up under a different email —
-	// the token is the capability; the membership lands at the invited role.
-	acc, err := s.AcceptInviteByToken(ctx, "tok-rotated", "identity-newcomer")
+	// AcceptInvite by token: an account signed in with another email is
+	// refused and nothing is written (w10/m1104); the invitee's own account
+	// joins at the invited role, whatever the case of its address.
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-rotated"}, "identity-intruder", "intruder@example.com"); !errors.Is(err, ErrInviteEmailMismatch) {
+		t.Fatalf("another email: want ErrInviteEmailMismatch, got %v", err)
+	}
+	if _, err := s.GetTenantMember(ctx, ten.ID, "identity-intruder"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused accept seated its caller: %v", err)
+	}
+	acc, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-rotated"}, "identity-newcomer", "Late@Example.COM")
 	if err != nil {
 		t.Fatalf("accept by token: %v", err)
 	}
@@ -3313,24 +3329,23 @@ func TestInviteResendAndTokenAcceptance(t *testing.T) {
 	}
 	// Named refusals: second redemption, refresh of an accepted invite, unknown
 	// and expired tokens.
-	if _, err := s.AcceptInviteByToken(ctx, "tok-rotated", "identity-other"); !errors.Is(err, ErrConflict) {
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-rotated"}, "identity-other", "late@example.com"); !errors.Is(err, ErrConflict) {
 		t.Errorf("second redemption: want ErrConflict, got %v", err)
 	}
 	if _, err := s.RefreshInvite(ctx, ten.ID, inv.ID, "tok-y", fresh); !errors.Is(err, ErrNotFound) {
 		t.Errorf("refresh accepted invite: want ErrNotFound, got %v", err)
 	}
-	if _, err := s.AcceptInviteByToken(ctx, "tok-ghost", "identity-x"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-ghost"}, "identity-x", "x@example.com"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown token: want ErrNotFound, got %v", err)
 	}
 	if _, err := s.CreateInvite(ctx, ten.ID, "expired@example.com", "developer", "tok-exp", "admin-1", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatalf("create expired invite: %v", err)
 	}
-	if _, err := s.AcceptInviteByToken(ctx, "tok-exp", "identity-x"); !errors.Is(err, ErrConflict) {
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-exp"}, "identity-x", "expired@example.com"); !errors.Is(err, ErrConflict) {
 		t.Errorf("expired token: want ErrConflict, got %v", err)
 	}
 
-	// Plan-seat refusal: a full Hobby workspace refuses the token redemption
-	// (named), unlike the login path's silent skip.
+	// Plan-seat refusal: a full Hobby workspace refuses the redemption, named.
 	hobby, err := s.CreateWorkspace(ctx, "solo", PlanHobby, "owner-1")
 	if err != nil {
 		t.Fatalf("create hobby workspace: %v", err)
@@ -3338,7 +3353,7 @@ func TestInviteResendAndTokenAcceptance(t *testing.T) {
 	if _, err := s.CreateInvite(ctx, hobby.ID, "second@example.com", "admin", "tok-full", "owner-1", time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("create hobby invite: %v", err)
 	}
-	if _, err := s.AcceptInviteByToken(ctx, "tok-full", "identity-second"); !errors.Is(err, ErrConflict) {
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-full"}, "identity-second", "second@example.com"); !errors.Is(err, ErrConflict) {
 		t.Errorf("full hobby workspace: want ErrConflict, got %v", err)
 	}
 }
@@ -3548,11 +3563,11 @@ func TestCheckOwnership(t *testing.T) {
 // milestone (w6/m13) proved on real prod: a workspace on Pro invites a second
 // member (and a `developer`, a role Hobby doesn't offer), then downgrades to
 // Hobby. ChangePlan's guards count ACCEPTED members, so the downgrade succeeds
-// with the invites still pending; when the invitee first logs in, the accept path
+// with the invites still pending; when the invitee accepted, the accept path
 // used to redeem them unconditionally — leaving a Hobby workspace (cap: 1 member,
 // admin-only) with 2 members and a forbidden role. Accept now enforces the
-// workspace's current plan and leaves a violating invite pending, so it can
-// self-heal if the workspace upgrades again.
+// workspace's current plan (ErrInvitePlanLimit) and leaves a violating invite
+// pending, so it can be accepted once the workspace upgrades again.
 func TestAcceptInviteRespectsPlanLimits(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -3591,20 +3606,16 @@ func TestAcceptInviteRespectsPlanLimits(t *testing.T) {
 	}
 
 	// The 2nd seat must NOT be redeemed: it would put the Hobby workspace at 2 members.
-	accepted, err := s.AcceptInvitesForEmail(ctx, "seat@example.com", "identity-seat")
-	if err != nil {
-		t.Fatalf("accept seat: %v", err)
-	}
-	if len(accepted) != 0 {
-		t.Errorf("hobby workspace redeemed a 2nd member: accepted %d, want 0 (member cap 1)", len(accepted))
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-seat"}, "identity-seat", "seat@example.com"); !errors.Is(err, ErrInvitePlanLimit) {
+		t.Errorf("hobby workspace redeemed a 2nd member: %v, want ErrInvitePlanLimit (member cap 1)", err)
 	}
 	if _, err := s.GetTenantMember(ctx, ten.ID, "identity-seat"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("seat became a member of a full Hobby workspace: %v", err)
 	}
 
 	// The developer invite must NOT be redeemed either: Hobby offers no such role.
-	if accepted, err := s.AcceptInvitesForEmail(ctx, "dev@example.com", "identity-dev"); err != nil || len(accepted) != 0 {
-		t.Errorf("hobby workspace redeemed a developer: accepted %d (%v), want 0 (role not on plan)", len(accepted), err)
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-dev"}, "identity-dev", "dev@example.com"); !errors.Is(err, ErrInvitePlanLimit) {
+		t.Errorf("hobby workspace redeemed a developer: %v, want ErrInvitePlanLimit (role not on plan)", err)
 	}
 
 	// Both invites stay pending (not consumed) so they can self-heal on upgrade.
@@ -3612,18 +3623,18 @@ func TestAcceptInviteRespectsPlanLimits(t *testing.T) {
 		t.Fatalf("pending after refused accepts = %d (%v), want 2 (left redeemable)", len(pending), err)
 	}
 
-	// Upgrading back to Pro lets the very same invites redeem on the next login.
+	// Upgrading back to Pro lets the very same invites be accepted.
 	if _, err := s.UpdateTenantPlan(ctx, ten.ID, PlanPro); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	if accepted, err := s.AcceptInvitesForEmail(ctx, "seat@example.com", "identity-seat"); err != nil || len(accepted) != 1 {
-		t.Fatalf("accept after upgrade = %d (%v), want 1", len(accepted), err)
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-seat"}, "identity-seat", "seat@example.com"); err != nil {
+		t.Fatalf("accept after upgrade: %v", err)
 	}
 	if m, err := s.GetTenantMember(ctx, ten.ID, "identity-seat"); err != nil || m.Role != "admin" {
 		t.Errorf("redeemed role = %q (%v), want admin", m.Role, err)
 	}
-	if accepted, err := s.AcceptInvitesForEmail(ctx, "dev@example.com", "identity-dev"); err != nil || len(accepted) != 1 {
-		t.Fatalf("accept developer after upgrade = %d (%v), want 1", len(accepted), err)
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-dev"}, "identity-dev", "dev@example.com"); err != nil {
+		t.Fatalf("accept developer after upgrade: %v", err)
 	}
 
 	// An invite that only UPGRADES an existing member's role takes no new seat, so
@@ -3635,8 +3646,8 @@ func TestAcceptInviteRespectsPlanLimits(t *testing.T) {
 	if _, err := s.CreateInvite(ctx, solo.ID, "solo@example.com", "admin", "tok-solo", "identity-solo", exp); err != nil {
 		t.Fatalf("invite solo: %v", err)
 	}
-	if accepted, err := s.AcceptInvitesForEmail(ctx, "solo@example.com", "identity-solo"); err != nil || len(accepted) != 1 {
-		t.Errorf("self re-invite on a full Hobby workspace = %d (%v), want 1 (role change, no new seat)", len(accepted), err)
+	if _, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-solo"}, "identity-solo", "solo@example.com"); err != nil {
+		t.Errorf("self re-invite on a full Hobby workspace: %v, want accepted (role change, no new seat)", err)
 	}
 }
 
@@ -4309,13 +4320,13 @@ func TestRedeemingAnInviteNeverRerolesAnExistingMember(t *testing.T) {
 	if _, err := s.CreateInvite(ctx, ten.ID, "boss@example.com", "developer", "tok-demote", "identity-admin", exp); err != nil {
 		t.Fatalf("invite existing member: %v", err)
 	}
-	accepted, err := s.AcceptInvitesForEmail(ctx, "boss@example.com", "identity-admin")
+	accepted, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-demote"}, "identity-admin", "boss@example.com")
 	if err != nil {
 		t.Fatalf("redeem: %v", err)
 	}
 	// The invite is consumed (no dangling pending row) ...
-	if len(accepted) != 1 {
-		t.Fatalf("accepted = %d, want 1 (the invite is still redeemed)", len(accepted))
+	if pending, _ := s.PendingInvitesForEmail(ctx, "boss@example.com"); len(pending) != 0 {
+		t.Fatalf("pending = %d, want 0 (the invite is still redeemed)", len(pending))
 	}
 	// ... but the membership keeps its role.
 	m, err := s.GetTenantMember(ctx, ten.ID, "identity-admin")
@@ -4327,39 +4338,40 @@ func TestRedeemingAnInviteNeverRerolesAnExistingMember(t *testing.T) {
 	}
 	// The reported role is the EFFECTIVE one, so the OpenFGA tuple the caller
 	// writes from it matches the row rather than granting the invited role.
-	if accepted[0].Role != "admin" {
-		t.Errorf("accepted invite role = %q, want the effective admin (row/tuple must agree)", accepted[0].Role)
+	if accepted.Role != "admin" {
+		t.Errorf("accepted invite role = %q, want the effective admin (row/tuple must agree)", accepted.Role)
 	}
 
 	// A genuinely new invitee still joins with exactly the invited role.
 	if _, err := s.CreateInvite(ctx, ten.ID, "newcomer@example.com", "developer", "tok-new", "identity-admin", exp); err != nil {
 		t.Fatalf("invite newcomer: %v", err)
 	}
-	newAccepted, err := s.AcceptInvitesForEmail(ctx, "newcomer@example.com", "identity-newcomer")
-	if err != nil || len(newAccepted) != 1 {
-		t.Fatalf("redeem newcomer = %d (%v), want 1", len(newAccepted), err)
+	newAccepted, err := s.AcceptInvite(ctx, InviteRef{Token: "tok-new"}, "identity-newcomer", "newcomer@example.com")
+	if err != nil {
+		t.Fatalf("redeem newcomer: %v", err)
 	}
 	if m, err := s.GetTenantMember(ctx, ten.ID, "identity-newcomer"); err != nil || m.Role != "developer" {
 		t.Errorf("newcomer role = %q (%v), want developer", m.Role, err)
 	}
-	if newAccepted[0].Role != "developer" {
-		t.Errorf("accepted newcomer role = %q, want developer", newAccepted[0].Role)
+	if newAccepted.Role != "developer" {
+		t.Errorf("accepted newcomer role = %q, want developer", newAccepted.Role)
 	}
 
-	// The direct-accept (token) path shares redeemInvite, so it must hold the
-	// same line: an emailed link cannot re-role an established member either.
-	if _, err := s.CreateInvite(ctx, ten.ID, "link@example.com", "viewer", "tok-link", "identity-admin", exp); err != nil {
-		t.Fatalf("invite for token path: %v", err)
-	}
-	tokAccepted, err := s.AcceptInviteByToken(ctx, "tok-link", "identity-admin")
+	// Accepting by id runs the same redeemInvite, so it holds the same line:
+	// an invite cannot re-role an established member either way.
+	link, err := s.CreateInvite(ctx, ten.ID, "link@example.com", "viewer", "tok-link", "identity-admin", exp)
 	if err != nil {
-		t.Fatalf("accept by token: %v", err)
+		t.Fatalf("invite for the id path: %v", err)
 	}
-	if tokAccepted.Role != "admin" {
-		t.Errorf("token-accepted role = %q, want the effective admin", tokAccepted.Role)
+	idAccepted, err := s.AcceptInvite(ctx, InviteRef{ID: link.ID}, "identity-admin", "link@example.com")
+	if err != nil {
+		t.Fatalf("accept by id: %v", err)
+	}
+	if idAccepted.Role != "admin" {
+		t.Errorf("id-accepted role = %q, want the effective admin", idAccepted.Role)
 	}
 	if m, err := s.GetTenantMember(ctx, ten.ID, "identity-admin"); err != nil || m.Role != "admin" {
-		t.Errorf("role after token accept = %q (%v), want admin", m.Role, err)
+		t.Errorf("role after id accept = %q (%v), want admin", m.Role, err)
 	}
 }
 

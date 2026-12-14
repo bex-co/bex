@@ -120,7 +120,7 @@ type stalledOnboard struct {
 	ended []error
 }
 
-func (o *stalledOnboard) EnsureTenant(ctx context.Context, _, _ string, _ bool) (string, error) {
+func (o *stalledOnboard) EnsureTenant(ctx context.Context, _, _ string) (string, error) {
 	<-ctx.Done()
 	o.mu.Lock()
 	o.ended = append(o.ended, ctx.Err())

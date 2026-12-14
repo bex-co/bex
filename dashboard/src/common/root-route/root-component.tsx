@@ -6,9 +6,15 @@ import { PaymentSetupGate } from "@/features/onboarding/components/payment-setup
 import { EmailVerificationGate } from "@/features/onboarding/components/email-verification-gate";
 import { WorkspaceLoginGate } from "@/features/workspaces/components/workspace-login-gate";
 import { TwoFactorSetupDialog } from "@/features/workspaces/components/two-factor-setup-dialog";
+import { PendingInviteDialog } from "@/features/invites/pending-invite-dialog";
 import { AccountThemeSync } from "@/features/appearance/components/account-theme-sync";
 import { TanStackDevtools } from "@tanstack/react-devtools";
-import { Outlet, useRouter, useMatches } from "@tanstack/react-router";
+import {
+  Outlet,
+  useLocation,
+  useRouter,
+  useMatches,
+} from "@tanstack/react-router";
 import { useLanguageHydrationSync } from "@/i18n/use-language-hydration-sync";
 import { useRootContext } from "@/common/hooks/use-root-context";
 import { useCallback, useEffect } from "react";
@@ -37,6 +43,10 @@ export const RootComponent = () => {
   // not meet is replaced there by Render's dialog for it (a login method,
   // w1/219; two-factor authentication, w1/259). `TwoFactorSetupDialog` is
   // Render's reminder that another of their workspaces requires 2FA.
+  // `PendingInviteDialog` is Render's invite dialog after sign-in (w10/m1104):
+  // signing in joins nothing, so the first pending invite this browser has
+  // not dismissed is offered there, and on the payment wall too, so an invitee
+  // who signed up joins before paying for a workspace of their own.
   // `AccountThemeSync` binds the signed-in account's theme to the theme
   // provider (w3/m531), so the account's stored theme wins over the
   // browser's copy and every change is written to the account.
@@ -44,6 +54,9 @@ export const RootComponent = () => {
   // a navigation away from an edited, unsaved settings row asks first.
   const chrome = useMatches({
     select: (matches) => matches.some((m) => m.staticData?.chrome),
+  });
+  const onPaymentWall = useLocation({
+    select: (location) => location.pathname === "/setup/payment",
   });
   const invalidate = useCallback(() => {
     void router.invalidate();
@@ -70,6 +83,7 @@ export const RootComponent = () => {
           <EmailVerificationGate>
             <AccountThemeSync />
             <TwoFactorSetupDialog />
+            <PendingInviteDialog />
             <DashboardLayout>
               <WorkspaceLoginGate>
                 <PaymentSetupGate>
@@ -79,7 +93,10 @@ export const RootComponent = () => {
             </DashboardLayout>
           </EmailVerificationGate>
         ) : (
-          <Outlet />
+          <>
+            {onPaymentWall && <PendingInviteDialog />}
+            <Outlet />
+          </>
         )}
       </UnsavedChangesProvider>
       {import.meta.env.DEV && (

@@ -3142,12 +3142,14 @@ export type Mutation = {
 
 
 export type MutationAcceptOrganizationInviteArgs = {
-  token: Scalars['String']['input'];
+  inviteId?: InputMaybe<Scalars['String']['input']>;
+  token?: InputMaybe<Scalars['String']['input']>;
 };
 
 
 export type MutationAcceptWorkspaceInviteArgs = {
-  token: Scalars['String']['input'];
+  inviteId?: InputMaybe<Scalars['String']['input']>;
+  token?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -5272,6 +5274,7 @@ export type OrganizationInvite = {
 export type OrganizationInvitePreview = {
   __typename: 'OrganizationInvitePreview';
   alreadyMember: Scalars['Boolean']['output'];
+  inviteId: Scalars['String']['output'];
   inviterEmail: Maybe<Scalars['String']['output']>;
   organizationId: Scalars['String']['output'];
   organizationName: Scalars['String']['output'];
@@ -5788,6 +5791,8 @@ export type Query = {
   validateBlueprint: Maybe<BlueprintValidation>;
   validateRegistryCredentialUpdate: Maybe<RegistryCredentialUpdateValidation>;
   viewerCapabilities: Maybe<ViewerCapabilities>;
+  viewerOrganizationInvites: Array<ReceivedOrganizationInvite>;
+  viewerWorkspaceInvites: Array<ReceivedWorkspaceInvite>;
   webPushAvailable: Scalars['Boolean']['output'];
   webPushVapidPublicKey: Maybe<Scalars['String']['output']>;
   webhookDeliveries: Maybe<Array<Maybe<WebhookDelivery>>>;
@@ -7129,6 +7134,30 @@ export type ReadReplicaView = {
   name: Maybe<Scalars['String']['output']>;
 };
 
+export type ReceivedOrganizationInvite = {
+  __typename: 'ReceivedOrganizationInvite';
+  createdAt: Maybe<Scalars['String']['output']>;
+  expiresAt: Maybe<Scalars['String']['output']>;
+  id: Scalars['String']['output'];
+  inviterEmail: Maybe<Scalars['String']['output']>;
+  organizationId: Scalars['String']['output'];
+  organizationName: Scalars['String']['output'];
+  role: Scalars['String']['output'];
+};
+
+export type ReceivedWorkspaceInvite = {
+  __typename: 'ReceivedWorkspaceInvite';
+  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
+  avatarDownload: Maybe<PresignedDownload>;
+  createdAt: Maybe<Scalars['String']['output']>;
+  expiresAt: Maybe<Scalars['String']['output']>;
+  id: Scalars['String']['output'];
+  inviterEmail: Maybe<Scalars['String']['output']>;
+  role: Scalars['String']['output'];
+  workspaceId: Scalars['String']['output'];
+  workspaceName: Scalars['String']['output'];
+};
+
 export type RegistryCredential = {
   __typename: 'RegistryCredential';
   createdAt: Maybe<Scalars['String']['output']>;
@@ -8216,6 +8245,7 @@ export type WorkspaceInvite = {
 export type WorkspaceInvitePreview = {
   __typename: 'WorkspaceInvitePreview';
   alreadyMember: Scalars['Boolean']['output'];
+  inviteId: Maybe<Scalars['String']['output']>;
   inviterEmail: Maybe<Scalars['String']['output']>;
   role: Maybe<Scalars['String']['output']>;
   workspaceId: Maybe<Scalars['String']['output']>;

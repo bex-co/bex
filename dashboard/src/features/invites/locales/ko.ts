@@ -17,45 +17,9 @@ const koInvites: Record<string, TranslationEntry> = {
     message: "로그인",
     description: "Invitation review: signIn",
   },
-  "invites.joinTitle": {
-    message: "{workspace} 참여",
-    description: "Invitation review: joinTitle",
-  },
-  "invites.memberTitle": {
-    message: "{workspace}의 멤버입니다",
-    description: "Invitation review: memberTitle",
-  },
-  "invites.role": {
-    message: "{role} 역할로 참여합니다.",
-    description: "Invitation review: role",
-  },
-  "invites.memberRole": {
-    message: "내 역할은 {role}입니다.",
-    description: "Invitation review: memberRole",
-  },
-  "invites.inviter": {
-    message: "{email}님이 초대함",
-    description: "Invitation review: inviter",
-  },
-  "invites.account": {
-    message: "{email}(으)로 로그인됨",
-    description: "Invitation review: account",
-  },
   "invites.join": {
     message: "워크스페이스 참여",
     description: "Invitation review: join",
-  },
-  "invites.joining": {
-    message: "참여하는 중…",
-    description: "Invitation review: joining",
-  },
-  "invites.open": {
-    message: "워크스페이스 열기",
-    description: "Invitation review: open",
-  },
-  "invites.opening": {
-    message: "여는 중…",
-    description: "Invitation review: opening",
   },
   "invites.notNow": {
     message: "나중에",
@@ -116,25 +80,9 @@ const koInvites: Record<string, TranslationEntry> = {
     message: "조직 초대를 확인하려면 계정을 만들거나 로그인하세요.",
     description: "Invitation review: orgAuthenticate",
   },
-  "invites.orgJoinTitle": {
-    message: "{organization} 참여",
-    description: "Invitation review: orgJoinTitle",
-  },
-  "invites.orgMemberTitle": {
-    message: "{organization}의 구성원입니다",
-    description: "Invitation review: orgMemberTitle",
-  },
-  "invites.orgRole": {
-    message: "조직 역할은 {role}이(가) 됩니다.",
-    description: "Invitation review: orgRole",
-  },
   "invites.orgJoin": {
     message: "조직 참여",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgOpen": {
-    message: "조직 열기",
-    description: "Invitation review: orgOpen",
   },
   "invites.orgInvalid": {
     message:
@@ -151,9 +99,82 @@ const koInvites: Record<string, TranslationEntry> = {
       "구성원 자격이 확인되었지만 조직에 아직 접근할 수 없습니다. 조직을 다시 열어 보세요.",
     description: "Invitation review: orgAccessPending",
   },
-  "invites.orgAccepted": {
-    message: "{organization}에 참여했습니다.",
-    description: "Invitation review: orgAccepted",
+  "invites.invitedYouTo": {
+    message: "<b>{inviter}</b>님이 <b>{workspace}</b>에 초대했습니다",
+    description:
+      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
+  },
+  "invites.invitedYou": {
+    message: "<b>{workspace}</b>에 참여하도록 초대받았습니다",
+    description: "Render's invite dialog title when the inviter is unknown",
+  },
+  "invites.orgInvitedYou": {
+    message: "<b>{organization}</b>에 참여하도록 초대받았습니다",
+    description: "Render's organization invite dialog title",
+  },
+  "invites.joinWith": {
+    message:
+      "<b>{workspace}</b>에 참여하여 <b>{inviter}</b>님 및 다른 팀원과 함께 앱을 빌드하고 배포하세요.",
+    description: "Render's invite dialog sentence under the title",
+  },
+  "invites.joinWithTeam": {
+    message:
+      "<b>{workspace}</b>에 참여하여 다른 팀원과 함께 앱을 빌드하고 배포하세요.",
+    description: "Render's invite dialog sentence when the inviter is unknown",
+  },
+  "invites.orgJoinWith": {
+    message:
+      "<b>{organization}</b>에 참여하여 조직의 다른 멤버와 함께 앱을 빌드하고 배포하세요.",
+    description: "Render's organization invite dialog sentence under the title",
+  },
+  "invites.differentAccount": {
+    message: "다른 계정으로 참여해야 하나요?",
+    description: "Render's invite dialog: the question beside Switch accounts",
+  },
+  "invites.switchAccounts": {
+    message: "계정 전환",
+    description:
+      "Render's invite dialog: sign out and sign in as another account",
+  },
+  "invites.emailMismatch": {
+    message:
+      "이 초대는 다른 이메일 주소로 전송되었습니다. 초대를 수락하려면 계정을 전환하세요.",
+    description:
+      "Render's invite dialog: Join refused because the invite was sent to another email",
+  },
+  "invites.joinFailed": {
+    message: "죄송합니다. 이 팀에 추가하지 못했습니다. 다시 시도하시겠어요?",
+    description: "Render's invite dialog: Join failed for a workspace invite",
+  },
+  "invites.orgJoinFailed": {
+    message: "죄송합니다. 이 조직에 추가하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Render's invite dialog: Join failed for an organization invite",
+  },
+  "invites.dismiss": {
+    message: "초대 닫기",
+    description: "Render's invite dialog: hide this invite in this browser",
+  },
+  "invites.joinedTitle": {
+    message: "이제 <b>{name}</b>의 정식 멤버입니다!",
+    description:
+      "Render's joined dialog after Join; <b> marks the workspace or organization",
+  },
+  "invites.goToWorkspace": {
+    message: "워크스페이스로 이동",
+    description: "Render's joined dialog: open the workspace just joined",
+  },
+  "invites.goToOrganization": {
+    message: "조직으로 이동",
+    description: "Render's joined dialog: open the organization just joined",
+  },
+  "invites.noLongerValid": {
+    message: "이 초대는 더 이상 유효하지 않습니다",
+    description: "Render's expired invite dialog: title",
+  },
+  "invites.noLongerValidBody": {
+    message: "아직 초대를 기다리고 있다면 관리자에게 새 초대를 요청하세요.",
+    description: "Render's expired invite dialog: sentence",
   },
 };
 

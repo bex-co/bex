@@ -292,10 +292,6 @@ const ruTeam: Record<string, TranslationEntry> = {
       "Не удалось найти учётную запись этого участника. Он занимает место, пока администратор не удалит его.",
     description: "Tooltip for the unresolved-identity member badge",
   },
-  "team.inviteAccepted": {
-    message: "Вы присоединились к {workspace}",
-    description: "Toast after an emailed invite link is redeemed successfully",
-  },
   "team.inviteAcceptedAlready": {
     message: "Это приглашение уже использовано",
     description: "Toast when an invite token was already redeemed",

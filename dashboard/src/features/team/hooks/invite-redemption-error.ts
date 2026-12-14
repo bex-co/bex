@@ -6,6 +6,7 @@ export type InviteRedemptionFailure =
   | "already-accepted"
   | "expired"
   | "plan-limit"
+  | "email-mismatch"
   | "terminal"
   | "ambiguous";
 
@@ -28,6 +29,8 @@ export function classifyInviteRedemptionError(
     if (codes.includes("INVITE_ALREADY_ACCEPTED")) return "already-accepted";
     if (codes.includes("INVITE_EXPIRED")) return "expired";
     if (codes.includes("INVITE_PLAN_LIMIT")) return "plan-limit";
+    // Sent to another email (w10/m1104): the person must switch accounts.
+    if (codes.includes("INVITE_EMAIL_MISMATCH")) return "email-mismatch";
     if (codes.some((code) => TERMINAL_CODES.has(code))) return "terminal";
     return "ambiguous";
   }
@@ -46,6 +49,22 @@ export function classifyInviteRedemptionError(
   return "ambiguous";
 }
 
+/** What Join's failure shows in Render's invite dialog (w10/m1104): its email
+ * mismatch sentence, bex's plan-limit explanation, or Render's catch-all
+ * "We’re sorry. We weren’t able to add you…". */
+export function joinErrorOf(
+  error: unknown,
+): "email-mismatch" | "failed" | string {
+  switch (classifyInviteRedemptionError(error)) {
+    case "email-mismatch":
+      return "email-mismatch";
+    case "plan-limit":
+      return "invites.planLimit";
+    default:
+      return "failed";
+  }
+}
+
 /** The message a failed preview or acceptance shows. An organization invite
  * (w7/083) names who to ask for a new one: an Owner, not a workspace admin. */
 export function invitationErrorKey(
@@ -60,6 +79,8 @@ export function invitationErrorKey(
       return organization ? "invites.orgExpired" : "invites.expired";
     case "plan-limit":
       return "invites.planLimit";
+    case "email-mismatch":
+      return "invites.emailMismatch";
     case "terminal":
       return organization ? "invites.orgInvalid" : "invites.invalid";
     default:

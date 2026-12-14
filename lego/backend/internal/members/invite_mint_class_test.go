@@ -61,9 +61,25 @@ func (f *fakeOrgInviteStore) GetInviteByToken(ctx context.Context, token string)
 	return f.fakeStore.GetInviteByToken(ctx, token)
 }
 
-func (f *fakeOrgInviteStore) AcceptInviteByToken(ctx context.Context, token, subject string) (store.Invite, error) {
+func (f *fakeOrgInviteStore) AcceptInvite(ctx context.Context, ref store.InviteRef, subject, email string) (store.Invite, error) {
 	f.storeCalls++
-	return f.fakeStore.AcceptInviteByToken(ctx, token, subject)
+	return f.fakeStore.AcceptInvite(ctx, ref, subject, email)
+}
+
+func (f *fakeOrgInviteStore) PendingInvitesForEmail(ctx context.Context, email string) ([]store.Invite, error) {
+	f.storeCalls++
+	return f.fakeStore.PendingInvitesForEmail(ctx, email)
+}
+
+func (f *fakeOrgInviteStore) PendingOrganizationInvitesForEmail(_ context.Context, email string) ([]store.OrganizationInvite, error) {
+	f.storeCalls++
+	var out []store.OrganizationInvite
+	for _, inv := range f.orgInvites {
+		if inv.AcceptedAt == nil && time.Now().Before(inv.ExpiresAt) && strings.EqualFold(inv.Email, email) {
+			out = append(out, inv)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeOrgInviteStore) OrganizationRole(_ context.Context, orgID, subject string) (store.Organization, string, error) {
@@ -131,10 +147,10 @@ func (f *fakeOrgInviteStore) GetOrganizationInviteByToken(_ context.Context, tok
 	return store.OrganizationInvite{}, store.ErrNotFound
 }
 
-func (f *fakeOrgInviteStore) AcceptOrganizationInviteByToken(_ context.Context, token, subject string) (store.OrganizationInvite, bool, error) {
+func (f *fakeOrgInviteStore) AcceptOrganizationInvite(_ context.Context, ref store.InviteRef, subject, email string) (store.OrganizationInvite, bool, error) {
 	f.storeCalls++
 	for id, inv := range f.orgInvites {
-		if inv.Token != token {
+		if (ref.Token != "" && inv.Token != ref.Token) || (ref.Token == "" && id != ref.ID) {
 			continue
 		}
 		if inv.AcceptedAt != nil {
@@ -142,6 +158,9 @@ func (f *fakeOrgInviteStore) AcceptOrganizationInviteByToken(_ context.Context, 
 		}
 		if time.Now().After(inv.ExpiresAt) {
 			return store.OrganizationInvite{}, false, store.ErrInviteExpired
+		}
+		if !strings.EqualFold(inv.Email, email) {
+			return store.OrganizationInvite{}, false, store.ErrInviteEmailMismatch
 		}
 		now := time.Now()
 		inv.AcceptedAt = &now
@@ -201,7 +220,7 @@ func TestInvitePreviewAndAcceptRefuseAPIKeysAndThirdPartyOAuth(t *testing.T) {
 		Token: wsToken2, InvitedBy: "admin-1", ExpiresAt: time.Now().Add(time.Hour),
 	}
 	st.orgInvites["inv-org-1"] = store.OrganizationInvite{
-		ID: "inv-org-1", OrganizationID: "org-1", Email: "org-invitee@example.com", Role: core.OrgRoleMember,
+		ID: "inv-org-1", OrganizationID: "org-1", Email: "invitee@example.com", Role: core.OrgRoleMember,
 		Token: orgToken, InvitedBy: "admin-1", ExpiresAt: time.Now().Add(time.Hour),
 	}
 
@@ -210,6 +229,9 @@ func TestInvitePreviewAndAcceptRefuseAPIKeysAndThirdPartyOAuth(t *testing.T) {
 	s := svc(st, g, nil, allowAll{})
 	s.OrgTuples = orgTuples
 	s.Base.PlatformClients = coretest.PlatformClients{"bex-mobile": true}
+	// A platform client's OAuth token carries no email: the identity
+	// provider's verified address decides whose invites it accepts.
+	s.Identities = fakeIdentities{"mobile-user": {Email: "mobile@example.com", EmailVerified: true}}
 
 	refusedCallers := []struct {
 		name string
@@ -235,7 +257,7 @@ func TestInvitePreviewAndAcceptRefuseAPIKeysAndThirdPartyOAuth(t *testing.T) {
 			if _, err := s.PreviewInvite(ctx, tok); !errors.Is(err, core.ErrForbidden) || codedErrorCode(err) == InviteErrorInvalid {
 				t.Errorf("%s PreviewInvite(%s) = %v (code=%q), want bare ErrForbidden before token lookup", caller.name, tok, err, codedErrorCode(err))
 			}
-			if _, err := s.AcceptInvite(ctx, tok); !errors.Is(err, core.ErrForbidden) || codedErrorCode(err) == InviteErrorInvalid {
+			if _, err := s.AcceptInvite(ctx, InviteRef{Token: tok}); !errors.Is(err, core.ErrForbidden) || codedErrorCode(err) == InviteErrorInvalid {
 				t.Errorf("%s AcceptInvite(%s) = %v (code=%q), want bare ErrForbidden before token lookup", caller.name, tok, err, codedErrorCode(err))
 			}
 		}
@@ -243,7 +265,7 @@ func TestInvitePreviewAndAcceptRefuseAPIKeysAndThirdPartyOAuth(t *testing.T) {
 			if _, err := s.PreviewOrganizationInvite(ctx, tok); !errors.Is(err, core.ErrForbidden) || codedErrorCode(err) == InviteErrorInvalid {
 				t.Errorf("%s PreviewOrganizationInvite(%s) = %v (code=%q), want bare ErrForbidden before token lookup", caller.name, tok, err, codedErrorCode(err))
 			}
-			if _, err := s.AcceptOrganizationInvite(ctx, tok); !errors.Is(err, core.ErrForbidden) || codedErrorCode(err) == InviteErrorInvalid {
+			if _, err := s.AcceptOrganizationInvite(ctx, InviteRef{Token: tok}); !errors.Is(err, core.ErrForbidden) || codedErrorCode(err) == InviteErrorInvalid {
 				t.Errorf("%s AcceptOrganizationInvite(%s) = %v (code=%q), want bare ErrForbidden before token lookup", caller.name, tok, err, codedErrorCode(err))
 			}
 		}
@@ -282,24 +304,25 @@ func TestInvitePreviewAndAcceptRefuseAPIKeysAndThirdPartyOAuth(t *testing.T) {
 		Subject: "mobile-user", ClientID: "bex-mobile", Method: core.MethodOAuth2,
 		Human: true, PlatformClient: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
 	})
-	if acc, err := s.AcceptInvite(mobileWrite, wsToken2); err != nil || acc.WorkspaceID != "tea-1" || acc.Role != "VIEWER" {
+	if acc, err := s.AcceptInvite(mobileWrite, InviteRef{Token: wsToken2}); err != nil || acc.WorkspaceID != "tea-1" || acc.Role != "VIEWER" {
 		t.Fatalf("platform client AcceptInvite = %+v, %v", acc, err)
 	}
 
 	// Direct human Kratos session previews and redeems both workspace and org invites cleanly.
 	sessionCtx := core.WithIdentity(context.Background(), core.Identity{
 		Subject: "human-invitee", Method: core.MethodSession, Human: true,
+		Email: "invitee@example.com", EmailVerified: true,
 	})
 	if prev, err := s.PreviewInvite(sessionCtx, wsToken); err != nil || prev.WorkspaceID != "tea-1" {
 		t.Fatalf("session PreviewInvite = %+v, %v", prev, err)
 	}
-	if acc, err := s.AcceptInvite(sessionCtx, wsToken); err != nil || acc.WorkspaceID != "tea-1" || acc.Role != "DEVELOPER" {
+	if acc, err := s.AcceptInvite(sessionCtx, InviteRef{Token: wsToken}); err != nil || acc.WorkspaceID != "tea-1" || acc.Role != "DEVELOPER" {
 		t.Fatalf("session AcceptInvite = %+v, %v", acc, err)
 	}
 	if prev, err := s.PreviewOrganizationInvite(sessionCtx, orgToken); err != nil || prev.OrganizationID != "org-1" {
 		t.Fatalf("session PreviewOrganizationInvite = %+v, %v", prev, err)
 	}
-	if acc, err := s.AcceptOrganizationInvite(sessionCtx, orgToken); err != nil || acc.OrganizationID != "org-1" || !acc.Joined {
+	if acc, err := s.AcceptOrganizationInvite(sessionCtx, InviteRef{Token: orgToken}); err != nil || acc.OrganizationID != "org-1" || !acc.Joined {
 		t.Fatalf("session AcceptOrganizationInvite = %+v, %v", acc, err)
 	}
 }

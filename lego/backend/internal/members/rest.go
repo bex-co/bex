@@ -151,18 +151,33 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		core.WriteJSON(w, http.StatusOK, caps)
 	})
-	// Redeem an invite token for the authenticated caller (w1/m33). Not
-	// workspace-scoped: the token identifies the invite; the caller may not
-	// (yet) be a member of the workspace it joins them to.
+	// The caller's own pending workspace invites (w10/m1104): Render's
+	// user.teamInvites, what its invite dialog reads after sign-in. Bex
+	// extension, like the accept route below.
+	mux.HandleFunc("GET /v1/viewer/invites", func(w http.ResponseWriter, r *http.Request) {
+		invs, err := s.ListReceivedInvites(r.Context())
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		core.WriteJSON(w, http.StatusOK, invs)
+	})
+	// Accept an invite for the authenticated caller (w1/m33), named by the
+	// emailed token or by its id from the caller's pending invites
+	// (w10/m1104). Not workspace-scoped: the invite names the workspace; the
+	// caller may not (yet) be a member of it. Only the invited email may
+	// accept: another account is a 403 INVITE_EMAIL_MISMATCH.
 	mux.HandleFunc("POST /v1/invites/accept", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Token string `json:"token"`
+			Token    string `json:"token"`
+			InviteID string `json:"inviteId"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
 			core.WriteBadRequestBody(w, err)
 			return
 		}
-		acc, err := s.AcceptInvite(r.Context(), req.Token)
+		acc, err := s.AcceptInvite(r.Context(), InviteRef{Token: req.Token, ID: req.InviteID})
 		if err != nil {
 			core.WriteErr(w, err)
 			return

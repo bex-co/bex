@@ -18,45 +18,9 @@ const ruInvites: Record<string, TranslationEntry> = {
     message: "Войти",
     description: "Invitation review: signIn",
   },
-  "invites.joinTitle": {
-    message: "Присоединиться к {workspace}",
-    description: "Invitation review: joinTitle",
-  },
-  "invites.memberTitle": {
-    message: "Вы участник {workspace}",
-    description: "Invitation review: memberTitle",
-  },
-  "invites.role": {
-    message: "Вы присоединитесь в роли: {role}.",
-    description: "Invitation review: role",
-  },
-  "invites.memberRole": {
-    message: "Ваша роль: {role}.",
-    description: "Invitation review: memberRole",
-  },
-  "invites.inviter": {
-    message: "Пригласил(а): {email}",
-    description: "Invitation review: inviter",
-  },
-  "invites.account": {
-    message: "Вы вошли как {email}",
-    description: "Invitation review: account",
-  },
   "invites.join": {
     message: "Присоединиться к рабочему пространству",
     description: "Invitation review: join",
-  },
-  "invites.joining": {
-    message: "Присоединение…",
-    description: "Invitation review: joining",
-  },
-  "invites.open": {
-    message: "Открыть рабочее пространство",
-    description: "Invitation review: open",
-  },
-  "invites.opening": {
-    message: "Открытие…",
-    description: "Invitation review: opening",
   },
   "invites.notNow": {
     message: "Не сейчас",
@@ -118,25 +82,9 @@ const ruInvites: Record<string, TranslationEntry> = {
       "Создайте аккаунт или войдите, чтобы посмотреть приглашение в организацию.",
     description: "Invitation review: orgAuthenticate",
   },
-  "invites.orgJoinTitle": {
-    message: "Присоединиться к {organization}",
-    description: "Invitation review: orgJoinTitle",
-  },
-  "invites.orgMemberTitle": {
-    message: "Вы состоите в {organization}",
-    description: "Invitation review: orgMemberTitle",
-  },
-  "invites.orgRole": {
-    message: "Ваша роль в организации: {role}.",
-    description: "Invitation review: orgRole",
-  },
   "invites.orgJoin": {
     message: "Присоединиться к организации",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgOpen": {
-    message: "Открыть организацию",
-    description: "Invitation review: orgOpen",
   },
   "invites.orgInvalid": {
     message:
@@ -153,9 +101,85 @@ const ruInvites: Record<string, TranslationEntry> = {
       "Членство подтверждено, но доступ к организации ещё не готов. Попробуйте открыть организацию ещё раз.",
     description: "Invitation review: orgAccessPending",
   },
-  "invites.orgAccepted": {
-    message: "Вы присоединились к {organization}.",
-    description: "Invitation review: orgAccepted",
+  "invites.invitedYouTo": {
+    message: "<b>{inviter}</b> приглашает вас в <b>{workspace}</b>",
+    description:
+      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
+  },
+  "invites.invitedYou": {
+    message: "Вас пригласили присоединиться к <b>{workspace}</b>",
+    description: "Render's invite dialog title when the inviter is unknown",
+  },
+  "invites.orgInvitedYou": {
+    message: "Вас пригласили присоединиться к <b>{organization}</b>",
+    description: "Render's organization invite dialog title",
+  },
+  "invites.joinWith": {
+    message:
+      "Присоединяйтесь к <b>{workspace}</b>, чтобы создавать и развёртывать приложения вместе с <b>{inviter}</b> и другими участниками команды.",
+    description: "Render's invite dialog sentence under the title",
+  },
+  "invites.joinWithTeam": {
+    message:
+      "Присоединяйтесь к <b>{workspace}</b>, чтобы создавать и развёртывать приложения вместе с другими участниками команды.",
+    description: "Render's invite dialog sentence when the inviter is unknown",
+  },
+  "invites.orgJoinWith": {
+    message:
+      "Присоединяйтесь к <b>{organization}</b>, чтобы создавать и развёртывать приложения вместе с другими участниками вашей организации.",
+    description: "Render's organization invite dialog sentence under the title",
+  },
+  "invites.differentAccount": {
+    message: "Нужно присоединиться с другой учётной записью?",
+    description: "Render's invite dialog: the question beside Switch accounts",
+  },
+  "invites.switchAccounts": {
+    message: "Сменить учётную запись",
+    description:
+      "Render's invite dialog: sign out and sign in as another account",
+  },
+  "invites.emailMismatch": {
+    message:
+      "Это приглашение отправлено на другой адрес электронной почты. Смените учётную запись, чтобы принять приглашение.",
+    description:
+      "Render's invite dialog: Join refused because the invite was sent to another email",
+  },
+  "invites.joinFailed": {
+    message:
+      "К сожалению, нам не удалось добавить вас в эту команду. Попробовать ещё раз?",
+    description: "Render's invite dialog: Join failed for a workspace invite",
+  },
+  "invites.orgJoinFailed": {
+    message:
+      "К сожалению, нам не удалось добавить вас в эту организацию. Попробовать ещё раз?",
+    description:
+      "Render's invite dialog: Join failed for an organization invite",
+  },
+  "invites.dismiss": {
+    message: "Скрыть приглашение",
+    description: "Render's invite dialog: hide this invite in this browser",
+  },
+  "invites.joinedTitle": {
+    message: "Теперь вы официально участник <b>{name}</b>!",
+    description:
+      "Render's joined dialog after Join; <b> marks the workspace or organization",
+  },
+  "invites.goToWorkspace": {
+    message: "Перейти в рабочее пространство",
+    description: "Render's joined dialog: open the workspace just joined",
+  },
+  "invites.goToOrganization": {
+    message: "Перейти в организацию",
+    description: "Render's joined dialog: open the organization just joined",
+  },
+  "invites.noLongerValid": {
+    message: "Это приглашение больше недействительно",
+    description: "Render's expired invite dialog: title",
+  },
+  "invites.noLongerValidBody": {
+    message:
+      "Если вы ещё ждёте приглашение, попросите администратора отправить новое.",
+    description: "Render's expired invite dialog: sentence",
   },
 };
 

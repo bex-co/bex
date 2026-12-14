@@ -78,8 +78,6 @@ func newOrgE2E(t *testing.T, opts ...func(*core.Base, *Deps)) *orgE2E {
 	st := store.NewPGStore(pool)
 	checker := authz.NewOpenFGAChecker(fgaURL, os.Getenv("BEX_TEST_OPENFGA_TOKEN"))
 	tenants := tenancy.NewTenantService(st, checker.(store.MembershipGranter))
-	tenants.Audit = st
-	tenants.OrgTuples = checker.(core.OrganizationTupleWriter)
 	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: checker, Workspace: tenants, Audit: st}
 	deps := Deps{
 		WorkspaceStore:        st,
@@ -110,19 +108,30 @@ func newOrgE2E(t *testing.T, opts ...func(*core.Base, *Deps)) *orgE2E {
 func (e *orgE2E) person(name string) core.Identity {
 	e.t.Helper()
 	subject := name + "-" + e.stamp
-	if _, err := e.tenants.EnsureTenant(context.Background(), subject, subject+"@example.com", true); err != nil {
+	if _, err := e.tenants.EnsureTenant(context.Background(), subject, subject+"@example.com"); err != nil {
 		e.t.Fatalf("onboard %s: %v", subject, err)
 	}
-	return core.Identity{Subject: subject, Method: "session", Human: true}
+	return core.Identity{Subject: subject, Method: "session", Human: true, Email: subject + "@example.com", EmailVerified: true}
 }
 
-// signInAgain is a person's next sign-in: onboarding redeems the invites
-// addressed to their email (the resolution cache would otherwise answer).
-func (e *orgE2E) signInAgain(id core.Identity) {
+// joinInvites is a person clicking Join on each invite sent to them
+// (w10/m1104): signing in again joins nothing, so they read their pending
+// workspace and org invites and accept each by its id.
+func (e *orgE2E) joinInvites(id core.Identity) {
 	e.t.Helper()
 	e.tenants.InvalidateTenant(id.Subject)
-	if _, err := e.tenants.EnsureTenant(context.Background(), id.Subject, id.Subject+"@example.com", true); err != nil {
+	if _, err := e.tenants.EnsureTenant(context.Background(), id.Subject, id.Email); err != nil {
 		e.t.Fatalf("sign in %s: %v", id.Subject, err)
+	}
+	if got := e.ok(id, `{ viewerWorkspaceInvites { id } viewerOrganizationInvites { id } }`); len(got["viewerWorkspaceInvites"].([]any))+len(got["viewerOrganizationInvites"].([]any)) == 0 {
+		e.t.Fatalf("%s has no pending invite to join", id.Subject)
+	} else {
+		for _, inv := range got["viewerWorkspaceInvites"].([]any) {
+			e.ok(id, fmt.Sprintf(`mutation { acceptWorkspaceInvite(inviteId: %q) { workspaceId } }`, inv.(map[string]any)["id"]))
+		}
+		for _, inv := range got["viewerOrganizationInvites"].([]any) {
+			e.ok(id, fmt.Sprintf(`mutation { acceptOrganizationInvite(inviteId: %q) { organizationId } }`, inv.(map[string]any)["id"]))
+		}
 	}
 }
 
@@ -262,10 +271,10 @@ func TestOrganizationsE2E(t *testing.T) {
 		t.Fatalf("a Member joined as admin = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
 	}
 
-	// dave enters the org as an Owner through an org invite redeemed at his
-	// next sign-in. He is in no org workspace until he joins one as admin.
+	// dave enters the org as an Owner through an org invite he joins. He is in
+	// no org workspace until he joins one as admin.
 	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id role } }`, orgID, dave.Subject+"@example.com"))
-	e.signInAgain(dave)
+	e.joinInvites(dave)
 	if role := e.ok(dave, fmt.Sprintf(`{ organization(id: %q) { viewerRole } }`, orgID))["organization"].(map[string]any)["viewerRole"]; role != "OWNER" {
 		t.Fatalf("dave's org role after sign-in = %v", role)
 	}
@@ -301,7 +310,7 @@ func TestOrganizationsE2E(t *testing.T) {
 	// her a Guest; a Guest sees only her workspace and not the members, and a
 	// workspace invite to a second org workspace is refused by name.
 	e.ok(alice, fmt.Sprintf(`mutation { inviteWorkspaceMember(workspaceId: %q, email: %q, role: "DEVELOPER") { id } }`, pubID, carol.Subject+"@example.com"))
-	e.signInAgain(carol)
+	e.joinInvites(carol)
 	if m, err := e.st.GetOrganizationMember(ctx, orgID, carol.Subject); err != nil || m.Role != store.OrgRoleMember {
 		t.Fatalf("carol's org role after redemption = %+v %v", m, err)
 	}
@@ -478,10 +487,11 @@ func (m *orgInviteMailer) Send(_ context.Context, to, _, text, _ string) error {
 	return nil
 }
 
-// TestOrganizationInviteLinkE2E (w7/083): an org invite's emailed link joins
-// the org for a signed-in person whose email is not the invited one, on
-// GraphQL and MCP alike, and a link used once is refused by name for anyone
-// else. The redemption is the org's AcceptOrgInviteEvent.
+// TestOrganizationInviteLinkE2E (w7/083, w10/m1104): an org invite's emailed
+// link joins the org for the signed-in invitee, on GraphQL and MCP alike;
+// another email is refused INVITE_EMAIL_MISMATCH, and a link used once is
+// refused by name for anyone else. The redemption is the org's
+// AcceptOrgInviteEvent.
 func TestOrganizationInviteLinkE2E(t *testing.T) {
 	mailer := &orgInviteMailer{links: map[string]string{}}
 	e := newOrgE2E(t, func(_ *core.Base, d *Deps) {
@@ -502,13 +512,20 @@ func TestOrganizationInviteLinkE2E(t *testing.T) {
 	org := upgraded["changeWorkspacePlan"].(map[string]any)["organization"].(map[string]any)
 	orgID, orgName := org["id"].(string), org["name"].(string)
 
-	// alice invites an address erin does not sign in with; the mail's link
-	// carries the token.
-	invited := "erin-elsewhere-" + e.stamp + "@example.com"
+	// alice invites erin's address; the mail's link carries the token.
+	invited := erin.Email
 	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "MEMBER") { id } }`, orgID, invited))
 	token := mailer.links[invited]
 	if token == "" {
 		t.Fatalf("the org invite mail carries no token: %v", mailer.links)
+	}
+
+	// frank, signed in with another email, may review it but not join through
+	// it, on either surface (w10/m1104).
+	e.refused(frank, fmt.Sprintf(`mutation { acceptOrganizationInvite(token: %q) { role } }`, token), members.InviteErrorEmailMismatch)
+	e.mcpRefused(frank, "accept_organization_invite", map[string]any{"token": token}, members.InviteErrorEmailMismatch)
+	if _, err := e.st.GetOrganizationMember(ctx, orgID, frank.Subject); err == nil {
+		t.Fatal("another email joined the org through the link")
 	}
 
 	// erin reviews it, then joins through it.
@@ -538,7 +555,7 @@ func TestOrganizationInviteLinkE2E(t *testing.T) {
 	}
 
 	// frank joins as an Owner through his own link on MCP.
-	invitedFrank := "frank-elsewhere-" + e.stamp + "@example.com"
+	invitedFrank := frank.Email
 	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id } }`, orgID, invitedFrank))
 	res := mcpCall(t, e.srv, frank, "accept_organization_invite", map[string]any{"token": mailer.links[invitedFrank]})
 	if res.IsError {
@@ -886,7 +903,7 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 	// dave as Owner (in no org workspace yet), and create a second workspace.
 	orgID := e.ok(alice, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "scale") { organization { id } } }`, acme.ID))["changeWorkspacePlan"].(map[string]any)["organization"].(map[string]any)["id"].(string)
 	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id } }`, orgID, dave.Subject+"@example.com"))
-	e.signInAgain(dave)
+	e.joinInvites(dave)
 
 	sec := e.ok(alice, fmt.Sprintf(`mutation { createOrganizationWorkspace(organizationId: %q, name: "sec-%s", privacy: "invite_only") { id } }`, orgID, e.stamp))["createOrganizationWorkspace"].(map[string]any)
 	secID := sec["id"].(string)

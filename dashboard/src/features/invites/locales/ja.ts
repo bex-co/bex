@@ -18,45 +18,9 @@ const jaInvites: Record<string, TranslationEntry> = {
     message: "ログイン",
     description: "Invitation review: signIn",
   },
-  "invites.joinTitle": {
-    message: "{workspace} に参加",
-    description: "Invitation review: joinTitle",
-  },
-  "invites.memberTitle": {
-    message: "あなたは {workspace} のメンバーです",
-    description: "Invitation review: memberTitle",
-  },
-  "invites.role": {
-    message: "{role} として参加します。",
-    description: "Invitation review: role",
-  },
-  "invites.memberRole": {
-    message: "あなたのロールは {role} です。",
-    description: "Invitation review: memberRole",
-  },
-  "invites.inviter": {
-    message: "{email} からの招待",
-    description: "Invitation review: inviter",
-  },
-  "invites.account": {
-    message: "{email} としてログイン中",
-    description: "Invitation review: account",
-  },
   "invites.join": {
     message: "ワークスペースに参加",
     description: "Invitation review: join",
-  },
-  "invites.joining": {
-    message: "参加中…",
-    description: "Invitation review: joining",
-  },
-  "invites.open": {
-    message: "ワークスペースを開く",
-    description: "Invitation review: open",
-  },
-  "invites.opening": {
-    message: "開いています…",
-    description: "Invitation review: opening",
   },
   "invites.notNow": {
     message: "今はしない",
@@ -118,25 +82,9 @@ const jaInvites: Record<string, TranslationEntry> = {
       "組織への招待を確認するには、アカウントを作成するかサインインしてください。",
     description: "Invitation review: orgAuthenticate",
   },
-  "invites.orgJoinTitle": {
-    message: "{organization} に参加",
-    description: "Invitation review: orgJoinTitle",
-  },
-  "invites.orgMemberTitle": {
-    message: "{organization} のメンバーです",
-    description: "Invitation review: orgMemberTitle",
-  },
-  "invites.orgRole": {
-    message: "組織でのロールは {role} になります。",
-    description: "Invitation review: orgRole",
-  },
   "invites.orgJoin": {
     message: "組織に参加",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgOpen": {
-    message: "組織を開く",
-    description: "Invitation review: orgOpen",
   },
   "invites.orgInvalid": {
     message:
@@ -153,9 +101,84 @@ const jaInvites: Record<string, TranslationEntry> = {
       "メンバーシップは確認されましたが、組織へのアクセスはまだ準備できていません。もう一度組織を開いてください。",
     description: "Invitation review: orgAccessPending",
   },
-  "invites.orgAccepted": {
-    message: "{organization} に参加しました。",
-    description: "Invitation review: orgAccepted",
+  "invites.invitedYouTo": {
+    message: "<b>{inviter}</b> から <b>{workspace}</b> に招待されました",
+    description:
+      "Render's invite dialog title (w10/m1104): <b> marks the inviter and the workspace",
+  },
+  "invites.invitedYou": {
+    message: "<b>{workspace}</b> への参加に招待されました",
+    description: "Render's invite dialog title when the inviter is unknown",
+  },
+  "invites.orgInvitedYou": {
+    message: "<b>{organization}</b> への参加に招待されました",
+    description: "Render's organization invite dialog title",
+  },
+  "invites.joinWith": {
+    message:
+      "<b>{workspace}</b> に参加して、<b>{inviter}</b> やほかのチームメンバーとアプリを構築・デプロイしましょう。",
+    description: "Render's invite dialog sentence under the title",
+  },
+  "invites.joinWithTeam": {
+    message:
+      "<b>{workspace}</b> に参加して、ほかのチームメンバーとアプリを構築・デプロイしましょう。",
+    description: "Render's invite dialog sentence when the inviter is unknown",
+  },
+  "invites.orgJoinWith": {
+    message:
+      "<b>{organization}</b> に参加して、組織のほかのメンバーとアプリを構築・デプロイしましょう。",
+    description: "Render's organization invite dialog sentence under the title",
+  },
+  "invites.differentAccount": {
+    message: "別のアカウントで参加しますか？",
+    description: "Render's invite dialog: the question beside Switch accounts",
+  },
+  "invites.switchAccounts": {
+    message: "アカウントを切り替える",
+    description:
+      "Render's invite dialog: sign out and sign in as another account",
+  },
+  "invites.emailMismatch": {
+    message:
+      "この招待は別のメールアドレスに送信されました。招待を承諾するにはアカウントを切り替えてください。",
+    description:
+      "Render's invite dialog: Join refused because the invite was sent to another email",
+  },
+  "invites.joinFailed": {
+    message:
+      "申し訳ありません。このチームに追加できませんでした。もう一度お試しになりますか？",
+    description: "Render's invite dialog: Join failed for a workspace invite",
+  },
+  "invites.orgJoinFailed": {
+    message:
+      "申し訳ありません。この組織に追加できませんでした。もう一度お試しになりますか？",
+    description:
+      "Render's invite dialog: Join failed for an organization invite",
+  },
+  "invites.dismiss": {
+    message: "招待を閉じる",
+    description: "Render's invite dialog: hide this invite in this browser",
+  },
+  "invites.joinedTitle": {
+    message: "<b>{name}</b> の一員になりました！",
+    description:
+      "Render's joined dialog after Join; <b> marks the workspace or organization",
+  },
+  "invites.goToWorkspace": {
+    message: "ワークスペースへ移動",
+    description: "Render's joined dialog: open the workspace just joined",
+  },
+  "invites.goToOrganization": {
+    message: "組織へ移動",
+    description: "Render's joined dialog: open the organization just joined",
+  },
+  "invites.noLongerValid": {
+    message: "この招待は無効になりました",
+    description: "Render's expired invite dialog: title",
+  },
+  "invites.noLongerValidBody": {
+    message: "招待を待っている場合は、管理者に新しい招待を依頼してください。",
+    description: "Render's expired invite dialog: sentence",
   },
 };
 

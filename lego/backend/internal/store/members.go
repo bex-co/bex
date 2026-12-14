@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,19 +55,39 @@ var (
 	ErrInviteAlreadyAccepted = fmt.Errorf("invite already accepted: %w", ErrConflict)
 	ErrInviteExpired         = fmt.Errorf("invite expired: %w", ErrConflict)
 	ErrInvitePlanLimit       = fmt.Errorf("workspace plan cannot seat invite: %w", ErrConflict)
+	// ErrInviteEmailMismatch refuses an invite accepted by an account whose
+	// verified email is not the one invited, as Render does (w10/m1104).
+	ErrInviteEmailMismatch = fmt.Errorf("invite sent to a different email address: %w", ErrConflict)
 )
+
+// InviteRef names the one invite an accept redeems: the token its email
+// carried, or its id from the invitee's own pending list (w10/m1104). Exactly
+// one is set; the token wins when both are.
+type InviteRef struct {
+	Token string
+	ID    string
+}
+
+// where is the ref's lookup: the token's sha256 (only the hash is at rest,
+// w1/041) or the id.
+func (r InviteRef) where() (string, string) {
+	if r.Token != "" {
+		return "token_hash = $1", hashInviteToken(r.Token)
+	}
+	return "id = $1", r.ID
+}
 
 // members.go is the write side of workspace membership the w4/m12 team surface
 // drives: role changes and removals on existing tenant_members rows, and the
-// tenant_invites lifecycle (an email is invited, then redeemed into a
-// tenant_members row on the recipient's first login). Reads
+// tenant_invites lifecycle (an email is invited, then accepted into a
+// tenant_members row when the invitee clicks Join, w10/m1104). Reads
 // (ListTenantMembers/CountTenantMembers) live in workspaces.go; this file is
 // the mutating half plus invites.
 
 // Invite is a row of `tenant_invites` — a pending workspace membership addressed
-// to an email that has no OpenFGA subject yet. Redeemed on the recipient's first
-// authenticated login (AcceptInvitesForEmail) into a tenant_members row + the
-// matching workspace:<id> tuple.
+// to an email that has no OpenFGA subject yet. Accepted by the invitee signed
+// in with that email (AcceptInvite) into a tenant_members row + the matching
+// workspace:<id> tuple.
 type Invite struct {
 	ID       string `json:"id"`
 	TenantID string `json:"tenantId"`
@@ -421,110 +442,28 @@ func (s *PGStore) DeleteInvite(ctx context.Context, tenantID, id string) error {
 	return nil
 }
 
-// AcceptInvitesForEmail redeems every outstanding invite addressed to email into
-// a tenant_members row for subject, marking each invite accepted — the whole set
-// in ONE transaction so a signup either joins all its invited workspaces or none
-// (a partial join with dangling invites would be confusing to re-drive). It
-// returns the accepted invites so the caller can write the matching OpenFGA
-// tuples (Postgres and OpenFGA aren't one transaction; the row is the source of
-// truth, the tuple a best-effort follow-up the resolver re-drives). Idempotent:
-// a second login finds no outstanding invites and returns an empty slice. An
-// invite for someone who already belongs to the workspace is still marked
-// accepted (so it stops lingering) but leaves their role untouched — see
-// redeemInvite; each returned invite carries the EFFECTIVE membership role.
-func (s *PGStore) AcceptInvitesForEmail(ctx context.Context, email, subject string) ([]Invite, error) {
-	// Read the pending set outside any transaction — the overwhelmingly common
-	// case (a login with no pending invite) then costs one SELECT, not a
-	// BEGIN/COMMIT round trip on the auth hot path.
+// PendingInvitesForEmail lists the outstanding invites addressed to email,
+// oldest first: what Render's invite dialog reads as the signed-in user's
+// teamInvites (w10/m1104). Accepted and lapsed rows are not pending. Reading
+// them changes nothing; the invitee joins only by accepting one.
+func (s *PGStore) PendingInvitesForEmail(ctx context.Context, email string) ([]Invite, error) {
 	rows, err := s.Pool.Query(ctx,
 		`SELECT `+inviteColumns+` FROM tenant_invites
-		 WHERE email = $1 AND accepted_at IS NULL AND expires_at > now()`, email)
+		 WHERE lower(email) = lower($1) AND accepted_at IS NULL AND expires_at > now()
+		 ORDER BY created_at, id`, email)
 	if err != nil {
 		return nil, classify("invite", err)
 	}
-	defer rows.Close()
-	var pending []Invite
-	for rows.Next() {
-		inv, err := scanInvite(rows)
-		if err != nil {
-			return nil, classify("invite", err)
-		}
-		pending = append(pending, inv)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, classify("invite", err)
-	}
-	if len(pending) == 0 {
-		return nil, nil
-	}
-	// Redeem the whole set in one transaction so a signup joins all its invited
-	// workspaces or none. An invite whose workspace can no longer seat it under
-	// its CURRENT plan is left pending rather than redeemed (planAllowsJoin) —
-	// the plan caps are enforced here, at the moment membership is created,
-	// because that is the only point every path to a tenant_members row passes
-	// through. Invite-time and ChangePlan-time checks both look at state that
-	// can change before the invitee ever logs in: an invite issued on Pro (2nd
-	// member, or a `developer` role Hobby doesn't offer) outlives a downgrade to
-	// Hobby, whose guards count accepted members only — so without this check a
-	// Hobby workspace ends up over its member cap, or holding a role its plan
-	// forbids (verified live on prod, w6/m13). A skipped invite stays pending and
-	// self-heals: it redeems on the next login after the workspace upgrades again.
-	accepted := make([]Invite, 0, len(pending))
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := lockSubjectMembership(ctx, tx, subject); err != nil {
-			return err
-		}
-		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
-			return err
-		}
-		for _, inv := range pending {
-			// A workspace whose delete has started seats no one (w9/121): the
-			// invite stays pending until the cascade drops it.
-			deleting, err := tenantDeleteStarted(ctx, tx, inv.TenantID)
-			if err != nil {
-				return err
-			}
-			if deleting {
-				continue
-			}
-			ok, err := s.planAllowsJoin(ctx, tx, inv, subject)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				continue
-			}
-			// A Guest's second org workspace stays pending, as an invite a
-			// plan cannot seat does (ADR115 D4).
-			blocked, err := guestElsewhere(ctx, tx, inv.TenantID, subject)
-			if err != nil {
-				return err
-			}
-			if blocked {
-				continue
-			}
-			effective, joinedOrg, err := redeemInvite(ctx, tx, inv, subject)
-			if err != nil {
-				return err
-			}
-			// Report the role the membership actually holds: redemption never
-			// re-roles an established member, so the caller's OpenFGA tuple and
-			// audit row describe the real membership, not the invite's wish.
-			inv.Role = effective
-			inv.JoinedOrganizationID = joinedOrg
-			accepted = append(accepted, inv)
-		}
-		return nil
-	})
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Invite, error) { return scanInvite(row) })
 	if err != nil {
 		return nil, classify("invite", err)
 	}
-	return accepted, nil
+	return out, nil
 }
 
-// redeemInvite is the one redemption write both acceptance paths share: the
-// membership upsert plus marking the invite accepted, inside the caller's
-// transaction. It returns the role the membership actually holds afterwards.
+// redeemInvite is the redemption write AcceptInvite makes: the membership
+// upsert plus marking the invite accepted, inside the caller's transaction. It
+// returns the role the membership actually holds afterwards.
 //
 // An invite NEVER changes an established member's role (w1/m82). It used to
 // upsert `DO UPDATE SET role = EXCLUDED.role` so a re-invite could upgrade a
@@ -684,19 +623,18 @@ func (s *PGStore) RecordKeyCreators(ctx context.Context, creators map[string]str
 	return seated, nil
 }
 
-// AcceptInviteByToken redeems ONE invite by its emailed token for subject —
-// the direct-accept path (w1/m33) that makes the invite link real: the
-// recipient may have signed up under a DIFFERENT email than the one invited,
-// which the login-time email match (AcceptInvitesForEmail) can never redeem.
-// The token is the capability; possession of the link is the authorization.
-// The lookup is by sha256(token) — only the hash is at rest (w1/041).
-// Named refusals rather than a silent no-op: unknown token is ErrNotFound,
-// an already-accepted or expired invite is ErrConflict (the caller can say
-// WHY the link failed), and a workspace whose current plan cannot seat the
-// invite refuses with ErrConflict exactly like the login path's silent skip —
-// except here the caller is told, because they asked explicitly.
-func (s *PGStore) AcceptInviteByToken(ctx context.Context, token, subject string) (Invite, error) {
+// AcceptInvite redeems ONE invite for subject, named by its emailed token or by
+// its id (w10/m1104), when email, the caller's verified address, is the one
+// invited: as on Render, an invite joins only its addressee, so a forwarded or
+// leaked link no longer lets another account join (ErrInviteEmailMismatch).
+// Named refusals rather than a silent no-op: an unknown token or id is
+// ErrNotFound, an already-accepted or expired invite is ErrConflict (the caller
+// can say WHY it failed), and a workspace whose current plan cannot seat the
+// invite is ErrInvitePlanLimit. The token lookup is by sha256(token): only the
+// hash is at rest (w1/041).
+func (s *PGStore) AcceptInvite(ctx context.Context, ref InviteRef, subject, email string) (Invite, error) {
 	var accepted Invite
+	where, key := ref.where()
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := lockSubjectMembership(ctx, tx, subject); err != nil {
 			return err
@@ -705,8 +643,7 @@ func (s *PGStore) AcceptInviteByToken(ctx context.Context, token, subject string
 			return err
 		}
 		inv, err := scanInvite(tx.QueryRow(ctx,
-			`SELECT `+inviteColumns+` FROM tenant_invites WHERE token_hash = $1 FOR UPDATE`,
-			hashInviteToken(token)))
+			`SELECT `+inviteColumns+` FROM tenant_invites WHERE `+where+` FOR UPDATE`, key))
 		if err != nil {
 			return err // pgx.ErrNoRows → classify's ErrNotFound below
 		}
@@ -715,6 +652,8 @@ func (s *PGStore) AcceptInviteByToken(ctx context.Context, token, subject string
 			return ErrInviteAlreadyAccepted
 		case time.Now().After(inv.ExpiresAt):
 			return ErrInviteExpired
+		case !strings.EqualFold(inv.Email, email):
+			return ErrInviteEmailMismatch
 		}
 		// A link into a workspace being deleted answers as an unknown one does.
 		if err := refuseDeletingTenant(ctx, tx, inv.TenantID); err != nil {
@@ -738,8 +677,9 @@ func (s *PGStore) AcceptInviteByToken(ctx context.Context, token, subject string
 		if err != nil {
 			return err
 		}
-		// See AcceptInvitesForEmail: the accepted invite reports the effective
-		// membership role, which is what the caller reconciles into OpenFGA.
+		// The accepted invite reports the effective membership role (redemption
+		// never re-roles an established member), which is what the caller
+		// reconciles into OpenFGA and audits.
 		inv.Role = effective
 		inv.JoinedOrganizationID = joinedOrg
 		accepted = inv
@@ -760,8 +700,8 @@ func (s *PGStore) AcceptInviteByToken(ctx context.Context, token, subject string
 // The pinned ops workspace (OpsWorkspaceID, ADR088 §4) is exempt from both the
 // role-per-plan and seat-cap halves: its membership is the operator ACL for
 // the observability UI, and onboarding an operator must never be silently
-// blocked by a product plan cap. Both redemption paths (AcceptInviteByToken and
-// AcceptInvitesForEmail) share this one gate, so the exemption covers both.
+// blocked by a product plan cap. AcceptInvite runs this one gate, by token and
+// by id alike.
 func (s *PGStore) planAllowsJoin(ctx context.Context, tx pgx.Tx, inv Invite, subject string) (bool, error) {
 	if s.OpsWorkspaceID != "" && inv.TenantID == s.OpsWorkspaceID {
 		return true, nil

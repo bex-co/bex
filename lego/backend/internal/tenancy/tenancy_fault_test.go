@@ -42,7 +42,7 @@ const faultPerson = "identity-a"
 // cache-miss path with the workspace still recently known.
 func onboardThenExpire(t *testing.T, ts *Service) string {
 	t.Helper()
-	tid, err := ts.EnsureTenant(context.Background(), faultPerson, "", false)
+	tid, err := ts.EnsureTenant(context.Background(), faultPerson, "")
 	if err != nil || tid == "" {
 		t.Fatalf("first onboarding: %q %v", tid, err)
 	}
@@ -67,13 +67,13 @@ func failedStep(err error) string {
 func TestEnsureTenantServesAnAdminWhoseCheckErrors(t *testing.T) {
 	st := newFakeTenantStore()
 	granter := newFakeGranter()
-	tid, err := NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "", false)
+	tid, err := NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
 	granter.checkErr = errFGAReset
 
-	got, err := NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "", false)
+	got, err := NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "")
 	if err != nil || got != tid {
 		t.Fatalf("returning admin with an erroring Check = %q %v, want %q served", got, err, tid)
 	}
@@ -92,7 +92,7 @@ func TestEnsureTenantCheckAndGrantBothFailingFailsClosed(t *testing.T) {
 	granter := fgWithFail(1)
 	granter.checkErr = errFGAReset
 
-	_, err := NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "", false)
+	_, err := NewTenantService(st, granter).EnsureTenant(context.Background(), faultPerson, "")
 	if err == nil {
 		t.Fatal("a Check and a grant that both fail served the request; want an error, never a silent skip")
 	}
@@ -123,16 +123,16 @@ func TestEnsureTenantServesARecentWorkspaceThroughAStoreFault(t *testing.T) {
 		}
 		return nil
 	}
-	got, err := ts.EnsureTenant(context.Background(), faultPerson, "", false)
+	got, err := ts.EnsureTenant(context.Background(), faultPerson, "")
 	if err != nil || got != tid {
 		t.Fatalf("returning person through a store fault = %q %v, want %q", got, err, tid)
 	}
-	if got, err := ts.EnsureTenant(context.Background(), faultPerson, "", false); err != nil || got != tid || reads != 1 {
+	if got, err := ts.EnsureTenant(context.Background(), faultPerson, ""); err != nil || got != tid || reads != 1 {
 		t.Fatalf("next call = %q %v after %d owner reads, want %q from the cache with no new read", got, err, reads, tid)
 	}
 
 	st.ownerFail = func() error { return errStoreReset }
-	_, err = NewTenantService(st, newFakeGranter()).EnsureTenant(context.Background(), faultPerson, "", false)
+	_, err = NewTenantService(st, newFakeGranter()).EnsureTenant(context.Background(), faultPerson, "")
 	if failedStep(err) != StepOwnerRead {
 		t.Fatalf("caller with no recent workspace = %v, want a %q failure", err, StepOwnerRead)
 	}
@@ -154,7 +154,7 @@ func TestEnsureTenantServesARecentWorkspaceThroughAnOpenFGAFault(t *testing.T) {
 
 	granter.checkErr = errFGAReset
 	granter.failNext = 1
-	if got, err := ts.EnsureTenant(context.Background(), faultPerson, "", false); err != nil || got != tid {
+	if got, err := ts.EnsureTenant(context.Background(), faultPerson, ""); err != nil || got != tid {
 		t.Fatalf("returning person through an OpenFGA fault = %q %v, want %q", got, err, tid)
 	}
 }
@@ -179,7 +179,7 @@ func TestEnsureTenantDoesNotServeARecentWorkspaceThroughEveryFault(t *testing.T)
 			}
 			return nil
 		}
-		_, err := ts.EnsureTenant(context.Background(), faultPerson, "", false)
+		_, err := ts.EnsureTenant(context.Background(), faultPerson, "")
 		if failedStep(err) != StepReread {
 			t.Fatalf("a failed re-read after a written grant = %v, want a %q failure", err, StepReread)
 		}
@@ -188,11 +188,11 @@ func TestEnsureTenantDoesNotServeARecentWorkspaceThroughEveryFault(t *testing.T)
 	t.Run("tombstone read fails, even with the workspace cached", func(t *testing.T) {
 		st := newFakeTenantStore()
 		ts := NewTenantService(st, newFakeGranter())
-		if _, err := ts.EnsureTenant(context.Background(), faultPerson, "", false); err != nil {
+		if _, err := ts.EnsureTenant(context.Background(), faultPerson, ""); err != nil {
 			t.Fatalf("first onboarding: %v", err)
 		}
 		st.tombstoneErr = errStoreReset
-		_, err := ts.EnsureTenant(context.Background(), faultPerson, "", false)
+		_, err := ts.EnsureTenant(context.Background(), faultPerson, "")
 		if failedStep(err) != StepTombstone {
 			t.Fatalf("unreadable tombstone = %v, want a %q failure (ADR086: fail closed)", err, StepTombstone)
 		}
@@ -207,7 +207,7 @@ func TestEnsureTenantDoesNotServeARecentWorkspaceThroughEveryFault(t *testing.T)
 		onboardThenExpire(t, ts)
 		ts.InvalidateTenant(faultPerson) // a removal or workspace delete here
 		st.ownerFail = func() error { return errStoreReset }
-		if _, err := ts.EnsureTenant(context.Background(), faultPerson, "", false); failedStep(err) != StepOwnerRead {
+		if _, err := ts.EnsureTenant(context.Background(), faultPerson, ""); failedStep(err) != StepOwnerRead {
 			t.Fatalf("after InvalidateTenant = %v, want the store fault, not the forgotten workspace", err)
 		}
 	})
@@ -232,7 +232,7 @@ func TestEnsureTenantDoesNotServeARecentWorkspaceThroughEveryFault(t *testing.T)
 			t.Fatalf("rebind minted %q, want a workspace other than the recent one", recent)
 		}
 		granter.failNext = 1
-		if _, err := ts.EnsureTenant(context.Background(), faultPerson, "", false); failedStep(err) != StepGrant {
+		if _, err := ts.EnsureTenant(context.Background(), faultPerson, ""); failedStep(err) != StepGrant {
 			t.Fatalf("grant on %q with recent %q = %v, want a %q failure, never the old workspace", minted.ID, recent, err, StepGrant)
 		}
 	})
@@ -249,7 +249,7 @@ func TestEnsureTenantDoesNotServeARecentWorkspaceThroughEveryFault(t *testing.T)
 		delete(st.members, faultPerson)
 		st.mu.Unlock()
 		st.createFail = func() error { return errStoreReset }
-		if _, err := ts.EnsureTenant(context.Background(), faultPerson, "", false); failedStep(err) != StepCreate {
+		if _, err := ts.EnsureTenant(context.Background(), faultPerson, ""); failedStep(err) != StepCreate {
 			t.Fatalf("failed creation = %v, want a %q failure", err, StepCreate)
 		}
 	})
@@ -273,7 +273,7 @@ func TestEnsureTenantDoesNotServeARecentWorkspaceThroughEveryFault(t *testing.T)
 			}
 			return nil
 		}
-		if _, err := ts.EnsureTenant(context.Background(), faultPerson, "", false); failedStep(err) != StepRevoke {
+		if _, err := ts.EnsureTenant(context.Background(), faultPerson, ""); failedStep(err) != StepRevoke {
 			t.Fatalf("a failed revoke after a written grant = %v, want a %q failure", err, StepRevoke)
 		}
 	})
@@ -288,7 +288,7 @@ func TestEnsureTenantTombstoneWinsOverARecentWorkspace(t *testing.T) {
 	st.deleting = true
 	st.ownerFail = func() error { return errStoreReset }
 
-	_, err := ts.EnsureTenant(context.Background(), faultPerson, "", false)
+	_, err := ts.EnsureTenant(context.Background(), faultPerson, "")
 	var coded *core.CodedError
 	if !errors.As(err, &coded) || coded.Code != "ACCOUNT_DELETION_PENDING" {
 		t.Fatalf("tombstoned account with a recent workspace = %v, want ACCOUNT_DELETION_PENDING", err)

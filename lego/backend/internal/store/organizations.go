@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -827,13 +828,15 @@ func (s *PGStore) GetOrganizationInviteByToken(ctx context.Context, token string
 	return inv, nil
 }
 
-// AcceptOrganizationInviteByToken redeems one org invite by its emailed token
-// for subject, whatever email they signed in with (w7/083): the token is the
-// capability, as a workspace invite's is (AcceptInviteByToken). An unknown
-// token is ErrNotFound, a used one ErrInviteAlreadyAccepted, a lapsed one
-// ErrInviteExpired. Someone already in the org keeps their role; the returned
-// invite carries the role they hold, and joined says whether they are new.
-func (s *PGStore) AcceptOrganizationInviteByToken(ctx context.Context, token, subject string) (inv OrganizationInvite, joined bool, err error) {
+// AcceptOrganizationInvite redeems one org invite for subject, named by its
+// emailed token or by its id, when email, the caller's verified address, is
+// the one invited, as AcceptInvite does a workspace invite (w10/m1104). An
+// unknown token or id is ErrNotFound, a used one ErrInviteAlreadyAccepted, a
+// lapsed one ErrInviteExpired, another address ErrInviteEmailMismatch.
+// Someone already in the org keeps their role; the returned invite carries the
+// role they hold, and joined says whether they are new.
+func (s *PGStore) AcceptOrganizationInvite(ctx context.Context, ref InviteRef, subject, email string) (inv OrganizationInvite, joined bool, err error) {
+	where, key := ref.where()
 	err = s.withTx(ctx, func(tx pgx.Tx) error {
 		if err := lockSubjectMembership(ctx, tx, subject); err != nil {
 			return err
@@ -842,7 +845,7 @@ func (s *PGStore) AcceptOrganizationInviteByToken(ctx context.Context, token, su
 			return err
 		}
 		if inv, err = scanOrganizationInvite(tx.QueryRow(ctx, `SELECT `+organizationInviteColumns+` FROM organization_invites
-			WHERE token_hash = $1 FOR UPDATE`, hashInviteToken(token))); err != nil {
+			WHERE `+where+` FOR UPDATE`, key)); err != nil {
 			return err
 		}
 		switch {
@@ -850,6 +853,8 @@ func (s *PGStore) AcceptOrganizationInviteByToken(ctx context.Context, token, su
 			return ErrInviteAlreadyAccepted
 		case !inv.ExpiresAt.After(time.Now()):
 			return ErrInviteExpired
+		case !strings.EqualFold(inv.Email, email):
+			return ErrInviteEmailMismatch
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO organization_members (organization_id, subject, role) VALUES ($1, $2, $3)
 			ON CONFLICT (organization_id, subject) DO NOTHING`, inv.OrganizationID, subject, inv.Role)
@@ -933,49 +938,18 @@ func (s *PGStore) JoinOrganizationWorkspace(ctx context.Context, workspaceID, su
 	return joined, nil
 }
 
-// AcceptOrganizationInvitesForEmail redeems every outstanding org invite
-// addressed to email for subject, on their sign-in (the workspace invites'
-// login-time match, AcceptInvitesForEmail). Someone already in an org keeps
-// their role. It returns the invites that made subject a new org member,
-// each carrying the role they got.
-func (s *PGStore) AcceptOrganizationInvitesForEmail(ctx context.Context, email, subject string) ([]OrganizationInvite, error) {
+// PendingOrganizationInvitesForEmail lists the outstanding org invites
+// addressed to email, oldest first: Render's user.orgInvites (w10/m1104).
+// Reading them changes nothing; the invitee joins only by accepting one.
+func (s *PGStore) PendingOrganizationInvitesForEmail(ctx context.Context, email string) ([]OrganizationInvite, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT `+organizationInviteColumns+` FROM organization_invites
-		WHERE email = $1 AND accepted_at IS NULL AND expires_at > now()`, email)
+		WHERE lower(email) = lower($1) AND accepted_at IS NULL AND expires_at > now() ORDER BY created_at, id`, email)
 	if err != nil {
 		return nil, classify("organization invite", err)
 	}
-	pending, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationInvite, error) { return scanOrganizationInvite(row) })
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationInvite, error) { return scanOrganizationInvite(row) })
 	if err != nil {
 		return nil, classify("organization invite", err)
 	}
-	if len(pending) == 0 {
-		return nil, nil
-	}
-	var joined []OrganizationInvite
-	err = s.withTx(ctx, func(tx pgx.Tx) error {
-		if err := lockSubjectMembership(ctx, tx, subject); err != nil {
-			return err
-		}
-		if err := refuseDeletingSubject(ctx, tx, subject); err != nil {
-			return err
-		}
-		for _, inv := range pending {
-			tag, err := tx.Exec(ctx, `INSERT INTO organization_members (organization_id, subject, role) VALUES ($1, $2, $3)
-				ON CONFLICT (organization_id, subject) DO NOTHING`, inv.OrganizationID, subject, inv.Role)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE organization_invites SET accepted_at = now() WHERE id = $1`, inv.ID); err != nil {
-				return err
-			}
-			if tag.RowsAffected() == 1 {
-				joined = append(joined, inv)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, classify("organization invite", err)
-	}
-	return joined, nil
+	return out, nil
 }

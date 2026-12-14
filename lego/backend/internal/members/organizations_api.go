@@ -87,11 +87,27 @@ var organizationInviteGQLType = graphql.NewObject(graphql.ObjectConfig{
 var organizationInvitePreviewGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "OrganizationInvitePreview",
 	Fields: graphql.Fields{
+		"inviteId":         gqlutil.ReqStrField(func(v OrganizationInvitePreview) any { return v.InviteID }),
 		"organizationId":   gqlutil.ReqStrField(func(v OrganizationInvitePreview) any { return v.OrganizationID }),
 		"organizationName": gqlutil.ReqStrField(func(v OrganizationInvitePreview) any { return v.OrganizationName }),
 		"role":             gqlutil.ReqStrField(func(v OrganizationInvitePreview) any { return v.Role }),
 		"inviterEmail":     gqlutil.StrField(func(v OrganizationInvitePreview) any { return v.InviterEmail }),
 		"alreadyMember":    gqlutil.ReqBoolField(func(v OrganizationInvitePreview) any { return v.AlreadyMember }),
+	},
+})
+
+// receivedOrganizationInviteGQLType is a pending org invite addressed to the
+// caller (w10/m1104): Render's user.orgInvites entry.
+var receivedOrganizationInviteGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "ReceivedOrganizationInvite",
+	Fields: graphql.Fields{
+		"id":               gqlutil.ReqStrField(func(i ReceivedOrganizationInviteView) any { return i.ID }),
+		"organizationId":   gqlutil.ReqStrField(func(i ReceivedOrganizationInviteView) any { return i.OrganizationID }),
+		"organizationName": gqlutil.ReqStrField(func(i ReceivedOrganizationInviteView) any { return i.OrganizationName }),
+		"role":             gqlutil.ReqStrField(func(i ReceivedOrganizationInviteView) any { return i.Role }),
+		"inviterEmail":     gqlutil.StrField(func(i ReceivedOrganizationInviteView) any { return i.InviterEmail }),
+		"expiresAt":        gqlutil.StrField(func(i ReceivedOrganizationInviteView) any { return i.ExpiresAt }),
+		"createdAt":        gqlutil.StrField(func(i ReceivedOrganizationInviteView) any { return i.CreatedAt }),
 	},
 })
 
@@ -143,6 +159,14 @@ func (s *Service) organizationGraphQLQuery() graphql.Fields {
 				return s.OrgUserAuthStatus(p.Context, p.Args["userID"].(string), p.Args["orgID"].(string))
 			},
 		},
+		// viewerOrganizationInvites is the caller's own pending org invites
+		// (w10/m1104): Render's user.orgInvites.
+		"viewerOrganizationInvites": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(receivedOrganizationInviteGQLType))),
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.ListReceivedOrganizationInvites(p.Context)
+			},
+		},
 		"organizationInvitePreview": &graphql.Field{
 			Type: organizationInvitePreviewGQLType,
 			Args: graphql.FieldConfigArgument{"token": gqlutil.ReqArg(graphql.String)},
@@ -184,9 +208,12 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 		},
 		"acceptOrganizationInvite": &graphql.Field{
 			Type: acceptedOrganizationInviteGQLType,
-			Args: graphql.FieldConfigArgument{"token": gqlutil.ReqArg(graphql.String)},
+			Args: graphql.FieldConfigArgument{
+				"token":    gqlutil.Arg(graphql.String),
+				"inviteId": gqlutil.Arg(graphql.String),
+			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.AcceptOrganizationInvite(p.Context, p.Args["token"].(string))
+				return s.AcceptOrganizationInvite(p.Context, InviteRef{Token: gqlutil.Str(p.Args, "token"), ID: gqlutil.Str(p.Args, "inviteId")})
 			},
 		},
 		"changeOrganizationMemberRole": &graphql.Field{
@@ -255,6 +282,10 @@ type orgInvitesResult struct {
 	Invites []OrganizationInviteView `json:"invites"`
 }
 
+type receivedOrgInvitesResult struct {
+	Invites []ReceivedOrganizationInviteView `json:"invites"`
+}
+
 type orgInviteArgs struct {
 	OrganizationID string `json:"organizationId" jsonschema:"the organization id, org-…"`
 	Email          string `json:"email" jsonschema:"the invitee's email address"`
@@ -301,7 +332,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_organization_member",
 		Title:       "Invite organization member",
-		Description: "Invite someone to an organization by email as OWNER or MEMBER (Owner only); the emailed link joins whoever opens it, and signing in with that email joins too. bex extension over Render's MCP.",
+		Description: "Invite someone to an organization by email as OWNER or MEMBER (Owner only); they join when they accept it signed in with that email. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgInviteArgs) (*mcp.CallToolResult, OrganizationInviteView, error) {
 		inv, err := s.InviteToOrganization(ctx, in.OrganizationID, in.Email, in.Role)
 		return nil, inv, err
@@ -315,12 +346,20 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 		return nil, preview, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
+		Name:        "list_viewer_organization_invites",
+		Title:       "List your organization invites",
+		Description: "List the pending organization invites sent to your email: each invite's id, organization, role, inviter and expiry. Accept one with accept_organization_invite and its inviteId. bex extension over Render's MCP.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, receivedOrgInvitesResult, error) {
+		invs, err := s.ListReceivedOrganizationInvites(ctx)
+		return nil, receivedOrgInvitesResult{Invites: invs}, err
+	})
+	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "accept_organization_invite",
 		Title:       "Accept organization invite",
-		Description: "Redeem an organization invite token for the authenticated caller: joins the organization at the invited role even when the caller signed up under a different email. bex extension over Render's MCP.",
+		Description: "Join the organization an invite names, at its role, by the emailed token or by its inviteId. Only the invited email may accept: another account is refused INVITE_EMAIL_MISMATCH. bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, false),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteArgs) (*mcp.CallToolResult, AcceptedOrganizationInviteView, error) {
-		acc, err := s.AcceptOrganizationInvite(ctx, in.Token)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteRefArgs) (*mcp.CallToolResult, AcceptedOrganizationInviteView, error) {
+		acc, err := s.AcceptOrganizationInvite(ctx, InviteRef{Token: in.Token, ID: in.InviteID})
 		return nil, acc, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

@@ -1307,6 +1307,13 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	if rv, ok := authzChecker.(members.RoleRevoker); ok {
 		deps.MembersRevoker = rv
 	}
+	// w1/m53 + w1/m65 F13, w10/m1104: an invite is accepted only by its
+	// addressee, so the caller's email must be Kratos-verified before it counts
+	// as theirs; otherwise an attacker could register a victim's
+	// not-yet-signed-up invited address and accept the invite. Secure by
+	// DEFAULT (true). Set BEX_REQUIRE_VERIFIED_INVITE_EMAIL=0 only for local dev
+	// without a verification UX (docs/ADR024-members.md).
+	deps.MembersRequireVerifiedInviteEmail = cfg.RequireVerifiedInviteEmail
 
 	// Tenant onboarding + workspace scoping (w1/m9): one tenancy.Service is the
 	// store-backed resolver (core.Base.Workspace, every verb's Authorize
@@ -1321,21 +1328,6 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 		granter = g
 	}
 	tenantSvc := tenancy.NewTenantService(st, granter)
-	// A login-time redemption that makes someone an org Member writes their
-	// org tuple (w7/m464, ADR115 D4).
-	tenantSvc.OrgTuples = deps.OrgTuples
-	// Login-time invite redemptions record members.AcceptInvite audit rows
-	// through the same store the feature verbs' sink writes (w1/m33).
-	tenantSvc.Audit = st
-	// w1/m53 + w1/m65 F13: gate login-time invite redemption on a Kratos-verified
-	// email so an attacker can't register with a victim's not-yet-signed-up
-	// invited address and claim the invite. Secure by DEFAULT now (default true):
-	// email is an authorization key here, so ownership must be proven. The
-	// emailed ?invite=<token> bearer link still redeems regardless, so an
-	// address that genuinely can't be verified retains an explicit path. Set
-	// BEX_REQUIRE_VERIFIED_INVITE_EMAIL=0 only for local dev without a
-	// verification UX (docs/ADR024-members.md).
-	tenantSvc.RequireVerifiedInviteEmail = cfg.RequireVerifiedInviteEmail
 	base.Workspace = tenantSvc
 	deps.Onboard = tenantSvc
 	deps.KeyBinder = tenantSvc
