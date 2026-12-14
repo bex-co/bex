@@ -395,8 +395,8 @@ func s3CacheCheckContainer(o Options) corev1.Container {
 // s3CacheRestoreContainer is the S3 twin of cacheRestoreContainer. A native
 // build's also fetches its $XDG_CACHE_HOME archive, beside the layout.
 func s3CacheRestoreContainer(o Options) corev1.Container {
-	c := s3CachePhase(o, cacheRestorePhase, s3CacheRestoreScript(o),
-		corev1.VolumeMount{Name: cacheInVolume, MountPath: cacheInMount})
+	c := restoreOnBuildCPUs(s3CachePhase(o, cacheRestorePhase, s3CacheRestoreScript(o),
+		corev1.VolumeMount{Name: cacheInVolume, MountPath: cacheInMount}))
 	if o.xdgCache() {
 		// Only the dual restore needs the headroom for two CLI processes.
 		// This init limit is below the buildkit phase's limit.
@@ -447,6 +447,18 @@ func s3CachePhase(o Options, name, script string, mounts ...corev1.VolumeMount) 
 		LocalObjectReference: corev1.LocalObjectReference{Name: o.CacheStore.Secret},
 		Optional:             new(true),
 	}}}
+	return c
+}
+
+// restoreOnBuildCPUs lifts a cache restore's CPU limit to the build's. The
+// restore runs alone between the clone and BuildKit, in a pod that already
+// reserves those CPUs, and under the cache phases' 1 core it was throttled in
+// 92% of its periods on the deploy's critical path (w22/092). The other phases
+// keep cachePhaseShape's core: cache-save runs beside the push, where regular
+// containers' limits add up to the pod's ceiling, and check and purge were
+// never throttled.
+func restoreOnBuildCPUs(c corev1.Container) corev1.Container {
+	c.Resources.Limits[corev1.ResourceCPU] = resource.MustParse(buildCPULimit)
 	return c
 }
 

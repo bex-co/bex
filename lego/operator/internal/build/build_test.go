@@ -31,6 +31,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -812,6 +813,68 @@ func TestBuildJobResourceLimits(t *testing.T) {
 	}
 	if got := signer.Resources.Limits.StorageEphemeral().String(); got != lightEphemeralLimit {
 		t.Errorf("sign ephemeral-storage limit = %s, want lightweight %s", got, lightEphemeralLimit)
+	}
+}
+
+// w22/092: the steps between the build's start and BuildKit run one at a time
+// in a pod that already reserves the build's CPUs, so each gets all of them. On
+// production the clone, under 500m, was throttled in 75% of its CFS periods and
+// the cache restore, under 1 core, in 92%, both on every deploy's critical
+// path. Their requests stay small: the pod's request is BuildKit's.
+func TestStepsBeforeBuildKitGetTheBuildsCPUs(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase, request string
+		o                    Options
+	}{
+		{"clone", clonePhase, "50m", opts()},
+		{"Dockerfile context-file copy", contextFilesContainer, "50m", dockerOpts()},
+		{"registry cache restore", cacheRestorePhase, "100m", cacheOpts()},
+		{"S3 cache restore", cacheRestorePhase, "100m", s3CacheOpts()},
+		{"native S3 cache restore", cacheRestorePhase, "100m", xdgOpts()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := containerByName(BuildJob(tc.o, tc.o.ImageRef()).Spec.Template.Spec.InitContainers, tc.phase)
+			if c == nil {
+				t.Fatalf("the build runs no %s init step", tc.phase)
+			}
+			if limit := c.Resources.Limits[corev1.ResourceCPU]; !limit.Equal(resource.MustParse(buildCPULimit)) {
+				t.Errorf("%s cpu limit = %s, want the build's %s", tc.phase, limit.String(), buildCPULimit)
+			}
+			if request := c.Resources.Requests[corev1.ResourceCPU]; !request.Equal(resource.MustParse(tc.request)) {
+				t.Errorf("%s cpu request = %s, want %s", tc.phase, request.String(), tc.request)
+			}
+		})
+	}
+}
+
+// The pod's CPU ceiling is what kubelet gives its cgroup: the sum of its
+// regular containers' limits, or its largest init container's if that is
+// larger. Lifting the restore's limit lifts no other cache phase's: cache-save
+// runs beside the push, and a save at the build's 2 CPUs would raise the
+// ceiling past the tier the build is sold as.
+func TestBuildPodCPUCeilingIsTheBuildTiers(t *testing.T) {
+	signed := cacheOpts()
+	signed.SignKeySecret = "bex-tenant-cosign"
+	rebuild := s3CacheOpts()
+	rebuild.SkipCacheImport = true
+	for name, o := range map[string]Options{
+		"no cache": opts(), "registry cache": cacheOpts(), "S3 cache": s3CacheOpts(),
+		"native S3 cache": xdgOpts(), "signed": signed, "clear-cache rebuild": rebuild,
+	} {
+		spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
+		sum := resource.NewQuantity(0, resource.DecimalSI)
+		for _, c := range spec.Containers {
+			sum.Add(c.Resources.Limits[corev1.ResourceCPU])
+		}
+		ceiling := *sum
+		for _, c := range spec.InitContainers {
+			if q := c.Resources.Limits[corev1.ResourceCPU]; q.Cmp(ceiling) > 0 {
+				ceiling = q
+			}
+		}
+		if !ceiling.Equal(resource.MustParse(buildCPULimit)) {
+			t.Errorf("%s: the pod's cpu ceiling = %s, want the build tier's %s", name, ceiling.String(), buildCPULimit)
+		}
 	}
 }
 

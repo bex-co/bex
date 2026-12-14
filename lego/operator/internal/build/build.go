@@ -2213,6 +2213,10 @@ func skopeoDeleteArgs(o Options, ref string) []string {
 // checkout: the clone, and the copy of a Dockerfile build's secret files into
 // its context. Shared so the copy asks for no more than the clone does, and
 // the pod's effective request stays the clone's.
+//
+// Both are init steps ahead of BuildKit in a pod that already reserves the
+// build's CPUs, so their limit is the build's: under 500m the clone was
+// throttled in 75% of its periods on every deploy's critical path (w22/092).
 func sourceStepResources() corev1.ResourceRequirements {
 	return corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
@@ -2221,7 +2225,7 @@ func sourceStepResources() corev1.ResourceRequirements {
 			corev1.ResourceEphemeralStorage: resource.MustParse(buildEphemeralRequest),
 		},
 		Limits: corev1.ResourceList{
-			corev1.ResourceCPU:              resource.MustParse("500m"),
+			corev1.ResourceCPU:              resource.MustParse(buildCPULimit),
 			corev1.ResourceMemory:           resource.MustParse("256Mi"),
 			corev1.ResourceEphemeralStorage: resource.MustParse(buildEphemeralLimit),
 		},
@@ -2258,9 +2262,9 @@ func pushPhaseResources() corev1.ResourceRequirements {
 // No --retry-times here, unlike the push: "there is no cache yet" is the normal
 // first-build case and must stay fast, and skopeo does not retry a 404 anyway.
 func cacheRestoreContainer(o Options, image string) corev1.Container {
-	return cachePhase(o, cacheRestorePhase, image, cacheRestoreBestEffort,
+	return restoreOnBuildCPUs(cachePhase(o, cacheRestorePhase, image, cacheRestoreBestEffort,
 		skopeoCopyArgs(o, "docker://"+o.CacheRef(), "oci:"+cacheInMount+":"+cacheLayoutTag, "--all"),
-		corev1.VolumeMount{Name: cacheInVolume, MountPath: cacheInMount})
+		corev1.VolumeMount{Name: cacheInVolume, MountPath: cacheInMount}))
 }
 
 // cachePurgeContainer best-effort deletes this App's registry cache tag before
