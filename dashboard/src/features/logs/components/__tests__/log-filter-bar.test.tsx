@@ -723,13 +723,18 @@ describe("LogFilterBar Request host hint (w3-routine/201, w4/817)", () => {
   });
 });
 
-// w35/m935: a cron job passes displayInstanceId={false} (Render's
-// `shouldDisplayInstanceId: false`), hiding the instance filter from both the
-// search menu and the Filters popover.
-describe("LogFilterBar without instance filter (w35/m935)", () => {
-  it("offers level: alone and hides the Instance picker when displayInstanceId is false", async () => {
+// w35/m935, w38/m1054: cron jobs and one-off jobs pass displayInstanceId={false}
+// (Render's `shouldDisplayInstanceId: false`), skipping instance discovery,
+// hiding the instance filter from both the search menu and the Filters popover,
+// and ignoring any incoming instance filter value.
+describe("LogFilterBar without instance filter (w35/m935, w38/m1054)", () => {
+  it("skips instance label discovery, offers level: alone, and hides the Instance picker when displayInstanceId is false", async () => {
     const user = userEvent.setup();
+    discovered.mockClear();
     renderBar({ servesRequests: false, displayInstanceId: false });
+
+    expect(discovered).not.toHaveBeenCalledWith("instance", expect.anything());
+    expect(discovered).toHaveBeenCalledWith("level", expect.anything());
 
     await user.click(screen.getByPlaceholderText("Search logs"));
     expect(screen.getByRole("option", { name: /^level:/ })).toBeInTheDocument();
@@ -742,5 +747,17 @@ describe("LogFilterBar without instance filter (w35/m935)", () => {
     expect(
       screen.queryByRole("combobox", { name: "Instance" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("ignores incoming instance filter state when displayInstanceId is false", () => {
+    renderBar({
+      servesRequests: false,
+      displayInstanceId: false,
+      filters: { instance: "pod-hidden" },
+    });
+    expect(screen.queryByText(/pod-hidden/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters" })).toHaveTextContent(
+      /^Filters$/,
+    );
   });
 });

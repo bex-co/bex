@@ -64,12 +64,13 @@ function navItem(
 }
 
 /** The tabs of service activity — events (a cron job's runs among them),
- *  deploys and metrics — which Render's Billing role does not view. */
+ *  deploys, metrics and one-off jobs — which Render's Billing role does not view. */
 const ACTIVITY_TABS = new Set<SidebarNavItem["labelKey"]>([
   "services.navDeploys",
   "services.navRuns",
   "services.navEvents",
   "services.navMetrics",
+  "services.navJobs",
 ]);
 
 /** The items Render marks with its upgrade badge on a Free service. */

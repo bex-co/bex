@@ -2139,3 +2139,59 @@ describe("LogViewer failed read in Render's words", () => {
     },
   );
 });
+
+// w38/m1054: embedded one-off job logs (and cron logs, w35/m935) pass
+// displayInstanceId={false}: zero unskipped instance discovery queries, no
+// Instance filter control, and any incoming instance filter value is stripped.
+describe("LogViewer without instance filter (w38/m1054)", () => {
+  it("skips instance label discovery, omits the Instance filter, and strips instance filter state", async () => {
+    const user = userEvent.setup();
+    discoverySpy.mockClear();
+    render(
+      <LogViewer
+        resource="job-1"
+        servesRequests={false}
+        displayInstanceId={false}
+        urlFilters={{ ...EMPTY_LOG_FILTERS, instance: "pod-stale" }}
+      />,
+    );
+
+    const instanceCalls = discoverySpy.mock.calls.filter(
+      ([, label]) => label === "instance",
+    );
+    expect(instanceCalls.length).toBeGreaterThan(0);
+    for (const [, , opts] of instanceCalls) {
+      expect(opts).toMatchObject({ skip: true });
+    }
+    expect(useHistorySpy.mock.calls.at(-1)?.[1]).toMatchObject({
+      instance: "",
+    });
+    expect(useLiveLogsSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      instance: "",
+    });
+    // Stripping the hidden instance filter keeps the empty state unfiltered.
+    expect(screen.getByText("No logs in this time range")).toBeInTheDocument();
+    expect(screen.queryByText("No matching logs")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(
+      screen.queryByRole("combobox", { name: "Instance" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps instance discovery and filter control on service Logs by default", async () => {
+    const user = userEvent.setup();
+    discoverySpy.mockClear();
+    render(<LogViewer resource="srv-web" />);
+
+    expect(discoverySpy).toHaveBeenCalledWith(
+      "srv-web",
+      "instance",
+      expect.objectContaining({ skip: false }),
+    );
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(
+      screen.getByRole("combobox", { name: "Instance" }),
+    ).toBeInTheDocument();
+  });
+});

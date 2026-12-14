@@ -183,6 +183,11 @@ export function withoutRequestFilters(filters: LogFilters): LogFilters {
   return out;
 }
 
+/** Filters for a resource whose Logs explorer has no instance filter. */
+export function withoutInstanceFilter(filters: LogFilters): LogFilters {
+  return filters.instance === "" ? filters : { ...filters, instance: "" };
+}
+
 // Whether bex-api refuses the live stream for this filter set, mirroring its
 // subscribe routing exactly (w8/m147): as in history, the request filters
 // select request lines (streamed from the log store's poll, w4/m237) and

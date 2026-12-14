@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { CopyButton } from "@/common/components/copy-button";
 import { RelativeAge } from "@/common/components/relative-time";
@@ -8,10 +8,12 @@ import { EmptyState } from "@/common/components/empty-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
+import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useLogRetention } from "@/features/logs/hooks/use-log-retention";
 import { LogViewer } from "@/features/logs/components/log-viewer";
-import type { LogRange } from "@/features/logs/lib/log-range";
+import { isLiveTail, type LogRange } from "@/features/logs/lib/log-range";
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
 import { useServer } from "@/features/services/hooks/use-server";
 import { useServiceJobs } from "@/features/services/hooks/use-service-jobs";
@@ -53,47 +55,55 @@ const STATE_BADGE: Record<
  * created, newest first, each a closed row that opens its fields and its
  * logs. The page only reads, as Render's does: a job is created and canceled
  * through the API, the CLI or MCP. A Free service's page opens Render's
- * upgrade dialog over the same list.
+ * upgrade dialog over the list or empty state once access is confirmed.
+ *
+ * Render hides One-Off Jobs without `viewServerJobs` (the Billing role), so
+ * the page sits behind the service-activity gate (w38/m1054).
  */
 export function ServiceJobsPage({ serviceId }: { serviceId: string }) {
+  return (
+    <ActivityGate>
+      <ServiceJobsContent serviceId={serviceId} />
+    </ActivityGate>
+  );
+}
+
+function ServiceJobsContent({ serviceId }: { serviceId: string }) {
   const { t } = useTranslations();
+  const { canViewActivity } = useCapabilities();
   const { service } = useServer(serviceId, { poll: false });
   const { jobs, loading, failed } = useServiceJobs(serviceId);
   const noun = service
     ? t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)])
     : t("services.jobsThisService");
-  const upgrade = opensUpgradeDialog(service) ? (
-    <ServiceUpgradeDialog serviceId={serviceId} feature="jobs" />
-  ) : null;
-
   if (failed) {
     return (
-      <div className="space-y-6">
-        {upgrade}
-        <div
-          role="alert"
-          data-jobs-state="failed"
-          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
-        >
-          {t("services.jobsLoadFailed", { type: noun })}
-        </div>
+      <div
+        role="alert"
+        data-jobs-state="failed"
+        className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
+      >
+        {t("services.jobsLoadFailed", { type: noun })}
       </div>
     );
   }
   if (loading && jobs.length === 0) {
     return (
-      <div className="space-y-6">
-        {upgrade}
-        <p
-          role="status"
-          data-jobs-state="loading"
-          className="text-muted-foreground py-8 text-center text-sm"
-        >
-          {t("common.loading")}
-        </p>
-      </div>
+      <p
+        role="status"
+        data-jobs-state="loading"
+        className="text-muted-foreground py-8 text-center text-sm"
+      >
+        {t("common.loading")}
+      </p>
     );
   }
+  // Wait for confirmed activity access before opening the Free upgrade dialog
+  // so a Billing member cold-loading a Free service never sees it flash.
+  const upgrade =
+    canViewActivity && opensUpgradeDialog(service) ? (
+      <ServiceUpgradeDialog serviceId={serviceId} feature="jobs" />
+    ) : null;
   if (jobs.length === 0) {
     const learnMore = (
       <a
@@ -288,17 +298,30 @@ function JobLogsPanel({ job }: { job: ServiceJobView }) {
 }
 
 /** The Logs explorer on this job alone: live while it runs, then the minute
- *  around it, as Render's embedded one opens. */
+ *  around it once it finishes (unless the user picked another range), with no
+ *  request logs or instance filter, as Render's embedded one opens. */
 function JobLogs({ job }: { job: ServiceJobView }) {
-  const [range, setRange] = useState<LogRange>(() => serviceJobLogRange(job));
+  const [userRange, setUserRange] = useState<LogRange | null>(null);
+  const autoRange = useMemo(
+    () =>
+      serviceJobLogRange({
+        createdAt: job.createdAt,
+        finishedAt: job.finishedAt,
+      }),
+    [job.createdAt, job.finishedAt],
+  );
+  const range = userRange ?? autoRange;
   return (
     <Card className="h-full overflow-hidden py-0">
       <CardContent className="h-full p-0">
         <LogViewer
           resource={job.id}
           range={range}
-          onRangeChange={setRange}
+          onRangeChange={(next) =>
+            setUserRange(isLiveTail(next) && !job.finishedAt ? null : next)
+          }
           servesRequests={false}
+          displayInstanceId={false}
           metricsPath=""
         />
       </CardContent>

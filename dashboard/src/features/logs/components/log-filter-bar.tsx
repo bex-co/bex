@@ -68,6 +68,7 @@ import {
   type LogFilters,
   type LogTypeFilter,
   LOG_METHODS,
+  withoutInstanceFilter,
 } from "../types";
 
 // Render's Logs filter row (design source .pm/w5/m6/README.md + the request/
@@ -162,9 +163,10 @@ interface LogFilterBarProps {
    */
   servesRequests?: boolean;
   /**
-   * False for a cron job whose Logs explorer renders no `[instance]` tag and
-   * offers no `instance:` filter (Render's `shouldDisplayInstanceId: false`,
-   * w35/m935).
+   * False for a cron job or one-off job whose Logs explorer renders no
+   * `[instance]` tag, skips instance label discovery, ignores `instance`
+   * filter state, and offers no `instance:` filter (Render's
+   * `shouldDisplayInstanceId: false`, w35/m935, w38/m1054).
    */
   displayInstanceId?: boolean;
   /**
@@ -181,7 +183,7 @@ interface LogFilterBarProps {
 
 export function LogFilterBar({
   resource,
-  filters,
+  filters: filtersProp,
   lineFilters,
   onChange,
   liveTailDisabled,
@@ -197,6 +199,9 @@ export function LogFilterBar({
 }: LogFilterBarProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
+  const filters = displayInstanceId
+    ? filtersProp
+    : withoutInstanceFilter(filtersProp);
 
   // Discover real observed values for each dropdown, in the lines the search
   // matches; degrades to [] without the store, where the static fallbacks

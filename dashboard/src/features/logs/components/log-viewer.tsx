@@ -51,6 +51,7 @@ import {
   type LogLine,
   type StructuredFilterKey,
   withOpeningLogType,
+  withoutInstanceFilter,
   withoutRequestFilters,
 } from "../types";
 import { LogClearedState, LogExplorerActions } from "./log-explorer";
@@ -108,9 +109,10 @@ interface LogViewerProps {
    */
   servesRequests?: boolean;
   /**
-   * False for a cron job: lines draw no `[instance]` tag and the search/filter
-   * bar offers no `instance:` filter (Render's `shouldDisplayInstanceId:
-   * false`, w35/m935).
+   * False for a cron job or one-off job: lines draw no `[instance]` tag, the
+   * search/filter bar offers no `instance:` filter or discovery, and any
+   * `instance` filter is stripped (Render's `shouldDisplayInstanceId: false`,
+   * w35/m935, w38/m1054).
    */
   displayInstanceId?: boolean;
   /** The service's Metrics page, which Open in metrics opens (w4/m884):
@@ -171,9 +173,12 @@ export function LogViewer({
     shown = { ...shown, filters: { ...shown.filters, type: LOG_TYPE_APP } };
   }
   if (shown !== state) setState(shown);
-  const filters = servesRequests
+  const withoutRequest = servesRequests
     ? shown.filters
     : withoutRequestFilters(shown.filters);
+  const filters = displayInstanceId
+    ? withoutRequest
+    : withoutInstanceFilter(withoutRequest);
   const committed = servesRequests
     ? shown.committed
     : { ...shown.committed, path: "", host: "" };

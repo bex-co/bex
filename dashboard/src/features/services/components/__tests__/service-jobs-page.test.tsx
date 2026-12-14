@@ -2,7 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ServiceJobsPage } from "@/features/services/components/service-jobs-page";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import type { LogRange } from "@/features/logs/lib/log-range";
+import { LIVE_TAIL } from "@/features/logs/lib/log-range";
+import { parseRangePreset } from "@/features/metrics/lib/range";
 import type { ServiceJobView } from "@/features/services/lib/service-jobs";
+import {
+  ACTIVITY_REASON,
+  billingCapabilities,
+  mockCapabilities,
+  viewerCapabilities,
+} from "@/test/mocks/capabilities";
 
 // The page's parts that need a server or a router are stood in for: the jobs
 // list, the service's type and plan, the upgrade dialog and the Logs explorer.
@@ -10,30 +20,63 @@ let jobs: ServiceJobView[] = [];
 let loading = false;
 let failed = false;
 let service: { type: string; plan: string } | null = null;
+const useServiceJobsSpy = vi.fn();
 
 vi.mock("@/features/services/hooks/use-service-jobs", () => ({
-  useServiceJobs: () => ({ jobs, loading, failed }),
+  useServiceJobs: (serviceId: string) => {
+    useServiceJobsSpy(serviceId);
+    return { jobs, loading, failed };
+  },
 }));
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => ({ service }),
 }));
 vi.mock("@/features/services/components/service-upgrade-dialog", () => ({
   ServiceUpgradeDialog: ({ feature }: { feature: string }) => (
-    <div role="dialog">upgrade:{feature}</div>
+    <div role="dialog" aria-label={`upgrade:${feature}`}>
+      upgrade:{feature}
+    </div>
   ),
 }));
+const CUSTOM_RANGE: LogRange = {
+  id: "custom",
+  startTime: "2026-12-11T09:00:00.000Z",
+  endTime: "2026-12-11T09:30:00.000Z",
+  resolutionSeconds: 60,
+};
 vi.mock("@/features/logs/components/log-viewer", () => ({
   LogViewer: ({
     resource,
     range,
+    onRangeChange,
     servesRequests,
+    displayInstanceId = true,
   }: {
     resource: string;
-    range: { id: string };
+    range: LogRange;
+    onRangeChange?: (range: LogRange) => void;
     servesRequests: boolean;
+    displayInstanceId?: boolean;
   }) => (
-    <div data-testid="logs">
-      {resource}|{range.id}|{String(servesRequests)}
+    <div
+      data-testid="logs"
+      data-display-instance-id={String(displayInstanceId)}
+      data-range-start={range.id === "custom" ? range.startTime : ""}
+      data-range-end={range.id === "custom" ? range.endTime : ""}
+    >
+      {resource}|{range.id}|{String(servesRequests)}|{String(displayInstanceId)}
+      <button type="button" onClick={() => onRangeChange?.(CUSTOM_RANGE)}>
+        pick-custom
+      </button>
+      <button
+        type="button"
+        onClick={() => onRangeChange?.(parseRangePreset("1h")!)}
+      >
+        pick-1h
+      </button>
+      <button type="button" onClick={() => onRangeChange?.(LIVE_TAIL)}>
+        pick-live
+      </button>
     </div>
   ),
 }));
@@ -64,6 +107,7 @@ beforeEach(() => {
   failed = false;
   retentionDays = undefined;
   service = { type: "web_service", plan: "starter" };
+  useServiceJobsSpy.mockClear();
 });
 
 // w6/m999: Render's One-Off Jobs page, docs/render-artifacts/one-off-jobs-page.md.
@@ -131,8 +175,13 @@ describe("ServiceJobsPage", () => {
     expect(screen.getByText("Start command")).toBeVisible();
     expect(screen.getByText("echo hi")).toBeVisible();
     expect(screen.getByText("plan-starter")).toBeVisible();
-    // A finished job reads the minute around it, and offers no request logs.
-    expect(screen.getByTestId("logs")).toHaveTextContent("job-a|custom|false");
+    // A finished job reads the minute around it, offers no request logs, and
+    // hides instance filters/ids (w38/m1054).
+    const logs = screen.getByTestId("logs");
+    expect(logs).toHaveTextContent("job-a|custom|false|false");
+    expect(logs).toHaveAttribute("data-display-instance-id", "false");
+    expect(logs).toHaveAttribute("data-range-start", "2026-12-11T09:59:00.000Z");
+    expect(logs).toHaveAttribute("data-range-end", "2026-12-11T10:01:30.000Z");
   });
 
   // w6/265: Render's critical "Error" notice carries a failed job's reason.
@@ -179,13 +228,66 @@ describe("ServiceJobsPage", () => {
     expect(screen.getByTestId("logs")).toHaveTextContent("job-new|custom");
   });
 
-  it("tails a job that has not finished", async () => {
+  it("tails a job that has not finished and switches to [createdAt - 1m, finishedAt + 1m] once finishedAt arrives", async () => {
     const user = userEvent.setup();
     jobs = [job({ id: "job-r", finishedAt: null })];
-    render(<ServiceJobsPage serviceId="srv-1" />);
+    const { rerender } = render(<ServiceJobsPage serviceId="srv-1" />);
     await user.click(screen.getByRole("button", { name: /job-r/ }));
-    expect(screen.getByTestId("logs")).toHaveTextContent("job-r|live|false");
+    expect(screen.getByTestId("logs")).toHaveTextContent(
+      "job-r|live|false|false",
+    );
     expect(screen.queryByText("Finished")).toBeNull();
+
+    // Poll observes completion: leave LIVE_TAIL for [createdAt - 1m, finishedAt + 1m].
+    jobs = [job({ id: "job-r", finishedAt: "2026-12-11T10:05:00Z" })];
+    rerender(<ServiceJobsPage serviceId="srv-1" />);
+    const logs = screen.getByTestId("logs");
+    expect(logs).toHaveTextContent("job-r|custom|false|false");
+    expect(logs).toHaveAttribute("data-range-start", "2026-12-11T09:59:00.000Z");
+    expect(logs).toHaveAttribute("data-range-end", "2026-12-11T10:06:00.000Z");
+  });
+
+  it("preserves a user-selected custom range when job.finishedAt arrives", async () => {
+    const user = userEvent.setup();
+    jobs = [job({ id: "job-r", finishedAt: null })];
+    const { rerender } = render(<ServiceJobsPage serviceId="srv-1" />);
+    await user.click(screen.getByRole("button", { name: /job-r/ }));
+    await user.click(screen.getByRole("button", { name: "pick-custom" }));
+    expect(screen.getByTestId("logs")).toHaveAttribute(
+      "data-range-start",
+      CUSTOM_RANGE.startTime,
+    );
+
+    jobs = [job({ id: "job-r", finishedAt: "2026-12-11T10:05:00Z" })];
+    rerender(<ServiceJobsPage serviceId="srv-1" />);
+    const logs = screen.getByTestId("logs");
+    expect(logs).toHaveAttribute("data-range-start", CUSTOM_RANGE.startTime);
+    expect(logs).toHaveAttribute("data-range-end", CUSTOM_RANGE.endTime);
+  });
+
+  it("still transitions on completion after returning to Live tail while running, and honors explicit Live tail after completion", async () => {
+    const user = userEvent.setup();
+    jobs = [job({ id: "job-r", finishedAt: null })];
+    const { rerender } = render(<ServiceJobsPage serviceId="srv-1" />);
+    await user.click(screen.getByRole("button", { name: /job-r/ }));
+    await user.click(screen.getByRole("button", { name: "pick-1h" }));
+    expect(screen.getByTestId("logs")).toHaveTextContent("job-r|1h|false|false");
+    await user.click(screen.getByRole("button", { name: "pick-live" }));
+    expect(screen.getByTestId("logs")).toHaveTextContent(
+      "job-r|live|false|false",
+    );
+
+    jobs = [job({ id: "job-r", finishedAt: "2026-12-11T10:05:00Z" })];
+    rerender(<ServiceJobsPage serviceId="srv-1" />);
+    expect(screen.getByTestId("logs")).toHaveTextContent(
+      "job-r|custom|false|false",
+    );
+
+    // Explicitly switching a completed job back to Live tail stays on Live tail.
+    await user.click(screen.getByRole("button", { name: "pick-live" }));
+    expect(screen.getByTestId("logs")).toHaveTextContent(
+      "job-r|live|false|false",
+    );
   });
 
   it("points a full page of 100 to the API", () => {
@@ -202,5 +304,61 @@ describe("ServiceJobsPage", () => {
     service = { type: "web_service", plan: "starter" };
     render(<ServiceJobsPage serviceId="srv-1" />);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // w38/m1054: Billing holds no can_view_activity (`viewServerJobs`), so the
+  // page renders ActivityGate's permission state without querying jobs or
+  // popping the Free upgrade dialog.
+  it("renders ActivityGate denial for Billing without querying jobs or showing the Free upgrade dialog", () => {
+    vi.mocked(useCapabilities).mockReturnValue(billingCapabilities());
+    service = { type: "web_service", plan: "free" };
+    failed = true;
+    render(<ServiceJobsPage serviceId="srv-1" />);
+    expect(screen.getByText("Not available to your role")).toBeVisible();
+    expect(screen.getByText(ACTIVITY_REASON)).toBeVisible();
+    expect(useServiceJobsSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("holds the Free upgrade dialog while capabilities are checking, on a failed read, and while loading", () => {
+    service = { type: "web_service", plan: "free" };
+
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({
+        loading: true,
+        loaded: false,
+        canViewActivity: false,
+      }),
+    );
+    const { unmount: unmountChecking } = render(
+      <ServiceJobsPage serviceId="srv-1" />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    unmountChecking();
+
+    vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
+    failed = true;
+    const { unmount: unmountFailed } = render(
+      <ServiceJobsPage serviceId="srv-1" />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Something went wrong while loading one-off jobs for this Web Service.",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    unmountFailed();
+
+    failed = false;
+    loading = true;
+    const { unmount: unmountLoading } = render(
+      <ServiceJobsPage serviceId="srv-1" />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    unmountLoading();
+
+    loading = false;
+    render(<ServiceJobsPage serviceId="srv-1" />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("upgrade:jobs");
   });
 });

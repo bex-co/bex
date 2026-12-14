@@ -28,9 +28,8 @@ function toJobs(raw: ServiceJobsQuery["jobs"] | undefined): ServiceJobView[] {
       planId: job.planId ?? "",
       status: job.status ?? "",
       createdAt: job.createdAt ?? "",
-      // `||`: bex-api answers "" for a time that has not happened.
-      startedAt: job.startedAt || null,
-      finishedAt: job.finishedAt || null,
+      startedAt: job.startedAt ?? null,
+      finishedAt: job.finishedAt ?? null,
       reason: job.reason ?? "",
     });
   }

@@ -152,30 +152,32 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
     );
   });
 
-  // w9/m621: a Billing member views no service events (a cron job's runs
-  // among them), deploys or metrics, as on Render.
+  // w9/m621, w38/m1054: a Billing member views no service events (a cron job's
+  // runs among them), deploys, metrics or one-off jobs, as on Render.
   describe("for a role confirmed unable to view service activity", () => {
     const denied = { activityDenied: true };
 
-    it("compute type: drops Deploys, Events and Metrics, keeps the rest", () => {
-      expect(labels(serviceNavGroups("web", "/services", denied))).toEqual([
-        ["services.navSettings"],
-        ["services.navLogs"],
-        [
-          "services.navCompute",
-          "services.navEnvironment",
-          "services.navShell",
-          "services.navDisk",
-          "services.navJobs",
-        ],
-      ]);
-    });
+    it.each(["web", "private", "worker"] as const)(
+      "%s: drops Deploys, Events, Metrics and One-Off Jobs, keeps the rest",
+      (type) => {
+        expect(labels(serviceNavGroups(type, "/services", denied))).toEqual([
+          ["services.navSettings"],
+          ["services.navLogs"],
+          [
+            "services.navCompute",
+            "services.navEnvironment",
+            "services.navShell",
+            "services.navDisk",
+          ],
+        ]);
+      },
+    );
 
-    it("cron: drops Runs too", () => {
+    it("cron: drops Runs and One-Off Jobs too", () => {
       expect(labels(serviceNavGroups("cron", "/services", denied))).toEqual([
         ["services.navSettings"],
         ["services.navLogs"],
-        ["services.navEnvironment", "services.navShell", "services.navJobs"],
+        ["services.navEnvironment", "services.navShell"],
       ]);
     });
 
@@ -221,14 +223,14 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
       ]);
     });
 
-    it("a Billing member's: drops the Monitor group it leaves empty", () => {
+    it("a Billing member's: drops the Monitor group it leaves empty and omits One-Off Jobs", () => {
       const groups = serviceNavGroups("cron", "/services", {
         activityDenied: true,
         logsDenied: true,
       });
       expect(labels(groups)).toEqual([
         ["services.navSettings"],
-        ["services.navEnvironment", "services.navShell", "services.navJobs"],
+        ["services.navEnvironment", "services.navShell"],
       ]);
       expect(groups.map((group) => group.labelKey)).toEqual([
         undefined,

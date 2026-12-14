@@ -95,7 +95,7 @@ const linkNames = () =>
     .filter(Boolean);
 
 describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
-  it("drops Deploys, Events, Logs and Metrics for a Billing member once the role is confirmed", async () => {
+  it("drops Deploys, Events, Logs, Metrics and One-Off Jobs for a Billing member once the role is confirmed", async () => {
     vi.mocked(useCapabilities).mockReturnValue(billingCapabilities());
     renderAt("/services/srv-1/settings");
 
@@ -107,7 +107,6 @@ describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
       "Environment",
       "Shell",
       "Disk",
-      "One-Off Jobs",
     ]);
   });
 
