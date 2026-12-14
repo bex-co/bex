@@ -23,6 +23,7 @@ package logforward
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -88,19 +89,60 @@ func header(v string, max int) string {
 	return b.String()
 }
 
-// sdName is an RFC 5424 SD-NAME: printable US-ASCII except space, '=', ']' and
-// '"', at most 32 bytes.
-func sdName(v string) string {
-	var b strings.Builder
-	for _, r := range v {
-		if r > 32 && r < 127 && r != '=' && r != ']' && r != '"' {
-			b.WriteRune(r)
-		}
-		if b.Len() >= 32 {
-			break
+// sdSafe reports whether token fits an SD-NAME whole: 1 to 32 printable
+// US-ASCII bytes other than space, '=', ']' and '"'.
+func sdSafe(token string) bool {
+	if token == "" || len(token) > 32 {
+		return false
+	}
+	for _, r := range token {
+		if r <= 32 || r >= 127 || r == '=' || r == ']' || r == '"' {
+			return false
 		}
 	}
-	return b.String()
+	return true
+}
+
+// sdParam escapes an SD-PARAM value as RFC 5424 section 6.3.3 asks.
+func sdParam(v string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, `]`, `\]`).Replace(v)
+}
+
+// dialect is where a syslog provider reads the log stream token, chosen by the
+// endpoint's host (ADR129 D8e). dialectDefault is Papertrail and every host
+// bex does not recognize.
+type dialect int
+
+const (
+	dialectDefault dialect = iota
+	dialectNewRelic
+	dialectSumoLogic
+	dialectSolarWinds
+	dialectCoralogix
+	dialectLaunchDarkly
+)
+
+// dialectOf recognizes the documented syslog hosts of the five providers that
+// publish a token format. endpoint is host:port.
+func dialectOf(endpoint string) dialect {
+	host := strings.ToLower(strings.TrimSpace(endpoint))
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	switch {
+	case host == "newrelic.syslog.nr-data.net", host == "newrelic.syslog.eu.nr-data.net", host == "newrelic.syslog.jp.nr-data.net":
+		return dialectNewRelic
+	case strings.HasPrefix(host, "syslog.collection.") && strings.HasSuffix(host, ".sumologic.com"):
+		return dialectSumoLogic
+	case strings.HasPrefix(host, "syslog.collector.") && strings.HasSuffix(host, ".cloud.solarwinds.com"):
+		return dialectSolarWinds
+	case strings.HasPrefix(host, "syslog.") && (strings.HasSuffix(host, ".coralogix.com") || strings.HasSuffix(host, ".coralogix.us") || strings.HasSuffix(host, ".coralogix.in")):
+		return dialectCoralogix
+	case host == "syslog.observability.app.launchdarkly.com", host == "syslog.observability.app.eu.launchdarkly.com":
+		return dialectLaunchDarkly
+	}
+	return dialectDefault
 }
 
 // Format renders l as one RFC 5424 message,
@@ -110,17 +152,48 @@ func sdName(v string) string {
 // as Render's example shows (`<6>1 2021-03-31T16:00:00-08:00 test-service
 // cron-12345 74440 cron-12345 - hello this is a test`): facility 0, so PRI is
 // the severity; the service slug is the hostname; the type and instance are
-// the app name; the resource id is the message id. A token goes in the
-// structured data as an element named by the token (ADR129 D4).
+// the app name; the resource id is the message id. A token of 32 or fewer
+// SD-safe bytes goes in the structured data as an element named by the token
+// (ADR129 D4); any other goes whole in front of the message, as Sumo Logic's
+// documented fallback does, never cut.
 func Format(l Line, token string) []byte {
+	return FormatTo("", l, token)
+}
+
+// FormatTo is Format for a destination: the endpoint's host picks where the
+// token goes, as the provider's published syslog format reads it (ADR129 D8e).
+func FormatTo(endpoint string, l Line, token string) []byte {
+	token = strings.TrimSpace(token)
 	app := header(l.Type+"-"+l.Instance, 48)
+	msgID := header(l.ResourceID, 32)
 	sd := "-"
-	if name := sdName(token); name != "" {
-		sd = "[" + name + "]"
-	}
 	msg := clip(strings.TrimRight(l.Message, "\r\n"))
+	switch d := dialectOf(endpoint); {
+	case token == "":
+	case d == dialectNewRelic:
+		msg = "nrLicenseKey=" + token + " " + msg
+	case d == dialectSumoLogic:
+		if !strings.Contains(token, "@") {
+			token += "@41123"
+		}
+		msg = token + " " + msg
+	case d == dialectSolarWinds:
+		if !strings.Contains(token, "@") {
+			token += "@41058"
+		}
+		sd = "[" + token + "]"
+	case d == dialectCoralogix:
+		sd = fmt.Sprintf(`[coralogix@1 private_key="%s" application_name="%s" subsystem_name="%s"]`,
+			sdParam(token), sdParam(header(l.Slug, 255)), sdParam(header(l.Type, 32)))
+	case d == dialectLaunchDarkly:
+		app, msgID = header(token, 255), header(token, 255)
+	case sdSafe(token):
+		sd = "[" + token + "]"
+	default:
+		msg = token + " " + msg
+	}
 	return fmt.Appendf(nil, "<%d>1 %s %s %s - %s %s %s",
-		Severity(l.Level), l.Time.UTC().Format(time.RFC3339Nano), header(l.Slug, 255), app, header(l.ResourceID, 32), sd, msg)
+		Severity(l.Level), l.Time.UTC().Format(time.RFC3339Nano), header(l.Slug, 255), app, msgID, sd, msg)
 }
 
 // Frame is RFC 5425's octet-counting frame for one message: its length in

@@ -1,20 +1,20 @@
 # w2 · m1093 — Every syslog provider Render documents reads the log stream token where its own docs put it
 
-**Worker:** worker2 **Goal:** a log stream to New Relic, Sumo Logic, SolarWinds, Coralogix or LaunchDarkly, set up as Render's page for that provider says, delivers lines the provider accepts: the forwarder places the token (or ID) where that provider's published syslog format reads it, chosen by the endpoint's host, and no token is cut or rewritten. Papertrail and every other host get the bytes they get today. **Status:** todo
+**Worker:** worker2 **Goal:** a log stream to New Relic, Sumo Logic, SolarWinds, Coralogix or LaunchDarkly, set up as Render's page for that provider says, delivers lines the provider accepts: the forwarder places the token (or ID) where that provider's published syslog format reads it, chosen by the endpoint's host, and no token is cut or rewritten. Papertrail and every other host get the bytes they get today. **Status:** blocked (t005: dev-2 has no default StorageClass; see the workstream README)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record each provider's published token format, its source and the host that identifies it, in ADR129 | 40m | — |
-| [t002](t002.md) | `logforward.Format` places the token for New Relic, SolarWinds, Coralogix and LaunchDarkly by endpoint host | 1h30m | t001 |
-| [t003](t003.md) | A token that an SD-NAME cannot hold whole travels in the message body, Sumo Logic's first | 40m | t001 |
-| [t004](t004.md) | A recording-receiver test per provider compares the bytes with the provider's published example | 45m | t002, t003 |
+| [t001](done/t001.md) | Record each provider's published token format, its source and the host that identifies it, in ADR129 — **DONE** | 40m | — |
+| [t002](done/t002.md) | `logforward.Format` places the token for New Relic, SolarWinds, Coralogix and LaunchDarkly by endpoint host — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | A token that an SD-NAME cannot hold whole travels in the message body, Sumo Logic's first — **DONE** | 40m | t001 |
+| [t004](done/t004.md) | A recording-receiver test per provider compares the bytes with the provider's published example — **DONE** | 45m | t002, t003 |
 | [t005](t005.md) | Walk the forwarder on dev-2 against a local TLS receiver under each provider's host | 45m | t004 |
-| [t006](t006.md) | ADR018 § Logs and w6/266 name what is now checked against published formats | 20m | t005 |
-| [t007](t007.md) | Render parity | 30m | t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 40m | t007 |
+| [t006](done/t006.md) | ADR018 § Logs and w6/266 name what is now checked against published formats — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 40m | t007 |
 | [t010](t010.md) | Closeout | 10m | t008, t009 |
 
 Total: **10 tasks, ~6h20m**.

@@ -112,7 +112,7 @@ func Encode(spec Spec, l Line) []byte {
 	if p := providerOf(spec.Endpoint); p != nil {
 		return p.encode(l)
 	}
-	return Format(l, spec.Token)
+	return FormatTo(spec.Endpoint, l, spec.Token)
 }
 
 // level is the lower-cased level label, "info" when there is none.

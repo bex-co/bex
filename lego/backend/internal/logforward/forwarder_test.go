@@ -61,7 +61,7 @@ func newTestCert(t *testing.T) testCA {
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "receiver"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		DNSNames: []string{"a.example.com", "b.example.com", "slow.example.com", "http-intake.logs.datadoghq.com", "logs-01.loggly.com"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames: []string{"a.example.com", "b.example.com", "slow.example.com", "http-intake.logs.datadoghq.com", "logs-01.loggly.com", "logs7.papertrailapp.com", "newrelic.syslog.nr-data.net", "newrelic.syslog.eu.nr-data.net", "syslog.collection.us2.sumologic.com", "syslog.collector.na-01.cloud.solarwinds.com", "syslog.eu2.coralogix.com", "syslog.observability.app.launchdarkly.com"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true, IsCA: true,
 	}
@@ -266,7 +266,7 @@ func TestFormatMapsRendersLevelsAndKeepsTheMessageWhole(t *testing.T) {
 	if !strings.Contains(got, " my-service ") && !strings.Contains(got, " myservice ") {
 		t.Errorf("a slug with whitespace must stay one header field: %s", got)
 	}
-	if !strings.HasSuffix(got, "a\nb") || !strings.Contains(got, " [token] ") {
+	if !strings.HasSuffix(got, "a\nb") || !strings.Contains(got, " - tok]en a") {
 		t.Errorf("message or token field wrong: %q", got)
 	}
 }
