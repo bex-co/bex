@@ -17,12 +17,13 @@ is SDK_COMPAT_IMAGE_WORKDIR) and SDK_COMPAT_SUSPEND (set to also wait out an
 idle suspension, about six minutes, and resume), and SDK_COMPAT_PORTS_DIAL
 (host:port to dial a public sandbox URL at, for a dev stack whose sandbox
 hosts do not resolve; its certificate is then not checked). The audit-log
-steps page
-both audit-log lists over the run's window (w22/m903); the organization's
-needs SDK_COMPAT_ORG_ID and SDK_COMPAT_ORG_API_KEY, one of that
-organization's audit-log keys, and is skipped without them. The service-events
-step pages list_events for every service in the workspace over the last 29
-days (w22/m984).
+steps page both audit-log lists over the run's window (w22/m903), which holds
+an environment isolation change (w22/060); audit logs and isolation need a Pro
+workspace or higher, as on Render. The organization's list needs
+SDK_COMPAT_ORG_ID and SDK_COMPAT_ORG_API_KEY, one of that organization's
+audit-log keys, and is skipped without them. The service-events step pages
+list_events for every service in the workspace over the last 29 days
+(w22/m984).
 """
 
 import asyncio
@@ -62,7 +63,7 @@ from render.sandbox import (
     SnapshotNotReadyError,
 )
 from render.public_api.api.audit_logs import list_organization_audit_logs, list_owner_audit_logs
-from render.public_api.api.projects_environments import create_project, delete_project
+from render.public_api.api.projects_environments import create_project, delete_project, update_environment
 from render.public_api.api.sandboxes import (
     create_sandbox_group_credential,
     delete_sandbox_group_credential,
@@ -78,6 +79,7 @@ from render.public_api.api.sandboxes import (
 )
 from render.public_api.api.services import list_events
 from render.public_api.models import (
+    EnvironmentPATCHInput,
     ProjectPOSTEnvironmentInput,
     ProjectPOSTInput,
     SandboxCredentialCreate,
@@ -642,6 +644,14 @@ def group_environment():
     assert resp.status_code == 201, (resp.status_code, resp.content[:200])
     projects.append(resp.parsed.id)
     env_a, env_b = resp.parsed.environment_ids
+    # Isolating A records UpdateEnvironmentIsolatedEvent, an event Render
+    # documents but its enum lacks, so the audit-log step pages a window
+    # holding one (w22/060).
+    isolated = update_environment.sync_detailed(
+        env_a, client=sandboxes.client, body=EnvironmentPATCHInput(network_isolation_enabled=True)
+    )
+    assert isolated.status_code == 200, (isolated.status_code, isolated.content[:200])
+    assert isolated.parsed.network_isolation_enabled, isolated.parsed
     group = sandboxes.create_group(f"{state['name']}-env", environment_id=env_a)
     groups.append(group.id)
     assert group.environment_id == env_a, group
@@ -657,7 +667,7 @@ def group_environment():
     gone = delete_project.sync_detailed(resp.parsed.id, client=sandboxes.client)
     assert gone.status_code == 204, (gone.status_code, gone.content[:200])
     projects.remove(resp.parsed.id)
-    return "created in A, moved to B, cleared, cleared again"
+    return "created in isolated A, moved to B, cleared, cleared again"
 
 
 def set_default_unchanged():

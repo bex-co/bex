@@ -40,8 +40,10 @@ import (
 // and filters them in the store's query, so a page asked for two rows holds
 // two while more exist and its cursor walks the log in both directions with
 // no gap and no repeat, over a log where bex's own rows sit between Render's
-// and share their timestamps. includeBexEvents=true and GraphQL read every
-// row in the same order.
+// and share their timestamps. A row of an event Render documents but its
+// enum lacks (UpdateAutoDeployEvent) is left out of the default with them
+// (w22/060). includeBexEvents=true and GraphQL read every row in the same
+// order.
 func TestPGRESTPagesRendersEventsWithoutGapsOrRepeats(t *testing.T) {
 	uri := os.Getenv("BEX_TEST_DB_URI")
 	if uri == "" {
@@ -87,7 +89,7 @@ func TestPGRESTPagesRendersEventsWithoutGapsOrRepeats(t *testing.T) {
 			t.Fatal(err)
 		}
 		all = append(all, id)
-		if _, ok := renderEvents[verb]; ok {
+		if slices.Contains(renderEventVerbs, verb) {
 			render = append(render, id)
 		}
 	}

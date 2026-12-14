@@ -146,12 +146,16 @@ func TestPolicyAndOrgPaymentMethodAuditSurfaces(t *testing.T) {
 // pinned schema: both REST lists answer only Render's events,
 // includeBexEvents=true adds bex's own rows (read through the unvalidated
 // handler, as they are outside Render's enum by design), any other value is a
-// 400 naming it, and GraphQL reads every row.
+// 400 naming it, and GraphQL reads every row. A row of an event Render
+// documents but its enum lacks (UpdateAutoDeployEvent, w22/060) is one of the
+// rows the opt-in adds: in the default it fails the schema, as it made
+// render-sdk raise on production.
 func TestAuditListsAnswerRendersEventsUnlessAsked(t *testing.T) {
 	at := time.Now().UTC()
 	st := fakeOrganizationAuditStore{&fakeAuditStore{rows: []store.AuditRow{
 		{ID: "aud-create", WorkspaceID: "tea-a", Verb: "apps.Create", Resource: core.WorkspaceObject("tea-a"), Outcome: string(core.AuditAllowed), At: at},
 		{ID: "aud-resend", WorkspaceID: "tea-a", Verb: "members.ResendInvite", Resource: core.WorkspaceObject("tea-a"), Outcome: string(core.AuditAllowed), At: at.Add(-time.Second)},
+		{ID: "aud-autodeploy", WorkspaceID: "tea-a", Verb: core.AuditVerbSetAutoDeploy, Resource: core.WorkspaceObject("tea-a"), Outcome: string(core.AuditAllowed), At: at.Add(-2 * time.Second)},
 		{ID: "aud-org-invite", WorkspaceID: "org-a", Verb: core.AuditVerbOrgInvited, Resource: core.OrganizationObject("org-a"), Outcome: string(core.AuditAllowed), At: at},
 		{ID: "aud-org-revoke", WorkspaceID: "org-a", Verb: "members.RevokeOrganizationInvite", Resource: core.OrganizationObject("org-a"), Outcome: string(core.AuditAllowed), At: at.Add(-time.Second)},
 	}}}
@@ -182,7 +186,7 @@ func TestAuditListsAnswerRendersEventsUnlessAsked(t *testing.T) {
 		render, withBex          []string
 	}{
 		{"/v1/owners/tea-a/audit-logs", `{ auditLogs(ownerId: "tea-a") { action } }`, "auditLogs",
-			[]string{"CreateServerEvent"}, []string{"CreateServerEvent", "members.ResendInvite"}},
+			[]string{"CreateServerEvent"}, []string{"CreateServerEvent", "members.ResendInvite", "UpdateAutoDeployEvent"}},
 		{"/v1/organizations/org-a/audit-logs", `{ organizationAuditLogs(organizationId: "org-a") { action } }`, "organizationAuditLogs",
 			[]string{"InviteToOrgEvent"}, []string{"InviteToOrgEvent", "members.RevokeOrganizationInvite"}},
 	} {

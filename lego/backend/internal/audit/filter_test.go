@@ -259,6 +259,18 @@ func TestRESTListsOnlyRendersEventsUnlessAsked(t *testing.T) {
 	}
 }
 
+// TestRESTDefaultLeavesOutDocsOnlyEvents is w22/060: render.com/docs/audit-logs
+// lists five events Render's published enum lacks, so render-sdk raised on a
+// production page holding one. REST's default asks for exactly the verbs
+// mapped onto an event of the enum; includeBexEvents=true reads the rest.
+func TestRESTDefaultLeavesOutDocsOnlyEvents(t *testing.T) {
+	for verb, event := range renderEvents {
+		if asked := slices.Contains(renderEventVerbs, verb); asked == docsOnlyEvents[event] {
+			t.Errorf("REST's default asks for %q (%s) = %v, want %v: it asks for exactly the events of Render's enum", verb, event, asked, !asked)
+		}
+	}
+}
+
 func assertStoreNotQueried(t *testing.T, fs *fakeStore) {
 	t.Helper()
 	if got := fs.workspace(); got != "" {

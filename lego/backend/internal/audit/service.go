@@ -364,8 +364,12 @@ var renderEvents = map[string]string{
 
 // docsOnlyEvents are Render events render.com/docs/audit-logs (read
 // 2026-11-16) documents that the pinned OpenAPI enum does not carry yet. bex
-// emits them as it emits a bex verb outside the enum, a documented extension
-// (docs/render-artifacts/audit-logs-api.md).
+// records them under Render's names, but REST lists them only for
+// includeBexEvents=true (w22/060): Render's OpenAPI and the SDKs generated from
+// it read the event as a closed enum without them, so one such row made
+// render-sdk raise on the whole page. GraphQL and the CSV exports read them.
+// An event leaves this set, and joins REST's default, once the pinned enum
+// carries it (TestRenderEventNamesAreInThePinnedEnum).
 var docsOnlyEvents = map[string]bool{
 	"UpdateAutoDeployEvent":          true,
 	"UpdateAutoDeployTriggerEvent":   true,
@@ -374,9 +378,12 @@ var docsOnlyEvents = map[string]bool{
 	"UpdateEnvironmentIsolatedEvent": true,
 }
 
-// renderEventVerbs are renderEvents' keys: the verbs whose rows read as one of
-// Render's events, the rows a Render-vocabulary list asks the store for.
-var renderEventVerbs = slices.Sorted(maps.Keys(renderEvents))
+// renderEventVerbs are the verbs whose rows read as an event of Render's
+// published enum, the rows a Render-vocabulary list asks the store for:
+// renderEvents' keys, less those mapped onto a docsOnlyEvents name.
+var renderEventVerbs = slices.DeleteFunc(slices.Sorted(maps.Keys(renderEvents)), func(verb string) bool {
+	return docsOnlyEvents[renderEvents[verb]]
+})
 
 // legacyVerbOperatorRevokeGrant is the verb the operator's revoke-oauth-grant
 // recorded before w4/m454 gave it RevokeOAuthAccessEvent's own.
@@ -419,10 +426,11 @@ type Filter struct {
 	// deploys/jobs lists reject for exactly the opposite reason.
 	Limit int
 	// RenderEventsOnly keeps only the rows whose verb renderEvents maps onto
-	// one of Render's events (w22/m903). REST sets it unless the caller asks
-	// for includeBexEvents=true, because Render's SDKs read the event as a
-	// closed enum and refuse a page holding any other name; GraphQL, bex's
-	// own dialect, reads every row.
+	// an event of Render's published enum (w22/m903), which leaves out the
+	// docsOnlyEvents (w22/060). REST sets it unless the caller asks for
+	// includeBexEvents=true, because Render's SDKs read the event as a closed
+	// enum and refuse a page holding any other name; GraphQL, bex's own
+	// dialect, reads every row.
 	RenderEventsOnly bool
 }
 
