@@ -1,0 +1,44 @@
+# w6 · m1098 — The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do
+
+**Worker:** worker6 **Goal:** a customer sets, changes and removes a Postgres's Datadog API key from the dashboard where Render's dashboard lets them: the New Postgres form, Info › General's "Datadog API Key" toggle and dialog, and the restore's Customize Recovery step. Each uses Render's words. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [The New Postgres form has Render's Datadog API Key and site fields](t001.md) | 45m | w6/m1097/t002 |
+| t002 | [Info › General's Datadog API Key toggle opens "Add Datadog API Key" and removes with Render's confirmation](t002.md) | 1h30m | w6/m1097/t002 |
+| t003 | [Customize Recovery takes a Datadog API key and site](t003.md) | 45m | w6/m1097/t004 |
+| t004 | [Render parity](t004.md) | 30m | t001, t002, t003 |
+| t005 | [Simplify](t005.md) | 15m | t004 |
+| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t007 | [Closeout](t007.md) | 10m | t005, t006 |
+
+## Definition of done
+
+- The New Postgres form takes an optional Datadog API key and site, with Render's help texts, and creates the database with them.
+- A primary's Info › General has a "Datadog API Key" row reading Configured or Not configured, from `hasDatadogAPIKey`. A read replica's page has no such row, as Render's has none.
+  - Turning it on opens "Add Datadog API Key", with Render's text, a required key of at most 100 characters, a site select whose first option reads "US1 (default)", Render's restart warning, and "Enable Datadog".
+  - Turning it off asks for `sudo delete datadog key` and says removing the key will restart the database.
+- Restore's Customize Recovery takes a key and site. Copy Existing Settings keeps the source's.
+- Every string exists in all 8 locales, and `yarn lint && yarn test` pass in `dashboard/`.
+- On production, the three flows read as above at 1440 px and 390 px, in `bex-canary` with a disposable paid Postgres and a placeholder key (t004).
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, item 3, verified and filed by the user at `origin/main` `2fce26c595`. It is the dashboard half of [m1097](../m1097/README.md), whose README carries the Render API contract.
+  - **Render's dashboard bundle** (entry `index-CyDLP_q0.js`, read 2026-12-13):
+    - `NewDatabase-*.js` has `datadogAPIKey` and `datadogSite` fields, also used by its recovery form. Their help texts are "The API key to use for sending metrics to Datadog. Setting this will enable Datadog monitoring." and "The region key to use for sending metrics to Datadog."
+    - `VariablesActionButtons-*.js` has a "Datadog API Key" row with a toggle labelled "Configured" or "Not configured".
+    - Turning it on opens the dialog "Add Datadog API Key": "Enabling the Datadog integration will provide you with more metrics related to the Postgres instances host and disk." with "Read the docs". It has a "Datadog API Key" field (required, "An API key is required", at most 100 characters), a site select over `US1`, `US3`, `US5` and `EU` with the first titled "(default)", and the warning "Enabling Datadog requires a restart of your Postgres instance and will result in some brief downtime. Replicas will also be restarted." Its buttons are Cancel and "Enable Datadog". An error naming "invalid Datadog API key" links to Datadog's authentication docs.
+    - Turning it off opens "Remove Datadog API key", with the typed command `sudo delete datadog key` and "Removing the Datadog API key will **restart the database**." It sends an empty key and site.
+    - `index-*.js` renders the row only when `role !== REPLICA`.
+  - **Render docs:** [datadog](https://render.com/docs/datadog) ("For existing databases … find _Datadog API Key_ under _General_. Turn on the toggle to open the _Add Datadog API Key_ dialog."); [postgresql-backups](https://render.com/docs/postgresql-backups) (Customize Recovery offers "a different compute plan, Datadog API key, and/or project").
+  - **bex at `2fce26c595`:**
+    - `dashboard/src/features/databases/components/customize-recovery.tsx:50` says "Render's Datadog key is not offered: bex has no Datadog integration."
+    - `dashboard/src/features/databases/pages/new-database-page.tsx:56` lists Datadog among the "deferred axes".
+    - No database page reads or sets a Datadog key.
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md).
+- **Expected outcome:** a customer finds Datadog monitoring where Render's docs send them, and is warned of the restart before it happens.
+- **Why now:** it follows m1097's API directly. Without it, the feature is reachable only through the API and CLI, while Render's docs describe the dashboard flow.
+- **Render parity task included (t004):** the milestone changes the dashboard. It consumes m1097's GraphQL and changes no API.

@@ -1,0 +1,57 @@
+# w6 · m1100 — The log explorer and the Metrics pages point to log and metrics streams where Render's do
+
+**Worker:** worker6 **Goal:** where Render's dashboard suggests a log stream or the metrics stream, bex's does too, in Render's words, now that both ship:
+
+- the log explorer's "outside your log retention period" empty state;
+- the log explorer's end-of-retention line, which bex lacks entirely;
+- the Metrics pages' banner and footer, "Want to stream your metrics to another observability tool?".
+
+**Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [The retention empty state suggests a log stream, as Render's does](t001.md) | 1h | — |
+| t002 | [Paging back past the plan's retention says so, and suggests a log stream](t002.md) | 1h | — |
+| t003 | [Service, cron job, Postgres and Key Value Metrics pages show Render's metrics stream banner and footer](t003.md) | 1h15m | — |
+| t004 | [The records stop calling these suggestions non-goals](t004.md) | 30m | t001, t002, t003 |
+| t005 | [Render parity](t005.md) | 30m | t004 |
+| t006 | [Simplify](t006.md) | 15m | t005 |
+| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+
+## Definition of done
+
+- The "No logs to show" retention state reads "The time range is outside your log retention period."
+  - Below Scale and with no default log stream endpoint, it adds "Consider setting up a log stream or upgrading your workspace."
+  - On Scale and higher with no endpoint, it adds "Consider setting up a log stream."
+  - With an endpoint, it adds nothing.
+- Paging back to the plan's retention floor shows "No more logs to show. Any older entries exceed your account's log retention period." It adds "Consider setting up a log stream." when the workspace has no default endpoint.
+- A service's (web, private service, worker), a cron job's, a Postgres's and a Key Value's Metrics page show:
+  - a dismissible banner, "Want to stream your metrics to another observability tool?" with "Visit Integrations", which stays dismissed;
+  - the same question as a footer.
+  Both link to `/observability#metrics-stream`.
+- Every string exists in all 8 locales, and `yarn lint && yarn test` pass in `dashboard/`.
+- The production walk in t005 is recorded.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, item 4, verified and filed by the user at `origin/main` `2fce26c595`.
+  - **Render's dashboard bundle** (entry `index-CyDLP_q0.js`, read 2026-12-13):
+    - `Logs-*.js`: the empty state takes `ownerTier` and `logEndpoint`. It reads "The time range is outside your [log retention period.]" (`/logging#retention-period`). When `!logEndpoint.endpoint` it adds "Consider setting up a [log stream]" (`/log-streams`), and below `TIER3` " or [upgrading your workspace]" (`/billing/update-plan`).
+    - `Logs-*.js`, the line shown when paging back reaches the plan's limit: "No more logs to show. Any older entries exceed your account's [log retention period.]", adding " Consider setting up a [log stream.]" without an endpoint.
+    - `index-*.js`: a dismissible banner (`message: "Want to stream your metrics to another observability tool?"`, action "Visit Integrations" → `<integrations>#metrics-stream`) and a centred footer with the same words. `ServiceMetrics-*.js`, `CronJobMetrics-*.js` and `DatabaseMetrics-*.js` import both, with banner sources `service metrics`, `cron job metrics` and `database metrics`. The Key Value metrics page in `index-*.js` uses source `key value metrics`.
+  - **Earlier records:**
+    - [ADR018 § Logs](../../../docs/ADR018/logs.md), row "Log explorer display and shortcuts", quotes the empty-state wording and says "log streams are a non-goal … so bex says only how long logs are kept".
+    - `docs/render-artifacts/metrics-page.md:35` lists the "Observability-integrations banner" as accepted drift, because "External metric drains are an explicit non-goal". Its line 269 leaves the cron job page's banner and footer out for the same reason.
+    - w3-routine/103 and w5/m42 excluded the banner on the same ground.
+  - **bex at `2fce26c595`:**
+    - `dashboard/src/features/logs/components/log-empty-state.tsx:213` and `:319` suggest only an upgrade, "log streams are a non-goal".
+    - `log-viewer.test.tsx:2026` asserts that no "log stream" text appears.
+    - `dashboard/src/features/logs/locales/en.ts` has "Load older" and "Loading older logs…" but no end-of-retention line.
+    - No dashboard file has "stream your metrics".
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Logs](../../../docs/ADR018/logs.md) and [§ Metrics](../../../docs/ADR018/metrics.md); [ADR129](../../../docs/ADR129-telemetry-streams.md).
+- **Expected outcome:** a customer who hits the retention limit or reads a Metrics page learns the streams exist, where Render tells them. bex's pages stop hiding a feature it ships.
+- **Why now:** each omission was justified only by the drains non-goal, which the user reopened on 2026-12-10. The streams have shipped (w6/m1002–m1006), and the dashboard still behaves as if they had not.
+- **Render parity task included (t005):** dashboard only. No API carries these strings.

@@ -377,12 +377,33 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 
 4. **[m1096](m1096/README.md)** — the Info page shows General (with Connection Pool), Connections, Credentials and Networking, as Render's does (7 tasks, ~4h). Its moves follow m1093 t003 and t004.
 5. **[285](285.md)** — ADR018 marks the HA standby's single zone and the credential that stays a `NOLOGIN` role as ◐, and the user decides each (~30m plus two decisions).
 
+## Approved queue (priority order, 2026-12-13, observability integrations the drains reopening did not reach)
+
+Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 (the second run that day). The user had it verified against `origin/main` `2fce26c595` and filed it with "if yes pm to w6". The aspect is Render's third-party observability integrations: Datadog, log streams and the metrics stream. Each item was left out while external drains were a `DO_NOT_DO.md` non-goal, and was not revisited when the user reopened them on 2026-12-10.
+
+- **Checked against Render:**
+  - its dashboard bundle (entry `index-CyDLP_q0.js`, read 2026-12-13): `updateDatabaseDatadogAPIKey`, `hasDatadogAPIKey`, the Datadog dialogs, where the Log Stream component renders, the retention lines in `Logs-*.js`, and the metrics stream banner and footer;
+  - its [datadog](https://render.com/docs/datadog) docs page;
+  - its pinned OpenAPI's Postgres Datadog fields.
+- **No duplicates:** `python3 scripts/pm-search.py` found no open, blocked or done item for any of the five. The earlier mentions (w3-routine/103, w5/m42, w3-routine/m641, `customize-recovery.tsx:50`) are the non-goal exclusions these items reverse.
+- **Not filed:** the static site, private network, Key Value, health check, notification, build-limit, region and Postgres backup pages. Each was read against the code and already matches or has an owner.
+
+1. **[m1097](m1097/README.md)** — a Postgres with a Datadog API key reports to Datadog: Render's fields on REST, GraphQL and MCP, and the agent (11 tasks, ~10h30m). Its t007 adds the agent to [272](blocked/272.md)'s trial-key check rather than parking the milestone on the key.
+2. **[m1099](m1099/README.md)** — the Log Stream override section on Postgres, read replica and Key Value Info pages, after Networking (8 tasks, ~4h55m). Independent.
+3. **[m1098](m1098/README.md)** — the New Postgres form, Info › General's Datadog toggle and dialogs, and Customize Recovery (7 tasks, ~4h25m). It follows m1097 t002 and t004.
+4. **[m1100](m1100/README.md)** — the log explorer's two retention messages and the Metrics pages' banner and footer suggest the streams, as Render's do (8 tasks, ~5h10m). Independent.
+5. **[286](286.md)** — the changelog ledger, two captures and the plan-table guard stop calling reopened, shipped features non-goals (~1h).
+
 ## Milestones
 
 - [ ] **m1093** — [Postgres HA, failover, pooling and credential dialogs say what Render's say and what bex does](m1093/README.md) (8 tasks, ~4h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, filed by `/pm them to w6`, item 1; t004 depends on w5/m1056/t003
 - [ ] **m1094** — [An HA Postgres fails over after about 30 seconds of primary unavailability, and its standby takes no connections, as on Render](m1094/README.md) (9 tasks, ~5h15m) ← same proposal, item 2
 - [ ] **m1095** — [A Postgres's pooled internal URL is its direct internal URL on port 6432, as on Render](m1095/README.md) (9 tasks, ~6h45m) ← same proposal, item 3; t002 depends on w22/072
 - [ ] **m1096** — [The Postgres Info page groups its cards as Render's does: Connection Pool in General, Credentials and Networking apart](m1096/README.md) (7 tasks, ~4h) ← same proposal, item 4; t002 depends on w6/m1093/t003, t003 on w6/m1093/t004
+- [ ] **m1097** — [A Postgres with a Datadog API key reports to Datadog, as Render's does: `datadogAPIKey` and `datadogSite` on REST, GraphQL and MCP, and the agent](m1097/README.md) (11 tasks, ~10h30m) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 (observability integrations), verified and filed by the user, item 1
+- [ ] **m1098** — [The Postgres create form, Info › General and Customize Recovery take a Datadog API key, as Render's do](m1098/README.md) (7 tasks, ~4h25m) ← same proposal, item 3; t001 and t002 depend on w6/m1097/t002, t003 on w6/m1097/t004
+- [ ] **m1099** — [A Postgres's, a read replica's and a Key Value's Info page carries the Log Stream override, as Render's do](m1099/README.md) (8 tasks, ~4h55m) ← same proposal, item 2
+- [ ] **m1100** — [The log explorer and the Metrics pages point to log and metrics streams where Render's do](m1100/README.md) (8 tasks, ~5h10m) ← same proposal, item 4
 
 - [ ] **m1034** — **BLOCKED (needs the user: create bex's Slack app from `deploy/slack/manifest.yaml` with public distribution on, put its client ID and secret in `.env` as `BEX_SLACK_CLIENT_ID` and `BEX_SLACK_CLIENT_SECRET`, and give the worker a test Slack workspace and channel; t005's dev-6 walk also needs a host where `scripts/dev-env.sh 6 up` runs, since Docker Desktop's VM on this machine is read-only)** — [A workspace connects Slack as its notification destination, as on Render](blocked/m1034/README.md) (10 tasks, ~9h; t001–t004 done 2026-12-12: records, backend, surfaces and the Workspace Settings card, with tests) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-12, item 1
 - [ ] **m1035** — **BLOCKED (needs the user: confirm in one line that Slack notification delivery is reopened (third-party notification integrations), and provide bex's Slack app credentials and a test Slack workspace per m1034's gate; until then nothing is built)** — [Every event Render sends to Slack posts to the workspace's channel at its notification level](blocked/m1035/README.md) (10 tasks, ~8h30m) ← same proposal, item 2; t001 depends on w6/m1034/t003, t006 on w6/m1034/t006
@@ -443,6 +464,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 ## Inbox
 
 - [ ] **285** — [ADR018 reads two unsigned Postgres differences as matched: the HA standby's zone, and what deleting a credential removes](285.md) (~30m plus two decisions for the user) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13, filed by `/pm them to w6`, item 5
+- [ ] **286** — [The changelog ledger, two captures and the plan-table guard still call reopened, shipped features non-goals](286.md) (~1h) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 (observability integrations), verified and filed by the user, item 5
 
 - [ ] **278** — [The Metrics Stream provider dropdown follows Render's order](blocked/278.md) (~30m) **BLOCKED (the user opens Render's Add destination dropdown and says whether Pydantic Logfire is listed before or after New Relic; public docs and the capture do not settle it)** ← found by [w6/m1004](done/m1004/README.md) 2026-12-12
 - [ ] **272** — **BLOCKED (needs the user: a Datadog trial API key, or a Loggly token, as `DATADOG_API_KEY` or `LOGGLY_TOKEN` in `.env`; checked 2026-12-12, neither is in `.env` or the environment; nothing else is left to do)** — [Live Datadog log stream check, waiting on a trial key](blocked/272.md) (~30m) ← found by [w6/m1005](done/m1005/README.md) t004 2026-12-12
