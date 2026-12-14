@@ -1,6 +1,6 @@
 # w7 · m1091 — Kratos's sign-in, sign-up, recovery and verification answer "Too many attempts" after a burst from one client, as Render's do
 
-**Worker:** worker7 **Goal:** a client that submits sign-in, sign-up, account recovery or verification on `auth.bex.co` too often gets `429` from Traefik's own RateLimit middleware, and the dashboard shows Render's "Too many attempts. Please try again in a few minutes."; every other client, and an ordinary sign-in, is unaffected. **Status:** blocked (t001–t004 and t006–t008 done; t005's production walk waits for a production pin carrying `bfafda5663d9`, then t009 closes it)
+**Worker:** worker7 **Goal:** a client that submits sign-in, sign-up, account recovery or verification on `auth.bex.co` too often gets `429` from Traefik's own RateLimit middleware, and the dashboard shows Render's "Too many attempts. Please try again in a few minutes."; every other client, and an ordinary sign-in, is unaffected. **Status:** done
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | [A Traefik RateLimit middleware in front of Kratos's four self-service submit paths, keyed by the real client](done/t002.md) — **DONE** | 1h | t001 |
 | t003 | [Burst proof on the mock cluster's Traefik](done/t003.md) — **DONE** | 45m | t002 |
 | t004 | [The auth pages show Render's "Too many attempts" message on a 429](done/t004.md) — **DONE** | 1h | t001 |
-| t005 | [Production walk](t005.md) | 30m | t003, t004 |
+| t005 | [Production walk](done/t005.md) — **DONE** | 30m | t003, t004 |
 | t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, ~5h30m**.
 
@@ -28,11 +28,16 @@ Total: **9 tasks, ~5h30m**.
 
 ## State (2026-12-13)
 
-Every task but the production walk is done, in `bfafda5663d9`. The chart `deploy/gitops/charts/kratos-submit-limits` puts Traefik's stock RateLimit in front of the four submits, keyed by `True-Client-IP`, on both entrypoints. The dashboard shows Render's words on all four forms in eight languages. On the mock cluster's Traefik, the budgets held per client, forged headers changed nothing, and refused recovery and verification submits sent no mail ([t003](done/t003.md)). Open: [t005](t005.md) repeats that burst against `auth.bex.co` once production's pin carries `bfafda5663d9`, then t009 closes the milestone.
+Every task but the production walk was done in `bfafda5663d9`. The chart `deploy/gitops/charts/kratos-submit-limits` puts Traefik's stock RateLimit in front of the four submits, keyed by `True-Client-IP`, on both entrypoints. The dashboard shows Render's words on all four forms in eight languages. On the mock cluster's Traefik, the budgets held per client, forged headers changed nothing, and refused recovery and verification submits sent no mail ([t003](done/t003.md)). [t005](done/t005.md) then repeated the burst on `auth.bex.co` at pin `a856d3934a`. Sign-in answered 429 after 10 wrong passwords and the login page showed Render's words. A second client signed in during the wait. Recovery's 9 admitted submits sent 9 mails and the refused one none. Done 2026-12-13.
 
 - **Deviation:** the routes are POST-only exact paths, not the path prefixes t002 proposed, so page loads and flow reads are never counted ([t002](done/t002.md)).
 - **Premise correction:** production runs 2 Traefik replicas, not 1. Each keeps its own buckets, as does each entrypoint, and every reload empties them. ADR012 §8h gives the ceiling one address reaches. Shared buckets were follow-up w7/106, dropped 2026-12-13 because Traefik's Redis backend fails every submit while Redis is down (ADR012 §8h).
 - **Follow-ups:** w7/106 (dropped, above). The per-account lockout Kratos cannot give goes with [w7/104](../../done/104.md).
+
+## Unblock (2026-12-13)
+
+- **Affected:** t005, then t009. **Source:** verified evidence. The production pin `a856d3934a` (images `c6b53722a450`) carries `bfafda5663d9` (`git merge-base --is-ancestor bfafda5663d9 c6b53722a450` exits 0). Production's `auth` namespace holds the four `kratos-*-submits` RateLimits, `kratos-submit-cors` and both `kratos-submits` IngressRoutes, and the dashboard Deployment runs the pinned digest.
+- **Next:** run t005's walk on `auth.bex.co` with the QA account or an address the run owns, stopping each burst at its first 429, then close with t009. Production's 2 Traefik replicas each keep their own buckets (w7/106 dropped), so an effective budget can be up to twice t001's; the walk records that rather than fixing it.
 
 ## Source + Goal linkage
 
