@@ -57,6 +57,18 @@ spec:
       placementGroupName: tenant-large
       type: cpx42
 ---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  name: bex-sandbox-k135-cpx42
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35
+      placementGroupName: tenant-large
+      type: cpx42
+---
 apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
 kind: KubeadmConfigTemplate
 metadata:
@@ -358,7 +370,7 @@ spec:
     spec:
       clusterName: bex
       failureDomain: fsn1
-      version: v1.34.9
+      version: v1.35.12
       bootstrap:
         configRef:
           apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
@@ -367,7 +379,7 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        name: bex-sandbox-cpx42
+        name: bex-sandbox-k135-cpx42
 ---
 # w9/074: a sandbox machine whose bootstrap gate refused to join (or whose
 # node goes NotReady) is deleted and recreated from the current template.
