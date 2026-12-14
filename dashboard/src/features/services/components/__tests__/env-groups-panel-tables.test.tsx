@@ -699,4 +699,49 @@ describe("EnvGroupsPanel linked-group read-only tables (w35/m1084)", () => {
     );
     expect(within(row).queryByRole("status")).toBeNull();
   });
+
+  // w35/003: linked-group tables sort variables and secret files naturally.
+  it("lists linked-group variables and secret files in natural order", async () => {
+    backend.groups = [
+      {
+        id: "evg-1",
+        name: "ordered-group",
+        vars: {
+          DBX: "1",
+          DB_URL: "2",
+          KEY_10: "3",
+          KEY_2: "4",
+        },
+        files: {
+          "DBX.pem": "a",
+          "DB_URL.pem": "b",
+          "KEY_10.pem": "c",
+          "KEY_2.pem": "d",
+        },
+      },
+    ];
+    renderPanel();
+
+    const row = await waitFor(() => groupRow("ordered-group"));
+    expect(
+      within(row)
+        .getAllByRole("button", { name: /^Show secret for / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "Show secret for DB_URL",
+      "Show secret for DBX",
+      "Show secret for KEY_2",
+      "Show secret for KEY_10",
+    ]);
+    expect(
+      within(row)
+        .getAllByRole("button", { name: /^View secret file / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "View secret file DB_URL.pem",
+      "View secret file DBX.pem",
+      "View secret file KEY_2.pem",
+      "View secret file KEY_10.pem",
+    ]);
+  });
 });

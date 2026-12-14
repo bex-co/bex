@@ -53,6 +53,7 @@ import {
   UNTIL_DISMISSED,
 } from "@/features/services/lib/change-toast";
 import type { EnvironmentPatchInput } from "@/features/services/lib/environment-draft";
+import { compareEnvName } from "@/features/services/lib/env-sort";
 import { revealedValue } from "@/features/services/lib/secret-store";
 import type { OpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import type { en } from "@/i18n";
@@ -81,10 +82,12 @@ export function mapEnvGroup(
     ),
     envVarKeys: (raw.envVars ?? [])
       .map((variable) => variable?.key)
-      .filter((key): key is string => key != null),
+      .filter((key): key is string => key != null)
+      .sort(compareEnvName),
     secretFileNames: (raw.secretFiles ?? [])
       .map((file) => file?.name)
-      .filter((name): name is string => name != null),
+      .filter((name): name is string => name != null)
+      .sort(compareEnvName),
   };
 }
 
@@ -790,9 +793,13 @@ export function useRevealEnvGroupSecretFile(groupId: string) {
 }
 
 export function envVarKeys(group: EnvGroupView | null): EnvVarKey[] {
-  return (group?.envVarKeys ?? []).map((key) => ({ id: key, key }));
+  return [...(group?.envVarKeys ?? [])]
+    .sort(compareEnvName)
+    .map((key) => ({ id: key, key }));
 }
 
 export function secretFileNames(group: EnvGroupView | null): SecretFileName[] {
-  return (group?.secretFileNames ?? []).map((name) => ({ id: name, name }));
+  return [...(group?.secretFileNames ?? [])]
+    .sort(compareEnvName)
+    .map((name) => ({ id: name, name }));
 }

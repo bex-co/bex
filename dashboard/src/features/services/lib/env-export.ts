@@ -1,6 +1,5 @@
 import { downloadTextFile } from "@/common/lib/download-file";
-
-const KEY_ORDER = new Intl.Collator(undefined, { numeric: true });
+import { compareEnvName } from "./env-sort";
 
 /**
  * Formats a complete environment as Render's Export menu does: the variables
@@ -27,7 +26,7 @@ export function formatEnvExport(
   entries: ReadonlyArray<{ key: string; value: string }>,
 ): string {
   return [...entries]
-    .sort((a, b) => KEY_ORDER.compare(a.key, b.key))
+    .sort((a, b) => compareEnvName(a.key, b.key))
     .filter(({ key }) => key !== "")
     .map(({ key, value }) => `${key}=${formatValue(value)}`)
     .join("\n");

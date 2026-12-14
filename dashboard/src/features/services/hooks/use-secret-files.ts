@@ -9,6 +9,7 @@ import {
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { compareEnvName } from "@/features/services/lib/env-sort";
 import { pageIdentity } from "@/features/services/lib/page-identity";
 import { revealedValue } from "@/features/services/lib/secret-store";
 import type { SecretFileName } from "@/features/services/types";
@@ -40,7 +41,9 @@ function mapPage(raw: Array<RawPageItem> | null | undefined) {
 }
 
 function uniqueNames(names: SecretFileName[]): SecretFileName[] {
-  return [...new Map(names.map((name) => [name.id, name])).values()];
+  return [...new Map(names.map((name) => [name.id, name])).values()].sort(
+    (a, b) => compareEnvName(a.name, b.name),
+  );
 }
 
 /**
@@ -146,10 +149,15 @@ export function useSecretFileNames(
   }, [fetchTail, refetch, serviceId]);
 
   const currentTail = tail.pageID === firstPageID ? tail : undefined;
+  const tailNames = currentTail?.names;
   const paging = first.items.length === PAGE_SIZE && currentTail == null;
+  const names = useMemo(
+    () => uniqueNames([...first.names, ...(tailNames ?? [])]),
+    [first.names, tailNames],
+  );
 
   return {
-    names: uniqueNames([...first.names, ...(currentTail?.names ?? [])]),
+    names,
     loading: (loading && data === undefined) || paging,
     error: error ?? currentTail?.error,
     refetch: refetchNames,

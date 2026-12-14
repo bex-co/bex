@@ -1143,4 +1143,47 @@ describe("EnvGroupEditors independent cards (w35/m1085)", () => {
     );
     expect(await editFiles()).toBeEnabled();
   });
+
+  // w35/003: environment group variable and secret-file lists sort naturally
+  // with Render's numeric collator (KEY_2 before KEY_10, DB_URL before DBX).
+  it("lists variables and secret files in natural order in read and edit views", async () => {
+    const user = userEvent.setup();
+    renderEditors({
+      ...GROUP,
+      envVarKeys: ["DBX", "DB_URL", "KEY_10", "KEY_2"],
+      secretFileNames: ["DBX.pem", "DB_URL.pem", "KEY_10.pem", "KEY_2.pem"],
+    });
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    expect(
+      within(vars)
+        .getAllByRole("button", { name: /^Reveal / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Reveal DB_URL", "Reveal DBX", "Reveal KEY_2", "Reveal KEY_10"]);
+    expect(
+      within(files)
+        .getAllByRole("button", { name: /^Reveal / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "Reveal DB_URL.pem",
+      "Reveal DBX.pem",
+      "Reveal KEY_2.pem",
+      "Reveal KEY_10.pem",
+    ]);
+
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    expect(
+      within(vars)
+        .getAllByRole("textbox", { name: "Key" })
+        .map((input) => (input as HTMLInputElement).value),
+    ).toEqual(["DB_URL", "DBX", "KEY_2", "KEY_10"]);
+
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+    expect(
+      within(files)
+        .getAllByRole("textbox", { name: "File name" })
+        .map((input) => (input as HTMLInputElement).value),
+    ).toEqual(["DB_URL.pem", "DBX.pem", "KEY_2.pem", "KEY_10.pem"]);
+  });
 });

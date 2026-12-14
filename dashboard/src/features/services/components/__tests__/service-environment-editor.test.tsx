@@ -4247,4 +4247,55 @@ describe("ServiceEnvironmentEditor independent cards (w35/m1085)", () => {
     expect(await editVars()).toBeEnabled();
     expect(screen.queryByRole("textbox", { name: "Key" })).toBeNull();
   });
+
+  // w35/003: Render's comparator (`Intl.Collator(undefined, { numeric: true })`)
+  // orders KEY_2 before KEY_10 and DB_URL before DBX in read and edit views.
+  it("lists variables and secret files in natural order in read and edit views", async () => {
+    envKeys = [
+      { id: "DBX", key: "DBX", managedBy: "" },
+      { id: "DB_URL", key: "DB_URL", managedBy: "" },
+      { id: "KEY_10", key: "KEY_10", managedBy: "" },
+      { id: "KEY_2", key: "KEY_2", managedBy: "" },
+    ];
+    fileNames = [
+      { id: "DBX.pem", name: "DBX.pem" },
+      { id: "DB_URL.pem", name: "DB_URL.pem" },
+      { id: "KEY_10.pem", name: "KEY_10.pem" },
+      { id: "KEY_2.pem", name: "KEY_2.pem" },
+    ];
+    const user = userEvent.setup();
+    renderEditor();
+    const vars = await varsCard();
+    const files = await filesCard();
+
+    expect(
+      within(vars)
+        .getAllByRole("button", { name: /^Reveal / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Reveal DB_URL", "Reveal DBX", "Reveal KEY_2", "Reveal KEY_10"]);
+    expect(
+      within(files)
+        .getAllByRole("button", { name: /^Reveal / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "Reveal DB_URL.pem",
+      "Reveal DBX.pem",
+      "Reveal KEY_2.pem",
+      "Reveal KEY_10.pem",
+    ]);
+
+    await user.click(within(vars).getByRole("button", { name: "Edit" }));
+    expect(
+      within(vars)
+        .getAllByRole("textbox", { name: "Key" })
+        .map((input) => (input as HTMLInputElement).value),
+    ).toEqual(["DB_URL", "DBX", "KEY_2", "KEY_10"]);
+
+    await user.click(within(files).getByRole("button", { name: "Edit" }));
+    expect(
+      within(files)
+        .getAllByRole("textbox", { name: "File name" })
+        .map((input) => (input as HTMLInputElement).value),
+    ).toEqual(["DB_URL.pem", "DBX.pem", "KEY_2.pem", "KEY_10.pem"]);
+  });
 });

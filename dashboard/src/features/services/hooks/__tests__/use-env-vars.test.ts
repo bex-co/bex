@@ -61,8 +61,77 @@ describe("useEnvVarKeys", () => {
 
     const { result } = renderHook(() => useEnvVarKeys("web"));
     expect(result.current.keys).toEqual([
-      { id: "FOO", key: "FOO" },
       { id: "BAR", key: "BAR" }, // id defaulted to key
+      { id: "FOO", key: "FOO" },
+    ]);
+  });
+
+  it("sorts keys naturally with Render's numeric collator (KEY_2 before KEY_10, DB_URL before DBX)", async () => {
+    const byteOrder = ["DBX", "DB_URL", "KEY_10", "KEY_2"].map((key) => ({
+      envVar: { __typename: "EnvVarListValue", id: key, key },
+      cursor: key,
+    }));
+    const refetch = vi.fn().mockResolvedValue({ data: { envVars: byteOrder } });
+    mockUseQuery.mockReturnValue({
+      data: { envVars: byteOrder },
+      loading: false,
+      error: undefined,
+      refetch,
+    });
+
+    const { result } = renderHook(() => useEnvVarKeys("web"));
+    expect(result.current.keys.map((entry) => entry.key)).toEqual([
+      "DB_URL",
+      "DBX",
+      "KEY_2",
+      "KEY_10",
+    ]);
+
+    let refetched: Awaited<ReturnType<typeof result.current.refetch>> = [];
+    await act(async () => {
+      refetched = await result.current.refetch();
+    });
+    expect(refetched.map((entry) => entry.key)).toEqual([
+      "DB_URL",
+      "DBX",
+      "KEY_2",
+      "KEY_10",
+    ]);
+  });
+
+  it("sorts naturally across cursor pages while paginating with the raw API cursor", async () => {
+    // Byte-wise order places KEY_100 on page 1 and KEY_2 on page 2.
+    const first = Array.from({ length: 100 }, (_, i) => {
+      const key = `KEY_${10 + i}`;
+      return { envVar: { id: key, key }, cursor: key };
+    });
+    mockUseQuery.mockReturnValue({
+      data: { envVars: first },
+      loading: false,
+      error: undefined,
+      refetch: vi.fn(),
+    });
+    mockClientQuery.mockResolvedValue({
+      data: {
+        envVars: [
+          { envVar: { id: "KEY_2", key: "KEY_2" }, cursor: "KEY_2" },
+          { envVar: { id: "KEY_9", key: "KEY_9" }, cursor: "KEY_9" },
+        ],
+      },
+    });
+
+    const { result } = renderHook(() => useEnvVarKeys("web"));
+    await waitFor(() => expect(result.current.keys).toHaveLength(102));
+    expect(mockClientQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variables: { serviceId: "web", cursor: "KEY_109", limit: 100 },
+      }),
+    );
+    expect(result.current.keys.slice(0, 4).map((entry) => entry.key)).toEqual([
+      "KEY_2",
+      "KEY_9",
+      "KEY_10",
+      "KEY_11",
     ]);
   });
 

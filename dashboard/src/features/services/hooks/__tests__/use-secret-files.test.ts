@@ -77,6 +77,43 @@ describe("useSecretFileNames", () => {
     ]);
   });
 
+  it("sorts secret-file names naturally with Render's numeric collator", async () => {
+    const byteOrder = ["DBX.pem", "DB_URL.pem", "KEY_10.pem", "KEY_2.pem"].map(
+      (name) => ({
+        secretFile: { __typename: "SecretFileListValue", id: name, name },
+        cursor: name,
+      }),
+    );
+    const refetch = vi
+      .fn()
+      .mockResolvedValue({ data: { secretFiles: byteOrder } });
+    mockUseQuery.mockReturnValue({
+      data: { secretFiles: byteOrder },
+      loading: false,
+      error: undefined,
+      refetch,
+    });
+
+    const { result } = renderHook(() => useSecretFileNames("web"));
+    expect(result.current.names.map((entry) => entry.name)).toEqual([
+      "DB_URL.pem",
+      "DBX.pem",
+      "KEY_2.pem",
+      "KEY_10.pem",
+    ]);
+
+    let refetched: Awaited<ReturnType<typeof result.current.refetch>> = [];
+    await act(async () => {
+      refetched = await result.current.refetch();
+    });
+    expect(refetched.map((entry) => entry.name)).toEqual([
+      "DB_URL.pem",
+      "DBX.pem",
+      "KEY_2.pem",
+      "KEY_10.pem",
+    ]);
+  });
+
   it("returns an empty list (not a crash) when the list is null", () => {
     mockUseQuery.mockReturnValue({
       data: { secretFiles: null },

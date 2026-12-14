@@ -139,6 +139,7 @@ import {
   downloadEnvFile,
   formatEnvExport,
 } from "@/features/services/lib/env-export";
+import { compareEnvName } from "@/features/services/lib/env-sort";
 import {
   takeDotenvPaste,
   type DotenvEntry,
@@ -560,17 +561,25 @@ export function EnvironmentEditor({
     copy?.secretFilesEmptyTitle ?? t("services.secretFilesEmptyTitle");
   const secretFilesEmptyBody =
     copy?.secretFilesEmptyBody ?? t("services.secretFilesEmptyBody");
+  const sortedEnvKeys = useMemo(
+    () => [...envKeys].sort((a, b) => compareEnvName(a.key, b.key)),
+    [envKeys],
+  );
+  const sortedSecretFileNames = useMemo(
+    () => [...secretFileNames].sort((a, b) => compareEnvName(a.name, b.name)),
+    [secretFileNames],
+  );
   // The variables the service's Blueprint declares with a value. They edit
   // like any other, as on Render, and say that the next Blueprint sync writes
   // the file's value back (w4/m741).
   const blueprintManagedKeys = useMemo(
     () =>
       new Set(
-        envKeys
+        sortedEnvKeys
           .filter(({ managedBy }) => isManifestManaged(managedBy))
           .map(({ key }) => key),
       ),
-    [envKeys],
+    [sortedEnvKeys],
   );
   const capabilities = useCapabilities();
   const { canCreate, canViewSensitive } = capabilities;
@@ -780,7 +789,10 @@ export function EnvironmentEditor({
     ? oidcFound(
         shownEnvDraft
           ? shownEnvDraft.rows
-          : envKeys.map(({ key }) => ({ key, value: shownValue("env", key) })),
+          : sortedEnvKeys.map(({ key }) => ({
+              key,
+              value: shownValue("env", key),
+            })),
         false,
       )
     : [];
@@ -792,7 +804,7 @@ export function EnvironmentEditor({
               value: content,
               deleted,
             }))
-          : secretFileNames.map(({ name }) => ({
+          : sortedSecretFileNames.map(({ name }) => ({
               key: name,
               value: shownValue("file", name),
             })),
@@ -897,7 +909,7 @@ export function EnvironmentEditor({
   function beginEnvEdit() {
     if (editUnavailable) return;
     const fresh = createEnvVarsDraft(
-      envKeys.map((entry) => entry.key),
+      sortedEnvKeys.map((entry) => entry.key),
       blueprintManagedKeys,
       (key) => shownValue("env", key),
     );
@@ -916,7 +928,7 @@ export function EnvironmentEditor({
   function beginFilesEdit() {
     if (editUnavailable) return;
     const fresh = createSecretFilesDraft(
-      secretFileNames.map((entry) => entry.name),
+      sortedSecretFileNames.map((entry) => entry.name),
       (name) => shownValue("file", name),
     );
     setFilesEdit((state) =>
@@ -1212,7 +1224,10 @@ export function EnvironmentEditor({
     setExporting(true);
     try {
       const values = await Promise.all(
-        envKeys.map(async ({ key }) => ({ key, value: await revealEnv(key) })),
+        sortedEnvKeys.map(async ({ key }) => ({
+          key,
+          value: await revealEnv(key),
+        })),
       );
       if (kind === "group") {
         // In the navigation's state, never the URL (w4/m739).
@@ -1543,7 +1558,7 @@ export function EnvironmentEditor({
                 onPasteEntries={(entries) => pasteVariables(row.id, entries)}
               />
             ))
-          : envKeys.map(({ id, key }) => (
+          : sortedEnvKeys.map(({ id, key }) => (
               <SensitiveViewItem
                 key={id}
                 name={key}
@@ -1704,7 +1719,7 @@ export function EnvironmentEditor({
                 }}
               />
             ))
-          : secretFileNames.map(({ id, name }) => (
+          : sortedSecretFileNames.map(({ id, name }) => (
               <SensitiveViewItem
                 key={id}
                 name={name}

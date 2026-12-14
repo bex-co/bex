@@ -70,6 +70,7 @@ import {
   type RevealKind,
 } from "@/features/services/hooks/use-sensitive-reveals";
 import { MASKED_VALUE } from "@/features/services/lib/environment-draft";
+import { compareEnvName } from "@/features/services/lib/env-sort";
 import { isDockerBuild } from "@/features/services/lib/service-type";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
@@ -261,16 +262,20 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
     try {
       const [envVars, secretFiles] = await Promise.all([
         Promise.all(
-          serviceEnvKeys.map(async ({ key }) => ({
-            key,
-            value: await revealEnv(key),
-          })),
+          [...serviceEnvKeys]
+            .sort((a, b) => compareEnvName(a.key, b.key))
+            .map(async ({ key }) => ({
+              key,
+              value: await revealEnv(key),
+            })),
         ),
         Promise.all(
-          serviceFileNames.map(async ({ name }) => ({
-            name,
-            content: await revealFile(name),
-          })),
+          [...serviceFileNames]
+            .sort((a, b) => compareEnvName(a.name, b.name))
+            .map(async ({ name }) => ({
+              name,
+              content: await revealFile(name),
+            })),
         ),
       ]);
       void navigate(newEnvGroupWith({ envVars, secretFiles }));
@@ -627,8 +632,16 @@ function EnvGroupItem({
 }) {
   const { t } = useTranslations();
   const linked = group.serviceLinks.includes(serviceId);
+  const sortedEnvVarKeys = useMemo(
+    () => [...group.envVarKeys].sort(compareEnvName),
+    [group.envVarKeys],
+  );
+  const sortedSecretFileNames = useMemo(
+    () => [...group.secretFileNames].sort(compareEnvName),
+    [group.secretFileNames],
+  );
   const empty =
-    group.envVarKeys.length === 0 && group.secretFileNames.length === 0;
+    sortedEnvVarKeys.length === 0 && sortedSecretFileNames.length === 0;
 
   return (
     // Link/Unlink shares the first line with the name it acts on, at every
@@ -663,6 +676,8 @@ function EnvGroupItem({
         ) : linked ? (
           <LinkedEnvGroupContents
             group={group}
+            envVarKeys={sortedEnvVarKeys}
+            secretFileNames={sortedSecretFileNames}
             serviceKeys={serviceKeys}
             serviceFiles={serviceFiles}
             shadowedKeys={shadowedKeys}
@@ -672,12 +687,12 @@ function EnvGroupItem({
           />
         ) : (
           <div className="col-span-2 flex flex-wrap gap-1">
-            {group.envVarKeys.map((key) => (
+            {sortedEnvVarKeys.map((key) => (
               <Badge key={`k-${key}`} variant="secondary" className="font-mono">
                 {key}
               </Badge>
             ))}
-            {group.secretFileNames.map((name) => (
+            {sortedSecretFileNames.map((name) => (
               <Badge key={`f-${name}`} variant="outline" className="font-mono">
                 {name}
               </Badge>
@@ -716,6 +731,8 @@ function EnvGroupItem({
  */
 function LinkedEnvGroupContents({
   group,
+  envVarKeys,
+  secretFileNames,
   serviceKeys,
   serviceFiles,
   shadowedKeys,
@@ -724,6 +741,8 @@ function LinkedEnvGroupContents({
   dockerBuild,
 }: {
   group: EnvGroupView;
+  envVarKeys: readonly string[];
+  secretFileNames: readonly string[];
   serviceKeys: ReadonlySet<string>;
   serviceFiles: ReadonlySet<string>;
   shadowedKeys?: ReadonlyMap<string, string>;
@@ -797,11 +816,11 @@ function LinkedEnvGroupContents({
   );
   const [viewingFile, setViewingFile] = useState<string | null>(null);
   const lists = useCompactEnvLists(0, false, {
-    env: group.envVarKeys.length,
-    files: group.secretFileNames.length,
+    env: envVarKeys.length,
+    files: secretFileNames.length,
   });
 
-  const hasOverridden = group.envVarKeys.some((key) => serviceKeys.has(key));
+  const hasOverridden = envVarKeys.some((key) => serviceKeys.has(key));
   const keyShadow = (key: string): string | null => {
     if (serviceKeys.has(key))
       return t("services.envGroupKeyOverridden", { key });
@@ -827,14 +846,14 @@ function LinkedEnvGroupContents({
   const envOidc =
     oidcProviders.length > 0
       ? detectOidcProviders(
-          group.envVarKeys.map((key) => ({ key, value: shownEnvValue(key) })),
+          envVarKeys.map((key) => ({ key, value: shownEnvValue(key) })),
           { isFile: false },
         ).filter((provider) => oidcProviders.includes(provider))
       : [];
   const filesOidc =
     oidcProviders.length > 0
       ? detectOidcProviders(
-          group.secretFileNames.map((name) => ({ key: name, value: null })),
+          secretFileNames.map((name) => ({ key: name, value: null })),
           { isFile: true },
         ).filter((provider) => oidcProviders.includes(provider))
       : [];
@@ -877,7 +896,7 @@ function LinkedEnvGroupContents({
         </p>
       ) : null}
 
-      {group.envVarKeys.length > 0 ? (
+      {envVarKeys.length > 0 ? (
         <LinkedEnvTable
           list={lists.env}
           head={{
@@ -897,7 +916,7 @@ function LinkedEnvGroupContents({
             </>
           }
         >
-          {group.envVarKeys.map((key) => (
+          {envVarKeys.map((key) => (
             <LinkedEnvVarRow
               key={key}
               name={key}
@@ -917,7 +936,7 @@ function LinkedEnvGroupContents({
         </LinkedEnvTable>
       ) : null}
 
-      {group.secretFileNames.length > 0 ? (
+      {secretFileNames.length > 0 ? (
         <LinkedEnvTable
           list={lists.files}
           head={{
@@ -930,7 +949,7 @@ function LinkedEnvGroupContents({
             ) : null
           }
         >
-          {group.secretFileNames.map((name) => (
+          {secretFileNames.map((name) => (
             <LinkedSecretFileRow
               key={name}
               name={name}

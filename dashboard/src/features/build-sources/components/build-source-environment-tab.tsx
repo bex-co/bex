@@ -43,6 +43,7 @@ import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
 import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environment-draft-save";
 import { useSecretFileNames } from "@/features/services/hooks/use-secret-files";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
+import { compareEnvName } from "@/features/services/lib/env-sort";
 import { SECRET_FILES_DESCRIPTION } from "@/features/services/lib/service-type";
 import { useBuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
 import {
@@ -340,6 +341,14 @@ function BuildSourceEnvGroupRow({
   onToggle: (choice: LinkChoice) => Promise<boolean>;
 }) {
   const { t } = useTranslations();
+  const sortedEnvVarKeys = useMemo(
+    () => [...group.envVarKeys].sort(compareEnvName),
+    [group.envVarKeys],
+  );
+  const sortedSecretFileNames = useMemo(
+    () => [...group.secretFileNames].sort(compareEnvName),
+    [group.secretFileNames],
+  );
 
   return (
     <li className={ENV_GROUP_ROW_CLASS}>
@@ -356,18 +365,18 @@ function BuildSourceEnvGroupRow({
             <Badge variant="success">{t("services.envGroupLinked")}</Badge>
           ) : null}
         </div>
-        {group.envVarKeys.length === 0 && group.secretFileNames.length === 0 ? (
+        {sortedEnvVarKeys.length === 0 && sortedSecretFileNames.length === 0 ? (
           <p className="text-muted-foreground text-xs">
             {t("services.envGroupEmptyContents")}
           </p>
         ) : (
           <div className="flex flex-wrap gap-1">
-            {group.envVarKeys.map((key) => (
+            {sortedEnvVarKeys.map((key) => (
               <Badge key={`k-${key}`} variant="secondary" className="font-mono">
                 {key}
               </Badge>
             ))}
-            {group.secretFileNames.map((name) => (
+            {sortedSecretFileNames.map((name) => (
               <Badge key={`f-${name}`} variant="outline" className="font-mono">
                 {name}
               </Badge>

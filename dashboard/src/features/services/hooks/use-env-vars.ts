@@ -9,6 +9,7 @@ import {
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { compareEnvName } from "@/features/services/lib/env-sort";
 import { pageIdentity } from "@/features/services/lib/page-identity";
 import { revealedValue } from "@/features/services/lib/secret-store";
 import type { EnvVarKey } from "@/features/services/types";
@@ -52,7 +53,9 @@ function mapPage(raw: Array<RawPageItem> | null | undefined) {
 }
 
 function uniqueKeys(keys: EnvVarKey[]): EnvVarKey[] {
-  return [...new Map(keys.map((key) => [key.id, key])).values()];
+  return [...new Map(keys.map((key) => [key.id, key])).values()].sort((a, b) =>
+    compareEnvName(a.key, b.key),
+  );
 }
 
 /**
@@ -157,10 +160,15 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
   }, [fetchTail, refetch, serviceId]);
 
   const currentTail = tail.pageID === firstPageID ? tail : undefined;
+  const tailKeys = currentTail?.keys;
   const paging = first.items.length === PAGE_SIZE && currentTail == null;
+  const keys = useMemo(
+    () => uniqueKeys([...first.keys, ...(tailKeys ?? [])]),
+    [first.keys, tailKeys],
+  );
 
   return {
-    keys: uniqueKeys([...first.keys, ...(currentTail?.keys ?? [])]),
+    keys,
     loading: (loading && data === undefined) || paging,
     error: error ?? currentTail?.error,
     refetch: refetchKeys,

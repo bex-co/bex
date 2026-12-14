@@ -210,6 +210,64 @@ describe("environment-group queries", () => {
 
     expect(result.current.group).toBeNull();
   });
+
+  it("sorts envVarKeys and secretFileNames naturally in useEnvGroups and useEnvGroup", () => {
+    const raw = {
+      ...wireGroup,
+      envVars: [
+        { key: "DBX" },
+        { key: "DB_URL" },
+        { key: "KEY_10" },
+        { key: "KEY_2" },
+      ],
+      secretFiles: [
+        { name: "DBX.pem" },
+        { name: "DB_URL.pem" },
+        { name: "KEY_10.pem" },
+        { name: "KEY_2.pem" },
+      ],
+    };
+    mockUseQuery.mockReturnValueOnce({
+      data: { envGroups: [raw] },
+      loading: false,
+      error: undefined,
+      refetch: vi.fn(),
+    });
+
+    const { result: list } = renderHook(() => useEnvGroups());
+    expect(list.current.groups[0]?.envVarKeys).toEqual([
+      "DB_URL",
+      "DBX",
+      "KEY_2",
+      "KEY_10",
+    ]);
+    expect(list.current.groups[0]?.secretFileNames).toEqual([
+      "DB_URL.pem",
+      "DBX.pem",
+      "KEY_2.pem",
+      "KEY_10.pem",
+    ]);
+
+    mockUseQuery.mockReturnValueOnce({
+      data: { envGroup: raw },
+      loading: false,
+      error: undefined,
+      refetch: vi.fn(),
+    });
+    const { result: detail } = renderHook(() => useEnvGroup("eg1"));
+    expect(detail.current.group?.envVarKeys).toEqual([
+      "DB_URL",
+      "DBX",
+      "KEY_2",
+      "KEY_10",
+    ]);
+    expect(detail.current.group?.secretFileNames).toEqual([
+      "DB_URL.pem",
+      "DBX.pem",
+      "KEY_2.pem",
+      "KEY_10.pem",
+    ]);
+  });
 });
 
 describe("useEnvGroupMutations", () => {
