@@ -188,7 +188,7 @@ type ImageStore interface {
 	FailSandboxBuild(ctx context.Context, id, code, reason string) error
 	DeleteSandboxBuild(ctx context.Context, workspaceID, groupID, id string) (bool, error)
 	RestoreSandboxBuild(ctx context.Context, workspaceID, groupID, id string) error
-	FailStaleSandboxBuilds(ctx context.Context, staleAfter time.Duration, reason string) (int64, error)
+	FailStaleSandboxBuilds(ctx context.Context, staleAfter time.Duration, reason string) ([]store.SandboxBuild, error)
 	SandboxBuildIDs(ctx context.Context, workspaceID, groupID string) ([]string, error)
 	FailGroupSandboxBuilds(ctx context.Context, workspaceID, groupID, reason string) error
 }
@@ -236,6 +236,12 @@ type Images struct {
 	// uploadChunk is the most one request writes to the sandbox registry (0:
 	// defaultUploadChunk). Tests shrink it.
 	uploadChunk int
+	// checkTimeout bounds checkImported inside importTimeout (0:
+	// defaultImportCheckTimeout). Tests shrink it.
+	checkTimeout time.Duration
+	// inspectCaps overrides readFiles's entry/metadata/stream caps (zero
+	// fields fall back to their defaults). Tests shrink them.
+	inspectCaps inspectLimits
 
 	workersOnce sync.Once
 	workers     chan struct{}
@@ -1254,13 +1260,19 @@ func (im *Images) run(b store.SandboxBuild, src resolvedSource, cred *RegistryCr
 	settle, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer done()
 	if err != nil {
-		im.failBuild(settle, b.ID, err)
 		if written {
-			// The check refused what the copy wrote: no build names it.
-			if err := im.deleteImported(settle, b.WorkspaceID, []string{b.ID}); err != nil {
-				log.Printf("sandbox images: delete the refused image of %s: %v", b.ID, err)
+			// The check refused what the copy wrote: remove the tag before
+			// settling so polling callers see it gone whenever the registry
+			// answers, bounded so a stuck registry cannot starve failBuild.
+			// Transient errors are retried on group/workspace delete
+			// (SandboxBuildIDs includes failed builds).
+			delCtx, delCancel := context.WithTimeout(settle, 15*time.Second)
+			if derr := im.deleteImported(delCtx, b.WorkspaceID, []string{b.ID}); derr != nil {
+				log.Printf("sandbox images: delete the refused image of %s: %v", b.ID, derr)
 			}
+			delCancel()
 		}
+		im.failBuild(settle, b.ID, err)
 		return
 	}
 	settled, err := im.Store.SucceedSandboxBuild(settle, b.ID, digest, size)
@@ -1500,19 +1512,33 @@ func (i uploadOnly) Layers() ([]v1.Layer, error) {
 
 // RunImageSweeper fails, every minute, the imports whose bex-api replica
 // stopped advancing them: the credential a private one used is gone with it,
-// so the caller imports again.
+// so the caller imports again. Any registry tag an interrupted import wrote is
+// deleted best-effort.
 func (s *Service) RunImageSweeper(ctx context.Context) {
 	if s.Images == nil {
 		return
 	}
 	core.Poll(ctx, "sandbox-images", importSweepEvery, func(ctx context.Context) error {
-		n, err := s.Images.Store.FailStaleSandboxBuilds(ctx, importStaleAfter,
-			"the import was interrupted; import the image again")
-		if n > 0 {
-			log.Printf("sandbox images: failed %d interrupted imports", n)
-		}
-		return err
+		return s.sweepStaleImages(ctx, importStaleAfter)
 	})
+}
+
+func (s *Service) sweepStaleImages(ctx context.Context, staleAfter time.Duration) error {
+	stale, err := s.Images.Store.FailStaleSandboxBuilds(ctx, staleAfter,
+		"the import was interrupted; import the image again")
+	if err != nil {
+		return err
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	log.Printf("sandbox images: failed %d interrupted imports", len(stale))
+	for _, b := range stale {
+		if derr := s.Images.deleteImported(ctx, b.WorkspaceID, []string{b.ID}); derr != nil {
+			log.Printf("sandbox images: delete the interrupted image of %s: %v", b.ID, derr)
+		}
+	}
+	return nil
 }
 
 // NewImages returns an importer writing to registry.

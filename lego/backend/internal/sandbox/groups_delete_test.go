@@ -274,3 +274,108 @@ func TestWorkspacePurgeDeletesImportedImages(t *testing.T) {
 		t.Fatal("the deleted workspace's image is still in the registry")
 	}
 }
+
+// w33/m1062: SandboxBuildIDs includes status = 'failed' builds, so group
+// delete and workspace purge delete registry tags orphaned by transient
+// post-copy cleanup failures or in-flight builds flipped to failed by
+// FailGroupSandboxBuilds immediately before SandboxBuildIDs.
+func TestDeleteGroupAndWorkspacePurgeDeleteFailedBuildImages(t *testing.T) {
+	f := newImageFixture(t)
+	reaper := &RegistryReaper{RegistryConfig: RegistryConfig{BaseURL: f.sink.URL, Prefix: DefaultSnapshotRepoPrefix}}
+	doomed := f.createGroup(t, "doomed")
+	ctx := context.Background()
+
+	storedRef := func(t *testing.T, buildID string) name.Reference {
+		t.Helper()
+		ref, err := name.ParseReference(fmt.Sprintf("%s/snapshots/%s/images/%s:%s", hostOf(f.sink), store.SandboxNamespace(f.ws), buildID, imageTag), name.Insecure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+
+	// 1. A post-copy boot-tool failure whose immediate deleteImported could
+	// not run (simulating a transient Zot outage or nil reaper) leaves a tag
+	// on a failed build; group delete still removes it once the reaper works.
+	f.svc.Images.Reaper = nil
+	distrolessRef := hostOf(f.source) + "/acme/distroless:1"
+	pushTo(t, distrolessRef, imageOf(t, tarLayer(t, file("etc/passwd"))))
+	code, body := f.do(t, http.MethodPost, "/v1/sandbox-groups/"+doomed.ID+"/builds", fmt.Sprintf(`{"name":"distroless","sourceImage":%q}`, distrolessRef))
+	var failedBuild Build
+	if err := json.Unmarshal([]byte(body), &failedBuild); code != http.StatusCreated || err != nil {
+		t.Fatalf("import distroless = %d %s", code, body)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		row, err := f.st.SandboxBuild(ctx, f.ws, doomed.ID, failedBuild.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Status == store.SandboxBuildFailed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("distroless build %s still %s", failedBuild.ID, row.Status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	failedStored := storedRef(t, failedBuild.ID)
+	if _, err := remote.Head(failedStored); err != nil {
+		t.Fatalf("expected orphaned failed build tag in sink before group delete: %v", err)
+	}
+
+	// 2. An in-flight running build that already wrote to the sink when group
+	// delete runs is flipped to failed by FailGroupSandboxBuilds right before
+	// SandboxBuildIDs; its tag must still be deleted.
+	inFlight, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
+		WorkspaceID: f.ws, SandboxGroupID: doomed.ID, Name: "inflight",
+		SourceRepository: "docker.io", SourceImage: "acme/inflight", SourceReference: "1",
+		SourceDigest: "sha256:" + "1111111111111111111111111111111111111111111111111111111111111111",
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.StartSandboxBuild(ctx, inFlight.ID); err != nil || !ok {
+		t.Fatalf("start in-flight = %v, %v", ok, err)
+	}
+	inFlightStored := storedRef(t, inFlight.ID)
+	pushTo(t, inFlightStored.String(), imageOf(t, bootToolsLayer(t)))
+	if _, err := remote.Head(inFlightStored); err != nil {
+		t.Fatalf("in-flight tag not stored: %v", err)
+	}
+
+	f.svc.Images.Reaper = reaper
+	if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+doomed.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete group = %d %s", code, body)
+	}
+	if _, err := remote.Head(failedStored); err == nil {
+		t.Error("group delete left orphaned tag of failed post-copy build in registry")
+	}
+	if _, err := remote.Head(inFlightStored); err == nil {
+		t.Error("group delete left tag of in-flight build marked failed by FailGroupSandboxBuilds in registry")
+	}
+
+	// 3. Workspace purge also sweeps tags belonging to failed builds.
+	wsFailed, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
+		WorkspaceID: f.ws, SandboxGroupID: f.group.ID, Name: "ws-failed",
+		SourceRepository: "docker.io", SourceImage: "acme/ws-failed", SourceReference: "1",
+		SourceDigest: "sha256:" + "2222222222222222222222222222222222222222222222222222222222222222",
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.FailSandboxBuild(ctx, wsFailed.ID, buildFailedBootTools, "missing tools"); err != nil {
+		t.Fatal(err)
+	}
+	wsFailedStored := storedRef(t, wsFailed.ID)
+	pushTo(t, wsFailedStored.String(), imageOf(t, bootToolsLayer(t)))
+	if _, err := remote.Head(wsFailedStored); err != nil {
+		t.Fatalf("ws-failed tag not stored: %v", err)
+	}
+	if err := (&WorkspacePurger{Images: f.svc.Images}).PurgeWorkspace(ctx, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.Head(wsFailedStored); err == nil {
+		t.Error("workspace purge left orphaned tag of failed build in registry")
+	}
+}

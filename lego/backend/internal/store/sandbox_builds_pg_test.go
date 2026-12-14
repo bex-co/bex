@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,17 +107,55 @@ func TestSandboxBuildsPG(t *testing.T) {
 		t.Fatalf("retry after failure = %+v (created %v), %v; want a new build", retry, created, err)
 	}
 
-	// A build no replica advances is failed by the sweep, a fresh one is not.
-	n, err := st.FailStaleSandboxBuilds(ctx, -time.Minute, "interrupted") // everything is stale
-	if err != nil || n < 2 {
-		t.Fatalf("stale sweep failed %d, %v; want the retry and the other group's build", n, err)
+	// A build no replica advances is failed by the sweep and returned for
+	// best-effort registry cleanup; a fresh one is not.
+	stale, err := st.FailStaleSandboxBuilds(ctx, -time.Minute, "interrupted") // everything is stale
+	if err != nil || len(stale) < 2 {
+		t.Fatalf("stale sweep failed %d, %v; want the retry and the other group's build", len(stale), err)
+	}
+	if !slices.ContainsFunc(stale, func(b SandboxBuild) bool {
+		return b.ID == retry.ID && b.WorkspaceID == ws && b.Status == SandboxBuildFailed
+	}) {
+		t.Fatalf("stale sweep returned %+v, missing failed retry %s", stale, retry.ID)
 	}
 	got, _ := st.SandboxBuild(ctx, ws, group.ID, retry.ID)
 	if got.Status != SandboxBuildFailed || got.FailureReason == nil || *got.FailureReason != "interrupted" {
 		t.Fatalf("swept build = %+v", got)
 	}
-	if n, err := st.FailStaleSandboxBuilds(ctx, time.Hour, "interrupted"); err != nil || n != 0 {
-		t.Fatalf("a sweep with nothing stale failed %d, %v", n, err)
+	if stale, err := st.FailStaleSandboxBuilds(ctx, time.Hour, "interrupted"); err != nil || len(stale) != 0 {
+		t.Fatalf("a sweep with nothing stale failed %d, %v", len(stale), err)
+	}
+	// SandboxBuildIDs includes failed builds (whether failed via
+	// FailSandboxBuild, FailStaleSandboxBuilds, or FailGroupSandboxBuilds) so
+	// group and workspace deletes sweep any orphaned registry tag.
+	groupIDs, err := st.SandboxBuildIDs(ctx, ws, group.ID)
+	if err != nil {
+		t.Fatalf("SandboxBuildIDs(group) = %v", err)
+	}
+	for _, want := range []string{first.ID, pending[0].ID, retry.ID} {
+		if !slices.Contains(groupIDs, want) {
+			t.Errorf("SandboxBuildIDs(group) = %v, missing %s", groupIDs, want)
+		}
+	}
+	wsIDs, err := st.SandboxBuildIDs(ctx, ws, "")
+	if err != nil {
+		t.Fatalf("SandboxBuildIDs(workspace) = %v", err)
+	}
+	if !slices.Contains(wsIDs, retry.ID) || !slices.Contains(wsIDs, pending[0].ID) {
+		t.Errorf("SandboxBuildIDs(workspace) = %v, missing failed builds %s / %s", wsIDs, pending[0].ID, retry.ID)
+	}
+	// FailGroupSandboxBuilds transitions pending/running builds to failed,
+	// and SandboxBuildIDs still returns them immediately afterwards.
+	inFlight, created, err := st.CreateSandboxBuild(ctx, in(other.ID, "node", "sha256:ee"), 2)
+	if err != nil || !created {
+		t.Fatalf("in-flight build in other group = %+v, %v", inFlight, err)
+	}
+	if err := st.FailGroupSandboxBuilds(ctx, ws, other.ID, "its sandbox group was deleted"); err != nil {
+		t.Fatalf("FailGroupSandboxBuilds = %v", err)
+	}
+	otherIDs, err := st.SandboxBuildIDs(ctx, ws, other.ID)
+	if err != nil || !slices.Contains(otherIDs, inFlight.ID) {
+		t.Errorf("SandboxBuildIDs(other) after FailGroupSandboxBuilds = %v, %v; missing %s", otherIDs, err, inFlight.ID)
 	}
 
 	all, err := st.SandboxBuilds(ctx, ws, group.ID, "", nil)

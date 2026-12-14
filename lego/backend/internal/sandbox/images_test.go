@@ -834,3 +834,44 @@ func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
 		t.Fatalf("legacy build entrypoint = %q, want 3 args unchanged", got)
 	}
 }
+
+// w33/m1062: when FailStaleSandboxBuilds marks an interrupted import failed,
+// the sweeper attempts best-effort registry cleanup so a tag written before a
+// replica crash is not orphaned.
+func TestSweepStaleImagesDeletesInterruptedRegistryTags(t *testing.T) {
+	f := newImageFixture(t)
+	f.svc.Images.Reaper = &RegistryReaper{RegistryConfig: RegistryConfig{BaseURL: f.sink.URL, Prefix: DefaultSnapshotRepoPrefix}}
+	ctx := context.Background()
+
+	stale, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
+		WorkspaceID: f.ws, SandboxGroupID: f.group.ID, Name: "stalled",
+		SourceRepository: "docker.io", SourceImage: "acme/stalled", SourceReference: "1",
+		SourceDigest: "sha256:" + strings.Repeat("a", 64),
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.StartSandboxBuild(ctx, stale.ID); err != nil || !ok {
+		t.Fatalf("start stalled = %v, %v", ok, err)
+	}
+	repo, err := f.svc.Images.imageRepository(f.ws, stale.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := repo.Tag(imageTag)
+	pushTo(t, stored.String(), imageOf(t, bootToolsLayer(t)))
+	if _, err := remote.Head(stored); err != nil {
+		t.Fatalf("stalled image tag not stored: %v", err)
+	}
+
+	if err := f.svc.sweepStaleImages(ctx, -time.Minute); err != nil {
+		t.Fatalf("sweepStaleImages = %v", err)
+	}
+	row, err := f.st.SandboxBuild(ctx, f.ws, f.group.ID, stale.ID)
+	if err != nil || row.Status != store.SandboxBuildFailed || deref(row.FailureCode) != buildFailedInternal {
+		t.Fatalf("swept build = %+v, %v; want failed internal_error", row, err)
+	}
+	if _, err := remote.Head(stored); err == nil {
+		t.Error("sweepStaleImages left interrupted build's tag in registry")
+	}
+}

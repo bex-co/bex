@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"cmp"
 	"compress/gzip"
@@ -25,6 +26,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,6 +38,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -175,7 +178,7 @@ func TestMissingBootTools(t *testing.T) {
 			for _, entries := range tc.layers {
 				layers = append(layers, tarLayer(t, entries...))
 			}
-			got, err := missingBootTools(context.Background(), imageOf(t, layers...), cmp.Or(tc.path, defaultSearchPath), defaultImportStorageBytes)
+			got, err := missingBootTools(context.Background(), imageOf(t, layers...), cmp.Or(tc.path, defaultSearchPath), defaultInspectLimits(defaultImportStorageBytes))
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("missingBootTools = %v, %v; want %v", got, err, tc.want)
 			}
@@ -184,7 +187,7 @@ func TestMissingBootTools(t *testing.T) {
 	// Each tool, alone missing, is named alone.
 	for _, tool := range bootTools {
 		entries := slices.DeleteFunc(slices.Clone(complete), func(e tarEntry) bool { return path.Base(e.name) == path.Base(tool) })
-		got, err := missingBootTools(context.Background(), imageOf(t, tarLayer(t, entries...)), defaultSearchPath, defaultImportStorageBytes)
+		got, err := missingBootTools(context.Background(), imageOf(t, tarLayer(t, entries...)), defaultSearchPath, defaultInspectLimits(defaultImportStorageBytes))
 		if err != nil || !slices.Equal(got, []string{tool}) {
 			t.Errorf("without %s: missingBootTools = %v, %v", tool, got, err)
 		}
@@ -578,4 +581,373 @@ func TestAFailedImportReadsTheSameOnEverySurface(t *testing.T) {
 			}
 		}
 	}
+}
+
+// streamLayer is a v1.Layer backed by an on-demand tar generator so tests can
+// exercise multi-hundred-thousand-entry or multi-gigabyte-header bombs without
+// materializing hundreds of megabytes in memory.
+type streamLayer struct {
+	write func(w io.Writer) error
+}
+
+func (l streamLayer) Digest() (v1.Hash, error) {
+	return v1.Hash{Algorithm: "sha256", Hex: strings.Repeat("0", 64)}, nil
+}
+func (l streamLayer) DiffID() (v1.Hash, error)            { return l.Digest() }
+func (l streamLayer) Compressed() (io.ReadCloser, error)  { return nil, errors.New("unused") }
+func (l streamLayer) Size() (int64, error)                { return 0, nil }
+func (l streamLayer) MediaType() (types.MediaType, error) { return types.OCILayer, nil }
+
+func (l streamLayer) Uncompressed() (io.ReadCloser, error) {
+	pr, pw := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bw := bufio.NewWriterSize(pw, 64<<10)
+		err := l.write(bw)
+		if err == nil {
+			err = bw.Flush()
+		}
+		_ = pw.CloseWithError(err)
+	}()
+	return &joinedPipeReader{pr: pr, done: done}, nil
+}
+
+type joinedPipeReader struct {
+	pr   *io.PipeReader
+	done chan struct{}
+}
+
+func (r *joinedPipeReader) Read(p []byte) (int, error) { return r.pr.Read(p) }
+func (r *joinedPipeReader) Close() error {
+	err := r.pr.Close()
+	<-r.done
+	return err
+}
+
+// streamImage exposes a fixed list of v1.Layers to readFiles / missingBootTools.
+type streamImage struct {
+	v1.Image
+	layers []v1.Layer
+}
+
+func (i streamImage) Layers() ([]v1.Layer, error) { return i.layers, nil }
+
+func TestReadFilesBoundsTarEntriesAndMetadata(t *testing.T) {
+	assertBuildFailure := func(t *testing.T, err error, wantCode string, mentions ...string) {
+		t.Helper()
+		var refused *buildFailure
+		if !errors.As(err, &refused) || refused.code != wantCode {
+			t.Fatalf("err = %v, want *buildFailure with code %s", err, wantCode)
+		}
+		for _, m := range mentions {
+			if !strings.Contains(refused.reason, m) {
+				t.Errorf("failureReason %q does not mention %q", refused.reason, m)
+			}
+		}
+	}
+
+	t.Run("500k zero-byte tar entries trip the default entry cap with unpacked=0", func(t *testing.T) {
+		var emitted atomic.Int64
+		layer := streamLayer{write: func(w io.Writer) error {
+			tw := tar.NewWriter(w)
+			for i := range 500_000 {
+				if err := tw.WriteHeader(&tar.Header{
+					Name:     fmt.Sprintf("f/%d", i),
+					Typeflag: tar.TypeReg,
+					Mode:     0o644,
+					Size:     0,
+				}); err != nil {
+					return err
+				}
+				emitted.Add(1)
+			}
+			return tw.Close()
+		}}
+		_, err := readFiles(context.Background(), streamImage{Image: empty.Image, layers: []v1.Layer{layer}}, defaultInspectLimits(defaultImportStorageBytes))
+		assertBuildFailure(t, err, buildFailedInvalid, "read image tar: ", strconv.Itoa(defaultMaxInspectEntries))
+		if got := emitted.Load(); got >= 500_000 {
+			t.Errorf("read %d entries before stopping, want prompt stop near %d", got, defaultMaxInspectEntries)
+		}
+	})
+
+	t.Run("500k zero-byte long-path entries trip the default 32 MiB metadata cap", func(t *testing.T) {
+		prefix := "a/" + strings.Repeat("p", 190) + "/"
+		var emitted atomic.Int64
+		layer := streamLayer{write: func(w io.Writer) error {
+			tw := tar.NewWriter(w)
+			for i := range 500_000 {
+				if err := tw.WriteHeader(&tar.Header{
+					Name:     fmt.Sprintf("%s%07d", prefix, i),
+					Typeflag: tar.TypeReg,
+					Mode:     0o644,
+					Size:     0,
+				}); err != nil {
+					return err
+				}
+				emitted.Add(1)
+			}
+			return tw.Close()
+		}}
+		_, err := readFiles(context.Background(), streamImage{Image: empty.Image, layers: []v1.Layer{layer}}, defaultInspectLimits(defaultImportStorageBytes))
+		assertBuildFailure(t, err, buildFailedInvalid, "read image tar: ", "metadata", "32 MiB")
+		if got := emitted.Load(); got > 200_000 {
+			t.Errorf("read %d long-path entries before stopping, want stop near 168k (32 MiB)", got)
+		}
+	})
+
+	t.Run("long symlink targets count toward retained metadata cap", func(t *testing.T) {
+		lim := inspectLimits{maxEntries: 1000, maxTreeBytes: 1024, maxStreamBytes: 1 << 20}.withDefaults(defaultImportStorageBytes)
+		var entries []tarEntry
+		target := "/" + strings.Repeat("x", 256)
+		for i := range 10 {
+			entries = append(entries, symlink(fmt.Sprintf("l/%d", i), target))
+		}
+		_, err := readFiles(context.Background(), imageOf(t, tarLayer(t, entries...)), lim)
+		assertBuildFailure(t, err, buildFailedInvalid, "read image tar: ", "metadata")
+	})
+
+	t.Run("whiteout tombstone and opaque-dir floods are bounded too", func(t *testing.T) {
+		lim := inspectLimits{maxEntries: 50, maxTreeBytes: 1 << 20, maxStreamBytes: 1 << 20}.withDefaults(defaultImportStorageBytes)
+		var tombstones, opaques []tarEntry
+		for i := range 60 {
+			tombstones = append(tombstones, whiteout(fmt.Sprintf("d/f%d", i)))
+			opaques = append(opaques, opaque(fmt.Sprintf("d%d", i)))
+		}
+		_, err := readFiles(context.Background(), imageOf(t, tarLayer(t, tombstones...)), lim)
+		assertBuildFailure(t, err, buildFailedInvalid, "read image tar: ", "50")
+		_, err = readFiles(context.Background(), imageOf(t, tarLayer(t, opaques...)), lim)
+		assertBuildFailure(t, err, buildFailedInvalid, "read image tar: ", "50")
+	})
+
+	t.Run("whited-out 100 GB file fails immediately without decompressing payload", func(t *testing.T) {
+		// Lower layer declares a 100 GB header and writes no payload because
+		// readFiles must reject the header before calling r.Next() to skip it.
+		var rawHeader bytes.Buffer
+		tw := tar.NewWriter(&rawHeader)
+		if err := tw.WriteHeader(&tar.Header{
+			Name:     "var/huge",
+			Typeflag: tar.TypeReg,
+			Mode:     0o644,
+			Size:     100 * store.BytesPerDecimalGB,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		headerOnly := rawHeader.Bytes()
+		lower := streamLayer{write: func(w io.Writer) error {
+			_, err := w.Write(headerOnly)
+			return err
+		}}
+		upper := tarLayer(t, whiteout("var/huge"))
+		_, err := readFiles(context.Background(), streamImage{Image: empty.Image, layers: []v1.Layer{lower, upper}}, defaultInspectLimits(defaultImportStorageBytes))
+		assertBuildFailure(t, err, buildFailedInvalid, "read image tar: ", "80.0 GB")
+	})
+
+	t.Run("trailing garbage past stream cap after tar EOF fails invalid_image", func(t *testing.T) {
+		lim := inspectLimits{maxEntries: 100, maxTreeBytes: 1 << 20, maxStreamBytes: 4096}.withDefaults(defaultImportStorageBytes)
+		layer := streamLayer{write: func(w io.Writer) error {
+			tw := tar.NewWriter(w)
+			if err := tw.WriteHeader(&tar.Header{Name: "bin/sh", Typeflag: tar.TypeReg, Mode: 0o755, Size: 0}); err != nil {
+				return err
+			}
+			if err := tw.Close(); err != nil {
+				return err
+			}
+			_, err := w.Write(make([]byte, 16<<10))
+			return err
+		}}
+		_, err := readFiles(context.Background(), streamImage{Image: empty.Image, layers: []v1.Layer{layer}}, lim)
+		assertBuildFailure(t, err, buildFailedInvalid, "read image tar: ", "4 KiB")
+	})
+
+	t.Run("visible file past 40 GB still fails with Render importStorageExceeded first", func(t *testing.T) {
+		var rawHeader bytes.Buffer
+		tw := tar.NewWriter(&rawHeader)
+		if err := tw.WriteHeader(&tar.Header{
+			Name:     "var/huge",
+			Typeflag: tar.TypeReg,
+			Mode:     0o644,
+			Size:     100 * store.BytesPerDecimalGB,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		headerOnly := rawHeader.Bytes()
+		layer := streamLayer{write: func(w io.Writer) error {
+			_, err := w.Write(headerOnly)
+			return err
+		}}
+		_, err := readFiles(context.Background(), streamImage{Image: empty.Image, layers: []v1.Layer{layer}}, defaultInspectLimits(defaultImportStorageBytes))
+		assertBuildFailure(t, err, buildFailedInternal, "temporary storage", "40.0 GB", "unpack to more than that")
+	})
+
+	t.Run("lower-layer whiteout behind recreated upper-layer directory preserves upper children", func(t *testing.T) {
+		for _, withExplicitDir := range []bool{true, false} {
+			upper := []tarEntry{file("bin/sh"), file("bin/cat"), file("bin/mkdir"), file("bin/mount"), file("bin/umount"), file("sbin/pivot_root")}
+			if withExplicitDir {
+				upper = append([]tarEntry{dir("bin")}, upper...)
+			}
+			img := imageOf(t,
+				tarLayer(t, file("bin/old"), file("bin/sh")),
+				tarLayer(t, whiteout("bin")),
+				tarLayer(t, upper...),
+			)
+			files, err := readFiles(context.Background(), img, defaultInspectLimits(defaultImportStorageBytes))
+			if err != nil {
+				t.Fatalf("withExplicitDir=%v: readFiles = %v", withExplicitDir, err)
+			}
+			if !files.regular("/bin/sh") {
+				t.Errorf("withExplicitDir=%v: /bin/sh missing after upper layer recreated /bin", withExplicitDir)
+			}
+			if files.regular("/bin/old") {
+				t.Errorf("withExplicitDir=%v: /bin/old leaked through middle-layer whiteout of /bin", withExplicitDir)
+			}
+		}
+	})
+
+	t.Run("merged-usr boot-tool check passes under default limits", func(t *testing.T) {
+		img := imageOf(t, tarLayer(t,
+			symlink("bin", "usr/bin"),
+			symlink("sbin", "usr/sbin"),
+			dir("usr/bin"),
+			file("usr/bin/dash"),
+			symlink("usr/bin/sh", "dash"),
+			file("usr/bin/busybox"),
+			hardlink("usr/bin/cat", "usr/bin/busybox"),
+			symlink("usr/bin/mkdir", "busybox"),
+			file("usr/bin/mount"),
+			file("usr/bin/umount"),
+			file("usr/sbin/pivot_root"),
+		))
+		missing, err := missingBootTools(context.Background(), img, defaultSearchPath, defaultInspectLimits(defaultImportStorageBytes))
+		if err != nil || len(missing) != 0 {
+			t.Fatalf("merged-usr missingBootTools = %v, %v; want none", missing, err)
+		}
+	})
+}
+
+// w33/m1062: exceeding tar-entry, retained-metadata, or inspection sub-timeout
+// bounds fails deterministically across REST, GraphQL, and MCP, deletes the
+// copied Zot tag, and frees the tenant and global import worker slots.
+func TestImportInspectionBoundsFailCleanlyAndFreeWorker(t *testing.T) {
+	f := newImageFixture(t)
+	f.svc.Images.Reaper = &RegistryReaper{RegistryConfig: RegistryConfig{BaseURL: f.sink.URL, Prefix: DefaultSnapshotRepoPrefix}}
+	src := hostOf(f.source)
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	rest := restDriver{t: t, f: f.groupFixture}
+
+	inSink := func(t *testing.T, buildID string) bool {
+		t.Helper()
+		repo, err := f.svc.Images.imageRepository(f.ws, buildID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = remote.Head(repo.Tag(imageTag), remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: "bex-sandbox-importer", Password: "importer-pw"})))
+		return err == nil
+	}
+
+	readAllSurfaces := func(t *testing.T, id string) map[string]map[string]any {
+		t.Helper()
+		extract := func(out outcome) map[string]any {
+			m, ok := out.Raw["result"].(map[string]any)
+			if out.Code != "" || !ok {
+				t.Fatalf("answer = %+v, want a build", out)
+			}
+			return m
+		}
+		const fields = `id status failureCode failureReason`
+		return map[string]map[string]any{
+			"REST":    extract(rest.call(http.MethodGet, "/v1/sandbox-groups/"+f.group.ID+"/builds/"+id, "")),
+			"GraphQL": extract(gql.run("sandboxImage", `query($g: String!, $id: String!) { sandboxImage(sandboxGroupId: $g, id: $id) { `+fields+` } }`, map[string]any{"g": f.group.ID, "id": id})),
+			"MCP":     extract(mcpd.call("get_sandbox_image", map[string]any{"sandboxGroupId": f.group.ID, "id": id})),
+		}
+	}
+
+	t.Run("tar-entry cap fails invalid_image, deletes Zot tag, and frees worker", func(t *testing.T) {
+		f.svc.Images.inspectCaps = inspectLimits{maxEntries: 12}
+		t.Cleanup(func() { f.svc.Images.inspectCaps = inspectLimits{} })
+
+		entries := []tarEntry{file("bin/sh"), file("bin/cat"), file("bin/mkdir"), file("bin/mount"), file("bin/umount"), file("sbin/pivot_root")}
+		for i := range 20 {
+			entries = append(entries, tarEntry{name: fmt.Sprintf("z/%d", i), kind: tar.TypeReg, size: 0})
+		}
+		ref := src + "/acme/many-entries:1"
+		pushTo(t, ref, imageOf(t, tarLayer(t, entries...)))
+
+		b := f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"many","sourceImage":%q}`, ref)).ID)
+		if b.Status != store.SandboxBuildFailed || deref(b.FailureCode) != buildFailedInvalid || !strings.HasPrefix(deref(b.FailureReason), "read image tar: ") {
+			t.Fatalf("build = %+v (code %s, reason %q), want failed invalid_image with read image tar prefix", b, deref(b.FailureCode), deref(b.FailureReason))
+		}
+		if inSink(t, b.ID) {
+			t.Errorf("failed build %s tag stayed in Zot", b.ID)
+		}
+		for surface, got := range readAllSurfaces(t, b.ID) {
+			if got["status"] != store.SandboxBuildFailed || got["failureCode"] != buildFailedInvalid || got["failureReason"] != *b.FailureReason {
+				t.Errorf("%s read = %v, want failed %s %q", surface, got, buildFailedInvalid, *b.FailureReason)
+			}
+		}
+
+		// A valid small image immediately succeeds, proving worker and tenant slots were freed.
+		okRef := src + "/acme/small-ok:1"
+		pushTo(t, okRef, imageOf(t, bootToolsLayer(t)))
+		if okBuild := f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"ok","sourceImage":%q}`, okRef)).ID); okBuild.Status != store.SandboxBuildSucceeded {
+			t.Fatalf("subsequent valid build = %+v (reason %s), want succeeded", okBuild, deref(okBuild.FailureReason))
+		}
+	})
+
+	t.Run("retained metadata cap fails invalid_image and deletes Zot tag", func(t *testing.T) {
+		f.svc.Images.inspectCaps = inspectLimits{maxTreeBytes: 256}
+		t.Cleanup(func() { f.svc.Images.inspectCaps = inspectLimits{} })
+
+		entries := []tarEntry{file("bin/sh"), file("bin/cat"), file("bin/mkdir"), file("bin/mount"), file("bin/umount"), file("sbin/pivot_root")}
+		for i := range 5 {
+			entries = append(entries, file(fmt.Sprintf("long/%s/%d", strings.Repeat("a", 80), i)))
+		}
+		ref := src + "/acme/long-paths:1"
+		pushTo(t, ref, imageOf(t, tarLayer(t, entries...)))
+
+		b := f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"long","sourceImage":%q}`, ref)).ID)
+		if b.Status != store.SandboxBuildFailed || deref(b.FailureCode) != buildFailedInvalid || !strings.HasPrefix(deref(b.FailureReason), "read image tar: ") {
+			t.Fatalf("build = %+v (code %s, reason %q), want failed invalid_image with read image tar prefix", b, deref(b.FailureCode), deref(b.FailureReason))
+		}
+		if inSink(t, b.ID) {
+			t.Errorf("failed build %s tag stayed in Zot", b.ID)
+		}
+	})
+
+	t.Run("checkImported sub-timeout fails deadline_exceeded, deletes Zot tag, and frees worker", func(t *testing.T) {
+		f2 := newImageFixture(t)
+		f2.svc.Images.checkTimeout = 100 * time.Millisecond
+		var stall atomic.Bool
+		stall.Store(true)
+		f2.serveLayersThrough(t, func(w http.ResponseWriter, rec *httptest.ResponseRecorder) {
+			if stall.Load() {
+				time.Sleep(400 * time.Millisecond)
+			}
+			for k, v := range rec.Header() {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+		})
+
+		b := f2.waitBuild(t, f2.mustImport(t, fmt.Sprintf(`{"name":"slow","sourceImage":%q}`, hostOf(f2.source)+"/acme/app:1")).ID)
+		if b.Status != store.SandboxBuildFailed || deref(b.FailureCode) != buildFailedDeadline || !strings.Contains(deref(b.FailureReason), "image inspection did not finish within") {
+			t.Fatalf("slow inspection = %+v (code %s, reason %q), want failed deadline_exceeded", b, deref(b.FailureCode), deref(b.FailureReason))
+		}
+		repo, err := f2.svc.Images.imageRepository(f2.ws, b.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := remote.Head(repo.Tag(imageTag), remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: "bex-sandbox-importer", Password: "importer-pw"}))); err == nil {
+			t.Errorf("timed-out inspection build %s tag stayed in Zot", b.ID)
+		}
+
+		// Once inspection is fast again, another import succeeds immediately.
+		stall.Store(false)
+		f2.svc.Images.checkTimeout = 10 * time.Second
+		if okBuild := f2.waitBuild(t, f2.mustImport(t, fmt.Sprintf(`{"name":"fast","sourceImage":%q}`, hostOf(f2.source)+"/acme/app:1")).ID); okBuild.Status != store.SandboxBuildSucceeded {
+			t.Fatalf("fast retry = %+v (reason %s), want succeeded", okBuild, deref(okBuild.FailureReason))
+		}
+	})
 }

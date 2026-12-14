@@ -317,23 +317,30 @@ func (s *PGStore) FailGroupSandboxBuilds(ctx context.Context, workspaceID, group
 // FailStaleSandboxBuilds fails every pending or running build not advanced
 // for staleAfter (by the database's clock, which also stamps updated_at),
 // whose import died with its bex-api replica: the registry credential it may
-// have needed was never stored, so it cannot be resumed.
-func (s *PGStore) FailStaleSandboxBuilds(ctx context.Context, staleAfter time.Duration, reason string) (int64, error) {
-	tag, err := s.Pool.Exec(ctx, `UPDATE sandbox_builds
+// have needed was never stored, so it cannot be resumed. Returns the failed
+// builds so the sweeper can attempt best-effort cleanup of any tag an
+// interrupted import wrote to the sandbox registry.
+func (s *PGStore) FailStaleSandboxBuilds(ctx context.Context, staleAfter time.Duration, reason string) ([]SandboxBuild, error) {
+	rows, err := s.Pool.Query(ctx, `UPDATE sandbox_builds
 		SET status = 'failed', size_bytes = NULL, failure_code = 'internal_error', failure_reason = $2, updated_at = now(), finished_at = now()
-		WHERE status IN ('pending', 'running') AND updated_at < now() - make_interval(secs => $1)`,
+		WHERE status IN ('pending', 'running') AND updated_at < now() - make_interval(secs => $1)
+		RETURNING `+sandboxBuildColumns,
 		staleAfter.Seconds(), reason)
-	return tag.RowsAffected(), err
+	if err != nil {
+		return nil, classify("sandbox builds", err)
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SandboxBuild, error) { return scanSandboxBuild(r) })
 }
 
-// SandboxBuildIDs are the builds of one group, or of the whole workspace when
-// groupID is empty, that may have an image in the registry (every status but
-// failed): what a group or workspace delete removes from the registry. A
-// deleted build is included, so an image its own delete failed to remove is
-// retried there (a tag already gone is not an error).
+// SandboxBuildIDs are every build of one group, or of the whole workspace when
+// groupID is empty: what a group or workspace delete removes from the registry.
+// Deleted and failed builds are included so an image whose own delete failed
+// transiently — or an in-flight build marked failed by FailGroupSandboxBuilds
+// or FailStaleSandboxBuilds after writing to the registry — is still swept (a
+// tag already gone is not an error).
 func (s *PGStore) SandboxBuildIDs(ctx context.Context, workspaceID, groupID string) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT id FROM sandbox_builds
-		WHERE workspace_id = $1 AND ($2 = '' OR sandbox_group_id = $2) AND status <> 'failed'`, workspaceID, groupID)
+		WHERE workspace_id = $1 AND ($2 = '' OR sandbox_group_id = $2)`, workspaceID, groupID)
 	if err != nil {
 		return nil, classify("sandbox builds", err)
 	}

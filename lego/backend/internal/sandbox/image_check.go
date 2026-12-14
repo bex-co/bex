@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -29,9 +30,9 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -43,11 +44,13 @@ import (
 // does after its 201 (render.com/docs/sandboxes-creating § Image
 // requirements; w22/m785, docs/ADR104-sandbox-render-parity.md § Images). It
 // reads the copy back from the sandbox registry, in-cluster, rather than
-// downloading the source a second time, flattens its layers with their
-// whiteouts (mutate.Extract), and fails the build with Render's
+// downloading the source a second time, scans its layers top-down with their
+// whiteouts and opaque directories, and fails the build with Render's
 // missing_boot_tools when a required tool is absent, invalid_image when a
-// layer does not read as a tar filesystem, or internal_error when the layers
-// unpack to more than an import's temporary storage (Render's 40 GB, w5/214).
+// layer does not read as a tar filesystem or exceeds in-process inspection
+// bounds (w33/m1062), deadline_exceeded when inspection outruns its timeout,
+// or internal_error when the layers unpack to more than an import's temporary
+// storage (Render's 40 GB, w5/214).
 
 // bootTools are the tools Render requires of a custom image, in its order:
 // /bin/sh at that path, the others anywhere on the image's PATH.
@@ -60,32 +63,99 @@ const defaultSearchPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sb
 // maxLinkHops bounds the links one lookup follows, as Linux's MAXSYMLINKS.
 const maxLinkHops = 40
 
+const (
+	// defaultImportCheckTimeout bounds checkImported inside importTimeout (30m)
+	// so a pathological decompression stream cannot pin one of importWorkers
+	// for the entire 30-minute import window (w33/m1062).
+	defaultImportCheckTimeout = 10 * time.Minute
+	// defaultMaxInspectEntries bounds total tar headers scanned across all
+	// layers (including whiteouts, opaque markers, directories, and shadowed
+	// lower-layer entries) so a small gzipped layer with 500,000+ zero-byte
+	// entries fails fast instead of exhausting bex-api memory/CPU (w33/m1062).
+	defaultMaxInspectEntries = 400_000
+	// defaultMaxInspectTreeBytes bounds total retained path and linkname bytes
+	// across fileTree and opaque-directory tracking maps so long-path tar
+	// floods cannot OOM-kill multi-tenant bex-api (512Mi limit, 2 workers).
+	defaultMaxInspectTreeBytes = 32 << 20 // 32 MiB
+	// defaultMaxInspectStreamBytes bounds total raw uncompressed bytes read
+	// across all layers (2x Render's 40 GB unpacked limit), stopping whited-out
+	// or trailing-zero gzip bombs without rejecting legitimate multi-layer
+	// images that replace or remove files.
+	defaultMaxInspectStreamBytes = 80 * store.BytesPerDecimalGB
+
+	whiteoutPrefix = ".wh."
+	opaqueWhiteout = ".wh..wh..opq"
+)
+
+// inspectLimits holds the resource bounds enforced while scanning an imported
+// image's layers in-process.
+type inspectLimits struct {
+	maxUnpackedBytes int64
+	maxEntries       int
+	maxTreeBytes     int64
+	maxStreamBytes   int64
+}
+
+func (l inspectLimits) withDefaults(unpacked int64) inspectLimits {
+	return inspectLimits{
+		maxUnpackedBytes: unpacked,
+		maxEntries:       cmp.Or(l.maxEntries, defaultMaxInspectEntries),
+		maxTreeBytes:     cmp.Or(l.maxTreeBytes, defaultMaxInspectTreeBytes),
+		maxStreamBytes:   cmp.Or(l.maxStreamBytes, max(defaultMaxInspectStreamBytes, unpacked*2)),
+	}
+}
+
+func defaultInspectLimits(unpacked int64) inspectLimits {
+	return (inspectLimits{}).withDefaults(unpacked)
+}
+
+func (im *Images) inspectLimits() inspectLimits {
+	return im.inspectCaps.withDefaults(im.importStorage())
+}
+
+func (im *Images) checkTimeoutDuration() time.Duration {
+	return cmp.Or(im.checkTimeout, defaultImportCheckTimeout)
+}
+
 // checkImported checks the image the copy wrote at digest. A *buildFailure
 // is the image's own fault; any other error is the sandbox registry's or the
-// deadline's.
+// overall import deadline's.
 func (im *Images) checkImported(ctx context.Context, b store.SandboxBuild, digest string) error {
+	timeout := im.checkTimeoutDuration()
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	classifyErr := func(op string, err error) error {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s: %w", op, ctx.Err())
+		}
+		if checkCtx.Err() != nil {
+			return &buildFailure{code: buildFailedDeadline,
+				reason: fmt.Sprintf("the image inspection did not finish within %s", timeout)}
+		}
+		return fmt.Errorf("%s: %w", op, err)
+	}
 	repo, err := im.imageRepository(b.WorkspaceID, b.ID)
 	if err != nil {
 		return err
 	}
-	opts, err := im.registryOptions(ctx)
+	opts, err := im.registryOptions(checkCtx)
 	if err != nil {
 		return err
 	}
 	img, err := remote.Image(repo.Digest(digest), opts...)
 	if err != nil {
-		return fmt.Errorf("read the imported image: %w", err)
+		return classifyErr("read the imported image", err)
 	}
 	cfg, err := img.ConfigFile()
 	if err != nil {
-		return fmt.Errorf("read the imported image's config: %w", err)
+		return classifyErr("read the imported image's config", err)
 	}
-	blobs, err := im.storedBlobs(ctx, b)
+	blobs, err := im.storedBlobs(checkCtx, b)
 	if err != nil {
 		return err
 	}
 	searchPath := imagePath(cfg.Config.Env)
-	missing, err := missingBootTools(ctx, storedImage{img, blobs}, searchPath, im.importStorage())
+	missing, err := missingBootTools(checkCtx, storedImage{img, blobs}, searchPath, im.inspectLimits())
 	var read registryReadError
 	var refused *buildFailure
 	switch {
@@ -98,9 +168,9 @@ func (im *Images) checkImported(ctx context.Context, b store.SandboxBuild, diges
 			"image lacks %s, which sandbox boot requires; sandbox images must include /bin/sh, and cat, mkdir, mount, pivot_root and umount on their PATH (this image's: %s)",
 			andList(missing), searchPath)}
 	case errors.As(err, &refused):
-		return err
-	case ctx.Err() != nil:
-		return fmt.Errorf("read the imported image's layers: %w", ctx.Err())
+		return refused
+	case ctx.Err() != nil || checkCtx.Err() != nil:
+		return classifyErr("read the imported image's layers", err)
 	case errors.As(err, &read):
 		return fmt.Errorf("read the imported image's layers: %w", err)
 	}
@@ -122,9 +192,9 @@ func imagePath(env []string) string {
 
 // missingBootTools lists the bootTools img's flattened filesystem lacks,
 // looking up each one but /bin/sh in the absolute directories of searchPath.
-// Its files may unpack to at most limit bytes (readFiles).
-func missingBootTools(ctx context.Context, img v1.Image, searchPath string, limit int64) ([]string, error) {
-	files, err := readFiles(ctx, img, limit)
+// Layer scanning is bounded by lim (readFiles).
+func missingBootTools(ctx context.Context, img v1.Image, searchPath string, lim inspectLimits) ([]string, error) {
+	files, err := readFiles(ctx, img, lim)
 	if err != nil {
 		return nil, err
 	}
@@ -152,58 +222,345 @@ func (t fileTree) hasTool(tool string, dirs []string) bool {
 	return slices.ContainsFunc(dirs, func(dir string) bool { return t.regular(path.Join(dir, tool)) })
 }
 
-// fileTree is an image's flattened filesystem: every path that is not a
-// directory, mapped to the link it is ("" for a regular file). A hardlink's
-// target is absolute, as the archive names it; a symlink's is as written.
-// Directories are implied by the paths under them, and anything else (a
-// device, a fifo) is left out, as it is no tool.
+// fileTree is an image's flattened filesystem: every path resolved during
+// top-down layer scanning. Regular files and links have kind == entryFile
+// (link == "" for a regular file; a hardlink's target is absolute as the
+// archive names it; a symlink's is as written). Directories (entryDir) and
+// whiteouts/devices/fifos (entryTombstone) are retained solely for cross-layer
+// shadowing and never resolve as boot tools.
 type fileTree map[string]fileEntry
+
+type entryKind uint8
+
+const (
+	entryFile      entryKind = iota // regular file (link == "") or symlink/hardlink (link != "")
+	entryDir                        // directory: shadows lower-layer same path, not children
+	entryTombstone                  // whiteout, device, or fifo: shadows lower-layer same path and children
+)
 
 type fileEntry struct {
 	link string // "" for a regular file
 	hard bool
+	kind entryKind
 }
 
-// readFiles flattens img's layers, whiteouts applied, into a fileTree. The
-// bytes they unpack to, every file's that the flattening keeps, are the
-// import's temporary storage: past limit, the build fails as Render's import
-// does, before the file that passes it is read.
-func readFiles(ctx context.Context, img v1.Image, limit int64) (fileTree, error) {
-	flat := mutate.Extract(img)
-	defer func() { _ = flat.Close() }()
-	stream := ctxReader{ctx, flat}
+// readFiles scans img's layers top-down with whiteouts and opaque directories
+// applied, building a fileTree while enforcing lim: Render's unpacked regular-
+// file storage limit (failing with importStorageExceeded before a file past it
+// is read) alongside in-process tar-entry, retained-metadata-byte, and raw
+// uncompressed stream caps.
+func readFiles(ctx context.Context, img v1.Image, lim inspectLimits) (fileTree, error) {
+	layers, err := img.Layers()
+	if err != nil {
+		return nil, err
+	}
+	sc := imageScanner{
+		lim:        lim,
+		files:      fileTree{},
+		opaqueDirs: map[string]struct{}{},
+		streamLeft: lim.maxStreamBytes,
+	}
+	for i := len(layers) - 1; i >= 0; i-- {
+		if err := sc.scanLayer(ctx, layers[i]); err != nil {
+			return nil, err
+		}
+	}
+	return sc.files, nil
+}
+
+type imageScanner struct {
+	lim        inspectLimits
+	files      fileTree
+	opaqueDirs map[string]struct{}
+	unpacked   int64
+	entries    int
+	treeBytes  int64
+	streamLeft int64
+}
+
+func (sc *imageScanner) scanLayer(ctx context.Context, layer v1.Layer) error {
+	rc, err := layer.Uncompressed()
+	if err != nil {
+		return fmt.Errorf("reading layer contents: %w", err)
+	}
+	defer func() { _ = rc.Close() }()
+
+	stream := &limitedStreamReader{
+		r:         ctxReader{ctx: ctx, r: rc},
+		remaining: &sc.streamLeft,
+		limit:     sc.lim.maxStreamBytes,
+	}
 	r := tar.NewReader(stream)
-	files := fileTree{}
-	var unpacked int64
+	var layerOpaque map[string]struct{}
+
 	for {
 		h, err := r.Next()
 		if errors.Is(err, io.EOF) {
-			// Extract ends its archive before it reports why it stopped, so
-			// a layer that failed to read is the error after the archive's end.
-			if _, err := io.Copy(io.Discard, stream); err != nil {
-				return nil, err
-			}
-			return files, nil
+			break
 		}
 		if err != nil {
-			return nil, err
+			return unwrapBuildFailure("reading tar", err)
 		}
-		size := entryBytes(h)
-		if size > limit-unpacked {
-			return nil, &buildFailure{code: buildFailedInternal,
-				reason: importStorageExceeded(limit, "its layers unpack to more than that")}
+		if sc.entries++; sc.entries > sc.lim.maxEntries {
+			return &buildFailure{code: buildFailedInvalid,
+				reason: fmt.Sprintf("read image tar: image contains more than %d tar entries", sc.lim.maxEntries)}
 		}
-		unpacked += size
-		name := path.Clean("/" + h.Name)
-		switch {
-		case h.Typeflag == tar.TypeReg:
-			files[name] = fileEntry{}
-		case h.Typeflag == tar.TypeSymlink && h.Linkname != "":
-			files[name] = fileEntry{link: h.Linkname}
-		case h.Typeflag == tar.TypeLink && h.Linkname != "":
-			files[name] = fileEntry{link: path.Clean("/" + h.Linkname), hard: true}
+		if err := sc.processHeader(h, &layerOpaque); err != nil {
+			return err
 		}
 	}
+
+	for d := range layerOpaque {
+		sc.opaqueDirs[d] = struct{}{}
+	}
+	// Drain trailing bytes after the end-of-archive marker so verifying
+	// readers (gzip trailer and blobReader sha256) reach EOF and surface
+	// corrupt layers or registry faults, bounded by limitedStreamReader.
+	if _, err := io.Copy(io.Discard, stream); err != nil {
+		return unwrapBuildFailure("verifying layer", err)
+	}
+	return nil
+}
+
+func unwrapBuildFailure(op string, err error) error {
+	var refused *buildFailure
+	if errors.As(err, &refused) {
+		return refused
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+func (sc *imageScanner) processHeader(h *tar.Header, layerOpaque *map[string]struct{}) error {
+	rawName := path.Clean(h.Name)
+	if unsafeArchivePath(rawName) {
+		return fmt.Errorf("unsafe tar path %q", rawName)
+	}
+	if h.Typeflag == tar.TypeSymlink || h.Typeflag == tar.TypeLink {
+		if unsafeRelativeLink(rawName, h.Linkname) {
+			return sc.checkPayloadStreamBound(h)
+		}
+	}
+
+	abs := path.Clean("/" + rawName)
+	dir, base := path.Dir(abs), path.Base(abs)
+
+	// An opaque marker hides lower-layer entries under dir while letting
+	// entries in the current layer pass.
+	if base == opaqueWhiteout {
+		if err := sc.stageOpaque(dir, layerOpaque); err != nil {
+			return err
+		}
+		return sc.checkPayloadStreamBound(h)
+	}
+
+	target := abs
+	tombstone := false
+	if stripped, ok := strings.CutPrefix(base, whiteoutPrefix); ok {
+		tombstone = true
+		target = path.Join(dir, stripped)
+	}
+
+	if existing, ok := sc.files[target]; ok {
+		if tombstone && existing.kind == entryDir {
+			// A lower-layer whiteout behind an upper-layer directory hides
+			// everything under that directory in even lower layers without
+			// disturbing the upper layer's recreated directory or children.
+			if err := sc.stageOpaque(target, layerOpaque); err != nil {
+				return err
+			}
+		}
+		return sc.checkPayloadStreamBound(h)
+	}
+	if sc.isShadowed(target) {
+		return sc.checkPayloadStreamBound(h)
+	}
+
+	if tombstone {
+		if err := sc.chargeTreeBytes(int64(len(target))); err != nil {
+			return err
+		}
+		sc.files[target] = fileEntry{kind: entryTombstone}
+		return sc.checkPayloadStreamBound(h)
+	}
+
+	size := entryBytes(h)
+	if size > sc.lim.maxUnpackedBytes-sc.unpacked {
+		return &buildFailure{code: buildFailedInternal,
+			reason: importStorageExceeded(sc.lim.maxUnpackedBytes, "its layers unpack to more than that")}
+	}
+	if err := sc.checkPayloadStreamBound(h); err != nil {
+		return err
+	}
+	sc.unpacked += size
+
+	var entry fileEntry
+	switch {
+	case h.Typeflag == tar.TypeDir:
+		entry = fileEntry{kind: entryDir}
+	case h.Typeflag == tar.TypeReg:
+		entry = fileEntry{kind: entryFile}
+	case h.Typeflag == tar.TypeSymlink && h.Linkname != "":
+		entry = fileEntry{kind: entryFile, link: h.Linkname}
+	case h.Typeflag == tar.TypeLink && h.Linkname != "":
+		entry = fileEntry{kind: entryFile, link: path.Clean("/" + h.Linkname), hard: true}
+	default:
+		entry = fileEntry{kind: entryTombstone}
+	}
+	if err := sc.chargeTreeBytes(int64(len(target) + len(entry.link))); err != nil {
+		return err
+	}
+	sc.files[target] = entry
+	return nil
+}
+
+func (sc *imageScanner) stageOpaque(dir string, layerOpaque *map[string]struct{}) error {
+	if _, already := sc.opaqueDirs[dir]; already {
+		return nil
+	}
+	if *layerOpaque == nil {
+		*layerOpaque = map[string]struct{}{}
+	}
+	if _, staged := (*layerOpaque)[dir]; staged {
+		return nil
+	}
+	if err := sc.chargeTreeBytes(int64(len(dir))); err != nil {
+		return err
+	}
+	(*layerOpaque)[dir] = struct{}{}
+	return nil
+}
+
+func (sc *imageScanner) chargeTreeBytes(n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	if n > sc.lim.maxTreeBytes-sc.treeBytes {
+		return &buildFailure{code: buildFailedInvalid,
+			reason: fmt.Sprintf("read image tar: image file metadata exceeds %s limit", formatByteLimit(sc.lim.maxTreeBytes))}
+	}
+	sc.treeBytes += n
+	return nil
+}
+
+// checkPayloadStreamBound fails before tar.Reader skips a non-sparse entry
+// whose payload alone exceeds the remaining uncompressed stream budget (e.g.,
+// a 100 GB zero-filled file hidden behind an upper-layer whiteout).
+func (sc *imageScanner) checkPayloadStreamBound(h *tar.Header) error {
+	size := entryBytes(h)
+	if size <= 0 || isSparseHeader(h) {
+		return nil
+	}
+	if size > sc.streamLeft {
+		return streamLimitFailure(sc.lim.maxStreamBytes)
+	}
+	return nil
+}
+
+func streamLimitFailure(limit int64) *buildFailure {
+	label := formatByteLimit(limit)
+	if limit >= store.BytesPerDecimalGB {
+		label = formatGB(limit)
+	}
+	return &buildFailure{code: buildFailedInvalid,
+		reason: fmt.Sprintf("read image tar: image layers decompress past %s", label)}
+}
+
+func isSparseHeader(h *tar.Header) bool {
+	if h.Typeflag == tar.TypeGNUSparse {
+		return true
+	}
+	for k := range h.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false
+}
+
+func formatByteLimit(n int64) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	default:
+		return fmt.Sprintf("%d bytes", n)
+	}
+}
+
+func (sc *imageScanner) isShadowed(p string) bool {
+	for {
+		parent := path.Dir(p)
+		if parent == p {
+			return false
+		}
+		if e, ok := sc.files[parent]; ok && e.kind != entryDir {
+			return true
+		}
+		if _, ok := sc.opaqueDirs[parent]; ok {
+			return true
+		}
+		p = parent
+	}
+}
+
+func unsafeArchivePath(name string) bool {
+	clean := cleanArchivePath(name)
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return true
+	}
+	if strings.HasPrefix(name, "\\") {
+		return true
+	}
+	return hasWindowsDrivePrefix(clean)
+}
+
+func unsafeRelativeLink(name, linkname string) bool {
+	clean := cleanArchivePath(linkname)
+	if path.IsAbs(clean) {
+		return false
+	}
+	if hasWindowsDrivePrefix(clean) {
+		return true
+	}
+	resolved := path.Clean(path.Join(path.Dir(strings.TrimPrefix(name, "/")), clean))
+	return resolved == ".." || strings.HasPrefix(resolved, "../")
+}
+
+func cleanArchivePath(name string) string {
+	return path.Clean(strings.ReplaceAll(name, "\\", "/"))
+}
+
+func hasWindowsDrivePrefix(name string) bool {
+	return len(name) >= 2 &&
+		(('A' <= name[0] && name[0] <= 'Z') || ('a' <= name[0] && name[0] <= 'z')) &&
+		name[1] == ':'
+}
+
+// limitedStreamReader wraps a layer's uncompressed reader with a shared byte
+// budget across every layer of one image inspection.
+type limitedStreamReader struct {
+	r         io.Reader
+	remaining *int64
+	limit     int64
+}
+
+func (l *limitedStreamReader) Read(p []byte) (int, error) {
+	if *l.remaining <= 0 {
+		// Probe 1 byte so an exact-limit EOF does not trip the cap.
+		var probe [1]byte
+		n, err := l.r.Read(probe[:])
+		if n > 0 {
+			return 0, streamLimitFailure(l.limit)
+		}
+		return 0, err
+	}
+	if int64(len(p)) > *l.remaining {
+		p = p[:*l.remaining]
+	}
+	n, err := l.r.Read(p)
+	*l.remaining -= int64(n)
+	return n, err
 }
 
 // entryBytes is the bytes a tar entry unpacks to: its size, but none for a
@@ -211,6 +568,9 @@ func readFiles(ctx context.Context, img v1.Image, limit int64) (fileTree, error)
 func entryBytes(h *tar.Header) int64 {
 	switch h.Typeflag {
 	case tar.TypeLink, tar.TypeSymlink, tar.TypeChar, tar.TypeBlock, tar.TypeDir, tar.TypeFifo:
+		return 0
+	}
+	if h.Size < 0 {
 		return 0
 	}
 	return h.Size
@@ -225,7 +585,7 @@ func (t fileTree) regular(p string) bool {
 		rest = rest[1:]
 		e, ok := t[at]
 		switch {
-		case !ok: // a directory, or nothing
+		case !ok || e.kind != entryFile: // a directory, whiteout/non-file marker, or nothing
 			dir = at
 		case e.link == "": // a regular file, which ends the path or breaks it
 			return len(rest) == 0

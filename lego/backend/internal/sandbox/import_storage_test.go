@@ -75,7 +75,7 @@ func TestReadFilesCountsTheBytesAnImportUnpacks(t *testing.T) {
 			for _, entries := range tc.layers {
 				layers = append(layers, tarLayer(t, entries...))
 			}
-			_, err := readFiles(context.Background(), imageOf(t, layers...), limit)
+			_, err := readFiles(context.Background(), imageOf(t, layers...), defaultInspectLimits(limit))
 			var refused *buildFailure
 			switch {
 			case !tc.over && err != nil:
