@@ -12,7 +12,6 @@ import {
   FileCode2,
   FilePlus2,
   FileUp,
-  FoldVertical,
   Layers3,
   Loader2,
   Pencil,
@@ -22,7 +21,6 @@ import {
   Sparkles,
   Trash2,
   Undo2,
-  UnfoldVertical,
 } from "lucide-react";
 import { cn } from "@/common/lib/utils/utils";
 import { PanelCenteredState } from "@/common/components/panel-states";
@@ -64,11 +62,11 @@ import {
   ENV_LIST_FULL_ROW_CLASS,
   ENV_LIST_ROWS_CAPPED_CLASS,
   ENV_LIST_ROWS_CLASS,
-  ENV_LIST_TOGGLE_CLASS,
   ENV_ROW_ACTIONS_CLASS,
   ENV_ROW_CLASS,
   ENV_ROW_NAME_CLASS,
   ENV_ROW_VALUE_CLASS,
+  CompactListToggle,
   EnvListHead,
   EnvListSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
@@ -1806,21 +1804,7 @@ function EnvironmentSection({
             {/* Under the rows while reading and editing alike, as Render's
                 sits under its list and, in Edit, leads the row of add
                 buttons under it. */}
-            {list.long ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className={ENV_LIST_TOGGLE_CLASS}
-                aria-controls={rowsID}
-                aria-expanded={!list.capped}
-                onClick={list.toggle}
-              >
-                {list.capped ? <UnfoldVertical /> : <FoldVertical />}
-                {t(
-                  list.capped ? "services.envShowMore" : "services.envShowLess",
-                )}
-              </Button>
-            ) : null}
+            <CompactListToggle list={list} controlsId={rowsID} />
             {after}
           </>
         )}

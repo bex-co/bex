@@ -1168,12 +1168,34 @@ const ptServices: Record<string, TranslationEntry> = {
       "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
-    message: "Mostrar valor",
-    description: "Environment row button to reveal a masked value",
+    message: "Mostrar segredo",
+    description:
+      "Linked environment group row button to reveal a masked value (Render's Show secret)",
+  },
+  "services.envShowSecretOne": {
+    message: "Mostrar segredo de {name}",
+    description:
+      "Accessible name of a linked environment group row's Show secret button naming the variable",
   },
   "services.envHideSecret": {
-    message: "Ocultar valor",
-    description: "Environment row button to re-mask a revealed value",
+    message: "Ocultar segredo",
+    description:
+      "Linked environment group row button to re-mask a revealed value (Render's Hide secret)",
+  },
+  "services.envHideSecretOne": {
+    message: "Ocultar segredo de {name}",
+    description:
+      "Accessible name of a linked environment group row's Hide secret button naming the variable",
+  },
+  "services.envCopyValue": {
+    message: "Copiar valor",
+    description:
+      "Linked environment group row button to copy one variable's value (Render's Copy value)",
+  },
+  "services.envCopyValueOne": {
+    message: "Copiar valor de {name}",
+    description:
+      "Accessible name of a linked environment group row's Copy value button naming the variable",
   },
   "services.envRevealError": {
     message: "Não foi possível carregar o valor.",
@@ -7710,6 +7732,16 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Ver conteúdo de {name}",
     description:
       "Accessible name for View contents once the file has a name (m101/t013)",
+  },
+  "services.secretFileViewSecretFile": {
+    message: "Ver arquivo secreto",
+    description:
+      "Read-only linked environment group row button to open a secret file's contents (Render's View secret file)",
+  },
+  "services.secretFileViewSecretFileOne": {
+    message: "Ver arquivo secreto {name}",
+    description:
+      "Accessible name for View secret file naming the file (starts with the visible label)",
   },
   "services.secretFileEditContent": {
     message: "Editar conteúdo",

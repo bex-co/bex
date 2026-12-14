@@ -11,6 +11,7 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { Textarea } from "@/common/components/ui/textarea";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 
 export function SecretFileContentDialog({
   open,
@@ -18,6 +19,7 @@ export function SecretFileContentDialog({
   content,
   unread = false,
   disabled = false,
+  readOnly = false,
   reveal,
   description,
   onOpenChange,
@@ -32,17 +34,21 @@ export function SecretFileContentDialog({
    */
   unread?: boolean;
   disabled?: boolean;
+  /** Read-only viewer (e.g. a service's linked environment group, w35/m1084):
+   *  contents stay selectable and scrollable, with Done alone and no edits. */
+  readOnly?: boolean;
   /** Where the file is available; omitted, the /etc/secrets sentence. */
   description?: string;
   /** Reads a saved file's contents; null when it could not. */
   reveal?: () => Promise<string | null>;
   onOpenChange: (open: boolean) => void;
-  onSave: (content: string, changed: boolean) => void;
+  onSave?: (content: string, changed: boolean) => void;
 }) {
   const { t } = useTranslations();
   const [revealed, setRevealed] = useState<string | null>(null);
   const [edited, setEdited] = useState<string | null>(null);
-  const [error, setError] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const error = errorMessage != null;
   // The contents as staged or saved: the caller's once it holds them.
   const initial = content ?? revealed;
   const value = edited ?? initial ?? "";
@@ -56,10 +62,16 @@ export function SecretFileContentDialog({
     if (!open || content != null || !reveal || asked.current) return;
     asked.current = true;
     void reveal().then(
-      (read) => (read == null ? setError(true) : setRevealed(read)),
-      () => setError(true),
+      (read) =>
+        read == null
+          ? setErrorMessage(t("services.secretFileRevealError"))
+          : setRevealed(read),
+      (err: unknown) =>
+        setErrorMessage(
+          adminOnlyErrorMessage(err, t("services.secretFileRevealError"), t),
+        ),
     );
-  }, [content, open, reveal]);
+  }, [content, open, reveal, t]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -82,7 +94,7 @@ export function SecretFileContentDialog({
             <Loader2 className="animate-spin" />{" "}
             {t("services.secretFileLoadingContent")}
           </div>
-        ) : (
+        ) : readOnly && error ? null : (
           <>
             {unread ? (
               <p id={unreadID} className="text-muted-foreground text-sm">
@@ -91,8 +103,11 @@ export function SecretFileContentDialog({
             ) : null}
             <Textarea
               value={value}
-              disabled={disabled}
-              onChange={(event) => setEdited(event.target.value)}
+              readOnly={readOnly}
+              disabled={!readOnly && disabled}
+              onChange={(event) => {
+                if (!readOnly) setEdited(event.target.value);
+              }}
               // Fixed sizing (Textarea defaults to content) keeps long files
               // scrolling inside the editor instead of growing the dialog.
               className="field-sizing-fixed h-64 font-mono text-sm"
@@ -103,25 +118,33 @@ export function SecretFileContentDialog({
             />
           </>
         )}
-        {error ? (
+        {errorMessage ? (
           <p className="text-destructive text-sm" role="alert">
-            {t("services.secretFileRevealError")}
+            {errorMessage}
           </p>
         ) : null}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t("services.envCancel")}
-          </Button>
-          <Button
-            disabled={loading || error || disabled}
-            onClick={() => {
-              if (disabled) return;
-              onSave(value, value !== (initial ?? ""));
-              onOpenChange(false);
-            }}
-          >
-            {t("services.secretFileContentDone")}
-          </Button>
+          {readOnly ? (
+            <Button type="button" onClick={() => onOpenChange(false)}>
+              {t("services.secretFileContentDone")}
+            </Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                {t("services.envCancel")}
+              </Button>
+              <Button
+                disabled={loading || error || disabled}
+                onClick={() => {
+                  if (disabled) return;
+                  onSave?.(value, value !== (initial ?? ""));
+                  onOpenChange(false);
+                }}
+              >
+                {t("services.secretFileContentDone")}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

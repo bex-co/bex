@@ -1,7 +1,18 @@
-import { useCallback, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
   Plus,
   ShieldAlert,
   AlertTriangle,
@@ -20,11 +31,18 @@ import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
-import type { RefusalKind } from "@/common/lib/graphql-error";
+import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
+import {
+  hasGraphQLErrorCode,
+  isForbiddenError,
+  type RefusalKind,
+} from "@/common/lib/graphql-error";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import {
   useEnvGroups,
   useEnvGroupMutations,
+  useRevealEnvGroupSecretFile,
+  useRevealEnvGroupVar,
   type LinkChoice,
 } from "@/features/env-groups/hooks/use-env-groups";
 import {
@@ -43,7 +61,22 @@ import {
   useRevealSecretFile,
   useSecretFileNames,
 } from "@/features/services/hooks/use-secret-files";
+import {
+  useCompactEnvLists,
+  type CompactEnvList,
+} from "@/features/services/hooks/use-compact-env-lists";
+import {
+  useSensitiveReveals,
+  type RevealKind,
+} from "@/features/services/hooks/use-sensitive-reveals";
+import { MASKED_VALUE } from "@/features/services/lib/environment-draft";
+import { isDockerBuild } from "@/features/services/lib/service-type";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import {
+  adminOnlyErrorMessage,
+  isAdminOnlyRefusal,
+} from "@/features/capabilities/lib/admin-only";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
@@ -52,9 +85,18 @@ import {
 } from "@/features/env-groups/lib/scope";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import {
+  CompactListToggle,
   ENV_CARD_ACTION_CLASS,
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
+  ENV_LIST_CLASS,
+  ENV_LIST_ROWS_CAPPED_CLASS,
+  ENV_LIST_ROWS_CLASS,
+  ENV_ROW_ACTIONS_CLASS,
+  ENV_ROW_CLASS,
+  ENV_ROW_NAME_CLASS,
+  ENV_ROW_VALUE_CLASS,
+  EnvListHead,
 } from "@/features/services/components/env-rows-skeleton";
 import {
   ENV_GROUP_ACTION_CLASS,
@@ -67,6 +109,7 @@ import {
 } from "@/features/services/components/env-groups-skeleton";
 import { cn } from "@/common/lib/utils/utils";
 import { SectionErrorNotice } from "@/features/services/components/section-error-notice";
+import { SecretFileContentDialog } from "@/features/services/components/secret-file-content-dialog";
 import { OidcRecommendation } from "@/features/services/components/oidc-recommendation";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import {
@@ -76,10 +119,10 @@ import {
 
 /**
  * The service Environment tab's Environment Groups section (Render dashboard
- * shape): lists all env groups, shows each group's env-var keys + secret-file
- * names (read-only), and links/unlinks the CURRENT service to a group — all over
- * bex-api's env-groups GraphQL. A group is a reusable bundle shared across
- * services, so the list is service-independent; only membership is per-service.
+ * shape): lists linked groups with read-only variable and secret-file tables
+ * (masked values, Show secret, Copy value, View secret file, Show more at 10
+ * rows, gated by the viewer's group value permission) alongside available
+ * groups to link — all over bex-api's env-groups GraphQL.
  */
 export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
   const { t } = useTranslations();
@@ -125,6 +168,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
   // Render's Link control and Unlink dialog offer this service's kind its
   // own choices, preselected from its Auto-Deploy setting (w4/m740).
   const linkTarget: DeployChoiceTarget = { ...service, kind: "service" };
+  const dockerBuild = Boolean(service && isDockerBuild(service));
   // The service's own env-var keys, to flag linked-group keys the service
   // overrides at runtime (w6/067; last envFrom source wins — the service's).
   // Same query the environment editor on this page runs, so Apollo shares it.
@@ -456,6 +500,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
                       shadowedFiles={shadowed.get(group.id)?.files}
                       outOfScopeNotice={outOfScopeNotice(group)}
                       oidcProviders={oidc.providers}
+                      dockerBuild={dockerBuild}
                       linkTarget={linkTarget}
                       onLink={linkGroup}
                       onUnlink={unlinkGroup}
@@ -527,10 +572,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
   );
 }
 
-/** The banner spans the row under the group's badges, at the row's gap. */
-const OIDC_IN_ROW_CLASS = "col-span-2 mt-0";
-
-/** One env-group list item: name, contents preview, and service-local link state. */
+/** One env-group list item: name, read-only tables (when linked) or key badges (when available), and link state. */
 function EnvGroupItem({
   group,
   serviceId,
@@ -540,6 +582,7 @@ function EnvGroupItem({
   shadowedFiles,
   outOfScopeNotice,
   oidcProviders = [],
+  dockerBuild = false,
   linkTarget,
   onLink,
   onUnlink,
@@ -565,6 +608,9 @@ function EnvGroupItem({
   /** The providers bex-api enables Managed OIDC's recommendation for, on a
    *  linked row (w1/212). */
   oidcProviders?: readonly OidcProvider[];
+  /** Whether this service builds from a Dockerfile (for the secret-file dialog
+   *  description, w8/253). */
+  dockerBuild?: boolean;
   /** The service the Link and Unlink choices are built for. */
   linkTarget: DeployChoiceTarget;
   onLink: (
@@ -581,50 +627,13 @@ function EnvGroupItem({
 }) {
   const { t } = useTranslations();
   const linked = group.serviceLinks.includes(serviceId);
-  // Only a *linked* group actually feeds the service, so only there can a
-  // duplicate key be shadowed by the service's own variable.
-  const overridden = linked
-    ? group.envVarKeys.filter((key) => serviceKeys.has(key))
-    : [];
-
-  // A name can be shadowed two ways. The service's own value always wins
-  // (checked first — it beats every group), otherwise a later-linked group may.
-  const keyShadow = (key: string): string | null => {
-    if (!linked) return null;
-    if (serviceKeys.has(key))
-      return t("services.envGroupKeyOverridden", { key });
-    const winner = shadowedKeys?.get(key);
-    return winner
-      ? t("services.envGroupKeyShadowedByGroup", { key, group: winner })
-      : null;
-  };
-  // Render draws a linked group's variables and secret files as two
-  // read-only tables, each judged by its names alone under its own banner
-  // (w1/212); bex's badges are both tables, so both banners follow them.
-  // No value is loaded here.
-  const oidcFound = (names: readonly string[], isFile: boolean) =>
-    linked && oidcProviders.length > 0
-      ? detectOidcProviders(
-          names.map((key) => ({ key, value: null })),
-          { isFile },
-        ).filter((provider) => oidcProviders.includes(provider))
-      : [];
-  const envOidc = oidcFound(group.envVarKeys, false);
-  const filesOidc = oidcFound(group.secretFileNames, true);
-  const fileShadow = (name: string): string | null => {
-    if (!linked) return null;
-    if (serviceFiles.has(name))
-      return t("services.envGroupFileOverridden", { name });
-    const winner = shadowedFiles?.get(name);
-    return winner
-      ? t("services.envGroupFileShadowedByGroup", { name, group: winner })
-      : null;
-  };
+  const empty =
+    group.envVarKeys.length === 0 && group.secretFileNames.length === 0;
 
   return (
     // Link/Unlink shares the first line with the name it acts on, at every
-    // width (on a phone it took a row of its own); the group's keys and notes
-    // run the full width under both.
+    // width (on a phone it took a row of its own); the group's tables or key
+    // badges run the full width under both.
     <li className={ENV_GROUP_ROW_CLASS}>
       <div className="contents">
         <div className={ENV_GROUP_NAME_CLASS}>
@@ -647,76 +656,33 @@ function EnvGroupItem({
             {outOfScopeNotice}
           </p>
         ) : null}
-        {group.envVarKeys.length === 0 && group.secretFileNames.length === 0 ? (
+        {empty ? (
           <p className="text-muted-foreground col-span-2 text-sm max-md:text-base">
             {t("services.envGroupEmptyContents")}
           </p>
+        ) : linked ? (
+          <LinkedEnvGroupContents
+            group={group}
+            serviceKeys={serviceKeys}
+            serviceFiles={serviceFiles}
+            shadowedKeys={shadowedKeys}
+            shadowedFiles={shadowedFiles}
+            oidcProviders={oidcProviders}
+            dockerBuild={dockerBuild}
+          />
         ) : (
-          <>
-            <div className="col-span-2 flex flex-wrap gap-1">
-              {group.envVarKeys.map((key) => {
-                const reason = keyShadow(key);
-                return reason ? (
-                  <Badge
-                    key={`k-${key}`}
-                    variant="outline"
-                    className="text-muted-foreground font-mono"
-                    title={reason}
-                  >
-                    <s>{key}</s>
-                    <span className="sr-only"> ({reason})</span>
-                  </Badge>
-                ) : (
-                  <Badge
-                    key={`k-${key}`}
-                    variant="secondary"
-                    className="font-mono"
-                  >
-                    {key}
-                  </Badge>
-                );
-              })}
-              {group.secretFileNames.map((name) => {
-                const reason = fileShadow(name);
-                return reason ? (
-                  <Badge
-                    key={`f-${name}`}
-                    variant="outline"
-                    className="text-muted-foreground font-mono"
-                    title={reason}
-                  >
-                    <s>{name}</s>
-                    <span className="sr-only"> ({reason})</span>
-                  </Badge>
-                ) : (
-                  <Badge
-                    key={`f-${name}`}
-                    variant="outline"
-                    className="font-mono"
-                  >
-                    {name}
-                  </Badge>
-                );
-              })}
-            </div>
-            {overridden.length > 0 && (
-              <p className="text-muted-foreground col-span-2 text-sm text-pretty max-md:text-base">
-                {t("services.envGroupOverriddenNote")}
-              </p>
-            )}
-            {envOidc.length > 0 && (
-              <OidcRecommendation
-                providers={envOidc}
-                className={OIDC_IN_ROW_CLASS}
-              />
-            )}
-            {filesOidc.length > 0 && (
-              <OidcRecommendation
-                providers={filesOidc}
-                className={OIDC_IN_ROW_CLASS}
-              />
-            )}
-          </>
+          <div className="col-span-2 flex flex-wrap gap-1">
+            {group.envVarKeys.map((key) => (
+              <Badge key={`k-${key}`} variant="secondary" className="font-mono">
+                {key}
+              </Badge>
+            ))}
+            {group.secretFileNames.map((name) => (
+              <Badge key={`f-${name}`} variant="outline" className="font-mono">
+                {name}
+              </Badge>
+            ))}
+          </div>
         )}
       </div>
       <div className={ENV_GROUP_ACTION_CLASS}>
@@ -738,6 +704,483 @@ function EnvGroupItem({
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * Read-only variable and secret-file tables for one linked environment group
+ * (Render's linked-group cards with `editable: false`, w35/m1084): masked
+ * values, Show secret / Hide secret, Copy value, View secret file, Show more
+ * from 10 rows, gated by the same server-side group permission as the group
+ * page (`useCapabilities` + `useAdminOnlyActions("envGroup", group.id)`).
+ */
+function LinkedEnvGroupContents({
+  group,
+  serviceKeys,
+  serviceFiles,
+  shadowedKeys,
+  shadowedFiles,
+  oidcProviders,
+  dockerBuild,
+}: {
+  group: EnvGroupView;
+  serviceKeys: ReadonlySet<string>;
+  serviceFiles: ReadonlySet<string>;
+  shadowedKeys?: ReadonlyMap<string, string>;
+  shadowedFiles?: ReadonlyMap<string, string>;
+  oidcProviders: readonly OidcProvider[];
+  dockerBuild: boolean;
+}) {
+  const { t } = useTranslations();
+  const capabilities = useCapabilities();
+  // Same server-side permission the group page uses (w4/m594, w36/m921):
+  // covers role capabilities, scoped API keys and protected-environment Admin
+  // rules for this exact group.
+  const adminOnly = useAdminOnlyActions("envGroup", group.id);
+  const revealBlockedReason = adminOnly("view_env_vars");
+  const sensitiveDenied =
+    !capabilities.canViewSensitive || revealBlockedReason != null;
+  const sensitiveReasonKey = capabilities.reasonKey("can_view_sensitive");
+  const sensitiveReason = sensitiveReasonKey
+    ? t(sensitiveReasonKey)
+    : revealBlockedReason;
+  const showDeniedNote =
+    sensitiveDenied &&
+    sensitiveReason != null &&
+    sensitiveReason !== t("capabilities.actionChecking");
+
+  const revealEnv = useRevealEnvGroupVar(group.id);
+  const revealFile = useRevealEnvGroupSecretFile(group.id);
+  const liveAccess = useRef<{ generation: number; allowed: boolean } | null>(
+    null,
+  );
+  useEffect(() => {
+    liveAccess.current = {
+      generation: capabilities.generation,
+      allowed: !sensitiveDenied,
+    };
+    return () => {
+      liveAccess.current = null;
+    };
+  }, [capabilities.generation, sensitiveDenied]);
+  const [refusal, setRefusal] = useState<{
+    generation: number;
+    message: string;
+  } | null>(null);
+  const racedRefusal =
+    refusal?.generation === capabilities.generation ? refusal.message : null;
+  const revealFailed = useCallback(
+    (kind: RevealKind, err: unknown) => {
+      const message = adminOnlyErrorMessage(
+        err,
+        t(
+          kind === "env"
+            ? "services.envRevealError"
+            : "services.secretFileLoadError",
+        ),
+        t,
+      );
+      toast.error(message);
+      if (
+        isAdminOnlyRefusal(err) ||
+        isForbiddenError(err) ||
+        hasGraphQLErrorCode(err, "api_key_permission_denied")
+      ) {
+        setRefusal({ generation: capabilities.generation, message });
+      }
+    },
+    [capabilities.generation, t],
+  );
+  const reveals = useSensitiveReveals(
+    { env: revealEnv, file: revealFile },
+    revealFailed,
+  );
+  const [viewingFile, setViewingFile] = useState<string | null>(null);
+  const lists = useCompactEnvLists(0, false, {
+    env: group.envVarKeys.length,
+    files: group.secretFileNames.length,
+  });
+
+  const hasOverridden = group.envVarKeys.some((key) => serviceKeys.has(key));
+  const keyShadow = (key: string): string | null => {
+    if (serviceKeys.has(key))
+      return t("services.envGroupKeyOverridden", { key });
+    const winner = shadowedKeys?.get(key);
+    return winner
+      ? t("services.envGroupKeyShadowedByGroup", { key, group: winner })
+      : null;
+  };
+  const fileShadow = (name: string): string | null => {
+    if (serviceFiles.has(name))
+      return t("services.envGroupFileOverridden", { name });
+    const winner = shadowedFiles?.get(name);
+    return winner
+      ? t("services.envGroupFileShadowedByGroup", { name, group: winner })
+      : null;
+  };
+
+  // Render's Managed OIDC recommendation under each table (w1/212): judges
+  // keys/file names plus any value the member revealed, never loading values
+  // on its own.
+  const shownEnvValue = (key: string) =>
+    sensitiveDenied ? null : (reveals.value("env", key) ?? null);
+  const envOidc =
+    oidcProviders.length > 0
+      ? detectOidcProviders(
+          group.envVarKeys.map((key) => ({ key, value: shownEnvValue(key) })),
+          { isFile: false },
+        ).filter((provider) => oidcProviders.includes(provider))
+      : [];
+  const filesOidc =
+    oidcProviders.length > 0
+      ? detectOidcProviders(
+          group.secretFileNames.map((name) => ({ key: name, value: null })),
+          { isFile: true },
+        ).filter((provider) => oidcProviders.includes(provider))
+      : [];
+
+  // Copies an already-revealed value or loads it on demand while leaving the
+  // row masked, surfacing the server's refusal on failure. Drops the answer if
+  // the component unmounts or access changes while the reveal is in flight.
+  async function readEnvForCopy(key: string): Promise<string | null> {
+    if (sensitiveDenied) return null;
+    setRefusal(null);
+    const shown = reveals.value("env", key);
+    if (shown !== undefined) return shown;
+    const startedGeneration = capabilities.generation;
+    try {
+      const value = await revealEnv(key);
+      if (
+        liveAccess.current?.generation !== startedGeneration ||
+        !liveAccess.current.allowed
+      ) {
+        return null;
+      }
+      return value;
+    } catch (err) {
+      if (liveAccess.current?.generation === startedGeneration) {
+        revealFailed("env", err);
+      }
+      return null;
+    }
+  }
+
+  return (
+    <div className="col-span-2 min-w-0 space-y-4 pt-1">
+      {showDeniedNote ? (
+        <p className="text-muted-foreground text-sm max-md:text-base">
+          {sensitiveReason}
+        </p>
+      ) : racedRefusal ? (
+        <p className="text-destructive text-sm max-md:text-base" role="alert">
+          {racedRefusal}
+        </p>
+      ) : null}
+
+      {group.envVarKeys.length > 0 ? (
+        <LinkedEnvTable
+          list={lists.env}
+          head={{
+            name: t("services.envColKey"),
+            value: t("services.envColValue"),
+          }}
+          after={
+            <>
+              {hasOverridden ? (
+                <p className="text-muted-foreground mt-2 text-sm text-pretty max-md:text-base">
+                  {t("services.envGroupOverriddenNote")}
+                </p>
+              ) : null}
+              {envOidc.length > 0 ? (
+                <OidcRecommendation providers={envOidc} className="mt-4" />
+              ) : null}
+            </>
+          }
+        >
+          {group.envVarKeys.map((key) => (
+            <LinkedEnvVarRow
+              key={key}
+              name={key}
+              shadowReason={keyShadow(key)}
+              value={sensitiveDenied ? undefined : reveals.value("env", key)}
+              loading={reveals.busy("env", key)}
+              revealDisabled={sensitiveDenied}
+              revealReason={sensitiveReason}
+              onToggle={() => {
+                if (sensitiveDenied) return;
+                setRefusal(null);
+                reveals.toggle("env", key);
+              }}
+              onRead={() => readEnvForCopy(key)}
+            />
+          ))}
+        </LinkedEnvTable>
+      ) : null}
+
+      {group.secretFileNames.length > 0 ? (
+        <LinkedEnvTable
+          list={lists.files}
+          head={{
+            name: t("services.secretFileColName"),
+            value: t("services.secretFileColContent"),
+          }}
+          after={
+            filesOidc.length > 0 ? (
+              <OidcRecommendation providers={filesOidc} className="mt-4" />
+            ) : null
+          }
+        >
+          {group.secretFileNames.map((name) => (
+            <LinkedSecretFileRow
+              key={name}
+              name={name}
+              shadowReason={fileShadow(name)}
+              revealDisabled={sensitiveDenied}
+              revealReason={sensitiveReason}
+              onView={() => {
+                if (!sensitiveDenied) setViewingFile(name);
+              }}
+            />
+          ))}
+        </LinkedEnvTable>
+      ) : null}
+
+      {viewingFile && !sensitiveDenied ? (
+        <SecretFileContentDialog
+          key={viewingFile}
+          open
+          readOnly
+          name={viewingFile}
+          content={null}
+          description={
+            dockerBuild
+              ? t("services.secretFileContentDialogDescriptionDocker")
+              : undefined
+          }
+          reveal={() => revealFile(viewingFile)}
+          onOpenChange={(open) => {
+            if (!open) setViewingFile(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function LinkedEnvTable({
+  list,
+  head,
+  after,
+  children,
+}: {
+  list: CompactEnvList;
+  head: { name: string; value: string };
+  after?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const rowsID = useId();
+  return (
+    <div className="min-w-0">
+      <div id={list.id} className={ENV_LIST_CLASS}>
+        <EnvListHead {...head} />
+        <div
+          id={rowsID}
+          className={cn(
+            ENV_LIST_ROWS_CLASS,
+            list.capped && ENV_LIST_ROWS_CAPPED_CLASS,
+          )}
+        >
+          {children}
+        </div>
+      </div>
+      <CompactListToggle list={list} controlsId={rowsID} />
+      {after}
+    </div>
+  );
+}
+
+/** A linked group row's variable key or file name, preserving override hints. */
+function LinkedEnvName({
+  name,
+  shadowReason,
+}: {
+  name: string;
+  shadowReason: string | null;
+}) {
+  return (
+    <code
+      className={cn(
+        "min-w-0 text-sm font-medium wrap-anywhere",
+        shadowReason && "text-muted-foreground",
+        ENV_ROW_NAME_CLASS,
+      )}
+      title={shadowReason ?? undefined}
+    >
+      {shadowReason ? (
+        <>
+          <s>{name}</s>
+          <span className="sr-only"> ({shadowReason})</span>
+        </>
+      ) : (
+        name
+      )}
+    </code>
+  );
+}
+
+/** One read-only variable row in a linked group: key, masked value, Copy value, Show secret. */
+function LinkedEnvVarRow({
+  name,
+  shadowReason,
+  value,
+  loading,
+  revealDisabled,
+  revealReason,
+  onToggle,
+  onRead,
+}: {
+  name: string;
+  shadowReason: string | null;
+  value: string | undefined;
+  loading: boolean;
+  revealDisabled: boolean;
+  revealReason?: string;
+  onToggle: () => void;
+  onRead: () => Promise<string | null>;
+}) {
+  const { t } = useTranslations();
+  const { copied, copy } = useCopyToClipboard({
+    successText: t("services.envCopyOneSuccess", { name }),
+    errorText: t("services.envCopyOneError"),
+  });
+  const [copying, setCopying] = useState(false);
+  const visible = value !== undefined;
+
+  async function handleCopy() {
+    if (revealDisabled || copying) return;
+    setCopying(true);
+    try {
+      const read = await onRead();
+      if (read != null) await copy(read);
+    } finally {
+      setCopying(false);
+    }
+  }
+
+  return (
+    <div className={ENV_ROW_CLASS}>
+      <LinkedEnvName name={name} shadowReason={shadowReason} />
+      <div className={ENV_ROW_VALUE_CLASS}>
+        <code
+          className="block max-h-48 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all text-sm"
+          aria-label={visible ? value : t("services.environmentMaskedValue")}
+        >
+          {visible ? value : MASKED_VALUE}
+        </code>
+      </div>
+      <div className={ENV_ROW_ACTIONS_CLASS}>
+        <PermissionTooltip reason={revealDisabled ? revealReason : undefined}>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            disabled={loading || copying || revealDisabled}
+            aria-label={t("services.envCopyValueOne", { name })}
+            title={revealDisabled ? undefined : t("services.envCopyValue")}
+            onClick={() => void handleCopy()}
+          >
+            {copying ? (
+              <Loader2 className="animate-spin" />
+            ) : copied ? (
+              <Check />
+            ) : (
+              <Copy />
+            )}
+          </Button>
+        </PermissionTooltip>
+        <PermissionTooltip
+          reason={!visible && revealDisabled ? revealReason : undefined}
+        >
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            disabled={loading || (!visible && revealDisabled)}
+            aria-label={t(
+              visible
+                ? "services.envHideSecretOne"
+                : "services.envShowSecretOne",
+              { name },
+            )}
+            title={
+              !visible && revealDisabled
+                ? undefined
+                : t(
+                    visible
+                      ? "services.envHideSecret"
+                      : "services.envShowSecret",
+                  )
+            }
+            onClick={onToggle}
+          >
+            {loading ? (
+              <Loader2 className="animate-spin" />
+            ) : visible ? (
+              <EyeOff />
+            ) : (
+              <Eye />
+            )}
+          </Button>
+        </PermissionTooltip>
+      </div>
+    </div>
+  );
+}
+
+/** One read-only secret-file row in a linked group: file name and View secret file. */
+function LinkedSecretFileRow({
+  name,
+  shadowReason,
+  revealDisabled,
+  revealReason,
+  onView,
+}: {
+  name: string;
+  shadowReason: string | null;
+  revealDisabled: boolean;
+  revealReason?: string;
+  onView: () => void;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div className={ENV_ROW_CLASS}>
+      <LinkedEnvName name={name} shadowReason={shadowReason} />
+      <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-2 @2xl/page:col-span-2 @2xl/page:row-start-auto">
+        {revealDisabled ? (
+          <div className={cn(ENV_ROW_VALUE_CLASS, "min-w-28 flex-1")}>
+            <code
+              className="block min-w-0 flex-1 text-sm"
+              aria-label={t("services.environmentMaskedValue")}
+            >
+              {MASKED_VALUE}
+            </code>
+          </div>
+        ) : null}
+        <PermissionTooltip reason={revealDisabled ? revealReason : undefined}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={revealDisabled}
+            aria-label={t("services.secretFileViewSecretFileOne", { name })}
+            onClick={onView}
+          >
+            <Eye />
+            {t("services.secretFileViewSecretFile")}
+          </Button>
+        </PermissionTooltip>
+      </div>
+    </div>
   );
 }
 

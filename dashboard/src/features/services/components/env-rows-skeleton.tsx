@@ -2,6 +2,7 @@ import {
   ChevronDown,
   Download,
   FilePlus2,
+  FoldVertical,
   Pencil,
   UnfoldVertical,
   type LucideIcon,
@@ -10,6 +11,7 @@ import {
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
+import { Button } from "@/common/components/ui/button";
 import {
   Card,
   CardAction,
@@ -23,6 +25,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import {
   COMPACT_LIST_MIN_ROWS,
+  type CompactEnvList,
   type EnvListKind,
 } from "@/features/services/hooks/use-compact-env-lists";
 import {
@@ -117,6 +120,35 @@ export function EnvListHead({ name, value }: { name: string; value: string }) {
       <span>{name}</span>
       <span>{value}</span>
     </div>
+  );
+}
+
+/**
+ * Show more / Show less under a compact list of 10 or more rows (w1/178):
+ * shared by the service/group editors and a service's linked env-group tables.
+ */
+export function CompactListToggle({
+  list,
+  controlsId,
+}: {
+  list: CompactEnvList;
+  controlsId: string;
+}) {
+  const { t } = useTranslations();
+  if (!list.long) return null;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className={ENV_LIST_TOGGLE_CLASS}
+      aria-controls={controlsId}
+      aria-expanded={!list.capped}
+      onClick={list.toggle}
+    >
+      {list.capped ? <UnfoldVertical /> : <FoldVertical />}
+      {t(list.capped ? "services.envShowMore" : "services.envShowLess")}
+    </Button>
   );
 }
 

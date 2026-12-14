@@ -10,6 +10,8 @@ const mockUseEnvGroups = vi.fn();
 const mockDeleteGroup = vi.fn();
 const mockLinkGroup = vi.fn();
 const mockUnlinkGroup = vi.fn();
+const mockRevealGroupVar = vi.fn();
+const mockRevealGroupFile = vi.fn();
 // The service's own env-var keys, used to mark linked-group keys the service
 // overrides (w6/067). Empty by default = no overrides.
 const mockUseEnvVarKeys = vi.fn();
@@ -97,6 +99,8 @@ vi.mock(
     return {
       ...actual,
       useEnvGroups: (...a: unknown[]) => mockUseEnvGroups(...a),
+      useRevealEnvGroupVar: () => mockRevealGroupVar,
+      useRevealEnvGroupSecretFile: () => mockRevealGroupFile,
       useEnvGroupMutations: () => ({
         deleteGroup: mockDeleteGroup,
         linkGroup: mockLinkGroup,
@@ -147,6 +151,8 @@ beforeEach(() => {
   mockDeleteGroup.mockReset().mockResolvedValue(true);
   mockLinkGroup.mockReset().mockResolvedValue(true);
   mockUnlinkGroup.mockReset().mockResolvedValue(true);
+  mockRevealGroupVar.mockReset().mockResolvedValue("group-secret");
+  mockRevealGroupFile.mockReset().mockResolvedValue("group-file-content");
   mockUseEnvVarKeys.mockReset().mockReturnValue({
     keys: [],
     loading: false,

@@ -1155,12 +1155,34 @@ const enServices: Record<string, TranslationEntry> = {
       "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
-    message: "Show value",
-    description: "Environment row button to reveal a masked value",
+    message: "Show secret",
+    description:
+      "Linked environment group row button to reveal a masked value (Render's Show secret)",
+  },
+  "services.envShowSecretOne": {
+    message: "Show secret for {name}",
+    description:
+      "Accessible name of a linked environment group row's Show secret button naming the variable",
   },
   "services.envHideSecret": {
-    message: "Hide value",
-    description: "Environment row button to re-mask a revealed value",
+    message: "Hide secret",
+    description:
+      "Linked environment group row button to re-mask a revealed value (Render's Hide secret)",
+  },
+  "services.envHideSecretOne": {
+    message: "Hide secret for {name}",
+    description:
+      "Accessible name of a linked environment group row's Hide secret button naming the variable",
+  },
+  "services.envCopyValue": {
+    message: "Copy value",
+    description:
+      "Linked environment group row button to copy one variable's value (Render's Copy value)",
+  },
+  "services.envCopyValueOne": {
+    message: "Copy value for {name}",
+    description:
+      "Accessible name of a linked environment group row's Copy value button naming the variable",
   },
   "services.envRevealError": {
     message: "Couldn't load the value.",
@@ -7589,6 +7611,16 @@ const enServices: Record<string, TranslationEntry> = {
     message: "View contents of {name}",
     description:
       "Accessible name for View contents once the file has a name (m101/t013)",
+  },
+  "services.secretFileViewSecretFile": {
+    message: "View secret file",
+    description:
+      "Read-only linked environment group row button to open a secret file's contents (Render's View secret file)",
+  },
+  "services.secretFileViewSecretFileOne": {
+    message: "View secret file {name}",
+    description:
+      "Accessible name for View secret file naming the file (starts with the visible label)",
   },
   "services.secretFileEditContent": {
     message: "Edit contents",

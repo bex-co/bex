@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { SecretFileContentDialog } from "@/features/services/components/secret-file-content-dialog";
+import { codedGraphQLError } from "@/test/mocks/apollo";
+import { ADMIN_ONLY_REASON } from "@/test/mocks/admin-only";
 
 function deferred() {
   let resolve!: (value: string) => void;
@@ -97,5 +100,50 @@ describe("SecretFileContentDialog", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Done" })).toBeDisabled(),
     );
+  });
+
+  it("shows read-only contents with only Done and ignores edits when readOnly is set", async () => {
+    const onSave = vi.fn();
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderDialog({
+      readOnly: true,
+      reveal: async () => "secret-pem-body",
+      onSave,
+      onOpenChange,
+    });
+
+    const textbox = await screen.findByRole("textbox", { name: "Contents" });
+    expect(textbox).toHaveValue("secret-pem-body");
+    expect(textbox).toHaveAttribute("readonly");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+
+    await user.type(textbox, "extra");
+    expect(textbox).toHaveValue("secret-pem-body");
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("shows the server's refusal and hides the textbox when a readOnly reveal is refused", async () => {
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderDialog({
+      readOnly: true,
+      reveal: async () => {
+        throw codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED");
+      },
+      onOpenChange,
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      ADMIN_ONLY_REASON,
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    const done = screen.getByRole("button", { name: "Done" });
+    expect(done).toBeEnabled();
+    await user.click(done);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

@@ -1150,12 +1150,34 @@ const koServices: Record<string, TranslationEntry> = {
       "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
-    message: "값 표시",
-    description: "Environment row button to reveal a masked value",
+    message: "시크릿 표시",
+    description:
+      "Linked environment group row button to reveal a masked value (Render's Show secret)",
+  },
+  "services.envShowSecretOne": {
+    message: "{name} 시크릿 표시",
+    description:
+      "Accessible name of a linked environment group row's Show secret button naming the variable",
   },
   "services.envHideSecret": {
-    message: "값 숨기기",
-    description: "Environment row button to re-mask a revealed value",
+    message: "시크릿 숨기기",
+    description:
+      "Linked environment group row button to re-mask a revealed value (Render's Hide secret)",
+  },
+  "services.envHideSecretOne": {
+    message: "{name} 시크릿 숨기기",
+    description:
+      "Accessible name of a linked environment group row's Hide secret button naming the variable",
+  },
+  "services.envCopyValue": {
+    message: "값 복사",
+    description:
+      "Linked environment group row button to copy one variable's value (Render's Copy value)",
+  },
+  "services.envCopyValueOne": {
+    message: "{name} 값 복사",
+    description:
+      "Accessible name of a linked environment group row's Copy value button naming the variable",
   },
   "services.envRevealError": {
     message: "값을 불러오지 못했습니다.",
@@ -7546,6 +7568,16 @@ const koServices: Record<string, TranslationEntry> = {
     message: "{name} 내용 보기",
     description:
       "Accessible name for View contents once the file has a name (m101/t013)",
+  },
+  "services.secretFileViewSecretFile": {
+    message: "시크릿 파일 보기",
+    description:
+      "Read-only linked environment group row button to open a secret file's contents (Render's View secret file)",
+  },
+  "services.secretFileViewSecretFileOne": {
+    message: "시크릿 파일 {name} 보기",
+    description:
+      "Accessible name for View secret file naming the file (starts with the visible label)",
   },
   "services.secretFileEditContent": {
     message: "내용 편집",

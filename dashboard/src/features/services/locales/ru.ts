@@ -1173,12 +1173,34 @@ const ruServices: Record<string, TranslationEntry> = {
       "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
-    message: "Показать значение",
-    description: "Environment row button to reveal a masked value",
+    message: "Показать секрет",
+    description:
+      "Linked environment group row button to reveal a masked value (Render's Show secret)",
+  },
+  "services.envShowSecretOne": {
+    message: "Показать секрет для {name}",
+    description:
+      "Accessible name of a linked environment group row's Show secret button naming the variable",
   },
   "services.envHideSecret": {
-    message: "Скрыть значение",
-    description: "Environment row button to re-mask a revealed value",
+    message: "Скрыть секрет",
+    description:
+      "Linked environment group row button to re-mask a revealed value (Render's Hide secret)",
+  },
+  "services.envHideSecretOne": {
+    message: "Скрыть секрет для {name}",
+    description:
+      "Accessible name of a linked environment group row's Hide secret button naming the variable",
+  },
+  "services.envCopyValue": {
+    message: "Копировать значение",
+    description:
+      "Linked environment group row button to copy one variable's value (Render's Copy value)",
+  },
+  "services.envCopyValueOne": {
+    message: "Копировать значение для {name}",
+    description:
+      "Accessible name of a linked environment group row's Copy value button naming the variable",
   },
   "services.envRevealError": {
     message: "Не удалось загрузить значение.",
@@ -7729,6 +7751,16 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Показать содержимое {name}",
     description:
       "Accessible name for View contents once the file has a name (m101/t013)",
+  },
+  "services.secretFileViewSecretFile": {
+    message: "Просмотреть секретный файл",
+    description:
+      "Read-only linked environment group row button to open a secret file's contents (Render's View secret file)",
+  },
+  "services.secretFileViewSecretFileOne": {
+    message: "Просмотреть секретный файл {name}",
+    description:
+      "Accessible name for View secret file naming the file (starts with the visible label)",
   },
   "services.secretFileEditContent": {
     message: "Изменить содержимое",

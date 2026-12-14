@@ -1156,12 +1156,34 @@ const jaServices: Record<string, TranslationEntry> = {
       "Note under an environment row the service's render.yaml declares: it can be edited here, and the next Blueprint sync restores the file's value",
   },
   "services.envShowSecret": {
-    message: "値を表示",
-    description: "Environment row button to reveal a masked value",
+    message: "シークレットを表示",
+    description:
+      "Linked environment group row button to reveal a masked value (Render's Show secret)",
+  },
+  "services.envShowSecretOne": {
+    message: "{name} のシークレットを表示",
+    description:
+      "Accessible name of a linked environment group row's Show secret button naming the variable",
   },
   "services.envHideSecret": {
-    message: "値を非表示",
-    description: "Environment row button to re-mask a revealed value",
+    message: "シークレットを非表示",
+    description:
+      "Linked environment group row button to re-mask a revealed value (Render's Hide secret)",
+  },
+  "services.envHideSecretOne": {
+    message: "{name} のシークレットを非表示",
+    description:
+      "Accessible name of a linked environment group row's Hide secret button naming the variable",
+  },
+  "services.envCopyValue": {
+    message: "値をコピー",
+    description:
+      "Linked environment group row button to copy one variable's value (Render's Copy value)",
+  },
+  "services.envCopyValueOne": {
+    message: "{name} の値をコピー",
+    description:
+      "Accessible name of a linked environment group row's Copy value button naming the variable",
   },
   "services.envRevealError": {
     message: "値を読み込めませんでした。",
@@ -7585,6 +7607,16 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{name} の内容を表示",
     description:
       "Accessible name for View contents once the file has a name (m101/t013)",
+  },
+  "services.secretFileViewSecretFile": {
+    message: "シークレットファイルを表示",
+    description:
+      "Read-only linked environment group row button to open a secret file's contents (Render's View secret file)",
+  },
+  "services.secretFileViewSecretFileOne": {
+    message: "シークレットファイル {name} を表示",
+    description:
+      "Accessible name for View secret file naming the file (starts with the visible label)",
   },
   "services.secretFileEditContent": {
     message: "内容を編集",

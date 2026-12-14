@@ -44,7 +44,7 @@ Total: **12 tasks, about 7h35m**.
     - The link reads "Set up OIDC" for one provider and "Set up {provider}" for each when there are several. It opens `https://render.com/docs/oidc#{aws|gcp|anthropic|openai}-setup`, because Render's docs helper prefixes `https://render.com/docs`. Render's dashboard has no OIDC page of its own.
   - **Dismissal:** remembered per provider in `localStorage` (`render-oidc-recommendation-dismissed`), synced across tabs through the `storage` event. While any provider found is undismissed, the banner lists every provider found.
   - **Gating:** only `isStatic`. No flag, experiment or plan check, so Hobby workspaces see it although Render's Managed OIDC needs Pro or higher.
-  - **Where:** a service's Environment Variables and Secret Files, the env group page, and the linked env groups' read-only tables on the service page. bex shows linked groups as key badges, not tables, so that last place does not apply.
+  - **Where:** a service's Environment Variables and Secret Files, the env group page, and the linked env groups' read-only tables on the service page. ~~bex shows linked groups as key badges, not tables, so that last place does not apply.~~ Linked groups on the service page now render read-only variable and secret-file tables ([w35/m1084](../../../w35/done/m1084/README.md)), each with its own OIDC recommendation banner ([w1/212](../../done/212.md)).
   - **Key names:**
     - `(?:^|_)OPENAI(?:_[A-Z0-9]+)*_(?:KEY|TOKEN|SECRET)$`
     - `(?:^|_)(?:ANTHROPIC|CLAUDE)(?:_[A-Z0-9]+)*_(?:KEY|TOKEN|SECRET)$`

@@ -13,6 +13,8 @@ import type { OidcProvider } from "@/features/services/lib/oidc-recommendation";
 
 const revealEnv = vi.fn();
 const revealFile = vi.fn();
+const revealGroupVar = vi.fn();
+const revealGroupFile = vi.fn();
 let groups: EnvGroupView[] = [];
 let serviceType = "web_service";
 
@@ -87,6 +89,8 @@ vi.mock(
       error: undefined,
       refetch: vi.fn().mockResolvedValue(groups),
     }),
+    useRevealEnvGroupVar: () => revealGroupVar,
+    useRevealEnvGroupSecretFile: () => revealGroupFile,
     useEnvGroupMutations: () => ({
       deleteGroup: vi.fn(),
       linkGroup: vi.fn(),
@@ -137,6 +141,8 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
   revealEnv.mockReset();
   revealFile.mockReset();
+  revealGroupVar.mockReset();
+  revealGroupFile.mockReset();
   serviceType = "web_service";
   groups = [
     group("ai-keys", { envVarKeys: ["OPENAI_API_KEY", "PORT"] }),
@@ -252,6 +258,8 @@ describe("EnvGroupsPanel: the OIDC recommendation under a linked group", () => {
     expect(screen.getByText(TITLE)).toBeInTheDocument();
     expect(revealEnv).not.toHaveBeenCalled();
     expect(revealFile).not.toHaveBeenCalled();
+    expect(revealGroupVar).not.toHaveBeenCalled();
+    expect(revealGroupFile).not.toHaveBeenCalled();
     for (const args of vi.mocked(useOidcRecommendedProviders).mock.calls) {
       expect(args).toEqual([false]);
     }
