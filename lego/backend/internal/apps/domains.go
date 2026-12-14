@@ -2314,6 +2314,17 @@ func (s *Service) AddDomain(ctx context.Context, appName, hostname string) (Doma
 // addDomainPair is AddDomain plus the auto-paired sibling's view when this
 // call created it (nil otherwise) — REST's 201 array renders both without a
 // second authorized read.
+// authorizeAddDomain is the add's authorization head, mirroring addOne's
+// opening steps and audit naming: REST's add-domain adapter runs it before
+// judging the body's name presence, so an unauthorized caller reads the
+// authz refusal, never that 400. addOne re-runs it on the verb path, so the
+// head changes nothing for an authorized caller.
+func (s *Service) authorizeAddDomain(ctx context.Context, appName string) error {
+	ctx = core.WithAuditVerb(core.WithRequestMemo(ctx), core.AuditVerbAddDomain)
+	_, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbAddDomain, core.RelCanCreate, appName)
+	return err
+}
+
 func (s *Service) addDomainPair(ctx context.Context, appName, hostname string) (DomainView, *DomainView, error) {
 	// One index of the platform's host claims serves both adds: the sibling
 	// add's check can only differ by this App's own claims, which are exempt.
