@@ -938,39 +938,41 @@ type DeliveryFilter struct {
 }
 
 func (s *Service) ListDeliveriesFiltered(ctx context.Context, ownerID, endpointID string, filter DeliveryFilter) ([]DeliveryView, error) {
-	ctx, err := s.scopeDeliveries(ctx, "webhooks.ListDeliveriesFiltered", ownerID, endpointID)
+	ctx, ep, err := s.scopeDeliveries(ctx, "webhooks.ListDeliveriesFiltered", ownerID, endpointID)
 	if err != nil {
 		return nil, err
 	}
-	return s.listDeliveriesFetched(ctx, endpointID, filter)
+	return s.listDeliveriesFetched(ctx, ep, filter)
 }
 
-// scopeDeliveries scopes the endpoint's workspace and authorizes the member
-// read, in that order. Adapters scope first so an unauthorized caller reads
-// the authz refusal before any filter argument is judged. The verb is
-// explicit so the denial audits as webhooks.ListDeliveriesFiltered, as the
+// scopeDeliveries scopes the endpoint's workspace, authorizes the member read,
+// and loads the endpoint, in that order. Adapters call it before judging any
+// filter argument so an unauthorized caller reads the authz refusal and an
+// authorized caller naming a nonexistent endpoint reads 404/NOT_FOUND, never a
+// 400 naming which filter argument was wrong. The verb is explicit so the
+// denial audits as webhooks.ListDeliveriesFiltered, as the
 // s.ListDeliveriesFiltered call recorded, instead of a closure's frame.
-func (s *Service) scopeDeliveries(ctx context.Context, verb, ownerID, endpointID string) (context.Context, error) {
+func (s *Service) scopeDeliveries(ctx context.Context, verb, ownerID, endpointID string) (context.Context, store.WebhookEndpoint, error) {
 	ctx, err := s.scopeEndpoint(ctx, ownerID, endpointID)
 	if err != nil {
-		return ctx, err
+		return ctx, store.WebhookEndpoint{}, err
 	}
 	if err := s.AuthorizeAs(ctx, verb, core.RelCanView); err != nil {
-		return ctx, err
+		return ctx, store.WebhookEndpoint{}, err
 	}
-	return ctx, nil
-}
-
-// listDeliveriesFetched is ListDeliveriesFiltered past scope and
-// authorization: the endpoint read and the filtered, paged history.
-func (s *Service) listDeliveriesFetched(ctx context.Context, endpointID string, filter DeliveryFilter) ([]DeliveryView, error) {
 	if s.Store == nil {
-		return nil, core.ErrWebhooksUnavailable
+		return ctx, store.WebhookEndpoint{}, core.ErrWebhooksUnavailable
 	}
 	ep, err := s.Store.GetWebhookEndpoint(ctx, s.WorkspaceOrDefault(ctx), endpointID)
 	if err != nil {
-		return nil, mapStoreErr(err)
+		return ctx, store.WebhookEndpoint{}, mapStoreErr(err)
 	}
+	return ctx, ep, nil
+}
+
+// listDeliveriesFetched is ListDeliveriesFiltered past scope, authorization,
+// and endpoint lookup: filter validation and the paged history read.
+func (s *Service) listDeliveriesFetched(ctx context.Context, ep store.WebhookEndpoint, filter DeliveryFilter) ([]DeliveryView, error) {
 	after, err := core.DecodeKeysetCursor(filter.Cursor)
 	if err != nil {
 		return nil, err
@@ -985,7 +987,7 @@ func (s *Service) listDeliveriesFetched(ctx context.Context, endpointID string, 
 	// The store clamps limit to the shared page bounds (the ListServiceEvents
 	// convention) — no second feature-side clamp.
 	rows, err := s.Store.ListWebhookAttempts(ctx, store.WebhookAttemptFilter{
-		EndpointID: endpointID, SentAfter: filter.SentAfter, SentBefore: filter.SentBefore,
+		EndpointID: ep.ID, SentAfter: filter.SentAfter, SentBefore: filter.SentBefore,
 		Status: filter.Status, AfterAt: after.At, AfterKey: after.Key, Limit: filter.Limit,
 	})
 	if err != nil {

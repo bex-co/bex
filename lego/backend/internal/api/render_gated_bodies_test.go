@@ -548,3 +548,42 @@ func TestPostgresLogsAuthzBeforeValidationThroughComposedStack(t *testing.T) {
 		t.Fatalf("REST limit error leaked caller input or strconv internals: %s", w.Body.String())
 	}
 }
+
+// TestKeyValueLogsAuthzBeforeValidationThroughComposedStack exercises the
+// production datastoreLogsAdapter(logSvc) wiring for canonical red- IDs across
+// REST, GraphQL, and MCP: nonexistent IDs return 404/NOT_FOUND before
+// startTime/limit validation runs, while an existing store rejects invalid
+// params with 400.
+func TestKeyValueLogsAuthzBeforeValidationThroughComposedStack(t *testing.T) {
+	const (
+		existingID    = "red-logsauthz0000000000"
+		nonexistentID = "red-00000000000000000000"
+	)
+	cl := fakeClient(&appv1alpha1.KeyValue{
+		ObjectMeta: metav1.ObjectMeta{Name: existingID, Namespace: "default"},
+		Spec:       appv1alpha1.KeyValueSpec{Name: "logs-kv", Plan: "free"},
+	})
+	h, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
+
+	for _, qs := range []string{"?startTime=not-a-date", "?limit=bogus", "?limit=999"} {
+		w := do(t, h, http.MethodGet, "/v1/key-value/"+nonexistentID+"/logs"+qs, testToken, "")
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET /v1/key-value/%s/logs%s = %d %s, want 404", nonexistentID, qs, w.Code, w.Body.String())
+		}
+	}
+	w := do(t, h, http.MethodPost, "/graphql", testToken,
+		`{"query":"query { keyValueLogs(id: \"`+nonexistentID+`\", startTime: \"not-a-date\", limit: 999) { message } }"}`)
+	if !strings.Contains(w.Body.String(), "NOT_FOUND") {
+		t.Fatalf("GQL keyValueLogs nonexistent = %d %s, want NOT_FOUND", w.Code, w.Body.String())
+	}
+	res := mcpCall(t, srv, core.Identity{Subject: "test-user", Method: "session"}, "get_key_value_logs",
+		map[string]any{"keyValueId": nonexistentID, "startTime": "not-a-date", "limit": 999})
+	if !res.IsError || !strings.Contains(mcpText(res), "NOT_FOUND") {
+		t.Fatalf("MCP get_key_value_logs nonexistent = isError:%v text:%q, want NOT_FOUND", res.IsError, mcpText(res))
+	}
+
+	w = do(t, h, http.MethodGet, "/v1/key-value/"+existingID+"/logs?startTime=not-a-date", testToken, "")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("GET /v1/key-value/%s/logs?startTime=not-a-date = %d %s, want 400", existingID, w.Code, w.Body.String())
+	}
+}

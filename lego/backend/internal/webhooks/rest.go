@@ -249,7 +249,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// reads the authz refusal, never a 400 naming which argument was
 		// wrong. PageParams is lenient, so it stays ahead.
 		cursor, limit := core.PageParams(q)
-		ctx, err := s.scopeDeliveries(r.Context(), "webhooks.ListDeliveriesFiltered", q.Get("ownerId"), r.PathValue("id"))
+		ctx, ep, err := s.scopeDeliveries(r.Context(), "webhooks.ListDeliveriesFiltered", q.Get("ownerId"), r.PathValue("id"))
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -259,7 +259,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		views, err := s.listDeliveriesFetched(ctx, r.PathValue("id"), DeliveryFilter{
+		views, err := s.listDeliveriesFetched(ctx, ep, DeliveryFilter{
 			Cursor: cursor, Limit: limit, SentAfter: window.After, SentBefore: window.Before,
 			Status: q.Get("status"),
 		})

@@ -120,7 +120,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// window are judged, like the REST deliveries read: an
 		// unauthorized caller reads the authz refusal, never a 400
 		// naming which argument was wrong.
-		ctx, err := s.scopeDeliveries(ctx, "webhooks.ListDeliveriesFiltered", core.NamedWorkspace(ctx), in.ID)
+		ctx, ep, err := s.scopeDeliveries(ctx, "webhooks.ListDeliveriesFiltered", core.NamedWorkspace(ctx), in.ID)
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}
@@ -136,7 +136,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}
-		views, err := s.listDeliveriesFetched(ctx, in.ID, DeliveryFilter{
+		views, err := s.listDeliveriesFetched(ctx, ep, DeliveryFilter{
 			Cursor: in.Cursor, Limit: limit, SentAfter: sentAfter, SentBefore: sentBefore, Status: in.Status,
 		})
 		if err != nil {

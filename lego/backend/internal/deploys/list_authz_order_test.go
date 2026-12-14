@@ -144,6 +144,45 @@ func TestMCPListDeploysAuthorizesBeforeJudgingFilter(t *testing.T) {
 	}
 }
 
+// TestDeployListNonexistentServiceBeforeJudgingFilter pins w34-routine/172:
+// an authorized caller listing deploys for a nonexistent service ID with bad
+// timestamps or limit receives 404 / NOT_FOUND across REST, GraphQL, and MCP.
+func TestDeployListNonexistentServiceBeforeJudgingFilter(t *testing.T) {
+	const missingID = "srv-00000000000000000000"
+	ds := newFakeStore()
+	seedHistory(ds)
+	svc, _ := newService(ds, sampleApp("web", "srv-1"))
+
+	drive := newRESTHarness(t, svc)
+	for _, qs := range []string{"?createdAfter=not-a-date", "?limit=-1"} {
+		if rec := drive(http.MethodGet, "/v1/services/"+missingID+"/deploys"+qs); rec.Code != http.StatusNotFound {
+			t.Errorf("nonexistent REST deploys(%s) = %d %s, want 404", qs, rec.Code, rec.Body)
+		}
+	}
+
+	schema := testSchema(t, svc)
+	for _, q := range []string{
+		`{ deploys(serviceId: "` + missingID + `", createdAfter: "not-a-date") { id } }`,
+		`{ deploys(serviceId: "` + missingID + `", limit: -1) { id } }`,
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: q})
+		if len(res.Errors) == 0 || !strings.Contains(strings.ToLower(res.Errors[0].Message), "not found") {
+			t.Errorf("nonexistent GQL %s = %+v, want not found", q, res.Errors)
+		}
+	}
+
+	cs := newMCPSession(t, svc)
+	for _, args := range []map[string]any{
+		{"serviceId": missingID, "createdAfter": "not-a-date"},
+		{"serviceId": missingID, "limit": -1},
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_deploys", Arguments: args})
+		if msg := mcpCallText(res, err); !strings.Contains(msg, "NOT_FOUND") && !strings.Contains(strings.ToLower(msg), "not found") {
+			t.Errorf("nonexistent MCP list_deploys(%v) = %q, want NOT_FOUND", args, msg)
+		}
+	}
+}
+
 // mcpCallText renders whatever a tool call answered — transport error,
 // tool error result, or payload — as one string for assertions.
 func mcpCallText(res *mcp.CallToolResult, err error) string {

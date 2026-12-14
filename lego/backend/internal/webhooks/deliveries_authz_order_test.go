@@ -136,6 +136,102 @@ func TestDeliveriesScopeBeforeJudgingArguments(t *testing.T) {
 	}
 }
 
+// TestDeliveriesNonexistentEndpointBeforeJudgingArguments pins w34-routine/172:
+// an authorized caller querying deliveries for a nonexistent webhook endpoint
+// with malformed timestamp or limit arguments receives 404 / NOT_FOUND rather
+// than 400 across REST, GraphQL, and MCP, matching deploys and datastore logs.
+func TestDeliveriesNonexistentEndpointBeforeJudgingArguments(t *testing.T) {
+	const missingID = "whk-00000000000000000000"
+	ctx := context.Background()
+
+	allowed, existingID := allowedDeliveriesService(t)
+
+	// REST: nonexistent endpoint + malformed time bounds -> 404 (never 400).
+	for _, qs := range []string{"?sentAfter=not-a-date", "?sentBefore=not-a-date", "?status=bogus"} {
+		if rec := webhookREST(t, allowed, http.MethodGet, "/v1/webhooks/"+missingID+"/events"+qs, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("authorized REST nonexistent events(%s) = %d %s, want 404", qs, rec.Code, rec.Body.String())
+		}
+	}
+
+	// GraphQL: nonexistent endpoint + malformed limit/timestamps -> NOT_FOUND.
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: allowed.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{`, limit: -1`, `, sentAfter: "not-a-date"`, `, sentBefore: "not-a-date"`, `, status: "bogus"`} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: `{ webhookDeliveries(endpointId: "` + missingID + `"` + args + `) { id } }`,
+		})
+		if len(res.Errors) == 0 || !strings.Contains(strings.ToLower(res.Errors[0].Message), "not found") {
+			t.Errorf("authorized GQL nonexistent webhookDeliveries(%s) = %+v, want not found", args, res.Errors)
+		}
+	}
+
+	// MCP: nonexistent endpoint + malformed limit/timestamps -> NOT_FOUND.
+	cs := webhookMCPClient(t, ctx, allowed)
+	for _, args := range []map[string]any{
+		{"id": missingID, "limit": -1},
+		{"id": missingID, "sentAfter": "not-a-date"},
+		{"id": missingID, "sentBefore": "not-a-date"},
+		{"id": missingID, "status": "bogus"},
+	} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_webhook_deliveries", Arguments: args})
+		if msg := mcpCallText(res, err); !strings.Contains(msg, "NOT_FOUND") && !strings.Contains(strings.ToLower(msg), "not found") {
+			t.Errorf("authorized MCP nonexistent list_webhook_deliveries(%v) = %q, want NOT_FOUND", args, msg)
+		}
+	}
+
+	// Control: existing endpoint with malformed arguments still gets 400 on GraphQL and MCP.
+	res := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: `{ webhookDeliveries(endpointId: "` + existingID + `", sentAfter: "not-a-date") { id } }`,
+	})
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "sentAfter") {
+		t.Errorf("authorized GQL existing webhookDeliveries(bad sentAfter) = %+v, want sentAfter 400", res.Errors)
+	}
+	mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_webhook_deliveries",
+		Arguments: map[string]any{"id": existingID, "sentAfter": "not-a-date"},
+	})
+	if msg := mcpCallText(mcpRes, err); !strings.Contains(msg, "sentAfter") {
+		t.Errorf("authorized MCP existing list_webhook_deliveries(bad sentAfter) = %q, want sentAfter error", msg)
+	}
+
+	// Unauthorized caller on a nonexistent endpoint still gets 403/FORBIDDEN
+	// (never 404 or 400), confirming authorization stays ahead of lookup.
+	denied, _ := deniedDeliveriesService(t)
+	if rec := webhookREST(t, denied, http.MethodGet, "/v1/webhooks/"+missingID+"/events?sentAfter=not-a-date", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("denied REST nonexistent events(bad sentAfter) = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	deniedSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: denied.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = graphql.Do(graphql.Params{
+		Schema:        deniedSchema,
+		Context:       ctx,
+		RequestString: `{ webhookDeliveries(endpointId: "` + missingID + `", sentAfter: "not-a-date") { id } }`,
+	})
+	if len(res.Errors) == 0 || !strings.Contains(strings.ToLower(res.Errors[0].Message), "forbidden") {
+		t.Errorf("denied GQL nonexistent webhookDeliveries(bad sentAfter) = %+v, want forbidden", res.Errors)
+	}
+	deniedCS := webhookMCPClient(t, ctx, denied)
+	mcpRes, err = deniedCS.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_webhook_deliveries",
+		Arguments: map[string]any{"id": missingID, "sentAfter": "not-a-date"},
+	})
+	if msg := mcpCallText(mcpRes, err); !strings.Contains(strings.ToLower(msg), "forbidden") {
+		t.Errorf("denied MCP nonexistent list_webhook_deliveries(bad sentAfter) = %q, want forbidden", msg)
+	}
+}
+
 func mcpCallText(res *mcp.CallToolResult, err error) string {
 	if err != nil {
 		return err.Error()

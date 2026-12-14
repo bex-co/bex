@@ -125,7 +125,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// and window are judged, like the REST deliveries read:
 				// an unauthorized caller reads the authz refusal, never a
 				// 400 naming which argument was wrong.
-				ctx, err := s.scopeDeliveries(p.Context, "webhooks.ListDeliveriesFiltered", gqlutil.Str(p.Args, "ownerId"), p.Args["endpointId"].(string))
+				ctx, ep, err := s.scopeDeliveries(p.Context, "webhooks.ListDeliveriesFiltered", gqlutil.Str(p.Args, "ownerId"), p.Args["endpointId"].(string))
 				if err != nil {
 					return nil, err
 				}
@@ -141,7 +141,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.listDeliveriesFetched(ctx, p.Args["endpointId"].(string), DeliveryFilter{
+				return s.listDeliveriesFetched(ctx, ep, DeliveryFilter{
 					Cursor: gqlutil.Str(p.Args, "cursor"), Limit: limit,
 					SentAfter: sentAfter, SentBefore: sentBefore, Status: gqlutil.Str(p.Args, "status"),
 				})
