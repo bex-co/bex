@@ -93,3 +93,29 @@ func TestCrossTenantSetCookieRulesAreNotEmitted(t *testing.T) {
 		t.Errorf("error response X-Kept = %q, want yes", errHdr.Get("X-Kept"))
 	}
 }
+
+func TestEdgeOwnedHeaderRulesAreNotEmitted(t *testing.T) {
+	headers := []appv1alpha1.StaticHeader{
+		{Path: "/*", Name: "x-render-routing", Value: "suspend-by-user"},
+		{Path: "/*", Name: "CF-Cache-Status", Value: "HIT"},
+		{Path: "/*", Name: " cf-ray ", Value: "forged-ray"},
+		{Path: "/*", Name: "RNDR-ID", Value: "forged-id"},
+		{Path: "/*", Name: "x-render-origin-server", Value: "forged-origin"},
+		{Path: "/*", Name: "X-Kept", Value: "yes"},
+	}
+	for label, apply := range map[string]func(http.Header, []appv1alpha1.StaticHeader, string){
+		"applyHeaders":      applyHeaders,
+		"applyErrorHeaders": applyErrorHeaders,
+	} {
+		hdr := make(http.Header)
+		apply(hdr, headers, "/page")
+		for _, blocked := range []string{"X-Render-Routing", "Cf-Cache-Status", "Cf-Ray", "Rndr-Id", "X-Render-Origin-Server"} {
+			if vals := hdr.Values(blocked); len(vals) != 0 {
+				t.Errorf("%s emitted edge-owned %s = %q", label, blocked, vals)
+			}
+		}
+		if got := hdr.Get("X-Kept"); got != "yes" {
+			t.Errorf("%s X-Kept = %q, want yes", label, got)
+		}
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/bex-co/bex/lego/operator/internal/edgecache"
+	"github.com/bex-co/bex/lego/operator/internal/notserving"
 )
 
 // Every answer the static server sends reports how Render's CDN would have
@@ -60,8 +61,25 @@ func fileCacheStatus(cached bool, hdr http.Header) string {
 	return "MISS"
 }
 
+// edgeOwnedHeaders are canonical response headers owned by Render's and bex's
+// edge on static-site responses: CF-Cache-Status is written by staticserver,
+// X-Render-Routing is written only by platform routing (suspended / no-deploy /
+// no-server), Cf-Ray and Rndr-Id are minted by Traefik's clientipheaders
+// sanitizer, and X-Render-Origin-Server belongs to Render's web-service edge.
+// A header rule naming one is accepted by the API and skipped on emit; an
+// external-rewrite upstream's copy is stripped so it cannot spoof platform
+// routing or duplicate edge tracing headers.
+var edgeOwnedHeaders = map[string]struct{}{
+	http.CanonicalHeaderKey(edgecache.StatusHeader):   {},
+	http.CanonicalHeaderKey(notserving.RoutingHeader): {},
+	"Cf-Ray":                 {},
+	"Rndr-Id":                {},
+	"X-Render-Origin-Server": {},
+}
+
 // edgeOwnedHeader reports whether a header rule names a header Render's edge
 // overwrites: the API accepts the rule, and it has no effect.
 func edgeOwnedHeader(name string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), edgecache.StatusHeader)
+	_, owned := edgeOwnedHeaders[http.CanonicalHeaderKey(strings.TrimSpace(name))]
+	return owned
 }

@@ -17,17 +17,21 @@ limitations under the License.
 package staticserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/edgecache"
 	"github.com/bex-co/bex/lego/types/netutil"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // External rewrites (w8/184). Render's redirects-and-rewrites page says a
@@ -60,6 +64,7 @@ const (
 	// slot per request for up to proxyTimeout, and must not take the rest.
 	maxConcurrentProxies = 256
 	maxSiteProxies       = 32
+	proxyCopyBufferBytes = 32 << 10
 )
 
 // hopByHop are the headers a proxy must not forward (RFC 9110 §7.6.1).
@@ -74,6 +79,8 @@ type externalProxy struct {
 	gate   *fetchGate
 	// maxResponse bounds the response streamed back (maxProxyResponseBytes).
 	maxResponse int64
+	// timeout bounds the whole upstream request and response copy (proxyTimeout).
+	timeout time.Duration
 }
 
 // newExternalProxy builds the proxy over the platform's SSRF dialer; unsafe
@@ -93,7 +100,7 @@ func newExternalProxy(unsafe func(net.IP) bool) *externalProxy {
 		// A redirect is the destination's answer, not this server's to follow: it
 		// would be a second, unvalidated destination.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, gate: newFetchGate(maxConcurrentProxies, 0, maxSiteProxies), maxResponse: maxProxyResponseBytes}
+	}, gate: newFetchGate(maxConcurrentProxies, 0, maxSiteProxies), maxResponse: maxProxyResponseBytes, timeout: proxyTimeout}
 }
 
 // serveExternalRewrite proxies r to target and writes the answer, with the
@@ -119,7 +126,7 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	}
 	defer h.external.gate.release(site.AppID)
 
-	ctx, cancel := context.WithTimeout(r.Context(), proxyTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), cmp.Or(h.external.timeout, proxyTimeout))
 	defer cancel()
 	body := io.Reader(nil)
 	if r.Body != nil && r.Body != http.NoBody {
@@ -158,12 +165,15 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	defer func() { _ = resp.Body.Close() }()
 
 	hdr := w.Header()
-	for name, values := range resp.Header {
-		hdr[name] = append([]string(nil), values...)
-	}
+	copyProxyResponseHeaders(hdr, resp.Header, site.PlatformHost)
 	stripHopByHop(hdr)
 	hdr.Del("Content-Length") // re-framed by the response writer below
 	applyHeaders(hdr, site.Headers, requestPath)
+	if site.PlatformHost {
+		// Match setFileHeaders: platform-host HSTS cannot be downgraded or
+		// suppressed by an upstream or custom header rule.
+		hdr.Set("Strict-Transport-Security", defaultStrictTransportSecurity)
+	}
 	// Not one of the site's files: Render's edge reports such an answer as
 	// it reports a web service's, whatever the destination sent (w4/m703).
 	hdr.Set(edgecache.StatusHeader, "DYNAMIC")
@@ -171,11 +181,90 @@ func (h *Handler) serveExternalRewrite(w http.ResponseWriter, r *http.Request, s
 	if r.Method == http.MethodHead {
 		return
 	}
-	limit := h.external.maxResponse
-	if n, _ := io.Copy(w, io.LimitReader(resp.Body, limit)); n == limit {
-		// More than the budget: abort the response (ADR103 F3), so the visitor
-		// sees a broken transfer instead of a truncated body under a success.
-		if extra, _ := resp.Body.Read(make([]byte, 1)); extra > 0 {
+	copyProxyBody(w, r.Context(), resp.Body, h.external.maxResponse, shouldStreamProxyResponse(resp, hdr))
+}
+
+var proxyCopyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, proxyCopyBufferBytes)
+		return &b
+	},
+}
+
+// copyProxyResponseHeaders copies upstream response headers in canonical form,
+// skipping platform-owned edge headers so an upstream cannot spoof routing or
+// duplicate edge tracing headers. On the shared platform suffix (*.onbex.co),
+// any Set-Cookie carrying a Domain attribute is dropped (matching applyHeaders),
+// while host-only cookies and all custom-domain cookies pass through intact.
+func copyProxyResponseHeaders(dst, src http.Header, platformHost bool) {
+	for name, values := range src {
+		canon := http.CanonicalHeaderKey(name)
+		if _, owned := edgeOwnedHeaders[canon]; owned {
+			continue
+		}
+		if canon == "Set-Cookie" && platformHost {
+			for _, v := range values {
+				if !appv1alpha1.CrossTenantSetCookie(canon, v) {
+					dst[canon] = append(dst[canon], v)
+				}
+			}
+			continue
+		}
+		dst[canon] = append(dst[canon], values...)
+	}
+}
+
+// shouldStreamProxyResponse reports whether resp should flush headers and each
+// body chunk immediately: SSE (text/event-stream) or unknown-length / chunked
+// streaming bodies, excluding bodyless 204/304 answers.
+func shouldStreamProxyResponse(resp *http.Response, hdr http.Header) bool {
+	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
+		return false
+	}
+	if resp.ContentLength < 0 {
+		return true
+	}
+	mediaType, _, err := mime.ParseMediaType(hdr.Get("Content-Type"))
+	return err == nil && mediaType == "text/event-stream"
+}
+
+// copyProxyBody copies up to limit bytes from body to w, aborting via
+// http.ErrAbortHandler if the upstream exceeds limit (ADR103 F3) or fails
+// mid-stream while the client is still connected. When stream is true, headers
+// and each written chunk are flushed incrementally via ResponseController.
+func copyProxyBody(w http.ResponseWriter, clientCtx context.Context, body io.Reader, limit int64, stream bool) {
+	var rc *http.ResponseController
+	if stream {
+		rc = http.NewResponseController(w)
+		_ = rc.Flush()
+	}
+	bp := proxyCopyBufPool.Get().(*[]byte)
+	defer proxyCopyBufPool.Put(bp)
+	buf := *bp
+	var written int64
+	for {
+		rem := limit - written
+		readMax := int64(len(buf))
+		if rem < readMax {
+			readMax = rem + 1
+		}
+		n, rerr := body.Read(buf[:readMax])
+		if n > 0 {
+			if int64(n) > rem {
+				panic(http.ErrAbortHandler)
+			}
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			written += int64(n)
+			if stream {
+				_ = rc.Flush()
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) || clientCtx.Err() != nil {
+				return
+			}
 			panic(http.ErrAbortHandler)
 		}
 	}

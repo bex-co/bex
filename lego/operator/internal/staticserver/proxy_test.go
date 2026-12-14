@@ -17,15 +17,22 @@ limitations under the License.
 package staticserver
 
 import (
+	"bufio"
+	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/notserving"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -318,4 +325,714 @@ func mustParseURL(t *testing.T, raw string) *url.URL {
 		t.Fatal(err)
 	}
 	return u
+}
+
+type hostMapResolver map[string]Site
+
+func (m hostMapResolver) Resolve(host string) (Site, bool) {
+	s, ok := m[strings.ToLower(host)]
+	return s, ok
+}
+
+const customDomainHost = "app.example.com"
+
+func newDualHostExternalHandler(baseSite Site) *Handler {
+	baseSite.AppID, baseSite.Revision = appID, rev
+	platformSite := baseSite
+	platformSite.PlatformHost = true
+	customSite := baseSite
+	customSite.PlatformHost = false
+	h := New(hostMapResolver{
+		testHost:         platformSite,
+		customDomainHost: customSite,
+	}, newFakeOrigin(nil), 1<<20)
+	h.external = newExternalProxy(func(net.IP) bool { return false })
+	return h
+}
+
+// nonFlushingWriter exposes only http.ResponseWriter so ResponseController.Flush
+// returns http.ErrNotSupported.
+type nonFlushingWriter struct {
+	hdr  http.Header
+	code int
+	body strings.Builder
+}
+
+func (w *nonFlushingWriter) Header() http.Header         { return w.hdr }
+func (w *nonFlushingWriter) WriteHeader(code int)        { w.code = code }
+func (w *nonFlushingWriter) Write(p []byte) (int, error) { return w.body.Write(p) }
+
+// TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS verifies w33/m1110
+// t001: on the shared platform suffix (*.onbex.co), upstream Domain= Set-Cookie
+// headers are stripped and default HSTS is enforced even over upstream max-age=0
+// or custom rules, while custom domains pass upstream Set-Cookie and HSTS
+// through unchanged.
+func TestExternalRewriteFiltersPlatformHostCookiesAndEnforcesHSTS(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "host=1; Path=/")
+		w.Header().Add("Set-Cookie", "bad1=1; Domain=.onbex.co")
+		w.Header().Add("Set-Cookie", "bad2=1; Domain=onbex.co")
+		w.Header().Add("Set-Cookie", "bad3=1; Domain = .onbex.co")
+		w.Header().Add("Set-Cookie", "bad4=1; Domain\t= onbex.co; Path=/")
+		w.Header().Add("Set-Cookie", "custom=1; Domain=example.com")
+		w.Header().Add("Set-Cookie", "host2=2; HttpOnly; Secure; SameSite=Lax")
+		if hsts := r.Header.Get("X-Want-HSTS"); hsts != "" {
+			w.Header().Set("Strict-Transport-Security", hsts)
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer upstream.Close()
+
+	h := newDualHostExternalHandler(Site{
+		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}},
+		Headers: []appv1alpha1.StaticHeader{
+			{Path: "/api/rule/*", Name: "Strict-Transport-Security", Value: "max-age=60"},
+		},
+	})
+
+	wantPlatformCookies := []string{"host=1; Path=/", "host2=2; HttpOnly; Secure; SameSite=Lax"}
+	wantCustomCookies := []string{
+		"host=1; Path=/",
+		"bad1=1; Domain=.onbex.co",
+		"bad2=1; Domain=onbex.co",
+		"bad3=1; Domain = .onbex.co",
+		"bad4=1; Domain\t= onbex.co; Path=/",
+		"custom=1; Domain=example.com",
+		"host2=2; HttpOnly; Secure; SameSite=Lax",
+	}
+
+	for _, tc := range []struct {
+		name         string
+		host         string
+		path         string
+		method       string
+		upstreamHSTS string
+		wantCookies  []string
+		wantHSTS     string
+	}{
+		{
+			name:         "platform host drops Domain cookies and overrides upstream max-age=0",
+			host:         testHost,
+			path:         "/api/test",
+			method:       http.MethodGet,
+			upstreamHSTS: "max-age=0",
+			wantCookies:  wantPlatformCookies,
+			wantHSTS:     defaultStrictTransportSecurity,
+		},
+		{
+			name:        "platform host injects default HSTS when upstream omits it (POST)",
+			host:        testHost,
+			path:        "/api/test",
+			method:      http.MethodPost,
+			wantCookies: wantPlatformCookies,
+			wantHSTS:    defaultStrictTransportSecurity,
+		},
+		{
+			name:         "platform host overrides custom HSTS rule (HEAD)",
+			host:         testHost,
+			path:         "/api/rule/test",
+			method:       http.MethodHead,
+			upstreamHSTS: "max-age=0",
+			wantCookies:  wantPlatformCookies,
+			wantHSTS:     defaultStrictTransportSecurity,
+		},
+		{
+			name:         "custom domain preserves upstream Domain cookies and HSTS",
+			host:         "app.example.com",
+			path:         "/api/test",
+			method:       http.MethodGet,
+			upstreamHSTS: "max-age=600; includeSubDomains",
+			wantCookies:  wantCustomCookies,
+			wantHSTS:     "max-age=600; includeSubDomains",
+		},
+		{
+			name:        "custom domain omits HSTS when upstream omits it",
+			host:        "app.example.com",
+			path:        "/api/test",
+			method:      http.MethodGet,
+			wantCookies: wantCustomCookies,
+			wantHSTS:    "",
+		},
+		{
+			name:         "custom domain lets site HSTS header rule apply",
+			host:         "app.example.com",
+			path:         "/api/rule/test",
+			method:       http.MethodGet,
+			upstreamHSTS: "max-age=600",
+			wantCookies:  wantCustomCookies,
+			wantHSTS:     "max-age=60",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, "https://"+tc.host+tc.path, nil)
+			if tc.upstreamHSTS != "" {
+				req.Header.Set("X-Want-HSTS", tc.upstreamHSTS)
+			}
+			h.ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rr.Code)
+			}
+			if got := rr.Header().Values("Set-Cookie"); !slices.Equal(got, tc.wantCookies) {
+				t.Errorf("Set-Cookie = %q, want %q", got, tc.wantCookies)
+			}
+			if got := rr.Header().Get("Strict-Transport-Security"); got != tc.wantHSTS {
+				t.Errorf("Strict-Transport-Security = %q, want %q", got, tc.wantHSTS)
+			}
+		})
+	}
+}
+
+// TestExternalRewriteStripsPlatformEdgeHeaders verifies w33/m1110 t002: neither
+// an external-rewrite upstream nor a custom header rule can spoof platform-owned
+// edge headers (X-Render-Routing, Cf-Ray, Rndr-Id, X-Render-Origin-Server,
+// CF-Cache-Status) on either the platform host or a custom domain.
+func TestExternalRewriteStripsPlatformEdgeHeaders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		routing := r.URL.Query().Get("routing")
+		if routing == "" {
+			routing = notserving.RoutingSuspendByUser
+		}
+		w.Header().Set(notserving.RoutingHeader, routing)
+		w.Header().Set("CF-Cache-Status", "HIT")
+		w.Header().Set("Cf-Ray", "0000000000000000-AAA")
+		w.Header().Set("Rndr-Id", "forged-rndr-id")
+		w.Header().Set("X-Render-Origin-Server", "forged-origin")
+		w.Header().Set("X-App", "kept")
+		if r.URL.Query().Get("status") == "503" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		_, _ = io.WriteString(w, "upstream")
+	}))
+	defer upstream.Close()
+
+	h := newDualHostExternalHandler(Site{
+		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/api/*", Destination: upstream.URL + "/*"}},
+		Headers: []appv1alpha1.StaticHeader{
+			{Path: "/*", Name: "X-Site", Value: "yes"},
+			{Path: "/*", Name: "x-render-routing", Value: "no-server"},
+			{Path: "/*", Name: "cf-ray", Value: "rule-ray"},
+			{Path: "/*", Name: "rndr-id", Value: "rule-id"},
+			{Path: "/*", Name: "x-render-origin-server", Value: "rule-origin"},
+			{Path: "/*", Name: "cf-cache-status", Value: "HIT"},
+		},
+	})
+
+	for _, tc := range []struct {
+		host, query string
+		wantCode    int
+	}{
+		{testHost, "routing=suspend-by-user", http.StatusOK},
+		{testHost, "routing=no-server&status=503", http.StatusServiceUnavailable},
+		{"app.example.com", "routing=suspend-by-user", http.StatusOK},
+		{"app.example.com", "routing=no-server&status=503", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.host+"?"+tc.query, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "https://"+tc.host+"/api/ping?"+tc.query, nil)
+			h.ServeHTTP(rr, req)
+			if rr.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d", rr.Code, tc.wantCode)
+			}
+			for _, stripped := range []string{notserving.RoutingHeader, "Cf-Ray", "Rndr-Id", "X-Render-Origin-Server"} {
+				if vals := rr.Header().Values(stripped); len(vals) != 0 {
+					t.Errorf("%s = %q, want stripped", stripped, vals)
+				}
+			}
+			if vals := rr.Header().Values("Cf-Cache-Status"); !slices.Equal(vals, []string{"DYNAMIC"}) {
+				t.Errorf("CF-Cache-Status = %q, want [DYNAMIC]", vals)
+			}
+			if got := rr.Header().Get("X-App"); got != "kept" {
+				t.Errorf("X-App = %q, want kept", got)
+			}
+			if got := rr.Header().Get("X-Site"); got != "yes" {
+				t.Errorf("X-Site = %q, want yes", got)
+			}
+		})
+	}
+}
+
+// TestExternalRewriteStreamsSSEAndChunkedIncrementally verifies w33/m1110 t003:
+// SSE (including with charset parameters or known Content-Length) and chunked
+// unknown-length responses flush headers and each chunk immediately before the
+// upstream emits subsequent chunks, while HEAD and bodyless 204/304 answers
+// complete without stalling.
+func TestExternalRewriteStreamsSSEAndChunkedIncrementally(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		knownLength bool
+		chunk1      string
+		chunk2      string
+	}{
+		{
+			name:        "SSE with charset parameter",
+			contentType: "text/event-stream; charset=utf-8",
+			chunk1:      "data: one\n",
+			chunk2:      "data: two\n",
+		},
+		{
+			name:        "SSE with explicit Content-Length",
+			contentType: "text/event-stream",
+			knownLength: true,
+			chunk1:      "data: first\n",
+			chunk2:      "data: second\n",
+		},
+		{
+			name:        "chunked unknown-length NDJSON",
+			contentType: "application/x-ndjson",
+			chunk1:      "{\"n\":1}\n",
+			chunk2:      "{\"n\":2}\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sendChunk1 := make(chan struct{})
+			sendChunk2 := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rc := http.NewResponseController(w)
+				w.Header().Set("Content-Type", tc.contentType)
+				if tc.knownLength {
+					w.Header().Set("Content-Length", strconv.Itoa(len(tc.chunk1)+len(tc.chunk2)))
+				}
+				w.WriteHeader(http.StatusOK)
+				_ = rc.Flush()
+				select {
+				case <-sendChunk1:
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = io.WriteString(w, tc.chunk1)
+				_ = rc.Flush()
+				select {
+				case <-sendChunk2:
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = io.WriteString(w, tc.chunk2)
+				_ = rc.Flush()
+			}))
+			defer upstream.Close()
+
+			h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+			h.external = newExternalProxy(func(net.IP) bool { return false })
+			proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Host = testHost
+				h.ServeHTTP(w, r)
+			}))
+			defer proxySrv.Close()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxySrv.URL+"/api/stream", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := proxySrv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("client did not receive flushed headers before chunk 1: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != http.StatusOK ||
+				resp.Header.Get("Cf-Cache-Status") != "DYNAMIC" ||
+				resp.Header.Get("Strict-Transport-Security") != defaultStrictTransportSecurity {
+				t.Fatalf("headers = %d %v, want 200 DYNAMIC with default HSTS", resp.StatusCode, resp.Header)
+			}
+
+			// Release chunk 1 while keeping chunk 2 blocked: client must read chunk 1 immediately.
+			close(sendChunk1)
+			reader := bufio.NewReader(resp.Body)
+			line1, err := reader.ReadString('\n')
+			if err != nil || line1 != tc.chunk1 {
+				t.Fatalf("chunk 1 = %q err=%v, want %q before chunk 2 is released", line1, err, tc.chunk1)
+			}
+
+			close(sendChunk2)
+			line2, err := reader.ReadString('\n')
+			if err != nil || line2 != tc.chunk2 {
+				t.Fatalf("chunk 2 = %q err=%v, want %q", line2, err, tc.chunk2)
+			}
+			rest, err := io.ReadAll(reader)
+			if err != nil || len(rest) != 0 {
+				t.Fatalf("trailing = %q err=%v, want clean EOF", rest, err)
+			}
+		})
+	}
+
+	t.Run("HEAD and bodyless 204/304 on event-stream", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set(notserving.RoutingHeader, "no-server")
+			switch r.URL.Path {
+			case "/204":
+				w.WriteHeader(http.StatusNoContent)
+			case "/304":
+				w.WriteHeader(http.StatusNotModified)
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer upstream.Close()
+		h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+		h.external = newExternalProxy(func(net.IP) bool { return false })
+
+		for _, tc := range []struct {
+			method, path string
+			wantCode     int
+		}{
+			{http.MethodHead, "/api/events", http.StatusOK},
+			{http.MethodGet, "/api/204", http.StatusNoContent},
+			{http.MethodGet, "/api/304", http.StatusNotModified},
+		} {
+			rr := do(h, tc.method, tc.path)
+			if rr.Code != tc.wantCode || rr.Body.Len() != 0 || rr.Flushed ||
+				rr.Header().Get("Cf-Cache-Status") != "DYNAMIC" ||
+				rr.Header().Get(notserving.RoutingHeader) != "" ||
+				rr.Header().Get("Strict-Transport-Security") != defaultStrictTransportSecurity {
+				t.Errorf("%s %s = %d flushed=%v body=%q hdr=%v", tc.method, tc.path, rr.Code, rr.Flushed, rr.Body.String(), rr.Header())
+			}
+		}
+	})
+
+	t.Run("fixed-length non-SSE does not eagerly flush", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Length", "11")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}))
+		defer upstream.Close()
+		h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+		h.external = newExternalProxy(func(net.IP) bool { return false })
+
+		rr := do(h, http.MethodGet, "/api/json")
+		if rr.Code != http.StatusOK || rr.Body.String() != `{"ok":true}` || rr.Flushed {
+			t.Fatalf("fixed-length JSON = %d flushed=%v body=%q, want 200 un-flushed", rr.Code, rr.Flushed, rr.Body.String())
+		}
+	})
+}
+
+// TestExternalRewriteStreamingHandlesNonFlusherAndClientCancel verifies that a
+// non-Flusher ResponseWriter works without panicking (tolerating
+// http.ErrNotSupported) and that mid-stream client disconnect cancels the
+// upstream request and releases the site's fetchGate slot.
+func TestExternalRewriteStreamingHandlesNonFlusherAndClientCancel(t *testing.T) {
+	t.Run("ResponseWriter without Flusher", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: ok\n\n")
+		}))
+		defer upstream.Close()
+		h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+		h.external = newExternalProxy(func(net.IP) bool { return false })
+
+		nw := &nonFlushingWriter{hdr: make(http.Header)}
+		h.ServeHTTP(nw, httptest.NewRequest(http.MethodGet, "https://"+testHost+"/api/sse", nil))
+		if nw.code != http.StatusOK || nw.body.String() != "data: ok\n\n" {
+			t.Fatalf("non-flushing response = %d %q, want 200 data: ok\\n\\n", nw.code, nw.body.String())
+		}
+	})
+
+	t.Run("client disconnect cancels upstream and releases fetchGate", func(t *testing.T) {
+		upstreamCanceled := make(chan struct{})
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/ok" {
+				_, _ = io.WriteString(w, "ready")
+				return
+			}
+			rc := http.NewResponseController(w)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "data: open\n")
+			_ = rc.Flush()
+			<-r.Context().Done()
+			close(upstreamCanceled)
+		}))
+		defer upstream.Close()
+
+		h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+		h.external = newExternalProxy(func(net.IP) bool { return false })
+		h.external.gate = newFetchGate(1, 0, 1)
+
+		serveDone := make(chan struct{}, 1)
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Host = testHost
+			h.ServeHTTP(w, r)
+			if r.URL.Path == "/api/hang" {
+				serveDone <- struct{}{}
+			}
+		}))
+		defer proxySrv.Close()
+
+		reqCtx, cancelReq := context.WithCancel(t.Context())
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, proxySrv.URL+"/api/hang", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := proxySrv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("open stream failed: %v", err)
+		}
+		line, err := bufio.NewReader(resp.Body).ReadString('\n')
+		if err != nil || line != "data: open\n" {
+			_ = resp.Body.Close()
+			cancelReq()
+			t.Fatalf("first event = %q err=%v", line, err)
+		}
+		cancelReq()
+		_ = resp.Body.Close()
+
+		select {
+		case <-upstreamCanceled:
+		case <-time.After(3 * time.Second):
+			t.Fatal("upstream was not canceled after client disconnect")
+		}
+		select {
+		case <-serveDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("proxy handler did not finish after client disconnect")
+		}
+
+		// With the single gate slot released, the next request must succeed.
+		nextResp, err := proxySrv.Client().Get(proxySrv.URL + "/api/ok")
+		if err != nil {
+			t.Fatalf("follow-up GET failed: %v", err)
+		}
+		defer func() { _ = nextResp.Body.Close() }()
+		body, _ := io.ReadAll(nextResp.Body)
+		if nextResp.StatusCode != http.StatusOK || string(body) != "ready" {
+			t.Fatalf("follow-up after cancel = %d %q, want 200 ready (gate slot leaked?)", nextResp.StatusCode, body)
+		}
+	})
+}
+
+// TestExternalRewriteStreamingEnforcesADR103Bounds verifies that streaming
+// responses preserve ADR103 F2/F3 protections: maxProxyResponseBytes exact
+// boundary vs abort on limit+1, ResponseHeaderTimeout, proxyTimeout mid-stream
+// abort, and fetchGate slot release after each failure.
+func TestExternalRewriteStreamingEnforcesADR103Bounds(t *testing.T) {
+	t.Run("chunked limit boundary vs over-limit abort", testExternalRewriteStreamingLimitBoundary)
+	t.Run("ResponseHeaderTimeout returns 502 and releases gate", testExternalRewriteResponseHeaderTimeout)
+	t.Run("proxyTimeout aborts stalled stream instead of clean EOF", testExternalRewriteProxyTimeoutMidStream)
+	t.Run("non-canonical upstream header keys are canonicalized and filtered", testExternalRewriteNonCanonicalHeaders)
+	t.Run("write error returns cleanly without panicking", testExternalRewriteWriteErrorReturnsCleanly)
+}
+
+func testExternalRewriteStreamingLimitBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		chunks    []string
+		wantAbort bool
+	}{
+		{"exact limit across chunks", []string{"123456", "7890"}, false},
+		{"over limit on second chunk", []string{"123456", "78901"}, true},
+		{"over limit after hitting exact limit", []string{"1234567890", "x"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/probe" {
+					_, _ = io.WriteString(w, "ok")
+					return
+				}
+				rc := http.NewResponseController(w)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				for _, c := range tc.chunks {
+					_, _ = io.WriteString(w, c)
+					_ = rc.Flush()
+				}
+			}))
+			defer upstream.Close()
+
+			h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+			h.external = newExternalProxy(func(net.IP) bool { return false })
+			h.external.maxResponse = 10
+			h.external.gate = newFetchGate(1, 0, 1)
+
+			done := make(chan struct{}, 1)
+			proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Host = testHost
+				defer func() {
+					if r.URL.Path == "/api/stream" {
+						done <- struct{}{}
+					}
+				}()
+				h.ServeHTTP(w, r)
+			}))
+			defer proxySrv.Close()
+
+			resp, err := proxySrv.Client().Get(proxySrv.URL + "/api/stream")
+			if err != nil {
+				t.Fatalf("GET /api/stream failed: %v", err)
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("proxy handler did not return")
+			}
+
+			if tc.wantAbort {
+				if readErr == nil {
+					t.Fatalf("oversized stream completed cleanly with %q, want aborted transfer error", body)
+				}
+			} else if readErr != nil || string(body) != "1234567890" {
+				t.Fatalf("exact-limit stream = %q err=%v, want 1234567890 nil", body, readErr)
+			}
+
+			// Verify fetchGate slot was released even on abort.
+			probe, err := proxySrv.Client().Get(proxySrv.URL + "/api/probe")
+			if err != nil {
+				t.Fatalf("probe after %s failed: %v", tc.name, err)
+			}
+			defer func() { _ = probe.Body.Close() }()
+			if probe.StatusCode != http.StatusOK {
+				t.Fatalf("probe status = %d, want 200 (gate slot leaked)", probe.StatusCode)
+			}
+		})
+	}
+}
+
+func testExternalRewriteResponseHeaderTimeout(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ok" {
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(release)
+		upstream.Close()
+	}()
+
+	h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+	h.external = newExternalProxy(func(net.IP) bool { return false })
+	h.external.client.Transport.(*http.Transport).ResponseHeaderTimeout = 40 * time.Millisecond
+	h.external.gate = newFetchGate(1, 0, 1)
+
+	rr := do(h, http.MethodGet, "/api/slow-head")
+	if rr.Code != http.StatusBadGateway {
+		t.Fatalf("slow headers = %d, want 502", rr.Code)
+	}
+	if rr2 := do(h, http.MethodGet, "/api/ok"); rr2.Code != http.StatusOK {
+		t.Fatalf("follow-up = %d, want 200 (gate slot leaked)", rr2.Code)
+	}
+}
+
+func testExternalRewriteProxyTimeoutMidStream(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ok" {
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		rc := http.NewResponseController(w)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: start\n")
+		_ = rc.Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(release)
+		upstream.Close()
+	}()
+
+	h, _ := newTestHandler(t, externalSite(upstream.URL+"/*"), nil)
+	h.external = newExternalProxy(func(net.IP) bool { return false })
+	h.external.timeout = 80 * time.Millisecond
+	h.external.gate = newFetchGate(1, 0, 1)
+
+	done := make(chan struct{}, 1)
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = testHost
+		defer func() {
+			if r.URL.Path == "/api/stall" {
+				done <- struct{}{}
+			}
+		}()
+		h.ServeHTTP(w, r)
+	}))
+	defer proxySrv.Close()
+
+	resp, err := proxySrv.Client().Get(proxySrv.URL + "/api/stall")
+	if err != nil {
+		t.Fatalf("GET /api/stall failed: %v", err)
+	}
+	reader := bufio.NewReader(resp.Body)
+	line, err := reader.ReadString('\n')
+	if err != nil || line != "data: start\n" {
+		_ = resp.Body.Close()
+		t.Fatalf("first event = %q err=%v", line, err)
+	}
+	_, readErr := io.ReadAll(reader)
+	_ = resp.Body.Close()
+	if readErr == nil || errors.Is(readErr, io.EOF) {
+		t.Fatalf("stalled stream after proxyTimeout ended with err=%v, want aborted transfer error", readErr)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("proxy handler did not return after proxyTimeout")
+	}
+	probe, err := proxySrv.Client().Get(proxySrv.URL + "/api/ok")
+	if err != nil {
+		t.Fatalf("probe after proxyTimeout failed: %v", err)
+	}
+	defer func() { _ = probe.Body.Close() }()
+	if probe.StatusCode != http.StatusOK {
+		t.Fatalf("probe status = %d, want 200 (gate slot leaked)", probe.StatusCode)
+	}
+}
+
+func testExternalRewriteNonCanonicalHeaders(t *testing.T) {
+	dst := make(http.Header)
+	src := http.Header{
+		"set-cookie":       {"host=1; Path=/", "bad=1; Domain=.onbex.co"},
+		"x-render-routing": {"suspend-by-user"},
+		"cf-ray":           {"forged-ray"},
+		"x-custom":         {"kept"},
+	}
+	copyProxyResponseHeaders(dst, src, true)
+	if got := dst.Values("Set-Cookie"); !slices.Equal(got, []string{"host=1; Path=/"}) {
+		t.Errorf("Set-Cookie = %q, want [host=1; Path=/]", got)
+	}
+	if got := dst.Values(notserving.RoutingHeader); len(got) != 0 {
+		t.Errorf("X-Render-Routing = %q, want stripped", got)
+	}
+	if got := dst.Values("Cf-Ray"); len(got) != 0 {
+		t.Errorf("Cf-Ray = %q, want stripped", got)
+	}
+	if got := dst.Get("X-Custom"); got != "kept" {
+		t.Errorf("X-Custom = %q, want kept", got)
+	}
+}
+
+func testExternalRewriteWriteErrorReturnsCleanly(t *testing.T) {
+	fw := &failingWriter{hdr: make(http.Header)}
+	copyProxyBody(fw, t.Context(), strings.NewReader("payload"), 64, true)
+	if fw.writes != 1 {
+		t.Fatalf("writes = %d, want 1 (stop on first write error)", fw.writes)
+	}
+}
+
+type failingWriter struct {
+	hdr    http.Header
+	writes int
+}
+
+func (w *failingWriter) Header() http.Header { return w.hdr }
+func (w *failingWriter) WriteHeader(int)     {}
+func (w *failingWriter) Write([]byte) (int, error) {
+	w.writes++
+	return 0, errors.New("broken pipe")
 }
