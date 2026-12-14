@@ -146,4 +146,19 @@ func TestStaticRuleEndpointsMatchRenderContract(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &hdrs); err != nil || len(hdrs) != 1 || hdrs[0].Header.Path != "/*.css" || hdrs[0].Cursor != hdrs[0].Header.ID || hdrs[0].Header.ID == "" {
 		t.Fatalf("list-headers?name=Cache-Control = %s, want the one css rule with cursor = id", w.Body.String())
 	}
+	// w33/m1111: HTTP header names match case-insensitively per RFC 9110 §5.1.
+	w = do(t, h, http.MethodGet, "/v1/services/site/headers?name=cache-control", testToken, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list-headers?name=cache-control = %d: %s", w.Code, w.Body.String())
+	}
+	if errs := spec.validate("list-headers", w.Body.Bytes()); len(errs) > 0 {
+		t.Fatalf("list-headers (lowercase name) diverges from [headerWithCursor]: %v", errs)
+	}
+	var lowerHdrs []struct {
+		Header struct{ ID, Path, Name, Value string }
+		Cursor string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &lowerHdrs); err != nil || len(lowerHdrs) != 1 || lowerHdrs[0].Header != hdrs[0].Header || lowerHdrs[0].Cursor != hdrs[0].Cursor {
+		t.Fatalf("list-headers?name=cache-control = %s, want same rule as ?name=Cache-Control (%+v)", w.Body.String(), hdrs)
+	}
 }

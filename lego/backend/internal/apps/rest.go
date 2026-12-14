@@ -1810,7 +1810,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		q := r.URL.Query()
 		paths, names, values := core.QueryList(q, "path"), core.QueryNameList(r.URL, "name"), core.QueryList(q, "value")
 		headers := core.Filter(toRenderHeaderObjects(serviceID, views), func(h renderHeader) bool {
-			return matchesAny(paths, h.Path) && matchesAny(names, h.Name) && matchesAny(values, h.Value)
+			return matchesAny(paths, h.Path) && matchesAnyFold(names, h.Name) && matchesAny(values, h.Value)
 		})
 		after, limit := core.PageParams(q)
 		headers = core.Page(headers, after, limit, func(h renderHeader) string { return h.ID })
@@ -2440,4 +2440,13 @@ func renderSyncsWithCursor(runs []BlueprintSyncView) []syncWithCursor {
 // empty filter matches everything.
 func matchesAny(filter []string, value string) bool {
 	return len(filter) == 0 || slices.Contains(filter, value)
+}
+
+// matchesAnyFold reports whether value matches any requested filter value
+// case-insensitively (RFC 9110 §5.1 HTTP header field names); an empty filter
+// matches everything.
+func matchesAnyFold(filter []string, value string) bool {
+	return len(filter) == 0 || slices.ContainsFunc(filter, func(want string) bool {
+		return strings.EqualFold(want, value)
+	})
 }

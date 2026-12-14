@@ -883,27 +883,11 @@ func toCronJobRunList(runs []CronRunView) []cronJobRunWithCursor {
 	return out
 }
 
-// toRenderRoutes / toRenderHeaders keep MCP's bare rule shapes (type/source/
-// destination, path/name/value) and only normalize an empty list to `[]`. REST
-// answers Render's id-bearing objects instead (toRenderRouteObjects).
-func toRenderRoutes(routes []StaticRouteView) []StaticRouteView {
-	if routes == nil {
-		return []StaticRouteView{}
-	}
-	return routes
-}
-
-func toRenderHeaders(headers []StaticHeaderView) []StaticHeaderView {
-	if headers == nil {
-		return []StaticHeaderView{}
-	}
-	return headers
-}
-
 // StaticRouteRule / StaticHeaderRule (aliased internally as renderRoute /
-// renderHeader) are Render's `route` and `header` REST objects (w8/062): the
-// stored rule plus its canonical derived id and, for routes, its 0-based
-// priority (the list index, the order rules apply in).
+// renderHeader) are Render's `route` and `header` objects emitted across REST,
+// GraphQL, and MCP (w8/062, w33/m1111): the stored rule plus its canonical
+// derived id and, for routes, its 0-based priority (the list index, the order
+// rules apply in).
 type StaticRouteRule struct {
 	ID          string `json:"id"`
 	Type        string `json:"type"`
@@ -941,6 +925,9 @@ type headerWithCursor struct {
 // identical rules: stable across a no-op re-PUT and a reorder, distinct for
 // duplicates. build receives the rule, its id and its index (route priority).
 func withRuleIDs[V, O any](kind id.Kind, serviceID string, rules []V, content func(V) []string, build func(V, string, int) O) []O {
+	if len(rules) == 0 {
+		return []O{}
+	}
 	seen := make(map[string]int, len(rules))
 	out := make([]O, len(rules))
 	for i, rule := range rules {

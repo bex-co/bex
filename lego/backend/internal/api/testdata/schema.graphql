@@ -4046,6 +4046,7 @@ type SlackAuthorization {
 }
 
 type StaticHeader {
+  id: String!
   name: String
   path: String
   value: String
@@ -4059,6 +4060,8 @@ input StaticHeaderInput {
 
 type StaticRoute {
   destination: String
+  id: String!
+  priority: Int!
   source: String
   type: String
 }

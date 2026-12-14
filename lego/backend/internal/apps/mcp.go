@@ -870,14 +870,14 @@ type headersArgs struct {
 	Headers   []staticHeaderArg `json:"headers" jsonschema:"the full list of custom response-header rules to set (replaces the existing headers)"`
 }
 
-// routesResult / headersResult wrap the arrays in objects, bex's choice for
-// these bex-only tools (w4/659).
+// routesResult / headersResult wrap the canonical Render rule objects in
+// objects, bex's choice for these bex-only tools (w4/659, w33/m1111).
 type routesResult struct {
-	Routes []StaticRouteView `json:"routes"`
+	Routes []StaticRouteRule `json:"routes"`
 }
 
 type headersResult struct {
-	Headers []StaticHeaderView `json:"headers"`
+	Headers []StaticHeaderRule `json:"headers"`
 }
 
 func routeArgViews(in []staticRouteArg) []StaticRouteView {
@@ -1455,11 +1455,11 @@ func (s *Service) registerStaticSiteTools(srv *mcp.Server) {
 		Title:       "List static site routes",
 		Description: "List a static site's redirect/rewrite rules (in order, first match wins). Any other service has none, so its list is empty.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, routesResult, error) {
-		_, routes, err := s.ListRoutes(ctx, in.ServiceID)
+		serviceID, routes, err := s.ListRoutes(ctx, in.ServiceID)
 		if err != nil {
 			return nil, routesResult{}, err
 		}
-		return nil, routesResult{Routes: toRenderRoutes(routes)}, nil
+		return nil, routesResult{Routes: toRenderRouteObjects(serviceID, routes)}, nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1471,7 +1471,7 @@ func (s *Service) registerStaticSiteTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, routesResult{}, err
 		}
-		return nil, routesResult{Routes: toRenderRoutes(app.Routes)}, nil
+		return nil, routesResult{Routes: toRenderRouteObjects(app.ID, app.Routes)}, nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1479,11 +1479,11 @@ func (s *Service) registerStaticSiteTools(srv *mcp.Server) {
 		Title:       "List static site headers",
 		Description: "List a static site's custom response-header rules. Any other service has none, so its list is empty.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, headersResult, error) {
-		_, headers, err := s.ListHeaders(ctx, in.ServiceID)
+		serviceID, headers, err := s.ListHeaders(ctx, in.ServiceID)
 		if err != nil {
 			return nil, headersResult{}, err
 		}
-		return nil, headersResult{Headers: toRenderHeaders(headers)}, nil
+		return nil, headersResult{Headers: toRenderHeaderObjects(serviceID, headers)}, nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1495,7 +1495,7 @@ func (s *Service) registerStaticSiteTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, headersResult{}, err
 		}
-		return nil, headersResult{Headers: toRenderHeaders(app.Headers)}, nil
+		return nil, headersResult{Headers: toRenderHeaderObjects(app.ID, app.Headers)}, nil
 	})
 
 }

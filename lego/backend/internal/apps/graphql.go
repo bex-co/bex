@@ -71,23 +71,27 @@ var serverPortGQLType = graphql.NewObject(graphql.ObjectConfig{
 })
 
 // staticRouteGQLType / staticHeaderGQLType render a static_site's edge rules
-// (Render's route and header shapes); the *Input variants are their mutation
-// inputs (setRoutes/setHeaders and createService).
+// (Render's route and header objects, including deterministic rte-/hdr- ids and
+// 0-based route priority); the *Input variants are their mutation inputs
+// (setStaticRoutes/setStaticHeaders and createService).
 var staticRouteGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "StaticRoute",
 	Fields: graphql.Fields{
-		"type":        gqlutil.StrField(func(r StaticRouteView) any { return r.Type }),
-		"source":      gqlutil.StrField(func(r StaticRouteView) any { return r.Source }),
-		"destination": gqlutil.StrField(func(r StaticRouteView) any { return r.Destination }),
+		"id":          gqlutil.ReqStrField(func(r StaticRouteRule) any { return r.ID }),
+		"type":        gqlutil.StrField(func(r StaticRouteRule) any { return r.Type }),
+		"source":      gqlutil.StrField(func(r StaticRouteRule) any { return r.Source }),
+		"destination": gqlutil.StrField(func(r StaticRouteRule) any { return r.Destination }),
+		"priority":    gqlutil.Typed(graphql.NewNonNull(graphql.Int), func(r StaticRouteRule) any { return r.Priority }),
 	},
 })
 
 var staticHeaderGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "StaticHeader",
 	Fields: graphql.Fields{
-		"path":  gqlutil.StrField(func(h StaticHeaderView) any { return h.Path }),
-		"name":  gqlutil.StrField(func(h StaticHeaderView) any { return h.Name }),
-		"value": gqlutil.StrField(func(h StaticHeaderView) any { return h.Value }),
+		"id":    gqlutil.ReqStrField(func(h StaticHeaderRule) any { return h.ID }),
+		"path":  gqlutil.StrField(func(h StaticHeaderRule) any { return h.Path }),
+		"name":  gqlutil.StrField(func(h StaticHeaderRule) any { return h.Name }),
+		"value": gqlutil.StrField(func(h StaticHeaderRule) any { return h.Value }),
 	},
 })
 
@@ -607,14 +611,18 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// publishPath/routes/headers describe a static_site (empty/null for other
 		// types): the served output directory and its edge rules.
 		"publishPath": gqlutil.StrField(func(a AppView) any { return a.PublishPath }),
-		"routes": &graphql.Field{
-			Type:    graphql.NewList(staticRouteGQLType),
-			Resolve: gqlutil.Field(func(a AppView) any { return a.Routes }),
-		},
-		"headers": &graphql.Field{
-			Type:    graphql.NewList(staticHeaderGQLType),
-			Resolve: gqlutil.Field(func(a AppView) any { return a.Headers }),
-		},
+		"routes": gqlutil.Typed(graphql.NewList(staticRouteGQLType), func(a AppView) any {
+			if a.Type != appv1alpha1.TypeStaticSite {
+				return nil
+			}
+			return toRenderRouteObjects(a.ID, a.Routes)
+		}),
+		"headers": gqlutil.Typed(graphql.NewList(staticHeaderGQLType), func(a AppView) any {
+			if a.Type != appv1alpha1.TypeStaticSite {
+				return nil
+			}
+			return toRenderHeaderObjects(a.ID, a.Headers)
+		}),
 		// ipAllowList is Render's inbound CIDR rule set for web_service and
 		// static_site (core.ServiceAllowList): an empty list is a blocked
 		// service, and one nobody restricted reads Render's default rule.

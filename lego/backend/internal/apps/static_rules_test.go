@@ -1684,3 +1684,494 @@ func appsMCPClientRaw(t *testing.T, svc *Service) (func(name string, args map[st
 	}
 	return call, func() { _ = cs.Close(); _ = ss.Close() }
 }
+
+// TestStaticRuleIdentityParityAcrossSurfaces covers w33/m1111: REST, GraphQL
+// (reads and writes), and MCP (list and update tools) return byte-identical
+// canonical rte-/hdr- rule IDs and 0-based route priorities — including for
+// duplicate rules, across reorders, when addressed by srv- ID / slug / display
+// name, when empty ([] not null), and with non-static GraphQL staying null.
+func TestStaticRuleIdentityParityAcrossSurfaces(t *testing.T) {
+	const canonicalID = "srv-m1111rules0000000a"
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
+
+	newSite := func(routes []appv1alpha1.StaticRoute, headers []appv1alpha1.StaticHeader) (*Service, http.Handler, graphql.Schema) {
+		t.Helper()
+		a := sampleStaticApp("tea-a-site")
+		a.Namespace = "tea-a"
+		a.Labels = map[string]string{
+			core.LabelTenant:      "tea-a",
+			core.LabelServiceName: "site",
+			core.LabelAppID:       canonicalID,
+		}
+		a.Spec.DisplayName = "Marketing"
+		a.Spec.Routes = routes
+		a.Spec.Headers = headers
+
+		web := sampleApp("tea-a-web")
+		web.Namespace = "tea-a"
+		web.Labels = map[string]string{
+			core.LabelTenant:      "tea-a",
+			core.LabelServiceName: "web",
+			core.LabelAppID:       "srv-m1111web000000000a",
+		}
+		web.Spec.Type = appv1alpha1.TypeWebService
+
+		svc, _ := newTenantService(fakeWorkspace{"id-a": "tea-a"}, a, web)
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		return svc, validated(t, mux), mustSchema(t, svc)
+	}
+
+	doREST := func(t *testing.T, h http.Handler, method, service, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/v1/services/"+service+path, strings.NewReader(body))
+		req = req.WithContext(ctx)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	restGetRoutes := func(t *testing.T, h http.Handler, service string) []StaticRouteRule {
+		t.Helper()
+		rec := doREST(t, h, http.MethodGet, service, "/routes", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST GET /routes (%s) = %d %s", service, rec.Code, rec.Body.String())
+		}
+		var rows []routeWithCursor
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatalf("decode REST routes: %v", err)
+		}
+		out := make([]StaticRouteRule, len(rows))
+		for i, r := range rows {
+			if r.Cursor != r.Route.ID {
+				t.Fatalf("route cursor %q != id %q", r.Cursor, r.Route.ID)
+			}
+			out[i] = r.Route
+		}
+		return out
+	}
+
+	restGetHeaders := func(t *testing.T, h http.Handler, service string) []StaticHeaderRule {
+		t.Helper()
+		rec := doREST(t, h, http.MethodGet, service, "/headers", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST GET /headers (%s) = %d %s", service, rec.Code, rec.Body.String())
+		}
+		var rows []headerWithCursor
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatalf("decode REST headers: %v", err)
+		}
+		out := make([]StaticHeaderRule, len(rows))
+		for i, r := range rows {
+			if r.Cursor != r.Header.ID {
+				t.Fatalf("header cursor %q != id %q", r.Cursor, r.Header.ID)
+			}
+			out[i] = r.Header
+		}
+		return out
+	}
+
+	gqlExec := func(t *testing.T, schema graphql.Schema, query string, vars map[string]any) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{
+			Schema:         schema,
+			Context:        ctx,
+			RequestString:  query,
+			VariableValues: vars,
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL errors: %v", res.Errors)
+		}
+		raw, err := json.Marshal(res.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	decodeInto := func(t *testing.T, v any, dst any) {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, dst); err != nil {
+			t.Fatalf("decode %s: %v", raw, err)
+		}
+	}
+
+	t.Run("duplicate rules, reorders, name-vs-ID addressing, and cross-surface REST edits", func(t *testing.T) {
+		initialRoutes := []appv1alpha1.StaticRoute{
+			{Type: "redirect", Source: "/old", Destination: "/new"},
+			{Type: "rewrite", Source: "/app/*", Destination: "/index.html"},
+			{Type: "redirect", Source: "/old", Destination: "/new"}, // duplicate rule exercises ordinal
+		}
+		initialHeaders := []appv1alpha1.StaticHeader{
+			{Path: "/*", Name: "X-Frame-Options", Value: "DENY"},
+			{Path: "/*.css", Name: "Cache-Control", Value: "max-age=60"},
+			{Path: "/*", Name: "X-Frame-Options", Value: "DENY"}, // duplicate rule exercises ordinal
+		}
+		svc, h, schema := newSite(initialRoutes, initialHeaders)
+		callMCP, closeMCP := appsMCPClientWithCtx(t, svc, ctx)
+		defer closeMCP()
+
+		wantRoutes := restGetRoutes(t, h, canonicalID)
+		wantHeaders := restGetHeaders(t, h, canonicalID)
+		if len(wantRoutes) != 3 || len(wantHeaders) != 3 {
+			t.Fatalf("seeded rules len = %d routes, %d headers; want 3 each", len(wantRoutes), len(wantHeaders))
+		}
+		if !strings.HasPrefix(wantRoutes[0].ID, "rte-") || !strings.HasPrefix(wantHeaders[0].ID, "hdr-") {
+			t.Fatalf("unexpected ID prefixes: route=%q header=%q", wantRoutes[0].ID, wantHeaders[0].ID)
+		}
+		if wantRoutes[0].ID == wantRoutes[2].ID {
+			t.Fatalf("duplicate routes share id %q", wantRoutes[0].ID)
+		}
+		if wantHeaders[0].ID == wantHeaders[2].ID {
+			t.Fatalf("duplicate headers share id %q", wantHeaders[0].ID)
+		}
+		for i, r := range wantRoutes {
+			if r.Priority != i {
+				t.Fatalf("wantRoutes[%d].Priority = %d, want %d", i, r.Priority, i)
+			}
+		}
+
+		// Verify GraphQL reads (service & server) and MCP reads match REST byte-for-byte
+		// across canonical srv- ID, slug, and display name.
+		for _, form := range []string{canonicalID, "site", "Marketing"} {
+			data := gqlExec(t, schema, `query($id: String!) {
+				service(id: $id) {
+					routes { id type source destination priority }
+					headers { id path name value }
+				}
+				server(id: $id) {
+					routes { id type source destination priority }
+					headers { id path name value }
+				}
+			}`, map[string]any{"id": form})
+			for _, alias := range []string{"service", "server"} {
+				node := data[alias].(map[string]any)
+				var gotRoutes []StaticRouteRule
+				var gotHeaders []StaticHeaderRule
+				decodeInto(t, node["routes"], &gotRoutes)
+				decodeInto(t, node["headers"], &gotHeaders)
+				if !slices.Equal(gotRoutes, wantRoutes) {
+					t.Errorf("GraphQL %s(id:%q).routes = %+v, want %+v", alias, form, gotRoutes, wantRoutes)
+				}
+				if !slices.Equal(gotHeaders, wantHeaders) {
+					t.Errorf("GraphQL %s(id:%q).headers = %+v, want %+v", alias, form, gotHeaders, wantHeaders)
+				}
+			}
+
+			mcpRawRoutes := callMCP("list_static_routes", map[string]any{"serviceId": form})
+			if first, ok := mcpRawRoutes.(map[string]any)["routes"].([]any)[0].(map[string]any); !ok {
+				t.Fatalf("MCP list_static_routes(%q) first item unexpected shape: %#v", form, mcpRawRoutes)
+			} else if _, hasPrio := first["priority"]; !hasPrio {
+				t.Errorf("MCP list_static_routes(%q)[0] omitted priority key for priority 0: %#v", form, first)
+			}
+			var mcpRoutes struct {
+				Routes []StaticRouteRule `json:"routes"`
+			}
+			decodeInto(t, mcpRawRoutes, &mcpRoutes)
+			if !slices.Equal(mcpRoutes.Routes, wantRoutes) {
+				t.Errorf("MCP list_static_routes(%q) = %+v, want %+v", form, mcpRoutes.Routes, wantRoutes)
+			}
+
+			var mcpHeaders struct {
+				Headers []StaticHeaderRule `json:"headers"`
+			}
+			decodeInto(t, callMCP("list_static_headers", map[string]any{"serviceId": form}), &mcpHeaders)
+			if !slices.Equal(mcpHeaders.Headers, wantHeaders) {
+				t.Errorf("MCP list_static_headers(%q) = %+v, want %+v", form, mcpHeaders.Headers, wantHeaders)
+			}
+		}
+
+		// Reorder via GraphQL setStaticRoutes (moving the rewrite to index 0) using slug;
+		// IDs must follow their rules while priority shifts to the new 0-based index.
+		reorderedInput := []any{
+			map[string]any{"type": "rewrite", "source": "/app/*", "destination": "/index.html"},
+			map[string]any{"type": "redirect", "source": "/old", "destination": "/new"},
+			map[string]any{"type": "redirect", "source": "/old", "destination": "/new"},
+		}
+		gqlWrite := gqlExec(t, schema, `mutation($id: String!, $routes: [StaticRouteInput!]!) {
+			setStaticRoutes(id: $id, routes: $routes) {
+				routes { id type source destination priority }
+			}
+		}`, map[string]any{"id": "site", "routes": reorderedInput})
+		var afterGQLReorder []StaticRouteRule
+		decodeInto(t, gqlWrite["setStaticRoutes"].(map[string]any)["routes"], &afterGQLReorder)
+
+		wantReordered := []StaticRouteRule{
+			{ID: wantRoutes[1].ID, Type: "rewrite", Source: "/app/*", Destination: "/index.html", Priority: 0},
+			{ID: wantRoutes[0].ID, Type: "redirect", Source: "/old", Destination: "/new", Priority: 1},
+			{ID: wantRoutes[2].ID, Type: "redirect", Source: "/old", Destination: "/new", Priority: 2},
+		}
+		if !slices.Equal(afterGQLReorder, wantReordered) {
+			t.Fatalf("GraphQL setStaticRoutes reorder = %+v, want %+v", afterGQLReorder, wantReordered)
+		}
+		if got := restGetRoutes(t, h, canonicalID); !slices.Equal(got, wantReordered) {
+			t.Fatalf("REST GET /routes after GraphQL reorder = %+v, want %+v", got, wantReordered)
+		}
+
+		// MCP update_static_routes addressed by display name returns identical canonical IDs/priorities.
+		var mcpUpdateRoutes struct {
+			Routes []StaticRouteRule `json:"routes"`
+		}
+		decodeInto(t, callMCP("update_static_routes", map[string]any{
+			"serviceId": "Marketing",
+			"routes":    reorderedInput,
+		}), &mcpUpdateRoutes)
+		if !slices.Equal(mcpUpdateRoutes.Routes, wantReordered) {
+			t.Fatalf("MCP update_static_routes(Marketing) = %+v, want %+v", mcpUpdateRoutes.Routes, wantReordered)
+		}
+
+		// Reorder headers via GraphQL setStaticHeaders and verify MCP update_static_headers matches REST.
+		reorderedHeadersInput := []any{
+			map[string]any{"path": "/*.css", "name": "Cache-Control", "value": "max-age=60"},
+			map[string]any{"path": "/*", "name": "X-Frame-Options", "value": "DENY"},
+			map[string]any{"path": "/*", "name": "X-Frame-Options", "value": "DENY"},
+		}
+		gqlHdrWrite := gqlExec(t, schema, `mutation($id: String!, $headers: [StaticHeaderInput!]!) {
+			setStaticHeaders(id: $id, headers: $headers) {
+				headers { id path name value }
+			}
+		}`, map[string]any{"id": "Marketing", "headers": reorderedHeadersInput})
+		var afterGQLHdr []StaticHeaderRule
+		decodeInto(t, gqlHdrWrite["setStaticHeaders"].(map[string]any)["headers"], &afterGQLHdr)
+		wantReorderedHdrs := []StaticHeaderRule{wantHeaders[1], wantHeaders[0], wantHeaders[2]}
+		if !slices.Equal(afterGQLHdr, wantReorderedHdrs) {
+			t.Fatalf("GraphQL setStaticHeaders reorder = %+v, want %+v", afterGQLHdr, wantReorderedHdrs)
+		}
+
+		var mcpUpdateHeaders struct {
+			Headers []StaticHeaderRule `json:"headers"`
+		}
+		decodeInto(t, callMCP("update_static_headers", map[string]any{
+			"serviceId": "site",
+			"headers":   reorderedHeadersInput,
+		}), &mcpUpdateHeaders)
+		if !slices.Equal(mcpUpdateHeaders.Headers, wantReorderedHdrs) {
+			t.Fatalf("MCP update_static_headers(site) = %+v, want %+v", mcpUpdateHeaders.Headers, wantReorderedHdrs)
+		}
+		if got := restGetHeaders(t, h, canonicalID); !slices.Equal(got, wantReorderedHdrs) {
+			t.Fatalf("REST GET /headers after reorder = %+v, want %+v", got, wantReorderedHdrs)
+		}
+
+		// Rule IDs obtained from GraphQL and MCP work directly with REST single-rule PATCH/DELETE.
+		gqlRouteID := afterGQLReorder[0].ID
+		rec := doREST(t, h, http.MethodPatch, canonicalID, "/routes/"+gqlRouteID, `{"priority":2}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST PATCH using GraphQL route ID %s = %d %s", gqlRouteID, rec.Code, rec.Body.String())
+		}
+		var moved map[string]StaticRouteRule
+		if err := json.Unmarshal(rec.Body.Bytes(), &moved); err != nil || moved["headers"].ID != gqlRouteID || moved["headers"].Priority != 2 {
+			t.Fatalf("REST PATCH body = %s, want id=%s priority=2", rec.Body.String(), gqlRouteID)
+		}
+
+		mcpRouteID := mcpUpdateRoutes.Routes[1].ID
+		if rec := doREST(t, h, http.MethodDelete, canonicalID, "/routes/"+mcpRouteID, ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("REST DELETE using MCP route ID %s = %d %s", mcpRouteID, rec.Code, rec.Body.String())
+		}
+
+		mcpHeaderID := mcpUpdateHeaders.Headers[0].ID
+		if rec := doREST(t, h, http.MethodDelete, canonicalID, "/headers/"+mcpHeaderID, ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("REST DELETE using MCP header ID %s = %d %s", mcpHeaderID, rec.Code, rec.Body.String())
+		}
+
+		gqlHeaderID := afterGQLHdr[1].ID
+		if rec := doREST(t, h, http.MethodDelete, canonicalID, "/headers/"+gqlHeaderID, ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("REST DELETE using GraphQL header ID %s = %d %s", gqlHeaderID, rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("empty rule lists serialize as [] and non-static GraphQL stays null", func(t *testing.T) {
+		svc, h, schema := newSite(nil, nil)
+		callMCP, closeMCP := appsMCPClientWithCtx(t, svc, ctx)
+		defer closeMCP()
+
+		// REST GET/PUT serialize empty lists as [].
+		for _, tc := range []struct {
+			method, path, body string
+		}{
+			{http.MethodGet, "/routes", ""},
+			{http.MethodPut, "/routes", "[]"},
+			{http.MethodGet, "/headers", ""},
+			{http.MethodPut, "/headers", "[]"},
+		} {
+			rec := doREST(t, h, tc.method, canonicalID, tc.path, tc.body)
+			if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+				t.Errorf("REST %s %s = %d %q, want 200 []", tc.method, tc.path, rec.Code, rec.Body.String())
+			}
+		}
+
+		// GraphQL reads and writes on an empty static site serialize as [] (not null),
+		// while a non-static service returns null for both fields.
+		data := gqlExec(t, schema, `{
+			site: service(id: "site") { routes { id priority } headers { id } }
+			web: service(id: "web") { routes { id priority } headers { id } }
+		}`, nil)
+		siteNode := data["site"].(map[string]any)
+		if routes, ok := siteNode["routes"].([]any); !ok || len(routes) != 0 {
+			t.Errorf("GraphQL empty static site routes = %#v, want empty []", siteNode["routes"])
+		}
+		if headers, ok := siteNode["headers"].([]any); !ok || len(headers) != 0 {
+			t.Errorf("GraphQL empty static site headers = %#v, want empty []", siteNode["headers"])
+		}
+		webNode := data["web"].(map[string]any)
+		if webNode["routes"] != nil {
+			t.Errorf("GraphQL non-static routes = %#v, want null", webNode["routes"])
+		}
+		if webNode["headers"] != nil {
+			t.Errorf("GraphQL non-static headers = %#v, want null", webNode["headers"])
+		}
+
+		mutData := gqlExec(t, schema, `mutation {
+			r: setStaticRoutes(id: "site", routes: []) { routes { id priority } }
+			h: setStaticHeaders(id: "site", headers: []) { headers { id } }
+		}`, nil)
+		if routes, ok := mutData["r"].(map[string]any)["routes"].([]any); !ok || len(routes) != 0 {
+			t.Errorf("GraphQL setStaticRoutes([]) = %#v, want empty []", mutData["r"])
+		}
+		if headers, ok := mutData["h"].(map[string]any)["headers"].([]any); !ok || len(headers) != 0 {
+			t.Errorf("GraphQL setStaticHeaders([]) = %#v, want empty []", mutData["h"])
+		}
+
+		// MCP list and update serialize empty arrays as [] (never null).
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+			key  string
+		}{
+			{"list_static_routes", map[string]any{"serviceId": "site"}, "routes"},
+			{"update_static_routes", map[string]any{"serviceId": "site", "routes": []any{}}, "routes"},
+			{"list_static_headers", map[string]any{"serviceId": "site"}, "headers"},
+			{"update_static_headers", map[string]any{"serviceId": "site", "headers": []any{}}, "headers"},
+		} {
+			raw, err := json.Marshal(callMCP(tc.tool, tc.args))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded map[string]any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if list, ok := decoded[tc.key].([]any); !ok || len(list) != 0 {
+				t.Errorf("MCP %s = %s, want %q: []", tc.tool, raw, tc.key)
+			}
+		}
+	})
+}
+
+// TestRESTListHeadersNameFilterCaseInsensitive covers w33/m1111: REST
+// GET /v1/services/{id}/headers?name= compares HTTP header names
+// case-insensitively per RFC 9110 §5.1 while preserving exact stored casing,
+// canonical IDs, cursor paging, and case-sensitive ?path= / ?value= matching.
+func TestRESTListHeadersNameFilterCaseInsensitive(t *testing.T) {
+	app := sampleStaticApp("site")
+	app.Spec.Headers = []appv1alpha1.StaticHeader{
+		{Path: "/assets/*", Name: "Cache-Control", Value: "public, max-age=31536000"},
+		{Path: "/*", Name: "X-Frame-Options", Value: "DENY"},
+		{Path: "/*.css", Name: "Cache-Control", Value: "max-age=60"},
+		{Path: "/*", Name: "X-Custom-Mixed", Value: "CaseSensitiveVal"},
+	}
+	svc, _ := newService(nil, app)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	h := validated(t, mux)
+
+	get := func(query string) []headerWithCursor {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/site/headers"+query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /headers%s = %d %s, want 200", query, rec.Code, rec.Body.String())
+		}
+		var rows []headerWithCursor
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatalf("decode GET /headers%s (%s): %v", query, rec.Body.String(), err)
+		}
+		return rows
+	}
+
+	all := get("")
+	if len(all) != 4 {
+		t.Fatalf("all headers len = %d, want 4", len(all))
+	}
+
+	// Single-name queries in lowercase, uppercase, and mixed case all match both Cache-Control rules
+	// with their original stored casing and canonical IDs intact.
+	for _, query := range []string{"?name=cache-control", "?name=CACHE-CONTROL", "?name=CaChE-cOnTrOl"} {
+		got := get(query)
+		if len(got) != 2 || got[0].Header.ID != all[0].Header.ID || got[1].Header.ID != all[2].Header.ID {
+			t.Errorf("GET /headers%s = %+v, want [%s, %s]", query, got, all[0].Header.ID, all[2].Header.ID)
+		}
+		for _, row := range got {
+			if row.Header.Name != "Cache-Control" {
+				t.Errorf("GET /headers%s returned Name=%q, want preserved Cache-Control", query, row.Header.Name)
+			}
+		}
+	}
+
+	// Multi-value queries (both repeated keys and Render's comma-separated explode=false form).
+	for _, tc := range []struct {
+		query   string
+		wantIDs []string
+	}{
+		{"?name=cache-control&name=x-frame-options", []string{all[0].Header.ID, all[1].Header.ID, all[2].Header.ID}},
+		{"?name=CACHE-CONTROL,x-frame-options", []string{all[0].Header.ID, all[1].Header.ID, all[2].Header.ID}},
+		{"?name=x-custom-mixed&name=X-FRAME-OPTIONS", []string{all[1].Header.ID, all[3].Header.ID}},
+	} {
+		got := get(tc.query)
+		gotIDs := make([]string, len(got))
+		for i, row := range got {
+			gotIDs[i] = row.Header.ID
+		}
+		if !slices.Equal(gotIDs, tc.wantIDs) {
+			t.Errorf("GET /headers%s IDs = %v, want %v", tc.query, gotIDs, tc.wantIDs)
+		}
+	}
+
+	// Non-matching name returns JSON [] (never null).
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/site/headers?name=x-does-not-exist", nil))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("non-matching ?name= = %d %q, want 200 []", rec.Code, rec.Body.String())
+	}
+
+	// ?path= and ?value= stay case-sensitive while combining cleanly with case-insensitive ?name=.
+	if got := get("?path=/Assets/*"); len(got) != 0 {
+		t.Errorf("?path=/Assets/* = %+v, want empty (path filter stays case-sensitive)", got)
+	}
+	if got := get("?value=casesensitiveval"); len(got) != 0 {
+		t.Errorf("?value=casesensitiveval = %+v, want empty (value filter stays case-sensitive)", got)
+	}
+	if got := get("?value=MAX-AGE=60"); len(got) != 0 {
+		t.Errorf("?value=MAX-AGE=60 = %+v, want empty (value filter stays case-sensitive)", got)
+	}
+	if got := get("?path=/*.css&name=cache-control&value=max-age=60"); len(got) != 1 || got[0].Header.ID != all[2].Header.ID {
+		t.Errorf("combined exact path/value + lowercase name = %+v, want %s", got, all[2].Header.ID)
+	}
+	if got := get("?name=x-custom-mixed&value=CaseSensitiveVal"); len(got) != 1 || got[0].Header.ID != all[3].Header.ID {
+		t.Errorf("lowercase name + exact value = %+v, want %s", got, all[3].Header.ID)
+	}
+
+	// Cursor paging combined with case-insensitive ?name=.
+	page1 := get("?name=cache-control&limit=1")
+	if len(page1) != 1 || page1[0].Header.ID != all[0].Header.ID || page1[0].Cursor != all[0].Header.ID {
+		t.Fatalf("page1 = %+v, want %s", page1, all[0].Header.ID)
+	}
+	page2 := get("?name=CACHE-CONTROL&limit=1&cursor=" + page1[0].Cursor)
+	if len(page2) != 1 || page2[0].Header.ID != all[2].Header.ID || page2[0].Cursor != all[2].Header.ID {
+		t.Fatalf("page2 = %+v, want %s", page2, all[2].Header.ID)
+	}
+	page3 := get("?name=cache-control&limit=1&cursor=" + page2[0].Cursor)
+	if len(page3) != 0 {
+		t.Fatalf("page3 = %+v, want empty", page3)
+	}
+}
