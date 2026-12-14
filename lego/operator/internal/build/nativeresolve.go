@@ -205,10 +205,20 @@ func ResolveNativeBuildExact(ctx context.Context, exact ExactImageResolver, crea
 	if rewritten, err = applyNativeCommonBase(rewritten, reviewed.Image, choice); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(dockerfilePath, []byte(rewritten), 0o600); err != nil {
-		return nil, fmt.Errorf("write generated Dockerfile: %w", err)
+	if err := writeResolvedNativeDockerfile(dockerfilePath, rewritten, runtime, reviewed, choice); err != nil {
+		return nil, err
 	}
 	return choices, nil
+}
+
+func writeResolvedNativeDockerfile(dockerfilePath, rewritten, runtime string, reviewed, choice NativeChoice) error {
+	if err := os.WriteFile(dockerfilePath, []byte(rewritten), 0o600); err != nil {
+		return fmt.Errorf("write generated Dockerfile: %w", err)
+	}
+	if err := writeNativeBaseAnnotations(dockerfilePath, runtime, reviewed, choice); err != nil {
+		return fmt.Errorf("write native base annotations: %w", err)
+	}
+	return nil
 }
 
 // rewriteNativePrimaryBase points the generated Dockerfile at the selected

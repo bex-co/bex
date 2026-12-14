@@ -245,6 +245,9 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
 		selection := *selected
 		selection.Generation = release
+		if o.rowTrigger == store.TriggerRollback && a.Spec.Type != appv1alpha1.TypeStaticSite && selection.Image != "" {
+			selection.RebaseNativeBase = true
+		}
 		a.Spec.ReleaseConfig = &selection
 		if o.disableAutoDeploy {
 			a.Spec.AutoDeploy = false

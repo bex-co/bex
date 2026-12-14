@@ -324,6 +324,12 @@ type ReleaseConfigReference struct {
 	// running configuration, including already-snapshotted group values.
 	// +optional
 	PreserveGroupValues bool `json:"preserveGroupValues,omitempty"`
+	// RebaseNativeBase asks the operator to place a native-runtime rollback's
+	// app layers onto the current base image bex ships for that runtime version
+	// without running a build Job (w35/m1080). Set only on rollbacks; Restart,
+	// deploy_only, and config-change deploys leave it false.
+	// +optional
+	RebaseNativeBase bool `json:"rebaseNativeBase,omitempty"`
 	// Runtime is the selected release's recorded port, shutdown delay and
 	// pre-deploy command (ReleaseRecordSpec.Runtime). nil when its record
 	// predates them: the release then runs the saved values.

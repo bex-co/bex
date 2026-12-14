@@ -530,6 +530,11 @@ type Deploy struct {
 	// w6/225), stamped beside CloneLines. Not Render deploy fields.
 	CloneStartedAt    *time.Time `json:"-"`
 	CloneCheckedOutAt *time.Time `json:"-"`
+	// RollbackRuntimeNote is the operator's native-base decision for a
+	// rollback release (status.rollbackRuntime, w35/m1080), stamped once while
+	// the row was open (SetDeployRollbackRuntime). Narrated in the deploy log;
+	// not a Render deploy field.
+	RollbackRuntimeNote string `json:"-"`
 	// LiveURLs are the URLs a web service's deploy went live at, primary
 	// first, recorded once by its live close (w32/m567); nil is no record.
 	// The deploy log closes with Render's primary URL block from them, so the
@@ -1011,6 +1016,10 @@ type Store interface {
 	// once, then the container's start, and the end with its exit status
 	// once. Ignored once the row is terminal.
 	SetDeployPreDeployRun(ctx context.Context, id string, run DeployPreDeployRun) error
+	// SetDeployRollbackRuntime stamps an OPEN rollback deploy row with the
+	// operator's native runtime base decision (status.rollbackRuntime,
+	// w35/m1080) once. Ignored once the row is terminal.
+	SetDeployRollbackRuntime(ctx context.Context, id, note string) error
 	// RecordObservedServiceState persists level-triggered App status edges through
 	// a typed checkpoint; repeated reconciler observations are no-ops.
 	RecordObservedServiceState(ctx context.Context, obs ObservedServiceState) ([]ServiceEventFact, error)
@@ -4053,6 +4062,20 @@ func (s *PGStore) SetDeployCloneLines(ctx context.Context, id string, rec Deploy
 	return classify("deploy clone lines", err)
 }
 
+// SetDeployRollbackRuntime stamps an open deploy row with the operator's native
+// runtime base decision once (status.rollbackRuntime, w35/m1080). Like
+// SetDeployRollout it leaves updated_at alone and skips terminal rows.
+func (s *PGStore) SetDeployRollbackRuntime(ctx context.Context, id, note string) error {
+	if note == "" {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx,
+		`UPDATE deploys SET rollback_runtime_note = $2
+		 WHERE id = $1 AND finished_at IS NULL AND rollback_runtime_note = ''`,
+		id, note)
+	return classify("deploy rollback runtime", err)
+}
+
 // cloneLinesNeedsUpdate reports whether an open deploy row would take any field
 // from rec (w6/m771, w6/m786, w6/225): its first record, a build's over a
 // direct publish's narration, or a direct publish's not-yet-recorded clone
@@ -4149,7 +4172,7 @@ func pageKeyset(query string, args []any, table, sortCol, cursor string, limit i
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, triggered_with_api_key, trigger_user_agent, plan`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, rollback_runtime_note, triggered_with_api_key, trigger_user_agent, plan`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
@@ -4160,7 +4183,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.Runtime, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds, &d.End.EvictionReason,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &restartObservedAt, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.RollbackRuntimeNote, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan}, extra...)...)
 	for i := range min(len(restartedAt), len(restartInstances)) {
 		var observed time.Time
 		if i < len(restartObservedAt) && restartObservedAt[i] != nil {

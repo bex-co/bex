@@ -1128,6 +1128,20 @@ func (m *memStore) SetDeployCloneLines(_ context.Context, id string, rec DeployC
 	return nil
 }
 
+// SetDeployRollbackRuntime mirrors PGStore: open rows only, first non-empty
+// note stands.
+func (m *memStore) SetDeployRollbackRuntime(_ context.Context, id, note string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deploys[id]
+	if !ok || d.FinishedAt != nil || note == "" || d.RollbackRuntimeNote != "" {
+		return nil
+	}
+	d.RollbackRuntimeNote = note
+	m.deploys[id] = d
+	return nil
+}
+
 func cloneTimePtr(t *time.Time) *time.Time {
 	if t == nil {
 		return nil

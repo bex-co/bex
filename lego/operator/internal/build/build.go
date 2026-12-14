@@ -632,6 +632,36 @@ const (
   set -- "$@" --opt "label:` + revisionLabel + `=$bex_commit" --opt "build-arg:RENDER_GIT_COMMIT=$bex_commit"
 fi
 `
+	// nativeBaseAnnotationsStamp appends the resolved native base OCI manifest
+	// annotations from NativeBaseAnnotationsFile onto BuildKit's --output flag
+	// at runtime so each built manifest records its base image and runtime line
+	// for later rollbacks (w35/m1080).
+	nativeBaseAnnotationsStamp = `if [ -s ` + NativeBaseAnnotationsFile + ` ]; then
+  bex_ann=
+  while IFS= read -r bex_line || [ -n "$bex_line" ]; do
+    [ -n "$bex_line" ] || continue
+    bex_ann="${bex_ann},annotation-manifest.${bex_line}"
+  done < ` + NativeBaseAnnotationsFile + `
+  if [ -n "$bex_ann" ]; then
+    bex_argc=$#
+    bex_next=0
+    while [ "$bex_argc" -gt 0 ]; do
+      bex_arg=$1
+      shift
+      bex_argc=$((bex_argc - 1))
+      if [ "$bex_next" -eq 1 ]; then
+        set -- "$@" "${bex_arg}${bex_ann}"
+        bex_next=0
+      else
+        if [ "$bex_arg" = "--output" ]; then
+          bex_next=1
+        fi
+        set -- "$@" "$bex_arg"
+      fi
+    done
+  fi
+fi
+`
 	// cacheInMount holds the layer cache skopeo restored from the registry, and
 	// cacheOutMount the one BuildKit exports for skopeo to store (docs/ADR060 D3).
 	// They are separate volumes on purpose: a half-written export must never be
@@ -1844,7 +1874,7 @@ fi
 		// A native build's log reads like Render's: the command, its output,
 		// and the verdict (w4/m324). A Dockerfile build keeps BuildKit's output.
 		// What its export cost goes to the operator (w33/m571).
-		buildkitScript = nativeLogDisplay + buildkitScript + nativeExportReport
+		buildkitScript = nativeLogDisplay + nativeBaseAnnotationsStamp + buildkitScript + nativeExportReport
 	}
 
 	// Keep BuildKit's default OCI process sandbox enabled; the Pod user namespace

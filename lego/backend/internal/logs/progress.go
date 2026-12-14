@@ -152,6 +152,10 @@ type DeployProgress struct {
 	// publish narrates Render's plain lost-access notice before `==> Cloning
 	// from`.
 	CloneAccessLost bool
+	// RollbackRuntimeNote is the operator's native-base decision for a
+	// rollback release (w35/m1080): which current native runtime base the
+	// rollback ran on, or why it kept the target deploy's original image.
+	RollbackRuntimeNote string
 	// CloneStartedAt and CloneCheckedOutAt are when a direct static publish's
 	// clone step started and checked out its commit (status.cloneLines,
 	// w6/225). Zero for builds and for rows an older operator wrote, which
@@ -831,6 +835,9 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 			// Repo-backed, but no build ran and the row names no image: a
 			// rollout of the artifact already active. Narrate the rollout.
 			add(d.StartedAt, "==> Rolling out the current release")
+		}
+		if d.RollbackRuntimeNote != "" {
+			add(d.StartedAt, "==> "+d.RollbackRuntimeNote)
 		}
 		// The operator decides a release's token mounts as it projects
 		// the release, after the deploy started.

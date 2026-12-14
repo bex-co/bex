@@ -1055,9 +1055,11 @@ func nativeFilePartsList(o Options) string {
 // fails the preparer rather than the tenant's command.
 func nativeBuildPreparer(o Options) corev1.Container {
 	env, keys := indexedLiteralEnv(BuildLiterals(o.BuildEnv), nativeLiteralEnvPrefix)
+	baseAnnotations, _ := FormatNativeBaseAnnotations(DefaultNativeBaseAnnotations(o))
 	env = append(env,
 		corev1.EnvVar{Name: "BEX_NATIVE_DOCKERFILE", Value: execution.KubernetesLiteral(nativeDockerfile(o))},
 		corev1.EnvVar{Name: "BEX_NATIVE_DOCKERIGNORE", Value: execution.KubernetesLiteral(nativeDockerignore)},
+		corev1.EnvVar{Name: "BEX_NATIVE_BASE_ANNOTATIONS", Value: execution.KubernetesLiteral(baseAnnotations)},
 		corev1.EnvVar{Name: "BEX_NATIVE_LITERAL_KEYS", Value: keys},
 		corev1.EnvVar{Name: "BEX_NATIVE_FILES", Value: execution.KubernetesLiteral(strings.Join(o.NativeFiles, "\n"))},
 	)
@@ -1079,6 +1081,7 @@ func nativeBuildPreparer(o Options) corev1.Container {
 		Args: []string{`umask 077
 printf '%s' "$BEX_NATIVE_DOCKERFILE" > /native/Dockerfile
 printf '%s' "$BEX_NATIVE_DOCKERIGNORE" > /native/Dockerfile.dockerignore
+printf '%s' "$BEX_NATIVE_BASE_ANNOTATIONS" > ` + NativeBaseAnnotationsFile + `
 : > /native/render-env
 if [ -d /runtime-env ]; then
   for path in /runtime-env/*; do

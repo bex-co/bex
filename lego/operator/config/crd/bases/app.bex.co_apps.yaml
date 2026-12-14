@@ -877,6 +877,13 @@ spec:
                       from the target's surviving group associations; Restart retains its exact
                       running configuration, including already-snapshotted group values.
                     type: boolean
+                  rebaseNativeBase:
+                    description: |-
+                      RebaseNativeBase asks the operator to place a native-runtime rollback's
+                      app layers onto the current base image bex ships for that runtime version
+                      without running a build Job (w35/m1080). Set only on rollbacks; Restart,
+                      deploy_only, and config-change deploys leave it false.
+                    type: boolean
                   registry:
                     description: |-
                       Registry is the selected release's recorded registry binding
@@ -2499,6 +2506,27 @@ spec:
                 required:
                 - generation
                 - startedAt
+                type: object
+              rollbackRuntime:
+                description: |-
+                  RollbackRuntime records the native runtime base decision for a rollback
+                  release (w35/m1080): whether the rollback rebased onto the current native
+                  base or kept the target deploy's original image and why. bex-api copies
+                  Message onto the deploy row for the deploy log. Attributed to the release
+                  generation, like ReleaseRollout.
+                properties:
+                  generation:
+                    description: Generation is the release generation this decision
+                      belongs to.
+                    format: int64
+                    type: integer
+                  message:
+                    description: |-
+                      Message is the tenant-safe deploy-log line stating which native runtime
+                      base the rollback ran on, or why it kept the target deploy's image.
+                    type: string
+                required:
+                - generation
                 type: object
               rolloutFailure:
                 description: |-

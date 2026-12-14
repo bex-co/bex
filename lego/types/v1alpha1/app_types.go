@@ -2462,6 +2462,18 @@ type ReleaseRolloutStatus struct {
 	FirstExit *ReleaseRolloutExitStatus `json:"firstExit,omitempty"`
 }
 
+// RollbackRuntimeStatus is the operator's native-base decision for one
+// rollback release (w35/m1080).
+type RollbackRuntimeStatus struct {
+	// Generation is the release generation this decision belongs to.
+	Generation int64 `json:"generation"`
+
+	// Message is the tenant-safe deploy-log line stating which native runtime
+	// base the rollback ran on, or why it kept the target deploy's image.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
 // ReleaseRolloutRestart is one restart of a release's app container while its
 // rollout ran (w6/m772): the run's start, the pod it restarted on, and when
 // the operator first observed that restart (w6/227).
@@ -2991,6 +3003,14 @@ type AppStatus struct {
 	// release generation, like ReleaseRollout.
 	// +optional
 	CloneLines *CloneLinesStatus `json:"cloneLines,omitempty"`
+
+	// RollbackRuntime records the native runtime base decision for a rollback
+	// release (w35/m1080): whether the rollback rebased onto the current native
+	// base or kept the target deploy's original image and why. bex-api copies
+	// Message onto the deploy row for the deploy log. Attributed to the release
+	// generation, like ReleaseRollout.
+	// +optional
+	RollbackRuntime *RollbackRuntimeStatus `json:"rollbackRuntime,omitempty"`
 
 	// InstallHandover is the latest release whose direct static publish
 	// handed it to the native static build to install its dependencies

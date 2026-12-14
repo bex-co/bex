@@ -253,7 +253,7 @@ func TestResyncClosesADeployWhileTheStatusWatchIsDown(t *testing.T) {
 func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 	fingerprinted := map[string]bool{
 		"Phase": true, "Conditions": true, "BuildRun": true, "BuildHold": true, "PreDeploy": true, "InitialDeployHook": true,
-		"ReleaseStart": true, "ReleaseGeneration": true, "ActiveRevision": true, "RolloutFailure": true, "ReleaseRollout": true, "CloneLines": true,
+		"ReleaseStart": true, "ReleaseGeneration": true, "ActiveRevision": true, "RolloutFailure": true, "ReleaseRollout": true, "CloneLines": true, "RollbackRuntime": true,
 		"InstanceExits": true, "Runs": true, "Autoscaling": true, "PlatformRedeploy": true, "ManualRunHandledAt": true, "CancelRunRecorded": true, "CancelRunsRecorded": true,
 		"SupersededAutoscaling": true,
 	}

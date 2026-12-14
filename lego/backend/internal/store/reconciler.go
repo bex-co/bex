@@ -1412,6 +1412,14 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			log.Printf("controlplane: set deploy pre-deploy run %s: %v", open.ID, err)
 		}
 	}
+	// w35/m1080: the operator's native runtime base decision for a rollback
+	// release, stamped before close so the deploy log names which runtime base
+	// ran or why the target's original image was kept.
+	if note := rollbackRuntimeFor(cur, open.Generation); note != "" && open.RollbackRuntimeNote == "" {
+		if err := r.Store.SetDeployRollbackRuntime(ctx, open.ID, note); err != nil {
+			log.Printf("controlplane: set deploy rollback runtime %s: %v", open.ID, err)
+		}
+	}
 	if status == "" {
 		return
 	}
@@ -1590,6 +1598,17 @@ func cloneLinesFor(app *appv1alpha1.App, generation int64) DeployCloneLines {
 		StartedAt:    moment(rec.StartedAt),
 		CheckedOutAt: moment(rec.CheckedOutAt),
 	}
+}
+
+// rollbackRuntimeFor is the operator's native-base decision for one rollback
+// deploy row's release generation (status.rollbackRuntime, w35/m1080). Empty
+// when the record belongs to another generation or is absent.
+func rollbackRuntimeFor(app *appv1alpha1.App, generation int64) string {
+	rec := app.Status.RollbackRuntime
+	if rec == nil || generation <= 0 || rec.Generation != generation {
+		return ""
+	}
+	return rec.Message
 }
 
 // releaseRolloutFor is the operator's record of one deploy row's release

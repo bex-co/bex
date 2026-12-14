@@ -389,6 +389,9 @@ type AppReconciler struct {
 	// storedImagesRead is when each App's repository is next due to be read
 	// (refreshStoredImages): "<ns>/<name>" -> time.Time.
 	storedImagesRead sync.Map
+	// nativeRollbackRebase overrides build.NativeRollbackRebase in controller
+	// unit tests; nil runs build.NativeRollbackRebase.
+	nativeRollbackRebase func(context.Context, build.RebaseNativeOptions) build.RebaseNativeResult
 	// privatePortScanned spaces a web or private service's listener scans the same way.
 	privatePortScanned sync.Map // "<ns>/<name>" -> time.Time of the last scan
 	// privatePortSweeps holds each service's listener sweep, running or
@@ -1215,6 +1218,11 @@ func (r *AppReconciler) resolveDeployImage(ctx context.Context, app *appv1alpha1
 	image, artifactResolved := reusableArtifactImage(app, decision)
 	if res, halted, err := r.checkLinkedSelectedImage(ctx, app); halted {
 		return "", res, true, err
+	}
+	if rebased, err := r.resolveRollbackNativeBase(ctx, app, decision, image); err != nil {
+		return "", ctrl.Result{}, true, err
+	} else {
+		image = rebased
 	}
 	// Direct static publish (w9/010): a repo-backed static_site with no
 	// Dockerfile path, no build command, and no native runtime has nothing to

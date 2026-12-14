@@ -170,7 +170,7 @@ func TestBuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 				})
 				script := revisionStamp + `bex_run buildctl-daemonless.sh "$@"`
 				if tc.o.Builder == BuilderNative {
-					script = nativeLogDisplay + script + nativeExportReport
+					script = nativeLogDisplay + nativeBaseAnnotationsStamp + script + nativeExportReport
 				}
 				c.Command[scriptIndex(t, c)] = phaseStopTrap + classifyPrelude + script
 				if j := slices.Index(c.Args, "--export-cache"); j >= 0 {
