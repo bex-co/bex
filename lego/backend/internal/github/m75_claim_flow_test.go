@@ -266,7 +266,7 @@ func TestClaimSelectionGrantsNoNewAuthority(t *testing.T) {
 	})
 	t.Run("foreign subject is refused on read and on select", func(t *testing.T) {
 		svc, selID := offer(t)
-		other := core.WithIdentity(context.Background(), core.Identity{Subject: "someone-else", Method: "session"})
+		other := core.WithIdentity(context.Background(), core.Identity{Subject: "someone-else", Method: core.MethodSession, Human: true})
 		if _, err := svc.GetClaimSelection(other, "", selID); !errors.Is(err, errClaimSelectionGone) {
 			t.Errorf("foreign read = %v, want errClaimSelectionGone", err)
 		}

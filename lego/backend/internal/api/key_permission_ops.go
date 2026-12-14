@@ -54,9 +54,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //   - core.KeyAnyGrant: any key may call it, since it names the caller, its
 //     workspace or the platform's catalogs;
 //   - core.KeyNoGrant: no catalog permission covers it (API, SSH, and
-//     deploy-hook credentials, workspace invites, the account, organizations,
-//     push devices, the caller's own memberships), so only a key with All
-//     reaches it, and then only past its own gates (I4, I5).
+//     deploy-hook credentials, workspace invites, browser-only GitHub
+//     connect/claim flows, the account, organizations, push devices, the
+//     caller's own memberships), so only a key with All reaches it, and then
+//     only past its own gates (I4, I5).
 //
 // A field that names a person by email inside an operation whose entry reads
 // something else answers null, not a refusal, for a key without View
@@ -328,9 +329,9 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.changeOrganizationMemberRole":                              {core.KeyNoGrant},
 	"GQL Mutation.changeWorkspaceMemberRole":                                 {core.KeyWorkspaceMembersManage},
 	"GQL Mutation.changeWorkspacePlan":                                       {core.KeyWorkspaceSettingsManage},
-	"GQL Mutation.claimGit":                                                  {core.KeyGitManage},
+	"GQL Mutation.claimGit":                                                  {core.KeyNoGrant},
 	"GQL Mutation.cloneEnvGroup":                                             {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet},
-	"GQL Mutation.connectGit":                                                {core.KeyGitManage},
+	"GQL Mutation.connectGit":                                                {core.KeyNoGrant},
 	"GQL Mutation.createAgentAutomation":                                     {core.KeyAgentsManage},
 	"GQL Mutation.createAgentSession":                                        {core.KeyAgentsManage},
 	"GQL Mutation.createAgentSessionShellSession":                            {core.KeyAgentsManage, core.KeySandboxesExec},
@@ -460,7 +461,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.runAgentAutomation":                                        {core.KeyAgentsManage},
 	"GQL Mutation.runCronJob":                                                {core.KeyServicesJobs},
 	"GQL Mutation.scaleService":                                              {core.KeyServicesManage},
-	"GQL Mutation.selectGitClaim":                                            {core.KeyGitManage},
+	"GQL Mutation.selectGitClaim":                                            {core.KeyNoGrant},
 	"GQL Mutation.sendWorkspaceTwoFactorReminders":                           {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.setAgentRepoEnvironment":                                   {core.KeyAgentsManage, core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.setAgentSecret":                                            {core.KeyAgentsSecretsSet},
@@ -666,7 +667,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.environments":                                                 {core.KeyProjectsView},
 	"GQL Query.firstServiceCreationCompleted":                                {core.KeyWorkspaceSettings},
 	"GQL Query.generateBlueprint":                                            {core.KeyBlueprintsView, core.KeyServicesEnv},
-	"GQL Query.gitClaimSelection":                                            {core.KeyGitManage},
+	"GQL Query.gitClaimSelection":                                            {core.KeyNoGrant},
 	"GQL Query.gitConnection":                                                {core.KeyGitView},
 	"GQL Query.gitConnections":                                               {core.KeyGitView},
 	"GQL Query.instanceTypes":                                                {core.KeyAnyGrant},
@@ -1189,8 +1190,8 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/environments":                                                        {core.KeyProjectsView},
 	"REST GET /v1/environments/{id}":                                                   {core.KeyProjectsView},
 	"REST GET /v1/events/{eventId}":                                                    {core.KeyMonitoringEvents},
-	"REST GET /v1/git/callback":                                                        {core.KeyGitManage},
-	"REST GET /v1/git/claim/selections/{id}":                                           {core.KeyGitManage},
+	"REST GET /v1/git/callback":                                                        {core.KeyNoGrant},
+	"REST GET /v1/git/claim/selections/{id}":                                           {core.KeyNoGrant},
 	"REST GET /v1/git/connection":                                                      {core.KeyGitView},
 	"REST GET /v1/git/connections":                                                     {core.KeyGitView},
 	"REST GET /v1/key-value":                                                           {core.KeyKeyValueView},
@@ -1411,9 +1412,9 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/env-groups/{id}/services/{serviceId}":                               {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyServicesManage},
 	"REST POST /v1/environments":                                                       {core.KeyProjectsManage},
 	"REST POST /v1/environments/{id}/resources":                                        {core.KeyProjectsMove},
-	"REST POST /v1/git/claim":                                                          {core.KeyGitManage},
-	"REST POST /v1/git/claim/selections/{id}":                                          {core.KeyGitManage},
-	"REST POST /v1/git/connect":                                                        {core.KeyGitManage},
+	"REST POST /v1/git/claim":                                                          {core.KeyNoGrant},
+	"REST POST /v1/git/claim/selections/{id}":                                          {core.KeyNoGrant},
+	"REST POST /v1/git/connect":                                                        {core.KeyNoGrant},
 	"REST POST /v1/invites/accept":                                                     {core.KeyNoGrant},
 	"REST POST /v1/invites/preview":                                                    {core.KeyNoGrant},
 	"REST GET /v1/viewer/invites":                                                      {core.KeyNoGrant},

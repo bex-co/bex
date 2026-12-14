@@ -49,7 +49,7 @@ func doAs(t *testing.T, m *http.ServeMux, method, path, subject string) *httptes
 	t.Helper()
 	req := httptest.NewRequest(method, path, nil)
 	if subject != "" {
-		req = req.WithContext(core.WithIdentity(req.Context(), core.Identity{Subject: subject, Method: "session"}))
+		req = req.WithContext(core.WithIdentity(req.Context(), core.Identity{Subject: subject, Method: core.MethodSession, Human: true}))
 	}
 	rec := httptest.NewRecorder()
 	m.ServeHTTP(rec, req)

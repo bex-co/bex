@@ -108,7 +108,7 @@ func TestStartConnectReturnsStatefulInstallURL(t *testing.T) {
 		Verifier:    &fakeVerifier{}, // §7: StartConnect preflights the verifier
 		StateSecret: []byte("test-only-high-entropy-state-secret"),
 	}
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "admin", Method: "session"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "admin", Method: core.MethodSession, Human: true})
 	conn, err := svc.StartConnect(ctx, "tea-target")
 	if err != nil {
 		t.Fatalf("StartConnect: %v", err)

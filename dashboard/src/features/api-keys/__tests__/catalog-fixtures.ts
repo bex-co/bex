@@ -111,7 +111,7 @@ export const CATALOG: PermissionAreaView[] = [
           ]),
           level("read_write", "Read & write", false, "admin", [
             "View Git connections and repositories",
-            "Connect and disconnect Git providers",
+            "Disconnect Git providers",
           ]),
         ],
       },

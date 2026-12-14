@@ -197,7 +197,7 @@ func allowedVerbs(events []core.AuditEvent) []string {
 	return out
 }
 
-var sweepIdentity = core.Identity{Subject: "user-held", Method: core.MethodSession}
+var sweepIdentity = core.Identity{Subject: "user-held", Method: core.MethodSession, Human: true}
 
 // sweepREST drives every route registered on mux through h as an allowed
 // caller, with an empty body for a write: against the fixture's empty stores

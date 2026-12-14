@@ -291,7 +291,7 @@ var KeyActions = []KeyActionInfo{
 	{KeyAgentsSecretsSet, "Set and delete agent secret values", true},
 
 	{KeyGitView, "View Git connections and repositories", true},
-	{KeyGitManage, "Connect and disconnect Git providers", true},
+	{KeyGitManage, "Disconnect Git providers", true},
 }
 
 // KeyPermissionCatalog is Render's permission tables (render.com/docs/api-keys,

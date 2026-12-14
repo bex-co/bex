@@ -333,7 +333,7 @@ const API_KEY_PERMISSION_CATALOG_SAMPLE = [
         ]),
         catalogLevel("read_write", "Read & write", false, "admin", [
           ["git.view", "View Git connections and repositories", true],
-          ["git.manage", "Connect and disconnect Git providers", true],
+          ["git.manage", "Disconnect Git providers", true],
         ]),
       ]),
     ],

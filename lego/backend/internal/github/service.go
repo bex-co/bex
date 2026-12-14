@@ -217,6 +217,29 @@ func (s *Service) installURL() string {
 	return s.GitHub.InstallURL()
 }
 
+// CodeSessionRequired is the coded 403 returned when a non-browser-session
+// caller (an API key, OAuth token, or background identity) invokes one of the
+// browser-only GitHub connect, claim, or claim-selection verbs.
+const CodeSessionRequired = "GIT_SESSION_REQUIRED"
+
+// browserSession verifies that ctx carries a direct signed-in Kratos browser
+// session (MethodSession + Human, with no delegated AuditSubject/AuditMethod).
+// GitHub's OAuth/install callback arrives as a top-level browser GET carrying
+// only the SameSite=Lax Kratos session cookie, and consumeCallbackProofs checks
+// txn.Subject == caller, so any transaction or claim selection bound to an API
+// key's Hydra client UUID (or a non-session caller) can never complete.
+func browserSession(ctx context.Context) (core.Identity, error) {
+	ident, ok := core.IdentityFrom(ctx)
+	if !ok || ident.Subject == "" || ident.Method != core.MethodSession || !ident.Human || ident.AuditSubject != "" || ident.AuditMethod != "" {
+		return core.Identity{}, core.NewForbiddenError(
+			CodeSessionRequired,
+			"connecting GitHub requires a signed-in browser session",
+			nil,
+		)
+	}
+	return ident, nil
+}
+
 // StartConnect returns the current connection state plus the install URL the
 // admin clicks to install the app (and grant repos). Admin-only — connecting a
 // workspace's GitHub is an admin action even though the record lands at the
@@ -228,6 +251,10 @@ func (s *Service) installURL() string {
 func (s *Service) StartConnect(ctx context.Context, ownerID string) (Connection, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, core.RelCanManage); err != nil {
+		return Connection{}, err
+	}
+	caller, err := browserSession(ctx)
+	if err != nil {
 		return Connection{}, err
 	}
 	if !s.configured() {
@@ -244,14 +271,7 @@ func (s *Service) StartConnect(ctx context.Context, ownerID string) (Connection,
 	// a portable bearer credential for "bind an installation to this workspace":
 	// an attacker could hand its own URL to a victim GitHub org admin, whose
 	// genuine installation would then land in the attacker's workspace.
-	subject := ""
-	if id, ok := core.IdentityFrom(ctx); ok {
-		subject = id.Subject
-	}
-	if subject == "" {
-		return Connection{}, core.ErrForbidden
-	}
-	installURL, err := s.statefulInstallURL(ctx, workspaceID, subject)
+	installURL, err := s.statefulInstallURL(ctx, workspaceID, caller.Subject)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -424,12 +444,19 @@ func (s *Service) authorizeStartClaim(ctx context.Context, ownerID string) (cont
 	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "github.StartClaim", core.RelCanManage); err != nil {
 		return ctx, err
 	}
+	if _, err := browserSession(ctx); err != nil {
+		return ctx, err
+	}
 	return ctx, nil
 }
 
 func (s *Service) StartClaim(ctx context.Context, ownerID string, opts ClaimOptions) (Claim, error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, core.RelCanManage); err != nil {
+		return Claim{}, err
+	}
+	caller, err := browserSession(ctx)
+	if err != nil {
 		return Claim{}, err
 	}
 	if !s.configured() {
@@ -439,14 +466,7 @@ func (s *Service) StartClaim(ctx context.Context, ownerID string, opts ClaimOpti
 		return Claim{}, err
 	}
 	workspaceID := s.WorkspaceOrDefault(ctx)
-	subject := ""
-	if id, ok := core.IdentityFrom(ctx); ok {
-		subject = id.Subject
-	}
-	if subject == "" {
-		return Claim{}, core.ErrForbidden
-	}
-	token, err := s.mintConnectState(ctx, workspaceID, subject, opts)
+	token, err := s.mintConnectState(ctx, workspaceID, caller.Subject, opts)
 	if err != nil {
 		return Claim{}, err
 	}
@@ -574,7 +594,11 @@ func (s *Service) GetClaimSelection(ctx context.Context, ownerID, selectionID st
 	if err := s.Authorize(ctx, core.RelCanManage); err != nil {
 		return ClaimSelection{}, err
 	}
-	sel, err := s.loadSelection(ctx, selectionID)
+	caller, err := browserSession(ctx)
+	if err != nil {
+		return ClaimSelection{}, err
+	}
+	sel, err := s.loadSelection(ctx, caller.Subject, selectionID)
 	if err != nil {
 		return ClaimSelection{}, err
 	}
@@ -634,6 +658,9 @@ func (s *Service) authorizeSelectClaim(ctx context.Context, ownerID, selectionID
 	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "github.SelectClaim", core.RelCanManage); err != nil {
 		return ctx, err
 	}
+	if _, err := browserSession(ctx); err != nil {
+		return ctx, err
+	}
 	return ctx, nil
 }
 
@@ -645,7 +672,11 @@ func (s *Service) SelectClaim(ctx context.Context, ownerID, selectionID string, 
 	if err := s.Authorize(ctx, core.RelCanManage); err != nil {
 		return Connection{}, err
 	}
-	sel, err := s.loadSelection(ctx, selectionID)
+	caller, err := browserSession(ctx)
+	if err != nil {
+		return Connection{}, err
+	}
+	sel, err := s.loadSelection(ctx, caller.Subject, selectionID)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -688,11 +719,15 @@ func (s *Service) scopeSelection(ctx context.Context, ownerID, selectionID strin
 	var owner core.ResourceOwner
 	if s.configured() {
 		owner = func(ctx context.Context) ([]string, error) {
+			ident, err := browserSession(ctx)
+			if err != nil {
+				return nil, nil
+			}
 			sel, err := s.Store.GetGitHubClaimSelection(ctx, selectionID)
 			if err != nil {
 				return store.OwnerWorkspaces("", err)
 			}
-			if ident, ok := core.IdentityFrom(ctx); !ok || ident.Subject == "" || sel.Subject != ident.Subject {
+			if sel.Subject != ident.Subject {
 				return nil, nil
 			}
 			return []string{sel.WorkspaceID}, nil
@@ -708,16 +743,9 @@ func (s *Service) scopeSelection(ctx context.Context, ownerID, selectionID strin
 // PEEKS; SelectClaim consumes afterwards, once every check has passed. Unknown,
 // expired, foreign-subject and foreign-workspace all collapse to one
 // indistinguishable refusal, so a selection id cannot be probed.
-func (s *Service) loadSelection(ctx context.Context, selectionID string) (store.GitHubClaimSelection, error) {
+func (s *Service) loadSelection(ctx context.Context, caller, selectionID string) (store.GitHubClaimSelection, error) {
 	if !s.configured() {
 		return store.GitHubClaimSelection{}, core.ErrGitHubUnavailable
-	}
-	caller := ""
-	if ident, ok := core.IdentityFrom(ctx); ok {
-		caller = ident.Subject
-	}
-	if caller == "" {
-		return store.GitHubClaimSelection{}, core.ErrForbidden
 	}
 	sel, err := s.Store.GetGitHubClaimSelection(ctx, selectionID)
 	if err != nil {

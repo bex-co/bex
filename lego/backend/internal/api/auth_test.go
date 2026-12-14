@@ -487,15 +487,29 @@ func TestGitHubBrowserCallbackThroughFullAuthStack(t *testing.T) {
 		DashboardURL:          "https://dash.bex.co",
 	})
 	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.KratosURL = fakeKratos(t).URL
 	h, err := srv.Handler()
 	if err != nil {
 		t.Fatalf("Handler: %v", err)
 	}
 
-	// The authenticated start call authorizes the workspace and returns the
+	// An API-key bearer cannot start the browser-only GitHub connect flow: it
+	// fails fast with 403 GIT_SESSION_REQUIRED and mints zero transactions.
+	apiStart := httptest.NewRequest(http.MethodPost, "/v1/git/connect", nil)
+	apiStart.Header.Set("Authorization", "Bearer "+testToken)
+	apiStartRec := httptest.NewRecorder()
+	h.ServeHTTP(apiStartRec, apiStart)
+	if apiStartRec.Code != http.StatusForbidden {
+		t.Fatalf("api-key start status = %d, want 403; body=%s", apiStartRec.Code, apiStartRec.Body.String())
+	}
+	if len(st.txns) != 0 {
+		t.Fatalf("api-key start minted transactions: %+v", st.txns)
+	}
+
+	// The signed-in browser session authorizes the workspace and returns the
 	// stateful GitHub install URL.
 	start := httptest.NewRequest(http.MethodPost, "/v1/git/connect", nil)
-	start.Header.Set("Authorization", "Bearer "+testToken)
+	start.AddCookie(&http.Cookie{Name: "ory_kratos_session", Value: "live"})
 	startRec := httptest.NewRecorder()
 	h.ServeHTTP(startRec, start)
 	if startRec.Code != http.StatusOK {
@@ -530,7 +544,7 @@ func TestGitHubBrowserCallbackThroughFullAuthStack(t *testing.T) {
 	// GET navigation back from GitHub. With it, the callback verifies state,
 	// consumes the transaction, records the connection, and redirects.
 	callback := httptest.NewRequest(http.MethodGet, "/v1/git/callback?installation_id=42&state="+url.QueryEscape(state)+"&code=oauth-code", nil)
-	callback.Header.Set("Authorization", "Bearer "+testToken)
+	callback.AddCookie(&http.Cookie{Name: "ory_kratos_session", Value: "live"})
 	callbackRec := httptest.NewRecorder()
 	h.ServeHTTP(callbackRec, callback)
 	if callbackRec.Code != http.StatusFound {

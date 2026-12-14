@@ -151,13 +151,15 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return
 		}
 
-		// The authenticated bex subject, when the browser presented one. The gate
-		// lets this exact route through anonymously (GitHub has no bex credential
-		// to offer), but the session cookie IS Lax-scoped, so a signed-in user's
-		// identity does arrive on this top-level navigation — and w1/m67 F3 now
-		// requires it to match whoever started the flow.
+		// The authenticated bex browser session, when the browser presented one.
+		// The gate lets this exact route through anonymously (GitHub has no bex
+		// credential to offer), but the session cookie IS Lax-scoped, so a
+		// signed-in user's browser session arrives on this top-level navigation
+		// — and w1/m67 F3 requires it to match whoever started the flow. Non-
+		// session callers (API keys, OAuth bearers) are refused as unauthenticated
+		// before any nonce is spent.
 		caller := ""
-		if identity, ok := core.IdentityFrom(r.Context()); ok {
+		if identity, err := browserSession(r.Context()); err == nil {
 			caller = identity.Subject
 		}
 		raw := r.URL.Query().Get("installation_id")

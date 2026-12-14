@@ -95,7 +95,7 @@ const testCallerSubject = "identity-1"
 
 // testCallerCtx carries that identity, as the auth gate would.
 func testCallerCtx() context.Context {
-	return core.WithIdentity(context.Background(), core.Identity{Subject: testCallerSubject, Method: "session"})
+	return core.WithIdentity(context.Background(), core.Identity{Subject: testCallerSubject, Method: core.MethodSession, Human: true})
 }
 
 // seedConnectTxn records a connect attempt as StartConnect would and returns its
@@ -494,7 +494,7 @@ func (a allowChecker) Check(_ context.Context, _, relation, _ string) (bool, err
 }
 
 func withIdentity(ctx context.Context) context.Context {
-	return core.WithIdentity(ctx, core.Identity{Subject: "alice", Method: "session"})
+	return core.WithIdentity(ctx, core.Identity{Subject: "alice", Method: core.MethodSession, Human: true})
 }
 
 // --- tests ---
