@@ -117,6 +117,90 @@ func TestCustomDomainAddAndVerifyRefusedUnderBillingEnforcement(t *testing.T) {
 	}
 }
 
+// An invalid add or verify is a 400 on its own merits, never masked by the
+// dunning refusal: pure hostname/type validation (claimable/canonical
+// hostname, wildcard availability, the service's own platform host, public
+// routability) runs before the billing gate, as Scale's count validation
+// does (#487). A valid new add still meets the gate, as pinned above.
+func TestInvalidCustomDomainMeetsNoBillingGate(t *testing.T) {
+	ctx := context.Background()
+	seed := func(mutate func(*appv1alpha1.App)) (*Service, *enforcingBillingGate) {
+		claims := newMemoryDomainClaimStore()
+		app := billedApp(claims, "web", "srv-1", "tea-a")
+		if mutate != nil {
+			mutate(app)
+		}
+		svc, _ := newService(claims, app)
+		svc.BaseDomain = "onbex.co"
+		gate := &enforcingBillingGate{enforced: "tea-a"}
+		svc.Billing = gate
+		return svc, gate
+	}
+	wantCode := func(t *testing.T, what string, err error, code string) {
+		t.Helper()
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != code || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("%s = %v, want coded %s, never the billing refusal", what, err, code)
+		}
+	}
+
+	t.Run("add a malformed hostname", func(t *testing.T) {
+		svc, gate := seed(nil)
+		_, err := svc.AddDomain(ctx, "web", "localhost")
+		wantCode(t, "AddDomain(localhost) under enforcement", err, "CUSTOM_DOMAIN_INVALID")
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid add consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("add a wildcard the platform cannot issue", func(t *testing.T) {
+		svc, gate := seed(nil)
+		_, err := svc.AddDomain(ctx, "web", "*.example.com")
+		wantCode(t, "AddDomain(wildcard) under enforcement", err, "CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE")
+		if len(gate.calls) != 0 {
+			t.Fatalf("unavailable-wildcard add consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("add the service's own platform host", func(t *testing.T) {
+		svc, gate := seed(nil)
+		_, err := svc.AddDomain(ctx, "web", "web.onbex.co")
+		wantCode(t, "AddDomain(own platform host) under enforcement", err, "CUSTOM_DOMAIN_OWN_PLATFORM_HOST")
+		if len(gate.calls) != 0 {
+			t.Fatalf("own-platform-host add consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("add to a service with no public ingress", func(t *testing.T) {
+		svc, gate := seed(func(app *appv1alpha1.App) { app.Spec.Type = appv1alpha1.TypeCronJob })
+		_, err := svc.AddDomain(ctx, "web", "new.example.com")
+		if !errors.Is(err, core.ErrBadRequest) || errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("AddDomain on a cron job under enforcement = %v, want the 400 no-ingress refusal", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("no-ingress add consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("verify a malformed hostname", func(t *testing.T) {
+		svc, gate := seed(nil)
+		_, err := svc.VerifyDomain(ctx, "web", "localhost")
+		wantCode(t, "VerifyDomain(localhost) under enforcement", err, "CUSTOM_DOMAIN_INVALID")
+		if len(gate.calls) != 0 {
+			t.Fatalf("invalid verify consulted the billing gate: %v", gate.calls)
+		}
+	})
+
+	t.Run("a valid new add still meets the gate", func(t *testing.T) {
+		svc, gate := seed(nil)
+		_, err := svc.AddDomain(ctx, "web", "new.example.com")
+		wantCoded(t, "valid AddDomain under enforcement", err, core.ErrBillingEnforced, core.BillingErrorEnforced)
+		if len(gate.calls) != 1 {
+			t.Fatalf("valid add consulted the billing gate %d times, want 1", len(gate.calls))
+		}
+	})
+}
+
 // The sweep promotes no claim of an enforced workspace, counts no attempt
 // against it, still promotes another workspace's, and promotes the held claims
 // on its first tick after enforcement lifts.
