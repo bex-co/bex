@@ -33,7 +33,7 @@
     - "These URLs are _almost_ identical to your database's _direct_ connection URLs, with one difference: they use the PgBouncer port `6432` instead of defaulting to the standard PostgreSQL port `5432`."
     - The Blueprint example value: `postgresql://USER:PASSWORD@DATABASE_HOST:6432/DATABASE`.
   - **bex at `464493d68b`:**
-    - The direct internal URL uses the bare `<id>-a` (`lego/backend/internal/postgres/service.go:1426`, from [w22/072](../../w22/blocked/072.md)'s shipped operator half).
+    - The direct internal URL uses the bare `<id>-a` (`lego/backend/internal/postgres/service.go:1426`, from [w22/072](../../w22/done/072.md)'s shipped operator half).
     - The pooled one uses `poolerInternalHost(d)`, which is `<id>-pooler.<ns>.svc` (`service.go:1471-1476`, `:1580-1583`).
     - The operator stamps that host in `status.poolerHost` (`database_controller.go:1749`, replicas `:2677`) and in the `connectionPoolString` Secret's `uri` (`:1866`).
   - The external pooled URL on its own `-pool` host is a signed-off difference (w2/m316, ADR018 § Managed Postgres). It does not cover the internal one.

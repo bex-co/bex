@@ -373,7 +373,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-13 
 
 1. **[m1093](m1093/README.md)** — the Enable HA, Trigger failover, pooling and new-credential dialogs say what Render's say and what bex does (8 tasks, ~4h). t001–t003 start now; t004 after w5/m1056 t003.
 2. **[m1094](m1094/README.md)** — an HA Postgres fails over after about 30 s of primary unavailability, a manual failover stays fast, and no Service reaches the standby (9 tasks, ~5h15m). Independent.
-3. **[m1095](m1095/README.md)** — the pooled internal URL is the direct `<id>-a` URL on port 6432, for the primary and each replica (9 tasks, ~6h45m). t002 waits for [w22/072](../w22/blocked/072.md).
+3. **[m1095](m1095/README.md)** — the pooled internal URL is the direct `<id>-a` URL on port 6432, for the primary and each replica (9 tasks, ~6h45m). t002 waits for [w22/072](../w22/done/072.md).
 4. **[m1096](m1096/README.md)** — the Info page shows General (with Connection Pool), Connections, Credentials and Networking, as Render's does (7 tasks, ~4h). Its moves follow m1093 t003 and t004.
 5. **[285](285.md)** — ADR018 marks the HA standby's single zone and the credential that stays a `NOLOGIN` role as ◐, and the user decides each (~30m plus two decisions).
 
