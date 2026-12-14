@@ -1,6 +1,6 @@
 # w7 · m1091 — Kratos's sign-in, sign-up, recovery and verification answer "Too many attempts" after a burst from one client, as Render's do
 
-**Worker:** worker7 **Goal:** a client that submits sign-in, sign-up, account recovery or verification on `auth.bex.co` too often gets `429` from Traefik's own RateLimit middleware, and the dashboard shows Render's "Too many attempts. Please try again in a few minutes."; every other client, and an ordinary sign-in, is unaffected. **Status:** todo
+**Worker:** worker7 **Goal:** a client that submits sign-in, sign-up, account recovery or verification on `auth.bex.co` too often gets `429` from Traefik's own RateLimit middleware, and the dashboard shows Render's "Too many attempts. Please try again in a few minutes."; every other client, and an ordinary sign-in, is unaffected. **Status:** blocked (t001–t004 and t006–t008 done; t005's production walk waits for a production pin carrying `bfafda5663d9`, then t009 closes it)
 
 ## Tasks (in order)
 
@@ -25,6 +25,14 @@ Total: **9 tasks, ~5h30m**.
 3. The limit is keyed by the real client (`True-Client-IP`, which the entrypoint's `bex-client-ip-headers` middleware sets), so a forged `X-Forwarded-For` or `True-Client-IP` neither escapes it nor locks out someone else.
 4. The login, register, forgot-password and verification pages show "Too many attempts. Please try again in a few minutes." on a 429, in every dashboard language.
 5. No bex-side limiter, lockout or counter is added: Traefik's stock middleware is the whole mechanism (`.pm/DO_NOT_DO.md` `#AUTH-UPSTREAM`).
+
+## State (2026-12-13)
+
+Every task but the production walk is done, in `bfafda5663d9`. The chart `deploy/gitops/charts/kratos-submit-limits` puts Traefik's stock RateLimit in front of the four submits, keyed by `True-Client-IP`, on both entrypoints. The dashboard shows Render's words on all four forms in eight languages. On the mock cluster's Traefik, the budgets held per client, forged headers changed nothing, and refused recovery and verification submits sent no mail ([t003](done/t003.md)). Open: [t005](t005.md) repeats that burst against `auth.bex.co` once production's pin carries `bfafda5663d9`, then t009 closes the milestone.
+
+- **Deviation:** the routes are POST-only exact paths, not the path prefixes t002 proposed, so page loads and flow reads are never counted ([t002](done/t002.md)).
+- **Premise correction:** production runs 2 Traefik replicas, not 1. Each keeps its own buckets, as does each entrypoint, and every reload empties them. ADR012 §8h gives the ceiling one address reaches. Shared buckets are follow-up [w7/106](../../106.md).
+- **Follow-ups:** [w7/106](../../106.md). The per-account lockout Kratos cannot give goes with [w7/104](../../104.md).
 
 ## Source + Goal linkage
 
