@@ -66,6 +66,7 @@ func (s *Service) trustAdmissionFor(ctx context.Context, workspaceID, agent stri
 		log.Printf("agent-session trust limit: read spend status failed (workspace=%s): %v", workspaceID, err)
 		return trustAdmission{}, core.NewAgentSessionDependencyUnavailableError()
 	}
+	status = status.WithChargerWired(s.SpendCharging)
 	return trustAdmission{
 		limit: status.Tier.MaxConcurrentSessions, status: status,
 		count: store.AgentSessionCount{Agent: strings.ToLower(strings.TrimSpace(agent))},
@@ -181,14 +182,16 @@ func (s *Service) validateSpendCap(status agentsession.SpendStatus, input Enviro
 const SpendCapInvalidCode = "AGENT_ENVIRONMENT_SPEND_CAP_INVALID"
 
 // readSpend reads the workspace's spend position for the environment view
-// (never the mint's cache). A read failure fails the caller closed.
+// (never the mint's cache). A read failure fails the caller closed. The
+// status is stamped with this process's charger wiring, so the view's
+// reached/charge verdicts are the mint's in a held-meter deployment too.
 func (s *Service) readSpend(ctx context.Context, workspaceID string) (agentsession.SpendStatus, error) {
 	status, err := agentsession.ReadSpendStatus(ctx, s.Spend, s.sheet(), workspaceID, s.Now().UTC())
 	if err != nil {
 		log.Printf("agent environment: read spend status failed (workspace=%s): %v", workspaceID, err)
 		return agentsession.SpendStatus{}, core.NewAgentSessionDependencyUnavailableError()
 	}
-	return status, nil
+	return status.WithChargerWired(s.SpendCharging), nil
 }
 
 // spendFor fills the environment view's spend controls for the caller. The

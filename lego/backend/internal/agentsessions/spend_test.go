@@ -58,6 +58,10 @@ func spendEnvironmentService(plan string, trust store.BillingTrust) (*Service, *
 	svc := environmentService("tea-a", envs)
 	spend := &fakeSpend{fakeEnvironments: envs, plan: plan, trust: trust}
 	svc.Spend = spend
+	// The fixture simulates a deployment whose threshold charger is wired
+	// (the agent-model meter released); a cell flips it off for the held
+	// meter, where the mint makes no charge either.
+	svc.SpendCharging = true
 	return svc, spend
 }
 
@@ -130,6 +134,23 @@ func TestEnvironmentOmitsTheChargeThresholdWhereBexCannotCharge(t *testing.T) {
 		if got.AgentModelChargesAtThreshold == nil || *got.AgentModelChargesAtThreshold != (tc.want != nil) {
 			t.Errorf("%s: agentModelChargesAtThreshold = %v, want %t", tc.name, got.AgentModelChargesAtThreshold, tc.want != nil)
 		}
+	}
+
+	// A held agent-model meter wires no charger: never charged there either,
+	// and at the T0 ceiling the view says reached, as the mint refuses —
+	// it must not promise the $10 charge point.
+	svc.SpendCharging = false
+	spend.trust, spend.chargeable, spend.balanceDue, spend.modelKeySet = newT0, true, false, false
+	spend.used = 10_000_000
+	got, err := svc.Environment(caller("dev"), "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NextChargeThresholdUSD != nil || got.AgentModelChargesAtThreshold == nil || *got.AgentModelChargesAtThreshold {
+		t.Errorf("held meter: threshold=%v chargesAtThreshold=%v, want no charge promised", got.NextChargeThresholdUSD, got.AgentModelChargesAtThreshold)
+	}
+	if got.AgentModelSpendCapReached == nil || !*got.AgentModelSpendCapReached {
+		t.Errorf("held meter at the ceiling: spendCapReached = %v, want true: the mint refuses there", got.AgentModelSpendCapReached)
 	}
 }
 

@@ -175,6 +175,22 @@ type SpendStatus struct {
 	ChargeSeq         int
 	ChargePending     bool
 	Chargeable        bool
+	// ChargerWired reports whether this process can make the tier's
+	// threshold charge (the mint's ThresholdCharger is wired). A deployment
+	// whose agent-model meter is held wires none, so no charge is ever due
+	// there and the tier ceiling binds instead: ChargesAtThreshold and
+	// ChargeDue are false, and RefusesAtCap agrees with the mint's refusal.
+	// SpendStatusOf assumes a charger; a reader whose process cannot charge
+	// stamps the truth with WithChargerWired.
+	ChargerWired bool
+}
+
+// WithChargerWired is s with the threshold charger's wiring replaced, so a
+// reader in a process that wired no charger (a held agent-model meter)
+// reports the same verdicts the mint there acts on.
+func (s SpendStatus) WithChargerWired(wired bool) SpendStatus {
+	s.ChargerWired = wired
+	return s
 }
 
 // Reached reports whether month-to-date spend is at or over the workspace's
@@ -208,10 +224,11 @@ func (s SpendStatus) UnbilledMicroUSD() int64 {
 // ChargesAtThreshold reports that reaching the tier's charge threshold
 // charges the card and the workspace keeps working. A locked workspace
 // (whose tier a payment would not lift), one with a balance due (refused
-// anyway), one on its own model key, and one bex cannot charge (excluded,
-// comped, or no Subscription) are never charged: the cap alone stops them.
+// anyway), one on its own model key, one bex cannot charge (excluded,
+// comped, or no Subscription), and one in a process that wired no charger
+// (a held agent-model meter) are never charged: the cap alone stops them.
 func (s SpendStatus) ChargesAtThreshold() bool {
-	return !s.Locked && !s.BalanceDue && !s.ModelKeySet && s.Chargeable && s.ThresholdMicroUSD != nil
+	return !s.Locked && !s.BalanceDue && !s.ModelKeySet && s.Chargeable && s.ChargerWired && s.ThresholdMicroUSD != nil
 }
 
 // ChargeDue reports that the unbilled spend reached the tier's charge
@@ -265,6 +282,9 @@ func SpendStatusOf(sheet *pricing.Sheet, in store.AgentSpendInputs, now time.Tim
 		ChargeSeq:       in.ChargeSeq,
 		ChargePending:   in.ChargePending,
 		Chargeable:      in.Chargeable,
+		// The pure position assumes a charger can make the due charge; a
+		// reader whose process wired none stamps WithChargerWired(false).
+		ChargerWired: true,
 	}
 	if threshold := status.Tier.ChargeThresholdUSD; threshold != nil {
 		micro := pricing.USDToMicro(*threshold)
@@ -403,6 +423,9 @@ func (m *ModelMinter) readPlatformStatus(ctx context.Context, workspaceID string
 	if err != nil {
 		return SpendStatus{}, err
 	}
+	// Stamp this minter's wiring, so the status the mint acts on (and any
+	// verdict read from it) never promises a charge this process cannot make.
+	status = status.WithChargerWired(m.Charges != nil)
 	m.spend.put(workspaceID, status, now)
 	return status, nil
 }
