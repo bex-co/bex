@@ -41,17 +41,25 @@ query WorkspaceInvites($workspaceId: String!) {
   }
 }
 
-mutation InviteWorkspaceMember(
+# Several emails in one request, answered per address as Render's
+# inviteUsersToTeam is (w10/m1105): success lists the addresses invited,
+# errors each one that was not, with its code.
+mutation InviteWorkspaceMembers(
   $workspaceId: String!
-  $email: String!
+  $emails: [String!]!
   $role: String!
 ) {
-  inviteWorkspaceMember(workspaceId: $workspaceId, email: $email, role: $role) {
-    id
-    email
-    role
-    expiresAt
-    createdAt
+  inviteWorkspaceMembers(
+    workspaceId: $workspaceId
+    emails: $emails
+    role: $role
+  ) {
+    success
+    errors {
+      email
+      error
+      code
+    }
   }
 }
 

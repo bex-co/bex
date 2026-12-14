@@ -56,24 +56,26 @@ const koTeam: Record<string, TranslationEntry> = {
   },
   "team.inviteTitle": {
     message: "팀원 초대",
-    description: "Invite dialog title",
+    description: "Invite dialog title (Render's words)",
   },
   "team.inviteDescription": {
-    message:
-      "해당 주소로 처음 로그인하면 이메일을 받고 이 워크스페이스에 참여하게 됩니다.",
-    description: "Invite dialog description",
+    message: "대기 중인 초대는 7일 후 만료됩니다.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "team.fieldEmail": {
     message: "이메일 주소",
     description: "Invite dialog email field label",
   },
   "team.fieldEmailPlaceholder": {
-    message: "teammate@example.com",
-    description: "Invite dialog email field placeholder",
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
   },
   "team.fieldEmailInvalid": {
-    message: "올바른 이메일 주소를 입력하세요. 예: teammate@example.com",
-    description: "Invite dialog validation message for a malformed email",
+    message: "올바른 이메일 주소를 입력하세요",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "team.fieldRole": {
     message: "역할",
@@ -87,14 +89,6 @@ const koTeam: Record<string, TranslationEntry> = {
     message: "초대 보내기",
     description: "Invite dialog submit button",
   },
-  "team.inviteSuccess": {
-    message: "{email}로 초대를 보냈습니다",
-    description: "Toast after a successful invite",
-  },
-  "team.inviteError": {
-    message: "{email} 초대에 실패했습니다",
-    description: "Toast after a failed invite",
-  },
   "team.inviteErrorPlanTitle": {
     message: "현재 요금제에서는 이 초대를 보낼 수 없습니다",
     description:
@@ -104,12 +98,6 @@ const koTeam: Record<string, TranslationEntry> = {
     message: "요금제 변경",
     description:
       "Link from the blocked-invite alert to the workspace settings plan section",
-  },
-  "team.inviteErrorPlanLimitSeats": {
-    message:
-      "{plan} 요금제는 워크스페이스 멤버를 {limit}명으로 제한합니다. 더 많이 초대하려면 업그레이드하세요.",
-    description:
-      "Plan seat-cap refusal in the invite dialog — shown when accepted members + pending invites reach the plan maximum",
   },
   "team.inviteErrorPlanLimitRole": {
     message:
@@ -195,12 +183,6 @@ const koTeam: Record<string, TranslationEntry> = {
     message: "{count}석 사용 중",
     description:
       "Seat count in the Team card title on an unlimited plan (no cap to show, plural)",
-  },
-  "team.seatsFullBody": {
-    message:
-      "이 워크스페이스는 요금제에서 제공하는 모든 좌석을 사용했습니다. 더 많은 멤버를 초대하려면 업그레이드하세요.",
-    description:
-      "Invite dialog wall when seats are exhausted before composing an invite",
   },
   "team.mfaEnabled": {
     message: "2FA",
@@ -332,6 +314,41 @@ const koTeam: Record<string, TranslationEntry> = {
     message:
       "이 워크스페이스는 2단계 인증을 요구합니다. 이 멤버는 2FA를 사용 설정하기 전에는 접근할 수 없습니다.",
     description: "Tooltip for the required-but-not-enabled member badge",
+  },
+  "team.fieldEmailRequired": {
+    message: "이메일 주소를 입력하세요",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "team.inviteSent": {
+    message: "초대를 보냈습니다!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "team.inviteErrorTitle": {
+    message: "오류가 발생했습니다.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "team.invitePartial": {
+    message: "다음 주소로 초대를 보내지 못했습니다: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "team.inviteFailed": {
+    message: "죄송합니다. 초대를 보내지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
+  },
+  "team.inviteAlreadyMembers": {
+    message: "이 사용자는 이미 워크스페이스에 속해 있습니다.",
+    description:
+      "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
+  },
+  "team.inviteSeatLimit": {
+    message:
+      "워크스페이스 좌석 한도를 초과했습니다. 업그레이드하거나 이메일 주소를 빼 주세요.",
+    description:
+      "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
   },
 };
 

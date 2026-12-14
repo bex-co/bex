@@ -35,7 +35,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/mail"
 	"slices"
 	"strings"
 	"time"
@@ -215,7 +214,9 @@ type MembersStore interface {
 	UpdateMemberRole(ctx context.Context, tenantID, subject, role string) error
 	RemoveMember(ctx context.Context, tenantID, subject string) error
 	CreateInvite(ctx context.Context, tenantID, email, role, token, invitedBy string, expiresAt time.Time) (store.Invite, error)
-	ListInvites(ctx context.Context, tenantID string) ([]store.Invite, error)
+	// ListUnacceptedInvites lists every invite not yet accepted, lapsed ones
+	// included (w10/m1105).
+	ListUnacceptedInvites(ctx context.Context, tenantID string) ([]store.Invite, error)
 	GetInvite(ctx context.Context, tenantID, id string) (store.Invite, error)
 	GetInviteByToken(ctx context.Context, token string) (store.Invite, error)
 	DeleteInvite(ctx context.Context, tenantID, id string) error
@@ -668,48 +669,53 @@ func (s *Service) seatsUsed(ctx context.Context, workspaceID string) (int, error
 	return members + pending, nil
 }
 
-// memberWithEmail reports whether email already belongs to an accepted member of
-// the workspace — the invite verb's "already a member" guard (w1/m82).
+// memberEmails maps the addresses of the workspace's members, lowercased, to
+// their subjects: the invite verb's "already a member" guard (w1/m82), read
+// once for every address of a request (w10/m1105).
 //
 // Membership is keyed by subject; the address lives in the identity provider, so
 // this resolves the workspace's members through the same Identities seam List
 // uses.
 //
 // Without an identity reader (BEX_KRATOS_ADMIN_URL unset) no address can be
-// resolved, so the answer is an honest "not known to be a member" and the invite
-// proceeds — redemption is the backstop that keeps an established member's role
-// unchanged either way (store.redeemInvite), so the failure mode is a redundant
-// invite, never a silent re-role.
-func (s *Service) memberWithEmail(ctx context.Context, workspaceID, email string) (bool, error) {
+// resolved, so the answer is an honest "nobody known to be a member" and the
+// invite proceeds — redemption is the backstop that keeps an established
+// member's role unchanged either way (store.redeemInvite), so the failure mode
+// is a redundant invite, never a silent re-role.
+func (s *Service) memberEmails(ctx context.Context, workspaceID string) (map[string]string, error) {
 	if s.Identities == nil {
-		return false, nil
+		return nil, nil
 	}
 	ms, err := s.Store.ListTenantMembers(ctx, workspaceID)
 	if err != nil {
-		return false, mapStoreErr(err)
+		return nil, mapStoreErr(err)
 	}
 	subjects := make([]string, 0, len(ms))
 	for _, m := range ms {
 		subjects = append(subjects, m.Subject)
 	}
-	return s.subjectWithEmail(ctx, subjects, email) != "", nil
+	return s.subjectsByEmail(ctx, subjects), nil
 }
 
-// subjectWithEmail returns which of subjects has email today, "" for none. A
-// subject whose email could not be read does not match, as one with no email
-// does.
-func (s *Service) subjectWithEmail(ctx context.Context, subjects []string, email string) string {
+// subjectsByEmail maps the email each of subjects has today, lowercased, to
+// the subject. A subject whose email could not be read is left out, as one
+// with no email is.
+func (s *Service) subjectsByEmail(ctx context.Context, subjects []string) map[string]string {
 	emails, _ := s.Identities.LookupEmails(ctx, subjects)
+	out := make(map[string]string, len(emails))
 	for subject, found := range emails {
-		if strings.EqualFold(strings.TrimSpace(found), email) {
-			return subject
+		if found = strings.ToLower(strings.TrimSpace(found)); found != "" {
+			out[found] = subject
 		}
 	}
-	return ""
+	return out
 }
 
-// ListInvites returns a workspace's outstanding invites. Admin-only (managing
-// members) — the pending list can reveal who was invited, an org-settings view.
+// ListInvites returns a workspace's invites not yet accepted, lapsed ones
+// included with their expiry, as Render's Team table lists them (w10/m1105):
+// a lapsed invite can be resent or cancelled from the list. Admin-only
+// (managing members) — the pending list can reveal who was invited, an
+// org-settings view.
 func (s *Service) ListInvites(ctx context.Context, workspaceID string) ([]InviteView, error) {
 	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, workspaceID)
 	if err != nil {
@@ -718,7 +724,7 @@ func (s *Service) ListInvites(ctx context.Context, workspaceID string) ([]Invite
 	if s.Store == nil {
 		return nil, ErrMembersUnavailable
 	}
-	invs, err := s.Store.ListInvites(ctx, workspaceID)
+	invs, err := s.Store.ListUnacceptedInvites(ctx, workspaceID)
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
@@ -729,12 +735,39 @@ func (s *Service) ListInvites(ctx context.Context, workspaceID string) ([]Invite
 	return out, nil
 }
 
-// Invite records a pending invite to email at role and emails it. Admin-only
-// (can_manage). Refuses the plan's per-workspace member cap (Hobby is
-// single-member) counting accepted members + outstanding invites, and a bad
-// email/role. The invitee joins by accepting it signed in with that email,
-// from the emailed link or their pending invites (AcceptInvite, w10/m1104).
+// Invite records a pending invite to email at role and emails it: the
+// one-address case of InviteMany, answering that address's refusal as its
+// error.
 func (s *Service) Invite(ctx context.Context, workspaceID, email, role string) (InviteView, error) {
+	out, err := s.inviteAddresses(ctx, workspaceID, []string{email}, role)
+	if err != nil {
+		return InviteView{}, err
+	}
+	return out[0].view, out[0].err
+}
+
+// InviteMany invites each of emails to the workspace at role and emails them,
+// answering per address as Render's inviteUsersToTeam does (w10/m1105).
+func (s *Service) InviteMany(ctx context.Context, workspaceID string, emails []string, role string) (InviteBatchView, error) {
+	out, err := s.inviteAddresses(ctx, workspaceID, emails, role)
+	if err != nil {
+		return InviteBatchView{}, err
+	}
+	var v InviteBatchView
+	v.Success, v.Invites, v.Errors = inviteBatch(out)
+	return v, nil
+}
+
+// inviteAddresses runs one workspace invite request. Admin-only (can_manage).
+// The gates, the role, the plan's roles and its member cap answer for the
+// whole request, before anything is written: accepted members plus
+// outstanding invites plus every address about to be invited must fit (Hobby
+// is single-member). Each address is then refused on its own (an invalid
+// one, a member, an org's third Billing person, a Guest's second workspace,
+// an outstanding invite) or invited. The invitee joins by accepting it signed
+// in with that email, from the emailed link or their pending invites
+// (AcceptInvite, w10/m1104).
+func (s *Service) inviteAddresses(ctx context.Context, workspaceID string, emails []string, role string) ([]inviteOutcome[InviteView], error) {
 	// The allowed-write audit row is deferred to after the invite row exists —
 	// its target (the invite id) is minted by the store, so recording at
 	// authorize time could carry no target at all. Denials record immediately.
@@ -743,98 +776,112 @@ func (s *Service) Invite(ctx context.Context, workspaceID, email, role string) (
 	// inviter's credential, so a delegated third-party OAuth token may not
 	// issue one (round 24, H-1): only a direct session or a platform client.
 	if err := s.AuthorizeMintClass(ctx); err != nil {
-		return InviteView{}, err
+		return nil, err
 	}
 	workspaceID, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, workspaceID)
 	if err != nil {
-		return InviteView{}, err
+		return nil, err
 	}
 	// round-5 finding 4: creating an admin invite is a durable-capability
 	// issuance, so re-assert can_manage against the source of truth (uncached).
 	// A caller demoted/removed within the last PositiveTTL must not ride a stale
 	// cached positive to mint an invite that outlives the cache window.
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-		return InviteView{}, err
+		return nil, err
 	}
 	// round-19 #3: an invite is durable-capability issuance — refuse it while
 	// the caller's own role reconciliation is pending (a stale higher tuple is
 	// exactly what a demoted admin would invite through).
 	if err := s.guardCallerRoleSettled(ctx, workspaceID); err != nil {
-		return InviteView{}, err
+		return nil, err
 	}
 	if s.Store == nil {
-		return InviteView{}, ErrMembersUnavailable
+		return nil, ErrMembersUnavailable
 	}
 	role, ok := canonicalRole(role)
 	if !ok {
-		return InviteView{}, fmt.Errorf("%w: role must be one of %s", core.ErrBadRequest, strings.Join(Roles, "|"))
+		return nil, fmt.Errorf("%w: role must be one of %s", core.ErrBadRequest, strings.Join(Roles, "|"))
 	}
-	addr, err := mail.ParseAddress(email)
+	out, err := parseInviteAddresses[InviteView](emails)
 	if err != nil {
-		return InviteView{}, fmt.Errorf("%w: invalid email address", core.ErrBadRequest)
+		return nil, err
 	}
-	email = strings.ToLower(addr.Address)
 
 	// Someone who already belongs here cannot be "invited" again: their role is
 	// ChangeRole's business. Checked BEFORE the plan/seat guards so the caller is
 	// told the real reason rather than a cap error. (w1/m82)
-	member, err := s.memberWithEmail(ctx, workspaceID, email)
+	members, err := s.memberEmails(ctx, workspaceID)
 	if err != nil {
-		return InviteView{}, err
+		return nil, err
 	}
-	if member {
-		return InviteView{}, core.NewConflictError(InviteErrorAlreadyMember,
-			fmt.Sprintf("%s is already a member of this workspace; change their role instead of inviting them again", email),
-			map[string]any{"email": email})
+	for i := range pendingAddresses(out) {
+		if _, member := members[out[i].email]; member {
+			out[i].err = core.NewConflictError(InviteErrorAlreadyMember,
+				fmt.Sprintf("%s is already a member of this workspace; change their role instead of inviting them again", out[i].email),
+				map[string]any{"email": out[i].email})
+		}
+	}
+	if !hasPending(out) {
+		return out, nil
 	}
 
 	tenant, err := s.Store.GetTenant(ctx, workspaceID)
 	if err != nil {
-		return InviteView{}, mapStoreErr(err)
+		return nil, mapStoreErr(err)
 	}
 	if err := guardPlanRole(tenant.Plan, role); err != nil {
-		return InviteView{}, err
+		return nil, err
 	}
-	// An org's two Billing members and a Guest's one workspace (w7/m464,
-	// ADR115 D4).
-	if role == "billing" {
-		if err := s.guardOrganizationBilling(ctx, tenant, "", email); err != nil {
-			return InviteView{}, err
+	guard, err := s.orgInviteGuard(ctx, tenant, role)
+	if err != nil {
+		return nil, err
+	}
+	for i := range pendingAddresses(out) {
+		addressErr, requestErr := refusal(guard(ctx, out[i].email))
+		if requestErr != nil {
+			return nil, requestErr
 		}
+		out[i].err = addressErr
 	}
-	if err := s.guardGuestInvite(ctx, tenant, email); err != nil {
-		return InviteView{}, err
+	invites := countPending(out)
+	if invites == 0 {
+		return out, nil
 	}
-	// Seat cap: accepted members + outstanding invites both consume a seat, so a
-	// single-member (Hobby) workspace can't invite a second person until upgraded.
+	// Seat cap: accepted members + outstanding invites both consume a seat, and
+	// so does every address about to be invited, so a single-member (Hobby)
+	// workspace can't invite a second person until upgraded, and a request the
+	// seats left cannot take whole invites nobody.
 	used, err := s.seatsUsed(ctx, workspaceID)
 	if err != nil {
-		return InviteView{}, err
+		return nil, err
 	}
-	if !store.CanAddMember(tenant.Plan, used) {
+	if !store.CanAddMember(tenant.Plan, used+invites-1) {
 		lim := store.LimitsFor(tenant.Plan)
-		return InviteView{}, core.NewPlanLimitError(
+		return nil, core.NewPlanLimitError(
 			fmt.Sprintf("the %s plan is limited to %d workspace member(s); upgrade to invite more", tenant.Plan, lim.MaxMembers),
 			tenant.Plan, lim.MaxMembers,
 		)
 	}
 
-	token, err := s.newInviteToken()
-	if err != nil {
-		return InviteView{}, err
-	}
 	inviter, _ := core.IdentityFrom(ctx)
-	inv, err := s.Store.CreateInvite(ctx, workspaceID, email, role, token, inviter.Subject, s.Now().Add(s.inviteTTL()))
-	if err != nil {
-		return InviteView{}, mapStoreErr(err)
+	var mails []func(context.Context)
+	for i := range pendingAddresses(out) {
+		token, err := s.newInviteToken()
+		if err != nil {
+			out[i].err = err
+			continue
+		}
+		inv, err := s.Store.CreateInvite(ctx, workspaceID, out[i].email, role, token, inviter.Subject, s.Now().Add(s.inviteTTL()))
+		if err != nil {
+			out[i].err = createInviteErr(out[i].email, "workspace", err)
+			continue
+		}
+		s.RecordMemberInvited(ctx, workspaceID, inv.ID, inv.Email, inv.Role)
+		mails = append(mails, func(ctx context.Context) { s.sendInvite(ctx, inv, tenant) })
+		out[i].view, out[i].invited = inviteView(inv), true
 	}
-	s.RecordMemberInvited(ctx, workspaceID, inv.ID, inv.Email, inv.Role)
-	// Best-effort delivery: a failed send does NOT unwind the invite (it's
-	// recoverable — an admin can resend, and acceptance is by email match, not the
-	// mail). Surfaced only in logs, not to the caller, so a flaky relay doesn't
-	// look like a failed invite.
-	s.sendInvite(ctx, inv, tenant)
-	return inviteView(inv), nil
+	deliverInvites(ctx, mails)
+	return out, nil
 }
 
 // ResendInvite re-delivers a pending invite's email and pushes its expiry
@@ -1261,7 +1308,7 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 		return MemberView{}, err
 	}
 	if role == "billing" {
-		if err := s.guardOrganizationBilling(ctx, tenant, subject, ""); err != nil {
+		if err := s.guardOrganizationBilling(ctx, tenant, subject); err != nil {
 			return MemberView{}, err
 		}
 	}

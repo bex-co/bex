@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/mail"
 	"slices"
 	"strings"
 	"time"
@@ -265,69 +264,105 @@ func (s *Service) organizationMemberViews(ctx context.Context, orgs Organization
 	return out, nil
 }
 
-// InviteToOrganization invites email to the org as an Owner or a Member
-// (Render's Org Owners "Invite or remove other org members (including other
-// Org Owners)"). bex has no SSO, so this and a workspace invite are how
-// people enter an org (ADR115 D4). The invitee joins by accepting it signed in
-// with that email, from the emailed link or their pending invites
-// (AcceptOrganizationInvite, w10/m1104).
+// InviteToOrganization invites email to the org as an Owner or a Member: the
+// one-address case of InviteManyToOrganization, answering that address's
+// refusal as its error.
 func (s *Service) InviteToOrganization(ctx context.Context, orgID, emailAddr, role string) (OrganizationInviteView, error) {
+	out, err := s.inviteOrganizationAddresses(ctx, orgID, []string{emailAddr}, role)
+	if err != nil {
+		return OrganizationInviteView{}, err
+	}
+	return out[0].view, out[0].err
+}
+
+// InviteManyToOrganization invites each of emails to the org at role and
+// emails them, answering per address as Render's inviteUsersToOrg does
+// (w10/m1105).
+func (s *Service) InviteManyToOrganization(ctx context.Context, orgID string, emails []string, role string) (OrganizationInviteBatchView, error) {
+	out, err := s.inviteOrganizationAddresses(ctx, orgID, emails, role)
+	if err != nil {
+		return OrganizationInviteBatchView{}, err
+	}
+	var v OrganizationInviteBatchView
+	v.Success, v.Invites, v.Errors = inviteBatch(out)
+	return v, nil
+}
+
+// inviteOrganizationAddresses runs one org invite request, as an Owner or a
+// Member (Render's Org Owners "Invite or remove other org members (including
+// other Org Owners)"). bex has no SSO, so this and a workspace invite are how
+// people enter an org (ADR115 D4). The gates and the role answer for the
+// whole request; each address is then refused on its own (an invalid one,
+// someone already in the org, an outstanding invite) or invited. The invitee
+// joins by accepting it signed in with that email, from the emailed link or
+// their pending invites (AcceptOrganizationInvite, w10/m1104).
+func (s *Service) inviteOrganizationAddresses(ctx context.Context, orgID string, emails []string, role string) ([]inviteOutcome[OrganizationInviteView], error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	// An invite is a redeemable membership that outlives the inviter's
 	// credential, as a workspace invite is (round 24, H-1).
 	if err := s.AuthorizeMintClass(ctx); err != nil {
-		return OrganizationInviteView{}, err
+		return nil, err
 	}
 	object := core.OrganizationObject(orgID)
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, object); err != nil {
-		return OrganizationInviteView{}, err
+		return nil, err
 	}
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, object); err != nil {
-		return OrganizationInviteView{}, err
+		return nil, err
 	}
 	orgs, ok := s.organizations()
 	if !ok {
-		return OrganizationInviteView{}, ErrMembersUnavailable
+		return nil, ErrMembersUnavailable
 	}
 	role, err := canonicalOrgRole(role, core.OrgRoleOwner, core.OrgRoleMember)
 	if err != nil {
-		return OrganizationInviteView{}, err
+		return nil, err
 	}
-	addr, err := mail.ParseAddress(emailAddr)
+	out, err := parseInviteAddresses[OrganizationInviteView](emails)
 	if err != nil {
-		return OrganizationInviteView{}, fmt.Errorf("%w: invalid email address", core.ErrBadRequest)
+		return nil, err
 	}
-	emailAddr = strings.ToLower(addr.Address)
 	o, err := s.requireOrgOwner(ctx, orgs, orgID)
 	if err != nil {
-		return OrganizationInviteView{}, err
+		return nil, err
 	}
-	if member, err := s.orgMemberWithEmail(ctx, orgs, orgID, emailAddr); err != nil {
-		return OrganizationInviteView{}, err
-	} else if member != nil {
-		return OrganizationInviteView{}, core.NewConflictError(core.CodeOrganizationAlreadyMember,
-			fmt.Sprintf("%s is already in this organization; change their org role instead", emailAddr),
-			map[string]any{"email": emailAddr})
-	}
-	token, err := s.newInviteToken()
+	people, err := s.orgMembersByEmail(ctx, orgs, orgID)
 	if err != nil {
-		return OrganizationInviteView{}, err
+		return nil, err
 	}
 	inviter, _ := core.IdentityFrom(ctx)
-	inv, err := orgs.CreateOrganizationInvite(ctx, orgID, emailAddr, role, token, inviter.Subject, s.Now().Add(s.inviteTTL()))
-	if err != nil {
-		return OrganizationInviteView{}, mapStoreErr(err)
+	var mails []func(context.Context)
+	for i := range pendingAddresses(out) {
+		emailAddr := out[i].email
+		if _, member := people[emailAddr]; member {
+			out[i].err = core.NewConflictError(core.CodeOrganizationAlreadyMember,
+				fmt.Sprintf("%s is already in this organization; change their org role instead", emailAddr),
+				map[string]any{"email": emailAddr})
+			continue
+		}
+		token, err := s.newInviteToken()
+		if err != nil {
+			out[i].err = err
+			continue
+		}
+		inv, err := orgs.CreateOrganizationInvite(ctx, orgID, emailAddr, role, token, inviter.Subject, s.Now().Add(s.inviteTTL()))
+		if err != nil {
+			out[i].err = createInviteErr(emailAddr, "organization", err)
+			continue
+		}
+		s.RecordOrganizationEvent(ctx, core.AuditVerbOrgInvited, orgID, core.OrganizationAudit{
+			Target: core.InviteTarget(inv.ID), TargetName: inv.Email, RoleTo: inv.Role,
+		})
+		mails = append(mails, func(ctx context.Context) { s.sendOrganizationInvite(ctx, inv, o) })
+		out[i].view, out[i].invited = organizationInviteView(inv), true
 	}
-	s.RecordOrganizationEvent(ctx, core.AuditVerbOrgInvited, orgID, core.OrganizationAudit{
-		Target: core.InviteTarget(inv.ID), TargetName: inv.Email, RoleTo: inv.Role,
-	})
-	s.sendOrganizationInvite(ctx, inv, o)
-	return organizationInviteView(inv), nil
+	deliverInvites(ctx, mails)
+	return out, nil
 }
 
-// orgMemberWithEmail returns the org member whose email is emailAddr, nil
-// when none (or no identity reader to tell).
-func (s *Service) orgMemberWithEmail(ctx context.Context, orgs OrganizationStore, orgID, emailAddr string) (*store.OrganizationMember, error) {
+// orgMembersByEmail maps the email of each of the org's people, lowercased,
+// to their membership; nil without an identity reader to tell.
+func (s *Service) orgMembersByEmail(ctx context.Context, orgs OrganizationStore, orgID string) (map[string]store.OrganizationMember, error) {
 	if s.Identities == nil {
 		return nil, nil
 	}
@@ -336,16 +371,16 @@ func (s *Service) orgMemberWithEmail(ctx context.Context, orgs OrganizationStore
 		return nil, err
 	}
 	subjects := make([]string, 0, len(members))
+	bySubject := make(map[string]store.OrganizationMember, len(members))
 	for _, m := range members {
 		subjects = append(subjects, m.Subject)
+		bySubject[m.Subject] = m
 	}
-	subject := s.subjectWithEmail(ctx, subjects, emailAddr)
-	for i := range members {
-		if subject != "" && members[i].Subject == subject {
-			return &members[i], nil
-		}
+	out := make(map[string]store.OrganizationMember, len(members))
+	for email, subject := range s.subjectsByEmail(ctx, subjects) {
+		out[email] = bySubject[subject]
 	}
-	return nil, nil
+	return out, nil
 }
 
 func (s *Service) sendOrganizationInvite(ctx context.Context, inv store.OrganizationInvite, o store.Organization) {
@@ -516,7 +551,8 @@ func (s *Service) AcceptOrganizationInvite(ctx context.Context, ref InviteRef) (
 	return view, nil
 }
 
-// ListOrganizationInvites lists an org's pending invites. Owner only.
+// ListOrganizationInvites lists an org's invites not yet accepted, lapsed
+// ones included with their expiry (w10/m1105). Owner only.
 func (s *Service) ListOrganizationInvites(ctx context.Context, orgID string) ([]OrganizationInviteView, error) {
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
 		return nil, err
@@ -539,7 +575,8 @@ func (s *Service) ListOrganizationInvites(ctx context.Context, orgID string) ([]
 	return out, nil
 }
 
-// RevokeOrganizationInvite revokes a pending org invite. Owner only.
+// RevokeOrganizationInvite revokes a pending org invite, lapsed or not.
+// Owner only.
 func (s *Service) RevokeOrganizationInvite(ctx context.Context, orgID, inviteID string) error {
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
 		return err
@@ -839,24 +876,37 @@ func (s *Service) join(ctx context.Context, workspaceID, role, verb string, allo
 	return view, nil
 }
 
-// guardOrganizationBilling refuses a third person with the Billing role in an
-// org's workspaces: "Each org supports up to two total members with the
-// Billing role" (render.com/docs/organizations). Pending Billing invites count
-// as people. subject or emailAddr names who is getting the role; someone who
-// already holds it anywhere in the org takes no new place.
-func (s *Service) guardOrganizationBilling(ctx context.Context, t store.Tenant, subject, emailAddr string) error {
+// guardOrganizationBilling refuses giving subject the Billing role when it
+// would make a third person with it in the org's workspaces: "Each org
+// supports up to two total members with the Billing role"
+// (render.com/docs/organizations). Someone who already holds it anywhere in
+// the org takes no new place.
+func (s *Service) guardOrganizationBilling(ctx context.Context, t store.Tenant, subject string) error {
 	orgs, ok := s.organizations()
 	if !ok || t.OrganizationID == "" {
 		return nil
 	}
-	subjects, inviteEmails, err := orgs.OrganizationBillingHolders(ctx, t.OrganizationID)
-	if err != nil {
+	people, email, held, err := s.organizationBillingPeople(ctx, orgs, t.OrganizationID, subject)
+	if err != nil || held {
 		return err
 	}
-	if subject != "" && slices.Contains(subjects, subject) {
-		return nil
+	return billingRoom(people, email, t.OrganizationID)
+}
+
+// organizationBillingPeople is who holds the Billing role in the org's
+// workspaces: its Billing members, by email when the identity provider knows
+// it ("email:<address>", else "subject:<subject>"), and the addresses of its
+// outstanding Billing invites. held says subject is one of them, and
+// subjectEmail is subject's address.
+func (s *Service) organizationBillingPeople(ctx context.Context, orgs OrganizationStore, orgID, subject string) (people map[string]bool, subjectEmail string, held bool, err error) {
+	subjects, inviteEmails, err := orgs.OrganizationBillingHolders(ctx, orgID)
+	if err != nil {
+		return nil, "", false, err
 	}
-	people := map[string]bool{}
+	if subject != "" && slices.Contains(subjects, subject) {
+		return nil, "", true, nil
+	}
+	people = map[string]bool{}
 	for _, e := range inviteEmails {
 		people["email:"+strings.ToLower(e)] = true
 	}
@@ -875,39 +925,63 @@ func (s *Service) guardOrganizationBilling(ctx context.Context, t store.Tenant, 
 			people["subject:"+sub] = true
 		}
 	}
-	if subject != "" && emailAddr == "" {
-		emailAddr = emails[subject]
-	}
+	return people, emails[subject], false, nil
+}
+
+// billingRoom refuses a new person with the Billing role once people holds
+// core.OrganizationBillingLimit; emailAddr already among them takes no new
+// place.
+func billingRoom(people map[string]bool, emailAddr, orgID string) error {
 	if emailAddr != "" && people["email:"+strings.ToLower(emailAddr)] {
 		return nil
 	}
 	if len(people) >= core.OrganizationBillingLimit {
 		return core.NewConflictError(core.CodeOrganizationBillingLimit,
 			fmt.Sprintf("an organization supports up to %d members with the Billing role", core.OrganizationBillingLimit),
-			map[string]any{"limit": core.OrganizationBillingLimit, "organizationId": t.OrganizationID})
+			map[string]any{"limit": core.OrganizationBillingLimit, "organizationId": orgID})
 	}
 	return nil
 }
 
-// guardGuestInvite refuses a workspace invite to a Guest of the workspace's
-// org who already belongs to another of its workspaces (ADR115 D4).
-func (s *Service) guardGuestInvite(ctx context.Context, t store.Tenant, emailAddr string) error {
+// orgInviteGuard returns the org rules a workspace invite answers per address
+// (w7/m464, ADR115 D4): a Guest belongs to one workspace of the org, and the
+// org holds two people with the Billing role, counting the addresses the same
+// request already admitted. It reads the org's people and its Billing holders
+// once per request; a workspace in no org has no such rule.
+func (s *Service) orgInviteGuard(ctx context.Context, t store.Tenant, role string) (func(ctx context.Context, emailAddr string) error, error) {
 	orgs, ok := s.organizations()
-	if !ok || t.OrganizationID == "" || s.Identities == nil {
-		return nil
+	if !ok || t.OrganizationID == "" {
+		return func(context.Context, string) error { return nil }, nil
 	}
-	m, err := s.orgMemberWithEmail(ctx, orgs, t.OrganizationID, emailAddr)
-	if err != nil || m == nil || m.Role != core.OrgRoleGuest {
-		return err
-	}
-	workspaces, err := orgs.SubjectOrganizationWorkspaces(ctx, t.OrganizationID, m.Subject)
+	people, err := s.orgMembersByEmail(ctx, orgs, t.OrganizationID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if slices.ContainsFunc(workspaces, func(ws string) bool { return ws != t.ID }) {
-		return mapOrganizationErr(store.ErrGuestSingleWorkspace, t.OrganizationID, m.Subject)
+	var billing map[string]bool
+	if role == "billing" {
+		if billing, _, _, err = s.organizationBillingPeople(ctx, orgs, t.OrganizationID, ""); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return func(ctx context.Context, emailAddr string) error {
+		if m, ok := people[emailAddr]; ok && m.Role == core.OrgRoleGuest {
+			workspaces, err := orgs.SubjectOrganizationWorkspaces(ctx, t.OrganizationID, m.Subject)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(workspaces, func(ws string) bool { return ws != t.ID }) {
+				return mapOrganizationErr(store.ErrGuestSingleWorkspace, t.OrganizationID, m.Subject)
+			}
+		}
+		if billing == nil {
+			return nil
+		}
+		if err := billingRoom(billing, emailAddr, t.OrganizationID); err != nil {
+			return err
+		}
+		billing["email:"+emailAddr] = true
+		return nil
+	}, nil
 }
 
 // joinedOrganization finishes a workspace invite that made the caller a new

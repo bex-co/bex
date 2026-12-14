@@ -266,7 +266,7 @@ func (f *fakeStore) CreateInvite(_ context.Context, tenantID, email, role, token
 	return inv, nil
 }
 
-func (f *fakeStore) ListInvites(_ context.Context, _ string) ([]store.Invite, error) {
+func (f *fakeStore) ListUnacceptedInvites(_ context.Context, _ string) ([]store.Invite, error) {
 	out := make([]store.Invite, 0, len(f.invites))
 	for _, inv := range f.invites {
 		out = append(out, inv)
@@ -1612,8 +1612,8 @@ func TestListAndTheMemberCheckResolveMembersInOneRead(t *testing.T) {
 	if err != nil || len(ms) != 3 {
 		t.Fatalf("list: %d members, %v", len(ms), err)
 	}
-	if member, err := s.memberWithEmail(ctxWith("admin-1"), "tea-1", "dev1@example.com"); err != nil || !member {
-		t.Fatalf("memberWithEmail = %v, %v; want dev-1 found", member, err)
+	if members, err := s.memberEmails(ctxWith("admin-1"), "tea-1"); err != nil || members["dev1@example.com"] != "dev-1" {
+		t.Fatalf("memberEmails = %v, %v; want dev-1 found", members, err)
 	}
 	// The member check reads only emails, so it asks for no credentials
 	// (w5/133); List reports MFA, so it reads the full identities.

@@ -23,6 +23,7 @@ export function OrganizationMembersPage({
       {({ organization, role, workspaceName }) => (
         <OrganizationMembersCard
           organizationId={organizationId}
+          organizationName={organization.name}
           role={role}
           workspaceName={workspaceName}
           workspace={(id) => organization.workspaces.find((w) => w.id === id)}

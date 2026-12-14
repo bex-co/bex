@@ -77,6 +77,7 @@ var mcpCallerScopedTools = map[string]struct{}{
 	"list_organization_members":        {},
 	"list_organization_invites":        {},
 	"invite_organization_member":       {},
+	"invite_organization_members":      {},
 	"revoke_organization_invite":       {},
 	"change_organization_member_role":  {},
 	"remove_organization_member":       {},

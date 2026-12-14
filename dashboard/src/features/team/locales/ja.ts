@@ -57,24 +57,26 @@ const jaTeam: Record<string, TranslationEntry> = {
   },
   "team.inviteTitle": {
     message: "チームメンバーを招待",
-    description: "Invite dialog title",
+    description: "Invite dialog title (Render's words)",
   },
   "team.inviteDescription": {
-    message:
-      "相手にメールが送信され、そのアドレスで初めてログインしたときにこのワークスペースに参加します。",
-    description: "Invite dialog description",
+    message: "保留中の招待は 7 日で期限切れになります。",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "team.fieldEmail": {
     message: "メールアドレス",
     description: "Invite dialog email field label",
   },
   "team.fieldEmailPlaceholder": {
-    message: "teammate@example.com",
-    description: "Invite dialog email field placeholder",
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
   },
   "team.fieldEmailInvalid": {
-    message: "有効なメールアドレスを入力してください。例: teammate@example.com",
-    description: "Invite dialog validation message for a malformed email",
+    message: "有効なメールアドレスを入力してください",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "team.fieldRole": {
     message: "ロール",
@@ -88,14 +90,6 @@ const jaTeam: Record<string, TranslationEntry> = {
     message: "招待を送信",
     description: "Invite dialog submit button",
   },
-  "team.inviteSuccess": {
-    message: "{email} に招待を送信しました",
-    description: "Toast after a successful invite",
-  },
-  "team.inviteError": {
-    message: "{email} を招待できませんでした",
-    description: "Toast after a failed invite",
-  },
   "team.inviteErrorPlanTitle": {
     message: "お使いのプランではこの招待を受け付けられません",
     description:
@@ -105,12 +99,6 @@ const jaTeam: Record<string, TranslationEntry> = {
     message: "プランを変更",
     description:
       "Link from the blocked-invite alert to the workspace settings plan section",
-  },
-  "team.inviteErrorPlanLimitSeats": {
-    message:
-      "{plan} プランのワークスペースメンバーは {limit} 人までです。さらに招待するにはアップグレードしてください。",
-    description:
-      "Plan seat-cap refusal in the invite dialog — shown when accepted members + pending invites reach the plan maximum",
   },
   "team.inviteErrorPlanLimitRole": {
     message:
@@ -196,12 +184,6 @@ const jaTeam: Record<string, TranslationEntry> = {
     message: "{count} シート使用中",
     description:
       "Seat count in the Team card title on an unlimited plan (no cap to show, plural)",
-  },
-  "team.seatsFullBody": {
-    message:
-      "このワークスペースは、プランで利用できるシートをすべて使用しています。さらにメンバーを招待するにはアップグレードしてください。",
-    description:
-      "Invite dialog wall when seats are exhausted before composing an invite",
   },
   "team.mfaEnabled": {
     message: "2FA",
@@ -334,6 +316,42 @@ const jaTeam: Record<string, TranslationEntry> = {
     message:
       "このワークスペースでは二要素認証が必須です。このメンバーは、2FA を有効にするまでアクセスできません。",
     description: "Tooltip for the required-but-not-enabled member badge",
+  },
+  "team.fieldEmailRequired": {
+    message: "メールアドレスを入力してください",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "team.inviteSent": {
+    message: "招待を送信しました！",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "team.inviteErrorTitle": {
+    message: "エラーが発生しました。",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "team.invitePartial": {
+    message: "次の宛先に招待を送信できませんでした: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "team.inviteFailed": {
+    message:
+      "申し訳ありません。招待を送信できませんでした。もう一度お試しください。",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
+  },
+  "team.inviteAlreadyMembers": {
+    message: "これらのユーザーはすでにワークスペースに参加しています。",
+    description:
+      "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
+  },
+  "team.inviteSeatLimit": {
+    message:
+      "ワークスペースのシート上限を超えています。アップグレードするか、メールアドレスを減らしてください。",
+    description:
+      "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
   },
 };
 

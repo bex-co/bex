@@ -132,7 +132,9 @@ GQL Mutation.hideSandboxPort | delete or revoke: removes a resource and takes no
 GQL Mutation.importSandboxImage | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.interruptAgentSession | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.inviteOrganizationMember | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+GQL Mutation.inviteOrganizationMembers | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.inviteWorkspaceMember | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+GQL Mutation.inviteWorkspaceMembers | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 GQL Mutation.joinWorkspace | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.joinWorkspaceAsAdmin | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 GQL Mutation.leaveWorkspace | delete or revoke: removes a resource and takes no field to compare
@@ -336,7 +338,9 @@ MCP hide_sandbox_port | delete or revoke: removes a resource and takes no field 
 MCP import_sandbox_image | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 MCP interrupt_agent_session | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 MCP invite_organization_member | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+MCP invite_organization_members | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 MCP invite_workspace_member | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
+MCP invite_workspace_members | create: the fields exist but have no earlier value to compare, and a create needs its own create-and-clean-up fixture, not yet written
 MCP join_workspace | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 MCP join_workspace_as_admin | lifecycle or action verb (suspend, resume, restart, cancel, deploy, run, sync, token or session mint): takes no stored field to compare
 MCP leave_workspace | delete or revoke: removes a resource and takes no field to compare

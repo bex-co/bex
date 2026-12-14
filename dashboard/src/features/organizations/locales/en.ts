@@ -287,21 +287,23 @@ const enOrganizations: Record<string, TranslationEntry> = {
     description: "Org Members page: the Owner's invite button",
   },
   "organizations.inviteTitle": {
-    message: "Invite to the organization",
-    description: "Org invite dialog title",
+    message: "Invite team members to {organization}",
+    description:
+      "Org invite dialog title, naming the organization (Render's words)",
   },
   "organizations.inviteDescription": {
-    message:
-      "They get an email with a link to join as an Owner or a Member. Workspace admins invite people to their own workspaces.",
-    description: "Org invite dialog description",
+    message: "Pending invites expire in 7 days.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "organizations.fieldEmail": {
     message: "Email address",
     description: "Org invite dialog: email field label",
   },
   "organizations.fieldEmailInvalid": {
-    message: "Enter a valid email address.",
-    description: "Org invite dialog: malformed email",
+    message: "Please enter a valid email address",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "organizations.fieldRole": {
     message: "Role",
@@ -311,13 +313,11 @@ const enOrganizations: Record<string, TranslationEntry> = {
     message: "Send invite",
     description: "Org invite dialog: submit button",
   },
-  "organizations.invited": {
-    message: "Invited {email}.",
-    description: "Toast after sending an org invite",
-  },
   "organizations.inviteFailed": {
-    message: "Couldn't send the invite.",
-    description: "Org invite failure with no stated reason",
+    message:
+      "We’re sorry. We weren’t able to send these invitation(s). Try again?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
   },
   "organizations.pendingTitle": {
     message: "Pending invites",
@@ -948,6 +948,40 @@ const enOrganizations: Record<string, TranslationEntry> = {
   "organizations.detailsClose": {
     message: "Close",
     description: "Org member details: close the dialog",
+  },
+  "organizations.fieldEmailPlaceholder": {
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
+  },
+  "organizations.fieldEmailRequired": {
+    message: "Please enter an email address",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "organizations.inviteSent": {
+    message: "Your invites are on the way!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "organizations.inviteErrorTitle": {
+    message: "An error occurred.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "organizations.invitePartial": {
+    message: "Invites couldn’t be sent to: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "organizations.inviteAlreadyMembers": {
+    message: "These user(s) are already members of your organization.",
+    description:
+      "Org invite dialog: nothing went out because the addresses already belong to the org (Render's words)",
+  },
+  "organizations.inviteAlreadyInvited": {
+    message: "These user(s) are already invited to your organization.",
+    description:
+      "Org invite dialog: nothing went out; some addresses already hold a pending invite (Render's words)",
   },
 };
 

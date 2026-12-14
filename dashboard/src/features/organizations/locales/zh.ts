@@ -281,21 +281,23 @@ const zhOrganizations: Record<string, TranslationEntry> = {
     description: "Org Members page: the Owner's invite button",
   },
   "organizations.inviteTitle": {
-    message: "邀请加入组织",
-    description: "Org invite dialog title",
+    message: "邀请团队成员加入 {organization}",
+    description:
+      "Org invite dialog title, naming the organization (Render's words)",
   },
   "organizations.inviteDescription": {
-    message:
-      "对方会收到一封邮件，可通过其中的链接以所有者或成员身份加入。工作区管理员可以邀请他人加入自己的工作区。",
-    description: "Org invite dialog description",
+    message: "待处理的邀请将在 7 天后过期。",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "organizations.fieldEmail": {
     message: "邮箱地址",
     description: "Org invite dialog: email field label",
   },
   "organizations.fieldEmailInvalid": {
-    message: "请输入有效的邮箱地址。",
-    description: "Org invite dialog: malformed email",
+    message: "请输入有效的邮箱地址",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "organizations.fieldRole": {
     message: "角色",
@@ -305,13 +307,10 @@ const zhOrganizations: Record<string, TranslationEntry> = {
     message: "发送邀请",
     description: "Org invite dialog: submit button",
   },
-  "organizations.invited": {
-    message: "已邀请 {email}。",
-    description: "Toast after sending an org invite",
-  },
   "organizations.inviteFailed": {
-    message: "无法发送邀请。",
-    description: "Org invite failure with no stated reason",
+    message: "抱歉，我们无法发送这些邀请。要重试吗？",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
   },
   "organizations.pendingTitle": {
     message: "待接受的邀请",
@@ -921,6 +920,40 @@ const zhOrganizations: Record<string, TranslationEntry> = {
   "organizations.detailsClose": {
     message: "关闭",
     description: "Org member details: close the dialog",
+  },
+  "organizations.fieldEmailPlaceholder": {
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
+  },
+  "organizations.fieldEmailRequired": {
+    message: "请输入邮箱地址",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "organizations.inviteSent": {
+    message: "邀请已发出！",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "organizations.inviteErrorTitle": {
+    message: "发生错误。",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "organizations.invitePartial": {
+    message: "无法向以下地址发送邀请：{emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "organizations.inviteAlreadyMembers": {
+    message: "这些用户已是你所在组织的成员。",
+    description:
+      "Org invite dialog: nothing went out because the addresses already belong to the org (Render's words)",
+  },
+  "organizations.inviteAlreadyInvited": {
+    message: "这些用户已受邀加入你所在的组织。",
+    description:
+      "Org invite dialog: nothing went out; some addresses already hold a pending invite (Render's words)",
   },
 };
 

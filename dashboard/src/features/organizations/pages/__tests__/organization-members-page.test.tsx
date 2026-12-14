@@ -92,8 +92,8 @@ vi.mock(
     useInviteOrganizationMember: () => ({
       invite: vi.fn(),
       busy: false,
-      refusal: null,
-      clearRefusal: vi.fn(),
+      problem: null,
+      clearProblem: vi.fn(),
     }),
   }),
 );

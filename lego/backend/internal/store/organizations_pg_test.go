@@ -461,7 +461,9 @@ func TestOrganizationInviteByTokenPG(t *testing.T) {
 	if m, _ := st.GetOrganizationMember(ctx, f.org.ID, f.member); m.Role != OrgRoleMember {
 		t.Fatalf("redemption changed an existing org role to %q", m.Role)
 	}
-	if pending, err := st.ListOrganizationInvites(ctx, f.org.ID); err != nil || len(pending) != 0 {
-		t.Fatalf("pending invites = %+v %v, want none", pending, err)
+	// Only the lapsed invite is left unaccepted, listed until it is revoked or
+	// replaced (w10/m1105).
+	if pending, err := st.ListOrganizationInvites(ctx, f.org.ID); err != nil || len(pending) != 1 || pending[0].ID != lapsed.ID {
+		t.Fatalf("pending invites = %+v %v, want only the lapsed %s", pending, err, lapsed.ID)
 	}
 }

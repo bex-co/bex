@@ -156,9 +156,8 @@ vi.mock("@/features/team/hooks/use-invite-member", () => ({
   useInviteMember: () => ({
     invite: vi.fn(),
     busy: false,
-    refusal: null,
-    clearRefusal: vi.fn(),
-    planLimit: null,
+    problem: null,
+    clearProblem: vi.fn(),
   }),
 }));
 

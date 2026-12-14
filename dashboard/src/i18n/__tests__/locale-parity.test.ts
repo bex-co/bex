@@ -245,6 +245,10 @@ const ZH_SAME_AS_EN = new Set<string>([
   // Example commands in input placeholders.
   "services.buildCommandPlaceholder",
   "services.createFieldCommandPlaceholder",
+  // Render's example addresses in the invite fields (w10/m1105): ASCII
+  // commas, since a typed comma is what splits the addresses.
+  "team.fieldEmailPlaceholder",
+  "organizations.fieldEmailPlaceholder",
 ]);
 
 // Two English words in a row, after placeholders and code spans are removed.

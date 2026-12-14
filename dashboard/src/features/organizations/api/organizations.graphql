@@ -177,21 +177,24 @@ query OrganizationInvites($organizationId: String!) {
   }
 }
 
-mutation InviteOrganizationMember(
+# Several emails in one request, answered per address as Render's
+# inviteUsersToOrg is (w10/m1105).
+mutation InviteOrganizationMembers(
   $organizationId: String!
-  $email: String!
+  $emails: [String!]!
   $role: String!
 ) {
-  inviteOrganizationMember(
+  inviteOrganizationMembers(
     organizationId: $organizationId
-    email: $email
+    emails: $emails
     role: $role
   ) {
-    id
-    email
-    role
-    expiresAt
-    createdAt
+    success
+    errors {
+      email
+      error
+      code
+    }
   }
 }
 

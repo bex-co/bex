@@ -38,6 +38,11 @@ type inviteMemberArgs struct {
 	Role  string `json:"role" jsonschema:"the role: VIEWER, CONTRIBUTOR, DEVELOPER, ADMIN, or BILLING"`
 }
 
+type inviteMembersArgs struct {
+	Emails []string `json:"emails" jsonschema:"the invitees' email addresses, at most 100"`
+	Role   string   `json:"role" jsonschema:"the role for all of them: VIEWER, CONTRIBUTOR, DEVELOPER, ADMIN, or BILLING"`
+}
+
 type changeRoleArgs struct {
 	UserID string `json:"userId,omitempty" jsonschema:"the member's user id, usr-…, as list_workspace_members returns it"`
 	Role   string `json:"role" jsonschema:"the new role: VIEWER, CONTRIBUTOR, DEVELOPER, ADMIN, or BILLING"`
@@ -109,6 +114,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
+		Name:        "invite_workspace_members",
+		Title:       "Invite workspace members",
+		Description: "Invite several teammates to a workspace by email at once, at one role. Answers the addresses invited (success, invites) and each one that was not with its code (errors): INVALID_EMAIL, MEMBER_ALREADY_EXISTS, INVITE_ALREADY_PENDING, or an organization's Billing or Guest rule. A request the plan's seats cannot take whole invites nobody (PLAN_LIMIT). bex extension over Render's MCP.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in inviteMembersArgs) (*mcp.CallToolResult, InviteBatchView, error) {
+		res, err := s.InviteMany(ctx, core.NamedWorkspace(ctx), in.Emails, in.Role)
+		return nil, res, err
+	})
+
+	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "change_workspace_member_role",
 		Title:       "Change workspace member role",
 		Description: "Change a member's role in a workspace. bex extension over Render's MCP.",
@@ -155,7 +169,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_workspace_invites",
 		Title:       "List workspace invites",
-		Description: "List a workspace's outstanding (pending) member invites. bex extension over Render's MCP.",
+		Description: "List a workspace's member invites not yet accepted, with each one's expiresAt: an invite past it has lapsed, and resend_workspace_invite renews it. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listInvitesResult, error) {
 		invs, err := s.ListInvites(ctx, core.NamedWorkspace(ctx))
 		return nil, listInvitesResult{Invites: invs}, err

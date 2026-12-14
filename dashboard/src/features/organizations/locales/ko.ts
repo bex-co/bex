@@ -284,21 +284,23 @@ const koOrganizations: Record<string, TranslationEntry> = {
     description: "Org Members page: the Owner's invite button",
   },
   "organizations.inviteTitle": {
-    message: "조직에 초대",
-    description: "Org invite dialog title",
+    message: "{organization}에 팀원 초대",
+    description:
+      "Org invite dialog title, naming the organization (Render's words)",
   },
   "organizations.inviteDescription": {
-    message:
-      "소유자 또는 멤버로 참여할 수 있는 링크가 담긴 이메일이 발송됩니다. 워크스페이스 관리자는 자신의 워크스페이스에 사람을 초대합니다.",
-    description: "Org invite dialog description",
+    message: "대기 중인 초대는 7일 후 만료됩니다.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "organizations.fieldEmail": {
     message: "이메일 주소",
     description: "Org invite dialog: email field label",
   },
   "organizations.fieldEmailInvalid": {
-    message: "올바른 이메일 주소를 입력하세요.",
-    description: "Org invite dialog: malformed email",
+    message: "올바른 이메일 주소를 입력하세요",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "organizations.fieldRole": {
     message: "역할",
@@ -308,13 +310,10 @@ const koOrganizations: Record<string, TranslationEntry> = {
     message: "초대 보내기",
     description: "Org invite dialog: submit button",
   },
-  "organizations.invited": {
-    message: "{email}을(를) 초대했습니다.",
-    description: "Toast after sending an org invite",
-  },
   "organizations.inviteFailed": {
-    message: "초대를 보내지 못했습니다.",
-    description: "Org invite failure with no stated reason",
+    message: "죄송합니다. 초대를 보내지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
   },
   "organizations.pendingTitle": {
     message: "대기 중인 초대",
@@ -936,6 +935,40 @@ const koOrganizations: Record<string, TranslationEntry> = {
   "organizations.detailsClose": {
     message: "닫기",
     description: "Org member details: close the dialog",
+  },
+  "organizations.fieldEmailPlaceholder": {
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
+  },
+  "organizations.fieldEmailRequired": {
+    message: "이메일 주소를 입력하세요",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "organizations.inviteSent": {
+    message: "초대를 보냈습니다!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "organizations.inviteErrorTitle": {
+    message: "오류가 발생했습니다.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "organizations.invitePartial": {
+    message: "다음 주소로 초대를 보내지 못했습니다: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "organizations.inviteAlreadyMembers": {
+    message: "이 사용자는 이미 조직의 멤버입니다.",
+    description:
+      "Org invite dialog: nothing went out because the addresses already belong to the org (Render's words)",
+  },
+  "organizations.inviteAlreadyInvited": {
+    message: "이 사용자는 이미 조직에 초대되었습니다.",
+    description:
+      "Org invite dialog: nothing went out; some addresses already hold a pending invite (Render's words)",
   },
 };
 

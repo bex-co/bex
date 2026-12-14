@@ -61,6 +61,8 @@ var adminOnlyVerbs = map[string][]string{
 	"*members.Service.ChangeRole":                               {"REST PATCH /v1/workspaces/{workspaceId}/members/{userId}", "GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"},
 	"*members.Service.Invite":                                   {"REST POST /v1/workspaces/{workspaceId}/members", "GQL Mutation.inviteWorkspaceMember", "MCP invite_workspace_member"},
 	"*members.Service.InviteToOrganization":                     {"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member"},
+	"*members.Service.InviteMany":                               {"REST POST /v1/workspaces/{workspaceId}/members", "GQL Mutation.inviteWorkspaceMembers", "MCP invite_workspace_members"},
+	"*members.Service.InviteManyToOrganization":                 {"GQL Mutation.inviteOrganizationMembers", "MCP invite_organization_members"},
 	"*members.Service.ListInvites":                              {"REST GET /v1/workspaces/{workspaceId}/invites", "GQL Query.workspaceInvites", "MCP list_workspace_invites"},
 	"*members.Service.ListOrganizationInvites":                  {"GQL Query.organizationInvites", "MCP list_organization_invites"},
 	"*members.Service.Remove":                                   {"REST DELETE /v1/workspaces/{workspaceId}/members/{userId}", "GQL Mutation.removeWorkspaceMember", "MCP remove_workspace_member"},

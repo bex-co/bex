@@ -1273,6 +1273,16 @@ const jaCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a paged table's next-page button (Render's words, w4/m989)",
   },
+  "common.emailChipRemove": {
+    message: "{email} を削除",
+    description:
+      "Accessible name of an address chip's remove button in a multi-email field",
+  },
+  "common.emailChipInvalid": {
+    message: "（有効なメールアドレスではありません）",
+    description:
+      "Screen-reader note after an address chip whose address is malformed",
+  },
 };
 
 export default jaCommon;

@@ -56,11 +56,6 @@ export function TeamPanel() {
     workspaceId ?? "",
   );
   const { resendInvite, resending } = useResendInvite(workspaceId ?? "");
-  // Seats full on a LIMITED plan disables the invite entry point up front —
-  // the same wall the server's cap enforces, seen before the click instead of
-  // as the dialog's refusal (which stays as the recovery path).
-  const seatsFull =
-    seats != null && seats.limit > 0 && seats.used >= seats.limit;
   const [search, setSearch] = useState("");
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const filteredMembers = useMemo(
@@ -111,7 +106,8 @@ export function TeamPanel() {
           <CardAction>
             <InviteMemberDialog
               workspaceId={workspaceId}
-              seatsFull={seatsFull}
+              // The seats left gate Send before the server's cap refuses it.
+              seats={seats}
               onInvited={() => void refetch()}
             />
           </CardAction>

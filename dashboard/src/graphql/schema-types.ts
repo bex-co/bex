@@ -2446,6 +2446,13 @@ export type InstanceType = {
   usdPerMinute: Maybe<Scalars['String']['output']>;
 };
 
+export type InviteEmailError = {
+  __typename: 'InviteEmailError';
+  code: Scalars['String']['output'];
+  email: Scalars['String']['output'];
+  error: Scalars['String']['output'];
+};
+
 export type IsDeployableImageResult = {
   __typename: 'IsDeployableImageResult';
   deployable: Scalars['Boolean']['output'];
@@ -2940,7 +2947,9 @@ export type Mutation = {
   /** Stop turn: ends only the running turn. The session settles as completed with the turn interrupted and stays steerable; queued messages keep their place. Cancel, which ends the session, is unchanged. */
   interruptAgentSession: Maybe<AgentSession>;
   inviteOrganizationMember: Maybe<OrganizationInvite>;
+  inviteOrganizationMembers: OrganizationInviteResult;
   inviteWorkspaceMember: Maybe<WorkspaceInvite>;
+  inviteWorkspaceMembers: WorkspaceInviteResult;
   joinWorkspace: Maybe<JoinedWorkspace>;
   joinWorkspaceAsAdmin: Maybe<JoinedWorkspace>;
   leaveWorkspace: Maybe<Scalars['Boolean']['output']>;
@@ -3918,8 +3927,22 @@ export type MutationInviteOrganizationMemberArgs = {
 };
 
 
+export type MutationInviteOrganizationMembersArgs = {
+  emails: Array<Scalars['String']['input']>;
+  organizationId: Scalars['String']['input'];
+  role: Scalars['String']['input'];
+};
+
+
 export type MutationInviteWorkspaceMemberArgs = {
   email: Scalars['String']['input'];
+  role: Scalars['String']['input'];
+  workspaceId: Scalars['String']['input'];
+};
+
+
+export type MutationInviteWorkspaceMembersArgs = {
+  emails: Array<Scalars['String']['input']>;
   role: Scalars['String']['input'];
   workspaceId: Scalars['String']['input'];
 };
@@ -5279,6 +5302,13 @@ export type OrganizationInvitePreview = {
   organizationId: Scalars['String']['output'];
   organizationName: Scalars['String']['output'];
   role: Scalars['String']['output'];
+};
+
+export type OrganizationInviteResult = {
+  __typename: 'OrganizationInviteResult';
+  errors: Array<InviteEmailError>;
+  invites: Array<OrganizationInvite>;
+  success: Array<Scalars['String']['output']>;
 };
 
 export type OrganizationMember = {
@@ -8250,6 +8280,13 @@ export type WorkspaceInvitePreview = {
   role: Maybe<Scalars['String']['output']>;
   workspaceId: Maybe<Scalars['String']['output']>;
   workspaceName: Maybe<Scalars['String']['output']>;
+};
+
+export type WorkspaceInviteResult = {
+  __typename: 'WorkspaceInviteResult';
+  errors: Array<InviteEmailError>;
+  invites: Array<WorkspaceInvite>;
+  success: Array<Scalars['String']['output']>;
 };
 
 export type WorkspaceMember = {

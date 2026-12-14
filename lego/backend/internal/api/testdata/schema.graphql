@@ -2040,6 +2040,12 @@ type InstanceType {
   usdPerMinute: String
 }
 
+type InviteEmailError {
+  code: String!
+  email: String!
+  error: String!
+}
+
 type IsDeployableImageResult {
   deployable: Boolean!
   failureCode: UndeployableImageFailureCode
@@ -2476,7 +2482,9 @@ type Mutation {
   importSandboxImage(name: String!, ownerId: String, registryPassword: String, registryUsername: String, sandboxGroupId: String!, sourceImage: String!): SandboxImage
   interruptAgentSession(id: String!): AgentSession
   inviteOrganizationMember(email: String!, organizationId: String!, role: String!): OrganizationInvite
+  inviteOrganizationMembers(emails: [String!]!, organizationId: String!, role: String!): OrganizationInviteResult!
   inviteWorkspaceMember(email: String!, role: String!, workspaceId: String!): WorkspaceInvite
+  inviteWorkspaceMembers(emails: [String!]!, role: String!, workspaceId: String!): WorkspaceInviteResult!
   joinWorkspace(workspaceId: String!): JoinedWorkspace
   joinWorkspaceAsAdmin(workspaceId: String!): JoinedWorkspace
   leaveWorkspace(workspaceId: String!): Boolean
@@ -2759,6 +2767,12 @@ type OrganizationInvitePreview {
   organizationId: String!
   organizationName: String!
   role: String!
+}
+
+type OrganizationInviteResult {
+  errors: [InviteEmailError!]!
+  invites: [OrganizationInvite!]!
+  success: [String!]!
 }
 
 type OrganizationMember {
@@ -4258,6 +4272,12 @@ type WorkspaceInvitePreview {
   role: String
   workspaceId: String
   workspaceName: String
+}
+
+type WorkspaceInviteResult {
+  errors: [InviteEmailError!]!
+  invites: [WorkspaceInvite!]!
+  success: [String!]!
 }
 
 type WorkspaceMember {

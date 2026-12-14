@@ -760,16 +760,20 @@ func (s *PGStore) AllOrganizationTuples(ctx context.Context) ([]OrganizationTupl
 	return out, nil
 }
 
-// CreateOrganizationInvite records a pending org invite (ErrConflict when one
-// already targets the same email). Only sha256(token) is stored.
+// CreateOrganizationInvite records a pending org invite (ErrConflict when an
+// outstanding one already targets the same email). An earlier invite to that
+// address that lapsed unaccepted is replaced in the same transaction, as a
+// workspace invite's is (w10/m1105). Only sha256(token) is stored.
 func (s *PGStore) CreateOrganizationInvite(ctx context.Context, orgID, email, role, token, invitedBy string, expiresAt time.Time) (OrganizationInvite, error) {
 	inv := OrganizationInvite{
 		ID: ids.New(ids.Invite), OrganizationID: orgID, Email: email, Role: role,
 		Token: token, InvitedBy: invitedBy, ExpiresAt: expiresAt,
 	}
-	err := s.Pool.QueryRow(ctx, `INSERT INTO organization_invites (id, organization_id, email, role, token_hash, invited_by, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`,
-		inv.ID, orgID, email, role, hashInviteToken(token), invitedBy, expiresAt).Scan(&inv.CreatedAt)
+	err := s.insertReplacingLapsedInvite(ctx, deleteLapsedOrganizationInvite, orgID, email, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO organization_invites (id, organization_id, email, role, token_hash, invited_by, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`,
+			inv.ID, orgID, email, role, hashInviteToken(token), invitedBy, expiresAt).Scan(&inv.CreatedAt)
+	})
 	if err != nil {
 		return OrganizationInvite{}, classify("organization invite", err)
 	}
@@ -784,27 +788,16 @@ func scanOrganizationInvite(row pgx.Row) (OrganizationInvite, error) {
 	return inv, err
 }
 
-// ListOrganizationInvites returns an org's outstanding invites, oldest first.
+// ListOrganizationInvites returns every org invite not yet accepted, oldest
+// first, lapsed ones included with their expiry (w10/m1105): Render lists an
+// invite that lapsed until it is resent, cancelled or replaced.
 func (s *PGStore) ListOrganizationInvites(ctx context.Context, orgID string) ([]OrganizationInvite, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+organizationInviteColumns+` FROM organization_invites
-		WHERE organization_id = $1 AND accepted_at IS NULL AND expires_at > now() ORDER BY created_at, id`, orgID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []OrganizationInvite
-	for rows.Next() {
-		inv, err := scanOrganizationInvite(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, inv)
-	}
-	return out, rows.Err()
+	return collectWith(scanOrganizationInvite)(s.Pool.Query(ctx, `SELECT `+organizationInviteColumns+` FROM organization_invites
+		WHERE organization_id = $1 AND accepted_at IS NULL ORDER BY created_at, id`, orgID))
 }
 
-// DeleteOrganizationInvite revokes a pending org invite (ErrNotFound when it
-// is not this org's outstanding invite).
+// DeleteOrganizationInvite revokes a pending org invite, lapsed or not
+// (ErrNotFound when it is not this org's unaccepted invite).
 func (s *PGStore) DeleteOrganizationInvite(ctx context.Context, orgID, id string) error {
 	tag, err := s.Pool.Exec(ctx, `DELETE FROM organization_invites WHERE organization_id = $1 AND id = $2 AND accepted_at IS NULL`, orgID, id)
 	if err != nil {

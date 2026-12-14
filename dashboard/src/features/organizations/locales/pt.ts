@@ -287,21 +287,23 @@ const ptOrganizations: Record<string, TranslationEntry> = {
     description: "Org Members page: the Owner's invite button",
   },
   "organizations.inviteTitle": {
-    message: "Convidar para a organização",
-    description: "Org invite dialog title",
+    message: "Convidar membros da equipe para {organization}",
+    description:
+      "Org invite dialog title, naming the organization (Render's words)",
   },
   "organizations.inviteDescription": {
-    message:
-      "A pessoa recebe um e-mail com um link para entrar como proprietário ou membro. Os administradores de cada workspace convidam pessoas para os próprios workspaces.",
-    description: "Org invite dialog description",
+    message: "Convites pendentes expiram em 7 dias.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "organizations.fieldEmail": {
     message: "Endereço de e-mail",
     description: "Org invite dialog: email field label",
   },
   "organizations.fieldEmailInvalid": {
-    message: "Digite um endereço de e-mail válido.",
-    description: "Org invite dialog: malformed email",
+    message: "Informe um endereço de e-mail válido",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "organizations.fieldRole": {
     message: "Função",
@@ -311,13 +313,11 @@ const ptOrganizations: Record<string, TranslationEntry> = {
     message: "Enviar convite",
     description: "Org invite dialog: submit button",
   },
-  "organizations.invited": {
-    message: "{email} foi convidado.",
-    description: "Toast after sending an org invite",
-  },
   "organizations.inviteFailed": {
-    message: "Não foi possível enviar o convite.",
-    description: "Org invite failure with no stated reason",
+    message:
+      "Desculpe. Não foi possível enviar esse(s) convite(s). Tentar novamente?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
   },
   "organizations.pendingTitle": {
     message: "Convites pendentes",
@@ -948,6 +948,41 @@ const ptOrganizations: Record<string, TranslationEntry> = {
   "organizations.detailsClose": {
     message: "Fechar",
     description: "Org member details: close the dialog",
+  },
+  "organizations.fieldEmailPlaceholder": {
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
+  },
+  "organizations.fieldEmailRequired": {
+    message: "Informe um endereço de e-mail",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "organizations.inviteSent": {
+    message: "Seus convites estão a caminho!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "organizations.inviteErrorTitle": {
+    message: "Ocorreu um erro.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "organizations.invitePartial": {
+    message: "Não foi possível enviar convites para: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "organizations.inviteAlreadyMembers": {
+    message: "Esse(s) usuário(s) já é(são) membro(s) da sua organização.",
+    description:
+      "Org invite dialog: nothing went out because the addresses already belong to the org (Render's words)",
+  },
+  "organizations.inviteAlreadyInvited": {
+    message:
+      "Esse(s) usuário(s) já foi(foram) convidado(s) para a sua organização.",
+    description:
+      "Org invite dialog: nothing went out; some addresses already hold a pending invite (Render's words)",
   },
 };
 

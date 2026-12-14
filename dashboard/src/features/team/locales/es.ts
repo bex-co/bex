@@ -56,26 +56,27 @@ const esTeam: Record<string, TranslationEntry> = {
     description: "Button that opens the invite dialog",
   },
   "team.inviteTitle": {
-    message: "Invitar a un compañero",
-    description: "Invite dialog title",
+    message: "Invitar a miembros del equipo",
+    description: "Invite dialog title (Render's words)",
   },
   "team.inviteDescription": {
-    message:
-      "Recibirá un correo y se unirá a este espacio de trabajo la primera vez que inicie sesión con esa dirección.",
-    description: "Invite dialog description",
+    message: "Las invitaciones pendientes caducan en 7 días.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "team.fieldEmail": {
     message: "Dirección de correo electrónico",
     description: "Invite dialog email field label",
   },
   "team.fieldEmailPlaceholder": {
-    message: "teammate@example.com",
-    description: "Invite dialog email field placeholder",
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
   },
   "team.fieldEmailInvalid": {
-    message:
-      "Introduce una dirección de correo válida, p. ej. teammate@example.com.",
-    description: "Invite dialog validation message for a malformed email",
+    message: "Introduce una dirección de correo electrónico válida",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "team.fieldRole": {
     message: "Rol",
@@ -89,14 +90,6 @@ const esTeam: Record<string, TranslationEntry> = {
     message: "Enviar invitación",
     description: "Invite dialog submit button",
   },
-  "team.inviteSuccess": {
-    message: "Invitación enviada a {email}",
-    description: "Toast after a successful invite",
-  },
-  "team.inviteError": {
-    message: "No se pudo invitar a {email}",
-    description: "Toast after a failed invite",
-  },
   "team.inviteErrorPlanTitle": {
     message: "Tu plan no admite esta invitación",
     description:
@@ -106,12 +99,6 @@ const esTeam: Record<string, TranslationEntry> = {
     message: "Cambiar de plan",
     description:
       "Link from the blocked-invite alert to the workspace settings plan section",
-  },
-  "team.inviteErrorPlanLimitSeats": {
-    message:
-      "El plan {plan} está limitado a {limit} miembro(s) del espacio de trabajo. Mejora tu plan para invitar a más.",
-    description:
-      "Plan seat-cap refusal in the invite dialog — shown when accepted members + pending invites reach the plan maximum",
   },
   "team.inviteErrorPlanLimitRole": {
     message:
@@ -207,12 +194,6 @@ const esTeam: Record<string, TranslationEntry> = {
     message: "{count} puestos en uso",
     description:
       "Seat count in the Team card title on an unlimited plan (no cap to show, plural)",
-  },
-  "team.seatsFullBody": {
-    message:
-      "Este espacio de trabajo ha usado todos los puestos que ofrece su plan. Mejora tu plan para invitar a más miembros.",
-    description:
-      "Invite dialog wall when seats are exhausted before composing an invite",
   },
   "team.mfaEnabled": {
     message: "2FA",
@@ -345,6 +326,42 @@ const esTeam: Record<string, TranslationEntry> = {
     message:
       "Este espacio de trabajo requiere autenticación de dos factores. Este miembro no puede acceder hasta que active 2FA.",
     description: "Tooltip for the required-but-not-enabled member badge",
+  },
+  "team.fieldEmailRequired": {
+    message: "Introduce una dirección de correo electrónico",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "team.inviteSent": {
+    message: "¡Tus invitaciones están en camino!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "team.inviteErrorTitle": {
+    message: "Se produjo un error.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "team.invitePartial": {
+    message: "No se pudieron enviar invitaciones a: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "team.inviteFailed": {
+    message:
+      "Lo sentimos. No pudimos enviar estas invitaciones. ¿Quieres intentarlo de nuevo?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
+  },
+  "team.inviteAlreadyMembers": {
+    message: "Estos usuarios ya forman parte del espacio de trabajo.",
+    description:
+      "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
+  },
+  "team.inviteSeatLimit": {
+    message:
+      "Se superó el límite de puestos del espacio de trabajo. Mejora tu plan u omite una dirección de correo electrónico.",
+    description:
+      "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
   },
 };
 

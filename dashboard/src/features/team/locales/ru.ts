@@ -56,25 +56,27 @@ const ruTeam: Record<string, TranslationEntry> = {
     description: "Button that opens the invite dialog",
   },
   "team.inviteTitle": {
-    message: "Пригласить коллегу",
-    description: "Invite dialog title",
+    message: "Пригласить участников команды",
+    description: "Invite dialog title (Render's words)",
   },
   "team.inviteDescription": {
-    message:
-      "Он получит письмо и присоединится к этому рабочему пространству при первом входе с этим адресом.",
-    description: "Invite dialog description",
+    message: "Ожидающие приглашения действуют 7 дней.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "team.fieldEmail": {
     message: "Адрес email",
     description: "Invite dialog email field label",
   },
   "team.fieldEmailPlaceholder": {
-    message: "teammate@example.com",
-    description: "Invite dialog email field placeholder",
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
   },
   "team.fieldEmailInvalid": {
-    message: "Введите корректный адрес email, напр. teammate@example.com.",
-    description: "Invite dialog validation message for a malformed email",
+    message: "Введите корректный адрес email",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "team.fieldRole": {
     message: "Роль",
@@ -88,14 +90,6 @@ const ruTeam: Record<string, TranslationEntry> = {
     message: "Отправить приглашение",
     description: "Invite dialog submit button",
   },
-  "team.inviteSuccess": {
-    message: "Приглашение отправлено на {email}",
-    description: "Toast after a successful invite",
-  },
-  "team.inviteError": {
-    message: "Не удалось пригласить {email}",
-    description: "Toast after a failed invite",
-  },
   "team.inviteErrorPlanTitle": {
     message: "Ваш тариф не позволяет отправить это приглашение",
     description:
@@ -105,12 +99,6 @@ const ruTeam: Record<string, TranslationEntry> = {
     message: "Сменить тариф",
     description:
       "Link from the blocked-invite alert to the workspace settings plan section",
-  },
-  "team.inviteErrorPlanLimitSeats": {
-    message:
-      "На тарифе {plan} доступно не более {limit} участников рабочего пространства. Перейдите на более высокий тариф, чтобы приглашать больше людей.",
-    description:
-      "Plan seat-cap refusal in the invite dialog — shown when accepted members + pending invites reach the plan maximum",
   },
   "team.inviteErrorPlanLimitRole": {
     message:
@@ -212,12 +200,6 @@ const ruTeam: Record<string, TranslationEntry> = {
     message: "{count} места занято",
     description:
       "Seat count in the Team card title on an unlimited plan (no cap to show, plural)",
-  },
-  "team.seatsFullBody": {
-    message:
-      "В этом рабочем пространстве заняты все места, предусмотренные тарифом. Перейдите на более высокий тариф, чтобы приглашать больше участников.",
-    description:
-      "Invite dialog wall when seats are exhausted before composing an invite",
   },
   "team.mfaEnabled": {
     message: "2FA",
@@ -350,6 +332,41 @@ const ruTeam: Record<string, TranslationEntry> = {
     message:
       "Этому рабочему пространству требуется двухфакторная аутентификация. Пока участник не включит 2FA, доступа у него не будет.",
     description: "Tooltip for the required-but-not-enabled member badge",
+  },
+  "team.fieldEmailRequired": {
+    message: "Введите адрес email",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "team.inviteSent": {
+    message: "Приглашения уже в пути!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "team.inviteErrorTitle": {
+    message: "Произошла ошибка.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "team.invitePartial": {
+    message: "Не удалось отправить приглашения: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "team.inviteFailed": {
+    message: "Извините, не удалось отправить приглашения. Попробовать ещё раз?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
+  },
+  "team.inviteAlreadyMembers": {
+    message: "Эти пользователи уже состоят в рабочем пространстве.",
+    description:
+      "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
+  },
+  "team.inviteSeatLimit": {
+    message:
+      "Превышен лимит мест в рабочем пространстве. Перейдите на более высокий тариф или уберите адрес email.",
+    description:
+      "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
   },
 };
 

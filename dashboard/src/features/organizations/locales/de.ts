@@ -287,21 +287,23 @@ const deOrganizations: Record<string, TranslationEntry> = {
     description: "Org Members page: the Owner's invite button",
   },
   "organizations.inviteTitle": {
-    message: "In die Organisation einladen",
-    description: "Org invite dialog title",
+    message: "Teammitglieder zu {organization} einladen",
+    description:
+      "Org invite dialog title, naming the organization (Render's words)",
   },
   "organizations.inviteDescription": {
-    message:
-      "Die Person bekommt eine E-Mail mit einem Link, um als Inhaber oder Mitglied beizutreten. Workspace-Admins laden Personen in ihre eigenen Workspaces ein.",
-    description: "Org invite dialog description",
+    message: "Ausstehende Einladungen laufen nach 7 Tagen ab.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "organizations.fieldEmail": {
     message: "E-Mail-Adresse",
     description: "Org invite dialog: email field label",
   },
   "organizations.fieldEmailInvalid": {
-    message: "Gib eine gültige E-Mail-Adresse ein.",
-    description: "Org invite dialog: malformed email",
+    message: "Bitte gib eine gültige E-Mail-Adresse ein",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "organizations.fieldRole": {
     message: "Rolle",
@@ -311,13 +313,11 @@ const deOrganizations: Record<string, TranslationEntry> = {
     message: "Einladung senden",
     description: "Org invite dialog: submit button",
   },
-  "organizations.invited": {
-    message: "{email} wurde eingeladen.",
-    description: "Toast after sending an org invite",
-  },
   "organizations.inviteFailed": {
-    message: "Die Einladung konnte nicht gesendet werden.",
-    description: "Org invite failure with no stated reason",
+    message:
+      "Das tut uns leid. Wir konnten diese Einladung(en) nicht senden. Erneut versuchen?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
   },
   "organizations.pendingTitle": {
     message: "Ausstehende Einladungen",
@@ -953,6 +953,40 @@ const deOrganizations: Record<string, TranslationEntry> = {
   "organizations.detailsClose": {
     message: "Schließen",
     description: "Org member details: close the dialog",
+  },
+  "organizations.fieldEmailPlaceholder": {
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
+  },
+  "organizations.fieldEmailRequired": {
+    message: "Bitte gib eine E-Mail-Adresse ein",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "organizations.inviteSent": {
+    message: "Deine Einladungen sind unterwegs!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "organizations.inviteErrorTitle": {
+    message: "Ein Fehler ist aufgetreten.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "organizations.invitePartial": {
+    message: "Einladungen konnten nicht gesendet werden an: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "organizations.inviteAlreadyMembers": {
+    message: "Diese Person(en) sind bereits Mitglieder deiner Organisation.",
+    description:
+      "Org invite dialog: nothing went out because the addresses already belong to the org (Render's words)",
+  },
+  "organizations.inviteAlreadyInvited": {
+    message: "Diese Person(en) sind bereits in deine Organisation eingeladen.",
+    description:
+      "Org invite dialog: nothing went out; some addresses already hold a pending invite (Render's words)",
   },
 };
 

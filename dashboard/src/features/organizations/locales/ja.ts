@@ -286,21 +286,23 @@ const jaOrganizations: Record<string, TranslationEntry> = {
     description: "Org Members page: the Owner's invite button",
   },
   "organizations.inviteTitle": {
-    message: "組織に招待",
-    description: "Org invite dialog title",
+    message: "{organization} にチームメンバーを招待",
+    description:
+      "Org invite dialog title, naming the organization (Render's words)",
   },
   "organizations.inviteDescription": {
-    message:
-      "オーナーまたはメンバーとして参加するためのリンクがメールで届きます。ワークスペースの管理者は自分のワークスペースに人を招待します。",
-    description: "Org invite dialog description",
+    message: "保留中の招待は 7 日で期限切れになります。",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "organizations.fieldEmail": {
     message: "メールアドレス",
     description: "Org invite dialog: email field label",
   },
   "organizations.fieldEmailInvalid": {
-    message: "有効なメールアドレスを入力してください。",
-    description: "Org invite dialog: malformed email",
+    message: "有効なメールアドレスを入力してください",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "organizations.fieldRole": {
     message: "ロール",
@@ -310,13 +312,11 @@ const jaOrganizations: Record<string, TranslationEntry> = {
     message: "招待を送信",
     description: "Org invite dialog: submit button",
   },
-  "organizations.invited": {
-    message: "{email} を招待しました。",
-    description: "Toast after sending an org invite",
-  },
   "organizations.inviteFailed": {
-    message: "招待を送信できませんでした。",
-    description: "Org invite failure with no stated reason",
+    message:
+      "申し訳ありません。招待を送信できませんでした。もう一度お試しください。",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
   },
   "organizations.pendingTitle": {
     message: "保留中の招待",
@@ -946,6 +946,40 @@ const jaOrganizations: Record<string, TranslationEntry> = {
   "organizations.detailsClose": {
     message: "閉じる",
     description: "Org member details: close the dialog",
+  },
+  "organizations.fieldEmailPlaceholder": {
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
+  },
+  "organizations.fieldEmailRequired": {
+    message: "メールアドレスを入力してください",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "organizations.inviteSent": {
+    message: "招待を送信しました！",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "organizations.inviteErrorTitle": {
+    message: "エラーが発生しました。",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "organizations.invitePartial": {
+    message: "次の宛先に招待を送信できませんでした: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "organizations.inviteAlreadyMembers": {
+    message: "これらのユーザーはすでに組織のメンバーです。",
+    description:
+      "Org invite dialog: nothing went out because the addresses already belong to the org (Render's words)",
+  },
+  "organizations.inviteAlreadyInvited": {
+    message: "これらのユーザーはすでに組織に招待されています。",
+    description:
+      "Org invite dialog: nothing went out; some addresses already hold a pending invite (Render's words)",
   },
 };
 

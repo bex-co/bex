@@ -96,8 +96,10 @@ var classGateCensus = map[string]classGate{
 		"REST POST /v1/webhooks"}},
 
 	// Membership.
-	"members.Service.Invite": {gate: mintGate, ops: []string{
-		"REST POST /v1/workspaces/{workspaceId}/members", "GQL Mutation.inviteWorkspaceMember", "MCP invite_workspace_member"}},
+	// One invite request, of one email or several (w10/m1105).
+	"members.Service.inviteAddresses": {gate: mintGate, ops: []string{
+		"REST POST /v1/workspaces/{workspaceId}/members", "GQL Mutation.inviteWorkspaceMember", "MCP invite_workspace_member",
+		"GQL Mutation.inviteWorkspaceMembers", "MCP invite_workspace_members"}},
 	"members.Service.ResendInvite": {gate: mintGate, ops: []string{
 		"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend", "GQL Mutation.resendWorkspaceInvite", "MCP resend_workspace_invite"}},
 	"members.Service.PreviewInvite": {gate: mintGate, ops: []string{
@@ -113,8 +115,9 @@ var classGateCensus = map[string]classGate{
 		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
 	"members.Service.authorizeChangeRole": {gate: exportGate, ops: []string{
 		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
-	"members.Service.InviteToOrganization": {gate: mintGate, ops: []string{
-		"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member"}},
+	"members.Service.inviteOrganizationAddresses": {gate: mintGate, ops: []string{
+		"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member",
+		"GQL Mutation.inviteOrganizationMembers", "MCP invite_organization_members"}},
 	"members.Service.PreviewOrganizationInvite": {gate: mintGate, ops: []string{
 		"GQL Query.organizationInvitePreview", "MCP preview_organization_invite"}},
 	"members.Service.ChangeOrganizationRole": {gate: mintGate, ops: []string{

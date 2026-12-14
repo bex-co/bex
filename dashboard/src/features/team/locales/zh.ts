@@ -55,24 +55,27 @@ const zhTeam: Record<string, TranslationEntry> = {
     description: "Button that opens the invite dialog",
   },
   "team.inviteTitle": {
-    message: "邀请队友",
-    description: "Invite dialog title",
+    message: "邀请团队成员",
+    description: "Invite dialog title (Render's words)",
   },
   "team.inviteDescription": {
-    message: "他们将收到一封邮件，并在首次使用该邮箱登录时加入此工作区。",
-    description: "Invite dialog description",
+    message: "待处理的邀请将在 7 天后过期。",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "team.fieldEmail": {
     message: "邮箱地址",
     description: "Invite dialog email field label",
   },
   "team.fieldEmailPlaceholder": {
-    message: "teammate@example.com",
-    description: "Invite dialog email field placeholder",
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
   },
   "team.fieldEmailInvalid": {
-    message: "请输入有效的邮箱地址，例如 teammate@example.com。",
-    description: "Invite dialog validation message for a malformed email",
+    message: "请输入有效的邮箱地址",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "team.fieldRole": {
     message: "角色",
@@ -86,14 +89,6 @@ const zhTeam: Record<string, TranslationEntry> = {
     message: "发送邀请",
     description: "Invite dialog submit button",
   },
-  "team.inviteSuccess": {
-    message: "已向 {email} 发送邀请",
-    description: "Toast after a successful invite",
-  },
-  "team.inviteError": {
-    message: "无法邀请 {email}",
-    description: "Toast after a failed invite",
-  },
   "team.inviteErrorPlanTitle": {
     message: "当前套餐无法接受此邀请",
     description:
@@ -103,11 +98,6 @@ const zhTeam: Record<string, TranslationEntry> = {
     message: "更改套餐",
     description:
       "Link from the blocked-invite alert to the workspace settings plan section",
-  },
-  "team.inviteErrorPlanLimitSeats": {
-    message: "{plan} 套餐最多支持 {limit} 名工作区成员，升级以邀请更多人。",
-    description:
-      "Plan seat-cap refusal in the invite dialog — shown when accepted members + pending invites reach the plan maximum",
   },
   "team.inviteErrorPlanLimitRole": {
     message: "{plan} 套餐不支持此角色，升级以使用所有角色。",
@@ -191,11 +181,6 @@ const zhTeam: Record<string, TranslationEntry> = {
     message: "已用 {count} 个席位",
     description:
       "Seat count in the Team card title on an unlimited plan (no cap to show)",
-  },
-  "team.seatsFullBody": {
-    message: "此工作区已用完当前套餐的全部席位。升级套餐以邀请更多成员。",
-    description:
-      "Invite dialog wall when seats are exhausted before composing an invite",
   },
   "team.mfaEnabled": {
     message: "两步验证",
@@ -323,6 +308,40 @@ const zhTeam: Record<string, TranslationEntry> = {
   "team.twoFactorRequiredNotEnabledTooltip": {
     message: "此工作区要求使用两步验证。该成员启用之前无法访问此工作区。",
     description: "Tooltip for the required-but-not-enabled member badge",
+  },
+  "team.fieldEmailRequired": {
+    message: "请输入邮箱地址",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "team.inviteSent": {
+    message: "邀请已发出！",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "team.inviteErrorTitle": {
+    message: "发生错误。",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "team.invitePartial": {
+    message: "无法向以下地址发送邀请：{emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "team.inviteFailed": {
+    message: "抱歉，我们无法发送这些邀请。要重试吗？",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
+  },
+  "team.inviteAlreadyMembers": {
+    message: "这些用户已是该工作区的成员。",
+    description:
+      "Invite dialog: nothing went out because the addresses already belong to the workspace (Render's words)",
+  },
+  "team.inviteSeatLimit": {
+    message: "已超出工作区席位上限。请升级套餐或删除一个邮箱地址。",
+    description:
+      "Invite dialog: the entered addresses outnumber the plan's seats left, or the server refused the invite at the seat cap (Render's words)",
   },
 };
 

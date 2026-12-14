@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Loader2, UserPlus } from "lucide-react";
 import {
@@ -17,7 +17,6 @@ import {
   AlertDescription,
 } from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
-import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import {
   Select,
@@ -26,59 +25,87 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
+import { EmailChipsInput } from "@/common/components/email-chips-input";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { isValidEmail } from "@/common/lib/utils/email";
+import { useInviteAddresses } from "@/features/team/hooks/use-invite-addresses";
 import { useInviteMember } from "@/features/team/hooks/use-invite-member";
-import { ROLES, type Role } from "@/features/team/types";
+import { InviteErrorAlert } from "@/features/team/components/invite-error-alert";
+import { ROLES, type Role, type SeatUsage } from "@/features/team/types";
 import { upgradePlanTarget } from "@/features/workspaces/lib/update-plan";
 
 export interface InviteMemberDialogProps {
   workspaceId: string;
-  /** Seats exhausted on a limited plan (w1/m33): the dialog opens straight to
-   *  the plan wall with submit disabled — the caller sees the cap before
-   *  composing an invite the server would refuse. */
-  seatsFull?: boolean;
-  /** Called once an invite succeeds (the pending list refetches). */
+  /** The workspace's seats (w1/m33). On a limited plan (limit > 0), more
+   *  addresses than seats left disable Send behind Render's seat-limit
+   *  sentence and the upgrade CTA, before the server would refuse them. */
+  seats?: SeatUsage | null;
+  /** Called once any invite went out (the pending list refetches). */
   onInvited: () => void;
 }
 
+/** More addresses than the plan's seats left (a limit of 0 is unlimited). */
+function exceedsSeats(seats: SeatUsage | null, adding: number): boolean {
+  return seats != null && seats.limit > 0 && seats.used + adding > seats.limit;
+}
+
 /**
- * The invite flow (w4/m12/t004): an email and a role. On success the recipient
- * is emailed and joins the workspace on their first login (docs/ADR012-auth.md); the
- * dialog closes and the pending-invite list refreshes.
+ * Render's "Invite team members" (w10/m1105): several addresses as chips and
+ * one role. Every invitee is emailed and joins after clicking Join
+ * (docs/ADR012-auth.md); when every address went out (or already had an
+ * invite) the dialog says so, closes and the pending-invite list refreshes.
+ * A partial send keeps the dialog open, names the addresses not invited, and
+ * still refreshes the list.
  *
- * A plan refusal (the Hobby member cap, or a role the plan doesn't offer) stays
- * inline with an upgrade CTA (w6/m15/t001) — the rejection used to be a toast
- * with nowhere to go. The CTA opens Render's plan page on Pro (w3/m708).
+ * A plan refusal (the seat cap, or a role the plan doesn't offer) stays inline
+ * with an upgrade CTA (w6/m15/t001) that opens Render's plan page on Pro
+ * (w3/m708). The seat cap shows as soon as the chips outnumber the seats left.
  */
 export function InviteMemberDialog({
   workspaceId,
-  seatsFull = false,
+  seats = null,
   onInvited,
 }: InviteMemberDialogProps) {
   const { t } = useTranslations();
   const navigate = useNavigate();
-  const { invite, busy, refusal, clearRefusal, planLimit } =
-    useInviteMember(workspaceId);
-  const planWall = planLimit ?? (seatsFull ? t("team.seatsFullBody") : null);
+  const emailId = useId();
+  const roleId = useId();
+  const fieldMessageId = useId();
+  const planMessageId = useId();
+  const { invite, busy, problem, clearProblem } = useInviteMember(workspaceId);
 
   const [open, setOpen] = useState(false);
-  const [email, setEmail] = useState("");
+  const addresses = useInviteAddresses(clearProblem);
   const [role, setRole] = useState<Role>("DEVELOPER");
 
-  // Gate submit on a plausible address so an obviously-malformed one is caught
-  // here rather than after a round trip (the server stays authoritative).
-  const emailValid = isValidEmail(email);
-  const showEmailError = email.trim() !== "" && !emailValid;
+  const { malformed } = addresses;
+  const overSeats = exceedsSeats(seats, addresses.emails.length);
+  const fieldMessage = malformed
+    ? t("team.fieldEmailInvalid")
+    : addresses.missing
+      ? t("team.fieldEmailRequired")
+      : problem?.at === "field"
+        ? problem.message
+        : null;
+  const planWall = overSeats
+    ? t("team.inviteSeatLimit")
+    : problem?.at === "plan"
+      ? problem.message
+      : null;
 
-  async function handleSubmit() {
-    if (!emailValid || busy) return;
-    const ok = await invite(email.trim(), role);
-    if (ok) {
-      onInvited();
+  function reset() {
+    addresses.reset();
+    setRole("DEVELOPER");
+  }
+
+  async function submit() {
+    if (busy) return;
+    const all = addresses.take();
+    if (!all || exceedsSeats(seats, all.length)) return;
+    const result = await invite(all, role);
+    if (result !== "failed") onInvited();
+    if (result === "sent") {
       setOpen(false);
-      setEmail("");
-      setRole("DEVELOPER");
+      reset();
     }
   }
 
@@ -86,11 +113,18 @@ export function InviteMemberDialog({
   // it open behind the plan page.
   function handleUpgrade() {
     setOpen(false);
+    reset();
     void navigate(upgradePlanTarget("pro"));
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) reset();
+      }}
+    >
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
           <UserPlus /> {t("team.invite")}
@@ -101,94 +135,98 @@ export function InviteMemberDialog({
           <DialogTitle>{t("team.inviteTitle")}</DialogTitle>
           <DialogDescription>{t("team.inviteDescription")}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-2">
-          <Label htmlFor="invite-email">{t("team.fieldEmail")}</Label>
-          <Input
-            id="invite-email"
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              clearRefusal();
-            }}
-            placeholder={t("team.fieldEmailPlaceholder")}
-            autoComplete="off"
-            autoFocus
-            aria-invalid={showEmailError || !!refusal}
-            aria-describedby={
-              showEmailError
-                ? "invite-email-invalid"
-                : refusal
-                  ? "invite-email-refusal"
-                  : undefined
-            }
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleSubmit();
-            }}
-          />
-          {showEmailError ? (
-            <p id="invite-email-invalid" className="text-destructive text-sm">
-              {t("team.fieldEmailInvalid")}
-            </p>
-          ) : refusal ? (
-            <p
-              id="invite-email-refusal"
-              role="alert"
-              className="text-destructive text-sm"
-            >
-              {refusal}
-            </p>
-          ) : null}
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="invite-role">{t("team.fieldRole")}</Label>
-          <Select
-            value={role}
-            onValueChange={(value) => setRole(value as Role)}
-          >
-            <SelectTrigger id="invite-role" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ROLES.map((r) => (
-                <SelectItem key={r} value={r}>
-                  {t(`team.role.${r}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {planWall ? (
-          <Alert variant="destructive">
-            <AlertTitle>{t("team.inviteErrorPlanTitle")}</AlertTitle>
-            <AlertDescription className="flex flex-col items-start gap-2">
-              <span>{planWall}</span>
-              <Button
-                variant="link"
-                className="h-auto p-0"
-                onClick={handleUpgrade}
+        <form
+          className="min-w-0 space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <div className="space-y-2">
+            <Label htmlFor={emailId}>{t("team.fieldEmail")}</Label>
+            <EmailChipsInput
+              id={emailId}
+              emails={addresses.emails}
+              onEmailsChange={addresses.onEmailsChange}
+              draft={addresses.draft}
+              onDraftChange={addresses.onDraftChange}
+              placeholder={t("team.fieldEmailPlaceholder")}
+              invalid={fieldMessage !== null || overSeats}
+              describedBy={
+                [
+                  fieldMessage ? fieldMessageId : null,
+                  planWall ? planMessageId : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+            />
+            {fieldMessage ? (
+              <p
+                id={fieldMessageId}
+                role={malformed ? undefined : "alert"}
+                className="text-sm text-destructive"
               >
-                {t("team.inviteErrorPlanCta")}
-                <ArrowUpRight />
+                {fieldMessage}
+              </p>
+            ) : null}
+          </div>
+          {planWall ? (
+            <Alert variant="destructive">
+              <AlertTitle>{t("team.inviteErrorPlanTitle")}</AlertTitle>
+              <AlertDescription className="flex flex-col items-start gap-2">
+                <span id={planMessageId}>{planWall}</span>
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0"
+                  onClick={handleUpgrade}
+                >
+                  {t("team.inviteErrorPlanCta")}
+                  <ArrowUpRight />
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="space-y-2">
+            <Label htmlFor={roleId}>{t("team.fieldRole")}</Label>
+            <Select
+              value={role}
+              onValueChange={(value) => {
+                setRole(value as Role);
+                clearProblem();
+              }}
+            >
+              <SelectTrigger id={roleId} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ROLES.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {t(`team.role.${r}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {problem?.at === "alert" ? (
+            <InviteErrorAlert
+              title={t("team.inviteErrorTitle")}
+              lines={problem.lines}
+            />
+          ) : null}
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={busy}>
+                {t("team.inviteCancel")}
               </Button>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline" disabled={busy}>
-              {t("team.inviteCancel")}
+            </DialogClose>
+            <Button type="submit" disabled={busy || malformed || overSeats}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              {t("team.inviteSubmit")}
             </Button>
-          </DialogClose>
-          <Button
-            onClick={() => void handleSubmit()}
-            disabled={!emailValid || busy || seatsFull}
-          >
-            {busy ? <Loader2 className="animate-spin" /> : null}
-            {t("team.inviteSubmit")}
-          </Button>
-        </DialogFooter>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

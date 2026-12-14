@@ -288,21 +288,23 @@ const ruOrganizations: Record<string, TranslationEntry> = {
     description: "Org Members page: the Owner's invite button",
   },
   "organizations.inviteTitle": {
-    message: "Пригласить в организацию",
-    description: "Org invite dialog title",
+    message: "Пригласить участников команды в {organization}",
+    description:
+      "Org invite dialog title, naming the organization (Render's words)",
   },
   "organizations.inviteDescription": {
-    message:
-      "Человек получит письмо со ссылкой, чтобы присоединиться как владелец или участник. Администраторы рабочих пространств приглашают людей в свои пространства сами.",
-    description: "Org invite dialog description",
+    message: "Ожидающие приглашения действуют 7 дней.",
+    description:
+      "Invite dialog description: how long a pending invite lasts (Render's words)",
   },
   "organizations.fieldEmail": {
     message: "Адрес email",
     description: "Org invite dialog: email field label",
   },
   "organizations.fieldEmailInvalid": {
-    message: "Введите корректный адрес email.",
-    description: "Org invite dialog: malformed email",
+    message: "Введите корректный адрес email",
+    description:
+      "Invite dialog: an entered address is malformed (Render's words)",
   },
   "organizations.fieldRole": {
     message: "Роль",
@@ -312,13 +314,10 @@ const ruOrganizations: Record<string, TranslationEntry> = {
     message: "Отправить приглашение",
     description: "Org invite dialog: submit button",
   },
-  "organizations.invited": {
-    message: "Приглашение отправлено на {email}.",
-    description: "Toast after sending an org invite",
-  },
   "organizations.inviteFailed": {
-    message: "Не удалось отправить приглашение.",
-    description: "Org invite failure with no stated reason",
+    message: "Извините, не удалось отправить приглашения. Попробовать ещё раз?",
+    description:
+      "Invite dialog: nothing went out and the server gave no usable reason (Render's words)",
   },
   "organizations.pendingTitle": {
     message: "Ожидающие приглашения",
@@ -947,6 +946,40 @@ const ruOrganizations: Record<string, TranslationEntry> = {
   "organizations.detailsClose": {
     message: "Закрыть",
     description: "Org member details: close the dialog",
+  },
+  "organizations.fieldEmailPlaceholder": {
+    message: "sara@example.com, tom@example.com, …",
+    description:
+      "Invite dialog email field placeholder: several addresses, comma-separated (Render's words)",
+  },
+  "organizations.fieldEmailRequired": {
+    message: "Введите адрес email",
+    description:
+      "Invite dialog: Send pressed with no address entered (Render's words)",
+  },
+  "organizations.inviteSent": {
+    message: "Приглашения уже в пути!",
+    description: "Toast after every invite went out (Render's words)",
+  },
+  "organizations.inviteErrorTitle": {
+    message: "Произошла ошибка.",
+    description:
+      "Title of the invite dialog's inline error alert (Render's words)",
+  },
+  "organizations.invitePartial": {
+    message: "Не удалось отправить приглашения: {emails}",
+    description:
+      "Invite dialog: some invites went out, these addresses' did not; {emails} is a comma-separated list (Render's words)",
+  },
+  "organizations.inviteAlreadyMembers": {
+    message: "Эти пользователи уже состоят в вашей организации.",
+    description:
+      "Org invite dialog: nothing went out because the addresses already belong to the org (Render's words)",
+  },
+  "organizations.inviteAlreadyInvited": {
+    message: "Эти пользователи уже приглашены в вашу организацию.",
+    description:
+      "Org invite dialog: nothing went out; some addresses already hold a pending invite (Render's words)",
   },
 };
 

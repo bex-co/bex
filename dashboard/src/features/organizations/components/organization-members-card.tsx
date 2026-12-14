@@ -207,11 +207,14 @@ function MemberRowMenu({
  */
 export function OrganizationMembersCard({
   organizationId,
+  organizationName,
   role,
   workspaceName,
   workspace,
 }: {
   organizationId: string;
+  /** The org's name, which the invite dialog's title names. */
+  organizationName: string;
   role: OrganizationRole | null;
   workspaceName: (id: string) => string | undefined;
   workspace: (id: string) => OrganizationWorkspace | undefined;
@@ -234,7 +237,10 @@ export function OrganizationMembersCard({
       <OrganizationMembersCardHeader
         action={
           isOwner ? (
-            <InviteOrganizationMemberDialog organizationId={organizationId} />
+            <InviteOrganizationMemberDialog
+              organizationId={organizationId}
+              organizationName={organizationName}
+            />
           ) : null
         }
       />

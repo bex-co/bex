@@ -40,46 +40,93 @@ function sentVariables(
   return sent.filter((op) => op.name === name).map((op) => op.variables);
 }
 
-// w7/m464 t010: an Owner invites someone to the org as Member or Owner.
+// w7/m464 t010: an Owner invites people to the org as Member or Owner,
+// several at once in Render's dialog (w10/m1105).
 describe("InviteOrganizationMemberDialog", () => {
-  const invite = (variables: Record<string, unknown>) => ({
-    inviteOrganizationMember: {
-      __typename: "OrganizationInvite",
-      id: "inv-1",
-      email: variables.email,
-      role: variables.role,
-      expiresAt: null,
-      createdAt: null,
+  /** bex-api's inviteOrganizationMembers answer. */
+  const answer = (
+    success: string[],
+    errors: { email: string; code: string; error?: string }[] = [],
+  ) => ({
+    inviteOrganizationMembers: {
+      __typename: "OrganizationInviteResult",
+      success,
+      invites: success.map((email, index) => ({
+        __typename: "OrganizationInvite",
+        id: `inv-${index}`,
+        email,
+        role: "MEMBER",
+        expiresAt: null,
+        createdAt: null,
+      })),
+      errors: errors.map(({ email, code, error }) => ({
+        __typename: "InviteEmailError",
+        email,
+        code,
+        error: error ?? "reworded by the server",
+      })),
     },
   });
+  const inviteAll = (variables: Record<string, unknown>) =>
+    answer(variables.emails as string[]);
 
-  async function open(answer: typeof invite | (() => unknown) = invite) {
+  async function open(
+    reply: (variables: Record<string, unknown>) => unknown = inviteAll,
+  ) {
     const script = scriptedClient({
-      InviteOrganizationMember: answer as never,
+      InviteOrganizationMembers: reply as never,
     });
     const user = userEvent.setup();
-    render(<InviteOrganizationMemberDialog organizationId="org-1" />, {
-      wrapper: script.wrapper,
-    });
+    render(
+      <InviteOrganizationMemberDialog
+        organizationId="org-1"
+        organizationName="Acme"
+      />,
+      { wrapper: script.wrapper },
+    );
     await user.click(screen.getByRole("button", { name: "Invite" }));
-    return { user, sent: script.sent };
+    return {
+      user,
+      sent: script.sent,
+      field: screen.getByLabelText("Email address"),
+    };
   }
 
-  it("invites as a Member by default", async () => {
-    const { user, sent } = await open();
-    await user.type(screen.getByLabelText("Email address"), "ada@example.com");
+  it("is Render's dialog, naming the organization", async () => {
+    await open();
+    expect(
+      screen.getByRole("dialog", { name: "Invite team members to Acme" }),
+    ).toHaveAccessibleDescription("Pending invites expire in 7 days.");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
+  it("invites every address as a Member by default, says they're on the way and closes", async () => {
+    const { user, sent, field } = await open();
+    await user.type(field, "ada@example.com, bob@example.com");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
 
     await waitFor(() =>
-      expect(sentVariables(sent, "InviteOrganizationMember")).toEqual([
-        { organizationId: "org-1", email: "ada@example.com", role: "MEMBER" },
+      expect(sentVariables(sent, "InviteOrganizationMembers")).toEqual([
+        {
+          organizationId: "org-1",
+          emails: ["ada@example.com", "bob@example.com"],
+          role: "MEMBER",
+        },
       ]),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Your invites are on the way!",
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
   });
 
   it("invites as an Owner, and offers no Guest invite", async () => {
-    const { user, sent } = await open();
-    await user.type(screen.getByLabelText("Email address"), "ada@example.com");
+    const { user, sent, field } = await open();
+    await user.type(field, "ada@example.com");
     await user.click(screen.getByRole("combobox", { name: "Role" }));
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
@@ -88,19 +135,93 @@ describe("InviteOrganizationMemberDialog", () => {
     await user.click(screen.getByRole("button", { name: "Send invite" }));
 
     await waitFor(() =>
-      expect(sentVariables(sent, "InviteOrganizationMember")).toEqual([
-        { organizationId: "org-1", email: "ada@example.com", role: "OWNER" },
+      expect(sentVariables(sent, "InviteOrganizationMembers")).toEqual([
+        { organizationId: "org-1", emails: ["ada@example.com"], role: "OWNER" },
       ]),
     );
   });
 
-  it("says when the person is already in the org", async () => {
-    const { user } = await open(() => refusal("ORGANIZATION_ALREADY_MEMBER"));
-    await user.type(screen.getByLabelText("Email address"), "ada@example.com");
+  it("keeps the dialog open after a partial send, naming every address not invited", async () => {
+    const { user, field } = await open(() =>
+      answer(
+        ["ada@example.com"],
+        [
+          { email: "bob@example.com", code: "ORGANIZATION_ALREADY_MEMBER" },
+          { email: "eve@example.com", code: "INVITE_ALREADY_PENDING" },
+        ],
+      ),
+    );
+    await user.type(field, "ada@example.com, bob@example.com, eve@example.com");
+    await user.click(screen.getByRole("button", { name: "Send invite" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("An error occurred.");
+    expect(alert).toHaveTextContent(
+      "Invites couldn’t be sent to: bob@example.com, eve@example.com",
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("says when the people are already in the org", async () => {
+    const { user, field } = await open(() =>
+      answer(
+        [],
+        [{ email: "ada@example.com", code: "ORGANIZATION_ALREADY_MEMBER" }],
+      ),
+    );
+    await user.type(field, "ada@example.com");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That person is already in the organization.",
+      "These user(s) are already members of your organization.",
+    );
+  });
+
+  it("says when the people are already invited, nothing else having gone out", async () => {
+    const { user, field } = await open(() =>
+      answer(
+        [],
+        [
+          { email: "ada@example.com", code: "INVITE_ALREADY_PENDING" },
+          { email: "bob@example.com", code: "INTERNAL" },
+        ],
+      ),
+    );
+    await user.type(field, "ada@example.com, bob@example.com");
+    await user.click(screen.getByRole("button", { name: "Send invite" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "These user(s) are already invited to your organization.",
+    );
+  });
+
+  it("counts an address already invited as sent", async () => {
+    const { user, field } = await open(() =>
+      answer(
+        [],
+        [{ email: "ada@example.com", code: "INVITE_ALREADY_PENDING" }],
+      ),
+    );
+    await user.type(field, "ada@example.com");
+    await user.click(screen.getByRole("button", { name: "Send invite" }));
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Your invites are on the way!",
+      ),
+    );
+  });
+
+  it("words a request-wide refusal", async () => {
+    const { user, field } = await open(() => refusal("FORBIDDEN"));
+    await user.type(field, "ada@example.com");
+    await user.click(screen.getByRole("button", { name: "Send invite" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("An error occurred.");
+    expect(alert).toHaveTextContent(
+      "You don't have permission to do that in this organization.",
     );
   });
 });
@@ -158,6 +279,7 @@ describe("OrganizationMembersCard (Owner)", () => {
       <script.wrapper>
         <OrganizationMembersCard
           organizationId="org-1"
+          organizationName="Acme"
           role="OWNER"
           workspaceName={(id) => (id === "tea-web" ? "acme-web" : undefined)}
           workspace={() => undefined}

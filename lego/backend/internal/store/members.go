@@ -332,24 +332,51 @@ func (s *PGStore) CountInvites(ctx context.Context, tenantID string) (int, error
 }
 
 // CreateInvite records a pending invite (ErrConflict when an outstanding invite
-// already targets the same (tenant, email) — the partial unique index). The id
-// is minted here; expiresAt is computed by the caller so the TTL is one policy
-// in the service layer. Only sha256(token) is stored (w1/041); the returned
-// Invite carries the plaintext so the caller can email the link.
+// already targets the same (tenant, email) — the partial unique index). An
+// earlier invite to that address that lapsed unaccepted is replaced in the
+// same transaction (insertReplacingLapsedInvite). The id is minted here;
+// expiresAt is computed by the caller so the TTL is one policy in the service
+// layer. Only sha256(token) is stored (w1/041); the returned Invite carries
+// the plaintext so the caller can email the link.
 func (s *PGStore) CreateInvite(ctx context.Context, tenantID, email, role, token, invitedBy string, expiresAt time.Time) (Invite, error) {
 	inv := Invite{
 		ID: ids.New(ids.Invite), TenantID: tenantID, Email: email, Role: role,
 		Token: token, InvitedBy: invitedBy, ExpiresAt: expiresAt,
 	}
-	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO tenant_invites (id, tenant_id, email, role, token_hash, invited_by, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`,
-		inv.ID, tenantID, email, role, hashInviteToken(token), invitedBy, expiresAt,
-	).Scan(&inv.CreatedAt)
+	err := s.insertReplacingLapsedInvite(ctx, deleteLapsedTenantInvite, tenantID, email, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`INSERT INTO tenant_invites (id, tenant_id, email, role, token_hash, invited_by, expires_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`,
+			inv.ID, tenantID, email, role, hashInviteToken(token), invitedBy, expiresAt,
+		).Scan(&inv.CreatedAt)
+	})
 	if err != nil {
 		return Invite{}, classify("invite", err)
 	}
 	return inv, nil
+}
+
+// The invite that lapsed unaccepted for ($1 scope, $2 email), which a new
+// invite to that address replaces.
+const (
+	deleteLapsedTenantInvite = `DELETE FROM tenant_invites WHERE tenant_id = $1 AND email = $2
+		AND accepted_at IS NULL AND expires_at <= now()`
+	deleteLapsedOrganizationInvite = `DELETE FROM organization_invites WHERE organization_id = $1 AND email = $2
+		AND accepted_at IS NULL AND expires_at <= now()`
+)
+
+// insertReplacingLapsedInvite runs deleteLapsed, then insert, in one
+// transaction (w10/m1105). The pending-invite unique index excludes only
+// accepted rows, since a partial index cannot test now(), so a lapsed invite
+// used to hold its address's slot and refuse every new invite to it. An
+// outstanding invite is left alone and insert still conflicts with it.
+func (s *PGStore) insertReplacingLapsedInvite(ctx context.Context, deleteLapsed, scopeID, email string, insert func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, deleteLapsed, scopeID, email); err != nil {
+			return err
+		}
+		return insert(tx)
+	})
 }
 
 const inviteColumns = `id, tenant_id, email, role, invited_by, created_at, expires_at, accepted_at`
@@ -362,26 +389,22 @@ func scanInvite(row pgx.Row) (Invite, error) {
 }
 
 // ListInvites returns a workspace's OUTSTANDING invites — not yet accepted and
-// not expired — oldest first. Accepted/expired rows are audit history, not
-// pending work, so the Team page's pending list excludes them.
+// not expired — oldest first: the seats a plan change must count. The Team
+// page lists ListUnacceptedInvites instead.
 func (s *PGStore) ListInvites(ctx context.Context, tenantID string) ([]Invite, error) {
-	rows, err := s.Pool.Query(ctx,
-		`SELECT `+inviteColumns+` FROM tenant_invites
+	return collectWith(scanInvite)(s.Pool.Query(ctx, `SELECT `+inviteColumns+` FROM tenant_invites
 		 WHERE tenant_id = $1 AND accepted_at IS NULL AND expires_at > now()
-		 ORDER BY created_at`, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Invite
-	for rows.Next() {
-		inv, err := scanInvite(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, inv)
-	}
-	return out, rows.Err()
+		 ORDER BY created_at`, tenantID))
+}
+
+// ListUnacceptedInvites returns every invite of a workspace not yet accepted,
+// oldest first, lapsed ones included with their expiry (w10/m1105): Render's
+// Team table lists an invite that lapsed as Expired until it is resent,
+// cancelled or replaced. Accepted rows are history, not pending work.
+func (s *PGStore) ListUnacceptedInvites(ctx context.Context, tenantID string) ([]Invite, error) {
+	return collectWith(scanInvite)(s.Pool.Query(ctx, `SELECT `+inviteColumns+` FROM tenant_invites
+		 WHERE tenant_id = $1 AND accepted_at IS NULL
+		 ORDER BY created_at, id`, tenantID))
 }
 
 // GetInvite reads one invite scoped to its workspace (ErrNotFound otherwise) —

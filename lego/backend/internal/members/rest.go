@@ -53,13 +53,30 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		}
 		core.WriteJSON(w, http.StatusOK, ms)
 	})
+	// Invite one email (201 and the invite) or several: `emails` answers 200
+	// with Render's inviteUsersToTeam result, the addresses invited and each
+	// one refused with its code (w10/m1105). An `email` beside `emails` is
+	// one more address.
 	mux.HandleFunc("POST /v1/workspaces/{workspaceId}/members", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Email string `json:"email"`
-			Role  string `json:"role"`
+			Email  string   `json:"email"`
+			Emails []string `json:"emails"`
+			Role   string   `json:"role"`
 		}
 		if err := core.DecodeJSON(r, &req); err != nil {
 			core.WriteBadRequestBody(w, err)
+			return
+		}
+		if req.Emails != nil {
+			if req.Email != "" {
+				req.Emails = append([]string{req.Email}, req.Emails...)
+			}
+			res, err := s.InviteMany(r.Context(), r.PathValue("workspaceId"), req.Emails, req.Role)
+			if err != nil {
+				core.WriteErr(w, err)
+				return
+			}
+			core.WriteJSON(w, http.StatusOK, res)
 			return
 		}
 		inv, err := s.Invite(r.Context(), r.PathValue("workspaceId"), req.Email, req.Role)

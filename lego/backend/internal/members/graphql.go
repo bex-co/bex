@@ -133,6 +133,33 @@ var inviteGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// inviteEmailErrorGQLType is one address an invite request did not invite
+// (w10/m1105): Render's {email, error}, with bex's stable code.
+var inviteEmailErrorGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "InviteEmailError",
+	Fields: graphql.Fields{
+		"email": gqlutil.ReqStrField(func(e InviteEmailError) any { return e.Email }),
+		"error": gqlutil.ReqStrField(func(e InviteEmailError) any { return e.Error }),
+		"code":  gqlutil.ReqStrField(func(e InviteEmailError) any { return e.Code }),
+	},
+})
+
+// reqList is `[T!]!`.
+func reqList(t graphql.Type) graphql.Output {
+	return graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(t)))
+}
+
+// workspaceInviteResultGQLType answers inviteWorkspaceMembers: Render's
+// inviteUsersToTeam {success, errors}, plus the invites made.
+var workspaceInviteResultGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "WorkspaceInviteResult",
+	Fields: graphql.Fields{
+		"success": gqlutil.Typed(reqList(graphql.String), func(v InviteBatchView) any { return v.Success }),
+		"invites": gqlutil.Typed(reqList(inviteGQLType), func(v InviteBatchView) any { return v.Invites }),
+		"errors":  gqlutil.Typed(reqList(inviteEmailErrorGQLType), func(v InviteBatchView) any { return v.Errors }),
+	},
+})
+
 // capabilityGrantGQLType is one relation's tri-state evaluation (ADR087,
 // w6/m136): action is the FGA relation (the bounded vocabulary the pins in
 // api/roleladder_test.go guard), outcome/reason are core's bounded decision
@@ -264,6 +291,19 @@ func (s *Service) workspaceGraphQLMutation() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.Invite(p.Context, p.Args["workspaceId"].(string), p.Args["email"].(string), p.Args["role"].(string))
+			},
+		},
+		// inviteWorkspaceMembers invites several emails at once and answers
+		// per address, as Render's inviteUsersToTeam does (w10/m1105).
+		"inviteWorkspaceMembers": &graphql.Field{
+			Type: graphql.NewNonNull(workspaceInviteResultGQLType),
+			Args: graphql.FieldConfigArgument{
+				"workspaceId": gqlutil.ReqArg(graphql.String),
+				"emails":      gqlutil.ReqArg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"role":        gqlutil.ReqArg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.InviteMany(p.Context, p.Args["workspaceId"].(string), gqlutil.StringList(p.Args["emails"]), p.Args["role"].(string))
 			},
 		},
 		// leaveWorkspace acts on the caller only — it takes no subject argument

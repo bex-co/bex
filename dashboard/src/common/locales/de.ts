@@ -1305,6 +1305,16 @@ const deCommon: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a paged table's next-page button (Render's words, w4/m989)",
   },
+  "common.emailChipRemove": {
+    message: "{email} entfernen",
+    description:
+      "Accessible name of an address chip's remove button in a multi-email field",
+  },
+  "common.emailChipInvalid": {
+    message: "(keine gültige E-Mail-Adresse)",
+    description:
+      "Screen-reader note after an address chip whose address is malformed",
+  },
 };
 
 export default deCommon;

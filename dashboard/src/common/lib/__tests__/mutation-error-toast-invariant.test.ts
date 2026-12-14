@@ -72,8 +72,6 @@ const ALLOWED: Record<string, string> = {
     KRATOS,
   'features/sessions/hooks/use-active-sessions.ts: toast.error(t("activeSessions.signOutOthersError"))':
     KRATOS,
-  'features/team/hooks/use-invite-member.ts: toast.error(t("team.inviteError",{email}))':
-    "reached only when refusalReason(err) is empty; a reason is shown inline",
   'features/usage/hooks/use-billing-onboarding.ts: toast.error(t("usage.billingCheckoutError"))':
     STRIPE,
   'features/usage/hooks/use-billing-onboarding.ts: toast.error(t("usage.billingPortalError"))':

@@ -790,8 +790,8 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 | `grantPermissionsOrInvite` | mutation | flagged | `grandfather-owners-into-sharing` (and `share-postgres` for databases): Render's deprecated per-resource sharing, shown only to grandfathered owners; bex shares through workspace members |
 | `handlePersonalWorkspaces` | mutation | non-goal | ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `inviteUser` | mutation | n/a | Render's referral page (`/invites`, Invite a friend), its only caller: growth marketing, as [dashboard-routes.md](dashboard-routes.md) records `/invites`. Workspace invites are `inviteUsersToTeam`. Its `already_invited` refusal has no bex counterpart (`w2/095`) |
-| `inviteUsersToOrg` | mutation | matched | [ADR115](../ADR115-organizations.md) D2–D3: org members, invites and workspace privacy; ADR018 § Identity, workspaces & account: Workspace members & roles |
-| `inviteUsersToTeam` | mutation | matched | ADR018 § Identity, workspaces & account: Workspace members & roles (list · invite · change role · remove) |
+| `inviteUsersToOrg` | mutation | matched | [ADR115](../ADR115-organizations.md) D2–D3: org members, invites and workspace privacy; ADR018 § Identity, workspaces & account: Workspace members & roles; bex `inviteOrganizationMembers` answers per address (w10/m1105) |
+| `inviteUsersToTeam` | mutation | matched | ADR018 § Identity, workspaces & account: Workspace members & roles (list · invite · change role · remove); bex `inviteWorkspaceMembers` answers per address (w10/m1105) |
 | `joinHintLookup` | query | matched | [ADR115](../ADR115-organizations.md): organizations; [organizations.md](organizations.md) |
 | `joinTeam` | mutation | matched | [ADR115](../ADR115-organizations.md) D2–D3: org members, invites and workspace privacy; ADR018 § Identity, workspaces & account: Workspace members & roles |
 | `organizationAPITokens` | query | matched | ADR115 D11 (organization audit-log API keys, `w1/m657`); ADR018 § Identity, workspaces & account: API-key management (create · list · revoke · metadata) |

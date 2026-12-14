@@ -88,7 +88,7 @@ export const MUTATION_EVENTS: Readonly<Record<string, MutationEvent>> = {
   DeleteAccount: { event: "account_deleted" },
   ConnectGit: { event: "git_connect_started" },
   ClaimGit: { event: "git_connect_started" },
-  InviteWorkspaceMember: {
+  InviteWorkspaceMembers: {
     event: "member_invited",
     params: (v) => ({ role: v.role }),
   },
