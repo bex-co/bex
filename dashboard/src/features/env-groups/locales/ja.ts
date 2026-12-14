@@ -262,6 +262,10 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     message: "グループを複製",
     description: "Open Environment Group clone dialog",
   },
+  "envGroups.cloneEnvGroupButton": {
+    message: "環境グループを複製",
+    description: "Bottom-of-page button to clone an environment group",
+  },
   "envGroups.cloneTitle": {
     message: "環境グループを複製",
     description: "Environment Group clone dialog title",
@@ -312,7 +316,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description: "Rename env-group submit button",
   },
   "envGroups.deleteButton": {
-    message: "削除",
+    message: "グループを削除",
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {

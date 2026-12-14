@@ -278,6 +278,10 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     message: "Клонировать группу",
     description: "Open Environment Group clone dialog",
   },
+  "envGroups.cloneEnvGroupButton": {
+    message: "Клонировать группу окружения",
+    description: "Bottom-of-page button to clone an environment group",
+  },
   "envGroups.cloneTitle": {
     message: "Клонировать группу окружения",
     description: "Environment Group clone dialog title",
@@ -328,7 +332,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description: "Rename env-group submit button",
   },
   "envGroups.deleteButton": {
-    message: "Удалить",
+    message: "Удалить группу",
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {

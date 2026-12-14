@@ -165,6 +165,8 @@ vi.mock(
       refetch: vi.fn(),
     }),
     useEnvGroupMutations: () => ({ busy: false }),
+    useRevealEnvGroupVar: () => vi.fn(),
+    useRevealEnvGroupSecretFile: () => vi.fn(),
   }),
 );
 vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => {
@@ -186,6 +188,7 @@ vi.mock("@/features/services/hooks/use-services", () => ({
 }));
 vi.mock("@/features/env-groups/components/env-group-actions", () => ({
   EnvGroupActions: stub,
+  EnvGroupFooterActions: stub,
 }));
 vi.mock("@/features/env-groups/components/env-group-editors", () => ({
   EnvGroupEditors: stub,

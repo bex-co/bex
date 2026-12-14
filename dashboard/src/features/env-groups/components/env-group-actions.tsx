@@ -39,7 +39,10 @@ import { LabelError } from "@/common/components/label-error";
 import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ScopeSelect } from "@/features/env-groups/components/scope-select";
-import { WORKSPACE_SCOPE } from "@/features/env-groups/lib/scope";
+import {
+  WORKSPACE_SCOPE,
+  shouldCloneViaCreatePage,
+} from "@/features/env-groups/lib/scope";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import { useWorkspaceEnvironmentIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
@@ -52,7 +55,15 @@ import type {
 } from "@/features/env-groups/hooks/use-env-groups";
 import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
+import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+
+export type EnvGroupActionDialog = "rename" | "move" | "clone" | "delete";
+
+export interface EnvGroupEnvironmentTarget {
+  projectId: string;
+  environmentId: string;
+}
 
 function resolveDestination(
   target: string,
@@ -76,21 +87,40 @@ function resolveDestination(
   };
 }
 
+function resolveEnvironmentTarget(
+  environmentId: string | null,
+  environments: readonly EnvironmentView[],
+): EnvGroupEnvironmentTarget | null {
+  if (!environmentId) return null;
+  const environment = environments.find((e) => e.id === environmentId);
+  if (!environment?.projectId) return null;
+  return { projectId: environment.projectId, environmentId: environment.id };
+}
+
 export function EnvGroupActions({
   group,
   environments,
   projects,
+  projectsLoading = false,
+  projectsError = false,
   renameGroup,
   moveGroup,
   cloneGroup,
   deleteGroup,
   busy,
   onDeleted,
+  onMoved,
   onCloned,
+  onCloneToCreatePage,
+  cloningToCreatePage = false,
+  activeDialog,
+  onActiveDialogChange,
 }: {
   group: EnvGroupView;
   environments: EnvironmentView[];
   projects: ProjectView[];
+  projectsLoading?: boolean;
+  projectsError?: boolean;
   renameGroup: (id: string, name: string) => Promise<boolean>;
   moveGroup: (
     id: string,
@@ -107,30 +137,19 @@ export function EnvGroupActions({
   deleteGroup: (id: string, name?: string) => Promise<boolean>;
   busy: boolean;
   onDeleted: () => void;
-  onCloned: (id: string) => void;
+  onMoved?: (target: EnvGroupEnvironmentTarget | null) => void;
+  onCloned: (id: string, target?: EnvGroupEnvironmentTarget | null) => void;
+  onCloneToCreatePage?: () => Promise<void> | void;
+  cloningToCreatePage?: boolean;
+  activeDialog?: EnvGroupActionDialog | null;
+  onActiveDialogChange?: (next: EnvGroupActionDialog | null) => void;
 }) {
   const { t } = useTranslations();
-  const { workspaces, currentWorkspaceId, setCurrentWorkspaceId } =
-    useWorkspace();
-  const [dialog, setDialog] = useState<
-    "rename" | "move" | "clone" | "delete" | null
-  >(null);
-  const [name, setName] = useState(group.name);
-  const [moveTarget, setMoveTarget] = useState(
-    group.environmentId || WORKSPACE_SCOPE,
-  );
-  const [cloneOwnerId, setCloneOwnerId] = useState(currentWorkspaceId ?? "");
-  const [cloneEnvironmentId, setCloneEnvironmentId] = useState(WORKSPACE_SCOPE);
+  const [internalDialog, setInternalDialog] =
+    useState<EnvGroupActionDialog | null>(null);
+  const dialog = activeDialog !== undefined ? activeDialog : internalDialog;
+  const setDialog = onActiveDialogChange ?? setInternalDialog;
   const [confirmation, setConfirmation] = useState("");
-  const remoteCloneScope = useWorkspaceEnvironmentIndex(
-    cloneOwnerId && cloneOwnerId !== currentWorkspaceId ? cloneOwnerId : null,
-  );
-  const cloneEnvironments =
-    cloneOwnerId === currentWorkspaceId
-      ? environments
-      : remoteCloneScope.environments;
-  const cloneProjects =
-    cloneOwnerId === currentWorkspaceId ? projects : remoteCloneScope.projects;
   const deletePhrase = `sudo delete ${group.name.trim()}`;
   const deleteConfirmed = sudoCommandMatches(confirmation, deletePhrase);
   // Render hides Move group when the workspace has no projects
@@ -153,69 +172,26 @@ export function EnvGroupActions({
   const cloneReason = adminOnly("view_env_vars");
   const deleteReason = adminOnly("delete");
 
-  function open(next: NonNullable<typeof dialog>) {
-    setName(next === "clone" ? `${group.name}-copy` : group.name);
-    setMoveTarget(group.environmentId || WORKSPACE_SCOPE);
-    setCloneOwnerId(currentWorkspaceId ?? group.ownerId ?? "");
-    setCloneEnvironmentId(WORKSPACE_SCOPE);
-    setConfirmation("");
+  function open(next: EnvGroupActionDialog) {
+    if (next === "delete") setConfirmation("");
     setDialog(next);
   }
 
-  async function handleRename() {
-    if (!isValidEnvGroupName(name) || busy) return;
-    if (await renameGroup(group.id, name.trim())) setDialog(null);
-  }
-
-  async function handleMove() {
-    if (busy || moveTarget === (group.environmentId || WORKSPACE_SCOPE)) return;
-    const ownerId = currentWorkspaceId ?? group.ownerId ?? "";
-    const destination = resolveDestination(
-      moveTarget,
-      ownerId,
-      environments,
-      projects,
-      workspaces,
-    );
+  function handleCloneSelect() {
     if (
-      await moveGroup(
-        group.id,
-        moveTarget === WORKSPACE_SCOPE ? null : moveTarget,
-        { groupName: group.name, destination },
-      )
+      onCloneToCreatePage &&
+      shouldCloneViaCreatePage(group, projects, projectsLoading, projectsError)
     ) {
-      setDialog(null);
+      void onCloneToCreatePage();
+      return;
     }
-  }
-
-  async function handleClone() {
-    if (!isValidEnvGroupName(name) || !cloneOwnerId || busy) return;
-    const destination = resolveDestination(
-      cloneEnvironmentId,
-      cloneOwnerId,
-      cloneEnvironments,
-      cloneProjects,
-      workspaces,
-    );
-    const id = await cloneGroup(
-      group.id,
-      name.trim(),
-      cloneOwnerId,
-      cloneEnvironmentId === WORKSPACE_SCOPE ? null : cloneEnvironmentId,
-      { groupName: group.name, destination },
-    );
-    if (id) {
-      setDialog(null);
-      if (cloneOwnerId !== currentWorkspaceId) {
-        setCurrentWorkspaceId(cloneOwnerId);
-      }
-      onCloned(id);
-    }
+    open("clone");
   }
 
   async function handleDelete() {
     if (!deleteConfirmed || busy) return;
     if (await deleteGroup(group.id, group.name)) {
+      setConfirmation("");
       setDialog(null);
       onDeleted();
     }
@@ -243,7 +219,8 @@ export function EnvGroupActions({
           ) : null}
           <PermissionMenuItem
             permissionReason={cloneReason}
-            onSelect={() => open("clone")}
+            disabled={busy || cloningToCreatePage}
+            onSelect={handleCloneSelect}
           >
             <Copy /> {t("envGroups.cloneButton")}
           </PermissionMenuItem>
@@ -262,137 +239,65 @@ export function EnvGroupActions({
         open={dialog === "rename"}
         onOpenChange={(isOpen) => !isOpen && setDialog(null)}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("envGroups.renameTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("envGroups.renameDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <NameField id="env-group-rename" name={name} setName={setName} />
-          <DialogFooter>
-            <CancelButton busy={busy} onClick={() => setDialog(null)} />
-            <Button
-              onClick={() => void handleRename()}
-              disabled={!isValidEnvGroupName(name) || busy}
-            >
-              {busy ? <Loader2 className="animate-spin" /> : null}
-              {t("envGroups.renameSubmit")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        {dialog === "rename" ? (
+          <RenameDialogContent
+            group={group}
+            busy={busy}
+            renameGroup={renameGroup}
+            onClose={() => setDialog(null)}
+          />
+        ) : null}
       </Dialog>
 
       <Dialog
         open={dialog === "move"}
         onOpenChange={(isOpen) => !isOpen && setDialog(null)}
       >
-        <DialogContent className="grid-cols-[minmax(0,1fr)]">
-          <DialogHeader>
-            <DialogTitle>{t("envGroups.moveTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("envGroups.moveDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <ScopeSelect
-            id="env-group-move-target"
-            value={moveTarget}
+        {dialog === "move" ? (
+          <MoveDialogContent
+            group={group}
             environments={environments}
             projects={projects}
-            restricts={placement.restricts}
-            restrictedReason={placement.reason}
-            onValueChange={setMoveTarget}
+            placement={placement}
+            busy={busy}
+            moveGroup={moveGroup}
+            onMoved={onMoved}
+            onClose={() => setDialog(null)}
           />
-          <DialogFooter>
-            <CancelButton busy={busy} onClick={() => setDialog(null)} />
-            <Button
-              onClick={() => void handleMove()}
-              disabled={
-                busy || moveTarget === (group.environmentId || WORKSPACE_SCOPE)
-              }
-            >
-              {busy ? <Loader2 className="animate-spin" /> : <MoveRight />}
-              {t("envGroups.moveSubmit")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        ) : null}
       </Dialog>
 
       <Dialog
         open={dialog === "clone"}
         onOpenChange={(isOpen) => !isOpen && setDialog(null)}
       >
-        <DialogContent className="grid-cols-[minmax(0,1fr)]">
-          <DialogHeader>
-            <DialogTitle>{t("envGroups.cloneTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("envGroups.cloneDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <NameField id="env-group-clone-name" name={name} setName={setName} />
-          <div className="space-y-2">
-            <Label htmlFor="env-group-clone-workspace">
-              {t("envGroups.workspaceLabel")}
-            </Label>
-            <Select
-              value={cloneOwnerId}
-              onValueChange={(ownerId) => {
-                setCloneOwnerId(ownerId);
-                setCloneEnvironmentId(WORKSPACE_SCOPE);
-              }}
-            >
-              <SelectTrigger id="env-group-clone-workspace">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {workspaces.map((workspace) => (
-                  <SelectItem key={workspace.id} value={workspace.id}>
-                    {workspace.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <ScopeSelect
-            id="env-group-clone-environment"
-            value={cloneEnvironmentId}
-            environments={cloneEnvironments}
-            projects={cloneProjects}
-            loading={remoteCloneScope.loading}
-            // The capability answer is this workspace's; another workspace's
-            // protected destinations are left to its server-side refusal.
-            restricts={
-              cloneOwnerId === currentWorkspaceId
-                ? placement.restricts
-                : undefined
-            }
-            restrictedReason={placement.reason}
-            onValueChange={setCloneEnvironmentId}
+        {dialog === "clone" ? (
+          <CloneDialogContent
+            group={group}
+            environments={environments}
+            projects={projects}
+            placement={placement}
+            busy={busy}
+            cloneGroup={cloneGroup}
+            onCloned={onCloned}
+            onClose={() => setDialog(null)}
           />
-          <DialogFooter>
-            <CancelButton busy={busy} onClick={() => setDialog(null)} />
-            <Button
-              onClick={() => void handleClone()}
-              disabled={
-                !isValidEnvGroupName(name) ||
-                !cloneOwnerId ||
-                busy ||
-                remoteCloneScope.loading
-              }
-            >
-              {busy ? <Loader2 className="animate-spin" /> : <Copy />}
-              {t("envGroups.cloneSubmit")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        ) : null}
       </Dialog>
 
       {/* AlertDialog via ConfirmDialog (w7/053) — the delete only. The rename,
           move and clone dialogs above stay plain `Dialog`s: they are ordinary
-          forms, not destroy-and-leave-no-trace confirmations. */}
+          forms, not destroy-and-leave-no-trace confirmations. Keep ConfirmDialog
+          mounted while closed so focus returns to whichever control (Manage or
+          the footer Delete Env Group button) opened it. */}
       <ConfirmDialog
         open={dialog === "delete"}
-        onOpenChange={(isOpen) => !isOpen && setDialog(null)}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) {
+            setConfirmation("");
+            setDialog(null);
+          }
+        }}
         title={t("envGroups.deleteTitle")}
         // Render warns about linked services only when there are some
         // (w4/m740).
@@ -420,6 +325,318 @@ export function EnvGroupActions({
         />
       </ConfirmDialog>
     </>
+  );
+}
+
+/**
+ * Render's bottom-of-page Delete Env Group and Clone Env Group buttons below
+ * Linked Services (`nt` in `EditableEnvGroup-*.js`, w35/007), gated by the
+ * same permissions as the Manage menu.
+ */
+export function EnvGroupFooterActions({
+  groupId,
+  busy,
+  cloning = false,
+  onDelete,
+  onClone,
+}: {
+  groupId: string;
+  busy: boolean;
+  cloning?: boolean;
+  onDelete: () => void;
+  onClone: () => void;
+}) {
+  const { t } = useTranslations();
+  const adminOnly = useAdminOnlyActions("envGroup", groupId);
+  const deleteReason = adminOnly("delete");
+  const cloneReason = adminOnly("view_env_vars");
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <PermissionTooltip reason={deleteReason}>
+        <Button
+          type="button"
+          variant="destructive"
+          disabled={Boolean(deleteReason) || busy}
+          onClick={onDelete}
+        >
+          <Trash2 />
+          {t("envGroups.deleteConfirm")}
+        </Button>
+      </PermissionTooltip>
+      <PermissionTooltip reason={cloneReason}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={Boolean(cloneReason) || busy || cloning}
+          onClick={onClone}
+        >
+          {cloning ? <Loader2 className="animate-spin" /> : <Copy />}
+          {t("envGroups.cloneEnvGroupButton")}
+        </Button>
+      </PermissionTooltip>
+    </div>
+  );
+}
+
+function RenameDialogContent({
+  group,
+  busy,
+  renameGroup,
+  onClose,
+}: {
+  group: EnvGroupView;
+  busy: boolean;
+  renameGroup: (id: string, name: string) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslations();
+  const [name, setName] = useState(group.name);
+
+  async function handleRename() {
+    if (!isValidEnvGroupName(name) || busy) return;
+    if (await renameGroup(group.id, name.trim())) onClose();
+  }
+
+  return (
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{t("envGroups.renameTitle")}</DialogTitle>
+        <DialogDescription>
+          {t("envGroups.renameDescription")}
+        </DialogDescription>
+      </DialogHeader>
+      <NameField id="env-group-rename" name={name} setName={setName} />
+      <DialogFooter>
+        <CancelButton busy={busy} onClick={onClose} />
+        <Button
+          onClick={() => void handleRename()}
+          disabled={!isValidEnvGroupName(name) || busy}
+        >
+          {busy ? <Loader2 className="animate-spin" /> : null}
+          {t("envGroups.renameSubmit")}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  );
+}
+
+function MoveDialogContent({
+  group,
+  environments,
+  projects,
+  placement,
+  busy,
+  moveGroup,
+  onMoved,
+  onClose,
+}: {
+  group: EnvGroupView;
+  environments: EnvironmentView[];
+  projects: ProjectView[];
+  placement: ReturnType<typeof useProtectedPlacement>;
+  busy: boolean;
+  moveGroup: (
+    id: string,
+    environmentId: string | null,
+    context?: EnvGroupTransferContext,
+  ) => Promise<boolean>;
+  onMoved?: (target: EnvGroupEnvironmentTarget | null) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslations();
+  const { workspaces, currentWorkspaceId } = useWorkspace();
+  const [moveTarget, setMoveTarget] = useState(
+    group.environmentId || WORKSPACE_SCOPE,
+  );
+
+  async function handleMove() {
+    if (busy || moveTarget === (group.environmentId || WORKSPACE_SCOPE)) return;
+    const ownerId = currentWorkspaceId ?? group.ownerId ?? "";
+    const targetEnvironmentId =
+      moveTarget === WORKSPACE_SCOPE ? null : moveTarget;
+    const destination = resolveDestination(
+      moveTarget,
+      ownerId,
+      environments,
+      projects,
+      workspaces,
+    );
+    if (
+      await moveGroup(group.id, targetEnvironmentId, {
+        groupName: group.name,
+        destination,
+      })
+    ) {
+      onClose();
+      onMoved?.(resolveEnvironmentTarget(targetEnvironmentId, environments));
+    }
+  }
+
+  return (
+    <DialogContent className="grid-cols-[minmax(0,1fr)]">
+      <DialogHeader>
+        <DialogTitle>{t("envGroups.moveTitle")}</DialogTitle>
+        <DialogDescription>{t("envGroups.moveDescription")}</DialogDescription>
+      </DialogHeader>
+      <ScopeSelect
+        id="env-group-move-target"
+        value={moveTarget}
+        environments={environments}
+        projects={projects}
+        restricts={placement.restricts}
+        restrictedReason={placement.reason}
+        onValueChange={setMoveTarget}
+      />
+      <DialogFooter>
+        <CancelButton busy={busy} onClick={onClose} />
+        <Button
+          onClick={() => void handleMove()}
+          disabled={
+            busy || moveTarget === (group.environmentId || WORKSPACE_SCOPE)
+          }
+        >
+          {busy ? <Loader2 className="animate-spin" /> : <MoveRight />}
+          {t("envGroups.moveSubmit")}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  );
+}
+
+function CloneDialogContent({
+  group,
+  environments,
+  projects,
+  placement,
+  busy,
+  cloneGroup,
+  onCloned,
+  onClose,
+}: {
+  group: EnvGroupView;
+  environments: EnvironmentView[];
+  projects: ProjectView[];
+  placement: ReturnType<typeof useProtectedPlacement>;
+  busy: boolean;
+  cloneGroup: (
+    id: string,
+    name: string,
+    ownerId: string,
+    environmentId: string | null,
+    context?: EnvGroupTransferContext,
+  ) => Promise<string | null>;
+  onCloned: (id: string, target?: EnvGroupEnvironmentTarget | null) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslations();
+  const { workspaces, currentWorkspaceId, setCurrentWorkspaceId } =
+    useWorkspace();
+  const [name, setName] = useState(`${group.name}-copy`);
+  const [cloneOwnerId, setCloneOwnerId] = useState(
+    currentWorkspaceId ?? group.ownerId ?? "",
+  );
+  const [cloneEnvironmentId, setCloneEnvironmentId] = useState(WORKSPACE_SCOPE);
+  const remoteCloneScope = useWorkspaceEnvironmentIndex(
+    cloneOwnerId && cloneOwnerId !== currentWorkspaceId ? cloneOwnerId : null,
+  );
+  const cloneEnvironments =
+    cloneOwnerId === currentWorkspaceId
+      ? environments
+      : remoteCloneScope.environments;
+  const cloneProjects =
+    cloneOwnerId === currentWorkspaceId ? projects : remoteCloneScope.projects;
+
+  async function handleClone() {
+    if (!isValidEnvGroupName(name) || !cloneOwnerId || busy) return;
+    const targetEnvironmentId =
+      cloneEnvironmentId === WORKSPACE_SCOPE ? null : cloneEnvironmentId;
+    const destination = resolveDestination(
+      cloneEnvironmentId,
+      cloneOwnerId,
+      cloneEnvironments,
+      cloneProjects,
+      workspaces,
+    );
+    const id = await cloneGroup(
+      group.id,
+      name.trim(),
+      cloneOwnerId,
+      targetEnvironmentId,
+      { groupName: group.name, destination },
+    );
+    if (id) {
+      onClose();
+      if (cloneOwnerId !== currentWorkspaceId) {
+        setCurrentWorkspaceId(cloneOwnerId);
+      }
+      onCloned(
+        id,
+        resolveEnvironmentTarget(targetEnvironmentId, cloneEnvironments),
+      );
+    }
+  }
+
+  return (
+    <DialogContent className="grid-cols-[minmax(0,1fr)]">
+      <DialogHeader>
+        <DialogTitle>{t("envGroups.cloneTitle")}</DialogTitle>
+        <DialogDescription>{t("envGroups.cloneDescription")}</DialogDescription>
+      </DialogHeader>
+      <NameField id="env-group-clone-name" name={name} setName={setName} />
+      <div className="space-y-2">
+        <Label htmlFor="env-group-clone-workspace">
+          {t("envGroups.workspaceLabel")}
+        </Label>
+        <Select
+          value={cloneOwnerId}
+          onValueChange={(ownerId) => {
+            setCloneOwnerId(ownerId);
+            setCloneEnvironmentId(WORKSPACE_SCOPE);
+          }}
+        >
+          <SelectTrigger id="env-group-clone-workspace">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {workspaces.map((workspace) => (
+              <SelectItem key={workspace.id} value={workspace.id}>
+                {workspace.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <ScopeSelect
+        id="env-group-clone-environment"
+        value={cloneEnvironmentId}
+        environments={cloneEnvironments}
+        projects={cloneProjects}
+        loading={remoteCloneScope.loading}
+        // The capability answer is this workspace's; another workspace's
+        // protected destinations are left to its server-side refusal.
+        restricts={
+          cloneOwnerId === currentWorkspaceId ? placement.restricts : undefined
+        }
+        restrictedReason={placement.reason}
+        onValueChange={setCloneEnvironmentId}
+      />
+      <DialogFooter>
+        <CancelButton busy={busy} onClick={onClose} />
+        <Button
+          onClick={() => void handleClone()}
+          disabled={
+            !isValidEnvGroupName(name) ||
+            !cloneOwnerId ||
+            busy ||
+            remoteCloneScope.loading
+          }
+        >
+          {busy ? <Loader2 className="animate-spin" /> : <Copy />}
+          {t("envGroups.cloneSubmit")}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
   );
 }
 

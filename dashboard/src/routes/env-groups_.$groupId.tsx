@@ -7,6 +7,7 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { ArrowLeft, AlertTriangle, ChevronDown } from "lucide-react";
+import { toast } from "sonner";
 import { requireAuth } from "@/common/lib/auth/auth";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { EnvGroupDetailContentSkeleton } from "@/common/components/route-skeletons";
@@ -19,7 +20,10 @@ import {
   resourceJoinHint,
   resourceReadState,
 } from "@/common/lib/resource-read-state";
-import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
+import {
+  adminOnlyErrorMessage,
+  isAdminOnlyRefusal,
+} from "@/features/capabilities/lib/admin-only";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -27,7 +31,11 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { Skeleton } from "@/common/components/ui/skeleton";
-import { EnvGroupActions } from "@/features/env-groups/components/env-group-actions";
+import {
+  EnvGroupActions,
+  EnvGroupFooterActions,
+  type EnvGroupActionDialog,
+} from "@/features/env-groups/components/env-group-actions";
 import { EnvGroupEditors } from "@/features/env-groups/components/env-group-editors";
 import { EnvGroupMetadata } from "@/features/env-groups/components/env-group-metadata";
 import { LinkedServicesCard } from "@/features/env-groups/components/linked-services-card";
@@ -40,7 +48,11 @@ import {
 import {
   useEnvGroup,
   useEnvGroupMutations,
+  useRevealEnvGroupSecretFile,
+  useRevealEnvGroupVar,
 } from "@/features/env-groups/hooks/use-env-groups";
+import { newEnvGroupWith } from "@/features/env-groups/hooks/use-handed-env-group-contents";
+import { compareEnvName } from "@/features/services/lib/env-sort";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { groupDeploysOnChange } from "@/features/services/lib/deploy-choices";
 import { useServices } from "@/features/services/hooks/use-services";
@@ -59,6 +71,7 @@ import {
 import {
   environmentLookupStatus,
   environmentNameIn,
+  shouldCloneViaCreatePage,
 } from "@/features/env-groups/lib/scope";
 
 // The trailing underscore in this file route deliberately escapes the
@@ -123,9 +136,54 @@ export function EnvGroupDetailPage() {
   const scope = useEnvGroupScopeIndex();
   const cachedLinkCount = useCachedEnvGroupLinkCount(groupId);
   const [deleteInFlight, setDeleteInFlight] = useState(false);
+  const [actionDialog, setActionDialog] = useState<{
+    groupId: string;
+    kind: EnvGroupActionDialog;
+  } | null>(null);
+  const activeDialog =
+    actionDialog?.groupId === groupId ? actionDialog.kind : null;
+  const setActiveDialog = (kind: EnvGroupActionDialog | null) =>
+    setActionDialog(kind ? { groupId, kind } : null);
+  const [cloningToCreatePage, setCloningToCreatePage] = useState(false);
+  const revealEnvGroupVar = useRevealEnvGroupVar(groupId);
+  const revealEnvGroupSecretFile = useRevealEnvGroupSecretFile(groupId);
   const mutations = useEnvGroupMutations(refetch, {
     skipRenameRefetch: true,
   });
+  // Render's `E` in `EditableEnvGroup-*.js` (w35/007): when the workspace has
+  // no projects, Clone reveals the group's variables and secret files and
+  // opens `/new/env-group` pre-filled with them. Fails closed if any reveal
+  // rejects and skips navigation if the user already left the page.
+  const cloneGroupToCreatePage = async () => {
+    if (!group || cloningToCreatePage) return;
+    const startPath = router.state.location.pathname;
+    setCloningToCreatePage(true);
+    try {
+      const [envVars, secretFiles] = await Promise.all([
+        Promise.all(
+          [...group.envVarKeys].sort(compareEnvName).map(async (key) => ({
+            key,
+            value: await revealEnvGroupVar(key),
+          })),
+        ),
+        Promise.all(
+          [...group.secretFileNames].sort(compareEnvName).map(async (name) => ({
+            name,
+            content: await revealEnvGroupSecretFile(name),
+          })),
+        ),
+      ]);
+      if (router.state.location.pathname === startPath) {
+        void navigate(newEnvGroupWith({ envVars, secretFiles }));
+      }
+    } catch (err) {
+      toast.error(t("envGroups.cloneError"), {
+        description: adminOnlyErrorMessage(err, "", t) || undefined,
+      });
+    } finally {
+      setCloningToCreatePage(false);
+    }
+  };
   const renameGroup = async (id: string, name: string) => {
     const renamed = await mutations.renameGroup(id, name);
     if (renamed) void router.invalidate();
@@ -224,14 +282,21 @@ export function EnvGroupDetailPage() {
         </div>
         {group ? (
           <EnvGroupActions
+            key={group.id}
             group={group}
             environments={scope.environments}
             projects={scope.projects}
+            projectsLoading={scope.loading}
+            projectsError={Boolean(scope.error)}
             renameGroup={renameGroup}
             moveGroup={mutations.moveGroup}
             cloneGroup={mutations.cloneGroup}
             deleteGroup={deleteGroup}
             busy={mutations.busy}
+            activeDialog={activeDialog}
+            onActiveDialogChange={setActiveDialog}
+            onCloneToCreatePage={cloneGroupToCreatePage}
+            cloningToCreatePage={cloningToCreatePage}
             onDeleted={() => {
               // Render lands an environment-scoped group on its environment's
               // settings page (`/project/<id>/environment/<envId>/settings`,
@@ -253,12 +318,33 @@ export function EnvGroupDetailPage() {
               }
               void navigate({ to: "/env-groups", replace: true });
             }}
-            onCloned={(cloneId) =>
+            onMoved={(target) => {
+              // Render lands a move into an environment on that environment's
+              // settings page and stays on the group page when moving to
+              // workspace scope (`qe` in `EditableEnvGroup-*.js`, w35/007).
+              if (target) {
+                void navigate({
+                  to: "/project/$projectId/environment/$environmentId/settings",
+                  params: target,
+                });
+              }
+            }}
+            onCloned={(cloneId, target) => {
+              // Render lands a clone into an environment on that environment's
+              // settings page and a workspace-level clone on the new group's
+              // page (`qe` in `EditableEnvGroup-*.js`, w35/007).
+              if (target) {
+                void navigate({
+                  to: "/project/$projectId/environment/$environmentId/settings",
+                  params: target,
+                });
+                return;
+              }
               void navigate({
                 to: "/env-groups/$groupId",
                 params: { groupId: cloneId },
-              })
-            }
+              });
+            }}
           />
         ) : (
           <div data-skeleton-region="resource-actions" className="shrink-0">
@@ -318,6 +404,26 @@ export function EnvGroupDetailPage() {
                 serviceEnvironmentById={scope.serviceEnvironmentById}
                 scopeReady={!scope.loading && !scope.error}
                 servicesLoading={servicesLoading}
+              />
+              <EnvGroupFooterActions
+                groupId={group.id}
+                busy={mutations.busy}
+                cloning={cloningToCreatePage}
+                onDelete={() => setActiveDialog("delete")}
+                onClone={() => {
+                  if (
+                    shouldCloneViaCreatePage(
+                      group,
+                      scope.projects,
+                      scope.loading,
+                      Boolean(scope.error),
+                    )
+                  ) {
+                    void cloneGroupToCreatePage();
+                    return;
+                  }
+                  setActiveDialog("clone");
+                }}
               />
             </>
           )}

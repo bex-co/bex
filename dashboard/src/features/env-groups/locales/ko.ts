@@ -260,6 +260,10 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     message: "그룹 복제",
     description: "Open Environment Group clone dialog",
   },
+  "envGroups.cloneEnvGroupButton": {
+    message: "환경 그룹 복제",
+    description: "Bottom-of-page button to clone an environment group",
+  },
   "envGroups.cloneTitle": {
     message: "환경 그룹 복제",
     description: "Environment Group clone dialog title",
@@ -309,7 +313,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Rename env-group submit button",
   },
   "envGroups.deleteButton": {
-    message: "삭제",
+    message: "그룹 삭제",
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {

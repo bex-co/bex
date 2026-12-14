@@ -2374,7 +2374,7 @@ describe("unified resource-table pending frames (w3/m721)", () => {
 });
 
 describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
-  it("draws metadata (4 cols), variables, secret files, and linked services in order", () => {
+  it("draws metadata (4 cols), variables, secret files, linked services, and footer actions in order", () => {
     const { container } = render(<EnvGroupDetailContentSkeleton />);
     const frame = container.querySelector<HTMLElement>(
       '[data-route-skeleton="env-group-detail"]',
@@ -2384,6 +2384,7 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
       "environment-editor",
       "secret-files",
       "linked-services",
+      "footer-actions",
     ]);
 
     // Group Metadata: one four-column definition list, matching EnvGroupMetadata.
@@ -2441,6 +2442,12 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
     expect(linked.querySelectorAll("li")).toHaveLength(1);
     expect(linked.textContent).toContain("Unlink");
     expect(linked.querySelector(".border-dashed")).toBeNull();
+
+    const footerActions = frame.querySelector<HTMLElement>(
+      '[data-skeleton-region="footer-actions"]',
+    )!;
+    expect(footerActions.textContent).toContain("Delete Env Group");
+    expect(footerActions.textContent).toContain("Clone Env Group");
   });
 
   it("draws the group's own linked rows when the count is known, and the empty box for none (w1/214)", () => {

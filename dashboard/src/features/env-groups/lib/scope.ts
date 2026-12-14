@@ -100,3 +100,25 @@ export function serviceMatchesGroupScope(
     group.environmentId,
   );
 }
+
+/**
+ * Whether clicking Clone opens New Environment Group pre-filled with the
+ * group's variables and secret files instead of the Clone dialog: Render's
+ * `E` in `EditableEnvGroup-*.js` takes that path when the workspace has no
+ * projects (`projects.length === 0`, w35/007). Keep the dialog while the
+ * project list is still loading, after a lookup error, or when the group is
+ * already scoped to an environment.
+ */
+export function shouldCloneViaCreatePage(
+  group: Pick<EnvGroupView, "environmentId">,
+  projects: readonly unknown[],
+  projectsLoading = false,
+  projectsError = false,
+): boolean {
+  return (
+    !projectsLoading &&
+    !projectsError &&
+    projects.length === 0 &&
+    !group.environmentId
+  );
+}

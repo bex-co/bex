@@ -266,6 +266,10 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     message: "Clone group",
     description: "Open Environment Group clone dialog",
   },
+  "envGroups.cloneEnvGroupButton": {
+    message: "Clone Env Group",
+    description: "Bottom-of-page button to clone an environment group",
+  },
   "envGroups.cloneTitle": {
     message: "Clone environment group",
     description: "Environment Group clone dialog title",
@@ -315,7 +319,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description: "Rename env-group submit button",
   },
   "envGroups.deleteButton": {
-    message: "Delete",
+    message: "Delete group",
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {

@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { EnvGroupActions } from "@/features/env-groups/components/env-group-actions";
+import {
+  EnvGroupActions,
+  EnvGroupFooterActions,
+  type EnvGroupEnvironmentTarget,
+} from "@/features/env-groups/components/env-group-actions";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { EnvGroupTransferContext } from "@/features/env-groups/hooks/use-env-groups";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
@@ -56,6 +60,8 @@ function renderActions(
   ) => Promise<boolean> = vi.fn(),
   options: {
     projects?: ProjectView[];
+    projectsLoading?: boolean;
+    projectsError?: boolean;
     cloneGroup?: (
       id: string,
       name: string,
@@ -65,6 +71,9 @@ function renderActions(
     ) => Promise<string | null>;
     deleteGroup?: (id: string, name?: string) => Promise<boolean>;
     onDeleted?: () => void;
+    onMoved?: (target: EnvGroupEnvironmentTarget | null) => void;
+    onCloned?: (id: string, target?: EnvGroupEnvironmentTarget | null) => void;
+    onCloneToCreatePage?: () => Promise<void> | void;
   } = {},
 ) {
   return render(
@@ -75,13 +84,17 @@ function renderActions(
         { id: "env-2", name: "staging", projectId: "prj-1" } as never,
       ]}
       projects={options.projects ?? DEFAULT_PROJECTS}
+      projectsLoading={options.projectsLoading}
+      projectsError={options.projectsError}
       renameGroup={vi.fn()}
       moveGroup={moveGroup}
       cloneGroup={options.cloneGroup ?? vi.fn()}
       deleteGroup={options.deleteGroup ?? vi.fn()}
       busy={false}
       onDeleted={options.onDeleted ?? vi.fn()}
-      onCloned={vi.fn()}
+      onMoved={options.onMoved}
+      onCloned={options.onCloned ?? vi.fn()}
+      onCloneToCreatePage={options.onCloneToCreatePage}
     />,
   );
 }
@@ -152,6 +165,7 @@ describe("EnvGroupActions — Move group is where an env group moves (w1/177)", 
           projectName: "storefront",
         },
       },
+      { projectId: "prj-1", environmentId: "env-2" },
     ],
     [
       "the workspace",
@@ -161,13 +175,17 @@ describe("EnvGroupActions — Move group is where an env group moves (w1/177)", 
         groupName: "shared",
         destination: { kind: "workspace", workspaceName: "tea-1" },
       },
+      null,
     ],
   ])(
     "moves an environment's group to %s",
-    async (_, option, target, expectedContext) => {
+    async (_, option, target, expectedContext, expectedTarget) => {
       const user = userEvent.setup();
       const moveGroup = vi.fn(async () => true);
-      renderActions({ ...WORKSPACE_GROUP, environmentId: "env-1" }, moveGroup);
+      const onMoved = vi.fn();
+      renderActions({ ...WORKSPACE_GROUP, environmentId: "env-1" }, moveGroup, {
+        onMoved,
+      });
 
       await user.click(screen.getByRole("button", { name: /manage/i }));
       await user.click(screen.getByRole("menuitem", { name: "Move group" }));
@@ -186,6 +204,7 @@ describe("EnvGroupActions — Move group is where an env group moves (w1/177)", 
         target,
         expectedContext,
       );
+      expect(onMoved).toHaveBeenCalledExactlyOnceWith(expectedTarget);
       expect(screen.queryByRole("dialog")).toBeNull();
     },
   );
@@ -207,7 +226,7 @@ describe("EnvGroupActions — Move group visibility without projects (w35/m1086)
       screen.getByRole("menuitem", { name: "Clone group" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("menuitem", { name: "Delete" }),
+      screen.getByRole("menuitem", { name: "Delete group" }),
     ).toBeInTheDocument();
   });
 
@@ -234,13 +253,15 @@ describe("EnvGroupActions — Move group visibility without projects (w35/m1086)
   });
 });
 
-// w35/m1086: Clone passes the resolved destination environment/project or
-// workspace so the success toast names where the clone landed.
-describe("EnvGroupActions — Clone destination context (w35/m1086)", () => {
-  it("passes environment and project names when cloning into an environment", async () => {
+// w35/m1086, w35/007: Clone passes the resolved destination environment/project
+// or workspace, reports the destination environment target for landing, and
+// routes straight to New Environment Group when the workspace has no projects.
+describe("EnvGroupActions — Clone destination context and no-project route (w35/m1086, w35/007)", () => {
+  it("passes environment and project names and reports the environment target when cloning into an environment", async () => {
     const user = userEvent.setup();
     const cloneGroup = vi.fn(async () => "eg-clone");
-    renderActions(WORKSPACE_GROUP, vi.fn(), { cloneGroup });
+    const onCloned = vi.fn();
+    renderActions(WORKSPACE_GROUP, vi.fn(), { cloneGroup, onCloned });
 
     await user.click(screen.getByRole("button", { name: /manage/i }));
     await user.click(screen.getByRole("menuitem", { name: "Clone group" }));
@@ -269,6 +290,128 @@ describe("EnvGroupActions — Clone destination context (w35/m1086)", () => {
         },
       },
     );
+    expect(onCloned).toHaveBeenCalledExactlyOnceWith("eg-clone", {
+      projectId: "prj-1",
+      environmentId: "env-2",
+    });
+  });
+
+  it("delegates Clone to New Environment Group when the workspace has no projects", async () => {
+    const user = userEvent.setup();
+    const onCloneToCreatePage = vi.fn();
+    renderActions(WORKSPACE_GROUP, vi.fn(), {
+      projects: [],
+      onCloneToCreatePage,
+    });
+
+    await user.click(screen.getByRole("button", { name: /manage/i }));
+    await user.click(screen.getByRole("menuitem", { name: "Clone group" }));
+
+    expect(onCloneToCreatePage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the Clone dialog when projects are still loading or failed to load", async () => {
+    const user = userEvent.setup();
+    const onCloneToCreatePage = vi.fn();
+    const view = renderActions(WORKSPACE_GROUP, vi.fn(), {
+      projects: [],
+      projectsLoading: true,
+      onCloneToCreatePage,
+    });
+
+    await user.click(screen.getByRole("button", { name: /manage/i }));
+    await user.click(screen.getByRole("menuitem", { name: "Clone group" }));
+    expect(onCloneToCreatePage).not.toHaveBeenCalled();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    view.unmount();
+    renderActions(WORKSPACE_GROUP, vi.fn(), {
+      projects: [],
+      projectsError: true,
+      onCloneToCreatePage,
+    });
+
+    await user.click(screen.getByRole("button", { name: /manage/i }));
+    await user.click(screen.getByRole("menuitem", { name: "Clone group" }));
+    expect(onCloneToCreatePage).not.toHaveBeenCalled();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+// w35/007: Render renders bottom-of-page Delete Env Group (critical) and
+// Clone Env Group (secondary) buttons with the same permission gates as Manage.
+describe("EnvGroupFooterActions (w35/007)", () => {
+  afterEach(() => adminOnlyAs("admin"));
+
+  it("renders Delete Env Group before Clone Env Group and triggers their handlers", async () => {
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    const onClone = vi.fn();
+    render(
+      <EnvGroupFooterActions
+        groupId="eg-1"
+        busy={false}
+        onDelete={onDelete}
+        onClone={onClone}
+      />,
+    );
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+      "Delete Env Group",
+      "Clone Env Group",
+    ]);
+
+    await user.click(buttons[0]);
+    await user.click(buttons[1]);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onClone).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables both buttons with Render's admin-only tooltip for a Developer in a protected environment", async () => {
+    adminOnlyAs("developer");
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    const onClone = vi.fn();
+    render(
+      <EnvGroupFooterActions
+        groupId="eg-1"
+        busy={false}
+        onDelete={onDelete}
+        onClone={onClone}
+      />,
+    );
+
+    for (const name of ["Delete Env Group", "Clone Env Group"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      await user.hover(button.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        ADMIN_ONLY_REASON,
+      );
+      await user.unhover(button.parentElement!);
+    }
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(onClone).not.toHaveBeenCalled();
+  });
+
+  it("shows the role reason for a Viewer on both footer buttons", async () => {
+    adminOnlyAs("viewer");
+    const user = userEvent.setup();
+    render(
+      <EnvGroupFooterActions
+        groupId="eg-1"
+        busy={false}
+        onDelete={vi.fn()}
+        onClone={vi.fn()}
+      />,
+    );
+
+    const remove = screen.getByRole("button", { name: "Delete Env Group" });
+    expect(remove).toBeDisabled();
+    await user.hover(remove.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(ROLE_REASON);
   });
 });
 

@@ -565,12 +565,17 @@ export function useEnvGroupMutations(
         if (!cloneID) throw new Error("cloneEnvGroup returned no id");
         // The mutation returns the new object but does not append it to an
         // argument-keyed target list. Force that workspace's next list read to
-        // the network before switching/navigating there.
+        // the network before switching/navigating there, and evict cached
+        // environments when cloning into an environment so landing on its
+        // settings page immediately includes the new group (w35/007).
         client.cache.evict({
           id: "ROOT_QUERY",
           fieldName: "envGroups",
           args: { ownerId },
         });
+        if (environmentId) {
+          client.cache.evict({ id: "ROOT_QUERY", fieldName: "environments" });
+        }
         client.cache.gc();
         if (ownerId === currentWorkspaceId) {
           await bestEffortRefetch(refetch);

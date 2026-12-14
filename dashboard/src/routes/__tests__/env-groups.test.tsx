@@ -9,11 +9,13 @@ import {
 } from "@tanstack/react-router";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import { formatDateTime } from "@/common/lib/format";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
 import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
+import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -56,6 +58,8 @@ const unlinkGroup = vi.fn();
 const moveGroup = vi.fn();
 const cloneGroup = vi.fn();
 const savePatch = vi.fn();
+const revealEnvGroupVar = vi.fn();
+const revealEnvGroupSecretFile = vi.fn();
 const setCurrentWorkspaceId = vi.fn();
 
 const scopeState = {
@@ -112,8 +116,8 @@ vi.mock(
         cloneGroup,
         busy: false,
       }),
-      useRevealEnvGroupVar: () => vi.fn(async () => "revealed"),
-      useRevealEnvGroupSecretFile: () => vi.fn(async () => "revealed"),
+      useRevealEnvGroupVar: () => revealEnvGroupVar,
+      useRevealEnvGroupSecretFile: () => revealEnvGroupSecretFile,
       useEnvGroupEnvironmentPatch: () => ({
         save: savePatch,
         saving: false,
@@ -204,6 +208,11 @@ function renderDetail(groupId = "eg1") {
     path: "/project/$projectId/environment/$environmentId/settings",
     component: () => <div>environment settings destination</div>,
   });
+  const newEnvGroupRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/new/env-group",
+    component: () => <div>new env group destination</div>,
+  });
   const route = createRoute({
     getParentRoute: () => rootRoute,
     path: "/env-groups/$groupId",
@@ -214,6 +223,7 @@ function renderDetail(groupId = "eg1") {
       homeRoute,
       listRoute,
       envSettingsRoute,
+      newEnvGroupRoute,
       route,
     ]),
     history: createMemoryHistory({
@@ -264,6 +274,9 @@ beforeEach(() => {
       );
   }
   cloneGroup.mockResolvedValue("eg-clone");
+  revealEnvGroupVar.mockReset().mockResolvedValue("revealed");
+  revealEnvGroupSecretFile.mockReset().mockResolvedValue("revealed");
+  adminOnlyAs("admin");
 });
 
 describe("EnvGroupsPage", () => {
@@ -542,9 +555,7 @@ describe("EnvGroupDetailPage", () => {
 
     // Empty cards on an editable unlinked group start directly in edit mode
     // (w35/006).
-    expect(
-      screen.getByRole("button", { name: "Add variable" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add variable" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Add secret file" }),
     ).toBeEnabled();
@@ -558,7 +569,9 @@ describe("EnvGroupDetailPage", () => {
     renderDetail();
 
     await user.click(
-      await screen.findByRole("button", { name: "More ways to add a variable" }),
+      await screen.findByRole("button", {
+        name: "More ways to add a variable",
+      }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "Generated secret" }),
@@ -611,7 +624,9 @@ describe("EnvGroupDetailPage", () => {
       ).not.toBeInTheDocument(),
     );
     await user.click(screen.getByRole("button", { name: "Manage" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Delete group" }),
+    );
     const deleteDialog = screen.getByRole("alertdialog");
     expect(
       within(deleteDialog).getByRole("heading", {
@@ -657,7 +672,9 @@ describe("EnvGroupDetailPage", () => {
     const router = renderDetail();
 
     await user.click(await screen.findByRole("button", { name: "Manage" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Delete group" }),
+    );
     const deleteDialog = screen.getByRole("alertdialog");
     const confirm = within(deleteDialog).getByLabelText("Sudo Command");
     await user.click(confirm);
@@ -673,7 +690,7 @@ describe("EnvGroupDetailPage", () => {
     );
   });
 
-  it("moves scope and clones through server-side management verbs", async () => {
+  it("moves into an environment and lands on its settings page (w35/007)", async () => {
     detailState.group = group({ environmentId: null });
     scopeState.projects = [{ id: "prj-1", name: "Storefront" }];
     scopeState.environments = [
@@ -686,7 +703,7 @@ describe("EnvGroupDetailPage", () => {
     await user.click(
       await screen.findByRole("menuitem", { name: "Move group" }),
     );
-    let dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("combobox"));
     await user.click(
       await screen.findByRole("option", { name: "Storefront / Production" }),
@@ -702,12 +719,100 @@ describe("EnvGroupDetailPage", () => {
         projectName: "Storefront",
       },
     });
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        "/project/prj-1/environment/env-prod/settings",
+      ),
+    );
+  });
 
-    await user.click(screen.getByRole("button", { name: "Manage" }));
+  it("stays on the group page after moving to workspace scope (w35/007)", async () => {
+    detailState.group = group({ environmentId: "env-prod" });
+    scopeState.projects = [{ id: "prj-1", name: "Storefront" }];
+    scopeState.environments = [
+      { id: "env-prod", name: "Production", projectId: "prj-1" },
+    ];
+    const user = userEvent.setup();
+    const router = renderDetail();
+
+    await user.click(await screen.findByRole("button", { name: "Manage" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Move group" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: "Workspace (no Environment)" }),
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Move group" }),
+    );
+
+    expect(moveGroup).toHaveBeenCalledWith("eg1", null, {
+      groupName: "shared",
+      destination: { kind: "workspace", workspaceName: "Tea One" },
+    });
+    expect(router.state.location.pathname).toBe("/env-groups/eg1");
+  });
+
+  it("clones into an environment and lands on its settings page (w35/007)", async () => {
+    detailState.group = group({ environmentId: null });
+    scopeState.projects = [{ id: "prj-1", name: "Storefront" }];
+    scopeState.environments = [
+      { id: "env-prod", name: "Production", projectId: "prj-1" },
+    ];
+    const user = userEvent.setup();
+    const router = renderDetail();
+
+    await user.click(await screen.findByRole("button", { name: "Manage" }));
     await user.click(
       await screen.findByRole("menuitem", { name: "Clone group" }),
     );
-    dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("dialog");
+    const selects = within(dialog).getAllByRole("combobox");
+    await user.click(selects[1]);
+    await user.click(
+      await screen.findByRole("option", { name: "Storefront / Production" }),
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Clone group" }),
+    );
+
+    expect(cloneGroup).toHaveBeenCalledWith(
+      "eg1",
+      "shared-copy",
+      "tea-1",
+      "env-prod",
+      {
+        groupName: "shared",
+        destination: {
+          kind: "environment",
+          environmentName: "Production",
+          projectName: "Storefront",
+        },
+      },
+    );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        "/project/prj-1/environment/env-prod/settings",
+      ),
+    );
+  });
+
+  it("clones to workspace scope across workspaces and lands on the cloned group (w35/007)", async () => {
+    detailState.group = group({ environmentId: null });
+    scopeState.projects = [{ id: "prj-1", name: "Storefront" }];
+    scopeState.environments = [
+      { id: "env-prod", name: "Production", projectId: "prj-1" },
+    ];
+    const user = userEvent.setup();
+    const router = renderDetail();
+
+    await user.click(await screen.findByRole("button", { name: "Manage" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Clone group" }),
+    );
+    const dialog = screen.getByRole("dialog");
     const selects = within(dialog).getAllByRole("combobox");
     await user.click(selects[0]);
     await user.click(await screen.findByRole("option", { name: "Tea Two" }));
@@ -729,6 +834,132 @@ describe("EnvGroupDetailPage", () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/env-groups/eg-clone"),
     );
+  });
+
+  it("renders bottom-of-page Delete Env Group and Clone Env Group buttons below Linked Services (w35/007)", async () => {
+    detailState.group = group({ environmentId: null });
+    scopeState.projects = [{ id: "prj-1", name: "Storefront" }];
+    scopeState.environments = [
+      { id: "env-prod", name: "Production", projectId: "prj-1" },
+    ];
+    const user = userEvent.setup();
+    const router = renderDetail();
+
+    const linkedHeading = await screen.findByText("Linked Services");
+    const deleteFooterButton = screen.getByRole("button", {
+      name: "Delete Env Group",
+    });
+    const cloneFooterButton = screen.getByRole("button", {
+      name: "Clone Env Group",
+    });
+    expect(
+      linkedHeading.compareDocumentPosition(deleteFooterButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      deleteFooterButton.compareDocumentPosition(cloneFooterButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Clone Env Group opens the Clone dialog when projects exist.
+    await user.click(cloneFooterButton);
+    const cloneDialog = await screen.findByRole("dialog");
+    expect(
+      within(cloneDialog).getByText("Clone environment group"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(cloneDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    // Delete Env Group opens the same sudo-confirmed delete dialog.
+    await user.click(deleteFooterButton);
+    const deleteDialog = await screen.findByRole("alertdialog");
+    const confirm = within(deleteDialog).getByLabelText("Sudo Command");
+    await user.click(confirm);
+    await user.paste("sudo delete shared");
+    await user.click(
+      within(deleteDialog).getByRole("button", { name: "Delete Env Group" }),
+    );
+    expect(deleteGroup).toHaveBeenCalledWith("eg1", "shared");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/env-groups"),
+    );
+  });
+
+  it("gates the footer Delete Env Group and Clone Env Group buttons with the same permissions as Manage (w35/007)", async () => {
+    adminOnlyAs("developer");
+    detailState.group = group({ environmentId: "env-prod" });
+    const user = userEvent.setup();
+    renderDetail();
+
+    const deleteBtn = await screen.findByRole("button", {
+      name: "Delete Env Group",
+    });
+    const cloneBtn = screen.getByRole("button", { name: "Clone Env Group" });
+    expect(deleteBtn).toBeDisabled();
+    expect(cloneBtn).toBeDisabled();
+    await user.hover(deleteBtn.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      ADMIN_ONLY_REASON,
+    );
+  });
+
+  it("routes Clone straight to /new/env-group with revealed variables and files when the workspace has no projects (w35/007)", async () => {
+    detailState.group = group({
+      envVarKeys: ["Z_KEY", "A_KEY"],
+      secretFileNames: ["b.pem", "a.pem"],
+    });
+    revealEnvGroupVar.mockImplementation(async (key: string) => `val-${key}`);
+    revealEnvGroupSecretFile.mockImplementation(
+      async (name: string) => `content-${name}`,
+    );
+    const user = userEvent.setup();
+    const router = renderDetail();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Clone Env Group" }),
+    );
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/new/env-group"),
+    );
+    expect(router.state.location.state).toMatchObject({
+      envGroupVariables: [
+        { key: "A_KEY", value: "val-A_KEY" },
+        { key: "Z_KEY", value: "val-Z_KEY" },
+      ],
+      envGroupSecretFiles: [
+        { name: "a.pem", content: "content-a.pem" },
+        { name: "b.pem", content: "content-b.pem" },
+      ],
+    });
+    expect(cloneGroup).not.toHaveBeenCalled();
+  });
+
+  it("fails closed without navigating when revealing a secret fails during no-project Clone (w35/007)", async () => {
+    detailState.group = group({ envVarKeys: ["SECRET"] });
+    revealEnvGroupVar.mockRejectedValueOnce(
+      codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED"),
+    );
+    const toastSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
+    try {
+      const user = userEvent.setup();
+      const router = renderDetail();
+
+      await user.click(await screen.findByRole("button", { name: "Manage" }));
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Clone group" }),
+      );
+
+      await waitFor(() =>
+        expect(toastSpy).toHaveBeenCalledWith("Couldn't clone the group", {
+          description: ADMIN_ONLY_REASON,
+        }),
+      );
+      expect(router.state.location.pathname).toBe("/env-groups/eg1");
+    } finally {
+      toastSpy.mockRestore();
+    }
   });
 
   it("unlinks a linked service from the detail page", async () => {

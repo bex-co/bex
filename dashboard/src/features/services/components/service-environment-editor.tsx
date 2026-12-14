@@ -2354,10 +2354,16 @@ function SensitiveViewItem({
                 width, so toggling never moves the value field beside it. The
                 button's name comes from aria-label. */}
             <span className="grid [&>*]:col-start-1 [&>*]:row-start-1">
-              <span className={cn(visible && "invisible")}>
+              <span
+                aria-hidden={visible || undefined}
+                className={cn(visible && "invisible")}
+              >
                 {t("services.envReveal")}
               </span>
-              <span className={cn(!visible && "invisible")}>
+              <span
+                aria-hidden={!visible || undefined}
+                className={cn(!visible && "invisible")}
+              >
                 {t("services.envHide")}
               </span>
             </span>

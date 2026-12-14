@@ -68,6 +68,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Trash2,
   Webhook,
 } from "lucide-react";
 import { PushNotificationEvent } from "@/graphql/definitions";
@@ -1857,6 +1858,21 @@ export function EnvGroupDetailContentSkeleton({
             )}
           </CardContent>
         </Card>
+      </Region>
+
+      {/* Ready footer buttons below Linked Services: Delete Env Group and
+          Clone Env Group (w35/007). */}
+      <Region name="footer-actions">
+        <div className="flex flex-wrap items-center gap-3">
+          <ReservedButton variant="destructive">
+            <Trash2 />
+            {t("envGroups.deleteConfirm")}
+          </ReservedButton>
+          <ReservedButton variant="outline">
+            <Copy />
+            {t("envGroups.cloneEnvGroupButton")}
+          </ReservedButton>
+        </div>
       </Region>
     </PendingFrame>
   );

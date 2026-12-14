@@ -913,6 +913,10 @@ describe("useEnvGroupMutations", () => {
       fieldName: "envGroups",
       args: { ownerId: "tea-2" },
     });
+    expect(mockCacheEvict).not.toHaveBeenCalledWith({
+      id: "ROOT_QUERY",
+      fieldName: "environments",
+    });
     expect(toastSuccess).toHaveBeenLastCalledWith(
       "Cloned shared to Tea Two as copy.",
     );
@@ -926,6 +930,10 @@ describe("useEnvGroupMutations", () => {
           projectName: "storefront",
         },
       });
+    });
+    expect(mockCacheEvict).toHaveBeenCalledWith({
+      id: "ROOT_QUERY",
+      fieldName: "environments",
     });
     expect(toastSuccess).toHaveBeenLastCalledWith(
       "Cloned shared into the Production environment of storefront as copy-prod.",

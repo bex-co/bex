@@ -259,6 +259,10 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     message: "克隆组",
     description: "Open Environment Group clone dialog",
   },
+  "envGroups.cloneEnvGroupButton": {
+    message: "克隆环境组",
+    description: "Bottom-of-page button to clone an environment group",
+  },
   "envGroups.cloneTitle": {
     message: "克隆环境组",
     description: "Environment Group clone dialog title",
@@ -307,7 +311,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Rename env-group submit button",
   },
   "envGroups.deleteButton": {
-    message: "删除",
+    message: "删除组",
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {
