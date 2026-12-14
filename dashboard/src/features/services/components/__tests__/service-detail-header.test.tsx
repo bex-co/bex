@@ -634,7 +634,7 @@ describe("ServiceDetailHeader", () => {
     ).not.toBeInTheDocument();
   });
 
-  describe("Free web service private-network guidance (w4/252, w8/m130)", () => {
+  describe("Free web service private-network guidance (w4/252, w8/m130, w35/001)", () => {
     const note =
       "Free web services can't receive private network traffic. Upgrade to use the internal address.";
     const free = {
@@ -660,13 +660,22 @@ describe("ServiceDetailHeader", () => {
       expect(screen.getByText(note)).toBeInTheDocument();
     });
 
+    it("shows the note when a Free web service has no public URL", async () => {
+      const user = userEvent.setup();
+      renderHeader(
+        svc({ ...free, url: null, renderSubdomainPolicy: "disabled" }),
+      );
+      await user.click(await screen.findByRole("button", { name: "Connect" }));
+      expect(screen.getByText("app-x1y2:8080")).toBeInTheDocument();
+      expect(screen.getByText(note)).toBeInTheDocument();
+    });
+
     it.each([
       ["a paid web service", { plan: "starter", phase: "Running" }],
       [
         "a private service",
         { type: "private_service", url: null, phase: "Running" },
       ],
-      ["a Free web service with no public URL", { url: null }],
     ])("omits the note for %s", async (_name, overrides) => {
       const user = userEvent.setup();
       renderHeader(svc({ ...free, ...overrides } as Partial<ServiceView>));

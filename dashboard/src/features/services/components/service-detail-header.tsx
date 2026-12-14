@@ -858,9 +858,10 @@ function ServiceConnectButton({
             <OpenPortsFact className="mb-2" openPorts={openPorts} />
             {/* Render's Free plan does not support receiving private network
                 traffic, and the platform drops tenant traffic to a free
-                web service's pod (w8/m130). The address stays readable, as
-                Render derives it from the slug. */}
-            {service.url && autoSleepEligible(service.type, service.plan) ? (
+                web service's pod regardless of whether it has a public URL
+                (w8/m130, w35/001). The address stays readable, as Render
+                derives it from the slug. */}
+            {autoSleepEligible(service.type, service.plan) ? (
               <p className="text-muted-foreground mb-2 text-xs">
                 {t("services.connectInternalFreeNote")}
               </p>
