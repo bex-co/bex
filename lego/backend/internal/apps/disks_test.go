@@ -1437,6 +1437,45 @@ func TestUpdateDiskPaymentGateRequiresCardOnlyOnGrowth(t *testing.T) {
 		}
 	})
 
+	// A PATCH naming the values already in effect changes nothing — the
+	// verb's unchanged branch writes nothing and records nothing — so it
+	// answers the current view under enforcement without consulting either
+	// gate, as the datastore no-op PATCH (#482) and the autoscaling
+	// unchanged sync do. A shrink is still the 400 validation refusal, not
+	// the billing one.
+	t.Run("no-op under enforcement answers the current view", func(t *testing.T) {
+		svc, cl, st := newDiskService(diskEligibleApp("web"))
+		ctx := core.WithWorkspace(context.Background(), "tea-disks")
+		created, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk: %v", err)
+		}
+
+		gate := &enforcingBillingGate{enforced: "tea-disks"}
+		svc.Payment = &rejectingPaymentGate{}
+		svc.Billing = gate
+
+		noop, err := svc.UpdateDisk(ctx, created.ID, ptr.To("data"), ptr.To("/var/data"), ptr.To(int32(10)))
+		if err != nil || noop.Name != "data" || noop.MountPath != "/var/data" || noop.SizeGB != 10 {
+			t.Fatalf("no-op UpdateDisk under enforcement = %+v, %v", noop, err)
+		}
+		if _, err := svc.UpdateDisk(ctx, created.ID, nil, nil, nil); err != nil {
+			t.Fatalf("empty UpdateDisk under enforcement: %v", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("no-op UpdateDisk consulted the billing gate: %v", gate.calls)
+		}
+		if st.disks[created.ID].SizeGB != 10 || getApp(t, cl, "web").Spec.Disk.SizeGB != 10 {
+			t.Fatalf("no-op mutated size: store=%d cr=%d", st.disks[created.ID].SizeGB, getApp(t, cl, "web").Spec.Disk.SizeGB)
+		}
+		if _, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(5))); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("shrink under enforcement = %v, want 400", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("shrink consulted the billing gate: %v", gate.calls)
+		}
+	})
+
 	t.Run("growth on untiered CR still requires payment method", func(t *testing.T) {
 		app := diskEligibleApp("web")
 		svc, cl, _ := newDiskService(app)

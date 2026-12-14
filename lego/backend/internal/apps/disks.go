@@ -228,17 +228,9 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 		return DiskView{}, err
 	}
 	tenantID := a.Labels[core.LabelTenant]
-	// Growing a disk increases billed provisioned storage, so it goes through
-	// the same payment-method gate as AddDisk (RequireBillingFor with
-	// paidIntent=true); non-billable renames, remounts, and no-ops stay on
-	// RequireBillingMutation (dunning enforcement only).
-	if sizeGB != nil && *sizeGB > disk.SizeGB {
-		if err := s.RequireBillingFor(ctx, tenantID, true); err != nil {
-			return DiskView{}, err
-		}
-	} else if err := s.RequireBillingMutation(ctx, tenantID); err != nil {
-		return DiskView{}, err
-	}
+	// Validation first (authorization already ran in authorizeDisk): an
+	// invalid name, mount path, size, or shrink is a 400 on its own merits,
+	// never masked by a billing refusal.
 	if name, err = trimAndValidate(name, validateDiskName); err != nil {
 		return DiskView{}, err
 	}
@@ -254,11 +246,26 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 				core.ErrBadRequest, disk.SizeGB, *sizeGB)
 		}
 	}
+	// A PATCH naming the values already in effect changes nothing — the
+	// unchanged branch below writes nothing and records nothing — so it
+	// answers the current view before either billing gate, as the datastore
+	// no-op PATCH (#482) and the autoscaling unchanged sync do. The gates
+	// fire on the transition they hold: growing a disk increases billed
+	// provisioned storage, so it goes through the same payment-method gate
+	// as AddDisk (RequireBillingFor with paidIntent=true); a non-billable
+	// rename or remount stays on RequireBillingMutation (dunning only).
 	unchanged := (name == nil || *name == disk.Name) &&
 		(mountPath == nil || *mountPath == disk.MountPath) &&
 		(sizeGB == nil || *sizeGB == disk.SizeGB)
 	if unchanged {
 		return diskView(disk), nil
+	}
+	if sizeGB != nil && *sizeGB > disk.SizeGB {
+		if err := s.RequireBillingFor(ctx, tenantID, true); err != nil {
+			return DiskView{}, err
+		}
+	} else if err := s.RequireBillingMutation(ctx, tenantID); err != nil {
+		return DiskView{}, err
 	}
 	updated, err := s.Store.UpdateDisk(ctx, diskID, name, mountPath, sizeGB)
 	if err != nil {
