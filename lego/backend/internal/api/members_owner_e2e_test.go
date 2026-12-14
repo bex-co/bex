@@ -154,6 +154,17 @@ func TestMembershipInvariantsE2E(t *testing.T) {
 		t.Error("caller's own role changed in OpenFGA despite the refusal")
 	}
 
+	// 2b. Same-role no-op PATCH on the still-bound workspace creator returns
+	//     isOwner=true, matching GET /members (w33/030).
+	rec = e2eCall(mux, ctx, admin2, "PATCH", membersPath+owner, `{"role":"ADMIN"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("creator noop role change: %d %s", rec.Code, rec.Body)
+	}
+	var noopView members.MemberView
+	if err := json.Unmarshal(rec.Body.Bytes(), &noopView); err != nil || !noopView.IsOwner || noopView.Role != "ADMIN" {
+		t.Fatalf("creator noop PATCH = %+v (%v), want isOwner=true ADMIN", noopView, err)
+	}
+
 	// 3. admin2 demotes the workspace's creator — allowed, as on Render
 	//    (w5/m372): the creator is an ordinary Admin. The role moves in the row
 	//    and OpenFGA, and the onboarding binding ends, so a session cannot
@@ -161,6 +172,10 @@ func TestMembershipInvariantsE2E(t *testing.T) {
 	rec = e2eCall(mux, ctx, admin2, "PATCH", membersPath+owner, `{"role":"DEVELOPER"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("creator demotion: %d %s", rec.Code, rec.Body)
+	}
+	var demotedView members.MemberView
+	if err := json.Unmarshal(rec.Body.Bytes(), &demotedView); err != nil || demotedView.IsOwner || demotedView.Role != "DEVELOPER" {
+		t.Fatalf("creator demotion PATCH = %+v (%v), want isOwner=false DEVELOPER", demotedView, err)
 	}
 	if hasTuple(t, owner, "admin") || !hasTuple(t, owner, "developer") {
 		t.Errorf("creator's tuples after demotion: admin=%v developer=%v", hasTuple(t, owner, "admin"), hasTuple(t, owner, "developer"))
@@ -183,6 +198,10 @@ func TestMembershipInvariantsE2E(t *testing.T) {
 	rec = e2eCall(mux, ctx, admin2, "PATCH", membersPath+owner, `{"role":"ADMIN"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("creator re-promotion: %d %s", rec.Code, rec.Body)
+	}
+	var repromotedView members.MemberView
+	if err := json.Unmarshal(rec.Body.Bytes(), &repromotedView); err != nil || repromotedView.IsOwner || repromotedView.Role != "ADMIN" {
+		t.Fatalf("creator re-promotion PATCH = %+v (%v), want isOwner=false ADMIN", repromotedView, err)
 	}
 	if !hasTuple(t, owner, "admin") || hasTuple(t, owner, "developer") {
 		t.Errorf("creator's tuples after re-promotion: admin=%v developer=%v", hasTuple(t, owner, "admin"), hasTuple(t, owner, "developer"))

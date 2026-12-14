@@ -413,35 +413,66 @@ func (s *Service) resolveMember(ctx context.Context, member string) (string, err
 	return subject, err
 }
 
-func memberView(m store.TenantMember) MemberView {
-	return MemberView{
-		Subject: m.Subject, Role: wireRole(m.Role), CreatedAt: rfc3339(m.CreatedAt),
-		// Mutations do not re-run Kratos lookup; treat as resolved unless List
-		// overwrites this after a wired miss (w4/070).
-		IdentityResolved: true,
+// memberViews enriches tenant membership rows with their owner flag,
+// caller-self flag, opaque usr- id, and identity attributes. Shared by List
+// and ChangeRole so reads and mutations return the exact same shape (w33/030).
+func (s *Service) memberViews(ctx context.Context, workspaceID string, ms []store.TenantMember) ([]MemberView, error) {
+	// One owner-binding read for the whole batch, reported as isOwner
+	// (information only since w5/m372).
+	owner, err := s.Store.TenantOwnerSubject(ctx, workspaceID)
+	if err != nil {
+		return nil, mapStoreErr(err)
 	}
+	caller, _ := core.IdentityFrom(ctx)
+	// Resolve the opaque own- ids (minted on first sight) in one read — the
+	// same enrichment workspaces.Service.ListMembers performs for the owners
+	// API. A store error surfaces to the caller (5xx) rather than a silent blank.
+	subjects := make([]string, 0, len(ms))
+	for _, m := range ms {
+		subjects = append(subjects, m.Subject)
+	}
+	ownIDs, err := s.Store.OwnerIDsForSubjects(ctx, subjects)
+	if err != nil {
+		return nil, err
+	}
+	var identities map[string]IdentityAttrs
+	if s.Identities != nil {
+		identities = s.Identities.LookupIdentities(ctx, subjects)
+	}
+	out := make([]MemberView, 0, len(ms))
+	for _, m := range ms {
+		mv := MemberView{
+			Subject:          m.Subject,
+			UserID:           ids.UserPublicID(ownIDs[m.Subject]),
+			Role:             wireRole(m.Role),
+			CreatedAt:        rfc3339(m.CreatedAt),
+			IdentityResolved: true,
+			IsOwner:          owner != "" && m.Subject == owner,
+			IsSelf:           caller.Subject != "" && m.Subject == caller.Subject,
+		}
+		if s.Identities != nil {
+			if attrs, ok := identities[m.Subject]; ok {
+				mv.Email = attrs.Email
+				mv.MFAEnabled = attrs.MFAEnabled
+			} else {
+				mv.IdentityResolved = false
+			}
+		}
+		out = append(out, mv)
+	}
+	return out, nil
 }
 
 // mutatedMemberView is the member a role change answers with: the same usr-
-// id, email and two-factor state the members list shows (Render's update
-// answers the member, userId included), so a caller learns who changed
-// without a second read.
-func (s *Service) mutatedMemberView(ctx context.Context, m store.TenantMember) (MemberView, error) {
-	mv := memberView(m)
-	ownIDs, err := s.Store.OwnerIDsForSubjects(ctx, []string{m.Subject})
+// id, email, two-factor state, and owner flag the members list shows
+// (Render's update answers the member, userId included), so a caller learns
+// who changed without a second read.
+func (s *Service) mutatedMemberView(ctx context.Context, workspaceID string, m store.TenantMember) (MemberView, error) {
+	views, err := s.memberViews(ctx, workspaceID, []store.TenantMember{m})
 	if err != nil {
 		return MemberView{}, err
 	}
-	mv.UserID = ids.UserPublicID(ownIDs[m.Subject])
-	if s.Identities != nil {
-		if attrs, ok := s.Identities.LookupIdentities(ctx, []string{m.Subject})[m.Subject]; ok {
-			mv.Email = attrs.Email
-			mv.MFAEnabled = attrs.MFAEnabled
-		} else {
-			mv.IdentityResolved = false
-		}
-	}
-	return mv, nil
+	return views[0], nil
 }
 
 func inviteView(inv store.Invite) InviteView {
@@ -570,46 +601,7 @@ func (s *Service) List(ctx context.Context, workspaceID string) ([]MemberView, e
 	if err != nil {
 		return nil, mapStoreErr(err)
 	}
-	// One owner-binding read for the whole list, reported as isOwner
-	// (information only since w5/m372).
-	owner, err := s.Store.TenantOwnerSubject(ctx, workspaceID)
-	if err != nil {
-		return nil, mapStoreErr(err)
-	}
-	caller, _ := core.IdentityFrom(ctx)
-	// Resolve the opaque own- ids (minted on first sight) in one read — the
-	// same enrichment workspaces.Service.ListMembers performs for the owners
-	// API. A store error surfaces to the caller (5xx) rather than a silent blank.
-	subjects := make([]string, 0, len(ms))
-	for _, m := range ms {
-		subjects = append(subjects, m.Subject)
-	}
-	ownIDs, err := s.Store.OwnerIDsForSubjects(ctx, subjects)
-	if err != nil {
-		return nil, err
-	}
-	var identities map[string]IdentityAttrs
-	if s.Identities != nil {
-		identities = s.Identities.LookupIdentities(ctx, subjects)
-	}
-	out := make([]MemberView, 0, len(ms))
-	for _, m := range ms {
-		mv := memberView(m)
-		mv.IsOwner = owner != "" && m.Subject == owner
-		mv.IsSelf = caller.Subject != "" && m.Subject == caller.Subject
-		mv.UserID = ids.UserPublicID(ownIDs[m.Subject])
-		mv.IdentityResolved = true
-		if s.Identities != nil {
-			if attrs, ok := identities[m.Subject]; ok {
-				mv.Email = attrs.Email
-				mv.MFAEnabled = attrs.MFAEnabled
-			} else {
-				mv.IdentityResolved = false
-			}
-		}
-		out = append(out, mv)
-	}
-	return out, nil
+	return s.memberViews(ctx, workspaceID, ms)
 }
 
 // SeatUsage returns the workspace's seat consumption (used/limit) —
@@ -1124,7 +1116,7 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 				return MemberView{}, err
 			}
 		}
-		return s.mutatedMemberView(ctx, m)
+		return s.mutatedMemberView(ctx, workspaceID, m)
 	}
 	tenant, err := s.Store.GetTenant(ctx, workspaceID)
 	if err != nil {
@@ -1176,7 +1168,7 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 	}
 	s.RecordMemberRoleChanged(ctx, workspaceID, subject, m.Role, role)
 	m.Role = role
-	return s.mutatedMemberView(ctx, m)
+	return s.mutatedMemberView(ctx, workspaceID, m)
 }
 
 // reconcileQueuedRole applies the exact source-of-truth role, then acknowledges

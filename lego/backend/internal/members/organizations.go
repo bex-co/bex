@@ -208,6 +208,14 @@ func (s *Service) ListOrganizationMembers(ctx context.Context, orgID string) ([]
 	if err != nil {
 		return nil, err
 	}
+	return s.organizationMemberViews(ctx, orgs, orgID, members)
+}
+
+// organizationMemberViews enriches organization membership rows with opaque
+// usr- ids, emails, non-nil workspace and workspace-role lists, and IsSelf.
+// Shared by ListOrganizationMembers and ChangeOrganizationRole so reads and
+// mutations return the same shape (w7/087, w33/030).
+func (s *Service) organizationMemberViews(ctx context.Context, orgs OrganizationStore, orgID string, members []store.OrganizationMember) ([]OrganizationMemberView, error) {
 	subjects := make([]string, 0, len(members))
 	for _, m := range members {
 		subjects = append(subjects, m.Subject)
@@ -236,7 +244,7 @@ func (s *Service) ListOrganizationMembers(ctx context.Context, orgID string) ([]
 		out = append(out, OrganizationMemberView{
 			Subject: m.Subject, UserID: ids.UserPublicID(ownIDs[m.Subject]), Email: emails[m.Subject],
 			Role: wireRole(m.Role), CreatedAt: rfc3339(m.CreatedAt), Workspaces: workspaces,
-			WorkspaceRoles: roles, IsSelf: m.Subject == caller.Subject,
+			WorkspaceRoles: roles, IsSelf: caller.Subject != "" && m.Subject == caller.Subject,
 		})
 	}
 	return out, nil
@@ -574,25 +582,14 @@ func (s *Service) ChangeOrganizationRole(ctx context.Context, orgID, member, rol
 			Target: core.MemberTarget(subject), RoleFrom: m.Role, RoleTo: role,
 		})
 	}
-	workspaces, err := orgs.SubjectOrganizationWorkspaces(ctx, orgID, subject)
+	// The member reads back as ListOrganizationMembers lists them (w7/087, w33/030).
+	m.Subject = subject
+	m.Role = role
+	views, err := s.organizationMemberViews(ctx, orgs, orgID, []store.OrganizationMember{m})
 	if err != nil {
 		return OrganizationMemberView{}, err
 	}
-	// The member reads back as ListOrganizationMembers lists them, with their
-	// email and user id (w7/087).
-	ownIDs, err := s.Store.OwnerIDsForSubjects(ctx, []string{subject})
-	if err != nil {
-		return OrganizationMemberView{}, err
-	}
-	var email string
-	if s.Identities != nil {
-		emails, _ := s.Identities.LookupEmails(ctx, []string{subject})
-		email = emails[subject]
-	}
-	return OrganizationMemberView{
-		Subject: subject, UserID: ids.UserPublicID(ownIDs[subject]), Email: email,
-		Role: wireRole(role), CreatedAt: rfc3339(m.CreatedAt), Workspaces: append([]string{}, workspaces...),
-	}, nil
+	return views[0], nil
 }
 
 // mapOrganizationErr names the store's org refusals.

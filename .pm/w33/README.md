@@ -71,7 +71,7 @@
 
 ## Inbox
 
-- [ ] **030** — [Organization and workspace role mutations return the full member shape (`workspaceRoles`, `isSelf`, `isOwner`) across GraphQL, MCP and REST](030.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 4; verified on `origin/main` `7fe1164001`; transfers w34-routine/331 and the remaining `IsOwner` gap of w34-routine/268)
+- [x] **030** — [Organization and workspace role mutations return the full member shape (`workspaceRoles`, `isSelf`, `isOwner`) across GraphQL, MCP and REST](done/030.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 4; verified on `origin/main` `7fe1164001`; transfers w34-routine/331 and the remaining `IsOwner` gap of w34-routine/268) — **DONE 2026-12-14**: unified `ChangeOrganizationRole` with `ListOrganizationMembers` via `organizationMemberViews` (non-nil `Workspaces`, non-nil `WorkspaceRoles`, `IsSelf`) and `mutatedMemberView` with `List` via `memberViews` (`IsOwner` via `TenantOwnerSubject` and `IsSelf` on both no-op and updated `ChangeRole` returns); closed `w34-routine/331` and `w34-routine/268`.
 
 - [ ] **031** — [`SetWorkspacePrivacy` rejects blank/whitespace `privacy`, and MCP `set_workspace_privacy` / `create_organization_workspace` return `organizationId` and `privacy`](031.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w33` (2026-12-12, item 5; verified on `origin/main` `7fe1164001`; transfers w34-routine/336, 337)
 

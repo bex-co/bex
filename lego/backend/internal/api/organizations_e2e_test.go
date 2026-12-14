@@ -269,6 +269,21 @@ func TestOrganizationsE2E(t *testing.T) {
 	if ok, _ := e.fga.(core.FreshChecker).CheckFresh(ctx, "user:"+dave.Subject, core.RelCanManage, core.WorkspaceObject(priv.ID)); ok {
 		t.Fatal("an Owner is an implicit workspace admin")
 	}
+	// A member with zero org workspaces still returns non-null empty
+	// workspaces and workspaceRoles on GraphQL and MCP (w33/030).
+	zeroWS := e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "OWNER") { role email userId workspaces workspaceRoles { workspaceId role } isSelf } }`, orgID, dave.Subject))["changeOrganizationMemberRole"].(map[string]any)
+	if !reflect.DeepEqual(zeroWS["workspaces"], []any{}) || !reflect.DeepEqual(zeroWS["workspaceRoles"], []any{}) || zeroWS["isSelf"] != false {
+		t.Fatalf("changeOrganizationMemberRole (zero workspaces) = %v, want empty workspaces/workspaceRoles and isSelf=false", zeroWS)
+	}
+	zeroMCPRes := mcpCall(t, e.srv, alice, "change_organization_member_role", map[string]any{"organizationId": orgID, "userId": dave.Subject, "role": "OWNER"})
+	if zeroMCPRes.IsError {
+		t.Fatalf("MCP change_organization_member_role (zero workspaces): %s", mcpText(zeroMCPRes))
+	}
+	raw, _ = json.Marshal(zeroMCPRes.StructuredContent)
+	var zeroMCPFields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &zeroMCPFields); err != nil || string(zeroMCPFields["workspaceRoles"]) != "[]" || string(zeroMCPFields["workspaces"]) != "[]" {
+		t.Fatalf("MCP change_organization_member_role (zero workspaces) raw = %s (%v), want [] for workspaces and workspaceRoles", raw, err)
+	}
 	asAdmin := e.ok(dave, fmt.Sprintf(`mutation { joinWorkspaceAsAdmin(workspaceId: %q) { role joined } }`, priv.ID))["joinWorkspaceAsAdmin"].(map[string]any)
 	if asAdmin["role"] != "ADMIN" {
 		t.Fatalf("dave's join as admin = %v", asAdmin)
@@ -284,16 +299,22 @@ func TestOrganizationsE2E(t *testing.T) {
 	if m, err := e.st.GetOrganizationMember(ctx, orgID, carol.Subject); err != nil || m.Role != store.OrgRoleMember {
 		t.Fatalf("carol's org role after redemption = %+v %v", m, err)
 	}
-	// The changed member reads back with their email and user id, as the
-	// members list names them (w7/087), on GraphQL and MCP.
-	changed := e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "GUEST") { role email userId } }`, orgID, carol.Subject))["changeOrganizationMemberRole"].(map[string]any)
-	if changed["role"] != "GUEST" || changed["email"] != carol.Subject+"@example.com" || !strings.HasPrefix(fmt.Sprint(changed["userId"]), "usr-") {
-		t.Fatalf("changeOrganizationMemberRole = %v, want carol's email and user id", changed)
+	// The changed member reads back as organizationMembers lists them: email,
+	// userId, workspaces, workspaceRoles, and isSelf (w7/087, w33/030), on
+	// GraphQL and MCP.
+	changed := e.ok(alice, fmt.Sprintf(`mutation { changeOrganizationMemberRole(organizationId: %q, userId: %q, role: "GUEST") { role email userId workspaces workspaceRoles { workspaceId role } isSelf } }`, orgID, carol.Subject))["changeOrganizationMemberRole"].(map[string]any)
+	wantCarolRoles := []any{map[string]any{"workspaceId": pubID, "role": "DEVELOPER"}}
+	if changed["role"] != "GUEST" || changed["email"] != carol.Subject+"@example.com" || !strings.HasPrefix(fmt.Sprint(changed["userId"]), "usr-") ||
+		!reflect.DeepEqual(changed["workspaces"], []any{pubID}) || !reflect.DeepEqual(changed["workspaceRoles"], wantCarolRoles) || changed["isSelf"] != false {
+		t.Fatalf("changeOrganizationMemberRole = %v, want carol's full member view with workspaceRoles", changed)
 	}
 	var mcpChanged members.OrganizationMemberView
 	raw, _ = json.Marshal(mcpCall(t, e.srv, alice, "change_organization_member_role", map[string]any{"organizationId": orgID, "userId": carol.Subject, "role": "GUEST"}).StructuredContent)
-	if err := json.Unmarshal(raw, &mcpChanged); err != nil || mcpChanged.Email != changed["email"] || mcpChanged.UserID != changed["userId"] {
-		t.Fatalf("MCP change_organization_member_role = %+v %v, want %v", mcpChanged, err, changed)
+	if err := json.Unmarshal(raw, &mcpChanged); err != nil || mcpChanged.Email != changed["email"] || mcpChanged.UserID != changed["userId"] ||
+		!slices.Equal(mcpChanged.Workspaces, []string{pubID}) ||
+		!reflect.DeepEqual(mcpChanged.WorkspaceRoles, []members.OrganizationMemberWorkspaceView{{WorkspaceID: pubID, Role: "DEVELOPER"}}) ||
+		mcpChanged.IsSelf {
+		t.Fatalf("MCP change_organization_member_role = %+v (%s) %v, want %v", mcpChanged, raw, err, changed)
 	}
 	guestView := e.ok(carol, fmt.Sprintf(`{ organization(id: %q) { viewerRole workspaces { id } } }`, orgID))["organization"].(map[string]any)
 	if ws := guestView["workspaces"].([]any); guestView["viewerRole"] != "GUEST" || len(ws) != 1 || ws[0].(map[string]any)["id"] != pubID {
