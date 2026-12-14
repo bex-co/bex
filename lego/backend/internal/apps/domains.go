@@ -1425,16 +1425,19 @@ func (s *Service) VerifyDomain(ctx context.Context, appName, hostname string) (D
 	if err != nil {
 		return DomainView{}, err
 	}
-	// A verified domain is served and metered, so making one live is a
-	// billable mutation like any other (ADR040, w33/m919).
-	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
-		return DomainView{}, err
-	}
+	// Validation first: a malformed or unresolvable hostname is a 400 on
+	// its own merits, never masked by the billing refusal a valid verify
+	// meets below, as Scale's count validation does (#487).
 	if hostname, err = s.domainHost(ctx, app, hostname); err != nil {
 		return DomainView{}, err
 	}
 	hostname, err = canonicalHostname(hostname)
 	if err != nil {
+		return DomainView{}, err
+	}
+	// A verified domain is served and metered, so making one live is a
+	// billable mutation like any other (ADR040, w33/m919).
+	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
 		return DomainView{}, err
 	}
 	claims, appID, managed := s.managedDomainClaims(app)
@@ -2367,22 +2370,10 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 	if err != nil {
 		return DomainView{}, false, err
 	}
-	// A custom domain is a metered create, refused under billing enforcement
-	// like every other (ADR040, w33/m919). Delete stays open: it removes a
-	// charge.
-	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
-		return DomainView{}, false, err
-	}
-	// `added` is already this function's "did this call write a new host" —
-	// false for every refusal AND for the idempotent already-present path, which
-	// is the no-op case an error-vs-success flag alone would have missed. Riding
-	// the named return means no success path can be added later that forgets to
-	// record, or records without adding.
-	defer func() {
-		if err == nil && added {
-			s.RecordDomainEffect(ctx, app, core.AuditVerbAddDomain, hostname)
-		}
-	}()
+	// Validation first: a domain on a type that is never served, a malformed
+	// or unissuable hostname, or the service's own platform host is a 400 on
+	// its own merits, never masked by the billing refusal a valid add meets
+	// below, as Scale's count validation does (#487).
 	// The create path and the Blueprint path both refuse a domain on a type that
 	// is never served at a public host; this verb did not, so the same unusable
 	// claim could be added a second after the service existed (w6/m46 t002).
@@ -2404,6 +2395,22 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 	if own != "" && hostname == own {
 		return DomainView{}, false, errOwnPlatformHost(hostname)
 	}
+	// A custom domain is a metered create, refused under billing enforcement
+	// like every other (ADR040, w33/m919). Delete stays open: it removes a
+	// charge.
+	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
+		return DomainView{}, false, err
+	}
+	// `added` is already this function's "did this call write a new host" —
+	// false for every refusal AND for the idempotent already-present path, which
+	// is the no-op case an error-vs-success flag alone would have missed. Riding
+	// the named return means no success path can be added later that forgets to
+	// record, or records without adding.
+	defer func() {
+		if err == nil && added {
+			s.RecordDomainEffect(ctx, app, core.AuditVerbAddDomain, hostname)
+		}
+	}()
 	redirectForName = normalizeHostname(redirectForName)
 	if claims, appID, managed := s.managedDomainClaims(app); managed {
 		existing, getErr := claims.GetDomainClaim(ctx, appID, hostname)
