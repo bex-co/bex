@@ -1,7 +1,14 @@
-import type { ReactNode } from "react";
 import { Trans } from "react-i18next";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/common/components/ui/dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { InviteKind } from "@/common/lib/invite-token";
 import {
@@ -10,7 +17,7 @@ import {
 } from "@/features/avatars/components/avatar";
 
 /** What Render's invite dialog shows of an invite (w10/m1104): the workspace
- * or organization, and who sent it. */
+ * or organization, and who sent it, by name when they have one (w10/m1115). */
 export type InviteDialogInvite = {
   kind: InviteKind;
   id: string;
@@ -18,6 +25,7 @@ export type InviteDialogInvite = {
   targetId: string;
   name: string;
   inviterEmail?: string | null;
+  inviterName?: string | null;
   avatarUrl?: string | null;
 };
 
@@ -27,13 +35,21 @@ export type InviteJoinError = "email-mismatch" | "failed" | string;
 
 const BOLD = { b: <strong className="break-words" /> };
 
+/** How Render names the inviter (w10/m1115): the title reads their name, or
+ * their email when they have none; the body reads "<name> (<email>)", or
+ * either alone. */
+function inviterNamed(invite: InviteDialogInvite) {
+  const name = invite.inviterName || "";
+  const email = invite.inviterEmail || "";
+  return {
+    title: name || email,
+    body: name && email ? `${name} (${email})` : name || email,
+  };
+}
+
 /** Render's dialog title: "<inviter> invited you to <workspace>", or for an
  * organization "You've been invited to join <organization>". */
-export function InviteDialogTitleText({
-  invite,
-}: {
-  invite: InviteDialogInvite;
-}) {
+function InviteDialogTitleText({ invite }: { invite: InviteDialogInvite }) {
   if (invite.kind === "organization")
     return (
       <Trans
@@ -42,10 +58,11 @@ export function InviteDialogTitleText({
         components={BOLD}
       />
     );
-  return invite.inviterEmail ? (
+  const inviter = inviterNamed(invite).title;
+  return inviter ? (
     <Trans
       i18nKey="invites.invitedYouTo"
-      values={{ inviter: invite.inviterEmail, workspace: invite.name }}
+      values={{ inviter, workspace: invite.name }}
       components={BOLD}
     />
   ) : (
@@ -59,7 +76,7 @@ export function InviteDialogTitleText({
 
 /** The workspace's avatar above Render's workspace title; organizations show
  * none, as on Render. */
-export function InviteDialogAvatar({ invite }: { invite: InviteDialogInvite }) {
+function InviteDialogAvatar({ invite }: { invite: InviteDialogInvite }) {
   if (invite.kind === "organization") return null;
   return (
     <WorkspaceAvatar
@@ -71,11 +88,7 @@ export function InviteDialogAvatar({ invite }: { invite: InviteDialogInvite }) {
 }
 
 /** Render's sentence under the title. */
-export function InviteDialogBodyText({
-  invite,
-}: {
-  invite: InviteDialogInvite;
-}) {
+function InviteDialogBodyText({ invite }: { invite: InviteDialogInvite }) {
   if (invite.kind === "organization")
     return (
       <Trans
@@ -84,10 +97,11 @@ export function InviteDialogBodyText({
         components={BOLD}
       />
     );
-  return invite.inviterEmail ? (
+  const inviter = inviterNamed(invite).body;
+  return inviter ? (
     <Trans
       i18nKey="invites.joinWith"
-      values={{ workspace: invite.name, inviter: invite.inviterEmail }}
+      values={{ workspace: invite.name, inviter }}
       components={BOLD}
     />
   ) : (
@@ -100,7 +114,7 @@ export function InviteDialogBodyText({
 }
 
 /** The signed-in account, and Render's way out when it is the wrong one. */
-export function InviteDialogAccount({
+function InviteDialogAccount({
   email,
   disabled,
   onSwitchAccounts,
@@ -136,7 +150,7 @@ export function InviteDialogAccount({
 }
 
 /** Join's failure, in Render's words. */
-export function InviteDialogError({
+function InviteDialogError({
   kind,
   error,
 }: {
@@ -161,7 +175,7 @@ export function InviteDialogError({
 }
 
 /** Render's two actions: Dismiss invite, and Join workspace (or organization). */
-export function InviteDialogActions({
+function InviteDialogActions({
   kind,
   busy,
   onDismiss,
@@ -189,14 +203,14 @@ export function InviteDialogActions({
 }
 
 /** Render's joined dialog: "You’re officially part of <name>!" */
-export function InviteJoinedText({ name }: { name: string }) {
+function InviteJoinedText({ name }: { name: string }) {
   return (
     <Trans i18nKey="invites.joinedTitle" values={{ name }} components={BOLD} />
   );
 }
 
 /** The joined dialog's actions: Close, and Go to workspace (or organization). */
-export function InviteJoinedActions({
+function InviteJoinedActions({
   kind,
   busy,
   onClose,
@@ -227,23 +241,142 @@ export function InviteJoinedActions({
   );
 }
 
-/** Render's expired dialog: the warning, its two sentences and Close. */
-export function InviteExpiredContent({
-  heading,
+/** Which of Render's dialogs is open: the invite, the joined dialog after
+ * Join, the expired one, or a preview that could not be read (offered again). */
+export type InviteModalView = "invite" | "joined" | "expired" | "unavailable";
+
+/**
+ * The one shell for Render's invite dialogs (w10/m1104, w10/m1115), from an
+ * emailed link or the pending invites: the invite with Switch accounts,
+ * Dismiss invite and Join; the joined dialog with Close and Go to workspace
+ * (organization); the expired dialog; and, for a link whose preview failed to
+ * load, a retry. Closing the invite (its ✕, Escape) is Dismiss invite, as on
+ * Render; closing any other view is its Close.
+ */
+export function InviteModal({
+  view,
+  invite,
+  email,
+  busy,
+  signingOut = false,
+  error,
+  onSwitchAccounts,
+  onDismiss,
+  onJoin,
   onClose,
+  onGo,
+  onRetry,
 }: {
-  heading: (children: ReactNode) => ReactNode;
+  view: InviteModalView;
+  invite: InviteDialogInvite | null;
+  email?: string | null;
+  busy: boolean;
+  signingOut?: boolean;
+  error: InviteJoinError | null;
+  onSwitchAccounts: () => void;
+  onDismiss: () => void;
+  onJoin: () => void;
   onClose: () => void;
+  onGo: () => void;
+  onRetry?: () => void;
 }) {
   const { t } = useTranslations();
+  const shown =
+    (view === "invite" || view === "joined") && !invite ? null : view;
+  if (!shown) return null;
   return (
-    <div className="flex flex-col items-center gap-6 text-center text-balance">
-      <TriangleAlert className="size-6 text-destructive" aria-hidden="true" />
-      {heading(t("invites.noLongerValid"))}
-      <p className="text-sm text-muted-foreground">
-        {t("invites.noLongerValidBody")}
-      </p>
-      <Button onClick={onClose}>{t("common.close")}</Button>
-    </div>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (open) return;
+        if (shown === "invite") onDismiss();
+        else onClose();
+      }}
+    >
+      <DialogContent data-testid="invite-dialog">
+        {shown === "invite" && invite ? (
+          <>
+            <DialogHeader className="space-y-3">
+              <InviteDialogAvatar invite={invite} />
+              <DialogTitle className="text-base font-normal">
+                <InviteDialogTitleText invite={invite} />
+              </DialogTitle>
+              <DialogDescription>
+                <InviteDialogBodyText invite={invite} />
+              </DialogDescription>
+            </DialogHeader>
+            <InviteDialogAccount
+              email={email}
+              disabled={busy || signingOut}
+              onSwitchAccounts={onSwitchAccounts}
+            />
+            <InviteDialogError kind={invite.kind} error={error} />
+            <DialogFooter>
+              <InviteDialogActions
+                kind={invite.kind}
+                busy={busy}
+                onDismiss={onDismiss}
+                onJoin={onJoin}
+              />
+            </DialogFooter>
+          </>
+        ) : shown === "joined" && invite ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="text-xl font-semibold">
+                <InviteJoinedText name={invite.name} />
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                {invite.name}
+              </DialogDescription>
+            </DialogHeader>
+            <InviteDialogError kind={invite.kind} error={error} />
+            <DialogFooter>
+              <InviteJoinedActions
+                kind={invite.kind}
+                busy={busy}
+                onClose={onClose}
+                onGo={onGo}
+              />
+            </DialogFooter>
+          </>
+        ) : shown === "expired" ? (
+          <div className="flex flex-col items-center gap-6 text-center text-balance">
+            <TriangleAlert
+              className="size-6 text-destructive"
+              aria-hidden="true"
+            />
+            <DialogHeader className="items-center sm:text-center">
+              <DialogTitle className="text-xl font-semibold">
+                {t("invites.noLongerValid")}
+              </DialogTitle>
+              <DialogDescription>
+                {t("invites.noLongerValidBody")}
+              </DialogDescription>
+            </DialogHeader>
+            <Button onClick={onClose}>{t("common.close")}</Button>
+          </div>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle className="text-xl font-semibold">
+                {t("invites.unavailableTitle")}
+              </DialogTitle>
+              <DialogDescription role="alert">
+                {t("invites.retryError")}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={onClose}>
+                {t("common.close")}
+              </Button>
+              {onRetry && (
+                <Button onClick={onRetry}>{t("invites.retry")}</Button>
+              )}
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

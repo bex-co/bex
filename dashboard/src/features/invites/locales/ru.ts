@@ -39,11 +39,6 @@ const ruInvites: Record<string, TranslationEntry> = {
       "Эта ссылка-приглашение недействительна или была отозвана. Попросите администратора рабочего пространства прислать новое приглашение.",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message:
-      "Срок действия этого приглашения истёк. Попросите администратора рабочего пространства отправить его повторно.",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message:
       "Это приглашение уже использовано. Войдите в аккаунт, который присоединился, или попросите новое приглашение.",
@@ -85,16 +80,6 @@ const ruInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "Присоединиться к организации",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message:
-      "Ссылка-приглашение недействительна или отозвана. Попросите владельца организации прислать новое приглашение.",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message:
-      "Срок действия приглашения истёк. Попросите владельца организации пригласить вас снова.",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message:

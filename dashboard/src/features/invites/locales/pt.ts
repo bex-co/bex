@@ -39,11 +39,6 @@ const ptInvites: Record<string, TranslationEntry> = {
       "Este link de convite é inválido ou foi revogado. Peça um novo convite ao administrador do workspace.",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message:
-      "Este convite expirou. Peça ao administrador do workspace para reenviá-lo.",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message:
       "Este convite já foi usado. Entre com a conta que participou ou peça um novo convite.",
@@ -84,16 +79,6 @@ const ptInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "Participar da organização",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message:
-      "Este link de convite é inválido ou foi revogado. Peça um novo convite a um Proprietário da organização.",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message:
-      "Este convite expirou. Peça a um Proprietário da organização para convidar você novamente.",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message:

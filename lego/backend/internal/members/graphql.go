@@ -103,6 +103,7 @@ var invitePreviewGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"workspaceName": gqlutil.StrField(func(v InvitePreview) any { return v.WorkspaceName }),
 		"role":          gqlutil.StrField(func(v InvitePreview) any { return v.Role }),
 		"inviterEmail":  gqlutil.StrField(func(v InvitePreview) any { return v.InviterEmail }),
+		"inviterName":   gqlutil.OptionalStrField(func(v InvitePreview) any { return v.InviterName }),
 		"alreadyMember": gqlutil.ReqBoolField(func(v InvitePreview) any { return v.AlreadyMember }),
 	},
 })
@@ -118,6 +119,7 @@ var receivedInviteGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"workspaceName":  gqlutil.ReqStrField(func(i ReceivedInviteView) any { return i.WorkspaceName }),
 		"role":           gqlutil.ReqStrField(func(i ReceivedInviteView) any { return i.Role }),
 		"inviterEmail":   gqlutil.StrField(func(i ReceivedInviteView) any { return i.InviterEmail }),
+		"inviterName":    gqlutil.OptionalStrField(func(i ReceivedInviteView) any { return i.InviterName }),
 		"expiresAt":      gqlutil.StrField(func(i ReceivedInviteView) any { return i.ExpiresAt }),
 		"createdAt":      gqlutil.StrField(func(i ReceivedInviteView) any { return i.CreatedAt }),
 		"avatarDownload": gqlutil.AvatarDownloadField(func(i ReceivedInviteView) core.AvatarOwner { return core.WorkspaceAvatar(i.WorkspaceID) }),

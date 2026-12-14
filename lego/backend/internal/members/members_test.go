@@ -1276,9 +1276,12 @@ func TestPreviewInvite(t *testing.T) {
 		{name: "pending"},
 		{name: "expired", expired: true, wantErr: store.ErrInviteExpired},
 		{name: "used by another account", accepted: true, wantErr: store.ErrInviteAlreadyAccepted},
-		{name: "already joined by email", accepted: true, member: true},
+		// A used link reads as used for the member who used it too, so it
+		// opens no dialog (w10/m1115); before, it reopened as joined.
+		{name: "used by the member who opens it", accepted: true, member: true, wantErr: store.ErrInviteAlreadyAccepted},
 		{name: "existing membership keeps effective role", member: true},
-		{name: "old link opens current membership", accepted: true, expired: true, member: true},
+		{name: "lapsed, to a member", expired: true, member: true, wantErr: store.ErrInviteExpired},
+		{name: "old used link", accepted: true, expired: true, member: true, wantErr: store.ErrInviteAlreadyAccepted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore(store.PlanPro)
@@ -1661,19 +1664,19 @@ func TestListAndTheMemberCheckResolveMembersInOneRead(t *testing.T) {
 	}
 }
 
-// TestAnInvitePreviewNamesItsInviter (w5/145): the preview reads the
-// inviter's address through the batched email read.
+// TestAnInvitePreviewNamesItsInviter (w5/145, w10/m1115): the preview reads
+// the inviter's address and name through the batched identity read.
 func TestAnInvitePreviewNamesItsInviter(t *testing.T) {
 	const token = "0123456789abcdef0123456789abcdef"
 	st := newFakeStore(store.PlanPro)
 	st.invites["inv-1"] = store.Invite{ID: "inv-1", TenantID: "tea-1", Token: token, Role: "developer", ExpiresAt: time.Now().Add(time.Hour), InvitedBy: "alice"}
 	s := svc(st, newFakeGranter(), nil, nil)
-	s.Identities = fakeIdentities{"alice": {Email: "alice@example.com"}}
+	s.Identities = fakeIdentities{"alice": {Email: "alice@example.com", Name: "Alice"}}
 	view, err := s.PreviewInvite(ctxWith("bob"), token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.InviterEmail != "alice@example.com" {
-		t.Errorf("inviter email = %q, want alice@example.com", view.InviterEmail)
+	if view.InviterEmail != "alice@example.com" || view.InviterName != "Alice" {
+		t.Errorf("inviter = %q %q, want Alice alice@example.com", view.InviterName, view.InviterEmail)
 	}
 }

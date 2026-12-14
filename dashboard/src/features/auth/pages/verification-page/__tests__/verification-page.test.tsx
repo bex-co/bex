@@ -154,6 +154,30 @@ describe("VerificationPage", () => {
     });
   });
 
+  // w10/m1115: an emailed link's invite opens over the dashboard home, so a
+  // sign-up that came from one goes there, ahead of the payment wall.
+  it("continues to the dashboard home when an emailed invite link is pending", () => {
+    oryFlow.value = { id: "flow-1" } as VerificationFlow;
+    routerMock.search = { flow: undefined, next: "/services/new?type=web" };
+    window.sessionStorage.setItem(
+      "bex.pendingInviteToken",
+      "0123456789abcdef0123456789abcdef",
+    );
+    try {
+      render(<VerificationPage />);
+      elements.onSuccess?.({
+        flowType: FlowType.Verification,
+        flow: { state: VerificationFlowState.PassedChallenge },
+      });
+      expect(routerMock.navigate).toHaveBeenCalledWith({ to: "/", href: "/" });
+      expect(window.sessionStorage.getItem("bex.pendingInviteToken")).toBe(
+        "0123456789abcdef0123456789abcdef",
+      );
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
   it("does not navigate on the intermediate 'code sent' submit", () => {
     oryFlow.value = { id: "flow-1" } as VerificationFlow;
     render(<VerificationPage />);

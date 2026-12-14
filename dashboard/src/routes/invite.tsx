@@ -21,18 +21,7 @@ export const Route = createFileRoute("/invite")({
 
 function InviteRoute() {
   const { session } = Route.useRouteContext();
-  const navigate = Route.useNavigate();
-  return (
-    <InviteFallbackPage
-      authenticated={Boolean(session)}
-      email={
-        typeof session?.identity?.traits?.email === "string"
-          ? session.identity.traits.email
-          : undefined
-      }
-      continueTo={(href) => void navigate({ to: "/", href, replace: true })}
-    />
-  );
+  return <InviteFallbackPage authenticated={Boolean(session)} />;
 }
 
 function InvitePendingRoute() {

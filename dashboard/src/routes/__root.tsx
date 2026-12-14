@@ -60,13 +60,12 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     const invitation = pendingInvitationDestination({
       // A pending invitation is reviewed after verification (ADR075
       // § Invitation precedence): an unverified session meets the
-      // verification wall first, whose success continues to /invite.
+      // verification wall first, whose success continues to the dashboard
+      // home, where the link's invite dialog opens (w10/m1115).
       authenticated: verified,
-      eligible: matches.some(
-        (match) =>
-          match.staticData?.chrome || match.routeId === "/setup/payment",
-      ),
+      eligible: matches.some((match) => match.staticData?.chrome),
       preload,
+      pathname: location.pathname,
     });
     if (invitation) throw redirect({ to: invitation, replace: true });
     const workspaceId = verified ? getPersistedWorkspaceId() : null;

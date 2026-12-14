@@ -1,6 +1,6 @@
 # The pending invites sent to the signed-in person's email, read once per page
 # load by Render's invite dialog (w10/m1104): Render's user.teamInvites and
-# user.orgInvites. Each is accepted by its id (acceptWorkspaceInvite,
+# user.orgInvites, with the inviter's name as Render's invitedBy (w10/m1115). Each is accepted by its id (acceptWorkspaceInvite,
 # acceptOrganizationInvite).
 query ViewerInvites {
   viewerWorkspaceInvites {
@@ -9,6 +9,7 @@ query ViewerInvites {
     workspaceName
     role
     inviterEmail
+    inviterName
     expiresAt
     avatarDownload {
       url
@@ -20,6 +21,7 @@ query ViewerInvites {
     organizationName
     role
     inviterEmail
+    inviterName
     expiresAt
   }
 }

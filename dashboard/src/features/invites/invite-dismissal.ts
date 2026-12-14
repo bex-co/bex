@@ -60,6 +60,7 @@ export function firstUndismissedInvite(
     workspaceId: string;
     workspaceName: string;
     inviterEmail?: string | null;
+    inviterName?: string | null;
     avatarDownload?: { url: string } | null;
   }[],
   organizations: readonly {
@@ -67,6 +68,7 @@ export function firstUndismissedInvite(
     organizationId: string;
     organizationName: string;
     inviterEmail?: string | null;
+    inviterName?: string | null;
   }[],
 ): InviteDialogInvite | null {
   const ws = workspaces.find((i) => !inviteDismissed("workspace", i.id));
@@ -77,6 +79,7 @@ export function firstUndismissedInvite(
       targetId: ws.workspaceId,
       name: ws.workspaceName,
       inviterEmail: ws.inviterEmail,
+      inviterName: ws.inviterName,
       avatarUrl: ws.avatarDownload?.url,
     };
   const org = organizations.find((i) => !inviteDismissed("organization", i.id));
@@ -87,6 +90,7 @@ export function firstUndismissedInvite(
         targetId: org.organizationId,
         name: org.organizationName,
         inviterEmail: org.inviterEmail,
+        inviterName: org.inviterName,
       }
     : null;
 }

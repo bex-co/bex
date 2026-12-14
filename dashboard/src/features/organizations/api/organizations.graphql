@@ -237,6 +237,7 @@ query OrganizationInvitePreview($token: String!) {
     organizationName
     role
     inviterEmail
+    inviterName
     alreadyMember
   }
 }

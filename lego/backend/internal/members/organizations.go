@@ -98,14 +98,16 @@ type OrganizationInviteView struct {
 }
 
 // OrganizationInvitePreview is what an org invite's link shows before it is
-// accepted: the org, the role, who sent it, and whether the caller is already
-// in the org (their own role then). It carries no token and no invitee email.
+// accepted: the org, the role, who sent it (email and Kratos name), and
+// whether the caller is already in the org (their own role then). It carries
+// no token and no invitee email.
 type OrganizationInvitePreview struct {
 	InviteID         string `json:"inviteId"`
 	OrganizationID   string `json:"organizationId"`
 	OrganizationName string `json:"organizationName"`
 	Role             string `json:"role"`
 	InviterEmail     string `json:"inviterEmail,omitempty"`
+	InviterName      string `json:"inviterName,omitempty"`
 	AlreadyMember    bool   `json:"alreadyMember"`
 }
 
@@ -118,6 +120,7 @@ type ReceivedOrganizationInviteView struct {
 	OrganizationName string `json:"organizationName"`
 	Role             string `json:"role"`
 	InviterEmail     string `json:"inviterEmail,omitempty"`
+	InviterName      string `json:"inviterName,omitempty"`
 	ExpiresAt        string `json:"expiresAt"`
 	CreatedAt        string `json:"createdAt"`
 }
@@ -419,8 +422,9 @@ func (s *Service) organizationInviteMessage(inv store.OrganizationInvite, o stor
 
 // PreviewOrganizationInvite reads an org invite's link without accepting it:
 // the org, the role, the inviter, and whether the caller is already in the
-// org. A used or lapsed link is refused by name unless the caller is in the
-// org, who may reopen it.
+// org. A used or lapsed link is refused by name whoever asks, so it opens no
+// dialog (w10/m1115); AlreadyMember marks a still-pending invite to someone
+// already in the org, whose Join Render dismisses.
 func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (OrganizationInvitePreview, error) {
 	// Previewing an org invite evaluates caller-specific membership and stays on
 	// the same human/platform-client boundary as AcceptOrganizationInvite
@@ -443,6 +447,9 @@ func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (
 	if err != nil {
 		return OrganizationInvitePreview{}, mapAcceptInviteErr(err)
 	}
+	if err := inviteStillOpen(inv.AcceptedAt, inv.ExpiresAt, s.Now()); err != nil {
+		return OrganizationInvitePreview{}, err
+	}
 	o, err := orgs.GetOrganization(ctx, inv.OrganizationID)
 	if err != nil {
 		return OrganizationInvitePreview{}, mapAcceptInviteErr(err)
@@ -454,15 +461,9 @@ func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (
 		view.AlreadyMember, view.Role = true, wireRole(member.Role)
 	case !errors.Is(err, store.ErrNotFound):
 		return OrganizationInvitePreview{}, err
-	case inv.AcceptedAt != nil:
-		return OrganizationInvitePreview{}, mapAcceptInviteErr(store.ErrInviteAlreadyAccepted)
-	case !inv.ExpiresAt.After(s.Now()):
-		return OrganizationInvitePreview{}, mapAcceptInviteErr(store.ErrInviteExpired)
 	}
-	if s.Identities != nil && inv.InvitedBy != "" {
-		emails, _ := s.Identities.LookupEmails(ctx, []string{inv.InvitedBy})
-		view.InviterEmail = emails[inv.InvitedBy]
-	}
+	inviter := s.inviters(ctx, []string{inv.InvitedBy})[inv.InvitedBy]
+	view.InviterEmail, view.InviterName = inviter.Email, inviter.Name
 	return view, nil
 }
 
@@ -489,7 +490,7 @@ func (s *Service) ListReceivedOrganizationInvites(ctx context.Context) ([]Receiv
 	for _, inv := range invs {
 		inviters = append(inviters, inv.InvitedBy)
 	}
-	emails := s.inviterEmails(ctx, inviters)
+	found := s.inviters(ctx, inviters)
 	out := make([]ReceivedOrganizationInviteView, 0, len(invs))
 	for _, inv := range invs {
 		o, err := orgs.GetOrganization(ctx, inv.OrganizationID)
@@ -499,9 +500,10 @@ func (s *Service) ListReceivedOrganizationInvites(ctx context.Context) ([]Receiv
 		if err != nil {
 			return nil, mapStoreErr(err)
 		}
+		inviter := found[inv.InvitedBy]
 		out = append(out, ReceivedOrganizationInviteView{
 			ID: inv.ID, OrganizationID: o.ID, OrganizationName: o.Name, Role: wireRole(inv.Role),
-			InviterEmail: emails[inv.InvitedBy], ExpiresAt: rfc3339(inv.ExpiresAt), CreatedAt: rfc3339(inv.CreatedAt),
+			InviterEmail: inviter.Email, InviterName: inviter.Name, ExpiresAt: rfc3339(inv.ExpiresAt), CreatedAt: rfc3339(inv.CreatedAt),
 		})
 	}
 	return out, nil

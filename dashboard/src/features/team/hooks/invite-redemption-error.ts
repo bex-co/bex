@@ -1,6 +1,5 @@
 import { CombinedGraphQLErrors, ServerError } from "@apollo/client/errors";
 import { graphQLErrorCodes } from "@/common/lib/graphql-error";
-import type { InviteKind } from "@/common/lib/invite-token";
 
 export type InviteRedemptionFailure =
   | "already-accepted"
@@ -62,28 +61,5 @@ export function joinErrorOf(
       return "invites.planLimit";
     default:
       return "failed";
-  }
-}
-
-/** The message a failed preview or acceptance shows. An organization invite
- * (w7/083) names who to ask for a new one: an Owner, not a workspace admin. */
-export function invitationErrorKey(
-  error: unknown,
-  kind: InviteKind = "workspace",
-): string {
-  const organization = kind === "organization";
-  switch (classifyInviteRedemptionError(error)) {
-    case "already-accepted":
-      return "invites.used";
-    case "expired":
-      return organization ? "invites.orgExpired" : "invites.expired";
-    case "plan-limit":
-      return "invites.planLimit";
-    case "email-mismatch":
-      return "invites.emailMismatch";
-    case "terminal":
-      return organization ? "invites.orgInvalid" : "invites.invalid";
-    default:
-      return "invites.retryError";
   }
 }

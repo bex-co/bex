@@ -39,11 +39,6 @@ const esInvites: Record<string, TranslationEntry> = {
       "Este enlace de invitación no es válido o fue revocado. Pide al administrador del espacio de trabajo una nueva invitación.",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message:
-      "Esta invitación ha caducado. Pide al administrador del espacio de trabajo que la reenvíe.",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message:
       "Esta invitación ya se usó. Inicia sesión con la cuenta que se unió o pide una nueva invitación.",
@@ -85,16 +80,6 @@ const esInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "Unirse a la organización",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message:
-      "Este enlace de invitación no es válido o fue revocado. Pide una nueva invitación a un Propietario de la organización.",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message:
-      "Esta invitación ha caducado. Pide a un Propietario de la organización que te invite de nuevo.",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message:

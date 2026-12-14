@@ -5319,6 +5319,7 @@ export type OrganizationInvitePreview = {
   alreadyMember: Scalars['Boolean']['output'];
   inviteId: Scalars['String']['output'];
   inviterEmail: Maybe<Scalars['String']['output']>;
+  inviterName: Maybe<Scalars['String']['output']>;
   organizationId: Scalars['String']['output'];
   organizationName: Scalars['String']['output'];
   role: Scalars['String']['output'];
@@ -7190,6 +7191,7 @@ export type ReceivedOrganizationInvite = {
   expiresAt: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   inviterEmail: Maybe<Scalars['String']['output']>;
+  inviterName: Maybe<Scalars['String']['output']>;
   organizationId: Scalars['String']['output'];
   organizationName: Scalars['String']['output'];
   role: Scalars['String']['output'];
@@ -7203,6 +7205,7 @@ export type ReceivedWorkspaceInvite = {
   expiresAt: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   inviterEmail: Maybe<Scalars['String']['output']>;
+  inviterName: Maybe<Scalars['String']['output']>;
   role: Scalars['String']['output'];
   workspaceId: Scalars['String']['output'];
   workspaceName: Scalars['String']['output'];
@@ -8306,6 +8309,7 @@ export type WorkspaceInvitePreview = {
   alreadyMember: Scalars['Boolean']['output'];
   inviteId: Maybe<Scalars['String']['output']>;
   inviterEmail: Maybe<Scalars['String']['output']>;
+  inviterName: Maybe<Scalars['String']['output']>;
   role: Maybe<Scalars['String']['output']>;
   workspaceId: Maybe<Scalars['String']['output']>;
   workspaceName: Maybe<Scalars['String']['output']>;

@@ -270,7 +270,10 @@ type IdentityAttrs struct {
 	// EmailVerified is Kratos' verification state for Email: what decides
 	// whether the caller's invites are theirs (w10/m1104).
 	EmailVerified bool
-	MFAEnabled    bool
+	// Name is the optional Kratos `name` trait, "" when never set: what
+	// Render's invite dialog names an inviter by (invitedBy, w10/m1115).
+	Name       string
+	MFAEnabled bool
 }
 
 // IdentityLookup resolves a subject's identity attributes from the identity
@@ -951,17 +954,23 @@ func (s *Service) ResendInvite(ctx context.Context, workspaceID, inviteID string
 // It exposes no bearer or invitee address; AlreadyMember is caller-specific.
 // InviteID names the invite, so a dialog dismissed from the link stays
 // dismissed when the same invite is offered from the caller's pending invites
-// (Render keys its dismissal by the invite's id, w10/m1104).
+// (Render keys its dismissal by the invite's id, w10/m1104). InviterName is
+// the inviter's Kratos name, which Render's dialog names them by (w10/m1115).
 type InvitePreview struct {
 	InviteID      string `json:"inviteId"`
 	WorkspaceID   string `json:"workspaceId"`
 	WorkspaceName string `json:"workspaceName"`
 	Role          string `json:"role"`
 	InviterEmail  string `json:"inviterEmail,omitempty"`
+	InviterName   string `json:"inviterName,omitempty"`
 	AlreadyMember bool   `json:"alreadyMember"`
 }
 
 // PreviewInvite validates a bearer without consuming it or changing membership.
+// A used invite answers INVITE_ALREADY_ACCEPTED and a lapsed one
+// INVITE_EXPIRED whoever asks, so a used link opens no dialog, even for the
+// member who used it (w10/m1115); AlreadyMember marks a still-pending invite
+// whose invitee already belongs.
 func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePreview, error) {
 	// Previewing an invite evaluates caller-specific membership and stays on
 	// the same human/platform-client boundary as AcceptInvite (w34-routine/044).
@@ -986,19 +995,14 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 	if err != nil {
 		return InvitePreview{}, mapAcceptInviteErr(err)
 	}
+	if err := inviteStillOpen(inv.AcceptedAt, inv.ExpiresAt, s.Now()); err != nil {
+		return InvitePreview{}, err
+	}
 	member, memberErr := s.Store.GetTenantMember(ctx, inv.TenantID, identity.Subject)
 	if memberErr != nil && !errors.Is(memberErr, store.ErrNotFound) {
 		return InvitePreview{}, memberErr
 	}
 	alreadyMember := memberErr == nil
-	if !alreadyMember {
-		if inv.AcceptedAt != nil {
-			return InvitePreview{}, mapAcceptInviteErr(store.ErrInviteAlreadyAccepted)
-		}
-		if !inv.ExpiresAt.After(s.Now()) {
-			return InvitePreview{}, mapAcceptInviteErr(store.ErrInviteExpired)
-		}
-	}
 	tenant, err := s.Store.GetTenant(ctx, inv.TenantID)
 	if err != nil {
 		return InvitePreview{}, mapAcceptInviteErr(err)
@@ -1007,11 +1011,21 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 	if alreadyMember {
 		view.Role = wireRole(member.Role)
 	}
-	if s.Identities != nil && inv.InvitedBy != "" {
-		emails, _ := s.Identities.LookupEmails(ctx, []string{inv.InvitedBy})
-		view.InviterEmail = emails[inv.InvitedBy]
-	}
+	inviter := s.inviters(ctx, []string{inv.InvitedBy})[inv.InvitedBy]
+	view.InviterEmail, view.InviterName = inviter.Email, inviter.Name
 	return view, nil
+}
+
+// inviteStillOpen refuses a used or lapsed invite by name, the used one first:
+// the terminal answers a preview shares with acceptance.
+func inviteStillOpen(acceptedAt *time.Time, expiresAt, now time.Time) error {
+	if acceptedAt != nil {
+		return mapAcceptInviteErr(store.ErrInviteAlreadyAccepted)
+	}
+	if !expiresAt.After(now) {
+		return mapAcceptInviteErr(store.ErrInviteExpired)
+	}
+	return nil
 }
 
 // ReceivedInviteView is a pending workspace invite addressed to the caller:
@@ -1023,6 +1037,7 @@ type ReceivedInviteView struct {
 	WorkspaceName string `json:"workspaceName"`
 	Role          string `json:"role"`
 	InviterEmail  string `json:"inviterEmail,omitempty"`
+	InviterName   string `json:"inviterName,omitempty"`
 	ExpiresAt     string `json:"expiresAt"`
 	CreatedAt     string `json:"createdAt"`
 }
@@ -1067,14 +1082,14 @@ func (s *Service) receivedInvitesCaller(ctx context.Context) (core.Identity, str
 	return id, email, err
 }
 
-// inviterEmails resolves the inviters of a caller's invites at once; a miss
-// leaves the email out.
-func (s *Service) inviterEmails(ctx context.Context, subjects []string) map[string]string {
+// inviters resolves the inviters of invites, email and name, in one identity
+// batch; a miss (or an invite with no inviter) leaves both out.
+func (s *Service) inviters(ctx context.Context, subjects []string) map[string]IdentityAttrs {
+	subjects = slices.DeleteFunc(slices.Clone(subjects), func(subject string) bool { return subject == "" })
 	if s.Identities == nil || len(subjects) == 0 {
 		return nil
 	}
-	emails, _ := s.Identities.LookupEmails(ctx, subjects)
-	return emails
+	return s.Identities.LookupIdentities(ctx, subjects)
 }
 
 // ListReceivedInvites lists the pending workspace invites addressed to the
@@ -1096,7 +1111,7 @@ func (s *Service) ListReceivedInvites(ctx context.Context) ([]ReceivedInviteView
 	for _, inv := range invs {
 		inviters = append(inviters, inv.InvitedBy)
 	}
-	emails := s.inviterEmails(ctx, inviters)
+	found := s.inviters(ctx, inviters)
 	out := make([]ReceivedInviteView, 0, len(invs))
 	for _, inv := range invs {
 		tenant, err := s.Store.GetTenant(ctx, inv.TenantID)
@@ -1106,9 +1121,10 @@ func (s *Service) ListReceivedInvites(ctx context.Context) ([]ReceivedInviteView
 		if err != nil {
 			return nil, mapStoreErr(err)
 		}
+		inviter := found[inv.InvitedBy]
 		out = append(out, ReceivedInviteView{
 			ID: inv.ID, WorkspaceID: inv.TenantID, WorkspaceName: tenant.Label(), Role: wireRole(inv.Role),
-			InviterEmail: emails[inv.InvitedBy], ExpiresAt: rfc3339(inv.ExpiresAt), CreatedAt: rfc3339(inv.CreatedAt),
+			InviterEmail: inviter.Email, InviterName: inviter.Name, ExpiresAt: rfc3339(inv.ExpiresAt), CreatedAt: rfc3339(inv.CreatedAt),
 		})
 	}
 	return out, nil

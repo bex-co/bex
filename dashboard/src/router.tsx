@@ -56,18 +56,17 @@ export function getRouter() {
       // console.log("hydrate", data.apolloState);
       client.cache.restore(data.apolloState as Record<string, string>);
       // Initial hydration trusts the server's beforeLoad result and does not
-      // rerun it. The server cannot read tab storage: resolve pending intent
-      // before mounting billing or an unrelated workspace. A document redirect
-      // keeps the new route's SSR markup consistent; ordinary hydration stays
-      // untouched. Later client navigations use the root beforeLoad redirect.
+      // rerun it. The server cannot read tab storage: a pending link's invite
+      // opens over the dashboard home (w10/m1115), so resolve that intent
+      // before mounting an unrelated page. A document redirect keeps the new
+      // route's SSR markup consistent; ordinary hydration stays untouched.
+      // Later client navigations use the root beforeLoad redirect.
       const matches = router.matchRoutes(window.location.pathname);
       const invitation = pendingInvitationDestination({
         authenticated: true,
-        eligible: matches.some(
-          (match) =>
-            match.staticData?.chrome || match.routeId === "/setup/payment",
-        ),
+        eligible: matches.some((match) => match.staticData?.chrome),
         preload: false,
+        pathname: window.location.pathname,
       });
       if (invitation) {
         window.location.replace(invitation);

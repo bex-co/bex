@@ -8,14 +8,6 @@ import {
   ViewerInvitesDocument,
   WorkspacesDocument,
 } from "@/graphql/definitions";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/common/components/ui/dialog";
 import { useSignOut } from "@/common/hooks/use-sign-out";
 import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
@@ -26,14 +18,7 @@ import {
 import {
   type InviteDialogInvite,
   type InviteJoinError,
-  InviteDialogAccount,
-  InviteDialogActions,
-  InviteDialogAvatar,
-  InviteDialogBodyText,
-  InviteDialogError,
-  InviteDialogTitleText,
-  InviteJoinedActions,
-  InviteJoinedText,
+  InviteModal,
 } from "./invite-dialog-content";
 import { dismissInvite, firstUndismissedInvite } from "./invite-dismissal";
 
@@ -42,8 +27,10 @@ import { dismissInvite, firstUndismissedInvite } from "./invite-dismissal";
  * so the first pending invite sent to the signed-in email that this browser
  * has not dismissed opens here, and the person joins by clicking Join. Dismiss
  * invite (or closing it) hides that invite in this browser only; Switch
- * accounts signs out. Like Render's, it offers one invite per page load:
- * once answered it stays closed until the next.
+ * accounts signs out. Join on an organization invite for someone already in
+ * the org dismisses it, as Render's "already part of the organization" does
+ * (w10/m1115). Like Render's, it offers one invite per page load: once
+ * answered it stays closed until the next.
  */
 export function PendingInviteDialog() {
   const client = useApolloClient();
@@ -112,9 +99,16 @@ export function PendingInviteDialog() {
     setBusy(true);
     setError(null);
     try {
-      if (invite.kind === "organization")
-        await acceptOrganization({ variables: { inviteId: invite.id } });
-      else await acceptWorkspace({ variables: { inviteId: invite.id } });
+      if (invite.kind === "organization") {
+        const result = await acceptOrganization({
+          variables: { inviteId: invite.id },
+        });
+        if (result.data?.acceptOrganizationInvite?.joined === false) {
+          // Already in the org: Render dismisses the invite and closes.
+          dismiss();
+          return;
+        }
+      } else await acceptWorkspace({ variables: { inviteId: invite.id } });
     } catch (err) {
       // Joined meanwhile (another tab, the emailed link): Render treats an
       // existing membership as joined.
@@ -147,62 +141,18 @@ export function PendingInviteDialog() {
   }
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (open) return;
-        if (joined) setClosed(true);
-        else dismiss();
-      }}
-    >
-      <DialogContent data-testid="pending-invite-dialog">
-        {joined ? (
-          <>
-            <DialogHeader>
-              <DialogTitle className="text-xl font-semibold">
-                <InviteJoinedText name={invite.name} />
-              </DialogTitle>
-              <DialogDescription className="sr-only">
-                {invite.name}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <InviteJoinedActions
-                kind={invite.kind}
-                busy={opening}
-                onClose={() => setClosed(true)}
-                onGo={go}
-              />
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-            <DialogHeader className="space-y-3">
-              <InviteDialogAvatar invite={invite} />
-              <DialogTitle className="text-base font-normal">
-                <InviteDialogTitleText invite={invite} />
-              </DialogTitle>
-              <DialogDescription>
-                <InviteDialogBodyText invite={invite} />
-              </DialogDescription>
-            </DialogHeader>
-            <InviteDialogAccount
-              email={email}
-              disabled={busy || signingOut}
-              onSwitchAccounts={signOut}
-            />
-            <InviteDialogError kind={invite.kind} error={error} />
-            <DialogFooter>
-              <InviteDialogActions
-                kind={invite.kind}
-                busy={busy}
-                onDismiss={dismiss}
-                onJoin={() => void join()}
-              />
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+    <InviteModal
+      view={joined ? "joined" : "invite"}
+      invite={invite}
+      email={email}
+      busy={joined ? opening : busy}
+      signingOut={signingOut}
+      error={joined ? null : error}
+      onSwitchAccounts={signOut}
+      onDismiss={dismiss}
+      onJoin={() => void join()}
+      onClose={() => setClosed(true)}
+      onGo={go}
+    />
   );
 }

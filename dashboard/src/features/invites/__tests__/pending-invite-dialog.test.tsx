@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
     workspaceName: string;
     role: string;
     inviterEmail: string | null;
+    inviterName?: string | null;
     expiresAt: string;
     avatarDownload: null;
   }[],
@@ -237,6 +238,40 @@ describe("pending invite dialog", () => {
       to: "/org/$orgId/workspaces",
       params: { orgId: "org-acme" },
     });
+  });
+
+  it("names an inviter who has a name, with their email beside it, as Render does", async () => {
+    mocks.workspaceInvites = [
+      { ...workspaceInvite, inviterName: "Alex Admin" },
+    ];
+    render(<PendingInviteDialog />);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Alex Admin invited you to Acme");
+    expect(dialog).toHaveTextContent(
+      "Join Acme to build and deploy apps with Alex Admin (alex@example.com) and other team members.",
+    );
+  });
+
+  it("dismisses an organization invite on Join when the person is already in the org", async () => {
+    dismissInvite("workspace", "inv-ws");
+    mocks.acceptOrganization.mockResolvedValueOnce({
+      data: {
+        acceptOrganizationInvite: { organizationId: "org-acme", joined: false },
+      },
+    });
+    render(<PendingInviteDialog />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Join organization" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(inviteDismissed("organization", "inv-org")).toBe(true);
+    expect(
+      screen.queryByText(
+        (_, el) => el?.textContent === "You’re officially part of Acme Org!",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("opens nothing when every pending invite was dismissed or there are none", () => {

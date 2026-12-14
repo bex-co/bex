@@ -38,11 +38,6 @@ const koInvites: Record<string, TranslationEntry> = {
       "이 초대 링크가 올바르지 않거나 취소되었습니다. 워크스페이스 관리자에게 새 초대를 요청하세요.",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message:
-      "이 초대가 만료되었습니다. 워크스페이스 관리자에게 다시 보내 달라고 요청하세요.",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message:
       "이 초대는 이미 사용되었습니다. 참여한 계정으로 로그인하거나 새 초대를 요청하세요.",
@@ -83,16 +78,6 @@ const koInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "조직 참여",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message:
-      "이 초대 링크는 유효하지 않거나 취소되었습니다. 조직 소유자에게 새 초대를 요청하세요.",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message:
-      "이 초대는 만료되었습니다. 조직 소유자에게 다시 초대해 달라고 요청하세요.",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message:

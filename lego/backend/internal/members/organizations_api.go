@@ -92,6 +92,7 @@ var organizationInvitePreviewGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"organizationName": gqlutil.ReqStrField(func(v OrganizationInvitePreview) any { return v.OrganizationName }),
 		"role":             gqlutil.ReqStrField(func(v OrganizationInvitePreview) any { return v.Role }),
 		"inviterEmail":     gqlutil.StrField(func(v OrganizationInvitePreview) any { return v.InviterEmail }),
+		"inviterName":      gqlutil.OptionalStrField(func(v OrganizationInvitePreview) any { return v.InviterName }),
 		"alreadyMember":    gqlutil.ReqBoolField(func(v OrganizationInvitePreview) any { return v.AlreadyMember }),
 	},
 })
@@ -106,6 +107,7 @@ var receivedOrganizationInviteGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"organizationName": gqlutil.ReqStrField(func(i ReceivedOrganizationInviteView) any { return i.OrganizationName }),
 		"role":             gqlutil.ReqStrField(func(i ReceivedOrganizationInviteView) any { return i.Role }),
 		"inviterEmail":     gqlutil.StrField(func(i ReceivedOrganizationInviteView) any { return i.InviterEmail }),
+		"inviterName":      gqlutil.OptionalStrField(func(i ReceivedOrganizationInviteView) any { return i.InviterName }),
 		"expiresAt":        gqlutil.StrField(func(i ReceivedOrganizationInviteView) any { return i.ExpiresAt }),
 		"createdAt":        gqlutil.StrField(func(i ReceivedOrganizationInviteView) any { return i.CreatedAt }),
 	},

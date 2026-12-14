@@ -118,7 +118,9 @@ mutation AcceptWorkspaceInvite($token: String, $inviteId: String) {
   }
 }
 
-# Authenticated, read-only context for the invitation decision page.
+# Authenticated, read-only context for the emailed link's invite dialog
+# (w10/m1115). A used link answers INVITE_ALREADY_ACCEPTED, a lapsed one
+# INVITE_EXPIRED, an unknown one INVITE_INVALID.
 query WorkspaceInvitePreview($token: String!) {
   workspaceInvitePreview(token: $token) {
     inviteId
@@ -126,6 +128,7 @@ query WorkspaceInvitePreview($token: String!) {
     workspaceName
     role
     inviterEmail
+    inviterName
     alreadyMember
   }
 }

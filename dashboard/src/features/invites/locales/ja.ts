@@ -39,11 +39,6 @@ const jaInvites: Record<string, TranslationEntry> = {
       "この招待リンクは無効か、取り消されています。ワークスペースの管理者に新しい招待を依頼してください。",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message:
-      "この招待は期限切れです。ワークスペースの管理者に再送を依頼してください。",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message:
       "この招待はすでに使用されています。参加したアカウントでログインするか、新しい招待を依頼してください。",
@@ -85,16 +80,6 @@ const jaInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "組織に参加",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message:
-      "この招待リンクは無効か、取り消されています。組織のオーナーに新しい招待を依頼してください。",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message:
-      "この招待は期限切れです。組織のオーナーにもう一度招待するよう依頼してください。",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message:

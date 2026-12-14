@@ -17,9 +17,16 @@ const mocks = vi.hoisted(() => ({
         role: "DEVELOPER",
         alreadyMember: false,
       },
-    },
+    } as {
+      workspaceInvitePreview: {
+        workspaceId: string;
+        workspaceName: string;
+        role: string;
+        alreadyMember: boolean;
+      };
+    } | null,
     loading: false,
-    error: undefined,
+    error: undefined as unknown,
   },
 }));
 vi.mock("@apollo/client/react", () => ({
@@ -39,7 +46,15 @@ const TOKEN = "0123456789abcdef0123456789abcdef";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.workspaces = [{ id: "tea-target" }];
-  mocks.preview.data.workspaceInvitePreview.alreadyMember = false;
+  mocks.preview.data = {
+    workspaceInvitePreview: {
+      workspaceId: "tea-target",
+      workspaceName: "Acme",
+      role: "DEVELOPER",
+      alreadyMember: false,
+    },
+  };
+  mocks.preview.error = undefined;
   mocks.mutate.mockResolvedValue({
     data: { acceptWorkspaceInvite: { workspaceId: "tea-target" } },
   });
@@ -102,11 +117,13 @@ describe("invitation redemption", () => {
     expect(mocks.select).toHaveBeenCalledWith("tea-target");
     expect(opened).toHaveBeenCalledOnce();
   });
-  it("opens an existing membership without replaying acceptance", async () => {
-    mocks.preview.data.workspaceInvitePreview.alreadyMember = true;
+  it("joins an existing member on Join without accepting, as Render's already-part-of-the-team answer", async () => {
+    mocks.preview.data!.workspaceInvitePreview.alreadyMember = true;
     const { result } = renderHook(() => useInviteRedemption(TOKEN, vi.fn()));
-    expect(result.current.joined).toBe(true);
+    // Render's dialog shows the invite first; Join then reads as joined.
+    expect(result.current.joined).toBe(false);
     await act(() => result.current.accept());
+    expect(result.current.joined).toBe(true);
     expect(mocks.mutate).not.toHaveBeenCalled();
     await act(() => result.current.open());
     expect(mocks.select).toHaveBeenCalledWith("tea-target");
@@ -144,50 +161,52 @@ describe("invitation redemption", () => {
     expect(result.current.details?.workspaceName).toBe("Acme");
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBe(TOKEN);
   });
-  it("treats a membership established after preview as joined", async () => {
+  it("treats a membership another tab established after preview as joined", async () => {
     mocks.mutate.mockRejectedValueOnce(gqlError("INVITE_ALREADY_ACCEPTED"));
-    mocks.previewRefetch.mockResolvedValueOnce({
-      data: {
-        workspaceInvitePreview: {
-          workspaceId: "tea-target",
-          alreadyMember: true,
-        },
-      },
-    });
     const { result } = renderHook(() => useInviteRedemption(TOKEN, vi.fn()));
     await act(() => result.current.accept());
+    // The used invite no longer previews (w10/m1115): the workspace list
+    // decides.
+    expect(mocks.previewRefetch).not.toHaveBeenCalled();
     expect(result.current.errorKey).toBeNull();
     expect(result.current.joined).toBe(true);
   });
   it("handles an unavailable membership refresh after ambiguous acceptance", async () => {
     mocks.mutate.mockRejectedValueOnce(gqlError("INVITE_ALREADY_ACCEPTED"));
-    mocks.previewRefetch.mockRejectedValueOnce(new TypeError("offline"));
+    mocks.query.mockRejectedValueOnce(new TypeError("offline"));
     const { result } = renderHook(() => useInviteRedemption(TOKEN, vi.fn()));
     await act(() => result.current.accept());
     expect(result.current.errorKey).toBe("invites.retryError");
+    expect(result.current.joined).toBe(false);
     expect(mocks.select).not.toHaveBeenCalled();
   });
+  it("says the invite was used when the caller's workspaces do not list it", async () => {
+    mocks.mutate.mockRejectedValueOnce(gqlError("INVITE_ALREADY_ACCEPTED"));
+    mocks.query.mockResolvedValueOnce({
+      data: { workspaces: [{ id: "tea-personal" }] },
+    });
+    const opened = vi.fn();
+    const { result } = renderHook(() => useInviteRedemption(TOKEN, opened));
+    await act(() => result.current.accept());
+    expect(result.current.errorKey).toBe("invites.used");
+    expect(result.current.joined).toBe(false);
+    expect(result.current.busy).toBe(false);
+    expect(mocks.select).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+  });
   it.each([
-    null,
-    { workspaceId: "tea-target", alreadyMember: false },
-    { workspaceId: null, alreadyMember: true },
+    ["INVITE_INVALID", "terminal"],
+    ["INVITE_ALREADY_ACCEPTED", "already-accepted"],
+    ["INVITE_EXPIRED", "expired"],
   ])(
-    "keeps a used invitation closed without confirmed membership: %j",
-    async (membership) => {
-      mocks.mutate.mockRejectedValueOnce(gqlError("INVITE_ALREADY_ACCEPTED"));
-      mocks.previewRefetch.mockResolvedValueOnce({
-        data: { workspaceInvitePreview: membership },
-      });
-      const opened = vi.fn();
-      const { result } = renderHook(() => useInviteRedemption(TOKEN, opened));
-      await act(() => result.current.accept());
-      expect(result.current.errorKey).toBe("invites.used");
-      expect(result.current.details).toBeNull();
-      expect(result.current.retryable).toBe(false);
-      expect(result.current.busy).toBe(false);
-      expect(mocks.query).not.toHaveBeenCalled();
-      expect(mocks.select).not.toHaveBeenCalled();
-      expect(opened).not.toHaveBeenCalled();
+    "classifies a preview refused %s, so the link dialog knows what to open",
+    (code, failure) => {
+      mocks.preview.data = null;
+      mocks.preview.error = gqlError(code);
+      const { result } = renderHook(() => useInviteRedemption(TOKEN, vi.fn()));
+      expect(result.current.previewFailure).toBe(failure);
+      expect(result.current.expired).toBe(code === "INVITE_EXPIRED");
+      expect(result.current.joined).toBe(false);
     },
   );
   it("does not commit a missing acceptance result and permits a later retry", async () => {

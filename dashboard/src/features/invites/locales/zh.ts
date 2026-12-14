@@ -37,10 +37,6 @@ const zhInvites: Record<string, TranslationEntry> = {
     message: "此邀请链接无效或已被撤销。请向工作区管理员索取新邀请。",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message: "此邀请已过期。请让工作区管理员重新发送。",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message: "此邀请已被使用。请使用已加入的账户登录，或索取新邀请。",
     description: "Invitation review: used",
@@ -74,14 +70,6 @@ const zhInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "加入组织",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message: "此邀请链接无效或已被撤销。请向组织所有者索取新邀请。",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message: "此邀请已过期。请让组织所有者重新邀请你。",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message: "你的成员资格已确认，但组织暂时无法打开。请重试打开组织。",

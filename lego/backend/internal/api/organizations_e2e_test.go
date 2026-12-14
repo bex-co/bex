@@ -541,11 +541,9 @@ func TestOrganizationInviteLinkE2E(t *testing.T) {
 	if role := e.ok(erin, fmt.Sprintf(`{ organization(id: %q) { viewerRole } }`, orgID))["organization"].(map[string]any)["viewerRole"]; role != "MEMBER" {
 		t.Fatalf("erin's org role after the link = %v", role)
 	}
-	// She may reopen her own link; nobody else may use it, on either surface.
-	again := e.ok(erin, fmt.Sprintf(`{ organizationInvitePreview(token: %q) { role alreadyMember } }`, token))["organizationInvitePreview"].(map[string]any)
-	if again["alreadyMember"] != true || again["role"] != "MEMBER" {
-		t.Fatalf("erin's preview after joining = %v", again)
-	}
+	// A used link reads as used, for her as for anyone (w10/m1115), so it
+	// opens no dialog; nobody else may use it, on either surface.
+	e.refused(erin, fmt.Sprintf(`{ organizationInvitePreview(token: %q) { role } }`, token), members.InviteErrorAlreadyAccepted)
 	e.refused(frank, fmt.Sprintf(`{ organizationInvitePreview(token: %q) { role } }`, token), members.InviteErrorAlreadyAccepted)
 	e.refused(frank, fmt.Sprintf(`mutation { acceptOrganizationInvite(token: %q) { role } }`, token), members.InviteErrorAlreadyAccepted)
 	e.mcpRefused(frank, "accept_organization_invite", map[string]any{"token": token}, members.InviteErrorAlreadyAccepted)

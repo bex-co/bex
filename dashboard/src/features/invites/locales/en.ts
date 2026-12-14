@@ -39,11 +39,6 @@ const enInvites: Record<string, TranslationEntry> = {
       "This invitation link is invalid or was revoked. Ask the workspace admin for a new invitation.",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message:
-      "This invitation has expired. Ask the workspace admin to resend it.",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message:
       "This invitation has already been used. Sign in with the account that joined, or ask for a new invitation.",
@@ -85,16 +80,6 @@ const enInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "Join organization",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message:
-      "This invitation link is invalid or was revoked. Ask an organization Owner for a new invitation.",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message:
-      "This invitation has expired. Ask an organization Owner to invite you again.",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message:

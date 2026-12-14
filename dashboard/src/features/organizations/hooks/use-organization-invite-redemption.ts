@@ -8,20 +8,23 @@ import {
 import { takePendingInvite } from "@/common/lib/invite-token";
 import {
   classifyInviteRedemptionError,
-  invitationErrorKey,
   joinErrorOf,
 } from "@/features/team/hooks/invite-redemption-error";
 
 /**
- * An organization invite's emailed link (w7/083), reviewed first and joined
- * only by an explicit Join by the invited email (w10/m1104); the joined dialog
- * then offers Go to organization. A committed acceptance is never replayed:
- * if the caller's organizations do not list the org yet, retrying only opens
- * it.
+ * An organization invite's emailed link (w7/083), shown in Render's dialog
+ * over the dashboard home (w10/m1115) and joined only by an explicit Join by
+ * the invited email (w10/m1104); the joined dialog then offers Go to
+ * organization. Join for someone already in the org accepts nothing and calls
+ * `onAlreadyMember`, as Render's "cannot invite user that is already part of
+ * the organization" dismisses the invite. A committed acceptance is never
+ * replayed: if the caller's organizations do not list the org yet, retrying
+ * only opens it.
  */
 export function useOrganizationInviteRedemption(
   token: string,
   onOpened: (organizationId: string) => void,
+  onAlreadyMember: (inviteId: string) => void,
 ) {
   const client = useApolloClient();
   const [acceptMut] = useMutation(AcceptOrganizationInviteDocument);
@@ -39,25 +42,36 @@ export function useOrganizationInviteRedemption(
 
   // Refreshing the caller's organizations also puts the new org in the
   // switcher before its pages load.
-  async function openOrganization(organizationId: string) {
+  async function memberOf(organizationId: string) {
     const result = await client.query({
       query: OrganizationsDocument,
       fetchPolicy: "network-only",
     });
-    if (!result.data?.organizations?.some((o) => o.id === organizationId)) {
+    return Boolean(
+      result.data?.organizations?.some((o) => o.id === organizationId),
+    );
+  }
+
+  async function openOrganization(organizationId: string) {
+    if (!(await memberOf(organizationId))) {
       throw new Error("Organization access is not ready");
     }
     takePendingInvite();
     onOpened(organizationId);
   }
 
-  async function acceptInvitation() {
+  async function acceptInvitation(organizationId: string, inviteId: string) {
     try {
       const result = await acceptMut({ variables: { token } });
-      const organizationId =
-        result.data?.acceptOrganizationInvite?.organizationId;
-      if (!organizationId) throw new Error("Missing invitation result");
-      setCommitted(organizationId);
+      const accepted = result.data?.acceptOrganizationInvite;
+      if (!accepted?.organizationId)
+        throw new Error("Missing invitation result");
+      // In the org already, by another way in since the preview.
+      if (accepted.joined === false) {
+        onAlreadyMember(inviteId);
+        return;
+      }
+      setCommitted(accepted.organizationId);
       return;
     } catch (error) {
       const failure = classifyInviteRedemptionError(error);
@@ -71,18 +85,13 @@ export function useOrganizationInviteRedemption(
       }
     }
 
-    // Another tab may have joined since the preview. Ask again before
-    // offering Go to organization.
+    // Another tab joined since the preview: the used invite no longer
+    // previews, so the caller's organizations say whether they belong now.
     try {
-      const refreshed = await preview.refetch();
-      const membership = refreshed.data?.organizationInvitePreview;
-      if (!membership?.alreadyMember) {
-        setActionError("invites.used");
-        return;
-      }
-      setCommitted(membership.organizationId);
-    } catch (error) {
-      setActionError(invitationErrorKey(error, "organization"));
+      if (await memberOf(organizationId)) setCommitted(organizationId);
+      else setActionError("invites.used");
+    } catch {
+      setActionError("invites.retryError");
     }
   }
 
@@ -99,45 +108,37 @@ export function useOrganizationInviteRedemption(
     }
   }
 
-  const joined = Boolean(committed || details?.alreadyMember);
-
   const accept = () =>
     exclusive(async () => {
-      if (!details?.organizationId || joined) return;
-      await acceptInvitation();
+      if (!details?.organizationId || committed) return;
+      if (details.alreadyMember) {
+        onAlreadyMember(details.inviteId);
+        return;
+      }
+      await acceptInvitation(details.organizationId, details.inviteId);
     });
 
   const open = () =>
     exclusive(async () => {
-      const destination =
-        committed ?? (details?.alreadyMember ? details.organizationId : null);
-      if (!destination) return;
+      if (!committed) return;
       try {
-        await openOrganization(destination);
+        await openOrganization(committed);
       } catch {
         setActionError("invites.orgAccessPending");
       }
     });
 
-  const terminalAction = actionError === "invites.used";
+  const previewFailure = preview.error
+    ? classifyInviteRedemptionError(preview.error)
+    : null;
   return {
-    details: terminalAction ? null : details,
+    details,
     loading: preview.loading,
-    expired:
-      expiredOnJoin ||
-      (Boolean(preview.error) &&
-        classifyInviteRedemptionError(preview.error) === "expired"),
-    errorKey:
-      actionError ??
-      (preview.error
-        ? invitationErrorKey(preview.error, "organization")
-        : null),
-    retryable:
-      !terminalAction &&
-      (!preview.error ||
-        classifyInviteRedemptionError(preview.error) === "ambiguous"),
+    previewFailure,
+    expired: expiredOnJoin || previewFailure === "expired",
+    errorKey: actionError,
     busy,
-    joined,
+    joined: Boolean(committed),
     accept,
     open,
     retry: () => {

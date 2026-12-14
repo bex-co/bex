@@ -104,7 +104,9 @@ export default function VerificationPage() {
             invalidateSessionCache();
             void navigate({
               to: "/",
-              href: peekPendingInvite() ? "/invite" : paymentSetupPath(next),
+              // An emailed link's invite opens over the dashboard home
+              // (w10/m1115), ahead of the payment wall.
+              href: peekPendingInvite() ? "/" : paymentSetupPath(next),
             });
           }}
         />

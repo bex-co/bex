@@ -1810,7 +1810,7 @@ func (a identityEmailLookup) LookupEmails(ctx context.Context, subjects []string
 }
 
 func memberAttrs(attrs workspaces.IdentityAttrs) members.IdentityAttrs {
-	return members.IdentityAttrs{Email: attrs.Email, EmailVerified: attrs.EmailVerified, MFAEnabled: attrs.MFAEnabled}
+	return members.IdentityAttrs{Email: attrs.Email, EmailVerified: attrs.EmailVerified, Name: attrs.Name, MFAEnabled: attrs.MFAEnabled}
 }
 
 // Feature registration contracts. A feature implements the fragments it has; the

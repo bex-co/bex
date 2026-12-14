@@ -39,11 +39,6 @@ const deInvites: Record<string, TranslationEntry> = {
       "Dieser Einladungslink ist ungültig oder wurde widerrufen. Bitte den Workspace-Admin um eine neue Einladung.",
     description: "Invitation review: invalid",
   },
-  "invites.expired": {
-    message:
-      "Diese Einladung ist abgelaufen. Bitte den Workspace-Admin, sie erneut zu senden.",
-    description: "Invitation review: expired",
-  },
   "invites.used": {
     message:
       "Diese Einladung wurde bereits verwendet. Melde dich mit dem Account an, der beigetreten ist, oder bitte um eine neue Einladung.",
@@ -85,16 +80,6 @@ const deInvites: Record<string, TranslationEntry> = {
   "invites.orgJoin": {
     message: "Organisation beitreten",
     description: "Invitation review: orgJoin",
-  },
-  "invites.orgInvalid": {
-    message:
-      "Dieser Einladungslink ist ungültig oder wurde widerrufen. Bitte einen Inhaber der Organisation um eine neue Einladung.",
-    description: "Invitation review: orgInvalid",
-  },
-  "invites.orgExpired": {
-    message:
-      "Diese Einladung ist abgelaufen. Bitte einen Inhaber der Organisation, dich erneut einzuladen.",
-    description: "Invitation review: orgExpired",
   },
   "invites.orgAccessPending": {
     message:

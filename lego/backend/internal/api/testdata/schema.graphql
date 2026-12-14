@@ -2783,6 +2783,7 @@ type OrganizationInvitePreview {
   alreadyMember: Boolean!
   inviteId: String!
   inviterEmail: String
+  inviterName: String
   organizationId: String!
   organizationName: String!
   role: String!
@@ -3290,6 +3291,7 @@ type ReceivedOrganizationInvite {
   expiresAt: String
   id: String!
   inviterEmail: String
+  inviterName: String
   organizationId: String!
   organizationName: String!
   role: String!
@@ -3301,6 +3303,7 @@ type ReceivedWorkspaceInvite {
   expiresAt: String
   id: String!
   inviterEmail: String
+  inviterName: String
   role: String!
   workspaceId: String!
   workspaceName: String!
@@ -4297,6 +4300,7 @@ type WorkspaceInvitePreview {
   alreadyMember: Boolean!
   inviteId: String
   inviterEmail: String
+  inviterName: String
   role: String
   workspaceId: String
   workspaceName: String
