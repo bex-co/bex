@@ -168,18 +168,33 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "部署已开始",
     description: "Chart event-marker label: a deploy began",
   },
+  "metrics.eventDeployStartedFor": {
+    message: "部署已开始（{commit}）",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy began, with its short commit SHA or image digest (w37/033)",
+  },
   "metrics.eventDeployLiveFor": {
     message: "部署已上线（{commit}）",
     description:
-      "Chart event-marker label: a deploy went live, with its commit short id",
+      "Chart event-marker label, Render's `P`: a deploy went live, with its short commit SHA or image digest (w37/033)",
   },
   "metrics.eventDeployLive": {
     message: "部署已上线",
     description: "Chart event-marker label: a deploy went live (no commit id)",
   },
+  "metrics.eventDeployFailedFor": {
+    message: "部署失败（{commit}）",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy failed, with its short commit SHA or image digest (w37/033)",
+  },
   "metrics.eventDeployFailed": {
     message: "部署失败",
     description: "Chart event-marker label: a deploy failed",
+  },
+  "metrics.eventDeployCanceledFor": {
+    message: "部署已取消（{commit}）",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy was canceled, with its short commit SHA or image digest (w37/033)",
   },
   "metrics.eventDeployCanceled": {
     message: "部署已取消",
@@ -189,6 +204,41 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "部署已结束",
     description:
       "Chart event-marker label: a deploy finished with an unrecognized status",
+  },
+  "metrics.eventServerFailedFor": {
+    message: "实例失败：{instance}",
+    description:
+      "Chart event-marker label, Render's `P`: an instance failed, naming its last five instance-id characters (w37/033)",
+  },
+  "metrics.eventCommitIgnoredFor": {
+    message: "已跳过部署（{commit}）",
+    description:
+      "Chart event-marker label, Render's `P`: a commit was ignored, with its short commit SHA (w37/033)",
+  },
+  "metrics.eventMaintenanceModeEnabled": {
+    message: "维护模式已启用",
+    description:
+      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+  },
+  "metrics.eventMaintenanceModeDisabled": {
+    message: "维护模式已停用",
+    description:
+      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+  },
+  "metrics.eventInitialDeployHookSucceeded": {
+    message: "首次部署钩子成功",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook succeeded (w37/033)",
+  },
+  "metrics.eventInitialDeployHookFailed": {
+    message: "首次部署钩子失败",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook failed (w37/033)",
+  },
+  "metrics.eventInitialDeployHookCanceled": {
+    message: "首次部署钩子已取消",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook was canceled (w37/033)",
   },
   "metrics.eventBuildStarted": {
     message: "构建已开始",
@@ -248,33 +298,49 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       'Chart event-marker label: the platform lifted its suspension of the service or database (Render\'s "Resumed by Render", w37/m1013, w37/032)',
   },
-  "metrics.eventInstanceCountChanged": {
-    message: "实例数量已变更",
-    description: "Chart event-marker label: manual scaling changed the count",
+  "metrics.eventManuallyScaledInstances": {
+    message: "已手动扩缩实例",
+    description:
+      "Chart event-marker label, Render's `P`: manual scaling changed the instance count (w37/033)",
   },
   "metrics.eventAutoscalingStarted": {
     message: "自动扩缩已开始",
     description:
       "Chart event-marker label: autoscaling began (no instance counts)",
   },
-  "metrics.eventAutoscalingStartedRange": {
-    message: "自动扩缩已开始（{from} → {to}）",
+  "metrics.eventAutoscalingStartingUp": {
+    message: "自动扩缩器开始扩容",
     description:
-      "Chart event-marker label: autoscaling began, with from→to instance counts",
+      "Chart event-marker label, Render's `P`: autoscaler began scaling up (w37/033)",
+  },
+  "metrics.eventAutoscalingStartingDown": {
+    message: "自动扩缩器开始缩容",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaler began scaling down (w37/033)",
   },
   "metrics.eventAutoscalingEnded": {
     message: "自动扩缩已结束",
     description:
       "Chart event-marker label: autoscaling finished (no instance counts)",
   },
-  "metrics.eventAutoscalingEndedRange": {
-    message: "自动扩缩已结束（{from} → {to}）",
+  "metrics.eventAutoscalingScaledUp": {
+    message: "自动扩缩器已扩容",
     description:
-      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+      "Chart event-marker label, Render's `P`: autoscaler finished scaling up (w37/033)",
+  },
+  "metrics.eventAutoscalingScaledDown": {
+    message: "自动扩缩器已缩容",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaler finished scaling down (w37/033)",
   },
   "metrics.eventAutoscalingChanged": {
     message: "自动扩缩配置已变更",
     description: "Chart event-marker label: autoscaling settings changed",
+  },
+  "metrics.eventAutoscalingDisabled": {
+    message: "自动扩缩已停用",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaling was turned off (w37/033)",
   },
   "metrics.eventPlanChanged": {
     message: "实例类型已变更",

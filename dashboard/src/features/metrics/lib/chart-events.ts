@@ -1,4 +1,9 @@
 import { isViewerEmail } from "@/common/hooks/use-viewer-email";
+import {
+  isImageDigest,
+  parseDockerImageRef,
+} from "@/common/lib/utils/docker-image";
+import { shortImageDigest } from "@/features/deploys/lib/deploy-presentation";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 import {
@@ -18,11 +23,21 @@ export type ChartEventKind = "start" | "success" | "failure" | "info";
 /** The closed set of marker label keys — keeps t() calls type-checked. */
 export type ChartEventLabelKey =
   | "metrics.eventDeployStarted"
+  | "metrics.eventDeployStartedFor"
   | "metrics.eventDeployLiveFor"
   | "metrics.eventDeployLive"
+  | "metrics.eventDeployFailedFor"
   | "metrics.eventDeployFailed"
+  | "metrics.eventDeployCanceledFor"
   | "metrics.eventDeployCanceled"
   | "metrics.eventDeployEnded"
+  | "metrics.eventServerFailedFor"
+  | "metrics.eventCommitIgnoredFor"
+  | "metrics.eventMaintenanceModeEnabled"
+  | "metrics.eventMaintenanceModeDisabled"
+  | "metrics.eventInitialDeployHookSucceeded"
+  | "metrics.eventInitialDeployHookFailed"
+  | "metrics.eventInitialDeployHookCanceled"
   | "metrics.eventBuildStarted"
   | "metrics.eventBuildEnded"
   | "metrics.eventPreDeployStarted"
@@ -36,12 +51,15 @@ export type ChartEventLabelKey =
   | "metrics.eventResumedByYou"
   | "metrics.eventResumedByTeamMember"
   | "metrics.eventResumedByPlatform"
-  | "metrics.eventInstanceCountChanged"
+  | "metrics.eventManuallyScaledInstances"
   | "metrics.eventAutoscalingStarted"
-  | "metrics.eventAutoscalingStartedRange"
+  | "metrics.eventAutoscalingStartingUp"
+  | "metrics.eventAutoscalingStartingDown"
   | "metrics.eventAutoscalingEnded"
-  | "metrics.eventAutoscalingEndedRange"
+  | "metrics.eventAutoscalingScaledUp"
+  | "metrics.eventAutoscalingScaledDown"
   | "metrics.eventAutoscalingChanged"
+  | "metrics.eventAutoscalingDisabled"
   | "metrics.eventPlanChanged"
   | "metrics.eventsChanged"
   | DatabaseEventLabelKey;
@@ -156,30 +174,15 @@ function markersInWindow<E extends { id: string; timestamp?: string | null }>(
   return markers.sort((a, b) => a.time - b.time);
 }
 
-/** A lifecycle-step fact's status (w7/m66) → a marker kind for its color. */
-function lifecycleKind(status: string): ChartEventKind {
-  if (status === "succeeded") return "success";
-  if (status === "failed") return "failure";
-  return "info"; // canceled / unknown
-}
+const INITIAL_DEPLOY_HOOK_STATUS_KEYS: Readonly<
+  Record<string, ChartEventLabelKey>
+> = {
+  succeeded: "metrics.eventInitialDeployHookSucceeded",
+  failed: "metrics.eventInitialDeployHookFailed",
+  canceled: "metrics.eventInitialDeployHookCanceled",
+};
 
-/** From→to replica counts on scaling events when both ends are recorded. */
-function replicaTransitionParams(
-  details: ServiceEventView["details"],
-): { from: string; to: string } | undefined {
-  const from =
-    details?.fromInstances ?? details?.fromCount ?? details?.instanceCountFrom;
-  const to =
-    details?.toInstances ?? details?.toCount ?? details?.instanceCountTo;
-  if (from == null || to == null) return undefined;
-  return { from: String(from), to: String(to) };
-}
-
-/** The kind + label for one event — the timeline's taxonomy, Render's styling. */
-function describeEvent(
-  event: ServiceEventView,
-  viewerEmail: string | null,
-): Pick<
+type DescribedEvent = Pick<
   ChartEventMarker,
   | "kind"
   | "labelKey"
@@ -187,11 +190,88 @@ function describeEvent(
   | "fallbackLabel"
   | "typeLabelKey"
   | "icon"
-> {
+>;
+
+/** A lifecycle-step fact's status (w7/m66) → a marker kind for its color. */
+function lifecycleKind(status: string): ChartEventKind {
+  if (status === "succeeded") return "success";
+  if (status === "failed") return "failure";
+  return "info"; // canceled / unknown
+}
+
+/**
+ * Short identifier for a deploy event's dynamic title (Render's `P`, w37/033):
+ * the 7-character commit SHA when present, else the 7-character hex digest
+ * from a digest-pinned image reference (or bare digest). Tag-only image refs
+ * return "" so callers fall back to the plain deploy title.
+ */
+function deployShortRef(details: ServiceEventView["details"]): string {
+  const commit = details?.commitId?.trim();
+  if (commit) return commit.slice(0, 7);
+  const image = details?.image?.trim();
+  if (!image) return "";
+  const parsed = parseDockerImageRef(image);
+  if (parsed?.digest) return shortImageDigest(parsed.digest);
+  if (isImageDigest(image)) return shortImageDigest(image);
+  return "";
+}
+
+/** A deploy event's look: uses the `for {commit}` title when a short ref exists. */
+function describeDeployEvent(
+  kind: ChartEventKind,
+  commit: string,
+  withRef: ChartEventLabelKey,
+  plain: ChartEventLabelKey,
+  icon?: ChartEventIcon,
+): DescribedEvent {
+  return {
+    kind,
+    ...(icon ? { icon } : {}),
+    ...(commit
+      ? { labelKey: withRef, labelParams: { commit } }
+      : { labelKey: plain }),
+  };
+}
+
+/** Direction of an autoscaling transition when both distinct counts are recorded. */
+function autoscalingDirection(
+  details: ServiceEventView["details"],
+): "up" | "down" | null {
+  const from =
+    details?.fromInstances ?? details?.fromCount ?? details?.instanceCountFrom;
+  const to =
+    details?.toInstances ?? details?.toCount ?? details?.instanceCountTo;
+  if (from == null || to == null || from === to) return null;
+  return to > from ? "up" : "down";
+}
+
+/**
+ * Whether an `autoscaling_config_changed` event turned autoscaling off:
+ * `apps.DeleteAutoscaling` records prior bounds with null target bounds,
+ * whereas pre-migration rows carry neither side and keep the neutral title.
+ */
+function isAutoscalingDisabled(details: ServiceEventView["details"]): boolean {
+  return (
+    details?.autoscalingMinTo == null &&
+    details?.autoscalingMaxTo == null &&
+    (details?.autoscalingMinFrom != null || details?.autoscalingMaxFrom != null)
+  );
+}
+
+/** The kind + label for one event — the timeline's taxonomy, Render's styling. */
+function describeEvent(
+  event: ServiceEventView,
+  viewerEmail: string | null,
+): DescribedEvent {
   const type = event.type ?? "";
   switch (type) {
     case "deploy_started":
-      return { kind: "start", labelKey: "metrics.eventDeployStarted" };
+      return describeDeployEvent(
+        "start",
+        deployShortRef(event.details),
+        "metrics.eventDeployStartedFor",
+        "metrics.eventDeployStarted",
+      );
     case "zero_downtime_redeploy_started":
       return {
         kind: "start",
@@ -204,13 +284,22 @@ function describeEvent(
         labelKey: "metrics.eventsChanged",
         typeLabelKey: serviceEventLabelKey(type),
       };
-    case "server_failed":
-      return {
-        kind: "failure",
-        icon: "warning",
-        labelKey: "metrics.eventsChanged",
-        typeLabelKey: serviceEventLabelKey(type),
-      };
+    case "server_failed": {
+      const instance = event.details?.instanceId?.trim().slice(-5);
+      return instance
+        ? {
+            kind: "failure",
+            icon: "warning",
+            labelKey: "metrics.eventServerFailedFor",
+            labelParams: { instance },
+          }
+        : {
+            kind: "failure",
+            icon: "warning",
+            labelKey: "metrics.eventsChanged",
+            typeLabelKey: serviceEventLabelKey(type),
+          };
+    }
     case "server_available":
       return {
         kind: "success",
@@ -228,6 +317,48 @@ function describeEvent(
     case "initial_deploy_hook_started":
       return {
         kind: "start",
+        labelKey: "metrics.eventsChanged",
+        typeLabelKey: serviceEventLabelKey(type),
+      };
+    case "initial_deploy_hook_ended": {
+      const status = (event.details?.status ?? "").trim().toLowerCase();
+      const labelKey = Object.hasOwn(INITIAL_DEPLOY_HOOK_STATUS_KEYS, status)
+        ? INITIAL_DEPLOY_HOOK_STATUS_KEYS[status]
+        : undefined;
+      return labelKey
+        ? { kind: "info", labelKey }
+        : {
+            kind: "info",
+            labelKey: "metrics.eventsChanged",
+            typeLabelKey: serviceEventLabelKey(type),
+          };
+    }
+    case "commit_ignored": {
+      const commit = event.details?.commitId?.trim().slice(0, 7);
+      return commit
+        ? {
+            kind: "info",
+            labelKey: "metrics.eventCommitIgnoredFor",
+            labelParams: { commit },
+          }
+        : {
+            kind: "info",
+            labelKey: "metrics.eventsChanged",
+            typeLabelKey: serviceEventLabelKey(type),
+          };
+    }
+    case "maintenance_mode_enabled":
+      if (event.details?.maintenanceEnabled === true) {
+        return { kind: "info", labelKey: "metrics.eventMaintenanceModeEnabled" };
+      }
+      if (event.details?.maintenanceEnabled === false) {
+        return {
+          kind: "info",
+          labelKey: "metrics.eventMaintenanceModeDisabled",
+        };
+      }
+      return {
+        kind: "info",
         labelKey: "metrics.eventsChanged",
         typeLabelKey: serviceEventLabelKey(type),
       };
@@ -260,29 +391,32 @@ function describeEvent(
       return { kind: "info", labelKey: "metrics.eventBranchDeleted" };
     case "deploy_ended": {
       const status = event.details?.deployStatus ?? "";
+      const commit = deployShortRef(event.details);
       if (SUCCEEDED_DEPLOY_STATUSES.has(status)) {
-        const commit = (event.details?.commitId ?? "").slice(0, 7);
-        return commit
-          ? {
-              kind: "success",
-              labelKey: "metrics.eventDeployLiveFor",
-              labelParams: { commit },
-            }
-          : { kind: "success", labelKey: "metrics.eventDeployLive" };
+        return describeDeployEvent(
+          "success",
+          commit,
+          "metrics.eventDeployLiveFor",
+          "metrics.eventDeployLive",
+        );
       }
       if (FAILED_DEPLOY_STATUSES.has(status)) {
-        return {
-          kind: "failure",
-          icon: "close",
-          labelKey: "metrics.eventDeployFailed",
-        };
+        return describeDeployEvent(
+          "failure",
+          commit,
+          "metrics.eventDeployFailedFor",
+          "metrics.eventDeployFailed",
+          "close",
+        );
       }
       if (status === "canceled") {
-        return {
-          kind: "info",
-          icon: "close",
-          labelKey: "metrics.eventDeployCanceled",
-        };
+        return describeDeployEvent(
+          "info",
+          commit,
+          "metrics.eventDeployCanceledFor",
+          "metrics.eventDeployCanceled",
+          "close",
+        );
       }
       return { kind: "info", labelKey: "metrics.eventDeployEnded" };
     }
@@ -299,29 +433,38 @@ function describeEvent(
         typeLabelKey: serviceEventLabelKey(type),
       };
     case "instance_count_changed":
-      return { kind: "info", labelKey: "metrics.eventInstanceCountChanged" };
+      return { kind: "info", labelKey: "metrics.eventManuallyScaledInstances" };
     case "autoscaling_started": {
-      const labelParams = replicaTransitionParams(event.details);
-      return labelParams
-        ? {
-            kind: "start",
-            labelKey: "metrics.eventAutoscalingStartedRange",
-            labelParams,
-          }
-        : { kind: "start", labelKey: "metrics.eventAutoscalingStarted" };
+      const direction = autoscalingDirection(event.details);
+      return {
+        kind: "start",
+        labelKey:
+          direction === "up"
+            ? "metrics.eventAutoscalingStartingUp"
+            : direction === "down"
+              ? "metrics.eventAutoscalingStartingDown"
+              : "metrics.eventAutoscalingStarted",
+      };
     }
     case "autoscaling_ended": {
-      const labelParams = replicaTransitionParams(event.details);
-      return labelParams
-        ? {
-            kind: "success",
-            labelKey: "metrics.eventAutoscalingEndedRange",
-            labelParams,
-          }
-        : { kind: "success", labelKey: "metrics.eventAutoscalingEnded" };
+      const direction = autoscalingDirection(event.details);
+      return {
+        kind: "success",
+        labelKey:
+          direction === "up"
+            ? "metrics.eventAutoscalingScaledUp"
+            : direction === "down"
+              ? "metrics.eventAutoscalingScaledDown"
+              : "metrics.eventAutoscalingEnded",
+      };
     }
     case "autoscaling_config_changed":
-      return { kind: "info", labelKey: "metrics.eventAutoscalingChanged" };
+      return {
+        kind: "info",
+        labelKey: isAutoscalingDisabled(event.details)
+          ? "metrics.eventAutoscalingDisabled"
+          : "metrics.eventAutoscalingChanged",
+      };
     case "plan_changed":
       return { kind: "info", labelKey: "metrics.eventPlanChanged" };
     default:

@@ -4,8 +4,10 @@ import {
   toDatabaseEventMarkers,
   databaseEventTime,
   clusterMarkers,
+  chartEventLabel,
   type ChartEventMarker,
 } from "../chart-events";
+import { en } from "@/i18n";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 
@@ -39,38 +41,165 @@ describe("toChartEventMarkers", () => {
     expect(markers.map((m) => m.id)).toEqual(["evt-early", "evt-late"]);
   });
 
-  it("marks deploy_started with the neutral start treatment", () => {
-    const [marker] = toChartEventMarkers(
-      [event({ type: "deploy_started" })],
-      WINDOW_START,
-      WINDOW_END,
-    );
-    expect(marker.kind).toBe("start");
-    expect(marker.labelKey).toBe("metrics.eventDeployStarted");
-  });
-
-  it("marks a succeeded deploy_ended green with the commit short id", () => {
-    const [marker] = toChartEventMarkers(
+  it("marks deploy_started with the neutral start treatment and short commit or image digest", () => {
+    const digest = `sha256:9f86d08${"0".repeat(57)}`;
+    const markers = toChartEventMarkers(
       [
         event({
-          type: "deploy_ended",
+          id: "evt-plain",
+          type: "deploy_started",
+          timestamp: "2026-07-17T10:10:00Z",
+        }),
+        event({
+          id: "evt-commit",
+          type: "deploy_started",
+          timestamp: "2026-07-17T10:15:00Z",
           details: {
-            deployId: "dep-1",
-            deployStatus: "succeeded",
+            deployId: "dep-commit",
             commitId: "a1318dbcafe0123",
+            image: `ghcr.io/org/app@${digest}`,
+          } as ServiceEventView["details"],
+        }),
+        event({
+          id: "evt-digest",
+          type: "deploy_started",
+          timestamp: "2026-07-17T10:20:00Z",
+          details: {
+            deployId: "dep-digest",
+            image: `ghcr.io/org/app:v1@${digest}`,
+          } as ServiceEventView["details"],
+        }),
+        event({
+          id: "evt-tag",
+          type: "deploy_started",
+          timestamp: "2026-07-17T10:25:00Z",
+          details: {
+            deployId: "dep-tag",
+            image: "nginx:1.27",
           } as ServiceEventView["details"],
         }),
       ],
       WINDOW_START,
       WINDOW_END,
     );
-    expect(marker.kind).toBe("success");
-    expect(marker.labelKey).toBe("metrics.eventDeployLiveFor");
-    expect(marker.labelParams).toEqual({ commit: "a1318db" });
-    expect(marker.deployId).toBe("dep-1");
+    expect(markers[0]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventDeployStarted",
+    });
+    expect(markers[0].labelParams).toBeUndefined();
+    // Commit SHA wins over image digest, matching Render's `P`.
+    expect(markers[1]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventDeployStartedFor",
+      labelParams: { commit: "a1318db" },
+    });
+    expect(markers[2]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventDeployStartedFor",
+      labelParams: { commit: "9f86d08" },
+    });
+    // Tag-only image references carry no digest and fall back to the plain title.
+    expect(markers[3]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventDeployStarted",
+    });
+    expect(markers[3].labelParams).toBeUndefined();
   });
 
-  it("marks failed deploy_ended statuses as failures", () => {
+  it("marks succeeded, failed, and canceled deploy_ended with short commit or image digest", () => {
+    const digest = `sha256:9f86d08${"0".repeat(57)}`;
+    const [liveCommit, liveDigest, failedCommit, canceledDigest, unknown] =
+      toChartEventMarkers(
+        [
+          event({
+            id: "evt-live-commit",
+            type: "deploy_ended",
+            timestamp: "2026-07-17T10:10:00Z",
+            details: {
+              deployId: "dep-1",
+              deployStatus: "succeeded",
+              commitId: "a1318dbcafe0123",
+            } as ServiceEventView["details"],
+          }),
+          event({
+            id: "evt-live-digest",
+            type: "deploy_ended",
+            timestamp: "2026-07-17T10:15:00Z",
+            details: {
+              deployId: "dep-2",
+              deployStatus: "live",
+              image: `ghcr.io/org/app@${digest}`,
+            } as ServiceEventView["details"],
+          }),
+          event({
+            id: "evt-failed-commit",
+            type: "deploy_ended",
+            timestamp: "2026-07-17T10:20:00Z",
+            details: {
+              deployId: "dep-3",
+              deployStatus: "failed",
+              commitId: "deadbeef1234",
+            } as ServiceEventView["details"],
+          }),
+          event({
+            id: "evt-canceled-digest",
+            type: "deploy_ended",
+            timestamp: "2026-07-17T10:25:00Z",
+            details: {
+              deployId: "dep-4",
+              deployStatus: "canceled",
+              image: digest,
+            } as ServiceEventView["details"],
+          }),
+          event({
+            id: "evt-unknown",
+            type: "deploy_ended",
+            timestamp: "2026-07-17T10:30:00Z",
+            details: {
+              deployId: "dep-5",
+              deployStatus: "mystery",
+              commitId: "a1318dbcafe0123",
+            } as ServiceEventView["details"],
+          }),
+        ],
+        WINDOW_START,
+        WINDOW_END,
+      );
+    expect(liveCommit).toMatchObject({
+      kind: "success",
+      labelKey: "metrics.eventDeployLiveFor",
+      labelParams: { commit: "a1318db" },
+      deployId: "dep-1",
+    });
+    expect(liveDigest).toMatchObject({
+      kind: "success",
+      labelKey: "metrics.eventDeployLiveFor",
+      labelParams: { commit: "9f86d08" },
+      deployId: "dep-2",
+    });
+    expect(failedCommit).toMatchObject({
+      kind: "failure",
+      icon: "close",
+      labelKey: "metrics.eventDeployFailedFor",
+      labelParams: { commit: "deadbee" },
+      deployId: "dep-3",
+    });
+    expect(canceledDigest).toMatchObject({
+      kind: "info",
+      icon: "close",
+      labelKey: "metrics.eventDeployCanceledFor",
+      labelParams: { commit: "9f86d08" },
+      deployId: "dep-4",
+    });
+    expect(unknown).toMatchObject({
+      kind: "info",
+      labelKey: "metrics.eventDeployEnded",
+      deployId: "dep-5",
+    });
+    expect(unknown.labelParams).toBeUndefined();
+  });
+
+  it("marks failed and canceled deploy_ended statuses without commit or digest using plain titles", () => {
     // "failed" is the wire enum (store.RenderDeployStatus); the raw internal
     // statuses are accepted defensively.
     for (const status of [
@@ -85,6 +214,7 @@ describe("toChartEventMarkers", () => {
             type: "deploy_ended",
             details: {
               deployStatus: status,
+              image: "nginx:latest",
             } as ServiceEventView["details"],
           }),
         ],
@@ -92,8 +222,30 @@ describe("toChartEventMarkers", () => {
         WINDOW_END,
       );
       expect(marker.kind).toBe("failure");
+      expect(marker.icon).toBe("close");
       expect(marker.labelKey).toBe("metrics.eventDeployFailed");
+      expect(marker.labelParams).toBeUndefined();
     }
+
+    const [canceled] = toChartEventMarkers(
+      [
+        event({
+          type: "deploy_ended",
+          details: {
+            deployStatus: "canceled",
+            image: "localhost:5000/app:v1",
+          } as ServiceEventView["details"],
+        }),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(canceled).toMatchObject({
+      kind: "info",
+      icon: "close",
+      labelKey: "metrics.eventDeployCanceled",
+    });
+    expect(canceled.labelParams).toBeUndefined();
   });
 
   it("maps lifecycle events to the neutral info treatment", () => {
@@ -106,43 +258,72 @@ describe("toChartEventMarkers", () => {
     expect(marker.labelKey).toBe("metrics.eventServerRestarted");
   });
 
-  it("marks autoscaling_started as start and autoscaling_ended as success with from→to counts", () => {
+  it("titles autoscaling_started and autoscaling_ended by scale direction (Render `P`)", () => {
     const markers = toChartEventMarkers(
       [
         event({
-          id: "evt-scale-start",
+          id: "evt-scale-up-start",
           type: "autoscaling_started",
-          timestamp: "2026-07-17T10:15:00Z",
+          timestamp: "2026-07-17T10:10:00Z",
           details: {
             fromInstances: 1,
             toInstances: 3,
           } as ServiceEventView["details"],
         }),
         event({
-          id: "evt-scale-end",
+          id: "evt-scale-up-end",
           type: "autoscaling_ended",
-          timestamp: "2026-07-17T10:20:00Z",
+          timestamp: "2026-07-17T10:15:00Z",
           details: {
             fromCount: 1,
             toCount: 3,
+          } as ServiceEventView["details"],
+        }),
+        event({
+          id: "evt-scale-down-start",
+          type: "autoscaling_started",
+          timestamp: "2026-07-17T10:20:00Z",
+          details: {
+            fromInstances: 3,
+            toInstances: 1,
+          } as ServiceEventView["details"],
+        }),
+        event({
+          id: "evt-scale-down-end",
+          type: "autoscaling_ended",
+          timestamp: "2026-07-17T10:25:00Z",
+          details: {
+            fromInstances: 3,
+            toInstances: 1,
           } as ServiceEventView["details"],
         }),
       ],
       WINDOW_START,
       WINDOW_END,
     );
-    expect(markers).toHaveLength(2);
-    expect(markers[0].kind).toBe("start");
-    expect(markers[0].labelKey).toBe("metrics.eventAutoscalingStartedRange");
-    expect(markers[0].labelParams).toEqual({ from: "1", to: "3" });
+    expect(markers).toHaveLength(4);
+    expect(markers[0]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventAutoscalingStartingUp",
+    });
+    expect(markers[0].labelParams).toBeUndefined();
     expect(markers[0].typeLabelKey).toBeUndefined();
-    expect(markers[1].kind).toBe("success");
-    expect(markers[1].labelKey).toBe("metrics.eventAutoscalingEndedRange");
-    expect(markers[1].labelParams).toEqual({ from: "1", to: "3" });
-    expect(markers[1].typeLabelKey).toBeUndefined();
+    expect(markers[1]).toMatchObject({
+      kind: "success",
+      labelKey: "metrics.eventAutoscalingScaledUp",
+    });
+    expect(markers[1].labelParams).toBeUndefined();
+    expect(markers[2]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventAutoscalingStartingDown",
+    });
+    expect(markers[3]).toMatchObject({
+      kind: "success",
+      labelKey: "metrics.eventAutoscalingScaledDown",
+    });
   });
 
-  it("falls back to plain autoscaling labels when replica counts are absent or partial", () => {
+  it("falls back to plain autoscaling labels when replica counts are absent, partial, or equal", () => {
     const markers = toChartEventMarkers(
       [
         event({
@@ -168,24 +349,241 @@ describe("toChartEventMarkers", () => {
             toCount: 1,
           } as ServiceEventView["details"],
         }),
+        event({
+          id: "evt-end-equal",
+          type: "autoscaling_ended",
+          timestamp: "2026-07-17T10:30:00Z",
+          details: {
+            fromInstances: 2,
+            toInstances: 2,
+          } as ServiceEventView["details"],
+        }),
       ],
       WINDOW_START,
       WINDOW_END,
     );
-    expect(markers[0].kind).toBe("start");
-    expect(markers[0].labelKey).toBe("metrics.eventAutoscalingStarted");
+    expect(markers[0]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventAutoscalingStarted",
+    });
     expect(markers[0].labelParams).toBeUndefined();
     expect(markers[0].typeLabelKey).toBeUndefined();
 
-    expect(markers[1].kind).toBe("success");
-    expect(markers[1].labelKey).toBe("metrics.eventAutoscalingEnded");
+    expect(markers[1]).toMatchObject({
+      kind: "success",
+      labelKey: "metrics.eventAutoscalingEnded",
+    });
     expect(markers[1].labelParams).toBeUndefined();
-    expect(markers[1].typeLabelKey).toBeUndefined();
 
-    expect(markers[2].kind).toBe("start");
-    expect(markers[2].labelKey).toBe("metrics.eventAutoscalingStartedRange");
-    expect(markers[2].labelParams).toEqual({ from: "0", to: "1" });
+    expect(markers[2]).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventAutoscalingStartingUp",
+    });
+    expect(markers[3]).toMatchObject({
+      kind: "success",
+      labelKey: "metrics.eventAutoscalingEnded",
+    });
   });
+
+  // Render's `P` dynamic titles (w37/033): every service event type whose
+  // required fields events.graphql already selects.
+  it.each([
+    [
+      "server_failed with instanceId",
+      "server_failed",
+      { instanceId: "srv-d0cjkelq67qs70c2pugg-abcde" },
+      {
+        kind: "failure",
+        icon: "warning",
+        labelKey: "metrics.eventServerFailedFor",
+        labelParams: { instance: "abcde" },
+        rendered: "Instance failed: abcde",
+      },
+    ],
+    [
+      "server_failed without instanceId",
+      "server_failed",
+      null,
+      {
+        kind: "failure",
+        icon: "warning",
+        typeLabelKey: "services.eventsTypeInstanceFailed",
+        rendered: "Instance failed",
+      },
+    ],
+    [
+      "commit_ignored with commitId",
+      "commit_ignored",
+      { commitId: "deadbeef1234567890" },
+      {
+        kind: "info",
+        labelKey: "metrics.eventCommitIgnoredFor",
+        labelParams: { commit: "deadbee" },
+        rendered: "Deploy skipped for deadbee",
+      },
+    ],
+    [
+      "commit_ignored without commitId",
+      "commit_ignored",
+      null,
+      {
+        kind: "info",
+        typeLabelKey: "services.eventsTypeCommitIgnored",
+        rendered: "Commit ignored",
+      },
+    ],
+    [
+      "maintenance_mode_enabled turned on",
+      "maintenance_mode_enabled",
+      { maintenanceEnabled: true },
+      {
+        kind: "info",
+        labelKey: "metrics.eventMaintenanceModeEnabled",
+        rendered: "Maintenance mode enabled",
+      },
+    ],
+    [
+      "maintenance_mode_enabled turned off",
+      "maintenance_mode_enabled",
+      { maintenanceEnabled: false },
+      {
+        kind: "info",
+        labelKey: "metrics.eventMaintenanceModeDisabled",
+        rendered: "Maintenance mode disabled",
+      },
+    ],
+    [
+      "maintenance_mode_enabled pre-migration (null)",
+      "maintenance_mode_enabled",
+      { maintenanceEnabled: null },
+      {
+        kind: "info",
+        typeLabelKey: "services.eventsTypeMaintenanceModeChanged",
+        rendered: "Maintenance mode config changed",
+      },
+    ],
+    [
+      "autoscaling_config_changed enabled",
+      "autoscaling_config_changed",
+      { autoscalingMinTo: 1, autoscalingMaxTo: 3 },
+      {
+        kind: "info",
+        labelKey: "metrics.eventAutoscalingChanged",
+        rendered: "Autoscaling config changed",
+      },
+    ],
+    [
+      "autoscaling_config_changed disabled",
+      "autoscaling_config_changed",
+      {
+        autoscalingMinFrom: 1,
+        autoscalingMaxFrom: 3,
+        autoscalingMinTo: null,
+        autoscalingMaxTo: null,
+      },
+      {
+        kind: "info",
+        labelKey: "metrics.eventAutoscalingDisabled",
+        rendered: "Autoscaling disabled",
+      },
+    ],
+    [
+      "autoscaling_config_changed pre-migration (all bounds null)",
+      "autoscaling_config_changed",
+      null,
+      {
+        kind: "info",
+        labelKey: "metrics.eventAutoscalingChanged",
+        rendered: "Autoscaling config changed",
+      },
+    ],
+    [
+      "instance_count_changed",
+      "instance_count_changed",
+      { instanceCountFrom: 1, instanceCountTo: 3 },
+      {
+        kind: "info",
+        labelKey: "metrics.eventManuallyScaledInstances",
+        rendered: "Manually scaled instances",
+      },
+    ],
+    [
+      "initial_deploy_hook_ended succeeded",
+      "initial_deploy_hook_ended",
+      { status: "succeeded" },
+      {
+        kind: "info",
+        labelKey: "metrics.eventInitialDeployHookSucceeded",
+        rendered: "Initial deploy hook succeeded",
+      },
+    ],
+    [
+      "initial_deploy_hook_ended failed",
+      "initial_deploy_hook_ended",
+      { status: "failed" },
+      {
+        kind: "info",
+        labelKey: "metrics.eventInitialDeployHookFailed",
+        rendered: "Initial deploy hook failed",
+      },
+    ],
+    [
+      "initial_deploy_hook_ended canceled",
+      "initial_deploy_hook_ended",
+      { status: "canceled" },
+      {
+        kind: "info",
+        labelKey: "metrics.eventInitialDeployHookCanceled",
+        rendered: "Initial deploy hook canceled",
+      },
+    ],
+    [
+      "initial_deploy_hook_ended missing status",
+      "initial_deploy_hook_ended",
+      null,
+      {
+        kind: "info",
+        typeLabelKey: "services.eventsTypeInitialDeployHookEnded",
+        rendered: "Initial deploy hook ended",
+      },
+    ],
+    [
+      "initial_deploy_hook_ended unknown status",
+      "initial_deploy_hook_ended",
+      { status: "toString" },
+      {
+        kind: "info",
+        typeLabelKey: "services.eventsTypeInitialDeployHookEnded",
+        rendered: "Initial deploy hook ended",
+      },
+    ],
+  ] as const)(
+    "formats Render's dynamic title for %s",
+    (_, type, details, expected) => {
+      const [marker] = toChartEventMarkers(
+        [event({ type, details: details as ServiceEventView["details"] })],
+        WINDOW_START,
+        WINDOW_END,
+      );
+      expect(marker.kind).toBe(expected.kind);
+      if ("icon" in expected) expect(marker.icon).toBe(expected.icon);
+      if ("labelKey" in expected)
+        expect(marker.labelKey).toBe(expected.labelKey);
+      if ("labelParams" in expected)
+        expect(marker.labelParams).toEqual(expected.labelParams);
+      else expect(marker.labelParams).toBeUndefined();
+      if ("typeLabelKey" in expected)
+        expect(marker.typeLabelKey).toBe(expected.typeLabelKey);
+      else expect(marker.typeLabelKey).toBeUndefined();
+
+      const t = (key: string, params?: Record<string, string>) =>
+        (en[key as keyof typeof en] ?? key).replace(
+          /\{(\w+)\}/g,
+          (_, name) => params?.[name] ?? `{${name}}`,
+        );
+      expect(chartEventLabel(marker, t)).toBe(expected.rendered);
+    },
+  );
 
   it("falls back to a humanized type for unknown events", () => {
     const [marker] = toChartEventMarkers(

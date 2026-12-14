@@ -168,18 +168,33 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "배포 시작됨",
     description: "Chart event-marker label: a deploy began",
   },
+  "metrics.eventDeployStartedFor": {
+    message: "{commit} 배포 시작됨",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy began, with its short commit SHA or image digest (w37/033)",
+  },
   "metrics.eventDeployLiveFor": {
     message: "{commit} 배포 라이브",
     description:
-      "Chart event-marker label: a deploy went live, with its commit short id",
+      "Chart event-marker label, Render's `P`: a deploy went live, with its short commit SHA or image digest (w37/033)",
   },
   "metrics.eventDeployLive": {
     message: "배포 라이브",
     description: "Chart event-marker label: a deploy went live (no commit id)",
   },
+  "metrics.eventDeployFailedFor": {
+    message: "{commit} 배포 실패",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy failed, with its short commit SHA or image digest (w37/033)",
+  },
   "metrics.eventDeployFailed": {
     message: "배포 실패",
     description: "Chart event-marker label: a deploy failed",
+  },
+  "metrics.eventDeployCanceledFor": {
+    message: "{commit} 배포 취소됨",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy was canceled, with its short commit SHA or image digest (w37/033)",
   },
   "metrics.eventDeployCanceled": {
     message: "배포 취소됨",
@@ -189,6 +204,41 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "배포 종료됨",
     description:
       "Chart event-marker label: a deploy finished with an unrecognized status",
+  },
+  "metrics.eventServerFailedFor": {
+    message: "인스턴스 실패: {instance}",
+    description:
+      "Chart event-marker label, Render's `P`: an instance failed, naming its last five instance-id characters (w37/033)",
+  },
+  "metrics.eventCommitIgnoredFor": {
+    message: "{commit} 배포 건너뜀",
+    description:
+      "Chart event-marker label, Render's `P`: a commit was ignored, with its short commit SHA (w37/033)",
+  },
+  "metrics.eventMaintenanceModeEnabled": {
+    message: "유지 보수 모드 활성화됨",
+    description:
+      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+  },
+  "metrics.eventMaintenanceModeDisabled": {
+    message: "유지 보수 모드 비활성화됨",
+    description:
+      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+  },
+  "metrics.eventInitialDeployHookSucceeded": {
+    message: "초기 배포 훅 성공",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook succeeded (w37/033)",
+  },
+  "metrics.eventInitialDeployHookFailed": {
+    message: "초기 배포 훅 실패",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook failed (w37/033)",
+  },
+  "metrics.eventInitialDeployHookCanceled": {
+    message: "초기 배포 훅 취소됨",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook was canceled (w37/033)",
   },
   "metrics.eventBuildStarted": {
     message: "빌드 시작됨",
@@ -248,33 +298,49 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       'Chart event-marker label: the platform lifted its suspension of the service or database (Render\'s "Resumed by Render", w37/m1013, w37/032)',
   },
-  "metrics.eventInstanceCountChanged": {
-    message: "인스턴스 수 변경됨",
-    description: "Chart event-marker label: manual scaling changed the count",
+  "metrics.eventManuallyScaledInstances": {
+    message: "인스턴스 수동 확장됨",
+    description:
+      "Chart event-marker label, Render's `P`: manual scaling changed the instance count (w37/033)",
   },
   "metrics.eventAutoscalingStarted": {
     message: "자동 확장 시작됨",
     description:
       "Chart event-marker label: autoscaling began (no instance counts)",
   },
-  "metrics.eventAutoscalingStartedRange": {
-    message: "자동 확장 시작됨 ({from} → {to})",
+  "metrics.eventAutoscalingStartingUp": {
+    message: "자동 확장기가 스케일 업을 시작함",
     description:
-      "Chart event-marker label: autoscaling began, with from→to instance counts",
+      "Chart event-marker label, Render's `P`: autoscaler began scaling up (w37/033)",
+  },
+  "metrics.eventAutoscalingStartingDown": {
+    message: "자동 확장기가 스케일 다운을 시작함",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaler began scaling down (w37/033)",
   },
   "metrics.eventAutoscalingEnded": {
     message: "자동 확장 종료됨",
     description:
       "Chart event-marker label: autoscaling finished (no instance counts)",
   },
-  "metrics.eventAutoscalingEndedRange": {
-    message: "자동 확장 종료됨 ({from} → {to})",
+  "metrics.eventAutoscalingScaledUp": {
+    message: "자동 확장기가 스케일 업을 완료함",
     description:
-      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+      "Chart event-marker label, Render's `P`: autoscaler finished scaling up (w37/033)",
+  },
+  "metrics.eventAutoscalingScaledDown": {
+    message: "자동 확장기가 스케일 다운을 완료함",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaler finished scaling down (w37/033)",
   },
   "metrics.eventAutoscalingChanged": {
     message: "자동 확장 구성 변경됨",
     description: "Chart event-marker label: autoscaling settings changed",
+  },
+  "metrics.eventAutoscalingDisabled": {
+    message: "자동 확장 비활성화됨",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaling was turned off (w37/033)",
   },
   "metrics.eventPlanChanged": {
     message: "인스턴스 유형 변경됨",

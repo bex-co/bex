@@ -261,6 +261,73 @@ describe("EventTimeline", () => {
       expect.stringContaining("Resumed by bex"),
     ]);
   });
+
+  it("renders Render's dynamic titles for service events in timeline rows (w37/033)", () => {
+    eventsState.events = [
+      event("server-fail", "server_failed", "2026-07-15T09:55:00Z", {
+        instanceId: "srv-web-abcde",
+      } as ServiceEventView["details"]),
+      event("commit-skip", "commit_ignored", "2026-07-15T09:50:00Z", {
+        commitId: "deadbeef123456",
+      } as ServiceEventView["details"]),
+      event("maint-on", "maintenance_mode_enabled", "2026-07-15T09:45:00Z", {
+        maintenanceEnabled: true,
+      } as ServiceEventView["details"]),
+      event(
+        "autoscale-off",
+        "autoscaling_config_changed",
+        "2026-07-15T09:40:00Z",
+        {
+          autoscalingMinFrom: 1,
+          autoscalingMaxFrom: 3,
+          autoscalingMinTo: null,
+          autoscalingMaxTo: null,
+        } as ServiceEventView["details"],
+      ),
+      event("autoscale-up", "autoscaling_started", "2026-07-15T09:35:00Z", {
+        fromInstances: 1,
+        toInstances: 2,
+      } as ServiceEventView["details"]),
+      event("autoscale-down", "autoscaling_ended", "2026-07-15T09:30:00Z", {
+        fromInstances: 2,
+        toInstances: 1,
+      } as ServiceEventView["details"]),
+      event("manual-scale", "instance_count_changed", "2026-07-15T09:25:00Z"),
+      event("hook-ok", "initial_deploy_hook_ended", "2026-07-15T09:20:00Z", {
+        status: "succeeded",
+      } as ServiceEventView["details"]),
+      event("deploy-fail", "deploy_ended", "2026-07-15T09:15:00Z", {
+        deployStatus: "failed",
+        commitId: "a1318dbcafe0123",
+      } as ServiceEventView["details"]),
+      event("deploy-start", "deploy_started", "2026-07-15T09:10:00Z", {
+        commitId: "a1318dbcafe0123",
+      } as ServiceEventView["details"]),
+    ];
+    render(
+      <EventTimeline
+        serviceId="srv-web"
+        startTime="2026-07-15T09:00:00Z"
+        endTime="2026-07-15T10:00:00Z"
+        onSelectEvent={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByRole("region", { name: "Event timeline" });
+    const rows = within(panel).getAllByRole("button");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Instance failed: abcde"),
+      expect.stringContaining("Deploy skipped for deadbee"),
+      expect.stringContaining("Maintenance mode enabled"),
+      expect.stringContaining("Autoscaling disabled"),
+      expect.stringContaining("Autoscaler starting to scale up"),
+      expect.stringContaining("Autoscaler scaled down"),
+      expect.stringContaining("Manually scaled instances"),
+      expect.stringContaining("Initial deploy hook succeeded"),
+      expect.stringContaining("Deploy failed for a1318db"),
+      expect.stringContaining("Deploy started for a1318db"),
+    ]);
+  });
 });
 
 // w37/006: an event selected from its badge or from the list opens in the

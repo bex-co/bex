@@ -168,18 +168,33 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "デプロイ開始",
     description: "Chart event-marker label: a deploy began",
   },
+  "metrics.eventDeployStartedFor": {
+    message: "{commit} のデプロイ開始",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy began, with its short commit SHA or image digest (w37/033)",
+  },
   "metrics.eventDeployLiveFor": {
     message: "{commit} のデプロイが公開",
     description:
-      "Chart event-marker label: a deploy went live, with its commit short id",
+      "Chart event-marker label, Render's `P`: a deploy went live, with its short commit SHA or image digest (w37/033)",
   },
   "metrics.eventDeployLive": {
     message: "デプロイが公開",
     description: "Chart event-marker label: a deploy went live (no commit id)",
   },
+  "metrics.eventDeployFailedFor": {
+    message: "{commit} のデプロイ失敗",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy failed, with its short commit SHA or image digest (w37/033)",
+  },
   "metrics.eventDeployFailed": {
     message: "デプロイ失敗",
     description: "Chart event-marker label: a deploy failed",
+  },
+  "metrics.eventDeployCanceledFor": {
+    message: "{commit} のデプロイをキャンセル",
+    description:
+      "Chart event-marker label, Render's `P`: a deploy was canceled, with its short commit SHA or image digest (w37/033)",
   },
   "metrics.eventDeployCanceled": {
     message: "デプロイをキャンセル",
@@ -189,6 +204,41 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "デプロイ終了",
     description:
       "Chart event-marker label: a deploy finished with an unrecognized status",
+  },
+  "metrics.eventServerFailedFor": {
+    message: "インスタンスの障害: {instance}",
+    description:
+      "Chart event-marker label, Render's `P`: an instance failed, naming its last five instance-id characters (w37/033)",
+  },
+  "metrics.eventCommitIgnoredFor": {
+    message: "{commit} のデプロイをスキップ",
+    description:
+      "Chart event-marker label, Render's `P`: a commit was ignored, with its short commit SHA (w37/033)",
+  },
+  "metrics.eventMaintenanceModeEnabled": {
+    message: "メンテナンスモードを有効化",
+    description:
+      "Chart event-marker label, Render's `P`: maintenance mode was turned on (w37/033)",
+  },
+  "metrics.eventMaintenanceModeDisabled": {
+    message: "メンテナンスモードを無効化",
+    description:
+      "Chart event-marker label, Render's `P`: maintenance mode was turned off (w37/033)",
+  },
+  "metrics.eventInitialDeployHookSucceeded": {
+    message: "初回デプロイフックが成功",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook succeeded (w37/033)",
+  },
+  "metrics.eventInitialDeployHookFailed": {
+    message: "初回デプロイフックが失敗",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook failed (w37/033)",
+  },
+  "metrics.eventInitialDeployHookCanceled": {
+    message: "初回デプロイフックをキャンセル",
+    description:
+      "Chart event-marker label, Render's `P`: the initial deploy hook was canceled (w37/033)",
   },
   "metrics.eventBuildStarted": {
     message: "ビルド開始",
@@ -248,33 +298,49 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       'Chart event-marker label: the platform lifted its suspension of the service or database (Render\'s "Resumed by Render", w37/m1013, w37/032)',
   },
-  "metrics.eventInstanceCountChanged": {
-    message: "インスタンス数を変更",
-    description: "Chart event-marker label: manual scaling changed the count",
+  "metrics.eventManuallyScaledInstances": {
+    message: "インスタンスを手動スケーリング",
+    description:
+      "Chart event-marker label, Render's `P`: manual scaling changed the instance count (w37/033)",
   },
   "metrics.eventAutoscalingStarted": {
     message: "オートスケーリング開始",
     description:
       "Chart event-marker label: autoscaling began (no instance counts)",
   },
-  "metrics.eventAutoscalingStartedRange": {
-    message: "オートスケーリング開始（{from} → {to}）",
+  "metrics.eventAutoscalingStartingUp": {
+    message: "オートスケーラーがスケールアップを開始",
     description:
-      "Chart event-marker label: autoscaling began, with from→to instance counts",
+      "Chart event-marker label, Render's `P`: autoscaler began scaling up (w37/033)",
+  },
+  "metrics.eventAutoscalingStartingDown": {
+    message: "オートスケーラーがスケールダウンを開始",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaler began scaling down (w37/033)",
   },
   "metrics.eventAutoscalingEnded": {
     message: "オートスケーリング終了",
     description:
       "Chart event-marker label: autoscaling finished (no instance counts)",
   },
-  "metrics.eventAutoscalingEndedRange": {
-    message: "オートスケーリング終了（{from} → {to}）",
+  "metrics.eventAutoscalingScaledUp": {
+    message: "オートスケーラーがスケールアップ完了",
     description:
-      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+      "Chart event-marker label, Render's `P`: autoscaler finished scaling up (w37/033)",
+  },
+  "metrics.eventAutoscalingScaledDown": {
+    message: "オートスケーラーがスケールダウン完了",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaler finished scaling down (w37/033)",
   },
   "metrics.eventAutoscalingChanged": {
     message: "オートスケーリング設定を変更",
     description: "Chart event-marker label: autoscaling settings changed",
+  },
+  "metrics.eventAutoscalingDisabled": {
+    message: "オートスケーリングを無効化",
+    description:
+      "Chart event-marker label, Render's `P`: autoscaling was turned off (w37/033)",
   },
   "metrics.eventPlanChanged": {
     message: "インスタンスタイプを変更",
