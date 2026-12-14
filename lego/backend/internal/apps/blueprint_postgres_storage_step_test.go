@@ -17,13 +17,16 @@ limitations under the License.
 package apps
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -203,6 +206,70 @@ func TestBlueprintDatabaseStorageJudgedAgainstPostSyncPlan(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The plan and the real apply judge a declared diskSizeGB against the plan
+// the sync leaves the database on, exactly as the API's combined plan-and-disk
+// update does — not against the current plan's floor. Reaching the new
+// (smaller) floor on a plan downgrade applies; asking below the current
+// size still refuses on both paths and writes nothing.
+func TestBlueprintDatabaseApplyJudgesDeclaredSizeAgainstPostSyncPlan(t *testing.T) {
+	liveDB := func(plan string, storageGB int32) *appv1alpha1.Database {
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "dpg-test", Namespace: "default",
+				Labels: map[string]string{core.LabelTenant: "tea-a"},
+			},
+			Spec: appv1alpha1.DatabaseSpec{Name: "db", Plan: plan, Version: "16", StorageGB: storageGB},
+		}
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	apply := func(t *testing.T, live *appv1alpha1.Database, want appv1alpha1.DatabaseSpec, fields map[string]BlueprintField) (*appv1alpha1.Database, error) {
+		t.Helper()
+		svc := &Service{Base: &core.Base{
+			Client:    fakeClient(live.DeepCopy()),
+			Namespace: "default",
+			Workspace: fakeWorkspace{"id-a": "tea-a"},
+			Clock:     func() time.Time { return blueprintTestNow },
+		}}
+		_, err := svc.applyDatabase(ctx, parsedDatabase{name: "db", spec: want, fields: fields}, core.EnvironmentAssignment{}, []appv1alpha1.Database{*live.DeepCopy()})
+		var got appv1alpha1.Database
+		if getErr := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "dpg-test"}, &got); getErr != nil {
+			t.Fatalf("get applied database: %v", getErr)
+		}
+		return &got, err
+	}
+
+	fields := map[string]BlueprintField{"plan": {}, "diskSizeGB": {}}
+	want := appv1alpha1.DatabaseSpec{Name: "db", Plan: "basic-1gb", StorageGB: 5}
+
+	// Preview: ApplyBlueprintDatabaseSpec accepts reaching the new floor.
+	probe := liveDB("1c-2g", 0)
+	changed, err := ApplyBlueprintDatabaseSpec(probe, want, fields, blueprintTestNow)
+	if err != nil || !changed || probe.Spec.Plan != "basic-1gb" {
+		t.Fatalf("preview: changed=%v err=%v plan=%q, want the downgrade to basic-1gb", changed, err, probe.Spec.Plan)
+	}
+
+	// The real apply verb agrees: 5 GB is the new plan's floor, not a shrink
+	// below the old plan's 10 GB floor.
+	got, err := apply(t, liveDB("1c-2g", 0), want, fields)
+	if err != nil {
+		t.Fatalf("apply refused a size at the post-sync floor: %v", err)
+	}
+	if got.Spec.Plan != "basic-1gb" || postgres.DatabaseStorageHighWater(got) != 5 {
+		t.Fatalf("applied plan=%q effective storage=%d, want basic-1gb at 5 GB", got.Spec.Plan, postgres.DatabaseStorageHighWater(got))
+	}
+
+	// Control: a declared size below the current size still refuses on the
+	// real apply path and writes nothing.
+	shrinkFields := map[string]BlueprintField{"diskSizeGB": {}}
+	got, err = apply(t, liveDB("basic-1gb", 10), appv1alpha1.DatabaseSpec{Name: "db", StorageGB: 5}, shrinkFields)
+	if err == nil {
+		t.Fatalf("apply allowed shrinking 10 GB to 5 GB")
+	}
+	if got.Spec.Plan != "basic-1gb" || got.Spec.StorageGB != 10 {
+		t.Fatalf("refused shrink wrote plan=%q storage=%d, want unchanged basic-1gb/10", got.Spec.Plan, got.Spec.StorageGB)
+	}
 }
 
 // A new Blueprint database takes Render's create sizes: 1 GB or a multiple of

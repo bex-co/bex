@@ -6008,12 +6008,10 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		if db.spec.DatabaseUser != "" && db.spec.DatabaseUser != existing.Spec.EffectiveDatabaseUser(existing.Name) {
 			return refuseIfFailed(fmt.Errorf("%w: database %q user is immutable after creation", core.ErrBadRequest, db.name))
 		}
-		if _, diskSizeDeclared := db.fields["diskSizeGB"]; diskSizeDeclared {
-			allocated := postgres.DatabaseStorageHighWater(existing)
-			if db.spec.StorageGB < allocated {
-				return refuseIfFailed(fmt.Errorf("%w: database %q storage is grow-only: requested %d GB is below the allocated %d GB", core.ErrBadRequest, db.name, db.spec.StorageGB, allocated))
-			}
-		}
+		// A declared diskSizeGB is judged below, by ApplyBlueprintDatabaseSpec
+		// against the plan the sync leaves the database on — the same judge
+		// the plan previews with, so the two cannot drift apart (a downgrade
+		// to a smaller floor reaching that floor is no shrink).
 		// One instant for the whole sync: the storage wait check and the
 		// increase stamp must agree.
 		now := s.Now()
