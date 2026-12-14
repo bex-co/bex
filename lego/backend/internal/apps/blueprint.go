@@ -2508,28 +2508,41 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 	if err != nil {
 		return BlueprintView{}, err
 	}
+	tenantID := s.resolveTenantID(ctx)
+	b, err := s.Blueprints.GetBlueprint(ctx, bpID, tenantID)
+	if err != nil {
+		return BlueprintView{}, store.MapError(err)
+	}
+	updated, err := s.updateLoadedBlueprint(ctx, tenantID, bpID, b, req)
+	if err != nil {
+		return BlueprintView{}, err
+	}
+	return s.blueprintView(ctx, updated), nil
+}
+
+func (s *Service) updateLoadedBlueprint(ctx context.Context, tenantID, bpID string, b store.Blueprint, req UpdateBlueprintRequest) (store.Blueprint, error) {
 	if req.Name == nil && req.AutoSync == nil && req.Path == nil && req.Branch == nil {
-		return BlueprintView{}, fmt.Errorf("%w: at least one of name/autoSync/path/branch must be provided", core.ErrBadRequest)
+		return store.Blueprint{}, fmt.Errorf("%w: at least one of name/autoSync/path/branch must be provided", core.ErrBadRequest)
 	}
 	if req.Branch != nil {
 		trimmed := strings.TrimSpace(*req.Branch)
 		if trimmed == "" {
-			return BlueprintView{}, fmt.Errorf("%w: branch cannot be empty", core.ErrBadRequest)
+			return store.Blueprint{}, fmt.Errorf("%w: branch cannot be empty", core.ErrBadRequest)
 		}
 		req.Branch = &trimmed
 	}
 	if req.Name != nil {
 		trimmed, err := core.TrimmedLabel(*req.Name)
 		if err != nil {
-			return BlueprintView{}, err
+			return store.Blueprint{}, err
 		}
 		if trimmed == "" {
-			return BlueprintView{}, fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
+			return store.Blueprint{}, fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
 		}
 		req.Name = &trimmed
 	}
 	if req.Path != nil && *req.Path == "" {
-		return BlueprintView{}, fmt.Errorf("%w: path cannot be empty", core.ErrBadRequest)
+		return store.Blueprint{}, fmt.Errorf("%w: path cannot be empty", core.ErrBadRequest)
 	}
 	// The same allowlist discovery enforces (codex-security round-6 #14): a
 	// later sync fetches this stored path with the workspace's GitHub
@@ -2539,14 +2552,9 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 	if req.Path != nil {
 		clean, err := approvedBlueprintPath(*req.Path)
 		if err != nil {
-			return BlueprintView{}, err
+			return store.Blueprint{}, err
 		}
 		req.Path = &clean
-	}
-	tenantID := s.resolveTenantID(ctx)
-	b, err := s.Blueprints.GetBlueprint(ctx, bpID, tenantID)
-	if err != nil {
-		return BlueprintView{}, store.MapError(err)
 	}
 	// A rename follows the create's rule (w8/250). A Blueprint that awaits its
 	// first approval is checked when it is approved, and a rename that only
@@ -2554,10 +2562,10 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 	if req.Name != nil && !strings.EqualFold(*req.Name, b.Name) && b.Status != store.BlueprintStatusCreated {
 		taken, err := s.blueprintNameTaken(ctx, tenantID, *req.Name, b.ID)
 		if err != nil {
-			return BlueprintView{}, err
+			return store.Blueprint{}, err
 		}
 		if taken {
-			return BlueprintView{}, errBlueprintNameTaken(*req.Name)
+			return store.Blueprint{}, errBlueprintNameTaken(*req.Name)
 		}
 	}
 	// A new branch or a new path must hold the Blueprint file, as Render's
@@ -2567,10 +2575,10 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 	branchChanged := req.Branch != nil && *req.Branch != b.Branch
 	if branchChanged || (req.Path != nil && *req.Path != b.Path) {
 		if err := s.RequireMissingKeyGrants(ctx, core.KeyGitView); err != nil {
-			return BlueprintView{}, err
+			return store.Blueprint{}, err
 		}
 		if s.GitFetcher == nil {
-			return BlueprintView{}, ErrBlueprintFetchUnavailable
+			return store.Blueprint{}, ErrBlueprintFetchUnavailable
 		}
 		branch, path := b.Branch, b.Path
 		if branchChanged {
@@ -2582,13 +2590,13 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 		if _, _, _, err := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, b.Repo, branch, path); err != nil {
 			reason, message := classifyBlueprintFetchError(err, b.Repo, path, branch)
 			if !branchChanged && reason == BlueprintFetchFileNotFound {
-				return BlueprintView{}, core.NewNotFoundError(string(reason), message, nil)
+				return store.Blueprint{}, core.NewNotFoundError(string(reason), message, nil)
 			}
-			return BlueprintView{}, blueprintFetchRefusal(reason, message, nil)
+			return store.Blueprint{}, blueprintFetchRefusal(reason, message, nil)
 		}
 	}
 	if req.AutoSync != nil && *req.AutoSync && !b.AutoSync && s.repoPushesUnreachable(ctx, tenantID, b.Repo) {
-		return BlueprintView{}, errAutoSyncUnreachable()
+		return store.Blueprint{}, errAutoSyncUnreachable()
 	}
 	var newStatus *string
 	// A Blueprint whose first sync awaits approval stays created, as on
@@ -2604,9 +2612,9 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 	}
 	updated, err := s.Blueprints.UpdateBlueprint(ctx, bpID, tenantID, req.Name, req.AutoSync, req.Path, req.Branch, newStatus, nil)
 	if err != nil {
-		return BlueprintView{}, store.MapError(err)
+		return store.Blueprint{}, store.MapError(err)
 	}
-	return s.blueprintView(ctx, updated), nil
+	return updated, nil
 }
 
 // DisconnectBlueprint stops syncing and hides the blueprint from the workspace.

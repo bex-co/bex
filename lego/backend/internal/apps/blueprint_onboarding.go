@@ -1208,6 +1208,15 @@ func (in createBlueprintArgs) source() (repo, name string, err error) {
 func (s *Service) createBlueprintTool(ctx context.Context, in createBlueprintArgs) (BlueprintPlanResult, error) {
 	repo, name, err := in.source()
 	if err != nil {
+		if owner := core.NamedWorkspace(ctx); owner != "" {
+			ctx = core.WithWorkspace(ctx, owner)
+		}
+		if authErr := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "apps.CreatePlannedBlueprint", core.RelCanCreate); authErr != nil {
+			return BlueprintPlanResult{}, authErr
+		}
+		if grantErr := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsManage, core.KeyGitView); grantErr != nil {
+			return BlueprintPlanResult{}, grantErr
+		}
 		return BlueprintPlanResult{}, err
 	}
 	mode := store.BlueprintExistingCreateNew
@@ -1282,16 +1291,6 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	if err != nil {
 		return nil, updateBlueprintResult{}, err
 	}
-	if err := in.checkSettings(); err != nil {
-		return nil, updateBlueprintResult{}, err
-	}
-	if in.Path != nil {
-		clean, err := approvedBlueprintPath(*in.Path)
-		if err != nil {
-			return nil, updateBlueprintResult{}, err
-		}
-		in.Path = &clean
-	}
 	// The edit right is checked even when nothing changes: a no-op answer must
 	// not tell a read-only member the update succeeded. This check's row is
 	// the call's one row, an edit's and a no-op's alike (w37/m947).
@@ -1302,9 +1301,20 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	if err != nil {
 		return nil, updateBlueprintResult{}, err
 	}
-	stored, err := s.Blueprints.GetBlueprint(scoped, storageID, s.resolveTenantID(scoped))
+	tenantID := s.resolveTenantID(scoped)
+	stored, err := s.Blueprints.GetBlueprint(scoped, storageID, tenantID)
 	if err != nil {
 		return nil, updateBlueprintResult{}, store.MapError(err)
+	}
+	if err := in.checkSettings(); err != nil {
+		return nil, updateBlueprintResult{}, err
+	}
+	if in.Path != nil {
+		clean, err := approvedBlueprintPath(*in.Path)
+		if err != nil {
+			return nil, updateBlueprintResult{}, err
+		}
+		in.Path = &clean
 	}
 	var trimmedName string
 	if in.Name != nil {
@@ -1322,14 +1332,12 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	if !changed {
 		return mcputil.WithWarning(out, blueprintUpdateNoOpNotice), out, nil
 	}
-	// UpdateBlueprint authorizes the same edit again; its row would be the
-	// call's second (w34-routine/120).
-	updated, err := s.UpdateBlueprint(core.WithDeferredAllowedWriteAudit(ctx), bpID, owner, UpdateBlueprintRequest{
+	updated, err := s.updateLoadedBlueprint(scoped, tenantID, storageID, stored, UpdateBlueprintRequest{
 		Name: in.Name, AutoSync: in.AutoSync, Path: in.Path, Branch: in.Branch})
 	if err != nil {
 		return nil, updateBlueprintResult{}, err
 	}
-	out.Blueprint = toRenderBlueprint(updated)
+	out.Blueprint = toRenderBlueprint(toBlueprintView(updated))
 	if branchChanged || pathChanged {
 		// An unexported helper names no audit verb of its own: the plan
 		// records PlanBlueprint's.
