@@ -70,6 +70,10 @@ import { formatInstanceMemory } from "@/features/services/lib/instance-type";
 import { repoCommitUrl } from "@/features/services/lib/repo";
 import type { ServiceBase } from "@/features/services/lib/service-base";
 import type { ServiceView } from "@/features/services/types";
+import {
+  AutoscalingDirection,
+  AutoscalingResource,
+} from "@/graphql/definitions";
 
 const AUTOSCALING_DOCS_URL =
   "https://bex.co/docs/platform/scaling#enable-autoscaling";
@@ -497,6 +501,22 @@ function autoscalingReason(
   to: number | null,
   t: Translate,
 ): string | null {
+  const reason = details?.autoscalingReason;
+  if (reason) {
+    if (reason.direction === AutoscalingDirection.BelowTarget) {
+      return t("metrics.eventDetailAutoscalingBelowTarget");
+    }
+    if (reason.direction === AutoscalingDirection.AboveTarget) {
+      if (reason.resource === AutoscalingResource.Cpu) {
+        return t("metrics.eventDetailAutoscalingCpuAboveTarget");
+      }
+      if (reason.resource === AutoscalingResource.Memory) {
+        return t("metrics.eventDetailAutoscalingMemoryAboveTarget");
+      }
+    }
+    return null;
+  }
+
   const { currentCPU, targetCPU, currentMemory, targetMemory } = details ?? {};
   const hasCpu = currentCPU != null && targetCPU != null;
   const hasMemory = currentMemory != null && targetMemory != null;
@@ -505,11 +525,21 @@ function autoscalingReason(
   const cpuAbove = hasCpu && currentCPU > targetCPU;
   const memoryAbove = hasMemory && currentMemory > targetMemory;
 
-  if (from != null && to != null && to < from && !cpuAbove && !memoryAbove) {
-    return t("metrics.eventDetailAutoscalingBelowTarget");
+  if (from != null && to != null && to < from) {
+    return !cpuAbove && !memoryAbove
+      ? t("metrics.eventDetailAutoscalingBelowTarget")
+      : null;
   }
   if (cpuAbove && memoryAbove) {
-    return currentCPU - targetCPU >= currentMemory - targetMemory
+    const cpuScore =
+      targetCPU > 0 && targetMemory > 0
+        ? currentCPU * targetMemory
+        : currentCPU - targetCPU;
+    const memoryScore =
+      targetCPU > 0 && targetMemory > 0
+        ? currentMemory * targetCPU
+        : currentMemory - targetMemory;
+    return cpuScore >= memoryScore
       ? t("metrics.eventDetailAutoscalingCpuAboveTarget")
       : t("metrics.eventDetailAutoscalingMemoryAboveTarget");
   }

@@ -255,9 +255,11 @@ type ServiceEventRow struct {
 	// like ArtifactMessage, from the same column.
 	JobEvictionReason string
 	// CurrentCPU, TargetCPU, CurrentMemory, and TargetMemory are an
-	// autoscaling_started fact's rounded utilization percentages and configured
-	// targets (w33/m752). Nil on autoscaling_ended, bounds-only transitions,
-	// and pre-migration rows. Attached by attachAutoscalingMetrics.
+	// autoscaling_started or autoscaling_ended fact's rounded utilization
+	// percentages and configured targets (w33/m752, w37/034). Nil on
+	// bounds-only transitions and pre-migration rows. Attached by
+	// attachAutoscalingMetrics (with paired :started fallback for historical
+	// autoscaling_ended rows written before w37/034).
 	CurrentCPU    *int32
 	TargetCPU     *int32
 	CurrentMemory *int32
@@ -1230,40 +1232,89 @@ func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow)
 	return out, nil
 }
 
-// attachAutoscalingMetrics fills CurrentCPU, TargetCPU, CurrentMemory, and
-// TargetMemory on autoscaling_started fact rows in one read (w33/m752),
-// keeping the feed's UNION projection unchanged.
-func (s *PGStore) attachAutoscalingMetrics(ctx context.Context, rows []ServiceEventRow) error {
-	at := map[string][]int{}
-	for i, r := range rows {
-		if r.Source == EventSourceFact && ServiceEventFactType(r.FactType) == EventFactAutoscalingStarted {
-			key := factSourceKey(r.Key)
-			at[key] = append(at[key], i)
-		}
+// autoscalingMetricsSnapshot holds the four optional utilization columns of an
+// autoscaling fact row.
+type autoscalingMetricsSnapshot struct {
+	currentCPU    *int32
+	targetCPU     *int32
+	currentMemory *int32
+	targetMemory  *int32
+}
+
+func (m autoscalingMetricsSnapshot) present() bool {
+	return m.currentCPU != nil || m.targetCPU != nil || m.currentMemory != nil || m.targetMemory != nil
+}
+
+// pairedAutoscalingStartedKey returns the paired :started source_key for an
+// autoscaling:<appID>:<transitionID>:ended fact so historical autoscaling_ended
+// rows written before w37/034 recover their triggering utilization snapshot.
+func pairedAutoscalingStartedKey(endedKey string) (string, bool) {
+	if !strings.HasPrefix(endedKey, "autoscaling:") || !strings.HasSuffix(endedKey, ":ended") {
+		return "", false
 	}
-	if len(at) == 0 {
+	return strings.TrimSuffix(endedKey, ":ended") + ":started", true
+}
+
+// attachAutoscalingMetrics fills CurrentCPU, TargetCPU, CurrentMemory, and
+// TargetMemory on autoscaling_started and autoscaling_ended fact rows in one
+// read (w33/m752, w37/034), keeping the feed's UNION projection unchanged.
+// For historical autoscaling_ended rows whose own utilization columns are NULL,
+// it falls back to the paired :started fact's snapshot in the same query.
+func (s *PGStore) attachAutoscalingMetrics(ctx context.Context, rows []ServiceEventRow) error {
+	keys := map[string]struct{}{}
+	targets := make([]int, 0)
+	for i, r := range rows {
+		if r.Source != EventSourceFact {
+			continue
+		}
+		ft := ServiceEventFactType(r.FactType)
+		if ft != EventFactAutoscalingStarted && ft != EventFactAutoscalingEnded {
+			continue
+		}
+		key := factSourceKey(r.Key)
+		keys[key] = struct{}{}
+		if ft == EventFactAutoscalingEnded {
+			if startedKey, ok := pairedAutoscalingStartedKey(key); ok {
+				keys[startedKey] = struct{}{}
+			}
+		}
+		targets = append(targets, i)
+	}
+	if len(targets) == 0 {
 		return nil
 	}
 	found, err := s.Pool.Query(ctx,
 		`SELECT source_key, current_cpu, target_cpu, current_memory, target_memory
 		 FROM service_event_facts WHERE source_key = ANY($1)`,
-		slices.Collect(maps.Keys(at)))
+		slices.Collect(maps.Keys(keys)))
 	if err != nil {
 		return fmt.Errorf("read autoscaling metrics: %w", err)
 	}
 	defer found.Close()
+	byKey := make(map[string]autoscalingMetricsSnapshot, len(keys))
 	for found.Next() {
 		var key string
-		var currentCPU, targetCPU, currentMemory, targetMemory *int32
-		if err := found.Scan(&key, &currentCPU, &targetCPU, &currentMemory, &targetMemory); err != nil {
+		var snap autoscalingMetricsSnapshot
+		if err := found.Scan(&key, &snap.currentCPU, &snap.targetCPU, &snap.currentMemory, &snap.targetMemory); err != nil {
 			return fmt.Errorf("read autoscaling metrics: %w", err)
 		}
-		for _, i := range at[key] {
-			rows[i].CurrentCPU, rows[i].TargetCPU = currentCPU, targetCPU
-			rows[i].CurrentMemory, rows[i].TargetMemory = currentMemory, targetMemory
-		}
+		byKey[key] = snap
 	}
-	return found.Err()
+	if err := found.Err(); err != nil {
+		return err
+	}
+	for _, i := range targets {
+		key := factSourceKey(rows[i].Key)
+		snap := byKey[key]
+		if !snap.present() && ServiceEventFactType(rows[i].FactType) == EventFactAutoscalingEnded {
+			if startedKey, ok := pairedAutoscalingStartedKey(key); ok {
+				snap = byKey[startedKey]
+			}
+		}
+		rows[i].CurrentCPU, rows[i].TargetCPU = snap.currentCPU, snap.targetCPU
+		rows[i].CurrentMemory, rows[i].TargetMemory = snap.currentMemory, snap.targetMemory
+	}
+	return nil
 }
 
 // attachFactMessages fills the details fact rows keep beyond the feed's

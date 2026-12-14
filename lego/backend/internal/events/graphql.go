@@ -135,6 +135,36 @@ var endReasonGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+var autoscalingDirectionGQLEnum = graphql.NewEnum(graphql.EnumConfig{
+	Name: "AutoscalingDirection",
+	Values: graphql.EnumValueConfigMap{
+		AutoscalingDirectionAboveTarget: &graphql.EnumValueConfig{Value: AutoscalingDirectionAboveTarget},
+		AutoscalingDirectionBelowTarget: &graphql.EnumValueConfig{Value: AutoscalingDirectionBelowTarget},
+		AutoscalingDirectionUnknown:     &graphql.EnumValueConfig{Value: AutoscalingDirectionUnknown},
+	},
+})
+
+var autoscalingResourceGQLEnum = graphql.NewEnum(graphql.EnumConfig{
+	Name: "AutoscalingResource",
+	Values: graphql.EnumValueConfigMap{
+		AutoscalingResourceAllMetrics:         &graphql.EnumValueConfig{Value: AutoscalingResourceAllMetrics},
+		AutoscalingResourceConcurrentRequests: &graphql.EnumValueConfig{Value: AutoscalingResourceConcurrentRequests},
+		AutoscalingResourceCPU:                &graphql.EnumValueConfig{Value: AutoscalingResourceCPU},
+		AutoscalingResourceMemory:             &graphql.EnumValueConfig{Value: AutoscalingResourceMemory},
+		AutoscalingResourceUnknown:            &graphql.EnumValueConfig{Value: AutoscalingResourceUnknown},
+	},
+})
+
+// autoscalingReasonGQLType is Render's GraphQL AutoscalingReason on
+// AutoscalingStarted and AutoscalingEnded (w37/034).
+var autoscalingReasonGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "AutoscalingReason",
+	Fields: graphql.Fields{
+		"direction": gqlutil.Typed(graphql.NewNonNull(autoscalingDirectionGQLEnum), func(r AutoscalingReason) any { return r.Direction }),
+		"resource":  gqlutil.Typed(graphql.NewNonNull(autoscalingResourceGQLEnum), func(r AutoscalingReason) any { return r.Resource }),
+	},
+})
+
 // eventDetailsGQLType is the per-type payload, flattened: a field is null for a
 // type that does not define it (GraphQL has no ergonomic union-per-type here, and
 // a client selects only the fields its type needs anyway).
@@ -199,8 +229,17 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"targetCPU":     gqlutil.IntField(func(d Details) any { return d.TargetCPU }),
 		"currentMemory": gqlutil.IntField(func(d Details) any { return d.CurrentMemory }),
 		"targetMemory":  gqlutil.IntField(func(d Details) any { return d.TargetMemory }),
-		"branchFrom":    gqlutil.StrField(func(d Details) any { return d.BranchFrom }),
-		"branchTo":      gqlutil.StrField(func(d Details) any { return d.BranchTo }),
+		// autoscaling_started and autoscaling_ended (w37/034): Render's typed
+		// AutoscalingReason { direction resource }; named autoscalingReason
+		// because reason owns BuildDeployEndReason.
+		"autoscalingReason": &graphql.Field{Type: autoscalingReasonGQLType, Resolve: gqlutil.Field(func(d Details) any {
+			if d.AutoscalingReason == nil {
+				return nil
+			}
+			return *d.AutoscalingReason
+		})},
+		"branchFrom": gqlutil.StrField(func(d Details) any { return d.BranchFrom }),
+		"branchTo":   gqlutil.StrField(func(d Details) any { return d.BranchTo }),
 		// cron_job_run_ended (w4/m114) and job_run_ended (w38/m1052): the run's
 		// crr- id (cron only), and the failed run's container exit status
 		// beside reasonCode non_zero_exit / oom_killed.

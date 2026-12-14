@@ -1085,6 +1085,26 @@ export type Autoscaling = {
   targetMemoryPercent: Maybe<Scalars['Int']['output']>;
 };
 
+export enum AutoscalingDirection {
+  AboveTarget = 'ABOVE_TARGET',
+  BelowTarget = 'BELOW_TARGET',
+  Unknown = 'UNKNOWN'
+}
+
+export type AutoscalingReason = {
+  __typename: 'AutoscalingReason';
+  direction: AutoscalingDirection;
+  resource: AutoscalingResource;
+};
+
+export enum AutoscalingResource {
+  AllMetrics = 'ALL_METRICS',
+  ConcurrentRequests = 'CONCURRENT_REQUESTS',
+  Cpu = 'CPU',
+  Memory = 'MEMORY',
+  Unknown = 'UNKNOWN'
+}
+
 export enum AvatarType {
   Account = 'ACCOUNT',
   Workspace = 'WORKSPACE'
@@ -7897,6 +7917,7 @@ export type ServiceEventDetails = {
   autoscalingMemoryTo: Maybe<Scalars['Int']['output']>;
   autoscalingMinFrom: Maybe<Scalars['Int']['output']>;
   autoscalingMinTo: Maybe<Scalars['Int']['output']>;
+  autoscalingReason: Maybe<AutoscalingReason>;
   backupFailureReason: Maybe<Scalars['String']['output']>;
   branchFrom: Maybe<Scalars['String']['output']>;
   branchTo: Maybe<Scalars['String']['output']>;

@@ -327,10 +327,13 @@ type ServiceEventFact struct {
 	BuildID string
 	Message string
 	// CurrentCPU, TargetCPU, CurrentMemory, and TargetMemory belong to
-	// autoscaling_started (w33/m752): rounded utilization percentages and
-	// configured targets captured when a utilization-driven transition began.
-	// Persisted only on EventFactAutoscalingStarted; left NULL on all other
-	// fact types.
+	// autoscaling_started and autoscaling_ended (w33/m752, w37/034): rounded
+	// utilization percentages and configured targets captured when a
+	// utilization-driven transition began. Persisted only on
+	// EventFactAutoscalingStarted and EventFactAutoscalingEnded; left NULL on
+	// all other fact types. REST/MCP emit the four integers on
+	// autoscaling_started only; GraphQL derives Render's autoscalingReason on
+	// both.
 	CurrentCPU    *int32
 	TargetCPU     *int32
 	CurrentMemory *int32
@@ -514,7 +517,7 @@ func (s *PGStore) pairInstanceExit(ctx context.Context, exit ServiceEventFact) e
 // insertArgs is the fact's insertServiceEventFactSQL arguments, in column order.
 func (f ServiceEventFact) insertArgs() []any {
 	var currentCPU, targetCPU, currentMemory, targetMemory *int32
-	if f.Type == EventFactAutoscalingStarted {
+	if f.Type == EventFactAutoscalingStarted || f.Type == EventFactAutoscalingEnded {
 		currentCPU, targetCPU = f.CurrentCPU, f.TargetCPU
 		currentMemory, targetMemory = f.CurrentMemory, f.TargetMemory
 	}

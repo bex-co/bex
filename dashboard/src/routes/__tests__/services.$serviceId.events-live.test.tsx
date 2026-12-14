@@ -99,6 +99,7 @@ function event(id: string, type: string, offset: number, status = "") {
       targetCPU: null,
       currentMemory: null,
       targetMemory: null,
+      autoscalingReason: null,
       maintenanceEnabled: null,
       fromURI: null,
       toURI: null,

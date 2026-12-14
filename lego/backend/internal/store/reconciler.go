@@ -3616,9 +3616,16 @@ func appendAutoscalingFacts(facts []ServiceEventFact, appID string, transition *
 	if transition.State == appv1alpha1.AutoscalingTransitionEnded {
 		if finishedAt, parseErr := time.Parse(time.RFC3339Nano, transition.FinishedAt); parseErr == nil {
 			facts = append(facts, ServiceEventFact{
-				SourceKey: fmt.Sprintf("autoscaling:%s:%s:ended", appID, transition.TransitionID),
-				AppID:     appID, Type: EventFactAutoscalingEnded, At: finishedAt,
-				FromCount: &from, ToCount: &to,
+				SourceKey:     fmt.Sprintf("autoscaling:%s:%s:ended", appID, transition.TransitionID),
+				AppID:         appID,
+				Type:          EventFactAutoscalingEnded,
+				At:            finishedAt,
+				FromCount:     &from,
+				ToCount:       &to,
+				CurrentCPU:    transition.CurrentCPU,
+				TargetCPU:     transition.TargetCPU,
+				CurrentMemory: transition.CurrentMemory,
+				TargetMemory:  transition.TargetMemory,
 			})
 		}
 	}

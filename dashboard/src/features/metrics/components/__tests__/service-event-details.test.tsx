@@ -6,6 +6,10 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import type { ServiceBase } from "@/features/services/lib/service-base";
 import type { ServiceView } from "@/features/services/types";
+import {
+  AutoscalingDirection,
+  AutoscalingResource,
+} from "@/graphql/definitions";
 import { EventTimelinePanel } from "../event-timeline-panel";
 import { serviceEventDetails } from "../service-event-details";
 import {
@@ -732,7 +736,97 @@ describe("serviceEventDetails", () => {
       );
       expect(screen.getByText("All metrics below target")).toBeVisible();
 
-      // autoscaling_ended without recorded targets omits Reason cleanly.
+      // autoscaling_ended with Render's typed autoscalingReason renders Reason
+      // for CPU above target, Memory above target, and All metrics below target
+      // (w37/034), without needing currentCPU/targetCPU on autoscaling_ended.
+      rerender(
+        <SelectedEventHost
+          event={makeEvent("autoscaling_ended", {
+            fromInstances: 1,
+            toInstances: 3,
+            autoscalingReason: {
+              __typename: "AutoscalingReason",
+              direction: AutoscalingDirection.AboveTarget,
+              resource: AutoscalingResource.Cpu,
+            },
+          })}
+        />,
+      );
+      expect(screen.getByText("Reason")).toBeVisible();
+      expect(screen.getByText("CPU above target")).toBeVisible();
+      expect(screen.getByText("1 instance")).toBeVisible();
+      expect(screen.getByText("3 instances")).toBeVisible();
+
+      rerender(
+        <SelectedEventHost
+          event={makeEvent("autoscaling_ended", {
+            fromInstances: 2,
+            toInstances: 4,
+            autoscalingReason: {
+              __typename: "AutoscalingReason",
+              direction: AutoscalingDirection.AboveTarget,
+              resource: AutoscalingResource.Memory,
+            },
+          })}
+        />,
+      );
+      expect(screen.getByText("Reason")).toBeVisible();
+      expect(screen.getByText("Memory above target")).toBeVisible();
+
+      rerender(
+        <SelectedEventHost
+          event={makeEvent("autoscaling_ended", {
+            fromInstances: 3,
+            toInstances: 1,
+            autoscalingReason: {
+              __typename: "AutoscalingReason",
+              direction: AutoscalingDirection.BelowTarget,
+              resource: AutoscalingResource.AllMetrics,
+            },
+          })}
+        />,
+      );
+      expect(screen.getByText("Reason")).toBeVisible();
+      expect(screen.getByText("All metrics below target")).toBeVisible();
+
+      // Explicit UNKNOWN / unmapped autoscalingReason omits Reason without
+      // falling back to raw utilization fields.
+      rerender(
+        <SelectedEventHost
+          event={makeEvent("autoscaling_ended", {
+            fromInstances: 1,
+            toInstances: 3,
+            currentCPU: 95,
+            targetCPU: 80,
+            autoscalingReason: {
+              __typename: "AutoscalingReason",
+              direction: AutoscalingDirection.Unknown,
+              resource: AutoscalingResource.Unknown,
+            },
+          })}
+        />,
+      );
+      expect(screen.queryByText("Reason")).toBeNull();
+
+      // autoscaling_started prefers autoscalingReason when present.
+      rerender(
+        <SelectedEventHost
+          event={makeEvent("autoscaling_started", {
+            fromInstances: 1,
+            toInstances: 3,
+            currentCPU: 95,
+            targetCPU: 80,
+            autoscalingReason: {
+              __typename: "AutoscalingReason",
+              direction: AutoscalingDirection.AboveTarget,
+              resource: AutoscalingResource.Memory,
+            },
+          })}
+        />,
+      );
+      expect(screen.getByText("Memory above target")).toBeVisible();
+
+      // autoscaling_ended without recorded reason or targets omits Reason cleanly.
       rerender(
         <SelectedEventHost
           event={makeEvent("autoscaling_ended", {
@@ -975,6 +1069,21 @@ describe("serviceEventDetails", () => {
       expect(screen.getByText("1 个实例")).toBeVisible();
       expect(screen.getByText("3 个实例")).toBeVisible();
       expect(screen.getByRole("link", { name: "管理设置" })).toBeVisible();
+
+      rerender(
+        <SelectedEventHost
+          event={makeEvent("autoscaling_ended", {
+            fromInstances: 3,
+            toInstances: 1,
+            autoscalingReason: {
+              __typename: "AutoscalingReason",
+              direction: AutoscalingDirection.BelowTarget,
+              resource: AutoscalingResource.AllMetrics,
+            },
+          })}
+        />,
+      );
+      expect(screen.getByText("所有指标均低于目标值")).toBeVisible();
     });
   });
 });

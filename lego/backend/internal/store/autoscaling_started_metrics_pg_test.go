@@ -30,11 +30,13 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w33/m752: migration 0382, Reconciler.recordAutoscalingObservations, and
-// PGStore.attachAutoscalingMetrics persist and load current_cpu, target_cpu,
-// current_memory, and target_memory on autoscaling_started facts across both
-// ListServiceEvents and GetServiceEvent, preserve explicit 0% utilization, and
-// leave autoscaling_ended and legacy/bounds-only rows NULL.
+// w33/m752, w37/034: migration 0382, Reconciler.recordAutoscalingObservations,
+// and PGStore.attachAutoscalingMetrics persist and load current_cpu, target_cpu,
+// current_memory, and target_memory on both autoscaling_started and
+// autoscaling_ended facts across ListServiceEvents and GetServiceEvent,
+// preserve explicit 0% utilization, recover paired :started metrics for
+// historical NULL autoscaling_ended rows, and leave bounds-only/legacy and
+// non-autoscaling rows NULL.
 func TestPGAutoscalingStartedMetricsAttachToListAndGet(t *testing.T) {
 	ctx := context.Background()
 	uri := os.Getenv("BEX_TEST_DB_URI")
@@ -140,23 +142,16 @@ func TestPGAutoscalingStartedMetricsAttachToListAndGet(t *testing.T) {
 				t.Fatalf("unexpected row order: %s, %s", ended.FactType, started.FactType)
 			}
 
-			checkStarted := func(label string, row ServiceEventRow) {
+			checkMetrics := func(label string, row ServiceEventRow) {
 				t.Helper()
 				assertOptInt32(t, label+".CurrentCPU", row.CurrentCPU, tc.currentCPU)
 				assertOptInt32(t, label+".TargetCPU", row.TargetCPU, tc.targetCPU)
 				assertOptInt32(t, label+".CurrentMemory", row.CurrentMemory, tc.currentMemory)
 				assertOptInt32(t, label+".TargetMemory", row.TargetMemory, tc.targetMemory)
 			}
-			checkEnded := func(label string, row ServiceEventRow) {
-				t.Helper()
-				assertOptInt32(t, label+".CurrentCPU", row.CurrentCPU, nil)
-				assertOptInt32(t, label+".TargetCPU", row.TargetCPU, nil)
-				assertOptInt32(t, label+".CurrentMemory", row.CurrentMemory, nil)
-				assertOptInt32(t, label+".TargetMemory", row.TargetMemory, nil)
-			}
 
-			checkStarted("List(started)", started)
-			checkEnded("List(ended)", ended)
+			checkMetrics("List(started)", started)
+			checkMetrics("List(ended)", ended)
 
 			for _, row := range page {
 				eventID := ids.Derive(ids.Event, row.Key)
@@ -165,30 +160,89 @@ func TestPGAutoscalingStartedMetricsAttachToListAndGet(t *testing.T) {
 					t.Fatalf("GetServiceEvent(%s): %v", eventID, err)
 				}
 				if row.FactType == string(EventFactAutoscalingStarted) {
-					checkStarted("Get(started)", lookup.Event)
+					checkMetrics("Get(started)", lookup.Event)
 				} else {
-					checkEnded("Get(ended)", lookup.Event)
+					checkMetrics("Get(ended)", lookup.Event)
 				}
 			}
 		})
 	}
 
-	t.Run("non-started fact ignores utilization columns on insert", func(t *testing.T) {
+	t.Run("historical null autoscaling_ended recovers paired started metrics", func(t *testing.T) {
 		app, err := st.CreateApp(ctx, App{
-			TenantID: ten.ID, Name: "as-ended-guard", Image: "nginx:1.25", Type: "web_service",
+			TenantID: ten.ID, Name: "as-legacy-ended", Image: "nginx:1.25", Type: "web_service",
 			Branch: "main", Port: 80, Replicas: 1, Tier: "starter",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		sourceKey := fmt.Sprintf("autoscaling:%s:direct-ended:ended", app.ID)
+		startedKey := fmt.Sprintf("autoscaling:%s:tr-legacy:started", app.ID)
+		endedKey := fmt.Sprintf("autoscaling:%s:tr-legacy:ended", app.ID)
+		if _, err := st.InsertServiceEventFact(ctx, ServiceEventFact{
+			SourceKey:     startedKey,
+			AppID:         app.ID,
+			Type:          EventFactAutoscalingStarted,
+			At:            startedAt,
+			FromCount:     new(int32(1)),
+			ToCount:       new(int32(3)),
+			CurrentCPU:    new(int32(91)),
+			TargetCPU:     new(int32(70)),
+			CurrentMemory: new(int32(40)),
+			TargetMemory:  new(int32(80)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate an autoscaling_ended row written before w37/034 with NULL columns.
+		if _, err := st.InsertServiceEventFact(ctx, ServiceEventFact{
+			SourceKey: endedKey,
+			AppID:     app.ID,
+			Type:      EventFactAutoscalingEnded,
+			At:        finishedAt,
+			FromCount: new(int32(1)),
+			ToCount:   new(int32(3)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Filter to autoscaling_ended alone so :started is absent from the page.
+		page, err := st.ListServiceEvents(ctx, app.ID, ten.ID, ServiceEventFilter{
+			FactTypes: []string{string(EventFactAutoscalingEnded)},
+			Limit:     10,
+		})
+		if err != nil || len(page) != 1 {
+			t.Fatalf("ListServiceEvents(ended) = (%d, %v), want 1", len(page), err)
+		}
+		assertOptInt32(t, "List(legacy ended).CurrentCPU", page[0].CurrentCPU, new(int32(91)))
+		assertOptInt32(t, "List(legacy ended).TargetCPU", page[0].TargetCPU, new(int32(70)))
+		assertOptInt32(t, "List(legacy ended).CurrentMemory", page[0].CurrentMemory, new(int32(40)))
+		assertOptInt32(t, "List(legacy ended).TargetMemory", page[0].TargetMemory, new(int32(80)))
+
+		eventID := ids.Derive(ids.Event, page[0].Key)
+		lookup, err := st.GetServiceEvent(ctx, ten.ID, eventID)
+		if err != nil {
+			t.Fatalf("GetServiceEvent(%s): %v", eventID, err)
+		}
+		assertOptInt32(t, "Get(legacy ended).CurrentCPU", lookup.Event.CurrentCPU, new(int32(91)))
+		assertOptInt32(t, "Get(legacy ended).TargetCPU", lookup.Event.TargetCPU, new(int32(70)))
+		assertOptInt32(t, "Get(legacy ended).CurrentMemory", lookup.Event.CurrentMemory, new(int32(40)))
+		assertOptInt32(t, "Get(legacy ended).TargetMemory", lookup.Event.TargetMemory, new(int32(80)))
+	})
+
+	t.Run("non-autoscaling fact ignores utilization columns on insert", func(t *testing.T) {
+		app, err := st.CreateApp(ctx, App{
+			TenantID: ten.ID, Name: "as-non-scaling-guard", Image: "nginx:1.25", Type: "web_service",
+			Branch: "main", Port: 80, Replicas: 1, Tier: "starter",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sourceKey := fmt.Sprintf("server-failed:%s:direct", app.ID)
 		inserted, err := st.InsertServiceEventFact(ctx, ServiceEventFact{
 			SourceKey:     sourceKey,
 			AppID:         app.ID,
-			Type:          EventFactAutoscalingEnded,
+			Type:          EventFactServerFailed,
 			At:            finishedAt,
-			FromCount:     new(int32(2)),
-			ToCount:       new(int32(3)),
+			ReasonCode:    EventReasonOOMKilled,
 			CurrentCPU:    new(int32(95)),
 			TargetCPU:     new(int32(70)),
 			CurrentMemory: new(int32(80)),

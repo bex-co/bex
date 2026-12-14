@@ -138,11 +138,16 @@ query ServiceEvents(
       fromCount
       toCount
       # autoscaling_started (w33/m752, w37/m1064): observed vs target CPU/memory
-      # percentages for Render's autoscaling Reason line.
+      # percentages; autoscalingReason (w37/034): Render's typed direction +
+      # resource on both autoscaling_started and autoscaling_ended.
       currentCPU
       targetCPU
       currentMemory
       targetMemory
+      autoscalingReason {
+        direction
+        resource
+      }
       # maintenance_mode_enabled / _uri_updated (w3/m317, w37/m1064).
       maintenanceEnabled
       fromURI

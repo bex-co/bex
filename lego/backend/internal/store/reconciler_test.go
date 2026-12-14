@@ -132,6 +132,55 @@ func TestAutoscalingRelistRecoversSupersededTransitions(t *testing.T) {
 	}
 }
 
+func TestAppendAutoscalingFactsCarriesUtilizationToEnded(t *testing.T) {
+	startedAt := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	finishedAt := startedAt.Add(30 * time.Second)
+	transition := &appv1alpha1.AutoscalingStatus{
+		TransitionID:  "tr-1",
+		FromReplicas:  1,
+		ToReplicas:    3,
+		State:         appv1alpha1.AutoscalingTransitionEnded,
+		StartedAt:     startedAt.Format(time.RFC3339Nano),
+		FinishedAt:    finishedAt.Format(time.RFC3339Nano),
+		CurrentCPU:    new(int32(92)),
+		TargetCPU:     new(int32(70)),
+		CurrentMemory: new(int32(65)),
+		TargetMemory:  new(int32(80)),
+	}
+	facts := appendAutoscalingFacts(nil, "srv-1", transition)
+	if len(facts) != 2 {
+		t.Fatalf("got %d facts, want 2: %+v", len(facts), facts)
+	}
+	for _, f := range facts {
+		if f.CurrentCPU == nil || *f.CurrentCPU != 92 ||
+			f.TargetCPU == nil || *f.TargetCPU != 70 ||
+			f.CurrentMemory == nil || *f.CurrentMemory != 65 ||
+			f.TargetMemory == nil || *f.TargetMemory != 80 {
+			t.Errorf("fact %s utilization = (%v,%v,%v,%v), want (92,70,65,80)",
+				f.Type, f.CurrentCPU, f.TargetCPU, f.CurrentMemory, f.TargetMemory)
+		}
+		args := f.insertArgs()
+		if args[20] == nil || args[21] == nil || args[22] == nil || args[23] == nil {
+			t.Errorf("fact %s insertArgs dropped utilization: %v", f.Type, args[20:24])
+		}
+	}
+	nonScaling := ServiceEventFact{
+		Type:       EventFactServerFailed,
+		CurrentCPU: new(int32(92)), TargetCPU: new(int32(70)),
+	}.insertArgs()
+	for idx := 20; idx <= 23; idx++ {
+		if nonScaling[idx].(*int32) != nil {
+			t.Errorf("non-autoscaling insertArgs[%d] = %v, want nil", idx, nonScaling[idx])
+		}
+	}
+	if got, ok := pairedAutoscalingStartedKey("autoscaling:srv-1:tr-1:ended"); !ok || got != "autoscaling:srv-1:tr-1:started" {
+		t.Errorf("pairedAutoscalingStartedKey = (%q, %v), want (autoscaling:srv-1:tr-1:started, true)", got, ok)
+	}
+	if _, ok := pairedAutoscalingStartedKey("server-failed:srv-1:ended"); ok {
+		t.Errorf("pairedAutoscalingStartedKey matched non-autoscaling key")
+	}
+}
+
 func newTestReconciler(t *testing.T) (*Reconciler, *memStore, client.Client) {
 	t.Helper()
 	scheme := runtime.NewScheme()

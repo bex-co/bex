@@ -835,6 +835,25 @@ type Autoscaling {
   targetMemoryPercent: Int
 }
 
+enum AutoscalingDirection {
+  ABOVE_TARGET
+  BELOW_TARGET
+  UNKNOWN
+}
+
+type AutoscalingReason {
+  direction: AutoscalingDirection!
+  resource: AutoscalingResource!
+}
+
+enum AutoscalingResource {
+  ALL_METRICS
+  CONCURRENT_REQUESTS
+  CPU
+  MEMORY
+  UNKNOWN
+}
+
 enum AvatarType {
   ACCOUNT
   WORKSPACE
@@ -3918,6 +3937,7 @@ type ServiceEventDetails {
   autoscalingMemoryTo: Int
   autoscalingMinFrom: Int
   autoscalingMinTo: Int
+  autoscalingReason: AutoscalingReason
   backupFailureReason: String
   branchFrom: String
   branchTo: String

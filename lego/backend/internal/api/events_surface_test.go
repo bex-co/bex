@@ -1596,10 +1596,13 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 	}
 }
 
-// w33/m752: REST (list-events & retrieve-event webhook hydration), GraphQL
-// (serviceEvents & serviceEvent), and MCP (list_events & get_service_event)
-// agree on autoscaling_started currentCPU/targetCPU/currentMemory/targetMemory
-// integers (including 0%) and omit all four on autoscaling_ended and legacy rows.
+// w33/m752, w37/034: REST (list-events & retrieve-event webhook hydration),
+// GraphQL (serviceEvents & serviceEvent), and MCP (list_events &
+// get_service_event) agree on autoscaling_started currentCPU/targetCPU/
+// currentMemory/targetMemory integers (including 0%) and omit all four on
+// autoscaling_ended and legacy rows, while GraphQL exposes Render's typed
+// autoscalingReason { direction resource } on both autoscaling_started and
+// autoscaling_ended without altering Render's REST/MCP Autoscaling Ended schema.
 func TestAutoscalingStartedMetricsSurfaceParity(t *testing.T) {
 	baseAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	one, two, three := int32(1), int32(2), int32(3)
@@ -1635,6 +1638,23 @@ func TestAutoscalingStartedMetricsSurfaceParity(t *testing.T) {
 			FromCount: &one, ToCount: &three,
 			CurrentCPU: new(int32(85)), TargetCPU: new(int32(70)),
 		},
+		{
+			Key: "fact:autoscaling:srv:t2:ended", At: baseAt.Add(-5 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingEnded),
+			FromCount: &three, ToCount: &one,
+			CurrentCPU: new(int32(0)), TargetCPU: new(int32(70)),
+		},
+		{
+			Key: "fact:autoscaling:srv:t3:ended", At: baseAt.Add(-6 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingEnded),
+			FromCount: &one, ToCount: &two,
+			CurrentMemory: new(int32(88)), TargetMemory: new(int32(60)),
+		},
+		{
+			Key: "fact:autoscaling:srv:t4:ended", At: baseAt.Add(-7 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingEnded),
+			FromCount: &one, ToCount: &two,
+		},
 	}}
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: fake})
@@ -1645,6 +1665,19 @@ func TestAutoscalingStartedMetricsSurfaceParity(t *testing.T) {
 		{"fromInstances": float64(1), "toInstances": float64(2), "currentMemory": float64(88), "targetMemory": float64(60)},
 		{"fromInstances": float64(1), "toInstances": float64(2)},
 		{"fromInstances": float64(1), "toInstances": float64(3)},
+		{"fromInstances": float64(3), "toInstances": float64(1)},
+		{"fromInstances": float64(1), "toInstances": float64(2)},
+		{"fromInstances": float64(1), "toInstances": float64(2)},
+	}
+	wantReasons := []map[string]any{
+		{"direction": events.AutoscalingDirectionAboveTarget, "resource": events.AutoscalingResourceCPU},
+		{"direction": events.AutoscalingDirectionBelowTarget, "resource": events.AutoscalingResourceAllMetrics},
+		{"direction": events.AutoscalingDirectionAboveTarget, "resource": events.AutoscalingResourceMemory},
+		nil,
+		{"direction": events.AutoscalingDirectionAboveTarget, "resource": events.AutoscalingResourceCPU},
+		{"direction": events.AutoscalingDirectionBelowTarget, "resource": events.AutoscalingResourceAllMetrics},
+		{"direction": events.AutoscalingDirectionAboveTarget, "resource": events.AutoscalingResourceMemory},
+		nil,
 	}
 
 	checkWire := func(label string, i int, got map[string]any) {
@@ -1678,7 +1711,7 @@ func TestAutoscalingStartedMetricsSurfaceParity(t *testing.T) {
 	}
 
 	// --- GraphQL serviceEvents & serviceEvent ---------------------------------
-	const fields = `{ fromCount toCount currentCPU targetCPU currentMemory targetMemory }`
+	const fields = `{ fromCount toCount currentCPU targetCPU currentMemory targetMemory autoscalingReason { direction resource } }`
 	gqlList := gql(t, h, `{ serviceEvents(serviceId: "web", type: "autoscaling_started,autoscaling_ended", startTime: "2026-12-01T00:00:00Z") { id type details `+fields+` } }`)["serviceEvents"].([]any)
 	if len(gqlList) != len(wantDetails) {
 		t.Fatalf("GraphQL list = %d, want %d", len(gqlList), len(wantDetails))
@@ -1692,6 +1725,18 @@ func TestAutoscalingStartedMetricsSurfaceParity(t *testing.T) {
 		for _, key := range []string{"currentCPU", "targetCPU", "currentMemory", "targetMemory"} {
 			if det[key] != want[key] {
 				t.Errorf("%s[%d] %s = %v, want %v", label, i, key, det[key], want[key])
+			}
+		}
+		wantReason := wantReasons[i]
+		gotReason := det["autoscalingReason"]
+		if wantReason == nil {
+			if gotReason != nil {
+				t.Errorf("%s[%d] autoscalingReason = %v, want nil", label, i, gotReason)
+			}
+		} else {
+			gotMap, ok := gotReason.(map[string]any)
+			if !ok || gotMap["direction"] != wantReason["direction"] || gotMap["resource"] != wantReason["resource"] {
+				t.Errorf("%s[%d] autoscalingReason = %v, want %v", label, i, gotReason, wantReason)
 			}
 		}
 	}

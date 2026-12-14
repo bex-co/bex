@@ -346,3 +346,104 @@ func TestAutoscalingStartedDetailsEmitUtilizationTelemetry(t *testing.T) {
 		})
 	}
 }
+
+// w37/034: deriveAutoscalingReason maps utilization snapshots to Render's
+// GraphQL AutoscalingReason on both autoscaling_started and autoscaling_ended,
+// while leaving REST/MCP autoscaling_ended strictly {fromInstances,toInstances}.
+func TestDeriveAutoscalingReason(t *testing.T) {
+	one, two, three := int32(1), int32(2), int32(3)
+	for _, tc := range []struct {
+		name          string
+		from, to      *int32
+		currentCPU    *int32
+		targetCPU     *int32
+		currentMemory *int32
+		targetMemory  *int32
+		want          *AutoscalingReason
+	}{
+		{
+			name: "cpu above target", from: &one, to: &three,
+			currentCPU: new(int32(92)), targetCPU: new(int32(80)),
+			want: &AutoscalingReason{Direction: AutoscalingDirectionAboveTarget, Resource: AutoscalingResourceCPU},
+		},
+		{
+			name: "memory above target", from: &one, to: &two,
+			currentMemory: new(int32(88)), targetMemory: new(int32(75)),
+			want: &AutoscalingReason{Direction: AutoscalingDirectionAboveTarget, Resource: AutoscalingResourceMemory},
+		},
+		{
+			name: "both above target higher cpu ratio wins", from: &one, to: &three,
+			currentCPU: new(int32(85)), targetCPU: new(int32(70)),
+			currentMemory: new(int32(92)), targetMemory: new(int32(80)),
+			want: &AutoscalingReason{Direction: AutoscalingDirectionAboveTarget, Resource: AutoscalingResourceCPU},
+		},
+		{
+			name: "both above target higher memory ratio wins despite equal diff", from: &one, to: &three,
+			currentCPU: new(int32(95)), targetCPU: new(int32(80)),
+			currentMemory: new(int32(45)), targetMemory: new(int32(30)),
+			want: &AutoscalingReason{Direction: AutoscalingDirectionAboveTarget, Resource: AutoscalingResourceMemory},
+		},
+		{
+			name: "both above target exact ratio tie prefers cpu", from: &one, to: &three,
+			currentCPU: new(int32(100)), targetCPU: new(int32(50)),
+			currentMemory: new(int32(80)), targetMemory: new(int32(40)),
+			want: &AutoscalingReason{Direction: AutoscalingDirectionAboveTarget, Resource: AutoscalingResourceCPU},
+		},
+		{
+			name: "scale down all metrics below target including zero", from: &three, to: &one,
+			currentCPU: new(int32(0)), targetCPU: new(int32(70)),
+			currentMemory: new(int32(18)), targetMemory: new(int32(80)),
+			want: &AutoscalingReason{Direction: AutoscalingDirectionBelowTarget, Resource: AutoscalingResourceAllMetrics},
+		},
+		{
+			name: "scale down single dimension below target", from: &three, to: &two,
+			currentCPU: new(int32(0)), targetCPU: new(int32(70)),
+			want: &AutoscalingReason{Direction: AutoscalingDirectionBelowTarget, Resource: AutoscalingResourceAllMetrics},
+		},
+		{
+			name: "scale down contradictory above target yields nil", from: &three, to: &one,
+			currentCPU: new(int32(90)), targetCPU: new(int32(70)),
+			want: nil,
+		},
+		{
+			name: "scale up without above target utilization yields nil", from: &one, to: &two,
+			currentCPU: new(int32(50)), targetCPU: new(int32(70)),
+			want: nil,
+		},
+		{
+			name: "bounds-only or legacy nil metrics yields nil", from: &one, to: &three,
+			want: nil,
+		},
+		{
+			name: "partial cpu pair yields nil", from: &one, to: &three,
+			currentCPU: new(int32(90)),
+			want:       nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, factType := range []string{TypeAutoscalingStarted, TypeAutoscalingEnded} {
+				row := store.ServiceEventRow{
+					Source: store.EventSourceFact, Key: "fact:as:" + factType + ":" + tc.name,
+					FactType: factType, FromCount: tc.from, ToCount: tc.to,
+					CurrentCPU: tc.currentCPU, TargetCPU: tc.targetCPU,
+					CurrentMemory: tc.currentMemory, TargetMemory: tc.targetMemory,
+				}
+				ev := view(row, "srv-0123456789abcdefghij")
+				got := ev.Details.AutoscalingReason
+				if tc.want == nil {
+					if got != nil {
+						t.Errorf("%s: AutoscalingReason = %+v, want nil", factType, got)
+					}
+				} else if got == nil || *got != *tc.want {
+					t.Errorf("%s: AutoscalingReason = %+v, want %+v", factType, got, tc.want)
+				}
+				if factType == TypeAutoscalingEnded {
+					if ev.Details.CurrentCPU != nil || ev.Details.TargetCPU != nil ||
+						ev.Details.CurrentMemory != nil || ev.Details.TargetMemory != nil {
+						t.Errorf("autoscaling_ended leaked utilization fields onto Details: %+v", ev.Details)
+					}
+				}
+			}
+		})
+	}
+}

@@ -1070,9 +1070,15 @@ type Details struct {
 	TargetCPU     *int32
 	CurrentMemory *int32
 	TargetMemory  *int32
-	BranchFrom    string
-	BranchTo      string
-	CommitURL     string
+	// AutoscalingReason is Render's GraphQL AutoscalingReason (direction +
+	// resource) on both autoscaling_started and autoscaling_ended (w37/034),
+	// derived from the triggering transition's utilization metrics. REST and
+	// MCP keep Render's public schemas unchanged (no reason object on either,
+	// and no utilization integers on autoscaling_ended).
+	AutoscalingReason *AutoscalingReason
+	BranchFrom        string
+	BranchTo          string
+	CommitURL         string
 	// cron_job_run_ended (w4/m114): the run's public crr- id (Render's
 	// cronJobRunId) and, with ReasonCode non_zero_exit or oom_killed, the failed
 	// run's container exit status.
@@ -2045,6 +2051,13 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.TargetCPU = r.TargetCPU
 			ev.Details.CurrentMemory = r.CurrentMemory
 			ev.Details.TargetMemory = r.TargetMemory
+			ev.Details.AutoscalingReason = deriveAutoscalingReason(
+				r.FromCount, r.ToCount, r.CurrentCPU, r.TargetCPU, r.CurrentMemory, r.TargetMemory,
+			)
+		case TypeAutoscalingEnded:
+			ev.Details.AutoscalingReason = deriveAutoscalingReason(
+				r.FromCount, r.ToCount, r.CurrentCPU, r.TargetCPU, r.CurrentMemory, r.TargetMemory,
+			)
 		case TypePostgresWALArchiveFailed:
 			ev.Details.CoverageEnd = r.WALCoverageEnd
 		case TypePostgresBackupCompleted, TypePostgresBackupFailed,
@@ -2100,4 +2113,84 @@ func callerRef(subject string) *core.UserRef {
 		return nil
 	}
 	return &core.UserRef{ID: subject}
+}
+
+// Render's GraphQL AutoscalingDirection and AutoscalingResource enum values
+// (w37/034, from Render's public dashboard bundle git-*.js / deploy-*.js).
+const (
+	AutoscalingDirectionAboveTarget = "ABOVE_TARGET"
+	AutoscalingDirectionBelowTarget = "BELOW_TARGET"
+	AutoscalingDirectionUnknown     = "UNKNOWN"
+
+	AutoscalingResourceAllMetrics         = "ALL_METRICS"
+	AutoscalingResourceConcurrentRequests = "CONCURRENT_REQUESTS"
+	AutoscalingResourceCPU                = "CPU"
+	AutoscalingResourceMemory             = "MEMORY"
+	AutoscalingResourceUnknown            = "UNKNOWN"
+)
+
+// AutoscalingReason is Render's GraphQL AutoscalingReason on AutoscalingStarted
+// and AutoscalingEnded (w37/034).
+type AutoscalingReason struct {
+	Direction string
+	Resource  string
+}
+
+// deriveAutoscalingReason maps a utilization-driven autoscaling transition's
+// observed/target CPU and memory percentages and replica counts to Render's
+// GraphQL AutoscalingReason. Returns nil when no evaluated dimension is
+// recorded (bounds-only or pre-migration rows) or when direction and
+// utilization disagree.
+func deriveAutoscalingReason(from, to, currentCPU, targetCPU, currentMemory, targetMemory *int32) *AutoscalingReason {
+	hasCPU := currentCPU != nil && targetCPU != nil
+	hasMem := currentMemory != nil && targetMemory != nil
+	if !hasCPU && !hasMem {
+		return nil
+	}
+	cpuAbove := hasCPU && *currentCPU > *targetCPU
+	memAbove := hasMem && *currentMemory > *targetMemory
+
+	if from != nil && to != nil && *to < *from {
+		if !cpuAbove && !memAbove {
+			return &AutoscalingReason{
+				Direction: AutoscalingDirectionBelowTarget,
+				Resource:  AutoscalingResourceAllMetrics,
+			}
+		}
+		return nil
+	}
+
+	if cpuAbove && memAbove {
+		// Compare relative overshoot (current/target) to match operator HPA
+		// ratio selection, falling back to percentage-point excess if target <= 0.
+		cpuScore := int64(*currentCPU) * int64(*targetMemory)
+		memScore := int64(*currentMemory) * int64(*targetCPU)
+		if *targetCPU <= 0 || *targetMemory <= 0 {
+			cpuScore = int64(*currentCPU - *targetCPU)
+			memScore = int64(*currentMemory - *targetMemory)
+		}
+		if cpuScore >= memScore {
+			return &AutoscalingReason{
+				Direction: AutoscalingDirectionAboveTarget,
+				Resource:  AutoscalingResourceCPU,
+			}
+		}
+		return &AutoscalingReason{
+			Direction: AutoscalingDirectionAboveTarget,
+			Resource:  AutoscalingResourceMemory,
+		}
+	}
+	if cpuAbove {
+		return &AutoscalingReason{
+			Direction: AutoscalingDirectionAboveTarget,
+			Resource:  AutoscalingResourceCPU,
+		}
+	}
+	if memAbove {
+		return &AutoscalingReason{
+			Direction: AutoscalingDirectionAboveTarget,
+			Resource:  AutoscalingResourceMemory,
+		}
+	}
+	return nil
 }
