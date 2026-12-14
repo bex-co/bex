@@ -650,7 +650,9 @@ func (s *Service) ResumeAgentAutomation(ctx context.Context, ownerID, ref string
 // sees it (ADR101 D4). A creator_lost_access pause is resumed in the same
 // call, since the cause is gone; a failed validation refuses the whole
 // take-over and changes nothing. Any other pause or a manual pause stays: use
-// resume.
+// resume. Taking over an automation the caller already creates changes
+// nothing: it preserves version, updatedAt and nextFireAt, as the pause and
+// resume no-ops do (the take-over tool is annotated idempotent).
 func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref string) (AgentAutomation, error) {
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyAgentsManage, core.KeyWorkspaceSettingsManage); err != nil {
 		return AgentAutomation{}, err
@@ -668,6 +670,9 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 	}
 	if row.PausedReason == AutomationPausedCreatorLostAccess {
 		return s.reactivate(ctx, workspaceID, row, caller, ref)
+	}
+	if row.CreatedBy == caller {
+		return s.namedAutomation(ctx, row)
 	}
 	view, err := automationView(row)
 	if err != nil {

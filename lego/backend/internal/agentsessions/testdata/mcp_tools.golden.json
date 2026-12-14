@@ -14079,7 +14079,7 @@
       "readOnlyHint": false,
       "title": "Take over agent automation"
     },
-    "description": "Make yourself (a workspace admin) the creator of an agent automation, so its fires run as you. Use it when the creator left or lost access.",
+    "description": "Make yourself (a workspace admin) the creator of an agent automation, so its fires run as you. Use it when the creator left or lost access. Taking over an automation you already create changes nothing.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -115,7 +115,7 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 			out, err := s.RunAgentAutomationNow(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "take_over_agent_automation", Title: "Take over agent automation", Description: "Make yourself (a workspace admin) the creator of an agent automation, so its fires run as you. Use it when the creator left or lost access.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "take_over_agent_automation", Title: "Take over agent automation", Description: "Make yourself (a workspace admin) the creator of an agent automation, so its fires run as you. Use it when the creator left or lost access. Taking over an automation you already create changes nothing.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.TakeOverAgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err

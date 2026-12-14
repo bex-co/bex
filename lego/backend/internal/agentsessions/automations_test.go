@@ -686,6 +686,12 @@ type racingAutomationStore struct {
 	onGet       func(store.AgentAutomation)
 	pauseCalls  int
 	resumeCalls int
+	updateCalls int
+}
+
+func (r *racingAutomationStore) UpdateAgentAutomation(ctx context.Context, in store.AgentAutomation, ifVersion int) (store.AgentAutomation, error) {
+	r.updateCalls++
+	return r.AutomationStore.UpdateAgentAutomation(ctx, in, ifVersion)
 }
 
 func (r *racingAutomationStore) GetAgentAutomation(ctx context.Context, id string) (store.AgentAutomation, error) {
@@ -1124,6 +1130,86 @@ func exerciseAutomationIdempotentResume(t *testing.T, build func() (*Service, Au
 	}
 	if _, err := svc.ResumeAgentAutomation(viewerCtx, ws, created.ID); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("viewer resume on enabled = %v, want ErrForbidden", err)
+	}
+}
+
+// TestAutomationTakeOverIdempotent guards the takeover twin of the pause and
+// resume no-ops: take_over_agent_automation is annotated IdempotentHint, so
+// taking over an automation the caller already creates changes nothing
+// (version, updatedAt, nextFireAt), while a first take-over by a new admin
+// creator still lands once.
+func TestAutomationTakeOverIdempotent(t *testing.T) {
+	exerciseAutomationIdempotentTakeOver(t, func() (*Service, AutomationStore, string) {
+		st := newFakeAutomations()
+		svc, _ := automationTestService("tea-a", st)
+		return svc, st, "tea-a"
+	})
+}
+
+func exerciseAutomationIdempotentTakeOver(t *testing.T, build func() (*Service, AutomationStore, string)) {
+	t.Helper()
+	svc, _, ws := build()
+	racing := &racingAutomationStore{AutomationStore: svc.Automations}
+	svc.Automations = racing
+	devCtx, adminCtx := caller("dev"), caller("admin")
+
+	created, err := svc.CreateAgentAutomation(devCtx, ws, automationInput("qa-takeover"))
+	if err != nil || !created.Enabled || created.NextFireAt == nil || created.Version != 1 {
+		t.Fatalf("create enabled = %+v, %v", created, err)
+	}
+
+	// 1. A first take-over by an admin who is not the creator lands once.
+	racing.updateCalls = 0
+	taken, err := svc.TakeOverAgentAutomation(adminCtx, ws, created.ID)
+	if err != nil {
+		t.Fatalf("take over = %v", err)
+	}
+	if racing.updateCalls != 1 {
+		t.Errorf("first take-over hit store %d times, want 1", racing.updateCalls)
+	}
+	if taken.CreatedBy != "admin" || !taken.Enabled || taken.Version != created.Version+1 {
+		t.Fatalf("take-over = %+v (want creator admin, version %d)", taken, created.Version+1)
+	}
+
+	// 2. Repeating it as the recorded creator changes nothing and does not
+	//    hit the store: no version bump, no nextFireAt recompute.
+	racing.updateCalls = 0
+	again, err := svc.TakeOverAgentAutomation(adminCtx, ws, created.ID)
+	if err != nil {
+		t.Fatalf("repeat take-over = %v", err)
+	}
+	if racing.updateCalls != 0 {
+		t.Errorf("repeat take-over hit store %d times, want 0", racing.updateCalls)
+	}
+	if again.CreatedBy != "admin" || again.Version != taken.Version || !again.UpdatedAt.Equal(taken.UpdatedAt) ||
+		again.NextFireAt == nil || taken.NextFireAt == nil || !again.NextFireAt.Equal(*taken.NextFireAt) {
+		t.Fatalf("repeat take-over mutated row = %+v (want version=%d updatedAt=%v nextFireAt=%v)", again, taken.Version, taken.UpdatedAt, taken.NextFireAt)
+	}
+
+	// 3. A manually paused automation the caller already creates is likewise
+	//    left as it stands: the pause stays, nothing is written.
+	if _, err := svc.PauseAgentAutomation(adminCtx, ws, created.ID); err != nil {
+		t.Fatalf("pause = %v", err)
+	}
+	paused, err := svc.TakeOverAgentAutomation(adminCtx, ws, created.ID)
+	if err != nil {
+		t.Fatalf("take-over of own paused automation = %v", err)
+	}
+	racing.updateCalls = 0
+	pausedAgain, err := svc.TakeOverAgentAutomation(adminCtx, ws, created.ID)
+	if err != nil {
+		t.Fatalf("repeat take-over of paused = %v", err)
+	}
+	if racing.updateCalls != 0 {
+		t.Errorf("repeat take-over of paused hit store %d times, want 0", racing.updateCalls)
+	}
+	if pausedAgain.Enabled || pausedAgain.Version != paused.Version || !pausedAgain.UpdatedAt.Equal(paused.UpdatedAt) {
+		t.Fatalf("repeat take-over of paused mutated row = %+v (want disabled version=%d updatedAt=%v)", pausedAgain, paused.Version, paused.UpdatedAt)
+	}
+
+	// 4. A caller who may not manage the workspace is still refused.
+	if _, err := svc.TakeOverAgentAutomation(devCtx, ws, created.ID); err == nil {
+		t.Error("non-admin take-over = nil, want refusal")
 	}
 }
 
