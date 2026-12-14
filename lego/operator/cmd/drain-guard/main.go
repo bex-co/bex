@@ -16,10 +16,11 @@ limitations under the License.
 
 // bex-drain-guard holds a CAPI pre-drain hook on the tenant pool's Machines
 // and, when one is deleted or Cluster Autoscaler marks its node for removal,
-// hands its single-instance Apps over to another node before the drain
-// (w1/m186, w1/m187, internal/drainguard). It is deliberately not part
-// of the operator: it runs as its own narrowly scoped ServiceAccount so the
-// operator never gains rights in the locked-down CAPI namespace.
+// hands its single-instance Apps over to another node — and on CAPI node
+// rolls, waits for active cron run pods up to --max-hold — before the drain
+// (w1/m186, w1/m187, w35/004, internal/drainguard). It is deliberately not
+// part of the operator: it runs as its own narrowly scoped ServiceAccount so
+// the operator never gains rights in the locked-down CAPI namespace.
 package main
 
 import (

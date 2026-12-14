@@ -1,6 +1,6 @@
 # Runbook: drain-guard (node rolls hand single-instance services over)
 
-**What it is:** `bex-system/bex-drain-guard` holds a CAPI pre-drain hook on every `bex-tenant-0` Machine. When a Machine is deleted, it cordons the node, rolls each App whose only Ready pods are there onto another node, and then releases the hook so CAPI drains. It does the same hand-over, without a hook, when Cluster Autoscaler marks a guarded node for removal (see below). Design: [ADR004 § Node rolls](../ADR004-app-deployment.md#node-rolls-hand-single-instance-services-over-before-the-drain-w1m186). Board: `w1/m186`, `w1/m187`.
+**What it is:** `bex-system/bex-drain-guard` holds a CAPI pre-drain hook on every guarded serving-pool Machine (`bex-tenant-0`, `bex-tenant-xl`, `bex-tenant-xxl`). When a Machine is deleted, it cordons the node, rolls each App whose only Ready pods are there onto another node, waits for any active cron run pods on the node to finish, and then releases the hook so CAPI drains. It does the same Deployment hand-over, without a hook, when Cluster Autoscaler marks a guarded node for removal (see below; CA already skips active cron runs via `safe-to-evict: "false"`). Design: [ADR004 § Node rolls](../ADR004-app-deployment.md#node-rolls-hand-single-instance-services-over-before-the-drain-w1m186). Board: `w1/m186`, `w1/m187`, `w35/004`.
 
 ## What you will see during a roll
 
@@ -26,14 +26,14 @@ If the delay is ever lowered toward upstream's 5s, the window disappears and con
 
 ## The hold is bounded
 
-drain-guard releases the hook at the latest **10 minutes** after the Machine's deletion (`--max-hold`), whatever the state of the replacements. It also releases at once in these cases:
+drain-guard releases the hook at the latest **10 minutes** after the Machine's deletion (`--max-hold`), whatever the state of the replacements or active cron runs. It also releases at once in these cases:
 
 - the Machine has no node;
 - the node is gone or not Ready;
-- every App on the node already has a Ready instance elsewhere;
-- the only Apps there are disk-attached (`Recreate`).
+- every App Deployment on the node already has a Ready instance elsewhere and no cron run pod on the node is active (`Pending`/`Running`, non-deleting);
+- the only Apps there are disk-attached (`Recreate`) and no cron run is active.
 
-A roll is therefore never pinned by drain-guard. The worst case is the eviction behavior from before m186.
+A roll is therefore never pinned by drain-guard. The worst case is the eviction behavior from before m186 (and for a cron run still active after `--max-hold`, `w35/m933` classifies its eviction as `unsuccessful` with `reason.evicted`).
 
 ## If drain-guard is down
 

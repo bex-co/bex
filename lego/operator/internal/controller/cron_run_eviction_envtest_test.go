@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/operator/internal/drainguard"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -128,6 +129,32 @@ var _ = Describe("Cron run scale-down protection and disruption eviction (w35/m9
 			HaveKeyWithValue(safeToEvictAnnotation, "false"),
 			"manual cron run template must carry safe-to-evict=false")
 		Expect(manualJob.Spec.PodFailurePolicy).To(Equal(f.cron.Spec.JobTemplate.Spec.PodFailurePolicy))
+
+		// w35/004: both scheduled and manual cron templates carry the exact
+		// label contract drain-guard uses to hold CAPI node rollout drains for
+		// active cron runs (and release once terminal).
+		for _, tmpl := range []struct {
+			kind string
+			spec corev1.PodTemplateSpec
+		}{
+			{"scheduled", f.cron.Spec.JobTemplate.Spec.Template},
+			{"manual", manualJob.Spec.Template},
+		} {
+			p := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:            f.nn.Name + "-" + tmpl.kind + "-pod",
+					Namespace:       f.nn.Namespace,
+					Labels:          tmpl.spec.Labels,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(&manualJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+				},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning},
+			}
+			Expect(drainguard.ActiveCronRunPod(p)).To(BeTrue(), "%s cron pod must match drainguard.ActiveCronRunPod while Running", tmpl.kind)
+			p.Status.Phase = corev1.PodPending
+			Expect(drainguard.ActiveCronRunPod(p)).To(BeTrue(), "%s cron pod must match drainguard.ActiveCronRunPod while Pending", tmpl.kind)
+			p.Status.Phase = corev1.PodSucceeded
+			Expect(drainguard.ActiveCronRunPod(p)).To(BeFalse(), "%s cron pod must not match drainguard.ActiveCronRunPod once Succeeded", tmpl.kind)
+		}
 	})
 
 	It("upgrades an existing pre-m933 Running cron job in place without opening a deploy or marking undeployed changes", func() {

@@ -675,16 +675,17 @@ A CAPI drain evicts each pod at once. For a one-instance service, that pod is th
 
 `drain-guard` (`lego/operator/cmd/drain-guard`, `internal/drainguard`) puts a CAPI **pre-drain hook** on every `bex-tenant-0` Machine. CAPI neither cordons nor drains a deleting Machine while the hook remains. When such a Machine is deleted, drain-guard:
 
-1. cordons its node;
+1. cordons its node (so neither a Deployment replacement nor a new cron run lands on it);
 2. finds each App Deployment whose only Ready pods are on that node and sets `drain-guard.bex.co/evacuated-from=<node>` on its pod template;
 3. lets the rolling update do the rest: the replacement starts on another node, becomes Ready, and only then is the old pod retired, so its preStop drain above still applies;
-4. releases the hook once no App is left at risk, and CAPI's drain finds nothing serving.
+4. also holds the hook for any active (`Pending` or `Running`, non-deleting) scheduled or manual cron run pod on the node (`w35/004`, `ActiveCronRunPod`: `batch/v1.Job`-owned pods carrying `app.bex.co/app` and `bex.co/app-id` with no `app.bex.co/component`; pre-deploy, build, one-off `AppJob`, and disk helper Jobs are excluded);
+5. releases the hook once no App Deployment is left at risk and no active cron run remains, and CAPI's drain finds nothing serving.
 
 Some cases release the hook at once:
 
 - **Nothing to protect.** The Machine has no node, or its node is gone or not Ready.
 - **Disk-attached services.** They roll with `Recreate` and cannot overlap two pods, so they get today's behavior.
-- **The hold is bounded.** It never lasts more than 10 minutes from the Machine's deletion, so a replacement that never becomes Ready only delays the roll and never pins it.
+- **The hold is bounded.** It never lasts more than 10 minutes from the Machine's deletion (`--max-hold`), so neither a replacement that never becomes Ready nor a long-running cron job pins the roll (a cron run still active at the bound is evicted by CAPI's drain and classified `unsuccessful` with `reason.evicted` per `w35/m933`).
 
 drain-guard runs as its own ServiceAccount, never the operator's. It is the only bex identity with a grant in `bex-capi`: Machines, no Secrets. A fail-closed admission policy (`deploy/gitops/base/drain-guard-admission.yaml`) limits its writes to the hook, a cordon, and the evacuation annotation. Operations are in [runbooks/drain-guard.md](runbooks/drain-guard.md).
 

@@ -28,14 +28,17 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -186,6 +189,134 @@ func TestAdmissionPolicyConfinesDrainGuard(t *testing.T) {
 	if err := admin.Patch(ctx, nodeA, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"x":"y"}}}`)), client.DryRunAll); err != nil {
 		t.Fatalf("the policy denied another identity: %v", err)
 	}
+
+	// w35/004: drain-guard's own Reconcile holds a deleting Machine's pre-drain
+	// hook for an active cron run pod under the production admission policy
+	// (cordon + hold + release once terminal, and release at MaxHold), using
+	// kube-apiserver's native spec.nodeName field selector.
+	t.Run("cron run hold and release under admission", func(t *testing.T) {
+		cronNode := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "cron-node"}}
+		must(t, admin.Create(ctx, cronNode))
+		cronNode.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+		must(t, admin.Status().Update(ctx, cronNode))
+
+		job := &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Namespace: tenantNS, Name: "nightly-run-1"},
+			Spec: batchv1.JobSpec{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						RestartPolicy: corev1.RestartPolicyNever,
+						Containers:    []corev1.Container{{Name: "app", Image: "example.invalid/cron:1"}},
+					},
+				},
+			},
+		}
+		must(t, admin.Create(ctx, job))
+
+		runPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace:       tenantNS,
+				Name:            "nightly-run-1-pod",
+				Labels:          map[string]string{appLabel: "nightly", appIDLabel: "crn-nightly"},
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+			},
+			Spec: corev1.PodSpec{
+				NodeName:      cronNode.Name,
+				RestartPolicy: corev1.RestartPolicyNever,
+				Containers:    []corev1.Container{{Name: "app", Image: "example.invalid/cron:1"}},
+			},
+		}
+		must(t, admin.Create(ctx, runPod))
+		runPod.Status.Phase = corev1.PodRunning
+		must(t, admin.Status().Update(ctx, runPod))
+
+		createDeletingMachine := func(name string) *unstructured.Unstructured {
+			m := testMachine(name, true)
+			m.SetFinalizers([]string{"machine.cluster.x-k8s.io"})
+			must(t, admin.Create(ctx, m))
+			_ = unstructured.SetNestedField(m.Object, cronNode.Name, "status", "nodeRef", "name")
+			must(t, admin.Status().Update(ctx, m))
+			must(t, admin.Delete(ctx, m))
+			liveM := capi.NewMachine()
+			must(t, admin.Get(ctx, types.NamespacedName{Namespace: capiNS, Name: name}, liveM))
+			return liveM
+		}
+
+		cronM := createDeletingMachine("cron-hold")
+		now := cronM.GetDeletionTimestamp().Add(time.Minute)
+		r := &Reconciler{
+			Machines: guard,
+			Workload: guard,
+			Selector: labels.SelectorFromSet(labels.Set{"nodepool": "bex-tenant-0"}),
+			MaxHold:  DefaultMaxHold,
+			Now:      func() time.Time { return now },
+		}
+		req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: capiNS, Name: cronM.GetName()}}
+
+		res, err := r.Reconcile(ctx, req)
+		if err != nil {
+			t.Fatalf("reconcile while cron run active: %v", err)
+		}
+		if res.RequeueAfter != recheck {
+			t.Fatalf("requeue = %v, want %v while cron run is Running", res.RequeueAfter, recheck)
+		}
+		var gotNode corev1.Node
+		must(t, admin.Get(ctx, types.NamespacedName{Name: cronNode.Name}, &gotNode))
+		if !gotNode.Spec.Unschedulable {
+			t.Fatal("cron-node was not cordoned while holding for active cron run")
+		}
+		gotM := capi.NewMachine()
+		must(t, admin.Get(ctx, req.NamespacedName, gotM))
+		if _, ok := gotM.GetAnnotations()[HookAnnotation]; !ok {
+			t.Fatal("pre-drain hook was released while cron run was Running")
+		}
+
+		// Transition the cron run pod to Succeeded: drain-guard releases the hook.
+		must(t, admin.Get(ctx, client.ObjectKeyFromObject(runPod), runPod))
+		runPod.Status.Phase = corev1.PodSucceeded
+		must(t, admin.Status().Update(ctx, runPod))
+		res, err = r.Reconcile(ctx, req)
+		if err != nil {
+			t.Fatalf("reconcile after cron run succeeded: %v", err)
+		}
+		if res.RequeueAfter != 0 {
+			t.Fatalf("requeue = %v after cron run succeeded, want 0", res.RequeueAfter)
+		}
+		gotM = capi.NewMachine()
+		must(t, admin.Get(ctx, req.NamespacedName, gotM))
+		if _, ok := gotM.GetAnnotations()[HookAnnotation]; ok {
+			t.Fatal("pre-drain hook was not released after cron run succeeded")
+		}
+
+		// A second active cron run still releases once the hold reaches DefaultMaxHold.
+		runPod2 := runPod.DeepCopy()
+		runPod2.ObjectMeta = metav1.ObjectMeta{
+			Namespace:       tenantNS,
+			Name:            "nightly-run-2-pod",
+			Labels:          map[string]string{appLabel: "nightly", appIDLabel: "crn-nightly"},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		}
+		runPod2.Status = corev1.PodStatus{}
+		must(t, admin.Create(ctx, runPod2))
+		runPod2.Status.Phase = corev1.PodRunning
+		must(t, admin.Status().Update(ctx, runPod2))
+
+		cronM2 := createDeletingMachine("cron-bound")
+		req2 := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: capiNS, Name: cronM2.GetName()}}
+		now = cronM2.GetDeletionTimestamp().Add(DefaultMaxHold)
+		res, err = r.Reconcile(ctx, req2)
+		if err != nil {
+			t.Fatalf("reconcile at MaxHold: %v", err)
+		}
+		if res.RequeueAfter != 0 {
+			t.Fatalf("requeue = %v at MaxHold, want 0", res.RequeueAfter)
+		}
+		gotM = capi.NewMachine()
+		must(t, admin.Get(ctx, req2.NamespacedName, gotM))
+		if _, ok := gotM.GetAnnotations()[HookAnnotation]; ok {
+			t.Fatal("pre-drain hook outlived DefaultMaxHold")
+		}
+	})
 }
 
 // envtestAssets finds the API server binaries `make test` downloads, or skips.

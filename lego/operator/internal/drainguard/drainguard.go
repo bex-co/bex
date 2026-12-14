@@ -14,19 +14,21 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package drainguard keeps single-instance services up through node rolls
-// (w1/m186). A CAPI drain evicts a one-instance App's only pod before its
-// replacement exists, so every roll of the tenant pool cost those services
-// their start time, or hours when the replacement could not schedule (the
-// 2026-10-24 beancount.io outage, w1/138).
+// Package drainguard keeps single-instance services and active cron runs up
+// through node rolls (w1/m186, w35/004). A CAPI drain evicts a one-instance
+// App's only pod before its replacement exists, so every roll of the tenant
+// pool cost those services their start time, or hours when the replacement
+// could not schedule (the 2026-10-24 beancount.io outage, w1/138), and cuts
+// active cron runs mid-flight.
 //
 // drain-guard puts a CAPI pre-drain hook on every guarded Machine. CAPI neither
 // cordons nor drains a deleting Machine while a pre-drain hook remains, so on
 // deletion drain-guard cordons the node itself, rolls each bex App Deployment
 // whose only Ready pods are there (RollingUpdate starts the replacement on
 // another node before it retires the old pod), and releases the hook once none
-// is left at risk. The hold is bounded so a replacement that never becomes
-// Ready cannot pin the node.
+// is left at risk and no active cron run pod remains on the node. The hold is
+// bounded so neither a replacement that never becomes Ready nor a long-running
+// cron job can pin the node.
 //
 // Cluster Autoscaler removes a node differently: it taints the node, evicts its
 // pods itself, and deletes the Machine only once it is empty, so the hook never
@@ -47,6 +49,7 @@ import (
 
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -63,6 +66,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"github.com/bex-co/bex/lego/operator/internal/capi"
+	"github.com/bex-co/bex/lego/types/renderenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -77,8 +81,9 @@ const (
 	EvacuatedFromAnnotation = "drain-guard.bex.co/evacuated-from"
 
 	// DefaultMaxHold bounds a hold from the Machine's deletion: long enough for
-	// a replacement to pull and start (a new node included), short enough that
-	// a release that can never become Ready only delays the roll.
+	// a replacement to pull and start (a new node included) or a short cron run
+	// to finish, short enough that neither an unready release nor a long cron
+	// run pins the roll.
 	DefaultMaxHold = 10 * time.Minute
 
 	// ScaleDownTaint is Cluster Autoscaler's NoSchedule taint on a node it has
@@ -86,8 +91,13 @@ const (
 	ScaleDownTaint = "ToBeDeletedByClusterAutoscaler"
 
 	// appLabel selects an App's pods; its Deployment carries the App's name.
-	// It aliases the canonical key in lego/types (v1alpha1).
-	appLabel = appv1alpha1.LabelApp
+	// appIDLabel marks runtime App pods (Deployment instances and cron runs),
+	// excluding execution helper Jobs (pre-deploy, build, one-off AppJob, disk
+	// backup/holder/pre-pull) which carry componentLabel and omit appIDLabel.
+	// They alias the canonical keys in lego/types.
+	appLabel       = appv1alpha1.LabelApp
+	appIDLabel     = renderenv.LabelAppID
+	componentLabel = appv1alpha1.LabelComponent
 	// nodeNameField is the pod field selector for the node a pod runs on.
 	nodeNameField = "spec.nodeName"
 	// recheck paces a held Machine, or a node CA has marked, while its
@@ -141,8 +151,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return ctrl.Result{}, nil
 }
 
-// hold keeps a deleting Machine's hook until no App on its node is at risk,
-// then releases it.
+// hold keeps a deleting Machine's hook until no App Deployment on its node is
+// at risk and no active cron run pod remains on it, then releases it.
 func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ctrl.Result, error) {
 	log := logf.FromContext(ctx).WithValues("machine", m.GetName())
 	release := func(reason string, keysAndValues ...any) (ctrl.Result, error) {
@@ -169,8 +179,9 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 		return release("the node is not Ready, so nothing on it is serving")
 	}
 	if !node.Spec.Unschedulable {
-		// Cordon first, so a replacement never lands on the node it leaves.
-		// CAPI's own drain would cordon it next anyway.
+		// Cordon first, so neither a Deployment replacement nor a new cron run
+		// lands on the node it leaves. CAPI's own drain would cordon it next
+		// anyway.
 		before := node.DeepCopy()
 		node.Spec.Unschedulable = true
 		if err := r.Workload.Patch(ctx, &node, client.MergeFrom(before)); err != nil {
@@ -179,15 +190,25 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 		log.Info("cordoned the node")
 	}
 
-	atRisk, err := r.atRisk(ctx, nodeName)
+	onNode, err := r.appPodsOnNode(ctx, nodeName)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if len(atRisk) == 0 {
-		return release("every App on the node has a Ready instance elsewhere")
-	}
-	if err := r.evacuate(logf.IntoContext(ctx, log), nodeName, atRisk); err != nil {
+	atRisk, err := r.atRisk(ctx, nodeName, onNode)
+	if err != nil {
 		return ctrl.Result{}, err
+	}
+	cronRuns := activeCronRuns(onNode)
+	if len(atRisk) == 0 && len(cronRuns) == 0 {
+		return release("every App on the node has a Ready instance elsewhere and no cron run is active")
+	}
+	if len(atRisk) > 0 {
+		if err := r.evacuate(logf.IntoContext(ctx, log), nodeName, atRisk); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if len(cronRuns) > 0 {
+		log.V(1).Info("waiting for active cron runs", "pods", cronRuns)
 	}
 	return ctrl.Result{RequeueAfter: recheck}, nil
 }
@@ -224,7 +245,11 @@ func (r *Reconciler) handOver(ctx context.Context, nodeName string) (ctrl.Result
 	if guarded, err := r.guardsNode(ctx, nodeName); err != nil || !guarded {
 		return ctrl.Result{}, err
 	}
-	atRisk, err := r.atRisk(ctx, nodeName)
+	onNode, err := r.appPodsOnNode(ctx, nodeName)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	atRisk, err := r.atRisk(ctx, nodeName, onNode)
 	if err != nil || len(atRisk) == 0 {
 		return ctrl.Result{}, err
 	}
@@ -268,21 +293,25 @@ func (r *Reconciler) evacuate(ctx context.Context, node string, atRisk []appsv1.
 	return nil
 }
 
-// atRisk returns the App Deployments with a Ready pod on node and no Ready pod
-// on any other node: the services a drain of node would take down. A Recreate
-// Deployment (a persistent disk, ADR082) cannot overlap two pods, so holding
-// for it would only delay the roll; it is left to the drain. Only an App's
-// ReplicaSet pods serve it: its pre-deploy and backup Job pods carry the same
-// label and count neither on the node nor elsewhere.
-func (r *Reconciler) atRisk(ctx context.Context, node string) ([]appsv1.Deployment, error) {
+func (r *Reconciler) appPodsOnNode(ctx context.Context, node string) ([]corev1.Pod, error) {
 	var onNode corev1.PodList
 	if err := r.Workload.List(ctx, &onNode, client.MatchingFields{nodeNameField: node}, client.HasLabels{appLabel}); err != nil {
 		return nil, fmt.Errorf("list pods on node %s: %w", node, err)
 	}
+	return onNode.Items, nil
+}
+
+// atRisk returns the App Deployments with a Ready pod on node and no Ready pod
+// on any other node: the services a drain of node would take down. A Recreate
+// Deployment (a persistent disk, ADR082) cannot overlap two pods, so holding
+// for it would only delay the roll; it is left to the drain. Only an App's
+// ReplicaSet pods serve it: Job pods (cron runs, pre-deploy, backups) carry the
+// same label and count neither on the node nor elsewhere.
+func (r *Reconciler) atRisk(ctx context.Context, node string, onNode []corev1.Pod) ([]appsv1.Deployment, error) {
 	seen := map[types.NamespacedName]bool{}
 	var out []appsv1.Deployment
-	for i := range onNode.Items {
-		pod := &onNode.Items[i]
+	for i := range onNode {
+		pod := &onNode[i]
 		key := types.NamespacedName{Namespace: pod.Namespace, Name: pod.Labels[appLabel]}
 		if seen[key] || !serving(pod) {
 			continue
@@ -357,6 +386,42 @@ func serving(pod *corev1.Pod) bool {
 func ownedByReplicaSet(pod *corev1.Pod) bool {
 	owner := metav1.GetControllerOf(pod)
 	return owner != nil && owner.Kind == "ReplicaSet"
+}
+
+func activeCronRuns(onNode []corev1.Pod) []string {
+	var pods []string
+	for i := range onNode {
+		if ActiveCronRunPod(&onNode[i]) {
+			pods = append(pods, onNode[i].Namespace+"/"+onNode[i].Name)
+		}
+	}
+	return pods
+}
+
+// ActiveCronRunPod reports a scheduled or manual cron run pod that is still in
+// flight (Pending or Running, not deleting). Cron run pods are controlled by a
+// batch/v1 Job and carry app.bex.co/app and bex.co/app-id with no
+// app.bex.co/component; execution helper Jobs (pre-deploy, build, publish,
+// one-off AppJob, disk backup/holder/pre-pull) carry app.bex.co/component and
+// omit bex.co/app-id, so they are excluded.
+func ActiveCronRunPod(pod *corev1.Pod) bool {
+	if pod.DeletionTimestamp != nil || !ownedByJob(pod) {
+		return false
+	}
+	if pod.Labels[appLabel] == "" || pod.Labels[appIDLabel] == "" || pod.Labels[componentLabel] != "" {
+		return false
+	}
+	switch pod.Status.Phase {
+	case corev1.PodSucceeded, corev1.PodFailed, corev1.PodUnknown:
+		return false
+	default:
+		return true
+	}
+}
+
+func ownedByJob(pod *corev1.Pod) bool {
+	owner := metav1.GetControllerOf(pod)
+	return owner != nil && owner.Kind == "Job" && owner.APIVersion == batchv1.SchemeGroupVersion.String()
 }
 
 func markedForScaleDown(node *corev1.Node) bool {

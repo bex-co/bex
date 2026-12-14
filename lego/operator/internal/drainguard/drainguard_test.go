@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/operator/internal/capi"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 const (
@@ -137,11 +138,34 @@ func pod(app, name, onNode string, ready bool) *corev1.Pod {
 	}
 }
 
-// jobPod is a Ready pre-deploy Job pod: it carries the App's label but does
-// not serve the App.
+// jobPod is a Ready pre-deploy Job pod: it carries the App's label and
+// component label (without bex.co/app-id), so it neither serves a Deployment
+// nor counts as an active cron run.
 func jobPod(app, name, onNode string) *corev1.Pod {
 	p := pod(app, name, onNode, true)
 	p.OwnerReferences[0].APIVersion, p.OwnerReferences[0].Kind = "batch/v1", "Job"
+	return p
+}
+
+// cronRunPod is a scheduled or manual cron run pod on onNode in the given phase:
+// batch/v1 Job-owned, carrying app.bex.co/app and bex.co/app-id with no
+// app.bex.co/component (the exact label shape reconcileCronJob stamps).
+func cronRunPod(app, name, onNode string, phase corev1.PodPhase) *corev1.Pod {
+	p := jobPod(app, name, onNode)
+	p.Labels[appIDLabel] = "crn-" + app
+	p.Status.Phase = phase
+	return p
+}
+
+func deletingPod(p *corev1.Pod) *corev1.Pod {
+	ts := metav1.NewTime(deletedAt)
+	p.DeletionTimestamp = &ts
+	p.Finalizers = []string{"test/hold"}
+	return p
+}
+
+func withComponent(p *corev1.Pod, component string) *corev1.Pod {
+	p.Labels[appv1alpha1.LabelComponent] = component
 	return p
 }
 
@@ -350,7 +374,35 @@ func TestReleasesWithoutHolding(t *testing.T) {
 			node(doomed, true), deployment("db", 1, appsv1.RecreateDeploymentStrategyType), pod("db", "db-0", doomed, true),
 		}},
 		{"only a pre-deploy Job pod", machine(doomed, withHook, deleting), []client.Object{
-			node(doomed, true), deployment("web", 1, appsv1.RollingUpdateDeploymentStrategyType), jobPod("web", "predeploy-web", doomed),
+			node(doomed, true), deployment("web", 1, appsv1.RollingUpdateDeploymentStrategyType),
+			withComponent(jobPod("web", "predeploy-web", doomed), "predeploy"),
+		}},
+		{"only a one-off AppJob pod", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), withComponent(jobPod("web", "web-job-1", doomed), appv1alpha1.ComponentJob),
+		}},
+		{"component Job pod even with app-id label", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), withComponent(cronRunPod("web", "disk-backup-1", doomed, corev1.PodRunning), "disk-backup"),
+		}},
+		{"Job pod without app-id label", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), jobPod("web", "legacy-job-1", doomed),
+		}},
+		{"completed cron run pod", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodSucceeded),
+		}},
+		{"failed cron run pod", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodFailed),
+		}},
+		{"unknown-phase cron run pod", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodUnknown),
+		}},
+		{"deleting cron run pod", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), deletingPod(cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodRunning)),
+		}},
+		{"active cron run pod on another node", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, true), node(spare, true), cronRunPod("nightly", "nightly-1-abc", spare, corev1.PodRunning),
+		}},
+		{"active cron run pod on not-Ready node", machine(doomed, withHook, deleting), []client.Object{
+			node(doomed, false), cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodRunning),
 		}},
 		{"not an App pod", machine(doomed, withHook, deleting), []client.Object{
 			node(doomed, true), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "cni"}, Spec: corev1.PodSpec{NodeName: doomed}},
@@ -490,5 +542,124 @@ func TestScaleDownRetriesAtPaceWhenTheAPIFails(t *testing.T) {
 	f := newFixtureWith(t, failingList, machine(doomed), append(webOnDoomed(), tainted(node(doomed, true)))...)
 	if res := f.reconcileNode(t); res.RequeueAfter != recheck {
 		t.Fatalf("requeue = %v, want %v", res.RequeueAfter, recheck)
+	}
+}
+
+// w35/004: an active cron run pod (Running or Pending on the deleting node)
+// cordons the node and holds the CAPI pre-drain hook until the run finishes or
+// reaches MaxHold.
+func TestActiveCronRunHoldsPreDrainHookUntilTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		start    corev1.PodPhase
+		terminal corev1.PodPhase
+	}{
+		{"running to succeeded", corev1.PodRunning, corev1.PodSucceeded},
+		{"pending to failed", corev1.PodPending, corev1.PodFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, machine(doomed, withHook, deleting),
+				node(doomed, true), cronRunPod("nightly", "nightly-1-abc", doomed, tc.start))
+
+			if res := f.reconcile(t); res.RequeueAfter != recheck {
+				t.Fatalf("requeue = %v, want %v while cron run is %s", res.RequeueAfter, recheck, tc.start)
+			}
+			if !f.hooked(t) || !f.cordoned(t) {
+				t.Fatalf("hooked=%v cordoned=%v, want the hook held and the node cordoned", f.hooked(t), f.cordoned(t))
+			}
+
+			var runPod corev1.Pod
+			if err := f.r.Workload.Get(context.Background(), types.NamespacedName{Namespace: tenantNS, Name: "nightly-1-abc"}, &runPod); err != nil {
+				t.Fatal(err)
+			}
+			runPod.Status.Phase = tc.terminal
+			if err := f.r.Workload.Status().Update(context.Background(), &runPod); err != nil {
+				t.Fatal(err)
+			}
+			if res := f.reconcile(t); res.RequeueAfter != 0 {
+				t.Fatalf("still requeuing (%v) after cron run reached %s", res.RequeueAfter, tc.terminal)
+			}
+			if f.hooked(t) {
+				t.Fatal("the hook was not released once the cron run finished")
+			}
+		})
+	}
+}
+
+// A long-running cron run cannot pin a CAPI node roll past MaxHold.
+func TestActiveCronRunHoldIsBounded(t *testing.T) {
+	f := newFixture(t, machine(doomed, withHook, deleting),
+		node(doomed, true), cronRunPod("nightly", "nightly-long", doomed, corev1.PodRunning))
+	f.now = deletedAt.Add(DefaultMaxHold - time.Second)
+	if res := f.reconcile(t); res.RequeueAfter != recheck || !f.hooked(t) {
+		t.Fatalf("released before the bound: requeue=%v hooked=%v", res.RequeueAfter, f.hooked(t))
+	}
+	f.now = deletedAt.Add(DefaultMaxHold)
+	if res := f.reconcile(t); res.RequeueAfter != 0 || f.hooked(t) {
+		t.Fatalf("hook outlived the bound: requeue=%v hooked=%v", res.RequeueAfter, f.hooked(t))
+	}
+}
+
+// When a node holds both a single-instance Deployment and an active cron run,
+// the Deployment is evacuated immediately and the hook stays held until BOTH
+// the replacement is Ready elsewhere and the cron run completes.
+func TestMixedDeploymentAndCronRunHoldsUntilBothClear(t *testing.T) {
+	f := newFixture(t, machine(doomed, withHook, deleting),
+		node(doomed, true), node(spare, true),
+		deployment("web", 1, appsv1.RollingUpdateDeploymentStrategyType),
+		pod("web", "web-old", doomed, true),
+		cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodRunning))
+
+	if res := f.reconcile(t); res.RequeueAfter != recheck || !f.hooked(t) {
+		t.Fatalf("want hook held on mixed node: requeue=%v hooked=%v", res.RequeueAfter, f.hooked(t))
+	}
+	if got := f.evacuatedFrom(t); got != doomed {
+		t.Fatalf("evacuated-from = %q, want %q", got, doomed)
+	}
+
+	// Deployment replacement becomes Ready elsewhere, but cron run is still active.
+	if err := f.r.Workload.Create(context.Background(), pod("web", "web-new", spare, true)); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.reconcile(t); res.RequeueAfter != recheck || !f.hooked(t) {
+		t.Fatalf("released while cron run was still active: requeue=%v hooked=%v", res.RequeueAfter, f.hooked(t))
+	}
+
+	// Cron run completes: hook now releases.
+	var runPod corev1.Pod
+	if err := f.r.Workload.Get(context.Background(), types.NamespacedName{Namespace: tenantNS, Name: "nightly-1-abc"}, &runPod); err != nil {
+		t.Fatal(err)
+	}
+	runPod.Status.Phase = corev1.PodSucceeded
+	if err := f.r.Workload.Status().Update(context.Background(), &runPod); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.reconcile(t); res.RequeueAfter != 0 || f.hooked(t) {
+		t.Fatalf("hook not released after both cleared: requeue=%v hooked=%v", res.RequeueAfter, f.hooked(t))
+	}
+}
+
+// Cluster Autoscaler scale-down has no pre-drain hook (CA skips active cron
+// runs via safe-to-evict=false), so ReconcileNode does not requeue for cron
+// pods alone.
+func TestScaleDownIgnoresCronRunPods(t *testing.T) {
+	f := newFixture(t, machine(doomed),
+		tainted(node(doomed, true)),
+		cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodRunning))
+	if res := f.reconcileNode(t); res.RequeueAfter != 0 {
+		t.Fatalf("requeued %v for cron pod on CA scale-down, want 0", res.RequeueAfter)
+	}
+}
+
+func TestActiveCronRunPodRejectsNonBatchJobOwner(t *testing.T) {
+	p := cronRunPod("nightly", "nightly-1-abc", doomed, corev1.PodRunning)
+	p.OwnerReferences[0].APIVersion = "custom.example.io/v1"
+	if ActiveCronRunPod(p) {
+		t.Fatal("non-batch/v1 Job owner must not count as an active cron run pod")
+	}
+	p.OwnerReferences[0].APIVersion = "batch/v1"
+	delete(p.Labels, appLabel)
+	if ActiveCronRunPod(p) {
+		t.Fatal("pod without app.bex.co/app must not count as an active cron run pod")
 	}
 }
