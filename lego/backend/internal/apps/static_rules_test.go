@@ -149,6 +149,68 @@ func TestStaticHeaderSingleRuleOperations(t *testing.T) {
 	}
 }
 
+// Render documents list-routes and list-headers for "a particular service",
+// with no 400 among their answers, and Render's SDK walks both for every
+// service. A non-static service answered 400 "is not a static_site" (w22/075);
+// it now lists no rules on REST and MCP, even with rules left on its spec,
+// which apply only to a static_site. The writes stay refused.
+func TestNonStaticServiceListsNoEdgeRules(t *testing.T) {
+	for _, typ := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker, appv1alpha1.TypeCronJob} {
+		t.Run(typ, func(t *testing.T) {
+			app := sampleApp("svc")
+			app.Spec.Type = typ
+			app.Spec.Routes = []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: "/index.html"}}
+			app.Spec.Headers = []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-Frame-Options", Value: "DENY"}}
+			svc, _ := newService(nil, app)
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			do := func(method, path, body string) *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				validated(t, mux).ServeHTTP(rec, httptest.NewRequest(method, "/v1/services/svc"+path, strings.NewReader(body)))
+				return rec
+			}
+			for _, path := range []string{"/routes", "/routes?limit=20", "/headers", "/headers?limit=20"} {
+				if rec := do(http.MethodGet, path, ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+					t.Errorf("GET %s = %d %s, want 200 []", path, rec.Code, rec.Body.String())
+				}
+			}
+			for _, write := range [][2]string{
+				{http.MethodPut, "/routes"}, {http.MethodPost, "/routes"},
+				{http.MethodPut, "/headers"}, {http.MethodPost, "/headers"},
+			} {
+				body := `{"type":"redirect","source":"/a","destination":"/b"}`
+				if strings.HasSuffix(write[1], "headers") {
+					body = `{"path":"/*","name":"X-A","value":"1"}`
+				}
+				if write[0] == http.MethodPut {
+					body = "[" + body + "]"
+				}
+				if rec := do(write[0], write[1], body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "is not a static_site") {
+					t.Errorf("%s %s = %d %s, want the 400 refusal", write[0], write[1], rec.Code, rec.Body.String())
+				}
+			}
+
+			call, cleanup := appsMCPClient(t, svc)
+			defer cleanup()
+			for tool, key := range map[string]string{"list_static_routes": "routes", "list_static_headers": "headers"} {
+				if got, ok := call(tool, map[string]any{"serviceId": "svc"})[key].([]any); !ok || len(got) != 0 {
+					t.Errorf("MCP %s = %#v, want an empty %s list", tool, got, key)
+				}
+			}
+		})
+	}
+
+	// A static site still lists its rules.
+	do := staticRulesREST(t)
+	if got := listedRoutes(t, do); len(got) != 1 || got[0].Source != "/*" {
+		t.Fatalf("static site routes = %+v, want the fixture's rule", got)
+	}
+	var headers []headerWithCursor
+	if rec := do(http.MethodGet, "/headers", ""); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &headers) != nil || len(headers) != 1 || headers[0].Header.Name != "X-Frame-Options" {
+		t.Fatalf("static site headers = %d %s, want the fixture's rule", rec.Code, rec.Body.String())
+	}
+}
+
 // TestRESTCreateStaticSiteRoutePriority covers w4/751: POST /v1/services for a
 // static site honors routePost.priority (0-based; ties and omitted priorities
 // keep array order, with omitted priorities placed after prioritized ones),

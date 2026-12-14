@@ -1453,7 +1453,7 @@ func (s *Service) registerStaticSiteTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_static_routes",
 		Title:       "List static site routes",
-		Description: "List a static site's redirect/rewrite rules (in order, first match wins).",
+		Description: "List a static site's redirect/rewrite rules (in order, first match wins). Any other service has none, so its list is empty.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, routesResult, error) {
 		_, routes, err := s.ListRoutes(ctx, in.ServiceID)
 		if err != nil {
@@ -1477,7 +1477,7 @@ func (s *Service) registerStaticSiteTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_static_headers",
 		Title:       "List static site headers",
-		Description: "List a static site's custom response-header rules.",
+		Description: "List a static site's custom response-header rules. Any other service has none, so its list is empty.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, headersResult, error) {
 		_, headers, err := s.ListHeaders(ctx, in.ServiceID)
 		if err != nil {

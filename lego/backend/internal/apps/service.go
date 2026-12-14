@@ -8360,7 +8360,8 @@ func requireRepoBacked(a *appv1alpha1.App, name, detail string) error {
 }
 
 // requireStaticSite returns ErrBadRequest unless a is a static_site — the edge
-// verbs (routes/headers/publishPath) apply only to that type.
+// writes (routes/headers/publishPath) apply only to that type. The route and
+// header lists answer every service (w22/075).
 func requireStaticSite(a *appv1alpha1.App, name string) error {
 	if a.Spec.Type != appv1alpha1.TypeStaticSite {
 		return fmt.Errorf("%w: service %q is not a static_site", core.ErrBadRequest, name)
@@ -8368,17 +8369,18 @@ func requireStaticSite(a *appv1alpha1.App, name string) error {
 	return nil
 }
 
-// ListRoutes returns a static_site's ordered redirect/rewrite rules (Render's
-// GET /v1/services/{id}/routes) and the service's public id. Each rule's id
-// derives from that id, so it is the same whatever name addressed the service
-// (w8/380).
+// ListRoutes returns a service's ordered redirect/rewrite rules (Render's
+// GET /v1/services/{id}/routes) and its public id. Each rule's id derives from
+// that id, so it is the same whatever name addressed the service (w8/380).
+// Render documents the list for any service, with no 400 (w22/075); rules
+// apply only to a static_site, so any other service lists none.
 func (s *Service) ListRoutes(ctx context.Context, name string) (serviceID string, routes []StaticRouteView, err error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
 		return "", nil, err
 	}
-	if err := requireStaticSite(a, name); err != nil {
-		return "", nil, err
+	if a.Spec.Type != appv1alpha1.TypeStaticSite {
+		return publicID(a), nil, nil
 	}
 	return publicID(a), staticRouteViews(a.Spec.Routes), nil
 }
@@ -8407,15 +8409,16 @@ func (s *Service) SetRoutes(ctx context.Context, name string, routes []StaticRou
 	})
 }
 
-// ListHeaders returns a static_site's custom response-header rules (Render's
-// GET /v1/services/{id}/headers) and the service's public id, as ListRoutes.
+// ListHeaders returns a service's custom response-header rules (Render's
+// GET /v1/services/{id}/headers) and its public id, as ListRoutes: any service
+// but a static_site lists none.
 func (s *Service) ListHeaders(ctx context.Context, name string) (serviceID string, headers []StaticHeaderView, err error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
 		return "", nil, err
 	}
-	if err := requireStaticSite(a, name); err != nil {
-		return "", nil, err
+	if a.Spec.Type != appv1alpha1.TypeStaticSite {
+		return publicID(a), nil, nil
 	}
 	return publicID(a), staticHeaderViews(a.Spec.Headers), nil
 }

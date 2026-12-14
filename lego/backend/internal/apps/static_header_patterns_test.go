@@ -144,8 +144,9 @@ func TestStaticHeaderOperationsRejectOtherAppTypes(t *testing.T) {
 			if _, err := svc.SetHeaders(context.Background(), "service", []StaticHeaderView{{Path: "/**/*.css", Name: "X-Pattern", Value: "marker"}}); !errors.Is(err, core.ErrBadRequest) {
 				t.Fatalf("SetHeaders=%v, want bad request", err)
 			}
-			if _, _, err := svc.ListHeaders(context.Background(), "service"); !errors.Is(err, core.ErrBadRequest) {
-				t.Fatalf("ListHeaders=%v, want bad request", err)
+			// Render lists any service's header rules (w22/075): none here.
+			if _, headers, err := svc.ListHeaders(context.Background(), "service"); err != nil || len(headers) != 0 {
+				t.Fatalf("ListHeaders=%v %+v, want no rules", err, headers)
 			}
 			if after := getApp(t, cl, "service").Spec; !reflect.DeepEqual(before, after) {
 				t.Fatal("rejected header operation mutated service")
