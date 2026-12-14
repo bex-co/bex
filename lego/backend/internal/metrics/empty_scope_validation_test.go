@@ -586,3 +586,47 @@ func TestMetricsWithQuantilesRejectsOutOfRangeQuantiles(t *testing.T) {
 		t.Errorf("foreign app MetricsWithQuantiles([5.0]) = %v, want authz refusal before quantile check", err)
 	}
 }
+
+// TestMetricsWithQuantilesCountAuthorizesFirst guards the sibling bound of
+// the range check above: the per-request percentile count is judged only
+// past authorization, so a foreign app naming more than maxLatencyQuantiles
+// valid percentiles reads the authz refusal, never the count 400, and no
+// backend read is spent. An authorized caller keeps the count refusal
+// byte-identical.
+func TestMetricsWithQuantilesCountAuthorizesFirst(t *testing.T) {
+	ownApp := sampleApp("web")
+	ownApp.Labels = map[string]string{core.LabelTenant: "tea-own", core.LabelAppID: "srv-own"}
+	foreignApp := sampleApp("foreign")
+	foreignApp.Labels = map[string]string{core.LabelTenant: "tea-other", core.LabelAppID: "srv-foreign"}
+
+	reads := 0
+	svc := newService(nil, func(_ context.Context, _ RequestMetricsRequest) ([]MetricSeries, error) {
+		reads++
+		return []MetricSeries{{Unit: unitSeconds, Points: []MetricPoint{{Value: 0.1}}}}, nil
+	}, ownApp, foreignApp)
+	svc.Authz = selectiveAuthChecker{allowed: map[string]bool{core.WorkspaceObject("tea-own"): true}}
+	svc.Workspace = multiWorkspaceResolver{defaultTenant: "tea-own", members: map[string]bool{"tea-own": true}}
+
+	quants := make([]float64, maxLatencyQuantiles+1)
+	for i := range quants {
+		quants[i] = float64(i+1) / float64(len(quants)+1)
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: "session"})
+
+	_, err := svc.MetricsWithQuantiles(ctx, MetricQuery{
+		App: "srv-foreign", Metric: MetricHTTPLatency, Quantiles: quants,
+	})
+	if err == nil || errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("foreign app MetricsWithQuantiles(%d quantiles) = %v, want authz refusal before count check", len(quants), err)
+	}
+	if reads != 0 {
+		t.Errorf("unauthorized count-refused read reached backend %d times, want 0", reads)
+	}
+
+	_, err = svc.MetricsWithQuantiles(ctx, MetricQuery{
+		App: "srv-own", Metric: MetricHTTPLatency, Quantiles: quants,
+	})
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "at most 10 latency percentiles per request") {
+		t.Errorf("own app MetricsWithQuantiles(%d quantiles) = %v, want count ErrBadRequest", len(quants), err)
+	}
+}
