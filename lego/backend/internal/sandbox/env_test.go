@@ -67,19 +67,25 @@ func TestCreateInjectsEnvAndNeverEchoesIt(t *testing.T) {
 	}
 }
 
-// w22/m1088: the names Render takes that bex refused (BEX_, EXECD_ and
-// OPENSANDBOX_ prefixes) reach the OpenSandbox create unchanged on REST,
-// GraphQL and MCP, and the names OpenSandbox would still drop, hide or run are
-// refused by name on all three, before any create.
+// w22/m1088: Render reserves no env name, so every name bex once refused
+// (the BEX_, EXECD_ and OPENSANDBOX_ prefixes, and the names OpenSandbox's
+// server and start used to drop, hide or run) reaches the OpenSandbox create
+// unchanged on REST, GraphQL and MCP, beside an ordinary one.
 func TestPlatformEnvNamesAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 	accepted := map[string]string{
+		"OTHER":                   "1",
 		"BEX_AGENT_MODEL_API_KEY": "k",
 		"BEX_X":                   "1",
+		"EXECD":                   "/bin/false",
+		"EXECD_ENVS":              "/root/marker",
 		"EXECD_TOKEN":             "t",
 		"OPENSANDBOX_X":           "o",
-		"BOOTSTRAP_SHELL":         "/bin/sh",
+		"OPENSANDBOX_EGRESS_MODE": "dns",
+		"OPENSANDBOX_EGRESS_FOO":  "f",
+		"OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT": "1",
+		"BOOTSTRAP_CMD":   "exit 1",
+		"BOOTSTRAP_SHELL": "/bin/false",
 	}
-	held := []string{"EXECD", "EXECD_ENVS", "BOOTSTRAP_CMD", "OPENSANDBOX_EGRESS_MODE", "OPENSANDBOX_EGRESS_FOO", "OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT"}
 
 	svc, got := recordingUpstream(t)
 	mux := http.NewServeMux()
@@ -138,16 +144,6 @@ func TestPlatformEnvNamesAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 		} else if !maps.Equal(got.Env, accepted) {
 			t.Errorf("%s: OpenSandbox env = %v, want %v", surface, got.Env, accepted)
 		}
-		for _, name := range held {
-			*got = createRequest{}
-			refusal := create(map[string]string{name: "v", "OTHER": "1"})
-			if !strings.Contains(refusal, CodeSandboxEnvInvalid) || !strings.Contains(refusal, `"`+name+`"`) {
-				t.Errorf("%s create with %s = %q, want %s naming it", surface, name, refusal, CodeSandboxEnvInvalid)
-			}
-			if got.Env != nil {
-				t.Errorf("%s create with %s reached OpenSandbox", surface, name)
-			}
-		}
 	}
 }
 
@@ -187,21 +183,18 @@ func TestValidateSandboxEnv(t *testing.T) {
 		{"dotted name, as Render's templates use", map[string]string{"discovery.type": "single-node"}, ""},
 		{"NUL in a value", map[string]string{"BIN": "a\x00b"}, "NUL byte"},
 		{"one entry over execve's limit", map[string]string{"HUGE": strings.Repeat("a", 131072)}, "too large"},
-		// Render reserves no name (w22/m1088): the platform's prefixes are
-		// the caller's.
+		// Render reserves no name (w22/m1088): neither does bex, including
+		// the names OpenSandbox's server and start once acted on.
 		{"bex's prefix", map[string]string{"BEX_AGENT_MODEL_API_KEY": "x"}, ""},
 		{"bex's prefix, lower case", map[string]string{"bex_x": "x"}, ""},
 		{"an exec daemon name", map[string]string{"EXECD_TOKEN": "x"}, ""},
 		{"OpenSandbox's prefix", map[string]string{"OPENSANDBOX_X": "x"}, ""},
-		{"bootstrap.sh's shell, inert without its command", map[string]string{"BOOTSTRAP_SHELL": "/bin/false"}, ""},
-		{"a held name in another case", map[string]string{"execd": "x", "bootstrap_cmd": "x", "opensandbox_egress_mode": "x"}, ""},
-		// Held until t004: OpenSandbox would drop, hide or run these.
-		{"the runtime's EXECD", map[string]string{"EXECD": "/bin/false"}, `"EXECD" cannot be set on a sandbox yet`},
-		{"bootstrap.sh's env file", map[string]string{"EXECD_ENVS": "/root/marker"}, `"EXECD_ENVS" cannot be set`},
-		{"bootstrap.sh's command", map[string]string{"BOOTSTRAP_CMD": "exit 1"}, `"BOOTSTRAP_CMD" cannot be set`},
-		{"an egress sidecar name", map[string]string{"OPENSANDBOX_EGRESS_MODE": "dns"}, "names starting with OPENSANDBOX_EGRESS_"},
-		{"an unknown egress name", map[string]string{"OPENSANDBOX_EGRESS_FOO": "x"}, `"OPENSANDBOX_EGRESS_FOO"`},
-		{"the transparent-proxy wait", map[string]string{"OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT": "1"}, `"OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT"`},
+		{"the runtime's EXECD", map[string]string{"EXECD": "/bin/false"}, ""},
+		{"bootstrap.sh's env file", map[string]string{"EXECD_ENVS": "/root/marker"}, ""},
+		{"bootstrap.sh's command and shell", map[string]string{"BOOTSTRAP_CMD": "exit 1", "BOOTSTRAP_SHELL": "/bin/false"}, ""},
+		{"an egress sidecar name", map[string]string{"OPENSANDBOX_EGRESS_MODE": "dns"}, ""},
+		{"an unknown egress name", map[string]string{"OPENSANDBOX_EGRESS_FOO": "x"}, ""},
+		{"the transparent-proxy wait", map[string]string{"OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT": "1"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateSandboxEnv(tc.env)

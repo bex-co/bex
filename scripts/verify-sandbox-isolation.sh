@@ -516,9 +516,16 @@ expect_message "allow-list without rules" "$fixture_dir/invalid-policy.json" 'ne
 # A is the attacker: allow-all is the most permissive tenant posture, so every
 # floor probe below runs against it. B and C are deny-all; D is an allow-list.
 # Render's create-time env (w32/m297): sandbox A carries one variable whose
-# value is a per-run nonce, so a read that leaks it is unambiguous.
+# value is a per-run nonce, so a read that leaks it is unambiguous. Render
+# reserves no name (w22/m1088), so it also carries names OpenSandbox's server
+# and start once dropped, hid or ran: with OpenSandbox's bootstrap.sh this
+# BOOTSTRAP_CMD would replace the entrypoint and the Pod would never be Ready.
 env_probe_value="m297-$run_id"
-sandbox_a_id="$(create_sandbox "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/sandbox-a.json" '{"type":"allow-all"}' "\"env\":{\"MATRIX_ENV_PROBE\":\"$env_probe_value\"}")"
+env_probe_env="$(jq -cn --arg v "$env_probe_value" \
+  '{MATRIX_ENV_PROBE: $v, EXECD: "/bin/false", EXECD_ENVS: "/tmp/m1088-probe", BOOTSTRAP_CMD: "exit 1", OPENSANDBOX_EGRESS_FOO: $v}')"
+env_probe_names="$(jq -r 'keys_unsorted | join(" ")' <<<"$env_probe_env")"
+env_probe_want="$(jq -r '.[]' <<<"$env_probe_env")"
+sandbox_a_id="$(create_sandbox "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/sandbox-a.json" '{"type":"allow-all"}' "\"env\":$env_probe_env")"
 sandbox_b_id="$(create_sandbox "$fixture_dir/member-b.curl" "$BEX_WORKSPACE_A" "$fixture_dir/sandbox-b.json" '{"type":"deny-all"}')"
 sandbox_c_id="$(create_sandbox "$fixture_dir/owner-c.curl" "$BEX_WORKSPACE_B" "$fixture_dir/sandbox-c.json" '{"type":"deny-all"}')"
 sandbox_d_id="$(create_sandbox "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$fixture_dir/sandbox-d.json" '{"type":"allow-list","rules":[{"domain":"api.github.com","protocol":"https"}]}')"
@@ -570,20 +577,6 @@ jq -e '.networkPolicy.rules == [{"domain":"api.github.com","protocol":"https"}]'
   || fail "a read of the allow-list sandbox lost its rules"
 pass "public create returns each Render network policy durably for distinct principals"
 
-# A name OpenSandbox's start would still act on is refused by name until
-# w22/m1088 t004 (bootstrap.sh touches the file EXECD_ENVS names); every
-# other name, BEX_ ones included, reaches the sandbox as on Render.
-reserved_env_status="$(api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes" "$fixture_dir/reserved-env.json" \
-  --header 'Content-Type: application/json' \
-  --data "{\"ownerId\":\"$BEX_WORKSPACE_A\",\"plan\":\"starter\",\"env\":{\"EXECD_ENVS\":\"/tmp/m1088-probe\"}}")"
-if [ "$reserved_env_status" != 400 ]; then
-  if [[ "$reserved_env_status" =~ ^2 ]] && jq -e '.id' "$fixture_dir/reserved-env.json" >/dev/null 2>&1; then
-    api_call "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$(jq -r '.id' "$fixture_dir/reserved-env.json")/terminate?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/cleanup-reserved.json" >/dev/null
-  fi
-  fail "a held env name returned $reserved_env_status, want 400"
-fi
-expect_message "a held env name" "$fixture_dir/reserved-env.json" '^environment variable "EXECD_ENVS" '
-
 echo "==> verify owner/member/admin and cross-workspace behavior"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/get-own.json"
 expect_status 404 "$fixture_dir/member-b.curl" GET "/v1/sandboxes/$sandbox_a_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/get-cross-owner.json"
@@ -602,7 +595,7 @@ jq -e --arg a "$sandbox_a_id" --arg b "$sandbox_b_id" \
 for file in sandbox-a.json get-own.json list-admin.json; do
   ! grep -q "$env_probe_value" "$fixture_dir/$file" || fail "$file returns the sandbox's env value"
 done
-pass "create-time env is accepted, reserved names are refused, and no read returns a value"
+pass "create-time env is accepted, the platform's names included, and no read returns a value"
 pass "owner isolation fails closed and can_manage is the sole override"
 
 batchsandbox_by_label() {
@@ -723,10 +716,10 @@ workload_container() {
 container_a="$(workload_container "$namespace_a" "$pod_a")"
 container_b="$(workload_container "$namespace_a" "$pod_b")"
 container_d="$(workload_container "$namespace_a" "$pod_d")"
-sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" 'printenv MATRIX_ENV_PROBE' "$fixture_dir/exec-env.txt"
-[ "$(tr -d '\n' <"$fixture_dir/exec-env.txt")" = "$env_probe_value" ] \
-  || fail "a command in sandbox A does not see its create-time env"
-pass "a command run through bex's exec path sees the sandbox's create-time env"
+sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" "printenv $env_probe_names" "$fixture_dir/exec-env.txt"
+[ "$(cat "$fixture_dir/exec-env.txt")" = "$env_probe_want" ] \
+  || fail "a command in sandbox A does not see its create-time env as sent: $(tr '\n' ' ' <"$fixture_dir/exec-env.txt" | head -c 300)"
+pass "a command run through bex's exec path sees the sandbox's create-time env as sent, the platform's names included"
 
 # Render's execution history (w32/m298): the exec above and an upload are
 # listed newest first with Render's fields, and only to who may read the box.
@@ -741,9 +734,9 @@ curl --config "$fixture_dir/execs-upload.curl" --silent --show-error --fail-with
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id/execs?ownerId=$BEX_WORKSPACE_A&limit=10" "$fixture_dir/execs.json"
 run_exe="$(jq -er '.executionId' "$fixture_dir/exec-env.txt.mint")"
 upload_exe="$(jq -er '.executionId' "$fixture_dir/execs-upload.mint")"
-jq -e --arg run "$run_exe" --arg up "$upload_exe" '
+jq -e --arg run "$run_exe" --arg up "$upload_exe" --arg names "$env_probe_names" '
   (.[0].execution | .id == $up and .type == "files" and .operation == "upload" and .command == "/tmp/m298-upload.txt" and (.stoppedAt != null))
-  and (.[1].execution | .id == $run and .type == "runs" and .operation == "stream" and .command == "printenv MATRIX_ENV_PROBE" and .exitCode == 0)
+  and (.[1].execution | .id == $run and .type == "runs" and .operation == "stream" and .command == ("printenv " + $names) and .exitCode == 0)
   and all(.[]; .cursor == .execution.id and (.execution.userId | type == "string") and (.execution.startedAt | type == "string"))' \
   "$fixture_dir/execs.json" >/dev/null || fail "sandbox A's execution history is not the exec and upload, newest first: $(head -c 600 "$fixture_dir/execs.json")"
 expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$sandbox_a_id/execs/$run_exe?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/exec-one.json"

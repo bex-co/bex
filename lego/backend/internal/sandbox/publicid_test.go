@@ -341,7 +341,7 @@ func TestCreateRefusesUnsupportedOptionsByName(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, wantCode, wantFlag string
 	}{
-		{"held env name", `{"plan":"starter","template":"node","env":{"BOOTSTRAP_CMD":"1"}}`, "SANDBOX_ENV_INVALID", "BOOTSTRAP_CMD"},
+		{"env value a process cannot carry", `{"plan":"starter","template":"node","env":{"BIN":"a\u0000b"}}`, "SANDBOX_ENV_INVALID", `"BIN"`},
 		{"invalid env name", `{"plan":"starter","template":"node","env":{"A=B":"1"}}`, "ENVIRONMENT_VARIABLE_INVALID", "A=B"},
 		{"rules without allow-list", `{"plan":"starter","networkPolicy":{"type":"deny-all","rules":[{"domain":"example.com"}]}}`, "SANDBOX_NETWORK_POLICY_INVALID", "allow-list"},
 		{"type disagrees with its alias", `{"plan":"starter","networkPolicy":{"type":"deny-all","default":"allow-all"}}`, "SANDBOX_NETWORK_POLICY_INVALID", "networkPolicy.default"},
