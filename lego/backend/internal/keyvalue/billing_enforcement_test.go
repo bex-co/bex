@@ -300,6 +300,33 @@ func TestKeyValueChangesThatShedStayOpenUnderBillingEnforcement(t *testing.T) {
 		}
 	})
 
+	// Resuming a running store changes nothing: it answers the current
+	// view without the billing gate, the state-before-dunning order
+	// core.LifecyclePreconditions projects and the App and Postgres
+	// resume verbs enforce. Resuming a suspended one is a real
+	// transition and stays held.
+	t.Run("resume of a running store is a no-op under enforcement", func(t *testing.T) {
+		svc, _ := billingService(billedKeyValue(delinquentWorkspace))
+		v, err := svc.Resume(ctxAs("user-a"), "red-cache")
+		if err != nil {
+			t.Fatalf("Resume(running, billing enforced) = %v, want the current view", err)
+		}
+		if v.Suspended != core.RenderNotSuspended {
+			t.Fatalf("Resume(running) view suspended = %q, want %q", v.Suspended, core.RenderNotSuspended)
+		}
+	})
+	t.Run("resume of a suspended store is still held", func(t *testing.T) {
+		svc, cl := billingService(billedKeyValue(delinquentWorkspace, func(kv *appv1alpha1.KeyValue) {
+			kv.Spec.Suspended = true
+		}))
+		if _, err := svc.Resume(ctxAs("user-a"), "red-cache"); !errors.Is(err, core.ErrBillingEnforced) {
+			t.Fatalf("Resume(suspended, billing enforced) = %v, want ErrBillingEnforced", err)
+		}
+		if !storedKeyValue(t, cl).Spec.Suspended {
+			t.Fatal("a refused resume unsuspended the store")
+		}
+	})
+
 	// A plan change keeps the plan gate it had, which dunning holds too.
 	t.Run("a plan change is still held", func(t *testing.T) {
 		svc, cl := billingService(billedKeyValue(delinquentWorkspace))
