@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -91,50 +92,56 @@ func TestPrivateHostIsBareOnceCNPGServesIt(t *testing.T) {
 		}
 		r.stampConnectionStatus(db, host, 1, databaseBackupIntent{}, current)
 	}
-	expect := func(step, statusHost, secretHost string) {
+	expect := func(step, statusHost, secretHost, uriHost string) {
 		t.Helper()
 		if db.Status.Host != statusHost {
 			t.Fatalf("%s: status.host = %q, want %q", step, db.Status.Host, statusHost)
 		}
-		for _, name := range []string{"dpg-x-app", "dpg-x-default-1-app"} {
+		for name, login := range map[string]string{"dpg-x-app": "d_user:ownerpw", "dpg-x-default-1-app": "rotated:newpw"} {
 			sec := readSecret(t, secrets, ns, name)
 			if got := string(sec.Data["host"]); got != secretHost {
 				t.Fatalf("%s: Secret %s host = %q, want %q", step, name, got, secretHost)
 			}
-			// Only the host moves: bex-api dials the uri from outside the
-			// workspace's namespace, where a bare name does not resolve.
-			if got := string(sec.Data["uri"]); !strings.Contains(got, "@dpg-x-rw."+ns+":5432/") {
-				t.Fatalf("%s: Secret %s uri = %q, want the -rw Service's namespaced host", step, name, got)
+			if got, want := string(sec.Data["uri"]), "postgresql://"+login+"@"+uriHost+":5432/d"; got != want {
+				t.Fatalf("%s: Secret %s uri = %q, want %q", step, name, got, want)
 			}
 		}
 	}
 
 	pass()
-	expect("no Service yet", "dpg-x-rw."+ns+".svc", "dpg-x-rw")
+	expect("no Service yet", "dpg-x-rw."+ns+".svc", "dpg-x-rw", "dpg-x-rw."+ns)
 
 	foreign := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "dpg-x-a", Namespace: ns, Labels: map[string]string{cnpgClusterLabel: "dpg-other"}}}
 	if err := cached.Create(ctx, foreign); err != nil {
 		t.Fatal(err)
 	}
 	pass()
-	expect("another cluster's Service", "dpg-x-rw."+ns+".svc", "dpg-x-rw")
+	expect("another cluster's Service", "dpg-x-rw."+ns+".svc", "dpg-x-rw", "dpg-x-rw."+ns)
 
 	foreign.Labels[cnpgClusterLabel] = "dpg-x"
 	if err := cached.Update(ctx, foreign); err != nil {
 		t.Fatal(err)
 	}
 	pass()
-	expect("CNPG's Service", "dpg-x-a", "dpg-x-a")
+	expect("CNPG's Service", "dpg-x-a", "dpg-x-a", "dpg-x-a")
 
-	// What a service's `fromDatabase: {property: host}` reads, as the build
-	// and the container resolve it.
+	// What a service's `fromDatabase` `connectionString` and `host` read, as
+	// a Blueprint resolves them (the default credential's Secret, and CNPG's
+	// for the host) and as the build and the container read them.
 	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: ns}}
-	app.Spec.Env = []appv1alpha1.EnvVar{{Name: "DB_HOST", ValueFrom: &appv1alpha1.EnvVarSource{SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: "dpg-x-app", Key: "host"}}}}
+	app.Spec.Env = []appv1alpha1.EnvVar{
+		{Name: "DATABASE_URL", ValueFrom: &appv1alpha1.EnvVarSource{SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: db.Status.SecretName, Key: "uri"}}},
+		{Name: "DB_HOST", ValueFrom: &appv1alpha1.EnvVarSource{SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: "dpg-x-app", Key: "host"}}},
+	}
 	values, err := (&AppReconciler{Client: secrets, Scheme: scheme}).readBuildEnvRefs(ctx, app, buildEnvRefs(app))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(values["DB_HOST"]); got != "dpg-x-a" || strings.Contains(got, ".") {
+	databaseURL, err := url.Parse(string(values["DATABASE_URL"]))
+	if err != nil || databaseURL.Hostname() != "dpg-x-a" || strings.Contains(databaseURL.Hostname(), ".") {
+		t.Fatalf("fromDatabase connectionString = %q (%v), want a URL on Render's bare dpg-x-a", values["DATABASE_URL"], err)
+	}
+	if got := string(values["DB_HOST"]); got != "dpg-x-a" {
 		t.Fatalf("fromDatabase host = %q, want Render's bare dpg-x-a", got)
 	}
 
@@ -142,7 +149,7 @@ func TestPrivateHostIsBareOnceCNPGServesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass()
-	expect("Service gone", "dpg-x-rw."+ns+".svc", "dpg-x-rw")
+	expect("Service gone", "dpg-x-rw."+ns+".svc", "dpg-x-rw", "dpg-x-rw."+ns)
 }
 
 // A Secret CNPG has not generated yet is left alone, not created.

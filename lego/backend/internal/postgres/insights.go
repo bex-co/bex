@@ -652,7 +652,7 @@ func (s *Service) databaseURI(ctx context.Context, db *appv1alpha1.Database) (st
 	if uri == "" {
 		return "", core.ErrNotFound
 	}
-	return uri, nil
+	return dialURI(db, uri), nil
 }
 
 // strVal extracts a string from a pgx any value (nil → "").

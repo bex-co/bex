@@ -543,6 +543,12 @@ type DatabaseUser struct {
 // 32-character password; CNPG generated it for one created before.
 func ApplicationSecretName(resourceID string) string { return resourceID + "-app" }
 
+// DatabasePrivateHost is a Database's private host, "<id>-a": a bare name
+// with no dot, as Render's `dpg-<id>-a` (w22/072). The operator has CNPG
+// keep a read-write Service of that name on the primary, which resolves
+// inside the workspace's namespace through a pod's DNS search path.
+func DatabasePrivateHost(resourceID string) string { return resourceID + "-a" }
+
 // PoolerSecretName is the operator-owned Secret whose "uri" targets the
 // Database's PgBouncer Service with the create-time owner's credential (and,
 // before w8-routine/440, with whichever credential was the default).

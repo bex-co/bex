@@ -1411,16 +1411,12 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	}
 	conn := InternalConnectionOf(d, sec)
 	user, pass, dbn := conn.User, conn.Password, conn.Database
-	// Build the internal URI from the operator's canonical host rather than
-	// reusing CNPG's ready-made "uri", which spells the host 2-label
-	// ("<cluster>-rw.<ns>") while every other host on this same response —
-	// PSQLCommand below, the pooler strings, the per-replica strings — is the
-	// 3-label ".svc" form status carries. Both resolve inside the cluster, so
-	// this is not a broken string; it is the same panel telling a user two
-	// different canonical hosts for one database (w6/m93). Key Value already
-	// derives its connection string from Status.Host for exactly this reason.
-	// An unreconciled Database with no Status.Host yet keeps CNPG's value, so a
-	// pre-reconcile read degrades to today's behavior instead of a hostless URI.
+	// Build the internal URI from the operator's canonical host (w6/m93), as
+	// Key Value derives its connection string from Status.Host: the bare
+	// "<id>-a", Render's `dpg-<id>-a`, once CNPG serves it (w22/072), and the
+	// -rw Service's ".svc" host before. An unreconciled Database with no
+	// Status.Host yet keeps the Secret's value, so a pre-reconcile read never
+	// answers a hostless URI.
 	internal := string(sec.Data["uri"])
 	if conn.Host != "" {
 		internal = conn.URL()

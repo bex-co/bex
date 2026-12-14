@@ -59,6 +59,7 @@ const (
 	cnpgClusterDomain = "cluster.local"
 	// libpq's parameter names, which the Secret's keys and the JDBC URIs'
 	// query reuse.
+	pgKeyHost     = "host"
 	pgKeyUser     = "user"
 	pgKeyPassword = "password"
 	pgKeyPort     = "port"
@@ -111,7 +112,7 @@ func applicationSecretData(namespace, host, dbname, user, password string) map[s
 		pgKeyUser:       []byte(user),
 		pgKeyPassword:   []byte(password),
 		"dbname":        []byte(dbname),
-		"host":          []byte(host),
+		pgKeyHost:       []byte(host),
 		pgKeyPort:       []byte(port),
 		"pgpass":        fmt.Appendf(nil, "%s:%s:%s:%s:%s\n", host, port, dbname, user, password),
 		"uri":           []byte(postgresURI(namespaced, dbname, user, password)),

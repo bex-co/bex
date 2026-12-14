@@ -916,7 +916,7 @@ func startCNPGDatabase(t *testing.T, cl client.Client, kubeconfig, prefix, major
 	// other Services, so a name it refuses stops the cluster above.
 	waitFor(t, time.Minute, "CloudNativePG's private-host Service", func() bool {
 		var svc corev1.Service
-		err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: databaseInternalServiceName(cluster.GetName())}, &svc)
+		err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: appv1alpha1.DatabasePrivateHost(cluster.GetName())}, &svc)
 		return err == nil && svc.Labels[cnpgClusterLabel] == cluster.GetName()
 	})
 	var app corev1.Secret

@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -239,7 +240,25 @@ func (s *Service) executeAuthorizedQuery(ctx context.Context, db *appv1alpha1.Da
 	if uri == "" {
 		return QueryResult{}, core.ErrNotFound
 	}
-	return s.sqlExecutor()(ctx, uri, sql, lim, readOnly)
+	return s.sqlExecutor()(ctx, dialURI(db, uri), sql, lim, readOnly)
+}
+
+// dialURI is a connection Secret's uri as bex-api dials it. The Secret names
+// the database's private host bare, as Render's `dpg-<id>-a` (w22/072),
+// which resolves only inside the workspace's namespace, through a pod's DNS
+// search path. bex-api runs outside it, so that host is qualified with the
+// database's namespace; any other host is dialed as written.
+func dialURI(db *appv1alpha1.Database, uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil || u.Hostname() != appv1alpha1.DatabasePrivateHost(db.Name) {
+		return uri
+	}
+	host := u.Hostname() + "." + db.Namespace + ".svc"
+	if port := u.Port(); port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	u.Host = host
+	return u.String()
 }
 
 // sqlExecutor is the SQL transport: the test seam when set, else pgx.

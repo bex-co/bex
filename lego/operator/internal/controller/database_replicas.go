@@ -413,7 +413,7 @@ func (r *DatabaseReconciler) listReadReplicaObjects(ctx context.Context, db *app
 // libpqParameters is a CNPG externalClusters entry's connectionParameters:
 // the libpq keywords CNPG writes into the connection string.
 func libpqParameters(host, user, dbname, sslmode string) map[string]any {
-	return map[string]any{"host": host, "user": user, "dbname": dbname, "sslmode": sslmode}
+	return map[string]any{pgKeyHost: host, "user": user, "dbname": dbname, "sslmode": sslmode}
 }
 
 // listControlledObjects lists the objects of gvk in db's namespace that

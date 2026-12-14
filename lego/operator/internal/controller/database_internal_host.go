@@ -19,6 +19,8 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/url"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -40,15 +42,6 @@ import (
 // service's slug does (docs/ADR041 D2); a build outside it gets that search
 // path too (appNamespaceDNS).
 
-// internalAddressSuffix is Render's suffix on a primary's private host.
-const internalAddressSuffix = "-a"
-
-// databaseInternalServiceName is the Service that answers a Database's bare
-// private host, "<id>-a".
-func databaseInternalServiceName(database string) string {
-	return database + internalAddressSuffix
-}
-
 // readWriteServices is a Cluster's spec.managed.services: one additional
 // read-write Service called name, which CNPG keeps on the (designated)
 // primary across failovers. A primary's is its private host; a read
@@ -67,8 +60,7 @@ func readWriteServices(name string) map[string]any {
 }
 
 // clusterServiceHost is the -rw Service's namespaced host: the private
-// address until CNPG has made the bare one, and the one bex-api, outside
-// the workspace's namespace, still dials.
+// address until CNPG has made the bare one.
 func clusterServiceHost(db *appv1alpha1.Database) string {
 	return fmt.Sprintf("%s-%s.%s.svc", db.Name, cnpgReadWrite, db.Namespace)
 }
@@ -79,7 +71,7 @@ func clusterServiceHost(db *appv1alpha1.Database) string {
 // resolve yet. A read error keeps the host status already carries.
 func (r *DatabaseReconciler) databaseInternalHost(ctx context.Context, db *appv1alpha1.Database) string {
 	var svc corev1.Service
-	err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: databaseInternalServiceName(db.Name)}, &svc)
+	err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: appv1alpha1.DatabasePrivateHost(db.Name)}, &svc)
 	switch {
 	case err == nil && svc.Labels[cnpgClusterLabel] == db.Name:
 		return svc.Name
@@ -94,36 +86,58 @@ func (r *DatabaseReconciler) databaseInternalHost(ctx context.Context, db *appv1
 	}
 }
 
-// applicationSecretHost is the "host" key of CNPG's "<id>-app" Secret for
-// internalHost: the bare host once it exists, else CNPG's own "<id>-rw".
-func applicationSecretHost(db *appv1alpha1.Database, internalHost string) string {
-	if internalHost == databaseInternalServiceName(db.Name) {
-		return internalHost
+// applicationSecretHosts is what the "<id>-app" Secret names for
+// internalHost, in its "host" key and in its "uri": the bare host once it
+// exists, else CNPG's own, "<id>-rw" and "<id>-rw.<namespace>".
+func applicationSecretHosts(db *appv1alpha1.Database, internalHost string) (host, uriHost string) {
+	if internalHost == appv1alpha1.DatabasePrivateHost(db.Name) {
+		return internalHost, internalHost
 	}
-	return db.Name + "-" + cnpgReadWrite
+	rw := db.Name + "-" + cnpgReadWrite
+	return rw, rw + "." + db.Namespace
 }
 
 // reconcileApplicationSecretHost writes the private host into the
-// "<id>-app" Secret, which a fromDatabase `host` reference reads, so a
-// service gets Render's `dpg-<id>-a` on its next deploy. CNPG writes the
-// data of a Secret it generated once and afterwards patches only its labels
-// and annotations (createOrPatchClusterCredentialSecret), and never writes
-// one the operator made (ensureApplicationSecret), so the value stays. A
-// default credential's own Secret copies it (defaultConnectionData). A
-// Secret that does not exist yet is left for a later pass.
+// "<id>-app" Secret, whose "host" and "uri" a fromDatabase `host` and
+// `connectionString` read, so a service gets Render's `dpg-<id>-a` on its
+// next deploy. CNPG writes the data of a Secret it generated once and
+// afterwards patches only its labels and annotations
+// (createOrPatchClusterCredentialSecret), and never writes one the operator
+// made (ensureApplicationSecret), so the values stay. A default credential's
+// own Secret copies them (defaultConnectionData). bex-api, which dials the
+// uri from outside the workspace's namespace, qualifies the bare host itself
+// (dialURI). A Secret that does not exist yet is left for a later pass.
 func (r *DatabaseReconciler) reconcileApplicationSecretHost(ctx context.Context, db *appv1alpha1.Database, internalHost string) error {
 	sec, ok, err := r.optionalSecret(ctx, db.Namespace, appv1alpha1.ApplicationSecretName(db.Name))
 	if !ok || err != nil {
 		return err
 	}
-	want := applicationSecretHost(db, internalHost)
-	if string(sec.Data["host"]) == want {
-		return nil
+	host, uriHost := applicationSecretHosts(db, internalHost)
+	want := map[string]string{pgKeyHost: host}
+	if uri, ok := sec.Data["uri"]; ok {
+		u, err := url.Parse(string(uri))
+		if err != nil {
+			return fmt.Errorf("parse %s's uri: %w", sec.Name, err)
+		}
+		if port := u.Port(); port != "" {
+			uriHost = net.JoinHostPort(uriHost, port)
+		}
+		u.Host = uriHost
+		want["uri"] = u.String()
 	}
 	patch := client.MergeFrom(sec.DeepCopy())
 	if sec.Data == nil {
 		sec.Data = map[string][]byte{}
 	}
-	sec.Data["host"] = []byte(want)
+	changed := false
+	for key, value := range want {
+		if string(sec.Data[key]) != value {
+			sec.Data[key] = []byte(value)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
 	return r.secretClient().Patch(ctx, sec, patch)
 }

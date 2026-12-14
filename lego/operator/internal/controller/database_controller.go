@@ -804,7 +804,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	if p.plan.Backup && p.store != nil {
 		spec["plugins"] = []any{barmanCloudPlugin(p.backupServerName, true)}
 	}
-	managed := map[string]any{"services": readWriteServices(databaseInternalServiceName(p.name))}
+	managed := map[string]any{"services": readWriteServices(appv1alpha1.DatabasePrivateHost(p.name))}
 	if roles := managedRoles(p.owner, p.users, p.deletedUsers); roles != nil {
 		if lr := p.logicalReplication; lr != nil {
 			markPublisherRole(roles, lr.PublisherRole)
