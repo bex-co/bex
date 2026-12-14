@@ -345,8 +345,9 @@ func TestSnapshotAgentSessionSandboxRefusesKeyWithoutAgentsManage(t *testing.T) 
 	}
 }
 
-// availableSnapshotStore serves one available snapshot row; every other
-// method stays the stub's refusal.
+// availableSnapshotStore serves one snapshot row by id, by name when available,
+// or in the group list (for noAvailableSnapshot); every other method stays the
+// stub's refusal.
 type availableSnapshotStore struct {
 	*stubSnapshotStore
 	snap store.SandboxSnapshot
@@ -357,14 +358,22 @@ func (s *availableSnapshotStore) SandboxSnapshot(context.Context, string, string
 }
 
 func (s *availableSnapshotStore) NewestAvailableSandboxSnapshot(context.Context, string, string, string, time.Time) (store.SandboxSnapshot, error) {
+	if s.snap.Status != store.SandboxSnapshotAvailable {
+		return store.SandboxSnapshot{}, store.ErrNotFound
+	}
 	return s.snap, nil
+}
+
+func (s *availableSnapshotStore) SandboxSnapshots(context.Context, string, string, string, []string, time.Time) ([]store.SandboxSnapshot, error) {
+	return []store.SandboxSnapshot{s.snap}, nil
 }
 
 func sessionSnapshot() store.SandboxSnapshot {
 	digest := "sha256:abc"
+	name := "session-snap"
 	return store.SandboxSnapshot{
 		ID: ids.New(ids.SandboxSnapshot), WorkspaceID: "tea-a", SandboxGroupID: "grp-1",
-		SourceSandboxID: "sbx-agent", Status: store.SandboxSnapshotAvailable,
+		SourceSandboxID: "sbx-agent", Name: &name, Status: store.SandboxSnapshotAvailable,
 		ImageDigest: &digest, SourceAgentSessionID: "ags-one",
 	}
 }
@@ -372,51 +381,74 @@ func sessionSnapshot() store.SandboxSnapshot {
 // Restoring a snapshot captured from a session-bound sandbox starts a pod
 // carrying the session's files and none of its binding, so the restore is
 // the same side door as the capture: a snapshots-only key is refused for
-// agents.manage before the substrate is touched, and a caller refused
-// fresh session can_view_sensitive is refused even though the workspace
-// relation passes.
+// agents.manage before the substrate (or snapshot status) is touched, and a
+// caller refused fresh session can_view_sensitive is refused even though the
+// workspace relation passes. Holds for both snapshotId and snapshotName, and
+// for creating snapshots before 409 snapshot_not_available.
 func TestRestoreAgentSessionSnapshotRefusesWithoutSessionAccess(t *testing.T) {
-	var posted atomic.Bool
-	snap := sessionSnapshot()
-	svc := snapshotTestService(snapshotsOnlyGrants(), runningAgentSessionSandboxClient(t, "key-1", &posted),
-		&availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: snap})
-	_, err := svc.Create(keyCtx("key-1"), CreateRequest{SnapshotID: snap.ID})
-	deniedForAgentsManage(t, err)
-	if posted.Load() {
-		t.Fatal("refused restore reached the substrate")
-	}
+	creating := sessionSnapshot()
+	creating.Status = store.SandboxSnapshotCreating
+	creating.ImageDigest = nil
 
-	human := &Service{
-		Base:      &core.Base{Namespace: "default", Workspace: fakeWorkspace{"alice": "tea-a"}, Authz: sessionOnlySensitiveDenyChecker{}},
-		Client:    runningAgentSessionSandboxClient(t, "alice", &posted),
-		Snapshots: &Snapshots{Store: &availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: snap}},
-		Images:    &Images{},
-		Groups:    &fakeGroupStore{},
-	}
-	humanCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession})
-	_, err = human.Create(humanCtx, CreateRequest{SnapshotID: snap.ID})
-	if !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("restore without fresh session can_view_sensitive = %v, want ErrForbidden", err)
-	}
-	if posted.Load() {
-		t.Fatal("refused restore reached the substrate")
+	for _, tc := range []struct {
+		name string
+		snap store.SandboxSnapshot
+		req  CreateRequest
+	}{
+		{name: "available by id", snap: sessionSnapshot()},
+		{name: "available by name", snap: sessionSnapshot(), req: CreateRequest{SnapshotName: "session-snap"}},
+		{name: "creating by id", snap: creating},
+		{name: "creating by name", snap: creating, req: CreateRequest{SnapshotName: "session-snap"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := tc.req
+			if req.SnapshotID == "" && req.SnapshotName == "" {
+				req.SnapshotID = tc.snap.ID
+			}
+			var posted atomic.Bool
+			svc := snapshotTestService(snapshotsOnlyGrants(), runningAgentSessionSandboxClient(t, "key-1", &posted),
+				&availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: tc.snap})
+			_, err := svc.Create(keyCtx("key-1"), req)
+			deniedForAgentsManage(t, err)
+			if posted.Load() {
+				t.Fatal("refused restore reached the substrate")
+			}
+
+			human := &Service{
+				Base:      &core.Base{Namespace: "default", Workspace: fakeWorkspace{"alice": "tea-a"}, Authz: sessionOnlySensitiveDenyChecker{}},
+				Client:    runningAgentSessionSandboxClient(t, "alice", &posted),
+				Snapshots: &Snapshots{Store: &availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: tc.snap}},
+				Images:    &Images{},
+				Groups:    &fakeGroupStore{},
+			}
+			humanCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession})
+			_, err = human.Create(humanCtx, req)
+			if !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("restore without fresh session can_view_sensitive = %v, want ErrForbidden", err)
+			}
+			if posted.Load() {
+				t.Fatal("refused restore reached the substrate")
+			}
+		})
 	}
 }
 
 // The same key with agents read_write passes the restore's session gate:
 // past it, the create fails only on this fixture's unconfigured registry.
 func TestRestoreAgentSessionSnapshotAllowsKeyWithAgentsManage(t *testing.T) {
-	var posted atomic.Bool
 	snap := sessionSnapshot()
-	svc := snapshotTestService(snapshotsAndAgentsGrants(), runningAgentSessionSandboxClient(t, "key-1", &posted),
-		&availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: snap})
-	_, err := svc.Create(keyCtx("key-1"), CreateRequest{SnapshotID: snap.ID})
-	var coded *core.CodedError
-	if errors.As(err, &coded) && coded.Code == core.KeyPermissionDeniedCode {
-		t.Fatalf("restore with agents.manage = %v, want past the session gate", err)
-	}
-	if errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("restore with agents.manage = %v, want past the session gate", err)
+	for _, req := range []CreateRequest{{SnapshotID: snap.ID}, {SnapshotName: "session-snap"}} {
+		var posted atomic.Bool
+		svc := snapshotTestService(snapshotsAndAgentsGrants(), runningAgentSessionSandboxClient(t, "key-1", &posted),
+			&availableSnapshotStore{stubSnapshotStore: &stubSnapshotStore{}, snap: snap})
+		_, err := svc.Create(keyCtx("key-1"), req)
+		var coded *core.CodedError
+		if errors.As(err, &coded) && coded.Code == core.KeyPermissionDeniedCode {
+			t.Fatalf("restore %+v with agents.manage = %v, want past the session gate", req, err)
+		}
+		if errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("restore %+v with agents.manage = %v, want past the session gate", req, err)
+		}
 	}
 }
 

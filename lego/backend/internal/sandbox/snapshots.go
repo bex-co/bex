@@ -793,17 +793,19 @@ func (s *Service) restoreSource(ctx context.Context, workspace string, req Creat
 	if err != nil {
 		return nil, "", store.MapError(err)
 	}
-	if snap.Status != store.SandboxSnapshotAvailable || snap.ImageDigest == nil {
-		return nil, "", snapshotNotAvailable(snap)
-	}
 	// A snapshot captured from a session-bound sandbox clones the session's
 	// filesystem into a pod with none of its binding, so restoring it takes
 	// the capture's gate (requireAgentSessionAccess), not a generic create's:
-	// otherwise capture's gate is a side door with one extra step.
+	// otherwise capture's gate is a side door with one extra step. Gate before
+	// status checks so an unauthorized caller cannot probe creating/failed
+	// agent-session snapshots as 409 snapshot_not_available.
 	if snap.SourceAgentSessionID != "" {
 		if err := s.requireAgentSessionAccess(ctx, snap.SourceAgentSessionID); err != nil {
 			return nil, "", err
 		}
+	}
+	if snap.Status != store.SandboxSnapshotAvailable || snap.ImageDigest == nil {
+		return nil, "", snapshotNotAvailable(snap)
 	}
 	repo, err := s.Images.repository(s.Images.Registry.snapshotRepository(workspace, snap.ID))
 	if err != nil {
@@ -829,6 +831,11 @@ func (s *Service) noAvailableSnapshot(ctx context.Context, workspace, groupID, n
 	if len(named) == 0 {
 		return core.NewNotFoundError(CodeSnapshotNotFound, fmt.Sprintf("sandbox group %s has no snapshot named %q", groupID, name),
 			map[string]any{"snapshotName": name, "sandboxGroupId": groupID})
+	}
+	if named[0].SourceAgentSessionID != "" {
+		if err := s.requireAgentSessionAccess(ctx, named[0].SourceAgentSessionID); err != nil {
+			return err
+		}
 	}
 	return snapshotNotAvailable(named[0])
 }
