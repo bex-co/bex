@@ -1,6 +1,6 @@
 # w22 · m1088 — A sandbox create takes every env name Render takes: bex-api drops its `BEX_`, `EXECD_` and `OPENSANDBOX_` refusal, and OpenSandbox's server and bootstrap stop consuming the caller's names
 
-**Worker:** worker22 **Goal:** a sandbox created with any environment variable Render takes starts as one without it, and every command in it sees exactly the caller's value, on REST, GraphQL and MCP, as on Render. **Status:** blocked (t001–t004 and t006–t008 done; production's pin must carry `3a5b5a1208` before t005's walk, see Parked 2026-12-13, second time)
+**Worker:** worker22 **Goal:** a sandbox created with any environment variable Render takes starts as one without it, and every command in it sees exactly the caller's value, on REST, GraphQL and MCP, as on Render. **Status:** done
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | A carried OpenSandbox server patch keeps every caller name in a sandbox's env: no egress split without a network policy, and no `EXECD` of its own after the caller's — **DONE** | 1h | — |
 | [t003](done/t003.md) | A sandbox's start reads none of the caller's names: `BOOTSTRAP_CMD`, `BOOTSTRAP_SHELL`, `EXECD`, `EXECD_ENVS` and `OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT` change nothing at start — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | bex-api takes every name once production runs t002 and t003; ADR042, ADR018 and the CLI checklist follow — **DONE** | 45m | t001, t003 |
-| [t005](t005.md) | Walk it with the unmodified Render CLI v2.43.0 on dev-N and on production | 45m | t004 |
+| [t005](done/t005.md) | Walk it with the unmodified Render CLI v2.43.0 on dev-N and on production — **DONE** | 45m | t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, ~5h35m**.
 
@@ -59,3 +59,17 @@ Total: **9 tasks, ~5h35m**.
 - **Gate:** production's pin must carry `3a5b5a1208`. Until it does, production's bex-api still refuses the four names (t005's Context has the answer it gave). `deploy.yml` deploys a push or the hourly schedule only once the pin is 6 hours old (`deploy_latency.py --min-pin-age-hours 6`), and pin `97f461a0ab26` was written at 00:30 UTC on 2026-12-14, so the first deploy that can carry it starts at 07:17 UTC. This run did not dispatch a deploy to get round that batching.
 - **dev-N:** the walk runs on production only (t005's Context): dev-10 needs its agent leg, about 20 GB of the shared colima VM, to create a sandbox.
 - **Next:** t005 on production (the CLI walk with `--env-var` and `--env-file`, suspend and resume, the matrix with the agent leg, and the REST, GraphQL and MCP creates), then t009.
+
+## Unblocked 2026-12-14 (`/loopx w22`)
+
+- **Affected:** t005 and t009. **Source:** verified evidence. The gate cleared by itself: production's newest pin `a856d3934a` (`chore(deploy): pin platform images to c6b53722a450`, 07:10Z) carries `3a5b5a1208` (`git merge-base --is-ancestor 3a5b5a1208 c6b53722a450` holds), and production's `bex-system/bex-api` runs that pin's `bex-operator@sha256:490db5eb…` with 2 of 2 replicas updated and ready.
+- **Next:** t005 walks it on production as the QA user in `bex-canary` with the unmodified Render CLI v2.43.0 (`--env-var` and `--env-file` with all ten names, `env` and `pwd` in an exec, suspend and resume), dispatches `isolation-matrix.yml` with the agent leg, and creates once each through REST, GraphQL and MCP; then t009 closes the milestone.
+
+## Closed 2026-12-14 (`/loopx w22`)
+
+Every item of the definition of done holds. Production pin `c6b53722a450` carries `3a5b5a1208`, and production's `bex-api` runs that pin's image.
+
+1. **Every surface takes the names.** On production, REST `POST /v1/sandboxes` answered 201, GraphQL `createSandbox` returned the sandbox and MCP `spawn_sandbox` returned it for a create naming all ten names, as the unmodified Render CLI's `--env-var` and `--env-file` creates did (t005). `heldSandboxEnvReason` is gone, so `SANDBOX_ENV_INVALID` is left for Render's limits and a service's name and value rules (t004), and `TestPlatformEnvNamesAgreeAcrossRESTGraphQLAndMCP` and `TestValidateSandboxEnv` pin it (t008). The backend suite (`test-backend`, `go test ./...` in `lego/backend` against Postgres) passed in `deploy.yml` run 49228574307 on `c6b53722a450`.
+2. **The sandbox sees the caller's values and starts as usual.** In each of t005's sandboxes, `env` in an exec printed all ten values as sent, `pwd` printed `/root`, the file `EXECD_ENVS` names did not exist, and bex's `bootstrap.sh` ran the entrypoint and wrote `/etc/bex/start-directory`, as in a sandbox without env. The CLI's creates were `running` in 6.5 s and 5.7 s, against 6.4 s without env. The values were the same after `suspend --wait` and a resume. The walk used the base image; an imported image's `WORKDIR` reaches the same start record, because bex's `bootstrap.sh` reads no variable and runs the entrypoint unchanged (t003). `isolation-matrix.yml` run 49242676217 passed with the agent leg, its sandbox A carrying four of the names.
+3. **The patch and the start change.** `server-caller-env.py` and `execd-check.sh` check themselves when their images build (t002, t003, t008), and they passed on dev-10 (t003's Pods). Production's `opensandbox-server` runs `opensandbox-server@sha256:28cab97f…` with `opensandbox-config-k4kmg9ttcg`, whose `execd_image` is `sandbox-execd-6a40f7aa4f80…@sha256:90120e4198e5…`, the image with bex's `bootstrap.sh`, as on 2026-12-13. t005's walk passed there.
+4. **The records.** [ADR042 § Sandbox environment variables](../../../../docs/ADR042-sandbox-cluster-substrate.md#sandbox-environment-variables-w32m297) names no reserved name and now records t005's walk. ADR018's `env` row in [render-operation-omissions.md](../../../../docs/ADR018/render-operation-omissions.md) is ✅ with no divergence, and the CLI checklist's `--env-var` line agrees and records the walk.
