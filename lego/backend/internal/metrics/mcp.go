@@ -403,6 +403,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, nil, err
 		}
+		if resolved.IDs, err = s.namedResources(ctx, resolved); err != nil {
+			if namedMetricsResourceNotFound(ctx, in, byScope, err) {
+				return nil, nil, mcputil.ResourceNotFound(in.ResourceID)
+			}
+			return nil, nil, err
+		}
 		resources := resolved.IDs
 		scoped := resolved.Scoped
 		if scoped && len(explicit) == 0 {
@@ -472,12 +478,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			}
 		}
 		if err := checkFanOut(max(len(explicit), len(resources)), len(in.MetricTypes), quantileFan); err != nil {
-			return nil, nil, err
-		}
-		if resources, err = s.namedResources(ctx, resolved, q.Start, q.End); err != nil {
-			if namedMetricsResourceNotFound(ctx, in, byScope, err) {
-				return nil, nil, mcputil.ResourceNotFound(in.ResourceID)
-			}
 			return nil, nil, err
 		}
 		skipUnreadable := scoped && len(explicit) == 0
@@ -599,6 +599,11 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 			// The same inference as REST's datastore paths (w1/m155), so a red- id
 			// without a kind answers alike on both surfaces.
 			kind = datastoreKindFor(resource)
+		}
+		// Authorize the target resource before parsing resolution, time window,
+		// or metric names so unauthorized or nonexistent callers receive 403/404.
+		if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+			return nil, datastoreMetricsResult{}, err
 		}
 		resolution, err := in.resolution()
 		if err != nil {

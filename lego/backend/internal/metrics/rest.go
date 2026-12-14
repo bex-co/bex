@@ -165,13 +165,13 @@ func activeConnectionsMetric(kind, resource string) (string, error) {
 // selectors narrowing to empty rather than broadening.
 func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
-	// Window first, then authorization, then kind/percentage validation —
-	// like metricsInWindow and datastoreAppMetric: an unauthorized caller
-	// reads 403/404, never a 400 for the kind or the percentage.
-	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+	// Authorization before window and kind/percentage validation — an
+	// unauthorized caller reads 403/404, never a 400 for the window, kind, or
+	// percentage.
+	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
 	}
-	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	if err := checkQuantileRange(q); err != nil {
@@ -206,25 +206,29 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 // is never mistaken for a missing id. Instance filtering and replica
 // aggregation apply to its per-instance series identically to a service's.
 func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
-	// Window first, like Metrics: an inverted window 400s before anything
-	// names the resource or judges a filter.
-	var err error
-	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-		return nil, err
-	}
-	return s.datastoreAppMetricInWindow(ctx, q, resource)
+	return s.datastoreAppMetricRead(ctx, q, resource, true)
 }
 
 // datastoreAppMetricInWindow is datastoreAppMetric past the window's check and
 // BEX_MAX_QUERY_HOURS cap, as metricsInWindow is Metrics': bandwidthSources
 // reads the whole hours a capped window touches (w8/414).
 func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
+	return s.datastoreAppMetricRead(ctx, q, resource, false)
+}
+
+func (s *Service) datastoreAppMetricRead(ctx context.Context, q MetricQuery, resource string, capWindow bool) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
-	// Authorization before filter validation, like metricsInWindow
-	// authorizes the App before judging its filters: an unauthorized caller
-	// reads 403/404, never a 400 for a filter.
+	// Authorization before window and filter validation, like Metrics
+	// authorizes the App before judging its window or filters: an unauthorized
+	// caller reads 403/404, never a 400 for a window or filter.
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
+	}
+	if capWindow {
+		var err error
+		if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkQuantileRange(q); err != nil {
 		return nil, err
@@ -293,6 +297,12 @@ func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly 
 	if err != nil {
 		core.WriteErr(w, err)
 		return nil, false
+	}
+	if !resolved.Scoped {
+		if _, err := s.authorizeFilterTargets(core.WithAuditVerb(r.Context(), AuditVerbMetricsFilters), resolved.IDs); err != nil {
+			core.WriteErr(w, err)
+			return nil, false
+		}
 	}
 	start, end, _, err := parseTimeWindow(v)
 	if err != nil {
@@ -373,6 +383,14 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
+	if !resolved.Scoped {
+		for _, id := range resolved.IDs {
+			if _, err := s.AuthorizeAppAs(r.Context(), AuditVerbPathFilterSuggestions, core.RelCanViewActivity, id); err != nil {
+				core.WriteErr(w, err)
+				return
+			}
+		}
+	}
 	start, end, _, err := parseTimeWindow(v)
 	if err != nil {
 		core.WriteErrStatus(w, http.StatusBadRequest, err.Error())
@@ -418,12 +436,17 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 	// is pure, so this refuses nothing new — an unauthorized caller reads
 	// 403/404, never a 400 naming which argument was wrong, while an
 	// authorized caller's 400s come from the same parse below, unchanged.
-	resolved, err := s.resolveMetricScope(r.Context(), metricScopeFromQuery(r.URL.Query()), maxMetricResources, keepMetricResource(metric))
+	scopeReq := metricScopeFromQuery(r.URL.Query())
+	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepMetricResource(metric))
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	scopeReq, q, err := parseMetricParams(r)
+	if resolved.IDs, err = s.namedResources(r.Context(), resolved); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	_, q, err := parseMetricParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -441,10 +464,6 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
-		return
-	}
-	if resolved.IDs, err = s.namedResources(r.Context(), resolved, q.Start, q.End); err != nil {
-		core.WriteErr(w, err)
 		return
 	}
 
@@ -497,7 +516,9 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 	if singlePostgresName != "" {
 		maxResources = 1
 	}
-	resolved, err := s.resolveMetricScope(r.Context(), metricScopeFromQuery(r.URL.Query()), maxResources, keep)
+	v := r.URL.Query()
+	scopeReq := metricScopeFromQuery(v)
+	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxResources, keep)
 	if err != nil {
 		var coded *core.CodedError
 		if singlePostgresName != "" && errors.As(err, &coded) && coded.Code == TooManyResourcesCode {
@@ -506,7 +527,11 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		core.WriteErr(w, err)
 		return
 	}
-	scopeReq, base, err := parseDatastoreMetricParams(r)
+	if resolved.IDs, err = s.namedDatastoreResources(r.Context(), resolved, v.Get("kind")); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	_, base, err := parseDatastoreMetricParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -527,9 +552,29 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
 		return
 	}
-	if resolved.IDs, err = s.namedDatastoreResources(r.Context(), resolved, base.Kind, base.Start, base.End, metricFor); err != nil {
-		core.WriteErr(w, err)
-		return
+	if !resolved.Scoped {
+		if err := core.ValidateQueryRange(base.Start, base.End); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		for _, res := range resolved.IDs {
+			kind := base.Kind
+			if kind == "" {
+				kind = datastoreKindFor(res)
+			}
+			if metricFor != nil {
+				if _, err := metricFor(kind, res); err != nil {
+					core.WriteErr(w, err)
+					return
+				}
+			}
+			switch kind {
+			case DatastoreDatabase, DatastoreKeyValue, DatastoreService:
+			default:
+				core.WriteErr(w, errUnknownDatastoreKind(kind))
+				return
+			}
+		}
 	}
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	var all []MetricSeries
@@ -540,19 +585,15 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 			q.Kind = datastoreKindFor(res)
 		}
 		if q.Metric, err = metricFor(q.Kind, res); err != nil {
-			// metricFor judges the kind before the verb authorizes it, so an
-			// unauthorized caller would read this 400 instead of the 403/404
-			// every sibling verb answers: window, then authorization, then
-			// the validation refusal.
-			if werr := core.ValidateQueryRange(q.Start, q.End); werr != nil {
-				core.WriteErr(w, werr)
-				return
-			}
 			if aerr := s.authorizeDatastoreResource(r.Context(), q.Kind, res); aerr != nil {
 				if skipUnreadable && (errors.Is(aerr, core.ErrNotFound) || errors.Is(aerr, core.ErrForbidden)) {
 					continue
 				}
 				core.WriteErr(w, aerr)
+				return
+			}
+			if werr := core.ValidateQueryRange(q.Start, q.End); werr != nil {
+				core.WriteErr(w, werr)
 				return
 			}
 			core.WriteErr(w, err)

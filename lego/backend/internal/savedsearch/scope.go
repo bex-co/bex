@@ -136,9 +136,6 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 			}
 			return ResolvedScope{}, fmt.Errorf("%w: region requires project or environment", core.ErrBadRequest)
 		}
-		if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
-			return ResolvedScope{}, err
-		}
 	}
 
 	if req.Project == "" && req.Environment == "" {
@@ -167,6 +164,18 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	workspace, all, err := lister.ProjectScopeResources(ctx, req.Project, req.Environment)
 	if err != nil {
 		return ResolvedScope{}, err
+	}
+	return FilterScope(workspace, all, req, policy)
+}
+
+// FilterScope applies region validation, narrowing, explicit resource
+// membership checks, policy.Keep, and policy.MaxResources to an already
+// authorized project or environment resource listing.
+func FilterScope(workspace string, all []Resource, req ScopeRequest, policy ScopePolicy) (ResolvedScope, error) {
+	if req.Region != "" {
+		if err := resourcemeta.CheckRequestedRegion(req.Region); err != nil {
+			return ResolvedScope{}, err
+		}
 	}
 	all = InRegion(all, req.Region)
 	if req.Narrow != nil {

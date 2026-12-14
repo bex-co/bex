@@ -118,17 +118,13 @@ func (s *Service) logsValues(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	if err := refuseUnsupportedLogFilters(v); err != nil {
+	_, judged, err := parseLogParams(r)
+	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	if judged, err := parseLogQuery(v); err != nil {
-		core.WriteErr(w, err)
-		return
-	} else {
-		judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
-		q = judged
-	}
+	judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
+	q = judged
 	if err := s.renderWindow(&q); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -176,17 +172,13 @@ func (s *Service) logsQuery(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	if err := refuseUnsupportedLogFilters(v); err != nil {
+	_, judged, err := parseLogParams(r)
+	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	if judged, err := parseLogQuery(v); err != nil {
-		core.WriteErr(w, err)
-		return
-	} else {
-		judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
-		q = judged
-	}
+	judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
+	q = judged
 	if err := s.renderWindow(&q); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -230,6 +222,13 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	// Keep admission memoization local to the pre-stream checks below so the
 	// long-lived stream and its revalidation ticks never inherit T=0 cached
 	// workspace plans or sandbox listings (w36/008).
+	// Refuse before authorization or store lookups when this process is already
+	// at its global subscription ceiling (matching acquireSlot's local-cap-first
+	// contract).
+	if s.MaxSSEConns > 0 && s.sseConns.Load() >= s.MaxSSEConns {
+		writeSubscriptionRefusal(w, errSubscriptionLimit)
+		return
+	}
 	baseCtx := core.WithWorkspace(core.WithAuditVerb(r.Context(), AuditVerbFollowLogs), r.URL.Query().Get("ownerId"))
 	r = r.WithContext(baseCtx)
 	v := r.URL.Query()
@@ -237,11 +236,24 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		s.projectSubscribe(w, r)
 		return
 	}
-	scopeReq, q, err := parseLogParams(r)
+	// The scope resolves (and authorizes) before the filters or bounds are
+	// judged, as in logsQuery and logsValues, so an unauthorized caller reads
+	// the authz refusal instead of an argument's 400.
+	scopeReq := scopeRequestFromValues(v)
+	q := scopeQueryFromValues(v)
+	admissionCtx := core.WithRequestMemo(baseCtx)
+	resolved, err := s.resolveLogScope(admissionCtx, scopeReq, &q, nil)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
+	_, judged, err := parseLogParams(r)
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	judged.mixedResources, judged.projectScope = q.mixedResources, q.projectScope
+	q = judged
 
 	// Resume where this client's previous connection stopped. A browser
 	// EventSource reconnects on its own — invisibly to the page — and replays
@@ -260,13 +272,6 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 	// Refuse invalid bounds before writing streaming headers or upgrading to
 	// WebSocket; FollowLogs' validation would otherwise run after HTTP 200/101.
 	if err := q.validate(); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-
-	admissionCtx := core.WithRequestMemo(baseCtx)
-	resolved, err := s.resolveLogScope(admissionCtx, scopeReq, &q, nil)
-	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -449,11 +454,13 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, fmt.Errorf("%w: a subscription takes exactly one of resource and project", core.ErrBadRequest))
 		return
 	}
-	if err := refuseUnsupportedLogFilters(v); err != nil {
+	ctx := core.WithRequestMemo(r.Context())
+	workspace, all, err := s.loadProjectLogResources(ctx, v.Get("project"))
+	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	q, err := parseLogQuery(v)
+	_, q, err := parseLogParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -465,7 +472,6 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx := core.WithRequestMemo(r.Context())
 	view, err := newProjectView(v.Get("project"), v.Get("region"), rawDoc, &q)
 	if err != nil {
 		core.WriteErr(w, err)
@@ -476,7 +482,7 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	workspace, resources, err := s.resolveProjectView(ctx, view, nil)
+	workspace, resources, err := s.scopeProjectView(ctx, workspace, all, view, nil)
 	if err != nil {
 		core.WriteErr(w, err)
 		return

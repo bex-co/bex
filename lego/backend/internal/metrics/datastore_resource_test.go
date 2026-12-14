@@ -420,13 +420,12 @@ func TestDatastoreAppMetricGuardsRunAuthzThenFiltersThenBackend(t *testing.T) {
 }
 
 // TestActiveConnectionsGuardsRunAuthzThenValidation: the active-connections
-// verb judges guards in the datastore verbs' order (window, then
-// authorization, then kind/percentage validation, then the backend read —
-// like metricsInWindow and datastoreAppMetric). An unauthorized caller naming
-// a service-kind resource reads the authorization refusal (403/404), never
-// the kind 400; an unauthorized percentage read likewise reads 403/404,
-// never the percentage 400. Otherwise the kind ("srv-" is not a Postgres or
-// Key Value id) and percentage answers become an authorization oracle.
+// verb judges guards in authz-first order (authorization, then window and
+// kind/percentage validation, then the backend read — like Metrics and
+// datastoreAppMetric). An unauthorized caller naming a service-kind resource,
+// an inverted window, or percentage reads the authorization refusal (403/404),
+// never a 400. Otherwise the window, kind ("srv-" is not a Postgres or Key
+// Value id), and percentage answers become an authorization oracle.
 func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 	const (
 		pgID  = "dpg-c185th5c2rvvnhbconn1"
@@ -447,11 +446,19 @@ func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// Window before authorization: an inverted window 400s even for a
-	// caller who may read nothing.
+	// Authorization before window validation: a denied caller with an inverted
+	// window reads the authorization refusal, not the window 400.
 	inverted := MetricQuery{Start: now, End: now.Add(-time.Hour), Resolution: time.Minute}
-	if _, err := svc.activeConnections(ctx, inverted, pgID); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("inverted-window active-connections = %v, want the window refusal (not the authorization refusal)", err)
+	if _, err := svc.activeConnections(ctx, inverted, pgID); errors.Is(err, core.ErrBadRequest) ||
+		(!errors.Is(err, core.ErrNotFound) && !errors.Is(err, core.ErrForbidden)) {
+		t.Errorf("denied inverted-window active-connections = %v, want the authorization refusal (not ErrBadRequest)", err)
+	}
+	// Control: an authorized caller with an inverted window still reads 400
+	// without reaching any backend.
+	allowedSvc := newService(nil, nil, sampleDatabase(pgID, false))
+	allowedSvc.DBConnections = svc.DBConnections
+	if _, err := allowedSvc.activeConnections(ctx, inverted, pgID); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("authorized inverted-window active-connections = %v, want ErrBadRequest", err)
 	}
 	// Authorization before kind validation: a denied caller naming a
 	// service-kind resource reads the authorization refusal, not the kind 400.

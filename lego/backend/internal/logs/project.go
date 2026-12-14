@@ -149,14 +149,24 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 // A resource in followed is one a live tail already follows: its follower
 // re-checks its access on its own watchdog, so a re-resolution keeps it
 // without authorizing it again.
-func (s *Service) resolveProjectView(ctx context.Context, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
+// loadProjectLogResources authorizes a project log-view read via the projects
+// store and returns the project's workspace and resource listing.
+func (s *Service) loadProjectLogResources(ctx context.Context, project string) (string, []savedsearch.Resource, error) {
 	if s.Projects == nil {
 		return "", nil, ErrProjectLogsUnavailable
 	}
-	workspace, all, err := s.Projects.ProjectLogResources(ctx, v.project)
+	return s.Projects.ProjectLogResources(ctx, project)
+}
+
+func (s *Service) resolveProjectView(ctx context.Context, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
+	workspace, all, err := s.loadProjectLogResources(ctx, v.project)
 	if err != nil {
 		return "", nil, err
 	}
+	return s.scopeProjectView(ctx, workspace, all, v, followed)
+}
+
+func (s *Service) scopeProjectView(ctx context.Context, workspace string, all []savedsearch.Resource, v projectView, followed map[string]bool) (string, []savedsearch.Resource, error) {
 	if v.viewType == savedsearch.TypeRequestLogs {
 		wp, err := s.workspacePlanOf(ctx, workspace)
 		if err != nil {
@@ -308,7 +318,7 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 		return savedsearch.ResolvedScope{}, err
 	}
 	if !resolved.Scoped {
-		if resolved.IDs, err = s.resolveNamedResources(ctx, resolved.IDs, *q); err != nil {
+		if resolved.IDs, err = s.resolveNamedResources(ctx, resolved.IDs); err != nil {
 			return savedsearch.ResolvedScope{}, err
 		}
 		q.mixedResources = hasMixedLogResources(resolved.IDs)
@@ -334,20 +344,37 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 	return resolved, nil
 }
 
-// resolveNamedResources is the resources a read names with no project, each
-// once by its id (savedsearch.ResolveNamed): a service named by its srv- id
-// and by its name is read once, its tail takes one slot, and a `limit` holds
-// (w37/m923). Each is authorized as its read authorizes it, and they are read
-// whatever regions they name (w10/m1020). One resource is read as named: its
-// lines carry its id either way. A sandbox group's read is not resolved, nor a
-// `sandbox` filter, which checkSandboxResources refuses on any other: a group
-// is named only by its sbg- id.
-func (s *Service) resolveNamedResources(ctx context.Context, resources []string, q LogQuery) ([]string, error) {
-	if len(resources) < 2 || len(q.Sandbox) > 0 || slices.ContainsFunc(resources, isSandboxGroupResource) {
+// resolveNamedResources authorizes the resources a read names with no project
+// before any adapter validates caller-supplied filters or time bounds, and
+// deduplicates multi-resource reads by canonical id (savedsearch.ResolveNamed)
+// so a service named by its srv- id and by its name is read once, its tail
+// takes one slot, and a `limit` holds (w37/m923). A single non-sandbox
+// resource is authorized in place and kept as named. A sandbox group's read
+// enforces the sandbox key grant (and any explicit named workspace) without
+// querying Sandboxes before sandbox-contract filter checks run.
+func (s *Service) resolveNamedResources(ctx context.Context, resources []string) ([]string, error) {
+	if len(resources) == 0 {
 		return resources, nil
 	}
 	if core.CurrentVerb(ctx) == "" {
 		ctx = core.WithAuditVerb(ctx, AuditVerbQueryLogs)
+	}
+	if slices.ContainsFunc(resources, isSandboxGroupResource) {
+		if err := s.requireSandboxLogsGrant(ctx); err != nil {
+			return nil, err
+		}
+		if _, named := core.WorkspaceFrom(ctx); named {
+			if err := s.AuthorizeAs(ctx, core.CurrentVerb(ctx), core.RelCanViewLogs); err != nil {
+				return nil, err
+			}
+		}
+		return resources, nil
+	}
+	if len(resources) == 1 {
+		if _, err := s.authorizeLogOwner(ctx, resources[0]); err != nil {
+			return nil, err
+		}
+		return resources, nil
 	}
 	return savedsearch.ResolveNamed(ctx, resources, func(ctx context.Context, id string) (string, error) {
 		owner, err := s.authorizeLogOwner(ctx, id)
@@ -434,6 +461,14 @@ func (s *Service) queryProjectLogPage(ctx context.Context, project, region strin
 	// Reached from the GraphQL resolver's closure: the reads record as the
 	// resource read they are.
 	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
+	workspace, all, err := s.loadProjectLogResources(ctx, project)
+	if err != nil {
+		return logPage{}, nil, err
+	}
+	return s.queryLoadedProjectLogPage(ctx, workspace, all, project, region, rawDoc, q)
+}
+
+func (s *Service) queryLoadedProjectLogPage(ctx context.Context, workspace string, all []savedsearch.Resource, project, region string, rawDoc any, q LogQuery) (logPage, []savedsearch.Resource, error) {
 	v, err := newProjectView(project, region, rawDoc, &q)
 	if err != nil {
 		return logPage{}, nil, err
@@ -444,7 +479,7 @@ func (s *Service) queryProjectLogPage(ctx context.Context, project, region strin
 	if err := q.validate(); err != nil {
 		return logPage{}, nil, err
 	}
-	_, resources, err := s.resolveProjectView(ctx, v, nil)
+	_, resources, err := s.scopeProjectView(ctx, workspace, all, v, nil)
 	if err != nil {
 		return logPage{}, nil, err
 	}
@@ -476,6 +511,15 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 // nothing either.
 func (s *Service) queryProjectLabelValues(ctx context.Context, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
 	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
+	workspace, all, err := s.loadProjectLogResources(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return s.queryLoadedProjectLabelValues(ctx, workspace, all, project, region, rawDoc, label, q)
+}
+
+func (s *Service) queryLoadedProjectLabelValues(ctx context.Context, workspace string, all []savedsearch.Resource, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
+	ctx = core.WithAuditVerb(ctx, AuditVerbLogLabelValues)
 	if err := checkLabel(label, projectDiscoverableLabels); err != nil {
 		return nil, err
 	}
@@ -486,7 +530,7 @@ func (s *Service) queryProjectLabelValues(ctx context.Context, project, region s
 	if err := q.validate(); err != nil {
 		return nil, err
 	}
-	_, resources, err := s.resolveProjectView(ctx, v, nil)
+	_, resources, err := s.scopeProjectView(ctx, workspace, all, v, nil)
 	if err != nil {
 		return nil, err
 	}

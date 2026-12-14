@@ -482,7 +482,10 @@ func (s *Service) authorizeDatastoreResourceID(ctx context.Context, kind, resour
 		}
 		return core.AppPublicID(app), nil
 	default:
-		return "", s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity)
+		if err := s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity); err != nil {
+			return "", err
+		}
+		return resource, nil
 	}
 }
 
@@ -494,18 +497,17 @@ func (s *Service) authorizeDatastoreResourceID(ctx context.Context, kind, resour
 // doesn't support (e.g. db_connections on a KeyValue), and returns
 // Render-shaped series.
 func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) ([]MetricSeries, error) {
-	// Same order as Metrics: window first, then authorization.
-	var err error
-	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-		return nil, err
-	}
-	return s.datastoreMetricsInWindow(ctx, q)
+	return s.datastoreMetrics(ctx, q, true)
 }
 
 // datastoreMetricsInWindow is DatastoreMetrics past the requested window's
 // check and cap, as metricsInWindow is Metrics'. Its authorization names
 // AuditVerbDatastoreMetrics, whichever path reached it.
 func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetricQuery) ([]MetricSeries, error) {
+	return s.datastoreMetrics(ctx, q, false)
+}
+
+func (s *Service) datastoreMetrics(ctx context.Context, q DatastoreMetricQuery, capWindow bool) ([]MetricSeries, error) {
 	// pg is a Postgres read's target: the Postgres or one of its read
 	// replicas (w6/m871). Zero for every other kind.
 	var pg postgresTarget
@@ -552,6 +554,11 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		if pg, err = postgresTargetOf(db, q.Resource); err != nil {
 			return nil, err
 		}
+		if capWindow {
+			if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+				return nil, err
+			}
+		}
 		namespace = db.Namespace
 		// One CNPG cluster: the Postgres's own, or the read replica's its id
 		// names (w6/m871).
@@ -570,6 +577,11 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		}
 		if err := core.NotFoundIfDeleting(kv); err != nil {
 			return nil, err
+		}
+		if capWindow {
+			if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+				return nil, err
+			}
 		}
 		namespace = kv.Namespace
 		resource = kv.Name
@@ -602,6 +614,11 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		app, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, q.Resource)
 		if err != nil {
 			return nil, err
+		}
+		if capWindow {
+			if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+				return nil, err
+			}
 		}
 		namespace = app.Namespace
 		resource = app.Name

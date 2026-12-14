@@ -139,26 +139,43 @@ func keepFilterResource(httpOnly bool) func(savedsearch.Resource) bool {
 	}
 }
 
+// loadMetricScopeResources authorizes a project or environment metrics scope
+// before any region, filter document, or query option is judged.
+func (s *Service) loadMetricScopeResources(ctx context.Context, projectID, environmentID string) (string, []savedsearch.Resource, error) {
+	if s.Projects == nil {
+		return "", nil, ErrProjectMetricsUnavailable
+	}
+	workspace, all, err := s.Projects.ProjectScopeResources(ctx, projectID, environmentID)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
+		return "", nil, err
+	}
+	return workspace, all, nil
+}
+
 // resolveMetricScope resolves Render's resource/project/environment/region
 // scope for metrics endpoints (w4/m596). A project or environment scope is
 // refused outright to a caller without can_view_activity on its workspace
-// (w9/m621): its reads skip each resource they may not read, so a Billing
-// member would otherwise get an empty answer where every other surface
-// answers 403.
+// (w9/m621) before region, membership, or cap validation runs: its reads skip
+// each resource they may not read, so a Billing member would otherwise get an
+// empty answer where every other surface answers 403.
 func (s *Service) resolveMetricScope(ctx context.Context, req savedsearch.ScopeRequest, maxResources int, keep func(savedsearch.Resource) bool) (savedsearch.ResolvedScope, error) {
-	resolved, err := savedsearch.ResolveScope(ctx, s.Projects, req, savedsearch.ScopePolicy{
+	policy := savedsearch.ScopePolicy{
 		RequireProjectForEnvironment: false,
 		MaxResources:                 maxResources,
 		Keep:                         keep,
 		Unavailable:                  ErrProjectMetricsUnavailable,
-	})
-	if err != nil || !resolved.Scoped {
-		return resolved, err
 	}
-	if err := s.authorizeScopeActivity(ctx, resolved.WorkspaceID); err != nil {
+	if req.Project == "" && req.Environment == "" {
+		return savedsearch.ResolveScope(ctx, s.Projects, req, policy)
+	}
+	workspace, all, err := s.loadMetricScopeResources(ctx, req.Project, req.Environment)
+	if err != nil {
 		return savedsearch.ResolvedScope{}, err
 	}
-	return resolved, nil
+	return savedsearch.FilterScope(workspace, all, req, policy)
 }
 
 // authorizeScopeActivity refuses a project-wide metrics read to a caller
@@ -294,26 +311,46 @@ func chartsResource(metric string, r savedsearch.Resource) bool {
 // AuditVerbMetrics is the verb a project chart's reads record: each is a
 // Metrics read of one resource, and the project's own listing authorizes as
 // projects.ProjectLogResources. bandwidthSources' hourly reads record it too.
-const AuditVerbMetrics = "metrics.Metrics"
+const (
+	AuditVerbMetrics               = "metrics.Metrics"
+	AuditVerbMetricsFilters        = "metrics.MetricsFilters"
+	AuditVerbPathFilterSuggestions = "metrics.PathFilterSuggestions"
+)
+
+// loadProjectMetricsResources authorizes a project Service Metrics view read
+// before any metric name, window, groupBy, region, or filterDocument is judged.
+func (s *Service) loadProjectMetricsResources(ctx context.Context, project string) (string, []savedsearch.Resource, error) {
+	if s.Projects == nil {
+		return "", nil, ErrProjectMetricsUnavailable
+	}
+	workspace, all, err := s.Projects.ProjectLogResources(ctx, project)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
+		return "", nil, err
+	}
+	return workspace, all, nil
+}
 
 // projectMetrics reads one chart of a project's Service Metrics view. It is
 // reached from the GraphQL resolver's closure, so its reads name their verb.
 func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (ProjectMetrics, error) {
 	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbMetrics))
-	if s.Projects == nil {
-		return ProjectMetrics{}, ErrProjectMetricsUnavailable
-	}
 	// The project scope resolves (and authorizes) before the metric, groupBy,
 	// window, region or filter document is judged, like the REST
 	// project-scope reads: an unauthorized caller reads the scope's refusal,
 	// never an argument's 400 naming which argument was wrong.
-	workspace, all, err := s.Projects.ProjectLogResources(ctx, q.Project)
+	workspace, all, err := s.loadProjectMetricsResources(ctx, q.Project)
 	if err != nil {
 		return ProjectMetrics{}, err
 	}
-	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
-		return ProjectMetrics{}, err
-	}
+	return s.runProjectMetrics(ctx, workspace, all, q)
+}
+
+func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all []savedsearch.Resource, q ProjectMetricQuery) (ProjectMetrics, error) {
+	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
+	var err error
 	if !slices.Contains(projectMetricIDs, q.Metric) {
 		return ProjectMetrics{}, fmt.Errorf("%w: a project metrics view charts %v, not %q", core.ErrBadRequest, projectMetricIDs, q.Metric)
 	}
@@ -501,24 +538,19 @@ func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Re
 	}
 }
 
-// namedResources is the resources a read names with no project or
-// environment, as it is to read them (savedsearch.ResolveNamed): each once,
-// by its id, so a service named by its srv- id and by its name is read once
-// and its series are not doubled (w37/m923), whatever regions they name
-// (w10/m1020). The window comes first, as each resource's read checks it
-// before naming the resource; then each is authorized as its read authorizes
-// it. A single resource named by its id is read as named; one
-// named by its name is resolved too, so what the answer labels it with is its
-// id. A scope is resolved as it is listed.
-func (s *Service) namedResources(ctx context.Context, resolved savedsearch.ResolvedScope, start, end time.Time) ([]string, error) {
-	if resolved.Scoped || (len(resolved.IDs) < 2 && !slices.ContainsFunc(resolved.IDs, namesAService)) {
+// namedResources authorizes every explicit resource a read names with no
+// project or environment before any adapter judges caller-supplied windows or
+// filter arguments, and deduplicates multi-resource or service-name reads by
+// canonical id (savedsearch.ResolveNamed) so a service named by its srv- id
+// and by its name is read once (w37/m923), whatever regions they name
+// (w10/m1020). A single typed resource id is authorized in place and kept as
+// named. A scope is authorized as it is listed.
+func (s *Service) namedResources(ctx context.Context, resolved savedsearch.ResolvedScope) ([]string, error) {
+	if resolved.Scoped || len(resolved.IDs) == 0 {
 		return resolved.IDs, nil
 	}
-	if err := core.ValidateQueryRange(start, end); err != nil {
-		return nil, err
-	}
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
-	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
+	resourceForID := func(id string) savedsearch.Resource {
 		r := savedsearch.Resource{ID: id}
 		switch kind, _ := ids.KindOf(id); {
 		case kind == ids.KeyValue:
@@ -526,7 +558,16 @@ func (s *Service) namedResources(ctx context.Context, resolved savedsearch.Resol
 		case isDatastoreResource(id): // a Postgres or one of its read replicas
 			r.Type = savedsearch.KindPostgres
 		}
-		return s.authorizeProjectResource(ctx, r)
+		return r
+	}
+	if len(resolved.IDs) == 1 && !namesAService(resolved.IDs[0]) {
+		if _, err := s.authorizeProjectResource(ctx, resourceForID(resolved.IDs[0])); err != nil {
+			return nil, err
+		}
+		return resolved.IDs, nil
+	}
+	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
+		return s.authorizeProjectResource(ctx, resourceForID(id))
 	})
 }
 
@@ -538,36 +579,25 @@ func namesAService(resource string) bool {
 }
 
 // namedDatastoreResources is namedResources for serveDatastoreResources
-// (w9/m800/t004): each named resource resolves its kind via cmp.Or(baseKind,
-// datastoreKindFor(id)), authorizes under that kind, and validates metricFor
-// and unknown kind, so bare CR names work and mismatched/invalid kinds or
-// active-connections on services return their own refusal. A service's disk
-// is read once by its id, whichever form of its name each entry is
-// (w37/m923).
-func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string, start, end time.Time, metricFor func(kind, resource string) (string, error)) ([]string, error) {
-	if resolved.Scoped || len(resolved.IDs) < 2 {
+// (w9/m800/t004): every explicit resource is authorized under
+// cmp.Or(baseKind, datastoreKindFor(id)) before any adapter parses time
+// windows or filter arguments, and multi-resource reads deduplicate by
+// canonical id (w37/m923). Kind/metric compatibility checks run afterwards in
+// serveDatastoreResources so unauthorized callers never see 400 refusals.
+func (s *Service) namedDatastoreResources(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string) ([]string, error) {
+	if resolved.Scoped || len(resolved.IDs) == 0 {
 		return resolved.IDs, nil
 	}
-	if err := core.ValidateQueryRange(start, end); err != nil {
-		return nil, err
+	if len(resolved.IDs) == 1 {
+		kind := cmp.Or(baseKind, datastoreKindFor(resolved.IDs[0]))
+		if _, err := s.authorizeDatastoreResourceID(ctx, kind, resolved.IDs[0]); err != nil {
+			return nil, err
+		}
+		return resolved.IDs, nil
 	}
 	return savedsearch.ResolveNamed(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
 		kind := cmp.Or(baseKind, datastoreKindFor(id))
-		named, err := s.authorizeDatastoreResourceID(ctx, kind, id)
-		if err != nil {
-			return "", err
-		}
-		if metricFor != nil {
-			if _, err := metricFor(kind, id); err != nil {
-				return "", err
-			}
-		}
-		switch kind {
-		case DatastoreDatabase, DatastoreKeyValue, DatastoreService:
-			return named, nil
-		default:
-			return "", fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, kind)
-		}
+		return s.authorizeDatastoreResourceID(ctx, kind, id)
 	})
 }
 

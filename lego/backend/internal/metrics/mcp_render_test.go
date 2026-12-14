@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -485,10 +486,20 @@ func TestMCPGetMetricsRenderRefusalSentences(t *testing.T) {
 		}
 	}
 
-	// REST control keeps its existing 400 text.
-	rec := serveREST(svc, "/v1/metrics/http-latency?resource=srv-own&quantile=1.5")
+	// REST control keeps its existing 400 text for an authorized caller, while
+	// an unauthenticated or foreign-resource REST request fails authorization
+	// before quantile validation.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/metrics/http-latency?resource=srv-own&quantile=1.5", nil).WithContext(ctx))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "quantile must be a number between 0 and 1") {
-		t.Errorf("REST quantile=1.5 = %d %s, want REST 400 text", rec.Code, rec.Body)
+		t.Errorf("authorized REST quantile=1.5 = %d %s, want REST 400 text", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/metrics/http-latency?resource=srv-foreign&quantile=1.5", nil).WithContext(ctx))
+	if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+		t.Errorf("foreign REST quantile=1.5 = %d %s, want 403 or 404", rec.Code, rec.Body)
 	}
 }
 

@@ -453,11 +453,52 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"query": gqlutil.ReqArg(metricsQueryInputType),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				rawScope, err := metricsScopeFromArgs(p.Args["query"])
+				if err != nil {
+					return nil, err
+				}
+				var (
+					workspace string
+					all       []savedsearch.Resource
+					resolved  savedsearch.ResolvedScope
+				)
+				if rawScope.Project != "" || rawScope.Environment != "" {
+					if workspace, all, err = s.loadMetricScopeResources(p.Context, rawScope.Project, rawScope.Environment); err != nil {
+						return nil, err
+					}
+				} else {
+					resolved, err = savedsearch.ResolveScope(p.Context, nil, savedsearch.ScopeRequest{Resources: rawScope.Resources}, savedsearch.ScopePolicy{
+						MaxResources: maxMetricResources,
+					})
+					if err != nil {
+						return nil, err
+					}
+					if resolved.IDs, err = s.namedResources(p.Context, resolved); err != nil {
+						return nil, err
+					}
+				}
 				in, err := metricsQueryInputFromArgs(p.Args["query"])
 				if err != nil {
 					return nil, err
 				}
-				series, err := s.graphQLMetrics(p.Context, in)
+				if rawScope.Project != "" || rawScope.Environment != "" {
+					resolved, err = savedsearch.FilterScope(workspace, all, in.scope, savedsearch.ScopePolicy{
+						MaxResources: maxMetricResources,
+						Keep:         metricResourcePredicate(in.query.Metric),
+					})
+					if err != nil {
+						return nil, err
+					}
+				} else {
+					if in.scope.Region != "" {
+						return nil, fmt.Errorf("%w: region requires project or environment", core.ErrBadRequest)
+					}
+					if len(in.scope.Resources) == 1 && len(rawScope.Resources) == 1 && in.scope.Resources[0] != rawScope.Resources[0] {
+						// CUSTOM replication selector rewrote primary -> read replica.
+						resolved.IDs = in.scope.Resources
+					}
+				}
+				series, err := s.graphQLMetrics(p.Context, in, resolved)
 				if err != nil {
 					return nil, err
 				}
@@ -471,11 +512,21 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"query": gqlutil.ReqArg(projectMetricsQueryInputType),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				input, ok := p.Args["query"].(map[string]any)
+				if !ok {
+					return nil, fmt.Errorf("%w: query is required", core.ErrBadRequest)
+				}
+				project, _ := input["project"].(string)
+				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbMetrics))
+				workspace, all, err := s.loadProjectMetricsResources(ctx, project)
+				if err != nil {
+					return nil, err
+				}
 				q, err := projectMetricsQueryFromArgs(p.Args["query"])
 				if err != nil {
 					return nil, err
 				}
-				result, err := s.projectMetrics(p.Context, q)
+				result, err := s.runProjectMetrics(ctx, workspace, all, q)
 				if err == nil && q.Metric == MetricBandwidth {
 					for i := range result.Series {
 						bandwidthInMB(&result.Series[i].MetricSeries)
@@ -490,6 +541,22 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"query": gqlutil.ReqArg(datastoreMetricsQueryInputType),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				input, ok := p.Args["query"].(map[string]any)
+				if !ok {
+					return nil, fmt.Errorf("%w: query is required", core.ErrBadRequest)
+				}
+				resource, _ := input["resource"].(string)
+				if resource == "" {
+					return nil, fmt.Errorf("%w: resource is required", core.ErrBadRequest)
+				}
+				rawKind, _ := input["kind"].(string)
+				kind := strings.ToLower(strings.TrimSpace(rawKind))
+				if kind == "" {
+					kind = DatastoreDatabase
+				}
+				if err := s.authorizeDatastoreResource(p.Context, kind, resource); err != nil {
+					return nil, err
+				}
 				q, err := datastoreMetricsQueryInputFromArgs(p.Args["query"])
 				if err != nil {
 					return nil, err
@@ -530,14 +597,45 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				resolved, err := s.resolveMetricScope(p.Context, scopeReq, maxMetricResources, keepFilterResource(httpOnly))
-				if err != nil {
-					return nil, err
+				input, _ := p.Args["query"].(map[string]any)
+				filters := metricsFilterValues(input)
+				var resolved savedsearch.ResolvedScope
+				if scopeReq.Project != "" || scopeReq.Environment != "" {
+					workspace, all, err := s.loadMetricScopeResources(p.Context, scopeReq.Project, scopeReq.Environment)
+					if err != nil {
+						return nil, err
+					}
+					if err := applyGQLScopeNarrowing(&scopeReq, filters, nil); err != nil {
+						return nil, err
+					}
+					resolved, err = savedsearch.FilterScope(workspace, all, scopeReq, savedsearch.ScopePolicy{
+						MaxResources: maxMetricResources,
+						Keep:         keepFilterResource(httpOnly),
+					})
+					if err != nil {
+						return nil, err
+					}
+				} else {
+					resolved, err = savedsearch.ResolveScope(p.Context, nil, savedsearch.ScopeRequest{Resources: scopeReq.Resources}, savedsearch.ScopePolicy{
+						MaxResources: maxMetricResources,
+					})
+					if err != nil {
+						return nil, err
+					}
+					if _, err := s.authorizeFilterTargets(core.WithAuditVerb(p.Context, AuditVerbMetricsFilters), resolved.IDs); err != nil {
+						return nil, err
+					}
+					if scopeReq.Region != "" {
+						return nil, fmt.Errorf("%w: region requires project or environment", core.ErrBadRequest)
+					}
+					if err := applyGQLScopeNarrowing(&scopeReq, filters, nil); err != nil {
+						return nil, err
+					}
 				}
 				// The window is judged only past authorization, like
 				// projectMetrics: an unauthorized caller reads the
 				// scope's refusal, never the window's 400.
-				if input, ok := p.Args["query"].(map[string]any); ok {
+				if input != nil {
 					start, end, _, err := windowFromInput(input)
 					if err != nil {
 						return nil, err
@@ -597,12 +695,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 // a PROJECT or ENVIRONMENT read grouped by status code, method or host without
 // RESOURCE, each group added up across the resources, as Render's project
 // Service Metrics page charts Total Requests by status code (w2/m852).
-func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]QuantileSeries, error) {
+func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery, resolved savedsearch.ResolvedScope) ([]QuantileSeries, error) {
 	q := in.query
-	resolved, err := s.resolveMetricScope(ctx, in.scope, maxMetricResources, metricResourcePredicate(q.Metric))
-	if err != nil {
-		return nil, err
-	}
 	if err := checkFanOut(max(len(in.scope.Resources), len(resolved.IDs)), 1, latencyFan(q.Metric, q.Quantiles)); err != nil {
 		return nil, err
 	}
@@ -613,9 +707,7 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 		}
 		return out, nil
 	}
-	if resolved.IDs, err = s.namedResources(ctx, resolved, q.Start, q.End); err != nil {
-		return nil, err
-	}
+	var err error
 	isBandwidth := q.Metric == MetricBandwidth
 	var completeThrough time.Time
 	if isBandwidth {
@@ -721,10 +813,10 @@ func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string)
 	if isDatastoreResource(resource) {
 		kind = datastoreKindFor(resource)
 	}
-	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
 	}
-	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	if err := checkQuantileRange(q); err != nil {
@@ -754,11 +846,21 @@ func seriesGroupLabel(groupBy string) string {
 	return groupBy
 }
 
-// scopeFromGQLFilters extracts RESOURCE, PROJECT, ENVIRONMENT and REGION
-// entries from a GraphQL MetricsFilterInput list, and the narrowing its
-// RESOURCE_TYPE entry and a filterDocument (rawDoc, nil for none) make of a
-// PROJECT or ENVIRONMENT scope (w2/m852).
-func scopeFromGQLFilters(filters map[string][]string, rawDoc any) (savedsearch.ScopeRequest, error) {
+// metricsScopeFromArgs extracts the raw RESOURCE/PROJECT/ENVIRONMENT/REGION
+// scope from a GraphQL MetricsQueryInput without judging metric names,
+// filterDocument, RESOURCE_TYPE, windows, or aggregation arguments.
+func metricsScopeFromArgs(raw any) (savedsearch.ScopeRequest, error) {
+	input, ok := raw.(map[string]any)
+	if !ok {
+		return savedsearch.ScopeRequest{}, fmt.Errorf("%w: query is required", core.ErrBadRequest)
+	}
+	return rawScopeFromGQLFilters(metricsFilterValues(input))
+}
+
+// rawScopeFromGQLFilters extracts RESOURCE, PROJECT, ENVIRONMENT and REGION
+// entries from a GraphQL MetricsFilterInput list without validating
+// RESOURCE_TYPE or filterDocument.
+func rawScopeFromGQLFilters(filters map[string][]string) (savedsearch.ScopeRequest, error) {
 	single := func(field string) (string, error) {
 		vals := savedsearch.NonBlank(filters[field])
 		if len(vals) > 1 {
@@ -785,20 +887,41 @@ func scopeFromGQLFilters(filters map[string][]string, rawDoc any) (savedsearch.S
 	if len(resources) == 0 && project == "" && env == "" {
 		return savedsearch.ScopeRequest{}, fmt.Errorf("%w: filters must include a RESOURCE, PROJECT, or ENVIRONMENT entry", core.ErrBadRequest)
 	}
-	narrow, err := gqlScopeNarrowing(env, savedsearch.NonBlank(filters[filterFieldResourceType]), rawDoc)
-	if err != nil {
-		return savedsearch.ScopeRequest{}, err
-	}
-	if narrow != nil && project == "" && env == "" {
-		return savedsearch.ScopeRequest{}, fmt.Errorf("%w: filters.%s and filterDocument narrow a PROJECT or ENVIRONMENT read; add one", core.ErrBadRequest, filterFieldResourceType)
-	}
 	return savedsearch.ScopeRequest{
 		Project:     project,
 		Environment: env,
 		Region:      region,
 		Resources:   resources,
-		Narrow:      narrow,
 	}, nil
+}
+
+// applyGQLScopeNarrowing validates RESOURCE_TYPE and filterDocument and attaches
+// the resulting Narrow predicate to scope.
+func applyGQLScopeNarrowing(scope *savedsearch.ScopeRequest, filters map[string][]string, rawDoc any) error {
+	narrow, err := gqlScopeNarrowing(scope.Environment, savedsearch.NonBlank(filters[filterFieldResourceType]), rawDoc)
+	if err != nil {
+		return err
+	}
+	if narrow != nil && scope.Project == "" && scope.Environment == "" {
+		return fmt.Errorf("%w: filters.%s and filterDocument narrow a PROJECT or ENVIRONMENT read; add one", core.ErrBadRequest, filterFieldResourceType)
+	}
+	scope.Narrow = narrow
+	return nil
+}
+
+// scopeFromGQLFilters extracts RESOURCE, PROJECT, ENVIRONMENT and REGION
+// entries from a GraphQL MetricsFilterInput list, and the narrowing its
+// RESOURCE_TYPE entry and a filterDocument (rawDoc, nil for none) make of a
+// PROJECT or ENVIRONMENT scope (w2/m852).
+func scopeFromGQLFilters(filters map[string][]string, rawDoc any) (savedsearch.ScopeRequest, error) {
+	scope, err := rawScopeFromGQLFilters(filters)
+	if err != nil {
+		return savedsearch.ScopeRequest{}, err
+	}
+	if err := applyGQLScopeNarrowing(&scope, filters, rawDoc); err != nil {
+		return savedsearch.ScopeRequest{}, err
+	}
+	return scope, nil
 }
 
 // gqlScopeNarrowing is what a RESOURCE_TYPE filter (types, Render's spelling
@@ -1131,7 +1254,7 @@ func metricsFiltersQueryFromArgs(raw any) (savedsearch.ScopeRequest, MetricsFilt
 		return savedsearch.ScopeRequest{}, MetricsFiltersQuery{}, false, fmt.Errorf("%w: query is required", core.ErrBadRequest)
 	}
 	filters := metricsFilterValues(input)
-	scopeReq, err := scopeFromGQLFilters(filters, nil)
+	scopeReq, err := rawScopeFromGQLFilters(filters)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricsFiltersQuery{}, false, err
 	}

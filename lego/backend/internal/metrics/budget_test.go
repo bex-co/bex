@@ -66,7 +66,7 @@ func TestCheckPointBudget(t *testing.T) {
 // read happens — every case below must be refused before backend work.
 func budgetService(t *testing.T) *Service {
 	t.Helper()
-	return newService(
+	svc := newService(
 		func(_ context.Context, _, _ string) ([]PodResourceUsage, error) {
 			t.Error("resource source consulted for an over-budget request")
 			return nil, nil
@@ -75,7 +75,12 @@ func budgetService(t *testing.T) *Service {
 			t.Error("request source consulted for an over-budget request")
 			return nil, nil
 		},
-		sampleApp("web"))
+		sampleApp("web"), sampleDatabase("db", false))
+	svc.DiskUsage = func(_ context.Context, _ DiskUsageRequest) ([]MetricSeries, error) {
+		t.Error("disk source consulted for an over-budget request")
+		return nil, nil
+	}
+	return svc
 }
 
 func mcpSession(t *testing.T, svc *Service) *mcp.ClientSession {
@@ -104,10 +109,14 @@ func TestInvertedWindowRefusedAcrossAllAdapters(t *testing.T) {
 	if _, err := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: MetricCPU, Start: start, End: end}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("Metrics inverted-window error = %v, want ErrBadRequest", err)
 	}
-	// The datastore sibling refuses before touching the resource (no Database
-	// fixture exists here, yet the window is still what rejects first).
+	// The datastore sibling authorizes the resource first and still refuses an
+	// inverted window before touching any backend; a nonexistent resource gets
+	// ErrNotFound instead of ErrBadRequest.
 	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "db", Metric: MetricDisk, Start: start, End: end}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("DatastoreMetrics inverted-window error = %v, want ErrBadRequest", err)
+	}
+	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "db-missing", Metric: MetricDisk, Start: start, End: end}); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("DatastoreMetrics nonexistent + inverted-window error = %v, want ErrNotFound", err)
 	}
 
 	// REST.

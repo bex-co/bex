@@ -100,6 +100,13 @@ func TestResolveScopeRules(t *testing.T) {
 		t.Fatalf("logs project scope = %+v", got)
 	}
 
+	// Authorization runs before region validation: lister refusal wins over an
+	// invalid region.
+	deniedLister := stubScopeLister{err: core.ErrForbidden}
+	if _, err := ResolveScope(context.Background(), deniedLister, ScopeRequest{Project: "prj-1", Region: "fsn1"}, logsPolicy); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("denied lister + bad region = %v, want ErrForbidden", err)
+	}
+
 	// Logs: project + environment narrows to evm-prod.
 	got, err = ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Environment: "evm-prod"}, logsPolicy)
 	if err != nil || !slices.Equal(got.IDs, []string{"srv-web"}) {

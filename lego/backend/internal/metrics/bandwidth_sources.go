@@ -170,12 +170,17 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	// The scope resolves (and authorizes) before the arguments are judged,
 	// like metricQuery and MCP get_metrics: an unauthorized caller reads
 	// 403/404, never a 400 naming which argument was wrong.
-	resolved, err := s.resolveMetricScope(r.Context(), metricScopeFromQuery(r.URL.Query()), maxBandwidthSourceResources, keepMetricResource(MetricBandwidth))
+	scopeReq := metricScopeFromQuery(r.URL.Query())
+	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxBandwidthSourceResources, keepMetricResource(MetricBandwidth))
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	scopeReq, q, err := parseMetricParams(r)
+	if resolved.IDs, err = s.namedResources(r.Context(), resolved); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	_, q, err := parseMetricParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -190,10 +195,6 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	// The order and the cap hold for the window as requested; the read then
 	// widens it to the whole hours it touches.
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-		core.WriteErr(w, err)
-		return
-	}
-	if resolved.IDs, err = s.namedResources(r.Context(), resolved, q.Start, q.End); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

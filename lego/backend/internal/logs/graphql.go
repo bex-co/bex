@@ -201,10 +201,12 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
+				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbQueryLogs))
 				if useView {
-					// Project views keep their builder order: judging the
-					// view's document needs the builder split the metrics
-					// sweep deferred too.
+					workspace, all, err := s.loadProjectLogResources(ctx, scopeReq.Project)
+					if err != nil {
+						return nil, err
+					}
 					jq, err := logQueryFromArgs(p.Args)
 					if err != nil {
 						return nil, err
@@ -219,7 +221,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					if err := s.renderWindow(&jq); err != nil {
 						return nil, err
 					}
-					page, resources, err := s.queryProjectLogPage(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], jq)
+					page, resources, err := s.queryLoadedProjectLogPage(ctx, workspace, all, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], jq)
 					if err != nil {
 						return nil, err
 					}
@@ -230,7 +232,6 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// The scope resolves (and authorizes) before the filters are
 				// judged, so an unauthorized caller reads the scope's refusal
 				// instead of an argument's 400.
-				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbQueryLogs))
 				resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
 				if err != nil {
 					return nil, err
@@ -276,10 +277,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					out["resources"] = resolved.Resources
 					return out, nil
 				}
-				if err := s.checkSandboxShape(p.Context, []string{q.App}, q); err != nil {
+				if err := s.checkSandboxShape(ctx, []string{q.App}, q); err != nil {
 					return nil, err
 				}
-				page, err := s.queryLogPage(p.Context, []string{q.App}, q)
+				page, err := s.queryLogPage(ctx, []string{q.App}, q)
 				if err != nil {
 					return nil, err
 				}
@@ -301,8 +302,12 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				label := gqlutil.Str(p.Args, "label")
+				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbLogLabelValues))
 				if useView {
-					// Project views keep their builder order, as in logs().
+					workspace, all, err := s.loadProjectLogResources(ctx, scopeReq.Project)
+					if err != nil {
+						return nil, err
+					}
 					jq, err := logQueryFromArgs(p.Args)
 					if err != nil {
 						return nil, err
@@ -310,12 +315,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					if err := s.renderWindow(&jq); err != nil {
 						return nil, err
 					}
-					return s.queryProjectLabelValues(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, jq)
+					return s.queryLoadedProjectLabelValues(ctx, workspace, all, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, jq)
 				}
 				// The scope resolves (and authorizes) before the filters are
 				// judged, so an unauthorized caller reads the scope's refusal
 				// instead of an argument's 400.
-				ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbLogLabelValues))
 				resolved, err := s.resolveLogScope(ctx, scopeReq, &q, nil)
 				if err != nil {
 					return nil, err
@@ -355,10 +359,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 					return slices.Compact(slices.Sorted(slices.Values(values))), nil
 				}
-				if err := s.checkSandboxShape(p.Context, []string{q.App}, q); err != nil {
+				if err := s.checkSandboxShape(ctx, []string{q.App}, q); err != nil {
 					return nil, err
 				}
-				return s.LogLabelValues(p.Context, label, q)
+				return s.LogLabelValues(ctx, label, q)
 			},
 		}),
 	}

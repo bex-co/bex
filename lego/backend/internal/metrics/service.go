@@ -730,22 +730,25 @@ func checkBandwidthGranularity(start, end time.Time, resolution time.Duration) e
 // fails with core.ErrNotFound for an unknown App, dispatches on q.Metric, and
 // returns Render-shaped series.
 func (s *Service) Metrics(ctx context.Context, q MetricQuery) ([]MetricSeries, error) {
-	// Window first, authorization second — preserves the REST adapter's
-	// historical order (an inverted window 400s before an unknown app 404s).
-	var err error
-	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-		return nil, err
-	}
-	return s.metricsInWindow(ctx, q)
+	return s.metrics(ctx, q, true)
 }
 
 // metricsInWindow is Metrics past the requested window's check and cap, for a
 // caller that capped the window as requested before widening it:
 // bandwidthSources reads whole hours (w8/414).
 func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricSeries, error) {
+	return s.metrics(ctx, q, false)
+}
+
+func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([]MetricSeries, error) {
 	app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, q.App)
 	if err != nil {
 		return nil, err // ErrNotFound for unknown apps, exactly like Get
+	}
+	if capWindow {
+		if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+			return nil, err
+		}
 	}
 	// Every series' resource label and instance id carries the service's own
 	// id, whichever form of its name the request used (w8/380).
@@ -1849,15 +1852,6 @@ func (s *Service) filterResourceWindow(ctx context.Context, tenant string, notBe
 //     with Loki unwired; unfiltered statusCode still works on Prometheus-only
 //     servers with honest [] for HOST).
 func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]MetricsFilterValues, error) {
-	var err error
-	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-		return nil, err
-	}
-	needsStatusCode, needsHost, err := checkOutputFilters(q.OutputFilters)
-	if err != nil {
-		return nil, err
-	}
-
 	resources := savedsearch.NonBlank(q.Resources)
 	if len(resources) == 0 && strings.TrimSpace(q.App) != "" {
 		resources = []string{q.App}
@@ -1875,6 +1869,13 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	}
 
 	targets, err := s.authorizeFilterTargets(ctx, resources)
+	if err != nil {
+		return nil, err
+	}
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+		return nil, err
+	}
+	needsStatusCode, needsHost, err := checkOutputFilters(q.OutputFilters)
 	if err != nil {
 		return nil, err
 	}
@@ -2236,10 +2237,6 @@ func normalizePathFilters(paths []string) ([]string, error) {
 // floor (w34/m587). Shared by REST GET /v1/metrics/filters/path and GraphQL
 // metricsPathFilterSuggestions so authz, bounds, and results stay identical.
 func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggestionsQuery) ([]string, error) {
-	var err error
-	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
-		return nil, err
-	}
 	apps := savedsearch.NonBlank(q.Apps)
 	if len(apps) == 0 {
 		// Authorize before rejecting an empty selection so the reflection
@@ -2266,6 +2263,10 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		}
 		seenApp[key] = struct{}{}
 		resolved = append(resolved, app)
+	}
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+		return nil, err
 	}
 	statusCodes, hosts, paths, err := pathSuggestionFilters(q)
 	if err != nil {

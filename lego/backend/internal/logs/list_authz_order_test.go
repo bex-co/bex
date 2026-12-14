@@ -27,27 +27,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// list_authz_order_test.go pins the logs-read authz invariant: a scoped or
-// multi-resource historical read authorizes before judging its filter
-// arguments, like the metrics, deploy-list, jobs, events, audit, build and
-// delivery surfaces already do. An unauthorized caller naming a bad limit,
-// time bound or type reads the authz refusal (whatever a valid read answers),
-// never the argument's 400 — otherwise the 400/403 split tells an
-// unauthorized caller which argument was wrong. An authorized caller still
-// reads each argument's 400. REST, GraphQL and MCP share the resolveLogScope
-// seam, so all three adapters authorize first.
-//
-// A single named resource keeps validation first, by design: its
-// authorization lives in the per-resource verb (QueryLogs authorizes before
-// its own validate), the same split the metrics sweep kept for
-// explicit-resource reads. Reordering there would double-audit every read.
-// Project-view filterDocument ordering and the live-tail subscription paths
-// keep their own order too (the view builder interleaves parsing with
-// validation, and tails gate slots and streaming headers first).
+// list_authz_order_test.go pins the logs-read authz invariant across REST,
+// GraphQL, and MCP: every scoped, project-view, multi-resource, explicit
+// single-resource, and live-tail read authorizes its workspace/resource scope
+// BEFORE judging caller-supplied filters, limits, or time bounds. An
+// unauthorized caller, foreign ownerId, or nonexistent resource paired with a
+// malformed filter or timestamp reads 403/404 (and emits a denied audit row on
+// denials), never 400 — while an authorized caller targeting a real resource
+// still reads each argument's 400 unchanged.
 
 // deniedLogsService serves pod logs for web and web2 behind a checker that
 // refuses every relation, with a project scope that refuses every listing:
@@ -252,6 +244,257 @@ func TestMCPListLogsAuthorizeBeforeJudgingFilter(t *testing.T) {
 	} {
 		if msg := denied(args); msg != validNamed {
 			t.Errorf("denied list_logs(%v) = %q, want exactly the valid read's %q", args, msg, validNamed)
+		}
+	}
+}
+
+// TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces pins
+// w34-routine/188 across REST (/v1/logs, /v1/logs/values, /v1/logs/subscribe,
+// projectSubscribe), GraphQL (logs, logLabelValues — single resource and
+// project views), and MCP (list_logs, list_log_label_values):
+//   - foreign ownerId -> 403 FORBIDDEN (never 400),
+//   - unauthorized caller -> 403 FORBIDDEN with a denied audit row (never 400),
+//   - nonexistent resource ID -> 404 NOT_FOUND (never 400),
+//   - authorized caller on a real resource -> 400 bad request (control).
+func TestLogsAuthzBeforeValidationExplicitAndSubscribeAcrossSurfaces(t *testing.T) {
+	const (
+		ownSrv        = "srv-own00000000000000001"
+		missingSrv    = "srv-00000000000000000000"
+		missingDB     = "dpg-00000000000000000000"
+		ownWorkspace  = "tea-own"
+		foreignWS     = "tea-other"
+		ownProject    = "prj-observed"
+		deniedProject = "prj-denied"
+	)
+
+	makeSvc := func(deny bool) (*Service, *auditRows) {
+		app := sampleApp(core.CRName(ownWorkspace, "web"))
+		app.Namespace = ownWorkspace
+		app.Labels = map[string]string{core.LabelTenant: ownWorkspace, core.LabelAppID: ownSrv, core.LabelServiceName: "web"}
+		pod := podFor(app.Name, "web-1")
+		pod.Namespace = ownWorkspace
+		svc := newService(map[string][]string{
+			"web-1": {"2026-07-05T00:00:01Z boot ok"},
+		}, app, pod)
+		svc.Base.Workspace = coretest.Workspaces{ownWorkspace}
+		rows := &auditRows{}
+		svc.Base.Audit = rows
+		if deny {
+			svc.Base.Authz = denyLogChecker{}
+			svc.Projects = &fakeProject{err: core.ErrForbidden}
+		} else {
+			svc.Projects = &fakeProject{
+				workspace: ownWorkspace,
+				resources: []savedsearch.Resource{{ID: ownSrv, Name: "web", Type: appv1alpha1.TypeWebService}},
+			}
+		}
+		return svc, rows
+	}
+
+	caller := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession})
+
+	serveRESTAs := func(svc *Service, path string) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(caller))
+		return rec
+	}
+
+	// 1. REST: foreign ownerId (403) and nonexistent resource (404) on single
+	// explicit resource across /v1/logs, /v1/logs/values, and /v1/logs/subscribe.
+	allowedSvc, _ := makeSvc(false)
+	for _, path := range []string{
+		"/v1/logs?ownerId=" + foreignWS + "&resource=" + missingSrv + "&type=bogus",
+		"/v1/logs?ownerId=" + foreignWS + "&resource=" + ownSrv + "&startTime=bogus",
+		"/v1/logs/values?ownerId=" + foreignWS + "&resource=" + missingSrv + "&label=level&type=bogus",
+		"/v1/logs/values?ownerId=" + foreignWS + "&resource=" + ownSrv + "&label=&type=bogus",
+		"/v1/logs/subscribe?ownerId=" + foreignWS + "&resource=" + missingSrv + "&type=bogus",
+		"/v1/logs/subscribe?ownerId=" + foreignWS + "&resource=" + ownSrv + "&startTime=bogus",
+	} {
+		if rec := serveRESTAs(allowedSvc, path); rec.Code != http.StatusForbidden {
+			t.Errorf("foreign ownerId GET %s = %d %s, want 403", path, rec.Code, rec.Body.String())
+		}
+	}
+	for _, path := range []string{
+		"/v1/logs?resource=" + missingSrv + "&type=bogus",
+		"/v1/logs?resource=" + missingSrv + "&startTime=bogus",
+		"/v1/logs?resource=" + missingSrv + "&taskRun=xyz",
+		"/v1/logs?resource=" + missingDB + "&type=bogus",
+		"/v1/logs/values?resource=" + missingSrv + "&label=level&type=bogus",
+		"/v1/logs/values?resource=" + missingSrv + "&label=&startTime=bogus",
+		"/v1/logs/subscribe?resource=" + missingSrv + "&type=bogus",
+		"/v1/logs/subscribe?resource=" + missingSrv + "&startTime=2026-12-12T00:00:01Z&endTime=2026-12-11T00:00:00Z",
+	} {
+		if rec := serveRESTAs(allowedSvc, path); rec.Code != http.StatusNotFound {
+			t.Errorf("nonexistent resource GET %s = %d %s, want 404", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. REST: denied caller gets 403 + denied audit row across /v1/logs,
+	// /v1/logs/values, /v1/logs/subscribe (single resource, scoped, and
+	// projectSubscribe with filterDocument).
+	for _, tc := range []struct {
+		path      string
+		wantAudit string
+	}{
+		{"/v1/logs?resource=" + ownSrv + "&type=bogus", "denied " + AuditVerbQueryLogs},
+		{"/v1/logs?resource=" + ownSrv + "&startTime=bogus", "denied " + AuditVerbQueryLogs},
+		{"/v1/logs/values?resource=" + ownSrv + "&label=level&type=bogus", "denied " + AuditVerbLogLabelValues},
+		{"/v1/logs/subscribe?resource=" + ownSrv + "&type=bogus", "denied " + AuditVerbFollowLogs},
+		{"/v1/logs/subscribe?project=" + deniedProject + "&type=bogus", ""},
+		{"/v1/logs/subscribe?project=" + deniedProject + "&filterDocument=not-json&type=bogus", ""},
+	} {
+		deniedSvc, rows := makeSvc(true)
+		rec := serveRESTAs(deniedSvc, tc.path)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("denied GET %s = %d %s, want 403", tc.path, rec.Code, rec.Body.String())
+		}
+		if tc.wantAudit != "" {
+			if got := rows.verbs(); len(got) != 1 || got[0] != tc.wantAudit {
+				t.Errorf("denied GET %s audit = %v, want [%s]", tc.path, got, tc.wantAudit)
+			}
+		}
+	}
+
+	// 3. GraphQL: Query.logs and Query.logLabelValues — single resource and
+	// project views (bare project & filterDocument) authorize first.
+	execGQL := func(svc *Service, query string) string {
+		t.Helper()
+		schema, err := gqlSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: caller, RequestString: query})
+		if len(res.Errors) == 0 {
+			return ""
+		}
+		return res.Errors[0].Message
+	}
+
+	for _, q := range []string{
+		`{ logs(resource: "` + missingSrv + `", type: "bogus") { hasMore } }`,
+		`{ logs(resource: "` + missingSrv + `", startTime: "bogus", limit: -1) { hasMore } }`,
+		`{ logLabelValues(resource: "` + missingSrv + `", label: "level", type: "bogus") }`,
+		`{ logLabelValues(resource: "` + missingSrv + `", label: "level", startTime: "bogus") }`,
+	} {
+		if msg := execGQL(allowedSvc, q); !strings.Contains(msg, "not found") {
+			t.Errorf("nonexistent GQL %s = %q, want not found", q, msg)
+		}
+	}
+	for _, tc := range []struct {
+		query     string
+		wantAudit string
+	}{
+		{`{ logs(resource: "` + ownSrv + `", type: "bogus") { hasMore } }`, "denied " + AuditVerbQueryLogs},
+		{`{ logs(project: "` + deniedProject + `", type: "bogus") { hasMore } }`, ""},
+		{`{ logs(project: "` + deniedProject + `", filterDocument: {version: 99, filters: []}, type: "bogus") { hasMore } }`, ""},
+		{`{ logLabelValues(resource: "` + ownSrv + `", label: "level", type: "bogus") }`, "denied " + AuditVerbLogLabelValues},
+		{`{ logLabelValues(project: "` + deniedProject + `", label: "bogus", type: "bogus") }`, ""},
+		{`{ logLabelValues(project: "` + deniedProject + `", filterDocument: {version: 99, filters: []}, label: "level", startTime: "bogus") }`, ""},
+	} {
+		deniedSvc, rows := makeSvc(true)
+		if msg := execGQL(deniedSvc, tc.query); !strings.Contains(msg, "forbidden") {
+			t.Errorf("denied GQL %s = %q, want forbidden", tc.query, msg)
+		}
+		if tc.wantAudit != "" {
+			if got := rows.verbs(); len(got) != 1 || got[0] != tc.wantAudit {
+				t.Errorf("denied GQL %s audit = %v, want [%s]", tc.query, got, tc.wantAudit)
+			}
+		}
+	}
+
+	// 4. MCP: list_logs and list_log_label_values — single explicit resource
+	// returns not found (nonexistent) or forbidden + denied audit (unauthorized).
+	callMCP := func(svc *Service, tool string, args map[string]any) string {
+		t.Helper()
+		srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		serverT, clientT := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(caller, serverT, nil); err != nil {
+			t.Fatal(err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(caller, clientT, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		res, err := cs.CallTool(caller, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			return err.Error()
+		}
+		if !res.IsError {
+			t.Fatalf("MCP %s(%v) succeeded, want error", tool, args)
+		}
+		var sb strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				sb.WriteString(tc.Text)
+			}
+		}
+		return sb.String()
+	}
+
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_logs", map[string]any{"resource": []string{missingSrv}, "type": []string{"bogus"}}},
+		{"list_logs", map[string]any{"resource": []string{missingSrv}, "startTime": "bogus", "limit": -1}},
+		{"list_log_label_values", map[string]any{"resource": []string{missingSrv}, "label": "level", "type": []string{"bogus"}}},
+		{"list_log_label_values", map[string]any{"resource": []string{missingSrv}, "label": "level", "startTime": "bogus"}},
+	} {
+		if got := callMCP(allowedSvc, tc.tool, tc.args); !strings.Contains(got, "not found") {
+			t.Errorf("nonexistent MCP %s(%v) = %q, want not found", tc.tool, tc.args, got)
+		}
+	}
+	for _, tc := range []struct {
+		tool      string
+		args      map[string]any
+		wantAudit string
+	}{
+		{"list_logs", map[string]any{"resource": []string{ownSrv}, "type": []string{"bogus"}}, "denied " + AuditVerbQueryLogs},
+		{"list_log_label_values", map[string]any{"resource": []string{ownSrv}, "label": "level", "type": []string{"bogus"}}, "denied " + AuditVerbLogLabelValues},
+	} {
+		deniedSvc, rows := makeSvc(true)
+		if got := callMCP(deniedSvc, tc.tool, tc.args); !strings.Contains(got, "forbidden") {
+			t.Errorf("denied MCP %s(%v) = %q, want forbidden", tc.tool, tc.args, got)
+		}
+		if got := rows.verbs(); len(got) != 1 || got[0] != tc.wantAudit {
+			t.Errorf("denied MCP %s audit = %v, want [%s]", tc.tool, got, tc.wantAudit)
+		}
+	}
+
+	// 5. Controls: authorized caller on real resource/project still gets 400.
+	for _, path := range []string{
+		"/v1/logs?resource=" + ownSrv + "&type=bogus",
+		"/v1/logs/values?resource=" + ownSrv + "&label=level&type=bogus",
+		"/v1/logs/subscribe?resource=" + ownSrv + "&type=bogus",
+		"/v1/logs/subscribe?project=" + ownProject + "&filterDocument=not-json",
+	} {
+		if rec := serveRESTAs(allowedSvc, path); rec.Code != http.StatusBadRequest {
+			t.Errorf("authorized control GET %s = %d %s, want 400", path, rec.Code, rec.Body.String())
+		}
+	}
+	for _, q := range []string{
+		`{ logs(resource: "` + ownSrv + `", type: "bogus") { hasMore } }`,
+		`{ logs(project: "` + ownProject + `", type: "bogus") { hasMore } }`,
+		`{ logLabelValues(resource: "` + ownSrv + `", label: "level", type: "bogus") }`,
+		`{ logLabelValues(project: "` + ownProject + `", label: "level", type: "bogus") }`,
+	} {
+		if msg := execGQL(allowedSvc, q); !strings.Contains(msg, "bad request") {
+			t.Errorf("authorized control GQL %s = %q, want bad request", q, msg)
+		}
+	}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_logs", map[string]any{"resource": []string{ownSrv}, "type": []string{"bogus"}}},
+		{"list_log_label_values", map[string]any{"resource": []string{ownSrv}, "label": "level", "type": []string{"bogus"}}},
+	} {
+		if got := callMCP(allowedSvc, tc.tool, tc.args); !strings.Contains(got, "bad request") {
+			t.Errorf("authorized control MCP %s(%v) = %q, want bad request", tc.tool, tc.args, got)
 		}
 	}
 }
