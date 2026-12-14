@@ -236,15 +236,17 @@ var (
 // membership in its sentinel's class: errors.Is, WriteErr's status and
 // IsPublicError treat it as that sentinel, but its text does not lead with the
 // sentinel's ("bad request: ", "conflict: "), and it carries no code for
-// MCPError to put in front. It is a pointer type so two sentinels that happen
-// to share a message stay distinct under errors.Is, exactly like errors.New.
+// MCPError to put in front (Is matches the sentinel without Unwrap exposing a
+// coded sentinel's *CodedError). It is a pointer type so two sentinels that
+// happen to share a message stay distinct under errors.Is, exactly like
+// errors.New.
 type sentenceErr struct {
 	sentinel error
 	msg      string
 }
 
-func (e *sentenceErr) Error() string { return e.msg }
-func (e *sentenceErr) Unwrap() error { return e.sentinel }
+func (e *sentenceErr) Error() string        { return e.msg }
+func (e *sentenceErr) Is(target error) bool { return errors.Is(e.sentinel, target) }
 
 // Unavailable declares a "dependency not wired" sentinel that WriteErr answers
 // with 503. A feature package uses it for its own sentinel instead of a local
@@ -258,6 +260,9 @@ func BadRequestSentence(msg string) error { return &sentenceErr{sentinel: ErrBad
 
 // ConflictSentence is BadRequestSentence's 409, with no "conflict: ".
 func ConflictSentence(msg string) error { return &sentenceErr{sentinel: ErrConflict, msg: msg} }
+
+// NotFoundSentence is BadRequestSentence's 404, with no "NOT_FOUND: " or code.
+func NotFoundSentence(msg string) error { return &sentenceErr{sentinel: ErrNotFound, msg: msg} }
 
 // constErr is a comparable string error for fixed messages (config refusals,
 // upstream "not found" summaries) — like the standard library's errors.New but

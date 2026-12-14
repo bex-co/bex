@@ -42,7 +42,7 @@ import (
 // runs (render-mcp-server pkg/workspace/tools.go validateResourceWorkspace at
 // 11c519d), instead of the not-found it answered. get_metrics' resourceId
 // nothing the caller can view holds answers Render's own not-found sentence
-// there too (validateMetricsResourceWorkspace, w37/008).
+// there too (validateMetricsResourceWorkspace, w37/008, w37/025).
 
 // renderResourceWorkspace is render-mcp-server's validate.WorkspaceMatches
 // text (pkg/validate/workspace.go, unchanged since #91), copied from upstream
@@ -399,19 +399,27 @@ func TestMCPResourceWorkspaceOnRealMemberships(t *testing.T) {
 
 // renderResourceNotFound is render-mcp-server's validateMetricsResourceWorkspace
 // answer (pkg/workspace/tools.go at 11c519d), copied from upstream rather than
-// from bex's errResourceNotFound.
+// from bex's mcputil.ResourceNotFound.
 func renderResourceNotFound(resourceID string) string {
 	return "resource " + resourceID + " was not found"
 }
 
 // get_metrics, the one tool Render registers with resourceId, answers Render's
 // sentence when the call names a workspace and a resourceId nothing the
-// caller can view holds, and the tool does not run (w37/008): an id no
-// resource has, a bex id of a kind no metric is read for, which Render's
-// discovery finds as none, and an id held where the caller cannot view,
-// checked before the named workspace as Render checks it.
+// caller can view holds (w37/008, w37/025): a typed id no resource has, a bex
+// id of a kind no metric is read for, an id held where the caller cannot view
+// (checked before the named workspace as Render checks it), and a non-prefixed
+// name that the named workspace does not resolve.
 func TestMCPMetricsResourceNothingViewableHoldsAnswersRendersSentence(t *testing.T) {
-	srv, _, first, second := resourceWorkspaceServer(t)
+	srv, cl, first, second := resourceWorkspaceServer(t)
+	deleting := appWithID("deleting-web", first.ID, ids.New(ids.Service))
+	deleting.Finalizers = []string{"bex.co/test"}
+	if err := cl.Create(context.Background(), deleting); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Delete(context.Background(), deleting); err != nil {
+		t.Fatal(err)
+	}
 	solo := core.Identity{Subject: "solo", Method: "session", Human: true}
 	blind := core.Identity{Subject: "blind", Method: "session", Human: true}
 	for _, c := range []struct {
@@ -419,23 +427,38 @@ func TestMCPMetricsResourceNothingViewableHoldsAnswersRendersSentence(t *testing
 		caller     core.Identity
 		workspace  string
 		resourceID string
+		metrics    []any
 	}{
-		{"a service id nothing holds", person, first.ID, ids.New(ids.Service)},
-		{"a Postgres id nothing holds", person, first.ID, ids.New(ids.Postgres)},
-		{"a Key Value id nothing holds", person, first.ID, ids.New(ids.KeyValue)},
-		{"a typed value that is no id", person, first.ID, "srv-nope"},
-		{"a bex id of another kind", person, first.ID, ids.New(ids.Environment)},
-		{"a read replica of a Postgres nothing holds", person, first.ID, ids.New(ids.Postgres) + "-ro-replica"},
-		{"a padded id, named as given", person, first.ID, " " + ids.New(ids.Service) + " "},
-		{"held where the caller is no member", solo, first.ID, secondServiceID},
-		{"held where an API key does not reach", keyOf("key-1"), first.ID, secondPostgresID},
-		{"held where the caller lacks the view relation", blind, first.ID, secondKeyValueID},
-		{"held in the named workspace, which the caller is no member of", solo, second.ID, secondServiceID},
-		{"nothing holds it, and the caller is no member of the named workspace", solo, second.ID, ids.New(ids.Service)},
+		{"a service id nothing holds", person, first.ID, ids.New(ids.Service), nil},
+		{"a Postgres id nothing holds", person, first.ID, ids.New(ids.Postgres), nil},
+		{"a Key Value id nothing holds", person, first.ID, ids.New(ids.KeyValue), nil},
+		{"a typed value that is no id", person, first.ID, "srv-nope", nil},
+		{"a bex id of another kind", person, first.ID, ids.New(ids.Environment), nil},
+		{"a read replica of a Postgres nothing holds", person, first.ID, ids.New(ids.Postgres) + "-ro-replica", nil},
+		{"a padded id, named as given", person, first.ID, " " + ids.New(ids.Service) + " ", nil},
+		{"held where the caller is no member", solo, first.ID, secondServiceID, nil},
+		{"held where an API key does not reach", keyOf("key-1"), first.ID, secondPostgresID, nil},
+		{"held where the caller lacks the view relation", blind, first.ID, secondKeyValueID, nil},
+		{"held in the named workspace, which the caller is no member of", solo, second.ID, secondServiceID, nil},
+		{"nothing holds it, and the caller is no member of the named workspace", solo, second.ID, ids.New(ids.Service), nil},
+		// w37/025: a resourceId with no typed prefix that the named workspace does not resolve.
+		{"a plain name nothing holds", person, first.ID, "nope", nil},
+		{"a padded plain name, named as given", person, first.ID, " nope ", nil},
+		{"a service name held only in another viewable workspace", person, first.ID, "second-web", nil},
+		{"a deleting service name in the named workspace", person, first.ID, "deleting-web", nil},
+		{"a plain name for a solo caller naming its workspace", solo, first.ID, "nope", nil},
+		{"a plain name for an API key naming its workspace", keyOf("key-1"), first.ID, "nope", nil},
+		{"a plain name for a non-member of the named workspace", solo, second.ID, "nope", nil},
+		{"a service name in a workspace the caller is no member of", solo, second.ID, "second-web", nil},
+		{"a plain name asking for active_connections", person, first.ID, "nope", []any{"active_connections"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cs := mcpSessionIdentity(t, srv, c.caller)
-			args := map[string]any{"resourceId": c.resourceID, "metricTypes": []any{"cpu_usage"}, "workspaceId": c.workspace}
+			metricTypes := c.metrics
+			if metricTypes == nil {
+				metricTypes = []any{"cpu_usage"}
+			}
+			args := map[string]any{"resourceId": c.resourceID, "metricTypes": metricTypes, "workspaceId": c.workspace}
 			if isErr, text := callResult(t, cs, "get_metrics", args); !isErr || text != renderResourceNotFound(c.resourceID) {
 				t.Fatalf("get_metrics %v = error=%t %q, want Render's %q", args, isErr, text, renderResourceNotFound(c.resourceID))
 			}
@@ -444,17 +467,26 @@ func TestMCPMetricsResourceNothingViewableHoldsAnswersRendersSentence(t *testing
 }
 
 // What Render's metrics check does not cover keeps its answer: a name the
-// named workspace resolves (a bex extension), a blank value, a read replica of
-// a Postgres the named workspace holds, the same id on a tool that is not
-// get_metrics, and a workspace the session selected, for which Render's
-// Resolve checks no resource. A read replica of a Postgres the caller can view
-// in another workspace answers that workspace's sentence, as its Postgres does.
+// named workspace resolves (CR name, displayed name or service-name label, a
+// bex extension), a blank value, the legacy resource array, a project or
+// environment scope, a read replica of a Postgres the named workspace holds,
+// the same id on a tool that is not get_metrics, a workspace the session
+// selected, and a call with no workspaceId. A read replica of a Postgres the
+// caller can view in another workspace answers that workspace's sentence, as
+// its Postgres does.
 func TestMCPMetricsResourceCheckKeepsTheToolsAnswer(t *testing.T) {
 	srv, cl, first, second := resourceWorkspaceServer(t)
 	primary := ids.New(ids.Postgres)
 	db := ownedDB(primary, second.ID)
 	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "replica"}}
 	if err := cl.Create(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	renamedID := ids.New(ids.Service)
+	renamed := appWithID("first-cr", first.ID, renamedID)
+	renamed.Spec.DisplayName = "First Display Name"
+	renamed.Labels[core.LabelServiceName] = "first-label-name"
+	if err := cl.Create(context.Background(), renamed); err != nil {
 		t.Fatal(err)
 	}
 	unknown := ids.New(ids.Service)
@@ -467,28 +499,74 @@ func TestMCPMetricsResourceCheckKeepsTheToolsAnswer(t *testing.T) {
 		args map[string]any
 	}{
 		{"get_metrics", map[string]any{"resourceId": "first-web", "workspaceId": first.ID}},
-		{"get_metrics", map[string]any{"resourceId": "nope", "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"resourceId": "First Display Name", "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"resourceId": "first-cr", "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"resourceId": "first-label-name", "workspaceId": first.ID}},
 		{"get_metrics", map[string]any{"resourceId": "  ", "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"resource": []any{"nope"}, "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"resourceId": "  ", "resource": []any{"nope"}, "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"project": ids.New(ids.Project), "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"resourceId": "nope", "project": ids.New(ids.Project), "workspaceId": first.ID}},
+		{"get_metrics", map[string]any{"environment": ids.New(ids.Environment), "workspaceId": first.ID}},
 		{"get_metrics", map[string]any{"resourceId": primary + "-ro-replica", "workspaceId": second.ID}},
 		{"get_metrics", map[string]any{"resourceId": firstServiceID, "workspaceId": first.ID}},
 		{"get_datastore_metrics", map[string]any{"resourceId": ids.New(ids.Postgres), "workspaceId": first.ID}},
 		{"get_datastore_metrics", map[string]any{"resourceId": unknown, "kind": "service", "workspaceId": first.ID}},
+		{"get_datastore_metrics", map[string]any{"resourceId": "nope", "kind": "service", "workspaceId": first.ID}},
 	} {
 		c.args["metricTypes"] = []any{"cpu_usage"}
 		if _, text := callResult(t, cs, c.tool, c.args); gates(text) {
 			t.Errorf("%s %v = %q, want the tool's own answer", c.tool, c.args, text)
 		}
 	}
+	// Each resolving name form actually serves metrics for its service in the named workspace.
+	for _, tc := range []struct {
+		name   string
+		wantID string
+	}{
+		{"first-web", firstServiceID},
+		{"First Display Name", renamedID},
+		{"first-cr", renamedID},
+		{"first-label-name", renamedID},
+	} {
+		args := map[string]any{"resourceId": tc.name, "metricTypes": []any{"instance_count"}, "workspaceId": first.ID}
+		if isErr, text := callResult(t, cs, "get_metrics", args); isErr || !strings.Contains(text, `"resourceId":"`+tc.wantID+`"`) {
+			t.Errorf("get_metrics %v = error=%t %q, want metrics for %s", args, isErr, text, tc.wantID)
+		}
+	}
+	// Legacy resource array with an unresolved name keeps NOT_FOUND: not found.
+	if isErr, text := callResult(t, cs, "get_metrics", map[string]any{"resource": []any{"nope"}, "metricTypes": []any{"cpu_usage"}, "workspaceId": first.ID}); !isErr || text != "NOT_FOUND: not found" {
+		t.Errorf("get_metrics legacy resource array = error=%t %q, want NOT_FOUND: not found", isErr, text)
+	}
+
 	args := map[string]any{"resourceId": primary + "-ro-replica", "metricTypes": []any{"cpu_usage"}, "workspaceId": first.ID}
 	if isErr, text := callResult(t, cs, "get_metrics", args); !isErr || text != renderResourceWorkspace(second.ID, first.ID) {
 		t.Errorf("get_metrics %v = error=%t %q, want Render's %q", args, isErr, text, renderResourceWorkspace(second.ID, first.ID))
 	}
 
+	// A session-selected workspace runs no resource check, so both typed ids and
+	// plain names keep the tool's own NOT_FOUND answer.
 	selecting := mcpSelectingSession(t, srv, person)
 	selectWorkspace(t, selecting, first.ID)
-	args = map[string]any{"resourceId": unknown, "metricTypes": []any{"cpu_usage"}}
-	if _, text := callResult(t, selecting, "get_metrics", args); gates(text) {
-		t.Errorf("get_metrics %v with %s selected = %q, want the tool's own answer", args, first.ID, text)
+	for _, id := range []string{unknown, "nope"} {
+		args = map[string]any{"resourceId": id, "metricTypes": []any{"cpu_usage"}}
+		if isErr, text := callResult(t, selecting, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: not found" {
+			t.Errorf("get_metrics %v with %s selected = error=%t %q, want NOT_FOUND: not found", args, first.ID, isErr, text)
+		}
+	}
+
+	// Calls with no workspaceId (sole-workspace callers and multi-workspace callers)
+	// keep their own answers rather than Render's named-workspace sentence.
+	for _, caller := range []core.Identity{{Subject: "solo", Method: "session", Human: true}, keyOf("key-1")} {
+		soloCS := mcpSessionIdentity(t, srv, caller)
+		args = map[string]any{"resourceId": "nope", "metricTypes": []any{"cpu_usage"}}
+		if isErr, text := callResult(t, soloCS, "get_metrics", args); !isErr || gates(text) || text != "NOT_FOUND: not found" {
+			t.Errorf("%s: get_metrics %v without workspaceId = error=%t %q, want NOT_FOUND: not found", caller.Subject, args, isErr, text)
+		}
+	}
+	args = map[string]any{"resourceId": "nope", "metricTypes": []any{"cpu_usage"}}
+	if isErr, text := callResult(t, cs, "get_metrics", args); !isErr || gates(text) || !strings.Contains(text, "no workspace selected") {
+		t.Errorf("multi-workspace get_metrics %v without workspaceId = error=%t %q, want no workspace selected", args, isErr, text)
 	}
 }
 
@@ -499,9 +577,18 @@ func (failingAuthz) Check(context.Context, string, string, string) (bool, error)
 	return false, errors.New("openfga unreachable")
 }
 
+// denyActivityIn refuses one subject can_view_activity on one workspace.
+type denyActivityIn struct{ subject, workspace string }
+
+func (d denyActivityIn) Check(_ context.Context, subject, relation, object string) (bool, error) {
+	return subject != "user:"+d.subject || relation != core.RelCanViewActivity || object != core.WorkspaceObject(d.workspace), nil
+}
+
 // A store that cannot say whether the caller may view where the resource is
 // leaves get_metrics' resourceId to the tool, which meets the same outage,
-// rather than telling the caller the resource is gone.
+// rather than telling the caller the resource is gone — for typed ids and for
+// non-prefixed names alike. A member denied can_view_activity likewise keeps
+// FORBIDDEN rather than reading as not found.
 func TestMCPMetricsResourceCheckNeverReadsAnOutageAsNotFound(t *testing.T) {
 	_, cl, first, second := resourceWorkspaceServer(t)
 	base := &core.Base{Client: cl, Namespace: "default", Workspace: twoWorkspaceResolverFor(first.ID, second.ID), Authz: failingAuthz{}}
@@ -519,5 +606,26 @@ func TestMCPMetricsResourceCheckNeverReadsAnOutageAsNotFound(t *testing.T) {
 	}
 	if res, _ := result.(*mcp.CallToolResult); !ran || res == nil || res.IsError {
 		t.Fatalf("get_metrics during an authorization outage = ran=%t %q, want the tool to run", ran, mcpText(res))
+	}
+
+	outageSrv := NewServer(base, Deps{})
+	outageCS := mcpSessionIdentity(t, outageSrv, person)
+	if isErr, text := callResult(t, outageCS, "get_metrics", map[string]any{
+		"resourceId": "nope", "metricTypes": []any{"cpu_usage"}, "workspaceId": first.ID,
+	}); !isErr || strings.HasSuffix(text, " was not found") || !strings.Contains(text, "authorization service unavailable") {
+		t.Fatalf("get_metrics plain name during authz outage = error=%t %q, want authorization service unavailable", isErr, text)
+	}
+
+	deniedBase := &core.Base{
+		Client: cl, Namespace: "default",
+		Workspace: twoWorkspaceResolverFor(first.ID, second.ID),
+		Authz:     denyActivityIn{subject: person.Subject, workspace: first.ID},
+	}
+	deniedSrv := NewServer(deniedBase, Deps{})
+	deniedCS := mcpSessionIdentity(t, deniedSrv, person)
+	if isErr, text := callResult(t, deniedCS, "get_metrics", map[string]any{
+		"resourceId": "nope", "metricTypes": []any{"cpu_usage"}, "workspaceId": first.ID,
+	}); !isErr || strings.HasSuffix(text, " was not found") || !strings.Contains(text, "FORBIDDEN") {
+		t.Fatalf("get_metrics plain name without can_view_activity = error=%t %q, want FORBIDDEN", isErr, text)
 	}
 }

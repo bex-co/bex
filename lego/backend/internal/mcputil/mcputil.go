@@ -36,6 +36,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // AddTool registers an MCP tool, mapping the handler's error through
@@ -106,6 +107,44 @@ func WithRefusal(ctx context.Context, refusal error) context.Context {
 func Refusal(ctx context.Context) error {
 	refusal, _ := ctx.Value(refusalKey{}).(error)
 	return refusal
+}
+
+type namedWorkspaceKey struct{}
+
+// WithNamedWorkspace marks ctx as an MCP tool call that explicitly named a
+// workspaceId argument before the workspace gate stripped it (w37/025).
+// Selection-scoped and workspace-free calls do not carry the marker.
+func WithNamedWorkspace(ctx context.Context) context.Context {
+	return context.WithValue(ctx, namedWorkspaceKey{}, true)
+}
+
+// NamedWorkspace reports whether WithNamedWorkspace marked ctx.
+func NamedWorkspace(ctx context.Context) bool {
+	named, _ := ctx.Value(namedWorkspaceKey{}).(bool)
+	return named
+}
+
+// ResourceNotFound is Render's validateMetricsResourceWorkspace answer word
+// for word (render-mcp-server pkg/workspace/tools.go at 11c519d), naming the
+// resourceId as the call gave it (w37/008, w37/025).
+func ResourceNotFound(resourceID string) error {
+	return core.NotFoundSentence(fmt.Sprintf("resource %s was not found", resourceID))
+}
+
+var metricsResourceKinds = [...]ids.Kind{ids.Service, ids.CronJob, ids.Postgres, ids.KeyValue}
+
+// MetricsResourcePrefixKind reports the typed resource kind Render's
+// validateMetricsResourceWorkspace and resource-workspace inference recognize
+// by prefix (srv-, crn-, dpg-, red-). Shared by the MCP workspace gate and
+// get_metrics so both draw the exact same line between typed IDs and plain
+// service names (w37/008, w37/025).
+func MetricsResourcePrefixKind(id string) (ids.Kind, bool) {
+	for _, k := range metricsResourceKinds {
+		if p := k.Prefix(); len(id) > len(p) && id[len(p)] == '-' && strings.HasPrefix(id, p) {
+			return k, true
+		}
+	}
+	return ids.Kind{}, false
 }
 
 // outputSchemas memoizes outputSchema per type, so every server built in one

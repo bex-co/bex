@@ -202,6 +202,9 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 		if named || !mcpSelectionReadsByID(call.Params.Name, resolved.Params.Arguments) {
 			ctx = core.WithWorkspace(ctx, workspaceID)
 		}
+		if named {
+			ctx = mcputil.WithNamedWorkspace(ctx)
+		}
 		return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
 	}
 	if info, ok := gate.registry.lookup(ctx, call); ok && info.readOnly {
@@ -537,7 +540,7 @@ func mcpSelectionReadsByID(tool string, arguments json.RawMessage) bool {
 	if json.Unmarshal(arguments, &args) != nil {
 		return false
 	}
-	_, ok := metricsResourcePrefixKind(strings.TrimSpace(args.ResourceID))
+	_, ok := mcputil.MetricsResourcePrefixKind(strings.TrimSpace(args.ResourceID))
 	return ok
 }
 
@@ -618,28 +621,36 @@ func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments js
 // where the caller cannot view (a non-member of the named workspace included),
 // and a bex id of any other kind, which Render's discovery looks up as a
 // service, a Postgres and a Key Value and finds as none. A read replica's id
-// is its Postgres's. Any other value is a name the named workspace resolves, a
-// bex extension that discovery has no counterpart for, and keeps the tool's
-// answer, as do a blank value and a lookup that cannot be decided.
+// is its Postgres's. Any other non-blank value is a name the named workspace
+// resolves, a bex extension: a non-member of the named workspace gets the same
+// sentence here, and a member's call runs get_metrics with WithNamedWorkspace
+// so an unresolved name answers Render's sentence there (w37/025) while a
+// resolving name keeps its answer. A blank value and a lookup that cannot be
+// decided pass through to the tool.
 func (o mcpWorkspaceGate) requireMetricsResource(ctx context.Context, resourceID, named string) error {
 	id := strings.TrimSpace(resourceID)
+	if id == "" {
+		return nil
+	}
 	if primary, _, replica := core.SplitReadReplicaID(id); replica {
 		id = primary
 	}
 	owner, err := o.workspaceOf(ctx, "resourceId", id)
 	_, isID := ids.KindOf(id)
-	_, isMetricsPrefix := metricsResourcePrefixKind(id)
+	_, isMetricsPrefix := mcputil.MetricsResourcePrefixKind(id)
 	switch {
-	case err != nil, owner == "" && !isID && !isMetricsPrefix:
+	case err != nil:
 		return nil
-	case owner == "":
-		return errResourceNotFound(resourceID)
-	case owner == named:
+	case owner == "" && (isID || isMetricsPrefix):
+		return mcputil.ResourceNotFound(resourceID)
+	case owner == "", owner == named:
+		// A non-typed name resolves only inside the named workspace, and a
+		// typed resource already there is viewable only to a member of it.
 		// Membership is all a workspace's view needs (every role holds
 		// can_view), and asking only that leaves a login requirement the
 		// caller has not met to the workspace check's own refusal.
 		if errors.Is(o.canAccessWorkspace(ctx, named), core.ErrForbidden) {
-			return errResourceNotFound(resourceID)
+			return mcputil.ResourceNotFound(resourceID)
 		}
 		return nil
 	}
@@ -647,23 +658,9 @@ func (o mcpWorkspaceGate) requireMetricsResource(ctx context.Context, resourceID
 	case errors.Is(err, core.ErrAuthzUnavailable):
 		return nil
 	case err != nil:
-		return errResourceNotFound(resourceID)
+		return mcputil.ResourceNotFound(resourceID)
 	}
 	return errResourceInAnotherWorkspace(owner, named)
-}
-
-var metricsResourceKinds = [...]ids.Kind{ids.Service, ids.CronJob, ids.Postgres, ids.KeyValue}
-
-// metricsResourcePrefixKind reports the typed resource kind Render's
-// validateMetricsResourceWorkspace and prefixOwnerLookup recognize by prefix
-// (srv-, crn-, dpg-, red-).
-func metricsResourcePrefixKind(id string) (ids.Kind, bool) {
-	for _, k := range metricsResourceKinds {
-		if p := k.Prefix(); len(id) > len(p) && id[len(p)] == '-' && strings.HasPrefix(id, p) {
-			return k, true
-		}
-	}
-	return ids.Kind{}, false
 }
 
 // isServiceLookupID is Render's check (render-mcp-server pkg/workspace/tools.go
@@ -846,7 +843,7 @@ func decodeMCPStringArrayParam(raw json.RawMessage, param string) ([]string, err
 }
 
 func (o mcpWorkspaceGate) prefixOwnerLookup(resourceID string) (string, mcpOwnerLookup) {
-	kind, ok := metricsResourcePrefixKind(resourceID)
+	kind, ok := mcputil.MetricsResourcePrefixKind(resourceID)
 	if !ok {
 		return "", nil
 	}
@@ -961,13 +958,6 @@ func errResourceInAnotherWorkspace(owner, named string) error {
 	return fmt.Errorf("resource belongs to workspace %s, but this tool call targets workspace %s. "+
 		"Ask the user to confirm the intended workspace before retrying with the matching `workspaceId`",
 		owner, named)
-}
-
-// errResourceNotFound is validateMetricsResourceWorkspace's answer word for
-// word (render-mcp-server pkg/workspace/tools.go at 11c519d), naming the
-// resourceId as the call gave it.
-func errResourceNotFound(resourceID string) error {
-	return fmt.Errorf("resource %s was not found", resourceID)
 }
 
 func mcpRequireScope(ctx context.Context, checkScope func(context.Context, string, json.RawMessage) error, tool string, args json.RawMessage) error {

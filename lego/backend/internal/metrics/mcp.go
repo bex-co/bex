@@ -26,6 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
@@ -305,6 +306,28 @@ func namesScope(scope savedsearch.ScopeRequest) bool {
 	return scope.Project != "" || scope.Environment != "" || scope.Region != ""
 }
 
+// namedMetricsResourceNotFound reports whether get_metrics failed to resolve a
+// non-blank resourceId with no typed prefix in an explicitly named workspace
+// (w37/025): Render's validateMetricsResourceWorkspace looks up any
+// non-prefixed resourceId and answers "resource <id> was not found" when none
+// is found. Typed ids and prefixes are already decided by the workspace gate;
+// calls with a session-selected or omitted workspace, legacy resource arrays,
+// and project or environment scopes keep their own answers.
+func namedMetricsResourceNotFound(ctx context.Context, in getMetricsArgs, byScope bool, err error) bool {
+	if !mcputil.NamedWorkspace(ctx) || byScope || !errors.Is(err, core.ErrNotFound) {
+		return false
+	}
+	id := strings.TrimSpace(in.ResourceID)
+	if id == "" {
+		return false
+	}
+	if _, isID := ids.KindOf(id); isID {
+		return false
+	}
+	_, isPrefix := mcputil.MetricsResourcePrefixKind(id)
+	return !isPrefix
+}
+
 // checkBeforeWorkspace is get_metrics' check of a call that names no
 // workspace (mcputil.AddTool): the arguments Render's handler judges before
 // it reads the workspace, in its order (pkg/metrics/tools.go:117-228), each
@@ -452,6 +475,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return nil, nil, err
 		}
 		if resources, err = s.namedResources(ctx, resolved, q.Start, q.End); err != nil {
+			if namedMetricsResourceNotFound(ctx, in, byScope, err) {
+				return nil, nil, mcputil.ResourceNotFound(in.ResourceID)
+			}
 			return nil, nil, err
 		}
 		skipUnreadable := scoped && len(explicit) == 0

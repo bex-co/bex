@@ -24,10 +24,10 @@ import (
 	"testing"
 )
 
-// TestSentenceErrorsAnswerTheSentenceAlone (w5/204): BadRequestSentence and
-// ConflictSentence read as their sentence alone on MCP and REST, with no
-// "bad request: " or "conflict: " in front and no code, and stay a public 400
-// and 409 to errors.Is and the status mapping.
+// TestSentenceErrorsAnswerTheSentenceAlone (w5/204, w37/025):
+// BadRequestSentence, ConflictSentence and NotFoundSentence read as their
+// sentence alone on MCP and REST, with no sentinel prefix and no code, and
+// stay a public 400, 409 and 404 to errors.Is and the status mapping.
 func TestSentenceErrorsAnswerTheSentenceAlone(t *testing.T) {
 	const msg = "serviceId is empty. Pass the ID of the service; list_services returns it"
 	for _, tc := range []struct {
@@ -38,6 +38,7 @@ func TestSentenceErrorsAnswerTheSentenceAlone(t *testing.T) {
 	}{
 		{"bad request", BadRequestSentence(msg), ErrBadRequest, http.StatusBadRequest},
 		{"conflict", ConflictSentence(msg), ErrConflict, http.StatusConflict},
+		{"not found", NotFoundSentence(msg), ErrNotFound, http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.err.Error(); got != msg {
