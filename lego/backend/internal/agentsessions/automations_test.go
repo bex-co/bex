@@ -683,8 +683,9 @@ func TestAutomationsUnavailableWithoutStore(t *testing.T) {
 // the service's read and its write call, while counting pause store writes.
 type racingAutomationStore struct {
 	AutomationStore
-	onGet      func(store.AgentAutomation)
-	pauseCalls int
+	onGet       func(store.AgentAutomation)
+	pauseCalls  int
+	resumeCalls int
 }
 
 func (r *racingAutomationStore) GetAgentAutomation(ctx context.Context, id string) (store.AgentAutomation, error) {
@@ -700,6 +701,11 @@ func (r *racingAutomationStore) GetAgentAutomation(ctx context.Context, id strin
 func (r *racingAutomationStore) SetAgentAutomationPaused(ctx context.Context, id string, paused bool, reason string) (store.AgentAutomation, error) {
 	r.pauseCalls++
 	return r.AutomationStore.SetAgentAutomationPaused(ctx, id, paused, reason)
+}
+
+func (r *racingAutomationStore) ResumeAgentAutomation(ctx context.Context, id, ws string, ifVersion int, createdBy string, nextFireAt time.Time) (store.AgentAutomation, error) {
+	r.resumeCalls++
+	return r.AutomationStore.ResumeAgentAutomation(ctx, id, ws, ifVersion, createdBy, nextFireAt)
 }
 
 func TestAutomationResumeAndTakeOverAtomicVersionAndConflict(t *testing.T) {
@@ -1016,6 +1022,109 @@ func TestAutomationPauseIdempotentAndPreservesPlatformPause(t *testing.T) {
 		svc, _ := automationTestService("tea-a", st)
 		return svc, st, "tea-a"
 	})
+}
+
+// TestAutomationResumeIdempotent guards the resume twin of w34-routine/158:
+// resume_agent_automation is annotated IdempotentHint, so resuming an
+// already-enabled automation changes nothing (version, updatedAt, nextFireAt,
+// failure counters), while resuming a disabled one still reactivates it once.
+func TestAutomationResumeIdempotent(t *testing.T) {
+	exerciseAutomationIdempotentResume(t, func() (*Service, AutomationStore, string) {
+		st := newFakeAutomations()
+		svc, _ := automationTestService("tea-a", st)
+		return svc, st, "tea-a"
+	})
+}
+
+func exerciseAutomationIdempotentResume(t *testing.T, build func() (*Service, AutomationStore, string)) {
+	t.Helper()
+	svc, rawStore, ws := build()
+	racing := &racingAutomationStore{AutomationStore: rawStore}
+	svc.Automations = racing
+	ctx := context.Background()
+	devCtx, otherCtx, adminCtx, viewerCtx := caller("dev"), caller("dev2"), caller("admin"), caller("viewer")
+
+	// 1. Resuming an enabled automation right after create is a no-op, and
+	//    leaves any failure counters a running automation accumulated intact.
+	created, err := svc.CreateAgentAutomation(devCtx, ws, automationInput("qa-resume-enabled"))
+	if err != nil || !created.Enabled || created.NextFireAt == nil || created.Version != 1 {
+		t.Fatalf("create enabled = %+v, %v", created, err)
+	}
+	poked := false
+	if fake, ok := rawStore.(*fakeAutomations); ok {
+		fake.mu.Lock()
+		row := fake.rows[created.ID]
+		row.ConsecutiveFailures, row.NotifyFailureStreak = 2, 1
+		fake.rows[created.ID] = row
+		fake.mu.Unlock()
+		poked = true
+	}
+	racing.resumeCalls = 0
+	again, err := svc.ResumeAgentAutomation(devCtx, ws, created.ID)
+	if err != nil {
+		t.Fatalf("resume enabled = %v", err)
+	}
+	if racing.resumeCalls != 0 {
+		t.Errorf("resume on enabled automation hit store %d times, want 0", racing.resumeCalls)
+	}
+	if !again.Enabled || again.Version != created.Version || !again.UpdatedAt.Equal(created.UpdatedAt) ||
+		again.NextFireAt == nil || !again.NextFireAt.Equal(*created.NextFireAt) {
+		t.Fatalf("resume enabled mutated row = %+v (want version=%d updatedAt=%v nextFireAt=%v)",
+			again, created.Version, created.UpdatedAt, created.NextFireAt)
+	}
+	if poked {
+		stored, err := rawStore.GetAgentAutomation(ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.ConsecutiveFailures != 2 || stored.NotifyFailureStreak != 1 {
+			t.Fatalf("resume enabled cleared failure counters = %+v (want consecutiveFailures=2 notifyFailureStreak=1)", stored)
+		}
+	}
+
+	// 2. Pause -> resume reactivates once; repeat resumes by creator and
+	//    admin change nothing and do not hit the store.
+	if _, err := svc.PauseAgentAutomation(devCtx, ws, created.ID); err != nil {
+		t.Fatalf("pause = %v", err)
+	}
+	pausedRow, err := rawStore.GetAgentAutomation(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	racing.resumeCalls = 0
+	resumed, err := svc.ResumeAgentAutomation(devCtx, ws, created.ID)
+	if err != nil {
+		t.Fatalf("resume paused = %v", err)
+	}
+	if racing.resumeCalls != 1 {
+		t.Errorf("resume on disabled automation hit store %d times, want 1", racing.resumeCalls)
+	}
+	if !resumed.Enabled || resumed.NextFireAt == nil || resumed.Version != pausedRow.Version+1 || !resumed.UpdatedAt.After(pausedRow.UpdatedAt) {
+		t.Fatalf("resume paused = %+v (want enabled version=%d updatedAt>%v)", resumed, pausedRow.Version+1, pausedRow.UpdatedAt)
+	}
+	for label, who := range map[string]context.Context{"creator repeat resume": devCtx, "admin repeat resume": adminCtx} {
+		racing.resumeCalls = 0
+		rep, err := svc.ResumeAgentAutomation(who, ws, created.ID)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if racing.resumeCalls != 0 {
+			t.Errorf("%s: hit store %d times, want 0", label, racing.resumeCalls)
+		}
+		if !rep.Enabled || rep.Version != resumed.Version || !rep.UpdatedAt.Equal(resumed.UpdatedAt) ||
+			rep.NextFireAt == nil || !rep.NextFireAt.Equal(*resumed.NextFireAt) {
+			t.Errorf("%s: mutated row = %+v (want version=%d updatedAt=%v nextFireAt=%v)", label, rep, resumed.Version, resumed.UpdatedAt, resumed.NextFireAt)
+		}
+	}
+
+	// 3. Unauthorized callers are still refused even when the automation is
+	//    already enabled.
+	if _, err := svc.ResumeAgentAutomation(otherCtx, ws, created.ID); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("non-creator resume on enabled = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.ResumeAgentAutomation(viewerCtx, ws, created.ID); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("viewer resume on enabled = %v, want ErrForbidden", err)
+	}
 }
 
 func exerciseAutomationIdempotentPause(t *testing.T, build func() (*Service, AutomationStore, string)) {

@@ -9852,7 +9852,7 @@
       "readOnlyHint": false,
       "title": "Resume agent automation"
     },
-    "description": "Re-enable a paused agent automation (its creator or a workspace admin): clears the pause reason and failure count and schedules the next fire.",
+    "description": "Re-enable a paused agent automation (its creator or a workspace admin): clears the pause reason and failure count and schedules the next fire. Resuming an enabled automation changes nothing.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

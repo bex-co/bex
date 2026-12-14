@@ -630,11 +630,17 @@ func (s *Service) PauseAgentAutomation(ctx context.Context, ownerID, ref string)
 // it clears the pause reason and the failure count and sets nextFireAt to the
 // schedule's next fire from now. The template is validated again first, so a
 // template_invalid pause is not undone for a template that still fails. A
-// schedule with no future fire (a past once) is refused.
+// schedule with no future fire (a past once) is refused. Resuming an
+// already-enabled automation changes nothing: it preserves version,
+// updatedAt, nextFireAt, and any failure counters (the resume tool is
+// annotated idempotent, mirroring PauseAgentAutomation above).
 func (s *Service) ResumeAgentAutomation(ctx context.Context, ownerID, ref string) (AgentAutomation, error) {
 	row, workspaceID, err := s.scopeAutomationManaged(ctx, ownerID, ref)
 	if err != nil {
 		return AgentAutomation{}, err
+	}
+	if row.Enabled {
+		return s.namedAutomation(ctx, row)
 	}
 	return s.reactivate(ctx, workspaceID, row, "", ref)
 }
