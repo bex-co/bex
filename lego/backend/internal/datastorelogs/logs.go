@@ -286,8 +286,9 @@ func (in Instance) parseLine(pod, line string) (Entry, bool) {
 // extension-upgrade entry with a non-empty string msg is formatted as
 // "extension-upgrade: <msg>" with CNPG's level; a line that is not a JSON
 // object passes unchanged; any other JSON is the manager's and is dropped
-// (keep=false). It reads the line as the shipper's JSON stage does: exact
-// keys, any value types.
+// (keep=false), as is a record of the metrics exporter's own session
+// (cnpgMetricsExporterRole). It reads the line as the shipper's JSON stage
+// does: exact keys, any value types.
 func CNPGLine(line string) (message, level string, keep bool) {
 	var entry map[string]any
 	if json.Unmarshal([]byte(line), &entry) != nil {
@@ -304,6 +305,9 @@ func CNPGLine(line string) (message, level string, keep bool) {
 	if entry["logger"] != "postgres" || entry["msg"] != "record" || !isRecord {
 		return "", "", false
 	}
+	if field(record["user_name"]) == cnpgMetricsExporterRole {
+		return "", "", false
+	}
 	severity := field(record["error_severity"])
 	message = fmt.Sprintf("%s [%s] %s:  %s", field(record["log_time"]), field(record["process_id"]), severity, field(record["message"]))
 	if detail := field(record["detail"]); detail != "" {
@@ -314,6 +318,15 @@ func CNPGLine(line string) (message, level string, keep bool) {
 	}
 	return message, postgresLevel(severity), true
 }
+
+// cnpgMetricsExporterRole is the login CloudNativePG's metrics exporter scrapes
+// each instance as (apiv1.MetricsExporterUserName). Its sessions are the
+// platform's, and Render's Postgres logs show none of its platform's own: on a
+// new database the instance manager creates the role only after PostgreSQL
+// accepts connections, so the first scrapes logged a burst of FATAL "role
+// cnpg_metrics_exporter does not exist" (w10/067). PostgreSQL names the role a
+// session asked for in user_name even when it does not exist.
+const cnpgMetricsExporterRole = "cnpg_metrics_exporter"
 
 // cnpgManagerLevel maps a CNPG instance-manager JSON level onto the shipper's
 // level vocabulary, matching the database_logs pipeline's template.

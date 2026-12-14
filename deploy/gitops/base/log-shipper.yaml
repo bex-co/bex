@@ -799,6 +799,7 @@ spec:
                     pg_message       = "record.message",
                     pg_detail        = "record.detail",
                     pg_hint          = "record.hint",
+                    pg_user          = "record.user_name",
                     upgrade_logger   = "logger",
                     upgrade_msg      = "msg",
                     upgrade_level    = "level",
@@ -815,6 +816,18 @@ spec:
                   selector            = "{container=\"postgres\", cnpg_json=\"true\", cnpg_record!=\"true\", cnpg_ext_upgrade!=\"true\"}"
                   action              = "drop"
                   drop_counter_reason = "cnpg_instance_manager"
+                }
+                // CNPG's metrics exporter logs in as its own platform role on
+                // every scrape, so its sessions' records are the platform's,
+                // not the tenant's: a new database's first scrapes, before the
+                // instance manager has created the role, logged a burst of
+                // FATAL role "cnpg_metrics_exporter" does not exist (w10/067).
+                // PostgreSQL names the role a session asked for in user_name
+                // even when it does not exist.
+                stage.drop {
+                  source              = "pg_user"
+                  value               = "cnpg_metrics_exporter"
+                  drop_counter_reason = "cnpg_metrics_exporter"
                 }
                 // Post-upgrade extension updates run in the primary's postgres
                 // container once the upgraded server starts (deploy/cnpg-operator

@@ -72,6 +72,30 @@
       "level": "error"
     },
     {
+      "name": "metrics exporter's role not created yet on a new database (w10/067)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-14T14:59:21.169818348Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w10067-1\",\"record\":{\"database_name\":\"postgres\",\"connection_from\":\"[local]\",\"session_line_num\":\"1\",\"transaction_id\":\"0\",\"backend_type\":\"client backend\",\"query_id\":\"0\",\"log_time\":\"2026-12-14 14:59:21.069 UTC\",\"user_name\":\"cnpg_metrics_exporter\",\"process_id\":\"47\",\"session_id\":\"6b1f88b2.2f\",\"command_tag\":\"startup\",\"session_start_time\":\"2026-12-14 14:59:21 UTC\",\"virtual_transaction_id\":\"3/1\",\"error_severity\":\"FATAL\",\"sql_state_code\":\"28000\",\"message\":\"role \\\"cnpg_metrics_exporter\\\" does not exist\"}}"
+    },
+    {
+      "name": "metrics exporter while the server starts (w10/067)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-14T14:59:17.495922082Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w10067-1\",\"record\":{\"database_name\":\"postgres\",\"connection_from\":\"[local]\",\"session_line_num\":\"1\",\"transaction_id\":\"0\",\"backend_type\":\"client backend\",\"query_id\":\"0\",\"log_time\":\"2026-12-14 14:59:17.399 UTC\",\"user_name\":\"cnpg_metrics_exporter\",\"process_id\":\"33\",\"session_id\":\"6b1f88b2.21\",\"session_start_time\":\"2026-12-14 14:59:17 UTC\",\"error_severity\":\"FATAL\",\"sql_state_code\":\"57P03\",\"message\":\"the database system is starting up\"}}"
+    },
+    {
+      "name": "metrics exporter's slow monitoring query (w10/067)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-14T15:01:45.421767218Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w10067-1\",\"record\":{\"database_name\":\"postgres\",\"connection_from\":\"[local]\",\"session_line_num\":\"1\",\"transaction_id\":\"0\",\"backend_type\":\"client backend\",\"query_id\":\"0\",\"log_time\":\"2026-12-14 15:01:45.421 UTC\",\"user_name\":\"cnpg_metrics_exporter\",\"process_id\":\"147\",\"session_id\":\"6b1f7c31.93\",\"command_tag\":\"SELECT\",\"session_start_time\":\"2026-12-14 15:01:41 UTC\",\"virtual_transaction_id\":\"98/2\",\"error_severity\":\"LOG\",\"sql_state_code\":\"00000\",\"message\":\"duration: 3993.297 ms  execute stmtcache_9f48: SELECT pg_catalog.current_database() AS datname\",\"application_name\":\"cnpg_metrics_exporter\"}}"
+    },
+    {
+      "name": "a tenant login as a role that does not exist is kept (w10/067)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-14T15:02:00.100000000Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w10067-1\",\"record\":{\"database_name\":\"app\",\"connection_from\":\"10.0.0.7:51234\",\"session_line_num\":\"1\",\"transaction_id\":\"0\",\"backend_type\":\"client backend\",\"query_id\":\"0\",\"log_time\":\"2026-12-14 15:02:00.012 UTC\",\"user_name\":\"app_typo\",\"process_id\":\"88\",\"session_id\":\"6b1f8a28.58\",\"command_tag\":\"startup\",\"session_start_time\":\"2026-12-14 15:02:00 UTC\",\"virtual_transaction_id\":\"4/1\",\"error_severity\":\"FATAL\",\"sql_state_code\":\"28000\",\"message\":\"role \\\"app_typo\\\" does not exist\"}}",
+      "message": "2026-12-14 15:02:00.012 UTC [88] FATAL:  role \"app_typo\" does not exist",
+      "level": "error"
+    },
+    {
+      "name": "a tenant record naming the exporter's role is kept (w10/067)",
+      "line": "{\"level\":\"info\",\"ts\":\"2026-12-14T15:03:00.100000000Z\",\"logger\":\"postgres\",\"msg\":\"record\",\"logging_pod\":\"dpg-w10067-1\",\"record\":{\"database_name\":\"app\",\"connection_from\":\"10.0.0.7:51240\",\"session_line_num\":\"1\",\"transaction_id\":\"0\",\"backend_type\":\"client backend\",\"query_id\":\"0\",\"log_time\":\"2026-12-14 15:03:00.050 UTC\",\"user_name\":\"app\",\"process_id\":\"91\",\"session_id\":\"6b1f8a64.5b\",\"command_tag\":\"GRANT\",\"session_start_time\":\"2026-12-14 15:02:58 UTC\",\"virtual_transaction_id\":\"5/3\",\"error_severity\":\"ERROR\",\"sql_state_code\":\"42501\",\"message\":\"permission denied to grant role \\\"cnpg_metrics_exporter\\\"\",\"application_name\":\"psql\"}}",
+      "message": "2026-12-14 15:03:00.050 UTC [91] ERROR:  permission denied to grant role \"cnpg_metrics_exporter\"",
+      "level": "error"
+    },
+    {
       "name": "warning with hint",
       "line": "{\"logger\":\"postgres\",\"msg\":\"record\",\"record\":{\"log_time\":\"t\",\"process_id\":\"1\",\"error_severity\":\"WARNING\",\"message\":\"checkpoints are occurring too frequently\",\"hint\":\"Consider increasing max_wal_size.\"}}",
       "message": "t [1] WARNING:  checkpoints are occurring too frequently HINT:  Consider increasing max_wal_size.",
