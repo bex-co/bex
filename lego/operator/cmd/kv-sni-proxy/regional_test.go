@@ -34,6 +34,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/bex-co/bex/lego/operator/internal/sniproxy"
+	"github.com/bex-co/bex/lego/types/datacenters"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -404,6 +406,27 @@ func writeOrFatal(t *testing.T, w io.Writer, s string) {
 func TestAnnotationRegionMatchesCRDContract(t *testing.T) {
 	if annotationRegion != appv1alpha1.AnnotationRegion {
 		t.Fatalf("annotationRegion = %q, want %q", annotationRegion, appv1alpha1.AnnotationRegion)
+	}
+}
+
+// TestRegionalRegionsMatchDatacenters pins the proxy's literal copies of
+// datacenters.RenderRegions and datacenters.LegacyRegion (regional.go): the
+// proxy stays uncoupled from lego/types so no edit there rolls it (ADR021
+// §10), but effectiveRenderRegion must still agree with
+// datacenters.EffectiveRegion on every region and on a store that records
+// none, or a renamed region routes to the wrong regional endpoint.
+func TestRegionalRegionsMatchDatacenters(t *testing.T) {
+	if !slices.Equal(renderRegions, datacenters.RenderRegions) {
+		t.Fatalf("renderRegions = %v, want datacenters.RenderRegions %v", renderRegions, datacenters.RenderRegions)
+	}
+	if legacyRegion != datacenters.LegacyRegion {
+		t.Fatalf("legacyRegion = %q, want datacenters.LegacyRegion %q", legacyRegion, datacenters.LegacyRegion)
+	}
+	for _, region := range append(slices.Clone(datacenters.RenderRegions), "", "fsn1", "local-capd") {
+		got := effectiveRenderRegion(map[string]string{annotationRegion: region})
+		if want := datacenters.EffectiveRegion(region); got != want {
+			t.Errorf("effectiveRenderRegion(%q) = %q, want datacenters.EffectiveRegion %q", region, got, want)
+		}
 	}
 }
 
