@@ -548,11 +548,18 @@ func (s *Service) registerAttachmentMCP(server *mcp.Server) {
 		Description: fmt.Sprintf("Upload a file (a screenshot, log, dataset) for a cloud coding agent: pass its name and its bytes as standard base64, at most %d MiB decoded (use REST POST /v1/agent-attachments for up to %d MiB). Returns an unattached attachment; pass its id in attachmentIds to create_agent_session or send_agent_session_message within 24 hours. The type is detected from the bytes.", maxMCPUploadBytes>>20, maxAttachmentBytes>>20),
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadAttachmentArgs) (*mcp.CallToolResult, Attachment, error) {
+		// Authorize before judging the content, like the sibling lists:
+		// an unauthorized caller reads the authz refusal, never the
+		// base64 or size refusal naming contentBase64.
+		ctx, err := s.authorizeUploadAttachment(ctx, in.OwnerID)
+		if err != nil {
+			return nil, Attachment{}, err
+		}
 		data, err := decodeMCPUpload(in.ContentBase64)
 		if err != nil {
 			return nil, Attachment{}, err
 		}
-		out, err := s.UploadAttachment(ctx, UploadAttachmentRequest{OwnerID: in.OwnerID, Name: in.Name, Size: int64(len(data)), Body: bytes.NewReader(data)})
+		out, err := s.uploadAttachmentFetched(ctx, UploadAttachmentRequest{OwnerID: in.OwnerID, Name: in.Name, Size: int64(len(data)), Body: bytes.NewReader(data)})
 		return nil, out, err
 	})
 	mcputil.AddTool(server, &mcp.Tool{
