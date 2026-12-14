@@ -29,6 +29,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -214,6 +215,13 @@ type selectedOpening struct {
 	// end (core.DeployLiftsFreePlanSuspension), as a standard deploy does: the
 	// selected release runs the saved spec, paid plan included (w6/m609).
 	liftSuspension bool
+	// applySavedSettings activates staged env-group links and save-only
+	// env/secret-file projection references for a deploy_only release on a
+	// runtime service (w35/m1087). Rollback, Restart and static-site
+	// deploy_only leave it false: Rollback/Restart keep the selected release's
+	// recorded config, and a static site's deploy_only restores its retained
+	// publication without rebuilding its build-time environment.
+	applySavedSettings bool
 }
 
 // openSelectedRelease is shared by rollback and snapshot-backed Restart. The
@@ -245,6 +253,10 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 			a.LiftSuspension(core.FreePlanHolds()...)
 		}
 		core.StampReleaseGeneration(a, release)
+		if o.applySavedSettings {
+			rollout.PrepareGroupRefsForRelease(a)
+			rollout.ActivatePendingProjectionReferences(a)
+		}
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
 		selection := *selected
 		selection.Generation = release

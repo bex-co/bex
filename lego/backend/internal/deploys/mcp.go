@@ -71,7 +71,7 @@ type triggerDeployArgs struct {
 	ServiceID  string  `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
 	ImageURL   string  `json:"imageUrl,omitempty" jsonschema:"image-backed services only: deploy this specific image tag or digest instead of the saved image; rejected for repo-backed services"`
 	CommitID   string  `json:"commitId,omitempty" jsonschema:"repo-backed services only: build from this git ref instead of Branch HEAD; rejected for image-backed and cron_job services"`
-	DeployMode *string `json:"deployMode,omitempty" jsonschema:"build_and_deploy (default) or deploy_only (deploys the last successful build without rebuilding; cannot be combined with commitId, imageUrl or clearCache true)"`
+	DeployMode *string `json:"deployMode,omitempty" jsonschema:"build_and_deploy (default) or deploy_only (deploys the last successful build without rebuilding on any service that has one; cannot be combined with commitId, imageUrl, clearCache true/clear, or buildId)"`
 	BuildID    string  `json:"buildId,omitempty" jsonschema:"services linked to a build source only: deploy this build (a bld- id from the build source's builds) instead of the source's current build; cannot be combined with imageUrl, commitId or deployMode"`
 	// ClearCache is a boolean on Render's MCP server (w5/m145); bex also keeps
 	// accepting its REST clear|do_not_clear spelling.
@@ -212,7 +212,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "trigger_deploy",
 		Title:       "Trigger deploy",
-		Description: "Trigger a new deploy for a service. For image-backed services, imageUrl deploys another tag or digest of the configured image (host, repository and image name must match). For repo-backed services, commitId pins the build to a specific git ref (default: Branch HEAD). clearCache: true (Render's MCP boolean, or the REST string clear) rebuilds without importing prior layers when registry build caching is enabled (and still exports a fresh cache); with caching off it is a no-op. Returns the new deploy; poll with get_deploy until status is live. A deploy that waits behind the one in progress answers a sentence instead; find it with list_deploys (status queued).",
+		Description: "Trigger a new deploy for a service. For image-backed services, imageUrl deploys another tag or digest of the configured image (host, repository and image name must match). For repo-backed services, commitId pins the build to a specific git ref (default: Branch HEAD). deployMode: deploy_only deploys the last successful build without rebuilding on any service that has one (and cannot be combined with commitId, imageUrl, clearCache true/clear, or buildId). clearCache: true (Render's MCP boolean, or the REST string clear) rebuilds without importing prior layers when registry build caching is enabled (and still exports a fresh cache); with caching off it is a no-op. Returns the new deploy; poll with get_deploy until status is live. A deploy that waits behind the one in progress answers a sentence instead; find it with list_deploys (status queued).",
 		InputSchema: mcputil.InputSchema[triggerDeployArgs](
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),

@@ -56,14 +56,19 @@ func (s *Service) deployStoredBuild(ctx context.Context, a *appv1alpha1.App, tri
 	if trigger != store.TriggerDeployHook {
 		triggeredBy = s.ActingSubject(ctx)
 	}
-	ctx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
+	ctx = store.WithDeploySkipsBuild(ctx)
 	if d, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: trigger, Image: selected.Image, TriggeredBy: triggeredBy},
 		store.DeferredRequest{DeployMode: "deploy_only"}, alwaysWaits); deferred || err != nil {
 		return d, err
 	}
 	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
 		return s.storedBuild(ctx, a)
-	}, selectedOpening{rowTrigger: trigger, triggeredBy: triggeredBy, liftSuspension: true})
+	}, selectedOpening{
+		rowTrigger:         trigger,
+		triggeredBy:        triggeredBy,
+		liftSuspension:     true,
+		applySavedSettings: a.Spec.Type != appv1alpha1.TypeStaticSite,
+	})
 	if err != nil {
 		return DeployView{}, err
 	}

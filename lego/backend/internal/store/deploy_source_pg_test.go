@@ -194,12 +194,50 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 		t.Fatalf("close dRestart = (%v, %v)", ok, err)
 	}
 
-	dStaticRestart, err := st.CreateRestartDeploy(ctx, app.ID, "", 7, CommitInfo{Hash: "1111111aaaa"}, "user-1")
+	// 5b. No-build static deploy_only (empty image, trigger api) records empty
+	// repo/branch/runtime both immediately and across deferred promotion (w35/m1087).
+	dDeployOnly, err := st.CreateDeploy(WithDeploySkipsBuild(WithDeployRuntime(ctx, "static")), app.ID, TriggerAPI, "", 7, CommitInfo{Hash: "1111111aaaa"}, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dDeployOnly.Repo != "" || dDeployOnly.Branch != "" || dDeployOnly.Runtime != "" {
+		t.Fatalf("deploy_only immediate = (repo=%q, branch=%q, runtime=%q), want all empty", dDeployOnly.Repo, dDeployOnly.Branch, dDeployOnly.Runtime)
+	}
+	assertSource("static deploy_only immediate", dDeployOnly.ID, "", "")
+	if ok, err := st.TransitionDeploy(ctx, dDeployOnly.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("close dDeployOnly = (%v, %v)", ok, err)
+	}
+
+	dStaticRestart, err := st.CreateRestartDeploy(ctx, app.ID, "", 8, CommitInfo{Hash: "1111111aaaa"}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertSource("static restart", dStaticRestart.ID, "", "")
 	// Leave dStaticRestart open so the next CreateDeferredDeploy defers behind it.
+
+	// Deferred deploy_only with empty image records empty repo/branch/runtime while waiting and after promotion.
+	deferredDO, deferred, err := st.CreateDeferredDeploy(WithDeploySkipsBuild(WithDeployRuntime(ctx, "static")), Deploy{
+		AppID: app.ID, Trigger: TriggerAPI, TriggeredBy: "user-1",
+	}, DeferredRequest{DeployMode: "deploy_only"})
+	if err != nil || !deferred {
+		t.Fatalf("CreateDeferredDeploy deploy_only = (%+v, %v, %v)", deferredDO, deferred, err)
+	}
+	if deferredDO.Repo != "" || deferredDO.Branch != "" || deferredDO.Runtime != "" {
+		t.Fatalf("waiting deferred deploy_only = (repo=%q, branch=%q, runtime=%q), want all empty", deferredDO.Repo, deferredDO.Branch, deferredDO.Runtime)
+	}
+	assertSource("waiting deferred deploy_only", deferredDO.ID, "", "")
+	if ok, err := st.TransitionDeploy(ctx, dStaticRestart.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("close dStaticRestart = (%v, %v)", ok, err)
+	}
+	promotedDO, err := st.CreateDeploy(WithDeploySkipsBuild(WithDeployRuntime(WithDeferredDeploy(ctx, deferredDO.ID), "static")), app.ID, TriggerAPI, "", 9, CommitInfo{Hash: "2222222bbbb"}, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if promotedDO.Repo != "" || promotedDO.Branch != "" || promotedDO.Runtime != "" || promotedDO.Commit != "2222222bbbb" {
+		t.Fatalf("promoted deferred deploy_only = (repo=%q, branch=%q, runtime=%q, commit=%q), want empty source and commit 2222222bbbb", promotedDO.Repo, promotedDO.Branch, promotedDO.Runtime, promotedDO.Commit)
+	}
+	assertSource("promoted deferred deploy_only", promotedDO.ID, "", "")
+	// Leave promotedDO open so the next CreateDeferredDeploy (step 6) defers behind it.
 
 	// 6. Deferred deploy queued under repoA@main, then source switches to repoB@release
 	// before promotion: promotion records repoB@release (what actually runs).
@@ -214,10 +252,10 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 	if _, err := st.SetAppSource(ctx, app.ID, repoB, "", "release", nil); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := st.TransitionDeploy(ctx, dStaticRestart.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil || !ok {
-		t.Fatalf("close dStaticRestart = (%v, %v)", ok, err)
+	if ok, err := st.TransitionDeploy(ctx, promotedDO.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("close promotedDO = (%v, %v)", ok, err)
 	}
-	promotedGit, err := st.CreateDeploy(WithDeferredDeploy(ctx, deferredGit.ID), app.ID, TriggerAPI, "", 8, CommitInfo{Hash: "3333333cccc"}, "user-1")
+	promotedGit, err := st.CreateDeploy(WithDeferredDeploy(ctx, deferredGit.ID), app.ID, TriggerAPI, "", 10, CommitInfo{Hash: "3333333cccc"}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +275,7 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 	if ok, err := st.TransitionDeploy(ctx, promotedGit.ID, DeployLive, RanImage{Ref: "registry/app:8"}, "", "", "", nil); err != nil || !ok {
 		t.Fatalf("close promotedGit = (%v, %v)", ok, err)
 	}
-	promotedRB, err := st.CreateRollbackDeploy(WithDeferredDeploy(ctx, deferredRB.ID), app.ID, "registry/app:2", d2.ID, 9, CommitInfo{Hash: "1111111aaaa"}, "user-1")
+	promotedRB, err := st.CreateRollbackDeploy(WithDeferredDeploy(ctx, deferredRB.ID), app.ID, "registry/app:2", d2.ID, 11, CommitInfo{Hash: "1111111aaaa"}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +288,7 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 	if _, err := st.SetAppSource(ctx, app.ID, repoB, "", "staging", nil); err != nil {
 		t.Fatal(err)
 	}
-	dBranchSwitch, err := st.CreateDeploy(ctx, app.ID, TriggerAPI, "", 10, CommitInfo{}, "user-1")
+	dBranchSwitch, err := st.CreateDeploy(ctx, app.ID, TriggerAPI, "", 12, CommitInfo{}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +300,7 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 	if _, err := st.SetAppSource(ctx, app.ID, "", img, "staging", nil); err != nil {
 		t.Fatal(err)
 	}
-	dPrebuilt, err := st.CreateDeploy(ctx, app.ID, TriggerAPI, img, 11, CommitInfo{}, "user-1")
+	dPrebuilt, err := st.CreateDeploy(ctx, app.ID, TriggerAPI, img, 13, CommitInfo{}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +312,7 @@ func TestPGDeploySourceRecordsAndSurvivesSourceSwitches(t *testing.T) {
 	if _, err := st.SetAppSource(ctx, app.ID, repoC, "", "trunk", nil); err != nil {
 		t.Fatal(err)
 	}
-	dRepoC, err := st.CreateDeploy(ctx, app.ID, TriggerAPI, "", 12, CommitInfo{Hash: "4444444dddd"}, "user-1")
+	dRepoC, err := st.CreateDeploy(ctx, app.ID, TriggerAPI, "", 14, CommitInfo{Hash: "4444444dddd"}, "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}

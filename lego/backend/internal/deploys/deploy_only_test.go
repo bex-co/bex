@@ -18,13 +18,19 @@ package deploys
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -371,5 +377,394 @@ func TestRESTDeployOnlyBehindADeployInFlightIs202(t *testing.T) {
 	}
 	if queued != 1 {
 		t.Fatalf("%d queued rows, want the one waiting deploy_only", queued)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("202 Queued body = %q, want empty (Render create_deploy 202)", rec.Body.String())
+	}
+}
+
+// w35/m1087: a deploy_only queued behind a deploy in flight that succeeds with
+// a newer build ships THAT newly live build when the deferred worker opens it,
+// updating the row's image and commit to match what is live at start time.
+func TestDeployOnlyQueuedShipsTheBuildLiveWhenItStarts(t *testing.T) {
+	const newerImage = "zot.bex-registry.svc:5000/ws/web:gen-3@sha256:" +
+		"3333333333333333333333333333333333333333333333333333333333333333"
+	ctx := context.Background()
+	ds, svc := repoServiceRollingOut(t)
+
+	d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+	if err != nil || d.Status != store.DeployQueued {
+		t.Fatalf("queued deploy_only = %+v (err %v), want queued", d, err)
+	}
+	// The in-flight deploy finishes live with a newer build while deploy_only waits.
+	ds.set("dep-flight", func(row *store.Deploy) {
+		row.Status = store.DeployLive
+		row.ResolvedImage = newerImage
+	})
+	if err := (&DeferredDeployWorker{Svc: svc}).tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := getApp(t, svc.Client, "web")
+	if got.Spec.ReleaseConfig == nil || got.Spec.ReleaseConfig.Image != newerImage {
+		t.Fatalf("release selection = %+v, want the newly live build %s", got.Spec.ReleaseConfig, newerImage)
+	}
+	row := rowOf(t, ds, d.ID)
+	if row.Status != store.DeployCreated || row.Deferred || row.Image != newerImage || row.Commit != "2222222" {
+		t.Fatalf("promoted row = %+v, want created on %s at commit 2222222", row, newerImage)
+	}
+}
+
+// w35/m1087: deploy_only on a non-static Git service rolls the stored build
+// with the service's current saved settings, activating staged env-group links
+// and save-only env/secret-file projections (immediately and after deferring).
+// Static sites keep staged build-time projections pending until a rebuild, and
+// Rollback/Restart keep leaving staged projections untouched.
+func TestDeployOnlyActivatesSavedRuntimeProjectionsAndGroupLinks(t *testing.T) {
+	const (
+		envSecret   = "web-env"
+		filesSecret = "web-files"
+		groupEnv    = "evg-1-env"
+		groupFiles  = "evg-1-files"
+	)
+	stagePending := func(a *appv1alpha1.App) {
+		if a.Annotations == nil {
+			a.Annotations = map[string]string{}
+		}
+		a.Annotations[appv1alpha1.PendingEnvSecretAnnotation] = envSecret
+		a.Annotations[appv1alpha1.PendingFilesSecretAnnotation] = filesSecret
+		rollout.StageGroupLink(a, groupEnv, groupFiles, true)
+	}
+
+	t.Run("immediate non-static deploy_only activates staged projections and group links", func(t *testing.T) {
+		ds, _, app, _ := repoServiceBuiltTwice(t)
+		stagePending(app)
+		svc, cl := newService(ds, app)
+
+		if _, err := svc.Trigger(context.Background(), "web", TriggerParams{DeployMode: "deploy_only"}); err != nil {
+			t.Fatalf("Trigger deploy_only: %v", err)
+		}
+		after := getApp(t, cl, "web")
+		if after.Spec.EnvFromSecret != envSecret || !slices.Contains(after.Spec.FilesFromSecrets, filesSecret) {
+			t.Fatalf("runtime projections = env:%q files:%v, want %q and %q", after.Spec.EnvFromSecret, after.Spec.FilesFromSecrets, envSecret, filesSecret)
+		}
+		if !slices.Contains(after.Spec.EnvFromSecrets, groupEnv) || !slices.Contains(after.Spec.FilesFromSecrets, groupFiles) {
+			t.Fatalf("group links = env:%v files:%v, want %q and %q", after.Spec.EnvFromSecrets, after.Spec.FilesFromSecrets, groupEnv, groupFiles)
+		}
+		if after.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "" ||
+			after.Annotations[appv1alpha1.PendingFilesSecretAnnotation] != "" ||
+			after.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
+			t.Fatalf("pending annotations lingered after deploy_only: %v", after.Annotations)
+		}
+	})
+
+	t.Run("deferred deploy_only holds staged projections until opened", func(t *testing.T) {
+		ctx := context.Background()
+		ds, svc := repoServiceRollingOut(t)
+		app := getApp(t, svc.Client, "web")
+		stagePending(app)
+		if err := svc.Client.Update(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+
+		d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+		if err != nil || d.Status != store.DeployQueued {
+			t.Fatalf("queued deploy_only = %+v (err %v), want queued", d, err)
+		}
+		whileQueued := getApp(t, svc.Client, "web")
+		if whileQueued.Spec.EnvFromSecret != "" || len(whileQueued.Spec.EnvFromSecrets) != 0 ||
+			whileQueued.Annotations[appv1alpha1.AnnotationPendingGroupLinks] == "" {
+			t.Fatalf("queued deploy_only activated projections early: spec=%+v ann=%v", whileQueued.Spec, whileQueued.Annotations)
+		}
+
+		settle(t, ds, svc, "dep-flight")
+		opened := getApp(t, svc.Client, "web")
+		if opened.Spec.EnvFromSecret != envSecret || !slices.Contains(opened.Spec.EnvFromSecrets, groupEnv) ||
+			opened.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "" ||
+			opened.Annotations[appv1alpha1.AnnotationPendingGroupLinks] != "" {
+			t.Fatalf("opened deferred deploy_only = env:%q groups:%v ann:%v", opened.Spec.EnvFromSecret, opened.Spec.EnvFromSecrets, opened.Annotations)
+		}
+	})
+
+	t.Run("static site deploy_only keeps build-time projections pending", func(t *testing.T) {
+		ds := newFakeStore()
+		_, live := liveStaticDeploys(t, ds)
+		app := staticSite()
+		stagePending(app)
+		svc, cl := newService(ds, app, staticRecord(app, live.Generation, "tea-1/site/rev-2/"))
+
+		if _, err := svc.Trigger(context.Background(), "site", TriggerParams{DeployMode: "deploy_only"}); err != nil {
+			t.Fatalf("static deploy_only: %v", err)
+		}
+		after := getApp(t, cl, "site")
+		if after.Spec.EnvFromSecret != "" || len(after.Spec.EnvFromSecrets) != 0 {
+			t.Fatalf("static deploy_only mutated build-time env refs: env=%q groups=%v", after.Spec.EnvFromSecret, after.Spec.EnvFromSecrets)
+		}
+		if after.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != envSecret ||
+			after.Annotations[appv1alpha1.AnnotationPendingGroupLinks] == "" {
+			t.Fatalf("static deploy_only cleared pending build-time annotations: %v", after.Annotations)
+		}
+	})
+
+	t.Run("rollback keeps staged projections pending", func(t *testing.T) {
+		ds, _, app, _ := repoServiceBuiltTwice(t)
+		stagePending(app)
+		svc, cl := newService(ds, app)
+		// Roll back to generation 1 (deactivated).
+		var gen1ID string
+		for _, r := range ds.byApp["srv-1"] {
+			if r.Generation == 1 {
+				gen1ID = r.ID
+			}
+		}
+		if _, err := svc.Rollback(context.Background(), "web", gen1ID); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		after := getApp(t, cl, "web")
+		if after.Spec.EnvFromSecret != "" || len(after.Spec.EnvFromSecrets) != 0 ||
+			after.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != envSecret ||
+			after.Annotations[appv1alpha1.AnnotationPendingGroupLinks] == "" {
+			t.Fatalf("rollback activated staged projections: env=%q groups=%v ann=%v", after.Spec.EnvFromSecret, after.Spec.EnvFromSecrets, after.Annotations)
+		}
+	})
+}
+
+// w35/m1087: Git-backed web, private, background worker and cron job services
+// all accept deploy_only, select their last successful build's image digest
+// and skip branch-HEAD commit resolution.
+func TestDeployOnlySupportsAllGitServiceTypes(t *testing.T) {
+	for _, svcType := range []string{
+		appv1alpha1.TypeWebService,
+		appv1alpha1.TypePrivateService,
+		appv1alpha1.TypeBackgroundWorker,
+		appv1alpha1.TypeCronJob,
+	} {
+		t.Run(string(svcType), func(t *testing.T) {
+			ctx := context.Background()
+			ds := newFakeStore()
+			app := repoApp("svc", "srv-1", "main")
+			app.Spec.Type = svcType
+			if svcType == appv1alpha1.TypeCronJob {
+				app.Spec.Schedule = "0 * * * *"
+			}
+			first, _ := ds.CreateDeploy(ctx, "srv-1", store.TriggerCreate, "", 1, store.CommitInfo{Hash: "2222222"}, "")
+			ds.CloseDeploy(ctx, first.ID, store.DeployLive, onlyImage)
+			svc, cl := newService(ds, app)
+			resolver := &fakeResolver{commit: store.CommitInfo{Hash: "9999999"}, ok: true}
+			svc.Commits = resolver
+
+			d, err := svc.Trigger(ctx, "svc", TriggerParams{DeployMode: "deploy_only"})
+			if err != nil {
+				t.Fatalf("Trigger deploy_only on %s: %v", svcType, err)
+			}
+			if d.Trigger != store.TriggerAPI || d.CommitID != "2222222" {
+				t.Fatalf("deploy = %+v, want api trigger at 2222222", d)
+			}
+			if resolver.calls != 0 {
+				t.Errorf("resolved branch HEAD %d times, want 0", resolver.calls)
+			}
+			sel := getApp(t, cl, "svc").Spec.ReleaseConfig
+			if sel == nil || sel.Image != onlyImage {
+				t.Fatalf("selection = %+v, want %s", sel, onlyImage)
+			}
+		})
+	}
+}
+
+// w35/m1087: a built static site (with buildCommand and a resolved image)
+// republishes its retained publication without building, and a no-build static
+// site records no repo/branch/runtime on the deploy row.
+func TestDeployOnlyOnBuiltAndNoBuildStaticSites(t *testing.T) {
+	t.Run("built static site", func(t *testing.T) {
+		ctx := context.Background()
+		ds := newFakeStore()
+		built, _ := ds.CreateDeploy(ctx, "srv-site", store.TriggerCreate, "", 1, store.CommitInfo{Hash: "7b95b46"}, "")
+		ds.CloseDeploy(ctx, built.ID, store.DeployLive, "zot.bex-registry.svc:5000/ws/site:gen-1@sha256:aa")
+		app := staticSite()
+		app.Spec.BuildCommand = "npm run build"
+		svc, cl := newService(ds, app, staticRecord(app, 1, "tea-1/site/rev-1/"))
+
+		d, err := svc.Trigger(ctx, "site", TriggerParams{DeployMode: "deploy_only"})
+		if err != nil {
+			t.Fatalf("Trigger deploy_only: %v", err)
+		}
+		if d.CommitID != "7b95b46" || d.Image != "" {
+			t.Fatalf("deploy view = %+v, want commit 7b95b46 and no leaked image", d)
+		}
+		sel := getApp(t, cl, "site").Spec.ReleaseConfig
+		if sel == nil || sel.StaticPrefix != "tea-1/site/rev-1/" || sel.Image != "zot.bex-registry.svc:5000/ws/site:gen-1@sha256:aa" {
+			t.Fatalf("selection = %+v, want retained rev-1 publication", sel)
+		}
+	})
+
+	t.Run("no-build static site leaves runtime empty on the row", func(t *testing.T) {
+		ctx := context.Background()
+		ds := newFakeStore()
+		_, live := liveStaticDeploys(t, ds)
+		app := staticSite()
+		svc, _ := newService(ds, app, staticRecord(app, live.Generation, "tea-1/site/rev-2/"))
+
+		d, err := svc.Trigger(ctx, "site", TriggerParams{DeployMode: "deploy_only"})
+		if err != nil {
+			t.Fatalf("Trigger deploy_only: %v", err)
+		}
+		row := mustDeploy(t, ds, "srv-site", d.ID)
+		if row.Repo != "" || row.Branch != "" || row.Runtime != "" {
+			t.Fatalf("no-build static deploy_only row = repo:%q branch:%q runtime:%q, want all empty", row.Repo, row.Branch, row.Runtime)
+		}
+	})
+}
+
+// w35/m1087: deploy_only on a build-source-linked service starts no carrier
+// build (neither mutating the carrier nor adding a carrier deploy row), and an
+// unbuilt build source refuses without opening a deploy.
+func TestDeployOnlyOnBuildSourceLinkedServiceTriggersNoCarrierBuild(t *testing.T) {
+	ctx := context.Background()
+	ds := newFakeStore()
+	carrier := builtCarrier("bds-1", "zot/src@sha256:new")
+	svc, cl := newService(ds, carrier, linkedService("web", "srv-1", "bds-1", "zot/src@sha256:old", false))
+	carrierBefore := getApp(t, cl, "bds-1")
+
+	d, err := svc.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"})
+	if err != nil {
+		t.Fatalf("Trigger deploy_only: %v", err)
+	}
+	if d.Trigger != store.TriggerAPI {
+		t.Fatalf("trigger = %q, want api", d.Trigger)
+	}
+	if after := getApp(t, cl, "bds-1"); after.ResourceVersion != carrierBefore.ResourceVersion {
+		t.Fatal("deploy_only mutated the build source carrier")
+	}
+	if len(ds.byApp["bds-1"]) != 0 {
+		t.Fatalf("carrier deploys = %d, want 0 (no build-source build triggered)", len(ds.byApp["bds-1"]))
+	}
+
+	// Unbuilt carrier refuses with no deploy opened on either app.
+	unbuilt := builtCarrier("bds-empty", "")
+	unbuilt.Status.Image = ""
+	ds2 := newFakeStore()
+	svc2, _ := newService(ds2, unbuilt, linkedService("web", "srv-1", "bds-empty", "", false))
+	if _, err := svc2.Trigger(ctx, "web", TriggerParams{DeployMode: "deploy_only"}); !errors.Is(err, core.ErrConflict) {
+		t.Fatalf("unbuilt linked service deploy_only err = %v, want ErrConflict", err)
+	}
+	if len(ds2.byApp["srv-1"]) != 0 || len(ds2.byApp["bds-empty"]) != 0 {
+		t.Fatalf("refused linked deploy_only wrote deploy rows: %+v", ds2.byApp)
+	}
+}
+
+// w35/m1087 t004: REST POST /v1/services/{id}/deploys with deploy_only (and
+// Render SDK's default clearCache: do_not_clear) answers 201 with Render's
+// Deploy JSON shape (commit present, image omitted on Git-backed services).
+func TestRESTDeployOnlyResponseMatchesRenderContract(t *testing.T) {
+	_, svc, _, _ := repoServiceBuiltTwice(t)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	req := httptest.NewRequest(http.MethodPost, "/v1/services/web/deploys", strings.NewReader(`{"deployMode":"deploy_only","clearCache":"do_not_clear"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body = %s, want 201", rec.Code, rec.Body)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode 201 body: %v", err)
+	}
+	if payload["status"] != store.DeployCreated || payload["trigger"] != "api" {
+		t.Fatalf("payload = %v, want status=created trigger=api", payload)
+	}
+	if _, hasImage := payload["image"]; hasImage {
+		t.Fatalf("Git-backed deploy_only leaked image field: %v", payload["image"])
+	}
+	commit, _ := payload["commit"].(map[string]any)
+	if commit["id"] != "2222222" {
+		t.Fatalf("commit = %v, want id=2222222", commit)
+	}
+}
+
+// w35/m1087 t003: GraphQL triggerDeploy's deployMode argument description and
+// MCP tools/list for trigger_deploy both state that deploy_only deploys the
+// last successful build without rebuilding on any service that has one.
+func TestDeployOnlyDescriptionsOnGraphQLAndMCP(t *testing.T) {
+	_, svc, _, _ := repoServiceBuiltTwice(t)
+
+	// GraphQL introspection on Mutation.triggerDeploy.args[deployMode].
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ __type(name: "Mutation") { fields { name args { name description } } } }`,
+	})
+	if len(res.Errors) > 0 {
+		t.Fatalf("introspection errors: %v", res.Errors)
+	}
+	raw, _ := json.Marshal(res.Data)
+	var intro struct {
+		Type struct {
+			Fields []struct {
+				Name string `json:"name"`
+				Args []struct {
+					Name        string `json:"name"`
+					Description string `json:"description"`
+				} `json:"args"`
+			} `json:"fields"`
+		} `json:"__type"`
+	}
+	if err := json.Unmarshal(raw, &intro); err != nil {
+		t.Fatal(err)
+	}
+	var gqlDesc string
+	for _, f := range intro.Type.Fields {
+		if f.Name == "triggerDeploy" {
+			for _, a := range f.Args {
+				if a.Name == "deployMode" {
+					gqlDesc = a.Description
+				}
+			}
+		}
+	}
+	if !strings.Contains(gqlDesc, "last successful build") || !strings.Contains(gqlDesc, "any service") || strings.Contains(gqlDesc, "image-backed only") {
+		t.Fatalf("GraphQL triggerDeploy.deployMode description = %q, want last-successful-build rule for any service", gqlDesc)
+	}
+
+	// MCP tools/list for trigger_deploy.
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	svc.RegisterMCP(srv)
+	st, ct := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Run(ctx, st) }()
+	cl := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := cl.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toolDesc, propDesc string
+	for _, tool := range tools.Tools {
+		if tool.Name == "trigger_deploy" {
+			toolDesc = tool.Description
+			if m, ok := tool.InputSchema.(map[string]any); ok {
+				if props, ok := m["properties"].(map[string]any); ok {
+					if dm, ok := props["deployMode"].(map[string]any); ok {
+						propDesc, _ = dm["description"].(string)
+					}
+				}
+			}
+		}
+	}
+	if !strings.Contains(toolDesc, "deploy_only") || !strings.Contains(toolDesc, "last successful build") {
+		t.Fatalf("MCP trigger_deploy description = %q, want deploy_only last-successful-build wording", toolDesc)
+	}
+	if !strings.Contains(propDesc, "last successful build") || !strings.Contains(propDesc, "any service") || strings.Contains(propDesc, "image-backed only") {
+		t.Fatalf("MCP trigger_deploy deployMode schema description = %q, want last-successful-build rule for any service", propDesc)
 	}
 }

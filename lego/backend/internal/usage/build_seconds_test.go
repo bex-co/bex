@@ -263,3 +263,15 @@ func TestBuildSecondsWithoutKpackInstalled(t *testing.T) {
 		t.Errorf("build_seconds = %d (ok=%v), want 180: a cluster without kpack meters its Jobs as before", secs, ok)
 	}
 }
+
+// w35/m1087: a static restore/publish Job (labeled app.bex.co/publish, not
+// app.bex.co/build) runs during a static site's deploy_only and must record
+// zero pipeline minutes.
+func TestBuildSecondsIgnoresStaticPublishRestoreJobs(t *testing.T) {
+	publishJob := meterJob("pub-web-rev-2", "bex-build", map[string]string{"app.bex.co/publish": "web"}, 0, 5, false)
+	svc := meterService(t, publishJob)
+	secs, ok := svc.queryBuildSeconds(context.Background(), "web", "tea-a", meterWindow, meterWindow.Add(time.Hour), nil)
+	if !ok || secs != 0 {
+		t.Fatalf("build_seconds = %d (ok=%v), want 0: static publish/restore Jobs do not bill pipeline minutes", secs, ok)
+	}
+}

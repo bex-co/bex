@@ -3224,10 +3224,7 @@ func insertDeploy(ctx context.Context, tx pgx.Tx, d *Deploy, replacedReason stri
 	}
 	d.Status, d.CancelReason = status, cancelReason
 	d.OverlapPending = status == DeployQueued
-	d.Repo, d.Branch = deploySource(appRepo, appBranch, d.Image, d.Trigger)
-	if d.Repo != "" {
-		d.Runtime = DeployRuntimeFrom(ctx)
-	}
+	d.Repo, d.Branch, d.Runtime = deploySourceAndRuntime(ctx, appRepo, appBranch, d.Image, d.Trigger)
 	var updatedProperty string
 	if d.Trigger == TriggerSettingsChange {
 		updatedProperty = DeployUpdatedProperty(ctx)
@@ -3468,9 +3465,8 @@ func (s *PGStore) CreateDeferredDeploy(ctx context.Context, d Deploy, req Deferr
 		if err := cancelPendingDeploys(ctx, tx, d.AppID, replaced); err != nil {
 			return err
 		}
-		d.Repo, d.Branch = deploySource(appRepo, appBranch, cmp.Or(d.Image, req.ImageURL), d.Trigger)
-		if d.Repo != "" {
-			d.Runtime = DeployRuntimeFrom(ctx)
+		if req.DeployMode != "deploy_only" {
+			d.Repo, d.Branch, d.Runtime = deploySourceAndRuntime(ctx, appRepo, appBranch, cmp.Or(d.Image, req.ImageURL), d.Trigger)
 		}
 		return tx.QueryRow(ctx,
 			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, repo, branch, runtime, rollback_of, generation, triggered_by, clear_cache, status, overlap_pending, restart_deferred, deferred_request, build_deploy_scope, triggered_with_api_key, trigger_user_agent)
@@ -3502,11 +3498,7 @@ func (s *PGStore) promoteDeferredDeploy(ctx context.Context, id, appID, image st
 		if err := deferredDeployWaiting(ctx, tx, id, appID, true); err != nil {
 			return err
 		}
-		promoRepo, promoBranch := deploySource(appRepo, appBranch, image, "")
-		promoRuntime := ""
-		if promoRepo != "" {
-			promoRuntime = DeployRuntimeFrom(ctx)
-		}
+		promoRepo, promoBranch, promoRuntime := deploySourceAndRuntime(ctx, appRepo, appBranch, image, "")
 		d, err = scanDeploy(tx.QueryRow(ctx,
 			`UPDATE deploys
 			 SET image = $2, resolved_image = CASE WHEN trigger = $9 THEN $2 ELSE resolved_image END,
@@ -3552,6 +3544,17 @@ func deploySource(repo, branch, image, trigger string) (string, string) {
 		return "", ""
 	}
 	return repo, branch
+}
+
+func deploySourceAndRuntime(ctx context.Context, appRepo, appBranch, image, trigger string) (repo, branch, runtime string) {
+	if DeploySkipsBuild(ctx) {
+		return "", "", ""
+	}
+	repo, branch = deploySource(appRepo, appBranch, image, trigger)
+	if repo != "" {
+		runtime = DeployRuntimeFrom(ctx)
+	}
+	return repo, branch, runtime
 }
 
 // appHasActiveDeploy reports a deploy executing for appID; the latest-pending

@@ -67,6 +67,34 @@ func DeployRuntimeFrom(ctx context.Context) string {
 	return s
 }
 
+type deploySkipsBuildKey struct{}
+
+// WithDeploySkipsBuild marks a deploy created or promoted under ctx as
+// reusing an existing artifact with no build step (deploy_only, including a
+// no-build static site whose selected release carries an empty Image;
+// w35/m1087). PGStore leaves repo, branch and runtime empty on such rows.
+func WithDeploySkipsBuild(ctx context.Context) context.Context {
+	return context.WithValue(ctx, deploySkipsBuildKey{}, true)
+}
+
+// DeploySkipsBuild reports whether ctx was marked with WithDeploySkipsBuild.
+func DeploySkipsBuild(ctx context.Context) bool {
+	v, _ := ctx.Value(deploySkipsBuildKey{}).(bool)
+	return v
+}
+
+// StaticRestoreRelease reports whether app's ReleaseConfig selects a retained
+// static publication for generation (a static site's Rollback, Restart or
+// deploy_only). Such a release copies retained files without building, even
+// when a no-build static site's deploy row carries an empty Image (w35/m1087).
+func StaticRestoreRelease(app *appv1alpha1.App, generation int64) bool {
+	if app == nil || generation <= 0 {
+		return false
+	}
+	ref := app.Spec.ReleaseConfig
+	return ref != nil && ref.Generation == generation && ref.StaticPrefix != ""
+}
+
 type awaitingBuildDeployKey struct{}
 
 // WithAwaitingBuildDeploy makes the deploy opened under ctx promote the

@@ -24,9 +24,9 @@ export interface TriggerOptions {
   /** Deploy a specific succeeded build (`bld-…`) from the linked Build Source. */
   buildId?: string;
   /**
-   * "deploy_only" skips the build step — valid only for image-backed services.
-   * Repo-backed services reject this with an error (bex has no cached build
-   * artifact; any trigger unconditionally rebuilds from source).
+   * "deploy_only" redeploys the last successful build without rebuilding on
+   * any service that has one (cannot be combined with commitId, imageUrl,
+   * clearCache "clear", or buildId).
    * Omit or pass "build_and_deploy" for the normal full-rebuild path.
    */
   deployMode?: string;

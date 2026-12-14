@@ -2184,6 +2184,72 @@ func TestReconcileRollbackDeployEmitsNoBuildFacts(t *testing.T) {
 	}
 }
 
+// w35/m1087: a no-build static site's deploy_only release restores a retained
+// publication (Spec.ReleaseConfig.StaticPrefix != "", open.Image == "") and
+// runs no build, so the reconciler emits neither build_started nor build_ended.
+func TestReconcileStaticDeployOnlyEmitsNoBuildFacts(t *testing.T) {
+	ctx := context.Background()
+	rec, st, cl := newTestReconciler(t)
+	ten, _ := st.CreateTenant(ctx, "acme", "free")
+	row, _ := st.CreateApp(ctx, App{
+		TenantID: ten.ID, Name: "web", Type: appv1alpha1.TypeStaticSite,
+		Repo: "https://example.com/acme/site.git", Branch: "main",
+		Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err := rec.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("create projection: %v", err)
+	}
+	deploys, _ := st.ListDeploys(ctx, row.ID, DeployFilter{})
+	if len(deploys) != 1 {
+		t.Fatalf("deploys = %+v, want 1", deploys)
+	}
+	if _, err := st.TransitionDeploy(ctx, deploys[0].ID, DeployLive, RanImage{}, "", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open a no-build static deploy_only row (empty Image, StaticPrefix selected).
+	doRow, err := st.CreateDeploy(WithDeploySkipsBuild(ctx), row.ID, TriggerAPI, "", 2, CommitInfo{Hash: "28aa2ab7"}, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := getApp(t, cl)
+	app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{Generation: 2, StaticPrefix: "tea-1/site/rev-1/"}
+	if err := cl.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	// Observe publishing (update_in_progress) then live.
+	app = getApp(t, cl)
+	app.Status.Phase = appv1alpha1.PhaseDeploying
+	app.Status.ReleaseGeneration = 2
+	if err := cl.Status().Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("observe publishing: %v", err)
+	}
+	app = getApp(t, cl)
+	app.Status.Phase = appv1alpha1.PhaseRunning
+	app.Status.ReleaseGeneration = 2
+	app.Status.ActiveRevision = "rev-2"
+	if err := cl.Status().Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.ReconcileOnce(ctx); err != nil {
+		t.Fatalf("observe live: %v", err)
+	}
+	got, err := st.GetDeploy(ctx, row.ID, doRow.ID)
+	if err != nil || got.Status != DeployLive {
+		t.Fatalf("static deploy_only = %+v (err %v), want live", got, err)
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, key := range []string{"deploy:" + doRow.ID + ":build_started", "deploy:" + doRow.ID + ":build_ended"} {
+		if fact, ok := st.eventFacts[key]; ok {
+			t.Errorf("static deploy_only emitted phantom %s = %+v, want no build facts", key, fact)
+		}
+	}
+}
+
 // TestRecordDeploySupersededRollbackEmitsNoBuildFacts covers the second
 // buildLifecycleFacts call site (recordDeploy's generation-mismatch branch)
 // for w6/061: a rollback row settled canceled by a newer release must stay as

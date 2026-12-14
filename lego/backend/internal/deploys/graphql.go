@@ -380,11 +380,14 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"triggerDeploy": &graphql.Field{
 			Type: deployGQLType,
 			Args: graphql.FieldConfigArgument{
-				"serviceId":  gqlutil.ReqArg(graphql.String),
-				"commitId":   gqlutil.Arg(graphql.String),
-				"deployMode": gqlutil.Arg(graphql.String),
-				"imageUrl":   gqlutil.Arg(graphql.String),
-				"buildId":    gqlutil.Arg(graphql.String),
+				"serviceId": gqlutil.ReqArg(graphql.String),
+				"commitId":  gqlutil.Arg(graphql.String),
+				"deployMode": &graphql.ArgumentConfig{
+					Type:        graphql.String,
+					Description: `build_and_deploy (default) or deploy_only (deploys the last successful build without rebuilding on any service that has one; cannot be combined with commitId, imageUrl, clearCache "clear", or buildId).`,
+				},
+				"imageUrl": gqlutil.Arg(graphql.String),
+				"buildId":  gqlutil.Arg(graphql.String),
 				// Render's "clear" | "do_not_clear" enum. With registry caching
 				// enabled, "clear" rebuilds without importing prior layers (w7/m88);
 				// with the gate off both values are no-ops. See TriggerParams.

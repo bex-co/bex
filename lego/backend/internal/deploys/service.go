@@ -687,12 +687,14 @@ type TriggerParams struct {
 	// Rejected for image-backed and cron_job services. Internal restarts retain
 	// the live release's commit without accepting a caller-chosen ref.
 	CommitID string
-	// DeployMode selects the deploy strategy. "deploy_only" skips the build
-	// step — valid for image-backed services (nothing to build anyway), but
-	// returns ErrBadRequest for repo-backed ones (the public trigger does not
-	// expose cached-artifact deployment; use build_and_deploy). Empty
-	// or "build_and_deploy" is the normal full-rebuild path. As on Render,
-	// "deploy_only" refuses CommitID, ImageURL and ClearCache "clear" (w8/377).
+	// DeployMode selects the deploy strategy. "deploy_only" redeploys the last
+	// successful build without rebuilding (for repo-backed services and static
+	// sites via deployStoredBuild, for build-source-linked services via the
+	// source's current build, and for image-backed services by re-pulling the
+	// saved image; w4/m991, w35/m1087). Empty or "build_and_deploy" is the
+	// normal full-rebuild path. As on Render, "deploy_only" refuses CommitID,
+	// ImageURL and ClearCache "clear" (w8/377), and BuildID refuses any
+	// DeployMode.
 	DeployMode string
 	// ImageURL overrides the image for this deploy (Render's imageUrl). Only
 	// accepted for image-backed services; rejected with ErrBadRequest for
@@ -1567,7 +1569,7 @@ func (s *Service) cancel(ctx context.Context, service, deployID string, refuseCr
 	if !won {
 		return DeployView{}, fmt.Errorf("%w: deploy %q is already terminal", core.ErrConflict, deployID)
 	}
-	if a.Spec.Repo != "" {
+	if a.Spec.Repo != "" && !store.StaticRestoreRelease(a, d.Generation) {
 		// CloseDeploy just made this row terminal, so the reconciler's own
 		// recordDeploy pass will never observe it open again and its usual
 		// build_started/build_ended emission (recordLifecycleFacts) is now
@@ -1626,7 +1628,9 @@ func (s *Service) cancelSurvivor(ctx context.Context, a *appv1alpha1.App, appID 
 	if a.Spec.BuildSource != nil {
 		savedImage = a.Spec.BuildSource.Image
 	}
-	selectsImage := func(row store.Deploy) bool { return row.Image != "" && row.Image != savedImage }
+	selectsImage := func(row store.Deploy) bool {
+		return (row.Image != "" && row.Image != savedImage) || store.StaticRestoreRelease(a, row.Generation)
+	}
 	if (a.Spec.Repo == "" && a.Spec.Image == "" && a.Spec.BuildSource == nil) || !d.OverlapPending || selectsImage(d) || !sourceOnly(d) {
 		return nil, nil
 	}

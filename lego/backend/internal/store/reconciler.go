@@ -1365,7 +1365,7 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 		// derived from the same observed state — emitted before the no-transition
 		// early return so a still-building or still-pre-deploying deploy is recorded.
 		r.recordLifecycleFacts(ctx, d, open, cur, status)
-	} else if status != "" && d.Repo != "" {
+	} else if status != "" && d.Repo != "" && !StaticRestoreRelease(cur, open.Generation) {
 		// A lower-generation row can be settled canceled after the reconciler
 		// missed its final observation. Its own stored phase is enough to close
 		// the build lifecycle, but the current release's pre-deploy/image evidence
@@ -1796,7 +1796,7 @@ func (r *Reconciler) recordLifecycleFacts(ctx context.Context, d DesiredApp, ope
 		newStatus = ""
 	}
 	var facts []ServiceEventFact
-	if d.Repo != "" {
+	if d.Repo != "" && !StaticRestoreRelease(cur, open.Generation) {
 		build := buildLifecycleFacts(open, newStatus, recordedBuildWindow(cur, open), releaseDispatchStart(cur, open))
 		build = withBuildOutOfMemory(build, cur, open.Generation)
 		facts = append(facts, withholdBuildEndedWhilePublishing(build, d.Type == appv1alpha1.TypeStaticSite, open, newStatus)...)

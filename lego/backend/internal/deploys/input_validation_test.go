@@ -195,41 +195,58 @@ func triggerVia(t *testing.T, svc *Service, adapter string, args map[string]stri
 
 // Render's create-deploy contract: "deploy_only cannot be combined with
 // commitId, imageUrl, or clearCache" (w8/377). Each mix is a 400 on every
-// adapter that takes deployMode, and opens no deploy or App write. A repo-backed
-// service gets the same refusal, ahead of its own deploy_only refusal.
+// adapter that takes deployMode, and opens no deploy or App write, on both
+// image-backed and repo-backed services.
 func TestTriggerRefusesDeployOnlyMixesAcrossAdapters(t *testing.T) {
-	const want = `deployMode "deploy_only" cannot be combined with commitId, imageUrl, or clearCache`
+	const wantMix = `deployMode "deploy_only" cannot be combined with commitId, imageUrl, or clearCache`
+	const wantBuildID = `buildId cannot be combined with commitId, imageUrl or deployMode`
 	for _, tc := range []struct {
 		name string
-		repo bool
+		kind string // "image", "repo", "linked"
 		args map[string]string
+		want string
 	}{
-		{"imageUrl", false, map[string]string{"deployMode": "deploy_only", "imageUrl": "docker.io/library/web:v2"}},
-		{"clearCache clear", false, map[string]string{"deployMode": "deploy_only", "clearCache": "clear"}},
-		{"commitId", false, map[string]string{"deployMode": "deploy_only", "commitId": "deadbeef"}},
-		{"commitId on repo-backed", true, map[string]string{"deployMode": "deploy_only", "commitId": "deadbeef"}},
+		{"imageUrl", "image", map[string]string{"deployMode": "deploy_only", "imageUrl": "docker.io/library/web:v2"}, wantMix},
+		{"clearCache clear", "image", map[string]string{"deployMode": "deploy_only", "clearCache": "clear"}, wantMix},
+		{"commitId", "image", map[string]string{"deployMode": "deploy_only", "commitId": "deadbeef"}, wantMix},
+		{"commitId on repo-backed", "repo", map[string]string{"deployMode": "deploy_only", "commitId": "deadbeef"}, wantMix},
+		{"imageUrl on repo-backed", "repo", map[string]string{"deployMode": "deploy_only", "imageUrl": "docker.io/library/web:v2"}, wantMix},
+		{"clearCache clear on repo-backed", "repo", map[string]string{"deployMode": "deploy_only", "clearCache": "clear"}, wantMix},
+		{"buildId on linked", "linked", map[string]string{"deployMode": "deploy_only", "buildId": "bld-1"}, wantBuildID},
+		{"clearCache clear on linked", "linked", map[string]string{"deployMode": "deploy_only", "clearCache": "clear"}, wantMix},
 	} {
 		for _, adapter := range []string{"REST", "GraphQL", "MCP"} {
 			t.Run(tc.name+"/"+adapter, func(t *testing.T) {
-				ds := newFakeStore()
-				app := sampleApp("web", "srv-1")
-				if tc.repo {
-					app.Spec.Image = ""
-					app.Spec.Repo = "https://github.com/bex-co/hello.git"
+				var (
+					ds        *fakeStore
+					svc       *Service
+					cl        = fakeClient()
+					wantCount int
+				)
+				switch tc.kind {
+				case "repo":
+					ds, svc, _, _ = repoServiceBuiltTwice(t)
+					cl = svc.Client
+					wantCount = len(ds.byApp["srv-1"])
+				case "linked":
+					ds = newFakeStore()
+					svc, cl = newService(ds, builtCarrier("bds-1", "zot/src@sha256:new"), linkedService("web", "srv-1", "bds-1", "zot/src@sha256:old", false))
+				default:
+					ds = newFakeStore()
+					svc, cl = newService(ds, sampleApp("web", "srv-1"))
 				}
-				svc, cl := newService(ds, app)
 				before := getApp(t, cl, "web")
 				ok, message := triggerVia(t, svc, adapter, tc.args)
 				if ok {
 					t.Fatal("deploy_only mix was accepted")
 				}
-				if !strings.Contains(message, want) {
-					t.Fatalf("error = %q, want %q", message, want)
+				if !strings.Contains(message, tc.want) {
+					t.Fatalf("error = %q, want %q", message, tc.want)
 				}
 				if after := getApp(t, cl, "web"); !reflect.DeepEqual(before, after) {
 					t.Fatal("refused mix changed the App")
 				}
-				if ds.nextID != 0 || len(ds.byApp) != 0 {
+				if len(ds.byApp["srv-1"]) != wantCount {
 					t.Fatal("refused mix opened a deploy")
 				}
 			})
