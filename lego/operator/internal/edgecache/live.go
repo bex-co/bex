@@ -25,16 +25,24 @@ import (
 	"sync"
 )
 
-// w9/m1032. A cold miss of an announced, cacheable body in disk mode is
-// streamed: one goroutine reads the origin and writes the fill's file at the
-// origin's pace, and every client of the fill, the one that started it and
-// each that joins it, reads the file as it grows. No client holds the fill
-// back, and none waits for it to end to get its first byte.
+// w9/m1032. A cold miss of a cacheable body in disk mode is streamed: one
+// goroutine reads the origin and writes the fill's file at the origin's pace,
+// and the client that started the fill reads the file as it grows. When the
+// origin announced the body's length, each client that joins the fill reads
+// it too, so none waits for it to end to get its first byte. A body of
+// unknown length is not published to them: it may outgrow the cap, and its
+// waiters then fetch for themselves, as they did before. Either way no client
+// holds the fill back.
 
 // errFillAborted ends a client's response when the fill it follows failed
 // after its bytes began: a client sees a reset, never a short body that
 // looks complete.
 var errFillAborted = errors.New("edgecache: the fill ended before the whole body")
+
+// errOutgrown ends an unannounced fill that grew past the cap or the fill
+// budget: nothing is stored, and its leader reads the origin's remaining
+// bytes through its tail once it has read the file.
+var errOutgrown = errors.New("edgecache: the body outgrew its fill")
 
 // errServeLive tells ReverseProxy that decide took the body over and the
 // leader is answered from the fill's file (runFlight).
@@ -50,6 +58,11 @@ type liveFill struct {
 	written int64
 	done    bool
 	err     error
+	// outgrown marks an unannounced fill whose file stopped at written: the
+	// rest of the body goes to the leader through tail, which only fillLive
+	// writes.
+	outgrown bool
+	tail     *io.PipeWriter
 	// wake is closed, and replaced, at each change.
 	wake chan struct{}
 }
@@ -69,6 +82,19 @@ func (l *liveFill) change(written int64, done bool, err error) {
 	l.mu.Unlock()
 }
 
+// outgrow marks the file complete at what it holds: a reader past it turns to
+// its tail.
+func (l *liveFill) outgrow() {
+	l.mu.Lock()
+	l.outgrown = true
+	close(l.wake)
+	l.wake = make(chan struct{})
+	l.mu.Unlock()
+}
+
+// announced reports whether the origin announced the body's length.
+func (l *liveFill) announced() bool { return l.entry.size >= 0 }
+
 // open gives a client its own handle on the fill's file, which stays readable
 // whatever becomes of the file's name.
 func (l *liveFill) open(ctx context.Context) (*liveBody, error) {
@@ -85,9 +111,19 @@ type liveBody struct {
 	live *liveFill
 	file *os.File
 	ctx  context.Context
+	// tail is the leader's of an unannounced fill: the bytes past the file,
+	// should the body outgrow it.
+	tail *io.PipeReader
 }
 
-func (b *liveBody) Close() error { return b.file.Close() }
+func (b *liveBody) Close() error {
+	if b.tail != nil {
+		// A body that outgrows the file from here on is not read: the
+		// fill stops at its next write to the tail.
+		_ = b.tail.Close()
+	}
+	return b.file.Close()
+}
 
 // ReadAt reads what the fill has written at off, waiting for at least one
 // byte, and returns as soon as it has some: a short read with a nil error,
@@ -98,7 +134,7 @@ func (b *liveBody) ReadAt(p []byte, off int64) (int, error) {
 	l := b.live
 	for {
 		l.mu.Lock()
-		written, done, err, wake := l.written, l.done, l.err, l.wake
+		written, done, err, outgrown, wake := l.written, l.done, l.err, l.outgrown, l.wake
 		l.mu.Unlock()
 		if off < written {
 			n, rerr := b.file.ReadAt(p[:min(int64(len(p)), written-off)], off)
@@ -109,6 +145,9 @@ func (b *liveBody) ReadAt(p []byte, off int64) (int, error) {
 		}
 		if err != nil {
 			return 0, errFillAborted
+		}
+		if outgrown {
+			return 0, errOutgrown
 		}
 		if done {
 			return 0, io.EOF
@@ -121,12 +160,36 @@ func (b *liveBody) ReadAt(p []byte, off int64) (int, error) {
 	}
 }
 
-// startLive takes over the body of resp, an announced 200 that st keeps, when
+// liveStream reads an unannounced fill's body in order for its leader: the
+// file as it grows, then, if the body outgrew it, the tail.
+type liveStream struct {
+	body    *liveBody
+	off     int64
+	tailing bool
+}
+
+func (s *liveStream) Read(p []byte) (int, error) {
+	if !s.tailing {
+		n, err := s.body.ReadAt(p, s.off)
+		s.off += int64(n)
+		if !errors.Is(err, errOutgrown) {
+			return n, err
+		}
+		s.tailing = true
+	}
+	return s.body.tail.Read(p)
+}
+
+// startLive takes over the body of resp, a 200 with a body that st keeps, when
 // the cache is in disk mode: it creates the fill's file, publishes the fill to
-// the flight's clients and starts the goroutine that fills it. It reports
-// false, having changed nothing, when the file cannot be created.
+// the flight's clients when its length is announced, and starts the goroutine
+// that fills it. A ranged leader of a body of unknown length keeps its own
+// path (handleRangedFill). It reports false, having changed nothing, when the
+// file cannot be created.
 func (h *Handler) startLive(resp *http.Response, st *fill) bool {
-	if st.dir == "" || st.head || st.background || resp.StatusCode != http.StatusOK || resp.ContentLength <= 0 {
+	announced := resp.ContentLength > 0
+	if st.dir == "" || st.head || st.background || resp.StatusCode != http.StatusOK ||
+		resp.ContentLength == 0 || (!announced && st.ranged) {
 		return false
 	}
 	file, err := os.CreateTemp(st.dir, "fill-*")
@@ -146,7 +209,13 @@ func (h *Handler) startLive(resp *http.Response, st *fill) bool {
 	e := newEntry(st.key, st.status, st.header, nil, file.Name(), resp.ContentLength, h.cfg.Now(), st.policy)
 	e.stamps = st.stamps
 	live.entry, st.live = e, live
-	st.flight.publish(st.live)
+	if announced {
+		st.flight.publish(st.live)
+	} else {
+		leader.tail, live.tail = io.Pipe()
+		// A leader that leaves while it waits on its tail stops waiting.
+		context.AfterFunc(st.clientCtx, func() { _ = leader.tail.Close() })
+	}
 	// The leader's disconnecting no longer cancels the origin's response:
 	// the clients that joined the fill, and the store, still want it.
 	st.liveStarted.Store(true)
@@ -174,15 +243,24 @@ func (h *Handler) fillLive(st *fill, body io.ReadCloser) {
 	defer proxyBuffers.Put(buf)
 	err := copyLive(lv, st, body, buf)
 	_ = body.Close()
-	if err == nil && st.written != lv.entry.size {
+	if err == nil && lv.announced() && st.written != lv.entry.size {
 		err = io.ErrUnexpectedEOF
 	}
 	if err != nil {
-		// Nothing is stored; every client still reading ends with a reset.
-		lv.change(0, false, err)
+		// Nothing is stored. Every client still reading ends with a reset,
+		// except the leader of an outgrown fill, whose tail ends cleanly
+		// once the file is gone: it has had the whole body.
+		var tailErr error
+		if !errors.Is(err, errOutgrown) {
+			lv.change(0, false, err)
+			tailErr = errFillAborted
+		}
 		st.discard()
 		if st.stale != nil {
 			h.evictIfSame(st.key, st.stale, st.generation)
+		}
+		if lv.tail != nil {
+			_ = lv.tail.CloseWithError(tailErr)
 		}
 		return
 	}
@@ -199,18 +277,25 @@ func (h *Handler) fillLive(st *fill, body io.ReadCloser) {
 }
 
 // copyLive writes body to the fill's file, publishing each chunk, until the
-// body ends (nil) or fails.
+// body ends (nil), fails, or, with no length announced, outgrows the cap or
+// the fill budget (relayLive).
 func copyLive(lv *liveFill, st *fill, body io.Reader, buf []byte) error {
+	announced := lv.announced()
 	for {
 		n, rerr := body.Read(buf)
 		if n > 0 {
+			if !announced && !st.fits(st.written+int64(n)) {
+				return relayLive(lv, st, buf[:n], rerr, body, buf)
+			}
 			if _, err := st.file.Write(buf[:n]); err != nil {
 				return err
 			}
 			st.written += int64(n)
 			// The last bytes are published once the entry is stored, so
-			// a request that follows a finished response finds it.
-			if st.written < lv.entry.size {
+			// a request that follows a finished response finds it. With
+			// no length announced every byte might be the last, and the
+			// end is published the same way.
+			if !announced || st.written < lv.entry.size {
 				lv.change(st.written, false, nil)
 			}
 		}
@@ -220,9 +305,37 @@ func copyLive(lv *liveFill, st *fill, body io.Reader, buf []byte) error {
 		if rerr != nil {
 			return rerr
 		}
-		if st.written > lv.entry.size {
+		if announced && st.written > lv.entry.size {
 			return io.ErrShortWrite
 		}
+	}
+}
+
+// relayLive ends an unannounced fill whose body outgrew what it may keep,
+// pending being the chunk that did not fit and rerr the error its read
+// returned. The clients waiting on the fill fetch for themselves at once, as
+// from a fill that drops its copy; the leader, once it has read the file, is
+// sent pending and the rest of the origin's body through its tail, at its own
+// pace, since nothing is kept. It returns errOutgrown when the body ended or
+// the leader left, and the origin's error when the body failed.
+func relayLive(lv *liveFill, st *fill, pending []byte, rerr error, body io.Reader, buf []byte) error {
+	st.flight.settle(nil, "")
+	lv.outgrow()
+	for {
+		if len(pending) > 0 {
+			if _, err := lv.tail.Write(pending); err != nil {
+				return errOutgrown
+			}
+		}
+		switch {
+		case rerr == io.EOF:
+			return errOutgrown
+		case rerr != nil:
+			return rerr
+		}
+		var n int
+		n, rerr = body.Read(buf)
+		pending = buf[:n]
 	}
 }
 
@@ -252,9 +365,28 @@ func (f *flushWriter) Unwrap() http.ResponseWriter { return f.ResponseWriter }
 // aborts the response, so the client sees a reset and not a short body.
 func (h *Handler) serveLive(w http.ResponseWriter, r *http.Request, lv *liveFill, body *liveBody, cacheStatus string, withAge bool) {
 	defer func() { _ = body.Close() }()
-	if h.writeEntryFrom(newFlushWriter(w), r.Method, r.Header, lv.entry, body, cacheStatus, withAge) != nil && r.Context().Value(http.ServerContextKey) != nil {
+	var err error
+	if lv.announced() {
+		err = h.writeEntryFrom(newFlushWriter(w), r.Method, r.Header, lv.entry, body, cacheStatus, withAge)
+	} else {
+		err = streamLive(newFlushWriter(w), lv.entry, body, cacheStatus)
+	}
+	if err != nil && r.Context().Value(http.ServerContextKey) != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// streamLive answers the leader of an unannounced fill as the origin did,
+// with no length, from the file as it grows and then from its tail. Only a
+// plain GET leads such a fill (startLive, decide), so no validator or range
+// applies.
+func streamLive(w http.ResponseWriter, e *entry, body *liveBody, cacheStatus string) error {
+	entryHeader(w, e, cacheStatus).Del("Content-Length")
+	w.WriteHeader(e.status)
+	buf := proxyBuffers.Get()
+	defer proxyBuffers.Put(buf)
+	_, err := io.CopyBuffer(w, &liveStream{body: body}, buf)
+	return err
 }
 
 // publish makes lv the flight's live fill and wakes the clients waiting for it.

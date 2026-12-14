@@ -512,12 +512,7 @@ func (st *fill) Write(p []byte) (int, error) {
 	if !st.keep || st.discarded || len(p) == 0 {
 		return len(p), nil
 	}
-	if st.written+int64(len(p)) > st.maxBody || st.purges.Load() != st.generation {
-		st.discard()
-		return len(p), nil
-	}
-	if !st.reserve(st.written + int64(len(p))) {
-		st.overBudget = true
+	if st.purges.Load() != st.generation || !st.fits(st.written+int64(len(p))) {
 		st.discard()
 		return len(p), nil
 	}
@@ -556,6 +551,20 @@ func (st *fill) discard() {
 	st.discarded = true
 	st.release()
 	st.flight.settle(nil, "")
+}
+
+// fits reports whether a copy of n bytes may be kept: within the object cap
+// and with its share of the fill budget reserved. A copy over the budget is
+// marked so.
+func (st *fill) fits(n int64) bool {
+	if n > st.maxBody {
+		return false
+	}
+	if !st.reserve(n) {
+		st.overBudget = true
+		return false
+	}
+	return true
 }
 
 // reserve grows the copy's share of the fill budget to n bytes, reporting
@@ -2054,15 +2063,22 @@ func (h *Handler) writeEntry(w http.ResponseWriter, method string, reqHeader htt
 	_ = h.writeEntryFrom(w, method, reqHeader, e, src, cacheStatus, withAge)
 }
 
-// writeEntryFrom is writeEntry over any body that can be read at an offset,
-// including one still being filled (live.go). It returns the error that cut
-// the body short, if any, after the header went out.
-func (h *Handler) writeEntryFrom(w http.ResponseWriter, method string, reqHeader http.Header, e *entry, body io.ReaderAt, cacheStatus string, withAge bool) error {
+// entryHeader sets w's header fields to e's, with cacheStatus in
+// CF-Cache-Status, and returns them.
+func entryHeader(w http.ResponseWriter, e *entry, cacheStatus string) http.Header {
 	header := w.Header()
 	for k, vs := range e.header {
 		header[k] = append([]string(nil), vs...)
 	}
 	header.Set(StatusHeader, cacheStatus)
+	return header
+}
+
+// writeEntryFrom is writeEntry over any body that can be read at an offset,
+// including one still being filled (live.go). It returns the error that cut
+// the body short, if any, after the header went out.
+func (h *Handler) writeEntryFrom(w http.ResponseWriter, method string, reqHeader http.Header, e *entry, body io.ReaderAt, cacheStatus string, withAge bool) error {
+	header := entryHeader(w, e, cacheStatus)
 	if withAge {
 		header.Set("Age", strconv.FormatInt(int64(max(h.cfg.Now().Sub(e.born), 0)/time.Second), 10))
 	}

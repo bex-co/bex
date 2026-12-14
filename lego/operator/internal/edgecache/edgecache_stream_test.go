@@ -145,9 +145,9 @@ func TestASlowClientDoesNotSlowTheFill(t *testing.T) {
 	assertStoredOnly(t, h, dir, size)
 }
 
-// abortingOrigin serves /abort.bin as an announced body of ?size= bytes: half
-// of it, then, once release closes, a cut connection. After heal it serves the
-// whole body.
+// abortingOrigin serves /abort.bin as a body of ?size= bytes, announced unless
+// ?chunked: half of it, then, once release closes, a cut connection. After heal
+// it serves the whole body.
 type abortingOrigin struct {
 	largeOrigin
 	release chan struct{}
@@ -162,7 +162,9 @@ func (o *abortingOrigin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	size, _ := strconv.ParseInt(r.URL.Query().Get("size"), 10, 64)
 	w.Header().Set("Cache-Control", "max-age=600")
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	if !r.URL.Query().Has("chunked") {
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	}
 	_, _ = io.CopyN(w, io.NewSectionReader(patternAt{}, 0, size), size/2)
 	w.(http.Flusher).Flush()
 	o.sent.Add(1)
@@ -264,8 +266,8 @@ func TestAPurgeDuringAFillLetsItsClientsFinishAndStoresNothing(t *testing.T) {
 	}
 }
 
-// A body that grows past the cap with no announced length is no live fill:
-// every client still gets all of it, and the copy is dropped.
+// A body that grows past the cap with no announced length still reaches every
+// client whole, and the copy is dropped.
 func TestAnUnannouncedBodyPastTheCapPassesThroughToEveryClient(t *testing.T) {
 	h, _, release, dir := newStallingCache(t, Config{MaxBytes: 64 * mib, MaxObjectBytes: mib})
 	size := 3 * mib
@@ -319,4 +321,186 @@ func TestAHeadAndAFarRangeJoinARunningFill(t *testing.T) {
 	assertLarge(t, "the leader", leader.bodyCheck, http.StatusOK, statusMiss, size)
 	eventually(t, "the fill stored", func() bool { return storedFile(h, slow) != "" })
 	assertStoredOnly(t, h, dir, size)
+}
+
+// An unannounced body fills at the origin's pace too (t008): while its leader
+// reads nothing, the clients that wait on the fill get the stored body, whole
+// or ranged, from the one origin request.
+func TestAnUnannouncedFillRunsAtTheOriginsPaceWhateverItsLeaderReads(t *testing.T) {
+	h, o, release, dir := newStallingCache(t, Config{MaxBytes: 64 * mib, MaxObjectBytes: 16 * mib})
+	size := 8 * mib
+	slow := fmt.Sprintf("http://app.test/slow.bin?size=%d&chunked", size)
+	gate := make(chan struct{})
+	releaseGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(releaseGate)
+	leader, leaderDone := serveGated(h, slow, 0, nil, gate)
+	awaitFirstByte(t, "the leader", leader)
+	for deadline := time.Now().Add(streamWait); o.stalled.Load() != 1; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the origin could not send half of an unannounced body within %s while the leader reads nothing: the fill moves at the leader's pace", streamWait)
+		}
+	}
+	joiner, joinerDone := serveGated(h, slow, 0, nil, nil)
+	ranged, rangedDone := serveGated(h, slow, 1000, map[string]string{"Range": "bytes=1000-1999"}, nil)
+
+	release()
+	for what, done := range map[string]chan struct{}{"the joiner": joinerDone, "the ranged joiner": rangedDone} {
+		select {
+		case <-done:
+		case <-time.After(streamWait):
+			t.Fatalf("%s of an unannounced fill was not answered within %s of the origin's last byte while the leader reads nothing: the fill moves at the leader's pace", what, streamWait)
+		}
+	}
+	assertLarge(t, "the joiner", joiner.bodyCheck, http.StatusOK, statusHit, size)
+	assertLarge(t, "the ranged joiner", ranged.bodyCheck, http.StatusPartialContent, statusHit, 1000)
+	if leader.n >= size {
+		t.Fatalf("the gated leader has %d bytes: it was not held", leader.n)
+	}
+	releaseGate()
+	within(t, "the leader", leaderDone)
+	assertLarge(t, "the leader", leader.bodyCheck, http.StatusOK, statusMiss, size)
+	if got := leader.header.Get("Content-Length"); got != "" {
+		t.Fatalf("the leader of an unannounced body was sent Content-Length %q", got)
+	}
+	if o.hits.Load() != 0 || o.stalled.Load() != 1 {
+		t.Fatalf("origin: %d stalled bodies and %d other hits, want the one fill", o.stalled.Load(), o.hits.Load())
+	}
+	assertStoredOnly(t, h, dir, size)
+}
+
+// An unannounced body that outgrows the cap while its leader reads nothing
+// releases the clients waiting on it at once, to fetch for themselves; the
+// leader still gets the whole body, the file and then the origin's remaining
+// bytes, and nothing is left on disk or in the budget.
+func TestAnUnannouncedBodyPastTheCapReleasesItsWaitersWhileItsLeaderReadsNothing(t *testing.T) {
+	h, o, release, dir := newStallingCache(t, Config{MaxBytes: 64 * mib, MaxObjectBytes: mib})
+	size := 3 * mib
+	target := fmt.Sprintf("http://app.test/slow.bin?size=%d&chunked", size)
+	gate := make(chan struct{})
+	releaseGate := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(releaseGate)
+	leader, leaderDone := serveGated(h, target, 0, nil, gate)
+	awaitFirstByte(t, "the leader", leader)
+	other, otherDone := serveGated(h, target, 0, nil, nil)
+	deadline := time.Now().Add(streamWait)
+	for o.stalled.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("a client waiting on a fill past the cap did not fetch for itself within %s while the leader reads nothing: the fill moves at the leader's pace", streamWait)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	release()
+	within(t, "the other client", otherDone)
+	if other.n != size || other.mismatch || other.code != http.StatusOK {
+		t.Fatalf("the other client got %d with %d bytes (mismatch %v), want the whole %d", other.code, other.n, other.mismatch, size)
+	}
+	releaseGate()
+	within(t, "the leader", leaderDone)
+	assertLarge(t, "the leader", leader.bodyCheck, http.StatusOK, statusMiss, size)
+	eventually(t, "the copy dropped", func() bool { return len(files(t, dir)) == 0 && h.fillBytes.used.Load() == 0 })
+	if storedFile(h, target) != "" {
+		t.Fatal("a body past the cap was stored")
+	}
+}
+
+// Over HTTP, the leader of an unannounced body past the cap gets all of it
+// and a clean end, and the next request fetches it again.
+func TestAnUnannouncedBodyPastTheCapEndsCleanlyForItsLeader(t *testing.T) {
+	o := &largeOrigin{}
+	h, dir := newDiskCache(t, o, Config{MaxBytes: 64 * mib, MaxObjectBytes: mib})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	size := 3 * mib
+	target := fmt.Sprintf("%s/big.bin?size=%d&chunked", srv.URL, size)
+	for i := range 2 {
+		if n, err := getAll(target, nil); n != int(size) || err != nil {
+			t.Fatalf("GET %d of a body past the cap read %d bytes of %d, %v", i+1, n, size, err)
+		}
+	}
+	if o.hits.Load() != 2 {
+		t.Fatalf("origin hits = %d, want 2: a body past the cap is never stored", o.hits.Load())
+	}
+	eventually(t, "the copies dropped", func() bool { return len(files(t, dir)) == 0 && h.fillBytes.used.Load() == 0 })
+}
+
+// An unannounced body that an origin cuts off resets its leader, during the
+// fill or past the cap, and leaves nothing behind.
+func TestAnOriginThatClosesMidUnannouncedFillResetsItsLeader(t *testing.T) {
+	for name, maxObject := range map[string]int64{"within the cap": 16 * mib, "past the cap": mib} {
+		t.Run(name, func(t *testing.T) {
+			o := &abortingOrigin{release: make(chan struct{})}
+			close(o.release)
+			h, dir := newDiskCache(t, o, Config{MaxBytes: 64 * mib, MaxObjectBytes: maxObject})
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			size := 4 * mib
+			n, err := getAll(fmt.Sprintf("%s/abort.bin?size=%d&chunked", srv.URL, size), nil)
+			if err == nil {
+				t.Fatalf("the leader of a cut unannounced fill read %d bytes of %d and no error: the short body looks complete", n, size)
+			}
+			eventually(t, "the failed fill released", func() bool { return h.fillBytes.used.Load() == 0 && len(files(t, dir)) == 0 })
+			if len(h.entries) != 0 {
+				t.Fatalf("the cache holds %d entries after a cut fill", len(h.entries))
+			}
+		})
+	}
+}
+
+// A purge during an unannounced fill lets its leader finish, and nothing of
+// it is stored.
+func TestAPurgeDuringAnUnannouncedFillLetsItsLeaderFinishAndStoresNothing(t *testing.T) {
+	h, o, release, dir := newStallingCache(t, Config{MaxBytes: 64 * mib, MaxObjectBytes: 16 * mib})
+	size := 8 * mib
+	slow := fmt.Sprintf("http://app.test/slow.bin?size=%d&chunked", size)
+	leader, leaderDone := serveGated(h, slow, 0, nil, nil)
+	awaitFirstByte(t, "the leader", leader)
+	eventually(t, "the origin stalled at half", func() bool { return o.stalled.Load() == 1 })
+	h.Purge()
+	release()
+	within(t, "the leader", leaderDone)
+	assertLarge(t, "the leader", leader.bodyCheck, http.StatusOK, statusMiss, size)
+	eventually(t, "the purged fill gone", func() bool { return len(files(t, dir)) == 0 && h.fillBytes.used.Load() == 0 })
+	if storedFile(h, slow) != "" {
+		t.Fatal("a fill that a purge overtook was stored")
+	}
+}
+
+// A leader that leaves an unannounced fill past the cap ends it: the origin's
+// request for a body that would never end is cancelled, and the file and the
+// budget are let go.
+func TestALeaderLeavingAnUnannouncedFillPastTheCapEndsIt(t *testing.T) {
+	var cancelled atomic.Bool
+	stop := make(chan struct{})
+	endless := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=600")
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := w.Write(patternBlock); err != nil || r.Context().Err() != nil {
+				cancelled.Store(true)
+				return
+			}
+		}
+	})
+	h, dir := newDiskCache(t, endless, Config{MaxBytes: 64 * mib, MaxObjectBytes: mib})
+	t.Cleanup(func() { close(stop) }) // before the origin's server closes
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	resp, err := http.Get(srv.URL + "/endless.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.CopyN(io.Discard, resp.Body, 2*mib); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	eventually(t, "the outgrown fill let go", func() bool {
+		h.mu.Lock()
+		flights := len(h.flights)
+		h.mu.Unlock()
+		return cancelled.Load() && flights == 0 && h.fillBytes.used.Load() == 0 && len(files(t, dir)) == 0
+	})
 }
