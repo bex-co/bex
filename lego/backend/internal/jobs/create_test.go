@@ -460,15 +460,23 @@ func TestCreateIsIdenticalOnGraphQLAndMCP(t *testing.T) {
 	}
 	res := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `mutation { createJob(serviceId: "` + jobsServiceID + `", startCommand: "echo hi", planId: "plan-srv-008") { id serviceId startCommand planId status } }`,
+		RequestString: `mutation { createJob(serviceId: "` + jobsServiceID + `", startCommand: "echo hi", planId: "plan-srv-008") { id serviceId startCommand planId status createdAt startedAt finishedAt } }`,
 		Context:       context.Background(),
 	})
 	if len(res.Errors) != 0 {
 		t.Fatalf("GraphQL createJob errors = %v", res.Errors)
 	}
 	gql := res.Data.(map[string]any)["createJob"].(map[string]any)
-	if gql["serviceId"] != jobsServiceID || gql["planId"] != "plan-srv-008" || gql["status"] != store.JobPending {
+	if gql["serviceId"] != jobsServiceID || gql["planId"] != "plan-srv-008" || gql["status"] != store.JobPending ||
+		gql["startedAt"] != nil || gql["finishedAt"] != nil {
 		t.Fatalf("GraphQL job = %v", gql)
+	}
+	wireGQL, err := json.Marshal(gql)
+	if err != nil {
+		t.Fatalf("marshal GraphQL job: %v", err)
+	}
+	if !strings.Contains(string(wireGQL), `"startedAt":null`) || !strings.Contains(string(wireGQL), `"finishedAt":null`) {
+		t.Fatalf("GraphQL pending job JSON = %s, want null startedAt/finishedAt", wireGQL)
 	}
 	session := mcpSession(t, h.svc)
 	out, err := session.CallTool(context.Background(), &mcp.CallToolParams{
@@ -503,7 +511,8 @@ func TestCreateIsIdenticalOnGraphQLAndMCP(t *testing.T) {
 		t.Fatal(res.Errors)
 	}
 	gqlCancel := res.Data.(map[string]any)["cancelJob"].(map[string]any)
-	if gqlCancel["status"] != store.JobCanceled || gqlCancel["startedAt"] != "" || gqlCancel["finishedAt"] == "" {
+	finishedAt, ok := gqlCancel["finishedAt"].(string)
+	if gqlCancel["status"] != store.JobCanceled || gqlCancel["startedAt"] != nil || !ok || finishedAt == "" {
 		t.Fatalf("GraphQL canceled job = %v", gqlCancel)
 	}
 	for tool, id := range map[string]string{"get_job": mcpJob.ID, "cancel_job": gql["id"].(string)} {
@@ -556,16 +565,34 @@ func TestJobsListFollowsRunsOnGraphQLAndMCP(t *testing.T) {
 	end := start.Add(time.Minute)
 	h.setPhase(t, newer, appv1alpha1.AppJobRunning, &start, nil)
 	res := graphql.Do(graphql.Params{Schema: gqlSchema(t, h.svc), Context: t.Context(),
-		RequestString: `{ jobs(serviceId: "` + jobsServiceID + `", limit: 1) { id status } }`})
+		RequestString: `{ jobs(serviceId: "` + jobsServiceID + `", limit: 1) { id status startedAt finishedAt } }`})
 	if len(res.Errors) != 0 {
 		t.Fatal(res.Errors)
 	}
 	rows := res.Data.(map[string]any)["jobs"].([]any)
-	if len(rows) != 1 || rows[0].(map[string]any)["id"] != newer || rows[0].(map[string]any)["status"] != store.JobRunning {
+	if len(rows) != 1 {
 		t.Fatalf("GraphQL jobs = %v", rows)
+	}
+	row := rows[0].(map[string]any)
+	if row["id"] != newer || row["status"] != store.JobRunning ||
+		row["startedAt"] != start.Format(time.RFC3339) || row["finishedAt"] != nil {
+		t.Fatalf("GraphQL running job = %v", row)
 	}
 
 	h.setPhase(t, older, appv1alpha1.AppJobSucceeded, &start, &end)
+	res = graphql.Do(graphql.Params{Schema: gqlSchema(t, h.svc), Context: t.Context(),
+		RequestString: `{ job(serviceId: "` + jobsServiceID + `", jobId: "` + older + `") { id status createdAt startedAt finishedAt } }`})
+	if len(res.Errors) != 0 {
+		t.Fatal(res.Errors)
+	}
+	done := res.Data.(map[string]any)["job"].(map[string]any)
+	if done["id"] != older || done["status"] != store.JobSucceeded ||
+		done["startedAt"] != start.Format(time.RFC3339) || done["finishedAt"] != end.Format(time.RFC3339) {
+		t.Fatalf("GraphQL succeeded job = %v", done)
+	}
+	if _, err := time.Parse(time.RFC3339, done["createdAt"].(string)); err != nil {
+		t.Fatalf("GraphQL createdAt = %v: %v", done["createdAt"], err)
+	}
 	result, err := mcpSession(t, h.svc).CallTool(t.Context(), &mcp.CallToolParams{
 		Name: "list_jobs", Arguments: map[string]any{"serviceId": jobsServiceID, "cursor": newer, "limit": 1},
 	})

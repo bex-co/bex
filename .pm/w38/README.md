@@ -7,7 +7,7 @@
 - [x] **m1051** — [Enforce billing, protected-environment, and sensitive-access gates on one-off jobs, ephemeral shells, and cron shells](done/m1051/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 1; verified at `dcfaac9296`)
 - [x] **m1052** — [Emit Render's structured `details.reason` (`FailureReason`) on `job_run_ended` across operator, events, webhooks, GraphQL, MCP, and dashboard](done/m1052/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 2; verified at `dcfaac9296`)
 - [x] **m1053** — [Fix cron job dashboard shell startup timeout, failure reconnect storm, and leaked sandbox/SSH copy](done/m1053/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 3; verified at `dcfaac9296`)
-- [ ] **m1054** — [Align the dashboard One-Off Jobs page, Billing-role nav/page gate, embedded job logs, and GraphQL job timestamps with Render's bundle](m1054/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 4; verified at `dcfaac9296`)
+- [x] **m1054** — [Align the dashboard One-Off Jobs page, Billing-role nav/page gate, embedded job logs, and GraphQL job timestamps with Render's bundle](done/m1054/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w38` (2026-12-12, item 4; verified at `dcfaac9296`)
 
 ## Inbox
 

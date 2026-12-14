@@ -17,8 +17,6 @@ limitations under the License.
 package jobs
 
 import (
-	"time"
-
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -39,19 +37,9 @@ var jobGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"planId":       gqlutil.StrField(func(v JobView) any { return v.PlanID }),
 		"reason":       gqlutil.StrField(func(v JobView) any { return v.Reason }),
 		"status":       gqlutil.StrField(func(v JobView) any { return v.Status }),
-		"createdAt":    gqlutil.StrField(func(v JobView) any { return v.CreatedAt.UTC().Format(time.RFC3339) }),
-		"startedAt": &graphql.Field{Type: graphql.String, Resolve: gqlutil.Field(func(v JobView) any {
-			if v.StartedAt == nil {
-				return ""
-			}
-			return v.StartedAt.UTC().Format(time.RFC3339)
-		})},
-		"finishedAt": &graphql.Field{Type: graphql.String, Resolve: gqlutil.Field(func(v JobView) any {
-			if v.FinishedAt == nil {
-				return ""
-			}
-			return v.FinishedAt.UTC().Format(time.RFC3339)
-		})},
+		"createdAt":    gqlutil.TimeField(func(v JobView) any { return v.CreatedAt }),
+		"startedAt":    gqlutil.TimeField(func(v JobView) any { return v.StartedAt }),
+		"finishedAt":   gqlutil.TimeField(func(v JobView) any { return v.FinishedAt }),
 	},
 })
 
