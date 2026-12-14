@@ -1819,11 +1819,13 @@ func (s *Service) KeyValueConnectionInfo(ctx context.Context, name string) (KeyV
 			password, _ = legacy.User.Password()
 		}
 	} else {
-		// The password is chosen once and never changes (w2/m61), so it is
-		// served from the first reconcile, as Render answers a store that is
-		// still creating (w9/108). Only a revision the pods recorded that
-		// differs from it is a split, and that one is refused. A restart keeps
-		// the recorded revision (w8/305).
+		// The password is chosen once (w2/m61), so it is served from the
+		// first reconcile, as Render answers a store that is still creating
+		// (w9/108). Only a revision the pods recorded that differs from it is
+		// a split, and that one is refused: the one replacement the operator
+		// makes, of an older shape no client can hold (w22/m1092), reads 409
+		// until the pods serve it. A restart keeps the recorded revision
+		// (w8/305).
 		if kv.Status.CredentialRevision != "" &&
 			kv.Status.CredentialRevision != appv1alpha1.KeyValueCredentialRevision([]byte(password)) {
 			return KeyValueConnectionInfo{}, fmt.Errorf("%w: key value credentials are still converging", core.ErrConflict)

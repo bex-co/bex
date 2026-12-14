@@ -580,11 +580,11 @@ func (r *KeyValueReconciler) reconcileKeyValueTLS(
 func (r *KeyValueReconciler) reconcileKeyValueCredentials(
 	ctx context.Context,
 	kv *appv1alpha1.KeyValue,
-	internalHost string,
+	intent keyValueIntent,
 ) (*corev1.Secret, ctrl.Result, bool, error) {
 	// The auth Secret is the only password authority and is immutable. Seed it
 	// from the legacy connection Secret during migration so an upgrade never
-	// rotates an existing store.
+	// rotates an existing store; the one exception is keyValuePasswordUnheld's.
 	connection := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: kv.Name, Namespace: kv.Namespace}}
 	if err := r.secretClient().Get(ctx, client.ObjectKeyFromObject(connection), connection); err != nil && !apierrors.IsNotFound(err) {
 		result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonSecretFailed, err)
@@ -614,27 +614,27 @@ func (r *KeyValueReconciler) reconcileKeyValueCredentials(
 		result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonCredentialSecretFailed, err)
 		return nil, result, true, failErr
 	}
+	if !credpw.Shaped(auth.Data[kvPasswordKey]) && keyValuePasswordUnheld(kv, intent.plan) {
+		// Both go, the connection Secret first: the next pass mints a new
+		// password only when neither the authority nor its seed is left.
+		for _, secret := range []*corev1.Secret{connection, auth} {
+			if err := r.secretClient().Delete(ctx, secret); err != nil && !apierrors.IsNotFound(err) {
+				result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonSecretRecreateFailed, err)
+				return nil, result, true, failErr
+			}
+		}
+		return r.awaitKeyValueSecretsRebuild(ctx, kv)
+	}
 	// Enabled internal auth (w5/m268) puts the password back into the URL
 	// from the first reconcile that sees it.
-	desiredData := keyValueConnectionSecretData(kv, string(auth.Data[kvPasswordKey]), internalHost,
+	desiredData := keyValueConnectionSecretData(kv, string(auth.Data[kvPasswordKey]), intent.internalHost,
 		kv.Spec.Public && r.KvDomain != "", r.KvDomain)
 	if connection.Immutable != nil && *connection.Immutable && !secretDataEqual(connection.Data, desiredData) {
 		if err := r.Delete(ctx, connection); err != nil && !apierrors.IsNotFound(err) {
 			result, failErr := r.kvFail(ctx, kv, appv1alpha1.ReasonSecretRecreateFailed, err)
 			return nil, result, true, failErr
 		}
-		// Rewriting the Secret touches no pod, so a serving store stays Ready:
-		// an access flip with the listener kept restarts nothing, and bex-api
-		// reads that write as restart-free only while Ready holds (w4/m233).
-		if kv.Status.Phase != appv1alpha1.KVPhaseReady || !meta.IsStatusConditionTrue(kv.Status.Conditions, appv1alpha1.ConditionReady) {
-			kv.Status.Phase = appv1alpha1.KVPhaseProvisioning
-			meta.SetStatusCondition(&kv.Status.Conditions, metav1.Condition{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
-				Reason: appv1alpha1.ReasonConnectionSecretRebuilding, Message: "rebuilding immutable connection information", ObservedGeneration: kv.Generation})
-			if err := updateStatusIfChanged(ctx, r.Client, kv); err != nil {
-				return nil, ctrl.Result{}, true, err
-			}
-		}
-		return nil, ctrl.Result{RequeueAfter: time.Second}, true, nil
+		return r.awaitKeyValueSecretsRebuild(ctx, kv)
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.secretClient(), connection, func() error {
 		connection.Data = desiredData
@@ -645,6 +645,48 @@ func (r *KeyValueReconciler) reconcileKeyValueCredentials(
 		return nil, result, true, failErr
 	}
 	return auth, ctrl.Result{}, false, nil
+}
+
+// awaitKeyValueSecretsRebuild ends a pass that deleted an immutable
+// credential Secret, for the next pass to write it again. Deleting a Secret
+// touches no pod, so a serving store stays Ready: an access flip with the
+// listener kept restarts nothing, and bex-api reads that write as
+// restart-free only while Ready holds (w4/m233). A new password's restart
+// reads as converging from the pass that rolls the pods.
+func (r *KeyValueReconciler) awaitKeyValueSecretsRebuild(ctx context.Context, kv *appv1alpha1.KeyValue) (*corev1.Secret, ctrl.Result, bool, error) {
+	if kv.Status.Phase != appv1alpha1.KVPhaseReady || !meta.IsStatusConditionTrue(kv.Status.Conditions, appv1alpha1.ConditionReady) {
+		kv.Status.Phase = appv1alpha1.KVPhaseProvisioning
+		meta.SetStatusCondition(&kv.Status.Conditions, metav1.Condition{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+			Reason: appv1alpha1.ReasonConnectionSecretRebuilding, Message: "rebuilding immutable connection information", ObservedGeneration: kv.Generation})
+		if err := updateStatusIfChanged(ctx, r.Client, kv); err != nil {
+			return nil, ctrl.Result{}, true, err
+		}
+	}
+	return nil, ctrl.Result{RequeueAfter: time.Second}, true, nil
+}
+
+// keyValuePasswordUnheld reports whether no client can hold the store's
+// password, so the operator may replace one of another shape than Render's
+// without any client meeting the change (w22/m1092, ADR021 § 6). Render
+// documents no Key Value password change, and its TypeScript SDK cannot parse
+// a connection string whose password holds a `-`, as about two in five of the
+// stores minted before w22/078 do. Each condition closes one way to hold it:
+//
+//   - a private store has no external route: kv-sni-proxy routes only a
+//     spec.public store (cmd/kv-sni-proxy);
+//   - with internal authentication off and the stable Service cut over to the
+//     auth proxy, every internal client goes through kv-internal-proxy in
+//     InjectAuth mode, which accepts any password a client sends
+//     (internal/kvinternalauth);
+//   - the store keeps its data across the one restart a credential change
+//     costs: it persists, or no process runs (suspended). A running store
+//     with persistence off, an in-memory Free store among them, would come
+//     back empty.
+func keyValuePasswordUnheld(kv *appv1alpha1.KeyValue, plan tiers.ValkeyTier) bool {
+	if kv.Spec.Public || !kv.InternalURLCredentialFree() {
+		return false
+	}
+	return kv.Spec.Suspended || (!plan.InMemory() && kv.Spec.PersistenceMode != keyValueOffMode)
 }
 
 // reconcileKeyValuePlatformCredential returns the immutable Secret holding the
@@ -1158,7 +1200,7 @@ func (r *KeyValueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.kvFail(ctx, &kv, appv1alpha1.ReasonServiceFailed, err)
 	}
 	// --- credentials Secrets (created first so the StatefulSet's env ref resolves) ---
-	auth, result, done, err := r.reconcileKeyValueCredentials(ctx, &kv, intent.internalHost)
+	auth, result, done, err := r.reconcileKeyValueCredentials(ctx, &kv, intent)
 	if done || err != nil {
 		return result, err
 	}

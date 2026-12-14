@@ -1,17 +1,17 @@
 # w22 · m1092 — Key Value stores minted before w22/078 get Render's 32 letters and digits, wherever no client can hold the old password
 
-**Worker:** worker22 **Goal:** every Key Value store's password is Render's shape, 32 letters and digits, so Render's TypeScript SDK's `connectionInfo` parses every store's connection string, and no client that worked before stops working. **Status:** todo
+**Worker:** worker22 **Goal:** every Key Value store's password is Render's shape, 32 letters and digits, so Render's TypeScript SDK's `connectionInfo` parses every store's connection string, and no client that worked before stops working. **Status:** todo (t001, t005, t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The operator gives a store a new password of 32 letters and digits when its password has another shape and no client can hold it: no external route, internal authentication off | 2h | — |
+| [t001](done/t001.md) | The operator gives a store a new password of 32 letters and digits when its password has another shape and no client can hold it: no external route, internal authentication off — **DONE** | 2h | — |
 | [t002](t002.md) | `bex-canary`'s public `qa-20261110-81b5-kv` gets Render's shape too: bex's own fixture, which t001's rule skips because it is public | 30m | t001 |
 | [t003](t003.md) | Production check once the pin carries t001, and the ledgers: ADR021 § Provision, ADR018's Key Value row, the CLI checklist's count | 45m | t001, t002 |
 | [t004](t004.md) | Render parity | 20m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, ~4h30m**.

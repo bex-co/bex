@@ -91,3 +91,33 @@ func TestRendersTypeScriptSDKRefusesAPasswordWithADash(t *testing.T) {
 		t.Fatal("the SDK's pattern matched a password holding `-`; the alphabet constraint is moot")
 	}
 }
+
+// TestShapedIsRendersShape is w22/m1092: the operator replaces a Key Value
+// password only when Shaped refuses it, so it must accept exactly what
+// Generate mints and refuse the older stores' base64url passwords.
+func TestShapedIsRendersShape(t *testing.T) {
+	for range 1000 {
+		pw, err := Generate()
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if !Shaped([]byte(pw)) {
+			t.Fatalf("Shaped(%q) = false for a minted password", pw)
+		}
+	}
+	for _, pw := range []string{
+		"",
+		"Q9xZk3pLm8",                        // short
+		"Q9xZk3pLm8Q9xZk3pLm8Q9xZk3pLm8Q9x", // 33
+		"Q9x-k3pLm8Q9xZk3pLm8Q9xZk3pLm8Q9",  // base64url's `-`
+		"Q9x_k3pLm8Q9xZk3pLm8Q9xZk3pLm8Q9",  // base64url's `_`
+		"Q9xék3pLm8Q9xZk3pLm8Q9xZk3pLm8Q",   // 32 bytes, one not ASCII
+	} {
+		if renderShape.MatchString(pw) {
+			t.Fatalf("fixture %q is Render's shape; the case tests nothing", pw)
+		}
+		if Shaped([]byte(pw)) {
+			t.Errorf("Shaped(%q) = true, want false", pw)
+		}
+	}
+}

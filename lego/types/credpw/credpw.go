@@ -31,6 +31,7 @@ package credpw
 import (
 	"crypto/rand"
 	"math/big"
+	"strings"
 )
 
 // Length is a password's length: Render's, whose Postgres and Key Value
@@ -44,6 +45,22 @@ const Length = 32
 // URI, a pgpass line or a JDBC query string without escaping. 32 draws from
 // 62 symbols carry about 190 bits.
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// Shaped reports whether password has the shape Generate mints, Render's:
+// exactly Length letters and digits. A Key Value store minted before w22/078
+// holds 32 base64url characters, which hold a `-` or `_` and fail it about
+// two times in three (w22/m1092).
+func Shaped(password []byte) bool {
+	if len(password) != Length {
+		return false
+	}
+	for _, c := range password {
+		if strings.IndexByte(alphabet, c) < 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // Generate returns a fresh password of Length alphanumeric characters, each
 // drawn uniformly from crypto/rand.
