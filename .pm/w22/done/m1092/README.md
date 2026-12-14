@@ -70,4 +70,4 @@ Total: **7 tasks, ~4h30m**.
   - The ledgers read 0 of 4 stores with a `-`.
 - **The Goal's "no client that worked before stops working" did not hold.** Two of the four rolls stalled until their stale auth proxy pods were replaced by hand: bex's `twenty-redis` for 86 minutes, the fixture for 6. The new proxy pod landed on a node where the kubelet still served the recreated `<id>-auth`'s old password from its cache of an immutable Secret.
   - Each store that only restarted was unavailable for about 30 s while Valkey reloaded its append-only file, not the few seconds the Decision expected.
-  - No production store can meet the rule again. The fix is [w22/097](../../097.md).
+  - No production store can meet the rule again. The fix is [w22/097](../097.md).
