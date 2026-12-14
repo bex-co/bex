@@ -211,10 +211,12 @@ func (f *fakeStore) TenantOwnerSubject(_ context.Context, _ string) (string, err
 	return f.ownerSubject, nil
 }
 
+// CountTenantAdmins counts people, as PGStore's `kind = 'user'` does: an API
+// key's admin binding is no admin who could administer the workspace.
 func (f *fakeStore) CountTenantAdmins(_ context.Context, _ string) (int, error) {
 	n := 0
 	for _, m := range f.members {
-		if m.Role == "admin" {
+		if m.Role == "admin" && m.Kind != store.MemberKindMachine {
 			n++
 		}
 	}
@@ -1062,16 +1064,53 @@ func TestChangeRoleSameRoleIsNoop(t *testing.T) {
 func TestChangeRoleRefusesDemotingLastAdmin(t *testing.T) {
 	st := newFakeStore(store.PlanPro)
 	st.seedMember("admin-1", "admin") // the only admin
-	// The caller is a different subject: since w5/m101 a self role change is
-	// refused before the last-admin rule is ever consulted, so exercising that
-	// rule needs a target that is not the caller.
 	st.seedMember("dev-1", "developer")
 	s := svc(st, newFakeGranter(), nil, nil)
-	if _, err := s.ChangeRole(ctxWith("dev-1"), "tea-1", "admin-1", "developer"); !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != ErrorLastAdmin {
+	// The only admin can be stepped down by nobody but themselves (w10/m1106),
+	// and is refused with Render's last-admin sentence.
+	_, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "admin-1", "developer")
+	if !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != ErrorLastAdmin {
 		t.Fatalf("demote last admin: want ErrBadRequest coded %s, got %v", ErrorLastAdmin, err)
+	}
+	if !strings.HasSuffix(err.Error(), "Workspaces must have at least one admin. To update your role, first assign another member the admin role.") {
+		t.Errorf("refusal = %q, want Render's last-admin sentence", err.Error())
 	}
 	if st.members["admin-1"].Role != "admin" {
 		t.Errorf("last admin demoted anyway: %q", st.members["admin-1"].Role)
+	}
+}
+
+// lastAdminRaceStore is a store whose in-transaction count refuses a write the
+// service guard let through: the other admin stepped down in between.
+type lastAdminRaceStore struct{ *fakeStore }
+
+func (lastAdminRaceStore) UpdateMemberRole(context.Context, string, string, string) error {
+	return fmt.Errorf("tenant_member: %w", store.ErrLastAdmin)
+}
+
+func (lastAdminRaceStore) RemoveMember(context.Context, string, string) error {
+	return fmt.Errorf("tenant_member: %w", store.ErrLastAdmin)
+}
+
+// The store's backstop answers a raced change as the service guard does, with
+// the verb's own sentence (w10/m1106).
+func TestARacedLastAdminRefusalReadsAsTheGuards(t *testing.T) {
+	st := newFakeStore(store.PlanPro)
+	st.seedMember("admin-1", "admin")
+	st.seedMember("admin-2", "admin")
+	s := svc(lastAdminRaceStore{st}, newFakeGranter(), nil, nil)
+
+	_, err := s.ChangeRole(ctxWith("admin-1"), "tea-1", "admin-1", "developer")
+	if codedErrorCode(err) != ErrorLastAdmin || err.Error() != errLastAdmin(lastAdminRoleChange).Error() {
+		t.Errorf("raced self-demotion = %v, want %q", err, lastAdminRoleChange)
+	}
+	err = s.LeaveWorkspace(ctxWith("admin-1"), "tea-1")
+	if codedErrorCode(err) != ErrorLastAdmin || err.Error() != errLastAdmin(lastAdminLeave).Error() {
+		t.Errorf("raced leave = %v, want %q", err, lastAdminLeave)
+	}
+	err = s.Remove(ctxWith("admin-1"), "tea-1", "admin-2")
+	if codedErrorCode(err) != ErrorLastAdmin || err.Error() != errLastAdmin(lastAdminRemove).Error() {
+		t.Errorf("raced removal = %v, want %q", err, lastAdminRemove)
 	}
 }
 
@@ -1105,7 +1144,7 @@ func TestRemoveDropsRowAndRevokes(t *testing.T) {
 func TestRemoveRefusesLastAdmin(t *testing.T) {
 	st := newFakeStore(store.PlanPro)
 	st.seedMember("admin-1", "admin")
-	// Target ≠ caller: the self guard (w5/m101) now short-circuits the
+	// Target ≠ caller: the self guard (w5/m101) short-circuits the
 	// self-removal shape, so the last-admin rule is proven on a teammate.
 	st.seedMember("dev-1", "developer")
 	s := svc(st, newFakeGranter(), nil, nil)
@@ -1573,7 +1612,7 @@ func TestFailedRemovalRecordsNoRevocationClaim(t *testing.T) {
 // raced past the service check reads the same as one it caught.
 func TestTheStoreLastAdminBackstopIsCoded(t *testing.T) {
 	err := mapStoreErr(fmt.Errorf("remove member: %w", store.ErrLastAdmin))
-	if !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != ErrorLastAdmin || err.Error() != errLastAdmin().Error() {
+	if !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != ErrorLastAdmin || err.Error() != errLastAdmin(lastAdminRemove).Error() {
 		t.Fatalf("mapStoreErr(ErrLastAdmin) = %v (code %q), want the service guard's %s refusal", err, codedErrorCode(err), ErrorLastAdmin)
 	}
 }

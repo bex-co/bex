@@ -148,26 +148,20 @@ func TestBelowAdminKeysCannotManageMembers(t *testing.T) {
 	}
 }
 
-func TestAKeyCannotActOnItsCreatorOrAnyKeyBinding(t *testing.T) {
+func TestAKeyCannotRemoveItsCreatorOrActOnAnyKeyBinding(t *testing.T) {
 	st, creators := keyFixture(map[string]string{"key-a": "admin-1", "key-a2": "admin-2"})
 	g := newFakeGranter()
 	s := svc(st, g, nil, rowChecker{st: st})
 	s.Base.KeyCreators = creators
 
-	// Its creator, in either direction and whatever role is named: the key
-	// acts for them, so this is them changing their own membership.
-	for _, role := range []string{"ADMIN", "DEVELOPER", "VIEWER", "bogus"} {
-		_, err := s.ChangeRole(keyCtx("key-a"), "tea-1", "admin-1", role)
-		if !errors.Is(err, core.ErrConflict) || codedErrorCode(err) != ErrorCannotChangeOwnRole {
-			t.Errorf("the key re-roles its creator to %s: %v code=%q, want %s", role, err, codedErrorCode(err), ErrorCannotChangeOwnRole)
-		}
-	}
+	// Its creator's removal: the key acts for them, so this is them removing
+	// themselves, which Leave workspace replaces.
 	if err := s.Remove(keyCtx("key-a"), "tea-1", "admin-1"); !errors.Is(err, core.ErrConflict) || codedErrorCode(err) != ErrorCannotRemoveSelf {
 		t.Errorf("the key removes its creator: %v code=%q, want %s", err, codedErrorCode(err), ErrorCannotRemoveSelf)
 	}
-	// Its own binding (guardSelf on the key's subject) and another key's
-	// (guardMachine, I5).
-	if _, err := s.ChangeRole(keyCtx("key-a"), "tea-1", "key-a", "VIEWER"); codedErrorCode(err) != ErrorCannotChangeOwnRole {
+	// Its own binding (guardMachine on a role change, guardSelf on a removal)
+	// and another key's (guardMachine, I5).
+	if _, err := s.ChangeRole(keyCtx("key-a"), "tea-1", "key-a", "VIEWER"); codedErrorCode(err) != ErrorMemberIsMachine {
 		t.Errorf("the key re-roles its own binding: %v", err)
 	}
 	if err := s.Remove(keyCtx("key-a"), "tea-1", "key-a"); codedErrorCode(err) != ErrorCannotRemoveSelf {
@@ -185,10 +179,28 @@ func TestAKeyCannotActOnItsCreatorOrAnyKeyBinding(t *testing.T) {
 	if len(g.granted)+len(g.revoked) != 0 {
 		t.Fatalf("tuples written for refused changes: granted=%v revoked=%v", g.granted, g.revoked)
 	}
-	// The other Admin's key may act on admin-1: the guard is on the key's own
-	// creator, not on Admins.
-	if _, err := s.ChangeRole(keyCtx("key-a2"), "tea-1", "admin-1", "DEVELOPER"); err != nil {
-		t.Fatalf("another Admin's key demotes admin-1: %v", err)
+}
+
+// A key changes its creator's role as its creator changes their own
+// (w10/m1106): allowed while another Admin remains, and refused as the last
+// Admin's with Render's sentence.
+func TestAKeyChangesItsCreatorsRoleAsTheCreatorWould(t *testing.T) {
+	st, creators := keyFixture(map[string]string{"key-a": "admin-1", "key-a2": "admin-2"})
+	s := svc(st, newFakeGranter(), nil, rowChecker{st: st})
+	s.Base.KeyCreators = creators
+
+	if _, err := s.ChangeRole(keyCtx("key-a"), "tea-1", "admin-1", "DEVELOPER"); err != nil {
+		t.Fatalf("the key steps its creator down beside a second Admin: %v", err)
+	}
+	if got := st.members["admin-1"].Role; got != "developer" {
+		t.Fatalf("admin-1 = %q, want developer", got)
+	}
+	_, err := s.ChangeRole(keyCtx("key-a2"), "tea-1", "admin-2", "DEVELOPER")
+	if !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != ErrorLastAdmin || !strings.Contains(err.Error(), lastAdminRoleChange) {
+		t.Fatalf("the last Admin's key steps them down: %v code=%q, want %s %q", err, codedErrorCode(err), ErrorLastAdmin, lastAdminRoleChange)
+	}
+	if got := st.members["admin-2"].Role; got != "admin" {
+		t.Fatalf("the last Admin was stepped down anyway: %q", got)
 	}
 }
 

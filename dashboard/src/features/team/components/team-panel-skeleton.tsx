@@ -86,15 +86,10 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
               </div>
             </TableCell>
             <TableCell>
-              {/* The caller can't change their own role or remove themselves,
-                  so MemberRow wraps both controls in PermissionTooltip's
-                  inline-flex span, whose line box is ~4px taller than the
-                  control alone: the skeleton wraps them the same way. A
-                  member reads their own role as text. */}
+              {/* An Admin's own role select is live, as on Render
+                  (w10/m1106). A member reads their own role as text. */}
               {canManage ? (
-                <span className="inline-flex">
-                  <Skeleton className="h-8 w-[7.5rem] @md:w-[150px]" />
-                </span>
+                <Skeleton className="h-8 w-[7.5rem] @md:w-[150px]" />
               ) : (
                 <span className="text-transparent">
                   {t(`team.role.${ownRole(role)}`)}
@@ -102,6 +97,10 @@ export function TeamMembersSkeleton({ canManage }: { canManage: boolean }) {
               )}
             </TableCell>
             <TableCell className="text-right">
+              {/* The caller can't remove themselves, so MemberRow wraps the
+                  disabled Remove in PermissionTooltip's inline-flex span,
+                  whose line box is ~4px taller than the control alone: the
+                  skeleton wraps it the same way. */}
               {canManage ? (
                 <span className="inline-flex">
                   <Button variant="ghost" size="icon" disabled tabIndex={-1}>

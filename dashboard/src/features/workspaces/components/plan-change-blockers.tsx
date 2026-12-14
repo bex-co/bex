@@ -6,12 +6,9 @@ import {
   type Translate,
 } from "@/common/hooks/use-translations";
 import { conjunctionList } from "@/common/lib/format/language";
+import { MEMBER_ROLES_DOCS_URL } from "@/features/team/lib/role-change";
 import { ROLES } from "@/features/team/types";
 import type { PlanChangeBlocker } from "@/features/workspaces/hooks/use-plan-change-blockers";
-
-/** Render's "Workspace limits" docs link, as bex's members page. */
-const WORKSPACE_LIMITS_DOCS_URL =
-  "https://bex.co/docs/platform/members#roles-and-plan-limits";
 
 /** The drawn kinds whose items are people, named "email:role". */
 const PEOPLE_KINDS = new Set(["member_limit", "roles"]);
@@ -173,7 +170,8 @@ function blockerCopy(
         message: t("workspaces.planBlockerWorkspaceLimit", { limit }),
         action: {
           label: t("workspaces.planBlockerWorkspaceLimitsDocs"),
-          href: WORKSPACE_LIMITS_DOCS_URL,
+          // Render's "Workspace limits" docs link, as bex's members page.
+          href: MEMBER_ROLES_DOCS_URL,
         },
       };
     case "secondary_workspaces":

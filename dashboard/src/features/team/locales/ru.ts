@@ -147,18 +147,127 @@ const ruTeam: Record<string, TranslationEntry> = {
     message: "Не удалось удалить этого участника",
     description: "Toast after a failed remove",
   },
-  "team.roleChanged": {
-    message: "Роль обновлена",
-    description: "Toast after a successful role change",
-  },
-  "team.roleChangeError": {
-    message: "Не удалось изменить эту роль",
-    description: "Toast after a failed role change",
-  },
   "team.lastAdminError": {
     message:
       "В рабочем пространстве должен остаться хотя бы один администратор.",
     description: "Toast when the last-admin guard refuses a demote/remove",
+  },
+  "team.roleChangeTitleSelf": {
+    message: "Изменить вашу роль на <b>{role}</b>",
+    description:
+      "Title of Render's role dialog on the caller's own row; <b> marks the role",
+  },
+  "team.roleChangeTitleMember": {
+    message: "Изменить роль этого участника на <b>{role}</b>",
+    description:
+      "Title of Render's role dialog promoting another member; <b> marks the role",
+  },
+  "team.roleChangeToAdminSelf": {
+    message:
+      "С ролью <a>администратора</a> вы получите доступ к конфиденциальной информации рабочего пространства.",
+    description:
+      "Role dialog body when the caller would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeToAdminMember": {
+    message:
+      "С ролью <a>администратора</a> этот участник получит доступ к конфиденциальной информации рабочего пространства.",
+    description:
+      "Role dialog body when another member would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeDemoteSelf": {
+    message:
+      "С ролью «<a>{role}</a>» вы больше не сможете получать доступ к конфиденциальной информации рабочего пространства.",
+    description:
+      "Role dialog body when the caller steps down; {role} is the role with its article; <a> links it to the members docs",
+  },
+  "team.roleChangeNoUndo": {
+    message: "Это действие нельзя будет отменить.",
+    description: "Bold warning in the role dialog when the caller steps down",
+  },
+  "team.roleChangeConfirm": {
+    message: "Изменить",
+    description: "Confirm button of the role dialog",
+  },
+  "team.lastAdminTitle": {
+    message: "В рабочем пространстве должен быть хотя бы один администратор",
+    description:
+      "Title of Render's dialog when the only Admin chooses another role",
+  },
+  "team.lastAdminRoleBody": {
+    message:
+      "Чтобы изменить свою роль, сначала назначьте другому участнику роль <b>администратора</b>.",
+    description: "Body of the last-admin dialog; <b> marks the role name",
+  },
+  "team.roleChangedSelf": {
+    message: "Ваша роль изменена на «{role}».",
+    description:
+      "Toast after the caller changes their own role; {role} is the role in a sentence",
+  },
+  "team.roleChangedMember": {
+    message: "Теперь у {identity} роль «{role}» в {workspace}.",
+    description:
+      "Toast after another member's role changes; {role} is the role with its article",
+  },
+  "team.roleChangeErrorSelf": {
+    message: "К сожалению, не удалось изменить вашу роль. Попробовать ещё раз?",
+    description:
+      "Toast when the caller's own role change fails without a server reason",
+  },
+  "team.roleChangeErrorMember": {
+    message:
+      "К сожалению, не удалось изменить роль этого участника. Попробовать ещё раз?",
+    description:
+      "Toast when another member's role change fails without a server reason",
+  },
+  "team.roleLower.VIEWER": {
+    message: "наблюдатель",
+    description:
+      "The VIEWER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.CONTRIBUTOR": {
+    message: "участник-исполнитель",
+    description:
+      "The CONTRIBUTOR role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.DEVELOPER": {
+    message: "разработчик",
+    description:
+      "The DEVELOPER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.ADMIN": {
+    message: "администратор",
+    description:
+      "The ADMIN role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.BILLING": {
+    message: "оплата",
+    description:
+      "The BILLING role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleWithArticle.VIEWER": {
+    message: "наблюдатель",
+    description:
+      'The VIEWER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.CONTRIBUTOR": {
+    message: "участник-исполнитель",
+    description:
+      'The CONTRIBUTOR role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.DEVELOPER": {
+    message: "разработчик",
+    description:
+      'The DEVELOPER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.ADMIN": {
+    message: "администратор",
+    description:
+      'The ADMIN role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.BILLING": {
+    message: "оплата",
+    description:
+      'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
   "team.revokeInvite": {
     message: "Отозвать",
@@ -254,11 +363,6 @@ const ruTeam: Record<string, TranslationEntry> = {
       "Нельзя удалить самого себя. Вместо этого покиньте рабочее пространство.",
     description:
       "Reason the Remove control is disabled on the caller's own row",
-  },
-  "team.changeOwnRoleReason": {
-    message:
-      "Нельзя изменить собственную роль. Попросите другого администратора изменить её.",
-    description: "Reason the role picker is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "Двухфакторная аутентификация включена",

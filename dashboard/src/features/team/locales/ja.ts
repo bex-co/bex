@@ -147,17 +147,127 @@ const jaTeam: Record<string, TranslationEntry> = {
     message: "そのメンバーを削除できませんでした",
     description: "Toast after a failed remove",
   },
-  "team.roleChanged": {
-    message: "ロールを更新しました",
-    description: "Toast after a successful role change",
-  },
-  "team.roleChangeError": {
-    message: "そのロールを変更できませんでした",
-    description: "Toast after a failed role change",
-  },
   "team.lastAdminError": {
     message: "ワークスペースには、少なくとも 1 人の管理者が必要です。",
     description: "Toast when the last-admin guard refuses a demote/remove",
+  },
+  "team.roleChangeTitleSelf": {
+    message: "自分のロールを <b>{role}</b> に変更",
+    description:
+      "Title of Render's role dialog on the caller's own row; <b> marks the role",
+  },
+  "team.roleChangeTitleMember": {
+    message: "このメンバーのロールを <b>{role}</b> に変更",
+    description:
+      "Title of Render's role dialog promoting another member; <b> marks the role",
+  },
+  "team.roleChangeToAdminSelf": {
+    message:
+      "ロールを<a>管理者</a>に変更すると、ワークスペースの機密情報にアクセスできるようになります。",
+    description:
+      "Role dialog body when the caller would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeToAdminMember": {
+    message:
+      "このメンバーのロールを<a>管理者</a>に変更すると、そのメンバーはワークスペースの機密情報にアクセスできるようになります。",
+    description:
+      "Role dialog body when another member would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeDemoteSelf": {
+    message:
+      "<a>{role}</a>になると、ワークスペースの機密情報にアクセスできなくなります。",
+    description:
+      "Role dialog body when the caller steps down; {role} is the role with its article; <a> links it to the members docs",
+  },
+  "team.roleChangeNoUndo": {
+    message: "この操作は元に戻せません。",
+    description: "Bold warning in the role dialog when the caller steps down",
+  },
+  "team.roleChangeConfirm": {
+    message: "変更",
+    description: "Confirm button of the role dialog",
+  },
+  "team.lastAdminTitle": {
+    message: "ワークスペースには少なくとも 1 人の管理者が必要です",
+    description:
+      "Title of Render's dialog when the only Admin chooses another role",
+  },
+  "team.lastAdminRoleBody": {
+    message:
+      "自分のロールを変更するには、先に別のメンバーに<b>管理者</b>ロールを割り当ててください。",
+    description: "Body of the last-admin dialog; <b> marks the role name",
+  },
+  "team.roleChangedSelf": {
+    message: "ロールを{role}に変更しました。",
+    description:
+      "Toast after the caller changes their own role; {role} is the role in a sentence",
+  },
+  "team.roleChangedMember": {
+    message: "{identity} のロールが {workspace} で{role}になりました。",
+    description:
+      "Toast after another member's role changes; {role} is the role with its article",
+  },
+  "team.roleChangeErrorSelf": {
+    message:
+      "申し訳ありません。ロールを変更できませんでした。もう一度お試しください。",
+    description:
+      "Toast when the caller's own role change fails without a server reason",
+  },
+  "team.roleChangeErrorMember": {
+    message:
+      "申し訳ありません。このメンバーのロールを変更できませんでした。もう一度お試しください。",
+    description:
+      "Toast when another member's role change fails without a server reason",
+  },
+  "team.roleLower.VIEWER": {
+    message: "閲覧者",
+    description:
+      "The VIEWER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.CONTRIBUTOR": {
+    message: "コントリビューター",
+    description:
+      "The CONTRIBUTOR role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.DEVELOPER": {
+    message: "開発者",
+    description:
+      "The DEVELOPER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.ADMIN": {
+    message: "管理者",
+    description:
+      "The ADMIN role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.BILLING": {
+    message: "請求担当",
+    description:
+      "The BILLING role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleWithArticle.VIEWER": {
+    message: "閲覧者",
+    description:
+      'The VIEWER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.CONTRIBUTOR": {
+    message: "コントリビューター",
+    description:
+      'The CONTRIBUTOR role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.DEVELOPER": {
+    message: "開発者",
+    description:
+      'The DEVELOPER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.ADMIN": {
+    message: "管理者",
+    description:
+      'The ADMIN role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.BILLING": {
+    message: "請求担当",
+    description:
+      'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
   "team.revokeInvite": {
     message: "取り消す",
@@ -238,11 +348,6 @@ const jaTeam: Record<string, TranslationEntry> = {
       "自分自身を削除することはできません。代わりにワークスペースから退出してください。",
     description:
       "Reason the Remove control is disabled on the caller's own row",
-  },
-  "team.changeOwnRoleReason": {
-    message:
-      "自分のロールは変更できません。別の管理者に変更を依頼してください。",
-    description: "Reason the role picker is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "二要素認証が有効です",

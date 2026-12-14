@@ -125,7 +125,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "change_workspace_member_role",
 		Title:       "Change workspace member role",
-		Description: "Change a member's role in a workspace. bex extension over Render's MCP.",
+		Description: "Change a member's role in a workspace, your own included; the last admin's step down is refused (LAST_ADMIN). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in changeRoleArgs) (*mcp.CallToolResult, MemberView, error) {
 		member, err := pickMember(in.UserID)
 		if err != nil {

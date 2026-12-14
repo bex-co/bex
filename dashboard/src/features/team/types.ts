@@ -26,9 +26,10 @@ export interface MemberView {
   mfaEnabled: boolean;
   /** False when Kratos lookup misses; true when resolved or identity reader is unwired (w4/070). */
   identityResolved: boolean;
-  /** True on the caller's own row — the server refuses self-removal and self
-   *  role change (CANNOT_REMOVE_SELF / CANNOT_CHANGE_OWN_ROLE). Server-derived
-   *  so the UI never has to match subjects against session data itself. */
+  /** True on the caller's own row — the server refuses self-removal
+   *  (CANNOT_REMOVE_SELF), and the Team page words your own role change as
+   *  Render does (w10/m1106). Server-derived so the UI never has to match
+   *  subjects against session data itself. */
   isSelf: boolean;
   /** The member's uploaded avatar (w1/m648); null or absent when they show
    *  their Gravatar or monogram. */

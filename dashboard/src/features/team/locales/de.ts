@@ -145,17 +145,127 @@ const deTeam: Record<string, TranslationEntry> = {
     message: "Dieses Mitglied konnte nicht entfernt werden",
     description: "Toast after a failed remove",
   },
-  "team.roleChanged": {
-    message: "Rolle aktualisiert",
-    description: "Toast after a successful role change",
-  },
-  "team.roleChangeError": {
-    message: "Diese Rolle konnte nicht geändert werden",
-    description: "Toast after a failed role change",
-  },
   "team.lastAdminError": {
     message: "Ein Workspace muss mindestens einen Admin behalten.",
     description: "Toast when the last-admin guard refuses a demote/remove",
+  },
+  "team.roleChangeTitleSelf": {
+    message: "Deine Rolle zu <b>{role}</b> ändern",
+    description:
+      "Title of Render's role dialog on the caller's own row; <b> marks the role",
+  },
+  "team.roleChangeTitleMember": {
+    message: "Rolle dieses Mitglieds zu <b>{role}</b> ändern",
+    description:
+      "Title of Render's role dialog promoting another member; <b> marks the role",
+  },
+  "team.roleChangeToAdminSelf": {
+    message:
+      "Mit der Rolle <a>Admin</a> erhältst du Zugriff auf sensible Workspace-Informationen.",
+    description:
+      "Role dialog body when the caller would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeToAdminMember": {
+    message:
+      "Mit der Rolle <a>Admin</a> erhält dieses Mitglied Zugriff auf sensible Workspace-Informationen.",
+    description:
+      "Role dialog body when another member would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeDemoteSelf": {
+    message:
+      "Als <a>{role}</a> kannst du nicht mehr auf sensible Workspace-Informationen zugreifen.",
+    description:
+      "Role dialog body when the caller steps down; {role} is the role with its article; <a> links it to the members docs",
+  },
+  "team.roleChangeNoUndo": {
+    message: "Du kannst diese Aktion nicht rückgängig machen.",
+    description: "Bold warning in the role dialog when the caller steps down",
+  },
+  "team.roleChangeConfirm": {
+    message: "Ändern",
+    description: "Confirm button of the role dialog",
+  },
+  "team.lastAdminTitle": {
+    message: "Workspaces brauchen mindestens einen Admin",
+    description:
+      "Title of Render's dialog when the only Admin chooses another role",
+  },
+  "team.lastAdminRoleBody": {
+    message:
+      "Um deine Rolle zu ändern, gib zuerst einem anderen Mitglied die Rolle <b>Admin</b>.",
+    description: "Body of the last-admin dialog; <b> marks the role name",
+  },
+  "team.roleChangedSelf": {
+    message: "Deine Rolle ist jetzt {role}.",
+    description:
+      "Toast after the caller changes their own role; {role} is the role in a sentence",
+  },
+  "team.roleChangedMember": {
+    message: "{identity} hat jetzt die Rolle {role} in {workspace}.",
+    description:
+      "Toast after another member's role changes; {role} is the role with its article",
+  },
+  "team.roleChangeErrorSelf": {
+    message:
+      "Deine Rolle konnte leider nicht geändert werden. Erneut versuchen?",
+    description:
+      "Toast when the caller's own role change fails without a server reason",
+  },
+  "team.roleChangeErrorMember": {
+    message:
+      "Die Rolle dieses Mitglieds konnte leider nicht geändert werden. Erneut versuchen?",
+    description:
+      "Toast when another member's role change fails without a server reason",
+  },
+  "team.roleLower.VIEWER": {
+    message: "Betrachter",
+    description:
+      "The VIEWER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.CONTRIBUTOR": {
+    message: "Contributor",
+    description:
+      "The CONTRIBUTOR role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.DEVELOPER": {
+    message: "Entwickler",
+    description:
+      "The DEVELOPER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.ADMIN": {
+    message: "Admin",
+    description:
+      "The ADMIN role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.BILLING": {
+    message: "Abrechnung",
+    description:
+      "The BILLING role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleWithArticle.VIEWER": {
+    message: "Betrachter",
+    description:
+      'The VIEWER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.CONTRIBUTOR": {
+    message: "Contributor",
+    description:
+      'The CONTRIBUTOR role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.DEVELOPER": {
+    message: "Entwickler",
+    description:
+      'The DEVELOPER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.ADMIN": {
+    message: "Admin",
+    description:
+      'The ADMIN role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.BILLING": {
+    message: "Abrechnung",
+    description:
+      'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
   "team.revokeInvite": {
     message: "Widerrufen",
@@ -242,11 +352,6 @@ const deTeam: Record<string, TranslationEntry> = {
       "Du kannst dich nicht selbst entfernen. Verlasse stattdessen den Workspace.",
     description:
       "Reason the Remove control is disabled on the caller's own row",
-  },
-  "team.changeOwnRoleReason": {
-    message:
-      "Du kannst deine eigene Rolle nicht ändern. Bitte einen anderen Admin, sie zu ändern.",
-    description: "Reason the role picker is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "Zwei-Faktor-Authentifizierung aktiviert",

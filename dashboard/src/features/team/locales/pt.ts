@@ -145,17 +145,127 @@ const ptTeam: Record<string, TranslationEntry> = {
     message: "Não foi possível remover esse membro",
     description: "Toast after a failed remove",
   },
-  "team.roleChanged": {
-    message: "Função atualizada",
-    description: "Toast after a successful role change",
-  },
-  "team.roleChangeError": {
-    message: "Não foi possível alterar essa função",
-    description: "Toast after a failed role change",
-  },
   "team.lastAdminError": {
     message: "Um workspace deve manter pelo menos um administrador.",
     description: "Toast when the last-admin guard refuses a demote/remove",
+  },
+  "team.roleChangeTitleSelf": {
+    message: "Alterar sua função para <b>{role}</b>",
+    description:
+      "Title of Render's role dialog on the caller's own row; <b> marks the role",
+  },
+  "team.roleChangeTitleMember": {
+    message: "Alterar a função deste membro para <b>{role}</b>",
+    description:
+      "Title of Render's role dialog promoting another member; <b> marks the role",
+  },
+  "team.roleChangeToAdminSelf": {
+    message:
+      "Com a função de <a>administrador</a>, você terá acesso a informações confidenciais do workspace.",
+    description:
+      "Role dialog body when the caller would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeToAdminMember": {
+    message:
+      "Com a função de <a>administrador</a>, este membro terá acesso a informações confidenciais do workspace.",
+    description:
+      "Role dialog body when another member would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeDemoteSelf": {
+    message:
+      "Você não poderá mais acessar informações confidenciais do workspace como <a>{role}</a>.",
+    description:
+      "Role dialog body when the caller steps down; {role} is the role with its article; <a> links it to the members docs",
+  },
+  "team.roleChangeNoUndo": {
+    message: "Você não poderá desfazer esta ação.",
+    description: "Bold warning in the role dialog when the caller steps down",
+  },
+  "team.roleChangeConfirm": {
+    message: "Atualizar",
+    description: "Confirm button of the role dialog",
+  },
+  "team.lastAdminTitle": {
+    message: "Workspaces precisam ter pelo menos um administrador",
+    description:
+      "Title of Render's dialog when the only Admin chooses another role",
+  },
+  "team.lastAdminRoleBody": {
+    message:
+      "Para alterar sua função, primeiro atribua a função de <b>administrador</b> a outro membro.",
+    description: "Body of the last-admin dialog; <b> marks the role name",
+  },
+  "team.roleChangedSelf": {
+    message: "Sua função agora é {role}.",
+    description:
+      "Toast after the caller changes their own role; {role} is the role in a sentence",
+  },
+  "team.roleChangedMember": {
+    message: "{identity} agora tem a função de {role} em {workspace}.",
+    description:
+      "Toast after another member's role changes; {role} is the role with its article",
+  },
+  "team.roleChangeErrorSelf": {
+    message:
+      "Desculpe. Não conseguimos atualizar sua função. Tentar novamente?",
+    description:
+      "Toast when the caller's own role change fails without a server reason",
+  },
+  "team.roleChangeErrorMember": {
+    message:
+      "Desculpe. Não conseguimos atualizar a função deste membro. Tentar novamente?",
+    description:
+      "Toast when another member's role change fails without a server reason",
+  },
+  "team.roleLower.VIEWER": {
+    message: "visualizador",
+    description:
+      "The VIEWER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.CONTRIBUTOR": {
+    message: "colaborador",
+    description:
+      "The CONTRIBUTOR role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.DEVELOPER": {
+    message: "desenvolvedor",
+    description:
+      "The DEVELOPER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.ADMIN": {
+    message: "administrador",
+    description:
+      "The ADMIN role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.BILLING": {
+    message: "faturamento",
+    description:
+      "The BILLING role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleWithArticle.VIEWER": {
+    message: "visualizador",
+    description:
+      'The VIEWER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.CONTRIBUTOR": {
+    message: "colaborador",
+    description:
+      'The CONTRIBUTOR role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.DEVELOPER": {
+    message: "desenvolvedor",
+    description:
+      'The DEVELOPER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.ADMIN": {
+    message: "administrador",
+    description:
+      'The ADMIN role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.BILLING": {
+    message: "faturamento",
+    description:
+      'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
   "team.revokeInvite": {
     message: "Revogar",
@@ -245,11 +355,6 @@ const ptTeam: Record<string, TranslationEntry> = {
     message: "Você não pode remover a si mesmo. Saia do workspace.",
     description:
       "Reason the Remove control is disabled on the caller's own row",
-  },
-  "team.changeOwnRoleReason": {
-    message:
-      "Você não pode alterar sua própria função. Peça a outro administrador para alterá-la.",
-    description: "Reason the role picker is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "Autenticação de dois fatores ativada",

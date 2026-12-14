@@ -5,7 +5,6 @@ import { Button } from "@/common/components/ui/button";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ROLES, type MemberView, type Role } from "@/features/team/types";
-import { memberActionReasonKeys } from "@/features/team/lib/member-action-reasons";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import {
   MemberIdentity,
@@ -22,7 +21,7 @@ export interface MemberRowProps {
   requireTwoFactor?: boolean;
   changing: boolean;
   removing: boolean;
-  onChangeRole: (userId: string, role: Role) => void;
+  onChangeRole: (role: Role) => void;
   onRemove: (userId: string) => void;
 }
 
@@ -34,11 +33,12 @@ export interface MemberRowProps {
  * muted secondary line (w6/m10).
  *
  * The caller's own row carries the self rule the server enforces (w5/m101):
- * nobody removes themselves or changes their own role here (Leave workspace is
- * the exit). Its controls stay rendered but disabled with the reason (the m50
- * always-rendered-disabled pattern); the inline server error remains the
- * backstop for the last-admin rule and for races. The workspace's creator is
- * an ordinary Admin, as on Render, and gets no special treatment (w5/m372).
+ * nobody removes themselves here (Leave workspace is the exit), so its Remove
+ * stays rendered but disabled with the reason (the m50 always-rendered-disabled
+ * pattern). Its role select works as on Render (w10/m1106): the Team page
+ * asks first, and refuses the last Admin with Render's dialog. The workspace's
+ * creator is an ordinary Admin, as on Render, and gets no special treatment
+ * (w5/m372).
  *
  * While the workspace requires two-factor authentication (w22/m402), a member
  * with no second factor carries "2FA required, not enabled" in place of the
@@ -56,11 +56,9 @@ export function MemberRow({
 }: MemberRowProps) {
   const { t } = useTranslations();
   const identity = member.email || member.userId;
-  const reasonKeys = memberActionReasonKeys(member);
-  const removeReason = reasonKeys.removeReason
-    ? t(reasonKeys.removeReason)
-    : null;
-  const roleReason = reasonKeys.roleReason ? t(reasonKeys.roleReason) : null;
+  // "You cannot remove yourself" names Leave workspace (w5/m102), the exit
+  // that replaces self-removal.
+  const removeReason = member.isSelf ? t("team.removeSelfReason") : null;
   const twoFactorMissing =
     requireTwoFactor && member.identityResolved && !member.mfaEnabled;
 
@@ -123,16 +121,14 @@ export function MemberRow({
       </TableCell>
       <TableCell>
         {canManage ? (
-          <PermissionTooltip reason={roleReason}>
-            <RoleSelect
-              value={member.role}
-              roles={ROLES}
-              label={(role) => t(`team.role.${role}`)}
-              ariaLabel={t("team.roleFor", { identity })}
-              disabled={changing || roleReason !== null}
-              onChange={(role) => onChangeRole(member.userId, role)}
-            />
-          </PermissionTooltip>
+          <RoleSelect
+            value={member.role}
+            roles={ROLES}
+            label={(role) => t(`team.role.${role}`)}
+            ariaLabel={t("team.roleFor", { identity })}
+            disabled={changing}
+            onChange={onChangeRole}
+          />
         ) : (
           <span>{t(`team.role.${member.role}`)}</span>
         )}

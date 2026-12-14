@@ -18,7 +18,7 @@ vi.mock("sonner", () => ({
 import { useChangeRole } from "@/features/team/hooks/use-change-role";
 import { useRemoveMember } from "@/features/team/hooks/use-remove-member";
 
-const LAST_ADMIN = "A workspace must keep at least one admin.";
+const LAST_ADMIN = "Workspaces must have at least one admin.";
 
 beforeEach(() => {
   mockUseMutation.mockReset();
@@ -42,7 +42,18 @@ describe.each([
     async () => {
       const { result } = renderHook(() => useChangeRole("tea-1"));
       await act(async () => {
-        await result.current.changeRole("admin-1", "VIEWER");
+        await result.current.changeRole(
+          {
+            userId: "admin-1",
+            email: "",
+            role: "ADMIN",
+            createdAt: null,
+            mfaEnabled: false,
+            identityResolved: true,
+            isSelf: true,
+          },
+          "VIEWER",
+        );
       });
     },
   ],

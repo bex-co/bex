@@ -552,3 +552,123 @@ describe("remove-member dialog discloses key revocation", () => {
     expect(screen.getByText(/may break automation/i)).toBeInTheDocument();
   });
 });
+
+// w10/m1106: a role chosen in a row's select follows Render's role state
+// machine — the only Admin gets the last-Admin dialog, another member's change
+// below Admin applies at once, and your own row or a promotion to Admin asks
+// first with Render's words.
+describe("role changes follow Render's dialogs (w10/m1106)", () => {
+  const me: MemberView = {
+    userId: "usr-me",
+    email: "me@example.com",
+    role: "ADMIN",
+    createdAt: null,
+    mfaEnabled: false,
+    identityResolved: true,
+    isSelf: true,
+  };
+  const otherAdmin: MemberView = {
+    ...me,
+    userId: "usr-a2",
+    email: "a2@example.com",
+    isSelf: false,
+  };
+  const dev: MemberView = {
+    ...me,
+    userId: "usr-dev",
+    email: "dev@example.com",
+    role: "DEVELOPER",
+    isSelf: false,
+  };
+
+  async function choose(identity: string, role: string) {
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("combobox", { name: `Role for ${identity}` }),
+    );
+    await user.click(await screen.findByRole("option", { name: role }));
+    return user;
+  }
+
+  beforeEach(() => {
+    changeRole.mockResolvedValue(true);
+  });
+
+  it("applies another member's change below Admin at once, with no dialog", async () => {
+    teamState.members = [me, otherAdmin, dev];
+    render(<TeamPanel />);
+
+    await choose("dev@example.com", "Viewer");
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(changeRole).toHaveBeenCalledWith(dev, "VIEWER");
+    await vi.waitFor(() => expect(refetch).toHaveBeenCalled());
+  });
+
+  it("asks before promoting another member to Admin", async () => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    const user = await choose("dev@example.com", "Admin");
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Update this member’s role to admin",
+    });
+    expect(dialog).toHaveTextContent(
+      "Updating this member’s role to admin will give them access to sensitive workspace information.",
+    );
+    expect(dialog).toHaveTextContent("dev@example.com");
+    expect(changeRole).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Update" }));
+    expect(changeRole).toHaveBeenCalledWith(dev, "ADMIN");
+  });
+
+  it("asks before you step down, and warns it cannot be undone", async () => {
+    teamState.members = [me, otherAdmin, dev];
+    render(<TeamPanel />);
+
+    let user = await choose("me@example.com", "Developer");
+    let dialog = screen.getByRole("dialog", {
+      name: "Update your role to developer",
+    });
+    expect(dialog).toHaveTextContent(
+      "You will no longer be able to access sensitive workspace information as a developer.",
+    );
+    expect(dialog).toHaveTextContent(
+      "You will not be able to undo this action.",
+    );
+
+    // Close leaves the role as it was.
+    await user.click(
+      within(dialog).getAllByRole("button", { name: "Close" })[0]!,
+    );
+    expect(changeRole).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    user = await choose("me@example.com", "Developer");
+    dialog = screen.getByRole("dialog", {
+      name: "Update your role to developer",
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Update" }));
+    expect(changeRole).toHaveBeenCalledWith(me, "DEVELOPER");
+  });
+
+  it("shows the only Admin Render's last-admin dialog and changes nothing", async () => {
+    teamState.members = [me, dev];
+    render(<TeamPanel />);
+
+    const user = await choose("me@example.com", "Developer");
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Workspaces must have at least one admin",
+    });
+    expect(dialog).toHaveTextContent(
+      "To update your role, first assign another member the admin role.",
+    );
+    expect(changeRole).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(changeRole).not.toHaveBeenCalled();
+  });
+});

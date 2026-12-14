@@ -28,7 +28,12 @@ import { useChangeRole } from "@/features/team/hooks/use-change-role";
 import { useRemoveMember } from "@/features/team/hooks/use-remove-member";
 import { useResendInvite } from "@/features/team/hooks/use-resend-invite";
 import { MemberRow } from "@/features/team/components/member-row";
-import type { Role } from "@/features/team/types";
+import {
+  LastAdminDialog,
+  RoleChangeDialog,
+} from "@/features/team/components/role-change-dialog";
+import { roleChangeStep } from "@/features/team/lib/role-change";
+import type { MemberView, Role } from "@/features/team/types";
 import { InviteMemberDialog } from "@/features/team/components/invite-member-dialog";
 import { PendingInvitesTable } from "@/features/team/components/member-controls";
 import { TeamMembersSkeleton } from "@/features/team/components/team-panel-skeleton";
@@ -45,18 +50,34 @@ import { TeamMembersSkeleton } from "@/features/team/components/team-panel-skele
  * from `useCurrentWorkspace()`, which ran its own `workspaces` query and always
  * returned `workspaces[0]` (the account's original auto-provisioned workspace),
  * so after a switch this page kept managing the wrong workspace's members.
+ *
+ * A role chosen in a row's select goes through Render's steps
+ * (roleChangeStep, w10/m1106): the only Admin gets the last-Admin dialog,
+ * another member's change below Admin applies at once, and your own row or a
+ * promotion to Admin asks first.
  */
 export function TeamPanel() {
   const { t } = useTranslations();
   const { currentWorkspaceId: workspaceId, currentWorkspace } = useWorkspace();
   const { members, invites, seats, loading, error, canManage, refetch } =
     useTeam(workspaceId);
-  const { changeRole, changing } = useChangeRole(workspaceId ?? "");
+  const { changeRole, changing } = useChangeRole(
+    workspaceId ?? "",
+    currentWorkspace?.name,
+  );
   const { removeMember, revokeInvite, removing } = useRemoveMember(
     workspaceId ?? "",
   );
   const { resendInvite, resending } = useResendInvite(workspaceId ?? "");
   const [search, setSearch] = useState("");
+  // The change awaiting Render's dialog. Kept after the dialog closes so its
+  // text stays put while it animates out.
+  const [roleChange, setRoleChange] = useState<{
+    member: MemberView;
+    role: Role;
+  } | null>(null);
+  const [roleChangeOpen, setRoleChangeOpen] = useState(false);
+  const [lastAdminOpen, setLastAdminOpen] = useState(false);
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const filteredMembers = useMemo(
     () =>
@@ -72,8 +93,23 @@ export function TeamPanel() {
 
   const initialLoading = loading && members.length === 0;
 
-  async function handleChangeRole(userId: string, role: Role) {
-    if (await changeRole(userId, role)) await refetch();
+  async function applyRoleChange(member: MemberView, role: Role) {
+    if (await changeRole(member, role)) await refetch();
+  }
+  function handleChangeRole(member: MemberView, role: Role) {
+    if (role === member.role) return;
+    const admins = members.filter((m) => m.role === "ADMIN").length;
+    switch (roleChangeStep(member, role, admins)) {
+      case "last-admin":
+        setLastAdminOpen(true);
+        return;
+      case "apply":
+        void applyRoleChange(member, role);
+        return;
+      case "confirm":
+        setRoleChange({ member, role });
+        setRoleChangeOpen(true);
+    }
   }
   async function handleRemove(userId: string) {
     if (await removeMember(userId)) await refetch();
@@ -167,9 +203,7 @@ export function TeamPanel() {
                       requireTwoFactor={currentWorkspace?.requireTwoFactor}
                       changing={changing === member.userId}
                       removing={removing === member.userId}
-                      onChangeRole={(userId, role) =>
-                        void handleChangeRole(userId, role)
-                      }
+                      onChangeRole={(role) => handleChangeRole(member, role)}
                       onRemove={(userId) => void handleRemove(userId)}
                     />
                   ))}
@@ -213,6 +247,16 @@ export function TeamPanel() {
             ) : null}
           </>
         )}
+        <RoleChangeDialog
+          open={roleChangeOpen}
+          change={roleChange}
+          onOpenChange={setRoleChangeOpen}
+          onConfirm={() => {
+            if (roleChange)
+              void applyRoleChange(roleChange.member, roleChange.role);
+          }}
+        />
+        <LastAdminDialog open={lastAdminOpen} onOpenChange={setLastAdminOpen} />
       </CardContent>
     </Card>
   );

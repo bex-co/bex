@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemberRow } from "@/features/team/components/member-row";
-import { memberActionReasonKeys } from "@/features/team/lib/member-action-reasons";
 import type { MemberView } from "@/features/team/types";
 
 function member(overrides: Partial<MemberView> = {}): MemberView {
@@ -149,22 +148,22 @@ describe("MemberRow — membership invariants (w5/m101)", () => {
   // A disabled control swallows pointer events, so PermissionTooltip wraps it
   // in a focusable trigger span that carries the reason. Radix renders the
   // content into a portal jsdom never mounts, so the row test asserts the
-  // trigger is there (the permission-tooltip test's own convention) and the
-  // reason mapping is asserted directly against memberActionReasonKeys below.
+  // trigger is there (the permission-tooltip test's own convention).
   function expectExplainedTriggers(count: number) {
     expect(
       document.querySelectorAll('[data-slot="tooltip-trigger"]'),
     ).toHaveLength(count);
   }
 
-  it("disables Remove and the role picker on the caller's own row, and says why", () => {
+  it("disables Remove on the caller's own row and says why, but not the role select (w10/m1106)", () => {
     renderRow({ isSelf: true });
 
     expect(screen.getByText("You")).toBeInTheDocument();
     // The control is present but refused — not hidden (the m50 pattern).
     expect(screen.getByRole("button", { name: /^Remove \S/ })).toBeDisabled();
-    expect(screen.getByRole("combobox")).toBeDisabled();
-    expectExplainedTriggers(2); // the role picker and the Remove action
+    expectExplainedTriggers(1); // the Remove action only
+    // Your own role changes as on Render: the Team page asks first.
+    expect(screen.getByRole("combobox")).toBeEnabled();
   });
 
   it("leaves an ordinary teammate fully actionable", () => {
@@ -174,17 +173,6 @@ describe("MemberRow — membership invariants (w5/m101)", () => {
     expect(screen.getByRole("button", { name: /^Remove \S/ })).toBeEnabled();
     expect(screen.getByRole("combobox")).toBeEnabled();
     expectExplainedTriggers(0); // nothing to explain — nothing is refused
-  });
-
-  it("names the refusal each row would hit: only the caller's own", () => {
-    expect(memberActionReasonKeys(member())).toEqual({
-      removeReason: null,
-      roleReason: null,
-    });
-    expect(memberActionReasonKeys(member({ isSelf: true }))).toEqual({
-      removeReason: "team.removeSelfReason",
-      roleReason: "team.changeOwnRoleReason",
-    });
   });
 
   // w4/150: every row used to read "combobox, Admin" and "Remove, button".

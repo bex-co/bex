@@ -57,34 +57,40 @@ query usersAndPendingForTeam($ownerId: String!) {
 # parent, = user | team). bex's model type `workspace` is that entity; its
 # five member roles + capability split match Render's exactly (docs/ADR012-auth.md).
 
-# --- Membership-invariant comparison (w5/m101, 2026-09-16; amended w5/m372) -----
-# bex refuses two member mutations Render's surface also does not offer:
-# removing yourself (CANNOT_REMOVE_SELF) and changing your own role
-# (CANNOT_CHANGE_OWN_ROLE). Both are 409 + a stable code on REST, GraphQL and
-# MCP alike (internal/members/membership_refusal_parity_test.go). Until w5/m372
-# (2026-11-13) bex also refused removing or demoting the workspace's creator
-# (OWNER_CANNOT_BE_REMOVED, OWNER_ROLE_CANNOT_CHANGE); Render has no Owner role
-# ("A workspace's creator is automatically assigned this role", Admin:
-# render.com/docs/team-members), so those refusals are retired.
+# --- Membership-invariant comparison (w5/m101, 2026-09-16; amended w5/m372, w10/m1106)
+# bex refuses one member mutation Render's surface also does not offer:
+# removing yourself (CANNOT_REMOVE_SELF), a 409 + a stable code on REST, GraphQL
+# and MCP alike (internal/members/membership_refusal_parity_test.go). Until
+# w5/m372 (2026-11-13) bex also refused removing or demoting the workspace's
+# creator (OWNER_CANNOT_BE_REMOVED, OWNER_ROLE_CANNOT_CHANGE); Render has no
+# Owner role ("A workspace's creator is automatically assigned this role",
+# Admin: render.com/docs/team-members), so those refusals are retired.
 #
-# EVIDENCE LIMIT — the Render side of this comparison is NOT captured. The
+# Until w10/m1106 (2026-12-14) bex refused changing your own role too
+# (CANNOT_CHANGE_OWN_ROLE). Render's dashboard bundle shows it permitted: its
+# role dialog takes the signed-in member's own row ("Update your role to
+# <role>", "You will not be able to undo this action.") and refuses only the
+# last admin ("Workspaces must have at least one admin" / "To update your role,
+# first assign another member the admin role."; WorkspaceSettings-CWKEvxNl.js,
+# read 2026-12-13 and 2026-12-14). That was the drift this note asked to file,
+# and it is fixed: an Admin changes their own role on every surface unless it
+# leaves no admin (LAST_ADMIN, 400, Render's sentence).
+#
+# EVIDENCE LIMIT — the Render side of the API comparison is NOT captured. The
 # capture above is the Team Members *read* query only; Render's remove /
 # change-role mutations were never captured, and the captured workspace has a
-# single member, so neither a self-removal nor an owner removal can be
-# exercised against it without destroying a real team. The refusals below are
-# therefore recorded as bex's own membership invariants, grounded in bex's
-# onboarding coupling (docs/ADR024-members.md § The membership-invariant
-# matrix), NOT as a mirrored Render behavior. Render's documented shape is
-# consistent with them — team members leave a team through a separate "Leave
-# team" action rather than by removing themselves from the members list — but
-# that is documentation, not a capture from this workspace's tier.
+# single member, so neither a self-removal nor a self role change can be
+# exercised against it without destroying a real team. The own-role rule
+# follows Render's dashboard bundle; the self-removal refusal is bex's own,
+# consistent with Render's documented shape — team members leave a team
+# through a separate "Leave team" action rather than by removing themselves
+# from the members list — but that is documentation, not a capture.
 #
 # The OWNER binding (tenants.owner_identity_id, which onboarding re-resolves)
 # has no Render counterpart. Since w5/m372 the store ends it in the same
 # transaction as the creator's removal, demotion or leave, so it no longer
 # constrains who may be removed (docs/ADR024-members.md). Should a live capture
-# ever show Render permitting a self-removal or own-role change, that is drift
-# to file — it has not been observed either way.
+# ever show Render permitting a self-removal, that is drift to file.
 
 # --- Leave workspace (w5/m102, 2026-09-17) --------------------------------------
 # bex ships a dedicated exit verb: REST DELETE /v1/workspaces/{id}/members/me,

@@ -146,17 +146,126 @@ const koTeam: Record<string, TranslationEntry> = {
     message: "해당 멤버를 제거하지 못했습니다",
     description: "Toast after a failed remove",
   },
-  "team.roleChanged": {
-    message: "역할을 업데이트했습니다",
-    description: "Toast after a successful role change",
-  },
-  "team.roleChangeError": {
-    message: "해당 역할을 변경하지 못했습니다",
-    description: "Toast after a failed role change",
-  },
   "team.lastAdminError": {
     message: "워크스페이스에는 관리자가 최소 한 명 있어야 합니다.",
     description: "Toast when the last-admin guard refuses a demote/remove",
+  },
+  "team.roleChangeTitleSelf": {
+    message: "내 역할을 <b>{role}</b>(으)로 변경",
+    description:
+      "Title of Render's role dialog on the caller's own row; <b> marks the role",
+  },
+  "team.roleChangeTitleMember": {
+    message: "이 구성원의 역할을 <b>{role}</b>(으)로 변경",
+    description:
+      "Title of Render's role dialog promoting another member; <b> marks the role",
+  },
+  "team.roleChangeToAdminSelf": {
+    message:
+      "역할을 <a>관리자</a>로 변경하면 워크스페이스의 민감한 정보에 접근할 수 있습니다.",
+    description:
+      "Role dialog body when the caller would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeToAdminMember": {
+    message:
+      "이 구성원의 역할을 <a>관리자</a>로 변경하면 이 구성원이 워크스페이스의 민감한 정보에 접근할 수 있습니다.",
+    description:
+      "Role dialog body when another member would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeDemoteSelf": {
+    message:
+      "<a>{role}</a> 역할로는 더 이상 워크스페이스의 민감한 정보에 접근할 수 없습니다.",
+    description:
+      "Role dialog body when the caller steps down; {role} is the role with its article; <a> links it to the members docs",
+  },
+  "team.roleChangeNoUndo": {
+    message: "이 작업은 되돌릴 수 없습니다.",
+    description: "Bold warning in the role dialog when the caller steps down",
+  },
+  "team.roleChangeConfirm": {
+    message: "변경",
+    description: "Confirm button of the role dialog",
+  },
+  "team.lastAdminTitle": {
+    message: "워크스페이스에는 관리자가 최소 한 명 있어야 합니다",
+    description:
+      "Title of Render's dialog when the only Admin chooses another role",
+  },
+  "team.lastAdminRoleBody": {
+    message:
+      "내 역할을 변경하려면 먼저 다른 구성원에게 <b>관리자</b> 역할을 지정하세요.",
+    description: "Body of the last-admin dialog; <b> marks the role name",
+  },
+  "team.roleChangedSelf": {
+    message: "내 역할이 {role}(으)로 변경되었습니다.",
+    description:
+      "Toast after the caller changes their own role; {role} is the role in a sentence",
+  },
+  "team.roleChangedMember": {
+    message: "{identity}님의 {workspace} 역할이 {role}(으)로 변경되었습니다.",
+    description:
+      "Toast after another member's role changes; {role} is the role with its article",
+  },
+  "team.roleChangeErrorSelf": {
+    message: "죄송합니다. 역할을 변경하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Toast when the caller's own role change fails without a server reason",
+  },
+  "team.roleChangeErrorMember": {
+    message:
+      "죄송합니다. 이 구성원의 역할을 변경하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Toast when another member's role change fails without a server reason",
+  },
+  "team.roleLower.VIEWER": {
+    message: "뷰어",
+    description:
+      "The VIEWER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.CONTRIBUTOR": {
+    message: "기여자",
+    description:
+      "The CONTRIBUTOR role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.DEVELOPER": {
+    message: "개발자",
+    description:
+      "The DEVELOPER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.ADMIN": {
+    message: "관리자",
+    description:
+      "The ADMIN role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.BILLING": {
+    message: "결제 담당자",
+    description:
+      "The BILLING role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleWithArticle.VIEWER": {
+    message: "뷰어",
+    description:
+      'The VIEWER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.CONTRIBUTOR": {
+    message: "기여자",
+    description:
+      'The CONTRIBUTOR role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.DEVELOPER": {
+    message: "개발자",
+    description:
+      'The DEVELOPER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.ADMIN": {
+    message: "관리자",
+    description:
+      'The ADMIN role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.BILLING": {
+    message: "결제 담당자",
+    description:
+      'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
   "team.revokeInvite": {
     message: "취소",
@@ -236,11 +345,6 @@ const koTeam: Record<string, TranslationEntry> = {
     message: "본인은 제거할 수 없습니다. 대신 워크스페이스를 나가세요.",
     description:
       "Reason the Remove control is disabled on the caller's own row",
-  },
-  "team.changeOwnRoleReason": {
-    message:
-      "본인의 역할은 변경할 수 없습니다. 다른 관리자에게 변경을 요청하세요.",
-    description: "Reason the role picker is disabled on the caller's own row",
   },
   "team.mfaEnabledTooltip": {
     message: "2단계 인증 사용 중",

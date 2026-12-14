@@ -67,8 +67,9 @@ function MemberRow({
   const { t } = useTranslations();
   const identity = member.email || member.userId;
   const role = toOrganizationRole(member.role);
-  // The caller's own role and membership are another Owner's to change
-  // (CANNOT_CHANGE_OWN_ROLE, CANNOT_REMOVE_SELF), as on a workspace.
+  // The caller's own org role and membership are another Owner's to change
+  // (CANNOT_CHANGE_OWN_ROLE, CANNOT_REMOVE_SELF): Render's org Members menu
+  // offers Promote and Demote on every row but your own.
   const manageable = canManage && !member.isSelf;
   const guestWorkspace = member.workspaces[0];
 

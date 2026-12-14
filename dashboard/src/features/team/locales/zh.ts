@@ -144,17 +144,122 @@ const zhTeam: Record<string, TranslationEntry> = {
     message: "无法移除该成员",
     description: "Toast after a failed remove",
   },
-  "team.roleChanged": {
-    message: "角色已更新",
-    description: "Toast after a successful role change",
-  },
-  "team.roleChangeError": {
-    message: "无法更改该角色",
-    description: "Toast after a failed role change",
-  },
   "team.lastAdminError": {
     message: "工作区必须至少保留一名管理员。",
     description: "Toast when the last-admin guard refuses a demote/remove",
+  },
+  "team.roleChangeTitleSelf": {
+    message: "将你的角色更改为<b>{role}</b>",
+    description:
+      "Title of Render's role dialog on the caller's own row; <b> marks the role",
+  },
+  "team.roleChangeTitleMember": {
+    message: "将此成员的角色更改为<b>{role}</b>",
+    description:
+      "Title of Render's role dialog promoting another member; <b> marks the role",
+  },
+  "team.roleChangeToAdminSelf": {
+    message: "将你的角色更改为<a>管理员</a>后，你将可以访问工作区的敏感信息。",
+    description:
+      "Role dialog body when the caller would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeToAdminMember": {
+    message:
+      "将此成员的角色更改为<a>管理员</a>后，该成员将可以访问工作区的敏感信息。",
+    description:
+      "Role dialog body when another member would become Admin; <a> links the role to the members docs",
+  },
+  "team.roleChangeDemoteSelf": {
+    message: "作为<a>{role}</a>，你将无法再访问工作区的敏感信息。",
+    description:
+      "Role dialog body when the caller steps down; {role} is the role with its article; <a> links it to the members docs",
+  },
+  "team.roleChangeNoUndo": {
+    message: "此操作无法撤销。",
+    description: "Bold warning in the role dialog when the caller steps down",
+  },
+  "team.roleChangeConfirm": {
+    message: "更改",
+    description: "Confirm button of the role dialog",
+  },
+  "team.lastAdminTitle": {
+    message: "工作区必须至少有一名管理员",
+    description:
+      "Title of Render's dialog when the only Admin chooses another role",
+  },
+  "team.lastAdminRoleBody": {
+    message: "要更改你的角色，请先将<b>管理员</b>角色分配给其他成员。",
+    description: "Body of the last-admin dialog; <b> marks the role name",
+  },
+  "team.roleChangedSelf": {
+    message: "你的角色已更改为{role}。",
+    description:
+      "Toast after the caller changes their own role; {role} is the role in a sentence",
+  },
+  "team.roleChangedMember": {
+    message: "{identity} 现在是 {workspace} 的{role}。",
+    description:
+      "Toast after another member's role changes; {role} is the role with its article",
+  },
+  "team.roleChangeErrorSelf": {
+    message: "抱歉，我们无法更改你的角色。要重试吗？",
+    description:
+      "Toast when the caller's own role change fails without a server reason",
+  },
+  "team.roleChangeErrorMember": {
+    message: "抱歉，我们无法更改此成员的角色。要重试吗？",
+    description:
+      "Toast when another member's role change fails without a server reason",
+  },
+  "team.roleLower.VIEWER": {
+    message: "查看者",
+    description:
+      "The VIEWER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.CONTRIBUTOR": {
+    message: "贡献者",
+    description:
+      "The CONTRIBUTOR role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.DEVELOPER": {
+    message: "开发者",
+    description:
+      "The DEVELOPER role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.ADMIN": {
+    message: "管理员",
+    description:
+      "The ADMIN role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleLower.BILLING": {
+    message: "账单",
+    description:
+      "The BILLING role inside a sentence (Render writes it lowercase in English)",
+  },
+  "team.roleWithArticle.VIEWER": {
+    message: "查看者",
+    description:
+      'The VIEWER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.CONTRIBUTOR": {
+    message: "贡献者",
+    description:
+      'The CONTRIBUTOR role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.DEVELOPER": {
+    message: "开发者",
+    description:
+      'The DEVELOPER role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.ADMIN": {
+    message: "管理员",
+    description:
+      'The ADMIN role inside a sentence with its article, as in "as a developer"',
+  },
+  "team.roleWithArticle.BILLING": {
+    message: "账单",
+    description:
+      'The BILLING role inside a sentence with its article, as in "as a developer"',
   },
   "team.revokeInvite": {
     message: "撤销",
@@ -243,10 +348,6 @@ const zhTeam: Record<string, TranslationEntry> = {
     message: "你不能移除自己。请改用离开工作区。",
     description:
       "Reason the Remove control is disabled on the caller's own row",
-  },
-  "team.changeOwnRoleReason": {
-    message: "你不能更改自己的角色。请让其他管理员更改。",
-    description: "Reason the role picker is disabled on the caller's own row",
   },
   "team.identityUnresolvedTooltip": {
     message: "无法查找此成员的账户。在管理员移除之前，他们仍占用一个席位。",

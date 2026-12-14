@@ -43,9 +43,10 @@ import (
 // and bex's /v1/workspaces/{id}/members), GraphQL and MCP surfaces: an Admin's
 // API key changes a member's role and removes a member, as Render's key with
 // "Update member roles and remove members" does. A Developer's key is refused;
-// a key never acts on its creator or on a key's binding; a key whose grant
-// lacks the permission is refused under an Admin creator; and once the Admin
-// is demoted their key is refused on its next request.
+// a key never removes its creator nor acts on a key's binding, and changes its
+// creator's role as its creator may (w10/m1106); a key whose grant lacks the
+// permission is refused under an Admin creator; and once the Admin is demoted
+// their key is refused on its next request.
 //
 //	BEX_TEST_DB_URI=postgres://…/postgres?sslmode=disable \
 //	BEX_TEST_OPENFGA_URL=http://127.0.0.1:58085 \
@@ -188,7 +189,7 @@ func TestAPIKeyManagesMembersAsItsCreatorE2E(t *testing.T) {
 		switch {
 		case rec.Code < 300:
 			return ""
-		case rec.Code == http.StatusForbidden || rec.Code == http.StatusConflict:
+		case rec.Code == http.StatusForbidden || rec.Code == http.StatusConflict || rec.Code == http.StatusBadRequest:
 			var body struct {
 				Code string `json:"code"`
 			}
@@ -211,7 +212,7 @@ func TestAPIKeyManagesMembersAsItsCreatorE2E(t *testing.T) {
 		if !isError {
 			return ""
 		}
-		for _, code := range []string{members.ErrorCannotChangeOwnRole, members.ErrorCannotRemoveSelf, members.ErrorMemberIsMachine, core.KeyPermissionDeniedCode} {
+		for _, code := range []string{members.ErrorLastAdmin, members.ErrorCannotRemoveSelf, members.ErrorMemberIsMachine, core.KeyPermissionDeniedCode} {
 			if strings.Contains(text, code) {
 				return code
 			}
@@ -293,18 +294,17 @@ func TestAPIKeyManagesMembersAsItsCreatorE2E(t *testing.T) {
 		if code := s.remove(keyOf(keyD), target); code != "FORBIDDEN" {
 			t.Errorf("%s: a Developer's key removes = %q, want FORBIDDEN", s.name, code)
 		}
-		// A key never acts on its creator, in either direction, or on a key's
-		// binding (its own or another's).
-		for _, to := range []string{"DEVELOPER", "ADMIN"} {
-			if code := s.change(keyOf(keyA), admin, to); code != members.ErrorCannotChangeOwnRole {
-				t.Errorf("%s: a key sets its creator to %s = %q", s.name, to, code)
-			}
+		// A key never removes its creator, nor acts on a key's binding (its
+		// own or another's). Naming its creator's current role is the no-op it
+		// is for the creator.
+		if code := s.change(keyOf(keyA), admin, "ADMIN"); code != "" {
+			t.Errorf("%s: a key sets its creator to the role they hold = %q", s.name, code)
 		}
 		if code := s.remove(keyOf(keyA), admin); code != members.ErrorCannotRemoveSelf {
 			t.Errorf("%s: a key removes its creator = %q", s.name, code)
 		}
 		if s.name != "REST /v1/owners" { // a key has no own- user id to name
-			if code := s.change(keyOf(keyA), keyA, "VIEWER"); code != members.ErrorCannotChangeOwnRole {
+			if code := s.change(keyOf(keyA), keyA, "VIEWER"); code != members.ErrorMemberIsMachine {
 				t.Errorf("%s: a key re-roles its own binding = %q", s.name, code)
 			}
 			if code := s.change(keyOf(keyA), keyA2, "VIEWER"); code != members.ErrorMemberIsMachine {
@@ -324,10 +324,22 @@ func TestAPIKeyManagesMembersAsItsCreatorE2E(t *testing.T) {
 		t.Fatalf("a refused change moved a row: admin=%s target=%s keyA=%s keyA2=%s",
 			roleOf(admin), roleOf(target), roleOf(keyA), roleOf(keyA2))
 	}
-	// The other Admin's key may change admin's role: the guard is on each
-	// key's own creator.
-	if code := surfaces[1].change(keyOf(keyA2), admin, "DEVELOPER"); code != "" {
-		t.Fatalf("another Admin's key demotes admin = %s", code)
+	// A key steps its own creator down, as its creator may step themselves
+	// down beside another Admin (w10/m1106).
+	if code := surfaces[0].change(keyOf(keyA), admin, "DEVELOPER"); code != "" {
+		t.Fatalf("an Admin's key steps its creator down = %s", code)
+	}
+	if roleOf(admin) != "developer" || roleOf(keyA) != "developer" {
+		t.Fatalf("after the step down: admin=%s keyA=%s, want both developer", roleOf(admin), roleOf(keyA))
+	}
+	// admin2 is now the last Admin: their key cannot step them down.
+	for _, s := range surfaces {
+		if code := s.change(keyOf(keyA2), admin2, "DEVELOPER"); code != members.ErrorLastAdmin {
+			t.Errorf("%s: the last Admin's key steps them down = %q, want %s", s.name, code, members.ErrorLastAdmin)
+		}
+	}
+	if roleOf(admin2) != "admin" {
+		t.Fatalf("the last Admin was stepped down: %s", roleOf(admin2))
 	}
 
 	// admin is now a Developer: their key is refused on its very next request,

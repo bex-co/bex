@@ -98,11 +98,9 @@ const (
 	// leaving is the deliberate verb (w5/m102), not a side effect of the admin
 	// surface.
 	ErrorCannotRemoveSelf = "CANNOT_REMOVE_SELF"
-	// ErrorCannotChangeOwnRole refuses self-promotion and self-demotion alike —
-	// a role change is something another admin does to you.
-	ErrorCannotChangeOwnRole = "CANNOT_CHANGE_OWN_ROLE"
-	// ErrorLastAdmin refuses removing or demoting a workspace's last admin,
-	// which would leave nobody to administer it.
+	// ErrorLastAdmin refuses removing or demoting a workspace's last admin, or
+	// their leaving, which would leave nobody to administer it. It is the one
+	// refusal an admin's change of their own role meets (w10/m1106).
 	ErrorLastAdmin = "LAST_ADMIN"
 	// ErrorMemberIsMachine refuses a member verb aimed at an API key's binding
 	// (w5/m103). Such a row exists so the key resolves to its workspace and
@@ -1248,18 +1246,14 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 	if err := s.guardCallerRoleSettled(ctx, workspaceID); err != nil {
 		return MemberView{}, err
 	}
-	// w5/m101: refused before the role is even parsed — a self role change is
-	// not a validation question, and the refusal must not depend on whether the
-	// caller happened to name their current role.
-	if err := guardSelf(ctx, subject, ErrorCannotChangeOwnRole,
-		"you cannot change your own role; ask another admin to change it"); err != nil {
-		return MemberView{}, err
-	}
+	// An admin may change their own role, as on Render (w10/m1106: its role
+	// dialog takes the signed-in member's own row, "Update your role to …").
+	// The last admin is refused below, like any demotion of the last admin.
 	if s.Store == nil {
 		return MemberView{}, ErrMembersUnavailable
 	}
-	creatorRole, err := s.keyCreatorRole(ctx, workspaceID, subject, ErrorCannotChangeOwnRole,
-		"an API key cannot change its creator's role; ask another admin to change it")
+	// An API key re-roles its creator as the creator re-roles themselves.
+	creatorRole, err := s.keyCreatorRole(ctx, workspaceID, subject, nil)
 	if err != nil {
 		return MemberView{}, err
 	}
@@ -1312,11 +1306,11 @@ func (s *Service) ChangeRole(ctx context.Context, workspaceID, member, role stri
 			return MemberView{}, err
 		}
 	}
-	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, role); err != nil {
+	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, role, lastAdminRoleChange); err != nil {
 		return MemberView{}, err
 	}
 	if err := s.Store.UpdateMemberRole(ctx, workspaceID, subject, role); err != nil {
-		return MemberView{}, mapStoreErr(err)
+		return MemberView{}, mapLastAdminErr(err, lastAdminRoleChange)
 	}
 	if m.Role == "admin" {
 		// A demoted creator's binding ended with the row (w5/m372).
@@ -1480,8 +1474,8 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 	if s.Store == nil {
 		return ErrMembersUnavailable
 	}
-	creatorRole, err := s.keyCreatorRole(ctx, workspaceID, subject, ErrorCannotRemoveSelf,
-		"an API key cannot remove its creator from a workspace; its creator can leave the workspace instead")
+	creatorRole, err := s.keyCreatorRole(ctx, workspaceID, subject, core.NewConflictError(ErrorCannotRemoveSelf,
+		"an API key cannot remove its creator from a workspace; its creator can leave the workspace instead", nil))
 	if err != nil {
 		return err
 	}
@@ -1495,10 +1489,10 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 	if err := guardKeyCreatorRole(creatorRole, m.Role, m.Role); err != nil {
 		return err
 	}
-	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, ""); err != nil {
+	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, "", lastAdminRemove); err != nil {
 		return err
 	}
-	revokedKeys, err := s.endMembership(ctx, workspaceID, subject, m.Role)
+	revokedKeys, err := s.endMembership(ctx, workspaceID, subject, m.Role, lastAdminRemove)
 	if err != nil {
 		return err
 	}
@@ -1539,7 +1533,7 @@ func (s *Service) Remove(ctx context.Context, workspaceID, member string) error 
 //     Best effort: the membership has ended, so a failure is logged.
 //  5. Evict the subject's cached workspace resolution (invalidateResolution).
 func (s *Service) endMembership(
-	ctx context.Context, workspaceID, subject, role string,
+	ctx context.Context, workspaceID, subject, role, lastAdmin string,
 ) (int, error) {
 	revokedKeys, err := s.disposeMemberKeys(ctx, workspaceID, subject)
 	if err != nil {
@@ -1552,7 +1546,7 @@ func (s *Service) endMembership(
 		return 0, err
 	}
 	if err := s.Store.RemoveMember(ctx, workspaceID, subject); err != nil {
-		return 0, mapStoreErr(err)
+		return 0, mapLastAdminErr(err, lastAdmin)
 	}
 	if role == "admin" {
 		s.revokeRegrantedAdmin(ctx, workspaceID, subject)
@@ -1608,10 +1602,10 @@ func (s *Service) LeaveWorkspace(ctx context.Context, workspaceID string) error 
 	if err := guardMachine(m); err != nil {
 		return err
 	}
-	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, ""); err != nil {
+	if err := s.guardLastAdmin(ctx, workspaceID, m.Role, "", lastAdminLeave); err != nil {
 		return err
 	}
-	revokedKeys, err := s.endMembership(ctx, workspaceID, id.Subject, m.Role)
+	revokedKeys, err := s.endMembership(ctx, workspaceID, id.Subject, m.Role, lastAdminLeave)
 	if err != nil {
 		return err
 	}
@@ -1790,10 +1784,9 @@ func guardMachine(m store.TenantMember) error {
 		"that is an API key's workspace binding, not a member; manage it on the API keys page", nil)
 }
 
-// guardSelf refuses a member verb aimed at the caller's own subject. The two
-// verbs return distinct codes because their recovery paths differ: removal is
-// replaced by Leave workspace (w5/m102), a role change is something another
-// admin performs.
+// guardSelf refuses a member verb aimed at the caller's own subject: a
+// removal, which Leave workspace replaces (w5/m102), and an org role change.
+// A workspace role change is not refused (w10/m1106).
 //
 // Machine callers are subjects too (tenant_members holds Hydra client ids
 // alongside Kratos identity ids), so an API key cannot drop its own binding
@@ -1814,9 +1807,10 @@ func guardSelf(ctx context.Context, subject, code, msg string) error {
 // workspaceID, read from their row (the source of truth, uncached), or "" when
 // the caller is not a bex API key. It refuses:
 //
-//   - the creator as the target, with guardSelf's code: the key acts for that
-//     person, so this is them acting on their own membership (and a removal
-//     would end the key with them);
+//   - the creator as the target, with selfRefusal when it is not nil: the key
+//     acts for that person, so this is them acting on their own membership (a
+//     removal would end the key with them). A role change passes nil: a key
+//     re-roles its creator as its creator re-roles themselves (w10/m1106);
 //   - a key with no recorded creator, or one whose creator is not a person in
 //     this workspace (a key minted by a key, a creator who left): no person
 //     stands behind it whose role could cap it;
@@ -1827,13 +1821,13 @@ func guardSelf(ctx context.Context, subject, code, msg string) error {
 // guardKeyCreatorRole then compares the roles. The relation checks already
 // cap the key at its creator (core.keyCeiling); this is the same rule stated
 // over roles, independent of the model.
-func (s *Service) keyCreatorRole(ctx context.Context, workspaceID, subject, selfCode, selfMsg string) (string, error) {
+func (s *Service) keyCreatorRole(ctx context.Context, workspaceID, subject string, selfRefusal error) (string, error) {
 	creator, isKey, err := s.KeyCreator(ctx)
 	if err != nil || !isKey {
 		return "", err
 	}
-	if creator == subject {
-		return "", core.NewConflictError(selfCode, selfMsg, nil)
+	if creator == subject && selfRefusal != nil {
+		return "", selfRefusal
 	}
 	// A key with no recorded creator ("") has no row either.
 	row, err := s.Store.GetTenantMember(ctx, workspaceID, creator)
@@ -1886,16 +1880,27 @@ func RoleWithin(role, ceiling string) bool {
 	return false
 }
 
+// The last-admin refusal's messages are Render's last-admin dialog
+// (WorkspaceSettings bundle, read 2026-12-14 for w10/m1106): its title
+// "Workspaces must have at least one admin", then the recovery for the verb
+// it refused. Render's dialog names none for a removal.
+const (
+	lastAdminRemove     = "Workspaces must have at least one admin."
+	lastAdminRoleChange = lastAdminRemove + " To update your role, first assign another member the admin role."
+	lastAdminLeave      = lastAdminRemove + " To leave the workspace, first assign another member the admin role."
+)
+
 // errLastAdmin is minted once, for the service guard and the store backstop
-// (mapStoreErr) alike, so the refusal reads the same whichever layer caught it.
-func errLastAdmin() error {
-	return core.NewBadRequestError(ErrorLastAdmin, "cannot remove or demote the last admin of a workspace", nil)
+// (mapLastAdminErr) alike, so the refusal reads the same whichever layer
+// caught it. msg is one of the lastAdmin messages above.
+func errLastAdmin(msg string) error {
+	return core.NewBadRequestError(ErrorLastAdmin, msg, nil)
 }
 
 // guardLastAdmin refuses a change that would leave a workspace with zero admins:
-// demoting (newRole != "admin") or removing (newRole == "") its only admin. A
-// change that keeps or adds an admin is always allowed.
-func (s *Service) guardLastAdmin(ctx context.Context, workspaceID, currentRole, newRole string) error {
+// demoting (newRole != "admin") or removing (newRole == "") its only admin,
+// with msg. A change that keeps or adds an admin is always allowed.
+func (s *Service) guardLastAdmin(ctx context.Context, workspaceID, currentRole, newRole, msg string) error {
 	if currentRole != "admin" || newRole == "admin" {
 		return nil
 	}
@@ -1904,9 +1909,19 @@ func (s *Service) guardLastAdmin(ctx context.Context, workspaceID, currentRole, 
 		return err
 	}
 	if admins <= 1 {
-		return errLastAdmin()
+		return errLastAdmin(msg)
 	}
 	return nil
+}
+
+// mapLastAdminErr is mapStoreErr for a write the store refuses as the last
+// admin's (its in-transaction count, the backstop for a race the service guard
+// lost), answering with the verb's msg as guardLastAdmin does.
+func mapLastAdminErr(err error, msg string) error {
+	if errors.Is(err, store.ErrLastAdmin) {
+		return errLastAdmin(msg)
+	}
+	return mapStoreErr(err)
 }
 
 // grantRole writes a member's role tuple, skipping the write when it already
@@ -2055,7 +2070,7 @@ func mapStoreErr(err error) error {
 	case errors.Is(err, store.ErrNotFound):
 		return fmt.Errorf("%w: %v", core.ErrNotFound, err)
 	case errors.Is(err, store.ErrLastAdmin):
-		return errLastAdmin()
+		return errLastAdmin(lastAdminRemove)
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInvalid):
 		return fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 	default:

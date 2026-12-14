@@ -616,8 +616,14 @@ func (s *Service) authorizeRemoveFromOrganization(ctx context.Context, orgID, me
 	return ctx, err
 }
 
+// ErrorCannotChangeOwnOrgRole refuses an Owner's change of their own org
+// role. Render's org Members menu offers Promote to owner and Demote from
+// owner on every row but your own (the Members bundle chunk), unlike a
+// workspace's role select, which takes your own row (w10/m1106).
+const ErrorCannotChangeOwnOrgRole = "CANNOT_CHANGE_OWN_ROLE"
+
 // ChangeOrganizationRole sets a person's org role: Owner, Member or Guest.
-// Owner only, never their own (as a workspace role change). The last Owner
+// Owner only, never their own (ErrorCannotChangeOwnOrgRole). The last Owner
 // cannot be demoted, and a Guest belongs to at most one org workspace.
 func (s *Service) ChangeOrganizationRole(ctx context.Context, orgID, member, role string) (OrganizationMemberView, error) {
 	subject, rerr := s.resolveMember(ctx, member)
@@ -635,7 +641,7 @@ func (s *Service) ChangeOrganizationRole(ctx context.Context, orgID, member, rol
 	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, object); err != nil {
 		return OrganizationMemberView{}, err
 	}
-	if err := guardSelf(ctx, subject, ErrorCannotChangeOwnRole, "you cannot change your own org role; ask another Owner to change it"); err != nil {
+	if err := guardSelf(ctx, subject, ErrorCannotChangeOwnOrgRole, "you cannot change your own org role; ask another Owner to change it"); err != nil {
 		return OrganizationMemberView{}, err
 	}
 	orgs, ok := s.organizations()
@@ -759,7 +765,7 @@ func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member stri
 		if err != nil {
 			return mapStoreErr(err)
 		}
-		if err := s.guardLastAdmin(ctx, ws, wm.Role, ""); err != nil {
+		if err := s.guardLastAdmin(ctx, ws, wm.Role, "", lastAdminRemove); err != nil {
 			return core.NewConflictError(core.CodeOrganizationMemberLastAdmin,
 				"they are the last admin of an organization workspace; make someone else its admin first",
 				map[string]any{"organizationId": orgID, "workspaceId": ws})
@@ -767,7 +773,7 @@ func (s *Service) RemoveFromOrganization(ctx context.Context, orgID, member stri
 		memberships = append(memberships, wm)
 	}
 	for _, wm := range memberships {
-		revokedKeys, err := s.endMembership(ctx, wm.TenantID, subject, wm.Role)
+		revokedKeys, err := s.endMembership(ctx, wm.TenantID, subject, wm.Role, lastAdminRemove)
 		if err != nil {
 			return err
 		}

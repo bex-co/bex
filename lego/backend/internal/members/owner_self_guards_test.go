@@ -23,6 +23,7 @@ import (
 	"go/parser"
 	"go/token"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,8 +32,9 @@ import (
 )
 
 // owner_self_guards_test.go covers the membership-invariant matrix
-// (docs/ADR024-members.md): nobody acts on their own membership through the
-// manage-members verbs (w5/m101), and the workspace's creator is an ordinary
+// (docs/ADR024-members.md): nobody removes themselves through the
+// manage-members verbs (w5/m101), an Admin may change their own role
+// (w10/m1106), and the workspace's creator is an ordinary
 // Admin whose binding ends with their admin membership (w5/m372). The
 // real-Postgres half — no resurrection through onboarding — lives in
 // internal/api/members_owner_pg_test.go.
@@ -167,15 +169,16 @@ func TestChangeRoleAllowsReassertingTheOwnerAsAdmin(t *testing.T) {
 func TestTheLastAdminStaysTheFloorForTheCreator(t *testing.T) {
 	// The creator as the only admin cannot leave: the last-admin rule is the
 	// floor for every admin, the creator included. (Nobody else could demote
-	// or remove them, and guardSelf refuses doing either to yourself.)
+	// or remove them, guardSelf refuses removing yourself, and the same floor
+	// refuses demoting yourself.)
 	st := newFakeStore(store.PlanPro)
 	st.ownerSubject = "owner-1"
 	st.seedMember("owner-1", "admin")
 	st.seedMember("dev-1", "developer")
 	s := svc(st, newFakeGranter(), nil, nil)
 
-	if err := s.LeaveWorkspace(ctxWith("owner-1"), "tea-1"); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("the only admin leaving: %v, want the last-admin refusal", err)
+	if err := s.LeaveWorkspace(ctxWith("owner-1"), "tea-1"); !errors.Is(err, core.ErrBadRequest) || !strings.HasSuffix(err.Error(), lastAdminLeave) {
+		t.Fatalf("the only admin leaving: %v, want the last-admin refusal %q", err, lastAdminLeave)
 	}
 	if st.ownerSubject != "owner-1" || st.members["owner-1"].Role != "admin" {
 		t.Fatalf("a refused leave changed the creator: binding %q role %q", st.ownerSubject, st.members["owner-1"].Role)
@@ -213,21 +216,44 @@ func TestRemoveRefusesSelf(t *testing.T) {
 	}
 }
 
-func TestChangeRoleRefusesOwnRole(t *testing.T) {
+// An Admin changes their own role, as on Render (w10/m1106: its role dialog
+// takes the signed-in member's own row), and the change holds at once: the
+// row and the tuple move, and the caller no longer manages members. The last
+// Admin is refused with Render's sentence.
+func TestAnAdminChangesTheirOwnRoleUnlessTheLastAdmin(t *testing.T) {
 	st := ownerWorkspace(t, "owner-1", "admin-2")
-	s := svc(st, newFakeGranter(), nil, nil)
+	g := newFakeGranter()
+	s := svc(st, g, nil, rowChecker{st: st})
 
-	for _, role := range []string{"developer", "admin"} {
-		// Both directions: a self-demotion and a self "promotion" to the role the
-		// caller already holds. Neither is a teammate-management action.
-		_, err := s.ChangeRole(ctxWith("admin-2"), "tea-1", "admin-2", role)
-		if !errors.Is(err, core.ErrConflict) || codedErrorCode(err) != ErrorCannotChangeOwnRole {
-			t.Fatalf("self role change to %s: %v code=%q, want ErrConflict/%s",
-				role, err, codedErrorCode(err), ErrorCannotChangeOwnRole)
-		}
+	v, err := s.ChangeRole(ctxWith("admin-2"), "tea-1", "admin-2", "DEVELOPER")
+	if err != nil {
+		t.Fatalf("an Admin steps down beside a second Admin: %v", err)
 	}
-	if st.members["admin-2"].Role != "admin" {
-		t.Errorf("caller changed their own role anyway: %q", st.members["admin-2"].Role)
+	if v.Role != "DEVELOPER" || !v.IsSelf {
+		t.Errorf("answer = %+v, want the caller's own row at DEVELOPER", v)
+	}
+	if got := st.members["admin-2"].Role; got != "developer" {
+		t.Fatalf("row = %q, want developer", got)
+	}
+	if !slices.Contains(g.revoked, key("admin", "tea-1", "user:admin-2")) || !slices.Contains(g.granted, key("developer", "tea-1", "user:admin-2")) {
+		t.Errorf("tuples: revoked=%v granted=%v, want admin revoked and developer granted", g.revoked, g.granted)
+	}
+	// Stepping back up is managing members, which a Developer may not do.
+	if _, err := s.ChangeRole(ctxWith("admin-2"), "tea-1", "admin-2", "ADMIN"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("the former Admin promotes themselves back: %v, want ErrForbidden", err)
+	}
+
+	// owner-1 is now the last Admin: refused.
+	_, err = s.ChangeRole(ctxWith("owner-1"), "tea-1", "owner-1", "DEVELOPER")
+	if !errors.Is(err, core.ErrBadRequest) || codedErrorCode(err) != ErrorLastAdmin || !strings.HasSuffix(err.Error(), lastAdminRoleChange) {
+		t.Fatalf("the last Admin steps down: %v code=%q, want %s %q", err, codedErrorCode(err), ErrorLastAdmin, lastAdminRoleChange)
+	}
+	if got := st.members["owner-1"].Role; got != "admin" {
+		t.Fatalf("the last Admin stepped down anyway: %q", got)
+	}
+	// Naming the role they hold is the no-op it is for anyone.
+	if v, err := s.ChangeRole(ctxWith("owner-1"), "tea-1", "owner-1", "ADMIN"); err != nil || v.Role != "ADMIN" {
+		t.Fatalf("the last Admin keeps their role: %+v %v", v, err)
 	}
 }
 
@@ -298,10 +324,12 @@ func TestListMarksTheOwnerAndTheCallersOwnRow(t *testing.T) {
 //
 // Two shapes are legal, distinguished by whether the verb names its target:
 //
-//   - TEAMMATE-TARGETED (takes a `subject` parameter, e.g. Remove/ChangeRole):
-//     must run guardSelf (acting on yourself is not managing a teammate),
-//     guardLastAdmin, and keyCreatorRole + guardKeyCreatorRole (an API key
-//     acts for its creator: never on them, never above them, w9/116).
+//   - TEAMMATE-TARGETED (takes a `member` or `subject` parameter, e.g.
+//     Remove/ChangeRole): must run guardLastAdmin and keyCreatorRole +
+//     guardKeyCreatorRole (an API key acts for its creator: never above them,
+//     w9/116), and, when it ends a membership, guardSelf (removing yourself is
+//     not managing a teammate; Leave workspace is the exit). A role change
+//     needs no guardSelf: an Admin may change their own role (w10/m1106).
 //   - SELF-ONLY (no subject parameter, e.g. LeaveWorkspace): the subject comes
 //     from the caller's identity, so guardSelf is meaningless; it must run
 //     guardLastAdmin. A self-only verb that grew a subject parameter would fall
@@ -326,14 +354,15 @@ func TestMemberMutatingVerbsRunTheGuards(t *testing.T) {
 	mutators := map[string]bool{
 		"RemoveMember": true, "UpdateMemberRole": true, "endMembership": true,
 	}
+	ends := map[string]bool{"RemoveMember": true, "endMembership": true}
 
-	checked := 0
+	checked, named := 0, 0
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
 			continue
 		}
-		var mutates, self, lastAdmin, keyCreator, keyRole bool
+		var mutates, ending, self, lastAdmin, keyCreator, keyRole bool
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -343,6 +372,9 @@ func TestMemberMutatingVerbsRunTheGuards(t *testing.T) {
 			case *ast.SelectorExpr:
 				if mutators[f.Sel.Name] {
 					mutates = true
+				}
+				if ends[f.Sel.Name] {
+					ending = true
 				}
 				switch f.Sel.Name {
 				case "guardLastAdmin":
@@ -365,28 +397,30 @@ func TestMemberMutatingVerbsRunTheGuards(t *testing.T) {
 		}
 		checked++
 		if namesASubject(fn) {
-			if !self || !lastAdmin || !keyCreator || !keyRole {
-				t.Errorf("%s writes membership on a named subject without its guards: guardSelf=%v guardLastAdmin=%v keyCreatorRole=%v guardKeyCreatorRole=%v",
-					fn.Name.Name, self, lastAdmin, keyCreator, keyRole)
+			if (ending && !self) || !lastAdmin || !keyCreator || !keyRole {
+				t.Errorf("%s writes membership on a named subject without its guards: ends a membership=%v guardSelf=%v guardLastAdmin=%v keyCreatorRole=%v guardKeyCreatorRole=%v",
+					fn.Name.Name, ending, self, lastAdmin, keyCreator, keyRole)
 			}
+			named++
 			continue
 		}
 		if !lastAdmin {
 			t.Errorf("%s writes membership for the caller without the last-admin guard", fn.Name.Name)
 		}
 	}
-	if checked != 3 {
-		t.Fatalf("membership-mutating verbs found = %d, want 3 (Remove, ChangeRole, LeaveWorkspace) — "+
-			"a verb was added or renamed; extend the matrix in docs/ADR024-members.md with it", checked)
+	if checked != 3 || named != 2 {
+		t.Fatalf("membership-mutating verbs found = %d (%d naming their target), want 3 (Remove, ChangeRole, LeaveWorkspace; the first two named) — "+
+			"a verb was added or renamed; extend the matrix in docs/ADR024-members.md with it", checked, named)
 	}
 }
 
-// namesASubject reports whether the verb takes a caller-supplied subject — the
-// difference between "manage this teammate" and "act on myself".
+// namesASubject reports whether the verb takes a caller-supplied target — the
+// difference between "manage this teammate" and "act on myself". The verbs
+// take it as `member` (a usr- id or a subject, w9/m1016).
 func namesASubject(fn *ast.FuncDecl) bool {
 	for _, param := range fn.Type.Params.List {
 		for _, name := range param.Names {
-			if name.Name == "subject" {
+			if name.Name == "subject" || name.Name == "member" {
 				return true
 			}
 		}
