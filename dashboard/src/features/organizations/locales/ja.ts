@@ -230,33 +230,17 @@ const jaOrganizations: Record<string, TranslationEntry> = {
     message: "まだワークスペースに所属していません",
     description: "Org member table: a Guest who belongs to no workspace",
   },
-  "organizations.roleFor": {
-    message: "{identity} の組織ロール",
-    description: "Accessible name of an org member's role select",
-  },
-  "organizations.removeMember": {
-    message: "{identity} を組織から削除",
-    description: "Accessible name of an org member row's remove button",
-  },
   "organizations.removeTitle": {
-    message: "組織から削除しますか？",
+    message: "このメンバーを削除しますか？",
     description: "Org member remove confirmation title",
   },
-  "organizations.removeConfirm": {
-    message:
-      "{identity} は組織とそのすべてのワークスペースにアクセスできなくなり、それらのワークスペースでの API キーも取り消されます。",
-    description: "Org member remove confirmation description",
-  },
-  "organizations.remove": {
-    message: "削除",
-    description: "Org member remove confirmation: confirm button",
-  },
   "organizations.removed": {
-    message: "{identity} を組織から削除しました。",
+    message: "{identity} をこの組織から削除しました。",
     description: "Toast after removing an org member",
   },
   "organizations.removeFailed": {
-    message: "{identity} を削除できませんでした。",
+    message:
+      "{identity} をこの組織から削除できませんでした。もう一度お試しください。",
     description: "Org member removal failure with no stated reason",
   },
   "organizations.roleChanged": {
@@ -320,23 +304,11 @@ const jaOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.pendingTitle": {
     message: "保留中の招待",
-    description: "Org Members page: the pending invite list heading",
+    description: "Org Members page: the Pending invites tab (Render's words)",
   },
   "organizations.colEmail": {
     message: "メール",
     description: "Org pending invite table column: the invitee's email",
-  },
-  "organizations.revokeInvite": {
-    message: "取り消す",
-    description: "Org pending invite row action",
-  },
-  "organizations.inviteRevoked": {
-    message: "{email} への招待を取り消しました。",
-    description: "Toast after revoking an org invite",
-  },
-  "organizations.revokeFailed": {
-    message: "招待を取り消せませんでした。",
-    description: "Org invite revoke failure with no stated reason",
   },
 
   "organizations.nameTitle": {
@@ -891,6 +863,115 @@ const jaOrganizations: Record<string, TranslationEntry> = {
   "organizations.removeMemberItem": {
     message: "メンバーを削除",
     description: "Org member row menu: remove the member from the org",
+  },
+  "organizations.membersTab": {
+    message: "メンバー",
+    description:
+      "Org Members page: the tab listing the members (Render's words)",
+  },
+  "organizations.colInviteExpiry": {
+    message: "招待の有効期限",
+    description:
+      "Org Pending invites table column: when the invite lapses, or lapsed (Render's words)",
+  },
+  "organizations.inviteActions": {
+    message: "{email} の操作",
+    description: "Accessible name of an org pending invite row's actions menu",
+  },
+  "organizations.cancelInvite": {
+    message: "招待をキャンセル",
+    description:
+      "Org pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "organizations.cancelInviteTitle": {
+    message: "招待をキャンセルしますか？",
+    description: "Title of Render's dialog cancelling a pending org invite",
+  },
+  "organizations.cancelInviteBody": {
+    message:
+      "<b>{email}</b> に送った招待をキャンセルすると、この相手は組織に参加できなくなります。",
+    description:
+      "Cancel invite dialog body; <b> wraps the invitee's email (Render's words)",
+  },
+  "organizations.inviteCanceled": {
+    message: "{email} への招待をキャンセルしました。",
+    description: "Toast after cancelling an org invite (Render's words)",
+  },
+  "organizations.cancelInviteFailed": {
+    message:
+      "{email} への招待をキャンセルできませんでした。もう一度お試しください。",
+    description:
+      "Cancel invite dialog: the cancellation failed with no stated reason (Render's words)",
+  },
+  "organizations.promoteItem": {
+    message: "オーナーに昇格",
+    description:
+      "Org member row menu: make the member an Owner, after Render's dialog (Render's words)",
+  },
+  "organizations.demoteItem": {
+    message: "オーナーから降格",
+    description:
+      "Org member row menu: make an Owner a Member, at once as on Render (Render's words)",
+  },
+  "organizations.makeGuestItem": {
+    message: "ゲストにする",
+    description:
+      "Org member row menu: make a Member a Guest, who reaches a single workspace (bex's own item)",
+  },
+  "organizations.makeMemberItem": {
+    message: "メンバーにする",
+    description: "Org member row menu: make a Guest a Member (bex's own item)",
+  },
+  "organizations.promoteTitle": {
+    message: "このメンバーを昇格しますか？",
+    description: "Title of Render's dialog promoting an org member to Owner",
+  },
+  "organizations.promoteDescription": {
+    message: "<who>{identity}</who> を昇格することを確認してください",
+    description:
+      "Promote dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.promoteBody": {
+    message:
+      "<b>{identity}</b> を<b>オーナー</b>に昇格すると、組織の機密情報にアクセスできるようになります。",
+    description:
+      "Promote dialog body; <b> wraps the member's email and the role (Render's words)",
+  },
+  "organizations.promoteConfirm": {
+    message: "オーナーに昇格",
+    description: "Promote dialog confirm button (Render's words)",
+  },
+  "organizations.promoted": {
+    message: "{identity} をオーナーに昇格しました。",
+    description:
+      "Toast after promoting an org member to Owner (Render's words)",
+  },
+  "organizations.promoteFailed": {
+    message:
+      "{identity} をオーナーに昇格できませんでした。もう一度お試しください。",
+    description:
+      "Toast when promoting an org member to Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.demoted": {
+    message: "{identity} をオーナーから降格しました。",
+    description: "Toast after demoting an org Owner to Member (Render's words)",
+  },
+  "organizations.demoteFailed": {
+    message:
+      "{identity} をオーナーから降格できませんでした。もう一度お試しください。",
+    description:
+      "Toast when demoting an org Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.removeDescription": {
+    message: "<who>{identity}</who> を削除することを確認してください",
+    description:
+      "Remove member dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.removeBody": {
+    message:
+      "<b>{identity}</b> を組織から削除すると、組織のすべてのワークスペースからも削除されます：",
+    description:
+      "Remove member dialog: over the org workspaces the member leaves; <b> wraps their email (Render's words)",
   },
   "organizations.detailsOwner": {
     message: "オーナー",

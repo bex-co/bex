@@ -92,23 +92,61 @@ export function useInviteOrganizationMember(
   return { invite, busy: loading, problem, clearProblem };
 }
 
+/**
+ * A row menu's change of someone's org role: Render's Promote to owner and
+ * Demote from owner (its `updateMemberRole` actions, which make an Owner or a
+ * Member), and bex's own Make guest and Make member (Render's Guests come
+ * from its identity provider, which bex has not).
+ */
+export type OrganizationRoleChange = "promote" | "demote" | "guest" | "member";
+
+/** Each change's role, and the keys of its toast and its failure. */
+const ROLE_CHANGES: Record<
+  OrganizationRoleChange,
+  { role: OrganizationRole; success: string; failure: string }
+> = {
+  promote: {
+    role: "OWNER",
+    success: "organizations.promoted",
+    failure: "organizations.promoteFailed",
+  },
+  demote: {
+    role: "MEMBER",
+    success: "organizations.demoted",
+    failure: "organizations.demoteFailed",
+  },
+  guest: {
+    role: "GUEST",
+    success: "organizations.roleChanged",
+    failure: "organizations.roleChangeFailed",
+  },
+  member: {
+    role: "MEMBER",
+    success: "organizations.roleChanged",
+    failure: "organizations.roleChangeFailed",
+  },
+};
+
 export interface OrganizationMemberActionsResult {
   changeRole: (
     userId: string,
     identity: string,
-    role: OrganizationRole,
+    change: OrganizationRoleChange,
   ) => Promise<boolean>;
-  remove: (userId: string, identity: string) => Promise<boolean>;
-  revokeInvite: (inviteId: string, email: string) => Promise<boolean>;
+  /** Null once removed, else the refusal, which the dialog shows. */
+  remove: (userId: string, identity: string) => Promise<string | null>;
+  /** Null once cancelled, else the refusal, which the dialog shows. */
+  cancelInvite: (inviteId: string, email: string) => Promise<string | null>;
   /** The userId or invite id an action is in flight for, or null. */
   busy: string | null;
 }
 
 /**
  * An Owner's member controls: change someone's org role, remove them from the
- * org (and so from every org workspace), revoke a pending invite. Each refusal
- * is a toast in the user's words; ORGANIZATION_MEMBER_LAST_ADMIN names the
- * workspace through `workspaceName`.
+ * org (and so from every org workspace), cancel a pending invite, each worded
+ * as Render's Members page words it. A role change's refusal is a toast; a
+ * removal's or a cancellation's comes back for its dialog.
+ * ORGANIZATION_MEMBER_LAST_ADMIN names the workspace through `workspaceName`.
  */
 export function useOrganizationMemberActions(
   organizationId: string,
@@ -127,46 +165,49 @@ export function useOrganizationMemberActions(
     RevokeOrganizationInviteDocument,
     MEMBER_QUERIES,
   );
-  const { busy, run } = useKeyedOrganizationAction(workspaceName);
+  const { busy, run, attempt } = useKeyedOrganizationAction(workspaceName);
 
   const changeRole = useCallback(
-    (userId: string, identity: string, role: OrganizationRole) =>
-      run(
+    (userId: string, identity: string, change: OrganizationRoleChange) => {
+      const { role, success, failure } = ROLE_CHANGES[change];
+      const values = {
+        identity,
+        role: t(ORGANIZATION_ROLE_LABEL_KEYS[role]),
+      };
+      return run(
         userId,
         () =>
           changeRoleMutation({
             variables: { organizationId, userId, role },
           }),
-        t("organizations.roleChanged", {
-          identity,
-          role: t(ORGANIZATION_ROLE_LABEL_KEYS[role]),
-        }),
-        t("organizations.roleChangeFailed"),
-      ),
+        t(success, values),
+        t(failure, values),
+      );
+    },
     [run, changeRoleMutation, organizationId, t],
   );
 
   const remove = useCallback(
     (userId: string, identity: string) =>
-      run(
+      attempt(
         userId,
         () => removeMutation({ variables: { organizationId, userId } }),
         t("organizations.removed", { identity }),
         t("organizations.removeFailed", { identity }),
       ),
-    [run, removeMutation, organizationId, t],
+    [attempt, removeMutation, organizationId, t],
   );
 
-  const revokeInvite = useCallback(
+  const cancelInvite = useCallback(
     (inviteId: string, email: string) =>
-      run(
+      attempt(
         inviteId,
         () => revokeMutation({ variables: { organizationId, inviteId } }),
-        t("organizations.inviteRevoked", { email }),
-        t("organizations.revokeFailed"),
+        t("organizations.inviteCanceled", { email }),
+        t("organizations.cancelInviteFailed", { email }),
       ),
-    [run, revokeMutation, organizationId, t],
+    [attempt, revokeMutation, organizationId, t],
   );
 
-  return { changeRole, remove, revokeInvite, busy };
+  return { changeRole, remove, cancelInvite, busy };
 }

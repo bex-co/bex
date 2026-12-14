@@ -5,9 +5,10 @@ import { organizationErrorMessage } from "@/features/organizations/lib/organizat
 
 /**
  * A table's org actions, one row at a time: `busy` is the key (a subject, an
- * invite or a workspace id) whose action is in flight. Success is a toast;
- * a refusal is a toast in the user's words (`organizationErrorMessage`, which
- * names an ORGANIZATION_MEMBER_LAST_ADMIN workspace through `workspaceName`).
+ * invite or a workspace id) whose action is in flight. Success is a toast.
+ * `attempt` hands a refusal back in the user's words (`organizationErrorMessage`,
+ * which names an ORGANIZATION_MEMBER_LAST_ADMIN workspace through
+ * `workspaceName`), for a dialog that shows it; `run` toasts it.
  */
 export function useKeyedOrganizationAction(
   workspaceName?: (id: string) => string | undefined,
@@ -15,21 +16,21 @@ export function useKeyedOrganizationAction(
   const { t } = useTranslations();
   const [busy, setBusy] = useState<string | null>(null);
 
-  const run = useCallback(
+  /** Null once done, else the refusal's sentence. */
+  const attempt = useCallback(
     async (
       key: string,
       action: () => Promise<unknown>,
       success: string,
       fallback: string,
-    ) => {
+    ): Promise<string | null> => {
       setBusy(key);
       try {
         await action();
         toast.success(success);
-        return true;
+        return null;
       } catch (err) {
-        toast.error(organizationErrorMessage(err, t, fallback, workspaceName));
-        return false;
+        return organizationErrorMessage(err, t, fallback, workspaceName);
       } finally {
         setBusy(null);
       }
@@ -37,7 +38,16 @@ export function useKeyedOrganizationAction(
     [t, workspaceName],
   );
 
-  return { busy, run };
+  const run = useCallback(
+    async (...args: Parameters<typeof attempt>) => {
+      const failure = await attempt(...args);
+      if (failure !== null) toast.error(failure);
+      return failure === null;
+    },
+    [attempt],
+  );
+
+  return { busy, run, attempt };
 }
 
 /**

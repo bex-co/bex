@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import type { ReactNode } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { OrganizationMembersPage } from "@/features/organizations/pages/organization-members-page";
 import { OrganizationMembersRouteSkeleton } from "@/features/organizations/components/organization-route-skeletons";
@@ -70,23 +70,42 @@ vi.mock("@/features/organizations/hooks/use-org-user-auth-status", () => ({
 
 let membersState: UseOrganizationMembersResult;
 const membersHook = vi.fn();
+// The page reads the list again when a test changes it (an invite sent or
+// cancelled elsewhere), as Apollo's cache would have it re-render.
+const membersListeners = new Set<() => void>();
+function setMembers(next: UseOrganizationMembersResult) {
+  act(() => {
+    membersState = next;
+    membersListeners.forEach((listener) => listener());
+  });
+}
 vi.mock("@/features/organizations/hooks/use-organization-members", () => ({
   useOrganizationMembers: (...args: unknown[]) => {
     membersHook(...args);
-    return membersState;
+    return useSyncExternalStore(
+      (listener) => {
+        membersListeners.add(listener);
+        return () => membersListeners.delete(listener);
+      },
+      () => membersState,
+    );
   },
 }));
 
-const changeRole = vi.fn(async () => true);
-const remove = vi.fn(async () => true);
-const revokeInvite = vi.fn(async () => true);
+const changeRole = vi.fn(async (..._args: unknown[]) => true);
+const remove = vi.fn(
+  async (..._args: unknown[]): Promise<string | null> => null,
+);
+const cancelInvite = vi.fn(
+  async (..._args: unknown[]): Promise<string | null> => null,
+);
 vi.mock(
   "@/features/organizations/hooks/use-organization-member-actions",
   () => ({
     useOrganizationMemberActions: () => ({
       changeRole,
       remove,
-      revokeInvite,
+      cancelInvite,
       busy: null,
     }),
     useInviteOrganizationMember: () => ({
@@ -136,6 +155,24 @@ const INVITE: OrganizationInvite = {
   createdAt: null,
 };
 
+const DAY = 24 * 60 * 60 * 1000;
+const invite = (
+  id: string,
+  email: string,
+  expiresInDays: number | null,
+  role: OrganizationRole = "MEMBER",
+): OrganizationInvite => ({
+  __typename: "OrganizationInvite",
+  id,
+  email,
+  role,
+  expiresAt:
+    expiresInDays === null
+      ? null
+      : new Date(Date.now() + expiresInDays * DAY).toISOString(),
+  createdAt: null,
+});
+
 function members(
   overrides: Partial<UseOrganizationMembersResult> = {},
 ): UseOrganizationMembersResult {
@@ -161,8 +198,8 @@ function ready(org: Organization): UseOrganizationResult {
 
 beforeEach(() => {
   changeRole.mockClear();
-  remove.mockClear();
-  revokeInvite.mockClear();
+  remove.mockReset().mockResolvedValue(null);
+  cancelInvite.mockReset().mockResolvedValue(null);
   membersHook.mockClear();
   authStatusHook.mockClear();
   vi.mocked(useOrganizations).mockReturnValue({
@@ -173,8 +210,9 @@ beforeEach(() => {
 async function renderPage(
   role: OrganizationRole,
   session: CallerSession | null = null,
+  allowedLoginMethods: string[] = [],
 ) {
-  orgState = ready(organization(role));
+  orgState = ready({ ...organization(role), allowedLoginMethods });
   const view = renderAtOrgRoute(
     "members",
     <OrganizationMembersPage organizationId="org-1" />,
@@ -191,8 +229,21 @@ function row(email: string) {
   return found;
 }
 
+/** The items of `email`'s row menu, opened; Escape closes it. */
+async function menuItems(
+  user: ReturnType<typeof userEvent.setup>,
+  email: string,
+) {
+  await user.click(
+    screen.getByRole("button", { name: `Actions for ${email}` }),
+  );
+  return screen.getAllByRole("menuitem");
+}
+
+const names = (items: HTMLElement[]) => items.map((item) => item.textContent);
+
 describe("OrganizationMembersPage (w7/m464)", () => {
-  it("shows an Owner every role, a Guest's workspace, and the controls on everyone but themselves", async () => {
+  it("shows an Owner every role, a Guest's workspace, and Render's menu on everyone but themselves", async () => {
     membersState = members({ members: PEOPLE("OWNER"), invites: [INVITE] });
     await renderPage("OWNER");
     expect(membersHook).toHaveBeenCalledWith("org-1", true);
@@ -201,34 +252,33 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     const self = row("me@example.com");
     expect(within(self).getByText("You")).toBeInTheDocument();
     expect(within(self).getByText("Owner")).toBeInTheDocument();
-    expect(within(self).queryByRole("combobox")).toBeNull();
+    // No role select anywhere: roles change from the row menu.
+    expect(screen.queryByRole("combobox")).toBeNull();
     // Their own row's menu only opens their details.
-    await user.click(
-      within(self).getByRole("button", { name: "Actions for me@example.com" }),
-    );
-    expect(
-      screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["View details"]);
+    expect(names(await menuItems(user, "me@example.com"))).toEqual([
+      "View details",
+    ]);
     await user.keyboard("{Escape}");
 
-    for (const [email, role] of [
-      ["ada@example.com", "Owner"],
-      ["bob@example.com", "Member"],
-      ["gus@example.com", "Guest"],
-    ]) {
-      expect(
-        within(row(email)).getByRole("combobox", {
-          name: `Organization role for ${email}`,
-        }),
-      ).toHaveTextContent(role);
-      await user.click(
-        within(row(email)).getByRole("button", {
-          name: `Actions for ${email}`,
-        }),
-      );
-      expect(
-        screen.getAllByRole("menuitem").map((item) => item.textContent),
-      ).toEqual(["View details", "Remove member"]);
+    for (const [email, role, items] of [
+      [
+        "ada@example.com",
+        "Owner",
+        ["View details", "Demote from owner", "Remove member"],
+      ],
+      [
+        "bob@example.com",
+        "Member",
+        ["View details", "Promote to owner", "Make guest", "Remove member"],
+      ],
+      [
+        "gus@example.com",
+        "Guest",
+        ["View details", "Promote to owner", "Make member", "Remove member"],
+      ],
+    ] as const) {
+      expect(within(row(email)).getByText(role)).toBeInTheDocument();
+      expect(names(await menuItems(user, email))).toEqual(items);
       await user.keyboard("{Escape}");
     }
     // A Guest's one workspace, by name; nobody else's list is shown.
@@ -238,33 +288,252 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     expect(within(row("bob@example.com")).queryByText(/Workspace:/)).toBeNull();
 
     expect(screen.getByRole("button", { name: "Invite" })).toBeInTheDocument();
-    expect(screen.getByText("Pending invites")).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("button", {
-        name: "Revoke",
-        description: "new@example.com",
-      }),
-    );
-    expect(revokeInvite).toHaveBeenCalledWith("inv-1", "new@example.com");
   });
 
-  it("removes someone after the confirmation", async () => {
+  // Render's Members page: Members and Pending invites tabs, the latter
+  // disabled while there are none and left when the last invite goes.
+  it("puts the invites on their own tab, disabled while there are none", async () => {
     membersState = members({ members: PEOPLE("OWNER") });
     await renderPage("OWNER");
     const user = userEvent.setup();
-    await user.click(
-      screen.getByRole("button", { name: "Actions for bob@example.com" }),
+    expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
+    expect(screen.getByRole("tab", { name: "Pending invites" })).toBeDisabled();
+
+    setMembers(
+      members({
+        members: PEOPLE("OWNER"),
+        invites: [
+          invite("inv-z", "zed@example.com", 6),
+          invite("inv-a", "amy@example.com", -2, "OWNER"),
+        ],
+      }),
+    );
+    const invitesTab = screen.getByRole("tab", { name: "Pending invites" });
+    expect(invitesTab).toBeEnabled();
+    expect(screen.queryByText("zed@example.com")).toBeNull();
+    await user.click(invitesTab);
+
+    const table = screen.getByRole("tabpanel", { name: "Pending invites" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((head) => head.textContent),
+    ).toEqual(["Email", "Invite expiry", "Actions"]);
+    // By email first; an invite to be an Owner says so; the expiry reads
+    // from now, its instant on hover.
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(
+      rows.map((r) => within(r).getAllByRole("cell")[0].textContent),
+    ).toEqual(["amy@example.comOwner", "zed@example.com"]);
+    expect(within(rows[0]).getByText("2 days ago")).toHaveAttribute("datetime");
+    expect(within(rows[1]).getByText("in 6 days")).toBeInTheDocument();
+    // Invite expiry sorts too, soonest first.
+    await user.click(
+      within(table).getByRole("button", { name: "Invite expiry" }),
+    );
+    expect(
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => within(r).getAllByRole("cell")[0].textContent),
+    ).toEqual(["amy@example.comOwner", "zed@example.com"]);
+    await user.click(
+      within(table).getByRole("button", { name: "Invite expiry" }),
+    );
+    expect(
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => within(r).getAllByRole("cell")[0].textContent),
+    ).toEqual(["zed@example.com", "amy@example.comOwner"]);
+
+    // The last invite going takes the page back to Members.
+    setMembers(members({ members: PEOPLE("OWNER") }));
+    expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Pending invites" })).toBeDisabled();
+    expect(row("bob@example.com")).toBeInTheDocument();
+  });
+
+  it("cancels an invite only after Render's Cancel invite?, keeping a refusal in the dialog", async () => {
+    membersState = members({ members: PEOPLE("OWNER"), invites: [INVITE] });
+    await renderPage("OWNER");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "Pending invites" }));
+    await user.click(
+      screen.getByRole("button", { name: "Actions for new@example.com" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Cancel invite" }));
+    expect(cancelInvite).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Cancel invite?",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      "If you cancel the invite sent to new@example.com they will no longer be able to join your organization.",
+    );
+
+    cancelInvite.mockResolvedValueOnce("The invite is gone.");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Cancel invite" }),
+    );
+    expect(cancelInvite).toHaveBeenCalledWith("inv-1", "new@example.com");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The invite is gone.",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Cancel invite" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(cancelInvite).toHaveBeenCalledTimes(2);
+  });
+
+  it("promotes only after Render's Promote this member?, and demotes at once as Render does", async () => {
+    membersState = members({ members: PEOPLE("OWNER") });
+    await renderPage("OWNER");
+    const user = userEvent.setup();
+
+    await menuItems(user, "bob@example.com");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Promote to owner" }),
+    );
+    expect(changeRole).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Promote this member?",
+    });
+    expect(dialog).toHaveTextContent("Confirm you want to promote");
+    expect(dialog).toHaveTextContent(
+      "Promoting bob@example.com to Owner will give them access to sensitive organization information.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(changeRole).not.toHaveBeenCalled();
+
+    await menuItems(user, "bob@example.com");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Promote to owner" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Promote to Owner" }),
+    );
+    expect(changeRole).toHaveBeenCalledWith(
+      "usr-sub-bob",
+      "bob@example.com",
+      "promote",
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    changeRole.mockClear();
+    await menuItems(user, "ada@example.com");
+    await user.click(
+      screen.getByRole("menuitem", { name: "Demote from owner" }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(changeRole).toHaveBeenCalledWith(
+      "usr-sub-ada",
+      "ada@example.com",
+      "demote",
+    );
+
+    changeRole.mockClear();
+    await menuItems(user, "gus@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Make member" }));
+    expect(changeRole).toHaveBeenCalledWith(
+      "usr-sub-gus",
+      "gus@example.com",
+      "member",
+    );
+  });
+
+  it("disables a Guest's Promote to owner while the org's login methods leave out password", async () => {
+    membersState = members({ members: PEOPLE("OWNER") });
+    await renderPage("OWNER", null, ["google"]);
+    const user = userEvent.setup();
+    await menuItems(user, "gus@example.com");
+    expect(
+      screen.getByRole("menuitem", { name: "Promote to owner" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    await menuItems(user, "bob@example.com");
+    expect(
+      screen.getByRole("menuitem", { name: "Promote to owner" }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("removes someone only once `sudo remove <email>` is typed, listing the workspaces they leave", async () => {
+    membersState = members({ members: PEOPLE("OWNER") });
+    await renderPage("OWNER");
+    const user = userEvent.setup();
+    await menuItems(user, "bob@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove this member?",
+    });
+    expect(dialog).toHaveTextContent("Confirm you want to remove");
+    expect(dialog).toHaveTextContent(
+      "Removing bob@example.com from your organization will also remove them from all organization workspaces:",
+    );
+    // Their workspaces by name.
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Aacme-mlDeveloper", "Aacme-webDeveloper"]);
+    expect(dialog).toHaveTextContent(
+      "Type sudo remove bob@example.com below to confirm.",
+    );
+
+    const confirm = within(dialog).getByRole("button", {
+      name: "Remove member",
+    });
+    const field = within(dialog).getByLabelText("Sudo Command");
+    expect(confirm).toBeDisabled();
+    await user.type(field, "sudo remove bob@example");
+    expect(confirm).toBeDisabled();
+    await user.type(field, ".com");
+    expect(confirm).toBeEnabled();
+
+    remove.mockResolvedValueOnce("They're the last admin of acme-web.");
+    await user.click(confirm);
+    expect(remove).toHaveBeenCalledWith("usr-sub-bob", "bob@example.com");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "They're the last admin of acme-web.",
+    );
+    await user.click(confirm);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    // Opened again, it starts without the typed command.
+    await menuItems(user, "bob@example.com");
     await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
     expect(
-      await screen.findByRole("alertdialog", {
-        name: "Remove from the organization?",
-      }),
-    ).toHaveTextContent(
-      "bob@example.com loses access to the organization and to every one of its workspaces",
+      within(
+        await screen.findByRole("alertdialog", { name: "Remove this member?" }),
+      ).getByRole("button", { name: "Remove member" }),
+    ).toBeDisabled();
+  });
+
+  it("says a member with no workspace has none to lose", async () => {
+    membersState = members({
+      members: [
+        PEOPLE("OWNER")[0],
+        member("sub-new", "new@example.com", "MEMBER"),
+      ],
+    });
+    await renderPage("OWNER");
+    const user = userEvent.setup();
+    await menuItems(user, "new@example.com");
+    await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove this member?",
+    });
+    expect(dialog).toHaveTextContent("No workspaces");
+    expect(dialog).toHaveTextContent(
+      "This member has not been invited to a workspace.",
     );
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    expect(remove).toHaveBeenCalledWith("usr-sub-bob", "bob@example.com");
   });
 
   // w1/160: Render draws each member's email as a link (`href="#<member
@@ -332,6 +601,7 @@ describe("OrganizationMembersPage (w7/m464)", () => {
     membersState = members({ members: PEOPLE("MEMBER") });
     await renderPage("MEMBER");
     expect(membersHook).toHaveBeenCalledWith("org-1", false);
+    expect(screen.getByRole("tab", { name: "Pending invites" })).toBeDisabled();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
     const user = userEvent.setup();

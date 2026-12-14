@@ -7,6 +7,7 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { PanelCenteredState } from "@/common/components/panel-states";
+import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 /** Every member row holds a small control's height, with or without one. */
@@ -27,6 +28,45 @@ export function OrganizationMembersCardHeader({
       </CardDescription>
       {action ? <CardAction>{action}</CardAction> : null}
     </CardHeader>
+  );
+}
+
+/** The Members card's two tabs, as Render's Members page has them. */
+export type OrganizationMembersTab = "members" | "invites";
+
+/**
+ * Render's Members and Pending invites tabs over the card's tables (its
+ * `Members-*` chunk, read 2026-12-14 for w10/m1108); Pending invites is
+ * disabled while there are none. `children` are the tabs' panels.
+ */
+export function OrganizationMembersTabs({
+  value,
+  onValueChange,
+  invitesDisabled,
+  children,
+}: {
+  value: OrganizationMembersTab;
+  onValueChange?: (value: OrganizationMembersTab) => void;
+  invitesDisabled: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslations();
+  return (
+    <Tabs
+      value={value}
+      onValueChange={(next) => onValueChange?.(next as OrganizationMembersTab)}
+      className="gap-4"
+    >
+      <TabsList>
+        <TabsTrigger value="members">
+          {t("organizations.membersTab")}
+        </TabsTrigger>
+        <TabsTrigger value="invites" disabled={invitesDisabled}>
+          {t("organizations.pendingTitle")}
+        </TabsTrigger>
+      </TabsList>
+      {children}
+    </Tabs>
   );
 }
 

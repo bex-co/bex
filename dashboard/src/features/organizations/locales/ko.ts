@@ -229,33 +229,17 @@ const koOrganizations: Record<string, TranslationEntry> = {
     message: "아직 워크스페이스에 속하지 않음",
     description: "Org member table: a Guest who belongs to no workspace",
   },
-  "organizations.roleFor": {
-    message: "{identity}의 조직 역할",
-    description: "Accessible name of an org member's role select",
-  },
-  "organizations.removeMember": {
-    message: "{identity}을(를) 조직에서 제거",
-    description: "Accessible name of an org member row's remove button",
-  },
   "organizations.removeTitle": {
-    message: "조직에서 제거할까요?",
+    message: "이 멤버를 제거할까요?",
     description: "Org member remove confirmation title",
   },
-  "organizations.removeConfirm": {
-    message:
-      "{identity}은(는) 조직과 모든 조직 워크스페이스에 대한 접근 권한을 잃으며, 해당 워크스페이스의 API 키도 취소됩니다.",
-    description: "Org member remove confirmation description",
-  },
-  "organizations.remove": {
-    message: "제거",
-    description: "Org member remove confirmation: confirm button",
-  },
   "organizations.removed": {
-    message: "{identity}을(를) 조직에서 제거했습니다.",
+    message: "{identity}님을 이 조직에서 제거했습니다.",
     description: "Toast after removing an org member",
   },
   "organizations.removeFailed": {
-    message: "{identity}을(를) 제거하지 못했습니다.",
+    message:
+      "{identity}님을 이 조직에서 제거하지 못했습니다. 다시 시도하시겠어요?",
     description: "Org member removal failure with no stated reason",
   },
   "organizations.roleChanged": {
@@ -317,23 +301,11 @@ const koOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.pendingTitle": {
     message: "대기 중인 초대",
-    description: "Org Members page: the pending invite list heading",
+    description: "Org Members page: the Pending invites tab (Render's words)",
   },
   "organizations.colEmail": {
     message: "이메일",
     description: "Org pending invite table column: the invitee's email",
-  },
-  "organizations.revokeInvite": {
-    message: "취소",
-    description: "Org pending invite row action",
-  },
-  "organizations.inviteRevoked": {
-    message: "{email}에게 보낸 초대를 취소했습니다.",
-    description: "Toast after revoking an org invite",
-  },
-  "organizations.revokeFailed": {
-    message: "초대를 취소하지 못했습니다.",
-    description: "Org invite revoke failure with no stated reason",
   },
 
   "organizations.nameTitle": {
@@ -880,6 +852,114 @@ const koOrganizations: Record<string, TranslationEntry> = {
   "organizations.removeMemberItem": {
     message: "멤버 제거",
     description: "Org member row menu: remove the member from the org",
+  },
+  "organizations.membersTab": {
+    message: "멤버",
+    description:
+      "Org Members page: the tab listing the members (Render's words)",
+  },
+  "organizations.colInviteExpiry": {
+    message: "초대 만료",
+    description:
+      "Org Pending invites table column: when the invite lapses, or lapsed (Render's words)",
+  },
+  "organizations.inviteActions": {
+    message: "{email} 작업",
+    description: "Accessible name of an org pending invite row's actions menu",
+  },
+  "organizations.cancelInvite": {
+    message: "초대 취소",
+    description:
+      "Org pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "organizations.cancelInviteTitle": {
+    message: "초대를 취소할까요?",
+    description: "Title of Render's dialog cancelling a pending org invite",
+  },
+  "organizations.cancelInviteBody": {
+    message:
+      "<b>{email}</b>님에게 보낸 초대를 취소하면 더 이상 조직에 참여할 수 없습니다.",
+    description:
+      "Cancel invite dialog body; <b> wraps the invitee's email (Render's words)",
+  },
+  "organizations.inviteCanceled": {
+    message: "{email}님의 초대를 취소했습니다.",
+    description: "Toast after cancelling an org invite (Render's words)",
+  },
+  "organizations.cancelInviteFailed": {
+    message: "{email}님의 초대를 취소하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Cancel invite dialog: the cancellation failed with no stated reason (Render's words)",
+  },
+  "organizations.promoteItem": {
+    message: "소유자로 승격",
+    description:
+      "Org member row menu: make the member an Owner, after Render's dialog (Render's words)",
+  },
+  "organizations.demoteItem": {
+    message: "소유자에서 강등",
+    description:
+      "Org member row menu: make an Owner a Member, at once as on Render (Render's words)",
+  },
+  "organizations.makeGuestItem": {
+    message: "게스트로 변경",
+    description:
+      "Org member row menu: make a Member a Guest, who reaches a single workspace (bex's own item)",
+  },
+  "organizations.makeMemberItem": {
+    message: "멤버로 변경",
+    description: "Org member row menu: make a Guest a Member (bex's own item)",
+  },
+  "organizations.promoteTitle": {
+    message: "이 멤버를 승격할까요?",
+    description: "Title of Render's dialog promoting an org member to Owner",
+  },
+  "organizations.promoteDescription": {
+    message: "<who>{identity}</who>님을 승격할지 확인하세요",
+    description:
+      "Promote dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.promoteBody": {
+    message:
+      "<b>{identity}</b>님을 <b>소유자</b>로 승격하면 조직의 민감한 정보에 접근할 수 있게 됩니다.",
+    description:
+      "Promote dialog body; <b> wraps the member's email and the role (Render's words)",
+  },
+  "organizations.promoteConfirm": {
+    message: "소유자로 승격",
+    description: "Promote dialog confirm button (Render's words)",
+  },
+  "organizations.promoted": {
+    message: "{identity}님을 소유자로 승격했습니다.",
+    description:
+      "Toast after promoting an org member to Owner (Render's words)",
+  },
+  "organizations.promoteFailed": {
+    message:
+      "{identity}님을 소유자로 승격하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Toast when promoting an org member to Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.demoted": {
+    message: "{identity}님을 소유자에서 강등했습니다.",
+    description: "Toast after demoting an org Owner to Member (Render's words)",
+  },
+  "organizations.demoteFailed": {
+    message:
+      "{identity}님을 소유자에서 강등하지 못했습니다. 다시 시도하시겠어요?",
+    description:
+      "Toast when demoting an org Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.removeDescription": {
+    message: "<who>{identity}</who>님을 제거할지 확인하세요",
+    description:
+      "Remove member dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.removeBody": {
+    message:
+      "<b>{identity}</b>님을 조직에서 제거하면 조직의 모든 워크스페이스에서도 제거됩니다:",
+    description:
+      "Remove member dialog: over the org workspaces the member leaves; <b> wraps their email (Render's words)",
   },
   "organizations.detailsOwner": {
     message: "소유자",

@@ -5,6 +5,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQuery } from "@apollo/client/react";
@@ -263,8 +264,9 @@ const MEMBERS = {
   ],
 };
 
-// w7/m464 t010: an Owner changes anyone else's org role and removes people;
-// the API's refusals arrive in the user's words.
+// w7/m464 t010, w10/m1108: an Owner changes anyone else's org role from the
+// row menu, removes people and cancels invites, in Render's words; the API's
+// refusals arrive in the user's words.
 describe("OrganizationMembersCard (Owner)", () => {
   function renderCard(answers: Parameters<typeof scriptedClient>[0]) {
     const script = scriptedClient({
@@ -281,6 +283,7 @@ describe("OrganizationMembersCard (Owner)", () => {
           organizationId="org-1"
           organizationName="Acme"
           role="OWNER"
+          allowedLoginMethods={[]}
           workspaceName={(id) => (id === "tea-web" ? "acme-web" : undefined)}
           workspace={() => undefined}
         />
@@ -289,23 +292,32 @@ describe("OrganizationMembersCard (Owner)", () => {
     return { user: userEvent.setup(), sent: script.sent };
   }
 
-  it("changes a member's org role to Guest", async () => {
-    const { user, sent } = renderCard({
-      ChangeOrganizationMemberRole: (variables) => ({
-        changeOrganizationMemberRole: {
-          __typename: "OrganizationMember",
-          userId: variables.userId,
-          role: variables.role,
-          workspaces: ["tea-web"],
-        },
-      }),
-    });
+  const changedRole = (variables: Record<string, unknown>) => ({
+    changeOrganizationMemberRole: {
+      __typename: "OrganizationMember",
+      userId: variables.userId,
+      role: variables.role,
+      workspaces: ["tea-web"],
+    },
+  });
+
+  async function chooseFromMenu(
+    user: ReturnType<typeof userEvent.setup>,
+    item: string,
+  ) {
     await user.click(
-      await screen.findByRole("combobox", {
-        name: "Organization role for bob@example.com",
+      await screen.findByRole("button", {
+        name: "Actions for bob@example.com",
       }),
     );
-    await user.click(screen.getByRole("option", { name: "Guest" }));
+    await user.click(screen.getByRole("menuitem", { name: item }));
+  }
+
+  it("makes a Member a Guest from the row menu", async () => {
+    const { user, sent } = renderCard({
+      ChangeOrganizationMemberRole: changedRole,
+    });
+    await chooseFromMenu(user, "Make guest");
 
     await waitFor(() =>
       expect(sentVariables(sent, "ChangeOrganizationMemberRole")).toEqual([
@@ -319,25 +331,61 @@ describe("OrganizationMembersCard (Owner)", () => {
     );
   });
 
-  it("words the last-Owner refusal", async () => {
-    const { user } = renderCard({
-      ChangeOrganizationMemberRole: () => refusal("ORGANIZATION_LAST_OWNER"),
+  it("promotes to Owner after the dialog, in Render's toast", async () => {
+    const { user, sent } = renderCard({
+      ChangeOrganizationMemberRole: changedRole,
     });
+    await chooseFromMenu(user, "Promote to owner");
+    expect(sentVariables(sent, "ChangeOrganizationMemberRole")).toEqual([]);
     await user.click(
-      await screen.findByRole("combobox", {
-        name: "Organization role for bob@example.com",
-      }),
+      await screen.findByRole("button", { name: "Promote to Owner" }),
     );
-    await user.click(screen.getByRole("option", { name: "Guest" }));
+
+    await waitFor(() =>
+      expect(sentVariables(sent, "ChangeOrganizationMemberRole")).toEqual([
+        { organizationId: "org-1", userId: "usr-bob", role: "OWNER" },
+      ]),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Promoted bob@example.com to Owner.",
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("closes the promotion on a refusal, saying it in Render's toast", async () => {
+    const { user } = renderCard({
+      ChangeOrganizationMemberRole: () => refusal("INTERNAL"),
+    });
+    await chooseFromMenu(user, "Promote to owner");
+    await user.click(
+      await screen.findByRole("button", { name: "Promote to Owner" }),
+    );
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "An organization needs at least one Owner. Make someone else an Owner first.",
+        "We weren’t able to promote bob@example.com to Owner. Try again?",
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("words a Guest's one-workspace refusal", async () => {
+    const { user } = renderCard({
+      ChangeOrganizationMemberRole: () =>
+        refusal("ORGANIZATION_GUEST_SINGLE_WORKSPACE"),
+    });
+    await chooseFromMenu(user, "Make guest");
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "A Guest belongs to one workspace of the organization. Make them a Member to give them more.",
       ),
     );
   });
 
-  it("names the workspace a removal would leave without an admin", async () => {
+  it("names, in the removal dialog, the workspace a removal would leave without an admin", async () => {
     const { user, sent } = renderCard({
       RemoveOrganizationMember: () =>
         refusal("ORGANIZATION_MEMBER_LAST_ADMIN", {
@@ -345,13 +393,44 @@ describe("OrganizationMembersCard (Owner)", () => {
           workspaceId: "tea-web",
         }),
     });
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Actions for bob@example.com",
-      }),
+    await chooseFromMenu(user, "Remove member");
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove this member?",
+    });
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "sudo remove bob@example.com",
     );
-    await user.click(screen.getByRole("menuitem", { name: "Remove member" }));
-    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove member" }),
+    );
+
+    await waitFor(() =>
+      expect(sentVariables(sent, "RemoveOrganizationMember")).toEqual([
+        { organizationId: "org-1", userId: "usr-bob" },
+      ]),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "They're the last admin of acme-web. Make someone else its admin first.",
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("removes a member once the command is typed, in Render's toast", async () => {
+    const { user, sent } = renderCard({
+      RemoveOrganizationMember: () => ({ removeOrganizationMember: true }),
+    });
+    await chooseFromMenu(user, "Remove member");
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove this member?",
+    });
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "  SUDO remove   bob@example.com ",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove member" }),
+    );
 
     await waitFor(() =>
       expect(sentVariables(sent, "RemoveOrganizationMember")).toEqual([
@@ -359,9 +438,68 @@ describe("OrganizationMembersCard (Owner)", () => {
       ]),
     );
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        "They're the last admin of acme-web. Make someone else its admin first.",
+      expect(toast.success).toHaveBeenCalledWith(
+        "Removed bob@example.com from this organization.",
       ),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("cancels an invite after Render's dialog", async () => {
+    let invites = [
+      {
+        __typename: "OrganizationInvite",
+        id: "inv-1",
+        email: "new@example.com",
+        role: "MEMBER",
+        expiresAt: null,
+        createdAt: null,
+      },
+    ];
+    const { user, sent } = renderCard({
+      OrganizationInvites: () => ({ organizationInvites: invites }),
+      RevokeOrganizationInvite: () => {
+        invites = [];
+        return { revokeOrganizationInvite: true };
+      },
+    });
+    // The loading frame's tab is disabled; the list's is once invites load.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("tab", { name: "Pending invites" }),
+      ).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("tab", { name: "Pending invites" }));
+    await user.click(
+      screen.getByRole("button", { name: "Actions for new@example.com" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Cancel invite" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Cancel invite?",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Cancel invite" }),
+    );
+
+    await waitFor(() =>
+      expect(sentVariables(sent, "RevokeOrganizationInvite")).toEqual([
+        { organizationId: "org-1", inviteId: "inv-1" },
+      ]),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Canceled invite for new@example.com.",
+      ),
+    );
+    // The last invite gone, the page is back on Members.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("tab", { name: "Pending invites" }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
   });
 });

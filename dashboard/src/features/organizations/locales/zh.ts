@@ -226,33 +226,16 @@ const zhOrganizations: Record<string, TranslationEntry> = {
     message: "尚未加入任何工作区",
     description: "Org member table: a Guest who belongs to no workspace",
   },
-  "organizations.roleFor": {
-    message: "{identity} 的组织角色",
-    description: "Accessible name of an org member's role select",
-  },
-  "organizations.removeMember": {
-    message: "将 {identity} 移出组织",
-    description: "Accessible name of an org member row's remove button",
-  },
   "organizations.removeTitle": {
-    message: "要移出组织吗？",
+    message: "要移除此成员吗？",
     description: "Org member remove confirmation title",
   },
-  "organizations.removeConfirm": {
-    message:
-      "{identity} 将失去对该组织及其所有工作区的访问权限，其在这些工作区中的 API 密钥也会被撤销。",
-    description: "Org member remove confirmation description",
-  },
-  "organizations.remove": {
-    message: "移出",
-    description: "Org member remove confirmation: confirm button",
-  },
   "organizations.removed": {
-    message: "已将 {identity} 移出组织。",
+    message: "已将 {identity} 移出此组织。",
     description: "Toast after removing an org member",
   },
   "organizations.removeFailed": {
-    message: "无法移出 {identity}。",
+    message: "无法将 {identity} 移出此组织。要重试吗？",
     description: "Org member removal failure with no stated reason",
   },
   "organizations.roleChanged": {
@@ -314,23 +297,11 @@ const zhOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.pendingTitle": {
     message: "待接受的邀请",
-    description: "Org Members page: the pending invite list heading",
+    description: "Org Members page: the Pending invites tab (Render's words)",
   },
   "organizations.colEmail": {
     message: "邮箱",
     description: "Org pending invite table column: the invitee's email",
-  },
-  "organizations.revokeInvite": {
-    message: "撤销",
-    description: "Org pending invite row action",
-  },
-  "organizations.inviteRevoked": {
-    message: "已撤销发给 {email} 的邀请。",
-    description: "Toast after revoking an org invite",
-  },
-  "organizations.revokeFailed": {
-    message: "无法撤销该邀请。",
-    description: "Org invite revoke failure with no stated reason",
   },
 
   "organizations.nameTitle": {
@@ -865,6 +836,111 @@ const zhOrganizations: Record<string, TranslationEntry> = {
   "organizations.removeMemberItem": {
     message: "移除成员",
     description: "Org member row menu: remove the member from the org",
+  },
+  "organizations.membersTab": {
+    message: "成员",
+    description:
+      "Org Members page: the tab listing the members (Render's words)",
+  },
+  "organizations.colInviteExpiry": {
+    message: "邀请到期",
+    description:
+      "Org Pending invites table column: when the invite lapses, or lapsed (Render's words)",
+  },
+  "organizations.inviteActions": {
+    message: "{email} 的操作",
+    description: "Accessible name of an org pending invite row's actions menu",
+  },
+  "organizations.cancelInvite": {
+    message: "取消邀请",
+    description:
+      "Org pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "organizations.cancelInviteTitle": {
+    message: "取消邀请？",
+    description: "Title of Render's dialog cancelling a pending org invite",
+  },
+  "organizations.cancelInviteBody": {
+    message: "如果取消发送给 <b>{email}</b> 的邀请，对方将无法再加入你的组织。",
+    description:
+      "Cancel invite dialog body; <b> wraps the invitee's email (Render's words)",
+  },
+  "organizations.inviteCanceled": {
+    message: "已取消发给 {email} 的邀请。",
+    description: "Toast after cancelling an org invite (Render's words)",
+  },
+  "organizations.cancelInviteFailed": {
+    message: "无法取消发给 {email} 的邀请。要重试吗？",
+    description:
+      "Cancel invite dialog: the cancellation failed with no stated reason (Render's words)",
+  },
+  "organizations.promoteItem": {
+    message: "提升为所有者",
+    description:
+      "Org member row menu: make the member an Owner, after Render's dialog (Render's words)",
+  },
+  "organizations.demoteItem": {
+    message: "取消所有者身份",
+    description:
+      "Org member row menu: make an Owner a Member, at once as on Render (Render's words)",
+  },
+  "organizations.makeGuestItem": {
+    message: "设为访客",
+    description:
+      "Org member row menu: make a Member a Guest, who reaches a single workspace (bex's own item)",
+  },
+  "organizations.makeMemberItem": {
+    message: "设为成员",
+    description: "Org member row menu: make a Guest a Member (bex's own item)",
+  },
+  "organizations.promoteTitle": {
+    message: "要提升此成员吗？",
+    description: "Title of Render's dialog promoting an org member to Owner",
+  },
+  "organizations.promoteDescription": {
+    message: "确认要提升 <who>{identity}</who>",
+    description:
+      "Promote dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.promoteBody": {
+    message:
+      "将 <b>{identity}</b> 提升为<b>所有者</b>后，对方将能访问组织的敏感信息。",
+    description:
+      "Promote dialog body; <b> wraps the member's email and the role (Render's words)",
+  },
+  "organizations.promoteConfirm": {
+    message: "提升为所有者",
+    description: "Promote dialog confirm button (Render's words)",
+  },
+  "organizations.promoted": {
+    message: "已将 {identity} 提升为所有者。",
+    description:
+      "Toast after promoting an org member to Owner (Render's words)",
+  },
+  "organizations.promoteFailed": {
+    message: "无法将 {identity} 提升为所有者。要重试吗？",
+    description:
+      "Toast when promoting an org member to Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.demoted": {
+    message: "已取消 {identity} 的所有者身份。",
+    description: "Toast after demoting an org Owner to Member (Render's words)",
+  },
+  "organizations.demoteFailed": {
+    message: "无法取消 {identity} 的所有者身份。要重试吗？",
+    description:
+      "Toast when demoting an org Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.removeDescription": {
+    message: "确认要移除 <who>{identity}</who>",
+    description:
+      "Remove member dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.removeBody": {
+    message:
+      "将 <b>{identity}</b> 移出组织后，对方也会被移出组织的所有工作区：",
+    description:
+      "Remove member dialog: over the org workspaces the member leaves; <b> wraps their email (Render's words)",
   },
   "organizations.detailsOwner": {
     message: "所有者",

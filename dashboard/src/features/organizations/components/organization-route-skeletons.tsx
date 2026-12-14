@@ -47,6 +47,7 @@ import {
   MEMBER_ROW_CLASS,
   OrganizationMembersCardHeader,
   OrganizationMembersForbidden,
+  OrganizationMembersTabs,
 } from "@/features/organizations/components/organization-members-frame";
 import {
   NAME_ROW_CLASS,
@@ -185,7 +186,8 @@ export function OrganizationWorkspacesCardSkeleton({
 }
 
 /**
- * The member table while it loads: its header and the one row every org's
+ * The member table while it loads, under the Members and Pending invites
+ * tabs (Members chosen): its header and the one row every org's
  * list holds for the caller, their own (the avatar and the caller's email
  * from the session in the box of the link that opens their details, the
  * "You" badge, the caller's `role` as text, Member while it is not known,
@@ -202,37 +204,39 @@ export function OrganizationMembersTableFrame({
   const { t } = useTranslations();
   const { email } = useOwnIdentity();
   return (
-    <PanelTableFrame columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}>
-      <TableRow className={MEMBER_ROW_CLASS}>
-        <TableCell className="w-full max-w-0">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {/* The box of the ready row's link: its avatar and email. */}
-            <div
-              data-slot="member-details-link"
-              className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm"
-            >
-              <Skeleton className="size-5 shrink-0 rounded-full" />
-              <span className="relative min-w-0 break-words">
-                <ReservedText>{email}</ReservedText>
-              </span>
+    <OrganizationMembersTabs value="members" invitesDisabled>
+      <PanelTableFrame columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}>
+        <TableRow className={MEMBER_ROW_CLASS}>
+          <TableCell className="w-full max-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {/* The box of the ready row's link: its avatar and email. */}
+              <div
+                data-slot="member-details-link"
+                className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm"
+              >
+                <Skeleton className="size-5 shrink-0 rounded-full" />
+                <span className="relative min-w-0 break-words">
+                  <ReservedText>{email}</ReservedText>
+                </span>
+              </div>
+              <ReservedBadge variant="secondary">{t("team.you")}</ReservedBadge>
             </div>
-            <ReservedBadge variant="secondary">{t("team.you")}</ReservedBadge>
-          </div>
-        </TableCell>
-        <TableCell>
-          <span className="relative whitespace-nowrap text-sm">
-            <ReservedText>
-              {t(ORGANIZATION_ROLE_LABEL_KEYS[role ?? "MEMBER"])}
-            </ReservedText>
-          </span>
-        </TableCell>
-        <TableCell className="text-right">
-          <ReservedButton variant="ghost" size="icon">
-            <MoreHorizontal />
-          </ReservedButton>
-        </TableCell>
-      </TableRow>
-    </PanelTableFrame>
+          </TableCell>
+          <TableCell>
+            <span className="relative whitespace-nowrap text-sm">
+              <ReservedText>
+                {t(ORGANIZATION_ROLE_LABEL_KEYS[role ?? "MEMBER"])}
+              </ReservedText>
+            </span>
+          </TableCell>
+          <TableCell className="text-right">
+            <ReservedButton variant="ghost" size="icon">
+              <MoreHorizontal />
+            </ReservedButton>
+          </TableCell>
+        </TableRow>
+      </PanelTableFrame>
+    </OrganizationMembersTabs>
   );
 }
 

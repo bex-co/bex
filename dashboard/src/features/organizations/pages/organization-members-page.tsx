@@ -4,8 +4,9 @@ import { OrganizationMembersCardSkeleton } from "@/features/organizations/compon
 
 /**
  * `/org/$orgId/members` (w7/m464): the org's people and their org roles, the
- * Owner's invites and member controls. A Guest is told the list is for
- * Owners and Members.
+ * Owner's invites and member controls, under Render's Members and Pending
+ * invites tabs (w10/m1108). A Guest is told the list is for Owners and
+ * Members.
  */
 export function OrganizationMembersPage({
   organizationId,
@@ -25,6 +26,7 @@ export function OrganizationMembersPage({
           organizationId={organizationId}
           organizationName={organization.name}
           role={role}
+          allowedLoginMethods={organization.allowedLoginMethods}
           workspaceName={workspaceName}
           workspace={(id) => organization.workspaces.find((w) => w.id === id)}
         />

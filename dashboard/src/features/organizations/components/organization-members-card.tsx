@@ -9,68 +9,76 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu";
-import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import {
   Table,
   TableBody,
   TableCell,
   TableRow,
 } from "@/common/components/ui/table";
+import { TabsContent } from "@/common/components/ui/tabs";
 import { PanelTableHeader } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { UserAvatar } from "@/features/avatars/components/avatar";
-import {
-  MemberIdentity,
-  PendingInvitesTable,
-  RoleSelect,
-} from "@/features/team/components/member-controls";
+import { MemberIdentity } from "@/features/team/components/member-controls";
 import {
   useOrganizationMembers,
   type OrganizationMember,
 } from "@/features/organizations/hooks/use-organization-members";
-import { useOrganizationMemberActions } from "@/features/organizations/hooks/use-organization-member-actions";
+import {
+  useOrganizationMemberActions,
+  type OrganizationRoleChange,
+} from "@/features/organizations/hooks/use-organization-member-actions";
 import { InviteOrganizationMemberDialog } from "@/features/organizations/components/invite-organization-member-dialog";
+import { OrganizationInvitesTable } from "@/features/organizations/components/organization-invites-table";
 import { OrganizationMemberDetailsDialog } from "@/features/organizations/components/organization-member-details-dialog";
+import {
+  PromoteMemberDialog,
+  RemoveMemberDialog,
+} from "@/features/organizations/components/organization-member-dialogs";
 import {
   MEMBER_ROW_CLASS,
   OrganizationMembersCardHeader,
   OrganizationMembersFailed,
   OrganizationMembersForbidden,
+  OrganizationMembersTabs,
+  type OrganizationMembersTab,
 } from "@/features/organizations/components/organization-members-frame";
 import { OrganizationMembersTableFrame } from "@/features/organizations/components/organization-route-skeletons";
 import {
   MEMBER_COLUMN_KEYS,
-  ORGANIZATION_ROLES,
   ORGANIZATION_ROLE_LABEL_KEYS,
   toOrganizationRole,
   type OrganizationRole,
   type OrganizationWorkspace,
 } from "@/features/organizations/types";
 
+/** What an Owner's row menu can do to someone else's membership. */
+interface MemberRowControls {
+  /** Promote to owner is offered but disabled for a Guest. */
+  promoteGuests: boolean;
+  workspace: (id: string) => OrganizationWorkspace | undefined;
+  changeRole: (change: OrganizationRoleChange) => void;
+  promote: () => Promise<string | null>;
+  remove: () => Promise<string | null>;
+}
+
 function MemberRow({
   member,
-  canManage,
   busy,
   workspaceName,
-  onChangeRole,
+  controls,
   onViewDetails,
-  onRemove,
 }: {
   member: OrganizationMember;
-  canManage: boolean;
   busy: boolean;
   workspaceName: (id: string) => string | undefined;
-  onChangeRole: (role: OrganizationRole) => void;
+  /** An Owner's controls, on anyone's row but their own. */
+  controls: MemberRowControls | null;
   onViewDetails: (opener: HTMLElement | null) => void;
-  onRemove: () => void;
 }) {
   const { t } = useTranslations();
   const identity = member.email || member.userId;
   const role = toOrganizationRole(member.role);
-  // The caller's own org role and membership are another Owner's to change
-  // (CANNOT_CHANGE_OWN_ROLE, CANNOT_REMOVE_SELF): Render's org Members menu
-  // offers Promote and Demote on every row but your own.
-  const manageable = canManage && !member.isSelf;
   const guestWorkspace = member.workspaces[0];
 
   return (
@@ -93,20 +101,9 @@ function MemberRow({
         />
       </TableCell>
       <TableCell>
-        {manageable && role ? (
-          <RoleSelect
-            value={role}
-            roles={ORGANIZATION_ROLES}
-            label={(option) => t(ORGANIZATION_ROLE_LABEL_KEYS[option])}
-            ariaLabel={t("organizations.roleFor", { identity })}
-            disabled={busy}
-            onChange={onChangeRole}
-          />
-        ) : (
-          <span className="whitespace-nowrap text-sm">
-            {role ? t(ORGANIZATION_ROLE_LABEL_KEYS[role]) : member.role}
-          </span>
-        )}
+        <span className="whitespace-nowrap text-sm">
+          {role ? t(ORGANIZATION_ROLE_LABEL_KEYS[role]) : member.role}
+        </span>
         {role === "GUEST" ? (
           <span className="mt-1 block text-xs text-muted-foreground">
             {guestWorkspace
@@ -119,11 +116,11 @@ function MemberRow({
       </TableCell>
       <TableCell className="text-right">
         <MemberRowMenu
-          identity={identity}
+          member={member}
+          role={role}
           busy={busy}
-          removable={manageable}
+          controls={controls}
           onViewDetails={onViewDetails}
-          onRemove={onRemove}
         />
       </TableCell>
     </TableRow>
@@ -131,26 +128,34 @@ function MemberRow({
 }
 
 /**
- * Render's row menu: View details first, for every row, then Remove member
- * on anyone but the caller, for an Owner. The org role stays in its own
- * column's select, which also offers Guest.
+ * Render's row menu: View details on every row; then, for an Owner on anyone
+ * else's, Promote to owner (which asks first; disabled for a Guest while the
+ * org's login methods leave out email and password, as Render's is) or
+ * Demote from owner (which does not), bex's Make guest or Make member (Render
+ * makes Guests through its identity provider, which bex has not), and Remove
+ * member behind Render's typed confirmation.
  */
 function MemberRowMenu({
-  identity,
+  member,
+  role,
   busy,
-  removable,
+  controls,
   onViewDetails,
-  onRemove,
 }: {
-  identity: string;
+  member: OrganizationMember;
+  role: OrganizationRole | null;
   busy: boolean;
-  removable: boolean;
+  controls: MemberRowControls | null;
   onViewDetails: (opener: HTMLElement | null) => void;
-  onRemove: () => void;
 }) {
   const { t } = useTranslations();
-  const [confirming, setConfirming] = useState(false);
+  const [asked, setAsked] = useState<"promote" | "remove" | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const identity = member.email || member.userId;
+  const dialog = (kind: "promote" | "remove") => ({
+    open: asked === kind,
+    onOpenChange: (open: boolean) => setAsked(open ? kind : null),
+  });
   return (
     <>
       <DropdownMenu>
@@ -169,12 +174,37 @@ function MemberRowMenu({
           <DropdownMenuItem onSelect={() => onViewDetails(trigger.current)}>
             {t("organizations.viewDetails")}
           </DropdownMenuItem>
-          {removable ? (
+          {controls ? (
             <>
               <DropdownMenuSeparator />
+              {role === "OWNER" ? (
+                <DropdownMenuItem
+                  onSelect={() => controls.changeRole("demote")}
+                >
+                  {t("organizations.demoteItem")}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={role === "GUEST" && !controls.promoteGuests}
+                  onSelect={() => setAsked("promote")}
+                >
+                  {t("organizations.promoteItem")}
+                </DropdownMenuItem>
+              )}
+              {role === "MEMBER" ? (
+                <DropdownMenuItem onSelect={() => controls.changeRole("guest")}>
+                  {t("organizations.makeGuestItem")}
+                </DropdownMenuItem>
+              ) : role === "GUEST" ? (
+                <DropdownMenuItem
+                  onSelect={() => controls.changeRole("member")}
+                >
+                  {t("organizations.makeMemberItem")}
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem
                 variant="destructive"
-                onSelect={() => setConfirming(true)}
+                onSelect={() => setAsked("remove")}
               >
                 {t("organizations.removeMemberItem")}
               </DropdownMenuItem>
@@ -182,34 +212,40 @@ function MemberRowMenu({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
-      {removable ? (
-        <ConfirmDialog
-          open={confirming}
-          onOpenChange={setConfirming}
-          title={t("organizations.removeTitle")}
-          description={t("organizations.removeConfirm", { identity })}
-          cancelLabel={t("organizations.cancel")}
-          confirmLabel={t("organizations.remove")}
-          pending={busy}
-          onConfirm={onRemove}
-        />
+      {controls ? (
+        <>
+          <PromoteMemberDialog
+            member={member}
+            {...dialog("promote")}
+            onConfirm={controls.promote}
+          />
+          <RemoveMemberDialog
+            member={member}
+            workspace={controls.workspace}
+            {...dialog("remove")}
+            onConfirm={controls.remove}
+          />
+        </>
       ) : null}
     </>
   );
 }
 
 /**
- * Org → Members (w7/m464): Owners, Members and Guests with their org role, a
- * Guest with the one workspace they belong to. An Owner invites (as Owner or
- * Member), changes anyone else's role to Owner, Member or Guest, removes people
- * from the org, and revokes pending invites. A Guest is refused the list.
- * Each row's menu, and its email (w1/160), open the member's details
- * (w1/m657): their workspaces and, for an Owner, their login methods and 2FA.
+ * Org → Members (w7/m464), as Render's Members page (w10/m1108): Members and
+ * Pending invites tabs. Owners, Members and Guests with their org role, a
+ * Guest with the one workspace they belong to; an Owner invites (as Owner or
+ * Member), changes anyone else's org role from the row menu, removes people
+ * from the org, and cancels pending invites, each listed with its expiry. A
+ * Guest is refused the list. Each row's menu, and its email (w1/160), open the
+ * member's details (w1/m657): their workspaces and, for an Owner, their login
+ * methods and 2FA.
  */
 export function OrganizationMembersCard({
   organizationId,
   organizationName,
   role,
+  allowedLoginMethods,
   workspaceName,
   workspace,
 }: {
@@ -217,6 +253,8 @@ export function OrganizationMembersCard({
   /** The org's name, which the invite dialog's title names. */
   organizationName: string;
   role: OrganizationRole | null;
+  /** The org's allowed login methods ("pwd", "google"; [] allows any). */
+  allowedLoginMethods: readonly string[];
   workspaceName: (id: string) => string | undefined;
   workspace: (id: string) => OrganizationWorkspace | undefined;
 }) {
@@ -228,10 +266,38 @@ export function OrganizationMembersCard({
     member: OrganizationMember;
     opener: HTMLElement | null;
   } | null>(null);
+  const [tab, setTab] = useState<OrganizationMembersTab>("members");
   const { members, invites, loading, forbidden, failed } =
     useOrganizationMembers(organizationId, isOwner);
-  const { changeRole, remove, revokeInvite, busy } =
+  const { changeRole, remove, cancelInvite, busy } =
     useOrganizationMemberActions(organizationId, workspaceName);
+  // Render's page goes back to Members when the last invite goes.
+  if (tab === "invites" && invites.length === 0) setTab("members");
+  // Render disables a Guest's Promote to owner while the org allows login
+  // methods and email and password is not one of them.
+  const promoteGuests =
+    allowedLoginMethods.length === 0 || allowedLoginMethods.includes("pwd");
+
+  const controlsFor = (
+    member: OrganizationMember,
+  ): MemberRowControls | null => {
+    // The caller's own org role and membership are another Owner's to change
+    // (CANNOT_CHANGE_OWN_ROLE, CANNOT_REMOVE_SELF): Render's org Members menu
+    // offers Promote and Demote on every row but your own.
+    if (!isOwner || member.isSelf) return null;
+    const identity = member.email || member.userId;
+    return {
+      promoteGuests,
+      workspace,
+      changeRole: (change) => void changeRole(member.userId, identity, change),
+      // Render's promotion closes its dialog either way, a refusal in a toast.
+      promote: async () => {
+        await changeRole(member.userId, identity, "promote");
+        return null;
+      },
+      remove: () => remove(member.userId, identity),
+    };
+  };
 
   return (
     <Card>
@@ -253,63 +319,38 @@ export function OrganizationMembersCard({
         ) : loading ? (
           <OrganizationMembersTableFrame role={role} />
         ) : (
-          <>
-            <Table>
-              <PanelTableHeader
-                columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}
-              />
-              <TableBody>
-                {members.map((member) => {
-                  const identity = member.email || member.userId;
-                  return (
+          <OrganizationMembersTabs
+            value={tab}
+            onValueChange={setTab}
+            invitesDisabled={invites.length === 0}
+          >
+            <TabsContent value="members">
+              <Table>
+                <PanelTableHeader
+                  columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}
+                />
+                <TableBody>
+                  {members.map((member) => (
                     <MemberRow
                       key={member.userId}
                       member={member}
-                      canManage={isOwner}
                       busy={busy === member.userId}
                       workspaceName={workspaceName}
-                      onChangeRole={(next) =>
-                        void changeRole(member.userId, identity, next)
-                      }
+                      controls={controlsFor(member)}
                       onViewDetails={(opener) => setDetails({ member, opener })}
-                      onRemove={() => void remove(member.userId, identity)}
                     />
-                  );
-                })}
-              </TableBody>
-            </Table>
-            {isOwner && invites.length > 0 ? (
-              <PendingInvitesTable
-                title={t("organizations.pendingTitle")}
-                columns={[
-                  t("organizations.colEmail"),
-                  t("organizations.colRole"),
-                ]}
+                  ))}
+                </TableBody>
+              </Table>
+            </TabsContent>
+            <TabsContent value="invites">
+              <OrganizationInvitesTable
                 invites={invites}
-                roleLabel={(invite) => {
-                  const inviteRole = toOrganizationRole(invite.role);
-                  return inviteRole
-                    ? t(ORGANIZATION_ROLE_LABEL_KEYS[inviteRole])
-                    : invite.role;
-                }}
-                // A pending invite's Revoke is described by the invite's email.
-                actions={(invite, emailId) => (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy === invite.id}
-                    aria-describedby={emailId}
-                    onClick={() => void revokeInvite(invite.id, invite.email)}
-                  >
-                    {busy === invite.id ? (
-                      <Loader2 className="animate-spin" />
-                    ) : null}
-                    {t("organizations.revokeInvite")}
-                  </Button>
-                )}
+                canCancel={isOwner}
+                onCancel={(invite) => cancelInvite(invite.id, invite.email)}
               />
-            ) : null}
-          </>
+            </TabsContent>
+          </OrganizationMembersTabs>
         )}
       </CardContent>
       {details ? (

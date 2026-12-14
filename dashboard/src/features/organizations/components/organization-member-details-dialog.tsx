@@ -22,6 +22,7 @@ import {
   LOGIN_METHODS,
   loginMethodLabel,
 } from "@/features/organizations/lib/login-methods";
+import { compareText } from "@/features/projects/lib/resource-sort";
 import { isRole } from "@/features/team/types";
 import { WORKSPACE_PRIVACY_KEYS } from "@/features/workspaces/types";
 import {
@@ -210,8 +211,11 @@ function StatusBadge({
   );
 }
 
-/** The member's org workspaces, each with its privacy and their role. */
-function MemberWorkspaces({
+/**
+ * The member's org workspaces by name, each with its privacy and their role,
+ * as Render lists them in View details and in Remove this member?.
+ */
+export function MemberWorkspaces({
   member,
   workspace,
 }: {
@@ -219,7 +223,13 @@ function MemberWorkspaces({
   workspace: (id: string) => OrganizationWorkspace | undefined;
 }) {
   const { t } = useTranslations();
-  if (member.workspaceRoles.length === 0) {
+  const rows = member.workspaceRoles
+    .map(({ workspaceId, role }) => {
+      const w = workspace(workspaceId);
+      return { workspaceId, role, w, name: w?.name ?? workspaceId };
+    })
+    .sort((a, b) => compareText(a.name, b.name));
+  if (rows.length === 0) {
     return (
       <div className="rounded-lg border p-4 text-center text-sm">
         <p className="font-semibold">
@@ -231,38 +241,34 @@ function MemberWorkspaces({
   }
   return (
     <ul className="max-h-50 divide-y overflow-y-auto rounded-lg border">
-      {member.workspaceRoles.map(({ workspaceId, role }) => {
-        const w = workspace(workspaceId);
-        const name = w?.name ?? workspaceId;
-        return (
-          <li
-            key={workspaceId}
-            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 text-sm"
-          >
-            <WorkspaceAvatar
-              id={workspaceId}
-              name={name}
-              imageURL={w?.avatarDownload?.url}
-              size="small"
-            />
-            <span className="flex min-w-0 items-center gap-1">
-              <span className="truncate" title={name}>
-                {name}
-              </span>
-              {w?.privacy === "invite_only" ? (
-                <Lock
-                  role="img"
-                  className="text-muted-foreground size-3.5 shrink-0"
-                  aria-label={t(WORKSPACE_PRIVACY_KEYS.invite_only.label)}
-                />
-              ) : null}
+      {rows.map(({ workspaceId, role, w, name }) => (
+        <li
+          key={workspaceId}
+          className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 text-sm"
+        >
+          <WorkspaceAvatar
+            id={workspaceId}
+            name={name}
+            imageURL={w?.avatarDownload?.url}
+            size="small"
+          />
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate" title={name}>
+              {name}
             </span>
-            <span className="text-muted-foreground">
-              {isRole(role) ? t(`team.role.${role}`) : role}
-            </span>
-          </li>
-        );
-      })}
+            {w?.privacy === "invite_only" ? (
+              <Lock
+                role="img"
+                className="text-muted-foreground size-3.5 shrink-0"
+                aria-label={t(WORKSPACE_PRIVACY_KEYS.invite_only.label)}
+              />
+            ) : null}
+          </span>
+          <span className="text-muted-foreground">
+            {isRole(role) ? t(`team.role.${role}`) : role}
+          </span>
+        </li>
+      ))}
     </ul>
   );
 }

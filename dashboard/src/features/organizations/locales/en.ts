@@ -231,33 +231,17 @@ const enOrganizations: Record<string, TranslationEntry> = {
     message: "Not in a workspace yet",
     description: "Org member table: a Guest who belongs to no workspace",
   },
-  "organizations.roleFor": {
-    message: "Organization role for {identity}",
-    description: "Accessible name of an org member's role select",
-  },
-  "organizations.removeMember": {
-    message: "Remove {identity} from the organization",
-    description: "Accessible name of an org member row's remove button",
-  },
   "organizations.removeTitle": {
-    message: "Remove from the organization?",
+    message: "Remove this member?",
     description: "Org member remove confirmation title",
   },
-  "organizations.removeConfirm": {
-    message:
-      "{identity} loses access to the organization and to every one of its workspaces, and their API keys in those workspaces are revoked.",
-    description: "Org member remove confirmation description",
-  },
-  "organizations.remove": {
-    message: "Remove",
-    description: "Org member remove confirmation: confirm button",
-  },
   "organizations.removed": {
-    message: "Removed {identity} from the organization.",
+    message: "Removed {identity} from this organization.",
     description: "Toast after removing an org member",
   },
   "organizations.removeFailed": {
-    message: "Couldn't remove {identity}.",
+    message:
+      "We weren’t able to remove {identity} from this organization. Try again?",
     description: "Org member removal failure with no stated reason",
   },
   "organizations.roleChanged": {
@@ -321,23 +305,11 @@ const enOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.pendingTitle": {
     message: "Pending invites",
-    description: "Org Members page: the pending invite list heading",
+    description: "Org Members page: the Pending invites tab (Render's words)",
   },
   "organizations.colEmail": {
     message: "Email",
     description: "Org pending invite table column: the invitee's email",
-  },
-  "organizations.revokeInvite": {
-    message: "Revoke",
-    description: "Org pending invite row action",
-  },
-  "organizations.inviteRevoked": {
-    message: "Revoked the invite to {email}.",
-    description: "Toast after revoking an org invite",
-  },
-  "organizations.revokeFailed": {
-    message: "Couldn't revoke the invite.",
-    description: "Org invite revoke failure with no stated reason",
   },
 
   "organizations.nameTitle": {
@@ -893,6 +865,112 @@ const enOrganizations: Record<string, TranslationEntry> = {
   "organizations.removeMemberItem": {
     message: "Remove member",
     description: "Org member row menu: remove the member from the org",
+  },
+  "organizations.membersTab": {
+    message: "Members",
+    description:
+      "Org Members page: the tab listing the members (Render's words)",
+  },
+  "organizations.colInviteExpiry": {
+    message: "Invite expiry",
+    description:
+      "Org Pending invites table column: when the invite lapses, or lapsed (Render's words)",
+  },
+  "organizations.inviteActions": {
+    message: "Actions for {email}",
+    description: "Accessible name of an org pending invite row's actions menu",
+  },
+  "organizations.cancelInvite": {
+    message: "Cancel invite",
+    description:
+      "Org pending invite row menu item and the Cancel invite dialog's confirm button (Render's words)",
+  },
+  "organizations.cancelInviteTitle": {
+    message: "Cancel invite?",
+    description: "Title of Render's dialog cancelling a pending org invite",
+  },
+  "organizations.cancelInviteBody": {
+    message:
+      "If you cancel the invite sent to <b>{email}</b> they will no longer be able to join your organization.",
+    description:
+      "Cancel invite dialog body; <b> wraps the invitee's email (Render's words)",
+  },
+  "organizations.inviteCanceled": {
+    message: "Canceled invite for {email}.",
+    description: "Toast after cancelling an org invite (Render's words)",
+  },
+  "organizations.cancelInviteFailed": {
+    message: "We weren’t able to cancel the invite for {email}. Try again?",
+    description:
+      "Cancel invite dialog: the cancellation failed with no stated reason (Render's words)",
+  },
+  "organizations.promoteItem": {
+    message: "Promote to owner",
+    description:
+      "Org member row menu: make the member an Owner, after Render's dialog (Render's words)",
+  },
+  "organizations.demoteItem": {
+    message: "Demote from owner",
+    description:
+      "Org member row menu: make an Owner a Member, at once as on Render (Render's words)",
+  },
+  "organizations.makeGuestItem": {
+    message: "Make guest",
+    description:
+      "Org member row menu: make a Member a Guest, who reaches a single workspace (bex's own item)",
+  },
+  "organizations.makeMemberItem": {
+    message: "Make member",
+    description: "Org member row menu: make a Guest a Member (bex's own item)",
+  },
+  "organizations.promoteTitle": {
+    message: "Promote this member?",
+    description: "Title of Render's dialog promoting an org member to Owner",
+  },
+  "organizations.promoteDescription": {
+    message: "Confirm you want to promote <who>{identity}</who>",
+    description:
+      "Promote dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.promoteBody": {
+    message:
+      "Promoting <b>{identity}</b> to <b>Owner</b> will give them access to sensitive organization information.",
+    description:
+      "Promote dialog body; <b> wraps the member's email and the role (Render's words)",
+  },
+  "organizations.promoteConfirm": {
+    message: "Promote to Owner",
+    description: "Promote dialog confirm button (Render's words)",
+  },
+  "organizations.promoted": {
+    message: "Promoted {identity} to Owner.",
+    description:
+      "Toast after promoting an org member to Owner (Render's words)",
+  },
+  "organizations.promoteFailed": {
+    message: "We weren’t able to promote {identity} to Owner. Try again?",
+    description:
+      "Toast when promoting an org member to Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.demoted": {
+    message: "Demoted {identity} from Owner.",
+    description: "Toast after demoting an org Owner to Member (Render's words)",
+  },
+  "organizations.demoteFailed": {
+    message: "We weren’t able to demote {identity} from Owner. Try again?",
+    description:
+      "Toast when demoting an org Owner failed with no stated reason (Render's words)",
+  },
+  "organizations.removeDescription": {
+    message: "Confirm you want to remove <who>{identity}</who>",
+    description:
+      "Remove member dialog description; <who> wraps the member's name, drawn with their avatar (Render's words)",
+  },
+  "organizations.removeBody": {
+    message:
+      "Removing <b>{identity}</b> from your organization will also remove them from all organization workspaces:",
+    description:
+      "Remove member dialog: over the org workspaces the member leaves; <b> wraps their email (Render's words)",
   },
   "organizations.detailsOwner": {
     message: "Owner",

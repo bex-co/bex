@@ -7,19 +7,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableRow,
-} from "@/common/components/ui/table";
-import { PanelTableHeader } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 /*
  * The pieces a member table is built from, shared by a workspace's Team card
- * and an organization's Members card (w7/m464), which differ only in their
- * roles and copy.
+ * and an organization's Members card (w7/m464).
  */
 
 /**
@@ -175,55 +167,5 @@ export function RoleSelect<R extends string>({
         ))}
       </SelectContent>
     </Select>
-  );
-}
-
-/**
- * The pending-invite list under a member table: each invite's email, its role
- * as a badge, and its row actions. `actions` receives the id of the email's
- * element, for a button the email describes.
- */
-export function PendingInvitesTable<I extends { id: string; email: string }>({
-  title,
-  columns,
-  invites,
-  roleLabel,
-  actions,
-}: {
-  title: string;
-  /** The email and role column labels. */
-  columns: [string, string];
-  invites: readonly I[];
-  roleLabel: (invite: I) => string;
-  actions: (invite: I, emailId: string) => ReactNode;
-}) {
-  const idPrefix = useId();
-  return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-medium text-muted-foreground">{title}</h3>
-      <Table>
-        <PanelTableHeader columns={columns} />
-        <TableBody>
-          {invites.map((invite) => {
-            const emailId = `${idPrefix}-${invite.id}`;
-            return (
-              <TableRow key={invite.id}>
-                <TableCell className="w-full max-w-0">
-                  <span id={emailId} className="block break-words">
-                    {invite.email}
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <Badge variant="secondary">{roleLabel(invite)}</Badge>
-                </TableCell>
-                <TableCell className="text-right">
-                  {actions(invite, emailId)}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </div>
   );
 }
