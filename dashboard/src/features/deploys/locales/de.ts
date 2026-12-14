@@ -429,25 +429,6 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy timeline: graceful fallback when service-events query fails",
   },
-  "deploys.autoDeployOffTitle": {
-    message: "Auto-Deploy ist aus",
-    description:
-      "Deploys page banner title when the service's auto-deploy is off (Render, w3/064)",
-  },
-  "deploys.autoDeployOffBody": {
-    message:
-      "Pushes auf {branch} deployen diesen Service nicht. Deploye ihn manuell oder schalte Auto-Deploy wieder ein.",
-    description: "Deploys page banner body; {branch} is the tracked git branch",
-  },
-  "deploys.autoDeployOffBodyNoBranch": {
-    message:
-      "Pushes deployen diesen Service nicht. Deploye ihn manuell oder schalte Auto-Deploy wieder ein.",
-    description: "Deploys page banner body when the branch is unknown",
-  },
-  "deploys.autoDeployOffSettings": {
-    message: "Auto-Deploy-Einstellungen",
-    description: "Deploys page banner link to the service Settings page",
-  },
   "deploys.deploysManualTitle": {
     message: "Deployments sind manuell",
     description:
@@ -720,8 +701,10 @@ const deDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
   "deploys.reason.build_out_of_memory": {
-    message: "Beim Bauen deines Codes ging der Arbeitsspeicher aus (über {memory} belegt). Reduziere den Speicherbedarf deines Builds: Verlege Arbeit, die er nicht braucht, etwa die Typprüfung, aus dem Build heraus, oder begrenze den Heap eines Node.js-Builds mit NODE_OPTIONS=--max-old-space-size",
-    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+    message:
+      "Beim Bauen deines Codes ging der Arbeitsspeicher aus (über {memory} belegt). Reduziere den Speicherbedarf deines Builds: Verlege Arbeit, die er nicht braucht, etwa die Typprüfung, aus dem Build heraus, oder begrenze den Heap eines Node.js-Builds mit NODE_OPTIONS=--max-old-space-size",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:

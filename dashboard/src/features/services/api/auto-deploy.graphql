@@ -7,6 +7,7 @@ mutation SetAutoDeploy($id: String!, $enabled: Boolean!) {
     id
     autoDeploy
     autoDeployTrigger
+    autoDeployDisabledReason
   }
 }
 
@@ -19,5 +20,6 @@ mutation SetAutoDeployTrigger($id: String!, $trigger: String!) {
     id
     autoDeploy
     autoDeployTrigger
+    autoDeployDisabledReason
   }
 }

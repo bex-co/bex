@@ -427,25 +427,6 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy timeline: graceful fallback when service-events query fails",
   },
-  "deploys.autoDeployOffTitle": {
-    message: "Auto-deploy is off",
-    description:
-      "Deploys page banner title when the service's auto-deploy is off (Render, w3/064)",
-  },
-  "deploys.autoDeployOffBody": {
-    message:
-      "Pushes to {branch} don't deploy this service. Deploy it manually, or turn auto-deploy back on.",
-    description: "Deploys page banner body; {branch} is the tracked git branch",
-  },
-  "deploys.autoDeployOffBodyNoBranch": {
-    message:
-      "Pushes don't deploy this service. Deploy it manually, or turn auto-deploy back on.",
-    description: "Deploys page banner body when the branch is unknown",
-  },
-  "deploys.autoDeployOffSettings": {
-    message: "Auto-Deploy settings",
-    description: "Deploys page banner link to the service Settings page",
-  },
   "deploys.deploysManualTitle": {
     message: "Deploys are manual",
     description:
@@ -718,8 +699,10 @@ const enDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
   "deploys.reason.build_out_of_memory": {
-    message: "Ran out of memory (used over {memory}) while building your code. Reduce the memory your build uses: move work it does not need, such as type-checking, out of the build, or cap a Node.js build's heap with NODE_OPTIONS=--max-old-space-size",
-    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+    message:
+      "Ran out of memory (used over {memory}) while building your code. Reduce the memory your build uses: move work it does not need, such as type-checking, out of the build, or cap a Node.js build's heap with NODE_OPTIONS=--max-old-space-size",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:

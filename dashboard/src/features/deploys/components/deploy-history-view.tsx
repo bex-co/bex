@@ -1,15 +1,10 @@
 import { AutoDeployOffBanner } from "@/features/deploys/components/auto-deploy-off-banner";
 import { DeploysListPage } from "@/features/deploys/components/deploys-list-page";
-import {
-  autoDeployDisabledBanner,
-  autoDeployOff,
-  deploysManualOnly,
-} from "@/features/deploys/lib/auto-deploy-off";
+import { showsManualOnlyBanner } from "@/features/deploys/lib/auto-deploy-off";
 import { FreeSpinDownNotice } from "@/features/services/components/free-service-notices";
 import { useServer } from "@/features/services/hooks/use-server";
 import { showsFreeSpinDownNotice } from "@/features/services/lib/idle-timeout";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
-import type { ServiceBase } from "@/features/services/lib/service-base";
 import {
   deployListFiltersFromSearch,
   deployListFiltersToSearch,
@@ -23,14 +18,11 @@ export function DeployHistoryView({
   serviceId,
   search,
   replaceSearch,
-  base = "/services",
 }: {
   serviceId: string;
   search: DeployListSearch;
   /** Writes the next search with `replace`, so typing adds no history entries. */
   replaceSearch: (next: DeployListSearch) => void;
-  /** The tree the service's own Settings link stays in. */
-  base?: ServiceBase;
 }) {
   // The layout already holds the service, so the banner is known on the
   // first paint and never shifts the list.
@@ -48,22 +40,15 @@ export function DeployHistoryView({
   );
   // Render's spin-down notice opens a Free web service's history (w4/m727).
   const spinDown = showsFreeSpinDownNotice(service);
-  // The header already says why when a rollback or specific-commit deploy
-  // turned auto-deploy off: one explanation, not a second (w4/m992).
-  const bannered = autoDeployOff(service) && !autoDeployDisabledBanner(service);
+  // Render's Deploys page (`HW`) has no auto-deploy-off banner; keep only
+  // w10/m375's manual-only notice for unreachable repositories (w35/m1083).
+  const bannered = showsManualOnlyBanner(service);
   return (
     <ActivityGate>
       {spinDown || bannered ? (
         <div className="space-y-4">
           {spinDown ? <FreeSpinDownNotice serviceId={serviceId} /> : null}
-          {bannered ? (
-            <AutoDeployOffBanner
-              serviceId={serviceId}
-              branch={service?.branch ?? null}
-              base={base}
-              manual={deploysManualOnly(service)}
-            />
-          ) : null}
+          {bannered ? <AutoDeployOffBanner /> : null}
           {list}
         </div>
       ) : (

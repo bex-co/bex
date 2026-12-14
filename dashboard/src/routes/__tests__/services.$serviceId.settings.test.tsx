@@ -968,50 +968,57 @@ describe("ServiceSettingsPage", () => {
       ).toBeInTheDocument();
     });
 
-    // Links from before the merge name #source: it is the Source row now. Like
-    // #compute, it renders only once the service read lands.
-    it("scrolls a repo-backed service's #source to the Build section's Source row", async () => {
-      let reload = () => {};
-      function Page() {
-        const [, setTick] = useState(0);
-        reload = () => setTick((tick) => tick + 1);
-        return <ServiceSettingsPage serviceId="app" />;
-      }
-      const rootRoute = createRootRoute();
-      const router = createRouter({
-        routeTree: rootRoute.addChildren([
-          createRoute({
-            getParentRoute: () => rootRoute,
-            path: "/services/$serviceId/settings",
-            component: Page,
+    // Links from before the merge name #source (the Source row) and the header's
+    // Auto-Deploy Settings button names #deploy (the Deploy card, w35/m1083):
+    // both live inside #build and render only once the service read lands.
+    it.each([
+      ["source", "Source row"],
+      ["deploy", "Deploy card"],
+    ])(
+      "scrolls a repo-backed service's #%s to the Build section's %s",
+      async (hash) => {
+        let reload = () => {};
+        function Page() {
+          const [, setTick] = useState(0);
+          reload = () => setTick((tick) => tick + 1);
+          return <ServiceSettingsPage serviceId="app" />;
+        }
+        const rootRoute = createRootRoute();
+        const router = createRouter({
+          routeTree: rootRoute.addChildren([
+            createRoute({
+              getParentRoute: () => rootRoute,
+              path: "/services/$serviceId/settings",
+              component: Page,
+            }),
+          ]),
+          history: createMemoryHistory({
+            initialEntries: [`/services/app/settings#${hash}`],
           }),
-        ]),
-        history: createMemoryHistory({
-          initialEntries: ["/services/app/settings#source"],
-        }),
-        context: { client: {} as never, session: null },
-      });
-      const scroll = vi.mocked(Element.prototype.scrollIntoView);
-      serverState.service = null;
-      serverState.loading = true;
-      render(<RouterProvider router={router} />);
-      await sectionHrefs();
-      scroll.mockClear();
+          context: { client: {} as never, session: null },
+        });
+        const scroll = vi.mocked(Element.prototype.scrollIntoView);
+        serverState.service = null;
+        serverState.loading = true;
+        render(<RouterProvider router={router} />);
+        await sectionHrefs();
+        scroll.mockClear();
 
-      serverState.service = svc({
-        repo: "https://github.com/acme/app",
-        runtime: "node",
-        builder: "native",
-      });
-      serverState.loading = false;
-      act(() => reload());
+        serverState.service = svc({
+          repo: "https://github.com/acme/app",
+          runtime: "node",
+          builder: "native",
+        });
+        serverState.loading = false;
+        act(() => reload());
 
-      await waitFor(() =>
-        expect(scroll.mock.contexts).toContain(
-          document.querySelector("#build #source"),
-        ),
-      );
-    });
+        await waitFor(() =>
+          expect(scroll.mock.contexts).toContain(
+            document.querySelector(`#build #${hash}`),
+          ),
+        );
+      },
+    );
   });
 
   // static_site is the other publicly-routed type and has no coverage of this

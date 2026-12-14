@@ -419,23 +419,6 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy timeline: graceful fallback when service-events query fails",
   },
-  "deploys.autoDeployOffTitle": {
-    message: "自动部署已关闭",
-    description:
-      "Deploys page banner title when the service's auto-deploy is off (Render, w3/064)",
-  },
-  "deploys.autoDeployOffBody": {
-    message: "推送到 {branch} 不会部署此服务。请手动部署，或重新开启自动部署。",
-    description: "Deploys page banner body; {branch} is the tracked git branch",
-  },
-  "deploys.autoDeployOffBodyNoBranch": {
-    message: "推送不会部署此服务。请手动部署，或重新开启自动部署。",
-    description: "Deploys page banner body when the branch is unknown",
-  },
-  "deploys.autoDeployOffSettings": {
-    message: "自动部署设置",
-    description: "Deploys page banner link to the service Settings page",
-  },
   "deploys.deploysManualTitle": {
     message: "仅支持手动部署",
     description:
@@ -692,8 +675,10 @@ const zhDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
   "deploys.reason.build_out_of_memory": {
-    message: "构建代码时内存不足（使用超过 {memory}）。请减少构建使用的内存：将不需要的工作（例如类型检查）移出构建，或使用 NODE_OPTIONS=--max-old-space-size 限制 Node.js 构建的堆大小",
-    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+    message:
+      "构建代码时内存不足（使用超过 {memory}）。请减少构建使用的内存：将不需要的工作（例如类型检查）移出构建，或使用 NODE_OPTIONS=--max-old-space-size 限制 Node.js 构建的堆大小",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
   },
   "deploys.reason.pre_deploy_timed_out": {
     message: "预部署命令未在其时限内完成；请查看预部署日志",

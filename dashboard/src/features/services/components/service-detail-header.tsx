@@ -3,7 +3,6 @@ import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ChevronDown,
-  CirclePause,
   ExternalLink,
   Globe,
   Info,
@@ -75,7 +74,10 @@ import {
   SERVICE_TYPE_ICON,
   SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
-import { serviceBaseForType } from "@/features/services/lib/service-base";
+import {
+  serviceBaseForType,
+  type ServiceBase,
+} from "@/features/services/lib/service-base";
 import {
   headerUrls,
   type HeaderUrl,
@@ -87,7 +89,10 @@ import {
   sshRemedy,
 } from "@/features/services/lib/ssh-remedy";
 import { SshHelpMessage } from "@/features/services/components/ssh-help-message";
-import { autoDeployDisabledBanner } from "@/features/deploys/lib/auto-deploy-off";
+import {
+  autoDeployDisabledBanner,
+  type AutoDeployDisabledBannerReason,
+} from "@/features/deploys/lib/auto-deploy-off";
 import { computePlanLink } from "@/features/services/lib/compute-page";
 import { autoSleepEligible } from "@/features/services/lib/idle-timeout";
 import {
@@ -435,8 +440,8 @@ export function ServiceDetailHeader({
           </p>
         ) : null}
 
-        {!service.suspended && !service.maintenanceMode?.enabled ? (
-          <AutoDeployDisabledNotice service={service} />
+        {!service.suspended && !isCron(service) ? (
+          <AutoDeployDisabledNotice service={service} base={base} />
         ) : null}
 
         {isSleeping(service) ? (
@@ -459,38 +464,89 @@ export function ServiceDetailHeader({
   );
 }
 
+const AUTO_DEPLOY_DISABLED_ALERT_CLASS =
+  "border-amber-500/40 bg-amber-500/5 [&>svg]:text-amber-600 dark:[&>svg]:text-amber-400";
+
+function autoDeployDisabledBodyKey(reason: AutoDeployDisabledBannerReason) {
+  return reason === "rollback"
+    ? ("services.autoDeployDisabledRollback" as const)
+    : ("services.autoDeployDisabledManualDeploy" as const);
+}
+
 /**
- * Render's banner for a service a dashboard rollback or specific-commit deploy
- * turned auto-deploy off for, on every tab: why, and the button to Settings'
- * Deploy section (w4/m992). A suspended or maintenance banner takes its place,
- * as in Render's `renderBanners`.
+ * Render's banner (`xye` in `Lye`'s `renderBanners`) for a service a dashboard
+ * rollback or specific-commit deploy turned auto-deploy off for, on every
+ * header-bearing tab: why, and the Auto-Deploy Settings button to Settings'
+ * Deploy section (`${base}/$serviceId/settings#deploy`, w4/m992, w35/m1083).
+ * Suppressed while suspended and omitted for cron jobs, as on Render;
+ * Maintenance Mode is independent and can show alongside it.
  */
-function AutoDeployDisabledNotice({ service }: { service: ServiceView }) {
+function AutoDeployDisabledNotice({
+  service,
+  base,
+}: {
+  service: ServiceView;
+  base: ServiceBase;
+}) {
   const { t } = useTranslations();
   const reason = autoDeployDisabledBanner(service);
   if (!reason) return null;
   return (
-    <Alert data-testid="auto-deploy-disabled-banner">
-      <CirclePause />
-      <AlertTitle>{t("services.autoDeployDisabledTitle")}</AlertTitle>
-      <AlertDescription>
-        <p>
-          {t(
-            reason === "rollback"
-              ? "services.autoDeployDisabledRollback"
-              : "services.autoDeployDisabledManualDeploy",
-          )}
-        </p>
-        <Link
-          to="/services/$serviceId/settings"
-          params={{ serviceId: service.id }}
-          hash="deploy"
-          className="font-medium underline underline-offset-4"
-        >
-          {t("services.autoDeployDisabledSettings")}
-        </Link>
+    <Alert
+      data-testid="auto-deploy-disabled-banner"
+      className={AUTO_DEPLOY_DISABLED_ALERT_CLASS}
+    >
+      <AlertTriangle aria-hidden="true" />
+      <AlertTitle className="line-clamp-none">
+        {t("services.autoDeployDisabledTitle")}
+      </AlertTitle>
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p>{t(autoDeployDisabledBodyKey(reason))}</p>
+        <Button asChild variant="outline" size="sm">
+          <Link
+            to={`${base}/$serviceId/settings`}
+            params={{ serviceId: service.id }}
+            hash="deploy"
+          >
+            {t("services.autoDeployDisabledSettings")}
+          </Link>
+        </Button>
       </AlertDescription>
     </Alert>
+  );
+}
+
+function AutoDeployDisabledNoticeSkeleton({
+  reason,
+}: {
+  reason: AutoDeployDisabledBannerReason;
+}) {
+  const { t } = useTranslations();
+  return (
+    <div
+      data-skeleton-item="auto-deploy-disabled-banner"
+      className={cn(
+        "relative grid w-full grid-cols-[calc(var(--spacing)*4)_1fr] items-start gap-x-3 gap-y-0.5 rounded-lg border px-4 py-3 text-sm",
+        AUTO_DEPLOY_DISABLED_ALERT_CLASS,
+      )}
+    >
+      <Skeleton className="mt-0.5 size-4 rounded-full" />
+      <div className="col-start-2 min-h-4 font-medium tracking-tight">
+        <span className="relative inline-block max-w-full">
+          <ReservedText>{t("services.autoDeployDisabledTitle")}</ReservedText>
+        </span>
+      </div>
+      <div className="col-start-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
+        <p className="leading-relaxed">
+          <span className="relative inline-block max-w-full">
+            <ReservedText>{t(autoDeployDisabledBodyKey(reason))}</ReservedText>
+          </span>
+        </p>
+        <ReservedButton variant="outline" size="sm">
+          {t("services.autoDeployDisabledSettings")}
+        </ReservedButton>
+      </div>
+    </div>
   );
 }
 
@@ -1500,6 +1556,7 @@ export function ServiceDetailHeaderSkeleton({
     registryCredential,
     cron,
     suspendedNotice,
+    autoDeployDisabledReason,
     sleeping,
     type,
     id,
@@ -1718,6 +1775,8 @@ export function ServiceDetailHeaderSkeleton({
         </div>
         {suspendedNotice ? (
           <ServiceSuspendedNoticeSkeleton kind={suspendedNotice} type={type} />
+        ) : autoDeployDisabledReason && !cron ? (
+          <AutoDeployDisabledNoticeSkeleton reason={autoDeployDisabledReason} />
         ) : null}
         {sleeping ? (
           <p

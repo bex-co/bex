@@ -1323,10 +1323,8 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		core.StampReleaseGeneration(a, release)
 		stampClearCacheRelease(a, release, p.ClearCache)
 		disabledTrigger = ""
-		if p.DisableAutoDeploy && a.Spec.AutoDeploy {
-			disabledTrigger = core.RenderAutoDeployTrigger(true, a.Spec.AutoDeployTrigger)
-			a.Spec.AutoDeploy = false
-			core.SetAutoDeployDisabledReason(a, core.AutoDeployReasonManualDeploy)
+		if p.DisableAutoDeploy {
+			disabledTrigger = disableAutoDeployWithReason(a, core.AutoDeployReasonManualDeploy)
 		}
 		// Env-group links an Auto-Deploy-off service was waiting on ship here,
 		// and its group refs adopt creation order (w4/m355); staged save-only
@@ -1782,8 +1780,6 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	if err := s.refreshRegistryBinding(ctx, a, selected, refreshedCredentials{}); err != nil {
 		return DeployView{}, err
 	}
-	disablesAutoDeploy := o.DisableAutoDeploy && a.Spec.AutoDeploy
-	fromTrigger := core.RenderAutoDeployTrigger(a.Spec.AutoDeploy, a.Spec.AutoDeployTrigger)
 	// The release runs the plan saved on the App its write changes, so the
 	// depth is judged again on that App, read under the trigger lock: a plan
 	// saved since the check above cannot take a deep target onto Free. A save
@@ -1794,9 +1790,6 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	}, selectedOpening{rowTrigger: store.TriggerRollback, disableAutoDeploy: o.DisableAutoDeploy})
 	if err != nil {
 		return DeployView{}, err
-	}
-	if disablesAutoDeploy {
-		s.RecordAutoDeployDisabled(ctx, a, fromTrigger, core.AutoDeployReasonRollback)
 	}
 	return view(a, d), nil
 }

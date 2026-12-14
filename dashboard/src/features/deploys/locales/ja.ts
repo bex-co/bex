@@ -424,25 +424,6 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy timeline: graceful fallback when service-events query fails",
   },
-  "deploys.autoDeployOffTitle": {
-    message: "自動デプロイはオフです",
-    description:
-      "Deploys page banner title when the service's auto-deploy is off (Render, w3/064)",
-  },
-  "deploys.autoDeployOffBody": {
-    message:
-      "{branch} へのプッシュではこのサービスはデプロイされません。手動でデプロイするか、自動デプロイをオンに戻してください。",
-    description: "Deploys page banner body; {branch} is the tracked git branch",
-  },
-  "deploys.autoDeployOffBodyNoBranch": {
-    message:
-      "プッシュしてもこのサービスはデプロイされません。手動でデプロイするか、自動デプロイをオンに戻してください。",
-    description: "Deploys page banner body when the branch is unknown",
-  },
-  "deploys.autoDeployOffSettings": {
-    message: "自動デプロイの設定",
-    description: "Deploys page banner link to the service Settings page",
-  },
   "deploys.deploysManualTitle": {
     message: "デプロイは手動です",
     description:
@@ -705,8 +686,10 @@ const jaDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
   "deploys.reason.build_out_of_memory": {
-    message: "コードのビルド中にメモリが不足しました（{memory} を超えて使用）。ビルドのメモリ使用量を減らしてください。型チェックなど不要な処理をビルドから外すか、NODE_OPTIONS=--max-old-space-size で Node.js ビルドのヒープを制限してください",
-    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+    message:
+      "コードのビルド中にメモリが不足しました（{memory} を超えて使用）。ビルドのメモリ使用量を減らしてください。型チェックなど不要な処理をビルドから外すか、NODE_OPTIONS=--max-old-space-size で Node.js ビルドのヒープを制限してください",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:

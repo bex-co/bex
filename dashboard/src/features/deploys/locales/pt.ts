@@ -434,25 +434,6 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy timeline: graceful fallback when service-events query fails",
   },
-  "deploys.autoDeployOffTitle": {
-    message: "O deploy automático está desativado",
-    description:
-      "Deploys page banner title when the service's auto-deploy is off (Render, w3/064)",
-  },
-  "deploys.autoDeployOffBody": {
-    message:
-      "Pushes para {branch} não fazem deploy deste serviço. Faça o deploy manualmente ou reative o deploy automático.",
-    description: "Deploys page banner body; {branch} is the tracked git branch",
-  },
-  "deploys.autoDeployOffBodyNoBranch": {
-    message:
-      "Pushes não fazem deploy deste serviço. Faça o deploy manualmente ou reative o deploy automático.",
-    description: "Deploys page banner body when the branch is unknown",
-  },
-  "deploys.autoDeployOffSettings": {
-    message: "Configurações de deploy automático",
-    description: "Deploys page banner link to the service Settings page",
-  },
   "deploys.deploysManualTitle": {
     message: "Os deploys são manuais",
     description:
@@ -733,8 +714,10 @@ const ptDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
   "deploys.reason.build_out_of_memory": {
-    message: "A memória se esgotou (mais de {memory} em uso) ao compilar seu código. Reduza a memória que seu build usa: tire dele o trabalho de que não precisa, como a verificação de tipos, ou limite o heap de um build Node.js com NODE_OPTIONS=--max-old-space-size",
-    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+    message:
+      "A memória se esgotou (mais de {memory} em uso) ao compilar seu código. Reduza a memória que seu build usa: tire dele o trabalho de que não precisa, como a verificação de tipos, ou limite o heap de um build Node.js com NODE_OPTIONS=--max-old-space-size",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:
@@ -1156,7 +1139,8 @@ const ptDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_datastore, w5/m356): what the build waited on",
   },
   "deploys.reason.waiting_database": {
-    message: "Aguardando o banco de dados vinculado {database} ficar disponível",
+    message:
+      "Aguardando o banco de dados vinculado {database} ficar disponível",
     description:
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_database, w6/184): waiting for a linked Postgres database to finish provisioning before starting the release; params are the sentence's values",
   },

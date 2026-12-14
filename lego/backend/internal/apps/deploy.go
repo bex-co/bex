@@ -5150,8 +5150,8 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 	if err != nil {
 		return AppView{}, fmt.Errorf("%w: service %q %w", core.ErrBadRequest, req.Name, err)
 	}
-	if final.Spec.AutoDeploy != existing.Spec.AutoDeploy {
-		// A Blueprint that sets auto-deploy by hand ends a rollback's switch-off.
+	if final.Spec.AutoDeploy != existing.Spec.AutoDeploy || final.Spec.AutoDeployTrigger != existing.Spec.AutoDeployTrigger {
+		// A Blueprint that changes auto-deploy by hand ends a rollback's switch-off.
 		core.SetAutoDeployDisabledReason(final, "")
 	}
 	s.pruneUnpairableSiblings(&final.Spec, s.ownPlatformHost(existing))

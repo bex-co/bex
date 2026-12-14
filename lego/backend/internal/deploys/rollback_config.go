@@ -233,6 +233,9 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 			return s.Store.SetAppSuspended(ctx, appID, false)
 		}
 	}
+	// The trigger auto-deploy was on with, read under the lock from the App
+	// the release write changes; "" when this write leaves auto-deploy alone.
+	disabledTrigger := ""
 	d, err := s.openRelease(ctx, a, appID, rowWrite, func(a *appv1alpha1.App, release int64) error {
 		var err error
 		if target, selected, err = selectRelease(a); err != nil {
@@ -249,9 +252,9 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 			selection.RebaseNativeBase = true
 		}
 		a.Spec.ReleaseConfig = &selection
+		disabledTrigger = ""
 		if o.disableAutoDeploy {
-			a.Spec.AutoDeploy = false
-			core.SetAutoDeployDisabledReason(a, core.AutoDeployReasonRollback)
+			disabledTrigger = disableAutoDeployWithReason(a, core.AutoDeployReasonRollback)
 		}
 		return nil
 	}, func(ctx context.Context, release int64) (store.Deploy, error) {
@@ -271,6 +274,9 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 	})
 	if err != nil {
 		return store.Deploy{}, err
+	}
+	if disabledTrigger != "" {
+		s.RecordAutoDeployDisabled(ctx, a, disabledTrigger, core.AutoDeployReasonRollback)
 	}
 	if lift {
 		// The billing suspender the deploy lifted (w5/m776).

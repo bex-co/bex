@@ -160,6 +160,20 @@ func (s *Service) deferDeploy(ctx context.Context, a *appv1alpha1.App, d store.D
 // auto-deploy on and supersede it, shipping the very commit the rollback
 // meant to leave. The deploy opening later finds auto-deploy already off and
 // records nothing again; canceling it leaves auto-deploy off.
+// disableAutoDeployWithReason turns auto-deploy off on a when it is currently
+// on, stamps reason, and returns the prior Render autoDeployTrigger (or "" when
+// auto-deploy was already off). Shared by the immediate and waiting rollback
+// and specific-commit deploy writes.
+func disableAutoDeployWithReason(a *appv1alpha1.App, reason string) string {
+	if !a.Spec.AutoDeploy {
+		return ""
+	}
+	fromTrigger := core.RenderAutoDeployTrigger(true, a.Spec.AutoDeployTrigger)
+	a.Spec.AutoDeploy = false
+	core.SetAutoDeployDisabledReason(a, reason)
+	return fromTrigger
+}
+
 func (s *Service) disableAutoDeployWhenWaiting(ctx context.Context, a *appv1alpha1.App, d store.Deploy, req store.DeferredRequest) error {
 	if !req.DisableAutoDeploy || !a.Spec.AutoDeploy {
 		return nil
@@ -168,10 +182,8 @@ func (s *Service) disableAutoDeployWhenWaiting(ctx context.Context, a *appv1alph
 	if d.Trigger == store.TriggerRollback {
 		reason = core.AutoDeployReasonRollback
 	}
-	fromTrigger := core.RenderAutoDeployTrigger(true, a.Spec.AutoDeployTrigger)
 	base := client.MergeFromWithOptions(a.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	a.Spec.AutoDeploy = false
-	core.SetAutoDeployDisabledReason(a, reason)
+	fromTrigger := disableAutoDeployWithReason(a, reason)
 	if err := s.Client.Patch(ctx, a, base); err != nil {
 		return err
 	}

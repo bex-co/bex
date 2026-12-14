@@ -9,7 +9,10 @@ import {
 } from "@tanstack/react-router";
 import { DeployHistorySkeleton } from "../deploy-history-skeleton";
 import { DeployHistoryView } from "../deploy-history-view";
-import { autoDeployOff } from "../../lib/auto-deploy-off";
+import {
+  autoDeployOff,
+  showsManualOnlyBanner,
+} from "../../lib/auto-deploy-off";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   ACTIVITY_REASON,
@@ -57,27 +60,22 @@ vi.mock("../deploys-list-page", () => ({
 
 function renderAt(path: string, pending = false) {
   const root = createRootRoute();
-  const page = (base: "/services" | "/static") =>
+  const page = () =>
     pending ? (
       <DeployHistorySkeleton />
     ) : (
-      <DeployHistoryView
-        serviceId="web"
-        search={{}}
-        replaceSearch={() => {}}
-        base={base}
-      />
+      <DeployHistoryView serviceId="web" search={{}} replaceSearch={() => {}} />
     );
   const routes = [
     createRoute({
       getParentRoute: () => root,
       path: "/services/$serviceId/deploys",
-      component: () => page("/services"),
+      component: page,
     }),
     createRoute({
       getParentRoute: () => root,
       path: "/static/$serviceId/deploys",
-      component: () => page("/static"),
+      component: page,
     }),
     createRoute({
       getParentRoute: () => root,
@@ -98,7 +96,7 @@ function renderAt(path: string, pending = false) {
   return render(<RouterProvider router={router} />);
 }
 
-describe("auto-deploy-off banner", () => {
+describe("deploys manual-only banner (w10/m375, w35/m1083)", () => {
   beforeEach(() => {
     Object.assign(serverState, {
       repo: null,
@@ -126,33 +124,38 @@ describe("auto-deploy-off banner", () => {
     expect(autoDeployOff(null)).toBe(false);
   });
 
-  it("shows above the list, names the branch and links to the service's Settings", async () => {
+  it("shows no Deploys banner when the owner turned Auto-Deploy Off on a covered repo (ready and pending)", async () => {
     Object.assign(serverState, {
       repo: "https://github.com/acme/web",
       autoDeploy: false,
       branch: "main",
+      pushDeliveryMethod: "github_app",
+      autoDeployDisabledReason: null,
     });
-    renderAt("/services/web/deploys");
-    const banner = await screen.findByTestId("auto-deploy-off-banner");
-    expect(banner).toHaveTextContent("Auto-deploy is off");
-    expect(banner).toHaveTextContent(
-      "Pushes to main don't deploy this service",
+    expect(showsManualOnlyBanner(serverState)).toBe(false);
+
+    const ready = renderAt("/services/web/deploys");
+    expect(await screen.findByTestId("deploy-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("auto-deploy-off-banner")).toBeNull();
+    ready.unmount();
+
+    const { container } = renderAt("/services/web/deploys", true);
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-route-skeleton="deploys-list"]'),
+      ).not.toBeNull(),
     );
     expect(
-      screen.getByRole("link", { name: "Auto-Deploy settings" }),
-    ).toHaveAttribute("href", "/services/web/settings");
-    expect(screen.getByTestId("deploy-list")).toBeInTheDocument();
-    expect(
-      banner.compareDocumentPosition(screen.getByTestId("deploy-list")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      container.querySelector('[data-testid="auto-deploy-off-banner"]'),
+    ).toBeNull();
   });
 
-  it("leaves the explanation to the header when a rollback or specific-commit deploy turned it off (w4/m992)", async () => {
+  it("leaves the explanation to the header when a rollback or specific-commit deploy turned it off (w4/m992, w35/m1083)", async () => {
     Object.assign(serverState, {
       repo: "https://github.com/acme/web",
       autoDeploy: false,
       branch: "main",
+      pushDeliveryMethod: "unavailable",
       autoDeployDisabledReason: "rollback",
     });
     renderAt("/services/web/deploys");
@@ -160,40 +163,16 @@ describe("auto-deploy-off banner", () => {
     expect(screen.queryByTestId("auto-deploy-off-banner")).toBeNull();
   });
 
-  it("keeps a static site's link in its own tree", async () => {
-    Object.assign(serverState, {
-      repo: "https://github.com/acme/site",
-      autoDeploy: false,
-      branch: "main",
-    });
-    renderAt("/static/web/deploys");
-    expect(
-      await screen.findByRole("link", { name: "Auto-Deploy settings" }),
-    ).toHaveAttribute("href", "/static/web/settings");
-  });
-
   it("is absent when auto-deploy is on, and for an image-backed service", async () => {
     Object.assign(serverState, {
       repo: "https://github.com/acme/web",
       autoDeploy: true,
       branch: "main",
+      pushDeliveryMethod: "unavailable",
     });
     renderAt("/services/web/deploys");
     await screen.findByTestId("deploy-list");
     expect(screen.queryByTestId("auto-deploy-off-banner")).toBeNull();
-  });
-
-  it("the pending state shows the same banner, so the list does not shift", async () => {
-    Object.assign(serverState, {
-      repo: "https://github.com/acme/web",
-      autoDeploy: false,
-      branch: "main",
-    });
-    renderAt("/services/web/deploys", true);
-    const banner = await screen.findByTestId("auto-deploy-off-banner");
-    expect(banner).toHaveTextContent(
-      "Pushes to main don't deploy this service",
-    );
   });
 
   it("the pending state has no banner when the ready page has none", async () => {
@@ -227,21 +206,14 @@ describe("auto-deploy-off banner", () => {
         "bex doesn't receive this repo's pushes",
       );
       expect(screen.queryByRole("link")).toBeNull();
+      if (!pending) {
+        expect(
+          banner.compareDocumentPosition(screen.getByTestId("deploy-list")) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
     },
   );
-
-  it("keeps the Settings link for a covered repo", async () => {
-    Object.assign(serverState, {
-      repo: "https://github.com/acme/web",
-      autoDeploy: false,
-      branch: "main",
-      pushDeliveryMethod: "github_app",
-    });
-    renderAt("/services/web/deploys");
-    expect(
-      await screen.findByRole("link", { name: "Auto-Deploy settings" }),
-    ).toBeInTheDocument();
-  });
 });
 
 // w9/m621: Render's role table gives the Billing role no "View service
@@ -289,7 +261,7 @@ describe("Free spin-down notice on the Deploys page (w4/m727)", () => {
       repo: "https://github.com/acme/web",
       autoDeploy: false,
       branch: "main",
-      pushDeliveryMethod: null,
+      pushDeliveryMethod: "unavailable",
       type: "web_service",
       plan: "free",
       suspended: false,

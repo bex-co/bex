@@ -550,6 +550,7 @@ export function BuildDeploySection({
 
       {showDeployCard && (
         <DeployCard
+          id="deploy"
           serviceId={serviceId}
           commandKind={dockerCommand ? "docker" : "start"}
           command={startCommand}

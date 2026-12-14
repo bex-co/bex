@@ -2950,8 +2950,9 @@ describe("cron facts line", () => {
     expect(command).toHaveClass("basis-0", "grow", "max-w-max", "truncate");
   });
 
-  // w4/m992: Render's banner says why a rollback or specific-commit deploy
-  // turned auto-deploy off, with the button to Settings' Deploy section.
+  // w4/m992, w35/m1083: Render's banner says why a rollback or specific-commit
+  // deploy turned auto-deploy off, with the Auto-Deploy Settings button to
+  // Settings' Deploy section in the service's own route tree.
   it.each([
     ["rollback", "This service was rolled back to a previous deploy."],
     ["manual_deploy", "This service was deployed with a specific commit."],
@@ -2969,21 +2970,101 @@ describe("cron facts line", () => {
     ).toHaveAttribute("href", "/services/app/settings#deploy");
   });
 
-  it("shows no auto-deploy banner when it is on, was turned off by a person or the maintenance banner takes its place", async () => {
+  it("links a static site's Auto-Deploy Settings button to /static/$serviceId/settings#deploy", async () => {
     renderHeader(
-      svc({ autoDeploy: true, autoDeployDisabledReason: "rollback" }),
+      svc({
+        type: "static_site",
+        autoDeploy: false,
+        autoDeployDisabledReason: "rollback",
+      }),
     );
+
+    expect(
+      await screen.findByRole("link", { name: "Auto-Deploy Settings" }),
+    ).toHaveAttribute("href", "/static/app/settings#deploy");
+  });
+
+  it("shows the auto-deploy banner alongside Maintenance Mode, as Render's renderBanners does", async () => {
+    renderHeader(
+      svc({
+        autoDeploy: false,
+        autoDeployDisabledReason: "rollback",
+        maintenanceMode: { enabled: true, uri: "" },
+      }),
+    );
+
+    expect(
+      await screen.findByText("Maintenance mode is on"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("auto-deploy-disabled-banner")).toBeVisible();
+  });
+
+  it.each([
+    [
+      "auto-deploy is back on",
+      { autoDeploy: true, autoDeployDisabledReason: "rollback" },
+    ],
+    [
+      "owner turned auto-deploy off (null reason)",
+      { autoDeploy: false, autoDeployDisabledReason: null },
+    ],
+    [
+      "service is suspended",
+      {
+        autoDeploy: false,
+        autoDeployDisabledReason: "rollback",
+        suspended: true,
+      },
+    ],
+    [
+      "service is a cron job",
+      {
+        type: "cron_job",
+        autoDeploy: false,
+        autoDeployDisabledReason: "rollback",
+      },
+    ],
+  ])("shows no auto-deploy banner when %s", async (_, over) => {
+    renderHeader(svc(over));
     expect(
       await screen.findByRole("heading", { name: "app" }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("auto-deploy-disabled-banner")).toBeNull();
   });
 
-  it("shows no auto-deploy banner without a reason, or beside the maintenance banner", async () => {
-    renderHeader(svc({ autoDeploy: false, autoDeployDisabledReason: null }));
+  it("header skeleton reserves space for the cached auto-deploy-disabled banner", () => {
+    const { container, rerender } = render(
+      <ServiceDetailHeaderSkeleton
+        source={{
+          repository: true,
+          registryCredential: false,
+          cron: false,
+          suspendedNotice: null,
+          autoDeployDisabledReason: "rollback",
+        }}
+      />,
+    );
     expect(
-      await screen.findByRole("heading", { name: "app" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId("auto-deploy-disabled-banner")).toBeNull();
+      container.querySelector(
+        '[data-skeleton-item="auto-deploy-disabled-banner"]',
+      ),
+    ).not.toBeNull();
+
+    rerender(
+      <ServiceDetailHeaderSkeleton
+        source={{
+          repository: true,
+          registryCredential: false,
+          cron: false,
+          suspendedNotice: null,
+          autoDeployDisabledReason: null,
+        }}
+      />,
+    );
+    expect(
+      container.querySelector(
+        '[data-skeleton-item="auto-deploy-disabled-banner"]',
+      ),
+    ).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import {
   Card,
   CardContent,
@@ -66,6 +67,7 @@ const COMMAND_COPY = {
  * there is no git push to follow (w5/m124).
  */
 export function DeployCard({
+  id,
   serviceId,
   commandKind,
   command,
@@ -77,6 +79,8 @@ export function DeployCard({
   autoDeploy,
   live = true,
 }: {
+  /** Anchor id when rendered inside a parent section (e.g. "deploy" inside Build). */
+  id?: string;
   serviceId: string;
   commandKind: DeployCommandKind;
   /** spec.startCommand. */
@@ -114,7 +118,7 @@ export function DeployCard({
   const preDeployPaidOnly = freePlan && !preDeployCommand;
 
   return (
-    <Card>
+    <Card id={id} className={id ? SECTION_NAVIGATION_TARGET_CLASS : undefined}>
       <CardHeader>
         <CardTitle>{t("services.deploySectionTitle")}</CardTitle>
         <CardDescription>

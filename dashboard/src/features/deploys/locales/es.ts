@@ -434,25 +434,6 @@ const esDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy timeline: graceful fallback when service-events query fails",
   },
-  "deploys.autoDeployOffTitle": {
-    message: "El despliegue automático está desactivado",
-    description:
-      "Deploys page banner title when the service's auto-deploy is off (Render, w3/064)",
-  },
-  "deploys.autoDeployOffBody": {
-    message:
-      "Los push a {branch} no despliegan este servicio. Despliégalo manualmente o vuelve a activar el despliegue automático.",
-    description: "Deploys page banner body; {branch} is the tracked git branch",
-  },
-  "deploys.autoDeployOffBodyNoBranch": {
-    message:
-      "Los push no despliegan este servicio. Despliégalo manualmente o vuelve a activar el despliegue automático.",
-    description: "Deploys page banner body when the branch is unknown",
-  },
-  "deploys.autoDeployOffSettings": {
-    message: "Configuración de despliegue automático",
-    description: "Deploys page banner link to the service Settings page",
-  },
   "deploys.deploysManualTitle": {
     message: "Los despliegues son manuales",
     description:
@@ -734,8 +715,10 @@ const esDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
   "deploys.reason.build_out_of_memory": {
-    message: "Se agotó la memoria (más de {memory} en uso) al compilar tu código. Reduce la memoria que usa tu compilación: saca de ella el trabajo que no necesita, como la comprobación de tipos, o limita el heap de una compilación de Node.js con NODE_OPTIONS=--max-old-space-size",
-    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+    message:
+      "Se agotó la memoria (más de {memory} en uso) al compilar tu código. Reduce la memoria que usa tu compilación: saca de ella el trabajo que no necesita, como la comprobación de tipos, o limita el heap de una compilación de Node.js con NODE_OPTIONS=--max-old-space-size",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:
@@ -1165,7 +1148,8 @@ const esDeploys: Record<string, TranslationEntry> = {
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_database, w6/184): waiting for a linked Postgres database to finish provisioning before starting the release; params are the sentence's values",
   },
   "deploys.reason.waiting_key_value": {
-    message: "Esperando a que el Key Value vinculado {keyvalue} esté disponible",
+    message:
+      "Esperando a que el Key Value vinculado {keyvalue} esté disponible",
     description:
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
   },

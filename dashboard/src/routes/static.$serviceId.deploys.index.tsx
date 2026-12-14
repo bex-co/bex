@@ -25,7 +25,6 @@ function RouteComponent() {
   const navigate = Route.useNavigate();
   return (
     <DeployHistoryView
-      base={"/static"}
       serviceId={serviceId}
       search={search}
       // The functional form commits the explicit undefineds, which is what

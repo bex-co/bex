@@ -438,25 +438,6 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy timeline: graceful fallback when service-events query fails",
   },
-  "deploys.autoDeployOffTitle": {
-    message: "Автодеплой отключён",
-    description:
-      "Deploys page banner title when the service's auto-deploy is off (Render, w3/064)",
-  },
-  "deploys.autoDeployOffBody": {
-    message:
-      "Пуши в {branch} не запускают деплой этого сервиса. Разверните его вручную или снова включите автодеплой.",
-    description: "Deploys page banner body; {branch} is the tracked git branch",
-  },
-  "deploys.autoDeployOffBodyNoBranch": {
-    message:
-      "Пуши не запускают деплой этого сервиса. Разверните его вручную или снова включите автодеплой.",
-    description: "Deploys page banner body when the branch is unknown",
-  },
-  "deploys.autoDeployOffSettings": {
-    message: "Настройки автодеплоя",
-    description: "Deploys page banner link to the service Settings page",
-  },
   "deploys.deploysManualTitle": {
     message: "Деплои запускаются вручную",
     description:
@@ -745,8 +726,10 @@ const ruDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
   "deploys.reason.build_out_of_memory": {
-    message: "При сборке вашего кода закончилась память (использовано больше {memory}). Сократите потребление памяти сборкой: вынесите из неё ненужную работу, например проверку типов, или ограничьте кучу сборки Node.js через NODE_OPTIONS=--max-old-space-size",
-    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+    message:
+      "При сборке вашего кода закончилась память (использовано больше {memory}). Сократите потребление памяти сборкой: вынесите из неё ненужную работу, например проверку типов, или ограничьте кучу сборки Node.js через NODE_OPTIONS=--max-old-space-size",
+    description:
+      "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:
@@ -1176,8 +1159,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_key_value, w6/184): waiting for a linked Key Value store to finish provisioning before starting the release; params are the sentence's values",
   },
   "deploys.reason.waiting_service": {
-    message:
-      "Ожидание, пока связанный сервис {service} перейдёт в статус Live",
+    message: "Ожидание, пока связанный сервис {service} перейдёт в статус Live",
     description:
       "A queued deploy's wait reason by its code (bex-api DeployReason waiting_service, w6/189): waiting for a linked Blueprint service to finish its first deploy before starting the release; params are the sentence's values",
   },

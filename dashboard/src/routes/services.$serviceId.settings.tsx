@@ -548,18 +548,23 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
  * router scrolls to a hash as it navigates, but a section that waits for the
  * service read is not on the page yet: a cron job's Compute section, where its
  * Compute URL and the header's plan badge send it (w3/m554). A repo-backed
- * service's `#source`, which links from before w3-routine/241 name, is the
- * Source row of its Build section.
+ * service's `#source` (links from before w3-routine/241) and `#deploy` (the
+ * service header's Auto-Deploy Settings button, w35/m1083) live inside its
+ * Build section.
  */
 function useScrollToHashedSection(sections: readonly string[]) {
   const hash = useLocation({ select: (location) => location.hash });
   const rendered =
     sections.includes(hash) ||
-    (hash === "source" && sections.includes("build"));
-  const scrolled = useRef(false);
+    ((hash === "source" || hash === "deploy") && sections.includes("build"));
+  const scrolledHash = useRef<string | null>(null);
   useEffect(() => {
-    if (!rendered || scrolled.current) return;
-    scrolled.current = true;
+    if (!hash) {
+      scrolledHash.current = null;
+      return;
+    }
+    if (!rendered || scrolledHash.current === hash) return;
+    scrolledHash.current = hash;
     document.getElementById(hash)?.scrollIntoView();
   }, [rendered, hash]);
 }

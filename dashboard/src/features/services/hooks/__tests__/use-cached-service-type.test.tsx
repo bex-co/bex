@@ -171,6 +171,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: false,
       cron: false,
       suspendedNotice: null,
+      autoDeployDisabledReason: null,
       sleeping: false,
       type: "web_service",
       id: "srv-img",
@@ -183,6 +184,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: false,
       cron: false,
       suspendedNotice: null,
+      autoDeployDisabledReason: null,
       sleeping: false,
       type: "web_service",
       id: "srv-git",
@@ -310,6 +312,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: true,
       cron: false,
       suspendedNotice: null,
+      autoDeployDisabledReason: null,
       sleeping: false,
       type: "web_service",
       id: "srv-img",
@@ -339,6 +342,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: true,
       cron: false,
       suspendedNotice: null,
+      autoDeployDisabledReason: null,
       sleeping: false,
       type: null,
       id: "srv-a",
@@ -346,6 +350,49 @@ describe("useCachedServiceSource (w3/094)", () => {
       branch: null,
       url: null,
     });
+  });
+
+  it("reads autoDeployDisabledReason for active non-cron services only (w35/m1083)", () => {
+    const read = setup((cache) => {
+      for (const server of [
+        {
+          __typename: "Service",
+          id: "srv-rb",
+          type: "web_service",
+          repo: "https://github.com/acme/app",
+          autoDeploy: false,
+          autoDeployDisabledReason: "rollback",
+          suspended: "not_suspended",
+        },
+        {
+          __typename: "Service",
+          id: "srv-susp",
+          type: "web_service",
+          repo: "https://github.com/acme/app",
+          autoDeploy: false,
+          autoDeployDisabledReason: "rollback",
+          suspended: "suspended",
+        },
+        {
+          __typename: "Service",
+          id: "srv-cron",
+          type: "cron_job",
+          repo: "https://github.com/acme/app",
+          autoDeploy: false,
+          autoDeployDisabledReason: "rollback",
+          suspended: "not_suspended",
+        },
+      ]) {
+        cache.writeQuery({
+          query: ServerDocument,
+          variables: { id: server.id },
+          data: { server } as never,
+        });
+      }
+    }, useCachedServiceSource);
+    expect(read("srv-rb")?.autoDeployDisabledReason).toBe("rollback");
+    expect(read("srv-susp")?.autoDeployDisabledReason).toBeNull();
+    expect(read("srv-cron")?.autoDeployDisabledReason).toBeNull();
   });
 
   // w3/112: the frame lays the row's items out in their own words, so it

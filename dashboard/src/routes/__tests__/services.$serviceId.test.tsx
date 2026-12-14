@@ -277,6 +277,7 @@ function renderAt(initialPath: string) {
     "metrics",
     "shell",
     "deploys/$deployId",
+    "deploys/$deployId/rollback",
   ].map((path) =>
     createRoute({
       getParentRoute: () => layoutRoute,
@@ -671,21 +672,21 @@ describe("service-detail layout routing", () => {
     expect(probeMounts).toEqual(["mount"]);
   });
 
-  // w3/064: a tab switch paints this frame before the Deploys route's own
-  // skeleton, so it shows the banner the ready page will from the cached
-  // service. Without it the list dropped by the banner's height on the swap
-  // (production, 2026-11-17).
+  // w10/m375, w35/m1083: the pending frame on Deploys mirrors the ready page's
+  // manual-only banner for unreachable repos, and shows no banner when the
+  // owner simply turned Auto-Deploy Off on a covered repo.
   it.each([
-    [false, true],
-    [true, false],
-  ])(
-    "the pending frame on Deploys mirrors the page's auto-deploy-off banner (autoDeploy %s: banner %s)",
-    async (autoDeploy, banner) => {
+    ["unavailable", true],
+    ["github_app", false],
+  ] as const)(
+    "the pending frame on Deploys mirrors the manual-only banner (pushDeliveryMethod %s: banner %s)",
+    async (pushDeliveryMethod, banner) => {
       probeMounts.length = 0;
       serverState.service = svc({
         repo: "https://github.com/acme/app",
         branch: "main",
-        autoDeploy,
+        autoDeploy: false,
+        pushDeliveryMethod,
       });
       const { resolveLoader } = renderPendingAt("/services/app/deploys");
 
@@ -705,13 +706,8 @@ describe("service-detail layout routing", () => {
         '[data-testid="auto-deploy-off-banner"]',
       );
       if (banner) {
-        expect(shown).toHaveTextContent(
-          "Pushes to main don't deploy this service",
-        );
-        expect(shown?.querySelector("a")).toHaveAttribute(
-          "href",
-          "/services/app/settings",
-        );
+        expect(shown).toHaveTextContent("Deploys are manual");
+        expect(shown?.querySelector("a")).toBeNull();
       } else {
         expect(shown).toBeNull();
       }
@@ -977,4 +973,49 @@ describe("service-detail layout routing", () => {
       screen.queryByRole("link", { name: "Events" }),
     ).not.toBeInTheDocument();
   });
+
+  // w35/m1083: Render's Auto-Deploy disabled banner rides the service header
+  // (`Lye` / `xye`): shown on Deploys, Events, Environment and Settings, and
+  // omitted on Logs, Metrics, Shell and the deploy detail / rollback pages.
+  it.each([
+    ["/services/app/deploys", true, "deploys page"],
+    ["/services/app/events", true, "events page"],
+    ["/services/app/env", true, "env page"],
+    ["/services/app/settings", true, "settings page"],
+    ["/services/app/logs", false, "Logs"],
+    ["/services/app/metrics", false, "metrics page"],
+    ["/services/app/shell", false, "shell page"],
+    ["/services/app/deploys/dep-1", false, "deploys/$deployId page"],
+    [
+      "/services/app/deploys/dep-1/rollback",
+      false,
+      "deploys/$deployId/rollback page",
+    ],
+  ])(
+    "after a rollback, %s shows the Auto-Deploy disabled banner: %s",
+    async (path, expected, marker) => {
+      serverState.service = svc({
+        autoDeploy: false,
+        autoDeployDisabledReason: "rollback",
+      });
+      renderAt(path);
+
+      if (expected) {
+        const banner = await screen.findByTestId("auto-deploy-disabled-banner");
+        expect(banner).toHaveTextContent(
+          "Auto-Deploy has been disabled to prevent accidental deploys.",
+        );
+        expect(banner).toHaveTextContent(
+          "This service was rolled back to a previous deploy.",
+        );
+      } else {
+        if (marker === "Logs") {
+          await screen.findByRole("heading", { level: 1, name: "Logs" });
+        } else {
+          await screen.findByText(marker);
+        }
+        expect(screen.queryByTestId("auto-deploy-disabled-banner")).toBeNull();
+      }
+    },
+  );
 });

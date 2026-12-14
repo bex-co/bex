@@ -76,8 +76,8 @@ func TestSpecificCommitDeployTurnsAutoDeployOffInTheSameWrite(t *testing.T) {
 			t.Fatalf("TriggerManual: %v", err)
 		}
 		got := getApp(t, cl, "web")
-		if got.Spec.AutoDeploy || got.Spec.BuildCommit != "deadbeef" {
-			t.Fatalf("after the pin: autoDeploy %v buildCommit %q, want off and deadbeef", got.Spec.AutoDeploy, got.Spec.BuildCommit)
+		if got.Spec.AutoDeploy || got.Spec.BuildCommit != "deadbeef" || core.AutoDeployDisabledReason(got) != core.AutoDeployReasonManualDeploy {
+			t.Fatalf("after the pin: autoDeploy %v buildCommit %q reason %q, want off, deadbeef, manual_deploy", got.Spec.AutoDeploy, got.Spec.BuildCommit, core.AutoDeployDisabledReason(got))
 		}
 		// One write: the release the deploy row is filed under is the
 		// generation that also turned auto-deploy off.
@@ -103,8 +103,9 @@ func TestSpecificCommitDeployOnAServiceAlreadyOffRecordsNothing(t *testing.T) {
 	if _, err := svc.TriggerManual(context.Background(), "web", TriggerParams{CommitID: "deadbeef", DisableAutoDeploy: true}); err != nil {
 		t.Fatal(err)
 	}
-	if getApp(t, cl, "web").Spec.AutoDeploy {
-		t.Fatal("auto-deploy came on")
+	got := getApp(t, cl, "web")
+	if got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != "" {
+		t.Fatalf("auto-deploy=%v reason=%q, want off and empty", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
 	}
 	if evs := autoDeployEvents(sink); len(evs) != 0 {
 		t.Fatalf("auto-deploy events = %+v, want none for a service already off", evs)

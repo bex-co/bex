@@ -327,3 +327,47 @@ func TestReleaseSelectionCarriesTheRecordedRuntimeSettings(t *testing.T) {
 		})
 	}
 }
+
+// w35/m1083: a dashboard rollback that turns auto-deploy off records reason
+// "rollback"; one on a service whose owner already turned auto-deploy off
+// leaves the reason empty and emits no disable event.
+func TestDashboardRollbackAutoDeployDisabledReason(t *testing.T) {
+	ctx := context.Background()
+	t.Run("turning auto-deploy off stamps rollback", func(t *testing.T) {
+		svc, cl, d1 := rollbackFixture(t, true)
+		sink := &deployHookAuditSink{}
+		svc.Audit = sink
+		if _, err := svc.Rollback(ctx, "web", d1.ID, RollbackOptions{DisableAutoDeploy: true}); err != nil {
+			t.Fatal(err)
+		}
+		got := getApp(t, cl, "web")
+		if got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != core.AutoDeployReasonRollback {
+			t.Fatalf("after dashboard rollback: autoDeploy=%v reason=%q, want false/rollback", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
+		}
+		evs := autoDeployEvents(sink)
+		if len(evs) != 1 || evs[0].AutoDeployReason == nil || *evs[0].AutoDeployReason != core.AutoDeployReasonRollback {
+			t.Fatalf("auto-deploy events = %+v, want one rollback disable", evs)
+		}
+	})
+
+	t.Run("service already off keeps empty reason", func(t *testing.T) {
+		svc, cl, d1 := rollbackFixture(t, true)
+		app := getApp(t, cl, "web")
+		app.Spec.AutoDeploy = false
+		if err := cl.Update(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		sink := &deployHookAuditSink{}
+		svc.Audit = sink
+		if _, err := svc.Rollback(ctx, "web", d1.ID, RollbackOptions{DisableAutoDeploy: true}); err != nil {
+			t.Fatal(err)
+		}
+		got := getApp(t, cl, "web")
+		if got.Spec.AutoDeploy || core.AutoDeployDisabledReason(got) != "" {
+			t.Fatalf("rollback on owner-off service: autoDeploy=%v reason=%q, want false/empty", got.Spec.AutoDeploy, core.AutoDeployDisabledReason(got))
+		}
+		if evs := autoDeployEvents(sink); len(evs) != 0 {
+			t.Fatalf("auto-deploy events = %+v, want none when already off", evs)
+		}
+	})
+}

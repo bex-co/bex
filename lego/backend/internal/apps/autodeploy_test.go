@@ -505,3 +505,52 @@ func TestAutoDeployDisabledReasonReadsWhileTheSwitchOffStands(t *testing.T) {
 		t.Fatalf("a person's own switch-off reads reason %q, want none", got)
 	}
 }
+
+// w35/m1083: GraphQL Service.autoDeployDisabledReason serves "rollback" or
+// "manual_deploy" while that switch-off stands, and null once Auto-Deploy is
+// turned on again or set to "off" by the owner (via setAutoDeployTrigger).
+func TestGraphQLServiceAutoDeployDisabledReason(t *testing.T) {
+	ctx := context.Background()
+	queryReason := func(t *testing.T, schema graphql.Schema, req string) any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: req})
+		if len(res.Errors) > 0 {
+			t.Fatalf("graphql %s: %v", req, res.Errors)
+		}
+		data, _ := res.Data.(map[string]any)
+		for _, v := range data {
+			obj, _ := v.(map[string]any)
+			return obj["autoDeployDisabledReason"]
+		}
+		return nil
+	}
+
+	for _, reason := range []string{core.AutoDeployReasonRollback, core.AutoDeployReasonManualDeploy} {
+		t.Run(reason, func(t *testing.T) {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Annotations: map[string]string{appv1alpha1.AnnotationAutoDeployDisabledReason: reason}},
+				Spec:       appv1alpha1.AppSpec{Repo: "https://github.com/x/app", AutoDeploy: false},
+			}
+			svc, _ := newService(nil, app)
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := queryReason(t, schema, `{ server(id: "web") { autoDeployDisabledReason } }`); got != reason {
+				t.Fatalf("server.autoDeployDisabledReason = %#v, want %q", got, reason)
+			}
+			if got := queryReason(t, schema, `mutation { setAutoDeployTrigger(id: "web", trigger: "commit") { autoDeployDisabledReason } }`); got != nil {
+				t.Fatalf("after turning on via setAutoDeployTrigger: reason = %#v, want nil", got)
+			}
+			if got := queryReason(t, schema, `mutation { setAutoDeployTrigger(id: "web", trigger: "off") { autoDeployDisabledReason } }`); got != nil {
+				t.Fatalf("after owner Off via setAutoDeployTrigger: reason = %#v, want nil", got)
+			}
+			if got := queryReason(t, schema, `{ server(id: "web") { autoDeployDisabledReason } }`); got != nil {
+				t.Fatalf("server.autoDeployDisabledReason after owner Off = %#v, want nil", got)
+			}
+		})
+	}
+}
