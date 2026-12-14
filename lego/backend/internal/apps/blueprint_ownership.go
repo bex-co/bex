@@ -566,9 +566,7 @@ func (s *Service) clearBlueprintMarkers(ctx context.Context, tenantID, blueprint
 		if !released[key] {
 			return
 		}
-		base := obj.DeepCopyObject().(client.Object)
-		releaseBlueprintMarkers(obj)
-		if err := s.Client.Patch(ctx, obj, client.MergeFrom(base)); err != nil && firstErr == nil {
+		if err := s.patchBlueprintMarkersAway(ctx, obj); err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("clearing Blueprint marker on %s/%s: %w", obj.GetNamespace(), obj.GetName(), err)
 		}
 	}
@@ -637,9 +635,7 @@ func (s *Service) clearBlueprintOwnership(ctx context.Context, tenantID, bluepri
 	}
 
 	clear := func(obj client.Object) {
-		base := obj.DeepCopyObject().(client.Object)
-		releaseBlueprintMarkers(obj)
-		if err := s.Client.Patch(ctx, obj, client.MergeFrom(base)); err != nil {
+		if err := s.patchBlueprintMarkersAway(ctx, obj); err != nil {
 			fail("clearing ownership on %s/%s: %v", obj.GetNamespace(), obj.GetName(), err)
 		}
 	}
@@ -669,6 +665,16 @@ func (s *Service) clearBlueprintOwnership(ctx context.Context, tenantID, bluepri
 		}
 	}
 	return firstErr
+}
+
+// patchBlueprintMarkersAway sends the one patch releaseBlueprintMarkers
+// describes. An object gone by the patch (a service delete still finishing
+// when its Blueprint is deleted, w22/069) took its markers with it, so it is
+// done: Render answers a disconnect 204 whatever state the resources are in.
+func (s *Service) patchBlueprintMarkersAway(ctx context.Context, obj client.Object) error {
+	base := obj.DeepCopyObject().(client.Object)
+	releaseBlueprintMarkers(obj)
+	return client.IgnoreNotFound(s.Client.Patch(ctx, obj, client.MergeFrom(base)))
 }
 
 // releaseBlueprintMarkers ends a Blueprint's management of obj on the object

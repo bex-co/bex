@@ -30,6 +30,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -194,6 +195,85 @@ func TestBlueprintOwnershipDisconnectClears(t *testing.T) {
 	// Unmanaged again: a new blueprint adopts freely.
 	if _, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/c", Branch: "main"}); err != nil {
 		t.Fatalf("adopt after disconnect: %v", err)
+	}
+}
+
+// An App the marker cleanup lists can be gone by its patch: a service delete
+// still finishing when its Blueprint is deleted (w22/069, where production
+// answered 500 to a disconnect that succeeded). Render answers 204 whatever
+// state the resources are in, and a gone App took its markers with it. Any
+// other patch failure is still reported (w8/m37 t003).
+var appPatchFaults = []struct {
+	name    string
+	fault   func(ctx context.Context, cl client.WithWatch, app *appv1alpha1.App) error
+	wantErr bool
+}{
+	{name: "the App is gone", fault: func(ctx context.Context, cl client.WithWatch, app *appv1alpha1.App) error {
+		return cl.Delete(ctx, app.DeepCopy())
+	}},
+	{name: "the API server refuses", wantErr: true, fault: func(context.Context, client.WithWatch, *appv1alpha1.App) error {
+		return errors.New("the API server refused the patch")
+	}},
+}
+
+// interceptAppPatches runs fault before every App patch svc sends.
+func interceptAppPatches(svc *Service, fault func(ctx context.Context, cl client.WithWatch, app *appv1alpha1.App) error) {
+	svc.Client = interceptor.NewClient(svc.Client.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if app, ok := obj.(*appv1alpha1.App); ok {
+				if err := fault(ctx, cl, app); err != nil {
+					return err
+				}
+			}
+			return cl.Patch(ctx, obj, patch, opts...)
+		},
+	})
+}
+
+func TestBlueprintDisconnectWhenAnAppPatchFails(t *testing.T) {
+	for _, tc := range appPatchFaults {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, fs := ownershipService(t)
+			ctx := ownershipCtx()
+			bp, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/a", Branch: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			interceptAppPatches(svc, tc.fault)
+			err = svc.DisconnectBlueprint(ctx, bp.ID, "tea-a")
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Fatalf("disconnect = %v, want an error: %v", err, tc.wantErr)
+			}
+			if tc.wantErr && !strings.Contains(err.Error(), "ownership cleanup failed") {
+				t.Errorf("disconnect = %v, want it to name the failed cleanup", err)
+			}
+			if status := fs.blueprints[bp.ID].Status; status != "disconnected" {
+				t.Errorf("Blueprint status = %q, want disconnected either way", status)
+			}
+		})
+	}
+}
+
+// A sync releasing a claim it no longer declares clears the marker the same way.
+func TestBlueprintClaimReleaseWhenAnAppPatchFails(t *testing.T) {
+	for _, tc := range appPatchFaults {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := ownershipService(t)
+			ctx := ownershipCtx()
+			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{
+				Name: "web", Namespace: "tea-a",
+				Labels: map[string]string{core.LabelTenant: "tea-a", core.LabelBlueprint: "blp-a", core.LabelServiceName: "web"},
+			}}
+			if err := svc.Client.Create(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			interceptAppPatches(svc, tc.fault)
+			released := map[store.BlueprintResourceKey]bool{{Kind: store.BlueprintClaimService, Name: "web"}: true}
+			err := svc.clearBlueprintMarkers(ctx, "tea-a", "blp-a", released, nil)
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Fatalf("release = %v, want an error: %v", err, tc.wantErr)
+			}
+		})
 	}
 }
 
