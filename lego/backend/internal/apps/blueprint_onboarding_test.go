@@ -278,6 +278,56 @@ func TestBlueprintOnboardingCreatePlanApprove(t *testing.T) {
 	}
 }
 
+// w22/071: a blank sync:false answer is what Render makes of it. Render's
+// /blueprint/new records a value only once its field is typed in, so a field
+// left blank sends no entry and the service gets no variable, which keeps an
+// image's ENV default (deploy-zulip's "leave empty to use onrender.com
+// domain"); bex's page leaves blank fields out of envVarValues. An approve
+// entry whose value is "" sets the variable to an empty string, as Render's
+// CLI says of the same manualEnvVars: "any value you leave as an empty string
+// is set to an empty string" (render-oss/cli v2.43.0 blueprints approve).
+func TestBlueprintBlankPromptAnswerIsWhatRenderMakesOfIt(t *testing.T) {
+	seeded := func(svc *Service) (value string, ok bool) {
+		for _, seed := range svc.EnvSeeder.(*fakeSeeder).seeds {
+			if v, set := seed.literals["API_TOKEN"]; set {
+				value, ok = v, true
+			}
+		}
+		return value, ok
+	}
+
+	t.Run("a field left blank on the dashboard creates no variable", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, onboardingManifest)
+		out := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx, RequestString: `mutation {
+			createBlueprint(repo:"https://github.com/a/app", branch:"main", ownerId:"tea-a", name:"stack") { id }
+		}`})
+		if len(out.Errors) != 0 {
+			t.Fatal(out.Errors)
+		}
+		getTenantApp(t, svc.Client, "tea-a", "api")
+		if value, ok := seeded(svc); ok {
+			t.Fatalf("an unanswered prompt set API_TOKEN=%q, want no variable", value)
+		}
+	})
+
+	t.Run("an empty approve value sets an empty variable", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, onboardingManifest)
+		res, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{
+			Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		empty := ""
+		if _, err := svc.ApproveBlueprint(ctx, res.Blueprint.ID, "tea-a", "", []ManualEnvVar{{ServiceType: "web", ServiceName: "api", Key: "API_TOKEN", Value: &empty}}); err != nil {
+			t.Fatalf("approve with an empty value: %v", err)
+		}
+		if value, ok := seeded(svc); !ok || value != "" {
+			t.Fatalf("API_TOKEN seeded = %q (set %v), want an empty string", value, ok)
+		}
+	})
+}
+
 // w2/m261: create_new manages a suffixed copy of every resource beside the
 // same-named ones another Blueprint already manages, and keeps managing that
 // copy on later plans.
