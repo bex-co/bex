@@ -59,6 +59,7 @@ function service(
     idleTTLSeconds: null,
     repo: null,
     branch: null,
+    imagePath: null,
     registryCredentialId: null,
     blueprintId: null,
     autoDeploy: null,

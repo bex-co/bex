@@ -131,12 +131,12 @@ export function EnvGroupDetailPage() {
     if (renamed) void router.invalidate();
     return renamed;
   };
-  const deleteGroup = async (id: string) => {
+  const deleteGroup = async (id: string, name?: string) => {
     // Deleting evicts this detail query before the action callback navigates
     // back to the collection. Hold the frame during that intentional gap so
     // the not-found page cannot flash before the collection navigation.
     setDeleteInFlight(true);
-    const deleted = await mutations.deleteGroup(id);
+    const deleted = await mutations.deleteGroup(id, name);
     if (!deleted) setDeleteInFlight(false);
     return deleted;
   };
@@ -232,9 +232,27 @@ export function EnvGroupDetailPage() {
             cloneGroup={mutations.cloneGroup}
             deleteGroup={deleteGroup}
             busy={mutations.busy}
-            onDeleted={() =>
-              void navigate({ to: "/env-groups", replace: true })
-            }
+            onDeleted={() => {
+              // Render lands an environment-scoped group on its environment's
+              // settings page (`/project/<id>/environment/<envId>/settings`,
+              // shipped by w1/m683) and a workspace-level one on `/env-groups`
+              // (w35/m1086).
+              const deletedEnv = group.environmentId
+                ? scope.byId.get(group.environmentId)
+                : undefined;
+              if (deletedEnv?.projectId) {
+                void navigate({
+                  to: "/project/$projectId/environment/$environmentId/settings",
+                  params: {
+                    projectId: deletedEnv.projectId,
+                    environmentId: deletedEnv.id,
+                  },
+                  replace: true,
+                });
+                return;
+              }
+              void navigate({ to: "/env-groups", replace: true });
+            }}
             onCloned={(cloneId) =>
               void navigate({
                 to: "/env-groups/$groupId",

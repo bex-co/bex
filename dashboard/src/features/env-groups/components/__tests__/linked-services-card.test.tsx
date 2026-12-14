@@ -16,8 +16,12 @@ import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-onl
 import { ADMIN_ONLY_REASON, adminOnlyAs } from "@/test/mocks/admin-only";
 import userEvent from "@testing-library/user-event";
 
-function service(id: string, name: string): ServiceView {
-  return { id, name } as unknown as ServiceView;
+function service(
+  id: string,
+  name: string,
+  overrides: Partial<ServiceView> = {},
+): ServiceView {
+  return { id, name, ...overrides } as unknown as ServiceView;
 }
 
 type CardProps = {
@@ -359,5 +363,112 @@ describe("LinkedServicesCard — loading rows (w1/214)", () => {
     expect(frameUnlink.querySelector("svg")!.getAttribute("class")).toBe(
       cardUnlink.querySelector("svg")!.getAttribute("class"),
     );
+  });
+});
+
+// w35/m1086: Linked Services rows display each service's type icon, runtime,
+// repository and branch (or configured image path for image-backed services).
+describe("LinkedServicesCard — service metadata rows (w35/m1086)", () => {
+  it("shows type icon, runtime badge, repository link and branch for repo-backed services", async () => {
+    renderCard({
+      group: { ...WORKSPACE_GROUP, serviceLinks: ["srv-web", "srv-docs"] },
+      services: [
+        service("srv-web", "storefront", {
+          type: "web_service",
+          runtime: "node",
+          repo: "https://github.com/acme/storefront.git",
+          branch: "main",
+        }),
+        service("srv-docs", "docs-site", {
+          type: "static_site",
+          runtime: null,
+          repo: "https://github.com/acme/docs",
+          branch: "prod",
+        }),
+      ],
+      serviceEnvironmentById: new Map(),
+    });
+
+    const webLink = await screen.findByRole("link", { name: "storefront" });
+    const webRow = webLink.closest("li")!;
+    expect(webLink).toHaveAttribute("href", "/services/srv-web");
+    expect(
+      within(webRow).getByRole("img", { name: "Web Service" }),
+    ).toBeInTheDocument();
+    expect(within(webRow).getByText("Node")).toBeInTheDocument();
+    const repoLink = within(webRow).getByRole("link", {
+      name: /github\.com · acme \/ storefront/,
+    });
+    expect(repoLink).toHaveAttribute(
+      "href",
+      "https://github.com/acme/storefront/tree/main",
+    );
+    expect(repoLink).toHaveTextContent("main");
+
+    const docsLink = screen.getByRole("link", { name: "docs-site" });
+    const docsRow = docsLink.closest("li")!;
+    expect(docsLink).toHaveAttribute("href", "/static/srv-docs");
+    expect(
+      within(docsRow).getByRole("img", { name: "Static Site" }),
+    ).toBeInTheDocument();
+    expect(within(docsRow).getByText("Static")).toBeInTheDocument();
+    expect(
+      within(docsRow).getByRole("link", { name: /github\.com · acme \/ docs/ }),
+    ).toHaveAttribute("href", "https://github.com/acme/docs/tree/prod");
+  });
+
+  it("shows type icon, runtime badge and image path for an image-backed service", async () => {
+    renderCard({
+      group: { ...WORKSPACE_GROUP, serviceLinks: ["crn-nightly"] },
+      services: [
+        service("crn-nightly", "nightly-sync", {
+          type: "cron_job",
+          runtime: "image",
+          repo: null,
+          branch: null,
+          imagePath: "ghcr.io/acme/nightly:1.2",
+        }),
+      ],
+      serviceEnvironmentById: new Map(),
+    });
+
+    const cronLink = await screen.findByRole("link", { name: "nightly-sync" });
+    const cronRow = cronLink.closest("li")!;
+    expect(
+      within(cronRow).getByRole("img", { name: "Cron Job" }),
+    ).toBeInTheDocument();
+    expect(within(cronRow).getByText("Image")).toBeInTheDocument();
+    expect(
+      within(cronRow).getByText("ghcr.io/acme/nightly:1.2"),
+    ).toBeInTheDocument();
+    // Only the service name itself is a link; image path is not a repo link.
+    expect(within(cronRow).getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("renders a non-URL repository label as plain text with its branch", async () => {
+    renderCard({
+      group: { ...WORKSPACE_GROUP, serviceLinks: ["srv-custom"] },
+      services: [
+        service("srv-custom", "internal-worker", {
+          type: "background_worker",
+          runtime: "go",
+          repo: "local/repo",
+          branch: "release",
+        }),
+      ],
+      serviceEnvironmentById: new Map(),
+    });
+
+    const workerLink = await screen.findByRole("link", {
+      name: "internal-worker",
+    });
+    const row = workerLink.closest("li")!;
+    expect(
+      within(row).getByRole("img", { name: "Background Worker" }),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("Go")).toBeInTheDocument();
+    expect(within(row).getByText("local/repo")).toBeInTheDocument();
+    expect(within(row).getByText("release")).toBeInTheDocument();
+    expect(within(row).getAllByRole("link")).toHaveLength(1);
   });
 });

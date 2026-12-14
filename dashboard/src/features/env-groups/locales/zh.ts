@@ -112,7 +112,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Create env-group submit button",
   },
   "envGroups.emptyTitle": {
-    message: "暂无环境组",
+    message: "你还没有环境组。",
     description: "Workspace env-groups empty-state title",
   },
   "envGroups.emptyBody": {
@@ -239,7 +239,17 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.moveSuccess": {
     message: "环境组已移动",
-    description: "Environment Group move success toast",
+    description: "Environment Group move success toast fallback",
+  },
+  "envGroups.moveSuccessEnvironment": {
+    message: "已将 {name} 移动到 {project} 的 {environment} 环境。",
+    description:
+      "Environment Group move success toast naming the destination environment and project",
+  },
+  "envGroups.moveSuccessWorkspace": {
+    message: "已将 {name} 移动到 {workspace}。",
+    description:
+      "Environment Group move success toast naming the destination workspace",
   },
   "envGroups.moveError": {
     message: "无法移动该组",
@@ -263,7 +273,18 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.cloneSuccess": {
     message: "已克隆 {name}",
-    description: "Environment Group clone success toast",
+    description: "Environment Group clone success toast fallback",
+  },
+  "envGroups.cloneSuccessEnvironment": {
+    message:
+      "已将 {name} 克隆到 {project} 的 {environment} 环境，名称为 {cloneName}。",
+    description:
+      "Environment Group clone success toast naming the destination environment, project, and new group name",
+  },
+  "envGroups.cloneSuccessWorkspace": {
+    message: "已将 {name} 克隆到 {workspace}，名称为 {cloneName}。",
+    description:
+      "Environment Group clone success toast naming the destination workspace and new group name",
   },
   "envGroups.cloneError": {
     message: "无法克隆该组",
@@ -290,7 +311,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {
-    message: "删除 {name}？",
+    message: "删除环境组",
     description: "Delete env-group dialog title",
   },
   "envGroups.deleteDescription": {
@@ -306,7 +327,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.deletePrompt": {
     message: "在下方输入 {phrase} 以确认。",
     description:
-      "Body prompt naming the exact 'sudo delete env group <name>' phrase (rendered bold by SudoCommandField)",
+      "Body prompt naming the exact 'sudo delete <name>' phrase (rendered bold by SudoCommandField)",
   },
   "envGroups.deleteConfirm": {
     message: "删除环境组",
@@ -397,7 +418,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group list search placeholder",
   },
   "envGroups.searchLabel": {
-    message: "按名称搜索环境组",
+    message: "按名称或 ID 搜索环境组",
     description: "Accessible Environment Group search label",
   },
   "envGroups.resetSearch": {
@@ -409,7 +430,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group search empty-state title",
   },
   "envGroups.noMatchesBody": {
-    message: "请尝试其他名称或重置搜索。",
+    message: "请尝试其他名称或 ID，或重置搜索。",
     description: "Environment Group search empty-state body",
   },
   "envGroups.colName": {
@@ -464,7 +485,7 @@ const zhEnvGroups: Record<string, TranslationEntry> = {
     description: "Env-group rename error toast",
   },
   "envGroups.deleteSuccess": {
-    message: "环境组已删除",
+    message: "已删除 {name}。",
     description: "Env-group delete success toast",
   },
   "envGroups.deleteError": {

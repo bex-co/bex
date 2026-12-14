@@ -34,6 +34,7 @@ import {
 } from "@/common/components/ui/select";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { LabelError } from "@/common/components/label-error";
 import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -45,9 +46,35 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { isValidEnvGroupName } from "@/features/env-groups/lib/validation";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import type { EnvGroupView } from "@/features/env-groups/types";
+import type {
+  EnvGroupDestination,
+  EnvGroupTransferContext,
+} from "@/features/env-groups/hooks/use-env-groups";
 import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+
+function resolveDestination(
+  target: string,
+  ownerId: string,
+  environments: readonly EnvironmentView[],
+  projects: readonly ProjectView[],
+  workspaces: readonly { id: string; name: string }[],
+): EnvGroupDestination | undefined {
+  if (target === WORKSPACE_SCOPE) {
+    const workspaceName = workspaces.find((w) => w.id === ownerId)?.name;
+    return workspaceName ? { kind: "workspace", workspaceName } : undefined;
+  }
+  const environment = environments.find((e) => e.id === target);
+  if (!environment) return undefined;
+  const project = projects.find((p) => p.id === environment.projectId);
+  if (!project) return undefined;
+  return {
+    kind: "environment",
+    environmentName: environment.name,
+    projectName: project.name,
+  };
+}
 
 export function EnvGroupActions({
   group,
@@ -65,14 +92,19 @@ export function EnvGroupActions({
   environments: EnvironmentView[];
   projects: ProjectView[];
   renameGroup: (id: string, name: string) => Promise<boolean>;
-  moveGroup: (id: string, environmentId: string | null) => Promise<boolean>;
+  moveGroup: (
+    id: string,
+    environmentId: string | null,
+    context?: EnvGroupTransferContext,
+  ) => Promise<boolean>;
   cloneGroup: (
     id: string,
     name: string,
     ownerId: string,
     environmentId: string | null,
+    context?: EnvGroupTransferContext,
   ) => Promise<string | null>;
-  deleteGroup: (id: string) => Promise<boolean>;
+  deleteGroup: (id: string, name?: string) => Promise<boolean>;
   busy: boolean;
   onDeleted: () => void;
   onCloned: (id: string) => void;
@@ -99,7 +131,13 @@ export function EnvGroupActions({
       : remoteCloneScope.environments;
   const cloneProjects =
     cloneOwnerId === currentWorkspaceId ? projects : remoteCloneScope.projects;
-  const deletePhrase = `sudo delete env group ${group.name}`;
+  const deletePhrase = `sudo delete ${group.name.trim()}`;
+  const deleteConfirmed = sudoCommandMatches(confirmation, deletePhrase);
+  // Render hides Move group when the workspace has no projects
+  // (render.com/docs/configure-environment-variables, w35/m1086); keep it
+  // available if an environment-scoped group still needs a way back to
+  // workspace scope.
+  const showMove = projects.length > 0 || Boolean(group.environmentId);
   // Leaving a protected environment is an Admin's move too (w3/m281), so a
   // non-Admin's Move is disabled with the reason; inside the dialog, protected
   // destinations are.
@@ -131,10 +169,19 @@ export function EnvGroupActions({
 
   async function handleMove() {
     if (busy || moveTarget === (group.environmentId || WORKSPACE_SCOPE)) return;
+    const ownerId = currentWorkspaceId ?? group.ownerId ?? "";
+    const destination = resolveDestination(
+      moveTarget,
+      ownerId,
+      environments,
+      projects,
+      workspaces,
+    );
     if (
       await moveGroup(
         group.id,
         moveTarget === WORKSPACE_SCOPE ? null : moveTarget,
+        { groupName: group.name, destination },
       )
     ) {
       setDialog(null);
@@ -143,11 +190,19 @@ export function EnvGroupActions({
 
   async function handleClone() {
     if (!isValidEnvGroupName(name) || !cloneOwnerId || busy) return;
+    const destination = resolveDestination(
+      cloneEnvironmentId,
+      cloneOwnerId,
+      cloneEnvironments,
+      cloneProjects,
+      workspaces,
+    );
     const id = await cloneGroup(
       group.id,
       name.trim(),
       cloneOwnerId,
       cloneEnvironmentId === WORKSPACE_SCOPE ? null : cloneEnvironmentId,
+      { groupName: group.name, destination },
     );
     if (id) {
       setDialog(null);
@@ -159,8 +214,8 @@ export function EnvGroupActions({
   }
 
   async function handleDelete() {
-    if (confirmation !== deletePhrase || busy) return;
-    if (await deleteGroup(group.id)) {
+    if (!deleteConfirmed || busy) return;
+    if (await deleteGroup(group.id, group.name)) {
       setDialog(null);
       onDeleted();
     }
@@ -178,12 +233,14 @@ export function EnvGroupActions({
           <DropdownMenuItem onSelect={() => open("rename")}>
             <Pencil /> {t("envGroups.renameButton")}
           </DropdownMenuItem>
-          <PermissionMenuItem
-            permissionReason={moveReason}
-            onSelect={() => open("move")}
-          >
-            <MoveRight /> {t("envGroups.moveButton")}
-          </PermissionMenuItem>
+          {showMove ? (
+            <PermissionMenuItem
+              permissionReason={moveReason}
+              onSelect={() => open("move")}
+            >
+              <MoveRight /> {t("envGroups.moveButton")}
+            </PermissionMenuItem>
+          ) : null}
           <PermissionMenuItem
             permissionReason={cloneReason}
             onSelect={() => open("clone")}
@@ -336,7 +393,7 @@ export function EnvGroupActions({
       <ConfirmDialog
         open={dialog === "delete"}
         onOpenChange={(isOpen) => !isOpen && setDialog(null)}
-        title={t("envGroups.deleteTitle", { name: group.name })}
+        title={t("envGroups.deleteTitle")}
         // Render warns about linked services only when there are some
         // (w4/m740).
         description={t(
@@ -350,7 +407,7 @@ export function EnvGroupActions({
             {t("envGroups.deleteConfirm")}
           </>
         }
-        confirmDisabled={confirmation !== deletePhrase}
+        confirmDisabled={!deleteConfirmed}
         pending={busy}
         onConfirm={() => void handleDelete()}
       >

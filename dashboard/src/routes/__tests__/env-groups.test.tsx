@@ -59,9 +59,9 @@ const savePatch = vi.fn();
 const setCurrentWorkspaceId = vi.fn();
 
 const scopeState = {
-  projects: [],
-  environments: [] as Array<{ id: string; name: string }>,
-  byId: new Map<string, { id: string; name: string }>(),
+  projects: [] as Array<{ id: string; name: string }>,
+  environments: [] as Array<{ id: string; name: string; projectId?: string }>,
+  byId: new Map<string, { id: string; name: string; projectId?: string }>(),
   serviceEnvironmentById: new Map<string, string>(),
   loading: false,
   error: undefined as Error | undefined,
@@ -199,13 +199,23 @@ function renderDetail(groupId = "eg1") {
     path: "/env-groups",
     component: () => <div>environment groups list</div>,
   });
+  const envSettingsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/project/$projectId/environment/$environmentId/settings",
+    component: () => <div>environment settings destination</div>,
+  });
   const route = createRoute({
     getParentRoute: () => rootRoute,
     path: "/env-groups/$groupId",
     component: EnvGroupDetailPage,
   });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([homeRoute, listRoute, route]),
+    routeTree: rootRoute.addChildren([
+      homeRoute,
+      listRoute,
+      envSettingsRoute,
+      route,
+    ]),
     history: createMemoryHistory({
       initialEntries: [`/env-groups/${groupId}`],
     }),
@@ -225,6 +235,7 @@ beforeEach(() => {
   servicesState.services = [];
   servicesState.loading = false;
   servicesState.error = undefined;
+  scopeState.projects = [];
   scopeState.environments = [];
   scopeState.byId = new Map();
   scopeState.serviceEnvironmentById = new Map();
@@ -329,7 +340,7 @@ describe("EnvGroupsPage", () => {
   it("renders distinct empty and error states", async () => {
     const view = renderList();
     expect(
-      await screen.findByText("No environment groups"),
+      await screen.findByText("You have no environment groups."),
     ).toBeInTheDocument();
 
     view.unmount();
@@ -341,20 +352,34 @@ describe("EnvGroupsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("searches the complete workspace result and resets a no-match state", async () => {
+  it("searches by name or pasted evg- id and resets a no-match state", async () => {
     listState.groups = [
-      group({ id: "eg-prod", name: "production" }),
-      group({ id: "eg-stage", name: "staging" }),
+      group({ id: "evg-dbeqqeho11ns7394187g", name: "production" }),
+      group({ id: "evg-dcbkl54qgklc73fjb0og", name: "staging" }),
     ];
     const user = userEvent.setup();
     renderList();
 
     const search = await screen.findByRole("textbox", {
-      name: "Search environment groups by name",
+      name: "Search environment groups by name or ID",
     });
     await user.type(search, "prod");
     expect(screen.getByText("production")).toBeInTheDocument();
     expect(screen.queryByText("staging")).not.toBeInTheDocument();
+
+    // A non-evg query matching random characters inside an ID must not match.
+    await user.clear(search);
+    await user.type(search, "dcbkl54");
+    expect(
+      screen.getByText("No matching environment groups"),
+    ).toBeInTheDocument();
+
+    // Pasting a group's evg- ID finds it (case-insensitively).
+    await user.clear(search);
+    await user.click(search);
+    await user.paste("EVG-DCBKL54QGKLC73FJB0OG");
+    expect(screen.getByText("staging")).toBeInTheDocument();
+    expect(screen.queryByText("production")).not.toBeInTheDocument();
 
     await user.clear(search);
     await user.type(search, "missing");
@@ -365,6 +390,98 @@ describe("EnvGroupsPage", () => {
       screen.getAllByRole("button", { name: "Reset search" }).at(-1)!,
     );
     expect(screen.getByText("staging")).toBeInTheDocument();
+  });
+
+  it("navigates list results with ArrowDown, ArrowUp and Enter (w35/m1086)", async () => {
+    listState.groups = [
+      group({
+        id: "evg-older",
+        name: "alpha-older",
+        updatedAt: "2026-06-01T00:00:00Z",
+      }),
+      group({
+        id: "evg-newer",
+        name: "beta-newer",
+        updatedAt: "2026-06-03T00:00:00Z",
+      }),
+    ];
+    const user = userEvent.setup();
+    const { router } = renderList();
+
+    const search = await screen.findByRole("textbox", {
+      name: "Search environment groups by name or ID",
+    });
+    await user.click(search);
+
+    // Default table sort is Updated descending: beta-newer is row 0, alpha-older is row 1.
+    const bodyRows = () => screen.getAllByRole("row").slice(1);
+    expect(bodyRows()[0]).not.toHaveAttribute("data-state", "selected");
+
+    await user.keyboard("{ArrowDown}");
+    expect(bodyRows()[0]).toHaveAttribute("data-state", "selected");
+    expect(bodyRows()[0]).toHaveAttribute("aria-selected", "true");
+    expect(bodyRows()[1]).toHaveAttribute("aria-selected", "false");
+
+    await user.keyboard("{ArrowDown}");
+    expect(bodyRows()[1]).toHaveAttribute("data-state", "selected");
+
+    // Wraps from last back to first, and ArrowUp wraps back to last.
+    await user.keyboard("{ArrowDown}");
+    expect(bodyRows()[0]).toHaveAttribute("data-state", "selected");
+    await user.keyboard("{ArrowUp}");
+    expect(bodyRows()[1]).toHaveAttribute("data-state", "selected");
+
+    // Enter opens the highlighted row's group detail route.
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/env-groups/evg-older"),
+    );
+  });
+
+  it("opens the highlighted result in a new tab on Ctrl+Enter and resets highlight when the query changes", async () => {
+    listState.groups = [
+      group({
+        id: "evg-first",
+        name: "shared-one",
+        updatedAt: "2026-06-02T00:00:00Z",
+      }),
+      group({
+        id: "evg-second",
+        name: "shared-two",
+        updatedAt: "2026-06-01T00:00:00Z",
+      }),
+    ];
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const user = userEvent.setup();
+      renderList();
+      const search = await screen.findByRole("textbox", {
+        name: "Search environment groups by name or ID",
+      });
+      await user.click(search);
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getAllByRole("row")[1]).toHaveAttribute(
+        "data-state",
+        "selected",
+      );
+
+      // Ctrl+Enter opens the link in a new tab instead of navigating in place.
+      await user.keyboard("{Control>}{Enter}{/Control}");
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/env-groups/evg-first"),
+        "_blank",
+        "noopener,noreferrer",
+      );
+
+      // Typing a filter resets the active selection until the user arrows again.
+      await user.type(search, "two");
+      expect(screen.getAllByRole("row")[1]).not.toHaveAttribute(
+        "data-state",
+        "selected",
+      );
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 
   it("renders a known Environment name and an explicit missing-target fallback", async () => {
@@ -490,34 +607,72 @@ describe("EnvGroupDetailPage", () => {
     await user.click(screen.getByRole("button", { name: "Manage" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     const deleteDialog = screen.getByRole("alertdialog");
+    expect(
+      within(deleteDialog).getByRole("heading", {
+        name: "Delete Environment Group",
+      }),
+    ).toBeInTheDocument();
     const confirm = within(deleteDialog).getByLabelText("Sudo Command");
     expect(
       within(deleteDialog).getByRole("button", {
-        name: "Delete Environment Group",
+        name: "Delete Env Group",
       }),
     ).toBeDisabled();
     await user.click(confirm);
-    await user.paste("sudo delete env group");
+    await user.paste("sudo delete env group shared");
     expect(
       within(deleteDialog).getByRole("button", {
-        name: "Delete Environment Group",
+        name: "Delete Env Group",
       }),
     ).toBeDisabled();
-    await user.paste(" shared");
+    await user.clear(confirm);
+    await user.paste("sudo delete shared");
     await user.click(
       within(deleteDialog).getByRole("button", {
-        name: "Delete Environment Group",
+        name: "Delete Env Group",
       }),
     );
-    expect(deleteGroup).toHaveBeenCalledWith("eg1");
+    expect(deleteGroup).toHaveBeenCalledWith("eg1", "shared");
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/env-groups"),
     );
   });
 
+  it("lands on the environment settings page after deleting an environment-scoped group (w35/m1086)", async () => {
+    detailState.group = group({ environmentId: "env-prod" });
+    scopeState.projects = [{ id: "prj-1", name: "Storefront" }];
+    scopeState.environments = [
+      { id: "env-prod", name: "Production", projectId: "prj-1" },
+    ];
+    scopeState.byId = new Map([
+      ["env-prod", { id: "env-prod", name: "Production", projectId: "prj-1" }],
+    ]);
+    const user = userEvent.setup();
+    const router = renderDetail();
+
+    await user.click(await screen.findByRole("button", { name: "Manage" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const deleteDialog = screen.getByRole("alertdialog");
+    const confirm = within(deleteDialog).getByLabelText("Sudo Command");
+    await user.click(confirm);
+    await user.paste("sudo delete shared");
+    await user.click(
+      within(deleteDialog).getByRole("button", { name: "Delete Env Group" }),
+    );
+    expect(deleteGroup).toHaveBeenCalledWith("eg1", "shared");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        "/project/prj-1/environment/env-prod/settings",
+      ),
+    );
+  });
+
   it("moves scope and clones through server-side management verbs", async () => {
     detailState.group = group({ environmentId: null });
-    scopeState.environments = [{ id: "env-prod", name: "Production" } as never];
+    scopeState.projects = [{ id: "prj-1", name: "Storefront" }];
+    scopeState.environments = [
+      { id: "env-prod", name: "Production", projectId: "prj-1" },
+    ];
     const user = userEvent.setup();
     const router = renderDetail();
 
@@ -527,11 +682,20 @@ describe("EnvGroupDetailPage", () => {
     );
     let dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("combobox"));
-    await user.click(await screen.findByRole("option", { name: "Production" }));
+    await user.click(
+      await screen.findByRole("option", { name: "Storefront / Production" }),
+    );
     await user.click(
       within(dialog).getByRole("button", { name: "Move group" }),
     );
-    expect(moveGroup).toHaveBeenCalledWith("eg1", "env-prod");
+    expect(moveGroup).toHaveBeenCalledWith("eg1", "env-prod", {
+      groupName: "shared",
+      destination: {
+        kind: "environment",
+        environmentName: "Production",
+        projectName: "Storefront",
+      },
+    });
 
     await user.click(screen.getByRole("button", { name: "Manage" }));
     await user.click(
@@ -550,6 +714,10 @@ describe("EnvGroupDetailPage", () => {
       "shared-copy",
       "tea-2",
       null,
+      {
+        groupName: "shared",
+        destination: { kind: "workspace", workspaceName: "Tea Two" },
+      },
     );
     expect(setCurrentWorkspaceId).toHaveBeenCalledWith("tea-2");
     await waitFor(() =>

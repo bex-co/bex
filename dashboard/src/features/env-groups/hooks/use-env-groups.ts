@@ -234,10 +234,20 @@ function changedTitle(linked: boolean, target: DeployChoiceTarget) {
   return CHANGED_TITLE[`${linked}`][targetKind(target)];
 }
 
+/** Where a move or clone landed, so Render's success toast names it (w35/m1086). */
+export type EnvGroupDestination =
+  | { kind: "workspace"; workspaceName: string }
+  | { kind: "environment"; environmentName: string; projectName: string };
+
+export interface EnvGroupTransferContext {
+  groupName: string;
+  destination?: EnvGroupDestination;
+}
+
 export interface UseEnvGroupMutationsResult {
   createGroup: (input: CreateEnvGroupInput) => Promise<string | null>;
   renameGroup: (id: string, name: string) => Promise<boolean>;
-  deleteGroup: (id: string) => Promise<boolean>;
+  deleteGroup: (id: string, name?: string) => Promise<boolean>;
   /** With no choice, bex-api applies Render's default mode. */
   linkGroup: (
     id: string,
@@ -249,12 +259,17 @@ export interface UseEnvGroupMutationsResult {
     serviceId: string,
     choice?: LinkChoice,
   ) => Promise<boolean>;
-  moveGroup: (id: string, environmentId: string | null) => Promise<boolean>;
+  moveGroup: (
+    id: string,
+    environmentId: string | null,
+    context?: EnvGroupTransferContext,
+  ) => Promise<boolean>;
   cloneGroup: (
     id: string,
     name: string,
     ownerId: string,
     environmentId: string | null,
+    context?: EnvGroupTransferContext,
   ) => Promise<string | null>;
   busy: boolean;
 }
@@ -348,7 +363,7 @@ export function useEnvGroupMutations(
   );
 
   const deleteGroup = useCallback(
-    async (id: string) => {
+    async (id: string, name?: string) => {
       setBusy(true);
       try {
         await trackOwnDelete(() => deleteEnvGroup({ variables: { id } }));
@@ -365,9 +380,15 @@ export function useEnvGroupMutations(
         });
         const cacheID = client.cache.identify({ __typename: "EnvGroup", id });
         if (cacheID) client.cache.evict({ id: cacheID });
+        // Deleting an environment-scoped group lands on its environment's
+        // settings page (w35/m1086): evict cached environments so the
+        // environment's envGroupIds list does not retain the deleted id.
+        client.cache.evict({ id: "ROOT_QUERY", fieldName: "environments" });
         client.cache.gc();
         await bestEffortRefetch(refetch);
-        toast.success(t("envGroups.deleteSuccess"));
+        toast.success(
+          t("envGroups.deleteSuccess", { name: name?.trim() || id }),
+        );
         return true;
       } catch (err) {
         toast.error(adminOnlyErrorMessage(err, t("envGroups.deleteError"), t));
@@ -476,7 +497,11 @@ export function useEnvGroupMutations(
   );
 
   const moveGroup = useCallback(
-    async (id: string, environmentId: string | null) => {
+    async (
+      id: string,
+      environmentId: string | null,
+      context?: EnvGroupTransferContext,
+    ) => {
       setBusy(true);
       try {
         await moveEnvGroup({
@@ -488,7 +513,25 @@ export function useEnvGroupMutations(
         client.cache.evict({ id: "ROOT_QUERY", fieldName: "environments" });
         client.cache.gc();
         await bestEffortRefetch(refetch);
-        toast.success(t("envGroups.moveSuccess"));
+        const destination = context?.destination;
+        if (context && destination?.kind === "environment") {
+          toast.success(
+            t("envGroups.moveSuccessEnvironment", {
+              name: context.groupName,
+              environment: destination.environmentName,
+              project: destination.projectName,
+            }),
+          );
+        } else if (context && destination?.kind === "workspace") {
+          toast.success(
+            t("envGroups.moveSuccessWorkspace", {
+              name: context.groupName,
+              workspace: destination.workspaceName,
+            }),
+          );
+        } else {
+          toast.success(t("envGroups.moveSuccess"));
+        }
         return true;
       } catch (error) {
         toast.error(t("envGroups.moveError"), {
@@ -508,6 +551,7 @@ export function useEnvGroupMutations(
       name: string,
       ownerId: string,
       environmentId: string | null,
+      context?: EnvGroupTransferContext,
     ) => {
       setBusy(true);
       try {
@@ -528,7 +572,27 @@ export function useEnvGroupMutations(
         if (ownerId === currentWorkspaceId) {
           await bestEffortRefetch(refetch);
         }
-        toast.success(t("envGroups.cloneSuccess", { name }));
+        const destination = context?.destination;
+        if (context && destination?.kind === "environment") {
+          toast.success(
+            t("envGroups.cloneSuccessEnvironment", {
+              name: context.groupName,
+              environment: destination.environmentName,
+              project: destination.projectName,
+              cloneName: name,
+            }),
+          );
+        } else if (context && destination?.kind === "workspace") {
+          toast.success(
+            t("envGroups.cloneSuccessWorkspace", {
+              name: context.groupName,
+              workspace: destination.workspaceName,
+              cloneName: name,
+            }),
+          );
+        } else {
+          toast.success(t("envGroups.cloneSuccess", { name }));
+        }
         return cloneID;
       } catch (error) {
         toast.error(t("envGroups.cloneError"), {

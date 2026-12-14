@@ -115,7 +115,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description: "Create env-group submit button",
   },
   "envGroups.emptyTitle": {
-    message: "Групп окружения нет",
+    message: "У вас нет групп окружения.",
     description: "Workspace env-groups empty-state title",
   },
   "envGroups.emptyBody": {
@@ -257,7 +257,18 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.moveSuccess": {
     message: "Группа окружения перемещена",
-    description: "Environment Group move success toast",
+    description: "Environment Group move success toast fallback",
+  },
+  "envGroups.moveSuccessEnvironment": {
+    message:
+      "Группа {name} перемещена в окружение {environment} проекта {project}.",
+    description:
+      "Environment Group move success toast naming the destination environment and project",
+  },
+  "envGroups.moveSuccessWorkspace": {
+    message: "Группа {name} перемещена в {workspace}.",
+    description:
+      "Environment Group move success toast naming the destination workspace",
   },
   "envGroups.moveError": {
     message: "Не удалось переместить группу",
@@ -282,7 +293,18 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.cloneSuccess": {
     message: "Клонировано: {name}",
-    description: "Environment Group clone success toast",
+    description: "Environment Group clone success toast fallback",
+  },
+  "envGroups.cloneSuccessEnvironment": {
+    message:
+      "Группа {name} клонирована в окружение {environment} проекта {project} как {cloneName}.",
+    description:
+      "Environment Group clone success toast naming the destination environment, project, and new group name",
+  },
+  "envGroups.cloneSuccessWorkspace": {
+    message: "Группа {name} клонирована в {workspace} как {cloneName}.",
+    description:
+      "Environment Group clone success toast naming the destination workspace and new group name",
   },
   "envGroups.cloneError": {
     message: "Не удалось клонировать группу",
@@ -310,7 +332,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {
-    message: "Удалить {name}?",
+    message: "Удалить группу окружения",
     description: "Delete env-group dialog title",
   },
   "envGroups.deleteDescription": {
@@ -327,7 +349,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.deletePrompt": {
     message: "Введите {phrase} ниже для подтверждения.",
     description:
-      "Body prompt naming the exact 'sudo delete env group <name>' phrase (rendered bold by SudoCommandField)",
+      "Body prompt naming the exact 'sudo delete <name>' phrase (rendered bold by SudoCommandField)",
   },
   "envGroups.deleteConfirm": {
     message: "Удалить группу окружения",
@@ -423,7 +445,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group list search placeholder",
   },
   "envGroups.searchLabel": {
-    message: "Поиск групп окружения по названию",
+    message: "Поиск групп окружения по названию или ID",
     description: "Accessible Environment Group search label",
   },
   "envGroups.resetSearch": {
@@ -435,7 +457,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group search empty-state title",
   },
   "envGroups.noMatchesBody": {
-    message: "Попробуйте другое название или сбросьте поиск.",
+    message: "Попробуйте другое название или ID или сбросьте поиск.",
     description: "Environment Group search empty-state body",
   },
   "envGroups.colName": {
@@ -490,7 +512,7 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description: "Env-group rename error toast",
   },
   "envGroups.deleteSuccess": {
-    message: "Группа окружения удалена",
+    message: "Удалена группа {name}.",
     description: "Env-group delete success toast",
   },
   "envGroups.deleteError": {

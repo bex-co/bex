@@ -24,10 +24,11 @@ export const SUSPENDED = "suspended";
  */
 type ServiceNode = Omit<
   NonNullable<NonNullable<ServicesQuery["services"]>[number]>,
-  "autoDeploy" | "buildSourceId" | "runningInstances"
+  "autoDeploy" | "buildSourceId" | "imagePath" | "runningInstances"
 > & {
   autoDeploy?: boolean | null;
   buildSourceId?: string | null;
+  imagePath?: string | null;
   runningInstances?: number | null;
 };
 /** The single-service node from the detail `server` query — carries schedule/runs. */

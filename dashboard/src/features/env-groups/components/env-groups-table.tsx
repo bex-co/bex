@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { LocalDateTime } from "@/common/components/local-time";
 import {
@@ -30,17 +30,29 @@ import {
 export function EnvGroupsTable({
   groups,
   scope,
+  activeIndex,
 }: {
   groups: readonly EnvGroupView[];
   /** The workspace's environments and projects, which name each scope. */
   scope: Parameters<typeof environmentNameIn>[0];
+  /** Keyboard-highlighted row index from the list search input (w35/m1086). */
+  activeIndex?: number;
 }) {
   const { t } = useTranslations();
+  const activeRowRef = useRef<HTMLTableRowElement | null>(null);
   const [sort, toggleSort] = usePersistedSort(
     ENV_GROUP_SORT_STORAGE_KEY,
     ENV_GROUP_SORT_KEYS,
     DEFAULT_ENV_GROUP_SORT,
   );
+
+  useEffect(() => {
+    if (activeIndex === undefined) return;
+    activeRowRef.current?.scrollIntoView?.({
+      behavior: "auto",
+      block: "nearest",
+    });
+  }, [activeIndex]);
   const showEnvVars = groups.some((group) => group.envVarKeys.length > 0);
   const showSecretFiles = groups.some(
     (group) => group.secretFileNames.length > 0,
@@ -81,43 +93,51 @@ export function EnvGroupsTable({
         onSort={toggleSort}
       />
       <TableBody>
-        {sortedEntries.map(({ group, displayEnvironment }) => (
-          <TableRow key={group.id}>
-            <TableCell className="min-w-48">
-              <Link
-                to="/env-groups/$groupId"
-                params={{ groupId: group.id }}
-                className="font-medium hover:underline"
-              >
-                {group.name}
-              </Link>
-              <p className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                {group.id} ·{" "}
-                {t("envGroups.serviceCount", {
-                  count: group.serviceLinks.length,
-                })}
-              </p>
-            </TableCell>
-            {/* One line, as the column's label: the table scrolls on a
-                phone rather than wrapping a row taller (w3/m680). */}
-            <TableCell className="min-w-40 whitespace-nowrap">
-              {displayEnvironment}
-            </TableCell>
-            {showEnvVars ? (
-              <TableCell className="text-right tabular-nums">
-                {group.envVarKeys.length}
+        {sortedEntries.map(({ group, displayEnvironment }, index) => {
+          const isActive = activeIndex === index;
+          return (
+            <TableRow
+              key={group.id}
+              ref={isActive ? activeRowRef : undefined}
+              data-state={isActive ? "selected" : undefined}
+              aria-selected={activeIndex !== undefined ? isActive : undefined}
+            >
+              <TableCell className="min-w-48">
+                <Link
+                  to="/env-groups/$groupId"
+                  params={{ groupId: group.id }}
+                  className="font-medium hover:underline"
+                >
+                  {group.name}
+                </Link>
+                <p className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+                  {group.id} ·{" "}
+                  {t("envGroups.serviceCount", {
+                    count: group.serviceLinks.length,
+                  })}
+                </p>
               </TableCell>
-            ) : null}
-            {showSecretFiles ? (
-              <TableCell className="text-right tabular-nums">
-                {group.secretFileNames.length}
+              {/* One line, as the column's label: the table scrolls on a
+                  phone rather than wrapping a row taller (w3/m680). */}
+              <TableCell className="min-w-40 whitespace-nowrap">
+                {displayEnvironment}
               </TableCell>
-            ) : null}
-            <TableCell className="whitespace-nowrap text-right text-muted-foreground">
-              <LocalDateTime value={group.updatedAt} />
-            </TableCell>
-          </TableRow>
-        ))}
+              {showEnvVars ? (
+                <TableCell className="text-right tabular-nums">
+                  {group.envVarKeys.length}
+                </TableCell>
+              ) : null}
+              {showSecretFiles ? (
+                <TableCell className="text-right tabular-nums">
+                  {group.secretFileNames.length}
+                </TableCell>
+              ) : null}
+              <TableCell className="whitespace-nowrap text-right text-muted-foreground">
+                <LocalDateTime value={group.updatedAt} />
+              </TableCell>
+            </TableRow>
+          );
+        })}
       </TableBody>
     </Table>
   );

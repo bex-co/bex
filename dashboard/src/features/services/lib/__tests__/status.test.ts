@@ -46,6 +46,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     idleTTLSeconds: 0,
     repo: null,
     branch: null,
+    imagePath: null,
     registryCredentialId: null,
     blueprintId: null,
     autoDeploy: null,

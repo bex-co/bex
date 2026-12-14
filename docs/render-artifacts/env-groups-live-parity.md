@@ -149,3 +149,25 @@ bex: GraphQL's link and unlink answer a rebuild refused after the change stood a
 - GraphQL `linkEnvGroup`/`unlinkEnvGroup` answer `{deployId, buildId}`: the deploy a `DEPLOY_ONLY` roll or a rebuild opened, or a build source's build. The page opens it as `JO` does, while the owner is still on it: `/services/<id>/deploys/<dep>` (a static site's under `/static`), a cron job's only for its rebuild, `/build-sources/<id>/builds/<bld>` for a build source (bex's page for Render's `?build=`). A cron job's build is its deploy row, as w3-routine/m554 maps `/cron/<id>/builds/<dep>`. REST and MCP answer as before.
 - A group's "Save, rebuild, and deploy" no longer rebuilds an Auto-Deploy-off service; it is listed in `pendingServiceIds`.
 - The delete dialog carries Render's text, the linked-services sentence only when the group has links.
+
+## Environment group pages parity (read 2026-12-14, w35/m1086)
+
+Read from Render's public dashboard bundle on 2026-12-14 without signing in (`https://dashboard.render.com/assets/<chunk>`), plus `render.com/docs/configure-environment-variables`:
+
+| chunk | sha256 | what it holds |
+| --- | --- | --- |
+| `EditableEnvGroup-C-LM2y10.js` | `649be8b35b129ace21cc9c3feb348ff7c9246d9e1dbdea91606d6c90f96a85e4` | delete modal (`Xe`), move/clone modal and destination toast (`qe`, `Ie`), Linked Services rows (`Qe`), Manage menu gating (`nt`, `projects.length > 0`) |
+| `EnvGroupsForUser-CW1xYACF.js` | `85ec41ac6a37a4c8d1ccd1c66f2615881744dfd619eb6e0f0ea0cbbf6fc78973` | list search keys (`["name", isId ? "id" : null]`), `keyboardNavigation: true`, empty state `"You have no environment groups."` |
+| `datatableFilter-CQb3DLL6.js` | — | `ArrowDown`/`ArrowUp` wrapping selection, `Enter` (and `Cmd`/`Ctrl+Enter`) link activation, blur/focus restoration |
+| `ConfirmDeleteModal-DyA-o-sg.js` | — | whitespace-normalized sudo command check (`trim().replace(/\s+/g, " ")`) |
+| `strings-Bzt0w2ym.js` | — | resource ID prefix list (`evg-`, …) |
+| `urls-DQzPu9ya.js` | — | `/project/<projectId>/environment/<environmentId>/settings` (`vn`) and `/env-groups` (`tt`) |
+
+### What bex does (w35/m1086)
+
+- **Delete dialog and landing:** requires `sudo delete <name>` (checked with shared `sudoCommandMatches`), titled `Delete Environment Group`, confirm button `Delete Env Group`, and toasts `Deleted <name>.`. Deleting an environment-scoped group evicts cached `environments` and navigates to `/project/<projectId>/environment/<environmentId>/settings` (shipped by `w1/m683`); a workspace-level group (or one whose project is not resolved) navigates to `/env-groups`.
+- **Move and clone toasts:** `Moved <name> into the <environment> environment of <project>.` / `Moved <name> to <workspace>.`, and `Cloned <name> into the <environment> environment of <project> as <cloneName>.` / `Cloned <name> to <workspace> as <cloneName>.`.
+- **Linked Services rows:** each linked service row displays its type icon (`ResourceTypeIcon`), name link (canonical `/static/$serviceId` for static sites), runtime badge, and repository link + branch (or configured `imagePath` for image-backed services, added to the dashboard's `Services` query; REST, GraphQL schema, and MCP are unchanged).
+- **Environment Groups list:** search matches group name always and matches group ID when the query starts with `evg-` (case-insensitive); `ArrowDown`/`ArrowUp` wrap through the sorted rendered rows with `Enter` opening the highlighted link (`Cmd`/`Ctrl+Enter` in a new tab); an empty workspace reads `You have no environment groups.`.
+- **Manage → Move group:** hidden for a workspace-level group when the workspace has no projects (`render.com/docs/configure-environment-variables`).
+- **Filed follow-up drift ([w35/007](../../.pm/w35/007.md)):** Render's `Manage` menu labels delete `Delete group`, renders bottom-of-page `Delete Env Group` and `Clone Env Group` buttons, navigates to `/project/<id>/environment/<envId>/settings` after moving or cloning into an environment, and routes Clone straight to `/new/env-group` when the workspace has no projects.

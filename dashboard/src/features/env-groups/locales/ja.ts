@@ -113,7 +113,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description: "Create env-group submit button",
   },
   "envGroups.emptyTitle": {
-    message: "環境グループはありません",
+    message: "環境グループがありません。",
     description: "Workspace env-groups empty-state title",
   },
   "envGroups.emptyBody": {
@@ -242,7 +242,17 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.moveSuccess": {
     message: "環境グループを移動しました",
-    description: "Environment Group move success toast",
+    description: "Environment Group move success toast fallback",
+  },
+  "envGroups.moveSuccessEnvironment": {
+    message: "{name} を {project} の {environment} 環境に移動しました。",
+    description:
+      "Environment Group move success toast naming the destination environment and project",
+  },
+  "envGroups.moveSuccessWorkspace": {
+    message: "{name} を {workspace} に移動しました。",
+    description:
+      "Environment Group move success toast naming the destination workspace",
   },
   "envGroups.moveError": {
     message: "グループを移動できませんでした",
@@ -267,7 +277,18 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.cloneSuccess": {
     message: "{name} を複製しました",
-    description: "Environment Group clone success toast",
+    description: "Environment Group clone success toast fallback",
+  },
+  "envGroups.cloneSuccessEnvironment": {
+    message:
+      "{name} を {project} の {environment} 環境に {cloneName} として複製しました。",
+    description:
+      "Environment Group clone success toast naming the destination environment, project, and new group name",
+  },
+  "envGroups.cloneSuccessWorkspace": {
+    message: "{name} を {workspace} に {cloneName} として複製しました。",
+    description:
+      "Environment Group clone success toast naming the destination workspace and new group name",
   },
   "envGroups.cloneError": {
     message: "グループを複製できませんでした",
@@ -295,7 +316,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {
-    message: "{name} を削除しますか？",
+    message: "環境グループを削除",
     description: "Delete env-group dialog title",
   },
   "envGroups.deleteDescription": {
@@ -312,7 +333,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.deletePrompt": {
     message: "確認のため、下に {phrase} と入力してください。",
     description:
-      "Body prompt naming the exact 'sudo delete env group <name>' phrase (rendered bold by SudoCommandField)",
+      "Body prompt naming the exact 'sudo delete <name>' phrase (rendered bold by SudoCommandField)",
   },
   "envGroups.deleteConfirm": {
     message: "環境グループを削除",
@@ -408,7 +429,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group list search placeholder",
   },
   "envGroups.searchLabel": {
-    message: "名前で環境グループを検索",
+    message: "名前または ID で環境グループを検索",
     description: "Accessible Environment Group search label",
   },
   "envGroups.resetSearch": {
@@ -420,7 +441,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group search empty-state title",
   },
   "envGroups.noMatchesBody": {
-    message: "別の名前を試すか、検索をリセットしてください。",
+    message: "別の名前または ID を試すか、検索をリセットしてください。",
     description: "Environment Group search empty-state body",
   },
   "envGroups.colName": {
@@ -475,7 +496,7 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description: "Env-group rename error toast",
   },
   "envGroups.deleteSuccess": {
-    message: "環境グループを削除しました",
+    message: "{name} を削除しました。",
     description: "Env-group delete success toast",
   },
   "envGroups.deleteError": {

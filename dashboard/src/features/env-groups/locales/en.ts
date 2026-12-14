@@ -113,7 +113,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description: "Create env-group submit button",
   },
   "envGroups.emptyTitle": {
-    message: "No environment groups",
+    message: "You have no environment groups.",
     description: "Workspace env-groups empty-state title",
   },
   "envGroups.emptyBody": {
@@ -246,7 +246,17 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.moveSuccess": {
     message: "Environment group moved",
-    description: "Environment Group move success toast",
+    description: "Environment Group move success toast fallback",
+  },
+  "envGroups.moveSuccessEnvironment": {
+    message: "Moved {name} into the {environment} environment of {project}.",
+    description:
+      "Environment Group move success toast naming the destination environment and project",
+  },
+  "envGroups.moveSuccessWorkspace": {
+    message: "Moved {name} to {workspace}.",
+    description:
+      "Environment Group move success toast naming the destination workspace",
   },
   "envGroups.moveError": {
     message: "Couldn't move the group",
@@ -271,7 +281,18 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.cloneSuccess": {
     message: "Cloned {name}",
-    description: "Environment Group clone success toast",
+    description: "Environment Group clone success toast fallback",
+  },
+  "envGroups.cloneSuccessEnvironment": {
+    message:
+      "Cloned {name} into the {environment} environment of {project} as {cloneName}.",
+    description:
+      "Environment Group clone success toast naming the destination environment, project, and new group name",
+  },
+  "envGroups.cloneSuccessWorkspace": {
+    message: "Cloned {name} to {workspace} as {cloneName}.",
+    description:
+      "Environment Group clone success toast naming the destination workspace and new group name",
   },
   "envGroups.cloneError": {
     message: "Couldn't clone the group",
@@ -298,7 +319,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {
-    message: "Delete {name}?",
+    message: "Delete Environment Group",
     description: "Delete env-group dialog title",
   },
   "envGroups.deleteDescription": {
@@ -315,10 +336,10 @@ const enEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.deletePrompt": {
     message: "Type {phrase} below to confirm.",
     description:
-      "Body prompt naming the exact 'sudo delete env group <name>' phrase (rendered bold by SudoCommandField)",
+      "Body prompt naming the exact 'sudo delete <name>' phrase (rendered bold by SudoCommandField)",
   },
   "envGroups.deleteConfirm": {
-    message: "Delete Environment Group",
+    message: "Delete Env Group",
     description: "Delete env-group confirm button",
   },
   "envGroups.varsTitle": {
@@ -409,7 +430,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group list search placeholder",
   },
   "envGroups.searchLabel": {
-    message: "Search environment groups by name",
+    message: "Search environment groups by name or ID",
     description: "Accessible Environment Group search label",
   },
   "envGroups.resetSearch": {
@@ -421,7 +442,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group search empty-state title",
   },
   "envGroups.noMatchesBody": {
-    message: "Try another name or reset the search.",
+    message: "Try another name or ID, or reset the search.",
     description: "Environment Group search empty-state body",
   },
   "envGroups.colName": {
@@ -476,7 +497,7 @@ const enEnvGroups: Record<string, TranslationEntry> = {
     description: "Env-group rename error toast",
   },
   "envGroups.deleteSuccess": {
-    message: "Environment group deleted",
+    message: "Deleted {name}.",
     description: "Env-group delete success toast",
   },
   "envGroups.deleteError": {

@@ -49,6 +49,8 @@ query Services($ownerId: String) {
     # header's does (w3/112).
     repo
     branch
+    # Prebuilt image path for image-backed services (used by Linked Services rows, w35/m1086).
+    imagePath
     registryCredentialId
     blueprintId
     # An environment group's save button runs "Save, rebuild, and deploy"

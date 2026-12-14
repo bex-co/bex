@@ -1,7 +1,16 @@
 import { useState } from "react";
 import { serviceMatchesGroupScope } from "@/features/env-groups/lib/scope";
-import { AlertTriangle, Link2Off, Loader2, Server } from "lucide-react";
+import {
+  AlertTriangle,
+  Box,
+  GitBranch,
+  Link2Off,
+  Loader2,
+  Server,
+} from "lucide-react";
 import { Link } from "@tanstack/react-router";
+import { GithubIcon } from "@/common/components/github-icon";
+import { Badge } from "@/common/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -25,6 +34,10 @@ import {
   LinkedServiceIdPending,
 } from "@/features/env-groups/components/linked-service-rows-skeleton";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { ResourceTypeIcon } from "@/features/projects/components/resource-type-icon";
+import { toServiceRow } from "@/features/projects/hooks/use-grouped-resources";
+import { formatRepoLabel, repoBrowseUrl } from "@/features/services/lib/repo";
+import { serviceBaseForType } from "@/features/services/lib/service-base";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
 
@@ -139,16 +152,37 @@ export function LinkedServicesCard({
           <ul className={LINKED_SERVICES_LIST_CLASS}>
             {group.serviceLinks.map((serviceId) => {
               const service = byId.get(serviceId);
+              const serviceRow = service ? toServiceRow(service) : null;
               return (
                 <li key={serviceId} className={LINKED_SERVICE_ROW_CLASS}>
                   <div className="min-w-0">
-                    <Link
-                      to="/services/$serviceId"
-                      params={{ serviceId }}
-                      className="font-medium hover:underline"
-                    >
-                      {service?.name ?? serviceId}
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {serviceRow ? (
+                          <ResourceTypeIcon row={serviceRow} />
+                        ) : null}
+                        <Link
+                          to={
+                            service &&
+                            serviceBaseForType(service.type) === "/static"
+                              ? "/static/$serviceId"
+                              : "/services/$serviceId"
+                          }
+                          params={{ serviceId }}
+                          className="truncate font-medium hover:underline"
+                        >
+                          {service?.name ?? serviceId}
+                        </Link>
+                        {serviceRow?.runtime ? (
+                          <Badge variant="outline" className="shrink-0">
+                            {serviceRow.runtime}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      {service ? (
+                        <LinkedServiceSource service={service} />
+                      ) : null}
+                    </div>
                     {service?.name && service.name !== serviceId ? (
                       <p className="truncate text-xs text-muted-foreground">
                         {serviceId}
@@ -189,4 +223,54 @@ export function LinkedServicesCard({
       </CardContent>
     </Card>
   );
+}
+
+/**
+ * Render's Linked Services row source metadata (w35/m1086): repository and
+ * branch for a repo-backed service (with a browsable link when the repo maps
+ * to one), or the configured image path for an image-backed service.
+ */
+function LinkedServiceSource({ service }: { service: ServiceView }) {
+  if (service.repo) {
+    const repoUrl = repoBrowseUrl(service.repo, service.branch);
+    const repoLabel = formatRepoLabel(service.repo);
+    const content = (
+      <>
+        <GithubIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">{repoLabel}</span>
+        {service.branch ? (
+          <span className="inline-flex shrink-0 items-center gap-1">
+            <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{service.branch}</span>
+          </span>
+        ) : null}
+      </>
+    );
+    return repoUrl ? (
+      <a
+        href={repoUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="text-muted-foreground hover:text-foreground inline-flex min-w-0 items-center gap-1.5 text-xs hover:underline"
+      >
+        {content}
+      </a>
+    ) : (
+      <span className="text-muted-foreground inline-flex min-w-0 items-center gap-1.5 text-xs">
+        {content}
+      </span>
+    );
+  }
+  if (service.imagePath) {
+    return (
+      <span
+        className="text-muted-foreground inline-flex min-w-0 items-center gap-1.5 font-mono text-xs"
+        title={service.imagePath}
+      >
+        <Box className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">{service.imagePath}</span>
+      </span>
+    );
+  }
+  return null;
 }

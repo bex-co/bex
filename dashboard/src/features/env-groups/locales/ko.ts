@@ -112,7 +112,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Create env-group submit button",
   },
   "envGroups.emptyTitle": {
-    message: "환경 그룹이 없습니다",
+    message: "환경 그룹이 없습니다.",
     description: "Workspace env-groups empty-state title",
   },
   "envGroups.emptyBody": {
@@ -240,7 +240,17 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.moveSuccess": {
     message: "환경 그룹을 이동했습니다",
-    description: "Environment Group move success toast",
+    description: "Environment Group move success toast fallback",
+  },
+  "envGroups.moveSuccessEnvironment": {
+    message: "{name}을(를) {project}의 {environment} 환경으로 이동했습니다.",
+    description:
+      "Environment Group move success toast naming the destination environment and project",
+  },
+  "envGroups.moveSuccessWorkspace": {
+    message: "{name}을(를) {workspace}(으)로 이동했습니다.",
+    description:
+      "Environment Group move success toast naming the destination workspace",
   },
   "envGroups.moveError": {
     message: "그룹을 이동하지 못했습니다",
@@ -265,7 +275,18 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   },
   "envGroups.cloneSuccess": {
     message: "{name} 복제 완료",
-    description: "Environment Group clone success toast",
+    description: "Environment Group clone success toast fallback",
+  },
+  "envGroups.cloneSuccessEnvironment": {
+    message:
+      "{name}을(를) {project}의 {environment} 환경에 {cloneName}(으)로 복제했습니다.",
+    description:
+      "Environment Group clone success toast naming the destination environment, project, and new group name",
+  },
+  "envGroups.cloneSuccessWorkspace": {
+    message: "{name}을(를) {workspace}에 {cloneName}(으)로 복제했습니다.",
+    description:
+      "Environment Group clone success toast naming the destination workspace and new group name",
   },
   "envGroups.cloneError": {
     message: "그룹을 복제하지 못했습니다",
@@ -292,7 +313,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Open delete env-group dialog",
   },
   "envGroups.deleteTitle": {
-    message: "{name} 환경 그룹을 삭제할까요?",
+    message: "환경 그룹 삭제",
     description: "Delete env-group dialog title",
   },
   "envGroups.deleteDescription": {
@@ -308,7 +329,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
   "envGroups.deletePrompt": {
     message: "확인하려면 아래에 {phrase}을(를) 입력하세요.",
     description:
-      "Body prompt naming the exact 'sudo delete env group <name>' phrase (rendered bold by SudoCommandField)",
+      "Body prompt naming the exact 'sudo delete <name>' phrase (rendered bold by SudoCommandField)",
   },
   "envGroups.deleteConfirm": {
     message: "환경 그룹 삭제",
@@ -402,7 +423,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group list search placeholder",
   },
   "envGroups.searchLabel": {
-    message: "이름으로 환경 그룹 검색",
+    message: "이름 또는 ID로 환경 그룹 검색",
     description: "Accessible Environment Group search label",
   },
   "envGroups.resetSearch": {
@@ -414,7 +435,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Environment Group search empty-state title",
   },
   "envGroups.noMatchesBody": {
-    message: "다른 이름을 입력하거나 검색을 초기화하세요.",
+    message: "다른 이름 또는 ID를 입력하거나 검색을 초기화하세요.",
     description: "Environment Group search empty-state body",
   },
   "envGroups.colName": {
@@ -469,7 +490,7 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description: "Env-group rename error toast",
   },
   "envGroups.deleteSuccess": {
-    message: "환경 그룹을 삭제했습니다",
+    message: "{name}을(를) 삭제했습니다.",
     description: "Env-group delete success toast",
   },
   "envGroups.deleteError": {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { EnvGroupsTable } from "@/features/env-groups/components/env-groups-table";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { Link, createFileRoute, redirect } from "@tanstack/react-router";
@@ -85,11 +85,69 @@ export function EnvGroupsPage() {
   const errorKind = classifySecretStoreError(error);
   const initialLoading = loading && groups.length === 0;
   const normalizedSearch = search.trim().toLocaleLowerCase();
+  // Match Render's EnvGroupsForUser search keys: name always, plus id when the
+  // query looks like an `evg-` resource id so regular name searches do not
+  // accidentally match random characters inside ids (w35/m1086).
+  const matchById = normalizedSearch.startsWith("evg-");
   const visibleGroups = normalizedSearch
-    ? groups.filter((group) =>
-        group.name.toLocaleLowerCase().includes(normalizedSearch),
+    ? groups.filter(
+        (group) =>
+          group.name.toLocaleLowerCase().includes(normalizedSearch) ||
+          (matchById &&
+            group.id.toLocaleLowerCase().includes(normalizedSearch)),
       )
     : groups;
+
+  // Render's `datatableFilter` `keyboardNavigation: true` (w35/m1086):
+  // ArrowDown/ArrowUp step through the rendered rows (wrapping around), Enter
+  // opens the highlighted row's link (new tab with Cmd/Ctrl), and blur/focus
+  // preserves the highlight while the search query is unchanged.
+  const tableContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastActiveRef = useRef<{
+    listKey: string;
+    index: number | undefined;
+  }>({ listKey: "", index: undefined });
+  const listKey = visibleGroups.map((group) => group.id).join(",");
+  const [activeState, setActiveState] = useState<{
+    listKey: string;
+    index: number | undefined;
+  }>({ listKey: "", index: undefined });
+  const activeIndex =
+    activeState.listKey === listKey &&
+    activeState.index !== undefined &&
+    activeState.index < visibleGroups.length
+      ? activeState.index
+      : undefined;
+
+  function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    const count = visibleGroups.length;
+    if (count === 0) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next =
+        activeIndex === undefined
+          ? step > 0
+            ? 0
+            : count - 1
+          : (activeIndex + step + count) % count;
+      setActiveState({ listKey, index: next });
+      return;
+    }
+    if (event.key === "Enter" && activeIndex !== undefined) {
+      const link = tableContainerRef.current?.querySelector<HTMLAnchorElement>(
+        'tbody tr[data-state="selected"] a',
+      );
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.metaKey || event.ctrlKey) {
+        window.open(link.href, "_blank", "noopener,noreferrer");
+      } else {
+        link.click();
+      }
+    }
+  }
 
   return (
     <DashboardLayout>
@@ -132,6 +190,25 @@ export function EnvGroupsPage() {
                   // the server HTML is wiped by hydration (w4/m219).
                   disabled={!hydrated}
                   onChange={(event) => setSearch(event.target.value)}
+                  onKeyDown={handleSearchKeyDown}
+                  onFocus={() => {
+                    if (
+                      lastActiveRef.current.listKey === listKey &&
+                      lastActiveRef.current.index !== undefined &&
+                      lastActiveRef.current.index < visibleGroups.length
+                    ) {
+                      setActiveState({
+                        listKey,
+                        index: lastActiveRef.current.index,
+                      });
+                    }
+                  }}
+                  onBlur={() => {
+                    lastActiveRef.current = { listKey, index: activeIndex };
+                    if (activeIndex !== undefined) {
+                      setActiveState({ listKey, index: undefined });
+                    }
+                  }}
                   placeholder={t("envGroups.searchPlaceholder")}
                   aria-label={t("envGroups.searchLabel")}
                   className="pl-9"
@@ -159,8 +236,12 @@ export function EnvGroupsPage() {
                 </Button>
               </div>
             ) : (
-              <div className="rounded-md border">
-                <EnvGroupsTable groups={visibleGroups} scope={scope} />
+              <div ref={tableContainerRef} className="rounded-md border">
+                <EnvGroupsTable
+                  groups={visibleGroups}
+                  scope={scope}
+                  activeIndex={activeIndex}
+                />
               </div>
             )}
           </div>

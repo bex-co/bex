@@ -430,6 +430,7 @@ const SERVICE_DEFAULTS = {
   renderSubdomainPolicy: null,
   repo: null,
   branch: null,
+  imagePath: null,
   rootDir: null,
   buildFilter: null,
   blueprintId: null,

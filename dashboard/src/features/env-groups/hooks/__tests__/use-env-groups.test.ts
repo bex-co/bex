@@ -766,14 +766,21 @@ describe("useEnvGroupMutations", () => {
     expect(toastSuccess).not.toHaveBeenCalled();
   });
 
-  it("evicts cached Environment memberships after moving a group", async () => {
+  it("evicts cached Environment memberships after moving a group and names the destination in the toast", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockImplementation(() => [mutate]);
     const refetch = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(() => useEnvGroupMutations(refetch));
 
     await act(async () => {
-      await result.current.moveGroup("eg1", "env-prod");
+      await result.current.moveGroup("eg1", "env-prod", {
+        groupName: "shared",
+        destination: {
+          kind: "environment",
+          environmentName: "Production",
+          projectName: "storefront",
+        },
+      });
     });
 
     expect(mutate).toHaveBeenCalledWith({
@@ -784,6 +791,17 @@ describe("useEnvGroupMutations", () => {
       fieldName: "environments",
     });
     expect(refetch).toHaveBeenCalled();
+    expect(toastSuccess).toHaveBeenLastCalledWith(
+      "Moved shared into the Production environment of storefront.",
+    );
+
+    await act(async () => {
+      await result.current.moveGroup("eg1", null, {
+        groupName: "shared",
+        destination: { kind: "workspace", workspaceName: "Acme" },
+      });
+    });
+    expect(toastSuccess).toHaveBeenLastCalledWith("Moved shared to Acme.");
   });
 
   // w1/191: Render's server refuses moving a group out of its environment
@@ -814,7 +832,7 @@ describe("useEnvGroupMutations", () => {
     expect(refetch).not.toHaveBeenCalled();
   });
 
-  it("invalidates the destination list after a server-side clone", async () => {
+  it("invalidates the destination list after a server-side clone and names the destination in the toast", async () => {
     const mutate = vi.fn().mockResolvedValue({
       data: { cloneEnvGroup: { id: "eg-clone" } },
     });
@@ -825,7 +843,10 @@ describe("useEnvGroupMutations", () => {
     let cloneID: string | null = null;
 
     await act(async () => {
-      cloneID = await result.current.cloneGroup("eg1", "copy", "tea-2", null);
+      cloneID = await result.current.cloneGroup("eg1", "copy", "tea-2", null, {
+        groupName: "shared",
+        destination: { kind: "workspace", workspaceName: "Tea Two" },
+      });
     });
 
     expect(cloneID).toBe("eg-clone");
@@ -834,6 +855,23 @@ describe("useEnvGroupMutations", () => {
       fieldName: "envGroups",
       args: { ownerId: "tea-2" },
     });
+    expect(toastSuccess).toHaveBeenLastCalledWith(
+      "Cloned shared to Tea Two as copy.",
+    );
+
+    await act(async () => {
+      await result.current.cloneGroup("eg1", "copy-prod", "tea-1", "env-prod", {
+        groupName: "shared",
+        destination: {
+          kind: "environment",
+          environmentName: "Production",
+          projectName: "storefront",
+        },
+      });
+    });
+    expect(toastSuccess).toHaveBeenLastCalledWith(
+      "Cloned shared into the Production environment of storefront as copy-prod.",
+    );
   });
 
   it("surfaces a delete failure and does not refetch", async () => {
@@ -860,14 +898,18 @@ describe("useEnvGroupMutations", () => {
     const { result } = renderHook(() => useEnvGroupMutations(refetch));
     let ok: boolean | undefined;
     await act(async () => {
-      ok = await result.current.deleteGroup("eg1");
+      ok = await result.current.deleteGroup("eg1", "shared");
     });
 
     expect(ok).toBe(true);
     expect(mockCacheModify).toHaveBeenCalled();
     expect(mockCacheEvict).toHaveBeenCalledWith({ id: "EnvGroup:eg1" });
+    expect(mockCacheEvict).toHaveBeenCalledWith({
+      id: "ROOT_QUERY",
+      fieldName: "environments",
+    });
     expect(mockCacheGC).toHaveBeenCalled();
-    expect(toastSuccess).toHaveBeenCalledWith("Environment group deleted");
+    expect(toastSuccess).toHaveBeenCalledWith("Deleted shared.");
     expect(toastError).not.toHaveBeenCalled();
   });
 
