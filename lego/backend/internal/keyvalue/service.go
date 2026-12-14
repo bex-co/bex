@@ -1441,6 +1441,11 @@ type KeyValuePatch struct {
 	// list publishes for those sources, and an empty list withdraws the public
 	// endpoint (Render's --clear-ip-allow-list). Internal access is unaffected.
 	IPAllowList *[]core.IPAllowListEntry
+	// IPAllowListCidrs is the plain-CIDR-string form of IPAllowList carried by
+	// MCP update_key_value; resolved against IPAllowList inside updateKeyValue
+	// after authorization so unauthorized or nonexistent targets get 403/404
+	// before conflict validation (matching PostgresPatch).
+	IPAllowListCidrs *[]string
 	// Public is a Bex override and wins over IPAllowList when both are present.
 	// Explicit true with an empty list preserves unrestricted external access;
 	// false withdraws the endpoint while retaining any rules. Nil alone leaves
@@ -1589,6 +1594,14 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 	ctx, kv, err := s.fetchToChange(ctx, name, dryRun)
 	if err != nil {
 		return KeyValueView{}, err
+	}
+	if patch.IPAllowListCidrs != nil {
+		allowList, err := core.ResolveAllowListPatch(patch.IPAllowList, patch.IPAllowListCidrs)
+		if err != nil {
+			return KeyValueView{}, err
+		}
+		patch.IPAllowList = allowList
+		patch.IPAllowListCidrs = nil
 	}
 	if err := patch.validate(); err != nil {
 		return KeyValueView{}, err

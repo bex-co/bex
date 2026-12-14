@@ -1270,6 +1270,19 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 func (s *Service) applyServicePatch(ctx context.Context, in updateServiceArgs) (AppView, error) {
 	p, err := in.servicePatch()
 	if err != nil {
+		// Authorize and resolve the service before surfacing adapter-level
+		// input errors (allowlist conflicts, invalid autoDeployTrigger) so
+		// unauthorized callers receive 403 (with a denied audit row) and
+		// nonexistent targets receive 404.
+		verb, rel := "apps.ApplyServicePatch", core.RelCanCreate
+		authCtx := core.WithDeferredAllowedWriteAudit(ctx)
+		if in.DryRun {
+			verb, rel = "apps.ApplyServicePatchDryRun", core.RelCanView
+			authCtx = ctx
+		}
+		if _, authErr := s.AuthorizeAppAs(authCtx, verb, rel, in.ServiceID); authErr != nil {
+			return AppView{}, authErr
+		}
 		return AppView{}, err
 	}
 	// A dry-run is the same patch stopped before its first write (w5/m116),

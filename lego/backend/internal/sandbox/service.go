@@ -2023,14 +2023,22 @@ func (s *Service) withNames(ctx context.Context, workspace string, boxes []Sandb
 
 // listFiltered is List narrowed by Render's status filter, newest first — the
 // one helper the REST, GraphQL and MCP list adapters share, so all three apply
-// the same default, order and refusals. The filter is validated before the
-// authorized List runs.
+// the same default, order and refusals. Authorization runs before filter
+// validation so unauthorized callers receive 403 instead of a 400 naming a
+// bad filter.
 func (s *Service) listFiltered(ctx context.Context, status []string, name, groupID string) ([]Sandbox, error) {
 	return s.listFilteredRules(ctx, status, name, groupID, true)
 }
 
 // listFilteredRules is listFiltered; rules as for list.
 func (s *Service) listFilteredRules(ctx context.Context, status []string, name, groupID string, rules bool) ([]Sandbox, error) {
+	if rules {
+		// Authorize before judging status or sandboxGroupId; the As seam
+		// keeps the sandbox.List audit verb that List records.
+		if err := s.AuthorizeAs(ctx, "sandbox.List", core.RelCanView); err != nil {
+			return nil, err
+		}
+	}
 	want, err := parseStatusFilter(status)
 	if err != nil {
 		return nil, err
@@ -2044,16 +2052,8 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 		}
 	}
 	// The ended sandboxes are gated as the live ones are (agentSessionGate).
-	// List, the verb that authorizes the read, gates its own; a caller that
-	// authorized the read itself shares this one.
 	gate := s.agentSessionGate(ctx)
-	var out []Sandbox
-	if rules {
-		out, err = s.List(ctx)
-	} else {
-		// The caller authorized the read (groupSandboxes).
-		out, err = s.list(ctx, false, gate)
-	}
+	out, err := s.list(ctx, rules, gate)
 	if err != nil {
 		return nil, err
 	}

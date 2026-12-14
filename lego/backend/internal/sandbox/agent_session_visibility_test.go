@@ -340,9 +340,8 @@ func TestAgentSessionGateFailsClosed(t *testing.T) {
 	g.requireUntouched(t)
 }
 
-// A list reads the key's grant once for its live sandboxes and once for its
-// ended ones, however many agent-session sandboxes each holds, never once per
-// sandbox: List, the verb that authorizes the read, gates its own part.
+// A list reads the key's grant once across both its live and ended sandboxes,
+// however many agent-session sandboxes each holds, never once per sandbox.
 func TestAgentSessionListReadsTheGrantOncePerPart(t *testing.T) {
 	g := newAgentGateFixture(t, grantFor("sandboxes:read", "agents:read"))
 	for _, id := range []string{"os-agent-2", "os-agent-3"} {
@@ -366,7 +365,7 @@ func TestAgentSessionListReadsTheGrantOncePerPart(t *testing.T) {
 	if want := []string{"os-agent", "os-agent-2", "os-agent-3", "os-agent-gone", "os-agent-gone-2", "os-agent-gone-3", "os-plain", "sbx-plain-gone"}; !slices.Equal(got, want) {
 		t.Errorf("list = %v, want %v", got, want)
 	}
-	if reads := g.grants.readCount() - 1; reads != 2 {
-		t.Errorf("the live and ended list read the key's grant %d times, want once for each part", reads)
+	if reads := g.grants.readCount() - 1; reads != 1 {
+		t.Errorf("the live and ended list read the key's grant %d times, want once across both parts", reads)
 	}
 }

@@ -261,3 +261,129 @@ func TestUpdateEnvironmentPreflightPreventsPartialWrites(t *testing.T) {
 		t.Fatalf("empty update_environment as Viewer = %v, want ErrForbidden", err)
 	}
 }
+
+// TestUpdateEnvironmentMCPAuthorizesBeforeAllowListConflict pins
+// w34-routine/182: MCP update_environment resolves ipAllowList/ipAllowListCidrs
+// conflicts inside preflightEnvironmentPatch after workspace scoping,
+// authorization, and environment lookup so unauthorized callers get FORBIDDEN
+// (with a denied environments.Update audit row) and nonexistent targets get
+// NOT_FOUND before allowlist conflict validation runs.
+func TestUpdateEnvironmentMCPAuthorizesBeforeAllowListConflict(t *testing.T) {
+	ctx := ctxAs("user-a")
+
+	newEnv := func(t *testing.T, authz core.Checker) (*Service, string, *mcp.ClientSession, *recordingSink) {
+		t.Helper()
+		st := newFakeStore()
+		st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+		svc, _ := newServiceWithClient(st, sampleApp("web"))
+		svc.Databases = newDatabaseIndex()
+		svc.KeyValues = newKeyValueIndex()
+		svc.EnvGroups = &fakeEnvGroupIndex{}
+		e, err := svc.Create(ctx, "prj-1", "production")
+		if err != nil {
+			t.Fatalf("Create environment: %v", err)
+		}
+		sink := &recordingSink{}
+		svc.Audit = sink
+		svc.Authz = authz
+
+		srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		serverT, clientT := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+			t.Fatalf("server connect: %v", err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+		if err != nil {
+			t.Fatalf("client connect: %v", err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		return svc, e.ID, cs, sink
+	}
+
+	callTool := func(t *testing.T, cs *mcp.ClientSession, args map[string]any) (bool, string) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_environment", Arguments: args})
+		if err != nil {
+			t.Fatalf("update_environment transport error: %v", err)
+		}
+		var sb strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				sb.WriteString(tc.Text)
+			}
+		}
+		return res.IsError, sb.String()
+	}
+
+	conflictArgs := func(id string) map[string]any {
+		return map[string]any{
+			"id":               id,
+			"ipAllowList":      []map[string]any{{"cidrBlock": "1.2.3.4/32", "description": "x"}},
+			"ipAllowListCidrs": []string{"1.2.3.4/32"},
+		}
+	}
+
+	assertDeniedAudit := func(t *testing.T, sink *recordingSink, label string) {
+		t.Helper()
+		foundDenied := false
+		for _, ev := range sink.events {
+			if ev.Outcome == core.AuditDenied && ev.Verb == "environments.Update" {
+				foundDenied = true
+			}
+			if ev.Outcome == core.AuditAllowed {
+				t.Errorf("%s emitted AuditAllowed: %+v", label, ev)
+			}
+		}
+		if !foundDenied {
+			t.Errorf("%s: expected denied environments.Update audit row, got %+v", label, sink.events)
+		}
+	}
+
+	t.Run("denied and viewer callers get FORBIDDEN and denied audit row", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			authz core.Checker
+		}{
+			{"denied", roleChecker{allow: map[string]bool{}}},
+			{"viewer", roleChecker{allow: map[string]bool{core.RelCanView: true}}},
+			{"developer lacking can_manage on ACL-bearing conflict", roleChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanCreate: true}}},
+		} {
+			_, id, cs, sink := newEnv(t, tc.authz)
+			isErr, text := callTool(t, cs, conflictArgs(id))
+			if !isErr || !strings.Contains(text, "FORBIDDEN") {
+				t.Errorf("%s => isErr=%v text=%q, want FORBIDDEN", tc.name, isErr, text)
+			}
+			assertDeniedAudit(t, sink, tc.name)
+		}
+	})
+
+	t.Run("authorized admin on nonexistent environment gets NOT_FOUND", func(t *testing.T) {
+		_, _, cs, _ := newEnv(t, roleChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanManage: true}})
+		isErr, text := callTool(t, cs, conflictArgs("evm-00000000000000000000"))
+		if !isErr || !strings.Contains(text, "NOT_FOUND") {
+			t.Errorf("nonexistent => isErr=%v text=%q, want NOT_FOUND", isErr, text)
+		}
+	})
+
+	t.Run("authorized admin on existing environment gets conflict 400 with zero allowed audit rows", func(t *testing.T) {
+		svc, id, cs, sink := newEnv(t, roleChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanCreate: true, core.RelCanManage: true}})
+		before, err := svc.Get(ctx, id)
+		if err != nil {
+			t.Fatalf("Get before conflict: %v", err)
+		}
+		isErr, text := callTool(t, cs, conflictArgs(id))
+		if !isErr || !strings.Contains(text, "ipAllowList and ipAllowListCidrs are set to conflicting values") {
+			t.Errorf("authorized conflict => isErr=%v text=%q, want conflict bad request", isErr, text)
+		}
+		for _, ev := range sink.events {
+			if ev.Outcome == core.AuditAllowed {
+				t.Errorf("authorized conflict emitted AuditAllowed: %+v", ev)
+			}
+		}
+		got, err := svc.Get(ctx, id)
+		if err != nil || !slices.Equal(got.IPAllowList, before.IPAllowList) {
+			t.Errorf("refused conflict mutated environment: got=%+v want=%+v err=%v", got.IPAllowList, before.IPAllowList, err)
+		}
+	})
+}

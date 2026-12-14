@@ -165,26 +165,49 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 // every requested membership list read-only before applyEnvironmentPatch runs
 // its first write op (w31/086, w31/303). An empty patch still enforces write
 // authorization (RelCanCreate) first, then is refused as REST and GraphQL
-// refuse it (w2/122).
-func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnvironmentArgs, patch EnvironmentPatch) error {
+// refuse it (w2/122). Allowlist conflict resolution runs after authorization
+// and environment lookup so unauthorized or nonexistent targets get 403/404.
+func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnvironmentArgs) (EnvironmentPatch, error) {
 	authCtx, err := s.scopeEnvironment(ctx, in.ID)
 	if err != nil {
-		return err
+		return EnvironmentPatch{}, err
 	}
 	authCtx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(authCtx), "environments.Update")
 	if err := s.Authorize(authCtx, core.RelCanCreate); err != nil {
-		return err
+		return EnvironmentPatch{}, err
 	}
 	e, err := s.requireEnvironment(authCtx, core.RelCanCreate, in.ID)
 	if err != nil {
-		return err
+		return EnvironmentPatch{}, err
+	}
+	allowListPatch, allowErr := core.ResolveAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
+	if allowErr != nil {
+		if aclBearing(e) ||
+			(in.ProtectedStatus != nil && *in.ProtectedStatus == ProtectedStatusProtected) ||
+			(in.NetworkIsolationEnabled != nil && *in.NetworkIsolationEnabled) ||
+			(in.IPAllowList != nil && core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, *in.IPAllowList)) ||
+			(in.IPAllowListCidrs != nil && core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.AllowListFromCIDRs(*in.IPAllowListCidrs))) {
+			if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
+				return EnvironmentPatch{}, err
+			}
+			if err := s.authorizeWorkspaceACLPolicy(authCtx, e.TenantID); err != nil {
+				return EnvironmentPatch{}, err
+			}
+		}
+		return EnvironmentPatch{}, allowErr
+	}
+	patch := EnvironmentPatch{
+		Name:                    in.Name,
+		ProtectedStatus:         in.ProtectedStatus,
+		NetworkIsolationEnabled: in.NetworkIsolationEnabled,
+		IPAllowList:             allowListPatch,
 	}
 	hasUpdate := patch.Name != nil || patch.hasACL()
 	hasMembers := in.ServiceIDs != nil || in.DatabaseIDs != nil || in.KeyValueIDs != nil || in.EnvGroupIDs != nil
 	if !hasUpdate && !hasMembers {
 		// REST PATCH and GraphQL updateEnvironment refuse an update that
 		// names nothing (Update); the third surface answers the same (w2/122).
-		return fmt.Errorf("%w: nothing to update: set name, an access rule or a membership list", core.ErrBadRequest)
+		return EnvironmentPatch{}, fmt.Errorf("%w: nothing to update: set name, an access rule or a membership list", core.ErrBadRequest)
 	}
 	proposed := e
 	if hasUpdate {
@@ -192,22 +215,22 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 		if patch.Name != nil {
 			trimmed, err := validateEnvironmentName(*patch.Name)
 			if err != nil {
-				return err
+				return EnvironmentPatch{}, err
 			}
 			if trimmed != e.Name {
 				if e.ProtectedStatus == ProtectedStatusProtected {
 					checkedManage = true
 					if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
-						return err
+						return EnvironmentPatch{}, err
 					}
 				}
 				existing, err := s.Store.ListEnvironments(authCtx, e.ProjectID)
 				if err != nil {
-					return store.MapError(err)
+					return EnvironmentPatch{}, store.MapError(err)
 				}
 				for _, other := range existing {
 					if other.ID != e.ID && other.Name == trimmed {
-						return conflictOrMapError(store.ErrConflict, trimmed)
+						return EnvironmentPatch{}, conflictOrMapError(store.ErrConflict, trimmed)
 					}
 				}
 			}
@@ -217,22 +240,22 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 			if aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList) {
 				if !checkedManage {
 					if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
-						return err
+						return EnvironmentPatch{}, err
 					}
 				}
 			}
 			if err := validateACL(status, allowList); err != nil {
-				return err
+				return EnvironmentPatch{}, err
 			}
 		}
 		if patch.IPAllowList != nil {
 			if err := s.RequireInboundIPRules(authCtx, e.TenantID, *patch.IPAllowList, e.IPAllowList); err != nil {
-				return err
+				return EnvironmentPatch{}, err
 			}
 		}
 		if patch.NetworkIsolationEnabled != nil {
 			if err := s.RequireNetworkIsolation(authCtx, e.TenantID, *patch.NetworkIsolationEnabled, e.NetworkIsolationEnabled); err != nil {
-				return err
+				return EnvironmentPatch{}, err
 			}
 		}
 		proposed.ProtectedStatus = status
@@ -240,26 +263,26 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 		proposed.IPAllowList = allowList
 	}
 	if !hasMembers {
-		return nil
+		return patch, nil
 	}
 	if err := s.authorizeMembershipChange(authCtx, e); err != nil {
-		return err
+		return EnvironmentPatch{}, err
 	}
 	if aclBearing(proposed) && !aclBearing(e) {
 		if err := s.authorizeMembershipChange(authCtx, proposed); err != nil {
-			return err
+			return EnvironmentPatch{}, err
 		}
 	}
 	writeCtx := core.WithWorkspace(authCtx, e.TenantID)
 	exit, err := s.loadExitGuard(writeCtx, e.TenantID)
 	if err != nil {
-		return err
+		return EnvironmentPatch{}, err
 	}
 	preflightCtx := writeCtx
 	if in.ServiceIDs != nil {
 		sids := core.IDList(in.ServiceIDs)
 		if err := s.preflightServices(writeCtx, e, sids, replaceMembers, exit); err != nil {
-			return err
+			return EnvironmentPatch{}, err
 		}
 		if len(sids) > 0 {
 			preflightCtx = envgroups.WithPlannedServicesInEnvironment(writeCtx, e.ID, sids)
@@ -267,20 +290,20 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 	}
 	if in.DatabaseIDs != nil {
 		if _, _, err := s.preflightMembers(preflightCtx, s.databases(), e, core.IDList(in.DatabaseIDs), replaceMembers, exit); err != nil {
-			return err
+			return EnvironmentPatch{}, err
 		}
 	}
 	if in.KeyValueIDs != nil {
 		if _, _, err := s.preflightMembers(preflightCtx, s.keyValues(), e, core.IDList(in.KeyValueIDs), replaceMembers, exit); err != nil {
-			return err
+			return EnvironmentPatch{}, err
 		}
 	}
 	if in.EnvGroupIDs != nil {
 		if _, _, err := s.preflightMembers(preflightCtx, s.envGroups(), e, core.IDList(in.EnvGroupIDs), replaceMembers, exit); err != nil {
-			return err
+			return EnvironmentPatch{}, err
 		}
 	}
-	return nil
+	return patch, nil
 }
 
 // applyEnvironmentPatch runs update_environment's present arguments as the same
@@ -290,17 +313,8 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 // w31/303). Absent arguments produce no call at all, so a name change never
 // touches membership and a membership change never rewrites the ACL.
 func (s *Service) applyEnvironmentPatch(ctx context.Context, in updateEnvironmentArgs) (EnvironmentView, error) {
-	allowList, err := core.ResolveAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
+	patch, err := s.preflightEnvironmentPatch(ctx, in)
 	if err != nil {
-		return EnvironmentView{}, err
-	}
-	patch := EnvironmentPatch{
-		Name:                    in.Name,
-		ProtectedStatus:         in.ProtectedStatus,
-		NetworkIsolationEnabled: in.NetworkIsolationEnabled,
-		IPAllowList:             allowList,
-	}
-	if err := s.preflightEnvironmentPatch(ctx, in, patch); err != nil {
 		return EnvironmentView{}, err
 	}
 

@@ -615,3 +615,167 @@ func TestUpdateServiceDryRunChecksTheWholePatch(t *testing.T) {
 		t.Fatalf("bare dry run should reflect current state: err=%v isError=%v", err, res != nil && res.IsError)
 	}
 }
+
+// TestUpdateServiceMCPAuthorizesBeforeAdapterValidation pins w34-routine/182:
+// MCP update_service authorizes and resolves the target service before
+// surfacing adapter-level validation errors (invalid/conflicting
+// autoDeployTrigger, conflicting ipAllowList/ipAllowListCidrs) so unauthorized
+// callers receive FORBIDDEN (with a denied audit row) and nonexistent targets
+// receive NOT_FOUND, while authorized callers on an existing service still
+// receive 400 bad request with zero allowed audit rows and zero mutations.
+func TestUpdateServiceMCPAuthorizesBeforeAdapterValidation(t *testing.T) {
+	ctx := listAuthzIdentityCtx()
+
+	newEnv := func(t *testing.T, authz core.Checker) (*Service, *mcp.ClientSession, *captureAuditSink) {
+		t.Helper()
+		svc, _ := populatedService(t)
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		svc.Authz = authz
+		srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, st, nil); err != nil {
+			t.Fatalf("server connect: %v", err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatalf("client connect: %v", err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		return svc, cs, sink
+	}
+
+	callTool := func(t *testing.T, cs *mcp.ClientSession, args map[string]any) (bool, string) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_service", Arguments: args})
+		if err != nil {
+			t.Fatalf("update_service transport error: %v", err)
+		}
+		var sb strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				sb.WriteString(tc.Text)
+			}
+		}
+		return res.IsError, sb.String()
+	}
+
+	badCases := []struct {
+		name      string
+		extraArgs map[string]any
+		wantErr   string
+	}{
+		{
+			name:      "bogus autoDeployTrigger",
+			extraArgs: map[string]any{"autoDeployTrigger": "bogus"},
+			wantErr:   "autoDeployTrigger",
+		},
+		{
+			name:      "both autoDeploy and autoDeployTrigger",
+			extraArgs: map[string]any{"autoDeploy": true, "autoDeployTrigger": "commit"},
+			wantErr:   "autoDeploy",
+		},
+		{
+			name: "conflicting allowlist",
+			extraArgs: map[string]any{
+				"ipAllowList":      []map[string]any{{"cidrBlock": "1.2.3.4/32", "description": "x"}},
+				"ipAllowListCidrs": []string{"1.2.3.4/32"},
+			},
+			wantErr: "ipAllowList and ipAllowListCidrs are set to conflicting values",
+		},
+	}
+
+	buildArgs := func(serviceID string, dryRun bool, extra map[string]any) map[string]any {
+		out := map[string]any{"serviceId": serviceID}
+		if dryRun {
+			out["dryRun"] = true
+		}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+
+	t.Run("denied caller gets FORBIDDEN and denied audit row", func(t *testing.T) {
+		_, cs, sink := newEnv(t, denyAllAppsLists{})
+		for _, dryRun := range []bool{false, true} {
+			wantVerb := "apps.ApplyServicePatch"
+			if dryRun {
+				wantVerb = "apps.ApplyServicePatchDryRun"
+			}
+			for _, tc := range badCases {
+				sink.events = nil
+				isErr, text := callTool(t, cs, buildArgs("web", dryRun, tc.extraArgs))
+				if !isErr || !strings.Contains(text, "FORBIDDEN") {
+					t.Errorf("denied dryRun=%v %s => isErr=%v text=%q, want FORBIDDEN", dryRun, tc.name, isErr, text)
+				}
+				foundDenied := false
+				for _, ev := range sink.events {
+					if ev.Outcome == core.AuditDenied && ev.Verb == wantVerb {
+						foundDenied = true
+					}
+					if ev.Outcome == core.AuditAllowed {
+						t.Errorf("denied dryRun=%v %s emitted AuditAllowed: %+v", dryRun, tc.name, ev)
+					}
+				}
+				if !foundDenied {
+					t.Errorf("denied dryRun=%v %s: expected denied %s audit row, got %+v", dryRun, tc.name, wantVerb, sink.events)
+				}
+			}
+		}
+	})
+
+	t.Run("viewer denied on real update but sees 400 on dryRun", func(t *testing.T) {
+		_, cs, sink := newEnv(t, &relationChecker{allow: map[string]bool{core.RelCanView: true}})
+		for _, tc := range badCases {
+			sink.events = nil
+			isErr, text := callTool(t, cs, buildArgs("web", false, tc.extraArgs))
+			if !isErr || !strings.Contains(text, "FORBIDDEN") {
+				t.Errorf("viewer write %s => isErr=%v text=%q, want FORBIDDEN", tc.name, isErr, text)
+			}
+			if len(sink.events) == 0 || sink.events[0].Outcome != core.AuditDenied || sink.events[0].Verb != "apps.ApplyServicePatch" {
+				t.Errorf("viewer write %s audit = %+v, want denied apps.ApplyServicePatch", tc.name, sink.events)
+			}
+
+			isErr, text = callTool(t, cs, buildArgs("web", true, tc.extraArgs))
+			if !isErr || !strings.Contains(text, tc.wantErr) {
+				t.Errorf("viewer dryRun %s => isErr=%v text=%q, want %q", tc.name, isErr, text, tc.wantErr)
+			}
+		}
+	})
+
+	t.Run("authorized caller on nonexistent service gets NOT_FOUND", func(t *testing.T) {
+		_, cs, _ := newEnv(t, nil)
+		for _, dryRun := range []bool{false, true} {
+			for _, tc := range badCases {
+				isErr, text := callTool(t, cs, buildArgs("srv-00000000000000000000", dryRun, tc.extraArgs))
+				if !isErr || !strings.Contains(text, "NOT_FOUND") {
+					t.Errorf("nonexistent dryRun=%v %s => isErr=%v text=%q, want NOT_FOUND", dryRun, tc.name, isErr, text)
+				}
+			}
+		}
+	})
+
+	t.Run("authorized caller on existing service still gets 400 with zero allowed audit rows", func(t *testing.T) {
+		svc, cs, sink := newEnv(t, nil)
+		before := getApp(t, svc.Client, "web").Spec
+		for _, dryRun := range []bool{false, true} {
+			for _, tc := range badCases {
+				sink.events = nil
+				isErr, text := callTool(t, cs, buildArgs("web", dryRun, tc.extraArgs))
+				if !isErr || !strings.Contains(text, tc.wantErr) {
+					t.Errorf("authorized dryRun=%v %s => isErr=%v text=%q, want %q", dryRun, tc.name, isErr, text, tc.wantErr)
+				}
+				for _, ev := range sink.events {
+					if ev.Outcome == core.AuditAllowed {
+						t.Errorf("authorized refused dryRun=%v %s emitted AuditAllowed: %+v", dryRun, tc.name, ev)
+					}
+				}
+			}
+		}
+		if after := getApp(t, svc.Client, "web").Spec; !reflect.DeepEqual(before, after) {
+			t.Errorf("refused update_service mutated CR spec")
+		}
+	})
+}

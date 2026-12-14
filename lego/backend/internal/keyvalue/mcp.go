@@ -215,11 +215,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Update Key Value instance",
 		Description: "Update a managed key-value store's settings in one call: the eviction policy (maxmemoryPolicy), the durability setting (persistenceMode: journal_snapshot | snapshot | off), and/or the external-endpoint IP allowlist (Render's Networking control). Pass only what you want to change — an omitted argument is left alone; a present ipAllowList REPLACES the whole list. Pass [] to disable external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Only an older store's first enable of external access restarts it (stores created since w8/m134 switch TLS at runtime and never restart for it); on a store with persistenceMode off that deletes every key, so it is refused unless confirm carries the phrase the refusal names. A persistenceMode change RESTARTS the store too (up to a minute), and a switch to or from off deletes every key. Pass dryRun:true to validate and preview without writes. Also carries the name and the plan — a plan change is billable and RESTARTS the store (unavailable for a minute or two); with persistenceMode off that restart deletes every key, and unlike the external-access enable it is accepted without a confirm, as Render does. A free store is in memory (inMemory on the answer, as on REST and get_key_value): it refuses snapshot and journal_snapshot, and its upgrade to a paid plan deletes its data and gives it a disk with journal_snapshot unless persistenceMode says otherwise. A maxmemoryPolicy change applies to the running store without a restart. This tool replaces the retired set_key_value_maxmemory_policy / set_key_value_ip_allow_list (w1/m71) and rename_key_value / update_key_value_plan (w1/m74); the REST mirror is PATCH /v1/key-value/{id} plus PUT .../ip-allow-list.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
-		allowList, err := core.ResolveAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
-		if err != nil {
-			return nil, renderKeyValue{}, err
+		patch := KeyValuePatch{
+			Name:             in.Name,
+			Plan:             in.Plan,
+			MaxmemoryPolicy:  in.MaxmemoryPolicy,
+			PersistenceMode:  in.PersistenceMode,
+			IPAllowList:      in.IPAllowList,
+			IPAllowListCidrs: in.IPAllowListCidrs,
+			Public:           in.Public,
 		}
-		patch := KeyValuePatch{Name: in.Name, Plan: in.Plan, MaxmemoryPolicy: in.MaxmemoryPolicy, PersistenceMode: in.PersistenceMode, IPAllowList: allowList, Public: in.Public}
 		// The protected-environment phrase reaches the dry-run too: it is the
 		// real call stopped before its first write (w5/m116).
 		ctx = core.WithConfirm(ctx, in.Confirm)
