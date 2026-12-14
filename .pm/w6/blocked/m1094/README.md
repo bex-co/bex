@@ -1,6 +1,6 @@
 # w6 · m1094 — An HA Postgres fails over after about 30 seconds of primary unavailability, and its standby takes no connections, as on Render
 
-**Worker:** worker6 **Goal:** an HA database's standby is promoted only once the primary has been unavailable for about 30 seconds, as Render promises. A manual Trigger failover stays fast. No Service name reaches the standby. **Status:** todo (t001, t003, t004 done)
+**Worker:** worker6 **Goal:** an HA database's standby is promoted only once the primary has been unavailable for about 30 seconds, as Render promises. A manual Trigger failover stays fast. No Service name reaches the standby. **Status:** blocked (t001, t003 and t004 done; t002 measured, and its node-level causes need the user's decision; t005 waits for production to run `eff22b44c7`)
 
 ## Tasks (in order)
 
@@ -35,10 +35,23 @@
     - `cnpgClusterSpec` (`lego/operator/internal/controller/database_controller.go:615`) sets no `failoverDelay`, and no file in `lego` names it. CNPG's default is 0. ADR009 § Failover recorded a promotion about 14 s after the primary's Pod was deleted.
     - `readWriteServices` (`database_internal_host.go:52-67`) adds `<id>-a` but leaves CNPG's default `-ro` and `-r` Services on.
     - Since w6/m467, readers use `<id>-ro-<name>` on clusters of their own (ADR009 § spec.readReplicas). So on an HA primary, `<id>-ro` selects only the standby, and `<id>-r` selects any instance.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md), row "HA · failover · read replicas".
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), and [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md), row "HA · failover · read replicas".
 - **Expected outcome:**
   - A brief primary hiccup no longer triggers a failover. Every failover can lose the last asynchronous writes, as Render's page also says.
   - A same-workspace client can no longer read a standby whose data may be stale.
 - **Why now:** HA is a paid feature, and w5/m1057 has just hardened its failover API. Waiting 30 seconds is the parity-first choice. It costs up to about 30 seconds more downtime in a real outage, which is what Render's customers get.
 - **Render parity task included (t006):** REST, GraphQL and MCP keep their shape. The behavior and any dashboard text about automatic failover must match Render.
-- **Not here:** zone separation of the standby, which needs the user's decision ([285](../285.md)).
+- **Not here:** zone separation of the standby, which needs the user's decision ([285](../../285.md)).
+
+## Progress
+
+- **2026-12-14 (`/loopx w6`), shipped in `eff22b44c7`:** t001, t003 and t004.
+  - An HA Cluster carries CNPG's `failoverDelay: 25`, and the primary Cluster disables CNPG's `-ro` and `-r` Services. On dev-6 the operator's existing HA Database adopted both with no Pod restarted, and its pooler and read replica still served.
+  - A manual failover still promotes in 3–4 s.
+  - The standby's Pod IP is still reachable through `allow-same-namespace`, filed as [w6/287](../../287.md).
+- **t002 measured, not met for two causes.** The table is in [ADR009 § Failover](../../../../docs/ADR009-postgresql-management.md#automatic-failover-waits-25-seconds-and-no-service-reaches-the-standby-w6m1094).
+  - A PostgreSQL crash that keeps the primary down fails over in 29.8–34.0 s, and a crash the kubelet restarts within 25 s causes no failover. Both meet the definition of done.
+  - A node that hangs (`docker pause`) failed over in 116.9–119.9 s, and one that loses its network in 93.1–121.1 s. Without the delay they took 95.0 and 92.8 s.
+  - The delay is not the cause. CloudNativePG 1.30 fails over only once Kubernetes marks the primary's Pod not Ready, and a hung or cut-off node's Pods stay Ready until the node lifecycle controller has missed its heartbeats for 50 s (`node-monitor-grace-period`). CNPG's status timeout and requeues then bring the start of its clock to 50–80 s, and the standby takes about 17 s to promote.
+  - No `failoverDelay` reaches 25–35 s for both kinds of cause, so the gate is the user's: faster node detection (a lower `node-monitor-grace-period` on the control plane, which marks every Pod on a briefly silent node not Ready sooner and moves the node fence's clock, or a check of bex's own), or sign-off on the difference in `docs/ADR018/managed-postgres.md`.
+- **Next, once production runs `eff22b44c7`:** t005 times a Pod deletion and a manual failover in `bex-canary` and checks that no `-ro` or `-r` Service exists. t006 aligns the dashboard's failover text (`databases.haEnableBody` and the HA panel's description) once the node-level timing is settled, so the copy does not promise 30 s for a node failure. t007 and t008 follow. `/simplify` already ran on the shipped diff (one comment corrected), and the new tests failed with either change reverted.
