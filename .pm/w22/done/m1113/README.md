@@ -1,6 +1,6 @@
 # w22 · m1113 — A Key Value credential change never reuses an immutable Secret's name, so no node's kubelet serves a new pod the old password or URL
 
-**Worker:** worker22 **Goal:** when a Key Value store's password or connection Secret changes, the store and its linked services reach Ready with no pod replaced by hand, wherever their pods land. The operator writes a changed authority under a name no kubelet has cached, and the connection Secret's rebuild is checked and fixed the same way. **Status:** blocked (pin must carry `1bd4a3e9dc`; then t004 compares production with its before-record, then t005–t008. t001–t003 done)
+**Worker:** worker22 **Goal:** when a Key Value store's password or connection Secret changes, the store and its linked services reach Ready with no pod replaced by hand, wherever their pods land. The operator writes a changed authority under a name no kubelet has cached, and the connection Secret's rebuild is checked and fixed the same way. **Status:** done (2026-12-14; verified on production pin `1e958ae43ccf`)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | The password replacement writes its new authority under a fresh name, recorded in `status.credentialSecretName`, and deletes the old one only once no pod names it; a store whose password does not change keeps `<id>-auth` and rolls nothing — **DONE** | 2h | — |
 | [t002](done/t002.md) | dev-10: force the stale case, a pod naming the old authority on every node, and watch the replacement reach Ready with no pod deleted by hand; without t001 the same run stalls — **DONE** | 45m | t001 |
 | [t003](done/t003.md) | The connection Secret `<id>`: reproduce whether a linked service's new pod reads the old `uri` after Enable Internal Authentication or an access flip, and fix it if it does — **DONE** | 1h30m | t001 |
-| [t004](t004.md) | Production check once the pin carries the code: the upgrade rolled no store, every store is Ready and names its authority as before; ADR021 and ADR018's Key Value row | 30m | t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t004](done/t004.md) | Production check once the pin carries the code: the upgrade rolled no store, every store is Ready and names its authority as before; ADR021 and ADR018's Key Value row — **DONE** | 30m | t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~6h**.
 
@@ -43,5 +43,12 @@ Total: **8 tasks, ~6h**.
 
 ## Gate (2026-12-14)
 
-**Gate:** pin must carry `1bd4a3e9dc`. Nothing is needed from the user. Then a worker runs [t004](t004.md): every production store reads Ready, none rolled because of the upgrade, each still names `<id>-auth` (its before-record is in t004), and ADR021's and ADR018's sentence on the stalled rolls gains the date and the pin. Then t005–t008.
+**Gate:** pin must carry `1bd4a3e9dc`. Nothing is needed from the user. Then a worker runs [t004](done/t004.md): every production store reads Ready, none rolled because of the upgrade, each still names `<id>-auth` (its before-record is in t004), and ADR021's and ADR018's sentence on the stalled rolls gains the date and the pin. Then t005–t008.
 
+
+## Unblock (2026-12-14T14:04Z, `/loopx w22`, verified evidence)
+
+- **Affected:** t004–t008.
+- **Source:** verified evidence, no user decision. `git merge-base --is-ancestor 1bd4a3e9dc 1e958ae43ccf` holds, and production runs that pin: Argo's `bex-operator` reads Synced and Healthy at `857bab2e99` (`chore(deploy): pin platform images to 1e958ae43ccf`), and `bex-system/bex-controller-manager`'s one pod runs `ghcr.io/bex-co/bex-operator@sha256:cdb61679…`, the controller digest that commit pins, Ready since 13:51:15Z with no restart.
+- **Remaining gates:** none.
+- **Next:** t004 compares production with its before-record and amends ADR021 and ADR018 with the date and the pin. Then t005 (Render parity), t006 (Simplify), t007 (Test coverage) and t008 (Closeout).
