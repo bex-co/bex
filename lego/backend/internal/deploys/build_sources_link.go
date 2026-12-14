@@ -105,6 +105,15 @@ func (s *Service) LinkServices(ctx context.Context, id string, req LinkServicesR
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesManage, core.KeyServicesManage); err != nil {
 		return LinkServicesResult{}, err
 	}
+	// A deploying scope needs deploys.run too, judged with the other grants
+	// before the source lookup and the body's validation: a narrowed key
+	// without it reads api_key_permission_denied, never a 400. A scope of
+	// none deploys nothing and needs no grant.
+	if buildDeployScopeDeploys(req.Deploy) {
+		if err := s.RequireMissingKeyGrants(ctx, core.KeyDeploysRun); err != nil {
+			return LinkServicesResult{}, err
+		}
+	}
 	_, carrier, err := s.buildSourceApp(ctx, core.RelCanView, id)
 	if err != nil {
 		return LinkServicesResult{}, err
@@ -139,11 +148,6 @@ func (s *Service) LinkServices(ctx context.Context, id string, req LinkServicesR
 	for _, sid := range deployIDs {
 		if !slices.Contains(serviceIDs, sid) {
 			return LinkServicesResult{}, fmt.Errorf("%w: deploy.serviceIds: service %s is not in serviceIds", core.ErrBadRequest, sid)
-		}
-	}
-	if scope != BuildDeployScopeNone {
-		if err := s.RequireMissingKeyGrants(ctx, core.KeyDeploysRun); err != nil {
-			return LinkServicesResult{}, err
 		}
 	}
 	// Render: "You must be authorized to trigger a deploy for each service

@@ -155,6 +155,16 @@ type buildAwaitingDeployStore interface {
 
 var _ buildAwaitingDeployStore = (*store.PGStore)(nil)
 
+// buildDeployScopeDeploys reports whether a raw deploy scope asks to deploy
+// anything: every scope but an explicit none (an omitted deploy defaults to
+// autodeploy_only, and an unrecognized scope is not none — the parse below
+// refuses it, after the grant check this feeds). It reads the scope before
+// parseBuildDeployScope validates it so the deploys.run grant can be judged
+// ahead of any lookup, as trigger judges it before authorizing the service.
+func buildDeployScopeDeploys(d *BuildDeployScope) bool {
+	return d == nil || d.ServiceScope != BuildDeployScopeNone
+}
+
 func parseBuildDeployScope(d *BuildDeployScope) (scope string, serviceIDs []string, err error) {
 	if d == nil {
 		return BuildDeployScopeAutoDeployOnly, nil, nil
@@ -241,6 +251,15 @@ type BuildRequest struct {
 // auto-deploy off only for a service's Deploy a specific commit.
 func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest) (TriggerBuildResult, error) {
 	origCtx := ctx
+	// The deploys.run grant comes first, as trigger's does: a narrowed key
+	// without it reads api_key_permission_denied, never the source's
+	// existence or a scope refusal. A scope of none deploys nothing and
+	// needs no grant.
+	if buildDeployScopeDeploys(req.Deploy) {
+		if err := s.RequireMissingKeyGrants(origCtx, core.KeyDeploysRun); err != nil {
+			return TriggerBuildResult{}, err
+		}
+	}
 	ctx, carrier, err := s.buildSourceApp(ctx, core.RelCanOperate, id)
 	if err != nil {
 		return TriggerBuildResult{}, err
@@ -251,11 +270,6 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	scope, serviceIDs, err := parseBuildDeployScope(req.Deploy)
 	if err != nil {
 		return TriggerBuildResult{}, err
-	}
-	if scope != BuildDeployScopeNone {
-		if err := s.RequireMissingKeyGrants(origCtx, core.KeyDeploysRun); err != nil {
-			return TriggerBuildResult{}, err
-		}
 	}
 	if err := s.RequireBillingMutation(ctx, carrier.Labels[core.LabelTenant]); err != nil {
 		return TriggerBuildResult{}, err
