@@ -206,6 +206,14 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "observability",
     regions: ["log-streams"],
   },
+  // Render's `/observability/:workspaceId` (w2/128): selects the named
+  // workspace, then lands on `/observability`.
+  "/observability/$workspaceId": {
+    kind: "delegate",
+    owner: "routes/observability_.$workspaceId.tsx",
+    to: "/observability",
+    reason: "data-dependent redirect",
+  },
   "/register": {
     kind: "redirect",
     owner: "routes/register.tsx",

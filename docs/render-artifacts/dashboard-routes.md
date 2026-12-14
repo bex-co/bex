@@ -276,7 +276,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/observability` | `/observability` | matched | w6/m1004: `routes/observability.tsx`, its Metrics Stream and Log Streams sections ([observability-page.md](observability-page.md)); walked on production 2026-12-12 |
 | `/observability#log-streams` | `/observability#log-streams` | matched | w6/m1004: the default destination and the overrides list |
 | `/observability#metrics-stream` | `/observability#metrics-stream` | matched | w6/m1004 t004: the Metrics Stream section; walked on production 2026-12-12 |
-| `/observability/*` | — | gap | Render's `/observability/:workspaceId` switches to that workspace first; bex's workspace alias route is `/w/<alias>/…` (w6/m1004 follow-up) |
+| `/observability/*` | `/observability/$workspaceId` | matched | w2/128: `routes/observability_.$workspaceId.tsx` selects the named workspace in the switcher, then lands on `/observability` keeping the query and hash; a workspace the caller is not in draws Access denied as `/w/<id>/…` does (`routes/__tests__/observability-alias.test.tsx`) |
 | `/org-invite/:param` | — | n/a | the link in Render's own organization invitation email; bex's mail bex's own (ADR115) |
 | `/organization/:param` | `organization.$` → `/org/$orgId/workspaces` | matched | w3-routine/m705: Workspaces is Render's page for the org; `/org/<id>` refuses an org the caller is not in |
 | `/organization/:param/*` | `organization.$` → `/org/$orgId/workspaces` | matched | w3-routine/m705: Render's `/organization/:id/*` route draws Workspaces |

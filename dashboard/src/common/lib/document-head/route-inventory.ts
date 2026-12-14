@@ -86,6 +86,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "new.workspace.tsx",
     "notifications.tsx",
     "observability.tsx",
+    "observability_.$workspaceId.tsx",
     "org.$orgId.members.tsx",
     "org.$orgId.settings.tsx",
     "org.$orgId.workspaces.tsx",
