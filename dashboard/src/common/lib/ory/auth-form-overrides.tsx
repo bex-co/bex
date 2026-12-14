@@ -313,7 +313,8 @@ export const orySettingsFormOverrides: OryFlowComponentOverrides = {
  * duplicate password id, restore empty-submit browser validation, and lay the
  * social sign-in buttons out as Render does, each with its logo and name
  * (w7/m468), below the e-mail form under "Or continue with" (w7/091,
- * `sso-buttons.tsx`).
+ * `sso-buttons.tsx`), and word bex's own flow messages (the edge's "Too many
+ * attempts", w7/m1091) in the dashboard's language.
  *
  * Intentionally avoids importing `@ory/elements-react/theme` (Vitest cannot
  * resolve its extensionless session-provider import; the app Vite config can).
@@ -337,4 +338,15 @@ export const oryAuthFormOverrides: OryFlowComponentOverrides = {
     // alone never sees the OTP field.
     CodeInput: OtpCodeInput,
   },
+  Message: { Content: OryMessageContent },
+};
+
+/**
+ * The forgot-password page's overrides: Ory's own recovery form without the
+ * card logo, with bex's flow messages in the dashboard's language (w7/m1091).
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- Ory override map, not a component
+export const oryRecoveryFormOverrides: OryFlowComponentOverrides = {
+  ...oryHideCardLogo,
+  Message: { Content: OryMessageContent },
 };

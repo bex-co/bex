@@ -1,7 +1,8 @@
 import { useSearch } from "@tanstack/react-router";
 import { Recovery } from "@ory/elements-react/theme";
 import { useOryFlow } from "@/common/hooks/use-ory-flow";
-import { useOryConfig, oryHideCardLogo } from "@/common/lib/ory/config";
+import { useOryConfig } from "@/common/lib/ory/config";
+import { oryRecoveryFormOverrides } from "@/common/lib/ory/auth-form-overrides";
 import { AuthWidgetSkeleton } from "@/common/components/route-skeletons";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { AuthPageShell } from "@/features/auth/components/auth-page-shell";
@@ -24,7 +25,11 @@ export default function ForgotPasswordPage() {
       subtitle={t("auth.forgotPasswordSubtitle")}
     >
       {flow ? (
-        <Recovery flow={flow} config={oryConfig} components={oryHideCardLogo} />
+        <Recovery
+          flow={flow}
+          config={oryConfig}
+          components={oryRecoveryFormOverrides}
+        />
       ) : (
         <AuthWidgetSkeleton flow="recovery" />
       )}

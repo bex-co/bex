@@ -1,0 +1,96 @@
+# Kratos's four self-service submits on auth.bex.co (w7/m1091): a POST to
+# /self-service/login, /self-service/registration, /self-service/recovery or
+# /self-service/verification (each with ?flow=) passes the CORS headers and
+# its flow's RateLimit (middleware.yaml) before it reaches Kratos. Only the
+# submits are counted, as Render counts attempts: creating or reading a flow,
+# a preflight, an OIDC callback, settings and whoami still take the chart's
+# own `/` Ingress (kratos.values.yaml, ingress.public) unlimited.
+#
+# Traefik prefers these rules over that Ingress's shorter
+# Host(`auth.bex.co`) && PathPrefix(`/`) because its default priority is the
+# rule's length. Two IngressRoutes, because Kratos's Ingress serves both
+# entrypoints and a submit over plain HTTP to the origin must not skip the
+# budget: websecure on Kratos's certificate, web without TLS. Both carry the
+# same routes (scripts/kratos-submit-limits-validate.sh).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-submits
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/login`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-login-submits
+      services:
+        - name: kratos-public
+          port: http
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/registration`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-registration-submits
+      services:
+        - name: kratos-public
+          port: http
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/recovery`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-recovery-submits
+      services:
+        - name: kratos-public
+          port: http
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/verification`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-verification-submits
+      services:
+        - name: kratos-public
+          port: http
+  tls:
+    # cert-manager issues it for the chart's Ingress; this route only uses it.
+    secretName: kratos-public-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kratos-submits-http
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/login`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-login-submits
+      services:
+        - name: kratos-public
+          port: http
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/registration`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-registration-submits
+      services:
+        - name: kratos-public
+          port: http
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/recovery`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-recovery-submits
+      services:
+        - name: kratos-public
+          port: http
+    - kind: Rule
+      match: Host(`auth.bex.co`) && Method(`POST`) && Path(`/self-service/verification`)
+      middlewares:
+        - name: kratos-submit-cors
+        - name: kratos-verification-submits
+      services:
+        - name: kratos-public
+          port: http

@@ -1,0 +1,14 @@
+# Per-client budgets for Kratos's four self-service submits (w7/m1091,
+# docs/ADR012-auth.md §8h): plain manifests delivered by the kratos Application
+# itself (../../base/kratos.yaml), a sync wave ahead of the IngressRoutes that
+# reference them. Traefik's stock RateLimit middleware is the whole mechanism
+# (.pm/DO_NOT_DO.md #AUTH-UPSTREAM). Checked by
+# scripts/kratos-submit-limits-validate.sh.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: auth
+commonAnnotations:
+  argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+resources:
+  - middleware.yaml
+  - ingressroute.yaml

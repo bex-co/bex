@@ -183,6 +183,7 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
+- [ ] **106** — [Kratos's submit budgets are kept per Traefik replica and emptied by every reload: share them through Traefik's Redis-backed RateLimit](106.md) (~2h) ← found by w7/m1091 t003, 2026-12-13.
 - [ ] **105** — [An account email change leaves the Stripe Customer's email on the old address](105.md) (~1h) ← found researching the same brainstorm's item 2, 2026-12-13.
 - [ ] **104** — [ADR018's account rows: fix the stale verification row and record the `#AUTH-UPSTREAM` divergences awaiting sign-off](104.md) (~50m) ← same brainstorm, item 5, widened by `#AUTH-DECLINED`, 2026-12-13.
 - [x] **103** — [Return Render’s Postgres minorVersion and refresh the public OpenAPI pin](done/103.md) — **DONE 2026-12-12** OpenAPI round 13, observed minor on all reads ← w7/m905 drift check, 2026-12-12.

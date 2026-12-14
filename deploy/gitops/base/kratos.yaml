@@ -27,6 +27,11 @@ spec:
     - repoURL: git@github.com:bex-co/bex.git
       targetRevision: main
       ref: values
+    # The per-client budgets of the four self-service submits and the routes
+    # that carry them (w7/m1091, docs/ADR012-auth.md §8h).
+    - repoURL: git@github.com:bex-co/bex.git
+      targetRevision: main
+      path: deploy/gitops/charts/kratos-submit-limits
   destination:
     server: https://kubernetes.default.svc
     namespace: auth

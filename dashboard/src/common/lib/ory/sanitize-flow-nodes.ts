@@ -1,4 +1,5 @@
 import type { UiNode } from "@ory/client-fetch";
+import { createSubmitThrottleFetch } from "./submit-throttle";
 
 /**
  * Kratos's two-step (identifier-first) registration handler emits DUPLICATE ui
@@ -92,8 +93,10 @@ export function createFlowSanitizingFetch(fetchFn: typeof fetch): typeof fetch {
 /**
  * Shared instance for both Kratos clients (`createFrontendApi` and Ory
  * Elements' `sdk.options`). Defers to the current global `fetch` per call so
- * test mocks and SSR runtimes keep working.
+ * test mocks and SSR runtimes keep working. It also answers the edge's 429 on
+ * a self-service submit with the flow and Render's "Too many attempts"
+ * (submit-throttle.ts, w7/m1091).
  */
 export const sanitizedFlowFetch: typeof fetch = createFlowSanitizingFetch(
-  (input, init) => fetch(input, init),
+  createSubmitThrottleFetch((input, init) => fetch(input, init)),
 );

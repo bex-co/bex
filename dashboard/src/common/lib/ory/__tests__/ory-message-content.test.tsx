@@ -9,7 +9,12 @@ import {
   type OryToastProps,
 } from "@ory/elements-react";
 import i18n, { ensureLanguage } from "@/i18n/init";
-import { orySettingsFormOverrides } from "../auth-form-overrides";
+import {
+  oryAuthFormOverrides,
+  oryRecoveryFormOverrides,
+  orySettingsFormOverrides,
+} from "../auth-form-overrides";
+import { SUBMIT_THROTTLED_MESSAGE_ID } from "../submit-throttle";
 
 vi.mock("sonner", () => ({ toast: { dismiss: vi.fn() } }));
 
@@ -122,5 +127,72 @@ describe("the settings guard's refusals in account settings (w7/m465)", () => {
       OryLocales.zh["identities.messages.1050001"],
     );
     expect(message).toHaveClass("text-interface-foreground-validation-success");
+  });
+});
+
+// w7/m1091: the edge's refusal of a self-service submit past its budget
+// reaches the form as bex's message 4100003 (submit-throttle.ts). Ory knows no
+// such id and would show the English text in every language, so the sign-in,
+// sign-up, verification (oryAuthFormOverrides) and forgot-password
+// (oryRecoveryFormOverrides) forms word it themselves.
+describe("the edge's 'Too many attempts' on the auth forms (w7/m1091)", () => {
+  const THROTTLED: UiText = {
+    id: SUBMIT_THROTTLED_MESSAGE_ID,
+    type: "error",
+    text: "Too many attempts. Please try again in a few minutes.",
+  };
+  const RENDER_WORDS: Record<string, string> = {
+    en: "Too many attempts. Please try again in a few minutes.",
+    de: "Zu viele Versuche. Bitte versuche es in ein paar Minuten erneut.",
+    es: "Demasiados intentos. Vuelve a intentarlo en unos minutos.",
+    ja: "試行回数が多すぎます。数分後にもう一度お試しください。",
+    ko: "시도 횟수가 너무 많습니다. 몇 분 후에 다시 시도하세요.",
+    pt: "Muitas tentativas. Tente novamente em alguns minutos.",
+    ru: "Слишком много попыток. Повторите попытку через несколько минут.",
+    zh: "尝试次数过多。请几分钟后再试。",
+  };
+
+  it.each([
+    ["sign-in, sign-up and verification", oryAuthFormOverrides],
+    ["forgot-password", oryRecoveryFormOverrides],
+  ])(
+    "the %s forms show it in every dashboard language",
+    async (_, overrides) => {
+      const AuthContent = overrides.Message!
+        .Content as ComponentType<OryMessageContentProps>;
+      for (const [lang, words] of Object.entries(RENDER_WORDS)) {
+        await ensureLanguage(lang);
+        await i18n.changeLanguage(lang);
+        const locale = lang in OryLocales ? lang : "en";
+        const { unmount } = inOry(<AuthContent message={THROTTLED} />, locale);
+        const message = screen.getByTestId(
+          `ory/message/${SUBMIT_THROTTLED_MESSAGE_ID}`,
+        );
+        expect(message).toHaveTextContent(words);
+        expect(message).toHaveClass(
+          "text-interface-foreground-validation-danger",
+        );
+        unmount();
+      }
+    },
+  );
+
+  it("leaves Kratos's own refusals on those forms to Ory's catalog", async () => {
+    await i18n.changeLanguage("de");
+    const AuthContent = oryAuthFormOverrides.Message!
+      .Content as ComponentType<OryMessageContentProps>;
+    inOry(
+      <AuthContent
+        message={{
+          id: 4000006,
+          type: "error",
+          text: "The provided credentials are invalid.",
+        }}
+      />,
+      "de",
+    );
+    expect(screen.getByTestId("ory/message/4000006")).toHaveTextContent(
+      OryLocales.de["identities.messages.4000006"],
+    );
   });
 });

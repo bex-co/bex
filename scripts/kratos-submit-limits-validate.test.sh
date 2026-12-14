@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Self-test for scripts/kratos-submit-limits-validate.sh (w7/m1091). Every
+# shape it refuses is silent in production until someone guesses passwords or
+# fills an inbox: a submit routed around its budget, a budget keyed on a
+# header the caller writes, an entrypoint left unbudgeted, or a 429 the
+# browser cannot read.
+#
+# Method: copy the chart and the values it is checked against into a fixture,
+# point the validator at them with CHART_DIR / KRATOS_VALUES / TRAEFIK_VALUES /
+# KRATOS_APP, mutate one fact per case, and assert the exit code and the message.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/.." && pwd)"
+SCRIPT="$here/kratos-submit-limits-validate.sh"
+CHART="deploy/gitops/charts/kratos-submit-limits"
+
+fails=0
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+# fixture <name> — a fresh copy of every input; echoes the fixture dir.
+fixture() {
+  local dir="$tmp/$1"
+  mkdir -p "$dir/chart"
+  cp "$root/$CHART"/*.yaml "$dir/chart/"
+  cp "$root/deploy/gitops/base/values/kratos.values.yaml" "$dir/kratos.values.yaml"
+  cp "$root/deploy/gitops/base/values/traefik.values.yaml" "$dir/traefik.values.yaml"
+  yq ".spec.sources[2].path = \"$dir/chart\"" "$root/deploy/gitops/base/kratos.yaml" >"$dir/kratos.yaml"
+  echo "$dir"
+}
+
+# edit <dir> <file> <yq expression> — one in-place mutation of a fixture file.
+edit() { yq -i "$3" "$1/$2"; }
+
+# assert <label> <want-rc> <fixture-dir> [expected-stderr-substring]
+assert() {
+  local label="$1" want="$2" dir="$3" needle="${4:-}" err got
+  set +e
+  err="$(CHART_DIR="$dir/chart" KRATOS_VALUES="$dir/kratos.values.yaml" \
+    TRAEFIK_VALUES="$dir/traefik.values.yaml" KRATOS_APP="$dir/kratos.yaml" \
+    bash "$SCRIPT" 2>&1 >/dev/null)"
+  got=$?
+  set -e
+  if [ "$got" -ne "$want" ]; then
+    echo "FAIL: $label — exit $got, want $want" >&2
+    printf '%s\n' "$err" | sed 's/^/    /' >&2
+    fails=$((fails + 1))
+    return
+  fi
+  if [ -n "$needle" ] && ! printf '%s' "$err" | grep -qF -- "$needle"; then
+    echo "FAIL: $label — stderr did not name '$needle'" >&2
+    printf '%s\n' "$err" | sed 's/^/    /' >&2
+    fails=$((fails + 1))
+    return
+  fi
+  echo "ok: $label (exit $got)"
+}
+
+# ── GREEN: the canonical chart ───────────────────────────────────────────────
+assert "canonical chart passes" 0 "$(fixture green)"
+
+# ── RED: routes ──────────────────────────────────────────────────────────────
+for route in kratos-submits kratos-submits-http; do
+  sel="select(.metadata.name == \"$route\")"
+
+  # A submit left out: password guessing on it is unbudgeted.
+  d="$(fixture "$route-dropped")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes) |= .[:3]"
+  assert "$route without the verification submit" 1 "$d" "$route routes are"
+
+  # Its budget swapped for another flow's: the two would share nothing, but
+  # recovery's mail budget would then be login's.
+  d="$(fixture "$route-swapped")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[2].middlewares[1].name) = \"kratos-login-submits\""
+  assert "$route recovery on login's budget" 1 "$d" "$route routes are"
+
+  # No CORS ahead of the limiter: the browser hides the 429 from the dashboard.
+  d="$(fixture "$route-no-cors")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].middlewares) |= .[1:]"
+  assert "$route login without CORS" 1 "$d" "$route routes are"
+
+  # Every method, not only POST: page loads and the flow read-back would be throttled.
+  d="$(fixture "$route-any-method")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\" && Method[(]\`POST\`[)]\"; \"\")"
+  assert "$route login on every method" 1 "$d" "$route routes are"
+
+  # A prefix: the browser-flow creation and flow reads would count.
+  d="$(fixture "$route-prefix")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[0].match) |= sub(\"Path\"; \"PathPrefix\")"
+  assert "$route login as a prefix" 1 "$d" "$route routes are"
+
+  # Another host: Kratos's own Ingress keeps the submits, unbudgeted.
+  d="$(fixture "$route-host")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[1].match) |= sub(\"auth.bex.co\"; \"auth.example.com\")"
+  assert "$route registration on another host" 1 "$d" "$route routes are"
+
+  # Not Kratos's public Service.
+  d="$(fixture "$route-service")"
+  edit "$d" chart/ingressroute.yaml "($sel | .spec.routes[3].services[0].name) = \"kratos-admin\""
+  assert "$route verification to the admin Service" 1 "$d" "$route routes are"
+done
+
+# One entrypoint left out: the origin serves Kratos on plain HTTP too.
+d="$(fixture no-web)"
+edit "$d" chart/ingressroute.yaml 'del(select(.metadata.name == "kratos-submits-http"))'
+assert "no web entrypoint" 1 "$d" "the submit IngressRoutes are"
+
+d="$(fixture websecure-no-tls)"
+edit "$d" chart/ingressroute.yaml 'del(select(.metadata.name == "kratos-submits").spec.tls)'
+assert "websecure without Kratos's certificate" 1 "$d" "the submit IngressRoutes are"
+
+d="$(fixture websecure-cert)"
+edit "$d" chart/ingressroute.yaml '(select(.metadata.name == "kratos-submits").spec.tls.secretName) = "other-tls"'
+assert "websecure on another certificate" 1 "$d" "the submit IngressRoutes are"
+
+# ── RED: budgets ─────────────────────────────────────────────────────────────
+sel='select(.metadata.name == "kratos-login-submits")'
+
+# Keyed on the hop the caller forges, or on the TCP peer (every client is
+# Cloudflare or the load balancer there).
+d="$(fixture xff)"
+edit "$d" chart/middleware.yaml "($sel | .spec.rateLimit.sourceCriterion) = {\"ipStrategy\": {\"depth\": 1}}"
+assert "keyed on X-Forwarded-For" 1 "$d" "keyed on True-Client-IP alone"
+
+d="$(fixture peer)"
+edit "$d" chart/middleware.yaml "del($sel | .spec.rateLimit.sourceCriterion)"
+assert "keyed on the TCP peer" 1 "$d" "keyed on True-Client-IP alone"
+
+d="$(fixture other-header)"
+edit "$d" chart/middleware.yaml "($sel | .spec.rateLimit.sourceCriterion.requestHeaderName) = \"X-Real-Ip\""
+assert "keyed on X-Real-Ip" 1 "$d" "keyed on True-Client-IP alone"
+
+d="$(fixture extra-key)"
+edit "$d" chart/middleware.yaml "($sel | .spec.rateLimit.sourceCriterion.requestHost) = true"
+assert "keyed on the host as well" 1 "$d" "keyed on True-Client-IP alone"
+
+d="$(fixture no-wave)"
+edit "$d" chart/middleware.yaml "del($sel | .metadata.annotations)"
+assert "a limiter without its sync wave" 1 "$d" "at sync wave -1"
+
+for field in average burst; do
+  d="$(fixture "zero-$field")"
+  edit "$d" chart/middleware.yaml "($sel | .spec.rateLimit.$field) = 0"
+  assert "$field 0 (Traefik reads it as no limit)" 1 "$d" "kratos-login-submits budget is"
+done
+
+d="$(fixture no-period)"
+edit "$d" chart/middleware.yaml "del($sel | .spec.rateLimit.period)"
+assert "a budget with no period" 1 "$d" "kratos-login-submits budget is"
+
+d="$(fixture limiter-gone)"
+edit "$d" chart/middleware.yaml "del($sel)"
+assert "the login limiter removed" 1 "$d" "the chart's RateLimit Middlewares are"
+
+d="$(fixture limiter-extra)"
+edit "$d" chart/middleware.yaml "($sel | .metadata.name) = \"kratos-signin-submits\""
+assert "a limiter under another name" 1 "$d" "the chart's RateLimit Middlewares are"
+
+for ep in web websecure; do
+  d="$(fixture "$ep-unsanitized")"
+  edit "$d" traefik.values.yaml ".ports.$ep.http.middlewares |= map(select(. != \"traefik-bex-client-ip-headers@kubernetescrd\"))"
+  assert "$ep without the client-IP sanitizer" 1 "$d" "the $ep entrypoint no longer runs traefik-bex-client-ip-headers"
+done
+
+# ── RED: CORS ────────────────────────────────────────────────────────────────
+sel='select(.metadata.name == "kratos-submit-cors")'
+
+d="$(fixture cors-origin)"
+edit "$d" chart/middleware.yaml "($sel | .spec.headers.accessControlAllowOriginList) = [\"*\"]"
+assert "CORS for every origin" 1 "$d" "kratos-submit-cors is"
+
+d="$(fixture cors-drift)"
+edit "$d" kratos.values.yaml '.kratos.config.serve.public.cors.allowed_origins += ["https://dashboard.example.com"]'
+assert "Kratos allowing an origin the edge does not" 1 "$d" "kratos-submit-cors is"
+
+d="$(fixture cors-credentials)"
+edit "$d" chart/middleware.yaml "del($sel | .spec.headers.accessControlAllowCredentials)"
+assert "CORS without credentials" 1 "$d" "kratos-submit-cors is"
+
+# ── RED: delivery ────────────────────────────────────────────────────────────
+d="$(fixture undelivered)"
+edit "$d" kratos.yaml 'del(.spec.sources[2])'
+assert "the kratos Application without the chart" 1 "$d" "does not deliver"
+
+if [ "$fails" -ne 0 ]; then
+  echo "$fails Kratos submit-limit guard case(s) failed" >&2
+  exit 1
+fi
+echo "Kratos submit-limit guard: all cases pass"

@@ -3,6 +3,7 @@ import type { UiText } from "@ory/client-fetch";
 import { uiTextToFormattedMessage } from "@ory/elements-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { conjunctionList } from "@/common/lib/format/language";
+import { SUBMIT_THROTTLED_MESSAGE_ID } from "@/common/lib/ory/submit-throttle";
 
 /**
  * The refusals of bex-api's Kratos settings guard (w7/m465,
@@ -32,15 +33,21 @@ function guardWorkspaces(message: UiText): string[] | null {
 }
 
 /**
- * A Kratos UI message in the dashboard's language: the settings guard's
- * refusals from the dashboard's own catalog, with the workspaces listed the
- * language's way ("A, B and C"); everything else as Ory Elements words it. A
- * guard refusal that names no workspace keeps the server's text, which does.
- * Must render inside an Ory flow (it reads Ory's react-intl context).
+ * A Kratos UI message in the dashboard's language: the edge's "Too many
+ * attempts" and the settings guard's refusals from the dashboard's own
+ * catalog, the latter with the workspaces listed the language's way ("A, B
+ * and C"); everything else as Ory Elements words it. A guard refusal that
+ * names no workspace keeps the server's text, which does. Must render inside
+ * an Ory flow (it reads Ory's react-intl context).
  */
 export function useOryMessageText(message: UiText): string {
   const intl = useIntl();
   const { t, i18n } = useTranslations();
+  // The edge's refusal of a submit past its budget (submit-throttle.ts): Ory
+  // knows no such id and would show its English text in every language.
+  if (message.id === SUBMIT_THROTTLED_MESSAGE_ID) {
+    return t("auth.submitThrottled");
+  }
   const key = SETTINGS_GUARD_MESSAGES.get(message.id);
   const names = key ? guardWorkspaces(message) : null;
   if (!key || !names) return uiTextToFormattedMessage(message, intl);

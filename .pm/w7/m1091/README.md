@@ -6,14 +6,14 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's throttling message and choose a budget per flow](t001.md) | 30m | — |
-| t002 | [A Traefik RateLimit middleware in front of Kratos's four self-service submit paths, keyed by the real client](t002.md) | 1h | t001 |
-| t003 | [Burst proof on the mock cluster's Traefik](t003.md) | 45m | t002 |
-| t004 | [The auth pages show Render's "Too many attempts" message on a 429](t004.md) | 1h | t001 |
+| t001 | [Record Render's throttling message and choose a budget per flow](done/t001.md) — **DONE** | 30m | — |
+| t002 | [A Traefik RateLimit middleware in front of Kratos's four self-service submit paths, keyed by the real client](done/t002.md) — **DONE** | 1h | t001 |
+| t003 | [Burst proof on the mock cluster's Traefik](done/t003.md) — **DONE** | 45m | t002 |
+| t004 | [The auth pages show Render's "Too many attempts" message on a 429](done/t004.md) — **DONE** | 1h | t001 |
 | t005 | [Production walk](t005.md) | 30m | t003, t004 |
-| t006 | [Render parity](t006.md) | 30m | t005 |
-| t007 | [Simplify](t007.md) | 20m | t006 |
-| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t007, t008 |
 
 Total: **9 tasks, ~5h30m**.

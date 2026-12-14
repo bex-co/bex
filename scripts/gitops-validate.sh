@@ -184,6 +184,10 @@ done
 echo "==> edge listeners and Traefik entrypoints agree on PROXY protocol (w1/m150)"
 bash scripts/edge-proxyprotocol-validate.sh || fail=1
 
+echo "==> Kratos's self-service submits are budgeted per client at the edge (w7/m1091)"
+bash scripts/kratos-submit-limits-validate.sh || fail=1
+bash scripts/kratos-submit-limits-validate.test.sh >/dev/null || fail=1
+
 # Enabling PROXY protocol before header-capable proxy pods are Ready breaks both
 # datastore front doors. Terraform must apply a saved plan only after the same
 # commit's deploy workflow succeeds, and that workflow must wait for the exact

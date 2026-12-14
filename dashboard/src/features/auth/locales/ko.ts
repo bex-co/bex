@@ -650,6 +650,11 @@ const koAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.submitThrottled": {
+    message: "시도 횟수가 너무 많습니다. 몇 분 후에 다시 시도하세요.",
+    description:
+      "Sign-in, sign-up, recovery and verification: the form's message when the edge refuses a submit past its per-client budget (Traefik's 429, bex message 4100003), as Render's \"Too many attempts. Please try again in a few minutes.\" (w7/m1091)",
+  },
   "auth.accountTwoFactorRequiredTitle": {
     message: "2단계 인증이 필요합니다",
     description: "Account settings heading for a two-factor requirement",
