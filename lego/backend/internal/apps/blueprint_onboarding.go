@@ -174,7 +174,10 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 	if err != nil {
 		return BlueprintPlanResult{}, err
 	}
-	req.Name = strings.TrimSpace(req.Name)
+	req.Name, err = core.TrimmedLabel(req.Name)
+	if err != nil {
+		return BlueprintPlanResult{}, err
+	}
 	req.Source.Repo = strings.TrimSpace(req.Source.Repo)
 	switch {
 	case req.Name == "":
@@ -1303,11 +1306,18 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	if err != nil {
 		return nil, updateBlueprintResult{}, store.MapError(err)
 	}
+	var trimmedName string
+	if in.Name != nil {
+		trimmedName, err = core.TrimmedLabel(*in.Name)
+		if err != nil {
+			return nil, updateBlueprintResult{}, err
+		}
+	}
 	current := toBlueprintView(stored)
 	branchChanged := in.Branch != nil && strings.TrimSpace(*in.Branch) != current.Branch
 	pathChanged := in.Path != nil && *in.Path != current.Path
 	changed := branchChanged || pathChanged ||
-		(in.Name != nil && strings.TrimSpace(*in.Name) != current.Name) || (in.AutoSync != nil && *in.AutoSync != current.AutoSync)
+		(in.Name != nil && trimmedName != current.Name) || (in.AutoSync != nil && *in.AutoSync != current.AutoSync)
 	out := updateBlueprintResult{Blueprint: toRenderBlueprint(current), Notices: []BlueprintNotice{}}
 	if !changed {
 		return mcputil.WithWarning(out, blueprintUpdateNoOpNotice), out, nil

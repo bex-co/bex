@@ -34,6 +34,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
@@ -1565,7 +1567,11 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	if s.Blueprints == nil {
 		return BlueprintView{}, ErrBlueprintsUnavailable
 	}
-	req.Name = strings.TrimSpace(req.Name)
+	var err error
+	req.Name, err = core.TrimmedLabel(req.Name)
+	if err != nil {
+		return BlueprintView{}, err
+	}
 	tenantID := s.resolveTenantID(ctx)
 
 	if s.GitFetcher == nil {
@@ -1730,12 +1736,20 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 // refused only when no default is free.
 func (s *Service) newBlueprintName(ctx context.Context, tenantID, name, repo, suffix string) (string, error) {
 	if name == "" {
-		free, err := s.defaultBlueprintName(ctx, tenantID, repoName(repo), suffix)
+		raw := repoName(repo)
+		base := fitBlueprintLabel(raw, "")
+		if base == "" {
+			if _, err := core.CheckLabel(raw); err != nil {
+				return "", err
+			}
+			return "", errBlueprintNameTaken(raw)
+		}
+		free, err := s.defaultBlueprintName(ctx, tenantID, base, suffix)
 		if err != nil {
 			return "", err
 		}
 		if free == "" {
-			return "", errBlueprintNameTaken(repoName(repo))
+			return "", errBlueprintNameTaken(base)
 		}
 		return free, nil
 	}
@@ -1753,19 +1767,55 @@ func (s *Service) newBlueprintName(ctx context.Context, tenantID, name, repo, su
 // tries for a Blueprint that has no resource suffix.
 const defaultBlueprintNameTries = 20
 
+// fitBlueprintLabel keeps a derived Blueprint name within core.CheckLabel's
+// bounds (no control characters or line separators, at most core.MaxLabelLength
+// runes once trimmed) while keeping tail intact. Returns "" when base holds no
+// valid label characters or tail leaves no room for base.
+func fitBlueprintLabel(base, tail string) string {
+	var clean strings.Builder
+	for _, r := range base {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			continue
+		}
+		clean.WriteRune(r)
+	}
+	b := strings.TrimSpace(clean.String())
+	if b == "" {
+		return ""
+	}
+	maxBase := core.MaxLabelLength - utf8.RuneCountInString(tail)
+	if maxBase <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(b) > maxBase {
+		b = strings.TrimSpace(string([]rune(b)[:maxBase]))
+		if b == "" {
+			return ""
+		}
+	}
+	return b + tail
+}
+
 // defaultBlueprintName is the free name nearest base, the name a new
 // Blueprint would otherwise take (the repository's, for a create that names
 // none): base itself, or, when an approved Blueprint already has that, base
 // with the Blueprint's resource suffix, which is how copies of one file are
 // told apart (w8/m153). A Blueprint without a suffix (adopt) gets the first
-// free of `<base>-2`, `<base>-3`, …. "" when none is free.
+// free of `<base>-2`, `<base>-3`, …. Every candidate stays within
+// core.CheckLabel bounds; returns "" when none is free.
 func (s *Service) defaultBlueprintName(ctx context.Context, tenantID, base, suffix string) (string, error) {
-	candidates := []string{base}
+	var candidates []string
+	add := func(tail string) {
+		if c := fitBlueprintLabel(base, tail); c != "" {
+			candidates = append(candidates, c)
+		}
+	}
+	add("")
 	if suffix != "" {
-		candidates = append(candidates, base+"-"+suffix)
+		add("-" + suffix)
 	} else {
 		for n := 2; n <= defaultBlueprintNameTries; n++ {
-			candidates = append(candidates, fmt.Sprintf("%s-%d", base, n))
+			add(fmt.Sprintf("-%d", n))
 		}
 	}
 	for _, candidate := range candidates {
@@ -2469,7 +2519,10 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 		req.Branch = &trimmed
 	}
 	if req.Name != nil {
-		trimmed := strings.TrimSpace(*req.Name)
+		trimmed, err := core.TrimmedLabel(*req.Name)
+		if err != nil {
+			return BlueprintView{}, err
+		}
 		if trimmed == "" {
 			return BlueprintView{}, fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
 		}
@@ -2717,7 +2770,7 @@ func (s *Service) upsertBlueprint(ctx context.Context, req DeployRequest) string
 		branch = appv1alpha1.DefaultBranch
 	}
 	// Used only when the upsert inserts: an existing row keeps its name.
-	name := repoName(req.Repo)
+	name := cmp.Or(fitBlueprintLabel(repoName(req.Repo), ""), "blueprint")
 	if free, err := s.defaultBlueprintName(ctx, tenantID, name, ""); err == nil && free != "" {
 		name = free
 	}
