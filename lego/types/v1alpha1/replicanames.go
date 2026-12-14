@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -45,6 +46,22 @@ const (
 // Its Pods are "<cluster>-<n>".
 func ReadReplicaClusterName(db, replica string) string {
 	return db + readReplicaClusterInfix + nameDigest(replica)
+}
+
+// ClusterDatabase is the Database a CNPG cluster of bex's serves: a primary's
+// cluster is named after it, and a read replica's adds "-r-<digest>"
+// (ReadReplicaClusterName). It lets the operator find the Database of a Pod
+// that carries only its cluster's name, such as a replica's PgBouncer.
+func ClusterDatabase(cluster string) string {
+	i := strings.LastIndex(cluster, readReplicaClusterInfix)
+	if i <= 0 {
+		return cluster
+	}
+	digest := cluster[i+len(readReplicaClusterInfix):]
+	if len(digest) != 2*nameDigestBytes || strings.Trim(digest, "0123456789abcdef") != "" {
+		return cluster
+	}
+	return cluster[:i]
 }
 
 // DatabaseClustersPattern is an unanchored regexp (RE2, as PromQL and LogQL

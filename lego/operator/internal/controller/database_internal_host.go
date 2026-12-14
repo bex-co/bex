@@ -45,8 +45,13 @@ import (
 // readWriteServices is a Cluster's spec.managed.services: one additional
 // read-write Service called name, which CNPG keeps on the (designated)
 // primary across failovers. A primary's is its private host; a read
-// replica's, its direct Service (readReplicaClusterSpec).
-func readWriteServices(name string) map[string]any {
+// replica's, its direct Service (readReplicaClusterSpec). A pooled
+// database's also carries PgBouncer's port (pooledDirectPort).
+func readWriteServices(name string, pooled bool) map[string]any {
+	spec := map[string]any{}
+	if pooled {
+		spec["ports"] = []any{pooledDirectPort()}
+	}
 	return map[string]any{"additional": []any{map[string]any{
 		"selectorType": cnpgReadWrite,
 		// CNPG's defaults, spelled out: the list is replaced whole on every
@@ -54,7 +59,7 @@ func readWriteServices(name string) map[string]any {
 		"updateStrategy": "patch",
 		"serviceTemplate": map[string]any{
 			"metadata": map[string]any{"name": name},
-			"spec":     map[string]any{},
+			"spec":     spec,
 		},
 	}}}
 }
@@ -65,8 +70,8 @@ func readWriteServices(name string) map[string]any {
 // readers have clusters of their own, so the primary's `<id>-ro` selected only
 // the HA standby and `<id>-r` any instance. CNPG cannot disable `<id>-rw`, and
 // it deletes the two from a Cluster that had them without restarting a Pod.
-func primaryServices(name string) map[string]any {
-	services := readWriteServices(name)
+func primaryServices(name string, pooled bool) map[string]any {
+	services := readWriteServices(name, pooled)
 	services["disabledDefaultServices"] = []any{"ro", "r"}
 	return services
 }

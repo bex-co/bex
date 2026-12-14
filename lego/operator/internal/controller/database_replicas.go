@@ -87,6 +87,9 @@ type readReplicaState struct {
 	// requeue is the soonest re-probe interval needed for read-replica sync
 	// monitoring; zero when no probing is scheduled.
 	requeue time.Duration
+	// pooledHosts names the replicas whose direct Service serves their
+	// PgBouncer on appv1alpha1.PoolerPort (reconcilePooledHost).
+	pooledHosts map[string]bool
 }
 
 // readReplicaSource is what a replica cluster copies from its primary.
@@ -197,7 +200,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 				},
 			}},
 		}},
-		"managed": map[string]any{"services": readWriteServices(appv1alpha1.ReadReplicaServiceName(db.Name, replica))},
+		"managed": map[string]any{"services": readWriteServices(appv1alpha1.ReadReplicaServiceName(db.Name, replica), db.Spec.Pooler)},
 	}
 	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring"} {
 		if value, ok := primary[key]; ok {
@@ -260,7 +263,13 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 				state.sync[replica.Name] = syncState
 				state.requeue = soonerRequeue(state.requeue, req)
 			}
+			service := appv1alpha1.ReadReplicaServiceName(db.Name, replica.Name)
 			if !db.Spec.Pooler {
+				if previous := previousByName[replica.Name]; previous != nil && previous.PoolerHost != "" {
+					if err := r.removePooledHost(ctx, db, service); err != nil {
+						return state, fmt.Errorf("read replica %q: remove PgBouncer from its host: %w", replica.Name, err)
+					}
+				}
 				continue
 			}
 			name := appv1alpha1.ReadReplicaPoolerName(db.Name, replica.Name)
@@ -278,6 +287,16 @@ func (r *DatabaseReconciler) reconcileReadReplicas(ctx context.Context, db *appv
 			}
 			if err := r.upsertPooler(ctx, db, cluster, name, plan, digest, map[string]string{labelReadReplicaOf: db.Name}); err != nil {
 				return state, fmt.Errorf("read replica %q: pooler: %w", replica.Name, err)
+			}
+			onHost, err := r.reconcilePooledHost(ctx, db, cluster.GetName(), service, name)
+			if err != nil {
+				return state, fmt.Errorf("read replica %q: serve PgBouncer on its host: %w", replica.Name, err)
+			}
+			if onHost {
+				if state.pooledHosts == nil {
+					state.pooledHosts = map[string]bool{}
+				}
+				state.pooledHosts[replica.Name] = true
 			}
 		}
 	}

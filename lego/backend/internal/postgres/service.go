@@ -1573,9 +1573,11 @@ func publicExternalHost(d *appv1alpha1.Database) string {
 	return cmp.Or(d.Status.ExternalHost, d.Status.ReservedExternalHost)
 }
 
-// poolerInternalHost is the pooler's in-cluster host while d has pooling
-// enabled, and empty once spec.pooler turns false (even before the operator
-// clears status.poolerHost, w36/m842 t002).
+// poolerInternalHost is the in-cluster host PgBouncer answers on while d has
+// pooling enabled: the private host once the operator serves PgBouncer there,
+// so the pooled URL is the direct one on 6432 as on Render (w6/m1095). It is
+// empty once spec.pooler turns false (even before the operator clears
+// status.poolerHost, w36/m842 t002).
 func poolerInternalHost(d *appv1alpha1.Database) string {
 	if !d.Spec.Pooler {
 		return ""

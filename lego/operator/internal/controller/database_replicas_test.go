@@ -281,7 +281,7 @@ func TestEachReadReplicaHasItsOwnClusterAndPooler(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.updateExternalAddressStatus(db, state.provisioned)
+		r.updateExternalAddressStatus(db, state)
 		return state
 	}
 

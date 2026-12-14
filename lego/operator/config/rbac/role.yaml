@@ -184,7 +184,11 @@ rules:
   resources:
   - endpointslices
   verbs:
+  - create
+  - delete
+  - get
   - list
+  - update
 - apiGroups:
   - kpack.io
   resources:

@@ -651,9 +651,10 @@ const (
 const StorageFullResumeGrace = 30 * time.Minute
 
 // PoolerPort is the port in-cluster pooled connection strings name: PgBouncer's
-// 6432, as Render's pooled URLs use (w2/m316). The pooler Service also keeps
-// serving 5432, so pooled URIs handed out before keep working. External pooled
-// strings stay on 5432, reached by the -pool host (a signed-off difference).
+// 6432, as Render's pooled URLs use (w2/m316), on the database's own private
+// host (w6/m1095). The pooler Service also keeps serving 5432 and 6432, so
+// pooled URIs handed out before keep working. External pooled strings stay on
+// 5432, reached by the -pool host (a signed-off difference).
 const PoolerPort = 6432
 
 // DefaultConnectionSecretName is the one Secret that held a rotated
@@ -1039,8 +1040,11 @@ type DatabaseStatus struct {
 	// +optional
 	ExternalCertificate DatabaseExternalCertificate `json:"externalCertificate,omitempty"`
 
-	// PoolerHost is the in-cluster PgBouncer service host ("<name>-pooler.<ns>.svc")
-	// when Pooler is enabled (empty otherwise). The pooled internal URL routes
+	// PoolerHost is the in-cluster host PgBouncer answers on at PoolerPort
+	// when Pooler is enabled (empty otherwise): the private host, "<name>-a",
+	// once it serves PgBouncer's port, as Render's pooled URL is its direct
+	// one on 6432 (w6/m1095), and the Pooler's own Service,
+	// "<name>-pooler.<ns>.svc", until then. The pooled internal URL routes
 	// through it: postgresql://<user>:<pass>@<PoolerHost>:<PoolerPort>/<db>.
 	// +optional
 	PoolerHost string `json:"poolerHost,omitempty"`
@@ -1240,10 +1244,12 @@ type DatabaseReadReplicaStatus struct {
 	// ("<db>-ro-<name>.<BEX_DB_DOMAIN>") when the Database is Public.
 	// +optional
 	ExternalHost string `json:"externalHost,omitempty"`
-	// PoolerHost is the in-cluster host of this replica's own PgBouncer
-	// ("<db>-rp-<name>.<ns>.svc", ReadReplicaPoolerName, served on
-	// PoolerPort) when Pooler is set: Render gives each replica of a pooled
-	// database its own pool (w6/m458, w6/m467).
+	// PoolerHost is the in-cluster host of this replica's own PgBouncer, on
+	// PoolerPort, when Pooler is set: Render gives each replica of a pooled
+	// database its own pool (w6/m458, w6/m467). It is the replica's
+	// InternalHost once that Service serves PgBouncer's port (w6/m1095), and
+	// its Pooler's Service, "<db>-rp-<name>.<ns>.svc" (ReadReplicaPoolerName),
+	// until then.
 	// +optional
 	PoolerHost string `json:"poolerHost,omitempty"`
 	// PoolerExternalHost is the public SNI hostname of this replica's

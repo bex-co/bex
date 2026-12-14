@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -341,6 +342,9 @@ type clusterParams struct {
 	// worker, so the subscriptions its source's backup carried do not start
 	// (holdsRecoveredSubscriptions).
 	holdLogicalWorkers bool
+	// pooled is Database.spec.pooler: the private host then serves PgBouncer
+	// on Render's port 6432 beside the primary's 5432 (pooledDirectPort).
+	pooled bool
 }
 
 func versionedBackupServerName(name, version string) string {
@@ -807,7 +811,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	if p.plan.Backup && p.store != nil {
 		spec["plugins"] = []any{barmanCloudPlugin(p.backupServerName, true)}
 	}
-	managed := map[string]any{"services": primaryServices(appv1alpha1.DatabasePrivateHost(p.name))}
+	managed := map[string]any{"services": primaryServices(appv1alpha1.DatabasePrivateHost(p.name), p.pooled)}
 	if roles := managedRoles(p.owner, p.users, p.deletedUsers); roles != nil {
 		if lr := p.logicalReplication; lr != nil {
 			markPublisherRole(roles, lr.PublisherRole)
@@ -1057,7 +1061,9 @@ func (r *DatabaseReconciler) secretClient() client.Client {
 // +kubebuilder:rbac:groups=app.bex.co,resources=databases,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=app.bex.co,resources=databases/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=app.bex.co,resources=databases/finalizers,verbs=update
-// +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list
+// The direct host's PgBouncer EndpointSlice is written and read back without
+// an informer (reconcilePooledHost, w6/m1095).
+// +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;create;update;delete
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;backups;scheduledbackups;poolers;databases;publications;subscriptions,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters/status,verbs=patch
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;patch
@@ -1213,6 +1219,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		serverCASecret:      serverCASecret,
 		logicalReplication:  db.Spec.LogicalReplication,
 		monitoringConfigMap: monitoring,
+		pooled:              db.Spec.Pooler,
 	})
 	if err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
@@ -1271,7 +1278,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	// --- external SNI endpoint status (rw + pooler + read replicas) ---
-	r.updateExternalAddressStatus(&db, replicas.provisioned)
+	r.updateExternalAddressStatus(&db, replicas)
 	applyReadReplicaSyncStatus(&db, replicas.sync)
 
 	if db.Spec.Suspended {
@@ -1285,6 +1292,9 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	requeue := soonerRequeue(exportRequeue, diskRequeue, tlsRequeue, r.walArchiveStallRequeue(backups.enabled), replicas.requeue,
 		preloadRequeue(preloadHeld), monitoringRequeue)
+	if pooledHostsPending(&db) {
+		requeue = soonerRequeue(requeue, pooledHostRequeue)
+	}
 	if connectionSecret == "" {
 		// Nothing watches Secrets, and CNPG may still be reconciling the new
 		// default role: poll as a fallback alongside the Cluster watch.
@@ -1738,6 +1748,11 @@ func (r *DatabaseReconciler) reconcilePooler(ctx context.Context, db *appv1alpha
 		if err := r.deletePoolerConnectionSecret(ctx, db); err != nil {
 			return false, fmt.Errorf("remove pooler credentials: %w", err)
 		}
+		if db.Status.PoolerHost != "" {
+			if err := r.removePooledHost(ctx, db, appv1alpha1.DatabasePrivateHost(db.Name)); err != nil {
+				return false, fmt.Errorf("remove PgBouncer from the private host: %w", err)
+			}
+		}
 		db.Status.PoolerHost = ""
 		return false, nil
 	}
@@ -1749,7 +1764,16 @@ func (r *DatabaseReconciler) reconcilePooler(ctx context.Context, db *appv1alpha
 	if err := r.upsertPooler(ctx, db, cluster, poolerName(db.Name), plan, digest, nil); err != nil {
 		return false, fmt.Errorf("create pooler: %w", err)
 	}
+	// The private host on 6432 once it serves PgBouncer, as on Render; the
+	// Pooler's own Service until then (w6/m1095).
+	served, err := r.reconcilePooledHost(ctx, db, db.Name, appv1alpha1.DatabasePrivateHost(db.Name), poolerName(db.Name))
+	if err != nil {
+		return false, fmt.Errorf("serve PgBouncer on the private host: %w", err)
+	}
 	db.Status.PoolerHost = fmt.Sprintf("%s.%s.svc", poolerName(db.Name), db.Namespace)
+	if served {
+		db.Status.PoolerHost = appv1alpha1.DatabasePrivateHost(db.Name)
+	}
 	ready, err := r.reconcilePoolerConnectionSecret(ctx, db)
 	if err != nil {
 		return false, fmt.Errorf("project pooler credentials: %w", err)
@@ -2652,9 +2676,10 @@ func (r *DatabaseReconciler) triggerCNPGSwitchover(ctx context.Context, cluster 
 // endpoint/allowlist routing; internal CNPG Services are never gated.
 // Each read replica's hosts are its own Service and PgBouncer
 // (appv1alpha1.ReadReplicaServiceName, ReadReplicaPoolerName), set once the
-// replicas are provisioned (replicasProvisioned); a declaration outside
-// replica eligibility keeps its name with no host.
-func (r *DatabaseReconciler) updateExternalAddressStatus(db *appv1alpha1.Database, replicasProvisioned bool) {
+// replicas are provisioned; a declaration outside replica eligibility keeps
+// its name with no host. A replica's pooled internal host is its own Service
+// once that serves PgBouncer's port (w6/m1095).
+func (r *DatabaseReconciler) updateExternalAddressStatus(db *appv1alpha1.Database, replicas readReplicaState) {
 	public := db.Spec.Public && r.DBDomain != ""
 	// Every database keeps its host, as every Render database answers an
 	// external string (w9/140); only a public one is routed and certified.
@@ -2672,12 +2697,15 @@ func (r *DatabaseReconciler) updateExternalAddressStatus(db *appv1alpha1.Databas
 	newStatuses := make([]appv1alpha1.DatabaseReadReplicaStatus, 0, len(db.Spec.ReadReplicas))
 	for _, rep := range db.Spec.ReadReplicas {
 		status := appv1alpha1.DatabaseReadReplicaStatus{Name: rep.Name}
-		if replicasProvisioned {
+		if replicas.provisioned {
 			service := appv1alpha1.ReadReplicaServiceName(db.Name, rep.Name)
 			pooler := appv1alpha1.ReadReplicaPoolerName(db.Name, rep.Name)
 			status.InternalHost = fmt.Sprintf("%s.%s.svc", service, db.Namespace)
 			if db.Spec.Pooler {
 				status.PoolerHost = fmt.Sprintf("%s.%s.svc", pooler, db.Namespace)
+				if replicas.pooledHosts[rep.Name] {
+					status.PoolerHost = status.InternalHost
+				}
 			}
 			if public {
 				status.ExternalHost = fmt.Sprintf("%s.%s", service, r.DBDomain)
@@ -2744,6 +2772,9 @@ func (r *DatabaseReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// Job status updates do not change metadata.generation, so use resource
 		// version here; otherwise completed/failed exports would never settle.
 		Owns(&batchv1.Job{}, builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		// A PgBouncer Pod that starts, becomes ready or goes reaches the
+		// private host's EndpointSlice at once (w6/m1095).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(poolerPodDatabase), builder.WithPredicates(poolerPodChanged())).
 		Named("database").
 		Complete(r)
 }

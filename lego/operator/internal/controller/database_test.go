@@ -822,7 +822,7 @@ func TestDatabasePublicFrontDoorStatus(t *testing.T) {
 		},
 	}
 	r := &DatabaseReconciler{DBDomain: "db.example.test"}
-	r.updateExternalAddressStatus(db, true)
+	r.updateExternalAddressStatus(db, readReplicaState{provisioned: true})
 	if db.Status.ExternalHost != "orders.db.example.test" || db.Status.PoolerExternalHost != "orders-pool.db.example.test" ||
 		db.Status.ReservedExternalHost != db.Status.ExternalHost {
 		t.Fatalf("public status hosts = %q / %q, reserved %q", db.Status.ExternalHost, db.Status.PoolerExternalHost, db.Status.ReservedExternalHost)
@@ -839,14 +839,14 @@ func TestDatabasePublicFrontDoorStatus(t *testing.T) {
 	// A declaration outside replica eligibility keeps its name, with no host:
 	// nothing would answer one.
 	unprovisioned := db.DeepCopy()
-	r.updateExternalAddressStatus(unprovisioned, false)
+	r.updateExternalAddressStatus(unprovisioned, readReplicaState{})
 	if got := unprovisioned.Status.ReadReplicaStatuses; len(got) != 1 || got[0] != (appv1alpha1.DatabaseReadReplicaStatus{Name: "analytics"}) {
 		t.Fatalf("unprovisioned read replica status = %#v, want its name alone", got)
 	}
 	before := db.DeepCopy()
 	db.Spec.Public = false
 	db.Spec.IPAllowList = nil
-	r.updateExternalAddressStatus(db, true)
+	r.updateExternalAddressStatus(db, readReplicaState{provisioned: true})
 	if db.Status.ExternalHost != "" || db.Status.PoolerExternalHost != "" || db.Status.ReadReplicaStatuses[0].ExternalHost != "" ||
 		db.Status.ReadReplicaStatuses[0].PoolerExternalHost != "" {
 		t.Fatal("external disable retained a primary, pooler or replica hostname")
@@ -863,7 +863,7 @@ func TestDatabasePublicFrontDoorStatus(t *testing.T) {
 	}
 	// Turning pooling off withdraws the replicas' pooled hosts with the primary's.
 	db.Spec.Public, db.Spec.Pooler = true, false
-	r.updateExternalAddressStatus(db, true)
+	r.updateExternalAddressStatus(db, readReplicaState{provisioned: true})
 	if got := db.Status.ReadReplicaStatuses[0]; got.PoolerHost != "" || got.PoolerExternalHost != "" || got.ExternalHost == "" {
 		t.Fatalf("unpooled read replica status = %#v, want its direct hosts only", got)
 	}
@@ -871,7 +871,7 @@ func TestDatabasePublicFrontDoorStatus(t *testing.T) {
 	noDomain := &DatabaseReconciler{}
 	for _, public := range []bool{true, false} {
 		db.Spec.Public = public
-		noDomain.updateExternalAddressStatus(db, true)
+		noDomain.updateExternalAddressStatus(db, readReplicaState{provisioned: true})
 		if db.Status.ReservedExternalHost != "" || db.Status.ExternalHost != "" {
 			t.Fatalf("public=%v with no domain: reserved %q, external %q", public, db.Status.ReservedExternalHost, db.Status.ExternalHost)
 		}

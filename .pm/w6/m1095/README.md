@@ -1,19 +1,19 @@
 # w6 · m1095 — A Postgres's pooled internal URL is its direct internal URL on port 6432, as on Render
 
-**Worker:** worker6 **Goal:** with pooling on, `<id>-a:6432` reaches PgBouncer and `<id>-a:5432` reaches the primary. REST, GraphQL, MCP, the dashboard and Blueprints' `connectionPoolString` hand out that URL, for the primary and for each read replica. **Status:** todo
+**Worker:** worker6 **Goal:** with pooling on, `<id>-a:6432` reaches PgBouncer and `<id>-a:5432` reaches the primary. REST, GraphQL, MCP, the dashboard and Blueprints' `connectionPoolString` hand out that URL, for the primary and for each read replica. **Status:** todo (t001–t004 and t006–t008 done; t005 waits for production to run this milestone's commit)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Design: one host, PgBouncer on 6432 and the primary on 5432](t001.md) | 1h | — |
-| t002 | [The operator serves PgBouncer on the direct host's port 6432](t002.md) | 2h | t001, w22/072 |
-| t003 | [REST, GraphQL, MCP and Blueprints hand out the direct host on 6432](t003.md) | 1h | t002 |
-| t004 | [Verify on dev-6, across a failover](t004.md) | 1h | t003 |
+| t001 | [Design: one host, PgBouncer on 6432 and the primary on 5432](done/t001.md) — **DONE** | 1h | — |
+| t002 | [The operator serves PgBouncer on the direct host's port 6432](done/t002.md) — **DONE** | 2h | t001, w22/072 |
+| t003 | [REST, GraphQL, MCP and Blueprints hand out the direct host on 6432](done/t003.md) — **DONE** | 1h | t002 |
+| t004 | [Verify on dev-6, across a failover](done/t004.md) — **DONE** | 1h | t003 |
 | t005 | [Check a pooled service on production](t005.md) | 30m | t004 |
-| t006 | [Render parity](t006.md) | 20m | t005 |
-| t007 | [Simplify](t007.md) | 15m | t006 |
-| t008 | [Test coverage](t008.md) | 30m | t006 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 15m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 30m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t007, t008 |
 
 ## Definition of done

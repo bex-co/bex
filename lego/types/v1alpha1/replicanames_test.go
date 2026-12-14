@@ -103,3 +103,22 @@ func TestDatabaseClustersPattern(t *testing.T) {
 		}
 	}
 }
+
+// TestClusterDatabaseInvertsTheClusterNames (w6/m1095): a replica's PgBouncer
+// Pod names only its cluster, and the operator finds the Database from it.
+// A primary's cluster is the Database's own name, and a name that merely
+// resembles a replica's keeps its own.
+func TestClusterDatabaseInvertsTheClusterNames(t *testing.T) {
+	for _, tc := range []struct{ cluster, want string }{
+		{replicaTestDB, replicaTestDB},
+		{ReadReplicaClusterName(replicaTestDB, "a"), replicaTestDB},
+		{ReadReplicaClusterName(replicaTestDB, strings.Repeat("x", 60)), replicaTestDB},
+		{replicaTestDB + "-r-ca978112c", replicaTestDB + "-r-ca978112c"},
+		{replicaTestDB + "-r-CA978112CA", replicaTestDB + "-r-CA978112CA"},
+		{"-r-ca978112ca", "-r-ca978112ca"},
+	} {
+		if got := ClusterDatabase(tc.cluster); got != tc.want {
+			t.Errorf("ClusterDatabase(%q) = %q, want %q", tc.cluster, got, tc.want)
+		}
+	}
+}
