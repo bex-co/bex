@@ -74,17 +74,27 @@ func orderCreateRoutes(in []prioritizedRoute) ([]StaticRouteView, error) {
 // recomputing the ids of the list it is applied to: the fresh one inside the
 // patch, so a concurrent edit is never overwritten.
 
+// authorizeStaticSiteEdit authorizes a static-site rule write under deferred
+// allowed-write audit and verifies the target is a static_site.
+func (s *Service) authorizeStaticSiteEdit(ctx context.Context, name string) (*appv1alpha1.App, error) {
+	// Routes and headers are content/security mutations (round-5 finding 11).
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireStaticSite(a, name); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
 // editStaticRules authorizes and applies one rule edit to a static_site, as
 // SetRoutes/SetHeaders do. find validates the edit after authorization, against
 // the current spec, so an unauthorized caller learns nothing from it; edit makes
 // it on the patched spec.
 func (s *Service) editStaticRules(ctx context.Context, name, verb string, find func(*appv1alpha1.App) error, edit func(*appv1alpha1.App)) (AppView, error) {
-	// Routes and headers are content/security mutations (round-5 finding 11).
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	a, err := s.authorizeStaticSiteEdit(ctx, name)
 	if err != nil {
-		return AppView{}, err
-	}
-	if err := requireStaticSite(a, name); err != nil {
 		return AppView{}, err
 	}
 	if err := find(a); err != nil {
@@ -131,24 +141,37 @@ func (s *Service) AddRoute(ctx context.Context, name string, route StaticRouteVi
 	return view, at, err
 }
 
+// movedRoutes returns a copy of routes with the entry at from moved to
+// priority, shifting the entries between them by one.
+func movedRoutes(routes []appv1alpha1.StaticRoute, from, priority int) []appv1alpha1.StaticRoute {
+	next := slices.Clone(routes)
+	rule := next[from]
+	return slices.Insert(slices.Delete(next, from, from+1), priority, rule)
+}
+
 // MoveRoute moves the rule with routeID to priority (Render's patch-route),
 // shifting the rules between its old and new position by one.
 func (s *Service) MoveRoute(ctx context.Context, name, routeID string, priority int) (AppView, error) {
-	return s.editStaticRules(ctx, name, core.AuditVerbSetRoutes, func(a *appv1alpha1.App) error {
-		if routeIndex(a, routeID) < 0 {
-			return core.NotFound("route")
-		}
-		if priority < 0 || priority >= len(a.Spec.Routes) {
-			return fmt.Errorf("%w: priority must be between 0 and %d", core.ErrBadRequest, len(a.Spec.Routes)-1)
-		}
-		return nil
-	}, func(a *appv1alpha1.App) {
+	a, err := s.authorizeStaticSiteEdit(ctx, name)
+	if err != nil {
+		return AppView{}, err
+	}
+	from := routeIndex(a, routeID)
+	if from < 0 {
+		return AppView{}, core.NotFound("route")
+	}
+	if priority < 0 || priority >= len(a.Spec.Routes) {
+		return AppView{}, fmt.Errorf("%w: priority must be between 0 and %d", core.ErrBadRequest, len(a.Spec.Routes)-1)
+	}
+	if slices.Equal(a.Spec.Routes, movedRoutes(a.Spec.Routes, from, priority)) {
+		return s.view(a), nil
+	}
+	return s.recordedPatch(ctx, core.AuditVerbSetRoutes, a, func(a *appv1alpha1.App) {
 		from := routeIndex(a, routeID)
 		if from < 0 || priority >= len(a.Spec.Routes) {
 			return
 		}
-		rule := a.Spec.Routes[from]
-		a.Spec.Routes = slices.Insert(slices.Delete(a.Spec.Routes, from, from+1), priority, rule)
+		a.Spec.Routes = movedRoutes(a.Spec.Routes, from, priority)
 	})
 }
 

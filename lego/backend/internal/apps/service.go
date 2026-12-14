@@ -8233,8 +8233,12 @@ func (s *Service) SetRoutes(ctx context.Context, name string, routes []StaticRou
 	if err := requireStaticSite(a, name); err != nil {
 		return AppView{}, err
 	}
+	next := routesFromViews(routes)
+	if slices.Equal(a.Spec.Routes, next) {
+		return s.view(a), nil
+	}
 	return s.recordedPatch(ctx, core.AuditVerbSetRoutes, a, func(a *appv1alpha1.App) {
-		a.Spec.Routes = routesFromViews(routes)
+		a.Spec.Routes = next
 	})
 }
 
@@ -8267,8 +8271,12 @@ func (s *Service) SetHeaders(ctx context.Context, name string, headers []StaticH
 	if err := requireStaticSite(a, name); err != nil {
 		return AppView{}, err
 	}
+	next := headersFromViews(headers)
+	if slices.Equal(a.Spec.Headers, next) {
+		return s.view(a), nil
+	}
 	return s.recordedPatch(ctx, core.AuditVerbSetHeaders, a, func(a *appv1alpha1.App) {
-		a.Spec.Headers = headersFromViews(headers)
+		a.Spec.Headers = next
 	})
 }
 
