@@ -849,8 +849,17 @@ func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string
 	if err := diskPlanError(a, tier); err != nil {
 		return "", err
 	}
-	if err := s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], tier); err != nil {
-		return "", err
+	// The billing gate fires on the tier change, judged on the resolved
+	// tier: naming the plan already in effect (any spelling) changes
+	// nothing — SetPlan records no plan_changed row on an equal pair — so
+	// it answers the current view under enforcement and with no card on
+	// file, as Scale's same-count gate and the datastore same-plan PATCH
+	// gates already do. The type, paused, disk, Free-hours, maintenance
+	// and downgrade checks above and below keep judging every call.
+	if tier != a.Spec.Tier {
+		if err := s.RequirePlanBilling(ctx, a.Labels[core.LabelTenant], tier); err != nil {
+			return "", err
+		}
 	}
 	next := a.Spec
 	next.Tier = tier

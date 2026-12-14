@@ -55,7 +55,7 @@ var savedPlanReads = map[string]savedPlanRead{
 
 	// A plan change's starting plan and the plan it writes.
 	"apps.Service.SetPlan":     {2, "the plan a change starts from, for its event, and the write that saves the new one"},
-	"apps.Service.checkPlan":   {1, "a paused plan is refused only as a new selection, not as the plan already saved (w2/m250)"},
+	"apps.Service.checkPlan":   {2, "a paused plan is refused only as a new selection, not as the plan already saved (w2/m250); the billing gate fires only when the tier moves off the saved one, so naming the plan already in effect meets no gate"},
 	"apps.planClearsPreDeploy": {1, "a paid-to-Free change clears the pre-deploy command in the same write (w4/762)"},
 	"apps.servicePatchTable":   {1, "the PATCH probe records the plan this patch saves, so later rows judge the plan it moves to"},
 	"apps.withCurrentSettings": {1, "a Blueprint re-apply refuses a paused plan only as a new selection, as checkPlan does"},
