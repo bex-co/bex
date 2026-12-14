@@ -30,14 +30,14 @@ import (
 )
 
 // authz_order_test.go pins the authorize-before-judging contract for the
-// registry-credential adapters: REST, GraphQL and MCP judged the registry
-// enum, the host and expiresAt (400s naming the bad argument) before their
-// verbs authorized, so a caller the verb would refuse — a viewer on a
-// create/update/preview, a nonmember on a list — read the 400 instead of
-// the authz refusal. An authorized caller still reads today's 400s
-// unchanged. The heads are deferred-audit heads (projects' pattern): a
-// denial writes its one row at once, an allowed head stays silent and the
-// verb records the row.
+// registry-credential adapters: REST, GraphQL and MCP defer registry-enum,
+// host, and expiresAt validation into the service verbs (after authorization
+// and existing-credential lookup) and run core.ListForCaller before filter
+// validation on REST GET, so a caller the verb would refuse — a viewer on a
+// create/update/preview, a nonmember on a list — reads the authz refusal, and
+// an authorized caller naming a nonexistent credential ID reads 404/NOT_FOUND,
+// never a 400 naming the bad argument. An authorized caller targeting a live
+// credential still reads today's 400s unchanged.
 func authzOrderService(t *testing.T) (*Service, string, context.Context, context.Context) {
 	t.Helper()
 	svc, _, _ := newTestService()
@@ -176,7 +176,7 @@ func (a workspaceOnlyAuthz) Check(_ context.Context, _, _, object string) (bool,
 // TestRESTListUnfilteredSpansReadableMemberWorkspaces pins ListForCaller's
 // multi-workspace contract: an unfiltered GET /v1/registrycredentials skips a
 // member workspace the caller cannot read (even their default one) instead of
-// failing the whole list in authorizeList.
+// failing the whole list.
 func TestRESTListUnfilteredSpansReadableMemberWorkspaces(t *testing.T) {
 	svc, _, _ := newTestService()
 	svc.Workspace = credentialWorkspaces{}
@@ -199,4 +199,201 @@ func TestRESTListUnfilteredSpansReadableMemberWorkspaces(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), rowB.ID) {
 		t.Fatalf("unfiltered list = %d %s, want 200 containing %s", rec.Code, rec.Body.String(), rowB.ID)
 	}
+}
+
+type recordingAuthz struct {
+	inner     core.Checker
+	relations []string
+}
+
+func (r *recordingAuthz) Check(ctx context.Context, subject, relation, object string) (bool, error) {
+	r.relations = append(r.relations, relation)
+	return r.inner.Check(ctx, subject, relation, object)
+}
+
+func (r *recordingAuthz) reset() []string {
+	got := append([]string(nil), r.relations...)
+	r.relations = nil
+	return got
+}
+
+// TestRegistryCredNonexistentIDAndForeignWorkspaceAuthzOrder pins w34-routine/186:
+//   - authorized admins targeting a nonexistent credential ID with malformed
+//     expiresAt or invalid/mismatched registry receive 404/NOT_FOUND across REST,
+//     GraphQL (update + replacement preview), and MCP, never 400;
+//   - foreign-workspace / non-admin callers receive 403/FORBIDDEN on create
+//     (including GOOGLE_ARTIFACT/AWS_ECR missing host and bad expiresAt), update,
+//     and REST list time-window filters before argument validation;
+//   - REST PATCH with `registry` authorizes once under core.RelCanManage inside
+//     Service.Update with zero RelCanView (Service.Get) read-before-write.
+func TestRegistryCredNonexistentIDAndForeignWorkspaceAuthzOrder(t *testing.T) {
+	const missingID = "rgc-00000000000000000000"
+	const foreignWS = "tea-00000000000000000000"
+
+	svc, id, admin, reader := authzOrderService(t)
+	recAuthz := &recordingAuthz{inner: credentialRoles{}}
+	svc.Authz = recAuthz
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rest := func(ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	schema := testSchema(svc)
+	gql := func(ctx context.Context, query string) string {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+		raw, _ := json.Marshal(res)
+		return string(raw)
+	}
+
+	mcpCall := func(ctx context.Context, ws, tool string, args map[string]any) string {
+		t.Helper()
+		ctx = core.WithWorkspace(ctx, ws)
+		server := mcp.NewServer(&mcp.Implementation{Name: "registry-authz-order-186", Version: "0"}, nil)
+		svc.RegisterMCP(server)
+		serverTransport, clientTransport := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(ctx, serverTransport, nil); err != nil {
+			t.Fatal(err)
+		}
+		client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientTransport, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(result)
+		return string(raw)
+	}
+
+	assertSingleRel := func(cell string, want string) {
+		t.Helper()
+		got := recAuthz.reset()
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%s: authz checks = %v, want [%s]", cell, got, want)
+		}
+	}
+
+	// 1. Authorized admin on nonexistent ID -> 404/NOT_FOUND ahead of argument validation.
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"bad expiresAt", `{"expiresAt":"not-a-timestamp"}`},
+		{"bad registry", `{"registry":"NOPE"}`},
+		{"valid registry", `{"registry":"DOCKER"}`},
+	} {
+		recAuthz.reset()
+		rec := rest(admin, http.MethodPatch, "/v1/registrycredentials/"+missingID, tc.body)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("REST PATCH nonexistent (%s) = %d %s, want 404", tc.name, rec.Code, rec.Body.String())
+		}
+		assertSingleRel("REST PATCH nonexistent ("+tc.name+")", core.RelCanManage)
+	}
+
+	recAuthz.reset()
+	if body := gql(admin, `mutation { updateRegistryCredential(id: "`+missingID+`", expiresAt: "not-a-timestamp") { id } }`); !strings.Contains(strings.ToLower(body), "not found") || strings.Contains(body, "expiresAt") {
+		t.Errorf("GQL updateRegistryCredential nonexistent = %s, want not found", body)
+	}
+	assertSingleRel("GQL update nonexistent", core.RelCanManage)
+
+	recAuthz.reset()
+	if body := gql(admin, `{ validateRegistryCredentialUpdate(id: "`+missingID+`", replaceWithNew: {registryType: "NOPE", host: "ghcr.io", username: "u", authToken: "t"}) { valid } }`); !strings.Contains(strings.ToLower(body), "not found") || strings.Contains(body, "must be one of") {
+		t.Errorf("GQL validateRegistryCredentialUpdate nonexistent = %s, want not found", body)
+	}
+	assertSingleRel("GQL preview nonexistent", core.RelCanManage)
+
+	recAuthz.reset()
+	if body := mcpCall(admin, "tea-a", "update_registry_credential", map[string]any{"id": missingID, "expiresAt": "not-a-timestamp"}); !strings.Contains(strings.ToLower(body), "not found") || strings.Contains(body, "expiresAt") {
+		t.Errorf("MCP update_registry_credential nonexistent = %s, want not found", body)
+	}
+	assertSingleRel("MCP update nonexistent", core.RelCanManage)
+
+	// 2. Foreign workspace & non-admin callers on create/update/list -> 403/FORBIDDEN ahead of validation.
+	for _, tc := range []struct {
+		name, body, judge string
+	}{
+		{"GAR missing host", `{"ownerId":"` + foreignWS + `","name":"qa-bad","registry":"GOOGLE_ARTIFACT","username":"u","authToken":"t"}`, "needs host"},
+		{"ECR missing host", `{"ownerId":"` + foreignWS + `","name":"qa-bad","registry":"AWS_ECR","username":"u","authToken":"t"}`, "needs host"},
+		{"bad expiresAt", `{"ownerId":"` + foreignWS + `","name":"qa-bad","registry":"DOCKER","username":"u","authToken":"t","expiresAt":"not-a-timestamp"}`, "expiresAt"},
+	} {
+		rec := rest(admin, http.MethodPost, "/v1/registrycredentials", tc.body)
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), tc.judge) {
+			t.Errorf("REST POST foreign (%s) = %d %s, want 403", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+	if body := gql(admin, `mutation { createRegistryCredential(ownerId: "`+foreignWS+`", registry: "GOOGLE_ARTIFACT", username: "u", authToken: "t") { id } }`); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "needs host") {
+		t.Errorf("GQL createRegistryCredential foreign GAR = %s, want forbidden", body)
+	}
+	if body := mcpCall(reader, "tea-a", "create_registry_credential", map[string]any{"registry": "GOOGLE_ARTIFACT", "username": "u", "authToken": "t"}); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "needs host") {
+		t.Errorf("MCP create_registry_credential reader GAR = %s, want forbidden", body)
+	}
+	if body := mcpCall(reader, "tea-a", "create_registry_credential", map[string]any{"registry": "DOCKER", "username": "u", "authToken": "t", "expiresAt": "not-a-timestamp"}); !strings.Contains(strings.ToLower(body), "forbidden") || strings.Contains(body, "expiresAt") {
+		t.Errorf("MCP create_registry_credential reader expiresAt = %s, want forbidden", body)
+	}
+
+	// Foreign ownerId + nonexistent ID on update -> 403/FORBIDDEN (never 404 or 400).
+	if rec := rest(admin, http.MethodPatch, "/v1/registrycredentials/"+missingID+"?ownerId="+foreignWS, `{"expiresAt":"not-a-timestamp"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("REST PATCH foreign nonexistent = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	if body := gql(admin, `mutation { updateRegistryCredential(id: "`+missingID+`", ownerId: "`+foreignWS+`", expiresAt: "not-a-timestamp") { id } }`); !strings.Contains(strings.ToLower(body), "forbidden") {
+		t.Errorf("GQL updateRegistryCredential foreign nonexistent = %s, want forbidden", body)
+	}
+	if body := mcpCall(admin, foreignWS, "update_registry_credential", map[string]any{"id": missingID, "expiresAt": "not-a-timestamp"}); !strings.Contains(strings.ToLower(body), "forbidden") {
+		t.Errorf("MCP update_registry_credential foreign nonexistent = %s, want forbidden", body)
+	}
+
+	// REST GET list with foreign ownerId + malformed time windows -> 403 before filter parsing.
+	for _, qs := range []string{"createdBefore=not-a-timestamp", "updatedAfter=not-a-timestamp"} {
+		rec := rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId="+foreignWS+"&"+qs, "")
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("REST GET foreign (%s) = %d %s, want 403", qs, rec.Code, rec.Body.String())
+		}
+		ctrl := rest(admin, http.MethodGet, "/v1/registrycredentials?"+qs, "")
+		if ctrl.Code != http.StatusBadRequest {
+			t.Errorf("REST GET authorized (%s) = %d %s, want 400", qs, ctrl.Code, ctrl.Body.String())
+		}
+	}
+
+	// 3. REST PATCH with `registry`: never calls Service.Get (RelCanView) before
+	// Service.Update (RelCanManage), never leaks current.Host to non-admins, and
+	// authorizes once under RelCanManage for admins too.
+	recAuthz.reset()
+	rec := rest(reader, http.MethodPatch, "/v1/registrycredentials/"+id, `{"registry":"DOCKER"}`)
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "ghcr.io") || strings.Contains(rec.Body.String(), "does not match") {
+		t.Errorf("REST PATCH reader mismatched registry = %d %s, want 403 without host leak", rec.Code, rec.Body.String())
+	}
+	assertSingleRel("REST PATCH reader mismatched registry", core.RelCanManage)
+
+	recAuthz.reset()
+	rec = rest(admin, http.MethodPatch, "/v1/registrycredentials/"+id, `{"registry":"DOCKER"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "does not match") {
+		t.Errorf("REST PATCH admin mismatched registry = %d %s, want 400 mismatch", rec.Code, rec.Body.String())
+	}
+	assertSingleRel("REST PATCH admin mismatched registry", core.RelCanManage)
+
+	recAuthz.reset()
+	rec = rest(admin, http.MethodPatch, "/v1/registrycredentials/"+id, `{"registry":"GITHUB","name":"renamed"}`)
+	if rec.Code != http.StatusOK {
+		t.Errorf("REST PATCH admin matching registry = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	assertSingleRel("REST PATCH admin matching registry", core.RelCanManage)
+
+	// 4. Single authorization check on happy-path create, list, and update across surfaces.
+	recAuthz.reset()
+	if rec := rest(admin, http.MethodPost, "/v1/registrycredentials", `{"registry":"DOCKER","username":"u","authToken":"t"}`); rec.Code != http.StatusOK {
+		t.Fatalf("REST POST control = %d %s", rec.Code, rec.Body.String())
+	}
+	assertSingleRel("REST POST create", core.RelCanManage)
+
+	recAuthz.reset()
+	if rec := rest(admin, http.MethodGet, "/v1/registrycredentials?ownerId=tea-a", ""); rec.Code != http.StatusOK {
+		t.Fatalf("REST GET control = %d %s", rec.Code, rec.Body.String())
+	}
+	assertSingleRel("REST GET list", core.RelCanView)
 }

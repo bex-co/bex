@@ -102,21 +102,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Create registry credential",
 		Description: "Store a credential for a private external image registry (Docker Hub, GHCR, GitLab Container Registry, ECR, etc.), so a create_web_service call whose image references that host can pull successfully. bex extension — Render's own MCP server has no registry-credential tools.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createCredentialArgs) (*mcp.CallToolResult, credentialWire, error) {
-		// Authorize before judging registry/host/expiry.
-		if err := s.authorizeCreate(ctx, core.NamedWorkspace(ctx)); err != nil {
-			return nil, credentialWire{}, err
-		}
-		host, err := createHost(in.Registry, in.Host)
-		if err != nil {
-			return nil, credentialWire{}, err
-		}
-		expiresAt, err := parseExpiresAt(in.ExpiresAt)
-		if err != nil {
-			return nil, credentialWire{}, err
-		}
 		v, err := s.Create(ctx, CreateRequest{
-			OwnerID: core.NamedWorkspace(ctx), Name: in.Name, Host: host, Username: in.Username,
-			Secret: in.AuthToken, ExpiresAt: expiresAt,
+			OwnerID: core.NamedWorkspace(ctx), Name: in.Name, Registry: in.Registry, Host: in.Host,
+			Username: in.Username, Secret: in.AuthToken, ExpiresAtRaw: in.ExpiresAt,
 		})
 		if err != nil {
 			return nil, credentialWire{}, err
@@ -129,20 +117,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Update registry credential",
 		Description: "Change a stored registry credential's name/username/expiry, and/or rotate its secret. Omitted fields are left unchanged; pass expiresAt as an empty string to clear an expiry.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateCredentialArgs) (*mcp.CallToolResult, credentialWire, error) {
-		// Authorize before judging expiresAt.
-		if err := s.authorizeUpdate(ctx, in.ID); err != nil {
-			return nil, credentialWire{}, err
-		}
-		req := UpdateRequest{Name: in.Name, Username: in.Username, Secret: in.AuthToken}
-		if in.ExpiresAt != nil {
-			expiresAt, err := parseExpiresAt(*in.ExpiresAt)
-			if err != nil {
-				return nil, credentialWire{}, err
-			}
-			req.ExpiresAtSet = true
-			req.ExpiresAt = expiresAt
-		}
-		v, err := s.Update(ctx, in.ID, req)
+		v, err := s.Update(ctx, in.ID, UpdateRequest{
+			Name: in.Name, Username: in.Username, Secret: in.AuthToken, ExpiresAtRaw: in.ExpiresAt,
+		})
 		if err != nil {
 			return nil, credentialWire{}, err
 		}

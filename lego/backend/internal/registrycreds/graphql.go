@@ -251,18 +251,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"replaceWithNew":        gqlutil.Arg(replacementCredentialGQLInput),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				// Authorize before judging the replacement's registry/host.
-				if err := s.authorizeValidateRegistryCredentialUpdate(p.Context, gqlutil.Str(p.Args, "id")); err != nil {
-					return nil, err
-				}
 				var candidate *CreateRequest
 				if input, ok := p.Args["replaceWithNew"].(map[string]any); ok {
-					host, err := createHost(gqlutil.Str(input, "registryType"), gqlutil.Str(input, "host"))
-					if err != nil {
-						return nil, err
-					}
 					candidate = &CreateRequest{
-						Name: gqlutil.Str(input, "name"), Host: host, OwnerID: gqlutil.Str(input, "ownerId"),
+						Name: gqlutil.Str(input, "name"), Registry: gqlutil.Str(input, "registryType"),
+						Host: gqlutil.Str(input, "host"), OwnerID: gqlutil.Str(input, "ownerId"),
 						Username: gqlutil.Str(input, "username"), Secret: gqlutil.Str(input, "authToken"),
 					}
 				}
@@ -303,22 +296,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"expiresAt": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				// Authorize before judging registry/host/expiry.
-				if err := s.authorizeCreate(p.Context, gqlutil.Str(p.Args, "ownerId")); err != nil {
-					return nil, err
-				}
-				host, err := createHost(gqlutil.Str(p.Args, "registry"), gqlutil.Str(p.Args, "host"))
-				if err != nil {
-					return nil, err
-				}
-				expiresAt, err := parseExpiresAt(gqlutil.Str(p.Args, "expiresAt"))
-				if err != nil {
-					return nil, err
-				}
 				v, err := s.Create(p.Context, CreateRequest{
 					OwnerID: gqlutil.Str(p.Args, "ownerId"), Name: gqlutil.Str(p.Args, "name"),
-					Host: host, Username: p.Args["username"].(string),
-					Secret: p.Args["authToken"].(string), ExpiresAt: expiresAt,
+					Registry: gqlutil.Str(p.Args, "registry"), Host: gqlutil.Str(p.Args, "host"),
+					Username: p.Args["username"].(string), Secret: p.Args["authToken"].(string),
+					ExpiresAtRaw: gqlutil.Str(p.Args, "expiresAt"),
 				})
 				return s.gqlCredential(p, v, err)
 			},
@@ -334,23 +316,10 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"expiresAt": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				// Authorize before judging expiresAt.
-				if err := s.authorizeUpdate(gqlutil.OwnerScoped(p), p.Args["id"].(string)); err != nil {
-					return nil, err
-				}
-				req := UpdateRequest{
+				v, err := s.Update(gqlutil.OwnerScoped(p), p.Args["id"].(string), UpdateRequest{
 					Name: gqlutil.StrPtr(p.Args, "name"), Username: gqlutil.StrPtr(p.Args, "username"),
-					Secret: gqlutil.StrPtr(p.Args, "authToken"),
-				}
-				if raw, ok := p.Args["expiresAt"]; ok {
-					expiresAt, err := parseExpiresAt(raw.(string))
-					if err != nil {
-						return nil, err
-					}
-					req.ExpiresAtSet = true
-					req.ExpiresAt = expiresAt
-				}
-				v, err := s.Update(gqlutil.OwnerScoped(p), p.Args["id"].(string), req)
+					Secret: gqlutil.StrPtr(p.Args, "authToken"), ExpiresAtRaw: gqlutil.StrPtr(p.Args, "expiresAt"),
+				})
 				return s.gqlCredential(p, v, err)
 			},
 		},

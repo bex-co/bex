@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -98,21 +97,6 @@ type patchCredentialRequest struct {
 	ExpiresAt *string `json:"expiresAt"`
 }
 
-// parseExpiresAt parses an RFC3339 timestamp, "" => nil (no expiry). The nil
-// is why this wraps core.ParseTime rather than being replaced by it: here
-// "absent" has to stay distinguishable from the zero time, because a nil means
-// "never expires" while a zero time would mean "expired at the epoch".
-func parseExpiresAt(s string) (*time.Time, error) {
-	if s == "" {
-		return nil, nil
-	}
-	t, err := core.ParseTime("expiresAt", s)
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
-}
-
 // ownerScoped binds `?ownerId` for the by-id routes, so a credential created
 // with `ownerId: B` stays readable, updatable and deletable in B. Omitting the
 // parameter keeps the caller's default workspace, exactly as before; the
@@ -125,15 +109,15 @@ func restOwnerScoped(r *http.Request) context.Context {
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/registrycredentials", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		// Every filter Render's pinned spec declares passes the request
-		// validator, so one this handler ignored would return an unfiltered
-		// list the caller believes is filtered (w5/163). Same helpers and order
-		// as the disks and Key Value lists.
-		// Authorize before judging the filters, like the sibling lists.
-		owners := core.QueryList(q, "ownerId")
-		if err := s.authorizeList(r.Context(), owners); err != nil {
+		// Authorize and list before judging filters, matching GET /v1/services,
+		// GET /v1/postgres, and GET /v1/key-value.
+		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.List)
+		if err != nil {
 			return nil, err
 		}
+		// Every filter Render's pinned spec declares passes the request
+		// validator, so one this handler ignored would return an unfiltered
+		// list the caller believes is filtered (w5/163).
 		types := core.QueryNameList(r.URL, "type")
 		for _, registry := range types {
 			if err := checkRenderRegistry("type", registry); err != nil {
@@ -147,10 +131,6 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			return nil, err
 		}
 		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
-		if err != nil {
-			return nil, err
-		}
-		views, err := core.ListForCaller(r.Context(), s.Base, owners, s.List)
 		if err != nil {
 			return nil, err
 		}
@@ -172,24 +152,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
 			return
 		}
-		// Authorize before judging registry/host/expiry.
-		if err := s.authorizeCreate(r.Context(), req.OwnerID); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		host, err := createHost(req.Registry, req.Host)
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		expiresAt, err := parseExpiresAt(req.ExpiresAt)
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
 		v, err := s.Create(r.Context(), CreateRequest{
-			OwnerID: req.OwnerID, Name: req.Name, Host: host, Username: req.Username,
-			Secret: req.AuthToken, ExpiresAt: expiresAt,
+			OwnerID: req.OwnerID, Name: req.Name, Registry: req.Registry, Host: req.Host,
+			Username: req.Username, Secret: req.AuthToken, ExpiresAtRaw: req.ExpiresAt,
 		})
 		if err != nil {
 			core.WriteErr(w, err)
@@ -216,37 +181,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
 			return
 		}
-		// Authorize before judging registry/expiry.
-		if err := s.authorizeUpdate(restOwnerScoped(r), r.PathValue("id")); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		if req.Registry != nil {
-			if err := checkRenderRegistry("registry", *req.Registry); err != nil {
-				core.WriteErr(w, err)
-				return
-			}
-			current, err := s.Get(restOwnerScoped(r), r.PathValue("id"))
-			if err != nil {
-				core.WriteErr(w, err)
-				return
-			}
-			if renderRegistry(current.Host) != *req.Registry {
-				core.WriteErr(w, fmt.Errorf("%w: registry %s does not match this credential's host %q; create a new credential for another registry", core.ErrBadRequest, *req.Registry, current.Host))
-				return
-			}
-		}
-		upd := UpdateRequest{Name: req.Name, Username: req.Username, Secret: req.AuthToken}
-		if req.ExpiresAt != nil {
-			expiresAt, err := parseExpiresAt(*req.ExpiresAt)
-			if err != nil {
-				core.WriteErr(w, err)
-				return
-			}
-			upd.ExpiresAtSet = true
-			upd.ExpiresAt = expiresAt
-		}
-		v, err := s.Update(restOwnerScoped(r), r.PathValue("id"), upd)
+		v, err := s.Update(restOwnerScoped(r), r.PathValue("id"), UpdateRequest{
+			Registry: req.Registry, Name: req.Name, Username: req.Username,
+			Secret: req.AuthToken, ExpiresAtRaw: req.ExpiresAt,
+		})
 		if err != nil {
 			core.WriteErr(w, err)
 			return

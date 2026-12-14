@@ -182,33 +182,6 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]CredentialView, e
 	return out, nil
 }
 
-// authorizeList is List's head for the REST adapter, which judges the
-// type/time filters before calling the verb: it authorizes can_view on
-// every named workspace (failing on the first refusal, as ListForCaller
-// does), or — when no owners are named — mirrors ListForCaller's
-// ListOwnerIDs fan-out (which skips unreadable member workspaces rather
-// than failing the list, only authorizing the single default workspace
-// when the caller has no member list). Reads record no allowed row, and
-// a denial is written at once under the verb's own name.
-func (s *Service) authorizeList(ctx context.Context, owners []string) error {
-	if len(owners) == 0 {
-		members, err := s.Base.ListOwnerIDs(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if len(members) == 0 {
-			return s.AuthorizeAs(core.WithWorkspace(ctx, ""), "registrycreds.List", core.RelCanView)
-		}
-		return nil
-	}
-	for _, owner := range owners {
-		if err := s.AuthorizeAs(core.WithWorkspace(ctx, owner), "registrycreds.List", core.RelCanView); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // scopeCredential resolves the workspace a by-id credential verb acts in: the
 // one the adapter named from `ownerId`, else the credential's own (w4/m172), so
 // a credential in a non-default workspace is reachable by id alone. A caller
@@ -248,29 +221,23 @@ func (s *Service) Get(ctx context.Context, id string) (CredentialView, error) {
 	return toView(c, s.Now()), nil
 }
 
-// CreateRequest is Create's input. Host/Username/Secret are required; Name is
-// a human display label (Render's registryCredential.name) and defaults to
-// Host when blank. OwnerID is the workspace to create in — Render's
-// `ownerId` (mirrors keyvalue.CreateKeyValueRequest.OwnerID); empty means the
-// caller's own resolved default workspace.
+// CreateRequest is Create's input. Host (or Render's Registry enum, resolved
+// via createHost), Username, and Secret are required; Name is a human display
+// label (Render's registryCredential.name) and defaults to Host when blank.
+// OwnerID is the workspace to create in — Render's `ownerId` (mirrors
+// keyvalue.CreateKeyValueRequest.OwnerID); empty means the caller's own
+// resolved default workspace. ExpiresAtRaw carries an unparsed wire RFC3339
+// timestamp so adapters defer parsing until after authorization; direct Go
+// callers may pass ExpiresAt directly.
 type CreateRequest struct {
-	OwnerID   string
-	Name      string
-	Host      string
-	Username  string
-	Secret    string
-	ExpiresAt *time.Time
-}
-
-// authorizeCreate is Create's head for the adapters, which resolve the
-// registry/host and parse expiresAt before calling the verb: it
-// authorizes the target workspace's can_manage so an unauthorized caller
-// reads the authz refusal, never a 400 naming the argument. Deferred
-// audit, like authorizeList.
-func (s *Service) authorizeCreate(ctx context.Context, ownerID string) error {
-	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.Create")
-	ctx = core.WithWorkspace(ctx, ownerID)
-	return s.Authorize(ctx, core.RelCanManage)
+	OwnerID      string
+	Name         string
+	Registry     string
+	Host         string
+	Username     string
+	Secret       string
+	ExpiresAt    *time.Time
+	ExpiresAtRaw string
 }
 
 // Create stores a new credential: the metadata row in Postgres, the secret in
@@ -322,14 +289,41 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (CredentialView
 	return toView(c, s.Now()), nil
 }
 
+// parseExpiresAt parses an RFC3339 timestamp, "" => nil (no expiry). The nil
+// is why this wraps core.ParseTime rather than being replaced by it: here
+// "absent" has to stay distinguishable from the zero time, because a nil means
+// "never expires" while a zero time would mean "expired at the epoch".
+func parseExpiresAt(s string) (*time.Time, error) {
+	if s == "" {
+		return nil, nil
+	}
+	t, err := core.ParseTime("expiresAt", s)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
 func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
+	host, err := createHost(req.Registry, req.Host)
+	if err != nil {
+		return CreateRequest{}, err
+	}
+	req.Host = host
+	if req.ExpiresAtRaw != "" {
+		expiresAt, err := parseExpiresAt(req.ExpiresAtRaw)
+		if err != nil {
+			return CreateRequest{}, err
+		}
+		req.ExpiresAt = expiresAt
+	}
 	req.Host = strings.TrimSpace(req.Host)
 	req.Username = strings.TrimSpace(req.Username)
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Host == "" || req.Username == "" || req.Secret == "" {
 		return CreateRequest{}, fmt.Errorf("%w: host, username, and secret are required", core.ErrBadRequest)
 	}
-	host, err := canonicalRegistryHost(req.Host)
+	host, err = canonicalRegistryHost(req.Host)
 	if err != nil {
 		return CreateRequest{}, err
 	}
@@ -348,30 +342,19 @@ func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
 // UpdateRequest is Update's input. Name/Username/ExpiresAt follow the
 // SetCronJob convention (nil pointer = leave unchanged); Secret nil means
 // "don't rotate" — a non-nil, non-empty Secret writes a new OpenBao value.
-// ExpiresAt uses the same nil/empty/set three-state as SetCronJob's Schedule/
-// Command: nil = unchanged, a pointer to the zero Time = clear the expiry, a
-// pointer to a real Time = set it (adapters parse the wire "" vs RFC3339
-// distinction into this before calling Update).
+// Registry, when non-nil, must name the stored credential's host (a
+// credential's host never changes). ExpiresAtRaw carries an unparsed wire
+// three-state expiry (nil = unchanged, "" = clear, RFC3339 = set) so adapters
+// defer parsing until after authorization and credential lookup; direct Go
+// callers may still pass ExpiresAtSet + ExpiresAt.
 type UpdateRequest struct {
+	Registry     *string
 	Name         *string
 	Username     *string
 	Secret       *string
 	ExpiresAtSet bool
 	ExpiresAt    *time.Time
-}
-
-// authorizeUpdate is Update's head for the adapters, which judge the
-// registry/expiry arguments before calling the verb: it scopes the
-// credential and authorizes its workspace's can_manage in the verb's own
-// order so an unauthorized caller reads the authz refusal, never a 400
-// naming the argument. Deferred audit, like authorizeList.
-func (s *Service) authorizeUpdate(ctx context.Context, id string) error {
-	ctx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "registrycreds.Update")
-	ctx, err := s.scopeCredential(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.Authorize(ctx, core.RelCanManage)
+	ExpiresAtRaw *string
 }
 
 // Update changes a credential's name/username/expiry and/or rotates its
@@ -392,6 +375,24 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 	existing, err := s.Store.GetRegistryCredential(ctx, workspaceID, id)
 	if err != nil {
 		return CredentialView{}, mapStoreErr(err)
+	}
+	if req.Registry != nil {
+		if err := checkRenderRegistry("registry", *req.Registry); err != nil {
+			return CredentialView{}, err
+		}
+		if renderRegistry(existing.Host) != *req.Registry {
+			return CredentialView{}, fmt.Errorf("%w: registry %s does not match this credential's host %q; create a new credential for another registry", core.ErrBadRequest, *req.Registry, existing.Host)
+		}
+	}
+	expiresAt := existing.ExpiresAt
+	if req.ExpiresAtRaw != nil {
+		parsed, err := parseExpiresAt(*req.ExpiresAtRaw)
+		if err != nil {
+			return CredentialView{}, err
+		}
+		expiresAt = parsed
+	} else if req.ExpiresAtSet {
+		expiresAt = req.ExpiresAt
 	}
 	name := existing.Name
 	if req.Name != nil {
@@ -429,10 +430,6 @@ func (s *Service) Update(ctx context.Context, id string, req UpdateRequest) (Cre
 		if len(*req.Secret) > maxCredentialSecretBytes {
 			return CredentialView{}, fmt.Errorf("%w: secret must be at most %d bytes", core.ErrBadRequest, maxCredentialSecretBytes)
 		}
-	}
-	expiresAt := existing.ExpiresAt
-	if req.ExpiresAtSet {
-		expiresAt = req.ExpiresAt
 	}
 	if req.Secret == nil && name == existing.Name && username == existing.Username && timePtrEqual(expiresAt, existing.ExpiresAt) {
 		return toView(existing, s.Now()), nil
