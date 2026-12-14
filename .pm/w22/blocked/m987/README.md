@@ -1,6 +1,6 @@
 # w22 · m987 — CI: every REST response bex's Go suites produce parses with Render's Python SDK models
 
-**Worker:** worker22 **Goal:** a REST response that Render's pinned Python SDK cannot parse fails CI unless it is listed with the board item that owns it, so a new client-fatal divergence cannot ship unnoticed. **Status:** todo (t001–t003 and t005–t007 done; t004's CI run on `main` and t008 remain; see the 2026-12-14 first run)
+**Worker:** worker22 **Goal:** a REST response that Render's pinned Python SDK cannot parse fails CI unless it is listed with the board item that owns it, so a new client-fatal divergence cannot ship unnoticed. **Status:** blocked (t001–t003 and t005–t007 done in `3a4b092f02`; t004's acceptance, a green `backend-test.yml` run on `main` that ran the step, and t008 wait for production's pin to carry it)
 
 ## Tasks (in order)
 
@@ -23,7 +23,7 @@ Total: **8 tasks, ~5h40m**.
 2. Removing one value from a response enum the suites reach (a mutation, recorded in t007) turns the check red with the operation, the SDK model and the JSON path.
 3. Each entry of the known-failure list names an open board item. The list holds no entry for a failure whose owner has closed.
 4. The SDK version the check uses is the one `scripts/render-sdk-compat.sh` pins, read from one place.
-5. [ADR018 § API contract](../../../docs/ADR018/api-contract.md) says that the rendertest allowlist excuses only schema divergences. A divergence that is also fatal to the SDK needs an owner in the known-failure list.
+5. [ADR018 § API contract](../../../../docs/ADR018/api-contract.md) says that the rendertest allowlist excuses only schema divergences. A divergence that is also fatal to the SDK needs an owner in the known-failure list.
 
 ## Source + Goal linkage
 
@@ -34,7 +34,7 @@ Total: **8 tasks, ~5h40m**.
     - a service with no `runtime`/`env`/`envSpecificDetails` raises `KeyError: 'env'`;
     - a Postgres with no `version` raises `KeyError: 'version'`.
   - **Not every divergence is fatal.** A web service with no `url` parses: the SDK falls through its `serviceDetails` union. So whether a divergence breaks a client is a separate question from the schema check, and nothing answers it today.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). The SDK is part of the contract ([ADR104 D9](../../../docs/ADR104-sandbox-render-parity.md)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). The SDK is part of the contract ([ADR104 D9](../../../../docs/ADR104-sandbox-render-parity.md)).
 - **Expected outcome:** CI names the operation and path of any new response that Render's SDK cannot read, before it ships.
 - **Why now:**
   - w22/m903 and w22/m984 found such failures only by running the SDK by hand.
