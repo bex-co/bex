@@ -172,7 +172,7 @@ beforeEach(() => {
 });
 
 describe("External URL warning", () => {
-  it("warns under a row holding a Postgres External URL in the service's region, and Update puts the Internal URL in that row's draft only", async () => {
+  it("warns under a row holding the External URL of a Postgres of the service's workspace, and Update puts the Internal URL in that row's draft only", async () => {
     const user = userEvent.setup();
     renderEditor();
     const input = await editAndPaste(user, PG_EXTERNAL);
@@ -297,20 +297,17 @@ describe("External URL warning", () => {
     expect(document.body.textContent).not.toContain("ns-own.svc");
   });
 
-  it("shows nothing for a datastore in another region", async () => {
+  it("warns for a datastore of the workspace whatever region it and the service name (w10/066)", async () => {
+    // A service created since w10/m1020 reads back frankfurt, a Postgres
+    // created before reads back oregon, and one private network joins them
+    // (ADR128 D5).
     const user = userEvent.setup();
-    databasesAnswer = {
-      data: { databases: [{ ...database, region: "frankfurt" }] },
-    };
-    renderEditor();
+    renderEditor({ ownerId: "tea-own", region: "frankfurt" });
     await editAndPaste(user, PG_EXTERNAL);
-    await waitFor(() =>
-      expect(useQuery).toHaveBeenCalledWith(
-        ExternalUrlDatabasesDocument,
-        expect.objectContaining({ skip: false }),
-      ),
-    );
-    expect(screen.queryByText(WARNING)).toBeNull();
+    expect(await screen.findByText(WARNING)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use Internal URL" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review fix" });
+    expect(within(dialog).getByText(PG_INTERNAL)).toBeInTheDocument();
   });
 
   it("reads nothing and shows nothing in an editor with no service scope, as an environment group's or a static site's", async () => {

@@ -35,8 +35,10 @@ export function ServiceEnvPage({ serviceId }: { serviceId: string }) {
   // Reads the detail layout's cached document; the layout owns polling.
   const { service, ownerId } = useServer(serviceId, { poll: false });
   // A variable holding the External URL of a datastore in the service's own
-  // workspace and region is offered its Internal URL, as Render's editor
-  // does (w1/m699). A static site has no runtime to connect from.
+  // workspace, whatever region either names (ADR128 D5, w10/066), is offered
+  // its Internal URL, as Render's editor does in its region (w1/m699). The
+  // region marks the editor as a service's, as Render's `regionId` does. A
+  // static site has no runtime to connect from.
   const region = service && !isStaticSite(service) ? service.region : null;
   const externalUrlScope = useMemo(
     () => (ownerId && region ? { ownerId, region } : undefined),

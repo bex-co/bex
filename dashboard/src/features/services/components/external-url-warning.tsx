@@ -31,11 +31,12 @@ const EXTERNAL_DOCS = {
 
 /**
  * Render's ExternalUrlWarning (w1/m699): under a variable whose value holds
- * the External URL of a datastore in the service's workspace and region, its
- * warning and Use Internal URL, which opens "Review fix" with the old and new
- * values. Update hands the new value to the draft; the editor's own Save
- * writes it, through the usual env var update and its checks. Renders nothing
- * until the value matches, so a row without one keeps its height.
+ * the External URL of a datastore in the service's workspace, whatever region
+ * either names (w10/066), its warning and Use Internal URL, which opens
+ * "Review fix" with the old and new values. Update hands the new value to the
+ * draft; the editor's own Save writes it, through the usual env var update
+ * and its checks. Renders nothing until the value matches, so a row without
+ * one keeps its height.
  */
 export function ExternalUrlWarning({
   envKey,

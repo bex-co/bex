@@ -301,7 +301,8 @@ export function ServiceEnvironmentEditor({
   secretFilesAccess?: SecretFilesAccess;
   /**
    * The service's workspace and region, when its variables may hold a
-   * datastore's External URL to offer the Internal URL for (w1/m699).
+   * datastore's External URL to offer the Internal URL for (w1/m699): any
+   * datastore of the workspace, whatever region it names (w10/066).
    */
   externalUrlScope?: ExternalUrlScope;
 }) {

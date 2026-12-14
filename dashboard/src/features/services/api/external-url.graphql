@@ -11,7 +11,6 @@ query ExternalUrlDatabases($ownerId: String) {
   databases(ownerId: $ownerId) {
     id
     ownerId
-    region
     externalUrlHost
     externalPoolHost
     internalHost
@@ -32,7 +31,6 @@ query ExternalUrlKeyValues($ownerId: String) {
   keyValues(ownerId: $ownerId) {
     id
     ownerId
-    region
     externalUrlHost
     internalAuth
     internalAuthOptional

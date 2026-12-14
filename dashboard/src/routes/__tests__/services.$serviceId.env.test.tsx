@@ -183,8 +183,9 @@ describe("ServiceEnvPage on a suspended service", () => {
 });
 
 // w1/m699: the editor checks variables for a datastore's External URL in the
-// service's own workspace and region. A static site has no runtime to connect
-// from, and a service whose region or workspace is not known yet gets none.
+// service's own workspace, whatever region it names (w10/066); the region marks
+// a service's editor. A static site has no runtime to connect from, and a
+// service whose region or workspace is not known yet gets none.
 describe("ServiceEnvPage External URL scope", () => {
   beforeEach(() => useServer.mockReset());
 

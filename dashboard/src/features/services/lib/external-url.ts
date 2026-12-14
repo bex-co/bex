@@ -1,11 +1,13 @@
 /**
  * Render's External URL warning (w1/m699): while a service's variables are
- * edited, a value holding the External URL of a Postgres or Key Value in the
- * service's own workspace and region is offered its Internal URL. Render reads
- * the region from its hosts (`oregon-postgres.render.com`); bex's hosts carry
- * none, so the datastore is looked up among the workspace's own, and its
- * External URL host found exactly among the hosts its read names
- * (docs/render-artifacts/service-environment-page.md § External URL warning).
+ * edited, a value holding the External URL of a Postgres or Key Value the
+ * service reaches over its private network is offered its Internal URL.
+ * Render's private network is the region, read from its hosts
+ * (`oregon-postgres.render.com`); bex's is the workspace, whatever region
+ * either names (ADR128 D5, w10/066), so the datastore is looked up among the
+ * workspace's own, and its External URL host found exactly among the hosts its
+ * read names (docs/render-artifacts/service-environment-page.md § External URL
+ * warning).
  *
  * Nothing here reads a secret: the new value is built from the credentials
  * the user pasted and the hosts the datastore's non-secret read carries.
@@ -73,6 +75,12 @@ export function externalUrlKind(
 /** Where the service runs: only a datastore here has an Internal URL for it. */
 export interface ExternalUrlScope {
   ownerId: string;
+  /**
+   * The service's region, as only Render's service editor passes one
+   * (`regionId`); an environment group's or a Build Source's editor has none
+   * and never warns. Only its presence counts: a region partitions no private
+   * network on bex (ADR128 D5).
+   */
   region: string;
 }
 
@@ -87,7 +95,6 @@ interface InstanceHosts {
 /** The hosts a Postgres read names (GraphQL `Database`). */
 export interface PostgresHosts {
   ownerId?: string | null;
-  region?: string | null;
   /** The External URL's host, private or not; the routed host when public. */
   externalUrlHost?: string | null;
   externalPoolHost?: string | null;
@@ -102,7 +109,6 @@ export interface PostgresHosts {
 export interface KeyValueHosts {
   id: string;
   ownerId?: string | null;
-  region?: string | null;
   externalUrlHost?: string | null;
   internalAuth?: boolean | null;
   /**
@@ -116,14 +122,10 @@ export interface KeyValueHosts {
 }
 
 function inScope(
-  datastore: { ownerId?: string | null; region?: string | null },
+  datastore: { ownerId?: string | null },
   scope: ExternalUrlScope,
 ): boolean {
-  return (
-    Boolean(scope.region) &&
-    datastore.ownerId === scope.ownerId &&
-    datastore.region === scope.region
-  );
+  return Boolean(scope.region) && datastore.ownerId === scope.ownerId;
 }
 
 /**

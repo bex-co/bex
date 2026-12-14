@@ -13,7 +13,6 @@ const scope = { ownerId: "tea-own", region: "oregon" };
 
 const database: PostgresHosts = {
   ownerId: "tea-own",
-  region: "oregon",
   externalUrlHost: `${DB}.db.bex.test`,
   externalPoolHost: `${DB}-pool.db.bex.test`,
   internalHost: `${DB}-rw.ns-own.svc`,
@@ -33,7 +32,6 @@ const database: PostgresHosts = {
 const keyValue: KeyValueHosts = {
   id: KV,
   ownerId: "tea-own",
-  region: "oregon",
   externalUrlHost: `${KV}.kv.bex.test`,
   internalAuth: false,
   // A new store's Service routes through the auth-injecting proxy.
@@ -179,15 +177,63 @@ describe("internalUrlFix", () => {
     );
   });
 
-  it("offers nothing for a datastore in another region, another workspace or none of the workspace's", () => {
+  it("offers the workspace's datastore whatever region it and the service name (w10/066)", () => {
+    // A region partitions no private network on bex (ADR128 D5): a service
+    // created since w10/m1020 reads back frankfurt, a datastore created
+    // before reads back oregon, and the internal URL still connects. The read
+    // may carry the region; nothing compares it.
+    const oregonDatabase = { ...database, region: "oregon" };
+    const oregonKeyValue = { ...keyValue, region: "oregon" };
+    const frankfurt = { ownerId: "tea-own", region: "frankfurt" };
+    expect(
+      fix(
+        `postgresql://app_user:pw@${DB}.db.bex.test:5432/app`,
+        { databases: [oregonDatabase] },
+        frankfurt,
+      ),
+    ).toBe(`postgresql://app_user:pw@${DB}-rw.ns-own.svc:5432/app`);
+    expect(
+      fix(
+        `rediss://${KV}:pw@${KV}.kv.bex.test:6379`,
+        { keyValues: [oregonKeyValue] },
+        frankfurt,
+      ),
+    ).toBe(`redis://${KV}:6379`);
+    // A store on another region's shared host is matched by its username.
+    expect(
+      fix(
+        `rediss://${KV}:pw@oregon-keyvalue.kv.bex.test:6379`,
+        {
+          keyValues: [
+            {
+              ...oregonKeyValue,
+              externalUrlHost: "oregon-keyvalue.kv.bex.test",
+            },
+          ],
+        },
+        frankfurt,
+      ),
+    ).toBe(`redis://${KV}:6379`);
+  });
+
+  it("offers nothing in an editor with no region, as an environment group's or a Build Source's", () => {
+    // Render's service editor alone passes its region (`regionId`).
+    const envGroup = { ownerId: "tea-own", region: "" };
+    expect(
+      fix(
+        `postgresql://app_user:pw@${DB}.db.bex.test:5432/app`,
+        undefined,
+        envGroup,
+      ),
+    ).toBeNull();
+    expect(
+      fix(`rediss://${KV}:pw@${KV}.kv.bex.test:6379`, undefined, envGroup),
+    ).toBeNull();
+  });
+
+  it("offers nothing for a datastore of another workspace or none of the workspace's", () => {
     const url = `postgresql://app_user:pw@${DB}.db.bex.test:5432/app`;
     const kvUrl = `rediss://${KV}:pw@${KV}.kv.bex.test:6379`;
-    expect(
-      fix(url, { databases: [{ ...database, region: "frankfurt" }] }),
-    ).toBeNull();
-    expect(
-      fix(kvUrl, { keyValues: [{ ...keyValue, region: "frankfurt" }] }),
-    ).toBeNull();
     expect(
       fix(url, { databases: [{ ...database, ownerId: "tea-other" }] }),
     ).toBeNull();
@@ -200,8 +246,9 @@ describe("internalUrlFix", () => {
         `postgresql://app_user:pw@dpg-d0cccccccccccccccccc.db.bex.test:5432/app`,
       ),
     ).toBeNull();
-    // A service with no region matches no region.
-    expect(fix(url, undefined, { ownerId: "tea-own", region: "" })).toBeNull();
+    expect(
+      fix(kvUrl, { keyValues: [{ ...keyValue, ownerId: "tea-other" }] }),
+    ).toBeNull();
   });
 
   it("matches regional Key Value hosts by username across multiple stores and keeps legacy per-store URLs working", () => {
