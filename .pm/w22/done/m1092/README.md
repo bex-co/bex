@@ -1,18 +1,18 @@
 # w22 · m1092 — Key Value stores minted before w22/078 get Render's 32 letters and digits, wherever no client can hold the old password
 
-**Worker:** worker22 **Goal:** every Key Value store's password is Render's shape, 32 letters and digits, so Render's TypeScript SDK's `connectionInfo` parses every store's connection string, and no client that worked before stops working. **Status:** blocked (t001, t005, t006 done)
+**Worker:** worker22 **Goal:** every Key Value store's password is Render's shape, 32 letters and digits, so Render's TypeScript SDK's `connectionInfo` parses every store's connection string, and no client that worked before stops working. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | The operator gives a store a new password of 32 letters and digits when its password has another shape and no client can hold it: no external route, internal authentication off — **DONE** | 2h | — |
-| [t002](t002.md) | `bex-canary`'s public `qa-20261110-81b5-kv` gets Render's shape too: bex's own fixture, which t001's rule skips because it is public | 30m | t001 |
-| [t003](t003.md) | Production check once the pin carries t001, and the ledgers: ADR021 § Provision, ADR018's Key Value row, the CLI checklist's count | 45m | t001, t002 |
-| [t004](t004.md) | Render parity | 20m | t003 |
+| [t002](done/t002.md) | `bex-canary`'s public `qa-20261110-81b5-kv` gets Render's shape too: bex's own fixture, which t001's rule skips because it is public — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | Production check once the pin carries t001, and the ledgers: ADR021 § Provision, ADR018's Key Value row, the CLI checklist's count — **DONE** | 45m | t001, t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 20m | t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, ~4h30m**.
 
@@ -25,7 +25,7 @@ Total: **7 tasks, ~4h30m**.
 
 ## Decision (2026-12-14, `/loopx w22`, from Render's docs, the repository rules and production evidence)
 
-- **Affected:** this whole milestone, from inbox note [w22/093](../../done/093.md), which asked the user to choose between rotating the older stores' passwords and leaving them.
+- **Affected:** this whole milestone, from inbox note [w22/093](../093.md), which asked the user to choose between rotating the older stores' passwords and leaving them.
 - **Source: existing rules and verified evidence, not a user decision.**
   - Render's Key Value docs ([render.com/docs/key-value](https://render.com/docs/key-value), read 2026-12-14) document no way to rotate, reset or change a store's password, by the user or by Render.
   - Render's TypeScript SDK refuses a password with `-`, so Render's own passwords never hold one. w22/078 and w22/m985 found them to be 32 letters and digits.
@@ -50,8 +50,24 @@ Total: **7 tasks, ~4h30m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/093](../../done/093.md), filed by [w22/m985](../../done/m985/README.md) t004 on 2026-12-14. w22/078 (`fd6e9f6a80`) made new stores' passwords 32 letters and digits and kept existing ones. The auth Secret is immutable and is seeded from the legacy connection Secret (`reconcileKeyValueCredentials`, `lego/operator/internal/controller/keyvalue_controller.go`), so nothing replaces an existing password today.
+- **Source:** promoted from inbox note [w22/093](../093.md), filed by [w22/m985](../m985/README.md) t004 on 2026-12-14. w22/078 (`fd6e9f6a80`) made new stores' passwords 32 letters and digits and kept existing ones. The auth Secret is immutable and is seeded from the legacy connection Secret (`reconcileKeyValueCredentials`, `lego/operator/internal/controller/keyvalue_controller.go`), so nothing replaces an existing password today.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); Key Value ([ADR021](../../../../docs/ADR021-keyvalue-management.md) § Provision, [ADR018 § Other datastores & storage](../../../../docs/ADR018/other-datastores-storage.md)); Render's SDK as a client bex must serve ([ADR104 D9](../../../../docs/ADR104-sandbox-render-parity.md)).
 - **Expected outcome:** `render.experimental.keyValue`'s `connectionInfo` parses every store's connection string on bex, older stores included, and no client that connected before this change fails afterwards.
 - **Why now:** the TypeScript SDK fails on a store's string only when that store's password holds a `-`. Three of production's four stores do. Two are bex's own, and bex-canary's fixture is the one the SDK walk runs against.
 - **Render parity task:** included (t004). The new password appears in the connection strings and `cliCommand` that REST, GraphQL and the dashboard serve. MCP serves no credential.
+
+## Unblocked (2026-12-14, `/loopx w22`, verified evidence)
+
+- **Affected:** t002, t003, t004, t007. t001, t005 and t006 stay done.
+- **Source: verified evidence.** The gate was ``pin must carry `8fd00359ad` ``. Production pin `c6b53722a450` (`a856d3934a`, `chore(deploy): pin platform images to c6b53722a450`) carries it: `git merge-base --is-ancestor 8fd00359ad c6b53722a450` holds. Production's `bex-controller-manager` runs that pin's digest (`bex-operator@sha256:490db5ebcac5…`), and its pod has run it since 2026-12-14T07:16:09Z.
+- **Remaining gates:** none. Next: t002 (as the QA user, make `bex-canary`'s public `qa-20261110-81b5-kv` private until the operator gives it a new password, then public again), t003 (the production after-check against the record taken before the deploy, then the ledgers), t004 (REST, GraphQL and the dashboard), t007.
+
+## Closed (2026-12-14, `/loopx w22`)
+
+- **DoD 1 to 4 hold** on production pin `c6b53722a450`; the evidence is in [t007](done/t007.md).
+  - Production's four Key Value stores created before `fd6e9f6a80` hold 32 letters and digits.
+  - `bex-canary`'s fixture parses with Render's TypeScript SDK over REST and GraphQL.
+  - The ledgers read 0 of 4 stores with a `-`.
+- **The Goal's "no client that worked before stops working" did not hold.** Two of the four rolls stalled until their stale auth proxy pods were replaced by hand: bex's `twenty-redis` for 86 minutes, the fixture for 6. The new proxy pod landed on a node where the kubelet still served the recreated `<id>-auth`'s old password from its cache of an immutable Secret.
+  - Each store that only restarted was unavailable for about 30 s while Valkey reloaded its append-only file, not the few seconds the Decision expected.
+  - No production store can meet the rule again. The fix is [w22/097](../../097.md).
