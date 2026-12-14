@@ -301,6 +301,23 @@ type setWorkspacePrivacyArgs struct {
 	Privacy string `json:"privacy" jsonschema:"public or invite_only"`
 }
 
+// organizationWorkspaceResult is the MCP output of create_organization_workspace
+// and set_workspace_privacy: WorkspaceView plus the organizationId and privacy
+// fields that WorkspaceView hides from REST /v1/owners with json:"-" (w33/031).
+type organizationWorkspaceResult struct {
+	WorkspaceView
+	OrganizationID string `json:"organizationId"`
+	Privacy        string `json:"privacy"`
+}
+
+func organizationWorkspaceResultOf(w WorkspaceView) organizationWorkspaceResult {
+	return organizationWorkspaceResult{
+		WorkspaceView:  w,
+		OrganizationID: w.OrganizationID,
+		Privacy:        w.Privacy,
+	}
+}
+
 // registerOrganizationMCP adds the org tools RegisterMCP registers: the same
 // reads and writes GraphQL offers.
 func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
@@ -327,17 +344,29 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 		Name:        "create_organization_workspace",
 		Title:       "Create organization workspace",
 		Description: "Create a workspace in an organization (Owner only). It takes the org's plan with no plan fee; privacy is public or invite_only (the default). bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createOrganizationWorkspaceArgs) (*mcp.CallToolResult, WorkspaceView, error) {
+		InputSchema: mcputil.InputSchema[createOrganizationWorkspaceArgs](
+			mcputil.PropEnum("privacy", core.PrivacyPublic, core.PrivacyInviteOnly),
+		),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createOrganizationWorkspaceArgs) (*mcp.CallToolResult, organizationWorkspaceResult, error) {
 		w, err := s.CreateOrganizationWorkspace(ctx, in.OrganizationID, in.Name, in.Privacy)
-		return nil, w, err
+		if err != nil {
+			return nil, organizationWorkspaceResult{}, err
+		}
+		return nil, organizationWorkspaceResultOf(w), nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_workspace_privacy",
 		Title:       "Set workspace privacy",
 		Description: "Set an organization workspace's privacy to public (any org Member may join it) or invite_only (workspace admins only). bex extension over Render's MCP.",
+		InputSchema: mcputil.InputSchema[setWorkspacePrivacyArgs](
+			mcputil.PropEnum("privacy", core.PrivacyPublic, core.PrivacyInviteOnly),
+		),
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setWorkspacePrivacyArgs) (*mcp.CallToolResult, WorkspaceView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setWorkspacePrivacyArgs) (*mcp.CallToolResult, organizationWorkspaceResult, error) {
 		w, err := s.SetWorkspacePrivacy(ctx, core.NamedWorkspace(ctx), in.Privacy)
-		return nil, w, err
+		if err != nil {
+			return nil, organizationWorkspaceResult{}, err
+		}
+		return nil, organizationWorkspaceResultOf(w), nil
 	})
 }

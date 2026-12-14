@@ -103,11 +103,22 @@ type OrganizationWorkspaceView struct {
 	ViewerIsMember bool `json:"viewerIsMember"`
 }
 
-// parsePrivacy reads a privacy argument: public or invite_only, either case,
+// parsePrivacy reads an optional privacy argument for workspace creation:
+// public or invite_only (also hyphenated invite-only), either case, trimmed,
 // and "" as Render's default, Invite-only.
 func parsePrivacy(privacy string) (string, error) {
+	if privacy == "" {
+		return core.PrivacyInviteOnly, nil
+	}
+	return parseRequiredPrivacy(privacy)
+}
+
+// parseRequiredPrivacy reads an explicit privacy argument: public or
+// invite_only (also hyphenated invite-only), either case, trimmed. Blank and
+// whitespace-only values are rejected with INVALID_PRIVACY.
+func parseRequiredPrivacy(privacy string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(privacy)) {
-	case "", core.PrivacyInviteOnly, "invite-only":
+	case core.PrivacyInviteOnly, "invite-only":
 		return core.PrivacyInviteOnly, nil
 	case core.PrivacyPublic:
 		return core.PrivacyPublic, nil
@@ -322,7 +333,7 @@ func (s *Service) SetWorkspacePrivacy(ctx context.Context, workspaceID, privacy 
 	if !ok {
 		return WorkspaceView{}, core.ErrWorkspacesUnavailable
 	}
-	privacy, err = parsePrivacy(privacy)
+	privacy, err = parseRequiredPrivacy(privacy)
 	if err != nil {
 		return WorkspaceView{}, err
 	}

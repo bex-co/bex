@@ -228,9 +228,15 @@ func TestOrganizationsE2E(t *testing.T) {
 	if privRes.IsError {
 		t.Fatalf("MCP create_organization_workspace: %s", mcpText(privRes))
 	}
-	var priv workspaces.WorkspaceView
+	var priv struct {
+		workspaces.WorkspaceView
+		OrganizationID string `json:"organizationId"`
+		Privacy        string `json:"privacy"`
+	}
 	raw, _ = json.Marshal(privRes.StructuredContent)
-	_ = json.Unmarshal(raw, &priv)
+	if err := json.Unmarshal(raw, &priv); err != nil || priv.ID == "" || priv.OrganizationID != orgID || priv.Privacy != store.PrivacyInviteOnly {
+		t.Fatalf("MCP create_organization_workspace = %s (err=%v), want organizationId=%s privacy=%s", raw, err, orgID, store.PrivacyInviteOnly)
+	}
 	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), priv.ID) })
 	if p, _ := e.st.GetTenant(ctx, priv.ID); p.Plan != store.PlanScale || p.Privacy != store.PrivacyInviteOnly || p.OrganizationID != orgID {
 		t.Fatalf("invite-only workspace = %+v", p)
@@ -905,13 +911,29 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("MCP set_workspace_privacy(public): %s", mcpText(res))
 	}
-	var wsView workspaces.WorkspaceView
+	var wsView struct {
+		workspaces.WorkspaceView
+		OrganizationID string `json:"organizationId"`
+		Privacy        string `json:"privacy"`
+	}
 	raw, _ := json.Marshal(res.StructuredContent)
-	if err := json.Unmarshal(raw, &wsView); err != nil || wsView.ID != secID {
-		t.Fatalf("MCP set_workspace_privacy = %+v %v, want id=%s", wsView, err, secID)
+	if err := json.Unmarshal(raw, &wsView); err != nil || wsView.ID != secID || wsView.OrganizationID != orgID || wsView.Privacy != store.PrivacyPublic {
+		t.Fatalf("MCP set_workspace_privacy = %s (err=%v), want id=%s organizationId=%s privacy=%s", raw, err, secID, orgID, store.PrivacyPublic)
 	}
 	if got, err := e.st.GetTenant(ctx, secID); err != nil || got.Privacy != store.PrivacyPublic {
 		t.Fatalf("stored privacy after MCP set_workspace_privacy = %+v %v, want public", got, err)
+	}
+	// Blank and whitespace-only privacy must be rejected with INVALID_PRIVACY
+	// on GraphQL and refused on MCP without flipping the public workspace back
+	// to invite_only (w33/031, w34-routine/336).
+	for _, blank := range []string{"", "   "} {
+		e.refused(alice, fmt.Sprintf(`mutation { setWorkspacePrivacy(workspaceId: %q, privacy: %q) { id privacy } }`, secID, blank), core.CodeInvalidPrivacy)
+		if badRes := mcpCall(t, e.srv, alice, "set_workspace_privacy", map[string]any{"workspaceId": secID, "privacy": blank}); !badRes.IsError {
+			t.Fatalf("MCP set_workspace_privacy(%q) unexpectedly succeeded: %s", blank, mcpText(badRes))
+		}
+		if got, err := e.st.GetTenant(ctx, secID); err != nil || got.Privacy != store.PrivacyPublic {
+			t.Fatalf("blank privacy %q mutated stored privacy to %+v %v", blank, got, err)
+		}
 	}
 
 	// 3. Positive MCP join_workspace: bob (org Member, not yet in sec) joins
@@ -1013,6 +1035,9 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 		Properties map[string]any `json:"properties"`
 		Required   []string       `json:"required"`
 	}{}
+	outSchemas := map[string]struct {
+		Properties map[string]any `json:"properties"`
+	}{}
 	for _, tl := range listed.Tools {
 		b, _ := json.Marshal(tl.InputSchema)
 		var s struct {
@@ -1023,6 +1048,16 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 			t.Fatalf("%s schema: %v", tl.Name, err)
 		}
 		schemas[tl.Name] = s
+		if tl.OutputSchema != nil {
+			ob, _ := json.Marshal(tl.OutputSchema)
+			var os struct {
+				Properties map[string]any `json:"properties"`
+			}
+			if err := json.Unmarshal(ob, &os); err != nil {
+				t.Fatalf("%s outputSchema: %v", tl.Name, err)
+			}
+			outSchemas[tl.Name] = os
+		}
 	}
 	for _, orgTool := range []string{
 		"list_organizations", "get_organization", "create_organization_workspace",
@@ -1041,5 +1076,15 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 	if schemas["set_workspace_privacy"].Properties["workspaceId"] == nil || slices.Contains(schemas["set_workspace_privacy"].Required, "workspaceId") {
 		t.Errorf("set_workspace_privacy should advertise optional workspaceId, got props=%v required=%v",
 			schemas["set_workspace_privacy"].Properties, schemas["set_workspace_privacy"].Required)
+	}
+	for _, tool := range []string{"create_organization_workspace", "set_workspace_privacy"} {
+		privProp, _ := schemas[tool].Properties["privacy"].(map[string]any)
+		rawEnum, _ := json.Marshal(privProp["enum"])
+		if string(rawEnum) != `["public","invite_only"]` {
+			t.Errorf("%s privacy enum = %s, want [\"public\",\"invite_only\"]", tool, rawEnum)
+		}
+		if outSchemas[tool].Properties["organizationId"] == nil || outSchemas[tool].Properties["privacy"] == nil {
+			t.Errorf("%s outputSchema missing organizationId/privacy: %v", tool, outSchemas[tool].Properties)
+		}
 	}
 }
