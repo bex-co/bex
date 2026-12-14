@@ -31,8 +31,8 @@ Total: **9 tasks, ~5h30m**.
 Every task but the production walk is done, in `bfafda5663d9`. The chart `deploy/gitops/charts/kratos-submit-limits` puts Traefik's stock RateLimit in front of the four submits, keyed by `True-Client-IP`, on both entrypoints. The dashboard shows Render's words on all four forms in eight languages. On the mock cluster's Traefik, the budgets held per client, forged headers changed nothing, and refused recovery and verification submits sent no mail ([t003](done/t003.md)). Open: [t005](t005.md) repeats that burst against `auth.bex.co` once production's pin carries `bfafda5663d9`, then t009 closes the milestone.
 
 - **Deviation:** the routes are POST-only exact paths, not the path prefixes t002 proposed, so page loads and flow reads are never counted ([t002](done/t002.md)).
-- **Premise correction:** production runs 2 Traefik replicas, not 1. Each keeps its own buckets, as does each entrypoint, and every reload empties them. ADR012 §8h gives the ceiling one address reaches. Shared buckets are follow-up [w7/106](../../106.md).
-- **Follow-ups:** [w7/106](../../106.md). The per-account lockout Kratos cannot give goes with [w7/104](../../done/104.md).
+- **Premise correction:** production runs 2 Traefik replicas, not 1. Each keeps its own buckets, as does each entrypoint, and every reload empties them. ADR012 §8h gives the ceiling one address reaches. Shared buckets were follow-up w7/106, dropped 2026-12-13 because Traefik's Redis backend fails every submit while Redis is down (ADR012 §8h).
+- **Follow-ups:** w7/106 (dropped, above). The per-account lockout Kratos cannot give goes with [w7/104](../../done/104.md).
 
 ## Source + Goal linkage
 
