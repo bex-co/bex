@@ -1,6 +1,6 @@
 # ADR105 — Agent sandboxes on Hetzner bare metal: unit economics and a first production node
 
-**Status:** proposed (2026-11-11; the first node is an AX42-1, ordered 2026-11-12 by user decision because the EX44 was out of stock; revised the same day — the first server is a production node, not a one-month spike, and it is an EX44; revised again the same day after a review of what joining the cluster takes, how a sandbox picks its runtime, and what the probe measured; on 2026-11-12 the AX42-1 was parked until 2026-12-12 and the options for the cloud sandbox node in the meantime were recorded, choice pending — § Until the AX42-1 arrives) · **Extends:** [ADR042](ADR042-sandbox-cluster-substrate.md) (D3 — gVisor because the cloud nodes have no KVM), [ADR044](ADR044-sandbox-runtime-comparison.md) (watch item 2 — Kata on bare metal), [ADR047](ADR047-cloud-coding-agent-sessions.md), [ADR053](ADR053-node-instance-types.md) · **Amends when accepted:** ADR042 D3, ADR053 (a bare-metal pool), [ADR002](ADR002-architecture.md) § Network (a vSwitch subnet in the `bex` network)
+**Status:** proposed (2026-11-11; the AX42-1 joined the cluster behind a trial taint on 2026-12-13, § The AX42-1 in the cluster; the first node is an AX42-1, ordered 2026-11-12 by user decision because the EX44 was out of stock; revised the same day — the first server is a production node, not a one-month spike, and it is an EX44; revised again the same day after a review of what joining the cluster takes, how a sandbox picks its runtime, and what the probe measured; on 2026-11-12 the AX42-1 was parked until 2026-12-12 and the options for the cloud sandbox node in the meantime were recorded, choice pending — § Until the AX42-1 arrives) · **Extends:** [ADR042](ADR042-sandbox-cluster-substrate.md) (D3 — gVisor because the cloud nodes have no KVM), [ADR044](ADR044-sandbox-runtime-comparison.md) (watch item 2 — Kata on bare metal), [ADR047](ADR047-cloud-coding-agent-sessions.md), [ADR053](ADR053-node-instance-types.md) · **Amends when accepted:** ADR042 D3, ADR053 (a bare-metal pool), [ADR002](ADR002-architecture.md) § Network (a vSwitch subnet in the `bex` network)
 
 ## Context
 
@@ -178,6 +178,98 @@ Three smaller items:
 - **`/tmp` across a pause.** gVisor mounted `/tmp` as an internal tmpfs, so it was lost on pause, until w4/m819 kept that tmpfs off `/tmp` with a read-only mount under it ([ADR104 D4](ADR104-sandbox-render-parity.md#d4--snapshots)); `/tmp` is now part of the rootfs the commit captures under gVisor. Under Kata it is too; verify that it stays so on the AX42-1.
 - **Density.** The 0.25 GiB per-VM overhead and the CPU overcommit ratio are assumptions. Measure idle and build-time memory per microVM, and CPU pressure at the 12-sandbox cap.
 - **Memory snapshots.** Firecracker can snapshot memory, which is the gap behind ADR104 D5 (`runtime` snapshots). Out of scope here, but record whether the chosen backend keeps that door open.
+
+## The AX42-1 in the cluster (w6/m331, 2026-12-13)
+
+Hetzner delivered the AX42-1 on or before 2026-12-13 (Robot server 3121194, FSN1-DC4). It joined the production cluster the same day as `bm-bex-3121194`, tainted so that nothing but DaemonSets and hand-made benchmark Pods runs on it.
+
+### How it joins
+
+- **Provisioning.** CAPH provisions it from a `HetznerBareMetalHost` (`infra/clusterapi/overlays/hetzner-caph/sandbox-metal.yaml`). It boots the rescue system, installs Ubuntu 24.04 with installimage on a RAID 1 over both NVMe disks, and runs the KubeadmConfig through cloud-init. Hetzner's image ships cloud-init disabled, so the post-install script installs and enables it.
+- **The node image.** The same post-install script installs what the packer bake does, at the same pins and digests: kernel 6.8.0-155, runc 1.5.1, containerd 2.3.3, kubeadm 1.35.12 and the patched kubelet. `scripts/clusterapi-validate.sh` fails when the two drift. The kernel's own grub hook does not run in installimage's chroot, so the script regenerates the menu itself; the first install booted the image's 6.8.0-149 until it did.
+- **The vSwitch.** The node's InternalIP is its vSwitch address, `10.10.64.10`, on VLAN 4000 at MTU 1400, and the kubelet's `--node-ip` is that address.
+- **The CCM and CAPH.** The CCM, now with Robot support, matches the node by its Robot name. CAPH sets that name to the constant hostname `bm-bex-3121194`. The CCM sets the provider ID `hrobot://3121194`, which CAPH expects through the HetznerCluster's `use-hrobot-provider-id-for-baremetal` annotation.
+- **Serving certificates.** CAPH approves a kubelet's serving certificate only for addresses it recorded in the rescue system, which has no VLAN. `scripts/capi-metal-host-vswitch.sh` adds the vSwitch address once; without it CAPH would deny every serving CSR, and `kubectl exec` and `logs` would fail.
+- **Cilium.** A `CiliumNodeConfig` sets the node's `devices` and `direct-routing-device` to the VLAN and its MTU to 1400. Cilium health reaches all 17 nodes, and WireGuard has 16 peers.
+- **The public interface.** Host nftables drop every inbound port on it except SSH and ICMP. A full TCP scan from outside finds only 22; UDP to 8472 and 51871 is counted and dropped. The Robot firewall is a second, stateless layer (`scripts/metal-robot-firewall.sh`). It also filters the vSwitch, so its first rule admits `10.10.0.0/16`: a first version without that rule cut the API server off the kubelet for about eight minutes.
+- **No Cloud volumes.** The hcloud-csi node plugin stays off the node through its own chart's affinity, which excludes `instance.hetzner.cloud/provided-by=robot`.
+
+### Large packets from Cloud nodes are dropped (decision needed)
+
+The vSwitch carries at most 1,400-byte packets. Hetzner's gateway between the Cloud network and the vSwitch drops anything larger arriving from a Cloud node, with or without the don't-fragment bit, and sends no ICMP back. So path MTU discovery cannot find the limit.
+
+| From | To | Result |
+| --- | --- | --- |
+| a Cloud node, 1,400-byte packet | the AX42-1's vSwitch address | delivered |
+| a Cloud node, 1,428 or 1,450 bytes | the AX42-1's vSwitch address | dropped silently |
+| a Pod on the AX42-1, its full route MTU (1,255) | a Pod on the Cloud sandbox node | delivered |
+| a Pod on the Cloud sandbox node, its full route MTU (1,305) | a Pod on the AX42-1 | dropped silently |
+| the same, up to 1,255 bytes | a Pod on the AX42-1 | delivered |
+| 10 MB over TCP, either way |  | delivered, 84 Mbit/s |
+
+- **TCP works.** Each side advertises an MSS from its own route MTU, so the Cloud side sends segments that fit.
+- **What breaks.** Any packet from a Cloud node toward a Pod on the AX42-1 whose tunnelled size passes 1,400 bytes. That covers ICMP, unfragmented UDP and a DNS reply larger than about 1,230 bytes from CoreDNS. CoreDNS's default 1,232-byte EDNS buffer allows such replies.
+- **The options**, for the user (t004 step 4):
+  1. **Lower Cilium's MTU cluster-wide to 1400** (`mtu: 1400` in `app-cluster.yml`). Every Pod's route MTU falls by 50 bytes, and each Cilium agent restarts once. Pods created before the change keep their old route MTU until they restart.
+  2. **Keep the cluster MTU, and give every Cloud node a route to `10.10.64.0/24` with MTU 1400**, through a DaemonSet or the node bootstrap. Only traffic to the vSwitch changes: the Cloud kernel then fragments the tunnel packets, which carry no don't-fragment bit. This is not yet tested.
+  3. **Accept it.** TCP works and the sandboxes' own traffic is TCP, but the DNS edge stays.
+
+### Kata on the node
+
+- **The release.** Kata Containers 4.4.0 is installed from the static release, verified against a SHA-256 pinned in the repository. It is the rust runtime (`/opt/kata/runtime-rs`), with handlers `kata-clh` (Cloud Hypervisor) and `kata-qemu`. runsc is installed beside them with the Cloud pool's digests and `overlay2 = "none"`.
+- **A guest kernel each.** A Pod under either Kata handler reports guest kernel 6.18.62; one under runsc reports `4.19.0-gvisor`; the host runs 6.8.0-155.
+- **VM sizing.** `default_memory` is 256 MiB rather than the shipped 2,048, so a Pod with a 4 GiB limit is a 4,128 MiB VM. With `static_sandbox_resource_mgmt` the VM also gets one vCPU beyond the Pod's CPU limit.
+- **The VMMs cannot share the guest image at once.** Cloud Hypervisor holds a read lock over the whole guest image, and QEMU refuses to start beside it: "Failed to get "consistent read" lock". Two Cloud Hypervisor VMs share it fine. Whichever VMM t006 picks is the only one the node will map, so this matters only for measurements, which run one VMM at a time.
+
+### Measured: gVisor against each Kata backend (t006, 2026-12-14)
+
+`scripts/sandbox-probe.sh` ran in hand-made benchmark Pods, each with:
+
+- the deployed agent image (`ghcr.io/bex-co/bex-agent-sandbox@sha256:9ade13…cab9`);
+- the routines' `agent-4c-8g` shape: 4 CPU and 8 GiB limits, 1 CPU and 2 GiB requests;
+- the warm Go cache (`PROBE_WARM=1`), as § What the interim setup measured;
+- a clone of `bex` at `2fce26c595`.
+
+Every run had a fresh Pod, so no run reused another's build cache. Each figure is the median of three runs; runc ran six probe runs. One Pod ran at a time on the AX42-1, which carried nothing else but DaemonSets.
+
+The Cloud baseline ran on the new `cpx42` sandbox node `bex-sandbox-625vp-vqhxm`, w5/m988's 1.35 roll of that pool, before any session had landed on it.
+
+`dashboard typecheck` now outgrows Node's default heap at this size, so every counted run sets `NODE_OPTIONS=--max-old-space-size=6144`. Four earlier runs without it, three runc and one runsc, are left out.
+
+| Step | gVisor, Cloud `cpx42` | runc, AX42-1 | runsc, AX42-1 | Kata Cloud Hypervisor | Kata QEMU |
+| --- | --- | --- | --- | --- | --- |
+| Start 300 processes | 2.28 s | 0.18 s | 0.62 s | 0.39 s | 0.38 s |
+| Read 3,000 files | 0.240 s | 0.042 s | 0.094 s | 0.298 s | 0.293 s |
+| Create 2,000 files | 0.47 s | 0.085 s | 0.142 s | 0.30 s | 0.31 s |
+| Sequential write, 200 MB | 0.35 s | 0.19 s | 0.21 s | 0.41 s | 0.40 s |
+| `go build`, four modules | 78.1 s | 37.9 s | 49.9 s | 48.6 s | 47.9 s |
+| `go vet`, four modules | 75.4 s | 31.4 s | 44.5 s | 39.7 s | 38.9 s |
+| `go test ./...` in `lego/types` | 11.2 s | 3.1 s | 6.1 s | 5.6 s | 5.4 s |
+| dashboard `yarn install` | 22.6 s | 8.2 s | 11.3 s | 13.1 s | 12.7 s |
+| dashboard `yarn typecheck` | 148.9 s | 54.7 s | 60.6 s | 63.8 s | 63.4 s |
+| **Replay** | **337.6 s** | **135.2 s** | **172.3 s** | **171.0 s** | **168.4 s** |
+| Cloud gVisor ÷ this | 1 | 2.50 | 1.96 | 1.97 | 2.01 |
+
+- **The gain is the host's cores, not the runtime.** Kata on the AX42-1 is no faster than runsc on the same server (171 s against 172 s), and both are 1.27 times runc. gVisor on the `cpx42` is 2.5 times runc on the AX42-1.
+- **The step 3 gate sits on the line.** It asks for the replay at least twice as fast under Kata on the AX42-1 as under gVisor on the Cloud node. QEMU reaches 2.01 and Cloud Hypervisor 1.97; the three runs of each spread less than 1%.
+  - The Kata VM gets one more vCPU than the Pod's limit, five against four, and still does not beat runsc.
+  - The gate is t009's to apply, and its threshold is the user's.
+- **The kinds of cost differ.**
+  - Kata starts processes in 0.39 s, against 0.62 s for runsc and 0.18 s for runc.
+  - Small-file opens and creates over virtio-fs are the slowest of all: reading 3,000 files takes 0.30 s, more than gVisor's gofer on either host.
+  - Builds are CPU-bound enough that it evens out.
+- **Memory per VM, idle.** A 2 CPU / 4 GiB agent-shaped Pod idles at 298 MiB in its pod cgroup under Cloud Hypervisor, against 316 MiB under QEMU. That covers the VMM, virtiofsd, the shim and the guest memory touched so far; `sandbox_cgroup_only` puts all of them in the pod cgroup.
+- **QEMU's guest memory lives on `/dev/shm`.** Its file backend is capped at half the host's RAM (31 GiB), which is seven agent sandboxes. Cloud Hypervisor's is not on that tmpfs.
+- **Chosen VMM: Cloud Hypervisor.** Its replay is within 2% of QEMU's, it idles lower, and it has no `/dev/shm` cap. It is the smaller, Rust device model. QEMU cannot run beside it on the same guest image anyway (§ Kata on the node), so the node maps one VMM.
+- **Twelve agent sandboxes at once.** Twelve 2 CPU / 4 GiB Pods under Cloud Hypervisor ran the replay at the same moment, each a 3-vCPU, 4,352 MiB VM.
+  - **Memory overhead.** A full replay fills the guest's memory, and the host never gets it back: `reclaim_guest_freed_memory` is off.
+    - With no RuntimeClass overhead, and again with 384 MiB, the host's memcg OOM killer ended every VM partway. The pod cgroup holds the guest's memory, the VMM, virtiofsd and their kernel memory, and the container limit alone does not cover them.
+    - With `overhead.podFixed.memory: 1Gi` all twelve finished. Each VM held 4.4 GiB afterwards, and each pod cgroup peaked at its 5 GiB limit by reclaiming page cache.
+    - So the RuntimeClass overhead is **1 GiB**, not the 0.25 GiB § Inputs assumed. An idle VM takes about 0.3 GiB.
+  - **Slots.** Twelve slots then need 60 GiB, and today's reservations leave about 58 GiB allocatable, so 11 fit. Step 5 sets the reservations for twelve, and 52.5 GiB was in use with all twelve at their peak.
+  - **CPU.** Host CPU pressure (`some avg10`) held at about 72% and the load average near 34 on 16 threads. Each VM's replay took about 1,070 s against 171 s alone, 6.3 times longer. That is the worst case: twelve builds at once.
+  - The AX42-1's cores are all alike, so no sandbox lands on a slower core.
+- **Not measured:** gVisor's KVM platform on the AX42-1 (§ Alternatives considered), and Firecracker, which needs devmapper.
 
 ## Until the AX42-1 arrives: the cloud sandbox node (2026-11-12)
 
