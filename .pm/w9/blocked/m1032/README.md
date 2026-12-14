@@ -1,6 +1,6 @@
 # w9 · m1032 — A cold miss streams to its clients while the cache fills, and the fill does not wait for the slowest client
 
-**Worker:** worker9 **Goal:** a client of an uncached object gets its first byte as soon as the origin sends one, and the fill finishes at the origin's pace. **Status:** todo (t001-t006 done, shipped in `be32ae2dfd`; t007's live check passed for announced bodies and failed for unannounced ones; t008 done, t007 checks the chunked case again once production carries it)
+**Worker:** worker9 **Goal:** a client of an uncached object gets its first byte as soon as the origin sends one, and the fill finishes at the origin's pace. **Status:** blocked (t001-t006 done in `be32ae2dfd`, t008 in `af50a5df40`; t007's live check passed for announced bodies on 2026-12-14 and repeats the chunked case once production carries `af50a5df40`)
 
 ## Tasks (in order)
 
@@ -78,3 +78,7 @@
 
 - **Simplify.** `/simplify` over the diff: `fill.Write` uses the new `fits` (cap and budget), `entryHeader` serves both `writeEntryFrom` and `streamLive`, and the failed-fill branch closes the tail in one call.
 - **Docs.** ADR004 § Edge caching, Capacity, gains "Streamed fills (w9/m1032)", with this check's production figures.
+
+## Parked (2026-12-14)
+
+t008 shipped in `af50a5df40`. t007 waits for a production pin carrying it, then repeats run C on a fresh disposable service: a chunked 300 MB cold miss with a 200 KiB/s leader and a joiner 2 s later. It passes when the joiner's first byte comes in seconds, at the fill's end, from one origin request while the leader is still reading, and runs F and S still pass.
