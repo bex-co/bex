@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -453,16 +454,88 @@ func TestMixedResourceLabelValuesRESTAndMCP(t *testing.T) {
 		}
 	}
 
-	// Single-datastore, datastore-only, and unknown-label controls keep 400.
+	// A single datastore's refused filter and an unknown label keep 400.
 	for _, query := range []string{
-		"resource=" + keyValueID + "&label=statusCode",
 		"resource=" + keyValueID + "&label=level&type=app",
-		"resource=" + postgresID + "&resource=" + keyValueID + "&label=statusCode",
 		"resource=" + keyValueID + "&resource=web&label=bogus",
 	} {
 		rec := serveREST(svc, http.MethodGet, "/v1/logs/values?"+query+"&"+window)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("control REST values %s => %d %s, want 400", query, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// w22/076: Render documents every label for every resource, so a read of a
+// Key Value or a Postgres alone, or of the two together, answers no values for
+// a label their lines never carry (host, method, statusCode, type), on REST,
+// GraphQL and MCP alike. instance and level keep their values, and a label
+// outside Render's six is still a 400.
+func TestDatastoreLabelValuesAnswerEveryRenderLabel(t *testing.T) {
+	svc, _ := newMixedResourceService()
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connectTestMCP(t, svc)
+	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
+	pgInstances := instancesOf(postgresID, postgresID+"-1")
+	kvInstances := instancesOf(keyValueID, keyValueID+"-0")
+	for _, tc := range []struct {
+		resources []string
+		want      map[string][]string
+	}{
+		{[]string{postgresID}, map[string][]string{LabelInstance: pgInstances, LabelLevel: {"LOG"}}},
+		{[]string{keyValueID}, map[string][]string{LabelInstance: kvInstances, LabelLevel: {"warning"}}},
+		{[]string{postgresID, keyValueID}, map[string][]string{
+			LabelInstance: slices.Sorted(slices.Values(append(slices.Clone(pgInstances), kvInstances...))),
+			LabelLevel:    {"LOG", "warning"},
+		}},
+	} {
+		for _, label := range DiscoverableLabels {
+			want := tc.want[label]
+			if want == nil {
+				want = []string{}
+			}
+			rest := url.Values{"resource": tc.resources, "label": {label}, "startTime": {start}, "endTime": {end}}
+			rec := serveREST(svc, http.MethodGet, "/v1/logs/values?"+rest.Encode())
+			var got []string
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got == nil || !slices.Equal(got, want) {
+				t.Errorf("REST %v label=%s => %d %s, want 200 %q", tc.resources, label, rec.Code, rec.Body.String(), want)
+			}
+
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_log_label_values", Arguments: map[string]any{
+				"resource": tc.resources, "label": label, "startTime": start, "endTime": end,
+			}})
+			if err != nil || res.IsError {
+				t.Fatalf("MCP %v label=%s: err=%v res=%+v", tc.resources, label, err, res)
+			}
+			var mcpGot []string
+			rendertest.DecodeMCPText(t, res, &mcpGot)
+			if mcpGot == nil || !slices.Equal(mcpGot, want) {
+				t.Errorf("MCP %v label=%s = %q, want %q", tc.resources, label, mcpGot, want)
+			}
+
+			if len(tc.resources) > 1 {
+				continue // GraphQL logLabelValues names one resource.
+			}
+			data := runQuery(t, schema, `{ logLabelValues(resource:"`+tc.resources[0]+`", label:"`+label+`", startTime:"`+start+`", endTime:"`+end+`") }`)
+			raw, _ := json.Marshal(data["logLabelValues"])
+			var gqlGot []string
+			if err := json.Unmarshal(raw, &gqlGot); err != nil || gqlGot == nil || !slices.Equal(gqlGot, want) {
+				t.Errorf("GraphQL %s label=%s = %s, want %q", tc.resources[0], label, raw, want)
+			}
+		}
+	}
+
+	for _, id := range []string{postgresID, keyValueID} {
+		if rec := serveREST(svc, http.MethodGet, "/v1/logs/values?resource="+id+"&label=bogus&startTime="+start); rec.Code != http.StatusBadRequest {
+			t.Errorf("REST %s label=bogus => %d %s, want 400", id, rec.Code, rec.Body.String())
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+			RequestString: `{ logLabelValues(resource:"` + id + `", label:"bogus", startTime:"` + start + `") }`})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "label must be one of instance|host|statusCode|method|level|type") {
+			t.Errorf("GraphQL %s label=bogus = %+v, want the unknown-label refusal", id, res)
 		}
 	}
 }

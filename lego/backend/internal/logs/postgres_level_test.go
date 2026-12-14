@@ -163,8 +163,12 @@ func TestManagedPostgresLevelValues(t *testing.T) {
 	if f.lastPath != "/loki/api/v1/label/level/values" || f.lastValues.Get("query") != `{namespace="default", database=~"`+postgresID+`(-r-[0-9a-f]{10})?", level=~"^(warning|warn|error)$"}` {
 		t.Fatalf("label source = %s %v", f.lastPath, f.lastValues)
 	}
-	if _, err := svc.LogLabelValues(context.Background(), LabelMethod, LogQuery{App: postgresID}); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("Postgres method values = %v, want bad request", err)
+	// w22/076: a label Postgres lines never carry has no values; an unknown one is refused.
+	if values, err := svc.LogLabelValues(context.Background(), LabelMethod, LogQuery{App: postgresID}); err != nil || values == nil || len(values) != 0 {
+		t.Fatalf("Postgres method values = %v, err=%v; want []", values, err)
+	}
+	if _, err := svc.LogLabelValues(context.Background(), "bogus", LogQuery{App: postgresID}); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("Postgres bogus label values = %v, want bad request", err)
 	}
 	svc.LabelValues = nil
 	if _, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: postgresID}); !errors.Is(err, core.ErrLogStoreUnavailable) {

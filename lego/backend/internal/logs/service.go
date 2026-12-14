@@ -1656,7 +1656,7 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 		return s.jobLogLabelValues(ctx, label, q, admitted)
 	}
 	if core.IsDatastoreResource(q.App) {
-		return s.datastoreLogLabelValues(ctx, label, q)
+		return s.datastoreLogLabelValues(ctx, label, q, admitted)
 	}
 	requested := q.App
 	app, err := s.AuthorizeApp(logResourceCtx(ctx, requested), core.RelCanViewLogs, requested)
@@ -1757,15 +1757,22 @@ func checkLabel(label string, admitted []string) error {
 var datastoreLogLabels = []string{LabelInstance, LabelLevel}
 
 // datastoreLogLabelValues discovers a managed datastore's instance and level
-// values (datastoreLogLabels); only the store indexes the level.
-func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
+// values (datastoreLogLabels); only the store indexes the level. Any other
+// admitted label has no values: Render documents every label for every
+// resource, and a datastore's lines carry no host, method or statusCode, nor a
+// type a datastore read can filter by (its type filter is a 400), so a
+// datastore-only read answers [] rather than refusing (w22/076).
+func (s *Service) datastoreLogLabelValues(ctx context.Context, label string, q LogQuery, admitted []string) ([]string, error) {
 	// Store-read values, or pod names, which carry no time.
 	target, err := s.datastoreTarget(ctx, &q, true)
 	if err != nil {
 		return nil, err
 	}
+	if err := checkLabel(label, admitted); err != nil {
+		return nil, err
+	}
 	if !slices.Contains(datastoreLogLabels, label) {
-		return nil, fmt.Errorf("%w: managed datastore log label %q is unsupported (want %s)", core.ErrBadRequest, label, strings.Join(datastoreLogLabels, "|"))
+		return []string{}, nil
 	}
 	if s.LabelValues != nil {
 		nq := q.normalized()
