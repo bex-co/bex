@@ -2022,6 +2022,7 @@ const (
 type ReleaseStart struct {
 	// +required
 	Generation int64 `json:"generation"`
+	// StartedAt is empty while a pre-dispatch gate holds the release (w22/073).
 	// +required
 	StartedAt string `json:"startedAt"`
 }
@@ -3130,6 +3131,9 @@ type AppStatus struct {
 	// rolls out between two control-plane passes still closes with a start.
 	// Stamped only on a forward move, never by a cancel's revert or a
 	// survivor's redispatch, and read only when its generation is the deploy's.
+	// A release held for a linked datastore or service (ReasonDatastorePending,
+	// ReasonServicePending) has not started: its record has no time until it
+	// leaves the wait, which is then its start (w22/073).
 	// +optional
 	ReleaseStart *ReleaseStart `json:"releaseStart,omitempty"`
 

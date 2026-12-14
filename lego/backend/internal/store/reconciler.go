@@ -1420,6 +1420,15 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			log.Printf("controlplane: set deploy rollback runtime %s: %v", open.ID, err)
 		}
 	}
+	// w22/073: a linked datastore or service the row's own release waits
+	// for while the row is queued, kept on the row so its log keeps the wait
+	// line once the deploy starts. Stamped before the transition below takes
+	// the row out of the queue.
+	if wait, ok := queuedDependencyWait(open, cur); ok && matchesObservedRelease {
+		if err := r.Store.AddDeployQueuedWait(ctx, open.ID, wait); err != nil {
+			log.Printf("controlplane: add deploy queued wait %s: %v", open.ID, err)
+		}
+	}
 	if status == "" {
 		return
 	}
@@ -3275,6 +3284,23 @@ func deployStallObservation(app *appv1alpha1.App) (string, bool) {
 		return "", false
 	}
 	return deployStallReason(app), true
+}
+
+// queuedDependencyWait is the dependency wait the App's current Ready
+// condition holds a created or queued row's release in, a linked datastore
+// being created (w6/184) or a linked service's first deploy (w6/189), when the
+// row does not hold it yet (w22/073).
+func queuedDependencyWait(open Deploy, app *appv1alpha1.App) (DeployQueuedWait, bool) {
+	if open.Status != DeployCreated && open.Status != DeployQueued {
+		return DeployQueuedWait{}, false
+	}
+	c := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
+	if c == nil || c.ObservedGeneration != app.Generation || c.Status != metav1.ConditionFalse ||
+		(c.Reason != appv1alpha1.ReasonDatastorePending && c.Reason != appv1alpha1.ReasonServicePending) {
+		return DeployQueuedWait{}, false
+	}
+	wait := DeployQueuedWait{Reason: c.Reason, Message: c.Message}
+	return wait, !slices.Contains(open.QueuedWaits, wait)
 }
 
 // parkReason reports a Ready reason for an App parked at zero on purpose.

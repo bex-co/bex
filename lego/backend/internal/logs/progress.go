@@ -165,7 +165,20 @@ type DeployProgress struct {
 	// PreDeploy is the deploy's pre-deploy step as its row recorded it
 	// (w32/m572); the zero value is no step, or one an older operator ran.
 	PreDeploy PreDeployRun
-	ReadAt    time.Time
+	// QueuedWaits are the dependency waits that held the deploy's release
+	// while its row was queued, as its row recorded them (w22/073): the
+	// operator's Ready reason and message, oldest first. Their wait lines
+	// stay in the log once the deploy starts.
+	QueuedWaits []QueuedWait
+	ReadAt      time.Time
+}
+
+// QueuedWait is one dependency wait a deploy's row recorded while queued
+// (w22/073): the operator's Ready reason and message, which waitLine renders
+// through its allow-list.
+type QueuedWait struct {
+	Reason  string
+	Message string
 }
 
 // InstanceRestart is one restart of a deploy's app container while its rollout
@@ -812,10 +825,8 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		} else {
 			add(d.CreatedAt, "==> Deploy queued")
 		}
-		if d.Status == deployStatusQueued && d.StartedAt.IsZero() && d.FinishedAt.IsZero() {
-			if line := waitLine(pc.wait); line != "" {
-				add(d.CreatedAt, line)
-			}
+		for _, line := range queuedWaitLines(d, pc.wait) {
+			add(d.CreatedAt, line)
 		}
 	}
 	if !d.StartedAt.IsZero() {
@@ -869,6 +880,28 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		add(at, styled(renderlog.PlatformSuccess, portScanDocsLine))
 	}
 	return out
+}
+
+// queuedWaitLines are the wait lines d's log writes at its creation, once
+// each: every dependency wait its row recorded while queued, which stay once
+// the deploy starts as Render's log keeps every line it printed (w22/073),
+// then the App's current wait while the row is still queued. Each keeps the
+// moment and words a tail read while the deploy waited, so a tail never sends
+// one twice.
+func queuedWaitLines(d DeployProgress, current buildWait) []string {
+	var lines []string
+	add := func(w buildWait) {
+		if line := waitLine(w); line != "" && !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	for _, w := range d.QueuedWaits {
+		add(buildWait(w))
+	}
+	if d.Status == deployStatusQueued && d.StartedAt.IsZero() && d.FinishedAt.IsZero() {
+		add(current)
+	}
+	return lines
 }
 
 // liveLinesEnd is the moment of the last line d's close wrote: its live

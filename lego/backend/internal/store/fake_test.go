@@ -1142,6 +1142,20 @@ func (m *memStore) SetDeployRollbackRuntime(_ context.Context, id, note string) 
 	return nil
 }
 
+// AddDeployQueuedWait mirrors PGStore: a created or queued row only, each
+// wait once, in the order first seen.
+func (m *memStore) AddDeployQueuedWait(_ context.Context, id string, wait DeployQueuedWait) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deploys[id]
+	if !ok || (d.Status != DeployCreated && d.Status != DeployQueued) || slices.Contains(d.QueuedWaits, wait) {
+		return nil
+	}
+	d.QueuedWaits = append(slices.Clip(d.QueuedWaits), wait)
+	m.deploys[id] = d
+	return nil
+}
+
 func cloneTimePtr(t *time.Time) *time.Time {
 	if t == nil {
 		return nil

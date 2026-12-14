@@ -1039,6 +1039,14 @@ func instanceRestarts(restarts []store.AppRestart) []logs.InstanceRestart {
 	return out
 }
 
+func queuedWaits(waits []store.DeployQueuedWait) []logs.QueuedWait {
+	var out []logs.QueuedWait
+	for _, w := range waits {
+		out = append(out, logs.QueuedWait(w))
+	}
+	return out
+}
+
 // datastoreLogsAdapter projects the shared log service onto the datastore log
 // seam. Postgres and Key Value both alias datastorelogs.Query/Entry, so one
 // concrete adapter serves both fields rather than a copy per datastore.
@@ -1215,7 +1223,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 					RolloutStartedAt: at(r.Rollout.StartedAt), AppStartedAt: r.Rollout.AppStarts, AppRestarts: instanceRestarts(r.Rollout.AppRestarts), StartCommand: r.Rollout.Command, InstanceAnnounces: r.Rollout.InstanceAnnounces, WebConcurrencyDefault: r.Rollout.WebConcurrency, FirstExitAt: at(r.Rollout.FirstExitAt), FirstExitCode: r.Rollout.FirstExitCode, LiveURLs: r.LiveURLs, CloneLines: r.CloneLines, CloneAccessLost: r.CloneAccessLost, CloneStartedAt: at(r.CloneStartedAt), CloneCheckedOutAt: at(r.CloneCheckedOutAt), RollbackRuntimeNote: r.RollbackRuntimeNote,
 					PreDeploy: logs.PreDeployRun{Status: r.PreDeployStatus, StartedAt: at(r.PreDeployRun.StartedAt), ContainerStartedAt: at(r.PreDeployRun.ContainerStartedAt), FinishedAt: at(r.PreDeployRun.FinishedAt),
 						Command: r.PreDeployRun.Command, Native: r.PreDeployRun.Native, ExitCode: r.PreDeployRun.ExitCode, OOMKilled: r.PreDeployRun.OOMKilled},
-					ReadAt: readAt})
+					QueuedWaits: queuedWaits(r.QueuedWaits), ReadAt: readAt})
 			}
 			return out, nil
 		}
