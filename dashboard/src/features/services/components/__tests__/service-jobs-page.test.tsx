@@ -28,6 +28,17 @@ vi.mock("@/features/services/hooks/use-service-jobs", () => ({
     return { jobs, loading, failed };
   },
 }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    to,
+    hash,
+    children,
+  }: {
+    to: string;
+    hash?: string;
+    children: React.ReactNode;
+  }) => <a href={`${to}#${hash}`}>{children}</a>,
+}));
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => ({ service }),
 }));
@@ -180,7 +191,10 @@ describe("ServiceJobsPage", () => {
     const logs = screen.getByTestId("logs");
     expect(logs).toHaveTextContent("job-a|custom|false|false");
     expect(logs).toHaveAttribute("data-display-instance-id", "false");
-    expect(logs).toHaveAttribute("data-range-start", "2026-12-11T09:59:00.000Z");
+    expect(logs).toHaveAttribute(
+      "data-range-start",
+      "2026-12-11T09:59:00.000Z",
+    );
     expect(logs).toHaveAttribute("data-range-end", "2026-12-11T10:01:30.000Z");
   });
 
@@ -223,6 +237,14 @@ describe("ServiceJobsPage", () => {
     expect(
       screen.getByText("Job logs are only retained for 7 days."),
     ).toBeVisible();
+    // Render's second sentence, its link on the Log Streams section.
+    expect(screen.getByRole("link", { name: "Log Streams" })).toHaveAttribute(
+      "href",
+      "/observability#log-streams",
+    );
+    expect(
+      screen.getByText(/to ship logs in real time to your logging provider\./),
+    ).toBeVisible();
     expect(screen.queryByTestId("logs")).toBeNull();
     await user.click(screen.getByRole("button", { name: /job-new/ }));
     expect(screen.getByTestId("logs")).toHaveTextContent("job-new|custom");
@@ -243,7 +265,10 @@ describe("ServiceJobsPage", () => {
     rerender(<ServiceJobsPage serviceId="srv-1" />);
     const logs = screen.getByTestId("logs");
     expect(logs).toHaveTextContent("job-r|custom|false|false");
-    expect(logs).toHaveAttribute("data-range-start", "2026-12-11T09:59:00.000Z");
+    expect(logs).toHaveAttribute(
+      "data-range-start",
+      "2026-12-11T09:59:00.000Z",
+    );
     expect(logs).toHaveAttribute("data-range-end", "2026-12-11T10:06:00.000Z");
   });
 
@@ -271,7 +296,9 @@ describe("ServiceJobsPage", () => {
     const { rerender } = render(<ServiceJobsPage serviceId="srv-1" />);
     await user.click(screen.getByRole("button", { name: /job-r/ }));
     await user.click(screen.getByRole("button", { name: "pick-1h" }));
-    expect(screen.getByTestId("logs")).toHaveTextContent("job-r|1h|false|false");
+    expect(screen.getByTestId("logs")).toHaveTextContent(
+      "job-r|1h|false|false",
+    );
     await user.click(screen.getByRole("button", { name: "pick-live" }));
     expect(screen.getByTestId("logs")).toHaveTextContent(
       "job-r|live|false|false",

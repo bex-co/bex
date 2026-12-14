@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { CopyButton } from "@/common/components/copy-button";
 import { RelativeAge } from "@/common/components/relative-time";
@@ -284,7 +285,25 @@ function JobLogsPanel({ job }: { job: ServiceJobView }) {
         data-job-logs-expired
         className="text-muted-foreground rounded-lg border px-4 py-3 text-sm"
       >
-        {t("services.jobLogsExpired", { count: retention?.days ?? 0 })}
+        <span>
+          {t("services.jobLogsExpired", { count: retention?.days ?? 0 })}
+        </span>{" "}
+        <span>
+          {withNodes(
+            {
+              link: (
+                <Link
+                  to="/observability"
+                  hash="log-streams"
+                  className="text-primary hover:underline"
+                >
+                  {t("services.jobLogsExpiredStreamsLink")}
+                </Link>
+              ),
+            },
+            (values) => t("services.jobLogsExpiredStreams", values),
+          )}
+        </span>
       </p>
     );
   }

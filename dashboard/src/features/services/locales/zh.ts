@@ -7897,6 +7897,16 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Notice in a one-off job's open row in place of its logs when the job is older than the workspace plan's log retention; count is that plan's days (w6/265, after Render's 7-day notice)",
   },
+  "services.jobLogsExpiredStreams": {
+    message: "使用{link}将日志实时发送到您的日志服务提供商。",
+    description:
+      "Second sentence of the expired-logs notice in a one-off job's open row, after Render's 'Use Log Streams to ship logs in real time to your logging provider.' (w2/m1102); {link} is services.jobLogsExpiredStreamsLink, linking /observability#log-streams",
+  },
+  "services.jobLogsExpiredStreamsLink": {
+    message: "日志流",
+    description:
+      "Link text inside services.jobLogsExpiredStreams: Render's name for the Log Streams page",
+  },
   "services.jobCopyFailed": {
     message: "无法复制到剪贴板。",
     description: "Toast when copying a one-off job's field failed (w6/m999)",

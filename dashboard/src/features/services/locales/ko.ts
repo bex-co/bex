@@ -8051,6 +8051,17 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Notice in a one-off job's open row in place of its logs when the job is older than the workspace plan's log retention; count is that plan's days (w6/265, after Render's 7-day notice)",
   },
+  "services.jobLogsExpiredStreams": {
+    message:
+      "{link}을(를) 사용하여 로그를 실시간으로 로깅 제공업체에 전송하세요.",
+    description:
+      "Second sentence of the expired-logs notice in a one-off job's open row, after Render's 'Use Log Streams to ship logs in real time to your logging provider.' (w2/m1102); {link} is services.jobLogsExpiredStreamsLink, linking /observability#log-streams",
+  },
+  "services.jobLogsExpiredStreamsLink": {
+    message: "로그 스트림",
+    description:
+      "Link text inside services.jobLogsExpiredStreams: Render's name for the Log Streams page",
+  },
   "services.jobCopyFailed": {
     message: "클립보드에 복사하지 못했습니다.",
     description: "Toast when copying a one-off job's field failed (w6/m999)",

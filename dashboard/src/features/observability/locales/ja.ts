@@ -324,6 +324,11 @@ const jaObservability: Record<string, TranslationEntry> = {
     description:
       "Link under the card when the workspace default sets the destination",
   },
+  "observability.serviceSetByPostgres": {
+    message: "Postgres のログストリームで設定",
+    description:
+      "Link under a read replica's card when its Postgres's override sets the destination",
+  },
   "observability.serviceUsingDefault": {
     message: "ワークスペースのデフォルトを使用",
     description:

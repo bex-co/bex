@@ -328,6 +328,11 @@ const deObservability: Record<string, TranslationEntry> = {
     description:
       "Link under the card when the workspace default sets the destination",
   },
+  "observability.serviceSetByPostgres": {
+    message: "Vom Log-Stream der Postgres-Datenbank festgelegt",
+    description:
+      "Link under a read replica's card when its Postgres's override sets the destination",
+  },
   "observability.serviceUsingDefault": {
     message: "Verwendet das Standardziel des Workspace",
     description:

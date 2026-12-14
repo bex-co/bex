@@ -5,6 +5,7 @@ import { DeferredMount } from "@/common/components/deferred-mount";
 import { DatabaseMetadataCard } from "@/features/databases/components/database-metadata-card";
 import { ConnectionInfoPanel } from "@/features/databases/components/connection-info-panel";
 import { DatabaseDangerActions } from "@/features/databases/components/database-danger-actions";
+import { DatastoreLogStreamSections } from "@/features/observability/components/datastore-log-stream-sections";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
 import { useMovedAnchorRedirect } from "@/features/databases/lib/database-pages";
 import { deriveStatus, sqlConsoleBlock } from "@/features/databases/lib/status";
@@ -29,7 +30,7 @@ const ACCESS_CONTROL_HASHES = ["access-control", "networking"] as const;
  * holds General, Connections, Credentials, Networking and the delete card
  * (with Restart and Suspend), in that order; bex's Details (its read
  * replicas last, as General lists them, w3/116), Connections, Access control
- * (credentials and the IP allow list) and danger zone follow it, and its SQL
+ * (credentials and the IP allow list), its Log Stream sections (the Postgres's, then each read replica's, w2/m1102) and danger zone follow it, and its SQL
  * console, which Render has no counterpart for, sits before the danger zone. Each card keeps the id the old Overview gave it, so its
  * anchor still lands on it.
  */
@@ -69,6 +70,14 @@ export function DatabaseInfoPage() {
           </Suspense>
         </DeferredMount>
       </section>
+      <DatastoreLogStreamSections
+        id={database.id}
+        name={database.name}
+        replicas={database.readReplicas.map((r) => ({
+          id: r.id ?? `${database.id}-ro-${r.name}`,
+          name: r.name,
+        }))}
+      />
       <section id="sql-console" className="scroll-mt-6">
         {/* The mounted console's height (DatabaseInfoSkeleton's): 439 px
             stacked at a 390 px phone, 375 px from sm. */}

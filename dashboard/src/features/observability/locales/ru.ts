@@ -324,6 +324,11 @@ const ruObservability: Record<string, TranslationEntry> = {
     description:
       "Link under the card when the workspace default sets the destination",
   },
+  "observability.serviceSetByPostgres": {
+    message: "Задано потоком логов Postgres",
+    description:
+      "Link under a read replica's card when its Postgres's override sets the destination",
+  },
   "observability.serviceUsingDefault": {
     message: "Используется значение рабочего пространства по умолчанию",
     description:

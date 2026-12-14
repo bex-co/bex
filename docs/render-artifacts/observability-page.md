@@ -48,6 +48,7 @@ Title "Log Stream", description "Forward Render service logs to your third-party
   - "Don't forward this service's logs": "Do not forward service logs to any log stream, overriding the workspace default (if set)."
   - The dialog opens on "Forward to a different destination" on Scale, else on "Don't forward". Saving sends `updateLogStream` with `resourceId`, `preview: send`, and `setting: send` plus `endpoint` and `token`, or `setting: drop`.
 - **Reset to default:** a prompt "Reset to default log stream" ("Confirm and reset", "Cancel"), showing the workspace default's endpoint and token (bullets) read-only, then `deleteLogStreamSetting` with `resourceId`.
+- **Postgres, read replica and Key Value Info (w2/m1102, bundle read 2026-12-13):** Render draws this same component, word for word, in the Postgres Info page (after Networking, before PostgreSQL Configuration Overrides; for a primary and a replica alike) and the Key Value Info page (after Networking), passing the resource's own id as `resourceId`, with the same anchor `service-log-stream` and the same plan gate (`hasServiceLogStreams`: tiers 2 and 3). Nothing differs from the service section but the resource, so its description still says "service". bex builds one component for all of them.
 - **Plans** (`ownerLogStreamEligability` reads `owner.tier` and `owner.permissions.manageLogStreams`): service overrides appear for tiers 2 and 3 (Pro and Scale), a redirect needs tier 3. Hobby (tier 1) has no service override section at all.
 
 ## Metrics Stream section

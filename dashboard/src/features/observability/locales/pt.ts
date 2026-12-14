@@ -325,6 +325,11 @@ const ptObservability: Record<string, TranslationEntry> = {
     description:
       "Link under the card when the workspace default sets the destination",
   },
+  "observability.serviceSetByPostgres": {
+    message: "Definido pelo fluxo de logs do Postgres",
+    description:
+      "Link under a read replica's card when its Postgres's override sets the destination",
+  },
   "observability.serviceUsingDefault": {
     message: "Usando o padrão do workspace",
     description:

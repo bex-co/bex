@@ -27,20 +27,27 @@ import type { UseLogStreamsResult } from "@/features/observability/hooks/use-log
 const TOKEN_BULLETS = "••••••";
 
 /**
- * A service's Settings > Log Stream section (`#service-log-stream`), where
- * Render edits the service's log stream override (w6/267; Render's page,
- * docs/render-artifacts/observability-page.md): the destination the service's
- * logs go to now, and the menu that overrides or resets it. The page shows the
- * section only to a workspace whose plan allows an override (Pro and Scale), so
- * a Hobby workspace has none.
+ * A resource's Log Stream section (`#service-log-stream`), where Render edits
+ * its log stream override (w6/267; Render's page, docs/render-artifacts/
+ * observability-page.md): the destination its logs go to now, and the menu
+ * that overrides or resets it. Render draws one component, word for word, in a
+ * service's Settings and on a Postgres's and a Key Value's Info (w2/m1102
+ * t001), so one serves a service, a Postgres, a read replica and a Key Value.
+ * The page shows the section only to a workspace whose plan allows an override
+ * (Pro and Scale), so a Hobby workspace has none.
+ *
+ * `inheritFrom` is a read replica's Postgres: a replica with no override of
+ * its own follows its Postgres's, then the workspace default (ADR129 D8c).
  */
-export function ServiceLogStreamSection({
-  serviceId,
-  serviceName,
+export function LogStreamSection({
+  resourceId,
+  resourceName,
+  inheritFrom,
   streams,
 }: {
-  serviceId: string;
-  serviceName: string;
+  resourceId: string;
+  resourceName: string;
+  inheritFrom?: string;
   streams: UseLogStreamsResult;
 }) {
   const { t } = useTranslations();
@@ -49,7 +56,11 @@ export function ServiceLogStreamSection({
   const { canManage, loaded } = useCapabilities();
   const [dialog, setDialog] = useState<"override" | "reset" | null>(null);
 
-  const override = overrides.find((o) => o.resourceId === serviceId);
+  const own = overrides.find((o) => o.resourceId === resourceId);
+  const inherited = own
+    ? undefined
+    : overrides.find((o) => inheritFrom && o.resourceId === inheritFrom);
+  const override = own ?? inherited;
   const hasDefault = defaultStream.endpoint !== "";
   const dropped = override?.setting === "drop";
   const endpoint = override
@@ -60,11 +71,13 @@ export function ServiceLogStreamSection({
       ? defaultStream.endpoint
       : t("observability.tokenNone");
   const hasToken = override ? override.hasToken : defaultStream.hasToken;
-  const stateKey = override
-    ? "observability.serviceOverrides"
-    : hasDefault
-      ? "observability.serviceSetByDefault"
-      : "observability.serviceUsingDefault";
+  const stateKey = inherited
+    ? "observability.serviceSetByPostgres"
+    : override
+      ? "observability.serviceOverrides"
+      : hasDefault
+        ? "observability.serviceSetByDefault"
+        : "observability.serviceUsingDefault";
   const writable = loaded && canManage;
   const adminReason =
     loaded && !canManage ? t("observability.adminOnly") : undefined;
@@ -137,7 +150,7 @@ export function ServiceLogStreamSection({
                       {t("observability.serviceOverride")}
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      disabled={!override}
+                      disabled={!own}
                       onSelect={() => setDialog("reset")}
                     >
                       {t("observability.resetToDefault")}
@@ -159,8 +172,8 @@ export function ServiceLogStreamSection({
 
       {dialog === "override" ? (
         <OverrideDialog
-          existing={override}
-          target={{ id: serviceId, name: serviceName }}
+          existing={own}
+          target={{ id: resourceId, name: resourceName }}
           targets={[]}
           eligibility={eligibility}
           busy={actions.busy}
@@ -179,7 +192,7 @@ export function ServiceLogStreamSection({
                 hasDefault
                   ? "observability.resetBody"
                   : "observability.resetBodyNoDefault",
-                { name: serviceName, endpoint: defaultStream.endpoint },
+                { name: resourceName, endpoint: defaultStream.endpoint },
               )}
               {hasDefault ? (
                 <span className="mt-2 block">
@@ -194,7 +207,7 @@ export function ServiceLogStreamSection({
           confirmLabel={t("observability.resetConfirm")}
           destructive={false}
           pending={actions.busy}
-          onConfirm={() => void actions.resetOverride(serviceId)}
+          onConfirm={() => void actions.resetOverride(resourceId)}
         />
       ) : null}
     </Card>

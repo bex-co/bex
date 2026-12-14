@@ -1,3 +1,7 @@
+import {
+  DATASTORE_LOG_STREAM_ANCHOR,
+  replicaLogStreamAnchor,
+} from "@/features/observability/lib/log-stream-anchors";
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -340,9 +344,13 @@ function resourceDisplay(
         label: "common.createTypePostgres",
         link: (
           <Link
-            to="/databases/$databaseId"
+            to="/databases/$databaseId/info"
             params={{ databaseId: primary ?? r.id }}
-            hash={primary ? "metadata" : undefined}
+            hash={
+              primary
+                ? replicaLogStreamAnchor(r.id)
+                : DATASTORE_LOG_STREAM_ANCHOR
+            }
             className={RESOURCE_LINK_CLASS}
           >
             {r.name}
@@ -356,8 +364,9 @@ function resourceDisplay(
         label: "keyvalue.resourceType",
         link: (
           <Link
-            to="/keyvalue/$keyValueId"
+            to="/keyvalue/$keyValueId/info"
             params={{ keyValueId: r.id }}
+            hash={DATASTORE_LOG_STREAM_ANCHOR}
             className={RESOURCE_LINK_CLASS}
           >
             {r.name}

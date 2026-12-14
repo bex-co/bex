@@ -323,6 +323,11 @@ const koObservability: Record<string, TranslationEntry> = {
     description:
       "Link under the card when the workspace default sets the destination",
   },
+  "observability.serviceSetByPostgres": {
+    message: "Postgres 로그 스트림에서 설정됨",
+    description:
+      "Link under a read replica's card when its Postgres's override sets the destination",
+  },
   "observability.serviceUsingDefault": {
     message: "워크스페이스 기본값 사용 중",
     description:

@@ -6,6 +6,7 @@ import { KeyValuePlanSection } from "@/features/keyvalue/components/key-value-pl
 import { ConnectionInfoPanel } from "@/features/keyvalue/components/connection-info-panel";
 import { KeyValueNetworkingPanel } from "@/features/keyvalue/components/key-value-networking-panel";
 import { KeyValueDangerActions } from "@/features/keyvalue/components/key-value-danger-actions";
+import { DatastoreLogStreamSections } from "@/features/observability/components/datastore-log-stream-sections";
 import { useKeyValueDetail } from "@/features/keyvalue/lib/key-value-detail";
 
 /**
@@ -69,6 +70,7 @@ export function KeyValueInfoPage() {
       <section id="networking" className="scroll-mt-6">
         <KeyValueNetworkingPanel id={keyValue.id} />
       </section>
+      <DatastoreLogStreamSections id={keyValue.id} name={keyValue.name} />
       <section id="danger-zone" className="scroll-mt-6">
         <KeyValueDangerActions
           keyValue={keyValue}

@@ -348,9 +348,10 @@ describe("the overrides list", () => {
         .map((a) => [a.textContent, a.getAttribute("href")]),
     );
     expect(hrefs).toEqual({
-      "main-db": "/databases/dpg-d1abcdefghijklmnopq0",
-      "main-db-read-replica": "/databases/dpg-d1abcdefghijklmnopq0#metadata",
-      cache: "/keyvalue/red-d1abcdefghijklmnopq0",
+      "main-db": "/databases/dpg-d1abcdefghijklmnopq0/info#service-log-stream",
+      "main-db-read-replica":
+        "/databases/dpg-d1abcdefghijklmnopq0/info#service-log-stream-dpg-d1abcdefghijklmnopq0-ro-read-replica",
+      cache: "/keyvalue/red-d1abcdefghijklmnopq0/info#service-log-stream",
       nightly: "/services/crn-d1abcdefghijklmnopq0/settings#service-log-stream",
       internal:
         "/services/srv-d1abcdefghijklmnopq0/settings#service-log-stream",

@@ -30,7 +30,7 @@ Render's KV detail is a single "Info" page (plus separate Logs/Metrics tabs, out
   - **External Key Value URL** and **Valkey CLI Command**: when no IP is allow-listed at the instance level, both render as an info alert: "External traffic not allowed. Add IP addresses in the Networking section." — i.e. Render gates external connection info on a separate per-instance IP allowlist, not just a public/private toggle. Render's API still answers both strings for such a store (w9/134). Bex's model stays `public: bool` for whether the external endpoint is routed, with `spec.ipAllowList` (shipped w7/m5) as an additional source-CIDR gate on the public route; unlike Render, an empty allowlist on a public store means open, not blocked. Since w9/134 a private store's connection info answers both strings over the host it keeps, as Render's does, and the dashboard shows an equivalent note in their place ([ADR021 §2](../ADR021-keyvalue-management.md)).
   - The **Connect** dropdown (header button) duplicates the same internal/external strings in a tabbed popover (Internal/External tabs) rather than the inline section — a redundant presentation of the same two fields. bex's t005 only needs one Connect-panel, not both a dropdown and inline section; the m8 Databases detail's single reveal panel is the right scope.
 - **Networking**: instance-level IP allowlist management — bex equivalent shipped w7/m5 (detail-page Networking section over `keyValueIpAllowList`/`setKeyValueIpAllowList`; `[]string` CIDRs, no per-entry description).
-- **Log Stream**: third-party log-stream forwarding config — unrelated to this milestone, omit.
+- **Log Stream**: third-party log-stream forwarding config — outside this milestone; built later as the Info page's Log Stream section (w2/m1102).
 - **Danger zone** (bottom, unlabeled buttons resolved via DOM `data-test-id`): **"Delete Key Value Instance"** (destructive, red) and **"Suspend Key Value Instance"** (critical ghost). Delete opens a **type-to-confirm** dialog: "Type `sudo delete key value <name>` below to confirm," a single text input, and a Delete button that's disabled until the typed string matches exactly. Suspend uses the parallel `sudo suspend key value <name>` confirmation; Resume replaces it while suspended and runs immediately. The live bundle was reverified on 2026-07-17, and bex now mirrors these exact phrases and the shared bottom-row placement. Here `sudo` is confirmation copy, not a local privilege boundary.
 
 ## Pages: sidebar, routes and Info (w3-routine/m649, 2026-11-25)
@@ -72,7 +72,7 @@ In order: the title "Info", then
 2. **Compute** (`#compute`): the plan cards with Edit, then "Review your compute selection" and Upgrade compute.
 3. **Connections**: Internal Key Value URL (with Enable Internal Authentication), External Key Value URL and the Valkey CLI Command; without an IP allow list both read "External traffic not allowed. Add IP addresses in the Networking section.", linking `#networking`.
 4. **Networking**: the IP allow list.
-5. A log stream override (log streams are a [`DO_NOT_DO.md`](../../.pm/DO_NOT_DO.md) non-goal).
+5. A log stream override, built in bex's Info after Networking (w2/m1102; [observability-page.md](observability-page.md)).
 6. The delete card: Delete Key Value Instance, with Suspend beside it.
 
 **Logs** is the shared log viewer. **Metrics** is the metric groups, with an upgrade link to `/plan` where a free instance's disk chart has no data.
