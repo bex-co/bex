@@ -171,6 +171,7 @@ var restCreateRules = map[string]wireRule{
 		map[string]any{"enabled": true, "min": 1, "max": 3, "criteria": map[string]any{"cpu": map[string]any{"enabled": true, "percentage": 80}, "memory": map[string]any{"enabled": false, "percentage": 0}}},
 	),
 	"serviceDetails.pullRequestPreviewsEnabled": refused(true, false),
+	"serviceDetails.internalRouting":            refused(nil, "ipOnly"), // granted per workspace on Render (w22/056)
 	"serviceDetails.buildSourceId":              to("BuildSourceID"),
 	"serviceDetails.disk.name":                  to("Disk"),
 	"serviceDetails.disk.mountPath":             to("Disk"),

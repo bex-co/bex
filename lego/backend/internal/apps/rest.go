@@ -444,9 +444,26 @@ type serviceDetailsReq struct {
 	// PullRequestPreviewsEnabled is refused by name like previews (PR previews
 	// are a recorded non-goal).
 	PullRequestPreviewsEnabled json.RawMessage `json:"pullRequestPreviewsEnabled"`
+	// InternalRouting is Render's webServiceDetailsPOST internalRouting
+	// (`ipOnly`), which only its generated clients know and Render grants to
+	// workspaces one by one: refused by name (internalRoutingRefusal, w22/056).
+	InternalRouting json.RawMessage `json:"internalRouting"`
 	// BuildSourceID links the new service to a Render Build Source, which
 	// then provides all its source and build configuration (w2/m254 t005).
 	BuildSourceID *string `json:"buildSourceId"`
+}
+
+// internalRoutingRefusal refuses Render's serviceDetails.internalRouting
+// (w22/056, ADR018 § Render operation omissions): a service never starts with
+// routing other than what its caller asked for. null asks for nothing, as an
+// omitted field does, and both are Render's standard routing.
+func internalRoutingRefusal(value json.RawMessage) error {
+	if len(value) == 0 || string(value) == "null" {
+		return nil
+	}
+	return core.NewBadRequestError("SERVICE_INTERNAL_ROUTING_UNSUPPORTED",
+		"internal routing (serviceDetails.internalRouting) is not available on bex: create the service without it, and other services reach it through standard routing",
+		map[string]any{"field": "serviceDetails.internalRouting"})
 }
 
 // serviceDiskReq is Render's `serviceDisk` create schema.
@@ -1573,6 +1590,11 @@ func (s *Service) decodeCreateService(r *http.Request) (CreateRequest, error) {
 	}
 	if field := req.unsupportedField(); field != "" {
 		return CreateRequest{}, fmt.Errorf("%w: services %s is not supported by this platform", core.ErrBadRequest, field)
+	}
+	if req.ServiceDetails != nil {
+		if err := internalRoutingRefusal(req.ServiceDetails.InternalRouting); err != nil {
+			return CreateRequest{}, err
+		}
 	}
 	req.DryRun = core.DryRunRequested(r, req.DryRun)
 	defaultOwnerID, _ := s.Tenant(r.Context())

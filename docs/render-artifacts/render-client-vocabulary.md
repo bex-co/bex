@@ -32,5 +32,5 @@ Read 2026-12-10: render-oss/cli v2.43.0 and render-oss/sdk typescript/v1.15.0 kn
 | `field SandboxDetailResponse sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888) |
 | `field SandboxPOST exposedPorts` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): a create exposes them (`createPorts`) |
 | `field SandboxPOST sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888); refused by name (`refuseNotOfferedCreateFields`) |
-| `field WebServiceDetails internalRouting` | omitted | w22/056: Render's `internalRouting` (`ipOnly`), granted per workspace |
-| `field WebServiceDetailsPOST internalRouting` | omitted | w22/056: Render's `internalRouting` (`ipOnly`), granted per workspace |
+| `field WebServiceDetails internalRouting` | omitted | ADR018 § Render operation omissions: Render internal routing on a web service (granted per workspace); a read carries none, Render's answer for standard routing |
+| `field WebServiceDetailsPOST internalRouting` | omitted | ADR018 § Render operation omissions: Render internal routing on a web service (granted per workspace); refused by name (`internalRoutingRefusal`) |
