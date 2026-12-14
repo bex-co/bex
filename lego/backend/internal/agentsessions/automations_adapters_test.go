@@ -629,7 +629,7 @@ func TestAutomationRunAndRunsAdapters(t *testing.T) {
 func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
 	a := newAutomationAdapters(t)
 
-	// MCP exact repro: create disabled (v1) -> pause (v2) -> resume (v3, not v4).
+	// MCP exact repro: create disabled (v1) -> pause on disabled (no-op, v1) -> resume (v2, not v3).
 	disabledBody := automationBody("qa-mcp-ver")
 	disabledBody["enabled"] = false
 	created, text := a.mcp("create_agent_automation", withOwner(disabledBody), "dev")
@@ -638,32 +638,32 @@ func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
 	}
 	id := created["id"].(string)
 	paused, text := a.mcp("pause_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
-	if text != "" || paused["version"] != float64(2) || paused["enabled"] != false || paused["nextFireAt"] != nil {
+	if text != "" || paused["version"] != float64(1) || paused["enabled"] != false || paused["nextFireAt"] != nil {
 		t.Fatalf("MCP pause = %v (%s)", paused, text)
 	}
 	resumed, text := a.mcp("resume_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
-	if text != "" || resumed["version"] != float64(3) || resumed["enabled"] != true || resumed["nextFireAt"] == nil {
+	if text != "" || resumed["version"] != float64(2) || resumed["enabled"] != true || resumed["nextFireAt"] == nil {
 		t.Fatalf("MCP resume = %v (%s)", resumed, text)
 	}
 
-	// GraphQL pause (v4) -> resume (v5).
+	// GraphQL pause on active (v3) -> resume (v4).
 	data, code := a.gql(fmt.Sprintf(`mutation { pauseAgentAutomation(ownerId: "tea-a", id: %q) { version enabled nextFireAt } }`, id), "dev")
 	gqlPaused, _ := data["pauseAgentAutomation"].(map[string]any)
-	if code != "" || gqlPaused["version"] != 4 || gqlPaused["enabled"] != false || gqlPaused["nextFireAt"] != nil {
+	if code != "" || gqlPaused["version"] != 3 || gqlPaused["enabled"] != false || gqlPaused["nextFireAt"] != nil {
 		t.Fatalf("GraphQL pause = %v (%s)", data, code)
 	}
 	data, code = a.gql(fmt.Sprintf(`mutation { resumeAgentAutomation(ownerId: "tea-a", id: %q) { version enabled nextFireAt } }`, id), "dev")
 	gqlResumed, _ := data["resumeAgentAutomation"].(map[string]any)
-	if code != "" || gqlResumed["version"] != 5 || gqlResumed["enabled"] != true || gqlResumed["nextFireAt"] == nil {
+	if code != "" || gqlResumed["version"] != 4 || gqlResumed["enabled"] != true || gqlResumed["nextFireAt"] == nil {
 		t.Fatalf("GraphQL resume = %v (%s)", data, code)
 	}
 
-	// Take-over of creator_lost_access across MCP (v6 -> v7) and GraphQL (v8 -> v9).
+	// Take-over of creator_lost_access across MCP (v5 -> v6) and GraphQL (v7 -> v8).
 	if _, err := a.fake.SetAgentAutomationPaused(context.Background(), id, true, AutomationPausedCreatorLostAccess); err != nil {
 		t.Fatal(err)
 	}
 	mcpTaken, text := a.mcp("take_over_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "admin")
-	if text != "" || mcpTaken["version"] != float64(7) || mcpTaken["enabled"] != true || mcpTaken["createdBy"] != "admin" || mcpTaken["nextFireAt"] == nil {
+	if text != "" || mcpTaken["version"] != float64(6) || mcpTaken["enabled"] != true || mcpTaken["createdBy"] != "admin" || mcpTaken["nextFireAt"] == nil {
 		t.Fatalf("MCP take-over = %v (%s)", mcpTaken, text)
 	}
 	if _, err := a.fake.SetAgentAutomationPaused(context.Background(), id, true, AutomationPausedCreatorLostAccess); err != nil {
@@ -671,7 +671,7 @@ func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
 	}
 	data, code = a.gql(fmt.Sprintf(`mutation { takeOverAgentAutomation(ownerId: "tea-a", id: %q) { version enabled createdBy pausedReason nextFireAt } }`, id), "admin")
 	gqlTaken, _ := data["takeOverAgentAutomation"].(map[string]any)
-	if code != "" || gqlTaken["version"] != 9 || gqlTaken["enabled"] != true || gqlTaken["createdBy"] != "admin" || gqlTaken["pausedReason"] != nil || gqlTaken["nextFireAt"] == nil {
+	if code != "" || gqlTaken["version"] != 8 || gqlTaken["enabled"] != true || gqlTaken["createdBy"] != "admin" || gqlTaken["pausedReason"] != nil || gqlTaken["nextFireAt"] == nil {
 		t.Fatalf("GraphQL take-over = %v (%s)", data, code)
 	}
 }
@@ -974,5 +974,113 @@ func TestAutomationDecodeErrorsNeverEchoCallerInput(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAutomationPauseIdempotentAndPreservesPlatformPauseAcrossSurfaces guards
+// w34-routine/158 across MCP, REST, and GraphQL: pausing an active automation
+// clears nextFireAt and bumps version once; repeating pause across all three
+// surfaces keeps version and updatedAt unchanged; pausing a platform-paused
+// automation preserves pausedReason/pausedAt and keeps Update(enabled: true)
+// refused with CodeAutomationPaused.
+func TestAutomationPauseIdempotentAndPreservesPlatformPauseAcrossSurfaces(t *testing.T) {
+	a := newAutomationAdapters(t)
+
+	// Repro from w34-routine/158: create disabled -> resume (sets nextFireAt) ->
+	// pause once (clears nextFireAt, bumps version +1), then repeat pause on
+	// MCP, REST, and GraphQL (version and updatedAt must not move).
+	body := automationBody("qa-pause-noop")
+	body["enabled"] = false
+	created, text := a.mcp("create_agent_automation", withOwner(body), "dev")
+	if text != "" || created["version"] != float64(1) || created["enabled"] != false || created["nextFireAt"] != nil {
+		t.Fatalf("MCP create disabled = %v (%s)", created, text)
+	}
+	id := created["id"].(string)
+
+	resumed, text := a.mcp("resume_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" || resumed["version"] != float64(2) || resumed["enabled"] != true || resumed["nextFireAt"] == nil {
+		t.Fatalf("MCP resume = %v (%s)", resumed, text)
+	}
+
+	firstPaused, text := a.mcp("pause_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" || firstPaused["version"] != float64(3) || firstPaused["enabled"] != false || firstPaused["nextFireAt"] != nil {
+		t.Fatalf("MCP first pause = %v (%s)", firstPaused, text)
+	}
+	wantUpdatedAt := firstPaused["updatedAt"].(string)
+	if wantUpdatedAt == resumed["updatedAt"].(string) {
+		t.Errorf("first pause did not advance updatedAt: %s", wantUpdatedAt)
+	}
+
+	// Repeat pause on MCP, REST, and GraphQL must be no-ops.
+	mcpAgain, text := a.mcp("pause_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" || mcpAgain["version"] != float64(3) || mcpAgain["enabled"] != false || mcpAgain["nextFireAt"] != nil || mcpAgain["updatedAt"] != wantUpdatedAt {
+		t.Fatalf("MCP repeat pause = %v (%s), want version=3 updatedAt=%s", mcpAgain, text, wantUpdatedAt)
+	}
+
+	status, restAgain := a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/pause?ownerId=tea-a", `{}`, "dev")
+	if status != http.StatusOK || restAgain["version"] != float64(3) || restAgain["enabled"] != false || restAgain["nextFireAt"] != nil || restAgain["updatedAt"] != wantUpdatedAt {
+		t.Fatalf("REST repeat pause = %d %v, want version=3 updatedAt=%s", status, restAgain, wantUpdatedAt)
+	}
+
+	data, code := a.gql(fmt.Sprintf(`mutation { pauseAgentAutomation(ownerId: "tea-a", id: %q) { id enabled version updatedAt nextFireAt pausedReason } }`, id), "dev")
+	if code != "" {
+		t.Fatalf("GraphQL repeat pause code = %s", code)
+	}
+	gqlAgain, _ := data["pauseAgentAutomation"].(map[string]any)
+	if gqlAgain["version"] != 3 || gqlAgain["enabled"] != false || gqlAgain["nextFireAt"] != nil || !sameAutomationValue(gqlAgain["updatedAt"], wantUpdatedAt) {
+		t.Fatalf("GraphQL repeat pause = %v, want version=3 updatedAt~%s", gqlAgain, wantUpdatedAt)
+	}
+
+	// Platform-paused automation: manual pause across MCP, REST, and GraphQL
+	// must preserve pausedReason, pausedAt, version, and updatedAt, and
+	// subsequent Update(enabled: true) must still fail with CodeAutomationPaused.
+	plat, err := a.fake.SetAgentAutomationPaused(context.Background(), id, true, AutomationPausedRepeatedFailures)
+	if err != nil || plat.PausedAt == nil || plat.PausedReason != AutomationPausedRepeatedFailures {
+		t.Fatalf("seed platform pause = %+v, %v", plat, err)
+	}
+	wantPlatVersion := plat.Version
+	wantPlatUpdatedAt := plat.UpdatedAt.Format(time.RFC3339Nano)
+
+	mcpPlat, text := a.mcp("pause_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" || mcpPlat["version"] != float64(wantPlatVersion) || mcpPlat["pausedReason"] != AutomationPausedRepeatedFailures ||
+		mcpPlat["nextFireAt"] != nil || !sameAutomationValue(mcpPlat["updatedAt"], wantPlatUpdatedAt) {
+		t.Fatalf("MCP pause on platform-paused = %v (%s), want version=%d pausedReason=%s", mcpPlat, text, wantPlatVersion, AutomationPausedRepeatedFailures)
+	}
+
+	status, restPlat := a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/pause?ownerId=tea-a", `{}`, "admin")
+	if status != http.StatusOK || restPlat["version"] != float64(wantPlatVersion) || restPlat["pausedReason"] != AutomationPausedRepeatedFailures ||
+		restPlat["nextFireAt"] != nil || !sameAutomationValue(restPlat["updatedAt"], wantPlatUpdatedAt) {
+		t.Fatalf("REST pause on platform-paused = %d %v, want version=%d pausedReason=%s", status, restPlat, wantPlatVersion, AutomationPausedRepeatedFailures)
+	}
+
+	data, code = a.gql(fmt.Sprintf(`mutation { pauseAgentAutomation(ownerId: "tea-a", id: %q) { id enabled version updatedAt nextFireAt pausedReason } }`, id), "dev")
+	if code != "" {
+		t.Fatalf("GraphQL pause on platform-paused code = %s", code)
+	}
+	gqlPlat, _ := data["pauseAgentAutomation"].(map[string]any)
+	if gqlPlat["version"] != wantPlatVersion || gqlPlat["pausedReason"] != AutomationPausedRepeatedFailures ||
+		gqlPlat["nextFireAt"] != nil || !sameAutomationValue(gqlPlat["updatedAt"], wantPlatUpdatedAt) {
+		t.Fatalf("GraphQL pause on platform-paused = %v, want version=%d pausedReason=%s", gqlPlat, wantPlatVersion, AutomationPausedRepeatedFailures)
+	}
+
+	stored, err := a.fake.GetAgentAutomation(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.PausedReason != AutomationPausedRepeatedFailures || stored.PausedAt == nil || !stored.PausedAt.Equal(*plat.PausedAt) ||
+		stored.Version != wantPlatVersion || !stored.UpdatedAt.Equal(plat.UpdatedAt) {
+		t.Fatalf("stored row after cross-surface pauses = %+v, want pausedReason=%s pausedAt=%v version=%d updatedAt=%v",
+			stored, AutomationPausedRepeatedFailures, plat.PausedAt, wantPlatVersion, plat.UpdatedAt)
+	}
+
+	// Update(enabled: true) must still be refused with CodeAutomationPaused on every surface.
+	if _, msg := a.mcp("update_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id, "enabled": true}, "dev"); !strings.Contains(msg, CodeAutomationPaused) {
+		t.Errorf("MCP update enabled=true after manual pause on platform-paused = %q, want %s", msg, CodeAutomationPaused)
+	}
+	if status, errBody := a.rest(http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", `{"enabled":true}`, "dev"); status != http.StatusConflict || errBody["code"] != CodeAutomationPaused {
+		t.Errorf("REST PATCH enabled=true after manual pause on platform-paused = %d %v, want 409 %s", status, errBody, CodeAutomationPaused)
+	}
+	if _, code := a.gql(fmt.Sprintf(`mutation { updateAgentAutomation(ownerId: "tea-a", id: %q, input: {enabled: true}) { id } }`, id), "dev"); code != CodeAutomationPaused {
+		t.Errorf("GraphQL update enabled=true after manual pause on platform-paused code = %q, want %s", code, CodeAutomationPaused)
 	}
 }

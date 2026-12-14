@@ -325,15 +325,37 @@ func (s *PGStore) DeleteAgentAutomation(ctx context.Context, id string) error {
 
 // SetAgentAutomationPaused pauses an automation (enabled=false, next_fire_at=NULL,
 // with reason) or resumes it (enabled=true, no reason, consecutive failures and
-// the email failure streak reset), and bumps the version. A pause with a reason
-// is a platform pause: it stamps paused_at once (a repeated pause keeps it) and
-// leaves the pause to be notified (w9/m343). A manual pause or a resume clears
-// both. Callers resuming an automation with a computed next_fire_at and
-// optimistic concurrency check use ResumeAgentAutomation so enablement,
-// next_fire_at, and optional created_by commit in one UPDATE.
+// the email failure streak reset), and bumps the version. A manual pause
+// (paused=true, reason="") is a no-op when the row is already disabled,
+// preserving version, updated_at, and any platform pause metadata. A pause with
+// a reason is a platform pause: it stamps paused_at once (a repeated pause keeps
+// it) and leaves the pause to be notified (w9/m343). A resume clears both.
+// Callers resuming an automation with a computed next_fire_at and optimistic
+// concurrency check use ResumeAgentAutomation so enablement, next_fire_at, and
+// optional created_by commit in one UPDATE.
 func (s *PGStore) SetAgentAutomationPaused(ctx context.Context, id string, paused bool, reason string) (AgentAutomation, error) {
 	if !textBindable(id) {
 		return AgentAutomation{}, ErrNotFound
+	}
+	if paused && reason == "" {
+		out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
+			UPDATE agent_automations
+			SET enabled = false,
+			    next_fire_at = NULL,
+			    paused_reason = NULL,
+			    paused_at = NULL,
+			    pause_notified_at = NULL,
+			    version = version + 1,
+			    updated_at = now()
+			WHERE id = $1 AND enabled
+			RETURNING `+agentAutomationColumns, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return s.GetAgentAutomation(ctx, id)
+		}
+		if err != nil {
+			return AgentAutomation{}, classify("agent automation", err)
+		}
+		return out, nil
 	}
 	out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
 		UPDATE agent_automations

@@ -611,11 +611,16 @@ func (s *Service) DeleteAgentAutomation(ctx context.Context, ownerID, ref string
 }
 
 // PauseAgentAutomation stops an automation firing (the creator or an admin).
-// A manual pause carries no pausedReason: it is a disabled automation.
+// A manual pause carries no pausedReason: it is a disabled automation. Pausing
+// an already-paused or disabled automation changes nothing: it preserves
+// version, updatedAt, and any platform pause metadata.
 func (s *Service) PauseAgentAutomation(ctx context.Context, ownerID, ref string) (AgentAutomation, error) {
 	row, _, err := s.scopeAutomationManaged(ctx, ownerID, ref)
 	if err != nil {
 		return AgentAutomation{}, err
+	}
+	if !row.Enabled {
+		return s.namedAutomation(ctx, row)
 	}
 	updated, err := s.Automations.SetAgentAutomationPaused(ctx, row.ID, true, "")
 	return s.automationResult(ctx, updated, err, ref)

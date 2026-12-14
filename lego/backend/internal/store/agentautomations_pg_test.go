@@ -111,11 +111,23 @@ func TestPGAgentAutomationsCRUD(t *testing.T) {
 
 	// Pause and atomic resume.
 	paused, err := s.SetAgentAutomationPaused(ctx, other.ID, true, "repeated_failures")
-	if err != nil || paused.Enabled || paused.PausedReason != "repeated_failures" || paused.NextFireAt != nil || paused.Version != other.Version+1 {
+	if err != nil || paused.Enabled || paused.PausedReason != "repeated_failures" || paused.PausedAt == nil || paused.NextFireAt != nil || paused.Version != other.Version+1 {
 		t.Fatalf("pause = %+v err=%v", paused, err)
+	}
+	// A manual pause on a platform-paused row must be a no-op and preserve
+	// paused_reason, paused_at, version, and updated_at (w34-routine/158).
+	manualOverPlatform, err := s.SetAgentAutomationPaused(ctx, other.ID, true, "")
+	if err != nil || manualOverPlatform.Enabled || manualOverPlatform.PausedReason != "repeated_failures" ||
+		manualOverPlatform.PausedAt == nil || !manualOverPlatform.PausedAt.Equal(*paused.PausedAt) ||
+		manualOverPlatform.NextFireAt != nil || manualOverPlatform.Version != paused.Version ||
+		!manualOverPlatform.UpdatedAt.Equal(paused.UpdatedAt) {
+		t.Fatalf("manual pause over platform pause = %+v err=%v (want unchanged %+v)", manualOverPlatform, err, paused)
 	}
 	if _, err := s.SetAgentAutomationPaused(ctx, other.ID, true, "bogus"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bogus reason = %v", err)
+	}
+	if _, err := s.SetAgentAutomationPaused(ctx, ids.New(ids.AgentAutomation), true, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("manual pause missing = %v", err)
 	}
 	if _, err := s.SetAgentAutomationPaused(ctx, ids.New(ids.AgentAutomation), false, ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("pause missing = %v", err)
@@ -145,6 +157,18 @@ func TestPGAgentAutomationsCRUD(t *testing.T) {
 		resumed.ConsecutiveFailures != 0 || resumed.NotifyFailureStreak != 0 || resumed.CreatedBy != other.CreatedBy ||
 		resumed.NextFireAt == nil || !resumed.NextFireAt.Equal(nextResume) || resumed.Version != paused.Version+1 {
 		t.Fatalf("atomic resume = %+v err=%v", resumed, err)
+	}
+	// Manual pause on an active row clears next_fire_at and bumps version once;
+	// repeating manual pause on the now-disabled row is a no-op (w34-routine/158).
+	manualPaused, err := s.SetAgentAutomationPaused(ctx, other.ID, true, "")
+	if err != nil || manualPaused.Enabled || manualPaused.PausedReason != "" || manualPaused.PausedAt != nil ||
+		manualPaused.NextFireAt != nil || manualPaused.Version != resumed.Version+1 || !manualPaused.UpdatedAt.After(resumed.UpdatedAt) {
+		t.Fatalf("manual pause = %+v err=%v (resumed=%+v)", manualPaused, err, resumed)
+	}
+	manualPausedAgain, err := s.SetAgentAutomationPaused(ctx, other.ID, true, "")
+	if err != nil || manualPausedAgain.Enabled || manualPausedAgain.NextFireAt != nil ||
+		manualPausedAgain.Version != manualPaused.Version || !manualPausedAgain.UpdatedAt.Equal(manualPaused.UpdatedAt) {
+		t.Fatalf("repeat manual pause = %+v err=%v (want unchanged %+v)", manualPausedAgain, err, manualPaused)
 	}
 	pausedTakeOver, err := s.SetAgentAutomationPaused(ctx, other.ID, true, AutomationPausedCreatorLostAccess)
 	if err != nil || pausedTakeOver.Enabled || pausedTakeOver.NextFireAt != nil {
