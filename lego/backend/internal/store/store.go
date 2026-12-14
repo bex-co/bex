@@ -4316,9 +4316,21 @@ func (s *PGStore) DeployIDByGeneration(ctx context.Context, appID string, genera
 }
 
 // DeployRefs are the public ids a log line is tagged with: the deploy a
-// release belongs to and, when that release came from a build source, its
-// build (bld-). Build is "" for every other release.
+// release belongs to and its build (bld-): the build source build a release
+// shipped from, else the deploy's own build id (id.Rekind of its dep- id), so
+// a deploy that builds is never left without one (w2/129). Build is "" only
+// when Deploy is.
 type DeployRefs struct{ Deploy, Build string }
+
+// withBuild fills a row's build id: the recorded build source build, else the
+// deploy's own Rekind-ed id. The id derives from the deploy id, so rows
+// written before this answer too and no migration is needed.
+func withBuild(r DeployRefs) DeployRefs {
+	if r.Build == "" && r.Deploy != "" {
+		r.Build, _ = ids.Rekind(ids.Build, r.Deploy)
+	}
+	return r
+}
 
 // DeployRefsByGeneration is DeployIDByGeneration with the deploy's build id:
 // the zero value when appID has no deploy at generation.
@@ -4330,7 +4342,7 @@ func (s *PGStore) DeployRefsByGeneration(ctx context.Context, appID string, gene
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DeployRefs{}, nil
 	}
-	return r, err
+	return withBuild(r), err
 }
 
 // LiveDeployRefs is appID's newest live deploy and its build id, for a service
@@ -4344,7 +4356,7 @@ func (s *PGStore) LiveDeployRefs(ctx context.Context, appID string) (DeployRefs,
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DeployRefs{}, nil
 	}
-	return r, err
+	return withBuild(r), err
 }
 
 // RanImage is what a deploy put into the cluster, known once it goes live:
