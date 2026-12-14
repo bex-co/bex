@@ -2490,8 +2490,8 @@ spec:
       infrastructureRef:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: HCloudMachineTemplate
-        name: bex-platform-k134-cx33
-      version: v1.34.9
+        name: bex-platform-k135-cx33
+      version: v1.35.12
   rolloutAfter: "2026-11-12T09:29:32Z" # CVE-2026-98432: roll every machine onto the kernel-6.8.0-149 snapshot (w1/144)
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
