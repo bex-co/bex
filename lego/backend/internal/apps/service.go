@@ -8590,6 +8590,17 @@ func (s *Service) GetAutoscaling(ctx context.Context, name string) (AutoscalingV
 // .../autoscaling). Validates min ≤ max and that at least one target is set.
 // The autoscaling config is written directly to the CR spec (not row-first,
 // like SetRootDir) — autoscaling is not a projection-owned field.
+// authorizeSetAutoscaling is SetAutoscaling's authorization head: REST's
+// autoscaling PUT adapter runs it before judging the Render body's criteria,
+// so an unauthorized caller reads the authz refusal, never that 400.
+// SetAutoscaling re-runs the head on its own path, so it changes nothing for
+// an authorized caller. The verb is explicit so the denial audits as the
+// SetAutoscaling call recorded.
+func (s *Service) authorizeSetAutoscaling(ctx context.Context, name string) error {
+	_, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), "apps.SetAutoscaling", core.RelCanCreate, name)
+	return err
+}
+
 func (s *Service) SetAutoscaling(ctx context.Context, name string, req SetAutoscalingRequest) (AutoscalingView, error) {
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {

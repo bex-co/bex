@@ -1684,6 +1684,11 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		if err := core.DecodeJSON(r, &req); err != nil {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
+		// Authorize before judging the name's presence, like addOne: an
+		// unauthorized caller reads the authz refusal, never that 400.
+		if err := s.authorizeAddDomain(r.Context(), r.PathValue("id")); err != nil {
+			return nil, err
+		}
 		if req.Name == "" {
 			return nil, fmt.Errorf("%w: name: must not be blank", core.ErrBadRequest)
 		}
@@ -1729,6 +1734,12 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 		}
 		req, enable, err := setAutoscalingRequestFromRender(body)
 		if err != nil {
+			// Authorize before surfacing the criteria refusal, like
+			// SetAutoscaling: an unauthorized caller reads the authz
+			// refusal, never that 400.
+			if authErr := s.authorizeSetAutoscaling(r.Context(), r.PathValue("id")); authErr != nil {
+				return nil, authErr
+			}
 			return nil, err
 		}
 		if !enable {
@@ -1838,6 +1849,12 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 			Priority *int `json:"priority"`
 		}](r)
 		if err != nil {
+			return nil, err
+		}
+		// Authorize before judging the priority's presence, like
+		// MoveRoute: an unauthorized caller reads the authz refusal,
+		// never that 400.
+		if err := s.authorizeMoveRoute(r.Context(), r.PathValue("id")); err != nil {
 			return nil, err
 		}
 		if body.Priority == nil {

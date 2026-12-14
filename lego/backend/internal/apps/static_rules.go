@@ -82,10 +82,36 @@ func (s *Service) authorizeStaticSiteEdit(ctx context.Context, name string) (*ap
 	if err != nil {
 		return nil, err
 	}
+	return requireStaticSiteApp(a, name)
+}
+
+// authorizeStaticSiteEditAs is authorizeStaticSiteEdit with the audit verb
+// named by the caller, for an adapter head that reaches the seam through a
+// closure (see authorizeMoveRoute).
+func (s *Service) authorizeStaticSiteEditAs(ctx context.Context, verb, name string) (*appv1alpha1.App, error) {
+	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), verb, core.RelCanCreate, name)
+	if err != nil {
+		return nil, err
+	}
+	return requireStaticSiteApp(a, name)
+}
+
+func requireStaticSiteApp(a *appv1alpha1.App, name string) (*appv1alpha1.App, error) {
 	if err := requireStaticSite(a, name); err != nil {
 		return nil, err
 	}
 	return a, nil
+}
+
+// authorizeMoveRoute is MoveRoute's authorization head: REST's patch-route
+// adapter runs it before judging the body's priority presence, so an
+// unauthorized caller reads the authz refusal, never that 400. MoveRoute
+// re-runs the head on its own path, so the head changes nothing for an
+// authorized caller. The verb is explicit so the denial audits as the
+// MoveRoute call recorded.
+func (s *Service) authorizeMoveRoute(ctx context.Context, name string) error {
+	_, err := s.authorizeStaticSiteEditAs(ctx, "apps.MoveRoute", name)
+	return err
 }
 
 // editStaticRules authorizes and applies one rule edit to a static_site, as
