@@ -174,7 +174,9 @@ assert "CA hint above measured allocatable" 1 "$d" "EXCEEDS measured allocatable
 
 # ── RED (t004): an unmeasured server type may not become a build pool ────────
 d="$(fixture unmeasured-type)"
-yq -i '(select(.kind == "HCloudMachineTemplate" and .metadata.name == "bex-tenant-burst-k134-cx33-build")
+# A Kubernetes roll keeps the previous template alongside the active one.
+N="$(yq -N 'select(.kind == "MachineDeployment" and .metadata.name == "bex-tenant-burst") | .spec.template.spec.infrastructureRef.name' "$d/cluster.yaml")" \
+yq -i '(select(.kind == "HCloudMachineTemplate" and .metadata.name == strenv(N))
         | .spec.template.spec.type) = "cax31"' "$d/cluster.yaml"
 assert "build pool on an unmeasured server type" 1 "$d" "unmeasured server type"
 
