@@ -25,6 +25,7 @@ import {
   isLiveTail,
   isPresetRange,
   logRangeEndMs,
+  reachesRetentionFloor,
   type LogRange,
 } from "../lib/log-range";
 import {
@@ -50,7 +51,7 @@ import {
 import type { LogRowMenuItems } from "./log-row-menu";
 import { LogClearedState, LogExplorerActions } from "./log-explorer";
 import { useClearedLines, useLogExplorer } from "../hooks/use-log-explorer";
-import { LogEmptyState } from "./log-empty-state";
+import { LogEmptyState, LogRetentionEnd } from "./log-empty-state";
 import { LogLineList } from "./log-line-list";
 import { LogPanelSkeleton } from "./log-panel-skeleton";
 import { LogPanelState } from "./log-panel-state";
@@ -367,6 +368,13 @@ export function ProjectLogViewer({
             loadingOlder={history.loadingOlder}
             onLoadOlder={history.loadOlder}
           />
+        ) : !narrowed &&
+          reachesRetentionFloor(
+            historyWindow,
+            rangeBound,
+            history.lines[0]?.timestamp,
+          ) ? (
+          <LogRetentionEnd />
         ) : null}
         {tailing && stream.status === "error" ? <StreamDisconnected /> : null}
         <div className={cn(explorer.maximized && LOG_MAXIMIZED_LIST_CLASS)}>

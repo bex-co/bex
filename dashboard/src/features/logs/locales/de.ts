@@ -461,6 +461,16 @@ const deLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
   },
+  "logs.retentionEmptyStream": {
+    message: "Wenn du Logs länger aufbewahren musst, erwäge {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEmptyBody on the plan that keeps logs longest (Render: Scale and higher); link is a link to the log streams docs whose text is logs.retentionEmptyStreamLink",
+  },
+  "logs.retentionEmptyStreamLink": {
+    message: "deine Logs an einen Syslog-kompatiblen Anbieter zu streamen.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEmptyStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
+  },
   "logs.retentionEmptyRuntime": {
     message:
       "Wenn du neue Logs erwartet hast, verhindert möglicherweise etwas, dass sie ausgegeben werden. Prüfe, ob der Dienst bereitgestellt ist und läuft.",
@@ -501,6 +511,42 @@ const deLogs: Record<string, TranslationEntry> = {
     message: "ein Upgrade deines Workspace",
     description:
       "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
+  "logs.rangeEmptyExpiredStream": {
+    message: "Erwäge einen {stream}.",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, on the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink",
+  },
+  "logs.rangeEmptyExpiredStreamOrUpgrade": {
+    message: "Erwäge einen {stream} oder {upgrade}.",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, below the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink, upgrade a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredStreamLink": {
+    message: "Log-Stream",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.rangeEmptyExpiredStream and logs.rangeEmptyExpiredStreamOrUpgrade, opening the log streams docs",
+  },
+  "logs.retentionEnd": {
+    message:
+      "Keine weiteren Logs vorhanden. Ältere Einträge liegen außerhalb der {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): the line in place of Load older once paging back reaches the workspace plan's retention floor; link is a link to the logging docs whose text is logs.retentionEndLink",
+  },
+  "logs.retentionEndLink": {
+    message: "Log-Aufbewahrungsdauer deines Kontos.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEnd, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.retentionEndStream": {
+    message: "Erwäge einen {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEnd when the workspace has no default log stream; link is a link to the log streams docs whose text is logs.retentionEndStreamLink",
+  },
+  "logs.retentionEndStreamLink": {
+    message: "Log-Stream.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
   "logs.openInMetrics": {
     message: "In Metriken öffnen",

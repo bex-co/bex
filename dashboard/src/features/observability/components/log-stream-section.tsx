@@ -19,7 +19,7 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { LOG_STREAMS_DOCS } from "@/features/observability/components/default-destination-dialog";
+import { LOG_STREAMS_DOCS } from "@/features/observability/lib/log-stream-anchors";
 import { OverrideDialog } from "@/features/observability/components/override-dialog";
 import { useLogStreamActions } from "@/features/observability/hooks/use-log-stream-actions";
 import type { UseLogStreamsResult } from "@/features/observability/hooks/use-log-streams";

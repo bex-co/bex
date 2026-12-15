@@ -648,6 +648,21 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Button on a Free service's Application Metrics banner that opens its Compute page (Render's words, w4/m728)",
   },
+  "metrics.streamPrompt": {
+    message: "想把指标流式传输到其他可观测性工具吗？",
+    description:
+      "Metrics pages of services, cron jobs, Postgres and Key Value (w6/m1100, Render's words): the dismissible banner above the charts and the centred line under them",
+  },
+  "metrics.streamPromptAction": {
+    message: "前往集成",
+    description:
+      "Metrics pages (w6/m1100, Render's words): link after metrics.streamPrompt to the Observability page's Metrics Stream section (Render's Integrations)",
+  },
+  "metrics.streamPromptDismiss": {
+    message: "关闭",
+    description:
+      "Metrics pages (w6/m1100): accessible label of the button that hides the metrics.streamPrompt banner on every Metrics page in this browser",
+  },
   "metrics.freeUpgradeBadge": {
     message: "付费",
     description:

@@ -18,6 +18,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
 import { PlainLink } from "@/test/mocks/router-link";
+import { memoryStorage } from "@/test/mocks/storage";
 import { a11yViolations } from "@/test/axe";
 import { DatastoreMetricsPanel } from "../datastore-metrics-panel";
 import { LEAD_HUE, READ_HUE, WRITE_HUE, seriesHue } from "../chart-layout";
@@ -284,6 +285,59 @@ describe("DatastoreMetricsPanel per role (w9/m621)", () => {
       "disk",
       expect.anything(),
     );
+  });
+});
+
+// w6/m1100: Render's DatabaseMetrics and Key Value metrics (its dashboard
+// bundle, read 2026-12-14) open with the dismissible metrics stream banner
+// and end with its words, as a service's page does; one dismissal hides the
+// banner on every Metrics page.
+describe("DatastoreMetricsPanel metrics stream banner and footer (w6/m1100)", () => {
+  const PROMPT = "Want to stream your metrics to another observability tool?";
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", memoryStorage());
+    mockUseDatastoreMetrics.mockReset();
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    mockUseMetricsRetentionBound.mockReset();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["database", "dpg-abc"],
+    ["keyvalue", "red-abc"],
+  ] as const)("shows both above and under a %s's metrics", (kind, resource) => {
+    render(<DatastoreMetricsPanel kind={kind} resource={resource} />);
+    const [top, bottom] = screen.getAllByText(PROMPT);
+    expect(top.closest('[role="status"]')).not.toBeNull();
+    expect(bottom.closest('[role="status"]')).toBeNull();
+    for (const link of screen.getAllByRole("link", {
+      name: "Visit Integrations",
+    })) {
+      expect(link).toHaveAttribute("href", "/observability#metrics-stream");
+    }
+    const network = screen.getByText("Outbound Bandwidth");
+    expect(
+      top.compareDocumentPosition(network) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      network.compareDocumentPosition(bottom) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("keeps the banner dismissed from a Postgres's page to a Key Value's", async () => {
+    const { unmount } = render(
+      <DatastoreMetricsPanel kind="database" resource="dpg-abc" />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getAllByText(PROMPT)).toHaveLength(1);
+    unmount();
+
+    render(<DatastoreMetricsPanel kind="keyvalue" resource="red-abc" />);
+    expect(screen.getAllByText(PROMPT)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   });
 });
 
@@ -2262,12 +2316,9 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       // while its coverage ended on July 5 (T0 - 86_400s + 60s = 2025-07-05T00:01:00Z).
       // Render places it under July 5, ahead of BACKUP, timed at coverageEnd.
       const coverageEnd = at(-86_400 + 60);
-      const walFailed = dbEvent(
-        "evt-wal",
-        "postgres_wal_archive_failed",
-        100,
-        { coverageEnd },
-      );
+      const walFailed = dbEvent("evt-wal", "postgres_wal_archive_failed", 100, {
+        coverageEnd,
+      });
       mockUseDatabaseEvents.mockReturnValue(
         eventsRead([walFailed, RESTART, BACKUP]),
       );
@@ -2739,7 +2790,9 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       expect(within(panel).getByText("bex")).toBeVisible();
       cleanup();
 
-      panel = selected(dbEvent("evt-ha-empty", "postgres_ha_status_changed", 10));
+      panel = selected(
+        dbEvent("evt-ha-empty", "postgres_ha_status_changed", 10),
+      );
       expect(panel.querySelector("dl")).toBeNull();
     });
 
@@ -2760,7 +2813,9 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
           runtimeInSeconds: 95,
         }),
       );
-      const terms = [...panel.querySelectorAll("dt")].map((el) => el.textContent);
+      const terms = [...panel.querySelectorAll("dt")].map(
+        (el) => el.textContent,
+      );
       expect(terms).toEqual(["Trigger", "Duration"]);
       expect(panel).toHaveTextContent(/Started by .?ops@example\.com/);
       expect(within(panel).getByText("1m 35s")).toBeVisible();
@@ -2874,7 +2929,9 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       cleanup();
 
       // Missing both omits the details list; postgres_restore_failed has none.
-      panel = selected(dbEvent("evt-rs-empty", "postgres_restore_succeeded", 10));
+      panel = selected(
+        dbEvent("evt-rs-empty", "postgres_restore_succeeded", 10),
+      );
       expect(panel.querySelector("dl")).toBeNull();
       cleanup();
 

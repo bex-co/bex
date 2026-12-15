@@ -5,6 +5,10 @@ import { ApplicationMetricsCard } from "@/features/metrics/components/applicatio
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import { NetworkMetricsCard } from "@/features/metrics/components/network-metrics-card";
 import { MetricsFilters } from "@/features/metrics/components/metrics-filters";
+import {
+  MetricsStreamBanner,
+  MetricsStreamFooter,
+} from "@/features/metrics/components/metrics-stream-prompt";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import {
   BANDWIDTH_ONLY_RANGE_PRESETS,
@@ -269,11 +273,13 @@ function ServiceMetrics({
   // bundle 2026-11-25) is the range picker and Network Metrics → Outbound
   // Bandwidth: no Application card, no event timeline or its toggle, and no
   // event markers on the chart, so no event read either (w3/103). Its chart
-  // does not zoom either (w37/m925).
+  // does not zoom either (w37/m925). Above and under them, Render's metrics
+  // stream banner and footer (w6/m1100), as on a service's page.
   return (
     <ChartEmptyContext value={chartEmpty}>
       {service != null && isCron(service) ? (
         <>
+          <MetricsStreamBanner />
           <MetricsFilters
             resource={serviceId}
             range={range}
@@ -286,6 +292,7 @@ function ServiceMetrics({
             window={window}
             servesRequests={false}
           />
+          <MetricsStreamFooter />
         </>
       ) : (
         <ServiceMetricsCharts
@@ -447,8 +454,11 @@ function ServiceMetricsCharts({
   // request charts, only Outbound Bandwidth and, under it, the greyed
   // Application Metrics card with its upgrade banner.
   const free = showsFreeMetricsCard(service);
-  const showApplicationCard =
-    service != null && !isStaticSite(service) && !free;
+  // Render's metrics stream banner and footer (w6/m1100) are on a web
+  // service's, private service's and worker's page, Free ones included, and
+  // not on a static site's, whose Metrics page is not among Render's.
+  const streamPrompt = service != null && !isStaticSite(service);
+  const showApplicationCard = streamPrompt && !free;
   const shellEligible = Boolean(service?.sshAddress);
   // Every chart zooms the page on a drag, and an event cluster's badge to
   // the cluster's window, as Render's ServiceMetrics (w37/m925); a single
@@ -458,6 +468,7 @@ function ServiceMetricsCharts({
   return (
     <ChartZoomContext value={zoom}>
       <ChartEventSelectionContext value={selection}>
+        {streamPrompt && <MetricsStreamBanner />}
         <MetricsFilters
           resource={serviceId}
           range={range}
@@ -533,6 +544,7 @@ function ServiceMetricsCharts({
               }
             />
             {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
+            {streamPrompt && <MetricsStreamFooter />}
           </div>
           {timelineOpen && (
             <div className={eventTimelineFrameClass(timelineOverlay)}>

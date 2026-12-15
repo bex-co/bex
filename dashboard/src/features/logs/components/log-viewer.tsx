@@ -19,7 +19,7 @@ import { planFeatureRequired } from "@/common/lib/graphql-error";
 import { useUrlEcho } from "@/common/hooks/use-url-echo";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { EmptyState } from "@/common/components/empty-state";
-import { LogEmptyState } from "./log-empty-state";
+import { LogEmptyState, LogRetentionEnd } from "./log-empty-state";
 import { useOpenDocked } from "../hooks/use-open-docked";
 import { Button } from "@/common/components/ui/button";
 import { useLogHistory } from "../hooks/use-log-history";
@@ -73,6 +73,7 @@ import {
   isLiveTail,
   isPresetRange,
   logRangeEndMs,
+  reachesRetentionFloor,
   type LogRange,
 } from "../lib/log-range";
 import { LogThemeFrame } from "./log-theme-frame";
@@ -494,6 +495,13 @@ export function LogViewer({
             loadingOlder={history.loadingOlder}
             onLoadOlder={history.loadOlder}
           />
+        ) : !searched &&
+          reachesRetentionFloor(
+            historyWindow,
+            rangeBound,
+            history.lines[0]?.timestamp,
+          ) ? (
+          <LogRetentionEnd />
         ) : null}
         {tailing && stream.status === "error" ? <StreamDisconnected /> : null}
         <div className={cn(explorer.maximized && LOG_MAXIMIZED_LIST_CLASS)}>

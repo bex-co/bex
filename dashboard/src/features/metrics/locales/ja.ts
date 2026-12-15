@@ -649,6 +649,22 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "Button on a Free service's Application Metrics banner that opens its Compute page (Render's words, w4/m728)",
   },
+  "metrics.streamPrompt": {
+    message:
+      "メトリクスを別のオブザーバビリティツールにストリーミングしますか？",
+    description:
+      "Metrics pages of services, cron jobs, Postgres and Key Value (w6/m1100, Render's words): the dismissible banner above the charts and the centred line under them",
+  },
+  "metrics.streamPromptAction": {
+    message: "連携を開く",
+    description:
+      "Metrics pages (w6/m1100, Render's words): link after metrics.streamPrompt to the Observability page's Metrics Stream section (Render's Integrations)",
+  },
+  "metrics.streamPromptDismiss": {
+    message: "閉じる",
+    description:
+      "Metrics pages (w6/m1100): accessible label of the button that hides the metrics.streamPrompt banner on every Metrics page in this browser",
+  },
   "metrics.freeUpgradeBadge": {
     message: "有料",
     description:

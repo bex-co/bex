@@ -1,5 +1,6 @@
 import {
   DATASTORE_LOG_STREAM_ANCHOR,
+  LOG_STREAMS_DOCS,
   replicaLogStreamAnchor,
 } from "@/features/observability/lib/log-stream-anchors";
 import { useState, type ReactNode } from "react";
@@ -54,10 +55,7 @@ import {
 import type { ServiceTypeKey } from "@/features/services/types";
 import type { LogStreamResourceView } from "@/features/observability/types";
 import type { en } from "@/i18n";
-import {
-  DefaultDestinationDialog,
-  LOG_STREAMS_DOCS,
-} from "@/features/observability/components/default-destination-dialog";
+import { DefaultDestinationDialog } from "@/features/observability/components/default-destination-dialog";
 import { useLogStreamActions } from "@/features/observability/hooks/use-log-stream-actions";
 import { useLogStreams } from "@/features/observability/hooks/use-log-streams";
 

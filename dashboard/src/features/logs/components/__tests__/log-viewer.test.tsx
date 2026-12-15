@@ -111,6 +111,14 @@ vi.mock("../../hooks/use-log-retention", () => ({
     return resource !== "" && retention.locked;
   },
 }));
+// The workspace's default log stream (w6/m1100), which the retention states
+// suggest one by: unknown unless a test sets it.
+const logStream: { hasEndpoint: boolean | undefined } = {
+  hasEndpoint: undefined,
+};
+vi.mock("@/features/observability/hooks/use-log-stream-endpoint", () => ({
+  useHasLogStreamEndpoint: () => logStream.hasEndpoint,
+}));
 // What each picker's discovery was asked (w4/m883): label and options.
 const discoverySpy = vi.fn();
 vi.mock("../../hooks/use-log-label-values", () => ({
@@ -159,6 +167,7 @@ beforeEach(() => {
   liveState.lines = [];
   retention.locked = false;
   retention.asked = [];
+  logStream.hasEndpoint = undefined;
   useHistorySpy.mockReset();
   useLiveLogsSpy.mockReset();
 });
@@ -1486,9 +1495,8 @@ describe("LogViewer Live tail range (w3/m537)", () => {
 
 describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", () => {
   it("reserves Maximize (hidden on a phone) and Options, at the ready buttons' sizes", async () => {
-    const { ServiceLogsBodySkeleton } = await import(
-      "@/common/components/route-skeletons"
-    );
+    const { ServiceLogsBodySkeleton } =
+      await import("@/common/components/route-skeletons");
     const boxes = (root: HTMLElement) =>
       [...root.querySelectorAll<HTMLElement>("button, [data-slot=skeleton]")]
         .filter((el) => el.className.includes("max-lg:size-11"))
@@ -1511,9 +1519,8 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
   // Live tail is a range (w3/m537): no Live switch in the bar or its pending
   // frame, and the Filters slot spans a phone's second row as the button does.
   it("holds no Live switch, and gives Filters the ready button's phone columns", async () => {
-    const { ServiceLogsBodySkeleton } = await import(
-      "@/common/components/route-skeletons"
-    );
+    const { ServiceLogsBodySkeleton } =
+      await import("@/common/components/route-skeletons");
     const ready = render(<LogViewer resource="web" />).container;
     const pending = render(<ServiceLogsBodySkeleton />).container;
     for (const root of [ready, pending]) {
@@ -1535,9 +1542,8 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
   // w3/122: a one-type service's bar has no type dropdown, and its search
   // takes the type's column on a phone, in the frame as in the ready bar.
   it("holds no type slot for a service with one log type, its search spanning the type's column", async () => {
-    const { ServiceLogsBodySkeleton } = await import(
-      "@/common/components/route-skeletons"
-    );
+    const { ServiceLogsBodySkeleton } =
+      await import("@/common/components/route-skeletons");
     const ready = render(
       <LogViewer resource="worker" servesRequests={false} />,
     ).container;
@@ -1859,6 +1865,7 @@ describe("LogViewer newest-log empty state (w4/m884)", () => {
     expect(
       screen.getByRole("link", { name: "upgrading your plan" }),
     ).toHaveAttribute("href", "/billing/update-plan");
+    expect(screen.queryByText(/syslog/)).toBeNull();
     expect(
       screen.getByText(
         "If you expected to see recent logs, something may be preventing them from being emitted. Check that the service is deployed and running.",
@@ -1878,6 +1885,18 @@ describe("LogViewer newest-log empty state (w4/m884)", () => {
     expect(
       screen.queryByRole("link", { name: "upgrading your plan" }),
     ).toBeNull();
+    // Render's longest window suggests streaming the logs instead (its `Ot`
+    // on Scale and higher, w6/m1100), whether or not a stream is set.
+    const stream = screen.getByRole("link", {
+      name: "streaming your logs to a syslog-compatible provider.",
+    });
+    expect(stream).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/log-streams",
+    );
+    expect(stream.parentElement).toHaveTextContent(
+      /^Your workspace retains logs for 30 days\. If you need longer retention windows, consider streaming your logs to a syslog-compatible provider\.$/,
+    );
   });
 
   it("keeps its own copy where the newest line is unknown", () => {
@@ -2005,8 +2024,16 @@ describe("LogViewer Live tail and custom range empty states (w4/819)", () => {
     ).toBeInTheDocument();
   });
 
-  it("says a custom range before the plan's window is outside the retention period, with the plan page below the longest", () => {
+  // Render's `Pt` (read 2026-12-14, w6/m1100): with no default log stream,
+  // a log stream, or below its top plan a log stream or upgrading; with
+  // one, nothing after the sentence.
+  const expiredBody = () =>
+    screen.getByRole("link", { name: "log retention period." }).parentElement;
+  const scale = { maxSpanSeconds: 30 * 24 * 60 * 60 };
+
+  it("suggests a log stream or upgrading below the top plan when the workspace has no log stream", () => {
     retention.bound = hobby;
+    logStream.hasEndpoint = false;
     render(
       <Viewer resource="web" initial={customEnding(Date.now() - 8 * DAY_MS)} />,
     );
@@ -2017,32 +2044,78 @@ describe("LogViewer Live tail and custom range empty states (w4/819)", () => {
       "https://bex.co/docs/platform/logging",
     );
     expect(docs).toHaveAttribute("target", "_blank");
-    expect(docs.parentElement).toHaveTextContent(
-      "The time range is outside your log retention period. Consider upgrading your workspace.",
+    expect(expiredBody()).toHaveTextContent(
+      /^The time range is outside your log retention period\. Consider setting up a log stream or upgrading your workspace\.$/,
     );
+    const stream = screen.getByRole("link", { name: "log stream" });
+    expect(stream).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/log-streams",
+    );
+    expect(stream).toHaveAttribute("target", "_blank");
     expect(
       screen.getByRole("link", { name: "upgrading your workspace" }),
     ).toHaveAttribute("href", "/billing/update-plan");
-    // Log streams are a non-goal (ADR018 § Logs): no suggestion of one.
-    expect(screen.queryByText(/log stream/)).toBeNull();
     noButton();
-    cleanup();
+  });
 
-    retention.bound = { maxSpanSeconds: 30 * 24 * 60 * 60 };
+  it("suggests a log stream alone on the plan that keeps logs longest", () => {
+    retention.bound = scale;
+    logStream.hasEndpoint = false;
     render(
       <Viewer
         resource="web"
         initial={customEnding(Date.now() - 31 * DAY_MS)}
       />,
     );
-    expect(
-      screen.getByRole("link", { name: "log retention period." }).parentElement,
-    ).toHaveTextContent(
-      /^The time range is outside your log retention period\.$/,
+    expect(expiredBody()).toHaveTextContent(
+      /^The time range is outside your log retention period\. Consider setting up a log stream\.$/,
     );
     expect(
       screen.queryByRole("link", { name: "upgrading your workspace" }),
     ).toBeNull();
+  });
+
+  it("suggests nothing more once the workspace has a default log stream, on any plan", () => {
+    logStream.hasEndpoint = true;
+    for (const [bound, endMs] of [
+      [hobby, Date.now() - 8 * DAY_MS],
+      [scale, Date.now() - 31 * DAY_MS],
+    ] as const) {
+      retention.bound = bound;
+      render(<Viewer resource="web" initial={customEnding(endMs)} />);
+      expect(expiredBody()).toHaveTextContent(
+        /^The time range is outside your log retention period\.$/,
+      );
+      expect(screen.queryByRole("link", { name: "log stream" })).toBeNull();
+      expect(
+        screen.queryByRole("link", { name: "upgrading your workspace" }),
+      ).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("suggests no log stream while the workspace's is unknown, only the plan page below the top plan", () => {
+    retention.bound = hobby;
+    render(
+      <Viewer resource="web" initial={customEnding(Date.now() - 8 * DAY_MS)} />,
+    );
+    expect(expiredBody()).toHaveTextContent(
+      /^The time range is outside your log retention period\. Consider upgrading your workspace\.$/,
+    );
+    expect(screen.queryByText(/log stream/)).toBeNull();
+    cleanup();
+
+    retention.bound = scale;
+    render(
+      <Viewer
+        resource="web"
+        initial={customEnding(Date.now() - 31 * DAY_MS)}
+      />,
+    );
+    expect(expiredBody()).toHaveTextContent(
+      /^The time range is outside your log retention period\.$/,
+    );
   });
 
   it("keeps No matching logs for a search, whatever the range", () => {
@@ -2069,6 +2142,128 @@ describe("LogViewer Live tail and custom range empty states (w4/819)", () => {
     render(<Viewer resource="web" initial={DEFAULT_LOG_RANGE} />);
     expect(screen.getByText("No logs in this time range")).toBeInTheDocument();
     noButton();
+  });
+});
+
+// w6/m1100: paging back to the plan's retention floor ends the list with
+// Render's line (`Logs-*.js` `wi`, read 2026-12-14) in place of Load older,
+// with a log stream suggested while the workspace has none.
+describe("LogViewer end-of-retention line (w6/m1100)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+  const LAST_7_DAYS = rangeFromSearch({ range: "7d" }, DEFAULT_RANGE_PRESET);
+  const hobby: RangeBound & { upgradePlan?: string } = {
+    maxSpanSeconds: (7 * DAY_MS) / 1000,
+    upgradePlan: "pro",
+  };
+  const lineAt = (ms: number, key: string): LogLine => ({
+    key,
+    timestamp: new Date(ms).toISOString(),
+    instance: "",
+    message: `line ${key}`,
+    spans: null,
+    resource: "",
+    type: "app",
+    level: "",
+    method: "",
+    statusCode: "",
+    host: "",
+    path: "",
+  });
+  // Lines from `oldestMs` up to an hour ago, as a read of the range returns.
+  const loaded = (oldestMs: number) => {
+    historyState.lines = [
+      lineAt(oldestMs, "oldest"),
+      lineAt(Date.now() - HOUR_MS, "newest"),
+    ];
+  };
+  const END =
+    "No more logs to show. Any older entries exceed your account's log retention period.";
+  const endLine = () => screen.queryByText(/^No more logs to show\./);
+  afterEach(() => {
+    retention.bound = undefined;
+  });
+
+  it("says older entries exceed the retention period, and suggests a log stream without one", () => {
+    retention.bound = hobby;
+    logStream.hasEndpoint = false;
+    loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
+    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    expect(endLine()).toHaveTextContent(
+      `${END} Consider setting up a log stream.`,
+    );
+    expect(
+      screen.getByRole("link", { name: "log retention period." }),
+    ).toHaveAttribute("href", "https://bex.co/docs/platform/logging");
+    expect(screen.getByRole("link", { name: "log stream." })).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/log-streams",
+    );
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+  });
+
+  it("says only the retention period once a stream is set, or while it is unknown", () => {
+    retention.bound = hobby;
+    loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
+    for (const hasEndpoint of [true, undefined]) {
+      logStream.hasEndpoint = hasEndpoint;
+      render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+      expect(endLine()).toHaveTextContent(new RegExp(`^${END}$`));
+      expect(screen.queryByRole("link", { name: "log stream." })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("shows no line for a service younger than the floor, whose first line ends the list", () => {
+    retention.bound = hobby;
+    logStream.hasEndpoint = false;
+    loaded(Date.now() - 2 * DAY_MS);
+    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    expect(screen.getByText("line oldest")).toBeInTheDocument();
+    expect(endLine()).toBeNull();
+  });
+
+  it("shows no line where the range, not the plan, bounds the read", () => {
+    // Last 24 hours on a plan that keeps 7 days, and no plan at all.
+    retention.bound = hobby;
+    logStream.hasEndpoint = false;
+    loaded(Date.now() - DAY_MS + 10 * 60 * 1000);
+    render(
+      <Viewer
+        resource="web"
+        initial={rangeFromSearch({ range: "24h" }, DEFAULT_RANGE_PRESET)}
+      />,
+    );
+    expect(screen.getByText("line oldest")).toBeInTheDocument();
+    expect(endLine()).toBeNull();
+    cleanup();
+
+    retention.bound = undefined;
+    loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
+    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    expect(endLine()).toBeNull();
+  });
+
+  it("keeps Load older while older pages remain, and no line for a search", () => {
+    retention.bound = hobby;
+    logStream.hasEndpoint = false;
+    loaded(Date.now() - 7 * DAY_MS + 10 * 60 * 1000);
+    historyState.hasMore = true;
+    render(<Viewer resource="web" initial={LAST_7_DAYS} />);
+    expect(screen.getByRole("button", { name: "Load older" })).toBeVisible();
+    expect(endLine()).toBeNull();
+    cleanup();
+
+    historyState.hasMore = false;
+    render(
+      <Viewer
+        resource="web"
+        initial={LAST_7_DAYS}
+        urlFilters={{ ...EMPTY_LOG_FILTERS, text: "line" }}
+      />,
+    );
+    expect(screen.getByText("line oldest")).toBeInTheDocument();
+    expect(endLine()).toBeNull();
   });
 });
 

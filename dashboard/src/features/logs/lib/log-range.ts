@@ -1,5 +1,6 @@
 import {
   CLEARED_RANGE_SEARCH,
+  boundFloorMs,
   isCustomRange,
   parseCustomRange,
   parseRangePreset,
@@ -106,6 +107,32 @@ export function emptyRangeWords(
   const endMs = logRangeEndMs(range);
   if (bound && endMs < nowMs - bound.maxSpanSeconds * 1000) return "expired";
   return endMs < nowMs ? "ended" : "live";
+}
+
+/** How close to the plan's floor the oldest loaded line must be for the list
+ *  to say paging back stopped at the floor rather than at its first line. */
+const RETENTION_EDGE_MS = 60 * 60 * 1000;
+
+/**
+ * Whether paging back stopped at the plan's retention floor: the read began
+ * at or before it, and its oldest line is within an hour after it. Render
+ * shows its end-of-retention line when its oldest loaded line is as old as
+ * the plan's window (its dashboard bundle's `Logs-*.js` `Ri`, read
+ * 2026-12-14; w6/m1100). bex-api never answers a line before the floor, so
+ * the hour stands in for "as old as". A read whose lines start later belongs
+ * to a resource younger than the floor, or quiet at it, so it gets no line.
+ */
+export function reachesRetentionFloor(
+  window: { startTime: string; endTime: string },
+  bound: RangeBound | undefined,
+  oldestLine: string | undefined,
+): boolean {
+  if (!bound || !oldestLine) return false;
+  const floorMs = boundFloorMs(bound, Date.parse(window.endTime));
+  return (
+    Date.parse(window.startTime) <= floorMs &&
+    Date.parse(oldestLine) - floorMs <= RETENTION_EDGE_MS
+  );
 }
 
 /** The shared range keys, with Live tail as a `range` value. */

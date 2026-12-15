@@ -6,7 +6,7 @@ import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { LogClearedState, LogExplorerActions } from "./log-explorer";
 import { useClearedLines, useLogExplorer } from "../hooks/use-log-explorer";
-import { LogEmptyState } from "./log-empty-state";
+import { LogEmptyState, LogRetentionEnd } from "./log-empty-state";
 import { LogLineList } from "./log-line-list";
 import {
   DATASTORE_LOG_ACTIONS_CLASS,
@@ -42,6 +42,7 @@ import {
   isLiveTail,
   isPresetRange,
   logRangeEndMs,
+  reachesRetentionFloor,
   type LogRange,
 } from "../lib/log-range";
 import {
@@ -423,7 +424,11 @@ function DatastoreLogs({
         newest={{ answer: newest, onJump: setRange }}
         // Live tail and a custom range read Render's words for their range
         // (w4/819); a viewer embedded with its own copy keeps it.
-        window={emptyBody ? undefined : { range, bound: rangeBound }}
+        window={
+          emptyBody
+            ? undefined
+            : { range, bound: rangeBound, logStreams: !isSandbox }
+        }
       />
     );
   } else {
@@ -441,6 +446,13 @@ function DatastoreLogs({
             loadingOlder={history.loadingOlder}
             onLoadOlder={history.loadOlder}
           />
+        ) : !narrowed &&
+          reachesRetentionFloor(
+            win,
+            rangeBound,
+            history.lines[0]?.timestamp,
+          ) ? (
+          <LogRetentionEnd logStreams={!isSandbox} />
         ) : null}
         {live && stream.status === "error" ? <StreamDisconnected /> : null}
         <div className={cn(explorer.maximized && LOG_MAXIMIZED_LIST_CLASS)}>

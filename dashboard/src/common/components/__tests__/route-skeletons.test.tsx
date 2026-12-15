@@ -11,6 +11,7 @@ import {
 import type { ComponentProps, ComponentType } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { en } from "@/i18n";
+import { memoryStorage } from "@/test/mocks/storage";
 import {
   AccountSettingsPageSkeleton,
   AuthWidgetSkeleton,
@@ -27,6 +28,7 @@ import {
   DatabasePlanSkeleton,
   DatabaseRecoverySkeleton,
   DatastoreLogsSkeleton,
+  DatastoreMetricsSkeleton,
   EnvGroupDetailContentSkeleton,
   EnvGroupsListPageSkeleton,
   KeyValueCreatePageSkeleton,
@@ -1176,6 +1178,39 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     const { container } = render(<ServiceMetricsSkeleton staticSite />);
     expect(regions(container)).toContain("network-metrics");
     expect(regions(container)).not.toContain("application-metrics");
+  });
+
+  // w6/m1100: the Metrics pages open with Render's metrics stream banner, so
+  // their frames hold its place, its words laid out unseen, until it is
+  // dismissed; a static site's page has none.
+  it("holds the metrics stream banner's place until it is dismissed", () => {
+    vi.stubGlobal("localStorage", memoryStorage());
+    try {
+      const PROMPT =
+        "Want to stream your metrics to another observability tool?";
+      const banner = (root: HTMLElement) =>
+        within(root).queryByText(PROMPT)?.closest(".invisible") ?? null;
+      for (const frame of [
+        <ServiceMetricsSkeleton key="service" />,
+        <ServiceMetricsSkeleton key="cron" cronJob servesRequests={false} />,
+        <DatabaseMetricsSkeleton key="route" />,
+        <DatastoreMetricsSkeleton key="database" kind="database" />,
+        <DatastoreMetricsSkeleton key="keyvalue" kind="keyvalue" />,
+      ]) {
+        const { container, unmount } = render(frame);
+        expect(banner(container)).not.toBeNull();
+        unmount();
+      }
+      const site = render(<ServiceMetricsSkeleton staticSite />);
+      expect(within(site.container).queryByText(PROMPT)).toBeNull();
+      site.unmount();
+
+      localStorage.setItem("bex-otel-banner-dismissed", "true");
+      const dismissed = render(<ServiceMetricsSkeleton />);
+      expect(within(dismissed.container).queryByText(PROMPT)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   // w4/446: each service chart section reserves the ready event lane above a

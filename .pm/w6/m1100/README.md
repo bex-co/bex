@@ -6,19 +6,19 @@
 - the log explorer's end-of-retention line, which bex lacks entirely;
 - the Metrics pages' banner and footer, "Want to stream your metrics to another observability tool?".
 
-**Status:** todo
+**Status:** todo (t001–t004, t006 and t007 done; t005's production walk waits for the pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The retention empty state suggests a log stream, as Render's does](t001.md) | 1h | — |
-| t002 | [Paging back past the plan's retention says so, and suggests a log stream](t002.md) | 1h | — |
-| t003 | [Service, cron job, Postgres and Key Value Metrics pages show Render's metrics stream banner and footer](t003.md) | 1h15m | — |
-| t004 | [The records stop calling these suggestions non-goals](t004.md) | 30m | t001, t002, t003 |
+| t001 | [The retention empty state suggests a log stream, as Render's does](done/t001.md) — **DONE** | 1h | — |
+| t002 | [Paging back past the plan's retention says so, and suggests a log stream](done/t002.md) — **DONE** | 1h | — |
+| t003 | [Service, cron job, Postgres and Key Value Metrics pages show Render's metrics stream banner and footer](done/t003.md) — **DONE** | 1h15m | — |
+| t004 | [The records stop calling these suggestions non-goals](done/t004.md) — **DONE** | 30m | t001, t002, t003 |
 | t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 15m | t005 |
-| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 15m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done

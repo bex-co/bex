@@ -1,5 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
@@ -23,7 +30,11 @@ import {
   type LogRange,
 } from "../../lib/log-range";
 import { logContextSearch } from "../../lib/log-search";
-import { parseCustomRange } from "@/features/metrics/lib/range";
+import {
+  DEFAULT_RANGE_PRESET,
+  parseCustomRange,
+  rangeFromSearch,
+} from "@/features/metrics/lib/range";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
 import { ProjectLogViewPageSkeleton } from "@/common/components/route-skeletons";
 import {
@@ -91,6 +102,14 @@ vi.mock("../../hooks/use-log-retention", () => ({
     retentionSpy(resource);
     return retention.bound;
   },
+}));
+// The workspace's default log stream (w6/m1100): unknown unless a test sets
+// it.
+const logStream: { hasEndpoint: boolean | undefined } = {
+  hasEndpoint: undefined,
+};
+vi.mock("@/features/observability/hooks/use-log-stream-endpoint", () => ({
+  useHasLogStreamEndpoint: () => logStream.hasEndpoint,
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -186,6 +205,7 @@ beforeEach(() => {
   useLiveLogsSpy.mockReset();
   retentionSpy.mockReset();
   retention.bound = undefined;
+  logStream.hasEndpoint = undefined;
 });
 
 describe("ProjectLogViewer", () => {
@@ -814,6 +834,55 @@ describe("ProjectLogViewer Live tail and custom range empty states (w4/819)", ()
     ).toBeNull();
     // The plan is any of the view's resources', as the picker reads it.
     expect(retentionSpy).toHaveBeenLastCalledWith("srv-web");
+  });
+
+  it("suggests a log stream on the longest window while the workspace has none (w6/m1100)", () => {
+    historyState.resources = resources;
+    retention.bound = { maxSpanSeconds: 30 * 24 * 60 * 60 };
+    logStream.hasEndpoint = false;
+    viewer(LOG_TYPE_REQUEST, customEnding(Date.now() - 31 * DAY_MS));
+    expect(
+      screen.getByRole("link", { name: "log retention period." }).parentElement,
+    ).toHaveTextContent(
+      /^The time range is outside your log retention period\. Consider setting up a log stream\.$/,
+    );
+  });
+});
+
+// w6/m1100: a project view paged back to the plan's floor ends with Render's
+// end-of-retention line, as Render's project views share its explorer.
+describe("ProjectLogViewer end-of-retention line (w6/m1100)", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const LAST_7_DAYS = rangeFromSearch({ range: "7d" }, DEFAULT_RANGE_PRESET);
+  const END =
+    "No more logs to show. Any older entries exceed your account's log retention period.";
+
+  it("ends a list paged back to the floor, and suggests a log stream without one", () => {
+    historyState.resources = resources;
+    retention.bound = {
+      maxSpanSeconds: (7 * DAY_MS) / 1000,
+      upgradePlan: "pro",
+    };
+    logStream.hasEndpoint = false;
+    historyState.lines = [
+      line({
+        key: "oldest",
+        timestamp: new Date(Date.now() - 7 * DAY_MS + 60_000).toISOString(),
+        resource: "srv-web",
+        message: "oldest line",
+      }),
+    ];
+    viewer(LOG_TYPE_APP, LAST_7_DAYS);
+    expect(screen.getByText(/^No more logs to show\./)).toHaveTextContent(
+      `${END} Consider setting up a log stream.`,
+    );
+    cleanup();
+
+    logStream.hasEndpoint = true;
+    viewer(LOG_TYPE_APP, LAST_7_DAYS);
+    expect(screen.getByText(/^No more logs to show\./)).toHaveTextContent(
+      new RegExp(`^${END}$`),
+    );
   });
 });
 

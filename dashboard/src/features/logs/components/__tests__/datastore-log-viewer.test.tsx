@@ -16,9 +16,13 @@ import {
   within,
 } from "@testing-library/react";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
-import { DatastoreLogViewer } from "../datastore-log-viewer";
+import { DatastoreLogViewer, SandboxLogViewer } from "../datastore-log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
-import type { RangeBound } from "@/features/metrics/lib/range";
+import {
+  DEFAULT_RANGE_PRESET,
+  rangeFromSearch,
+  type RangeBound,
+} from "@/features/metrics/lib/range";
 import userEvent from "@testing-library/user-event";
 import { serverRendered } from "@/test/hydration";
 import { uncodedGraphQLError } from "@/test/mocks/apollo";
@@ -93,6 +97,14 @@ vi.mock("../../hooks/use-log-retention", () => ({
 vi.mock("../../hooks/use-log-label-values", () => ({
   useLogLabelValues: () => ["dpg-example-1"],
 }));
+// The workspace's default log stream (w6/m1100): unknown unless a test sets
+// it.
+const logStream: { hasEndpoint: boolean | undefined } = {
+  hasEndpoint: undefined,
+};
+vi.mock("@/features/observability/hooks/use-log-stream-endpoint", () => ({
+  useHasLogStreamEndpoint: () => logStream.hasEndpoint,
+}));
 
 // The viewer embeds the virtualized LogLineList (w9/m83): give jsdom the layout
 // geometry the virtualizer needs, or the rendered rows never mount.
@@ -125,6 +137,7 @@ function line(i: number): LogLine {
 }
 
 beforeEach(() => {
+  logStream.hasEndpoint = undefined;
   state.lines = [];
   state.loading = false;
   state.error = undefined;
@@ -661,9 +674,8 @@ describe("DatastoreLogViewer row menu (w3/m528)", () => {
 // Live tail is a range (w3/m537).
 describe("DatastoreLogViewer Live tail range (w3/m537)", () => {
   it("holds no Live switch, ready or pending, with the pending row's controls", async () => {
-    const { DatastoreLogsSkeleton } = await import(
-      "@/common/components/route-skeletons"
-    );
+    const { DatastoreLogsSkeleton } =
+      await import("@/common/components/route-skeletons");
     const ready = render(
       <DatastoreLogViewer kind="databases" resource="dpg-example" />,
     ).container;
@@ -790,9 +802,8 @@ describe("DatastoreLogViewer per role", () => {
 // ends where the ready page does on both Last hour and Live tail.
 describe("DatastoreLogsSkeleton stream status parity (w3/173)", () => {
   async function renderPendingAt(href: string) {
-    const { DatastoreLogsSkeleton } = await import(
-      "@/common/components/route-skeletons"
-    );
+    const { DatastoreLogsSkeleton } =
+      await import("@/common/components/route-skeletons");
     const root = createRootRoute();
     const logs = createRoute({
       getParentRoute: () => root,
@@ -816,9 +827,8 @@ describe("DatastoreLogsSkeleton stream status parity (w3/173)", () => {
   }
 
   it("omits the stream status line outside a router without warning", async () => {
-    const { DatastoreLogsSkeleton } = await import(
-      "@/common/components/route-skeletons"
-    );
+    const { DatastoreLogsSkeleton } =
+      await import("@/common/components/route-skeletons");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const { container } = render(<DatastoreLogsSkeleton />);
@@ -1063,8 +1073,50 @@ describe("DatastoreLogViewer Live tail and custom range empty states (w4/819)", 
       expect(
         screen.getByRole("link", { name: "upgrading your workspace" }),
       ).toHaveAttribute("href", "/billing/update-plan");
+      cleanup();
+
+      // With no default log stream, Render's suggests one too (w6/m1100).
+      logStream.hasEndpoint = false;
+      render(
+        <DatastoreLogViewer
+          createEventSource={stream}
+          kind={kind}
+          resource={resource}
+          range={customEnding(Date.now() - 15 * DAY_MS)}
+        />,
+      );
+      expect(
+        screen.getByRole("link", { name: "log retention period." })
+          .parentElement,
+      ).toHaveTextContent(
+        "The time range is outside your log retention period. Consider setting up a log stream or upgrading your workspace.",
+      );
     },
   );
+
+  // A sandbox's logs go to no log stream (ADR129 D2), so its tab suggests
+  // none, only the plan page (w6/m1100).
+  it("suggests no log stream on a sandbox's tab", () => {
+    retention.bound = {
+      maxSpanSeconds: 14 * 24 * 60 * 60,
+      upgradePlan: "scale",
+    };
+    logStream.hasEndpoint = false;
+    render(
+      <SandboxLogViewer
+        createEventSource={stream}
+        group="sbg-example"
+        sandbox="sbx-example"
+        range={customEnding(Date.now() - 15 * DAY_MS)}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: "log retention period." }).parentElement,
+    ).toHaveTextContent(
+      /^The time range is outside your log retention period\. Consider upgrading your workspace\.$/,
+    );
+    expect(screen.queryByRole("link", { name: "log stream" })).toBeNull();
+  });
 
   it("keeps a search's No matching logs, and a host's own copy", () => {
     render(
@@ -1091,6 +1143,67 @@ describe("DatastoreLogViewer Live tail and custom range empty states (w4/819)", 
     );
     expect(screen.getByText("No upgrade logs yet.")).toBeInTheDocument();
     expect(screen.queryByText("No logs to show")).toBeNull();
+  });
+});
+
+// w6/m1100: a datastore's tab ends a list paged back to the plan's floor
+// with Render's end-of-retention line, as a service's does; a sandbox's
+// suggests no log stream there either.
+describe("DatastoreLogViewer end-of-retention line (w6/m1100)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+  const LAST_7_DAYS = rangeFromSearch({ range: "7d" }, DEFAULT_RANGE_PRESET);
+  const stream = (url: string) => new FakeEventSource(url);
+  const at = (ms: number, key: string): LogLine => ({
+    ...line(1),
+    key,
+    timestamp: new Date(ms).toISOString(),
+    message: `line ${key}`,
+  });
+  beforeEach(() => {
+    retention.bound = {
+      maxSpanSeconds: (7 * DAY_MS) / 1000,
+      upgradePlan: "pro",
+    };
+    logStream.hasEndpoint = false;
+    state.lines = [
+      at(Date.now() - 7 * DAY_MS + 5 * 60 * 1000, "oldest"),
+      at(Date.now() - HOUR_MS, "newest"),
+    ];
+  });
+  afterEach(() => {
+    retention.bound = undefined;
+  });
+
+  it.each([
+    ["databases", "dpg-example"],
+    ["keyvalue", "red-example"],
+  ] as const)("ends a %s tab's list at the floor", (kind, resource) => {
+    render(
+      <DatastoreLogViewer
+        createEventSource={stream}
+        kind={kind}
+        resource={resource}
+        range={LAST_7_DAYS}
+      />,
+    );
+    expect(screen.getByText(/^No more logs to show\./)).toHaveTextContent(
+      "No more logs to show. Any older entries exceed your account's log retention period. Consider setting up a log stream.",
+    );
+  });
+
+  it("says only the retention period on a sandbox's tab", () => {
+    render(
+      <SandboxLogViewer
+        createEventSource={stream}
+        group="sbg-example"
+        sandbox="sbx-example"
+        range={LAST_7_DAYS}
+      />,
+    );
+    expect(screen.getByText(/^No more logs to show\./)).toHaveTextContent(
+      /^No more logs to show\. Any older entries exceed your account's log retention period\.$/,
+    );
   });
 });
 

@@ -433,6 +433,16 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
   },
+  "logs.retentionEmptyStream": {
+    message: "로그를 더 오래 보관해야 한다면 {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEmptyBody on the plan that keeps logs longest (Render: Scale and higher); link is a link to the log streams docs whose text is logs.retentionEmptyStreamLink",
+  },
+  "logs.retentionEmptyStreamLink": {
+    message: "syslog 호환 제공자로 로그를 스트리밍하는 것을 고려해 보세요.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEmptyStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
+  },
   "logs.retentionEmptyRuntime": {
     message:
       "최근 로그가 보여야 했다면 무언가가 로그 출력을 막고 있을 수 있습니다. 서비스가 배포되어 실행 중인지 확인하세요.",
@@ -473,6 +483,42 @@ const koLogs: Record<string, TranslationEntry> = {
     message: "워크스페이스 업그레이드",
     description:
       "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
+  "logs.rangeEmptyExpiredStream": {
+    message: "{stream} 설정을 고려해 보세요.",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, on the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink",
+  },
+  "logs.rangeEmptyExpiredStreamOrUpgrade": {
+    message: "{stream} 설정 또는 {upgrade}를 고려해 보세요.",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, below the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink, upgrade a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredStreamLink": {
+    message: "로그 스트림",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.rangeEmptyExpiredStream and logs.rangeEmptyExpiredStreamOrUpgrade, opening the log streams docs",
+  },
+  "logs.retentionEnd": {
+    message:
+      "더 이상 표시할 로그가 없습니다. 이보다 오래된 항목은 계정의 {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): the line in place of Load older once paging back reaches the workspace plan's retention floor; link is a link to the logging docs whose text is logs.retentionEndLink",
+  },
+  "logs.retentionEndLink": {
+    message: "로그 보존 기간을 넘었습니다.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEnd, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.retentionEndStream": {
+    message: "{link} 설정을 고려해 보세요.",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEnd when the workspace has no default log stream; link is a link to the log streams docs whose text is logs.retentionEndStreamLink",
+  },
+  "logs.retentionEndStreamLink": {
+    message: "로그 스트림",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
   "logs.openInMetrics": {
     message: "메트릭에서 열기",

@@ -14,10 +14,8 @@ import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { logEndpointError } from "@/features/observability/lib/endpoint";
+import { LOG_STREAMS_DOCS } from "@/features/observability/lib/log-stream-anchors";
 import type { LogStreamDefaultView } from "@/features/observability/types";
-
-/** bex's page on log streams, where Render links its own. */
-export const LOG_STREAMS_DOCS = "https://bex.co/docs/platform/log-streams";
 
 /**
  * Render's Add Log Stream and Edit Log Stream dialog: a Log Endpoint and an

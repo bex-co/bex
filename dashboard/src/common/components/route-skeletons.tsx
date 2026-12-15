@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { InvitationFrame } from "@/features/invites/invitation-frame";
+import { MetricsStreamBannerSkeleton } from "@/features/metrics/components/metrics-stream-prompt";
 import { EnvGroupsTableHeader } from "@/features/env-groups/components/env-groups-table-header";
 import { LinkedServiceRowsSkeleton } from "@/features/env-groups/components/linked-service-rows-skeleton";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
@@ -3930,6 +3931,7 @@ export function ServiceMetricsSkeleton({
       route={staticSite ? "static-metrics" : "service-metrics"}
       className="space-y-6"
     >
+      {staticSite ? null : <MetricsStreamBannerSkeleton />}
       {cronJob ? (
         <Region name="metrics-filters" className="flex items-center">
           <Skeleton className="h-8 w-40 max-lg:h-11 pointer-coarse:h-11" />
@@ -4846,6 +4848,7 @@ export function DatabaseVersionUpgradeSkeleton({
 export function DatabaseMetricsSkeleton() {
   return (
     <PendingFrame route="database-metrics" className="space-y-6">
+      <MetricsStreamBannerSkeleton />
       <Region name="datastore-metrics">
         <DatastoreMetricsCardSkeleton kind="database" />
       </Region>
@@ -4952,6 +4955,7 @@ export function DatastoreMetricsSkeleton({
       className="mx-auto w-full max-w-5xl"
     >
       <Region name="datastore-metrics" className="space-y-6">
+        <MetricsStreamBannerSkeleton />
         <DatastoreMetricsCardSkeleton kind={kind} />
         <DatastoreNetworkMetricsCardSkeleton />
       </Region>

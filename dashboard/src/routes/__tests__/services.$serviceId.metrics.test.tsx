@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { memoryStorage } from "@/test/mocks/storage";
 import {
   Outlet,
   RouterProvider,
@@ -24,6 +26,12 @@ import {
   viewerCapabilities,
 } from "@/test/mocks/capabilities";
 
+// The metrics stream banner's Visit Integrations (w6/m1100) is a router
+// Link: render it as its anchor where no router is around the page.
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: (await import("@/test/mocks/router-link")).PlainLink,
+}));
 // The page composes the two chart cards; their internals (Apollo queries,
 // chart rendering) are covered by their own tests — stub them so this test
 // stays about the w5/m48 type-gating decision: which cards a type gets.
@@ -46,9 +54,8 @@ vi.mock("@/features/metrics/components/application-metrics-card", () => ({
 }));
 // It draws one real empty chart, so the page's empty state shows through.
 vi.mock("@/features/metrics/components/network-metrics-card", async () => {
-  const { EmptyChart } = await import(
-    "@/features/metrics/components/svg-line-chart"
-  );
+  const { EmptyChart } =
+    await import("@/features/metrics/components/svg-line-chart");
   return {
     NetworkMetricsCard: ({
       servesRequests,
@@ -851,5 +858,86 @@ describe("ServiceMetricsPage empty charts (w6/m870)", () => {
     expect(
       screen.getByText("application card (disk 10 GB)"),
     ).toBeInTheDocument();
+  });
+});
+
+// w6/m1100: Render's ServiceMetrics and CronJobMetrics (its dashboard bundle,
+// read 2026-12-14) open with a dismissible "Want to stream your metrics to
+// another observability tool?" banner and end with the same words, each
+// linking the Observability page's Metrics Stream section. A static site's
+// Metrics page is not among Render's, so it has neither.
+describe("ServiceMetricsPage's metrics stream banner and footer (w6/m1100)", () => {
+  const PROMPT = "Want to stream your metrics to another observability tool?";
+  const banner = () => screen.queryByRole("status");
+  const service = (type: string, plan = "starter") =>
+    ({
+      id: "srv-1",
+      type,
+      plan,
+      suspended: false,
+      phase: "Running",
+    }) as ServiceView;
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", memoryStorage());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["web_service", "starter"],
+    ["private_service", "starter"],
+    ["background_worker", "starter"],
+    ["cron_job", "starter"],
+    ["web_service", "free"],
+  ])("shows both on a %s's (%s) page, linking Integrations", (type, plan) => {
+    serverState.service = service(type, plan);
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(banner()).toHaveTextContent(PROMPT);
+    expect(screen.getAllByText(PROMPT)).toHaveLength(2);
+    const links = screen.getAllByRole("link", { name: "Visit Integrations" });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link).toHaveAttribute("href", "/observability#metrics-stream");
+    }
+    // The banner comes first, above the toolbar; the footer last.
+    const [top, bottom] = screen.getAllByText(PROMPT);
+    expect(
+      top.compareDocumentPosition(screen.getByText("filters")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getByText("network card").compareDocumentPosition(bottom) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows neither on a static site's page", () => {
+    serverState.service = service("static_site");
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.getByText("network card")).toBeInTheDocument();
+    expect(screen.queryByText(PROMPT)).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Visit Integrations" }),
+    ).toBeNull();
+  });
+
+  it("keeps a dismissed banner dismissed on every page, and the footer", async () => {
+    serverState.service = service("web_service");
+    const { unmount } = render(<ServiceMetricsPage serviceId="srv-1" />);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(banner()).toBeNull();
+    expect(screen.getByText(PROMPT)).toBeInTheDocument();
+    expect(localStorage.getItem("bex-otel-banner-dismissed")).toBe("true");
+    unmount();
+
+    // A reload, and a cron job's page, keep it dismissed.
+    for (const type of ["web_service", "cron_job"]) {
+      serverState.service = service(type);
+      const page = render(<ServiceMetricsPage serviceId="srv-1" />);
+      expect(banner()).toBeNull();
+      expect(screen.getAllByText(PROMPT)).toHaveLength(1);
+      page.unmount();
+    }
   });
 });

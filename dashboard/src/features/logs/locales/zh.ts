@@ -426,6 +426,16 @@ const zhLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
   },
+  "logs.retentionEmptyStream": {
+    message: "如需更长的保留期，可以考虑{link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEmptyBody on the plan that keeps logs longest (Render: Scale and higher); link is a link to the log streams docs whose text is logs.retentionEmptyStreamLink",
+  },
+  "logs.retentionEmptyStreamLink": {
+    message: "将日志流式传输到兼容 syslog 的服务商。",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEmptyStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
+  },
   "logs.retentionEmptyRuntime": {
     message:
       "如果你预期能看到最近的日志，可能有原因阻止了日志输出。请确认服务已部署并在运行。",
@@ -466,6 +476,41 @@ const zhLogs: Record<string, TranslationEntry> = {
     message: "升级工作区",
     description:
       "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
+  "logs.rangeEmptyExpiredStream": {
+    message: "可以考虑设置{stream}。",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, on the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink",
+  },
+  "logs.rangeEmptyExpiredStreamOrUpgrade": {
+    message: "可以考虑设置{stream}或{upgrade}。",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, below the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink, upgrade a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredStreamLink": {
+    message: "日志流",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.rangeEmptyExpiredStream and logs.rangeEmptyExpiredStreamOrUpgrade, opening the log streams docs",
+  },
+  "logs.retentionEnd": {
+    message: "没有更多日志可显示。更早的条目已超出你账户的{link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): the line in place of Load older once paging back reaches the workspace plan's retention floor; link is a link to the logging docs whose text is logs.retentionEndLink",
+  },
+  "logs.retentionEndLink": {
+    message: "日志保留期。",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEnd, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.retentionEndStream": {
+    message: "可以考虑设置{link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEnd when the workspace has no default log stream; link is a link to the log streams docs whose text is logs.retentionEndStreamLink",
+  },
+  "logs.retentionEndStreamLink": {
+    message: "日志流。",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
   "logs.openInMetrics": {
     message: "在指标中打开",

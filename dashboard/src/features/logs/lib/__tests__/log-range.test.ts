@@ -12,6 +12,7 @@ import {
   logRangeToSearch,
   metricsRangeSearch,
   parseLogRangeSearch,
+  reachesRetentionFloor,
   toLogRange,
 } from "../log-range";
 import {
@@ -205,6 +206,59 @@ describe("emptyRangeWords", () => {
     const upgraded = { ...hobby, notBeforeMs: now - DAY_MS };
     expect(emptyRangeWords(ending(now - 3 * DAY_MS), upgraded, now)).toBe(
       "ended",
+    );
+  });
+});
+
+// w6/m1100: Render ends a list whose oldest line is as old as the plan's
+// window with its end-of-retention line (`Logs-*.js` `Ri`, read
+// 2026-12-14). bex-api answers no line before the floor, so the line shows
+// when the read began at or before the floor and its oldest line lies
+// within an hour after it.
+describe("reachesRetentionFloor", () => {
+  const MIN_MS = 60 * 1000;
+  const DAY_MS = 24 * 60 * MIN_MS;
+  const end = Date.parse("2026-12-14T12:00:00.000Z");
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const hobby = { maxSpanSeconds: (7 * DAY_MS) / 1000 };
+  const read = (startMs: number) => ({
+    startTime: iso(startMs),
+    endTime: iso(end),
+  });
+  const floor = end - 7 * DAY_MS;
+
+  it("holds for a read from the floor whose oldest line is within the hour after it", () => {
+    expect(reachesRetentionFloor(read(floor), hobby, iso(floor))).toBe(true);
+    expect(
+      reachesRetentionFloor(read(floor), hobby, iso(floor + 60 * MIN_MS)),
+    ).toBe(true);
+    // A custom range reaching past the floor is floored to it.
+    expect(
+      reachesRetentionFloor(read(floor - DAY_MS), hobby, iso(floor + MIN_MS)),
+    ).toBe(true);
+  });
+
+  it("fails for a resource whose first line came later, a read the range bounds, and no plan", () => {
+    expect(
+      reachesRetentionFloor(read(floor), hobby, iso(floor + 61 * MIN_MS)),
+    ).toBe(false);
+    expect(
+      reachesRetentionFloor(read(floor + MIN_MS), hobby, iso(floor + MIN_MS)),
+    ).toBe(false);
+    expect(reachesRetentionFloor(read(floor), undefined, iso(floor))).toBe(
+      false,
+    );
+    expect(reachesRetentionFloor(read(floor), hobby, undefined)).toBe(false);
+  });
+
+  it("measures from a later floor an upgrade kept", () => {
+    const kept = end - 2 * DAY_MS;
+    const bound = { ...hobby, notBeforeMs: kept };
+    expect(reachesRetentionFloor(read(floor), bound, iso(kept + MIN_MS))).toBe(
+      true,
+    );
+    expect(reachesRetentionFloor(read(floor), bound, iso(kept + DAY_MS))).toBe(
+      false,
     );
   });
 });

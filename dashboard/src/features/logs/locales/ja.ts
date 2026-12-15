@@ -431,6 +431,17 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
   },
+  "logs.retentionEmptyStream": {
+    message: "より長く保持する必要がある場合は、{link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEmptyBody on the plan that keeps logs longest (Render: Scale and higher); link is a link to the log streams docs whose text is logs.retentionEmptyStreamLink",
+  },
+  "logs.retentionEmptyStreamLink": {
+    message:
+      "syslog 互換のプロバイダーへのログのストリーミングをご検討ください。",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEmptyStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
+  },
   "logs.retentionEmptyRuntime": {
     message:
       "最近のログが表示されるはずだった場合は、何らかの原因でログが出力されていない可能性があります。サービスがデプロイされ、稼働していることを確認してください。",
@@ -471,6 +482,42 @@ const jaLogs: Record<string, TranslationEntry> = {
     message: "ワークスペースのアップグレード",
     description:
       "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
+  "logs.rangeEmptyExpiredStream": {
+    message: "{stream}の設定をご検討ください。",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, on the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink",
+  },
+  "logs.rangeEmptyExpiredStreamOrUpgrade": {
+    message: "{stream}の設定または{upgrade}をご検討ください。",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, below the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink, upgrade a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredStreamLink": {
+    message: "ログストリーム",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.rangeEmptyExpiredStream and logs.rangeEmptyExpiredStreamOrUpgrade, opening the log streams docs",
+  },
+  "logs.retentionEnd": {
+    message:
+      "表示するログはこれ以上ありません。これより古いエントリは、アカウントの{link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): the line in place of Load older once paging back reaches the workspace plan's retention floor; link is a link to the logging docs whose text is logs.retentionEndLink",
+  },
+  "logs.retentionEndLink": {
+    message: "ログの保持期間を過ぎています。",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEnd, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.retentionEndStream": {
+    message: "{link}の設定をご検討ください。",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEnd when the workspace has no default log stream; link is a link to the log streams docs whose text is logs.retentionEndStreamLink",
+  },
+  "logs.retentionEndStreamLink": {
+    message: "ログストリーム",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
   "logs.openInMetrics": {
     message: "メトリクスで開く",

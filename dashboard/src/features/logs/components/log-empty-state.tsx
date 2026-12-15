@@ -12,6 +12,8 @@ import { formatWholeUnitsAgo } from "@/common/lib/format";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
 import type { RangePreset } from "@/features/metrics/lib/range";
+import { useHasLogStreamEndpoint } from "@/features/observability/hooks/use-log-stream-endpoint";
+import { LOG_STREAMS_DOCS } from "@/features/observability/lib/log-stream-anchors";
 import type { LogPanelFill } from "@/features/logs/hooks/use-log-panel-height";
 import { LogPanelState } from "./log-panel-state";
 import { LogTruncationNotice } from "./log-truncation-notice";
@@ -39,6 +41,9 @@ export interface NewestLog {
 export interface EmptyWindow {
   range: LogRange;
   bound: LogRangeBound | undefined;
+  /** False where a log stream would not carry these logs (a sandbox's,
+   *  ADR129 D2): the state then suggests none. */
+  logStreams?: boolean;
 }
 
 const DAY_SECONDS = 24 * 60 * 60;
@@ -47,6 +52,20 @@ const DAY_SECONDS = 24 * 60 * 60;
  *  kept: bex's logging docs, as Render's opens its logging docs' retention
  *  section. */
 const LOG_RETENTION_DOCS_URL = "https://bex.co/docs/platform/logging";
+
+/** A link to bex's docs in a new tab, inside a sentence. */
+function DocsLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="underline underline-offset-2"
+    >
+      {children}
+    </a>
+  );
+}
 
 /**
  * A log view with no lines to show: its read failed, matched nothing, or
@@ -209,9 +228,9 @@ function newestShown(answer: MostRecentLog): boolean {
  * shows it and keeps every filter. While that line is read, the same state
  * with its time and button held invisible, so nothing moves when they land.
  * With none: "No logs in the past N days" with the plan's N, the plan page
- * below the longest window, and what to check. Render's longest window
- * suggests a log stream instead, which bex does not offer (ADR018 § Logs:
- * Log streams), so it says only how long logs are kept.
+ * below the longest window, and what to check. On the longest window it
+ * suggests streaming the logs instead, as Render's does on Scale and higher
+ * (its `Ot`, read 2026-12-14; w6/m1100).
  */
 function NewestLogState({
   fillViewport,
@@ -236,13 +255,21 @@ function NewestLogState({
           },
           (values) => t("logs.retentionEmptyUpgrade", values),
         )
-      : null;
+      : withNodes(
+          {
+            link: (
+              <DocsLink href={LOG_STREAMS_DOCS}>
+                {t("logs.retentionEmptyStreamLink")}
+              </DocsLink>
+            ),
+          },
+          (values) => t("logs.retentionEmptyStream", values),
+        );
     title = t("logs.retentionEmptyTitle", { count: days });
     body = (
       <>
         <span className="block">
-          {t("logs.retentionEmptyBody", { count: days })}
-          {upgrade ? <> {upgrade}</> : null}
+          {t("logs.retentionEmptyBody", { count: days })} {upgrade}
         </span>
         <span className="mt-2 block">{t("logs.retentionEmptyRuntime")}</span>
       </>
@@ -315,16 +342,18 @@ function NewestLogState({
  * search parameters will appear here." on Live tail and a custom range still
  * running, "No logs were found in the selected time range." once it has
  * ended, and "The time range is outside your log retention period." for one
- * that ended before the plan's window. There Render also suggests a log
- * stream, or a log stream or upgrading below its top plan; log streams are a
- * non-goal (ADR018 § Logs: Log streams), so bex suggests upgrading alone,
- * below the plan that keeps logs longest. Render's link opens its logging
- * docs' retention section; bex's opens its logging docs page.
+ * that ended before the plan's window. There Render's `Pt` also suggests what
+ * would have kept them (read 2026-12-14; w6/m1100): with no default log
+ * stream, a log stream, or below the plan that keeps logs longest a log
+ * stream or upgrading; with one, nothing. Render's links open its logging
+ * docs' retention section and its log streams docs; bex's open its logging
+ * and log streams docs pages.
  */
 function RangeEmptyState({
   fillViewport,
   range,
   bound,
+  logStreams = true,
 }: EmptyWindow & { fillViewport?: LogPanelFill }) {
   const { t } = useTranslations();
   const now = useNow();
@@ -332,34 +361,24 @@ function RangeEmptyState({
   const title = t("logs.rangeEmptyTitle");
   let body: ReactNode;
   if (words === "expired") {
-    const docs = (
-      <a
-        href={LOG_RETENTION_DOCS_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="underline underline-offset-2"
-      >
-        {t("logs.rangeEmptyExpiredLink")}
-      </a>
-    );
-    const upgrade = bound?.upgradePlan
-      ? withNodes(
-          {
-            link: (
-              <UpdatePlanLink>
-                {t("logs.rangeEmptyExpiredUpgradeLink")}
-              </UpdatePlanLink>
-            ),
-          },
-          (values) => t("logs.rangeEmptyExpiredUpgrade", values),
-        )
-      : null;
+    const upgrade = Boolean(bound?.upgradePlan);
     body = (
       <>
-        {withNodes({ link: docs }, (values) =>
-          t("logs.rangeEmptyExpired", values),
+        {withNodes(
+          {
+            link: (
+              <DocsLink href={LOG_RETENTION_DOCS_URL}>
+                {t("logs.rangeEmptyExpiredLink")}
+              </DocsLink>
+            ),
+          },
+          (values) => t("logs.rangeEmptyExpired", values),
         )}
-        {upgrade ? <> {upgrade}</> : null}
+        {logStreams ? (
+          <ExpiredStreamSuggestion upgrade={upgrade} />
+        ) : (
+          <ExpiredSuggestion stream={false} upgrade={upgrade} />
+        )}
       </>
     );
   } else {
@@ -376,5 +395,110 @@ function RangeEmptyState({
     />
   ) : (
     <EmptyState iconName="Clock" title={title} description={body} />
+  );
+}
+
+/** The expired range's suggestion once the workspace's default log stream is
+ *  known: none with one, a log stream without. Until it is known, or when
+ *  it cannot be read, an upgrade alone. */
+function ExpiredStreamSuggestion({ upgrade }: { upgrade: boolean }) {
+  const hasEndpoint = useHasLogStreamEndpoint();
+  if (hasEndpoint) return null;
+  return <ExpiredSuggestion stream={hasEndpoint === false} upgrade={upgrade} />;
+}
+
+/** "Consider setting up a log stream", "… or upgrading your workspace" or
+ *  "Consider upgrading your workspace", after the expired range's sentence. */
+function ExpiredSuggestion({
+  stream,
+  upgrade,
+}: {
+  stream: boolean;
+  upgrade: boolean;
+}) {
+  const { t } = useTranslations();
+  if (!stream && !upgrade) return null;
+  const nodes = {
+    stream: (
+      <DocsLink href={LOG_STREAMS_DOCS}>
+        {t("logs.rangeEmptyExpiredStreamLink")}
+      </DocsLink>
+    ),
+    upgrade: (
+      <UpdatePlanLink>{t("logs.rangeEmptyExpiredUpgradeLink")}</UpdatePlanLink>
+    ),
+  };
+  return (
+    <>
+      {" "}
+      {stream
+        ? withNodes(nodes, (values) =>
+            t(
+              upgrade
+                ? "logs.rangeEmptyExpiredStreamOrUpgrade"
+                : "logs.rangeEmptyExpiredStream",
+              values,
+            ),
+          )
+        : withNodes({ link: nodes.upgrade }, (values) =>
+            t("logs.rangeEmptyExpiredUpgrade", values),
+          )}
+    </>
+  );
+}
+
+/**
+ * Render's line where paging back stops at the plan's retention floor, in
+ * place of Load older (its dashboard bundle's `Logs-*.js` `wi`, read
+ * 2026-12-14; w6/m1100): "No more logs to show. Any older entries exceed
+ * your account's log retention period.", and "Consider setting up a log
+ * stream." while the workspace has no default log stream. A view whose logs
+ * no stream carries (a sandbox's) passes `logStreams={false}`.
+ */
+export function LogRetentionEnd({
+  logStreams = true,
+}: {
+  logStreams?: boolean;
+}) {
+  const { t } = useTranslations();
+  return (
+    <p
+      role="status"
+      className="rounded-md border border-dashed px-3 py-2 text-center text-sm text-muted-foreground"
+    >
+      {withNodes(
+        {
+          link: (
+            <DocsLink href={LOG_RETENTION_DOCS_URL}>
+              {t("logs.retentionEndLink")}
+            </DocsLink>
+          ),
+        },
+        (values) => t("logs.retentionEnd", values),
+      )}
+      {logStreams ? <RetentionEndStream /> : null}
+    </p>
+  );
+}
+
+/** The end-of-retention line's log stream sentence, only once the workspace
+ *  is known to have no default log stream. */
+function RetentionEndStream() {
+  const { t } = useTranslations();
+  if (useHasLogStreamEndpoint() !== false) return null;
+  return (
+    <>
+      {" "}
+      {withNodes(
+        {
+          link: (
+            <DocsLink href={LOG_STREAMS_DOCS}>
+              {t("logs.retentionEndStreamLink")}
+            </DocsLink>
+          ),
+        },
+        (values) => t("logs.retentionEndStream", values),
+      )}
+    </>
   );
 }

@@ -508,6 +508,16 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
   },
+  "logs.retentionEmptyStream": {
+    message: "Если логи нужно хранить дольше, рассмотрите {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEmptyBody on the plan that keeps logs longest (Render: Scale and higher); link is a link to the log streams docs whose text is logs.retentionEmptyStreamLink",
+  },
+  "logs.retentionEmptyStreamLink": {
+    message: "отправку логов в сервис, совместимый с syslog.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEmptyStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
+  },
   "logs.retentionEmptyRuntime": {
     message:
       "Если вы ожидали увидеть свежие логи, возможно, что-то мешает их записи. Проверьте, что сервис развёрнут и работает.",
@@ -548,6 +558,41 @@ const ruLogs: Record<string, TranslationEntry> = {
     message: "повышение тарифа рабочего пространства",
     description:
       "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
+  "logs.rangeEmptyExpiredStream": {
+    message: "Рассмотрите настройку {stream}.",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, on the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink",
+  },
+  "logs.rangeEmptyExpiredStreamOrUpgrade": {
+    message: "Рассмотрите настройку {stream} или {upgrade}.",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.rangeEmptyExpired when the workspace has no default log stream, below the plan that keeps logs longest; stream is a link to the log streams docs whose text is logs.rangeEmptyExpiredStreamLink, upgrade a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredStreamLink": {
+    message: "потока логов",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.rangeEmptyExpiredStream and logs.rangeEmptyExpiredStreamOrUpgrade, opening the log streams docs",
+  },
+  "logs.retentionEnd": {
+    message: "Больше логов нет. Более старые записи выходят за пределы {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): the line in place of Load older once paging back reaches the workspace plan's retention floor; link is a link to the logging docs whose text is logs.retentionEndLink",
+  },
+  "logs.retentionEndLink": {
+    message: "срока хранения логов вашего аккаунта.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEnd, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.retentionEndStream": {
+    message: "Рассмотрите настройку {link}",
+    description:
+      "Log explorers (w6/m1100, Render's words): sentence after logs.retentionEnd when the workspace has no default log stream; link is a link to the log streams docs whose text is logs.retentionEndStreamLink",
+  },
+  "logs.retentionEndStreamLink": {
+    message: "потока логов.",
+    description:
+      "Log explorers (w6/m1100, Render's words): the link text inside logs.retentionEndStream, opening the log streams docs; Render's link text ends with the sentence's full stop",
   },
   "logs.openInMetrics": {
     message: "Открыть в метриках",

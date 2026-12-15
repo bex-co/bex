@@ -27,6 +27,10 @@ import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
 import { MetricSection } from "@/features/metrics/components/metric-section";
 import { DatabaseChartPicker } from "@/features/metrics/components/database-chart-picker";
 import { DatastoreNetworkMetricsCard } from "@/features/metrics/components/outbound-bandwidth";
+import {
+  MetricsStreamBanner,
+  MetricsStreamFooter,
+} from "@/features/metrics/components/metrics-stream-prompt";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import {
   ChartZoomContext,
@@ -1272,17 +1276,20 @@ function DatastoreMetrics({
   );
   // Render's Postgres and Key Value Metrics pages carry a Network Metrics
   // card with Outbound Bandwidth (w6/m868), and so does each read replica's,
-  // which reads the replica's own egress by its id (w6/261).
+  // which reads the replica's own egress by its id (w6/261). Above and under
+  // them, Render's metrics stream banner and footer (w6/m1100).
   return (
     <ChartZoomContext value={zoom}>
       <ChartEventSelectionContext value={isDatabase ? selection : null}>
         <div className="space-y-6">
+          <MetricsStreamBanner />
           {panel}
           <DatastoreNetworkMetricsCard
             resource={target}
             window={live}
             markers={markers}
           />
+          <MetricsStreamFooter />
         </div>
       </ChartEventSelectionContext>
     </ChartZoomContext>
