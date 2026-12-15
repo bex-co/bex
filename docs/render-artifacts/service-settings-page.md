@@ -134,6 +134,7 @@ What bex does ([w1/m1128](../../.pm/w1/done/m1128/README.md)): Settings has no P
 `dashboard/src/features/services/lib/settings-sections.ts` (`serviceSettingsSections`) lists these sections in this order, and the page, its index and its loading frame draw that one list:
 
 - Build and Deploy are two sections for every type. A repo-backed service's Deploy holds Pre-Deploy Command then Start Command (native) or Docker Command then Pre-Deploy Command (Docker), then Auto-Deploy and Deploy Hook; a static site's holds Auto-Deploy and Deploy Hook; an image-backed service's Docker Command, Pre-Deploy Command and Deploy Hook.
+- Build has no Runtime row, as Render's has none: Source's **Edit** changes the runtime in the Update Source dialog ([w4/851](../../.pm/w4/done/851.md)).
 - Registry Credential is a row of Build for a repo-backed Docker build, between Root Directory and Dockerfile Path (`#registry-credential` lands on it, or on Build when the build is native).
 - Log Stream follows Notifications on a server's page and precedes them on a cron job's; a static site has none.
 - Every type ends with **Delete or suspend** (`#delete-or-suspend`), Render's bare button group ([w1/m1200](../../.pm/w1/done/m1200/README.md)): **Delete _Type_** then **Suspend _Type_** or, while suspended, **Resume _Type_**, with no card, heading or sentence (`#danger-zone` and `#suspend` land on the buttons).
@@ -141,7 +142,7 @@ What bex does ([w1/m1128](../../.pm/w1/done/m1128/README.md)): Settings has no P
 - A static site's Publish Directory is a row of Build after Build Command, with Render's label and help; there is no Static Site section, and `#static-site` lands on the row. Redirects/Rewrites and Headers are pages of the service's sidebar.
 - The notification row reads Render's label and help for a cron job and for a service.
 
-Kept as bex's own, each on its existing item: the Runtime row under Branch (Render changes a runtime from Source's Edit, w3-routine/241), and a card heading on every section but Delete or suspend.
+Kept as bex's own, each on its existing item: a card heading on every section but Delete or suspend.
 
 ## What bex does (w1/m1200)
 

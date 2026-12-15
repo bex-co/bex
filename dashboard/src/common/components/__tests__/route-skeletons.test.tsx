@@ -396,7 +396,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
 
   // A repo-backed service's Source opens its Build card, as Render's Build
   // section opens with Source (w3-routine/241): no Source card of its own.
-  it("opens a repo-backed service's Build card with its Source, Branch and Runtime rows", () => {
+  it("opens a repo-backed service's Build card with its Source and Branch rows", () => {
     const { container } = render(<ServiceSettingsSkeleton />);
     expect(
       container.querySelector('[data-skeleton-region="source"]'),
@@ -406,9 +406,9 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     );
     expect(
       [...(content?.children ?? [])]
-        .slice(0, 4)
+        .slice(0, 3)
         .map((row) => row.getAttribute("data-skeleton-row")),
-    ).toEqual(["source", "branch", "runtime", "editable-field"]);
+    ).toEqual(["source", "branch", "editable-field"]);
     const source = content?.querySelector('[data-skeleton-row="source"]');
     expect(source).toHaveTextContent("Source");
     expect(source).toHaveTextContent("The build source for your Web Service");
@@ -520,7 +520,6 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         ...(card?.querySelectorAll('[data-skeleton-row="editable-field"]') ??
           []),
       ];
-      // The editable rows' words: the Runtime row's note names Build Command.
       return {
         text: rows.map((row) => row.textContent).join("\n"),
         editableRows: rows.length,
@@ -2323,13 +2322,7 @@ describe("service settings structural card skeletons (w3/175)", () => {
     expect(dockerCron?.querySelectorAll('[data-slot="badge"]')).toHaveLength(1);
   });
 
-  it("reserves Runtime, Edge Caching and Maintenance plan-dependent copy and touch controls", () => {
-    const runtime = settingsCard(web, "build")?.querySelector(
-      '[data-skeleton-row="runtime"]',
-    );
-    expect(runtime?.textContent).toContain("Node");
-    expect(runtime?.querySelectorAll(".max-lg\\:h-11")).toHaveLength(2);
-
+  it("reserves Edge Caching and Maintenance plan-dependent copy and touch controls", () => {
     const paidEdge = settingsCard(web, "edge-caching");
     const cachingEdge = settingsCard(
       { ...web, cacheProfile: "origin-controlled" },

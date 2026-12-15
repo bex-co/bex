@@ -52,21 +52,6 @@ export interface SettingsSectionsService {
 }
 
 /**
- * Render's Runtime choice (w5/m152) for a repo-backed service: bex-api's
- * setRuntime refuses a static site (no runtime) and an image-backed one (a
- * source change, not a runtime one). Render changes a runtime from Source's
- * Edit, so the picker is a row of the Build section right under Source and
- * Branch, not a section of its own (w3-routine/241).
- */
-export function hasRuntimeRow(service: SettingsSectionsService): boolean {
-  return (
-    Boolean(service.repo) &&
-    !isStaticSiteType(service.type) &&
-    service.runtime !== "image"
-  );
-}
-
-/**
  * Render's Registry Credential row, which its Build section draws for a Docker
  * build between Root Directory and Dockerfile Path
  * (docs/render-artifacts/service-settings-page.md). A service linked to a

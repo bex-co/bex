@@ -977,48 +977,111 @@ describe("ServiceSourceCard", () => {
     );
   });
 
-  // w4/m593: switching runtime in Update Source toggles native commands vs Docker.
-  it("reconfirms Runtime and commands when moving between Docker and native runtimes", async () => {
-    const user = userEvent.setup();
-    render(
-      <ServiceSourceCard
-        serviceId="srv-rt"
-        serviceType="web_service"
-        repo="https://github.com/acme/api"
-        branch="main"
-        runtime="docker"
-        builder="dockerfile"
-        imagePath={null}
-        registryCredentialId={null}
-        buildSourceId={null}
-        startCommand={null}
-        buildCommand={null}
-      />,
-    );
+  // Settings has no Runtime row, as Render's has none (w4/851): Build ›
+  // Source › Edit is the only place a runtime changes ("Under Source, click
+  // Edit", render.com/docs/native-runtimes), for every type that has one, and
+  // a native runtime is saved with its build and start commands (a cron job's
+  // Command) in the same deploy.
+  describe("changes the runtime of every repository-backed type (w4/851)", () => {
+    const cases = [
+      {
+        change: "Docker to native",
+        from: {
+          runtime: "docker",
+          builder: "dockerfile",
+          build: null,
+          start: null,
+        },
+        option: "Python 3",
+        to: "python",
+        commands: ["pip install -r requirements.txt", "gunicorn app:app"],
+      },
+      {
+        change: "native to Docker",
+        from: {
+          runtime: "node",
+          builder: "native",
+          build: "npm ci",
+          start: "node server.js",
+        },
+        option: "Docker",
+        to: "docker",
+        commands: null,
+      },
+      {
+        change: "one native runtime to another",
+        from: {
+          runtime: "node",
+          builder: "native",
+          build: "npm install",
+          start: "npm start",
+        },
+        option: "Go",
+        to: "go",
+        commands: ["go build -o app .", "./app"],
+      },
+    ] as const;
+    const types = [
+      ["web_service", "Start Command", "startCommand"],
+      ["private_service", "Start Command", "startCommand"],
+      ["background_worker", "Start Command", "startCommand"],
+      ["cron_job", "Command", "command"],
+    ] as const;
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    expect(
-      screen.queryByTestId("source-native-commands"),
-    ).not.toBeInTheDocument();
+    it.each(
+      types.flatMap(([type, startLabel, startKey]) =>
+        cases.map((c) => ({ type, startLabel, startKey, ...c })),
+      ),
+    )(
+      "$type: $change",
+      async ({ type, startLabel, startKey, from, option, to, commands }) => {
+        const user = userEvent.setup();
+        render(
+          <ServiceSourceCard
+            serviceId="srv-rt"
+            serviceType={type}
+            repo="https://github.com/acme/api"
+            branch="main"
+            runtime={from.runtime}
+            builder={from.builder}
+            imagePath={null}
+            registryCredentialId={null}
+            buildSourceId={null}
+            buildCommand={from.build}
+            startCommand={from.start}
+          />,
+        );
 
-    // Switch Runtime from Docker to Python: native commands appear pre-seeded.
-    await user.click(screen.getByRole("combobox", { name: "Runtime" }));
-    await user.click(screen.getByRole("option", { name: "Python 3" }));
-    const build = screen.getByLabelText("Build Command");
-    const start = screen.getByLabelText("Start Command");
-    expect(build).toHaveValue("pip install -r requirements.txt");
-    expect(start).toHaveValue("gunicorn app:app");
+        await user.click(screen.getByRole("button", { name: "Edit" }));
+        await user.click(screen.getByRole("combobox", { name: "Runtime" }));
+        await user.click(screen.getByRole("option", { name: option }));
 
-    await user.click(screen.getByRole("button", { name: "Deploy" }));
-    await waitFor(() =>
-      expect(setRepo).toHaveBeenCalledWith("srv-rt", {
-        repo: "https://github.com/acme/api",
-        branch: "main",
-        runtime: "python",
-        buildCommand: "pip install -r requirements.txt",
-        startCommand: "gunicorn app:app",
-        deploy: true,
-      }),
+        if (commands === null) {
+          expect(
+            screen.queryByTestId("source-native-commands"),
+          ).not.toBeInTheDocument();
+        } else {
+          // The new runtime's defaults, in Render's two required fields.
+          expect(screen.getByLabelText("Build Command")).toHaveValue(
+            commands[0],
+          );
+          expect(screen.getByLabelText(startLabel)).toHaveValue(commands[1]);
+        }
+        await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+        await waitFor(() =>
+          expect(setRepo).toHaveBeenCalledWith("srv-rt", {
+            repo: "https://github.com/acme/api",
+            branch: "main",
+            runtime: to,
+            ...(commands && {
+              buildCommand: commands[0],
+              [startKey]: commands[1],
+            }),
+            deploy: true,
+          }),
+        );
+      },
     );
   });
 

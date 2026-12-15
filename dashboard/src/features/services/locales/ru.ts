@@ -3114,44 +3114,10 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Среда выполнения",
     description: "Settings runtime select label",
   },
-  "services.runtimeNote": {
-    message:
-      "Смена среды выполнения пересобирает и повторно развёртывает сервис. Нативные среды выполнения используют команду сборки и команду запуска ниже.",
-    description: "Note beside the Settings runtime select",
-  },
   "services.runtimePlaceholder": {
     message: "Выберите среду выполнения",
     description:
       "Settings runtime select placeholder for a legacy service with no runtime recorded",
-  },
-  "services.runtimeSave": {
-    message: "Сохранить среду выполнения",
-    description: "Settings runtime save button",
-  },
-  "services.runtimeSaving": {
-    message: "Сохранение…",
-    description: "Settings runtime save button while the mutation is in flight",
-  },
-  "services.runtimeConfirmTitle": {
-    message: "Сменить среду выполнения на {runtime}?",
-    description: "Confirm-dialog title for changing a service's runtime",
-  },
-  "services.runtimeConfirmBody": {
-    message:
-      "Сервис будет пересобран со средой выполнения {runtime} и развёрнут заново. Это запустит новый деплой.",
-    description: "Confirm-dialog body for changing a service's runtime",
-  },
-  "services.runtimeConfirmAction": {
-    message: "Сменить среду выполнения",
-    description: "Confirm-dialog action for changing a service's runtime",
-  },
-  "services.runtimeSaved": {
-    message: "Среда выполнения обновлена. Запущен новый деплой.",
-    description: "Toast on successful setRuntime mutation",
-  },
-  "services.runtimeError": {
-    message: "Не удалось сменить среду выполнения. Попробуйте ещё раз.",
-    description: "Toast on failed setRuntime mutation without a server message",
   },
   "services.maintenanceModeBannerTitle": {
     message: "Режим обслуживания включён",

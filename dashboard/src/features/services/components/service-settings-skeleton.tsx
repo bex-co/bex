@@ -58,7 +58,6 @@ import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
 import {
   isCronCommandOperational,
   isNativeCronCommand,
-  RUNTIME_DEFS,
 } from "@/features/services/lib/runtime";
 import {
   deriveServiceType,
@@ -73,7 +72,6 @@ import { SettingsNoPermissionCard } from "@/features/services/components/setting
 import { useSettingsDenied } from "@/features/services/hooks/use-settings-denied";
 import {
   hasRegistryCredentialRow,
-  hasRuntimeRow,
   type ServiceSettingsSectionId,
   type SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
@@ -161,39 +159,6 @@ function autoDeployOptionKey(service: SettingsSkeletonService) {
     default:
       return "services.autoDeployOnCommit" as const;
   }
-}
-
-const RUNTIME_LABEL_KEYS: Record<string, string> = Object.fromEntries(
-  RUNTIME_DEFS.map((def) => [def.id, def.labelKey]),
-);
-
-function runtimeSelectLabelKey(service: SettingsSkeletonService): string {
-  if (service.runtime && service.runtime in RUNTIME_LABEL_KEYS) {
-    return RUNTIME_LABEL_KEYS[service.runtime];
-  }
-  return isDockerBuild(service)
-    ? "services.createRuntimeDocker"
-    : "services.runtimePlaceholder";
-}
-
-/**
- * Matches `<SelectTrigger size="sm" className="w-full sm:w-40">`: keeping the
- * invisible label and chevron gives the box the same flex `min-content` floor
- * as the ready trigger, so the note beside it wraps at the exact same width.
- */
-function CompactSelectSkeleton({ label }: { label: string }) {
-  return (
-    <div
-      className={cn(
-        "relative flex h-8 w-full items-center justify-between gap-2 rounded-md border border-transparent px-3 py-2 text-sm whitespace-nowrap sm:w-40",
-        TOUCH_TARGET_HEIGHT,
-      )}
-    >
-      <span className="invisible line-clamp-1">{label}</span>
-      <ChevronDown className="invisible size-4 shrink-0" />
-      <SkeletonSpan />
-    </div>
-  );
 }
 
 function CardHeadingSkeleton({
@@ -718,37 +683,6 @@ function SourceRowsSkeleton({ service }: { service: SettingsSkeletonService }) {
   );
 }
 
-/** The Build card's Runtime row (RuntimeRow). */
-function RuntimeRowSkeleton({ service }: { service: SettingsSkeletonService }) {
-  const { t } = useTranslations();
-  return (
-    <div className="space-y-4" data-skeleton-row="runtime">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div className="min-w-0">
-          <div className="relative w-fit text-sm font-medium">
-            <ReservedText>{t("services.runtimeLabel")}</ReservedText>
-          </div>
-          <div className="relative mt-1 w-fit text-sm">
-            <ReservedText>{t("services.runtimeNote")}</ReservedText>
-          </div>
-        </div>
-        <CompactSelectSkeleton
-          label={t(runtimeSelectLabelKey(service) as Parameters<typeof t>[0])}
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <ReservedButton
-          variant="default"
-          size="sm"
-          className={TOUCH_TARGET_HEIGHT}
-        >
-          {t("services.runtimeSave")}
-        </ReservedButton>
-      </div>
-    </div>
-  );
-}
-
 function BuildPathListSkeleton({
   title,
   hint,
@@ -878,9 +812,6 @@ function BuildSectionSkeleton({
       />
       <CardContent className="space-y-6">
         <SourceRowsSkeleton service={service} />
-        {hasRuntimeRow(service) ? (
-          <RuntimeRowSkeleton service={service} />
-        ) : null}
         <EditableFieldRowSkeleton
           label={t("services.buildDeployRootDirLabel")}
           hint={t("services.buildDeployRootDirHint")}

@@ -3107,44 +3107,10 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Runtime",
     description: "Settings runtime select label",
   },
-  "services.runtimeNote": {
-    message:
-      "Beim Ändern der Runtime wird der Service neu gebaut und neu deployt. Native Runtimes verwenden den Build-Befehl und Startbefehl unten.",
-    description: "Note beside the Settings runtime select",
-  },
   "services.runtimePlaceholder": {
     message: "Runtime auswählen",
     description:
       "Settings runtime select placeholder for a legacy service with no runtime recorded",
-  },
-  "services.runtimeSave": {
-    message: "Runtime speichern",
-    description: "Settings runtime save button",
-  },
-  "services.runtimeSaving": {
-    message: "Speichern…",
-    description: "Settings runtime save button while the mutation is in flight",
-  },
-  "services.runtimeConfirmTitle": {
-    message: "Runtime auf {runtime} ändern?",
-    description: "Confirm-dialog title for changing a service's runtime",
-  },
-  "services.runtimeConfirmBody": {
-    message:
-      "Der Service wird mit der Runtime {runtime} neu gebaut und neu deployt. Dadurch wird ein neues Deployment gestartet.",
-    description: "Confirm-dialog body for changing a service's runtime",
-  },
-  "services.runtimeConfirmAction": {
-    message: "Runtime ändern",
-    description: "Confirm-dialog action for changing a service's runtime",
-  },
-  "services.runtimeSaved": {
-    message: "Runtime aktualisiert. Ein neues Deployment wurde gestartet.",
-    description: "Toast on successful setRuntime mutation",
-  },
-  "services.runtimeError": {
-    message: "Die Runtime konnte nicht geändert werden. Versuche es erneut.",
-    description: "Toast on failed setRuntime mutation without a server message",
   },
   "services.maintenanceModeBannerTitle": {
     message: "Wartungsmodus ist aktiv",

@@ -17,6 +17,9 @@ mutation SetBranch($id: String!, $branch: String!, $confirm: String) {
 # setBranch, carries Render's Update Source build confirmations (runtime,
 # buildCommand, startCommand/command, static-site publishPath), and when deploy
 # is true immediately starts one deploy and returns its id in latestDeployId.
+# It is the dashboard's only runtime change (w4/851), so it also reads back the
+# Docker fields a switch off Docker clears (w33/m973), and the cached service
+# shows them cleared.
 mutation SetRepo(
   $id: String!
   $repo: String!
@@ -53,6 +56,8 @@ mutation SetRepo(
     startCommand
     command
     publishPath
+    dockerfilePath
+    dockerContext
     phase
     latestDeployId
   }

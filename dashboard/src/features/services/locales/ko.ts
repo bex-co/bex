@@ -3047,44 +3047,10 @@ const koServices: Record<string, TranslationEntry> = {
     message: "런타임",
     description: "Settings runtime select label",
   },
-  "services.runtimeNote": {
-    message:
-      "런타임을 변경하면 서비스가 다시 빌드되고 재배포됩니다. 네이티브 런타임은 아래의 빌드 명령과 시작 명령을 사용합니다.",
-    description: "Note beside the Settings runtime select",
-  },
   "services.runtimePlaceholder": {
     message: "런타임 선택",
     description:
       "Settings runtime select placeholder for a legacy service with no runtime recorded",
-  },
-  "services.runtimeSave": {
-    message: "런타임 저장",
-    description: "Settings runtime save button",
-  },
-  "services.runtimeSaving": {
-    message: "저장하는 중…",
-    description: "Settings runtime save button while the mutation is in flight",
-  },
-  "services.runtimeConfirmTitle": {
-    message: "런타임을 변경하시겠습니까? 새 런타임: {runtime}",
-    description: "Confirm-dialog title for changing a service's runtime",
-  },
-  "services.runtimeConfirmBody": {
-    message:
-      "서비스가 {runtime} 런타임으로 다시 빌드되고 재배포됩니다. 새 배포가 시작됩니다.",
-    description: "Confirm-dialog body for changing a service's runtime",
-  },
-  "services.runtimeConfirmAction": {
-    message: "런타임 변경",
-    description: "Confirm-dialog action for changing a service's runtime",
-  },
-  "services.runtimeSaved": {
-    message: "런타임을 업데이트했습니다. 새 배포가 시작되었습니다.",
-    description: "Toast on successful setRuntime mutation",
-  },
-  "services.runtimeError": {
-    message: "런타임을 변경하지 못했습니다. 다시 시도하세요.",
-    description: "Toast on failed setRuntime mutation without a server message",
   },
   "services.maintenanceModeBannerTitle": {
     message: "유지 관리 모드가 켜져 있습니다",

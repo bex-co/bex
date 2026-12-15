@@ -3066,44 +3066,10 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "ランタイム",
     description: "Settings runtime select label",
   },
-  "services.runtimeNote": {
-    message:
-      "ランタイムを変更すると、サービスが再ビルドされて再デプロイされます。ネイティブランタイムでは、下のビルドコマンドと開始コマンドを使用します。",
-    description: "Note beside the Settings runtime select",
-  },
   "services.runtimePlaceholder": {
     message: "ランタイムを選択",
     description:
       "Settings runtime select placeholder for a legacy service with no runtime recorded",
-  },
-  "services.runtimeSave": {
-    message: "ランタイムを保存",
-    description: "Settings runtime save button",
-  },
-  "services.runtimeSaving": {
-    message: "保存中…",
-    description: "Settings runtime save button while the mutation is in flight",
-  },
-  "services.runtimeConfirmTitle": {
-    message: "ランタイムを {runtime} に変更しますか？",
-    description: "Confirm-dialog title for changing a service's runtime",
-  },
-  "services.runtimeConfirmBody": {
-    message:
-      "サービスは {runtime} ランタイムで再ビルドされ、再デプロイされます。新しいデプロイが開始されます。",
-    description: "Confirm-dialog body for changing a service's runtime",
-  },
-  "services.runtimeConfirmAction": {
-    message: "ランタイムを変更",
-    description: "Confirm-dialog action for changing a service's runtime",
-  },
-  "services.runtimeSaved": {
-    message: "ランタイムを更新しました。新しいデプロイが開始されました。",
-    description: "Toast on successful setRuntime mutation",
-  },
-  "services.runtimeError": {
-    message: "ランタイムを変更できませんでした。もう一度お試しください。",
-    description: "Toast on failed setRuntime mutation without a server message",
   },
   "services.maintenanceModeBannerTitle": {
     message: "メンテナンスモードがオンです",

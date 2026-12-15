@@ -47,7 +47,6 @@ import { EditableFieldRow } from "@/features/services/components/editable-field-
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
 import { MaintenanceModeSection } from "@/features/services/components/maintenance-mode-section";
 import { EdgeCachingSection } from "@/features/services/components/edge-caching-section";
-import { RuntimeRow } from "@/features/services/components/runtime-row";
 import { RegistryCredentialRow } from "@/features/services/components/registry-credential-section";
 import { LogStreamSection } from "@/features/observability/components/log-stream-section";
 import { useLogStreams } from "@/features/observability/hooks/use-log-streams";
@@ -60,7 +59,6 @@ import {
 } from "@/features/services/lib/service-type";
 import {
   hasRegistryCredentialRow,
-  hasRuntimeRow,
   logStreamPlan,
   serviceSettingsSections,
   SETTINGS_ROW_ANCHORS,
@@ -327,20 +325,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         return (
           <BuildSection
             serviceId={serviceId}
-            sourceRows={
-              <>
-                <ServiceSourceRows {...sourceProps} />
-                {hasRuntimeRow(service) ? (
-                  <RuntimeRow
-                    key={serviceId}
-                    serviceId={serviceId}
-                    runtime={service.runtime}
-                    builder={service.builder}
-                    cron={cron}
-                  />
-                ) : null}
-              </>
-            }
+            sourceRows={<ServiceSourceRows {...sourceProps} />}
             registryCredentialRow={
               hasRegistryCredentialRow(service) ? (
                 <RegistryCredentialRow

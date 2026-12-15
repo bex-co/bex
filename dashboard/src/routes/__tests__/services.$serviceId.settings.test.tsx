@@ -251,12 +251,6 @@ vi.mock("@/features/services/hooks/use-edge-cache", () => ({
   }),
 }));
 
-// Runtime section calls setRuntime via Apollo; mock it so section-presence
-// assertions don't need an Apollo client.
-vi.mock("@/features/services/hooks/use-runtime", () => ({
-  useRuntime: () => ({ setRuntime: vi.fn(async () => true), saving: false }),
-}));
-
 // Notifications row (w4/m21) calls setNotifyOnFail via Apollo; mock it so
 // section-presence assertions don't need an Apollo client.
 vi.mock("@/features/services/hooks/use-service-notifications", () => ({
@@ -1090,43 +1084,42 @@ describe("ServiceSettingsPage", () => {
     expect(section).toHaveTextContent("Last purgedNeverPurge cache");
   });
 
-  // Render's Runtime picker is for a repo-backed service: bex-api's setRuntime
-  // refuses a static site (no runtime) and an image-backed service.
+  // Render's Settings has no Runtime row: a runtime changes through Build ›
+  // Source › Edit, whose Update Source dialog asks for it (w4/851). Branch is
+  // followed by Root Directory on every type, and nothing on the page is a
+  // Runtime picker until that dialog opens.
   it.each([
-    ["a static site", { type: "static_site", repo: "https://github.com/a/b" }],
-    ["an image-backed service", { repo: null, runtime: "image" }],
-  ] as const)("offers no Runtime row to %s", async (_, overrides) => {
-    serverState.service = svc(overrides);
-    renderSettings();
-
-    await sectionHrefs();
-    expect(document.querySelector('[data-slot="runtime-row"]')).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Runtime" })).toBeNull();
-  });
-
-  // Render changes a runtime from Source's Edit, in its Build section: the
-  // picker is the row under Source and Branch, not a section between two
-  // Build headings (w3-routine/241).
-  it("draws the Runtime row with the current runtime under Source and Branch", async () => {
+    ["web service", { runtime: "python", builder: "native" }],
+    [
+      "private service",
+      { type: "private_service", runtime: "node", builder: "native" },
+    ],
+    [
+      "background worker",
+      { type: "background_worker", runtime: "docker", builder: "dockerfile" },
+    ],
+    [
+      "cron job",
+      {
+        type: "cron_job",
+        schedule: "0 * * * *",
+        runtime: "go",
+        builder: "native",
+      },
+    ],
+    ["static site", { type: "static_site", runtime: null, builder: null }],
+  ] as const)("draws no Runtime row for a %s", async (_, overrides) => {
     serverState.service = svc({
+      url: null,
       repo: "https://github.com/acme/app",
-      runtime: "python",
-      builder: "native",
+      ...overrides,
     });
     renderSettings();
 
     expect(await sectionHrefs()).not.toContain("#runtime");
-    const build = document.getElementById("build")!;
-    const row = build.querySelector('[data-slot="runtime-row"]')!;
-    expect(
-      within(row as HTMLElement).getByRole("combobox", { name: "Runtime" }),
-    ).toHaveTextContent("Python 3");
-    const content = row.parentElement!;
-    expect(
-      [...content.children]
-        .slice(0, 3)
-        .map((child) => child.getAttribute("data-slot")),
-    ).toEqual(["source-row", "branch-row", "runtime-row"]);
+    expect(screen.queryByRole("combobox", { name: "Runtime" })).toBeNull();
+    const branch = document.querySelector('[data-slot="branch-row"]')!;
+    expect(branch.nextElementSibling).toHaveTextContent(/^Root Directory/);
   });
 
   // w3-routine/241: Render's page has one Build section whose first row is
@@ -1945,7 +1938,6 @@ describe("ServiceSettingsPage", () => {
     );
     expect(buildRegion).toHaveTextContent("Dockerfile Path");
     expect(buildRegion).toHaveTextContent("Docker Build Context Directory");
-    // The Runtime row's note names Build Command; no row is one.
     expect(
       [
         ...buildRegion!.querySelectorAll(
