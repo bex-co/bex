@@ -26,7 +26,7 @@ const NO_TURNS: InterruptedTurns = new Map();
 export function useAgentSessionInterruptedTurns(
   sessionId: string,
   settleKey: string | undefined,
-): InterruptedTurns {
+) {
   const { data, refetch, startPolling, stopPolling } = useQuery(
     AgentSessionTurnInterruptsDocument,
     {
@@ -58,5 +58,20 @@ export function useAgentSessionInterruptedTurns(
     return stopPolling;
   }, [saving, startPolling, stopPolling]);
 
-  return interrupted;
+  // A checkpoint omits the original prompt on subsequent GETs. Settlement
+  // can still change that prompt's warning. Null clears an earlier warning.
+  const settledWarnings = useMemo(() => {
+    const warnings = new Map<number, string | null>();
+    for (const turn of turns ?? []) {
+      if (
+        turn.transcriptTruncated ||
+        (turn.completedAt && !turn.transcriptComplete)
+      )
+        warnings.set(turn.turn, turn.truncationReason);
+      else if (turn.completedAt) warnings.set(turn.turn, null);
+    }
+    return warnings;
+  }, [turns]);
+
+  return { interruptedTurns: interrupted, settledWarnings };
 }

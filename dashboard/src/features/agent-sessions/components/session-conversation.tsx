@@ -33,6 +33,7 @@ export interface SessionConversationProps {
   phase: AgentSessionPhase;
   /** "Attach target changed" signal — re-attaches in place; see the impl prop. */
   attachSignal?: string;
+  paused?: boolean;
   /** Report stream health to the detail page. */
   onChatStateChange?: (handle: ConversationChatHandle | null) => void;
   onConversationStateChange?: (state: ConversationState) => void;
@@ -47,6 +48,7 @@ export function SessionConversation({
   isTerminal,
   phase,
   attachSignal,
+  paused,
   onChatStateChange,
   onConversationStateChange,
   footer,
@@ -56,7 +58,7 @@ export function SessionConversation({
   const { attach } = useAgentSessionMutations();
   // The turns Stop turn ended (ADR047 D12), marked in the transcript. Read here,
   // beside the other Apollo hooks, so the stream-only impl stays GraphQL-free.
-  const interruptedTurns = useAgentSessionInterruptedTurns(
+  const { interruptedTurns, settledWarnings } = useAgentSessionInterruptedTurns(
     sessionId,
     attachSignal,
   );
@@ -106,12 +108,14 @@ export function SessionConversation({
       isTerminal={isTerminal}
       phase={phase}
       attachSignal={attachSignal}
+      paused={paused}
       mintTicket={mintTicket}
       onChatStateChange={onChatStateChange}
       onConversationStateChange={onConversationStateChange}
       footer={footer}
       terminalLabel={terminalLabel}
       interruptedTurns={interruptedTurns}
+      settledWarnings={settledWarnings}
     />
   );
 }

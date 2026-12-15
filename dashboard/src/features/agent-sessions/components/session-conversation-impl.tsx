@@ -70,15 +70,13 @@ export interface SessionConversationImplProps {
   /** Lifecycle phase paired with transport status for honest copy. */
   phase?: AgentSessionPhase;
   /**
-   * Opaque "attach target changed" signal (`turns:sandboxId:isTerminal`). On a
-   * change the column re-attaches IN PLACE (a fresh `resumeStream`) instead of
-   * remounting — a new turn, a sandbox swap, or a settle each needs a fresh
-   * ticket + replay to reach a new pod or pick up a settled turn's final message
-   * the live tail can miss. A replacement replay
-   * keeps the current transcript visible in place and
-   * ends the stream it replaces (the transport aborts it, w6/171).
+   * The wrapper refreshes turn metadata on every change of this
+   * `turns:sandboxId:isTerminal` signal. The stream can stay settled if
+   * the same turn already received [DONE] before polling saw it finish.
    */
   attachSignal?: string;
+  /** Preserve the applied transcript while a new sandbox is provisioning. */
+  paused?: boolean;
   /**
    * Mints a fresh 90s attach ticket per connection (t001's attach verb). The
    * app path passes this; the transport is built from it here so the whole
@@ -112,6 +110,7 @@ export interface SessionConversationImplProps {
    * one, so the stream cannot say.
    */
   interruptedTurns?: InterruptedTurns;
+  settledWarnings?: ReadonlyMap<number, string | null>;
 }
 
 const NO_INTERRUPTED_TURNS: InterruptedTurns = new Map();
@@ -119,11 +118,25 @@ const NO_INTERRUPTED_TURNS: InterruptedTurns = new Map();
 // How many cut streams in a row the column attaches again to (see `cuts`).
 const MAX_CUTS = 8;
 
+// Only a settle or an idle sandbox release can be redundant. A new turn
+// or a newly bound sandbox always needs a fresh ticket.
+function sameCompletedTurn(previous?: string, next?: string) {
+  if (!previous || !next || next === previous) return false;
+  const [turn, sandbox, terminal] = previous.split(":");
+  const [nextTurn, nextSandbox, nextTerminal] = next.split(":");
+  return (
+    turn === nextTurn &&
+    (nextSandbox === sandbox || nextSandbox === "") &&
+    (nextTerminal === "true" || nextTerminal === terminal)
+  );
+}
+
 export function SessionConversationImpl({
   sessionId,
   isTerminal,
   phase,
   attachSignal,
+  paused = false,
   mintTicket,
   transport: injectedTransport,
   onChatStateChange,
@@ -131,6 +144,7 @@ export function SessionConversationImpl({
   footer,
   terminalLabel,
   interruptedTurns = NO_INTERRUPTED_TURNS,
+  settledWarnings,
 }: SessionConversationImplProps) {
   const { t } = useTranslations();
   const transport = useMemo(() => {
@@ -171,9 +185,28 @@ export function SessionConversationImpl({
     const cut = transport.endedWithoutDone && !isTerminal;
     setCuts((n) => (cut ? n + 1 : 0));
   });
+  const lastTarget = useRef<{ store: TranscriptStreamStore; signal?: string }>(
+    undefined,
+  );
   useEffect(() => {
-    let active = true;
     setCuts(0);
+    if (paused) {
+      lastTarget.current = undefined;
+      store.close();
+      return;
+    }
+    const previous = lastTarget.current;
+    lastTarget.current = { store, signal: attachSignal };
+    if (
+      previous?.store === store &&
+      transport.completedCleanly &&
+      store.getSnapshot().status === "ready" &&
+      sameCompletedTurn(previous.signal, attachSignal)
+    ) {
+      setSettled({ store, attachSignal });
+      return;
+    }
+    let active = true;
     void resumeStream().then(() => {
       if (!active) return;
       setSettled({ store, attachSignal });
@@ -182,10 +215,10 @@ export function SessionConversationImpl({
     return () => {
       active = false;
     };
-  }, [attachSignal, resumeStream, store, retry]);
+  }, [attachSignal, paused, resumeStream, store, retry, transport]);
 
   useEffect(() => {
-    if (cuts === 0 || cuts > MAX_CUTS || isTerminal) return;
+    if (paused || cuts === 0 || cuts > MAX_CUTS || isTerminal) return;
     let active = true;
     const timer = setTimeout(
       () => {
@@ -199,14 +232,14 @@ export function SessionConversationImpl({
       active = false;
       clearTimeout(timer);
     };
-  }, [cuts, isTerminal, resumeStream]);
+  }, [cuts, isTerminal, paused, resumeStream]);
 
   useEffect(() => {
     onChatStateChange?.(error ? null : { status });
   }, [onChatStateChange, status, error]);
   useEffect(() => () => onChatStateChange?.(null), [onChatStateChange]);
 
-  const isLoading = status === "streaming";
+  const isLoading = !paused && status === "streaming";
   const empty = blocks.size === 0 && !(started && isLoading && !isTerminal);
   const skills = useAgentSessionTurnSkills(sessionId, turn ?? null);
   const conversationState = deriveConversationState({
@@ -275,7 +308,7 @@ export function SessionConversationImpl({
 
   const connecting = empty && conversationState === "connecting";
   const last = blocks.last();
-  const lastStep = last?.type === "activity" ? last.steps.at(-1) : undefined;
+  const lastStep = last?.type === "activity" ? last.steps.last() : undefined;
   const liveStatus =
     !isTerminal && isLoading
       ? (acpStatus ??
@@ -285,7 +318,7 @@ export function SessionConversationImpl({
       : undefined;
   const showTyping =
     isLoading && started && !isTerminal && !liveStatus && !blocks.size;
-  const partial = Boolean(error) && !empty;
+  const partial = !paused && Boolean(error) && !empty;
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -357,6 +390,11 @@ export function SessionConversationImpl({
                     ref={virtualizer.measureElement}
                   >
                     <TranscriptBlock
+                      warning={
+                        block.type === "user" && block.turn !== null
+                          ? settledWarnings?.get(block.turn)
+                          : undefined
+                      }
                       skills={
                         block.type === "user" && block.turn !== null
                           ? skills.get(block.turn)
@@ -532,6 +570,7 @@ function UserAvatar() {
 const TranscriptBlock = memo(function TranscriptBlock({
   sessionId,
   block,
+  warning,
   skills,
   streaming,
   interrupted,
@@ -539,6 +578,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
 }: {
   sessionId: string;
   block: DisplayBlock;
+  warning?: string | null;
   skills?: ComponentProps<typeof TurnSkills>["skills"];
   streaming: boolean;
   interrupted: boolean;
@@ -551,8 +591,8 @@ const TranscriptBlock = memo(function TranscriptBlock({
         sessionId={sessionId}
         turn={block.turn}
         text={block.text}
-        incomplete={block.incomplete}
-        reason={block.reason}
+        incomplete={warning === undefined ? block.incomplete : warning !== null}
+        reason={warning ?? block.reason}
         attachments={block.attachments}
       />
     );
@@ -597,8 +637,8 @@ const TranscriptBlock = memo(function TranscriptBlock({
     <>
       <ActivityGroup
         sessionId={sessionId}
-        steps={block.steps}
-        sourceTimesMs={block.sourceTimesMs}
+        steps={block.steps.toArray()}
+        sourceTimesMs={block.sourceTimesMs.toArray()}
         interrupted={interrupted}
         live={streaming}
       />

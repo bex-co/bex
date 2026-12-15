@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,9 +19,25 @@ vi.mock("@/features/agent-sessions/components/session-detail-header", () => ({
   SessionDetailHeader: () => <div data-testid="header" />,
 }));
 vi.mock("@/features/agent-sessions/components/session-conversation", () => ({
-  SessionConversation: ({ footer }: { footer: React.ReactNode }) => (
-    <div data-testid="conversation">{footer}</div>
-  ),
+  SessionConversation: ({
+    footer,
+    paused,
+    onConversationStateChange,
+  }: {
+    footer: React.ReactNode;
+    paused: boolean;
+    onConversationStateChange: (state: "live") => void;
+  }) => {
+    useEffect(
+      () => onConversationStateChange("live"),
+      [onConversationStateChange],
+    );
+    return (
+      <div data-testid="conversation" data-paused={paused}>
+        {footer}
+      </div>
+    );
+  },
 }));
 vi.mock("@/features/agent-sessions/components/steering-composer", () => ({
   SteeringComposer: ({
@@ -130,6 +147,24 @@ describe("SessionChatColumn provisioning gate (w2/m64)", () => {
     expect(screen.getByTestId("conversation")).toBeInTheDocument();
   });
 
+  it("keeps an opened transcript through the sandbox gap and pauses attaches only while waiting", () => {
+    const { rerender } = render(
+      column(view("completed", { sandboxId: null, turns: 1 })),
+    );
+    const original = screen.getByTestId("conversation");
+    rerender(column(view("redispatching", { sandboxId: null, turns: 2 })));
+    expect(screen.getByTestId("conversation")).toBe(original);
+    expect(original).toHaveAttribute("data-paused", "true");
+    expect(screen.getByText("Starting the sandbox…")).toBeInTheDocument();
+    rerender(column(view("running", { sandboxId: "sandbox-2", turns: 2 })));
+    expect(screen.getByTestId("conversation")).toBe(original);
+    expect(original).toHaveAttribute("data-paused", "false");
+    rerender(
+      column(view("creating", { id: "as-fresh", sandboxId: null, turns: 1 })),
+    );
+    expect(screen.queryByTestId("conversation")).toBeNull();
+  });
+
   it("shows provisioning, not the stream, while redispatching without a sandbox", () => {
     render(column(view("redispatching", { sandboxId: "", turns: 2 })));
     expect(screen.getByText("Starting the sandbox…")).toBeInTheDocument();
@@ -210,7 +245,7 @@ describe("SessionChatColumn optimistic redispatch echo (w2/m64)", () => {
     // The echo appears immediately, inside the (mocked) conversation footer.
     expect(screen.getByText("echoed prompt")).toBeInTheDocument();
 
-    // Re-dispatched turn accepted: the keyed conversation remount replays the
+    // Re-dispatched turn accepted: the resumed conversation appends the
     // durable prompt, so the optimistic echo is withdrawn.
     rerender(column(view("completed", { sandboxId: "sandbox-2", turns: 2 })));
     expect(screen.queryByText("echoed prompt")).not.toBeInTheDocument();

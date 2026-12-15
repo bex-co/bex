@@ -266,7 +266,7 @@ func TestLiveSpliceChargesReplayOnceAndKeepsConcurrentSuffix(t *testing.T) {
 			})}}
 			w := httptest.NewRecorder()
 			claims := agentsessionticket.Claims{SessionID: "ags-test", Pod: "sandbox-1-0", Turn: 1}
-			server.streamAgentAttach(context.Background(), server.startAgentSSE(w, w), claims)
+			server.streamAgentAttach(context.Background(), server.startAgentSSE(w, w), claims, "")
 			if w.Body.String() != wire.String() {
 				t.Fatalf("replay/splice lost or duplicated bytes: got %q want %q", w.Body.String(), wire.String())
 			}

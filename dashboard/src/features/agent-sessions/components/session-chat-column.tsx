@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { Hourglass, Loader2 } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SessionDetailHeader } from "@/features/agent-sessions/components/session-detail-header";
@@ -63,8 +63,18 @@ export function SessionChatColumn({
   agentsPanel,
 }: SessionChatColumnProps) {
   const { t } = useTranslations();
-  const [transportState, setTransportState] =
-    useState<ConversationState>("not-started");
+  const [opened, setOpened] = useState<{
+    sessionId: string;
+    state: ConversationState;
+  }>();
+  const reportState = useCallback(
+    (state: ConversationState) => {
+      setOpened({ sessionId: session.id, state });
+    },
+    [session.id],
+  );
+  const transportState =
+    opened?.sessionId === session.id ? opened.state : undefined;
   // The messages waiting behind the running turn (ADR047 D12): listed above the
   // composer, which also needs to know a send would join them.
   const queuedMessages = useAgentSessionQueue(session);
@@ -129,53 +139,59 @@ export function SessionChatColumn({
     Boolean(session.sandboxId) ||
     session.isFinished ||
     (session.turns >= 2 && !provisioningWithoutSandbox);
+  const provisioningStatus =
+    attachable || session.isTerminal ? null : (
+      <div
+        role="status"
+        className="text-muted-foreground flex items-center gap-2 text-sm"
+      >
+        {session.waitingFor ? (
+          <>
+            <Hourglass aria-hidden className="size-4 shrink-0" />
+            <SandboxWaitStatus session={session} />
+          </>
+        ) : (
+          <>
+            <Loader2 aria-hidden className="size-4 shrink-0 animate-spin" />
+            {t("agentSessions.provisioning")}
+          </>
+        )}
+      </div>
+    );
   const conversationState = attachable
-    ? transportState
+    ? (transportState ?? "not-started")
     : deriveConversationState({
         phase: session.phase,
         isTerminal: session.isTerminal,
       });
-  const conversation = attachable ? (
-    <SessionConversation
-      // Keyed ONLY on the session id (not turns/sandbox), so the transcript store
-      // instance is stable across the session's lifecycle — no remount on a
-      // follow-up/sandbox-swap/settle. Those transitions ride `attachSignal`
-      // instead, driving an in-place re-attach (see the impl prop).
-      key={session.id}
-      sessionId={session.id}
-      isTerminal={session.isTerminal}
-      phase={session.phase}
-      attachSignal={`${session.turns}:${session.sandboxId}:${session.isTerminal}`}
-      onChatStateChange={onChatStateChange}
-      onConversationStateChange={setTransportState}
-      footer={footer}
-      terminalLabel={terminalLabel}
-    />
-  ) : (
-    <ConversationFallback
-      status={
-        session.isTerminal ? null : (
-          <div
-            role="status"
-            className="text-muted-foreground flex items-center gap-2 text-sm"
-          >
-            {session.waitingFor ? (
-              <>
-                <Hourglass aria-hidden className="size-4 shrink-0" />
-                <SandboxWaitStatus session={session} />
-              </>
-            ) : (
-              <>
-                <Loader2 aria-hidden className="size-4 shrink-0 animate-spin" />
-                {t("agentSessions.provisioning")}
-              </>
-            )}
-          </div>
-        )
-      }
-      footer={footer}
-    />
-  );
+  // Keep the transcript and its checkpoint through a steer's temporary gap
+  // between sandboxes. A first visit still waits for an attachable session.
+  const conversation =
+    attachable || transportState !== undefined ? (
+      <SessionConversation
+        // Keyed ONLY on the session id (not turns/sandbox), so the transcript store
+        // instance is stable across the session's lifecycle — no remount on a
+        // follow-up/sandbox-swap/settle. Those transitions ride `attachSignal`
+        // instead, driving an in-place re-attach (see the impl prop).
+        key={session.id}
+        sessionId={session.id}
+        isTerminal={session.isTerminal}
+        phase={session.phase}
+        attachSignal={`${session.turns}:${session.sandboxId ?? ""}:${session.isTerminal}`}
+        onChatStateChange={onChatStateChange}
+        onConversationStateChange={reportState}
+        paused={!attachable}
+        footer={
+          <>
+            {provisioningStatus}
+            {footer}
+          </>
+        }
+        terminalLabel={terminalLabel}
+      />
+    ) : (
+      <ConversationFallback status={provisioningStatus} footer={footer} />
+    );
 
   const main = (
     <>

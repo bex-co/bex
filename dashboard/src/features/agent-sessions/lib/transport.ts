@@ -1,4 +1,11 @@
-import { DefaultChatTransport, type UIMessage, type UIMessageChunk } from "ai";
+import { parseJSON } from "@ai-sdk/provider-utils";
+import { EventSourceParserStream } from "eventsource-parser/stream";
+import {
+  DefaultChatTransport,
+  uiMessageChunkSchema,
+  type UIMessage,
+  type UIMessageChunk,
+} from "ai";
 import { config } from "@/config/config";
 
 // The chat transport for the agent-session conversation column (ADR047 D9 +
@@ -25,8 +32,8 @@ import { config } from "@/config/config";
 //
 // `[DONE]` ends a stream only once its turn has settled (ADR047 D9, w3/m406);
 // a stream the gateway closes without it was cut before that, and the column
-// attaches again. The SDK's parser drops the sentinel, so the transport watches
-// the bytes for it and reports a cut in `endedWithoutDone`.
+// attaches again. Preserve the SSE event ID beside the validated chunk until
+// the consumer has applied it. Never advance from an incomplete frame.
 
 /** The header the m43 gateway attach listener verifies the attach ticket in. */
 export const AGENT_TICKET_HEADER = "X-Bex-Agent-Ticket";
@@ -75,6 +82,13 @@ export class AgentSessionTransport extends DefaultChatTransport<UIMessage> {
   readonly #ticketHeaders: () => Promise<Record<string, string>>;
   #live: AbortController | undefined;
   #cut = false;
+  #done = false;
+  #session?: string;
+  #lastEventID?: string;
+
+  get completedCleanly() {
+    return this.#done;
+  }
 
   constructor(options: AgentSessionTransportOptions) {
     const ticketHeaders = async (): Promise<Record<string, string>> => {
@@ -99,29 +113,67 @@ export class AgentSessionTransport extends DefaultChatTransport<UIMessage> {
    * resolves to `null`, the SDK's "nothing to resume", never to an error.
    */
   override async reconnectToStream(
-    _options: Parameters<
+    options: Parameters<
       DefaultChatTransport<UIMessage>["reconnectToStream"]
-    >[0],
-  ): Promise<ReadableStream<UIMessageChunk> | null> {
+    >[0] & { resumeFrom?: string | null },
+  ): Promise<ReadableStream<TranscriptChunk> | null> {
     this.close();
     this.#cut = false;
+    this.#done = false;
+    if (this.#session !== options.chatId) this.#lastEventID = undefined;
+    else if (options.resumeFrom !== undefined)
+      this.#lastEventID = options.resumeFrom ?? undefined;
+    this.#session = options.chatId;
+    const cursor = this.#lastEventID;
     const live = new AbortController();
     this.#live = live;
     try {
       const response = await (this.fetch ?? globalThis.fetch)(this.api, {
         method: "GET",
-        headers: await this.#ticketHeaders(),
+        headers: {
+          ...(await this.#ticketHeaders()),
+          ...(cursor && { "Last-Event-ID": cursor }),
+        },
         credentials: "omit",
         signal: live.signal,
       });
       if (response.status === 204) return null;
       if (!response.ok) throw new Error(await response.text());
       if (!response.body) throw new Error("The response body is empty.");
-      return this.processResponseStream(
-        watchForDone(response.body, (done) => {
-          if (this.#live === live) this.#cut = !done;
-        }),
-      );
+      // Use the SDK's parser and schema, retaining the two SSE fields its
+      // default transport discards (event ID and the terminal sentinel).
+      let done = false;
+      let partial = false;
+      return response.body
+        .pipeThrough(new TextDecoderStream())
+        .pipeThrough(
+          new EventSourceParserStream({
+            onComment: (value) => {
+              if (value === "replay-partial") partial = true;
+            },
+          }),
+        )
+        .pipeThrough(
+          new TransformStream({
+            transform: async ({ id, data }, controller) => {
+              done = data === "[DONE]";
+              if (done) return;
+              const parsed = await parseJSON({
+                text: data,
+                schema: uiMessageChunkSchema,
+              });
+              const eventID = validCursor(id) ? id : undefined;
+              if (this.#live === live && (eventID || parsed.type === "start"))
+                this.#lastEventID = eventID;
+              controller.enqueue(eventID ? { ...parsed, eventID } : parsed);
+            },
+            flush: () => {
+              if (this.#live !== live) return;
+              this.#cut = !done;
+              this.#done = done && !partial;
+            },
+          }),
+        );
     } catch (err) {
       if (live.signal.aborted) return null;
       throw err;
@@ -144,37 +196,16 @@ export class AgentSessionTransport extends DefaultChatTransport<UIMessage> {
   }
 }
 
-// `[DONE]` is a stream's last frame: the bytes it ends with carry it.
-const TAIL_BYTES = 32;
-const DONE_AT_END = /(?:^|\n)data: ?\[DONE\]\s*$/;
+export type TranscriptChunk = UIMessageChunk & { eventID?: string };
 
-/**
- * Passes `body` through unchanged, then calls `onEnd` once it closes, with
- * whether it ended with the `[DONE]` sentinel. A stream that errors or is
- * aborted never closes, so `onEnd` is not called for it.
- */
-function watchForDone(
-  body: ReadableStream<Uint8Array>,
-  onEnd: (done: boolean) => void,
-): ReadableStream<Uint8Array> {
-  let tail = new Uint8Array(0);
-  return body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        if (chunk.length >= TAIL_BYTES) {
-          tail = chunk.slice(-TAIL_BYTES);
-        } else {
-          const joined = new Uint8Array(tail.length + chunk.length);
-          joined.set(tail);
-          joined.set(chunk, tail.length);
-          tail = joined.slice(-TAIL_BYTES);
-        }
-        controller.enqueue(chunk);
-      },
-      flush() {
-        onEnd(DONE_AT_END.test(new TextDecoder().decode(tail)));
-      },
-    }),
+function validCursor(id?: string): boolean {
+  if (!id || id.length > 29) return false;
+  const match =
+    /^(?:t:([1-9]\d{0,9})|p:([1-9]\d{0,9}):(0|[1-9]\d{0,15}))$/.exec(id);
+  return (
+    !!match &&
+    Number(match[1] ?? match[2]) <= 2147483647 &&
+    (!match[3] || Number.isSafeInteger(Number(match[3])))
   );
 }
 

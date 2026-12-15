@@ -761,9 +761,7 @@ const agentSessionTurnColumns = `session_id, turn, prompt, delivery_mode,
 		       created_at, started_at, completed_at, attachments,
 		       output_schema, output_required, result, result_final, skills, interrupted, interrupt_requested_at`
 
-// agentSessionTurnsSQL reads agent_session_turns alone: the SSH gateway's scoped
-// database role calls AgentSessionTurns (sshgateway/agentattach) and holds no
-// privilege on any other table, so it must never join one. A stopped turn's
+// agentSessionTurnsSQL reads agent_session_turns alone. A stopped turn's
 // retention reads as recorded, which is "" until its save has ended.
 const agentSessionTurnsSQL = `SELECT ` + agentSessionTurnColumns + `,
 		       retention, retained_until, start_note, retention_reason,
@@ -785,9 +783,8 @@ const agentSessionTurnsWithRetentionSQL = `SELECT ` + agentSessionTurnColumns + 
 
 // AgentSessionTurns returns the durable user intents in chronological order.
 // Prompt input is capped individually and by MaxAgentSessionPromptBytes across
-// the session; callers still stream assistant parts page-wise. It is the
-// gateway's read: see agentSessionTurnsSQL. The API path that shows a save in
-// progress is AgentSessionTurnsWithRetention.
+// the session; callers still stream assistant parts page-wise. The API path that shows
+// a save in progress is AgentSessionTurnsWithRetention.
 func (s *PGStore) AgentSessionTurns(ctx context.Context, sessionID string) ([]AgentSessionTurn, error) {
 	return s.agentSessionTurns(ctx, agentSessionTurnsSQL, sessionID)
 }
@@ -1664,6 +1661,55 @@ var TranscriptStart = TranscriptPosition{Turn: -1, PartIndex: -1}
 // Position is the part's replay cursor.
 func (p AgentSessionTranscriptPart) Position() TranscriptPosition {
 	return TranscriptPosition{Turn: p.Turn, PartIndex: p.PartIndex}
+}
+
+// TranscriptPrefix accounts for the skipped payloads and, for a live
+// splice, identifies the exact item owners the client already received.
+type TranscriptPrefix struct {
+	Bytes         int64
+	Valid, Legacy bool
+	Indexes       []int64
+}
+
+// AgentSessionTranscriptPrefix reads only metadata. A prompt (-1) precedes
+// every item in its turn. A partial item or a hole filled since the anchor
+// was stored (higher seq below the cursor) requires a fresh replay.
+func (s *PGStore) AgentSessionTranscriptPrefix(ctx context.Context, sessionID string, through TranscriptPosition, live bool) (TranscriptPrefix, error) {
+	var prefix TranscriptPrefix
+	err := s.Pool.QueryRow(ctx, `
+        SELECT COALESCE(sum(octet_length(part)), 0),
+               EXISTS (SELECT 1 FROM agent_session_turns WHERE session_id=$1 AND turn=$2)
+               AND ($3::bigint = -1 OR COALESCE(max(seq) FILTER (WHERE turn=$2 AND part_index=$3) = max(seq), false))
+               AND NOT COALESCE(bool_or(item_state=$4), false),
+               COALESCE(bool_or(item_state=$5 AND turn=$2 AND part_index=$3), false),
+               array_agg(part_index) FILTER (WHERE $6 AND turn=$2)
+        FROM agent_session_transcripts
+        WHERE session_id=$1 AND (turn, part_index) <= ($2, $3)`,
+		sessionID, through.Turn, through.PartIndex, transcriptRowPartialItem, transcriptRowLegacyChunk, live).Scan(
+		&prefix.Bytes, &prefix.Valid, &prefix.Legacy, &prefix.Indexes)
+	return prefix, err
+}
+
+// AgentSessionReplayPrompts returns only the prompt fields used by the
+// stream adapter, without reading earlier prompts, output schemas or results.
+func (s *PGStore) AgentSessionReplayPrompts(ctx context.Context, sessionID string, afterTurn int) ([]AgentSessionTurn, error) {
+	rows, err := s.Pool.Query(ctx, `
+        SELECT turn, prompt, delivery_mode, transcript_complete, transcript_truncated,
+               truncation_reason, completed_at, attachments
+        FROM agent_session_turns WHERE session_id=$1 AND turn>$2 ORDER BY turn`, sessionID, afterTurn)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var turns []AgentSessionTurn
+	for rows.Next() {
+		var t AgentSessionTurn
+		if err := rows.Scan(&t.Turn, &t.Prompt, &t.DeliveryMode, &t.TranscriptComplete, &t.TranscriptTruncated, &t.TruncationReason, &t.CompletedAt, &t.Attachments); err != nil {
+			return nil, err
+		}
+		turns = append(turns, t)
+	}
+	return turns, rows.Err()
 }
 
 // AgentSessionTranscriptReplay returns a session's stored parts in UI part

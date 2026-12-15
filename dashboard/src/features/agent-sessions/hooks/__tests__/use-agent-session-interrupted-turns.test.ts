@@ -40,7 +40,30 @@ describe("useAgentSessionInterruptedTurns", () => {
     const { result } = renderHook(() =>
       useAgentSessionInterruptedTurns("ags-1", "k"),
     );
-    expect([...result.current.keys()]).toEqual([2, 4]);
+    expect([...result.current.interruptedTurns.keys()]).toEqual([2, 4]);
+  });
+
+  it("refreshes warnings for acknowledged prompts at settlement", () => {
+    const completedAt = "2026-10-01T12:00:00Z";
+    data = turns(
+      { turn: 1, completedAt, transcriptComplete: true },
+      {
+        turn: 2,
+        completedAt,
+        transcriptTruncated: true,
+        truncationReason: "quota",
+      },
+      { turn: 3, completedAt },
+      { turn: 4 },
+    );
+    const { result } = renderHook(() =>
+      useAgentSessionInterruptedTurns("ags-1", "k"),
+    );
+    expect([...result.current.settledWarnings]).toEqual([
+      [1, null],
+      [2, "quota"],
+      [3, ""],
+    ]);
   });
 
   it("carries what became of each stopped turn's unpushed work", () => {
@@ -63,11 +86,11 @@ describe("useAgentSessionInterruptedTurns", () => {
         ...over,
       },
     });
-    expect(result.current.get(1)).toEqual(stopped({}));
-    expect(result.current.get(2)).toEqual(
+    expect(result.current.interruptedTurns.get(1)).toEqual(stopped({}));
+    expect(result.current.interruptedTurns.get(2)).toEqual(
       stopped({ state: "kept", until: RETAINED_UNTIL }),
     );
-    expect(result.current.get(3)).toEqual(
+    expect(result.current.interruptedTurns.get(3)).toEqual(
       stopped({ state: "lost", lostReason: "storage_full" }),
     );
   });
@@ -76,10 +99,10 @@ describe("useAgentSessionInterruptedTurns", () => {
     const { result, rerender } = renderHook(() =>
       useAgentSessionInterruptedTurns("ags-1", "k"),
     );
-    expect(result.current.size).toBe(0);
+    expect(result.current.interruptedTurns.size).toBe(0);
     data = turns({ interrupted: false });
     rerender();
-    expect(result.current.size).toBe(0);
+    expect(result.current.interruptedTurns.size).toBe(0);
   });
 
   it("reads once on mount, from the cache then the network, without a standing poll", () => {
@@ -126,7 +149,9 @@ describe("useAgentSessionInterruptedTurns", () => {
       const { result, rerender } = renderHook(() =>
         useAgentSessionInterruptedTurns("ags-1", "k"),
       );
-      expect(result.current.get(1)?.retention.state).toBe("saving");
+      expect(result.current.interruptedTurns.get(1)?.retention.state).toBe(
+        "saving",
+      );
       expect(startPolling).toHaveBeenLastCalledWith(
         AGENT_SESSION_ACTIVE_POLL_MS,
       );
@@ -134,7 +159,9 @@ describe("useAgentSessionInterruptedTurns", () => {
       data = turns({ retention: "kept" });
       stopPolling.mockClear();
       rerender();
-      expect(result.current.get(1)?.retention.state).toBe("kept");
+      expect(result.current.interruptedTurns.get(1)?.retention.state).toBe(
+        "kept",
+      );
       expect(stopPolling).toHaveBeenCalled();
       expect(startPolling).toHaveBeenCalledTimes(1);
     });

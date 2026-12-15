@@ -54,6 +54,17 @@ func TestReplayRendersLikeTheTranscript(t *testing.T) {
 	}
 }
 
+func TestReplayWithDurableCursors(t *testing.T) {
+	stream := strings.Replace(replayFixture(t), `data: {"type":"data-user-prompt"`, "id: t:1\n"+`data: {"type":"data-user-prompt"`, 1)
+	stream = strings.Replace(stream, `data: {"type":"text-end"`, "id: p:1:9\n"+`data: {"type":"text-end"`, 1)
+	var out bytes.Buffer
+	r := newChunkRenderer(newPartPrinter(&out, false, false), 0)
+	done, err := readSSE(strings.NewReader(stream), r.chunk)
+	if !done || err != nil || out.String() != renderedReplay {
+		t.Fatalf("done=%v err=%v rendered=%q", done, err, out.String())
+	}
+}
+
 func TestReconnectPrintsEachItemOnce(t *testing.T) {
 	fixture := replayFixture(t)
 	cut := strings.Index(fixture, "data: {\"type\":\"tool-input-available\",\"toolCallId\":\"call-2\"")

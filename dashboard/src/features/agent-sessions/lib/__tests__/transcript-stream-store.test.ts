@@ -107,7 +107,7 @@ describe("TranscriptStreamStore", () => {
     for (let i = 0; i < 4; i++) {
       await store.resumeStream();
       const { blocks } = store.getSnapshot();
-      expect(blocks.toArray()).toMatchObject([
+      expect(blocks.toJS()).toMatchObject([
         { type: "user", turn: 1 },
         { type: "plan", entries: [{ content: "current" }] },
         {
@@ -148,11 +148,11 @@ describe("TranscriptStreamStore", () => {
     manual.push(result);
     await vi.advanceTimersByTimeAsync(50);
     expect(store.getSnapshot().acpStatus).toBeUndefined();
-    expect(initial.blocks.first()).toMatchObject({
+    expect(initial.blocks.toJS()[0]).toMatchObject({
       steps: [{ state: "input-available" }],
       sharedFileIds: [],
     });
-    expect(store.getSnapshot().blocks.first()).toMatchObject({
+    expect(store.getSnapshot().blocks.toJS()[0]).toMatchObject({
       steps: [{ state: "output-available" }, { state: "input-available" }],
     });
     manual.done();

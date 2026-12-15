@@ -233,10 +233,14 @@ func TestGatewayScopedRoleAllowsOwnSurfaceDeniesTheRest(t *testing.T) {
 		t.Errorf("transcript turn max-index SELECT denied under scoped role: %v", err)
 	}
 	exercised["AgentSessionTranscriptTurnMaxIndex"] = true
-	if _, err := st.AgentSessionTurns(ctx, "ags-nope000000000000000"); permDenied(err) {
+	if _, err := st.AgentSessionReplayPrompts(ctx, "ags-nope000000000000000", 0); permDenied(err) {
 		t.Errorf("durable turns SELECT denied under scoped role: %v", err)
 	}
-	exercised["AgentSessionTurns"] = true
+	exercised["AgentSessionReplayPrompts"] = true
+	if _, err := st.AgentSessionTranscriptPrefix(ctx, "ags-nope000000000000000", store.TranscriptPosition{Turn: 1, PartIndex: 2}, true); permDenied(err) {
+		t.Errorf("transcript prefix SELECT denied under scoped role: %v", err)
+	}
+	exercised["AgentSessionTranscriptPrefix"] = true
 	// A nonexistent parent session may make the append fail its FK check; it must
 	// get past PostgreSQL privilege admission first. The part carries a full
 	// tool output, so the agent_session_tool_outputs INSERT (and the cap's

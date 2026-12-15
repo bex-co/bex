@@ -321,7 +321,7 @@ mutation ResumeAgentSession($id: String!) {
 # so a dropped browser can re-attach without a fresh turn (prepareReconnect...).
 mutation AttachAgentSession($id: String!) {
   attachAgentSession(id: $id) {
-    ...AgentSessionFields
+    id
     ...AgentSessionMintFields
   }
 }
@@ -476,6 +476,8 @@ query AgentSessionTurnSkills($id: String!) {
   }
 }
 
+# A resumed stream skips prior prompts. Refresh their completeness here at
+# settlement so the transcript can still warn about a truncated answer.
 # Which turns a person stopped with Stop turn (ADR047 D12), so the transcript
 # can mark them "interrupted" rather than leave them looking cut off, and what
 # became of each one's unpushed work (w22/m413): kept until a time, being saved,
@@ -487,6 +489,10 @@ query AgentSessionTurnInterrupts($id: String!) {
   agentSessionTranscript(id: $id, afterSeq: 2147483647, limit: 2) {
     turns {
       turn
+      completedAt
+      transcriptComplete
+      transcriptTruncated
+      truncationReason
       interrupted
       retention
       retainedUntil

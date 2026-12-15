@@ -1,3 +1,5 @@
+import { print } from "graphql";
+import { AttachAgentSessionDocument } from "@/graphql/definitions";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentSessionMutations } from "@/features/agent-sessions/hooks/use-agent-session-mutations";
@@ -268,5 +270,21 @@ describe("useAgentSessionMutations setGithubCli", () => {
       params: { reason: "admin_required" },
     });
     expect(writeQuery).not.toHaveBeenCalled();
+  });
+});
+
+it("requests only the session id and uncached ticket fields for each attach", async () => {
+  const selection = print(AttachAgentSessionDocument);
+  expect(selection).toMatch(
+    /attachAgentSession\(id: \$id\)\s*\{\s*id\s+\.\.\.AgentSessionMintFields\s*\}/,
+  );
+  expect(selection).not.toMatch(/agentConfig|outcome|AgentSessionFields/);
+  const minted = { id: "ags-1", ticket: "example", streamUrl: "/stream" };
+  mutate.mockResolvedValueOnce({ data: { attachAgentSession: minted } });
+  const { result } = renderHook(() => useAgentSessionMutations());
+  await expect(result.current.attach("ags-1")).resolves.toEqual(minted);
+  expect(mutate).toHaveBeenLastCalledWith({
+    variables: { id: "ags-1" },
+    fetchPolicy: "no-cache",
   });
 });

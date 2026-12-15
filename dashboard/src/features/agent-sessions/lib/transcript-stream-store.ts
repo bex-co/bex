@@ -1,6 +1,6 @@
 import type { UIMessageChunk } from "ai";
-import { List } from "immutable";
-import type { AgentSessionTransport } from "./transport";
+import { List, Map } from "immutable";
+import type { AgentSessionTransport, TranscriptChunk } from "./transport";
 import {
   asRecord,
   str,
@@ -63,8 +63,8 @@ export type DisplayBlock =
   | {
       type: "activity";
       key: string;
-      steps: ActivityStep[];
-      sourceTimesMs: number[];
+      steps: List<ActivityStep>;
+      sourceTimesMs: List<number>;
       // Ids of files the group's share_file calls returned (ADR095 D6),
       // shown after the group so a share never splits a run of tool calls.
       sharedFileIds: string[];
@@ -99,12 +99,23 @@ class Transcript {
   private plan?: number;
   private started = false;
   private acpStatus?: string;
-  private readonly calls = new Map<string, Position>();
-  private readonly open = new Map<string, Position>();
-  private writable = new WeakSet<Activity>();
+  private calls = Map<string, Position>();
+  private open = Map<string, Position>();
+
+  // Keep only the last acknowledged durable prefix. The live splice and
+  // trailing partial items can be replaced by their harvested versions.
+  fork(): Transcript {
+    const copy = new Transcript();
+    copy.blocks = this.blocks;
+    copy.turn = this.turn;
+    copy.plan = this.plan;
+    copy.started = this.started;
+    copy.calls = this.calls;
+    copy.open = this.open;
+    return copy;
+  }
 
   snapshot(): TranscriptView {
-    this.writable = new WeakSet();
     return {
       blocks: this.blocks,
       turn: this.turn,
@@ -114,18 +125,12 @@ class Transcript {
     };
   }
 
-  // A burst of tool calls can share one group. Copy its arrays on the first
-  // write after publication, never once per chunk or on a settled group.
+  // A single activity group can span thousands of checkpoints. Share its
+  // earlier steps even when the previous chunk just advanced the cursor.
   private activity(index: number): Activity {
     const block = this.blocks.get(index);
     if (block?.type !== "activity") throw new Error("Missing activity group");
-    if (this.writable.has(block)) return block;
-    const next = {
-      ...block,
-      steps: block.steps.slice(),
-      sourceTimesMs: block.sourceTimesMs.slice(),
-    };
-    this.writable.add(next);
+    const next = { ...block };
     this.blocks = this.blocks.set(index, next);
     return next;
   }
@@ -146,21 +151,25 @@ class Transcript {
       const group: Activity = {
         type: "activity",
         key: `activity-${this.blocks.size}`,
-        steps: thoughts.map(({ text, sourceTimesMs }) => ({
-          kind: "thought",
-          text,
-          sourceTimesMs,
-        })),
-        sourceTimesMs: thoughts.flatMap((thought) => thought.sourceTimesMs),
+        steps: List<ActivityStep>(
+          thoughts.map(({ text, sourceTimesMs }) => ({
+            kind: "thought" as const,
+            text,
+            sourceTimesMs,
+          })),
+        ),
+        sourceTimesMs: List(
+          thoughts.flatMap((thought) => thought.sourceTimesMs),
+        ),
         sharedFileIds: [],
       };
       this.blocks = this.blocks.push(group);
-      this.writable.add(group);
     }
     const index = this.blocks.size - 1;
     const group = this.activity(index);
-    group.sourceTimesMs.push(...times);
-    return { index, step: group.steps.push(step) - 1 };
+    group.sourceTimesMs = group.sourceTimesMs.push(...times);
+    group.steps = group.steps.push(step);
+    return { index, step: group.steps.size - 1 };
   }
 
   private tool(chunk: ToolChunk) {
@@ -179,7 +188,7 @@ class Transcript {
         times,
       );
       if (chunk.type !== "tool-input-error")
-        this.calls.set(toolCallId, position);
+        this.calls = this.calls.set(toolCallId, position);
       return;
     }
     if (
@@ -190,20 +199,20 @@ class Transcript {
     )
       return;
     const group = this.activity(pos.index);
-    const step = group.steps[pos.step];
-    if (step.kind !== "tool") return;
-    group.sourceTimesMs.push(...times);
+    const step = group.steps.get(pos.step);
+    if (step?.kind !== "tool") return;
+    group.sourceTimesMs = group.sourceTimesMs.push(...times);
     if (chunk.type === "tool-input-available") {
-      group.steps[pos.step] = {
+      group.steps = group.steps.set(pos.step, {
         ...step,
         state: "input-available",
         name: chunk.toolName,
         title: chunk.title?.trim() || step.title,
         input: chunk.input,
-      };
+      });
       return;
     }
-    group.steps[pos.step] = {
+    group.steps = group.steps.set(pos.step, {
       ...step,
       state:
         chunk.type === "tool-input-error"
@@ -212,13 +221,13 @@ class Transcript {
       output: "output" in chunk ? chunk.output : undefined,
       errorText: "errorText" in chunk ? chunk.errorText : undefined,
       fullOutput: hasFullOutput(chunk),
-    };
+    });
     if (chunk.type === "tool-output-available") {
       if (chunk.preliminary) return;
       const sharedId = sharedFileIdFrom(chunk.output);
       if (sharedId) group.sharedFileIds = [...group.sharedFileIds, sharedId];
     }
-    this.calls.delete(toolCallId);
+    this.calls = this.calls.delete(toolCallId);
   }
 
   apply(chunk: UIMessageChunk) {
@@ -231,13 +240,13 @@ class Transcript {
       case "error":
         throw new Error(chunk.errorText);
       case "text-start":
-        this.open.set(chunk.id, { index });
+        this.open = this.open.set(chunk.id, { index });
         this.blocks = this.blocks.push({ type: "text", key, text: "" });
         return;
       case "reasoning-start": {
         const sourceTimesMs = sourceTimestampsMs(chunk);
         if (this.blocks.last()?.type === "activity") {
-          this.open.set(
+          this.open = this.open.set(
             chunk.id,
             this.appendStep(
               { kind: "thought", text: "", sourceTimesMs },
@@ -245,7 +254,7 @@ class Transcript {
             ),
           );
         } else {
-          this.open.set(chunk.id, { index });
+          this.open = this.open.set(chunk.id, { index });
           this.blocks = this.blocks.push({
             type: "reasoning",
             key,
@@ -262,7 +271,7 @@ class Transcript {
         const pos = this.open.get(chunk.id);
         if (!pos) throw new Error("Missing transcript part start");
         const delta = "delta" in chunk ? chunk.delta : "";
-        if (!("delta" in chunk)) this.open.delete(chunk.id);
+        if (!("delta" in chunk)) this.open = this.open.delete(chunk.id);
         if (chunk.type === "text-end") return;
         const block = this.blocks.get(pos.index);
         const times =
@@ -275,19 +284,19 @@ class Transcript {
             next.sourceTimesMs = times;
           this.blocks = this.blocks.set(pos.index, next);
         } else if (block?.type === "activity" && pos.step !== undefined) {
-          const step = block.steps[pos.step];
+          const step = block.steps.get(pos.step);
           if (
-            step.kind !== "thought" ||
+            step?.kind !== "thought" ||
             (!times.length && (!delta || step.text.length > MAX_BLOCK_CHARS))
           )
             return;
           const group = this.activity(pos.index);
-          group.sourceTimesMs.push(...times);
-          group.steps[pos.step] = {
+          group.sourceTimesMs = group.sourceTimesMs.push(...times);
+          group.steps = group.steps.set(pos.step, {
             ...step,
             text: capText(step.text + delta),
             sourceTimesMs: times.length ? times : step.sourceTimesMs,
-          };
+          });
         }
         return;
       }
@@ -325,8 +334,8 @@ class Transcript {
       this.turn = turn ?? undefined;
       this.plan = undefined;
       this.acpStatus = undefined;
-      this.calls.clear();
-      this.open.clear();
+      this.calls = this.calls.clear();
+      this.open = this.open.clear();
       return;
     }
     if (
@@ -391,10 +400,11 @@ function caughtUp(next: TranscriptView, current: TranscriptView): boolean {
   }
   if (prior?.type !== "activity") return true;
   if (tail?.type !== "activity") return false;
-  if (prior.steps.length !== tail.steps.length)
-    return tail.steps.length > prior.steps.length;
-  const before = prior.steps[prior.steps.length - 1];
-  const after = tail.steps[tail.steps.length - 1];
+  if (prior.steps.size !== tail.steps.size)
+    return tail.steps.size > prior.steps.size;
+  const before = prior.steps.last();
+  const after = tail.steps.last();
+  if (!before || !after) return true;
   if (before.kind === "thought" && after.kind === "thought")
     return after.text.length >= before.text.length;
   return !isToolStepPending(after) || isToolStepPending(before);
@@ -408,6 +418,7 @@ interface StreamSnapshot extends TranscriptView {
 export class TranscriptStreamStore {
   private snapshot: StreamSnapshot = { blocks: List(), status: "ready" };
   private listeners = new Set<() => void>();
+  private checkpoint?: { id: string; transcript: Transcript };
   private generation = 0;
   private timer?: ReturnType<typeof setTimeout>;
 
@@ -444,10 +455,11 @@ export class TranscriptStreamStore {
     this.transport.close();
   };
 
-  resumeStream = async () => {
+  resumeStream = async (): Promise<void> => {
     this.close();
     const generation = this.generation;
-    const transcript = new Transcript();
+    let transcript = new Transcript();
+    let resume = this.checkpoint;
     const flush = (status: StreamSnapshot["status"], error?: Error) => {
       if (this.generation !== generation) return;
       clearTimeout(this.timer);
@@ -465,17 +477,35 @@ export class TranscriptStreamStore {
       this.publish({ ...view, status, error });
     };
     this.publish({ ...this.snapshot, status: "streaming", error: undefined });
-    let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined;
+    let reader: ReadableStreamDefaultReader<TranscriptChunk> | undefined;
     try {
       const stream = await this.transport.reconnectToStream({
         chatId: this.sessionId,
+        resumeFrom: resume?.id ?? null,
       });
       if (stream && generation === this.generation) {
         reader = stream.getReader();
         while (true) {
           const { done, value } = await reader.read();
           if (done || generation !== this.generation) break;
+          if (resume) {
+            // Only the gateway's matching start acknowledges the prefix.
+            // Older gateways and rejected cursors replay from the beginning.
+            if (value.type === "start" && value.eventID === resume.id) {
+              transcript = resume.transcript.fork();
+              resume = undefined;
+              continue;
+            }
+            if (value.eventID) throw new Error("Unexpected replay cursor");
+            this.checkpoint = undefined;
+            resume = undefined;
+          }
           transcript.apply(value);
+          if (value.eventID)
+            this.checkpoint = {
+              id: value.eventID,
+              transcript: transcript.fork(),
+            };
           this.timer ??= setTimeout(
             () => flush("streaming"),
             STREAM_THROTTLE_MS,
@@ -484,6 +514,14 @@ export class TranscriptStreamStore {
       }
       flush("ready");
     } catch (err) {
+      if (generation !== this.generation) return;
+      if (resume) {
+        // Retry a failed incremental request once with a fresh ticket and
+        // no cursor. Retain the visible history until it catches up.
+        this.checkpoint = undefined;
+        await this.resumeStream();
+        return;
+      }
       flush("error", err instanceof Error ? err : new Error(String(err)));
       await reader?.cancel().catch(() => {});
     } finally {

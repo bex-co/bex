@@ -546,3 +546,52 @@ func TestPGClaimAgentSessionLiveHarvestLeavesOneReplica(t *testing.T) {
 		t.Fatalf("claim on a missing session = %t, %v; want refused", claimed, err)
 	}
 }
+
+func TestPGTranscriptResume(t *testing.T) {
+	s, session, _ := transcriptBatchPGFixture(t)
+	ctx := context.Background()
+	parent, err := s.GetAgentSession(ctx, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := func(index int64) AgentSessionTranscriptPart {
+		return AgentSessionTranscriptPart{Turn: 1, PartIndex: index, Item: true, Part: []byte(`{"type":"text","text":"abc"}`)}
+	}
+	parts := []AgentSessionTranscriptPart{part(0), part(3), part(5)}
+	parts[2].Partial = true
+	id := seedSession(t, s, parent.WorkspaceID, parts, false, "")
+	for _, after := range []int{0, 1} {
+		prompts, err := s.AgentSessionReplayPrompts(ctx, id, after)
+		if err != nil || len(prompts) != 1-after || (after == 0 && prompts[0].Prompt != "t") {
+			t.Fatalf("after %d: prompts=%v err=%v", after, prompts, err)
+		}
+	}
+	check := func(index int64, live, valid bool) TranscriptPrefix {
+		t.Helper()
+		prefix, err := s.AgentSessionTranscriptPrefix(ctx, id, TranscriptPosition{Turn: 1, PartIndex: index}, live)
+		if err != nil || prefix.Valid != valid {
+			t.Fatalf("after %d: prefix=%+v err=%v", index, prefix, err)
+		}
+		return prefix
+	}
+	check(-1, true, true)
+	check(1, true, false)
+	check(5, true, false)
+	if p := check(3, true, true); p.Bytes != int64(2*len(parts[0].Part)) || p.Legacy || len(p.Indexes) != 2 || p.Indexes[0]+p.Indexes[1] != 3 {
+		t.Fatalf("live prefix=%+v", p)
+	}
+	if p := check(3, false, true); len(p.Indexes) > 0 {
+		t.Fatalf("settled prefix=%+v", p)
+	}
+	// A harvest filled an earlier gap after the client saw row 3.
+	if err := s.AppendAgentSessionTranscript(ctx, id, []AgentSessionTranscriptPart{part(1)}); err != nil {
+		t.Fatal(err)
+	}
+	check(3, true, false)
+	legacy := part(6)
+	legacy.Item = false
+	id = seedSession(t, s, parent.WorkspaceID, []AgentSessionTranscriptPart{legacy}, false, "")
+	if p := check(6, true, true); !p.Legacy {
+		t.Fatalf("legacy prefix=%+v", p)
+	}
+}

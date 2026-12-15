@@ -113,6 +113,10 @@ export function wireTurn(over: Partial<WireTurn> = {}): WireTurn {
   return {
     __typename: "AgentSessionTranscriptTurn",
     turn: 1,
+    completedAt: null,
+    transcriptComplete: false,
+    transcriptTruncated: false,
+    truncationReason: "",
     interrupted: true,
     retention,
     retainedUntil: retention === "kept" ? RETAINED_UNTIL : null,

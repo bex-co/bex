@@ -21,7 +21,7 @@ vi.mock(
   () => ({
     useAgentSessionInterruptedTurns: (id: string, key: string | undefined) => {
       interrupted.calls.push([id, key]);
-      return interrupted.turns;
+      return { interruptedTurns: interrupted.turns };
     },
   }),
 );

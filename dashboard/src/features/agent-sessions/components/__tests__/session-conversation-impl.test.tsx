@@ -1033,3 +1033,140 @@ describe("durable source timestamps", () => {
     expect(screen.queryByText(/^~?\d+(m|s)/)).not.toBeInTheDocument();
   });
 });
+
+describe("durable cursor transitions", () => {
+  const frame = (chunk: UIMessageChunk, cursor?: string) =>
+    (cursor ? "id: " + cursor + "\n" : "") +
+    "data: " +
+    JSON.stringify(chunk) +
+    "\n\n";
+  const start = (cursor?: string) => frame({ type: "start" }, cursor);
+  const prompt = (turn: number) =>
+    frame(
+      { type: "data-user-prompt", data: { turn, text: "Prompt " + turn } },
+      "t:" + turn,
+    );
+  const answer = (delta: string, cursor?: string) =>
+    frame({ type: "text-start", id: "t" }) +
+    frame({ type: "text-delta", id: "t", delta }) +
+    frame({ type: "text-end", id: "t" }, cursor);
+  const done = "data: [DONE]\n\n";
+  const first = start() + prompt(1) + answer("First answer", "p:1:3") + done;
+
+  function replay(...responses: (string | Response)[]) {
+    const cursors: (string | null)[] = [];
+    const mint = vi.fn(mintTicket);
+    const transport = createAgentSessionTransport({
+      sessionId: "as-resume",
+      mintTicket: mint,
+      fetch: async (_, init) => {
+        cursors.push(new Headers(init?.headers).get("Last-Event-ID"));
+        const next = responses.shift();
+        if (next === undefined) throw new Error("Unexpected attach");
+        return typeof next === "string" ? new Response(next) : next;
+      },
+    });
+    const column = (
+      signal: string,
+      settledWarnings?: Map<number, string | null>,
+    ) => (
+      <SessionConversationImpl
+        sessionId="as-resume"
+        isTerminal={signal.endsWith(":true")}
+        attachSignal={signal}
+        paused={signal === "2::false"}
+        transport={transport}
+        settledWarnings={settledWarnings}
+      />
+    );
+    const { rerender } = render(column("1:box:false"));
+    return {
+      cursors,
+      mint,
+      transport,
+      transition: (...args: Parameters<typeof column>) =>
+        rerender(column(...args)),
+    };
+  }
+
+  it("skips mint and GET at clean settlement and sandbox release, then appends a steer", async () => {
+    const { cursors, mint, transport, transition } = replay(
+      first,
+      start("p:1:3") + prompt(2) + answer("Second answer", "p:2:1") + done,
+      start("p:2:1") + done,
+    );
+    await screen.findByText("First answer");
+    expect(transport.completedCleanly).toBe(true);
+    transition("1:box:true", new Map([[1, "quota"]]));
+    expect(await screen.findByText(/quota/)).toBeInTheDocument();
+    transition("1::true");
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(cursors).toEqual([null]);
+    transition("2::false");
+    expect(screen.getByText("First answer")).toBeInTheDocument();
+    expect(mint).toHaveBeenCalledTimes(1);
+    transition("2:next:false");
+    expect(screen.getByText("First answer")).toBeInTheDocument();
+    await screen.findByText("Second answer");
+    expect(cursors).toEqual([null, "p:1:3"]);
+    transition("2:replacement:false");
+    await waitFor(() => expect(cursors).toEqual([null, "p:1:3", "p:2:1"]));
+    await waitFor(() => expect(transport.completedCleanly).toBe(true));
+    for (const text of [
+      "Prompt 1",
+      "First answer",
+      "Prompt 2",
+      "Second answer",
+    ])
+      expect(screen.getAllByText(text)).toHaveLength(1);
+  });
+
+  it.each(["cut", "partial", "error"])(
+    "recovers the harvested reply when a %s stream settles",
+    async (kind) => {
+      const tail =
+        kind === "partial"
+          ? ": replay-partial\n\n" + done
+          : kind === "error"
+            ? frame({ type: "error", errorText: "interrupted" })
+            : "";
+      const { cursors, transition } = replay(
+        start() + prompt(1) + answer("Draft") + tail,
+        start("t:1") + answer("Harvested reply", "p:1:2") + done,
+      );
+      await screen.findByText("Draft");
+      transition("1:box:true");
+      await screen.findByText("Harvested reply");
+      expect(cursors).toEqual([null, "t:1"]);
+      expect(screen.queryByText("Draft")).toBeNull();
+      expect(screen.getAllByText("Prompt 1")).toHaveLength(1);
+    },
+  );
+
+  it.each(["unmarked", "refused", "older"])(
+    "rebuilds a single history when resume is %s",
+    async (kind) => {
+      const full =
+        start() + prompt(1) + answer("Restored reply", "p:1:4") + done;
+      const { cursors, transition } = replay(
+        first,
+        ...(kind === "unmarked"
+          ? []
+          : [
+              kind === "refused"
+                ? new Response("invalid", { status: 400 })
+                : start("t:1") + done,
+            ]),
+        full,
+      );
+      await screen.findByText("First answer");
+      transition("1:replacement:false");
+      await screen.findByText("Restored reply");
+      expect(cursors).toEqual(
+        kind === "unmarked" ? [null, "p:1:3"] : [null, "p:1:3", null],
+      );
+      expect(screen.queryByText("First answer")).toBeNull();
+      expect(screen.getAllByText("Prompt 1")).toHaveLength(1);
+    },
+  );
+});

@@ -143,9 +143,10 @@ var errPartTooLarge = errors.New("agent attach: transcript part exceeds size lim
 // authority. The ticket nonce claim reaches shell_ticket_nonces through the
 // injected sshgateway.NonceGuard.
 type Store interface {
+	AgentSessionTranscriptPrefix(ctx context.Context, sessionID string, through store.TranscriptPosition, live bool) (store.TranscriptPrefix, error)
 	AgentSessionTranscriptReplay(ctx context.Context, sessionID string, after store.TranscriptPosition, maxBytes int64, limit int) ([]store.AgentSessionTranscriptPart, error)
 	AgentSessionTranscriptBytes(ctx context.Context, sessionID string) (int64, error)
-	AgentSessionTurns(ctx context.Context, sessionID string) ([]store.AgentSessionTurn, error)
+	AgentSessionReplayPrompts(ctx context.Context, sessionID string, afterTurn int) ([]store.AgentSessionTurn, error)
 	// GetAgentSession reads the session's phase and sandbox while a stream
 	// waits for a sandbox that does not serve yet (w3/m406).
 	GetAgentSession(ctx context.Context, id string) (store.AgentSession, error)
@@ -505,7 +506,7 @@ func (s *Server) serveAgentAttach(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	if r.Method == http.MethodGet {
-		s.streamAgentAttach(ctx, s.startAgentSSE(w, flusher), claims)
+		s.streamAgentAttach(ctx, s.startAgentSSE(w, flusher), claims, r.Header.Get("Last-Event-ID"))
 		return
 	}
 
@@ -569,26 +570,34 @@ func (s *Server) remoteAddress(r *http.Request) string {
 // the session moving to another sandbox, a dropped driver connection, a store
 // failure — closes the stream without `[DONE]`, and the client attaches again
 // with a fresh ticket.
-func (s *Server) streamAgentAttach(ctx context.Context, sse *agentSSE, claims agentsessionticket.Claims) {
-	turns, err := s.Store.AgentSessionTurns(ctx, claims.SessionID)
+func (s *Server) streamAgentAttach(ctx context.Context, sse *agentSSE, claims agentsessionticket.Claims, lastEventID string) {
+	replay := &durableReplay{s: s, sse: sse, sessionID: claims.SessionID, turn: claims.Turn,
+		after: store.TranscriptStart, replayed: newReplayedTurn()}
+	if !replay.resume(ctx, lastEventID, claims.Pod != "") {
+		lastEventID = ""
+	}
+	turns, err := s.Store.AgentSessionReplayPrompts(ctx, claims.SessionID, replay.after.Turn)
 	if err != nil {
 		log.Printf("agent attach: durable turns unavailable (session=%s): %v", claims.SessionID, err)
 		return
 	}
-	replay := &durableReplay{s: s, sse: sse, sessionID: claims.SessionID, turn: claims.Turn, turns: turns,
-		after: store.TranscriptStart, replayed: newReplayedTurn()}
+	replay.turns = turns
+	replay.adapted = lastEventID != "" || len(turns) > 0
 	// A UI-message response must start before custom data parts. Durable prompts
 	// are replay-adapter events (the raw assistant chunks cannot encode a user
 	// role), so establish one synthetic response message before interleaving them.
-	if replay.adapted() {
+	if replay.adapted {
 		start, _ := json.Marshal(map[string]any{"type": "start", "messageId": "durable-" + claims.SessionID})
-		if err := sse.frame(string(start)); err != nil {
+		// Echo an accepted cursor on the start frame. An unmarked start
+		// tells the caller to replace its history, including on an older gateway.
+		if err := sse.frameWithID(string(start), lastEventID); err != nil {
 			return
 		}
 	}
 	if !replay.run(ctx) {
 		return
 	}
+	replay.turns = nil // all prompts have been sent, including turns with no items
 	// A replay-only ticket (empty pod claim, ADR065 D2 — minted for a settled
 	// session) never dials: the replay above is the whole history.
 	end := liveTurnEnded
@@ -626,12 +635,72 @@ type durableReplay struct {
 	turns     []store.AgentSessionTurn
 	nextTurn  int // the next durable prompt to frame
 	after     store.TranscriptPosition
+	adapted   bool
+	partial   bool  // no cursor may advance beyond an upgradeable item
 	bytes     int64 // framed so far, against the session quota
 	capped    bool  // the quota ended the replay
 	replayed  *replayedTurn
 }
 
-func (r *durableReplay) adapted() bool { return len(r.turns) > 0 }
+// The two canonical event IDs are t:<turn> for the durable prompt and
+// p:<turn>:<index> for the last chunk of a durable part.
+func cursorID(pos store.TranscriptPosition) string {
+	if pos.PartIndex < 0 {
+		return "t:" + strconv.Itoa(pos.Turn)
+	}
+	return "p:" + strconv.Itoa(pos.Turn) + ":" + strconv.FormatInt(pos.PartIndex, 10)
+}
+
+func parseCursor(id string) store.TranscriptPosition {
+	if len(id) < 3 || len(id) > 29 || id[1] != ':' {
+		return store.TranscriptStart
+	}
+	rawTurn, rawIndex, hasIndex := strings.Cut(id[2:], ":")
+	turn, err := strconv.ParseUint(rawTurn, 10, 31)
+	if err != nil || turn == 0 {
+		return store.TranscriptStart
+	}
+	pos := store.TranscriptPosition{Turn: int(turn), PartIndex: -1}
+	if hasIndex {
+		index, err := strconv.ParseUint(rawIndex, 10, 53)
+		if err != nil {
+			return store.TranscriptStart
+		}
+		pos.PartIndex = int64(index)
+	}
+	if cursorID(pos) != id {
+		return store.TranscriptStart
+	}
+	return pos
+}
+
+func (r *durableReplay) resume(ctx context.Context, id string, live bool) bool {
+	pos := parseCursor(id)
+	if pos == store.TranscriptStart {
+		return false
+	}
+	splice := live && pos.Turn == r.turn
+	prefix, err := r.s.Store.AgentSessionTranscriptPrefix(ctx, r.sessionID, pos, splice)
+	if err != nil || !prefix.Valid || prefix.Bytes > r.s.transcriptQuota() {
+		return false
+	}
+	r.bytes, r.after = prefix.Bytes, pos
+	if splice {
+		r.replayed.legacy = prefix.Legacy
+		r.replayed.maxIndex = pos.PartIndex
+		for _, index := range prefix.Indexes {
+			r.replayed.indexes[index] = true
+		}
+	}
+	return true
+}
+
+func (r *durableReplay) cursor(pos store.TranscriptPosition) string {
+	if !r.adapted || r.partial || r.capped || pos.Turn <= 0 {
+		return ""
+	}
+	return cursorID(pos)
+}
 
 // run frames every stored part after the last one framed, each after the
 // durable prompts of the turns up to its own, then every prompt still unframed:
@@ -682,7 +751,7 @@ func (r *durableReplay) run(ctx context.Context) bool {
 // legacy prompt-less transcript got no synthetic start, so its own structural
 // chunks remain the only safe framing), then [DONE].
 func (r *durableReplay) finish() {
-	if r.adapted() {
+	if r.adapted {
 		_ = r.sse.frame(`{"type":"finish"}`)
 	}
 	r.sse.done()
@@ -695,16 +764,28 @@ func (r *durableReplay) frame(part store.AgentSessionTranscriptPart) bool {
 	if part.Item {
 		chunks = agenttranscript.Expand(part.Part)
 	}
-	for _, chunk := range chunks {
+	if !r.partial && part.Partial {
+		r.partial = true
+		// The driver can finish while this replay still has an earlier
+		// partial item. Allow a terminal refresh to pick up the harvest.
+		if r.adapted && r.sse.comment("replay-partial") != nil {
+			return false
+		}
+	}
+	for i, chunk := range chunks {
 		// Each driver turn carries its own start/finish chunks. The replay
 		// adapter has already opened one response message so durable prompts and
 		// all turns remain one ordered part stream; forwarding the nested
 		// structural chunks makes AI SDK duplicate cumulative messages.
-		payload, skip := replayUIChunk(chunk, part.Turn, r.turn, r.adapted())
+		payload, skip := replayUIChunk(chunk, part.Turn, r.turn, r.adapted)
 		if skip {
 			continue
 		}
-		if err := r.sse.frame(string(payload)); err != nil {
+		id := ""
+		if i == len(chunks)-1 {
+			id = r.cursor(part.Position())
+		}
+		if err := r.sse.frameWithID(string(payload), id); err != nil {
 			// Client gone or stalled past the write deadline: stop now so the
 			// deferred limiter release + this return free the reader's memory.
 			return false
@@ -732,7 +813,8 @@ func (r *durableReplay) promptsThrough(lastTurn int) bool {
 			data["attachments"] = turn.Attachments
 		}
 		payload, _ := json.Marshal(map[string]any{"type": "data-user-prompt", "data": data})
-		if err := r.sse.frame(string(payload)); err != nil {
+		id := r.cursor(store.TranscriptPosition{Turn: turn.Turn, PartIndex: -1})
+		if err := r.sse.frameWithID(string(payload), id); err != nil {
 			return false
 		}
 		r.nextTurn++
@@ -895,7 +977,7 @@ func (s *Server) spliceDriverStream(ctx context.Context, resp *http.Response, re
 		}
 		// Only suppress what this client actually replayed. A DB max-index
 		// query here could include a concurrent writer's not-yet-replayed items.
-		if !forward || (replay.adapted() && structuralUIChunk([]byte(payload))) {
+		if !forward || (replay.adapted && structuralUIChunk([]byte(payload))) {
 			continue
 		}
 		// Forward first; the tee persists completed items through a bounded
@@ -1113,7 +1195,7 @@ func (s *Server) applyCORS(w http.ResponseWriter, r *http.Request) {
 		if o == origin {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", TicketHeader+", Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", TicketHeader+", Content-Type, Last-Event-ID")
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Expose-Headers", uiMessageStreamHeader)
 			return
@@ -1194,12 +1276,20 @@ func (a *agentSSE) flush() {
 // the driver's own framing, so the client stream matches what the driver
 // emitted. It returns the sticky write error so a caller stops on a dead client.
 func (a *agentSSE) frame(payload string) error {
+	return a.frameWithID(payload, "")
+}
+
+// Keep the ID and payload in one event even when a heartbeat is due.
+func (a *agentSSE) frameWithID(payload, id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.err != nil {
 		return a.err
 	}
 	a.setDeadline()
+	if id != "" && !a.put("id: "+id+"\n") {
+		return a.err
+	}
 	if a.put("data: ") && a.put(payload) && a.put("\n\n") {
 		a.flush()
 	}

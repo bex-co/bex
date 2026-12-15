@@ -2,7 +2,10 @@ import { useCallback } from "react";
 import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
 import { useApolloClient, useMutation } from "@apollo/client/react";
 import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
-import type { AgentSessionFieldsFragment } from "@/graphql/definitions";
+import type {
+  AgentSessionFieldsFragment,
+  AgentSessionMintFieldsFragment,
+} from "@/graphql/definitions";
 import type {
   AgentSessionSecretInput,
   AgentSessionSkillInput,
@@ -124,7 +127,7 @@ export interface UseAgentSessionMutationsResult {
   /** Resumes an idle session (re-mints its attach ticket). */
   resume: (id: string) => Promise<AgentSessionTicket>;
   /** Reconnect-mints a running session's attach ticket (m43 reconnect). */
-  attach: (id: string) => Promise<AgentSessionTicket>;
+  attach: (id: string) => Promise<AgentSessionMintFieldsFragment>;
   /** Cancels a session; resolves the updated (canceling/canceled) view. */
   cancel: (id: string) => Promise<AgentSessionView>;
   /**
@@ -391,7 +394,7 @@ export function useAgentSessionMutations(): UseAgentSessionMutationsResult {
   );
 
   const attach = useCallback(
-    async (id: string): Promise<AgentSessionTicket> => {
+    async (id: string): Promise<AgentSessionMintFieldsFragment> => {
       try {
         const res = await attachMutation({
           variables: { id },
@@ -399,7 +402,7 @@ export function useAgentSessionMutations(): UseAgentSessionMutationsResult {
         });
         const session = res.data?.attachAgentSession;
         if (!session) throw new Error("attachAgentSession returned no session");
-        return toAgentSessionTicket(session);
+        return session;
       } catch (err) {
         throw toAgentSessionError(err);
       }

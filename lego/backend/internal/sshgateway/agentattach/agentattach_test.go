@@ -96,6 +96,7 @@ type fakeAttachStore struct {
 	started       []store.SSHSessionAudit
 	ended         []string
 	appendBatches atomic.Int32
+	replayStarts  []store.TranscriptPosition
 }
 
 func newFakeAttachStore() *fakeAttachStore {
@@ -163,10 +164,41 @@ func (f *fakeAttachStore) AgentSessionTranscript(_ context.Context, id string, a
 	return out, nil
 }
 
+func (f *fakeAttachStore) AgentSessionTranscriptPrefix(_ context.Context, id string, through store.TranscriptPosition, live bool) (store.TranscriptPrefix, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var prefix store.TranscriptPrefix
+	for _, t := range f.turns[id] {
+		if t.Turn == through.Turn {
+			prefix.Valid = true
+		}
+	}
+	found := through.PartIndex == -1
+	for _, p := range f.parts[id] {
+		if p.Turn > through.Turn || (p.Turn == through.Turn && p.PartIndex > through.PartIndex) {
+			continue
+		}
+		if p.Partial {
+			return store.TranscriptPrefix{}, nil
+		}
+		prefix.Bytes += int64(len(p.Part))
+		if p.Position() == through {
+			found = true
+			prefix.Legacy = !p.Item
+		}
+		if live && p.Turn == through.Turn {
+			prefix.Indexes = append(prefix.Indexes, p.PartIndex)
+		}
+	}
+	prefix.Valid = prefix.Valid && found
+	return prefix, nil
+}
+
 func (f *fakeAttachStore) AgentSessionTranscriptReplay(_ context.Context, id string, after store.TranscriptPosition, maxBytes int64, _ int) ([]store.AgentSessionTranscriptPart, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]store.AgentSessionTranscriptPart, 0)
+	f.replayStarts = append(f.replayStarts, after)
 	for _, p := range f.parts[id] {
 		if p.Turn > after.Turn || (p.Turn == after.Turn && p.PartIndex > after.PartIndex) {
 			out = append(out, p)
@@ -223,10 +255,16 @@ func (f *fakeAttachStore) AgentSessionTranscriptTurnMaxIndex(_ context.Context, 
 	return max, ok, nil
 }
 
-func (f *fakeAttachStore) AgentSessionTurns(_ context.Context, id string) ([]store.AgentSessionTurn, error) {
+func (f *fakeAttachStore) AgentSessionReplayPrompts(_ context.Context, id string, afterTurn int) ([]store.AgentSessionTurn, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]store.AgentSessionTurn(nil), f.turns[id]...), nil
+	var turns []store.AgentSessionTurn
+	for _, t := range f.turns[id] {
+		if t.Turn > afterTurn {
+			turns = append(turns, t)
+		}
+	}
+	return turns, nil
 }
 
 func (f *fakeAttachStore) ClaimShellNonce(_ context.Context, nonce string, _ time.Time) (bool, error) {
@@ -761,7 +799,7 @@ func TestAgentAttachCORS(t *testing.T) {
 	pre, _ := http.NewRequest(http.MethodOptions, srv.URL, nil)
 	pre.Header.Set("Origin", origin)
 	pre.Header.Set("Access-Control-Request-Method", "GET")
-	pre.Header.Set("Access-Control-Request-Headers", TicketHeader)
+	pre.Header.Set("Access-Control-Request-Headers", TicketHeader+", Last-Event-ID")
 	presp, err := http.DefaultClient.Do(pre)
 	if err != nil {
 		t.Fatal(err)
@@ -791,6 +829,11 @@ func TestAgentAttachCORS(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.Header.Get("Access-Control-Allow-Origin") != origin {
 		t.Fatalf("stream allow-origin = %q, want %q", resp.Header.Get("Access-Control-Allow-Origin"), origin)
+	}
+	for _, h := range []http.Header{presp.Header, resp.Header} {
+		if !strings.Contains(h.Get("Access-Control-Allow-Headers"), "Last-Event-ID") {
+			t.Error("missing Last-Event-ID CORS header")
+		}
 	}
 	if !strings.Contains(resp.Header.Get("Access-Control-Expose-Headers"), uiMessageStreamHeader) {
 		t.Fatalf("stream does not expose the v1 marker: %q", resp.Header.Get("Access-Control-Expose-Headers"))
@@ -1626,5 +1669,95 @@ func TestAgentAttachHistoricalErrorsDoNotAbortLaterTurns(t *testing.T) {
 	}
 	if st.appendBatches.Load() != 1 {
 		t.Fatal("replay wrote transcript storage")
+	}
+}
+
+func TestDurableResume(t *testing.T) {
+	const session = "ags-example"
+	secret := []byte("example-test-secret")
+	st := newFakeAttachStore()
+	st.turns[session] = []store.AgentSessionTurn{{Turn: 1, Prompt: "first prompt"}, {Turn: 2, Prompt: "second prompt"}}
+	st.parts[session] = map[int64]store.AgentSessionTranscriptPart{
+		0: {Turn: 1, PartIndex: 3, Item: true, Part: []byte(`{"type":"text","id":"first","text":"first answer","state":"done"}`)},
+		1: {Turn: 2, PartIndex: 4, Item: true, Part: []byte(`{"type":"text","id":"second","text":"second answer","state":"done"}`)},
+	}
+	gw := newAttachGateway(st, panicPods{t: t}, secret, 0)
+	get := func(cursor string, want store.TranscriptPosition) string {
+		t.Helper()
+		ticket, err := agentsessionticket.Mint(secret, agentsessionticket.Claims{
+			Subject: "reader", SessionID: session, Workspace: "workspace", Action: agentsessionticket.ActionRead,
+			Turn: 2, IssuedAt: 1_800_000_000, ExpiresAt: 1_800_000_090,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(TicketHeader, ticket)
+		if cursor != "" {
+			req.Header.Set("Last-Event-ID", cursor)
+		}
+		w := httptest.NewRecorder()
+		st.replayStarts = nil
+		gw.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get(uiMessageStreamHeader) != "v1" || !strings.HasSuffix(w.Body.String(), "data: [DONE]\n\n") {
+			t.Fatalf("cursor %q status %d body %s", cursor, w.Code, w.Body)
+		}
+		if len(st.replayStarts) == 0 || st.replayStarts[0] != want {
+			t.Fatalf("cursor %q first seek %v, want %v", cursor, st.replayStarts, want)
+		}
+		return w.Body.String()
+	}
+	full := get("", store.TranscriptStart)
+	var ids []string
+	for _, line := range strings.Split(full, "\n") {
+		if id, ok := strings.CutPrefix(line, "id: "); ok {
+			ids = append(ids, id)
+		}
+	}
+	if strings.Join(ids, ",") != "t:1,p:1:3,t:2,p:2:4" || !strings.Contains(full, "id: p:1:3\ndata: {\"type\":\"text-end\"") {
+		t.Fatalf("incorrect cursor placement: %s", full)
+	}
+	for _, invalid := range []string{"bad", "t:0", "p:1:-1", "p:2:5", "p:1:2", "t:3", "t:01", "t:2147483648", "p:1:9007199254740992", "p:1:3:4", strings.Repeat("9", 128)} {
+		if got := get(invalid, store.TranscriptStart); got != full {
+			t.Fatalf("invalid cursor %q changed replay", invalid)
+		}
+	}
+	if got := get("t:1", store.TranscriptPosition{Turn: 1, PartIndex: -1}); strings.Contains(got, "first prompt") || !strings.Contains(got, "first answer") {
+		t.Fatalf("after prompt: %s", got)
+	}
+	last := store.TranscriptPosition{Turn: 1, PartIndex: 3}
+	if got := get("p:1:3", last); strings.Contains(got, "first") || !strings.Contains(got, "second prompt") || !strings.Contains(got, "second answer") || !strings.HasPrefix(got, "id: p:1:3\ndata: ") {
+		t.Fatalf("after first answer: %s", got)
+	}
+	// A partial row pins the checkpoint even across later turns. After a
+	// harvest replaces the row, the same cursor receives the complete reply.
+	complete := st.parts[session][0]
+	st.parts[session][0] = store.AgentSessionTranscriptPart{Turn: 1, PartIndex: 3, Item: true, Partial: true, Part: []byte(`{"type":"text","id":"first","text":"partial","state":"streaming"}`)}
+	if got := get("", store.TranscriptStart); !strings.Contains(got, ": replay-partial\n\n") || strings.Count(got, "\nid: ") != 1 || !strings.Contains(got, "id: t:1\n") || !strings.Contains(got, "second answer") {
+		t.Fatalf("advanced past partial item: %s", got)
+	}
+	get("p:2:4", store.TranscriptStart)
+	st.parts[session][0] = complete
+	if got := get("t:1", store.TranscriptPosition{Turn: 1, PartIndex: -1}); !strings.Contains(got, "first answer") {
+		t.Fatalf("no harvested answer: %s", got)
+	}
+}
+
+func TestResumeSkipsAcknowledgedLiveItems(t *testing.T) {
+	const id = "ags-example"
+	st := newFakeAttachStore()
+	st.turns[id] = []store.AgentSessionTurn{{Turn: 1, Prompt: "first"}}
+	st.parts[id] = map[int64]store.AgentSessionTranscriptPart{0: {Turn: 1, PartIndex: 4, Item: true, Part: []byte(`{"type":"text","id":"t","text":"earlier","state":"done"}`)}}
+	driver, host, port := fakeDriver([]string{`{"type":"start"}`,
+		`{"type":"text-start","id":"gap"}`, `{"type":"text-delta","id":"gap","delta":"missing"}`, `{"type":"text-end","id":"gap"}`,
+		`{"type":"text-start","id":"t"}`, `{"type":"text-delta","id":"t","delta":"earlier"}`, `{"type":"text-end","id":"t"}`,
+		`{"type":"text-start","id":"u"}`, `{"type":"text-delta","id":"u","delta":"fresh"}`, `{"type":"text-end","id":"u"}`})
+	defer driver.Close()
+	gw := newAttachGateway(st, fixedPodIP{ip: host}, nil, port)
+	w := httptest.NewRecorder()
+	gw.streamAgentAttach(context.Background(), gw.startAgentSSE(w, w), agentsessionticket.Claims{SessionID: id, Turn: 1, Pod: "example"}, "p:1:4")
+	got := w.Body.String()
+	if strings.Contains(got, "earlier") || strings.Count(got, "missing") != 1 || strings.Count(got, "fresh") != 1 || !strings.Contains(got, "data: [DONE]") {
+		t.Fatalf("resumed live stream: %s", got)
 	}
 }

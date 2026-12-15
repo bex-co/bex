@@ -251,3 +251,48 @@ describe("createAgentSessionTransport holds one open stream", () => {
     expect(transport.endedWithoutDone).toBe(false);
   });
 });
+
+describe("durable resume", () => {
+  it("acknowledges only complete events across byte boundaries and resets on session change", async () => {
+    const cursors: (string | null)[] = [];
+    const transport = createAgentSessionTransport({
+      sessionId: "session",
+      mintTicket: async () => ({ ticket: "example" }),
+      fetch: async (_, init) => {
+        cursors.push(new Headers(init?.headers).get("Last-Event-ID"));
+        const parts = [
+          'id: t:1\ndata: {"type":"data-user-prompt","data":{"turn":1}}\n\n',
+          "i",
+          "d: p:1",
+          ":39\r",
+          '\ndata: {"type":"text-end","id":"t"}\r\n\r\n',
+          'id: p:1:9007199254740992\ndata: {"type":"finish"}\n\n',
+          'id: t:2\ndata: {"type":"start"}\n',
+        ];
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const part of parts)
+                controller.enqueue(new TextEncoder().encode(part));
+              controller.close();
+            },
+          }),
+        );
+      },
+    });
+    for (const chatId of ["session", "session", "next"]) {
+      const stream = await transport.reconnectToStream({ chatId });
+      const ids: (string | undefined)[] = [];
+      await stream?.pipeTo(
+        new WritableStream({
+          write(chunk) {
+            ids.push(chunk.eventID);
+          },
+        }),
+      );
+      expect(ids).toEqual(["t:1", "p:1:39", undefined]);
+      expect(transport.endedWithoutDone).toBe(true);
+    }
+    expect(cursors).toEqual([null, "p:1:39", null]);
+  });
+});
