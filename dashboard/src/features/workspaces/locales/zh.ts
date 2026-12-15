@@ -331,6 +331,21 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     message: "删除工作区",
     description: "Delete danger-zone submit button",
   },
+  "workspaces.deleteNoPermission": {
+    message: "只有工作区管理员可以删除此工作区。",
+    description:
+      "Tooltip on Delete Workspace for a member who is not an admin (w10/074)",
+  },
+  "workspaces.deletePrimaryWorkspace": {
+    message: "你无法删除组织的主工作区。请先降级。",
+    description:
+      "Tooltip on Delete Workspace for an organization's primary workspace (Render's words, w10/074)",
+  },
+  "workspaces.deleteOnlyWorkspace": {
+    message: "你无法删除你唯一的工作区。如果你想删除账户，请前往账户设置。",
+    description:
+      "Tooltip on Delete Workspace for the caller's only workspace on Hobby (Render's words, w10/074)",
+  },
   "workspaces.deleteSuccess": {
     message: "已删除 {name}",
     description: "Toast on a successful delete",

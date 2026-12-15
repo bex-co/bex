@@ -283,16 +283,29 @@ beforeEach(() => {
 
 describe("WorkspaceSettingsPage", () => {
   // Leave workspace is the caller's own Team row's (w10/m1107), as on Render,
-  // so the danger zone holds only Delete, gated on somewhere else to land.
-  it("has no danger zone for the user's only workspace", async () => {
+  // so the danger zone holds only Delete: every caller's, even for their only
+  // workspace, as Render's Delete Workspace is (w10/074). The card itself
+  // decides whether its button is enabled.
+  it.each([
+    ["the user's only workspace", 1],
+    ["one of the user's workspaces", 2],
+  ])("shows the danger zone and its link for %s", async (_, count) => {
+    workspaceState.workspaces = [
+      primaryWorkspace,
+      { ...primaryWorkspace, id: "tea-secondary", name: "secondary" },
+    ].slice(0, count);
     await renderPage();
 
     expect(
       screen.getByRole("heading", { name: "Workspace settings" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Delete workspace card")).not.toBeInTheDocument();
-    expect(document.querySelector("#danger-zone")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Danger Zone" })).toBeNull();
+    expect(document.querySelector("#danger-zone")).toHaveTextContent(
+      "Delete workspace card",
+    );
+    expect(screen.getByRole("link", { name: "Danger Zone" })).toHaveAttribute(
+      "href",
+      "#danger-zone",
+    );
     expect(screen.queryByText(/Leave workspace/)).toBeNull();
   });
 
@@ -578,21 +591,6 @@ describe("WorkspaceSettingsPage", () => {
     expect(screen.queryByText("Audit log panel")).not.toBeInTheDocument();
   });
 
-  it("shows the delete section and navigation link when another workspace exists", async () => {
-    workspaceState.workspaces = [
-      primaryWorkspace,
-      { ...primaryWorkspace, id: "tea-secondary", name: "secondary" },
-    ];
-
-    await renderPage();
-
-    expect(screen.getByText("Delete workspace card")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Danger Zone" })).toHaveAttribute(
-      "href",
-      "#danger-zone",
-    );
-  });
-
   // w7/m464: Render's Public / Invite-only setting, which workspace admins
   // change from the workspace's Settings page.
   it("shows Workspace privacy to an admin of an org workspace, after General, with its link", async () => {
@@ -843,9 +841,10 @@ describe("a direct load's pending frame (w3/073)", () => {
 
     expect(frameSections(container)).not.toContain("privacy");
     expect(railSections(container)).not.toContain("privacy");
-    expect(
-      screen.queryByTestId("delete-workspace-skeleton"),
-    ).not.toBeInTheDocument();
+    // Every caller has the Delete card (w10/074), so every frame draws it.
+    expect(frameSections(container)).toContain("danger-zone");
+    expect(railSections(container)).toContain("danger-zone");
+    expect(screen.getByTestId("delete-workspace-skeleton")).toBeInTheDocument();
   });
 
   it("ignores a shape stored for another workspace", async () => {
@@ -857,9 +856,6 @@ describe("a direct load's pending frame (w3/073)", () => {
     const { container } = await renderPage();
 
     expect(frameSections(container)).not.toContain("privacy");
-    expect(
-      screen.queryByTestId("delete-workspace-skeleton"),
-    ).not.toBeInTheDocument();
   });
 
   it("draws a standalone workspace's frame from its stored shape too", async () => {
@@ -875,7 +871,7 @@ describe("a direct load's pending frame (w3/073)", () => {
     );
 
     // Hobby: the 2FA and Google login cards carry their plan notice.
-    expect(warm.drawn).toMatchObject({ belowPro: true, deleteWorkspace: true });
+    expect(warm.drawn).toMatchObject({ belowPro: true });
     expect(drawnSections()).toEqual(warm.drawn);
     const route = await renderPage(WorkspaceSettingsPageSkeleton);
     expect(allRegions(route.container)).toEqual(warm.regions);
@@ -894,15 +890,11 @@ describe("a direct load's pending frame (w3/073)", () => {
 
     expect(drawnSections()).toMatchObject({
       privacy: false,
-      deleteWorkspace: false,
       organization: null,
     });
     const { container } = await renderPage(WorkspaceSettingsPageSkeleton);
     expect(frameSections(container)).not.toContain("privacy");
     expect(railSections(container)).not.toContain("privacy");
-    expect(
-      screen.queryByTestId("delete-workspace-skeleton"),
-    ).not.toBeInTheDocument();
   });
 
   it("keeps the SSR-captured shape even if document.cookie is cleared before hydration (w3-routine/229)", async () => {
@@ -912,7 +904,6 @@ describe("a direct load's pending frame (w3/073)", () => {
 
     expect(drawnSections()).toMatchObject({
       privacy: true,
-      deleteWorkspace: true,
       organization: orgWorkspace.organization,
     });
     const { container } = await renderPage(WorkspaceSettingsPageSkeleton);

@@ -4,7 +4,7 @@ import { WorkspaceSettingsNavigation } from "../workspace-settings-navigation";
 
 describe("WorkspaceSettingsNavigation", () => {
   it("renders an accessible quick nav linking every settings section", () => {
-    render(<WorkspaceSettingsNavigation className="sticky" showDangerZone />);
+    render(<WorkspaceSettingsNavigation className="sticky" />);
 
     const navigation = screen.getByRole("navigation", {
       name: "Settings sections",
@@ -20,6 +20,7 @@ describe("WorkspaceSettingsNavigation", () => {
       ["Team", "#team"],
       ["Notifications", "#notifications"],
       ["Agents", "#agents"],
+      // w10/074: every caller's, as Render's Delete Workspace is.
       ["Danger Zone", "#danger-zone"],
     ];
     for (const [name, href] of expected) {
@@ -31,22 +32,5 @@ describe("WorkspaceSettingsNavigation", () => {
     expect(
       within(navigation).queryByRole("link", { name: "Inbound IP Rules" }),
     ).not.toBeInTheDocument();
-  });
-
-  it("omits the danger-zone link when workspace deletion is unavailable", () => {
-    render(<WorkspaceSettingsNavigation showDangerZone={false} />);
-
-    const navigation = screen.getByRole("navigation", {
-      name: "Settings sections",
-    });
-    expect(
-      within(navigation).queryByRole("link", { name: "Danger Zone" }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(navigation).getByRole("link", { name: "General" }),
-    ).toHaveAttribute("href", "#general");
-    expect(
-      within(navigation).getByRole("link", { name: "Team" }),
-    ).toHaveAttribute("href", "#team");
   });
 });

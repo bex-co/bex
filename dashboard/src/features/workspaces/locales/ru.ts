@@ -340,6 +340,24 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     message: "Удалить рабочее пространство",
     description: "Delete danger-zone submit button",
   },
+  "workspaces.deleteNoPermission": {
+    message:
+      "Удалить это рабочее пространство могут только его администраторы.",
+    description:
+      "Tooltip on Delete Workspace for a member who is not an admin (w10/074)",
+  },
+  "workspaces.deletePrimaryWorkspace": {
+    message:
+      "Нельзя удалить основное рабочее пространство организации. Сначала понизьте тариф.",
+    description:
+      "Tooltip on Delete Workspace for an organization's primary workspace (Render's words, w10/074)",
+  },
+  "workspaces.deleteOnlyWorkspace": {
+    message:
+      "Нельзя удалить единственное рабочее пространство. Если вы хотите удалить аккаунт, перейдите в настройки аккаунта.",
+    description:
+      "Tooltip on Delete Workspace for the caller's only workspace on Hobby (Render's words, w10/074)",
+  },
   "workspaces.deleteSuccess": {
     message: "Удалено: {name}",
     description: "Toast on a successful delete",

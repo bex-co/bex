@@ -2758,11 +2758,9 @@ export function WorkspaceSettingsSkeletonSections({
           <AuditLogPanelSkeleton />
         </Region>
       ) : null}
-      {sections.deleteWorkspace ? (
-        <Region name="danger-zone">
-          <DeleteWorkspaceCardSkeleton workspaceName={sections.workspaceName} />
-        </Region>
-      ) : null}
+      <Region name="danger-zone">
+        <DeleteWorkspaceCardSkeleton workspaceName={sections.workspaceName} />
+      </Region>
     </>
   );
 }
@@ -2781,7 +2779,6 @@ export function WorkspaceSettingsPageSkeleton() {
       }
       navigation={
         <WorkspaceSettingsNavigation
-          showDangerZone={sections.deleteWorkspace}
           showAuditLogs={sections.auditLogs}
           showBuildPipeline={sections.buildPipeline}
           showPrivacy={sections.privacy}

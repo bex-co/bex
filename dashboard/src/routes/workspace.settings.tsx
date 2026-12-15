@@ -114,12 +114,11 @@ const WORKSPACE_SETTINGS_HASH_ALIASES: Readonly<Record<string, string>> = {
  */
 function WorkspaceSettingsPage() {
   const { t } = useTranslations();
-  const { currentWorkspace, loading, workspaces } = useWorkspace();
+  const { currentWorkspace, loading } = useWorkspace();
   const navigate = useNavigate();
   const search = Route.useSearch();
   const slackResult =
     search.slack_error ?? (search.slack === "connected" ? "connected" : null);
-  const hasMultipleWorkspaces = workspaces.length > 1;
   const audit = useAuditLog();
   const capabilities = useCapabilities();
   // Audit logs are admin-only (`can_manage`). The list's role is "admin" for
@@ -179,9 +178,6 @@ function WorkspaceSettingsPage() {
         }
         navigation={
           <WorkspaceSettingsNavigation
-            showDangerZone={
-              pending ? skeleton.deleteWorkspace : hasMultipleWorkspaces
-            }
             showAuditLogs={pending ? skeleton.auditLogs : showAuditLogs}
             showBuildPipeline={
               pending ? skeleton.buildPipeline : showBuildPipeline
@@ -303,17 +299,16 @@ function WorkspaceSettingsPage() {
                 <AuditLogPanel state={audit} ownerId={currentWorkspace.id} />
               </section>
             ) : null}
-            {/* The danger zone holds Delete, gated on having somewhere else
-                    to land. Leave workspace is on the caller's own Team row,
-                    where Render puts it (w10/m1107). */}
-            {hasMultipleWorkspaces ? (
-              <section
-                id="danger-zone"
-                className={SECTION_NAVIGATION_TARGET_CLASS}
-              >
-                <DeleteWorkspaceCard workspace={currentWorkspace} />
-              </section>
-            ) : null}
+            {/* The danger zone holds Delete, shown to every caller and
+                    disabled with Render's reason where Render's is (w10/074).
+                    Leave workspace is on the caller's own Team row, where
+                    Render puts it (w10/m1107). */}
+            <section
+              id="danger-zone"
+              className={SECTION_NAVIGATION_TARGET_CLASS}
+            >
+              <DeleteWorkspaceCard workspace={currentWorkspace} />
+            </section>
           </>
         )}
       </PageFrame>

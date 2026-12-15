@@ -338,6 +338,23 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     message: "ワークスペースを削除",
     description: "Delete danger-zone submit button",
   },
+  "workspaces.deleteNoPermission": {
+    message: "このワークスペースを削除できるのはワークスペース管理者だけです。",
+    description:
+      "Tooltip on Delete Workspace for a member who is not an admin (w10/074)",
+  },
+  "workspaces.deletePrimaryWorkspace": {
+    message:
+      "組織のプライマリワークスペースは削除できません。先にダウングレードしてください。",
+    description:
+      "Tooltip on Delete Workspace for an organization's primary workspace (Render's words, w10/074)",
+  },
+  "workspaces.deleteOnlyWorkspace": {
+    message:
+      "唯一のワークスペースは削除できません。アカウントを削除する場合は、アカウント設定に移動してください。",
+    description:
+      "Tooltip on Delete Workspace for the caller's only workspace on Hobby (Render's words, w10/074)",
+  },
   "workspaces.deleteSuccess": {
     message: "{name} を削除しました",
     description: "Toast on a successful delete",

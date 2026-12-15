@@ -22,6 +22,8 @@ export interface SudoCommandFieldProps {
   /** Keep "Sudo Command" for screen readers only, as Render's org
    *  Security dialogs do (w1/m792). */
   hideLabel?: boolean;
+  /** The action it confirms cannot run, so there is nothing to type. */
+  disabled?: boolean;
 }
 
 /**
@@ -41,6 +43,7 @@ export function SudoCommandField({
   inputClassName,
   autoFocus,
   hideLabel,
+  disabled,
 }: SudoCommandFieldProps) {
   const { t } = useTranslations();
   return (
@@ -59,6 +62,7 @@ export function SudoCommandField({
         autoFocus={autoFocus}
         placeholder={phrase}
         className={inputClassName}
+        disabled={disabled}
       />
     </div>
   );

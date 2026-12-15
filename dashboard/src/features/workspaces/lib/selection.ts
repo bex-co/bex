@@ -53,8 +53,6 @@ export interface WorkspaceShape {
   organization: WorkspaceOrganizationRef | null;
   /** The org-plan note of a secondary workspace (w7/m464). */
   planOwner: OrganizationPlanOwner | null;
-  /** The caller has another workspace to land in: the Delete card. */
-  otherWorkspaces: boolean;
 }
 
 export function workspaceShape(
@@ -66,7 +64,6 @@ export function workspaceShape(
     plan: workspace.plan,
     organization: workspace.organization,
     planOwner: organizationPlanOwner(workspace, workspaces),
-    otherWorkspaces: workspaces.length > 1,
   };
 }
 
@@ -140,8 +137,7 @@ function readWorkspaceShape(value: unknown, id: string): WorkspaceShape | null {
     value.v !== WORKSPACE_SHAPE_VERSION ||
     value.id !== id ||
     typeof value.role !== "string" ||
-    typeof value.plan !== "string" ||
-    typeof value.otherWorkspaces !== "boolean"
+    typeof value.plan !== "string"
   ) {
     return null;
   }
@@ -153,6 +149,5 @@ function readWorkspaceShape(value: unknown, id: string): WorkspaceShape | null {
     plan: value.plan,
     organization,
     planOwner,
-    otherWorkspaces: value.otherWorkspaces,
   };
 }

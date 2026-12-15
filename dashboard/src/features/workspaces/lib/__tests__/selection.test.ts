@@ -47,7 +47,6 @@ const orgShape: WorkspaceShape = {
   plan: "scale",
   organization,
   planOwner: { primaryWorkspaceId: "tea-hq" },
-  otherWorkspaces: true,
 };
 
 afterEach(() => {
@@ -62,7 +61,6 @@ describe("the selected workspace's shape (w3/073)", () => {
       plan: "hobby",
       organization: null,
       planOwner: null,
-      otherWorkspaces: false,
     });
     const hq = { ...secondary, id: "tea-hq", primary: true };
     expect(workspaceShape(secondary, [secondary, hq])).toEqual(orgShape);
@@ -107,10 +105,6 @@ describe("the selected workspace's shape (w3/073)", () => {
     ["not JSON", "{"],
     ["another version", JSON.stringify({ ...orgShape, v: 2, id: "tea-x" })],
     ["no id", JSON.stringify({ ...orgShape, v: 1 })],
-    [
-      "a non-boolean workspace count",
-      JSON.stringify({ ...orgShape, v: 1, id: "tea-x", otherWorkspaces: 2 }),
-    ],
     [
       "an organization without its fields",
       JSON.stringify({ ...orgShape, v: 1, id: "tea-x", organization: {} }),

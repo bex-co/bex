@@ -335,6 +335,23 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     message: "워크스페이스 삭제",
     description: "Delete danger-zone submit button",
   },
+  "workspaces.deleteNoPermission": {
+    message: "워크스페이스 관리자만 이 워크스페이스를 삭제할 수 있습니다.",
+    description:
+      "Tooltip on Delete Workspace for a member who is not an admin (w10/074)",
+  },
+  "workspaces.deletePrimaryWorkspace": {
+    message:
+      "조직의 기본 워크스페이스는 삭제할 수 없습니다. 먼저 다운그레이드하세요.",
+    description:
+      "Tooltip on Delete Workspace for an organization's primary workspace (Render's words, w10/074)",
+  },
+  "workspaces.deleteOnlyWorkspace": {
+    message:
+      "유일한 워크스페이스는 삭제할 수 없습니다. 계정을 삭제하려면 계정 설정으로 이동하세요.",
+    description:
+      "Tooltip on Delete Workspace for the caller's only workspace on Hobby (Render's words, w10/074)",
+  },
   "workspaces.deleteSuccess": {
     message: "{name} 삭제됨",
     description: "Toast on a successful delete",

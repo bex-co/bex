@@ -18,6 +18,8 @@ import {
 import { BalanceDueAlert } from "@/common/components/balance-due-alert";
 import { BillingSettlingAlert } from "@/common/components/billing-settling-alert";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useDeleteWorkspace } from "@/features/workspaces/hooks/use-delete-workspace";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
@@ -37,19 +39,35 @@ export interface DeleteWorkspaceCardProps {
  * caller in a remaining workspace (chosen from the pre-delete list — the deleted
  * one is already gone from any list a refetch would return) or `/new/workspace`
  * if none is left.
+ *
+ * Every caller sees it, as on Render (w10/074): where Render's Delete
+ * Workspace is disabled, so are the field and the button, and the button's
+ * tooltip gives Render's reason.
  */
 export function DeleteWorkspaceCard({ workspace }: DeleteWorkspaceCardProps) {
   const { t } = useTranslations();
   const navigate = useNavigate();
   const { remove, busy, error, balanceDue, settling } = useDeleteWorkspace();
   const { workspaces, setCurrentWorkspaceId, refetch } = useWorkspace();
+  const { canManage } = useCapabilities();
+
+  // Render's WorkspaceSettings chunk (read 2026-12-14): the permission first,
+  // then an organization's primary workspace, then the caller's only
+  // workspace on Hobby. An only workspace on a paid plan can be deleted.
+  const blockedReason = !canManage
+    ? t("workspaces.deleteNoPermission")
+    : workspace.primary
+      ? t("workspaces.deletePrimaryWorkspace")
+      : workspaces.length < 2 && workspace.plan === "hobby"
+        ? t("workspaces.deleteOnlyWorkspace")
+        : undefined;
 
   const confirmPhrase = workspaceDeleteConfirmation(workspace.name);
   const [confirmation, setConfirmation] = useState("");
   const matches = confirmation === confirmPhrase;
 
   async function handleDelete() {
-    if (!matches || busy) return;
+    if (blockedReason || !matches || busy) return;
     const ok = await remove(workspace.id, workspace.name, confirmPhrase);
     if (!ok) return;
     const fallback = workspaces.find((w) => w.id !== workspace.id);
@@ -84,6 +102,7 @@ export function DeleteWorkspaceCard({ workspace }: DeleteWorkspaceCardProps) {
           value={confirmation}
           onValueChange={setConfirmation}
           inputClassName="max-w-sm"
+          disabled={Boolean(blockedReason)}
         />
 
         {settling ? <BillingSettlingAlert /> : null}
@@ -97,14 +116,16 @@ export function DeleteWorkspaceCard({ workspace }: DeleteWorkspaceCardProps) {
           </Alert>
         ) : null}
 
-        <Button
-          variant="destructive"
-          onClick={() => void handleDelete()}
-          disabled={!matches || busy}
-        >
-          {busy ? <Loader2 className="animate-spin" /> : null}
-          {t("workspaces.deleteSubmit")}
-        </Button>
+        <PermissionTooltip reason={blockedReason}>
+          <Button
+            variant="destructive"
+            onClick={() => void handleDelete()}
+            disabled={Boolean(blockedReason) || !matches || busy}
+          >
+            {busy ? <Loader2 className="animate-spin" /> : null}
+            {t("workspaces.deleteSubmit")}
+          </Button>
+        </PermissionTooltip>
       </CardContent>
     </Card>
   );

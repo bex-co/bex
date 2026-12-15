@@ -623,13 +623,12 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     // Pipeline (billing managers', w6/m309) and Audit Logs (reserved until the
     // role loads) to the every-member sections (w3/m305), Google login
     // (w7/m465) among them; Inbound IP Rules moved to `/network-access`
-    // (w3/155). The Danger Zone link shows only with another workspace to
-    // land in since Leave workspace moved onto the Team row (w10/m1107),
-    // leaving 10 rail links for the setup's one workspace.
+    // (w3/155). The Danger Zone link is every caller's, as Render's Delete
+    // Workspace is (w10/074), so the setup's one workspace has 11 rail links.
     [
       <WorkspaceSettingsPageSkeleton key="workspace" />,
       "workspace-settings",
-      10,
+      11,
     ],
     [<AccountSettingsPageSkeleton key="account" />, "account-settings", 6],
     // Billing email joined the Billing page's rail in w6/m627, billing info

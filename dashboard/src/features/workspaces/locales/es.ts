@@ -341,6 +341,24 @@ const esWorkspaces: Record<string, TranslationEntry> = {
     message: "Eliminar espacio de trabajo",
     description: "Delete danger-zone submit button",
   },
+  "workspaces.deleteNoPermission": {
+    message:
+      "Solo los administradores del espacio de trabajo pueden eliminarlo.",
+    description:
+      "Tooltip on Delete Workspace for a member who is not an admin (w10/074)",
+  },
+  "workspaces.deletePrimaryWorkspace": {
+    message:
+      "No puedes eliminar el espacio de trabajo principal de tu organización. Primero cambia a un plan inferior.",
+    description:
+      "Tooltip on Delete Workspace for an organization's primary workspace (Render's words, w10/074)",
+  },
+  "workspaces.deleteOnlyWorkspace": {
+    message:
+      "No puedes eliminar tu único espacio de trabajo. Si quieres eliminar tu cuenta, ve a la configuración de tu cuenta.",
+    description:
+      "Tooltip on Delete Workspace for the caller's only workspace on Hobby (Render's words, w10/074)",
+  },
   "workspaces.deleteSuccess": {
     message: "{name} eliminado",
     description: "Toast on a successful delete",

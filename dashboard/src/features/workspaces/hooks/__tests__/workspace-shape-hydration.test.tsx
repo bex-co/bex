@@ -51,16 +51,19 @@ vi.mock("@/common/hooks/use-root-context", () => ({
   useRootContext: () => ({ session: null }),
 }));
 
-vi.mock("@/common/components/dashboard-layout/contextual-rails", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("@/common/components/dashboard-layout/contextual-rails")
-    >();
-  return {
-    ...actual,
-    preloadContextualRailForMatches: () => Promise.resolve(),
-  };
-});
+vi.mock(
+  "@/common/components/dashboard-layout/contextual-rails",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@/common/components/dashboard-layout/contextual-rails")
+      >();
+    return {
+      ...actual,
+      preloadContextualRailForMatches: () => Promise.resolve(),
+    };
+  },
+);
 
 import { Route as RootRoute } from "@/routes/__root";
 
@@ -75,7 +78,6 @@ const ORG_SHAPE: WorkspaceShape = {
     requireGoogleLogin: false,
   },
   planOwner: null,
-  otherWorkspaces: true,
 };
 
 const HOBBY_SHAPE: WorkspaceShape = {
@@ -83,7 +85,6 @@ const HOBBY_SHAPE: WorkspaceShape = {
   plan: "hobby",
   organization: null,
   planOwner: null,
-  otherWorkspaces: false,
 };
 
 function encodedShapeCookie(id: string, shape: WorkspaceShape): string {
@@ -123,7 +124,6 @@ describe("bex.selectedWorkspaceShape SSR hydration (w3-routine/229)", () => {
     expect(probe.failed).toHaveLength(0);
     expect(probe.recovered).toHaveLength(0);
     expect(probe.html).not.toContain('href="#privacy"');
-    expect(probe.html).not.toContain("delete-workspace-skeleton");
   });
 
   it("hydrates /workspace/settings with SSR-captured shape cleanly even if the cookie disappears before hydration (w3/073)", async () => {
@@ -240,7 +240,9 @@ describe("__root beforeLoad / loader workspaceShape capture (w3-routine/229)", (
     });
   }
 
-  function runRootLoader(context: Awaited<ReturnType<typeof runRootBeforeLoad>>) {
+  function runRootLoader(
+    context: Awaited<ReturnType<typeof runRootBeforeLoad>>,
+  ) {
     const loader = RootRoute.options.loader as unknown as (args: {
       context: typeof context;
     }) => {

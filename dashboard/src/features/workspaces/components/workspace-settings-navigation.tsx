@@ -21,13 +21,11 @@ import { useTranslations } from "@/common/hooks/use-translations";
  */
 export function WorkspaceSettingsNavigation({
   className,
-  showDangerZone,
   showAuditLogs = true,
   showBuildPipeline = false,
   showPrivacy = false,
 }: {
   className?: string;
-  showDangerZone: boolean;
   /** Audit Logs is admin-only; a non-admin's page has no such section. */
   showAuditLogs?: boolean;
   /** Build Pipeline (w6/m309) is for billing managers only. */
@@ -90,15 +88,12 @@ export function WorkspaceSettingsNavigation({
     ...(showAuditLogs
       ? [{ href: "#audit-logs", label: t("audit.title"), icon: ScrollText }]
       : []),
-    ...(showDangerZone
-      ? [
-          {
-            href: "#danger-zone",
-            label: t("workspaces.dangerZoneTitle"),
-            icon: TriangleAlert,
-          },
-        ]
-      : []),
+    // Every caller's, as Render's Delete Workspace is (w10/074).
+    {
+      href: "#danger-zone",
+      label: t("workspaces.dangerZoneTitle"),
+      icon: TriangleAlert,
+    },
   ];
 
   return (

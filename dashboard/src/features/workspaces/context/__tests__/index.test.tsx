@@ -346,7 +346,6 @@ describe("WorkspaceProvider", () => {
         plan: "scale",
         organization: org,
         planOwner: null,
-        otherWorkspaces: true,
       }),
     );
     expect(cookieFns.set).toHaveBeenCalledWith(
@@ -363,7 +362,6 @@ describe("WorkspaceProvider", () => {
         plan: "pro",
         organization: null,
         planOwner: null,
-        otherWorkspaces: true,
       }),
     );
     expect(getPersistedWorkspaceShape("tea-1")).toBeNull();
@@ -404,7 +402,6 @@ describe("WorkspaceProvider", () => {
         requireGoogleLogin: false,
       },
       planOwner: null,
-      otherWorkspaces: true,
     };
     mockUseWorkspaces.mockReturnValue({
       workspaces: [],

@@ -21,7 +21,6 @@ import {
 export interface WorkspaceSettingsPendingSections {
   buildPipeline: boolean;
   auditLogs: boolean;
-  deleteWorkspace: boolean;
   privacy: boolean;
   /** The General card's org-plan note on a secondary workspace (w7/m464). */
   planOwner: OrganizationPlanOwner | null;
@@ -81,9 +80,9 @@ function cachedNonCompliantCount(
 
 /** Which of Workspace Settings' conditional sections a pending frame
  *  previews (w3/m305), from what the shell already knows: Build Pipeline for
- *  members who may view billing details (w9/m620), Audit Logs for admins (both kept until their deciding
- *  data loads, as the inline skeleton always did) and the Delete card when
- *  there is another workspace to land in.
+ *  members who may view billing details (w9/m620) and Audit Logs for admins
+ *  (both kept until their deciding data loads, as the inline skeleton always
+ *  did). The Delete card is every caller's (w10/074).
  *
  *  Workspace privacy and the org-plan note (w7/m464) belong to an org
  *  workspace, so they wait for the workspace itself: most workspaces are
@@ -123,7 +122,6 @@ export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPending
     // Audit logs are `can_manage`'s; the list's role is "admin" for every
     // member, so it decides only until capabilities do (w7/094).
     auditLogs: canManage !== false && (!shape || shape.role === "admin"),
-    deleteWorkspace: shape?.otherWorkspaces ?? workspaces.length > 1,
     privacy: shape?.organization != null && canManage !== false,
     planOwner: shape?.planOwner ?? null,
     workspaceName: currentWorkspace?.name,

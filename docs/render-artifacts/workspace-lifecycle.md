@@ -28,6 +28,14 @@ There is no separate confirmation step and no character/DNS-label constraint sur
 
 **Key finding: the "Delete Workspace" control is plan-gated.** It is **absent** from the General section (and from Billing) on the **Professional** workspace — a paid/primary workspace shows no delete affordance anywhere in Settings or Billing. On the **Hobby** workspace, a **Delete Workspace** button appears at the **bottom of the General section** (below the Documents section content, as the last control in `<main>`).
 
+**Superseded 2026-12-14 (w10/074): the button is always drawn and disabled with a reason.** Render's dashboard bundle (the `WorkspaceSettings` chunk mapped from `index-DIMk472h.js`, read as text) makes **Delete Workspace** the page's last section for every caller. Its button (`kind: critical`, `data-testid="e2e-workspace-delete"`) is disabled with a tooltip in three cases, checked in this order:
+
+1. The caller lacks the `deleteTeam` permission: the permission's `noPermissionMessage`, which comes from Render's server and is not in the bundle.
+2. The workspace is its organization's primary: "You can’t delete your primary organization workspace. Please downgrade first."
+3. The caller has one workspace (`workspacesForUser`) and it is on `TIER1` (Hobby): "You can’t delete your only workspace. If you are looking to delete your account, please visit your account settings."
+
+A caller's only workspace on a paid plan can be deleted. bex's Workspace Settings follows this since w10/074 (`delete-workspace-card.tsx`): the danger zone and its rail link show for every caller, and the field and the button are disabled with these sentences. bex words the permission case "Only workspace admins can delete this workspace.", in the shape of Render's documented "Only workspace admins can set the workspace image." ([avatars.md](avatars.md)).
+
 Clicking it opens a modal. Captured **verbatim**:
 
 > **Delete Workspace**
@@ -65,6 +73,6 @@ The top-left dropdown is a `listbox` labelled by the current workspace. Contents
 | Rename = inline pencil → textbox + **Cancel** / **Save changes** | Separate **Name** input + **Rename** button in a card | Minor drift (labelled button vs inline). Acceptable; see t002. |
 | Delete confirm phrase = **`sudo delete workspace <name>`** | Type the **bare workspace name** | **Real drift** — bex's guard is weaker/different copy. Reconcile in t002. |
 | Delete consequence copy names **services, datastores, environment groups** | Generic "danger zone" description | Copy drift — align wording in t002. |
-| Delete only on **Hobby/free**; hidden on paid | Delete shown for any workspace | bex has no billing/subscription gating yet ("Not in w6") — deliberate deviation. |
+| Delete only on **Hobby/free**; hidden on paid (superseded: always drawn, disabled for a non-admin, an org's primary, and an only Hobby workspace) | Since w10/074, the same three disabled reasons; before it, Delete only for a caller with another workspace | **Match** since w10/074 (2026-12-14). |
 | Names are **freeform** (spaces, caps, apostrophes) | Freeform display name since **w3-routine/m246** (2026-10-30); a DNS-label slug remains as a bex-extension key | **Closed.** The old reason ("bex names become App-CR names") was stale: CR names use the workspace id. |
 | **No** ownership transfer, **no** grace period | No transfer, immediate delete | Match. |

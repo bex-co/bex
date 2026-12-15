@@ -341,6 +341,23 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     message: "Excluir workspace",
     description: "Delete danger-zone submit button",
   },
+  "workspaces.deleteNoPermission": {
+    message: "Somente administradores do workspace podem excluí-lo.",
+    description:
+      "Tooltip on Delete Workspace for a member who is not an admin (w10/074)",
+  },
+  "workspaces.deletePrimaryWorkspace": {
+    message:
+      "Você não pode excluir o workspace principal da sua organização. Faça o downgrade primeiro.",
+    description:
+      "Tooltip on Delete Workspace for an organization's primary workspace (Render's words, w10/074)",
+  },
+  "workspaces.deleteOnlyWorkspace": {
+    message:
+      "Você não pode excluir seu único workspace. Se quiser excluir sua conta, acesse as configurações da conta.",
+    description:
+      "Tooltip on Delete Workspace for the caller's only workspace on Hobby (Render's words, w10/074)",
+  },
   "workspaces.deleteSuccess": {
     message: "{name} excluído",
     description: "Toast on a successful delete",

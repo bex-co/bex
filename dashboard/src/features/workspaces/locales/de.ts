@@ -341,6 +341,23 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     message: "Workspace löschen",
     description: "Delete danger-zone submit button",
   },
+  "workspaces.deleteNoPermission": {
+    message: "Nur Workspace-Admins können diesen Workspace löschen.",
+    description:
+      "Tooltip on Delete Workspace for a member who is not an admin (w10/074)",
+  },
+  "workspaces.deletePrimaryWorkspace": {
+    message:
+      "Du kannst den primären Workspace deiner Organisation nicht löschen. Bitte führe zuerst ein Downgrade durch.",
+    description:
+      "Tooltip on Delete Workspace for an organization's primary workspace (Render's words, w10/074)",
+  },
+  "workspaces.deleteOnlyWorkspace": {
+    message:
+      "Du kannst deinen einzigen Workspace nicht löschen. Wenn du dein Konto löschen möchtest, gehe zu deinen Kontoeinstellungen.",
+    description:
+      "Tooltip on Delete Workspace for the caller's only workspace on Hobby (Render's words, w10/074)",
+  },
   "workspaces.deleteSuccess": {
     message: "{name} gelöscht",
     description: "Toast on a successful delete",
