@@ -754,16 +754,7 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	// Every series' resource label and instance id carries the service's own
 	// id, whichever form of its name the request used (w8/380).
 	q.App = appResourceID(app, q.App)
-	// Render: response latency metrics are a Pro-and-higher feature (w8/m138).
-	if q.Metric == MetricHTTPLatency {
-		if err := s.RequirePlanFeature(ctx, app.Labels[core.LabelTenant], core.FeatureLatencyMetrics); err != nil {
-			return nil, err
-		}
-	}
 	if q, err = checkMetricFilters(q); err != nil {
-		return nil, err
-	}
-	if err := s.requireRequestFilters(ctx, app.Labels[core.LabelTenant], q); err != nil {
 		return nil, err
 	}
 	if err := checkQuantileRange(q); err != nil {
@@ -777,6 +768,19 @@ func (s *Service) metrics(ctx context.Context, q MetricQuery, capWindow bool) ([
 	// holds nothing in answers empty below (w34-routine/153).
 	if !isAppMetric(q.Metric) {
 		return nil, unknownMetricError{metric: q.Metric}
+	}
+	// Both plan gates pass the pure validation above, so an invalid read
+	// answers its own 400 on any plan and only a valid one meets them:
+	// response latency metrics are Pro-and-higher (w8/m138), judged before
+	// the host/path request-filters gate as Remote MCP's empty Hobby
+	// latency requires (w37/m897, w37/m924).
+	if q.Metric == MetricHTTPLatency {
+		if err := s.RequirePlanFeature(ctx, app.Labels[core.LabelTenant], core.FeatureLatencyMetrics); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.requireRequestFilters(ctx, app.Labels[core.LabelTenant], q); err != nil {
+		return nil, err
 	}
 	// Nothing an App owns predates it: a service recreated under a deleted
 	// one's name charts from its own creation (w8/m124). The window stays as

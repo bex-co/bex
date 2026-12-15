@@ -31,12 +31,23 @@ import (
 // whole (resolveMetricScope), so judging the input first leaks nothing.
 
 // checkEmptyMetricRead refuses, for a scope with no resource to read, what a
-// read of q.Metric refuses past authorization: the window, the workspace
-// plan's latency gate, the arguments, the plan's host and path gate
-// (w37/m924), the percentiles (w34-routine/033), and the step.
+// read of q.Metric refuses past authorization: the window, the arguments,
+// the percentiles (w34-routine/033) and the step, then the workspace plan's
+// latency gate and host and path gate (w37/m924), in the per-resource
+// read's order — an invalid read answers its own 400 on any plan.
 func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q MetricQuery) error {
 	var err error
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+		return err
+	}
+	if q, err = checkMetricArgs(q); err != nil {
+		return err
+	}
+	if err := checkQuantileArgs(q); err != nil {
+		return err
+	}
+	q = q.normalized(s.Now())
+	if _, err := checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return err
 	}
 	if q.Metric == MetricHTTPLatency && workspace != "" {
@@ -44,18 +55,7 @@ func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q 
 			return err
 		}
 	}
-	if q, err = checkMetricArgs(q); err != nil {
-		return err
-	}
-	if err := s.requireRequestFilters(ctx, workspace, q); err != nil {
-		return err
-	}
-	if err := checkQuantileArgs(q); err != nil {
-		return err
-	}
-	q = q.normalized(s.Now())
-	_, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution)
-	return err
+	return s.requireRequestFilters(ctx, workspace, q)
 }
 
 // checkMetricNonPlanArgs runs every non-plan validation from

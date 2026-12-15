@@ -278,9 +278,10 @@ func (s *Service) mcpMetricReadError(q MetricQuery, err error) error {
 	var coded *core.CodedError
 	if q.Metric == MetricHTTPLatency && errors.As(err, &coded) &&
 		coded.Code == core.PlanFeatureRequiredCode && coded.Params["feature"] == "latencyMetrics" {
-		// The shared read checks the workspace's plan before its arguments.
-		// Validate every non-plan argument so malformed filters, percentiles,
-		// and windows still fail on Hobby just as on Pro (w34-routine/033).
+		// The shared reads check their arguments before the plan gate;
+		// re-judging the non-plan arguments keeps malformed filters,
+		// percentiles, and windows failing on Hobby just as on Pro
+		// (w34-routine/033) whatever path raised the refusal.
 		return s.checkMetricNonPlanArgs(q)
 	}
 	return err

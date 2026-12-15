@@ -381,13 +381,6 @@ func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all [
 			fmt.Sprintf("%s: this view charts %d resources, and one project metrics query reads at most %d; narrow it with an Environment, Resource or Resource Type filter", core.ErrBadRequest, len(scoped), maxProjectMetricResources),
 			map[string]any{"resources": len(scoped), "limit": maxProjectMetricResources})
 	}
-	// Response times are a Pro-and-higher feature (w8/m138): the workspace's
-	// refusal, once, even when no resource of the scope serves requests.
-	if q.Metric == MetricHTTPLatency {
-		if err := s.RequirePlanFeature(ctx, workspace, core.FeatureLatencyMetrics); err != nil {
-			return ProjectMetrics{}, err
-		}
-	}
 	if err := checkQuantileArgs(MetricQuery{Quantiles: q.Quantiles}); err != nil {
 		return ProjectMetrics{}, err
 	}
@@ -411,6 +404,15 @@ func (s *Service) runProjectMetrics(ctx context.Context, workspace string, all [
 	mq := MetricQuery{Metric: q.Metric, Start: start, End: q.End, Resolution: q.Resolution, Quantiles: q.Quantiles}.normalized(s.Now())
 	if _, err := checkReadWindow(mq.Metric, mq.Start, mq.End, mq.Resolution); err != nil {
 		return ProjectMetrics{}, err
+	}
+	// Response times are a Pro-and-higher feature (w8/m138): the workspace's
+	// refusal, once, even when no resource of the scope serves requests —
+	// judged after every pure validation above, so an invalid view answers
+	// its own 400 on any plan, as a service read's does.
+	if q.Metric == MetricHTTPLatency {
+		if err := s.RequirePlanFeature(ctx, workspace, core.FeatureLatencyMetrics); err != nil {
+			return ProjectMetrics{}, err
+		}
 	}
 	if groupBy == ProjectGroupByStatusCode {
 		mq.GroupBy = groupByStatus
