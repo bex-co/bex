@@ -1,19 +1,19 @@
 # w2 · m1159 — Render SDK TypeScript v1.16.0 and Python v1.15.0: adopt them, with `connectHost` so the first exec reuses a warm connection
 
-**Worker:** worker2 **Goal:** Render's Python SDK 1.15.0 and TypeScript SDK 1.16.0 run unmodified against bex and pass; a sandbox's create and retrieve answer `connectHost`, the host of its connect URIs, which answers the SDKs' `GET /warmup`; and the SDKs' new error metadata reads bex's headers. **Status:** todo
+**Worker:** worker2 **Goal:** Render's Python SDK 1.15.0 and TypeScript SDK 1.16.0 run unmodified against bex and pass; a sandbox's create and retrieve answer `connectHost`, the host of its connect URIs, which answers the SDKs' `GET /warmup`; and the SDKs' new error metadata reads bex's headers. **Status:** blocked
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Bump the SDK compat pins to Python 1.15.0 and TypeScript 1.16.0](t001.md) | 30m | — |
-| t002 | [A sandbox answers `connectHost`, and that host answers `GET /warmup`](t002.md) | 1h | t001 |
+| [t001](done/t001.md) | Bump the SDK compat pins to Python 1.15.0 and TypeScript 1.16.0 — **DONE** | 30m | — |
+| [t002](done/t002.md) | A sandbox answers `connectHost`, and that host answers `GET /warmup` — **DONE** | 1h | t001 |
 | t003 | [The scenarios assert the SDKs' new behaviour against bex](t003.md) | 1h15m | t002 |
 | t004 | [The ledgers say what the SDKs drove](t004.md) | 30m | t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 40m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005 |
+| t008 | [Closeout](t008.md) | 10m | t003, t004, t006, t007 |
 
 Total: **8 tasks, ~4h55m**.
 

@@ -28,6 +28,7 @@ list_events for every service in the workspace over the last 29 days
 
 import asyncio
 import datetime
+import json
 import os
 import secrets
 import socket
@@ -39,6 +40,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 
@@ -210,19 +212,25 @@ sandbox_api_sync.warm_connect_host = _record_warm_connect_host
 
 
 def connect_host_and_warmup():
-    import httpx
-
-    query = {"ownerId": owner}
     base = os.environ["BEX_API_URL"]
-    headers = {"Authorization": f"Bearer {os.environ['RENDER_API_KEY']}"}
+    headers = {"Authorization": f"Bearer {os.environ['RENDER_API_KEY']}", "Content-Type": "application/json"}
+
+    def call(method, path, body=None):
+        request = urllib.request.Request(base + path, method=method, headers=headers, data=body and body.encode())
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.status, response.read()
+
     box = sandboxes.create(plan="1c-2g", timeout_seconds=300, network_policy="deny-all", wait=True)
     created.append(box.id)
-    detail = httpx.get(f"{base}/v1/sandboxes/{box.id}", params=query, headers=headers).json()
+    _, raw = call("GET", f"/v1/sandboxes/{box.id}?ownerId={owner}")
+    detail = json.loads(raw)
     assert detail.get("connectHost") == API_ORIGIN.netloc, (detail.get("connectHost"), API_ORIGIN.netloc)
-    minted = httpx.post(f"{base}/v1/sandboxes/{box.id}/runs/stream/token", params=query, headers=headers, json={"command": "true"}).json()
+    _, raw = call("POST", f"/v1/sandboxes/{box.id}/runs/stream/token?ownerId={owner}", '{"command":"true"}')
+    minted = json.loads(raw)
     assert urllib.parse.urlsplit(minted["uri"]).netloc == detail["connectHost"], (minted["uri"], detail["connectHost"])
-    bare = httpx.get(f"{base}/warmup")
-    assert bare.status_code == 204 and bare.content == b"", bare.status_code
+    # No credential, no body.
+    with urllib.request.urlopen(base + "/warmup", timeout=60) as bare:
+        assert bare.status == 204 and bare.read() == b"", bare.status
     assert detail["connectHost"] in warmups, warmups
     return f"connectHost {detail['connectHost']}; the SDK sent {len(warmups)} warm-ups"
 
@@ -235,7 +243,8 @@ def request_id_from_rndr_id():
         want = headers.get("render-request-id") or headers.get("rndr-id")
         assert exc.request_id == want, (exc.request_id, want)
         assert not EDGE or want, "bex answered no request id through the edge"
-        assert exc.retry_after is None and exc.rate_limit is None, (exc.retry_after, exc.rate_limit)
+        # bex sends RateLimit-* on every answer, so a 404 carries the state too, and no Retry-After.
+        assert exc.retry_after is None and exc.rate_limit is not None and exc.rate_limit.limit > 0, (exc.retry_after, exc.rate_limit)
         return f"request_id {exc.request_id}" if want else "no edge, so no request id: request_id is None"
     raise AssertionError("expected SandboxNotFoundError")
 
